@@ -1,0 +1,193 @@
+# Dates and times as in Python, without time zones: `now()` and `today()` are UTC.
+
+import time
+
+struct timedelta:
+    days: int = 0
+    seconds: int = 0
+
+    def __init__(self, days: int = 0, seconds: int = 0, minutes: int = 0, hours: int = 0, weeks: int = 0):
+        total = ((weeks * 7 + days) * 24 + hours) * 3600 + minutes * 60 + seconds
+        self.days = total div 86400
+        self.seconds = total % 86400
+
+    def total_seconds(self) -> int: return self.days * 86400 + self.seconds
+    def __add__(self, o: timedelta) -> timedelta: return timedelta(self.days + o.days, self.seconds + o.seconds)
+    def __sub__(self, o: timedelta) -> timedelta: return timedelta(self.days - o.days, self.seconds - o.seconds)
+    def __mul__(self, n: int) -> timedelta: return timedelta(self.days * n, self.seconds * n)
+    def __neg__(self) -> timedelta: return timedelta(-self.days, -self.seconds)
+    def __lt__(self, o: timedelta) -> bool: return self.total_seconds() < o.total_seconds()
+    def __str__(self) -> str:
+        clock = f"{self.seconds div 3600}:{self.seconds div 60 % 60:02d}:{self.seconds % 60:02d}"
+        if self.days == 0:
+            return clock
+        return f"{self.days} day{'' if abs(self.days) == 1 else 's'}, {clock}"
+
+struct date:
+    year: int
+    month: int
+    day: int
+
+    def __init__(self, year: int, month: int, day: int):
+        _check_date(year, month, day)
+        self.year = year
+        self.month = month
+        self.day = day
+
+    @static
+    def today() -> date: return _date_of(time.now())
+    @static
+    def fromisoformat(text: str) -> date: return _date_of(time.parse_iso(text).to_epoch())
+
+    def toordinal(self) -> int: return time.days_from_civil(self.year, self.month, self.day) + 719163
+    # 0 = Monday
+    def weekday(self) -> int: return (self.toordinal() + 6) % 7
+    def isoweekday(self) -> int: return self.weekday() + 1
+    def isoformat(self) -> str: return f"{self.year:04d}-{self.month:02d}-{self.day:02d}"
+    def strftime(self, pattern: str) -> str: return _format(datetime(self.year, self.month, self.day), pattern)
+    def replace(self, year: int = -1, month: int = -1, day: int = -1) -> date:
+        return date(self.year if year < 0 else year, self.month if month < 0 else month, self.day if day < 0 else day)
+
+    def __add__(self, d: timedelta) -> date: return _date_of((self.toordinal() - 719163 + d.days) * 86400)
+    # Another date gives the time between them.
+    def __sub__(self, o):
+        if o is date:
+            return timedelta(self.toordinal() - o.toordinal())
+        else:
+            return _date_of((self.toordinal() - 719163 - o.days) * 86400)
+    def __lt__(self, o: date) -> bool: return self.toordinal() < o.toordinal()
+    def __str__(self) -> str: return self.isoformat()
+
+struct datetime:
+    year: int
+    month: int
+    day: int
+    hour: int
+    minute: int
+    second: int
+
+    def __init__(self, year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0):
+        _check_date(year, month, day)
+        if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
+            raise ValueError(f"no such time of day: {hour}:{minute}:{second}")
+        self.year = year
+        self.month = month
+        self.day = day
+        self.hour = hour
+        self.minute = minute
+        self.second = second
+
+    @static
+    def now() -> datetime: return _datetime_of(time.now())
+    @static
+    def fromtimestamp(seconds: float) -> datetime: return _datetime_of(seconds)
+    @static
+    def fromisoformat(text: str) -> datetime: return _datetime_of(time.parse_iso(text).to_epoch())
+    @static
+    def strptime(text: str, pattern: str) -> datetime: return _parse(text, pattern)
+
+    def timestamp(self) -> int:
+        return time.days_from_civil(self.year, self.month, self.day) * 86400 + self.hour * 3600 + self.minute * 60 + self.second
+    def date(self) -> date: return _date_of(self.timestamp())
+    def weekday(self) -> int: return (time.days_from_civil(self.year, self.month, self.day) + 3) % 7
+    def isoformat(self, sep: str = "T") -> str:
+        return f"{self.year:04d}-{self.month:02d}-{self.day:02d}{sep}{self.hour:02d}:{self.minute:02d}:{self.second:02d}"
+    def strftime(self, pattern: str) -> str: return _format(self, pattern)
+
+    def __add__(self, d: timedelta) -> datetime: return _datetime_of(self.timestamp() + d.total_seconds())
+    def __sub__(self, o):
+        if o is datetime:
+            return timedelta(0, self.timestamp() - o.timestamp())
+        else:
+            return _datetime_of(self.timestamp() - o.total_seconds())
+    def __lt__(self, o: datetime) -> bool: return self.timestamp() < o.timestamp()
+    def __str__(self) -> str: return self.isoformat(" ")
+
+def _check_date(year: int, month: int, day: int):
+    if day < 1 or day > time.days_in_month(year, month):
+        raise ValueError(f"day {day} is not in month {year:04d}-{month:02d}")
+
+def _datetime_of(seconds: float) -> datetime:
+    t = time.from_epoch(seconds)
+    return datetime(t.year, t.month, t.day, t.hour, t.minute, t.second)
+
+def _date_of(seconds: float) -> date:
+    t = time.from_epoch(seconds)
+    return date(t.year, t.month, t.day)
+
+const _days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const _months = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December"]
+
+def _format(t: datetime, pattern: str) -> str:
+    var out = ""
+    var i = 0
+    while i < len(pattern):
+        c = pattern[i]
+        i += 1
+        if c != "%" or i == len(pattern):
+            out += c
+            continue
+        code = pattern[i]
+        i += 1
+        match code:
+            case "Y": out += f"{t.year:04d}"
+            case "y": out += f"{t.year % 100:02d}"
+            case "m": out += f"{t.month:02d}"
+            case "d": out += f"{t.day:02d}"
+            case "H": out += f"{t.hour:02d}"
+            case "I": out += f"{(t.hour + 11) % 12 + 1:02d}"
+            case "M": out += f"{t.minute:02d}"
+            case "S": out += f"{t.second:02d}"
+            case "p": out += "AM" if t.hour < 12 else "PM"
+            case "A": out += _days[t.weekday()]
+            case "a": out += _days[t.weekday()][:3]
+            case "B": out += _months[t.month - 1]
+            case "b": out += _months[t.month - 1][:3]
+            case "j": out += f"{time.days_from_civil(t.year, t.month, t.day) - time.days_from_civil(t.year, 1, 1) + 1:03d}"
+            case "F": out += _format(t, "%Y-%m-%d")
+            case "T": out += _format(t, "%H:%M:%S")
+            case "%": out += "%"
+            case _: raise ValueError(f"unknown code %{code} in the date format '{pattern}'")
+    return out
+
+def _parse(text: str, pattern: str) -> datetime:
+    wrong = f"'{text}' does not fit the date format '{pattern}'"
+    parts = {"Y": 1900, "m": 1, "d": 1, "H": 0, "M": 0, "S": 0}
+    var at = 0
+    var i = 0
+    while i < len(pattern):
+        c = pattern[i]
+        i += 1
+        if c != "%" or i == len(pattern):
+            if at >= len(text) or text[at] != c:
+                raise ValueError(wrong)
+            at += 1
+            continue
+        code = pattern[i]
+        i += 1
+        if code == "B" or code == "b":
+            n = _month_at(text, at, code == "B")
+            if n < 0:
+                raise ValueError(wrong)
+            parts["m"] = n + 1
+            at += len(_months[n]) if code == "B" else 3
+            continue
+        if code not in parts:
+            raise ValueError(f"unknown code %{code} in the date format '{pattern}'")
+        start = at
+        while at < len(text) and at - start < (4 if code == "Y" else 2) and text[at].isdigit():
+            at += 1
+        if at == start:
+            raise ValueError(wrong)
+        parts[code] = int(text[start:at])
+    if at != len(text):
+        raise ValueError(wrong)
+    return datetime(parts["Y"], parts["m"], parts["d"], parts["H"], parts["M"], parts["S"])
+
+def _month_at(text: str, at: int, whole: bool) -> int:
+    for i, name in enumerate(_months):
+        word = name if whole else name[:3]
+        if text[at:at + len(word)].lower() == word.lower():
+            return i
+    return -1

@@ -1,0 +1,15 @@
+# Sets of characters.
+
+const ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
+const ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const ascii_letters = ascii_lowercase + ascii_uppercase
+const digits = "0123456789"
+const hexdigits = "0123456789abcdefABCDEF"
+const octdigits = "01234567"
+const punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+const whitespace = " \t\n\r\x0b\x0c"
+const printable = digits + ascii_letters + punctuation + whitespace
+
+# Every word with a capital first letter.
+def capwords(text: str) -> str:
+    return " ".join([w.capitalize() for w in text.split()])

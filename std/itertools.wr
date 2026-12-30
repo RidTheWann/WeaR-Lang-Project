@@ -1,0 +1,128 @@
+# Combinations of elements, as in Python. The results are lists; pass a limit to the endless ones.
+
+def chain(a, b): return list(a) + list(b)
+def chain(a, b, c): return list(a) + list(b) + list(c)
+
+# [[1], [2, 3]] -> [1, 2, 3]
+def flatten[T](lists: list[list[T]]) -> list[T]:
+    return [x for xs in lists for x in xs]
+
+def repeat[T](x: T, times: int) -> list[T]: return [x] * times
+
+def count(start: int = 0, step: int = 1, limit: int = 0) -> list[int]:
+    return [start + i * step for i in range(limit)]
+
+def cycle(xs, limit: int):
+    items = list(xs)
+    return [items[i % len(items)] for i in range(limit if len(items) > 0 else 0)]
+
+def islice(xs, stop: int): return list(xs)[:stop]
+def islice(xs, start: int, stop: int): return list(xs)[start:stop]
+def islice(xs, start: int, stop: int, step: int): return list(xs)[start:stop:step]
+
+def takewhile(test, xs):
+    items = list(xs)
+    var n = 0
+    while n < len(items) and test(items[n]):
+        n += 1
+    return items[:n]
+
+def dropwhile(test, xs):
+    items = list(xs)
+    var n = 0
+    while n < len(items) and test(items[n]):
+        n += 1
+    return items[n:]
+
+def _add(a, b): return a + b
+
+def accumulate(xs, f = _add):
+    items = list(xs)
+    out = items[:0]
+    for i, x in enumerate(items):
+        out.append(x if i == 0 else f(out[i - 1], x))
+    return out
+
+def pairwise(xs):
+    items = list(xs)
+    return [(items[i], items[i + 1]) for i in range(len(items) - 1)]
+
+def product(a, b): return [(x, y) for x in list(a) for y in list(b)]
+def product(a, b, c): return [(x, y, z) for x in list(a) for y in list(b) for z in list(c)]
+
+# Neighbouring elements with the same key: [(key, [elements])]
+def groupby(xs, key):
+    items = list(xs)
+    out = [(key(x), [x]) for x in items[:1]]
+    for i in range(1, len(items)):
+        k = key(items[i])
+        if k == out[-1][0]:
+            out[-1][1].append(items[i])
+        else:
+            out.append((k, [items[i]]))
+    return out
+
+# Lists of r elements in the order of xs.
+def combinations(xs, r: int):
+    items = list(xs)
+    n = len(items)
+    out = [items[:0] for i in range(0)]
+    if r > n or r < 0:
+        return out
+    at = list(range(r))
+    while true:
+        out.append([items[i] for i in at])
+        var i = r - 1
+        while i >= 0 and at[i] == n - r + i:
+            i -= 1
+        if i < 0:
+            return out
+        at[i] += 1
+        for j in range(i + 1, r):
+            at[j] = at[j - 1] + 1
+
+def combinations_with_replacement(xs, r: int):
+    items = list(xs)
+    n = len(items)
+    out = [items[:0] for i in range(0)]
+    if r < 0 or (n == 0 and r > 0):
+        return out
+    at = [0] * r
+    while true:
+        out.append([items[i] for i in at])
+        var i = r - 1
+        while i >= 0 and at[i] == n - 1:
+            i -= 1
+        if i < 0:
+            return out
+        next = at[i] + 1
+        for j in range(i, r):
+            at[j] = next
+
+def permutations(xs, r: int = -1):
+    items = list(xs)
+    n = len(items)
+    size = n if r < 0 else r
+    out = [items[:0] for i in range(0)]
+    if size > n:
+        return out
+    at = list(range(n))
+    left = list(range(n, n - size, -1))
+    while true:
+        out.append([items[at[i]] for i in range(size)])
+        var i = size - 1
+        while i >= 0:
+            left[i] -= 1
+            if left[i] > 0:
+                j = n - left[i]
+                at[i], at[j] = at[j], at[i]
+                break
+            # Moves at[i] to the end.
+            first = at[i]
+            for j in range(i, n - 1):
+                at[j] = at[j + 1]
+            at[n - 1] = first
+            left[i] = n - i
+            i -= 1
+        if i < 0:
+            return out
