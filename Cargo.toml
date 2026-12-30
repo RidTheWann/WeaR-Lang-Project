@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/wear-syntax",
+    "crates/wear-ir",
+    "crates/wear-sema",
+    "crates/wear-backend-c",
+    "crates/wear-backend-js",
+    "crates/wear-cli",
+    "crates/wear-playground",
+]
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/RidTheWann/WeaR-Lang-Project"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+
+[profile.dev]
+opt-level = 1

@@ -32,3 +32,8 @@ coverage/
 # Temporary files
 *.tmp
 *.temp
+
+# Rust / WeaR 2 build output
+/target/
+/build/
+.wear-cache/
