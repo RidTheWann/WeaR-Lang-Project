@@ -2,5 +2,5 @@ false
 ['line 1', 'zwei ü', 'drei'] 19
 true true
 false
-IOError: cannot read file 'no/such/file.txt'
-IOError: cannot write file 'no/such/dir/x.txt'
+IOError: [Errno 2] No such file or directory: 'no/such/file.txt'
+IOError: [Errno 2] No such file or directory: 'no/such/dir/x.txt'

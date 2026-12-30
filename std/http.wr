@@ -211,7 +211,7 @@ def serve(port: int, handler: fn(Request) -> Response, host: str = "127.0.0.1"):
             return f"{answer.status}\n{file_path}\n{_headers(answer)}\r\n{answer.body}"
         })
     else:
-        if not _listen(host, port): raise IOError(f"http: cannot listen on {host}:{port}")
+        if not _listen(host, port): raise OSError(f"http: cannot listen on {host}:{port}")
         while true:
             id = _next()
             r = _answer(_request(_part(id, 0), _part(id, 1), _part(id, 2), _part(id, 3)), handler)

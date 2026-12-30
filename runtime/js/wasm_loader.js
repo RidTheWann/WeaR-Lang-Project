@@ -192,14 +192,15 @@ async function wear_instantiate(source, options = {}) {
       }
     }
   };
-  const readLine = () => { // Uint8Array, string or null
+  const readLine = (keep) => { // Uint8Array, string or null; keep: with the line break
+    const whole = (line) => line == null ? null : keep ? `${line}\n` : line;
     const hook = options.readLine ?? globalThis.__wear_read;
-    if (typeof hook === "function") return hook() ?? null;
+    if (typeof hook === "function") return whole(hook());
     if (!fs) {
       if (typeof prompt !== "function") return null;
       const line = prompt(partial[1]);
       writeText(1, `${line ?? ""}\n`);
-      return line;
+      return whole(line);
     }
     for (let from = inLow; ;) {
       const end = input.subarray(0, inHigh).indexOf(10, from);
@@ -209,6 +210,7 @@ async function wear_instantiate(source, options = {}) {
         let stop = end < 0 ? inHigh : end;
         inLow = end < 0 ? inHigh : end + 1;
         if (end >= 0 && stop > start && input[stop - 1] === 13) stop--;
+        if (keep && end >= 0) input[stop++] = 10; // over the line break
         return input.slice(start, stop);
       }
       from = inHigh - inLow;
@@ -228,9 +230,17 @@ async function wear_instantiate(source, options = {}) {
   const attempt = (action, failure) => { // file operations report every problem in the same way
     try {
       return action();
-    } catch {
+    } catch (e) {
+      fileError = e?.code === undefined && !fs ? 95 : errnos[e?.code] ?? 22;
       return failure;
     }
+  };
+  // The numbers of Linux. Browsers have no files.
+  let fileError = 0;
+  const errnos = {
+    EPERM: 1, ENOENT: 2, EIO: 5, EBADF: 9, EAGAIN: 11, ENOMEM: 12, EACCES: 13, EBUSY: 16, EEXIST: 17, EXDEV: 18, ENOTDIR: 20,
+    EISDIR: 21, EINVAL: 22, EMFILE: 24, EFBIG: 27, ENOSPC: 28, EROFS: 30, EPIPE: 32, ENAMETOOLONG: 36, ENOTEMPTY: 39,
+    ELOOP: 40, ENOTSUP: 95,
   };
   const args = () => options.args ?? (wear_is_server ? globalThis.Deno?.args ?? proc.argv.slice(2) : []);
   const env = () => options.env ?? attempt(() => proc?.env, null) ?? {};
@@ -267,10 +277,11 @@ async function wear_instantiate(source, options = {}) {
       bytes.set(pending, p >>> 0);
       pending = new Uint8Array(0);
     },
-    wr_host_read_line: () => give(readLine()),
+    wr_host_read_line: (keep) => give(readLine(keep)),
+    wr_host_file_error: () => fileError,
     wr_host_read_file: (p, n) => attempt(() => give(fs.readFileSync(getText(p, n))), -1),
-    wr_host_write_file: (p, n, q, m, append) => attempt(() => {
-      fs.writeFileSync(getText(p, n), bytes.slice(q >>> 0, (q >>> 0) + m), { flag: append ? "a" : "w" });
+    wr_host_write_file: (p, n, q, m, how) => attempt(() => {
+      fs.writeFileSync(getText(p, n), bytes.slice(q >>> 0, (q >>> 0) + m), { flag: ["w", "a", "wx"][how] });
       return 1;
     }, 0),
     wr_host_file_exists: (p, n) => attempt(() => +fs.existsSync(getText(p, n)), 0),

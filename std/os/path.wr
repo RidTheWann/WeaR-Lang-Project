@@ -1,37 +1,95 @@
-# The text of paths. `os` has the same functions: `os.join(...)` = `os.path.join(...)`.
+# The text of paths and questions about files. A path is a str or a pathlib.Path. `os` has the same functions:
+# `os.join(...)` = `os.path.join(...)`. Windows understands `/` too, so results are always written with it.
 
-def exists(path: str) -> bool: return __file_exists(path)
+import _host
 
-def _last_slash(path: str) -> int:
+sep = "/"
+altsep = "\\" if _host.windows else ""
+extsep = "."
+curdir = "."
+pardir = ".."
+pathsep = ";" if _host.windows else ":"
+devnull = "NUL" if _host.windows else "/dev/null"
+defpath = ".;C:\\bin" if _host.windows else "/bin:/usr/bin"
+
+# Position behind the last separator.
+def _name_at(path: str) -> int:
     i = path.rfind("/")
-    j = path.rfind("\\")
-    return i if i > j else j
+    if _host.windows:
+        j = path.rfind("\\")
+        if j > i:
+            i = j
+        if i < 1 and _drive(path) == 2:
+            return 2 if i < 0 else i + 1
+    return i + 1
 
-# An absolute second part replaces the first one, as in Python.
-def join(a: str, b: str) -> str:
-    if a == "" or b.startswith("/"):
+# Length of `C:` in front of a path.
+def _drive(path: str) -> int: return 2 if _host.windows and path[1:2] == ":" else 0
+
+def _seps(path: str) -> str: return path.replace("\\", "/") if _host.windows else path
+
+def exists(path) -> bool: return __file_exists(__path(path))
+# Also true for a link that leads nowhere.
+def lexists(path) -> bool: return _host.kind(__path(path), false) != 0
+def isfile(path) -> bool: return _host.kind(__path(path), true) == 1
+def isdir(path) -> bool: return _host.kind(__path(path), true) == 2
+def islink(path) -> bool: return _host.kind(__path(path), false) == 3
+
+def isabs(path) -> bool:
+    p = _seps(__path(path))
+    return p[_drive(p):].startswith("/")
+
+def _stat(path: str) -> list[str]:
+    text = _host.stat(path, true)
+    if text == "":
+        _host.fail(path)
+    return text.split(" ")
+
+def getsize(path) -> int: return int(_stat(__path(path))[6])
+def getatime(path) -> float: return float(_stat(__path(path))[7])
+def getmtime(path) -> float: return float(_stat(__path(path))[8])
+def getctime(path) -> float: return float(_stat(__path(path))[9])
+
+def samefile(a, b) -> bool: return _stat(__path(a))[1:3] == _stat(__path(b))[1:3]
+
+# An absolute second part replaces the first one.
+def _join(a: str, b: str) -> str:
+    if a == "" or isabs(b):
         return b
-    return a + b if a.endswith("/") else a + "/" + b
-def join(a: str, b: str, c: str) -> str: return join(join(a, b), c)
-def join(a: str, b: str, c: str, d: str) -> str: return join(join(join(a, b), c), d)
-def join(a: str, *rest: str) -> str:
-    var path = a
+    if a.endswith("/") or altsep != "" and (a.endswith("\\") or a.endswith(":")):
+        return a + b
+    return a + "/" + b
+def join(a) -> str: return __path(a)
+def join(a, b) -> str: return _join(__path(a), __path(b))
+def join(a, b, c) -> str: return _join(join(a, b), __path(c))
+def join(a, b, c, d) -> str: return _join(join(a, b, c), __path(d))
+def join(a, *rest) -> str:
+    var path = __path(a)
     for part in rest:
-        path = join(path, part)
+        path = _join(path, __path(part))
     return path
 
+# "a/b.txt" -> ("a", "b.txt")
+def split(path) -> (str, str):
+    p = __path(path)
+    i = _name_at(p)
+    head = p[:i]
+    short = head.rstrip("/\\" if _host.windows else "/")
+    return (head if short == "" or __str_len(short) == _drive(p) else short, p[i:])
+
 # "a/b.txt" -> "b.txt"
-def basename(path: str) -> str: return path[_last_slash(path) + 1:]
-
+def basename(path) -> str: return split(path)[1]
 # "a/b.txt" -> "a"; "/a" -> "/"; "a" -> ""
-def dirname(path: str) -> str:
-    i = _last_slash(path)
-    if i < 0:
-        return ""
-    return path[:1] if i == 0 else path[:i]
+def dirname(path) -> str: return split(path)[0]
 
-# "a/b.tar.gz" -> ".gz"; "" when there is none. Leading dots belong to the name.
-def ext(path: str) -> str:
+# "a/b.tar.gz" -> ("a/b.tar", ".gz"). Leading dots belong to the name.
+def splitext(path) -> (str, str):
+    p = __path(path)
+    e = ext(p)
+    return (p.removesuffix(e), e)
+
+# "a/b.tar.gz" -> ".gz"; "" when there is none.
+def ext(path) -> str:
     name = basename(path)
     i = name.rfind(".")
     if i <= 0 or name[:i].strip(".") == "":
@@ -39,33 +97,140 @@ def ext(path: str) -> str:
     return name[i:]
 
 # "a/b.txt" -> "b"
-def stem(path: str) -> str: return basename(path).removesuffix(ext(path))
+def stem(path) -> str: return basename(path).removesuffix(ext(path))
+
+# ("C:", "/x") on Windows, ("", path) elsewhere.
+def splitdrive(path) -> (str, str):
+    p = __path(path)
+    n = _drive(p)
+    return (p[:n], p[n:])
+
+def normcase(path) -> str: return _seps(__path(path)).lower() if _host.windows else __path(path)
 
 # Resolves "." and ".." and doubled slashes in the text of the path.
-def normalize(path: str) -> str:
-    absolute = path.startswith("/")
+def normpath(path) -> str:
+    whole = _seps(__path(path))
+    p = whole[_drive(whole):]
+    # Two slashes, but not three, have a meaning of their own.
+    root = "" if not p.startswith("/") else ("//" if p.startswith("//") and not p.startswith("///") else "/")
     parts: list[str] = []
-    for part in path.split("/"):
+    for part in p.split("/"):
         if part == "" or part == ".":
             continue
         if part == "..":
             if len(parts) > 0 and parts[-1] != "..":
                 parts.pop()
                 continue
-            if absolute:
+            if root != "":
                 continue
         parts.append(part)
-    text = "/".join(parts)
-    if absolute:
-        return "/" + text
+    text = whole[:_drive(whole)] + root + "/".join(parts)
     return "." if text == "" else text
+alias normalize = normpath
 
-# ("a/b", ".txt")
-def splitext(path: str) -> (str, str):
-    e = ext(path)
-    return (path.removesuffix(e), e)
+def _cwd() -> str:
+    text = _host.cwd()
+    if text == "":
+        _host.fail("")
+    return text
 
-# ("a", "b.txt")
-def split(path: str) -> (str, str): return (dirname(path), basename(path))
+def abspath(path) -> str:
+    p = __path(path)
+    if isabs(p):
+        return normpath(p if _drive(p) > 0 or not _host.windows else _cwd()[:2] + p)
+    return normpath(_join(_cwd(), p))
 
-alias normpath = normalize
+# Follows links. Parts that do not exist stay as they are.
+def realpath(path) -> str: return _real(abspath(path) if __path(path) == "" else _join(_cwd(), __path(path)))
+def _real(path: str) -> str:
+    found = _host.realpath(path)
+    if found != "":
+        return found
+    head, tail = split(path)
+    if head == path or tail == "" and head == "":
+        return normpath(path)
+    return normpath(_join(_real(head), tail))
+
+# The way from the folder `start` to `path`.
+def relpath(path, start = ".") -> str:
+    p = __path(path)
+    if p == "":
+        raise ValueError("no path specified")
+    a = [x for x in abspath(start).split("/") if x != ""]
+    b = [x for x in abspath(p).split("/") if x != ""]
+    var same = 0
+    while same < len(a) and same < len(b) and normcase(a[same]) == normcase(b[same]):
+        same += 1
+    if _host.windows and same == 0:
+        raise ValueError("path is on another drive than start")
+    out = [".."] * (len(a) - same) + b[same:]
+    return "/".join(out) if len(out) > 0 else "."
+
+# The longest common start, character by character.
+def commonprefix(paths) -> str:
+    texts = [__path(p) for p in paths]
+    if len(texts) == 0:
+        return ""
+    a = min(texts)
+    b = max(texts)
+    var i = 0
+    while i < len(a) and i < len(b) and a[i] == b[i]:
+        i += 1
+    return a[:i]
+
+# The longest common folder.
+def commonpath(paths) -> str:
+    texts = [_seps(__path(p)) for p in paths]
+    if len(texts) == 0:
+        raise ValueError("commonpath() arg is an empty sequence")
+    absolute = isabs(texts[0])
+    var parts: list[str] = []
+    for i, text in enumerate(texts):
+        if isabs(text) != absolute:
+            raise ValueError("Can't mix absolute and relative paths")
+        own = [x for x in text.split("/") if x != "" and x != "."]
+        if i == 0:
+            parts = own
+        var same = 0
+        while same < len(parts) and same < len(own) and parts[same] == own[same]:
+            same += 1
+        parts = parts[:same]
+    return ("/" if texts[0].startswith("/") else "") + "/".join(parts)
+
+# "~/x" -> the x in the home of the user. "~name" stays.
+def expanduser(path) -> str:
+    p = __path(path)
+    if p != "~" and not p.startswith("~/") and not (_host.windows and p.startswith("~\\")):
+        return p
+    home = __env("USERPROFILE" if _host.windows else "HOME")
+    if home is none:
+        return p
+    short = _seps(home).rstrip("/")
+    all = short + p[1:]
+    return all if all != "" else "/"
+
+# $NAME and ${NAME}; unknown names stay.
+def expandvars(path) -> str:
+    p = __path(path)
+    var out = ""
+    var i = 0
+    while i < len(p):
+        if p[i] != "$":
+            out += p[i]
+            i += 1
+            continue
+        var end = i + 1
+        braces = p[end:end + 1] == "{"
+        if braces:
+            end = p.find("}", i)
+            if end < 0:
+                return out + p[i:]
+        else:
+            while end < len(p) and (p[end].isalnum() or p[end] == "_"):
+                end += 1
+        name = p[i + 2:end] if braces else p[i + 1:end]
+        if braces:
+            end += 1
+        out += __env(name) ?? p[i:end]
+        i = end
+    return out

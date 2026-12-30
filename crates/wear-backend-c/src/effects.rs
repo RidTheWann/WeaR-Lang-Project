@@ -494,7 +494,7 @@ pub fn builtin_flags(b: Builtin) -> u8 {
         ListPop | ListRemoveAt => R | P | W,
         ListPush | ListInsert | ListClear | ListExtend | ListReverse | ListSwap | ListReserve | DictRemove
         | DictClear | SetAdd | SetRemove | SetClear => R | W,
-        TimeNow | TimeMono | Sleep | ReadLine | ReadFile | WriteFile | FileExists | RemoveFile | MakeDir | ListDir
-        | Env | Entropy | Exit | Panic => W,
+        TimeNow | TimeMono | Sleep | ReadLine | ReadFile | WriteFile | ReadBytes | WriteBytes | FileExists
+        | RemoveFile | MakeDir | ListDir | FileError | Env | Entropy | Exit | Panic => W,
     }
 }

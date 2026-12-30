@@ -520,6 +520,21 @@ WR_INLINE wr_len wr_clamp(int64_t i, wr_len len) {
         return l; \
     }
 
+/* The same for list[u8]. */
+#define WR_LIST_BYTE_FNS(L) \
+    static L *L##_read_bytes(const wr_str *path) { /* NULL on failure */ \
+        wr_str *s = wr_load_file(path); \
+        if (!s) return NULL; \
+        L *l = L##_new(s->len); \
+        if (s->len) memcpy(l->data, s->data, (size_t)s->len); \
+        l->len = s->len; \
+        wr_str_free(s); \
+        return l; \
+    } \
+    static bool L##_write_bytes(const wr_str *path, const L *l, int64_t how) { \
+        return wr_store_file(path, (const char *)l->data, l->len, how); \
+    }
+
 /* --------------------------------------------------------- dicts and sets */
 
 /* Entries live in one array in insertion order; a removed entry has hash 0. The index is an open

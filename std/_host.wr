@@ -1,0 +1,116 @@
+# What the system offers, for the modules os, sys, shutil, subprocess and others. The calls give false,
+# "" or 0 when they fail; `failure()` tells why. Native: runtime/c/_host_native.c, JavaScript: runtime/js/_host.js.
+
+extern def failure() -> int:
+    c "wr_os_failure"
+    js "wear_host.failure"
+# 0 name of the system ("Browser" in a browser), 1 name of the computer, 2 release, 3 version, 4 processor
+extern def uname(part: int) -> str:
+    c "wr_os_uname"
+    js "wear_host.uname"
+# 0 nothing there, 1 file, 2 folder, 3 link (only without `follow`), 4 something else
+extern def kind(path: str, follow: bool) -> int:
+    c "wr_os_kind"
+    js "wear_host.kind"
+# mode ino dev nlink uid gid size atime mtime ctime
+extern def stat(path: str, follow: bool) -> str:
+    c "wr_os_stat"
+    js "wear_host.stat"
+extern def cwd() -> str:
+    c "wr_os_cwd"
+    js "wear_host.cwd"
+extern def chdir(path: str) -> bool:
+    c "wr_os_chdir"
+    js "wear_host.chdir"
+extern def mkdir(path: str, mode: int) -> bool:
+    c "wr_os_mkdir"
+    js "wear_host.mkdir"
+extern def rmdir(path: str) -> bool:
+    c "wr_os_rmdir"
+    js "wear_host.rmdir"
+extern def rename(src: str, dst: str, replace: bool) -> bool:
+    c "wr_os_rename"
+    js "wear_host.rename"
+# The contents only.
+extern def copy(src: str, dst: str) -> bool:
+    c "wr_os_copy"
+    js "wear_host.copy"
+extern def chmod(path: str, mode: int) -> bool:
+    c "wr_os_chmod"
+    js "wear_host.chmod"
+extern def utime(path: str, access: float, change: float) -> bool:
+    c "wr_os_utime"
+    js "wear_host.utime"
+extern def symlink(target: str, link: str, folder: bool) -> bool:
+    c "wr_os_symlink"
+    js "wear_host.symlink"
+extern def readlink(path: str) -> str:
+    c "wr_os_readlink"
+    js "wear_host.readlink"
+# The path must exist.
+extern def realpath(path: str) -> str:
+    c "wr_os_realpath"
+    js "wear_host.realpath"
+extern def access(path: str, mode: int) -> bool:
+    c "wr_os_access"
+    js "wear_host.access"
+# A new empty file that only its owner can read.
+extern def create(path: str) -> bool:
+    c "wr_os_create"
+    js "wear_host.create"
+# NAME=value with a NUL between two of them
+extern def environ() -> str:
+    c "wr_os_environ"
+    js "wear_host.environ"
+extern def setenv(name: str, value: str) -> bool:
+    c "wr_os_setenv"
+    js "wear_host.setenv"
+extern def unsetenv(name: str) -> bool:
+    c "wr_os_unsetenv"
+    js "wear_host.unsetenv"
+# columns << 16 | rows; 0 if the output is no terminal
+extern def terminal() -> int:
+    c "wr_os_terminal"
+    js "wear_host.terminal"
+extern def is_terminal(fd: int) -> bool:
+    c "wr_os_is_terminal"
+    js "wear_host.isTerminal"
+extern def pid() -> int:
+    c "wr_os_pid"
+    js "wear_host.pid"
+extern def cpus() -> int:
+    c "wr_os_cpus"
+    js "wear_host.cpus"
+extern def program() -> str:
+    c "wr_os_program"
+    js "wear_host.program"
+
+# Runs a program and waits for its end. `command` and `env` are texts with a NUL between them. The flags:
+const ENV = 1        # use `env`, not the environment of this program
+const INPUT = 2      # give it `input` to read
+const NO_INPUT = 4
+const OUT = 8        # keep its output for `run_text(0)`
+const NO_OUT = 16
+const ERR = 32       # keep its error output for `run_text(1)`
+const NO_ERR = 64
+const JOIN = 128     # error output goes where the output goes
+const SHELL = 256    # Windows: the text after the program is a command line already
+# The result is its status, or -n when signal n ended it, or one of these; the first and the last plus an errno.
+const NOT_STARTED = 1 << 40
+const TIMEOUT = 1 << 41
+const NO_FOLDER = 1 << 42
+extern def run(command: str, cwd: str, env: str, input: str, flags: int, timeout: float) -> int:
+    c "wr_os_run"
+    js "wear_host.run"
+extern def run_text(part: int) -> str:
+    c "wr_os_run_text"
+    js "wear_host.runText"
+
+windows = uname(0) == "Windows"
+
+# Makes the output of the program visible that is still in a buffer.
+def flush(): __sleep(0.0)
+
+# Raises what `failure()` tells about `path`.
+def fail(path: str): raise __os_error(failure(), path)
+def fail(path: str, path2: str): raise __os_error(failure(), path, path2)

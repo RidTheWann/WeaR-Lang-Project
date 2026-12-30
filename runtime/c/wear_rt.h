@@ -275,9 +275,14 @@ static void wr_write_f32(int fd, float v);
 static double wr_time_now(void);
 static double wr_time_mono(void);
 static void wr_sleep(double seconds);
-static wr_str *wr_read_line(void);                                 /* NULL at end of input */
+static wr_str *wr_read_line(bool keep);                            /* NULL at end of input; keep: with its \n */
 static wr_str *wr_read_file(const wr_str *path);                   /* NULL on failure */
-static bool wr_write_file(const wr_str *path, const wr_str *text, bool append);
+static bool wr_write_file(const wr_str *path, const wr_str *text, int64_t how);
+/* The bytes as they are, in a string that nobody else may see: release it with wr_str_free. */
+static wr_str *wr_load_file(const wr_str *path);
+/* how: 0 = new contents, 1 = append, 2 = the file must be new */
+static bool wr_store_file(const wr_str *path, const char *data, wr_len len, int64_t how);
+static int64_t wr_file_error(void);                                /* why the last of these calls failed */
 static bool wr_file_exists(const wr_str *path);
 static bool wr_remove_file(const wr_str *path);
 static bool wr_make_dir(const wr_str *path);                       /* true if it exists afterwards */

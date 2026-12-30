@@ -4,5 +4,5 @@ a/c/d /x .. .
 true fallback
 ['a.txt', 'b.txt', 'sub'] AAA true
 ['sub']
-cannot list directory 'no_such_dir'
-cannot remove file 'no/such'
+[Errno 2] No such file or directory: 'no_such_dir'
+[Errno 2] No such file or directory: 'no/such'
