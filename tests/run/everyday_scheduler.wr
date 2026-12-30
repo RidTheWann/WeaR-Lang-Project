@@ -1,0 +1,78 @@
+"""A priority scheduler with heapq and a dataclass."""
+import heapq
+import itertools
+from dataclasses import dataclass, field
+from typing import Callable, List, Optional
+
+
+@dataclass(order=True)
+class Task:
+    priority: int
+    order: int
+    name: str = field(compare=False)
+    duration: int = field(compare=False, default=1)
+    action: Optional[Callable[[], None]] = field(compare=False, default=None, repr=False)
+
+
+class Scheduler:
+    def __init__(self) -> None:
+        self._queue: List[Task] = []
+        self._counter = itertools.count()
+        self.clock = 0
+        self.finished: List[str] = []
+
+    def add(self, name: str, priority: int = 5, duration: int = 1, action: Optional[Callable[[], None]] = None) -> Task:
+        task = Task(priority, next(self._counter), name, duration, action)
+        heapq.heappush(self._queue, task)
+        return task
+
+    def cancel(self, name: str) -> bool:
+        for i, task in enumerate(self._queue):
+            if task.name == name:
+                del self._queue[i]
+                heapq.heapify(self._queue)
+                return True
+        return False
+
+    def run(self, limit: Optional[int] = None) -> None:
+        while self._queue:
+            if limit is not None and self.clock >= limit:
+                print(f"[{self.clock:03}] time limit reached, {len(self._queue)} left")
+                return
+            task = heapq.heappop(self._queue)
+            print(f"[{self.clock:03}] running {task.name} (priority {task.priority})")
+            if task.action:
+                task.action()
+            self.clock += task.duration
+            self.finished.append(task.name)
+
+    def __bool__(self) -> bool:
+        return bool(self._queue)
+
+    def __len__(self) -> int:
+        return len(self._queue)
+
+
+def main() -> None:
+    s = Scheduler()
+    s.add("write report", priority=3, duration=5)
+    s.add("answer mail", duration=2)
+    s.add("fire alarm", priority=0, action=lambda: print("      everybody out!"))
+    s.add("coffee", priority=3)
+    s.add("lunch", priority=4, duration=3, action=lambda: s.add("nap", priority=1))
+    s.add("useless meeting", 9, 60)
+    print("cancelled:", s.cancel("useless meeting"), s.cancel("holiday"))
+    first = s._queue[0]
+    print(first)
+    print(len(s), "tasks")
+    s.run(limit=8)
+    print("still busy" if s else "idle")
+    s.run()
+    print("still busy" if s else "idle")
+    print(s.finished)
+    a, b = Task(1, 1, "a"), Task(1, 2, "b")
+    print(a < b, a == b, a == Task(1, 1, "other"), max(a, b).name)
+
+
+if __name__ == "__main__":
+    main()

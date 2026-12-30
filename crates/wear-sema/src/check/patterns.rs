@@ -844,20 +844,22 @@ impl<'a> Checker<'a> {
                                 "a class pattern takes one name for the object",
                                 "pola kelas menerima satu nama untuk objeknya",
                             )
-                            .help(format!("write `{shown_path}(x)` and use `x.field`"), format!("tulis `{shown_path}(x)` lalu pakai `x.atribut`")),
+                            .help(
+                                format!("write the names of the fields: `case {shown_path}(field=x)`; only a `@dataclass` has an order"),
+                                format!("tulis nama atributnya: `kasus {shown_path}(atribut=x)`; hanya `@dataclass` yang punya urutan"),
+                            ),
                         );
                         return self.bad_pattern(p, binds);
                     }
                 };
-                let always = self.is_class(target) && self.upcast_path(ty, target).is_some();
-                if !always && (!self.is_class(target) || self.upcast_path(target, ty).is_none()) {
+                let Some(always) = self.can_be(ty, target) else {
                     self.err(
                         span,
                         format!("a `{shown}` is never a `{shown_path}`"),
                         format!("`{shown}` tidak pernah berupa `{shown_path}`"),
                     );
                     return self.bad_pattern(p, binds);
-                }
+                };
                 if let Some(parts) = parts {
                     let v = if self.t.shallow(ty) == self.t.shallow(target) { v } else { TExpr::new(if always { TK::Upcast(v.boxed()) } else { TK::Downcast(v.boxed()) }, target, span) };
                     let is_class = match &v.kind {
@@ -868,7 +870,7 @@ impl<'a> Checker<'a> {
                     let whole = pats.iter().all(|p| matches!(p, Pat::Any));
                     let pat = match (whole, always) {
                         (true, true) => Pat::Any,
-                        (true, false) => Pat::Con(Con::Literal(self.show(target)), vec![]),
+                        (true, false) => self.class_pat(ty, target),
                         // Two such cases are not compared.
                         (false, _) => Pat::Con(Con::Literal(format!("{span:?}")), vec![]),
                     };
@@ -884,8 +886,7 @@ impl<'a> Checker<'a> {
                     binds.push((n.clone(), TExpr::new(TK::Downcast(v.clone().boxed()), target, n.span)));
                 }
                 let test = TExpr::new(TK::IsInstance(v.boxed(), target), BOOL, span);
-                let key = self.show(target);
-                (test, Pat::Con(Con::Literal(key), vec![]))
+                (test, self.class_pat(ty, target))
             }
             Some((d, TypeKind::Struct)) if self.d.lookup_path(module, path).is_some_and(|e| e.ty == Some(d) || e.alias.is_some()) => {
                 match self.object_pattern(&shown_path, args.unwrap_or(&[]), v, ty, span, binds) {
@@ -903,6 +904,39 @@ impl<'a> Checker<'a> {
                 self.bad_pattern(p, binds)
             }
         }
+    }
+
+    /// None: a `ty` is never a `target`. True: it always is.
+    fn can_be(&mut self, ty: Ty, target: Ty) -> Option<bool> {
+        if self.t.shallow(ty) == self.t.shallow(target) || (self.is_class(target) && self.upcast_path(ty, target).is_some()) {
+            return Some(true);
+        }
+        (self.is_class(target) && self.upcast_path(target, ty).is_some()).then_some(false)
+    }
+
+    /// The classes of all objects that a `d` can be, if `d` itself has none: it is abstract, or stands for `A | B`.
+    pub(super) fn leaves(&self, d: DeclId) -> Option<Vec<DeclId>> {
+        let none = |d: DeclId| self.d.ty(d).name.contains('|') || self.missing_method(d).is_some();
+        if !none(d) || !self.d.ty(d).generics.is_empty() {
+            return None;
+        }
+        let (mut out, mut todo) = (vec![], vec![d]);
+        while let Some(c) = todo.pop() {
+            if !none(c) {
+                out.push(c);
+            }
+            todo.extend(self.d.ty(c).children.iter().rev());
+        }
+        Some(out)
+    }
+
+    /// What a test for the class `target` covers.
+    fn class_pat(&mut self, ty: Ty, target: Ty) -> Pat {
+        let (TyK::Nom(d, _), TyK::Nom(t, _)) = (self.t.get(ty), self.t.get(target)) else { return Pat::Any };
+        let Some(leaves) = self.leaves(d) else { return Pat::Con(Con::Literal(self.show(target)), vec![]) };
+        let below = |c: DeclId| std::iter::successors(Some(c), |c| self.d.ty(*c).base_decl).any(|c| c == t);
+        let mut all: Vec<Pat> = (0..leaves.len()).filter(|i| below(leaves[*i])).map(|i| Pat::Con(Con::Index(i), vec![])).collect();
+        if all.len() == 1 { all.remove(0) } else { Pat::Or(all) }
     }
 
     // --------------------------------------------- missing and useless cases
@@ -932,6 +966,7 @@ impl<'a> Checker<'a> {
             TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct && self.long_tuple(ty).is_none() => {
                 Some(vec![self.fields(ty).into_iter().map(|f| f.1).collect()])
             }
+            TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Class => Some(vec![vec![]; self.leaves(d)?.len()]),
             _ => None,
         }
     }
@@ -1087,6 +1122,10 @@ impl<'a> Checker<'a> {
             TyK::List(_) => format!("[{}]", args.join(", ")),
             TyK::Optional(_) if i == 0 => "none".into(),
             TyK::Optional(_) => if args[0] == "_" { "x".into() } else { args[0].clone() },
+            TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Class => {
+                let c = self.leaves(d).map_or(d, |l| l[i]);
+                format!("{}()", self.d.ty(c).name)
+            }
             TyK::Nom(d, _) => {
                 let name = self.d.ty(d).variants.get(i).map_or(&self.d.ty(d).name, |v| &v.name.name);
                 if args.iter().all(|a| a == "_") { name.to_string() } else { format!("{name}({})", args.join(", ")) }

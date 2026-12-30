@@ -1,10 +1,12 @@
-from typing import NamedTuple, Protocol
+from abc import ABC, abstractmethod
+from typing import NamedTuple
 
 class Pt(NamedTuple):
     x: int
     y: int
 
-class Handler(Protocol):
+class Handler(ABC):
+    @abstractmethod
     def handle(self, e: int) -> str: ...
 
 class Plain:

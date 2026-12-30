@@ -49,9 +49,10 @@ impl Parser<'_> {
                     format!("there is no `**{name}`: the names of all arguments are fixed when the program is compiled"),
                     format!("tidak ada `**{name}`: nama semua argumen sudah tetap saat program dikompilasi"),
                 );
+                let f = b.0.checked_sub(1).and_then(|i| self.toks[i].word()).map_or("f".to_string(), |w| w.to_string());
                 self.help(
-                    format!("list the options as parameters with default values, or take a dict: `{name}: dict[str, int]`"),
-                    format!("tulis pilihannya sebagai parameter dengan nilai bawaan, atau terima dict: `{name}: dict[str, int]`"),
+                    format!("write every option with its default value, for example `def {f}(size=1, color=\"red\")`, or take a dict: `{name}: dict[str, int]`"),
+                    format!("tulis setiap pilihan dengan nilai bawaannya, misalnya `fungsi {f}(ukuran=1, warna=\"merah\")`, atau terima dict: `{name}: dict[str, int]`"),
                 );
                 return Err(Reported);
             }
@@ -244,7 +245,13 @@ impl Parser<'_> {
             return Err(Reported);
         }
         let failed = header.is_err() && !self.at(Op::Colon) && !self.at(Op::LBrace);
+        // `throw(1)` calls the parameter `throw`.
+        let params = header.iter().flat_map(|h| &h.2).map(|p| p.name.name.clone());
+        let callable: Vec<_> = params.filter(|n| self.defs.insert(n.clone())).collect();
         let body = if failed { Err(Reported) } else { self.block(def) };
+        for n in &callable {
+            self.defs.remove(n);
+        }
         let nl = self.nl;
         self.restore(place);
         self.nl = nl;
@@ -442,7 +449,7 @@ impl Parser<'_> {
             self.error(n.span, format!("the field `{}` is defined twice", n.name), format!("field `{}` didefinisikan dua kali", n.name));
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
-        Ok(ClassDef { name, generics, is_struct, base, fields, consts, methods, decorators, doc, span: self.span_from(at) })
+        Ok(ClassDef { name, generics, is_struct, base, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
     /// `namedtuple("Point", "x y")` or `namedtuple("Point", ["x", "y"], defaults=[0])`. The types of the
@@ -509,6 +516,7 @@ impl Parser<'_> {
             generics,
             is_struct: false,
             base: Some(base),
+            protocol: false,
             fields,
             consts: vec![],
             methods: vec![],
@@ -594,16 +602,23 @@ impl Parser<'_> {
                     TypeExprKind::Name { path, .. } => path.last().map(|n| n.name.clone()),
                     _ => None,
                 };
-                if let (Some("Enum"), Some(value @ ("str" | "int"))) = (last(&ty).as_deref(), base.as_ref().and_then(last).as_deref()) {
+                let of = base.as_ref().and_then(last).and_then(|n| match &*n {
+                    "str" | "teks" | "string" => Some("str"),
+                    "int" | "bulat" => Some("int"),
+                    _ => None,
+                });
+                if let (Some("Enum"), Some(value)) = (last(&ty).as_deref(), of) {
                     let both = Ident { name: format!("{value} Enum").into(), span: ty.span };
                     base = None;
                     ty.kind = TypeExprKind::Name { path: vec![both], args: vec![] };
                 }
                 if base.is_some() {
                     self.error(ty.span, "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
+                    let other = last(&ty).unwrap_or_else(|| "Other".into());
+                    let field = other.to_lowercase();
                     self.help(
-                        "keep an object of the other class in a field and call its methods",
-                        "simpan objek kelas lainnya di sebuah atribut dan panggil metodenya",
+                        format!("keep the other one in a field: write `self.{field} = {other}()` in `__init__` and call `self.{field}.method()`"),
+                        format!("simpan yang lain di sebuah atribut: tulis `self.{field} = {other}()` di `__init__` dan panggil `self.{field}.metode()`"),
                     );
                     return Err(Reported);
                 }

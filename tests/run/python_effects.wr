@@ -1,0 +1,86 @@
+def g(x): print(x)
+g(1) if 3 > 2 else None
+[g(i) for i in range(2)]
+g(5) if 1 > 2 else g(6)
+print("x") if True else print("y")
+
+def make():
+    class Point:
+        def __init__(self, x): self.x = x
+        def twice(self): return self.x * 2
+    p = Point(4)
+    return p.twice()
+print(make())
+def test():
+    class Stack:
+        def __init__(self): self.items = []
+        def push(self, x): self.items.append(x)
+    class Sub(Stack):
+        def size(self): return len(self.items)
+    s = Sub(); s.push(1); return s.size()
+print(test())
+
+def roll():
+    import math
+    from collections import deque
+    d = deque([1, 2])
+    return math.sqrt(16) + len(d)
+print(roll())
+def ff(s):
+    import re
+    return re.findall(r"\d+", s)
+print(ff("a1b22"))
+
+def counter():
+    counter.count += 1
+    return counter.count
+counter.count = 0
+counter(); counter()
+print(counter.count)
+import functools
+def count_calls(func):
+    @functools.wraps(func)
+    def wrapper(*args):
+        wrapper.num_calls += 1
+        print(f"Call {wrapper.num_calls} of {func.__name__}")
+        return func(*args)
+    wrapper.num_calls = 0
+    return wrapper
+@count_calls
+def say(x): print(x)
+say(1); say(2)
+
+def fib(n):
+    if n in fib.memo: return fib.memo[n]
+    r = n if n < 2 else fib(n - 1) + fib(n - 2)
+    fib.memo[n] = r
+    return r
+fib.memo = {}
+print(fib(50), len(fib.memo))
+
+base = {"z": 0}
+print(dict(a=1, b=2), dict(base, c=3), dict([("a", 1)], b=2), dict(), dict(x=[1], y=[2]))
+base.update(q=5, r=6); print(base)
+class P:
+    def __init__(self): self.opts = dict(width=5)
+print(P().opts)
+
+class Matrix:
+    def __init__(self, rows):
+        self.rows = rows
+        self.n = len(rows); self.m = len(rows[0])
+    @classmethod
+    def identity(cls, n): return cls([[1 if i == j else 0 for j in range(n)] for i in range(n)])
+    def __matmul__(self, o):
+        return Matrix([[sum(a * b for a, b in zip(r, c)) for c in zip(*o.rows)] for r in self.rows])
+    def __getitem__(self, key):
+        i, j = key
+        return self.rows[i][j]
+    def __setitem__(self, key, v):
+        i, j = key
+        self.rows[i][j] = v
+    def __str__(self): return "\n".join(" ".join(map(str, r)) for r in self.rows)
+    def __len__(self): return self.n
+    def T(self): return Matrix([list(c) for c in zip(*self.rows)])
+a = Matrix([[1, 2], [3, 4]])
+print(a @ Matrix.identity(2)); print(a.T()); a[0, 1] = 9; print(a[0, 1], len(a))

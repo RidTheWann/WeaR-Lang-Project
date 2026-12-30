@@ -89,7 +89,7 @@ impl<'a> Checker<'a> {
     pub fn call(&mut self, e: &'a Expr, callee: &'a Expr, args: &'a [ast::Arg], want: Option<Ty>) -> TExpr {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
-                Res::Entry(en) => en.builtin == Some(Bi::IsInstance) && args.len() == 2,
+                Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2,
                 Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__has_method" | "__is_object"),
                 _ => false,
             };
@@ -274,6 +274,13 @@ impl<'a> Checker<'a> {
                 }
                 let on_self = matches!(&obj.kind, ExprKind::Name(n) if &**n == "self");
                 let struct_init = on_self && self.cxr().init.as_ref().is_some_and(|i| i.struct_fields.is_some());
+                if on_self && !struct_init && self.is_own_method(&name.name) {
+                    let me = self.this_in_init(obj.span);
+                    let gives = self.self_call(None, &name.name, obj.span);
+                    let r = self.method_call(me, &name.name, name.span, args, want, span);
+                    self.flow().fields.extend(gives);
+                    return r;
+                }
                 let o = self.value(obj, None);
                 if &*name.name == "format" && self.kind(o.ty) == TyK::Str {
                     if let TK::Str(s) = &o.kind {
@@ -609,6 +616,27 @@ impl<'a> Checker<'a> {
         slots
     }
 
+    /// A library function whose last parameter is `__named: dict[str, T]` takes any `name=value`:
+    /// those of other names become that dict.
+    fn pack_named(&mut self, params: &'a [ast::Param], m: ModId, env: &[(Name, Ty)], args: &mut Vec<CallArg<'a>>, span: Span) {
+        let Some(last) = params.last().filter(|p| &*p.name.name == "__named") else { return };
+        let Some(ty) = last.ty.as_ref().map(|t| self.lower_type_in(t, m, env)) else { return };
+        let TyK::Dict(_, item) = self.t.get(ty) else { return };
+        let fixed = |a: &CallArg| a.name.is_none_or(|n| params.iter().any(|p| p.name.name == n.name));
+        let (known, extra): (Vec<_>, Vec<_>) = std::mem::take(args).into_iter().partition(fixed);
+        *args = known;
+        let mut items: Vec<(TExpr, TExpr)> = vec![];
+        for a in &extra {
+            let Some(n) = a.name else { continue };
+            let x = self.av(&a.value, Some(item));
+            let x = self.coerce(x, item, &Why::Value);
+            items.push((TExpr::new(TK::Str(n.name.clone()), STR, n.span), x));
+        }
+        if !items.is_empty() {
+            args.push(CallArg { name: Some(&last.name), value: Av::T(TExpr::new(TK::DictLit(items), ty, span)) });
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn assign_args(
         &mut self,
@@ -738,6 +766,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `def __init__(self, body): self.body = body`: when the field holds objects of a base class, so
+    /// does a list that is written as the argument.
+    fn stored_param(&mut self, def: &'a ast::FuncDef, owner: Ty, p: &'a ast::Param) -> Option<Ty> {
+        if &*def.name.name != "__init__" || p.star {
+            return None;
+        }
+        let field = def.body.iter().find_map(|s| match &s.kind {
+            ast::StmtKind::Assign { targets, value: Expr { kind: ExprKind::Name(v), .. } } if *v == p.name.name => targets.iter().find_map(|t| match &t.kind {
+                ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(o) if &**o == "self") => Some(&name.name),
+                _ => None,
+            }),
+            _ => None,
+        })?;
+        let ty = self.field(owner, field)?.1;
+        let inner = match self.t.get(ty) {
+            TyK::List(t) | TyK::Set(t) | TyK::Dict(_, t) => t,
+            _ => return None,
+        };
+        self.is_class(inner).then_some(ty)
+    }
+
     /// Checks the arguments of a call against the parameters of `f`.
     fn bind(
         &mut self,
@@ -782,6 +831,9 @@ impl<'a> Checker<'a> {
         full.extend(env.iter().cloned());
         let sig = self.signature(f);
         let mut first = vec![];
+        if is_std {
+            self.pack_named(params, module, &full, &mut args, span);
+        }
         let at = (!is_std).then_some(def.name.span);
         let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at)?;
         let mut types: Vec<Option<Ty>> = vec![];
@@ -806,7 +858,10 @@ impl<'a> Checker<'a> {
                 Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) if types[p].is_none() && self.takes_all(f, owner) => {
                     self.list_comp(elt, clauses, None, *span)
                 }
-                _ => self.av(&a.value, types[p]),
+                _ => {
+                    let want = types[p].or_else(|| self.stored_param(def, owner?, &params[p]));
+                    self.av(&a.value, want)
+                }
             };
             let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
             let x = match &params[p].default {
@@ -1099,7 +1154,7 @@ impl<'a> Checker<'a> {
         if let "__enter" | "__exit" = name {
             return self.with_method(o, ty, name, args, span);
         }
-        if matches!(name, "_replace" | "_asdict") && self.is_named_tuple(ty) {
+        if matches!(name, "_replace" | "_asdict") && self.is_named_tuple(ty) && self.find_method(ty, name, None).is_none() {
             let mut all = vec![CallArg { name: None, value: Av::T(o) }];
             all.extend(args);
             return if name == "_replace" { self.data_replace(name, all, span) } else { self.data_dict(name, all, span) };
@@ -1435,9 +1490,11 @@ impl<'a> Checker<'a> {
         };
         let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), base);
         if &*name.name != "__init__" {
-            if self.cxr().init.is_some() {
-                self.self_escapes(span);
-            }
+            let from = match self.t.get(base) {
+                TyK::Nom(d, _) => Some(d),
+                _ => None,
+            };
+            let gives = self.self_call(from, &name.name, span);
             let found = self.method_for(base, &name.name, &args);
             let Some((f, owner)) = found.filter(|m| !self.is_implied(m.0)) else {
                 self.check_only(&args);
@@ -1450,6 +1507,7 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             };
             let r = self.call_fn(f, Some(owner), Some(me), &[], args, want, span);
+            self.flow().fields.extend(gives);
             return Self::devirtualize(r);
         }
         if self.cxr().init.is_none() {
@@ -1470,7 +1528,12 @@ impl<'a> Checker<'a> {
                 let i = self.instantiate(f, Some(owner), b.env, params, span);
                 self.flow().fields.extend(0..count);
                 if self.insts[i.ix()].leaks_self {
-                    self.self_escapes(span);
+                    let from = match self.t.get(base) {
+                        TyK::Nom(d, _) => Some(d),
+                        _ => None,
+                    };
+                    let gives = self.self_call(from, "__init__", span);
+                    self.flow().fields.extend(gives);
                 }
                 let mut args = b.args;
                 args.insert(0, self.upcast_to(me, owner));
@@ -1771,6 +1834,14 @@ impl<'a> Checker<'a> {
                 return self.prelude_call("__int_base", vec![text, base], span);
             }
         }
+        if b == Bi::Str && args.len() > 1 && args.iter().skip(1).all(|a| a.name.is_none_or(|n| matches!(&*n.name, "encoding" | "errors"))) {
+            // `str(data, "utf-8")`
+            let data = self.av(&args[0].value, None);
+            if self.find_method(data.ty, "decode", Some(args.len() - 1)).is_some() {
+                return self.method_call(data, "decode", span, args.split_off(1), want, span);
+            }
+            args[0].value = Av::T(data);
+        }
         let (params, sig): (&[(&str, bool)], String) = match b {
             Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], format!("{name}(x)")),
             Bi::Range => {
@@ -1797,9 +1868,9 @@ impl<'a> Checker<'a> {
             }
             Bi::Args => (&[], format!("{name}() -> list[str]")),
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
-            Bi::Panic => (&[("message", false)], format!("{name}(message: str)")),
+            Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.
@@ -1848,6 +1919,10 @@ impl<'a> Checker<'a> {
                 let x = self.require_value(x);
                 let x = self.to_str(x);
                 builtin(Builtin::Panic, vec![x], NEVER, span)
+            }
+            Bi::Stop(kind) => {
+                let x = arg.map_or(TExpr::error(span), |a| self.av(&a, Some(STR)));
+                TExpr::new(TK::Stop(kind, x.boxed()), NEVER, span)
             }
             _ => {
                 let hint = match b {

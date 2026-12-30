@@ -27,7 +27,7 @@ pub fn doc(opts: &Opts) -> Result<i32, i32> {
     Ok(0)
 }
 
-const TYPES: [&str; 8] = ["str", "list", "dict", "set", "int", "float", "Error", "File"];
+const TYPES: [&str; 10] = ["str", "bytes", "bytearray", "list", "dict", "set", "int", "float", "Error", "File"];
 
 fn overview() -> String {
     let modules: Vec<String> = std_module_names().map(|m| m.replace('/', ".")).collect();
@@ -73,7 +73,7 @@ fn type_methods(name: &str) -> Option<String> {
     for line in source.lines() {
         if !line.starts_with([' ', '#']) && !line.is_empty() {
             let mut words = line.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
-            inside = matches!(words.next(), Some("extend" | "class")) && words.next() == Some(name);
+            inside = matches!(words.next(), Some("extend" | "class" | "struct")) && words.next() == Some(name);
         }
         if inside {
             block.push_str(line);
@@ -171,8 +171,12 @@ mod tests {
         for t in TYPES {
             assert!(type_methods(t).is_some(), "{t}");
         }
-        for m in std_module_names().filter(|m| *m != "typing") {
-            assert!(!entries(std_source(m).unwrap()).is_empty(), "{m}");
+        // These only make an import work, a comment says so.
+        let import_only = ["abc", "collections/abc", "dataclasses", "enum", "typing", "urllib"];
+        for m in std_module_names() {
+            let source = std_source(m).unwrap();
+            assert_eq!(entries(source).is_empty(), import_only.contains(&m), "{m}");
+            assert!(!import_only.contains(&m) || !intro(source).is_empty(), "{m}");
         }
     }
 }

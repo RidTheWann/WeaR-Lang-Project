@@ -108,6 +108,7 @@ impl Parser<'_> {
             }
             Kw::Const | Kw::Var => word || (call && self.pair(self.pos + 1).is_some_and(|c| self.toks[c + 1].is(Op::Eq))),
             Kw::From => word && self.import_follows(self.pos + 1),
+            Kw::Raise if alone => self.in_handler && !defined,
             Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !(call && defined),
             Kw::Try => same_line && (next.is(Op::Colon) || next.is(Op::LBrace)),
             _ => false,
@@ -1566,7 +1567,7 @@ pub(super) fn special_dict(ty: &mut TypeExpr, value: Option<&Expr>) {
         _ => return,
     };
     let TypeExprKind::Name { path: old, args } = &mut ty.kind else { return };
-    if args.len() != 2 || !matches!(&*old[old.len() - 1].name, "dict" | "Dict" | "Mapping" | "MutableMapping") {
+    if args.len() != 2 || !matches!(&*old[old.len() - 1].name, "dict" | "kamus" | "Dict" | "Mapping" | "MutableMapping") {
         return;
     }
     match &*last {

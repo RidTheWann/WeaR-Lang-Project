@@ -1,0 +1,169 @@
+"""A tiny stack based virtual machine with an assembler."""
+
+
+class VMError(Exception):
+    pass
+
+
+class VirtualMachine:
+    def __init__(self, code, trace=False):
+        self.code = code
+        self.stack = []
+        self.call_stack = []
+        self.memory = [0] * 16
+        self.ip = 0
+        self.output = []
+        self.trace = trace
+        self.binary = {
+            "ADD": lambda a, b: a + b,
+            "SUB": lambda a, b: a - b,
+            "MUL": lambda a, b: a * b,
+            "DIV": lambda a, b: a // b,
+            "MOD": lambda a, b: a % b,
+            "LT": lambda a, b: int(a < b),
+            "EQ": lambda a, b: int(a == b),
+        }
+
+    def pop(self):
+        if not self.stack:
+            raise VMError(f"stack underflow at {self.ip - 1}")
+        return self.stack.pop()
+
+    def op_push(self, arg):
+        self.stack.append(arg)
+
+    def op_pop(self, arg):
+        self.pop()
+
+    def op_dup(self, arg):
+        self.stack.append(self.stack[-1])
+
+    def op_swap(self, arg):
+        self.stack[-1], self.stack[-2] = self.stack[-2], self.stack[-1]
+
+    def op_print(self, arg):
+        self.output.append(str(self.pop()))
+
+    def op_jmp(self, arg):
+        self.ip = arg
+
+    def op_jz(self, arg):
+        if self.pop() == 0:
+            self.ip = arg
+
+    def op_load(self, arg):
+        self.stack.append(self.memory[arg])
+
+    def op_store(self, arg):
+        self.memory[arg] = self.pop()
+
+    def op_call(self, arg):
+        self.call_stack.append(self.ip)
+        self.ip = arg
+
+    def op_ret(self, arg):
+        self.ip = self.call_stack.pop()
+
+    def run(self, max_steps=10000):
+        instructions = {
+            "PUSH": self.op_push,
+            "POP": self.op_pop,
+            "DUP": self.op_dup,
+            "SWAP": self.op_swap,
+            "PRINT": self.op_print,
+            "JMP": self.op_jmp,
+            "JZ": self.op_jz,
+            "LOAD": self.op_load,
+            "STORE": self.op_store,
+            "CALL": self.op_call,
+            "RET": self.op_ret,
+        }
+        steps = 0
+        while self.ip < len(self.code):
+            steps += 1
+            if steps > max_steps:
+                raise VMError("too many steps")
+            op, arg = self.code[self.ip]
+            self.ip += 1
+            if op == "HALT":
+                break
+            if self.trace:
+                print(f"{self.ip - 1:3} {op:<6}{str(arg) if arg else '':<4}{self.stack}")
+            if op in self.binary:
+                b, a = self.pop(), self.pop()
+                self.stack.append(self.binary[op](a, b))
+            elif op in instructions:
+                instructions[op](arg)
+            else:
+                raise VMError(f"unknown instruction {op}")
+        return " ".join(self.output)
+
+
+def assemble(source):
+    labels = {}
+    lines = []
+    for line in source.splitlines():
+        line = line.split(";")[0].strip()
+        if not line:
+            continue
+        if line.endswith(":"):
+            labels[line[:-1]] = len(lines)
+        else:
+            lines.append(line.split())
+    code = []
+    for parts in lines:
+        op = parts[0].upper()
+        arg = 0
+        if len(parts) == 2:
+            arg = labels[parts[1]] if parts[1] in labels else int(parts[1])
+        code.append((op, arg))
+    return code
+
+
+factorial = """
+    push 6
+    store 0        ; n
+    push 1
+    store 1        ; result
+loop:
+    load 0
+    jz end
+    load 1
+    load 0
+    mul
+    store 1
+    load 0
+    push 1
+    sub
+    store 0
+    jmp loop
+end:
+    load 1
+    print
+"""
+print(VirtualMachine(assemble(factorial)).run())
+squares = """
+push 1
+next: 
+dup
+call square
+print
+push 1
+add
+dup
+push 6
+eq
+jz next
+halt
+square:
+dup
+mul
+ret
+"""
+print(VirtualMachine(assemble(squares)).run())
+print(VirtualMachine(assemble("push 2\npush 3\nadd\npush 4\nmul\nprint"), trace=True).run())
+for bad in ["add", "push 1\nfly", "again:\njmp again"]:
+    try:
+        VirtualMachine(assemble(bad)).run(max_steps=100)
+    except VMError as e:
+        print("VMError:", e)

@@ -307,6 +307,7 @@ pub enum ExprKind {
     /// zero, saturates at the limits and maps NaN to 0. Int to narrower int wraps.
     Cast(Box<Expr>),
     /// Subclass to base class (no-op). Also `Optional[Sub]` to `Optional[Base]`.
+    /// Also of the object that a function returns.
     Upcast(Box<Expr>),
     /// Base class to subclass; sema already proved it with an `IsInstance` test.
     Downcast(Box<Expr>),
@@ -579,7 +580,7 @@ pub enum Builtin {
     Args,
     /// (s) -> s?
     Env,
-    /// () -> i: 32 random bits from the system
+    /// () -> i: 32 random bits from the system, fit for secrets; -1 if it has no source of them
     Entropy,
     /// (i code): flushes and ends the process
     Exit,

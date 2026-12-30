@@ -1,6 +1,7 @@
 //! Declaration tables: every function, type, alias, extern and global of the program, and the
 //! scope of each module.
 
+use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
 use crate::modules::{Loaded, ModId, PRELUDE};
 use crate::scan::{self, Name};
@@ -40,6 +41,9 @@ pub enum Bi {
     Exit,
     Panic,
     IsInstance,
+    /// Library: stops the program or raises the error.
+    Stop(Stop),
+    HasAttr,
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
@@ -71,6 +75,9 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("exit", Bi::Exit),
     ("panic", Bi::Panic),
     ("isinstance", Bi::IsInstance),
+    ("__stop_key", Bi::Stop(Stop::Key)),
+    ("__stop_index", Bi::Stop(Stop::Index)),
+    (crate::reflect::HAS, Bi::HasAttr),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
     ("__astuple", Bi::DataTuple),
@@ -84,11 +91,30 @@ pub struct Entry {
     pub ty: Option<DeclId>,
     pub alias: Option<AliasId>,
     pub module: Option<ModId>,
+    /// `import a.b` makes `a` a package that has `b`.
+    pub package: Option<Rc<HashMap<Name, Entry>>>,
     pub ext: Option<ExtId>,
     pub builtin: Option<Bi>,
 }
 
 impl Entry {
+    /// The module that `import a.b.c` names by the parts `path`.
+    fn place(&mut self, path: &[Ident], m: ModId) {
+        match path {
+            [] => self.module = Some(m),
+            [first, rest @ ..] => {
+                let parts = Rc::make_mut(self.package.get_or_insert_with(Default::default));
+                parts.entry(first.name.clone()).or_default().place(rest, m);
+            }
+        }
+    }
+
+    /// `name` of the module or package this is.
+    pub fn member(&self, d: &Decls, name: &str) -> Option<Entry> {
+        let part = self.package.as_ref().and_then(|p| p.get(name));
+        part.or_else(|| d.scopes[self.module?.0 as usize].get(name)).cloned()
+    }
+
     fn merge(&mut self, o: &Entry) {
         self.var = o.var.or(self.var);
         let callable = !o.funcs.is_empty() || o.ty.is_some() || o.ext.is_some() || o.builtin.is_some();
@@ -100,6 +126,7 @@ impl Entry {
         }
         self.alias = o.alias.or(self.alias);
         self.module = o.module.or(self.module);
+        self.package = o.package.clone().or(self.package.take());
     }
     pub fn is_callable(&self) -> bool {
         !self.funcs.is_empty() || self.ty.is_some() || self.ext.is_some() || self.builtin.is_some()
@@ -446,10 +473,10 @@ impl<'a> Collector<'a, '_> {
                 if let Some(name) = name {
                     scope.entry(name.name.clone()).or_default().module = Some(m);
                 }
-                // `import a.b` makes `a.b.f` possible too.
-                if let (None, [_, _, ..]) = (alias, &path[..]) {
-                    let whole = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-                    scope.entry(whole.into()).or_default().module = Some(m);
+                if let ([first, rest @ ..], None) = (&path[..], alias) {
+                    let e = scope.entry(first.name.clone()).or_default();
+                    e.place(rest, m);
+                    e.module = e.module.or(self.l.parents.get(&at).copied());
                 }
             }
             Import::File { .. } => {
@@ -467,6 +494,7 @@ impl<'a> Collector<'a, '_> {
                         ty: e.ty.filter(|t| self.d.types[t.0 as usize].module == m),
                         alias: e.alias.filter(|a| self.d.aliases[a.ix()].module == m),
                         module: None,
+                        package: None,
                         ext: e.ext.filter(|x| self.d.externs[x.ix()].module == m),
                         builtin: None,
                     };
@@ -657,7 +685,7 @@ impl<'a> Collector<'a, '_> {
                 || self.attrs.is_assigned(&c.name.name, &f.name.name)
                 || !f.default.as_ref().is_some_and(is_literal);
             if let Some(value) = f.default.as_ref().filter(|_| class_var.is_some() || (may && self.attrs.is_shared(&c.name.name, &f.name.name))) {
-                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref() };
+                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)) };
                 shared.push((&f.name, ty, value, !self.attrs.is_assigned(&c.name.name, &f.name.name)));
                 continue;
             }
@@ -665,7 +693,7 @@ impl<'a> Collector<'a, '_> {
                 self.diags.push(dup(&f.name.name, ("field", "atribut"), f.name.span, first.span));
                 continue;
             }
-            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref(), default: f.default.as_ref(), span: f.name.span });
+            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)), default: f.default.as_ref(), span: f.name.span });
         }
         let mut consts = vec![];
         let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));
@@ -852,6 +880,38 @@ impl<'a> Collector<'a, '_> {
                 }
             }
         }
+        // `self.reset()` in `__init__` introduces the fields that `reset` assigns.
+        for &i in &ids {
+            let d = DeclId(i as u32);
+            if self.d.types[i].kind != TypeKind::Class {
+                continue;
+            }
+            let mut seen: Vec<FnId> = vec![];
+            let mut open: Vec<(DeclId, Name)> = vec![(d, "__init__".into())];
+            while let Some((from, name)) = open.pop() {
+                let Some((owner, fs)) = self.d.find_method(from, &name).map(|(o, fs)| (o, fs.to_vec())) else { continue };
+                for f in fs {
+                    if seen.contains(&f) || self.d.fns[f.ix()].is_std {
+                        continue;
+                    }
+                    seen.push(f);
+                    let def = self.d.fns[f.ix()].def;
+                    let mut found = vec![];
+                    if &*name != "__init__" {
+                        scan::init_fields(&def.body, &mut found);
+                    }
+                    for (name, span, ty) in found {
+                        if !self.d.has_field(owner, &name) && self.d.find_method(owner, &setter_name(&name)).is_none() {
+                            self.d.types[owner.0 as usize].fields.push(FieldDecl { name, ty, default: None, span });
+                        }
+                    }
+                    let mut calls = vec![];
+                    scan::self_calls(&def.body, &mut calls);
+                    let base = self.d.ty(owner).base_decl;
+                    open.extend(calls.into_iter().filter_map(|(n, above)| Some((if above { base? } else { d }, n))));
+                }
+            }
+        }
         for &i in &ids {
             let Some(base) = self.d.types[i].base_decl else { continue };
             let all = std::mem::take(&mut self.d.types[i].fields);
@@ -954,7 +1014,7 @@ impl<'a> Decls<'a> {
                             own.builtin = p.builtin;
                         }
                     }
-                    None => e = Some(Entry { var: None, module: None, ..p.clone() }),
+                    None => e = Some(Entry { var: None, module: None, package: None, ..p.clone() }),
                 }
             }
         }
@@ -967,15 +1027,9 @@ impl<'a> Decls<'a> {
     }
 
     pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {
-        let whole = |n: usize| path[..n].iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-        let (first, mut e) = match self.lookup(m, &path[0].name) {
-            Some(e) => (1, e),
-            // `import a.b`
-            None => (2..path.len()).rev().find_map(|n| Some((n, self.lookup(m, &whole(n))?)))?,
-        };
-        for p in &path[first..] {
-            let module = e.module?;
-            e = self.scopes[module.0 as usize].get(&p.name)?.clone();
+        let mut e = self.lookup(m, &path[0].name)?;
+        for p in &path[1..] {
+            e = e.member(self, &p.name)?;
         }
         Some(e)
     }

@@ -1,0 +1,74 @@
+# Python's `base64`. The functions take and give `bytes`; what they decode may also be a str.
+import binascii
+
+# `altchars` are two other characters for "+" and "/".
+def b64encode(s: bytes, altchars: bytes? = none) -> bytes:
+    out = binascii.b2a_base64(s, newline=false)
+    return out if altchars is none else out.translate(bytes.maketrans(b"+/", altchars))
+
+# Characters that do not belong to Base64 are passed over; with `validate` they raise binascii.Error.
+def b64decode(s, altchars: bytes? = none, validate: bool = false) -> bytes:
+    data = _bytes(s)
+    return binascii.a2b_base64(data if altchars is none else data.translate(bytes.maketrans(altchars, b"+/")), strict_mode=validate)
+
+def standard_b64encode(s: bytes) -> bytes: return b64encode(s)
+def standard_b64decode(s) -> bytes: return b64decode(s)
+
+# "-" and "_" instead of "+" and "/", for file names and URLs.
+def urlsafe_b64encode(s: bytes) -> bytes: return b64encode(s, b"-_")
+def urlsafe_b64decode(s) -> bytes: return binascii.a2b_base64(_bytes(s).translate(bytes.maketrans(b"-_", b"+/")))
+
+# With line breaks after every 76 characters, as in e-mails.
+def encodebytes(s: bytes) -> bytes:
+    return b"".join([binascii.b2a_base64(s[i:i + 57]) for i in range(0, len(s), 57)])
+def decodebytes(s: bytes) -> bytes: return binascii.a2b_base64(s)
+
+const _digits32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+def b32encode(s: bytes) -> bytes:
+    var out = ""
+    var bits = 0
+    var count = 0
+    for x in s:
+        bits = bits << 8 | x
+        count += 8
+        while count >= 5:
+            count -= 5
+            out += _digits32[bits >> count]
+            bits = bits & (1 << count) - 1
+    if count > 0:
+        out += _digits32[bits << 5 - count]
+    return (out + "=" * (-len(out) % 8)).encode()
+
+def b32decode(s, casefold: bool = false) -> bytes:
+    data = _bytes(s).upper() if casefold else _bytes(s)
+    text = data.rstrip(b"=")
+    if len(data) % 8 != 0 or len(text) % 8 in (1, 3, 6) or len(data) - len(text) > 6:
+        raise binascii.Error("Incorrect padding")
+    out = bytearray()
+    var bits = 0
+    var count = 0
+    for x in text:
+        v = x - 65 if x >= 65 and x <= 90 else (x - 24 if x >= 50 and x <= 55 else -1)
+        if v < 0:
+            raise binascii.Error("Non-base32 digit found")
+        bits = bits << 5 | v
+        count += 5
+        if count >= 8:
+            count -= 8
+            out.append(bits >> count)
+            bits = bits & (1 << count) - 1
+    return bytes(out)
+
+def b16encode(s: bytes) -> bytes: return binascii.hexlify(s).upper()
+def b16decode(s, casefold: bool = false) -> bytes:
+    data = _bytes(s)
+    if not casefold and data != data.upper():
+        raise binascii.Error("Non-base16 digit found")
+    return binascii.unhexlify(data)
+
+def _bytes(s) -> bytes:
+    if s is str:
+        return s.encode()
+    else:
+        return s

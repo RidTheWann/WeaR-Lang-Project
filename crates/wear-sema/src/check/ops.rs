@@ -1,5 +1,6 @@
 //! Operators.
 
+use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::*;
 use wear_ir::{BinOp as Op2, Builtin, FloatKind, IntKind, UnOp};
@@ -20,6 +21,12 @@ pub(super) fn op_name(op: BinOp) -> (&'static str, &'static str, &'static str) {
         BinOp::Shl => ("<<", "__lshift__", "__rlshift__"),
         BinOp::Shr => (">>", "__rshift__", "__rrshift__"),
     }
+}
+
+/// `d.keys()`, `d.items()`
+pub(super) fn is_view(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { callee, args } if args.is_empty()
+        && matches!(&callee.kind, ExprKind::Attr { name, optional: false, .. } if matches!(&*name.name, "keys" | "items")))
 }
 
 pub fn machine_op(op: BinOp) -> Option<Op2> {
@@ -261,6 +268,33 @@ impl<'a> Checker<'a> {
                 let n = self.coerce(b, INT, &Why::Value);
                 return builtin(f, vec![a, n], ty, span);
             }
+        }
+        let is_tuple = |k: &TyK| matches!(k, TyK::Tuple(_));
+        if let (BinOp::Add, TyK::Tuple(_), TyK::Tuple(_)) = (op, &ka, &kb) {
+            let (mut setup, mut parts) = self.tuple_parts(a);
+            let (more, rest) = self.tuple_parts(b);
+            setup.extend(more);
+            parts.extend(rest);
+            let ty = self.t.tuple(parts.iter().map(|p| p.ty).collect());
+            return block(setup, TExpr::new(TK::TupleLit(parts), ty, span));
+        }
+        if let (BinOp::Mul, TyK::Tuple(ts), TK::Int(n)) = (op, &ka, &b.kind) {
+            if (1..=1000).contains(n) && ts.len() as i128 * *n <= 1000 {
+                let n = *n as usize;
+                let (setup, parts) = self.tuple_fields(a);
+                let parts: Vec<TExpr> = std::iter::repeat_n(parts, n).flatten().collect();
+                let ty = self.t.tuple(parts.iter().map(|p| p.ty).collect());
+                return block(setup, TExpr::new(TK::TupleLit(parts), ty, span));
+            }
+        }
+        if let (BinOp::Mul, TyK::Tuple(_), TyK::Int(_)) = (op, &ka, &kb) {
+            let all = self.prelude_call("tuple", vec![a], span);
+            return self.binary(op, all, b, span);
+        }
+        // `(first,) + rest` where the length of `rest` is not known
+        if op == BinOp::Add && is_tuple(&ka) && self.from_hook(b.ty).is_some() {
+            let a = self.coerce(a, b.ty, &Why::Value);
+            return self.binary(op, a, b, span);
         }
         if let (BinOp::Add, TyK::List(_), TyK::List(_)) = (op, &ka, &kb) {
             if self.t.unify(a.ty, b.ty) {
@@ -522,6 +556,7 @@ impl<'a> Checker<'a> {
             // `level == Level.Low` and `level == Low` alike.
             let hint = (!x.is_literal_int()).then_some(x.ty);
             let y = self.value(b, hint);
+            let (x, y) = if is_view(a) || is_view(b) { self.views(a, x, b, y, Some(*op)) } else { (x, y) };
             return self.cmp_typed(*op, x, y, span);
         }
         // `a < b < c`: every operand is evaluated once, and `c` only if `a < b`.
@@ -557,6 +592,30 @@ impl<'a> Checker<'a> {
             out = Some(block(ss, t));
         }
         block(vec![st], out.unwrap_or(TExpr::error(span)))
+    }
+
+    /// `d.keys()` and `d.items()` are lists, but Python calculates with them and compares them as sets.
+    pub fn views(&mut self, a: &Expr, x: TExpr, b: &Expr, y: TExpr, compare: Option<CmpOp>) -> (TExpr, TExpr) {
+        let is = |s: &mut Self, e: &Expr, v: &TExpr| {
+            let own = matches!(v.kind, TK::Call(i, _) | TK::CallMethod(i, _) if !s.is_std_inst(&s.insts[i.ix()]));
+            is_view(e) && !own && matches!(s.kind(v.ty), TyK::List(_))
+        };
+        let (va, vb) = (is(self, a, &x), is(self, b, &y));
+        if !va && !vb {
+            return (x, y);
+        }
+        // Values that cannot stand in a set may be compared.
+        let items = |e: &Expr| matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "items"));
+        let f = if matches!(compare, Some(CmpOp::Eq | CmpOp::Ne)) && va && vb && items(a) && items(b) { "__item_dict" } else { "__key_set" };
+        let mut turn = |v: TExpr, view: bool| {
+            if !(view || compare.is_none() && matches!(self.kind(v.ty), TyK::List(_) | TyK::Dict(..))) {
+                return v;
+            }
+            let Some(f) = self.prelude_fn(f) else { return v };
+            let span = v.span;
+            self.call_fn(f, None, None, &[], vec![CallArg { name: None, value: Av::T(v) }], None, span)
+        };
+        (turn(x, va), turn(y, vb))
     }
 
     /// Compares two values.
@@ -628,6 +687,18 @@ impl<'a> Checker<'a> {
         }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
+        // `a > b` is `b < a` and `a != b` is `not a == b`, unless the class says it itself.
+        let own = match op {
+            CmpOp::Gt => "__gt__",
+            CmpOp::Ge => "__ge__",
+            CmpOp::Le => "__le__",
+            CmpOp::Ne => "__ne__",
+            _ => "",
+        };
+        if matches!(ka, TyK::Nom(..)) && !own.is_empty() && self.find_method(a.ty, own, Some(1)).is_some() {
+            let r = self.method_call_typed(a, own, vec![b], span);
+            return self.coerce(r, BOOL, &Why::Value);
+        }
         if let TyK::Nom(..) = ka {
             let method = if equality { "__eq__" } else { "__lt__" };
             if matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::Lt) && self.t.zonk(a.ty) != self.t.zonk(b.ty) {
@@ -764,7 +835,7 @@ impl<'a> Checker<'a> {
                 return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
             }
         }
-        let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || self.is_class(c));
+        let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || inner.is_some_and(|t| self.is_class(t)));
         let (Some(c), true) = (common, reference) else {
             self.diag(
                 Diag::error(

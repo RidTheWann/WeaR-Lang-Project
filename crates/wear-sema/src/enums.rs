@@ -460,6 +460,7 @@ fn flags(class: Ident, all: Vec<(Ident, Expr)>, own: Vec<Rc<FuncDef>>, kind: Kin
         generics: vec![],
         is_struct: true,
         base: None,
+        protocol: false,
         methods,
         decorators: vec![Decorator { expr: name("frozen", span), span }],
         doc,

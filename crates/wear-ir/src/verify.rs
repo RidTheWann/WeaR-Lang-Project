@@ -594,6 +594,8 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 self.expr(a);
                 let pair = match (p.types.get(a.ty), ty) {
                     (Type::Optional(x), Type::Optional(y)) => (p.types.get(*x), p.types.get(*y)),
+                    // A function that returns a `Dog` is one that returns an `Animal`.
+                    (Type::Func { params: ps, ret: x }, Type::Func { params: qs, ret: y }) if ps == qs => (p.types.get(*x), p.types.get(*y)),
                     (x, y) => (x, y),
                 };
                 self.check(matches!(pair, (Type::Class(x), Type::Class(y)) if is_subclass(p, *x, *y)), "upcast", e);
@@ -772,6 +774,7 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 ('K', _) => meet(&mut vars, 1, t),
                 ('V', _) => meet(&mut vars, 2, t),
                 ('R', Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Class(_) | Type::Func { .. }) => true,
+                ('R', Type::Optional(t)) => matches!(types.get(*t), Type::Class(_)),
                 ('C', Type::Class(c)) | ('W', Type::Weak(c)) => *class.get_or_insert(*c) == *c,
                 _ => false,
             }

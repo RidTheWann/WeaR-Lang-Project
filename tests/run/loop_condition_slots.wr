@@ -1,0 +1,20 @@
+# The condition keeps `s[i]` in a variable of its own; loops after it in the same block must get another one.
+def f(s, stop):
+    end = 0
+    i = 0
+    while i < 2:
+        i += 1
+        if i == 1:
+            while end < len(s) and s[end] in ("ab" if stop else "cd"):
+                end += 1
+            while end < len(s) and s[end] in "xyz":
+                end += 1
+            continue
+        while end < len(s) and s[end] not in "\t\n":
+            end += 1
+        name = s[0:end]
+        if end < len(s) and (s[end] in "\n" or name in ["x"]):
+            print(name)
+    return end
+
+print(f("abx\ncd", True), f("abx\ncd", False))
