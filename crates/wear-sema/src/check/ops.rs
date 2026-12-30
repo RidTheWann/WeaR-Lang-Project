@@ -236,6 +236,8 @@ impl<'a> Checker<'a> {
             format!("`{sign}` tidak bisa dipakai antara `{x}` dan `{y}`"),
         );
         d = self.optional_help(d, if matches!(ka, TyK::Optional(_)) { &ka } else { &kb });
+        d = self.convert_help(d, a.ty);
+        d = self.convert_help(d, b.ty);
         if d.help.is_none() {
             if op == BinOp::Add && (ka == TyK::Str || kb == TyK::Str) {
                 d = d.help("convert the other value with `str(...)`", "ubah nilai lainnya dengan `str(...)`");

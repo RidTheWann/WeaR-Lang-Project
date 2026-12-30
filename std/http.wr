@@ -12,6 +12,8 @@
 # The server answers one request at a time and keeps many connections open. Put a reverse proxy in
 # front of it for TLS.
 
+from json import Json, parse as _parse_json, stringify as _stringify
+
 extern c def _listen(host: str, port: int) -> bool = "wr_http_listen"
 extern c def _next() -> int = "wr_http_next"
 extern c def _part(id: int, what: int) -> str = "wr_http_part"
@@ -48,6 +50,9 @@ class Request:
     # Fields of a submitted HTML form.
     def form(self) -> dict[str, str]: return parse_query(self.body)
 
+    # The body as JSON; raises ParseError.
+    def json(self) -> Json: return _parse_json(self.body)
+
 
 class Response:
     status: int
@@ -70,7 +75,9 @@ class Response:
 
 def text(body: str, status: int = 200) -> Response: return Response(body, status)
 def html(body: str, status: int = 200) -> Response: return Response(body, status, "text/html; charset=utf-8")
-def json(body: str, status: int = 200) -> Response: return Response(body, status, "application/json")
+# Any value: `json({"id": 1, "name": "Budi"})`. A str is sent as it is, it holds JSON already.
+def json(body: Json, status: int = 200) -> Response:
+    return Response(body.as_str() if body.kind() == "string" else _stringify(body), status, "application/json")
 def not_found(message: str = "Not found") -> Response: return Response(message, 404)
 def redirect(url: str, status: int = 303) -> Response: return Response("", status).with_header("location", url)
 

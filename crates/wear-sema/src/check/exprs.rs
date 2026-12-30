@@ -141,6 +141,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         let result = self.cx().result.take();
+        let want = want.map(|w| self.literal_want(e, w));
         match &e.kind {
             ExprKind::Int(v) => self.int_literal(*v as i128, want, span),
             ExprKind::Float(v) => TExpr::new(TK::Float(*v), FLOAT, span),
@@ -283,6 +284,37 @@ impl<'a> Checker<'a> {
     }
 
     /// Takes a part out of the expected type, looking through optionals.
+    /// What a container literal should become where a type with `__from__` is expected: the type of
+    /// the parameter of `__from__`; for `Json` a container of Json values, so that they may be mixed.
+    fn literal_want(&mut self, e: &Expr, want: Ty) -> Ty {
+        let (list, dict) = match &e.kind {
+            ExprKind::List(_) | ExprKind::ListComp { .. } => (true, false),
+            ExprKind::Dict(_) | ExprKind::DictComp { .. } => (false, true),
+            ExprKind::Tuple(_) | ExprKind::Set(_) | ExprKind::SetComp { .. } => (false, false),
+            _ => return want,
+        };
+        let target = self.expected(want, |k| if let TyK::Nom(..) = k { Some(()) } else { None }).map(|_| match self.t.get(want) {
+            TyK::Optional(t) => t,
+            _ => want,
+        });
+        let Some((f, owner)) = target.and_then(|t| self.from_hook(t)) else { return want };
+        let decl = self.d.func(f);
+        if let Some(te) = decl.params().first().and_then(|p| p.ty.as_ref()) {
+            let (te, module) = (te.clone(), decl.module);
+            let env = self.owner_generics(f, owner);
+            self.lower_type_in(&te, module, &env)
+        } else if !decl.is_std {
+            want
+        } else if list {
+            self.t.list(owner)
+        } else if dict {
+            let key = self.t.fresh();
+            self.t.dict(key, owner)
+        } else {
+            want
+        }
+    }
+
     pub fn expected<R>(&mut self, want: Ty, f: impl Fn(TyK) -> Option<R>) -> Option<R> {
         match self.t.get(want) {
             TyK::Optional(t) => f(self.t.get(t)),
@@ -858,6 +890,7 @@ impl<'a> Checker<'a> {
         if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         }
+        let d = self.convert_help(d, ty);
         self.diag(d);
         TExpr::error(span)
     }
@@ -961,7 +994,7 @@ impl<'a> Checker<'a> {
             if known.is_none() {
                 common = match common {
                     None => Some(v.ty),
-                    Some(c) => match self.join_types(c, v.ty) {
+                    Some(c) => match self.join_types(c, v.ty).or_else(|| self.mixed_type()) {
                         Some(t) => Some(t),
                         None => {
                             let (a, b) = (self.show(c), self.show(v.ty));
@@ -972,8 +1005,8 @@ impl<'a> Checker<'a> {
                                     format!("semua elemen harus setipe: `{a}` dan `{b}` tidak cocok"),
                                 )
                                 .help(
-                                    "use a tuple, a struct or an enum to mix types",
-                                    "gunakan tuple, struct, atau enum untuk mencampur tipe",
+                                    "use a tuple, a struct or an enum to mix types; with `import json` at the top, lists may mix them as in JSON",
+                                    "gunakan tuple, struct, atau enum untuk mencampur tipe; dengan `impor json` di awal berkas, isi daftar boleh campuran seperti JSON",
                                 ),
                             );
                             return (vec![], ERROR);
@@ -1018,16 +1051,23 @@ impl<'a> Checker<'a> {
                 }
                 let j = match *common {
                     None => Some(x.ty),
+                    Some(c) if std::ptr::eq(x, &v) => self.join_types(c, x.ty).or_else(|| self.mixed_type()),
                     Some(c) => self.join_types(c, x.ty),
                 };
                 match j {
                     Some(t) => *common = Some(t),
                     None => {
                         let (a, b) = (self.show(common.unwrap_or(ERROR)), self.show(x.ty));
-                        self.err(
-                            x.span,
-                            format!("entries must have one type: `{a}` and `{b}` do not go together"),
-                            format!("isi dict berbeda tipe: `{a}` dan `{b}`"),
+                        self.diag(
+                            Diag::error(
+                                x.span,
+                                format!("entries must have one type: `{a}` and `{b}` do not go together"),
+                                format!("isi dict berbeda tipe: `{a}` dan `{b}`"),
+                            )
+                            .help(
+                                "use a struct; with `import json` at the top, dicts may mix types as in JSON",
+                                "gunakan struct; dengan `impor json` di awal berkas, isi dict boleh campuran seperti JSON",
+                            ),
                         );
                         return TExpr::error(span);
                     }

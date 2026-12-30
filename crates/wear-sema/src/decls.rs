@@ -211,6 +211,9 @@ pub struct Decls<'a> {
     pub globals: Vec<GlobDecl<'a>>,
     pub scopes: Vec<HashMap<Name, Entry>>,
     pub error_class: Option<DeclId>,
+    /// For every module the type `Json`, if the module imports `json`: the type of literals that
+    /// mix types.
+    pub json: Vec<Option<DeclId>>,
 }
 
 pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
@@ -227,12 +230,17 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             globals: vec![],
             scopes: vec![],
             error_class: None,
+            json: vec![],
         },
     };
     for m in 0..l.mods.len() {
         c.module(ModId(m as u32));
     }
     c.d.error_class = c.d.scopes[PRELUDE.0 as usize].get("Error").and_then(|e| e.ty);
+    let module = l.mods.iter().position(|m| m.is_std && m.name == "json").map(|m| ModId(m as u32));
+    let json = module.and_then(|m| c.d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
+    let sees = |s: &HashMap<Name, Entry>| s.values().any(|e| (e.module.is_some() && e.module == module) || e.ty == json);
+    c.d.json = c.d.scopes.iter().map(|s| json.filter(|_| sees(s))).collect();
     c.d
 }
 

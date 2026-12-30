@@ -10,10 +10,10 @@ tetap BERKAS = "catatan.json"
 fungsi muat() -> list[str]:
     jika bukan file_exists(BERKAS):
         kembalikan []
-    kembalikan [x.as_str() untuk x dalam json.parse(read_file(BERKAS)).as_list()]
+    kembalikan [str(x) untuk x dalam json.loads(read_file(BERKAS))]
 
 fungsi simpan(isi: list[str]):
-    write_file(BERKAS, json.stringify(isi))
+    write_file(BERKAS, json.dumps(isi))
 
 catatan = muat()
 
@@ -35,7 +35,7 @@ fungsi jawab(req: http.Request) -> http.Response:
     jika req.path == "/" dan req.method == "GET":
         kembalikan http.html(halaman())
     jika req.path == "/api/catatan":
-        kembalikan http.json(json.stringify(catatan))
+        kembalikan http.json(catatan)
     jika req.method == "POST":
         jika req.path == "/tambah":
             isi = req.form().get("isi", "").strip()

@@ -943,6 +943,11 @@ impl<'a> Checker<'a> {
         self.method_call(o, name, span, args, None, span)
     }
 
+    pub fn call_static(&mut self, f: FnId, owner: Ty, args: Vec<TExpr>, span: Span) -> TExpr {
+        let args = args.into_iter().map(|a| CallArg { name: None, value: Av::T(a) }).collect();
+        self.call_fn(f, Some(owner), None, &[], args, None, span)
+    }
+
     pub fn method_call_typed(&mut self, o: TExpr, name: &str, args: Vec<TExpr>, span: Span) -> TExpr {
         let args = args.into_iter().map(|a| CallArg { name: None, value: Av::T(a) }).collect();
         self.method_call(o, name, span, args, None, span)
@@ -1503,6 +1508,12 @@ impl<'a> Checker<'a> {
             TyK::Nom(d, _) if whole && self.d.ty(d).kind == TypeKind::Enum && self.d.ty(d).variants.iter().all(|v| v.fields.is_empty()) => {
                 let tag = TExpr::new(TK::EnumTag(x.boxed()), INT, span);
                 if to == INT { tag } else { self.cast(tag, to) }
+            }
+            TyK::Nom(..) if self.find_method(ty, if whole { "__int__" } else { "__float__" }, None).is_some() => {
+                let base = if whole { INT } else { FLOAT };
+                let r = self.method_call_typed(x, if whole { "__int__" } else { "__float__" }, vec![], span);
+                let r = self.coerce(r, base, &Why::Value);
+                if base == to { r } else { self.cast(r, to) }
             }
             TyK::Var(_) => {
                 self.unknown_type(&x);
