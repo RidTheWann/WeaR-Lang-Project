@@ -630,8 +630,18 @@ impl<'a> Checker<'a> {
         }
         self.next_round_of_loop();
         self.frame().scopes.pop();
-        let l = self.cx().loops.pop().unwrap_or_default();
-        self.cx().flow = head;
+        let mut l = self.cx().loops.pop().unwrap_or_default();
+        let end = std::mem::replace(&mut self.cx().flow, head);
+        if l.sure {
+            let end = std::mem::take(&mut l.nexts).into_iter().fold(end, |a, b| a.join(b));
+            if end.dead && l.breaks.is_empty() {
+                // The end of the loop is never reached; the generated code has to show it, too.
+                out.push(st(TS::Loop { cond: boolean(true, span), body: vec![], step: vec![] }, span));
+                self.flow().dead = true;
+            } else {
+                self.flow().gain(end);
+            }
+        }
         let out = self.end_loop(l, orelse, out, span);
         if walks { vec![st(TS::Block(out), span)] } else { out }
     }
@@ -799,7 +809,8 @@ impl<'a> Checker<'a> {
     ) -> TBlock {
         let src = self.iter_expr(iter);
         let w = scan::writes(body);
-        self.cx().next_loop = self.start_loop(&w, span);
+        let sure = self.never_empty(iter);
+        self.cx().next_loop = LoopCx { sure, ..self.start_loop(&w, span) };
         match src {
             Some(i) => self.run_loop(i, target, &mut |s| s.block(body), orelse, span),
             None => {
@@ -817,6 +828,76 @@ impl<'a> Checker<'a> {
                     self.block(b);
                 }
                 vec![]
+            }
+        }
+    }
+
+    /// The program shows that there is at least one element.
+    fn never_empty(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Set(xs) => xs.iter().any(|x| !matches!(x.kind, ExprKind::Star(_))),
+            ExprKind::Dict(kvs) => kvs.iter().any(|kv| kv.0.is_some()),
+            ExprKind::Str(s) => !s.is_empty(),
+            ExprKind::Call { callee, args } => {
+                let ExprKind::Name(n) = &callee.kind else { return false };
+                let Some(first) = args.first().filter(|a| a.name.is_none()) else { return false };
+                if !matches!(self.resolve(n), Res::Entry(e) if e.builtin.is_some() || e.funcs.iter().any(|f| self.d.func(*f).is_std)) {
+                    return false;
+                }
+                let int = |i: usize| args.get(i).and_then(|a| self.fixed_int(&a.value));
+                match (&**n, args.len()) {
+                    ("range", 1) => int(0).is_some_and(|n| n > 0),
+                    ("range", 2) => int(0).zip(int(1)).is_some_and(|(a, b)| a < b),
+                    ("range", 3) => int(0).zip(int(1)).zip(int(2)).is_some_and(|((a, b), s)| if s > 0 { a < b } else { a > b }),
+                    ("enumerate" | "reversed" | "sorted" | "list", _) => self.never_empty(&first.value),
+                    ("zip", _) => args.iter().all(|a| self.never_empty(&a.value)),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// A number that is known when the program is compiled, also behind a name that never changes.
+    pub(super) fn fixed_int(&self, e: &Expr) -> Option<i64> {
+        match &e.kind {
+            ExprKind::Int(n) => i64::try_from(*n).ok(),
+            ExprKind::Unary(ast::UnOp::Neg, a) => self.fixed_int(a)?.checked_neg(),
+            ExprKind::Binary(op, a, b) => {
+                let (a, b) = (self.fixed_int(a)?, self.fixed_int(b)?);
+                match op {
+                    ast::BinOp::Add => a.checked_add(b),
+                    ast::BinOp::Sub => a.checked_sub(b),
+                    ast::BinOp::Mul => a.checked_mul(b),
+                    _ => None,
+                }
+            }
+            ExprKind::Name(n) => {
+                let c = self.cxr();
+                if let Some(v) = c.fixed.get(n) {
+                    return Some(*v);
+                }
+                match self.resolve(n) {
+                    Res::Entry(e) => self.fixed_globals.get(&e.var?).copied(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Remembers `n = 100`.
+    pub fn note_fixed(&mut self, target: &Expr, value: &Expr) {
+        let ExprKind::Name(n) = &target.kind else { return };
+        if self.cxr().writes.names.get(n) != Some(&1) {
+            return;
+        }
+        let Some(v) = self.fixed_int(value) else { return };
+        if !self.at_module_top() {
+            self.cx().fixed.insert(n.clone(), v);
+        } else if let Res::Entry(Entry { var: Some(g), .. }) = self.resolve(n) {
+            if !self.d.globals[g.ix()].assigned_in_funcs {
+                self.fixed_globals.insert(g, v);
             }
         }
     }

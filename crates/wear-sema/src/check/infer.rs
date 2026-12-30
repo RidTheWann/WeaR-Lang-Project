@@ -283,7 +283,10 @@ impl<'a> Checker<'a> {
             }
         }
         let shown = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-        let mut d = Diag::error(te.span, format!("unknown type `{shown}`"), format!("tipe `{shown}` tidak dikenal"));
+        let mut d = match &*path[path.len() - 1].name {
+            "Union" => Diag::error(te.span, "union types do not exist", "tipe gabungan tidak ada"),
+            _ => Diag::error(te.span, format!("unknown type `{shown}`"), format!("tipe `{shown}` tidak dikenal")),
+        };
         let mut names: Vec<Name> = self
             .d
             .visible_names(m)
@@ -296,7 +299,10 @@ impl<'a> Checker<'a> {
         let help = match &*path[path.len() - 1].name {
             "Callable" => Some(("write the types of the parameters and of the result: `fn(int) -> str` or `Callable[[int], str]`", "tulis tipe parameter dan hasilnya: `fn(int) -> str` atau `Callable[[int], str]`")),
             "Any" | "object" => Some(("every value has one type here: leave the annotation out, or define an enum with one variant per type", "setiap nilai punya satu tipe di sini: hapus anotasinya, atau buat enum dengan satu varian per tipe")),
-            "Union" => Some(("define an enum with one variant per type; `T?` is a `T` or none", "buat enum dengan satu varian per tipe; `T?` berarti `T` atau kosong")),
+            "Union" => Some((
+                "give the classes a common base class and write its name: `class Shape: pass`, `class Circle(Shape): ...`",
+                "beri kelas-kelas itu kelas dasar bersama dan tulis namanya: `kelas Bentuk: lewati`, `kelas Lingkaran(Bentuk): ...`",
+            )),
             _ => None,
         };
         if let Some((en, id)) = help {
@@ -325,10 +331,29 @@ impl<'a> Checker<'a> {
 
     // --------------------------------------------------------- conversions
 
+    fn note_apart(&mut self, a: Ty, b: Ty) {
+        let class = |s: &Self, t: Ty| {
+            let t = match s.t.get(t) {
+                TyK::Optional(t) => t,
+                _ => t,
+            };
+            match s.t.get(t) {
+                TyK::Nom(d, _) => Some(d),
+                _ => None,
+            }
+        };
+        if let (Some(a), Some(b)) = (class(self, a), class(self, b)) {
+            if a != b && !self.apart.contains(&(a, b)) {
+                self.apart.push((a, b));
+            }
+        }
+    }
+
     pub(super) fn mismatch(&mut self, span: Span, from: Ty, to: Ty, why: &Why) {
         if self.t.has_error(from) || self.t.has_error(to) {
             return;
         }
+        self.note_apart(from, to);
         let (f, t) = (self.show(from), self.show(to));
         let mut d = match why {
             Why::Value => Diag::error(span, format!("expected `{t}`, found `{f}`"), format!("seharusnya `{t}`, ditemukan `{f}`")),
@@ -801,6 +826,7 @@ impl<'a> Checker<'a> {
                     }
                     at = self.base_type(c);
                 }
+                self.note_apart(sa, sb);
                 None
             }
             (TyK::Tuple(x), TyK::Tuple(y)) if x.len() == y.len() => {
@@ -810,6 +836,15 @@ impl<'a> Checker<'a> {
                     out.push(self.join_types(*p, *q)?);
                 }
                 Some(self.t.tuple(out))
+            }
+            // `[(1,), (1, 2)]` holds tuples of any length.
+            (TyK::Tuple(x), TyK::Tuple(y)) => {
+                let mut all = x[0];
+                for t in x[1..].iter().chain(y.iter()) {
+                    all = self.join_types(all, *t)?;
+                }
+                let any = self.d.scopes[0].get("__Tuple").and_then(|e| e.ty)?;
+                Some(self.t.mk(TyK::Nom(any, vec![all].into())))
             }
             _ => self.t.unify(a, b).then_some(a),
         }

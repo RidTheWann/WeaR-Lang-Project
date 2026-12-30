@@ -1125,8 +1125,8 @@ impl Parser<'_> {
         let start = self.pos;
         let b = self.open()?;
         if self.pair(b.0) == Some(self.pos) {
-            self.bump();
-            return self.fail(self.span_from(start), "a tuple needs at least one element", "tuple memerlukan paling sedikit satu elemen");
+            self.close(b, "", "")?;
+            return Ok(Expr { kind: ExprKind::Tuple(vec![]), span: self.span_from(start) });
         }
         let e = self.starred(true)?;
         if self.at(Op::Eq) {

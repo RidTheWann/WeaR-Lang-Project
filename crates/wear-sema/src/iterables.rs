@@ -11,6 +11,11 @@ use wear_syntax::ast::*;
 /// Modules that export `Iterable`.
 const MODULES: [&str; 2] = ["typing", "collections/abc"];
 
+/// Names of such types.
+pub const NAMES: [&str; 11] = [
+    "Iterable", "Sequence", "MutableSequence", "Collection", "Container", "Mapping", "MutableMapping", "AbstractSet", "MutableSet", "Sized", "Hashable",
+];
+
 pub fn forget(body: &mut Block) {
     // Names under which the type can be written: `Iterable`, `typing.Iterable`.
     let mut names: HashSet<Vec<Name>> = HashSet::new();
@@ -23,19 +28,18 @@ pub fn forget(body: &mut Block) {
         match i {
             Import::From { path, names: found } if is_known(path) => {
                 if found.is_empty() {
-                    names.insert(vec!["Iterable".into()]);
+                    names.extend(NAMES.iter().map(|n| vec![(*n).into()]));
                 }
-                for (n, alias) in found.iter().filter(|n| &*n.0.name == "Iterable") {
+                for (n, alias) in found.iter().filter(|n| NAMES.contains(&&*n.0.name)) {
                     names.insert(vec![alias.as_ref().unwrap_or(n).name.clone()]);
                 }
             }
             Import::Module { path, alias } if is_known(path) => {
-                let mut at: Vec<Name> = match alias {
+                let at: Vec<Name> = match alias {
                     Some(a) => vec![a.name.clone()],
                     None => path.iter().map(|p| p.name.clone()).collect(),
                 };
-                at.push("Iterable".into());
-                names.insert(at);
+                names.extend(NAMES.iter().map(|n| at.iter().cloned().chain([Name::from(*n)]).collect::<Vec<_>>()));
             }
             _ => {}
         }

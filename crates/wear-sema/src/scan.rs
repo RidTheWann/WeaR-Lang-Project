@@ -347,6 +347,7 @@ pub fn pattern_names(p: &Pattern, out: &mut Vec<Name>) {
             out.push(n.name.clone());
         }
         PatternKind::Dict(ps) => ps.iter().for_each(|p| pattern_names(&p.1, out)),
+        PatternKind::Named(_, p) => pattern_names(p, out),
         _ => {}
     }
 }

@@ -262,6 +262,33 @@ impl<'a> Checker<'a> {
                 return builtin(f, vec![a, n], ty, span);
             }
         }
+        let is_tuple = |k: &TyK| matches!(k, TyK::Tuple(_));
+        if let (BinOp::Add, TyK::Tuple(_), TyK::Tuple(_)) = (op, &ka, &kb) {
+            let (mut setup, mut parts) = self.tuple_parts(a);
+            let (more, rest) = self.tuple_parts(b);
+            setup.extend(more);
+            parts.extend(rest);
+            let ty = self.t.tuple(parts.iter().map(|p| p.ty).collect());
+            return block(setup, TExpr::new(TK::TupleLit(parts), ty, span));
+        }
+        if let (BinOp::Mul, TyK::Tuple(ts), TK::Int(n)) = (op, &ka, &b.kind) {
+            if (1..=1000).contains(n) && ts.len() as i128 * *n <= 1000 {
+                let n = *n as usize;
+                let (setup, parts) = self.tuple_fields(a);
+                let parts: Vec<TExpr> = std::iter::repeat_n(parts, n).flatten().collect();
+                let ty = self.t.tuple(parts.iter().map(|p| p.ty).collect());
+                return block(setup, TExpr::new(TK::TupleLit(parts), ty, span));
+            }
+        }
+        if let (BinOp::Mul, TyK::Tuple(_), TyK::Int(_)) = (op, &ka, &kb) {
+            let all = self.prelude_call("tuple", vec![a], span);
+            return self.binary(op, all, b, span);
+        }
+        // `(first,) + rest` where the length of `rest` is not known
+        if op == BinOp::Add && is_tuple(&ka) && self.from_hook(b.ty).is_some() {
+            let a = self.coerce(a, b.ty, &Why::Value);
+            return self.binary(op, a, b, span);
+        }
         if let (BinOp::Add, TyK::List(_), TyK::List(_)) = (op, &ka, &kb) {
             if self.t.unify(a.ty, b.ty) {
                 let ty = a.ty;
@@ -320,10 +347,10 @@ impl<'a> Checker<'a> {
         let module = decl.module;
         let env = self.owner_generics(f, owner);
         let want = self.lower_type_in(&te, module, &env);
-        let mark = self.t.mark();
+        let before = self.snapshot();
         let (n, m) = (self.cxr().diags.len(), self.cxr().vars.len());
         let ok = self.try_coerce(arg.clone(), want).is_ok();
-        self.t.rollback(mark);
+        self.rollback(&before);
         self.cx().diags.truncate(n);
         self.cx().vars.truncate(m);
         ok
@@ -612,6 +639,19 @@ impl<'a> Checker<'a> {
         if (value(&kb) && self.is_plain_enum(a.ty)) || (value(&ka) && self.is_plain_enum(b.ty)) {
             let (a, b) = (self.plain_value(a), self.plain_value(b));
             return self.cmp_typed(op, a, b, span);
+        }
+        // `point == (3, 4)` where `class Point(NamedTuple)`
+        let is_tuple = |k: &TyK| matches!(k, TyK::Tuple(_));
+        if is_tuple(&kb) && self.find_method(a.ty, "__tuple__", Some(0)).is_some() {
+            let a = self.method_call_typed(a, "__tuple__", vec![], span);
+            return self.cmp_typed(op, a, b, span);
+        }
+        if is_tuple(&ka) && self.find_method(b.ty, "__tuple__", Some(0)).is_some() {
+            let mut out = vec![];
+            let a = self.hold(a, &mut out);
+            let b = self.method_call_typed(b, "__tuple__", vec![], span);
+            let r = self.cmp_typed(op, a, b, span);
+            return block(out, r);
         }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);

@@ -41,7 +41,7 @@ fn st(kind: TS, span: Span) -> TStmt {
 impl<'a> Checker<'a> {
     // -------------------------------------------------------------- blocks
 
-    fn at_module_top(&self) -> bool {
+    pub(super) fn at_module_top(&self) -> bool {
         let c = self.cxr();
         c.env.frames.len() == 1
             && c.env.frames[0].scopes.len() == 2
@@ -254,6 +254,9 @@ impl<'a> Checker<'a> {
                     return vec![];
                 };
                 if !is_break {
+                    if l.sure {
+                        l.nexts.push(here);
+                    }
                     return vec![st(TS::Continue, span)];
                 }
                 l.breaks.push(here);
@@ -886,6 +889,7 @@ impl<'a> Checker<'a> {
             if !matches!(t.kind, ExprKind::Tuple(_) | ExprKind::List(_)) {
                 let d = self.dest(t);
                 let want = self.dest_type(&d);
+                self.note_fixed(t, value);
                 let x = self.value(value, want);
                 return self.store(d, x, span);
             }
@@ -1178,7 +1182,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if let Res::Later(at) = self.resolve(n) {
-                self.unassigned(n, target.span, Some(at));
+                self.unassigned(n, target.span, Some(at), None);
                 self.value(value, None);
                 return vec![];
             }
