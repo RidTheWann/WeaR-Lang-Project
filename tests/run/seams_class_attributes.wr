@@ -1,0 +1,70 @@
+# Class attributes, inheritance and closures with the newer types.
+from enum import Enum
+from typing import ClassVar, NamedTuple, Optional
+from dataclasses import dataclass, field
+from operator import attrgetter, itemgetter
+
+class Shape(Enum):
+    CIRCLE = "circle"
+    SQUARE = "square"
+
+class Rule(NamedTuple):
+    shape: Shape
+    limits: tuple[int, ...] = (0, 10)
+
+class Base:
+    RULES: ClassVar[dict[Shape, Rule]] = {s: Rule(s) for s in Shape}
+    ORDER = (Shape.SQUARE, Shape.CIRCLE)
+    default: Shape = Shape.CIRCLE
+    seen: set[Shape] = set()
+    def __init__(self, shape: Optional[Shape] = None):
+        self.shape = shape or self.default
+        Base.seen.add(self.shape)
+    def rule(self) -> Rule:
+        return self.RULES[self.shape]
+    def rank(self) -> int:
+        return self.ORDER.index(self.shape)
+    def __repr__(self): return f"{type(self).__name__}({self.shape.value}, {self.rule().limits})"
+
+class Child(Base):
+    default = Shape.SQUARE
+    ORDER = (Shape.CIRCLE, Shape.SQUARE)
+    def rule(self):
+        r = super().rule()
+        return r._replace(limits=r.limits + (99,))
+
+things = [Base(), Child(), Base(Shape.SQUARE), Child(Shape.CIRCLE)]
+print(things)
+print([t.rank() for t in things], sorted(things, key=lambda t: (t.rank(), t.shape.value)))
+print(len(Base.seen), Child.RULES[Shape.CIRCLE].shape is Base.default, Child.default.name)
+Base.RULES[Shape.CIRCLE] = Rule(Shape.CIRCLE, (5,))
+print(things[0], things[3].rule().limits)
+
+@dataclass
+class Settings:
+    MAX: ClassVar[tuple[int, int]] = (3, 4)
+    names: list[str] = field(default_factory=list)
+    shape: Shape = Base.default
+    size: tuple[int, int] = MAX
+    def grow(self):
+        def bump(by: int):
+            w, h = self.size
+            self.size = (w + by, h + by)
+            return self.size
+        return bump
+s = Settings(["a"])
+bump = s.grow()
+bump(1); bump(2)
+print(s, Settings.MAX, s.MAX[0], Settings().size)
+
+def registry():
+    table: dict[Shape, list[Rule]] = {}
+    def add(rule: Rule) -> int:
+        table.setdefault(rule.shape, []).append(rule)
+        return len(table[rule.shape])
+    def best(shape: Shape) -> Optional[Rule]:
+        return max(table[shape], key=attrgetter("limits")) if shape in table else None
+    return add, best
+add, best = registry()
+print(add(Rule(Shape.CIRCLE)), add(Rule(Shape.CIRCLE, (1,))), add(Rule(Shape.CIRCLE, (0, 20))))
+print(best(Shape.CIRCLE), best(Shape.SQUARE))

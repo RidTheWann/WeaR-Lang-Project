@@ -374,6 +374,13 @@ impl<'a> Checker<'a> {
                     format!("atribut `{c}` hanya punya satu tipe, yang ditentukan pemakaian pertamanya; tulis `class {c}[T]:` agar `{c}` bisa dipakai dengan beberapa tipe"),
                 )
             }
+            (TyK::Nom(a, _), TyK::Nom(b, _)) if self.follows(*a, *b) => {
+                let (a, b) = (self.d.ty(*a).name.to_string(), self.d.ty(*b).name.to_string());
+                d.help(
+                    format!("having the same methods is not enough: write `class {a}({b}):`"),
+                    format!("punya metode yang sama belum cukup: tulis `class {a}({b}):`"),
+                )
+            }
             (TyK::Optional(x), _) if self.t.shallow(*x) == self.t.shallow(to) => d.help(
                 "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
                 "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
@@ -408,6 +415,13 @@ impl<'a> Checker<'a> {
             _ => d,
         };
         self.diag(d);
+    }
+
+    /// Class `a` has all methods that the abstract class or protocol `b` asks for.
+    fn follows(&self, a: DeclId, b: DeclId) -> bool {
+        let (a, b) = (self.d.ty(a), self.d.ty(b));
+        let mut asked = b.methods.iter().filter(|(_, fs)| fs.iter().any(|f| self.d.func(*f).marks.is_abstract)).peekable();
+        a.kind == TypeKind::Class && asked.peek().is_some() && asked.all(|(name, _)| a.methods.contains_key(name))
     }
 
     /// The class whose method is checked, if `t` is (part of) the inferred type of one of its fields.

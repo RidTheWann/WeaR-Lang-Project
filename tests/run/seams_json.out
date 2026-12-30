@@ -1,0 +1,33 @@
+{
+  "level": 1,
+  "manager": {
+    "level": 2,
+    "manager": null,
+    "name": "ann",
+    "pos": [
+      1.5,
+      2.0
+    ],
+    "role": "admin",
+    "tags": [
+      "x",
+      "y"
+    ]
+  },
+  "name": "bob",
+  "pos": null,
+  "role": "guest",
+  "tags": []
+}
+true true User(name='bob', role=<Role.GUEST: 'guest'>, level=<Level.ONE: 1>, tags=[], pos=none, manager=User(name='ann', role=<Role.ADMIN: 'admin'>, level=<Level.TWO: 2>, tags=['x', 'y'], pos=Pos(x=1.5, y=2.0), manager=none))
+{"n":null,"t":[1,2],"f":1.0,"s":"\u00e9\"\n","b":[true,false]}
+{"é": 1} [[], {}, ""]
+['amy', 'zed'] true none 2 true false
+amy 4
+zed 6
+{"users": [{"name": "zed", "age": 6}, {"name": "amy", "age": 4}, {"name": "new", "age": 0}], "ok": true, "count": 3}
+'{' Expecting property name enclosed in double quotes 1 2 1
+'[1,]' Illegal trailing comma before end of array 1 3 2
+'nope' Expecting value 1 1 0
+'{"a" 1}' Expecting ':' delimiter 1 6 5
+'' Expecting value 1 1 0

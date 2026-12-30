@@ -1,0 +1,13 @@
+[0, 1, 2, 5, 5, 6, 9] true
+3 ['a', 'b', 'c'] ['g', 'h']
+['X', 'd', 'e'] 1
+[[0, 1, 2], [3, 4, 5], [6]]
+['start', 'd', 'b1', 'b2', 'c', 'end'] ['end', 'b2', 'd'] ['c', 'end'] ['start', 'd', 'b1', 'b2', 'c']
+['start', 'b1', 'b2', 'c', 'd', 'end']
+[[7, 9, 8], [0, 4, 6, 5], [1, 3, 2]]
+[[7, 9], [6, 5], [1, 3, 2]] [[7], [6], [1]]
+{'xs': [0, 2, 4, 9], 'ys': [1, 3, 5]}
+olleh world hlwl  true
+[1, 4] [3] []
+[7, 0, 1, 1, 7, 0, 0, 0] 9
+error attempt to assign sequence of size 2 to extended slice of size 4

@@ -1,0 +1,57 @@
+# collections.namedtuple in scripts written before type hints.
+from collections import namedtuple, Counter
+
+Point = namedtuple("Point", ["x", "y"])
+Color = namedtuple("Color", "red green blue alpha", defaults=(0, 255))
+Person = namedtuple("Person", "name, age, city")
+
+p = Point(3, 4)
+print(p, p.x ** 2 + p.y ** 2, p[0], p[-1], len(p), tuple(p), list(p))
+x, y = p
+print(x, y, p == (3, 4), p == Point(3, 4), p < Point(3, 5), hash(p) == hash(Point(3, 4)))
+print(Color(1, 2), Color(1, 2, 3, 4), Color(red=9, green=8).alpha, Color._fields)
+
+data = """name,age,city
+ann,30,Rome
+bob,25,Oslo
+cat,35,Rome"""
+rows = [line.split(",") for line in data.splitlines()][1:]
+people = [Person(n, int(a), c) for n, a, c in rows]
+for person in sorted(people, key=lambda p: p.age):
+    print(f"{person.name:<5}{person.age:>4} {person.city}")
+print(Counter(p.city for p in people).most_common(1), max(people, key=lambda p: p.age).name)
+older = [p._replace(age=p.age + 1) for p in people]
+print(older[0], people[0].age, sum(p.age for p in older) / len(older))
+by_city = {}
+for p in people:
+    by_city.setdefault(p.city, []).append(p.name)
+print(by_city)
+
+class Vec(namedtuple("Vec", "x y z")):
+    __slots__ = ()
+    def __add__(self, o): return Vec(self.x + o.x, self.y + o.y, self.z + o.z)
+    def dot(self, o): return sum(a * b for a, b in zip(self, o))
+    @property
+    def norm(self): return self.dot(self) ** 0.5
+v = Vec(1, 2, 2) + Vec(0, 0, 0)
+print(v, v.norm, v.dot(Vec(1, 1, 1)), Vec(*[1, 2, 3]), sorted([Vec(2, 0, 0), Vec(1, 5, 5)]))
+Edge = namedtuple("Edge", ["a", "b", "weight"])
+edges = [Edge("a", "b", 3), Edge("b", "c", 1), Edge("a", "c", 2)]
+def kruskal(edges):
+    parent = {}
+    def find(v):
+        parent.setdefault(v, v)
+        while parent[v] != v:
+            v = parent[v]
+        return v
+    tree = []
+    for e in sorted(edges, key=lambda e: e.weight):
+        ra, rb = find(e.a), find(e.b)
+        if ra != rb:
+            parent[ra] = rb
+            tree.append(e)
+    return tree
+print(kruskal(edges), sum(e.weight for e in kruskal(edges)))
+grid = {Point(x, y): x * y for x in range(3) for y in range(3)}
+print(grid[Point(2, 2)], grid.get(Point(5, 5)), len(grid), Point(1, 1) in grid)
+for i, (a, b, w) in enumerate(edges): print(i, a + b, w)
