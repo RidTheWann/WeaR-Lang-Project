@@ -287,7 +287,11 @@ impl<'a> Checker<'a> {
         let span = x.span;
         if let TyK::Tuple(ts) = self.t.get(t) {
             // `", ".join(("a", "b"))`
-            return if self.all_fit(&ts, elem) { self.tuple_items(x, &ts, elem) } else { x };
+            if !self.all_fit(&ts, elem) {
+                return x;
+            }
+            let items = self.tuple_items(x, &ts, elem);
+            return if set { self.prelude_call("set", vec![items], span) } else { items };
         }
         if let (TyK::List(e), false) = (self.t.get(t), set) {
             // `", ".join(Method)` where `class Method(StrEnum)`

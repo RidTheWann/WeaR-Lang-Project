@@ -38,6 +38,16 @@ enum Json:
             items = self.as_list()
             items[_index(key, len(items))] = value
 
+    def __delitem__(self, key):
+        if key is str:
+            fields = self.as_dict()
+            if key not in fields:
+                raise KeyError("JSON object has no field '" + key + "'")
+            del fields[key]
+        else:
+            items = self.as_list()
+            del items[_index(key, len(items))]
+
     # none when this is not an object or has no such field.
     def get(self, name: str) -> Json?:
         match self:
@@ -216,9 +226,12 @@ class _Parser:
     end: int = 0
     ch: int = -1
     depth: int = 0
+    # `loads`: messages and NaN as in Python
+    python: bool = false
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, python: bool):
         self.text = text
+        self.python = python
         self.end = __str_off_end(text)
         self.advance()
         if self.ch == 0xFEFF:
@@ -232,12 +245,14 @@ class _Parser:
             self.ch = __str_ord(__str_off_char(self.text, self.next))
             self.next = __str_off_next(self.text, self.next)
 
-    def fail(self, message: str) -> ParseError:
+    # `msg` is what Python says, about the offset `start`.
+    def fail(self, message: str, msg: str, start: int) -> ParseError:
+        stop = start if self.python else self.at
         var line = 1
         var column = 1
         var off = 0
         var count = 0
-        while off < self.at:
+        while off < stop:
             count += 1
             if __str_off_char(self.text, off) == "\n":
                 line += 1
@@ -245,17 +260,17 @@ class _Parser:
             else:
                 column += 1
             off = __str_off_next(self.text, off)
-        e = JSONDecodeError(f"invalid JSON at line {line}, column {column}: {message}")
-        e.msg = message
+        python = f"{msg}: line {line} column {column} (char {count})"
+        e = JSONDecodeError(python if self.python else f"invalid JSON at line {line}, column {column}: {message}")
+        e.msg = msg if self.python else message
         e.lineno = line
         e.colno = column
         e.pos = count
         return e
 
-    def unexpected(self, wanted: str) -> ParseError:
-        if self.ch < 0:
-            return self.fail("expected " + wanted + ", found the end of the text")
-        return self.fail("expected " + wanted + ", found " + repr(chr(self.ch)))
+    def unexpected(self, wanted: str, msg: str, start: int) -> ParseError:
+        found = "the end of the text" if self.ch < 0 else repr(chr(self.ch))
+        return self.fail("expected " + wanted + ", found " + found, msg, start)
 
     def space(self):
         while self.ch == 32 or self.ch == 10 or self.ch == 13 or self.ch == 9:
@@ -278,19 +293,24 @@ class _Parser:
             return self.word("false", Json.Bool(false))
         if c == 110:
             return self.word("null", Json.Null)
-        raise self.unexpected("a value")
+        if self.python and c == 78:
+            return self.word("NaN", Json.Float(float("nan")))
+        if self.python and c == 73:
+            return self.word("Infinity", Json.Float(float("inf")))
+        raise self.unexpected("a value", "Expecting value", self.at)
 
     def word(self, text: str, value: Json) -> Json:
+        start = self.at
         for c in text:
             if self.ch != ord(c):
-                raise self.unexpected("'" + text + "'")
+                raise self.unexpected("'" + text + "'", "Expecting value", start)
             self.advance()
         return value
 
     def enter(self):
         self.depth += 1
         if self.depth > _max_depth:
-            raise self.fail("nested too deeply")
+            raise self.fail("nested too deeply", "Nested too deeply", self.at)
         self.advance()
         self.space()
 
@@ -303,9 +323,13 @@ class _Parser:
                 self.space()
                 if self.ch != 44:
                     break
+                comma = self.at
                 self.advance()
+                self.space()
+                if self.ch == 93:
+                    raise self.unexpected("a value", "Illegal trailing comma before end of array", comma)
             if self.ch != 93:
-                raise self.unexpected("',' or ']'")
+                raise self.unexpected("',' or ']'", "Expecting ',' delimiter", self.at)
         self.advance()
         self.depth -= 1
         return Json.List(items)
@@ -313,30 +337,35 @@ class _Parser:
     def object(self) -> Json:
         self.enter()
         fields: dict[str, Json] = {}
+        var comma = -1
         if self.ch != 125:
             while true:
                 self.space()
+                if self.ch == 125 and comma >= 0:
+                    raise self.unexpected("a field name in double quotes", "Illegal trailing comma before end of object", comma)
                 if self.ch != 34:
-                    raise self.unexpected("a field name in double quotes")
+                    raise self.unexpected("a field name in double quotes", "Expecting property name enclosed in double quotes", self.at)
                 name = self.string()
                 self.space()
                 if self.ch != 58:
-                    raise self.unexpected("':'")
+                    raise self.unexpected("':'", "Expecting ':' delimiter", self.at)
                 self.advance()
                 fields[name] = self.value()
                 self.space()
                 if self.ch != 44:
                     break
+                comma = self.at
                 self.advance()
             if self.ch != 125:
-                raise self.unexpected("',' or '}'")
+                raise self.unexpected("',' or '}'", "Expecting ',' delimiter", self.at)
         self.advance()
         self.depth -= 1
         return Json.Object(fields)
 
-    def digits(self) -> str:
+    # `start`: where Python stops when there are none.
+    def digits(self, start: int, msg: str) -> str:
         if self.ch < 48 or self.ch > 57:
-            raise self.unexpected("a digit")
+            raise self.unexpected("a digit", msg, start)
         var out = ""
         while self.ch >= 48 and self.ch <= 57:
             out += chr(self.ch)
@@ -344,31 +373,37 @@ class _Parser:
         return out
 
     def number(self) -> Json:
+        start = self.at
+        more = "Expecting ',' delimiter" if self.depth > 0 else "Extra data"
         var text = ""
         if self.ch == 45:
             text = "-"
             self.advance()
+            if self.python and self.ch == 73:
+                return self.word("Infinity", Json.Float(float("-inf")))
         if self.ch == 48:
             text += "0"
             self.advance()
             if self.ch >= 48 and self.ch <= 57:
-                raise self.fail("a number cannot start with 0")
+                raise self.fail("a number cannot start with 0", more, self.at)
         else:
-            text += self.digits()
+            text += self.digits(start, "Expecting value")
         var whole = true
         if self.ch == 46:
+            dot = self.at
             whole = false
             self.advance()
             text += "."
-            text += self.digits()
+            text += self.digits(dot, more)
         if self.ch == 101 or self.ch == 69:
+            e = self.at
             whole = false
             text += "e"
             self.advance()
             if self.ch == 43 or self.ch == 45:
                 text += chr(self.ch)
                 self.advance()
-            text += self.digits()
+            text += self.digits(e, more)
         if whole and text != "-0":
             # Numbers beyond the int range become floats.
             n = text.to_int()
@@ -377,35 +412,43 @@ class _Parser:
         return Json.Float(text.to_float() ?? 0.0)
 
     def string(self) -> str:
+        start = self.at
         self.advance()
         var out = ""
         while self.ch != 34:
             c = self.ch
             if c == 92:
+                back = self.at
                 self.advance()
-                out += self.escape()
+                if self.ch < 0:
+                    raise self.unexpected("an escape such as \\n or \\u0041", "Unterminated string starting at", start)
+                out += self.escape(back)
             elif c < 0:
-                raise self.fail("the string is not closed")
+                raise self.fail("the string is not closed", "Unterminated string starting at", start)
             elif c < 32:
-                raise self.fail("control characters must be escaped in a string")
+                raise self.fail("control characters must be escaped in a string", "Invalid control character at", self.at)
             else:
                 out += chr(c)
                 self.advance()
         self.advance()
         return out
 
-    def escape(self) -> str:
+    # Behind the backslash at `back`.
+    def escape(self, back: int) -> str:
         c = self.ch
         if c == 117:
+            u = self.at
             self.advance()
-            high = self.hex4()
+            high = self.hex4(u)
             if high >= 0xD800 and high < 0xDC00 and self.ch == 92:
+                second = self.at
                 self.advance()
                 if self.ch != 117:
                     # A lone surrogate followed by another escape.
-                    return "\uFFFD" + self.escape()
+                    return "\uFFFD" + self.escape(second)
+                u = self.at
                 self.advance()
-                low = self.hex4()
+                low = self.hex4(u)
                 if low >= 0xDC00 and low < 0xE000:
                     return chr(0x10000 + (high - 0xD800) * 1024 + low - 0xDC00)
                 return "\uFFFD" + (chr(low) if low < 0xD800 or low >= 0xE000 else "\uFFFD")
@@ -425,11 +468,12 @@ class _Parser:
         elif c == 34 or c == 92 or c == 47:
             out = chr(c)
         else:
-            raise self.unexpected("an escape such as \\n or \\u0041")
+            raise self.unexpected("an escape such as \\n or \\u0041", "Invalid \\escape", back)
         self.advance()
         return out
 
-    def hex4(self) -> int:
+    # Behind the `u` at `start`.
+    def hex4(self, start: int) -> int:
         var n = 0
         for i in range(4):
             c = self.ch
@@ -441,18 +485,20 @@ class _Parser:
             elif c >= 65 and c <= 70:
                 d = c - 55
             if d < 0:
-                raise self.unexpected("four hexadecimal digits")
+                raise self.unexpected("four hexadecimal digits", "Invalid \\uXXXX escape", start)
             n = n * 16 + d
             self.advance()
         return n
 
 # Raises ParseError with line and column.
-def parse(text: str) -> Json:
-    p = _Parser(text)
+def parse(text: str) -> Json: return _parse(text, false)
+
+def _parse(text: str, python: bool) -> Json:
+    p = _Parser(text, python)
     v = p.value()
     p.space()
     if p.ch >= 0:
-        raise p.unexpected("the end of the text")
+        raise p.unexpected("the end of the text", "Extra data", p.at)
     return v
 
 # Text with quotes and escapes. `ascii`: other characters are escaped too.
@@ -515,7 +561,7 @@ def to_json(value) -> Json:
 
 # `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
 def stringify(value: Json, indent: int = 0) -> str:
-    return _write(value, _Style(" " * indent, indent > 0, ",", ": " if indent > 0 else ":", false, false))
+    return _write(value, _Style(" " * indent, indent > 0, ",", ": " if indent > 0 else ":", false, false, false))
 
 struct _Style:
     indent: str
@@ -525,6 +571,8 @@ struct _Style:
     colon: str
     sorted: bool
     ascii: bool
+    # `NaN` and `Infinity` as Python writes them
+    nan: bool
 
 def _write(j: Json, style: _Style) -> str:
     parts: list[str] = []
@@ -540,7 +588,7 @@ def _emit(j: Json, style: _Style, level: int, parts: list[str]):
         case Null: parts.append("null")
         case Bool(v): parts.append(str(v))
         case Int(v): parts.append(str(v))
-        case Float(v): parts.append(str(v) if v - v == 0.0 else "null")
+        case Float(v): parts.append(str(v) if v - v == 0.0 else _not_finite(v) if style.nan else "null")
         case Str(v): parts.append(quote(v, style.ascii))
         case List(items):
             if len(items) == 0:
@@ -574,14 +622,16 @@ def _emit(j: Json, style: _Style, level: int, parts: list[str]):
             parts.append("}")
 
 # Python's json module. Its output has blanks behind `,` and `:`, and only ASCII characters.
-alias loads = parse
+def loads(text: str) -> Json: return _parse(text, true)
 def dumps(value: Json, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str:
     lines = indent is not none
     s = separators ?? ("," if lines else ", ", ": ")
-    return _write(value, _Style(_spaces(indent), lines, s[0], s[1], sort_keys, ensure_ascii))
-def load(file: File) -> Json: return parse(file.read())
+    return _write(value, _Style(_spaces(indent), lines, s[0], s[1], sort_keys, ensure_ascii, true))
+def load(file: File) -> Json: return loads(file.read())
 def dump(value: Json, file: File, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true):
     file.write(dumps(value, indent=indent, sort_keys=sort_keys, separators=separators, ensure_ascii=ensure_ascii))
+
+def _not_finite(v: float) -> str: return "NaN" if v != v else "Infinity" if v > 0.0 else "-Infinity"
 
 # `indent=2` and `indent="  "`
 def _spaces(indent) -> str:

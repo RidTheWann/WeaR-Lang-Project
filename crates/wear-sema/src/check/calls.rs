@@ -1104,6 +1104,10 @@ impl<'a> Checker<'a> {
             all.extend(args);
             return if name == "_replace" { self.data_replace(name, all, span) } else { self.data_dict(name, all, span) };
         }
+        let args = match self.set_call(&o, name, at, args, span) {
+            Ok(r) => return r,
+            Err(args) => args,
+        };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 if !self.has_override(ty, f) {
@@ -1318,6 +1322,11 @@ impl<'a> Checker<'a> {
     fn type_call(&mut self, callee: &'a Expr, d: DeclId, name: &'a Ident, mut args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.is_named(&name.name)) {
             let ty = self.open_type(d, want, span);
+            // `Status.PAID()` where the members have `__call__`
+            if self.d.ty(d).variants[v].fields.is_empty() && self.is_callable(ty) {
+                let member = TExpr::new(TK::EnumLit(v as u32, vec![]), ty, callee.span);
+                return self.call_value(member, &name.name, args, span);
+            }
             return self.construct_variant(ty, v, args, span);
         }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {

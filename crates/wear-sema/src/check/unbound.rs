@@ -38,6 +38,43 @@ impl<'a> Checker<'a> {
         self.unbound_call(ty, name, args, want, span)
     }
 
+    /// `found.union(xs, range(3))` and `set().union(*groups)`: any values that can be iterated.
+    pub(super) fn set_call(
+        &mut self,
+        o: &TExpr,
+        name: &str,
+        at: Span,
+        mut args: Vec<CallArg<'a>>,
+        span: Span,
+    ) -> Result<TExpr, Vec<CallArg<'a>>> {
+        if !matches!(name, "union" | "intersection" | "difference" | "update") || args.iter().any(|a| a.name.is_some()) {
+            return Err(args);
+        }
+        let ty = self.concrete(o.ty);
+        let frozen = matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.scopes[0].get("frozenset").and_then(|e| e.ty) == Some(d));
+        let has_rest = args.iter().any(|a| matches!(a.value, Av::Rest(..)));
+        if !(frozen || matches!(self.t.get(ty), TyK::Set(_))) || args.len() < 2 && !has_rest {
+            return Err(args);
+        }
+        if has_rest {
+            let sets = self.pack(Self::arg_pieces(args), None, span);
+            let r = self.prelude_call(&format!("__{name}_all"), vec![o.clone(), sets], span);
+            return Ok(if frozen { self.coerce(r, ty, &Why::Value) } else { r });
+        }
+        let last = args.pop();
+        let one = |s: &mut Self, r: TExpr, a: CallArg<'a>| s.method_call(r, name, at, vec![a], None, span);
+        if name == "update" {
+            let (mut ss, r) = self.hoist(o.clone(), "s");
+            for a in args {
+                let x = one(self, r.clone(), a);
+                ss.push(TStmt { kind: TS::Expr(x), span });
+            }
+            let last = last.map(|a| one(self, r, a)).unwrap_or_else(|| TExpr::error(span));
+            return Ok(super::exprs::block(ss, last));
+        }
+        Ok(args.into_iter().chain(last).fold(o.clone(), |r, a| one(self, r, a)))
+    }
+
     /// `Type.method(obj, ...)`. None: there is no object among the arguments.
     pub(super) fn unbound_call(
         &mut self,

@@ -598,6 +598,29 @@ def tuple(xs):
     else:
         return __Tuple(list(xs))
 
+# `s.union(*sets)`: the sets may be anything that can be iterated.
+def __union_all(s, sets):
+    out = set(s)
+    for x in sets:
+        out.update(set(x))
+    return out
+
+def __intersection_all(s, sets):
+    var out = set(s)
+    for x in sets:
+        out = out.intersection(set(x))
+    return out
+
+def __difference_all(s, sets):
+    out = set(s)
+    for x in sets:
+        out.difference_update(set(x))
+    return out
+
+def __update_all(s, sets):
+    for x in sets:
+        s.update(set(x))
+
 # `set.union(*sets)` and `set.intersection(*sets)`
 def __union_of(sets):
     if len(sets) == 0:
@@ -714,7 +737,9 @@ struct __Flag:
 
 # Values in the result of `dataclasses.asdict`
 def __data_value(x):
-    if __has_method(x, "__is_data"):
+    if __has_method(x, "__tuple__"):
+        return x
+    elif __has_method(x, "__is_data"):
         return __asdict(x)
     elif x is list:
         return [__data_value(v) for v in x]
@@ -727,7 +752,9 @@ def __data_value(x):
 
 # The same for `astuple`
 def __tuple_value(x):
-    if __has_method(x, "__is_data"):
+    if __has_method(x, "__tuple__"):
+        return x
+    elif __has_method(x, "__is_data"):
         return __astuple(x)
     elif x is list:
         return [__tuple_value(v) for v in x]
