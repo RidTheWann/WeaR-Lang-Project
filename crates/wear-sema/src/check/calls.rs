@@ -263,9 +263,19 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                if let (ExprKind::Str(s), "format") = (&obj.kind, &*name.name) {
+                    return self.str_format(s, args, obj.span, span);
+                }
                 let on_self = matches!(&obj.kind, ExprKind::Name(n) if &**n == "self");
                 let struct_init = on_self && self.cxr().init.as_ref().is_some_and(|i| i.struct_fields.is_some());
                 let o = self.value(obj, None);
+                if &*name.name == "format" && self.kind(o.ty) == TyK::Str {
+                    if let TK::Str(s) = &o.kind {
+                        return self.str_format(&s.clone(), args, obj.span, span);
+                    }
+                    self.check_only(&args);
+                    return self.unknown_format("`.format`", obj.span);
+                }
                 if *optional {
                     return self.optional_chain(o, span, |s, o| s.method_call(o, &name.name, name.span, args, want, span));
                 }
@@ -1604,7 +1614,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `int(x)`, `u8(x)`, `float(x)`
-    fn convert(&mut self, b: Bi, name: &str, x: TExpr, span: Span) -> TExpr {
+    pub(super) fn convert(&mut self, b: Bi, name: &str, x: TExpr, span: Span) -> TExpr {
         let to = match b {
             Bi::Int(k) => self.t.int(k),
             Bi::F32 => F32,

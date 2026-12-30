@@ -273,6 +273,10 @@ pub(crate) struct Parser<'a> {
     opener: u32,
     in_method: bool,
     in_func: bool,
+    /// The function whose header is read stands inside another function.
+    nested: bool,
+    /// Names of the `**kwargs` parameters that are visible.
+    kwargs: Vec<Ident>,
     in_loop: bool,
     in_handler: bool,
     /// Position behind the `}` of the statement block that was closed last.
@@ -294,6 +298,7 @@ pub(crate) struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(src: &'a str, file: FileId, words: &'a Words, mut toks: Vec<Token>, mut diags: Vec<Diag>) -> Self {
         let pairs = match_brackets(&mut toks, file, &mut diags);
+        func_names(&mut toks, &pairs);
         let defs = toks
             .windows(2)
             .filter(|w| w[0].hard_kw() == Some(Kw::Def))
@@ -315,6 +320,8 @@ impl<'a> Parser<'a> {
             opener: TOP,
             in_method: false,
             in_func: false,
+            nested: false,
+            kwargs: vec![],
             in_loop: false,
             in_handler: false,
             brace_end: usize::MAX,
@@ -962,5 +969,26 @@ impl<'a> Parser<'a> {
     fn word_text(&self, i: usize) -> String {
         let t = &self.toks[i];
         self.src.get(t.lo as usize..t.hi as usize).unwrap_or("").to_string()
+    }
+}
+
+/// Python programs call variables `func` and `function`. These words stand for `def` only in front
+/// of the name of a function, and where JavaScript has a function without a name.
+fn func_names(toks: &mut [Token], pairs: &[u32]) {
+    for i in 0..toks.len().saturating_sub(1) {
+        if toks[i].hard_kw() != Some(Kw::Def) {
+            continue;
+        }
+        let Some(text) = toks[i].word().filter(|w| matches!(&***w, "func" | "function")).cloned() else { continue };
+        let next = &toks[i + 1];
+        let behind = i.checked_sub(1).map(|p| &toks[p]);
+        let value = behind.is_some_and(|p| {
+            p.kw() == Some(Kw::Return) || p.op().is_some_and(|o| matches!(o, Op::Eq | Op::LParen | Op::Comma | Op::Colon | Op::FatArrow))
+        });
+        let body = || pairs.get(i + 1).and_then(|c| toks.get(*c as usize + 1)).is_some_and(|t| t.is(Op::LBrace));
+        let keyword = !next.first && (next.name().is_some() || (next.is(Op::LParen) && value && body()));
+        if !keyword {
+            toks[i].kind = Tok::Word { text, kw: None, soft: false };
+        }
     }
 }

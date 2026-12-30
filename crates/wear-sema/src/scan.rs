@@ -19,8 +19,13 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
         | ExprKind::Name(_) => {}
         ExprKind::FString(parts) => {
             for p in parts {
-                if let FPart::Expr { expr, .. } = p {
-                    f(expr)
+                match p {
+                    FPart::Lit(_) => {}
+                    FPart::Expr { expr, .. } => f(expr),
+                    FPart::Computed { expr, spec } => {
+                        f(expr);
+                        f(spec);
+                    }
                 }
             }
         }
