@@ -1972,6 +1972,16 @@ extend set[T]:
     def update(self, o: set[T]):
         for x in o:
             __set_add(self, x)
+    def intersection_update(self, o: set[T]):
+        for x in self.difference(o):
+            __set_remove(self, x)
+    def difference_update(self, o: set[T]):
+        for x in self.intersection(o):
+            __set_remove(self, x)
+    def symmetric_difference_update(self, o: set[T]):
+        both = self.intersection(o)
+        self.update(o)
+        self.difference_update(both)
 
     def union(self, o: set[T]) -> set[T]:
         out = __set_copy(self)

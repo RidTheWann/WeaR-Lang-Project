@@ -551,6 +551,7 @@ impl<'a> Collector<'a, '_> {
             let name: Name = match &*f.name.name {
                 "__truediv__" => "__div__".into(),
                 "__rtruediv__" => "__rdiv__".into(),
+                "__itruediv__" => "__idiv__".into(),
                 _ => f.name.name.clone(),
             };
             let old = self.d.types[id.0 as usize].methods.get(&name).and_then(|v| v.first().copied());

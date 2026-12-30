@@ -5,7 +5,7 @@ use super::*;
 use wear_ir::{BinOp as Op2, Builtin, FloatKind, IntKind, UnOp};
 use wear_syntax::ast::{BinOp, CmpOp, Expr, ExprKind};
 
-fn op_name(op: BinOp) -> (&'static str, &'static str, &'static str) {
+pub(super) fn op_name(op: BinOp) -> (&'static str, &'static str, &'static str) {
     match op {
         BinOp::Add => ("+", "__add__", "__radd__"),
         BinOp::Sub => ("-", "__sub__", "__rsub__"),

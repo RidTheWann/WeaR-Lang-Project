@@ -931,6 +931,36 @@ impl<'a> Checker<'a> {
         TExpr { kind, ty, span }
     }
 
+    /// `xs += ys` changes the list that `xs` holds, as in Python, and so do the operators of sets,
+    /// `d |= e` and classes with `__iadd__`. Gives `y` back if there is no such method.
+    fn change_in_place(&mut self, op: ast::BinOp, old: &TExpr, y: TExpr, span: Span) -> Result<TExpr, TExpr> {
+        use ast::BinOp::*;
+        let method = match (self.kind(old.ty), op, self.kind(y.ty)) {
+            (TyK::List(_), Add, TyK::List(_)) => "extend",
+            (TyK::Dict(..), BitOr, TyK::Dict(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
+            (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",
+            (TyK::Set(_), Sub, TyK::Set(_)) => "difference_update",
+            (TyK::Set(_), BitXor, TyK::Set(_)) => "symmetric_difference_update",
+            (TyK::Nom(..), ..) => {
+                let name = super::ops::op_name(op).1.replacen("__", "__i", 1);
+                if self.find_method(old.ty, &name, Some(1)).is_none() {
+                    return Err(y);
+                }
+                return Ok(self.method_call_typed(old.clone(), &name, vec![y], span));
+            }
+            _ => return Err(y),
+        };
+        let (method, y) = match y.kind {
+            TK::ListLit(mut xs) if xs.len() == 1 => ("append", xs.remove(0)),
+            kind => (method, TExpr { kind, ..y }),
+        };
+        let x = self.method_call_typed(old.clone(), method, vec![y], span);
+        if matches!(x.kind, TK::Error) {
+            return Ok(x);
+        }
+        Ok(block(vec![st(TS::Expr(x), span)], old.clone()))
+    }
+
     fn aug_assign(&mut self, op: ast::BinOp, target: &'a Expr, value: &'a Expr, span: Span) -> TBlock {
         if let ExprKind::Name(n) = &target.kind {
             if let Res::Entry(e) = self.resolve(n) {
@@ -978,7 +1008,12 @@ impl<'a> Checker<'a> {
                 out.extend(s1.into_iter().chain(s2));
                 let old = self.method_call_typed(o.clone(), "__getitem__", vec![i.clone()], span);
                 let y = self.value(value, None);
-                let r = self.binary(op, old, y, span);
+                let (s3, old) = self.hoist(old, "old");
+                out.extend(s3);
+                let r = match self.change_in_place(op, &old, y, span) {
+                    Ok(x) => x,
+                    Err(y) => self.binary(op, old, y, span),
+                };
                 out.extend(self.store(Dest::SetItem(o, i), r, span));
                 out
             }
@@ -1032,8 +1067,23 @@ impl<'a> Checker<'a> {
                 let old = if local { read } else { TExpr::new(TK::Var(self.new_var("old", ty, span, VarKind::Temp)), ty, target.span) };
                 let TK::Var(old_var) = old.kind else { return vec![] };
                 let is_old = |e: &TExpr| matches!(e.kind, TK::Var(v) if v == old_var);
-                let direct = plain && (local || self.acts(&y) == super::order::Acts::No);
-                let r = self.binary(op, old, y, span);
+                let acts = self.acts(&y);
+                let direct = plain && (local || acts == super::order::Acts::No);
+                let r = match self.change_in_place(op, &old, y, span) {
+                    // The place holds the same object afterwards.
+                    Ok(TExpr { kind: TK::Block(ss, v), .. }) if is_old(&v) && (local || acts == super::order::Acts::No) => {
+                        if !local {
+                            let ty = self.concrete(place.ty);
+                            let now = TExpr { ty, ..place };
+                            let now = if plain { now } else { self.narrow_to(now, old.ty) };
+                            out.push(st(TS::Let(old_var, Some(now)), span));
+                        }
+                        out.extend(ss);
+                        return out;
+                    }
+                    Ok(x) => x,
+                    Err(y) => self.binary(op, old, y, span),
+                };
                 let same = self.t.zonk(r.ty) == self.t.zonk(place.ty);
                 let r = match r.kind {
                     TK::Concat(mut parts) if plain && same && parts.first().is_some_and(is_old) => {
