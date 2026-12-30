@@ -8,7 +8,7 @@ use super::spread::Piece;
 use super::*;
 use std::borrow::Cow;
 use wear_ir::{BinOp, Builtin};
-use wear_syntax::ast::{CmpOp, ExprKind, Ident, MatchArm, Pattern, PatternKind};
+use wear_syntax::ast::{Arg, CmpOp, Expr, ExprKind, Ident, MatchArm, Pattern, PatternKind};
 
 /// Rows of patterns that a search for missing or unreachable cases may copy (well under a second).
 const MATCH_WORK: u32 = 2_000_000;
@@ -48,6 +48,15 @@ enum Con {
 }
 
 type Binds = Vec<(Ident, TExpr)>;
+
+/// The parser writes `b"..."` as `__Octets.literal("...")`.
+fn bytes_literal(e: &Expr) -> Option<&str> {
+    let ExprKind::Call { callee, args } = &e.kind else { return None };
+    match (&callee.kind, &args[..]) {
+        (ExprKind::Attr { name, .. }, [Arg { value: Expr { kind: ExprKind::Str(s), .. }, .. }]) if &*name.name == "literal" => Some(s),
+        _ => None,
+    }
+}
 
 fn pattern_idents<'p>(p: &'p Pattern, out: &mut Vec<&'p Ident>) {
     match &p.kind {
@@ -361,6 +370,15 @@ impl<'a> Checker<'a> {
                     return self.bad_pattern(p, binds);
                 }
                 let x = self.value(e, Some(ty));
+                if let Some(data) = bytes_literal(e) {
+                    if matches!(x.kind, TK::Error) {
+                        return self.bad_pattern(p, binds);
+                    }
+                    if x.ty == ty {
+                        let test = self.cmp_typed(CmpOp::Eq, v, x, span);
+                        return (test, Pat::Con(Con::Literal(format!("{data:?}")), vec![]));
+                    }
+                }
                 let key = match &x.kind {
                     TK::Int(v) => v.to_string(),
                     TK::Float(v) => format!("{v:?}"),

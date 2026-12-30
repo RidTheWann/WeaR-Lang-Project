@@ -10,3 +10,4 @@ del data[0]  # error: elements of `bytes` cannot be deleted
 text: str = b"abc"  # error: `text` is `str`; cannot assign a value of type `bytes`
 print(b"abc" == "abc")  # error: expected `bytes`, found `str`
 print("%s" % b"x", b"%d" % 3)  # error: `%` does not work between `bytes` and `int`
+print("a" + b"b")  # error: `+` does not work between `str` and `bytes`

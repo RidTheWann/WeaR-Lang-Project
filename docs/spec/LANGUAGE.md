@@ -17,9 +17,9 @@ This document is normative. When an implementation and this text disagree, one o
 * Identifiers: a letter (any script) or `_`, then letters, digits, `_`.
 * Numbers: `42`, `1_000_000`, `0xFF`, `0b1010`, `0o17`, `3.14`, `1e9`, `2.5e-3`, `.5`. `1.` is not a number.
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
-  Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}` and backslash-newline (joins lines).
+  Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}`, one to three octal digits (`\033`) and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
-* Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte.
+* Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte. Also a pattern: `case b"GET":`.
 * f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
@@ -516,7 +516,7 @@ Where these modules differ from Python:
 * `Template.substitute(name=value)` works like in Python although there is no `**kwargs`; the values, also those of a dict literal, may have several types. The
   same holds for the dict or the list of pairs of `urlencode`. A bool becomes `true`.
 * `parse_qs` and the functions that split URLs take text only. The results can be unpacked and indexed; `hostname`, `port`, `username`, `password` may be none.
-* `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows the names of HTML 4 and the common ones of HTML 5.
+* `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows all names of HTML 5.
 * `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
@@ -671,12 +671,13 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 **str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex
 count startswith endswith removeprefix removesuffix center ljust rjust zfill expandtabs translate encode format format_map isdigit isdecimal isnumeric isalpha isalnum isspace isupper islower
 istitle isascii isidentifier isprintable`, `str.maketrans`. Only here: `repeat reverse chars bytes contains is_empty to_int -> int? to_float -> float?`. `find`, `index`, `count`,
-`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from characters or code points to texts, code points or
-none. Case and character classes know the letters below U+3000; `title`, `upper` ... change one character into one (`"ß".upper()` is `"SS"`).
+`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from code points to texts, code points or none, as
+`str.maketrans` makes it; its values have one type. Case and character classes follow Unicode 15.1 (`"ß".upper()` is `"SS"`); only `isprintable` and `repr` take code points without a character for printable.
+The fields of `format_map` are names, without `.attribute` and `[index]`. `int("٣")` is a ParseError: numbers in text have ASCII digits.
 
 **bytes**: `b"..."`, `bytes(n)`, `bytes([1, 2])`, `bytes(text, "utf-8")`, `text.encode(encoding="utf-8", errors="strict")`, `data.decode(encoding, errors)`, `str(data, encoding)`,
-`bytes.fromhex(text)`, `data.hex(sep, group)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that
-make sense for bytes. `bytearray` has the same and `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
+`bytes.fromhex(text)`, `data.hex(sep, bytes_per_sep)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that
+make sense for bytes. `bytearray` has the same and `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`; `*=` and `+=` change it in place. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
 latin-1 ascii`; `errors`: `strict ignore replace backslashreplace xmlcharrefreplace`; errors are `UnicodeEncodeError` and `UnicodeDecodeError`, both `ValueError`. A `bytearray` is copied
 where `bytes` are expected; text is not converted. There is no `%` for bytes and no `memoryview`.
 
@@ -686,7 +687,7 @@ first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `
 **dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V?` `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
 **set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
 symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
-**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`.
+**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`.
 
 Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python prints them (`1.0`, `0.1`, `1e+16`), `none`, containers as in Python with strings quoted by
 `repr` (`[1, 'a']`, `{'a': 1}`, `{1, 2}`, `(1, 2)`, empty set `set()`), structs `Vec2(x=1.0, y=2.0)`, enums `Circle(r=1.0)` / `Empty` (unnamed payloads without `name=`), classes `<Dog>` unless they define

@@ -183,6 +183,7 @@ pub static METHODS: &[Doc] = &[
     d("clamp", "x.clamp(lo, hi)", "Limits to a range.", "Membatasi pada rentang."),
     d("to_str", "x.to_str() -> str", "Text form.", "Bentuk teks."),
     d("bit_count", "n.bit_count() -> int", "Number of one bits.", "Banyaknya bit satu."),
+    d("bit_length", "n.bit_length() -> int", "Number of bits that `n` needs.", "Banyaknya bit yang dibutuhkan `n`."),
 ];
 
 /// Keywords by canonical name.
