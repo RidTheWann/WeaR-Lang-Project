@@ -1,0 +1,65 @@
+# Python's `uuid`. An int has 64 bits, so `int=` and `.int` do not exist; use `.bytes` or `.hex`.
+import hashlib
+import secrets
+
+const RESERVED_NCS = "reserved for NCS compatibility"
+const RFC_4122 = "specified in RFC 4122"
+const RESERVED_MICROSOFT = "reserved for Microsoft compatibility"
+const RESERVED_FUTURE = "reserved for future definition"
+
+struct UUID:
+    # 32 lower case digits.
+    hex: str
+
+    # The text may have braces, `urn:uuid:` and hyphens anywhere.
+    def __init__(self, hex: str? = none, bytes: bytes? = none, version: int? = none):
+        if (hex is none) == (bytes is none):
+            raise TypeError("one of the hex, bytes, bytes_le, fields, or int arguments must be given")
+        if bytes is not none:
+            if len(bytes) != 16:
+                raise ValueError("bytes is not a 16-char string")
+            self.hex = bytes.hex()
+        else:
+            text = (hex ?? "").replace("urn:", "").replace("uuid:", "").strip("{}").replace("-", "").lower()
+            if len(text) != 32:
+                raise ValueError("badly formed hexadecimal UUID string")
+            if any(__hex_digit(ord(c)) < 0 for c in text):
+                raise ValueError("invalid literal for int() with base 16: " + repr(text))
+            self.hex = text
+        if version is not none:
+            if version < 1 or version > 8:
+                raise ValueError("illegal version number")
+            self.hex = self.hex[:12] + "0123456789"[version] + self.hex[13:16] + "89ab"[int(self.hex[16], 16) & 3] + self.hex[17:]
+
+    @property
+    def bytes(self) -> bytes: return _from_hex(self.hex)
+    @property
+    def urn(self) -> str: return "urn:uuid:" + str(self)
+    @property
+    def variant(self) -> str:
+        bits = int(self.hex[16], 16)
+        return RESERVED_NCS if bits < 8 else (RFC_4122 if bits < 12 else (RESERVED_MICROSOFT if bits < 14 else RESERVED_FUTURE))
+    # 1 to 8, none for other variants.
+    @property
+    def version(self) -> int?: return int(self.hex[12], 16) if self.variant == RFC_4122 else none
+
+    def __str__(self) -> str: return "-".join([self.hex[:8], self.hex[8:12], self.hex[12:16], self.hex[16:20], self.hex[20:]])
+    def __repr__(self) -> str: return "UUID('" + str(self) + "')"
+    def __lt__(self, o: UUID) -> bool: return self.hex < o.hex
+
+# In UUID the name `bytes` is the property.
+def _from_hex(text: str) -> bytes: return bytes.fromhex(text)
+
+const NAMESPACE_DNS = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+const NAMESPACE_URL = UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
+const NAMESPACE_OID = UUID("6ba7b812-9dad-11d1-80b4-00c04fd430c8")
+const NAMESPACE_X500 = UUID("6ba7b814-9dad-11d1-80b4-00c04fd430c8")
+
+# A random one, from the system's source.
+def uuid4() -> UUID: return UUID(bytes=secrets.token_bytes(16), version=4)
+
+# The same name in the same namespace always gives the same UUID.
+def uuid3(namespace: UUID, name: str) -> UUID:
+    return UUID(bytes=hashlib.md5(namespace.bytes + name.encode()).digest(), version=3)
+def uuid5(namespace: UUID, name: str) -> UUID:
+    return UUID(bytes=hashlib.sha1(namespace.bytes + name.encode()).digest()[:16], version=5)

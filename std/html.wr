@@ -1,0 +1,108 @@
+# Python's `html`.
+
+def escape(s: str, quote: bool = true) -> str:
+    text = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return text.replace("\"", "&quot;").replace("'", "&#x27;") if quote else text
+
+# The names of the characters 160 to 255. Like these, `amp lt gt quot` may stand without `;`.
+const _latin = (
+    "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 "
+    "ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml "
+    "ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring "
+    "aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc "
+    "uuml yacute thorn yuml")
+
+# The other names of HTML 4 and common ones of HTML 5, with the number of the character.
+const _others = (
+    "OElig=152 oelig=153 Scaron=160 scaron=161 Yuml=178 fnof=192 circ=2c6 tilde=2dc Alpha=391 Beta=392 Gamma=393 Delta=394 Epsilon=395 Zeta=396 "
+    "Eta=397 Theta=398 Iota=399 Kappa=39a Lambda=39b Mu=39c Nu=39d Xi=39e Omicron=39f Pi=3a0 Rho=3a1 Sigma=3a3 Tau=3a4 Upsilon=3a5 Phi=3a6 "
+    "Chi=3a7 Psi=3a8 Omega=3a9 alpha=3b1 beta=3b2 gamma=3b3 delta=3b4 epsilon=3b5 zeta=3b6 eta=3b7 theta=3b8 iota=3b9 kappa=3ba lambda=3bb mu=3bc "
+    "nu=3bd xi=3be omicron=3bf pi=3c0 rho=3c1 sigmaf=3c2 sigma=3c3 tau=3c4 upsilon=3c5 phi=3c6 chi=3c7 psi=3c8 omega=3c9 thetasym=3d1 upsih=3d2 "
+    "piv=3d6 ensp=2002 emsp=2003 thinsp=2009 zwnj=200c zwj=200d lrm=200e rlm=200f ndash=2013 mdash=2014 lsquo=2018 rsquo=2019 sbquo=201a "
+    "ldquo=201c rdquo=201d bdquo=201e dagger=2020 Dagger=2021 bull=2022 hellip=2026 permil=2030 prime=2032 Prime=2033 lsaquo=2039 rsaquo=203a "
+    "oline=203e frasl=2044 euro=20ac image=2111 weierp=2118 real=211c trade=2122 alefsym=2135 larr=2190 uarr=2191 rarr=2192 darr=2193 harr=2194 "
+    "crarr=21b5 lArr=21d0 uArr=21d1 rArr=21d2 dArr=21d3 hArr=21d4 forall=2200 part=2202 exist=2203 empty=2205 nabla=2207 isin=2208 notin=2209 "
+    "ni=220b prod=220f sum=2211 minus=2212 lowast=2217 radic=221a prop=221d infin=221e ang=2220 and=2227 or=2228 cap=2229 cup=222a int=222b "
+    "there4=2234 sim=223c cong=2245 asymp=2248 ne=2260 equiv=2261 le=2264 ge=2265 sub=2282 sup=2283 nsub=2284 sube=2286 supe=2287 oplus=2295 "
+    "otimes=2297 perp=22a5 sdot=22c5 lceil=2308 rceil=2309 lfloor=230a rfloor=230b lang=27e8 rang=27e9 loz=25ca spades=2660 clubs=2663 "
+    "hearts=2665 diams=2666 apos=27 Tab=9 NewLine=a excl=21 num=23 dollar=24 percnt=25 lpar=28 rpar=29 ast=2a plus=2b comma=2c period=2e sol=2f "
+    "colon=3a semi=3b equals=3d quest=3f commat=40 lsqb=5b lbrack=5b bsol=5c rsqb=5d rbrack=5d Hat=5e lowbar=5f grave=60 lcub=7b lbrace=7b "
+    "verbar=7c vert=7c rcub=7d rbrace=7d check=2713 cross=2717 star=2606 starf=2605 phone=260e male=2642 female=2640 infintie=29dd hyphen=2010 "
+    "half=bd frac13=2153 frac23=2154 frac18=215b copysr=2117 numero=2116 inodot=131 Zcaron=17d zcaron=17e Ccaron=10c ccaron=10d Cacute=106 "
+    "cacute=107 Dstrok=110 dstrok=111 Lstrok=141 lstrok=142 Nacute=143 nacute=144 Sacute=15a sacute=15b Zacute=179 zacute=17a Zdot=17b zdot=17c "
+    "Aogon=104 aogon=105 Eogon=118 eogon=119 Ecaron=11a ecaron=11b Rcaron=158 rcaron=159 Uring=16e uring=16f Odblac=150 odblac=151 Udblac=170 "
+    "udblac=171 Gbreve=11e gbreve=11f Idot=130 Scedil=15e scedil=15f hairsp=200a numsp=2007 puncsp=2008")
+
+# The characters 128 to 159 mean those of Windows-1252.
+const _windows = "\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178"
+
+def _named() -> dict[str, str]:
+    names = {"amp": "&", "lt": "<", "gt": ">", "quot": "\"", "AMP": "&", "LT": "<", "GT": ">", "QUOT": "\"", "COPY": "\xa9", "REG": "\xae"}
+    for i, name in enumerate(_latin.split()):
+        names[name] = chr(160 + i)
+    return names
+
+def _more() -> dict[str, str]:
+    names: dict[str, str] = {}
+    for pair in _others.split():
+        name, _, code = pair.partition("=")
+        names[name] = chr(int(code, 16))
+    return names
+
+const _short = _named()
+const _long = _more()
+
+# `&lt;`, `&eacute;`, `&#62;`, `&#x3e;` become characters. Names that are not known stay as they are.
+def unescape(s: str) -> str:
+    if "&" not in s:
+        return s
+    out: list[str] = []
+    n = len(s)
+    var i = 0
+    while i < n:
+        at = s.find("&", i)
+        if at < 0:
+            break
+        out.append(s[i:at])
+        i = at + 1
+        if i < n and s[i] == "#":
+            hexadecimal = i + 1 < n and s[i + 1] in "xX"
+            var end = i + (2 if hexadecimal else 1)
+            start = end
+            while end < n and s[end] in ("0123456789abcdefABCDEF" if hexadecimal else "0123456789"):
+                end += 1
+            if end > start:
+                out.append(_numbered(s[start:end], 16 if hexadecimal else 10))
+                i = end + 1 if end < n and s[end] == ";" else end
+                continue
+            out.append("&")
+            continue
+        var end = i
+        while end < n and end - i < 32 and s[end] not in "\t\n\f <&#;":
+            end += 1
+        name = s[i:end]
+        if end < n and s[end] == ";" and (name in _short or name in _long):
+            out.append(_short.get(name) ?? _long[name])
+            i = end + 1
+            continue
+        var known = end
+        while known > i and s[i:known] not in _short:
+            known -= 1
+        if known > i:
+            out.append(_short[s[i:known]])
+            i = known
+        else:
+            out.append("&")
+    out.append(s[i:])
+    return "".join(out)
+
+def _numbered(digits: str, base: int) -> str:
+    text = digits.lstrip("0")
+    c = 0x110000 if len(text) > 7 else (int(text, base) if text != "" else 0)
+    if c >= 0x80 and c <= 0x9F:
+        return _windows[c - 0x80]
+    if c == 0 or c >= 0xD800 and c <= 0xDFFF or c > 0x10FFFF:
+        return "\uFFFD"
+    if c < 32 and c not in (9, 10, 12, 13) or c == 127 or c >= 0xFDD0 and c <= 0xFDEF or c & 0xFFFE == 0xFFFE:
+        return ""
+    return chr(c)

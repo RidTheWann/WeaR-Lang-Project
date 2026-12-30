@@ -1,0 +1,36 @@
+import base64
+import binascii
+import zlib
+from base64 import b64decode, b64encode
+
+print(b64encode(b"hello"), b64encode(b""), b64encode(b"a"), b64encode(b"ab"), b64encode(b"\xfb\xff\xfe").decode(), b64encode("teks é".encode("utf-8")).decode("ascii"))
+print(b64decode("aGVsbG8="), b64decode(b"YQ=="), b64decode("YW\nJj"), b64decode("aGVsbG8gd29ybGQ=").decode(), b64decode("YWJj!!"), b64decode(""))
+print(base64.urlsafe_b64encode(b"\xfb\xff\xfe"), base64.urlsafe_b64decode("-__-"), base64.standard_b64encode(b"x"), base64.standard_b64decode("eA=="), b64encode(b"\xfb\xff", altchars=b"@#"), b64decode("@#8=", b"@#"))
+for bad in ["YQ", "YQ=", "Y", "YWJjZ"]:
+    try:
+        print(b64decode(bad))
+    except binascii.Error as e:
+        print("Error:", e)
+for bad in ["YW*Jj", "YWJj\n", "YQ==YQ==", "=YWJ"]:
+    try:
+        print(b64decode(bad, validate=True))
+    except ValueError as e:
+        print("ValueError")
+print(b64decode("YQ==YQ=="), b64decode("YWJj", validate=True))
+print(base64.encodebytes(bytes(range(100))), base64.decodebytes(b"AAEC\nAwQ=\n"))
+print(base64.b32encode(b"hello"), base64.b32encode(b"a"), base64.b32encode(b"abcd"), base64.b32decode("NBSWY3DP"), base64.b32decode(b"me======", casefold=True), base64.b16encode(b"\x0f\xa0"), base64.b16decode("0FA0"), base64.b16decode("0fa0", casefold=True))
+for text in ["NBSWY3D1", "NBSWY3D"]:
+    try:
+        print(base64.b32decode(text))
+    except binascii.Error as e:
+        print("Error:", e)
+print(b"".join([b64decode(b64encode(bytes([i] * (i % 5)))) for i in range(30)]) == b"".join([bytes([i] * (i % 5)) for i in range(30)]))
+
+print(binascii.hexlify(b"\x00\xffz"), binascii.unhexlify("00FF7a"), binascii.b2a_hex(b"abc", "-"), binascii.hexlify(b"abcde", " ", 2), binascii.a2b_hex(b"6162"))
+for text in ["abc", "zz"]:
+    try:
+        print(binascii.unhexlify(text))
+    except binascii.Error as e:
+        print("Error:", e)
+print(binascii.b2a_base64(b"hi"), binascii.b2a_base64(b"hi", newline=False), binascii.a2b_base64("aGk="))
+print(zlib.crc32(b"hello"), zlib.crc32(b""), hex(zlib.crc32(b"123456789")), zlib.crc32(b"lo", zlib.crc32(b"hel")), binascii.crc32(b"hello") & 0xffffffff, zlib.adler32(b"Wikipedia"), zlib.adler32(b"pedia", zlib.adler32(b"Wiki")))
