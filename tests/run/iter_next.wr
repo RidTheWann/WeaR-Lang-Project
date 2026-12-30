@@ -1,0 +1,76 @@
+# iter, next and the iterator protocol of Python; Python prints the same
+class Countdown:
+    def __init__(self, n):
+        self.n = n
+    def __iter__(self):
+        return self
+    def __next__(self):
+        if self.n <= 0:
+            raise StopIteration
+        self.n -= 1
+        return self.n + 1
+print(list(Countdown(3)), sum(Countdown(4)))
+c = Countdown(2)
+print(next(c), next(c), next(c, -1))
+try:
+    next(c)
+except StopIteration:
+    print("stop")
+class Words:
+    def __init__(self, text):
+        self.it = iter(text.split())
+    def __iter__(self):
+        return self
+    def __next__(self):
+        w = next(self.it)
+        return w.upper()
+for w in Words("a b c"): print(w, end=" ")
+print()
+for a, b in zip(Words("x y z"), Countdown(2)): print(a, b)
+def pull(it):
+    out = []
+    while True:
+        try:
+            out.append(next(it))
+        except StopIteration:
+            break
+    return out
+print(pull(iter([1, 2, 3])), pull(Countdown(2)), pull(iter("ab")))
+a, b = Countdown(2)
+print(a, b)
+s, t = "xy"
+print(s, t)
+print(int(3 in Countdown(5)), max(Countdown(3)), list(zip(Countdown(2), Countdown(9))))
+it = iter(Countdown(3))
+print(next(it), list(it))
+keys = iter({"k": 1, "l": 2})
+print(next(keys), next(keys), next(keys, "none"))
+print(next(iter({7})), next(iter(range(4, 9))), next(iter([[1], [2]])), next(iter([(1, "a")])))
+same = iter([1, 2, 3])
+again = iter(same)
+print(next(same), next(again), next(same))
+rows = iter([[1, 2], [3]])
+for row in rows:
+    row.append(0)
+    print(row, len(list(rows)))
+xs = [1, 2, 3]
+it = iter(xs)
+next(it)
+xs.append(4)
+print(list(it))
+print(next((x for x in xs if x > 2), 0), next((x for x in xs if x > 9), 0))
+def skip_first(lines):
+    it = iter(lines)
+    next(it, "")
+    for line in it:
+        yield line.strip()
+print(list(skip_first(["head", " a ", " b "])), list(skip_first(["head"])))
+empty: list[int] = []
+try:
+    next(iter(empty))
+except StopIteration as e:
+    print("nothing in it")
+try:
+    next(x for x in empty)
+except Exception as e:
+    print("still nothing")

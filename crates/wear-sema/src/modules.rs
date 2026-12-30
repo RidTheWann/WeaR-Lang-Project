@@ -17,6 +17,7 @@ const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
+    ("collections/abc", include_str!("../../../std/collections/abc.wr")),
     ("csv", include_str!("../../../std/csv.wr")),
     ("datetime", include_str!("../../../std/datetime.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
@@ -125,7 +126,8 @@ impl ModuleLoader<'_> {
         let options = ParseOptions {
             dialect: if is_std { None } else { self.options.dialect.clone() },
         };
-        let (ast, diags) = parse_module(self.map, file, &options);
+        let (mut ast, diags) = parse_module(self.map, file, &options);
+        crate::iterables::forget(&mut ast.body);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
         self.diags.extend(diags);
         for s in &ast.body {

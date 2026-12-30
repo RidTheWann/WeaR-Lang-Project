@@ -1,0 +1,38 @@
+# Generator dengan kata kunci Indonesia; `yield` dan `hasilkan` boleh dicampur
+fungsi fib(batas):
+    a, b = 0, 1
+    selama a < batas:
+        hasilkan a
+        a, b = b, a + b
+
+kelas Pohon:
+    fungsi __init__(diri, nilai, kiri: Pohon? = kosong, kanan: Pohon? = kosong):
+        diri.nilai = nilai
+        diri.kiri = kiri
+        diri.kanan = kanan
+    fungsi __iter__(diri) -> iter[int]:
+        jika diri.kiri bukan kosong:
+            hasilkan dari diri.kiri
+        hasilkan diri.nilai
+        jika diri.kanan bukan kosong:
+            yield from diri.kanan
+
+cetak(list(fib(30)))
+pohon = Pohon(4, Pohon(2, Pohon(1)), Pohon(6))
+untuk x dalam pohon:
+    cetak(x, end=" ")
+cetak()
+g = fib(5)
+cetak(next(g), next(g), jumlah(g))
+
+# Sebagai nama biasa
+hasilkan = 5
+hasilkan += 1
+cetak(hasilkan)
+hasilkan = hasilkan - 1
+cetak(hasilkan, [hasilkan])
+yield = "nama"
+cetak(yield)
+fungsi biasa(hasilkan):
+    kembalikan hasilkan * 2
+cetak(biasa(4), biasa(hasilkan=1))

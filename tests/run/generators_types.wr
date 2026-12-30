@@ -1,0 +1,51 @@
+# Type annotations of Python programs around generators; Python prints the same
+from typing import Iterator, Iterable, Generator
+import typing
+import collections.abc as abc
+
+def evens(n: int) -> Iterator[int]:
+    for i in range(0, n, 2):
+        yield i
+def words(text: str) -> Generator[str, None, None]:
+    for w in text.split():
+        yield w
+def pairs(xs: Iterable[int], ys: typing.Iterable[str]) -> Iterable[tuple[int, str]]:
+    for x in xs:
+        for y in ys:
+            yield (x, y)
+def total(xs: Iterable[int]) -> int:
+    t = 0
+    for x in xs:
+        t += x
+    return t
+def floats(n: int) -> Iterator[float]:
+    while n > 0:
+        yield n / 2
+        n -= 1
+def first(it: Iterator[int]) -> int:
+    return next(it)
+class Tree:
+    def __init__(self, items: list[int]):
+        self.items = items
+    def __iter__(self) -> Iterator[int]:
+        return iter(self.items)
+    def big(self, limit: int) -> Generator[int]:
+        for x in self:
+            if x > limit:
+                yield x
+    def feed(self, more: abc.Iterable[int]):
+        for x in more:
+            self.items.append(x)
+t = Tree([5, 1])
+t.feed(range(3))
+t.feed({9})
+t.feed(evens(3))
+print(list(t), list(t.big(2)), total(t), total(evens(9)), total([1, 2]), total({4}), total(t.big(0)))
+print(list(words("a b")), list(pairs({1, 2}, "xy")), list(pairs(evens(3), ["k"])))
+print(list(floats(3)), first(evens(3)), first(iter([8])))
+gens: list[Iterator[int]] = [evens(3), t.big(4)]
+for g in gens:
+    print(list(g))
+def run(make: abc.Iterable[int]) -> list[int]:
+    return sorted(x * x for x in make)
+print(run([2, 1]), run(evens(6)))

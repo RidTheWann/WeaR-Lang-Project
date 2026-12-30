@@ -38,10 +38,12 @@ pub static FUNCTIONS: &[Doc] = &[
     d("range", "range(end) / range(start, end, step=1)", "Counts from start (0) up to end, without end.", "Menghitung dari start (0) sampai sebelum end."),
     d("enumerate", "enumerate(xs, start=0)", "Pairs of position and element.", "Pasangan posisi dan elemen."),
     d("zip", "zip(a, b, ...)", "Walks several sequences together.", "Menelusuri beberapa urutan bersamaan."),
-    d("map", "map(f, xs) -> list", "Applies f to every element.", "Menerapkan f pada setiap elemen."),
-    d("filter", "filter(f, xs) -> list", "Elements for which f is true.", "Elemen yang membuat f benar."),
+    d("map", "map(f, xs) -> list", "Applies f to every element; lazy for a generator.", "Menerapkan f pada setiap elemen; malas untuk generator."),
+    d("filter", "filter(f, xs) -> list", "Elements for which f is true; lazy for a generator.", "Elemen yang membuat f benar; malas untuk generator."),
     d("any", "any(xs) -> bool", "True if one element is true.", "Benar jika ada elemen yang benar."),
     d("all", "all(xs) -> bool", "True if every element is true.", "Benar jika semua elemen benar."),
+    d("iter", "iter(xs) -> iter[T]", "A generator over the elements, for `next`.", "Generator atas elemen-elemennya, untuk `next`."),
+    d("next", "next(it) / next(it, default)", "The next element; raises StopIteration at the end if there is no default.", "Elemen berikutnya; di akhir melempar StopIteration jika tidak ada nilai bawaan."),
     d("ord", "ord(c) -> int", "Code point of a character.", "Kode dari sebuah karakter."),
     d("chr", "chr(n) -> str", "Character with the given code point.", "Karakter dengan kode yang diberikan."),
     d("hex", "hex(n) -> str", "Hexadecimal text, `0xff`.", "Teks heksadesimal, `0xff`."),
@@ -82,7 +84,7 @@ pub static ALIASES: &[(&str, &str)] = &[
 pub static TYPES: &[&str] = &[
     "int", "float", "bool", "str", "list", "dict", "set", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32",
     "f64", "byte", "ptr", "jsval", "Error", "ValueError", "KeyError", "IndexError", "IOError", "TypeError",
-    "ZeroDivisionError", "RuntimeError", "NotImplementedError", "ParseError", "daftar", "kamus", "himpunan", "logika",
+    "ZeroDivisionError", "RuntimeError", "NotImplementedError", "ParseError", "StopIteration", "iter", "daftar", "kamus", "himpunan", "logika",
 ];
 
 /// Offered after a dot. The language server does not know the type there, so all are listed.
@@ -92,7 +94,7 @@ pub static METHODS: &[Doc] = &[
     d("pop", "xs.pop(i=-1) / d.pop(k)", "Removes and returns an element.", "Menghapus dan mengembalikan elemen."),
     d("insert", "xs.insert(i, x)", "Inserts before position i.", "Menyisipkan sebelum posisi i."),
     d("remove", "xs.remove(x) / d.remove(k) -> bool", "Removes an element.", "Menghapus elemen."),
-    d("extend", "xs.extend(ys)", "Adds all elements of another list.", "Menambah semua elemen daftar lain."),
+    d("extend", "xs.extend(ys)", "Adds all elements of a list, set, generator, ...", "Menambah semua elemen dari daftar, himpunan, generator, ..."),
     d("clear", "xs.clear()", "Removes everything.", "Menghapus semuanya."),
     d("index", "xs.index(x) -> int", "Position of the first match; raises ValueError.", "Posisi pertama yang cocok; melempar ValueError."),
     d("count", "xs.count(x) -> int", "Number of matches.", "Banyaknya yang cocok."),
@@ -193,6 +195,7 @@ pub static KEYWORDS: &[Doc] = &[
     d("except", "except ValueError as e:", "Handles errors of the given classes.", "Menangani galat dari kelas yang disebut."),
     d("finally", "finally:", "Always runs at the end of `try`.", "Selalu dijalankan di akhir `coba`."),
     d("raise", "raise ValueError(\"text\")", "Raises an error.", "Melempar galat."),
+    d("yield", "yield x / yield from xs", "Hands out the next element; the function becomes a generator.", "Memberikan elemen berikutnya; fungsinya menjadi generator."),
     d("match", "match value:", "Chooses a `case` by pattern.", "Memilih `kasus` berdasarkan pola."),
     d("case", "case Pattern(x) if condition:", "One branch of `match`.", "Satu cabang `cocokkan`."),
     d("lambda", "lambda x: x + 1", "Function without a name; also `x => x + 1`.", "Fungsi tanpa nama; juga `x => x + 1`."),

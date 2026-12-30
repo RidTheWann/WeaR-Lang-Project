@@ -153,6 +153,21 @@ pub fn first_yield(b: &Block) -> Option<Span> {
     })
 }
 
+/// The body can end an iteration the way Python does: with `raise StopIteration`, or with a `next`
+/// that raises it.
+pub fn stops(b: &Block) -> bool {
+    fn expr(e: &Expr) -> bool {
+        let mut found = match &e.kind {
+            ExprKind::Name(n) => &**n == "StopIteration",
+            ExprKind::Call { callee, args } => args.len() == 1 && matches!(&callee.kind, ExprKind::Name(n) if &**n == "next"),
+            _ => false,
+        };
+        each_child(e, &mut |x| found |= expr(x));
+        found
+    }
+    b.iter().any(|s| stmt_exprs(s).into_iter().any(expr) || child_blocks(s).into_iter().any(stops))
+}
+
 /// `return none` occurs next to other `return <value>`: the result is optional.
 pub fn returns_none(b: &Block) -> bool {
     mixed_none(b, &|s| match s {

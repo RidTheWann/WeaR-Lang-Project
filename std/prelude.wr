@@ -89,6 +89,8 @@ def min(a, b=none, key=none):
     if b is none:
         if a is list:
             return a.min(key=key)
+        elif a is iter:
+            return __least(a, key)
         else:
             return list(a).min(key=key)
     elif key is none:
@@ -100,6 +102,8 @@ def max(a, b=none, key=none):
     if b is none:
         if a is list:
             return a.max(key=key)
+        elif a is iter:
+            return __greatest(a, key)
         else:
             return list(a).max(key=key)
     elif key is none:
@@ -107,9 +111,54 @@ def max(a, b=none, key=none):
     else:
         return b if key(a) < key(b) else a
 
+# The extremes of a generator, without a list of all elements.
+def __least[T](xs: iter[T], key) -> T:
+    var best: T? = none
+    if key is none:
+        for x in xs:
+            if best is none or x < best:
+                best = x
+    else:
+        var top = none
+        for x in xs:
+            k = key(x)
+            if top is none or k < top:
+                best = x
+                top = k
+    if best is none:
+        raise ValueError("min() of an empty generator")
+    return best
+
+def __greatest[T](xs: iter[T], key) -> T:
+    var best: T? = none
+    if key is none:
+        for x in xs:
+            if best is none or best < x:
+                best = x
+    else:
+        var top = none
+        for x in xs:
+            k = key(x)
+            if top is none or top < k:
+                best = x
+                top = k
+    if best is none:
+        raise ValueError("max() of an empty generator")
+    return best
+
 def sum(xs):
     if xs is list:
         return xs.sum()
+    elif xs is iter[int]:
+        return sum(xs, 0)
+    elif xs is iter[float]:
+        return sum(xs, 0.0)
+    elif xs is iter[bool]:
+        var total = 0
+        for x in xs:
+            if x:
+                total += 1
+        return total
     else:
         return list(xs).sum()
 
@@ -218,11 +267,27 @@ def reversed(xs):
     __list_reverse(out)
     return out
 
+# These give a list, but a generator when they get one: it may be endless.
 def map(f, xs):
-    return [f(x) for x in xs]
+    if xs is iter:
+        return __map(f, xs)
+    else:
+        return [f(x) for x in xs]
+
+def __map(f, xs):
+    for x in xs:
+        yield f(x)
 
 def filter(f, xs):
-    return [x for x in xs if f(x)]
+    if xs is iter:
+        return __filter(f, xs)
+    else:
+        return [x for x in xs if f(x)]
+
+def __filter(f, xs):
+    for x in xs:
+        if f(x):
+            yield x
 
 def list(xs):
     if xs is list:
@@ -243,23 +308,52 @@ def dict(pairs):
         return {k: v for k, v in pairs}
 
 def enumerate(xs, start: int = 0):
+    if xs is iter:
+        return __enumerate(xs, start)
+    else:
+        var i = start - 1
+        out = []
+        for x in xs:
+            i += 1
+            out.append((i, x))
+        return out
+
+def __enumerate(xs, start: int):
     var i = start - 1
-    out = []
     for x in xs:
         i += 1
-        out.append((i, x))
-    return out
+        yield (i, x)
 
 def zip(a, b):
-    xs = list(a)
-    ys = list(b)
-    return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
+    if a is iter:
+        return __zip(a, b)
+    elif b is iter:
+        return __zip(a, b)
+    else:
+        xs = list(a)
+        ys = list(b)
+        return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
+
+def __zip(a, b):
+    for x, y in zip(a, b):
+        yield (x, y)
 
 def zip(a, b, c):
-    xs = list(a)
-    ys = list(b)
-    zs = list(c)
-    return [(xs[i], ys[i], zs[i]) for i in range(min(min(len(xs), len(ys)), len(zs)))]
+    if a is iter:
+        return __zip3(a, b, c)
+    elif b is iter:
+        return __zip3(a, b, c)
+    elif c is iter:
+        return __zip3(a, b, c)
+    else:
+        xs = list(a)
+        ys = list(b)
+        zs = list(c)
+        return [(xs[i], ys[i], zs[i]) for i in range(min(min(len(xs), len(ys)), len(zs)))]
+
+def __zip3(a, b, c):
+    for x, y, z in zip(a, b, c):
+        yield (x, y, z)
 
 def hex(n) -> str:
     return __with_prefix(n, "0x", 16)
@@ -332,14 +426,29 @@ def __first(xs, n: int):
     return out
 
 def next(it):
-    for x in it:
-        return x
+    if it is iter:
+        for x in it:
+            return x
+    else:
+        # A method `__next__` returns none at the end or raises StopIteration itself.
+        x = it.__next__()
+        if x is not none:
+            return x
     raise StopIteration("the iterator has no more elements")
 
 def next(it, default):
-    for x in it:
-        return x
-    return default
+    if it is iter:
+        for x in it:
+            return x
+        return default
+    else:
+        try:
+            x = it.__next__()
+            if x is not none:
+                return x
+        except StopIteration:
+            pass
+        return default
 
 # ------------------------------------------------------------------- files
 
