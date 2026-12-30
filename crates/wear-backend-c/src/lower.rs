@@ -1892,10 +1892,12 @@ impl<'a> Lower<'a> {
     }
 
     fn assign(&mut self, place: &'a Expr, value: &'a Expr) {
-        // `s = s + x` is `s += x`.
+        // `s = s + x` is `s += x`, unless `x` changes `s`.
         if place.ty == TypeTable::STR {
             if let ExprKind::Builtin(Builtin::StrConcat, args) = &value.kind {
-                if args.len() > 1 && same_simple_place(place, &args[0]) {
+                let private = effects::is_private(self.t(), self.f, place);
+                let same = args.len() > 1 && same_simple_place(place, &args[0]);
+                if same && args[1..].iter().all(|a| self.flags(a) & if private { WL } else { W } == 0) {
                     let parts: Vec<&'a Expr> = args[1..].iter().collect();
                     return self.append_parts(place, &parts);
                 }

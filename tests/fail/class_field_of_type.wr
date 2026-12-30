@@ -1,0 +1,8 @@
+class A:
+    count = 0
+    const LIMIT = 3
+    def __init__(self):
+        A.count += 1            # error: fields belong to objects, not to the type `A`
+A()
+print(A.count, A.LIMIT)         # error: `count` is a field: every `A` object has its own
+print(A.other)                  # error: `A` has no

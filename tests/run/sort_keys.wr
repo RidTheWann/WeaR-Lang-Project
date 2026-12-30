@@ -1,0 +1,37 @@
+# Sort keys: methods, functions, tuples, mixed directions.
+def cap(w):
+    return w.capitalize()
+words = ["banana", "apple", "cherry", "date", "fig"]
+print(sorted(words, key=len), sorted(words, key=len, reverse=true))
+print(sorted(words, key=lambda w: (len(w), w)), sorted(words, key=lambda w: (-len(w), w)))
+print(sorted(words, key=lambda w: w[-1]), max(words, key=len), min(words, key=len))
+print([cap(w) for w in sorted(words, key=str.upper)])
+scores = {"ann": 71, "bob": 95, "cid": 83}
+print(sorted(scores, key=scores.get), max(scores, key=scores.get))
+print(sorted(scores, key=lambda n: scores[n], reverse=true)[:2])
+rows = [("x", 3, 2.5), ("y", 1, 9.0), ("z", 3, 1.5)]
+rows.sort(key=lambda r: (-r[1], r[2]))
+print(rows)
+rows.sort(key=lambda r: r[0], reverse=true)
+print(rows)
+class P:
+    def __init__(self, name, age):
+        self.name = name
+        self.age = age
+    def __repr__(self):
+        return f"{self.name}({self.age})"
+people = [P("Ann", 30), P("Bob", 25), P("Cid", 30)]
+print(sorted(people, key=lambda p: p.age), sorted(people, key=lambda p: (-p.age, p.name)))
+oldest = max(people, key=lambda p: p.age)
+youngest = min(people, key=lambda p: p.age)
+print(oldest, youngest, sum(p.age for p in people) / len(people))
+by_age = {}
+for p in people:
+    by_age.setdefault(p.age, []).append(p.name)
+print(by_age, sorted(by_age.items(), key=lambda kv: len(kv[1])))
+def rank(p):
+    if p.age > 26:
+        return 0
+    return 1
+people.sort(key=rank)
+print(people)

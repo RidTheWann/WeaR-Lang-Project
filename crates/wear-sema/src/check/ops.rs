@@ -143,12 +143,25 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `self.pay + sum(p.total() for p in self.staff)` in `total` itself: while something in one
+    /// side is put off, the type of the other one is a good guess for the result.
+    fn half_known(&mut self, op: BinOp, sides: [&TyK; 2], span: Span) -> TExpr {
+        let known = sides.into_iter().find(|k| matches!(k, TyK::Int(IntKind::I64) | TyK::Float(_) | TyK::Str | TyK::List(_)));
+        let same = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul);
+        let mut x = TExpr::error(span);
+        if let (Some(k), true, true) = (known, same, self.t.loose) {
+            let ty = self.t.mk(k.clone());
+            x.ty = self.t.guessed(ty);
+        }
+        x
+    }
+
     pub fn binary(&mut self, op: BinOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
         let mut ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
         let mut kb = if lb { TyK::Int(IntKind::I64) } else { self.kind(b.ty) };
         if ka == TyK::Error || kb == TyK::Error {
-            return TExpr::error(span);
+            return self.half_known(op, [&ka, &kb], span);
         }
         if op == BinOp::Add {
             // `text + rest(...)` in a recursive function: the unknown side must be the same.
@@ -166,7 +179,9 @@ impl<'a> Checker<'a> {
         for (k, x) in [(&ka, &a), (&kb, &b)] {
             if matches!(k, TyK::Var(_)) {
                 self.unknown_type(x);
-                return TExpr::error(span);
+                // `return f(n - 1) + 1` never gets anywhere.
+                let endless = matches!(x.kind, TK::Call(i, _) | TK::CallMethod(i, _) if !self.is_std_inst(&self.insts[i.ix()]));
+                return if endless { TExpr::error(span) } else { self.half_known(op, [&ka, &kb], span) };
             }
         }
         let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_));

@@ -25,7 +25,10 @@ pub enum Why {
     Assign(String),
     Return(String),
     Field(String),
+    /// A new value for `xs[i]`.
     Element,
+    /// An element of a literal or a comprehension.
+    Part,
     Index,
 }
 
@@ -220,7 +223,7 @@ impl<'a> Checker<'a> {
             if let Some(n) = arity {
                 let mut ts: Vec<Ty> = args.iter().map(|a| self.lower_te(a, m, generics, depth)).collect();
                 if ts.is_empty() {
-                    ts = (0..n).map(|_| self.t.fresh()).collect();
+                    ts = (0..n).map(|i| self.open(te.span, i as u32)).collect();
                 } else if ts.len() != n {
                     self.err(
                         te.span,
@@ -279,7 +282,7 @@ impl<'a> Checker<'a> {
 
     fn type_args(&mut self, te: &TypeExpr, name: &str, mut ts: Vec<Ty>, n: usize) -> Option<Vec<Ty>> {
         if ts.is_empty() {
-            ts = (0..n).map(|_| self.t.fresh()).collect();
+            ts = (0..n).map(|i| self.open(te.span, i as u32)).collect();
         }
         if ts.len() != n {
             self.err(
@@ -325,7 +328,7 @@ impl<'a> Checker<'a> {
                 format!("field `{name}` is `{t}`; cannot store a value of type `{f}`"),
                 format!("atribut `{name}` bertipe `{t}`; tidak bisa menyimpan nilai bertipe `{f}`"),
             ),
-            Why::Element => Diag::error(
+            Why::Element | Why::Part => Diag::error(
                 span,
                 format!("elements must have one type: expected `{t}`, found `{f}`"),
                 format!("semua elemen harus setipe: seharusnya `{t}`, ditemukan `{f}`"),
@@ -333,7 +336,16 @@ impl<'a> Checker<'a> {
             Why::Index => Diag::error(span, format!("the index must be `{t}`, not `{f}`"), format!("indeks harus `{t}`, bukan `{f}`")),
         };
         let (fk, tk) = (self.t.get(from), self.t.get(to));
+        let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_) | TyK::Bool);
+        let related = number(&fk) && number(&tk) || matches!(fk, TyK::NoneT | TyK::Optional(_));
         d = match (&fk, &tk) {
+            _ if !related && self.class_of_field(to).is_some() => {
+                let c = self.class_of_field(to).unwrap_or_default();
+                d.help(
+                    format!("a field of `{c}` has one type, which its first use fixed; write `class {c}[T]:` to use `{c}` with several types"),
+                    format!("atribut `{c}` hanya punya satu tipe, yang ditentukan pemakaian pertamanya; tulis `class {c}[T]:` agar `{c}` bisa dipakai dengan beberapa tipe"),
+                )
+            }
             (TyK::Optional(x), _) if self.t.shallow(*x) == self.t.shallow(to) => d.help(
                 "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
                 "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
@@ -365,6 +377,16 @@ impl<'a> Checker<'a> {
             _ => d,
         };
         self.diag(d);
+    }
+
+    /// The class whose method is checked, if `t` is (part of) the inferred type of one of its fields.
+    fn class_of_field(&self, t: Ty) -> Option<String> {
+        let root = self.t.root(t)?;
+        let me = self.insts[self.cxr().inst.ix()].self_ty?;
+        let TyK::Nom(d, args) = self.t.kind_ref(me) else { return None };
+        let fields = self.noms[d.0 as usize].iter().flat_map(|n| &n.fields);
+        let found = args.is_empty() && fields.into_iter().any(|f| self.t.mentions(f.1, root));
+        found.then(|| self.d.ty(*d).name.to_string())
     }
 
     /// Lossless conversion between int kinds.
@@ -419,6 +441,10 @@ impl<'a> Checker<'a> {
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
         match self.try_coerce(e, to) {
             Ok(e) => e,
+            Err(e) if self.widen(e.ty, to, why, e.span) => {
+                let span = e.span;
+                self.try_coerce(e, to).unwrap_or(TExpr::error(span))
+            }
             Err(e) => {
                 self.mismatch(e.span, e.ty, to, why);
                 TExpr::error(e.span)
@@ -547,7 +573,7 @@ impl<'a> Checker<'a> {
             (TyK::NoneT, TyK::Optional(_)) => Ok(TExpr::new(TK::None, to, span)),
             (TyK::NoneT, TyK::Weak(_)) => Ok(TExpr::new(TK::None, to, span)),
             (TyK::NoneT, TyK::Var(_)) => {
-                let v = self.t.fresh();
+                let v = self.open(span, 0);
                 let o = self.t.optional(v);
                 if self.t.unify(sto, o) { Ok(TExpr::new(TK::None, to, span)) } else { Err(e) }
             }
@@ -845,6 +871,9 @@ impl<'a> Checker<'a> {
                 None => match self.d.ty(d).kind {
                     TypeKind::Class => {
                         self.class_text(op, ty, span);
+                        if op == Op::Eq {
+                            self.compares_identity(d, span);
+                        }
                         matches!(op, Op::Eq | Op::Str | Op::Repr)
                     }
                     TypeKind::Struct if op != Op::Lt => {
@@ -907,6 +936,20 @@ impl<'a> Checker<'a> {
             self.failed_ops.insert((op, ty));
         }
         ok
+    }
+
+    /// `shape == other` where only subclasses of `Shape` define `__eq__`.
+    fn compares_identity(&mut self, d: DeclId, span: Span) {
+        let Some(c) = self.d.subclass_with(d, |t| t.methods.contains_key("__eq__")) else { return };
+        let (name, sub) = (self.d.ty(d).name.clone(), self.d.ty(c).name.clone());
+        self.diag(
+            Diag::warning(
+                span,
+                format!("this asks whether both are the same object: `{name}` has no `__eq__`, only `{sub}` has"),
+                format!("ini menguji apakah keduanya objek yang sama: `{name}` tidak punya `__eq__`, hanya `{sub}` yang punya"),
+            )
+            .help(format!("define `__eq__` in `{name}`"), format!("definisikan `__eq__` di `{name}`")),
+        );
     }
 
     /// Text of a class instance depends on its dynamic class.

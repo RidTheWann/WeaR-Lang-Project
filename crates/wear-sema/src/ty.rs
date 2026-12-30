@@ -62,10 +62,26 @@ pub struct VarData {
     pub bound: Option<Ty>,
     /// Non-empty for variables that stand for the type of int literals.
     pub origins: Vec<Origin>,
+    /// Met a value whose type was put off (`Types::loose`): what is found out about it afterwards
+    /// may differ from what the missing type would have said.
+    pub vague: bool,
+}
+
+/// A type taken out of one round of checking to be used in the next one. Variables in it are only
+/// names: those of literals are listed, all others were unknown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub ty: Ty,
+    pub lits: Vec<(u32, Vec<Origin>)>,
+    /// Some part is unknown.
+    pub open: bool,
+    pub vague: bool,
 }
 
 enum Undo {
     Bind(u32),
+    Rebind(u32, Option<Ty>),
+    Vague(u32),
     Origins(u32, Vec<Origin>),
     /// Origins were added at the end; the old number of them.
     Joined(u32, usize),
@@ -79,6 +95,9 @@ pub struct Types {
     /// Literal types that were fixed as int too early.
     pub restarts: Vec<Origin>,
     pub decl_names: Vec<Rc<str>>,
+    /// Some use was put off, so everything is checked again: `ERROR` stands for a type that is not
+    /// known yet and must not spoil the variables it meets.
+    pub loose: bool,
 }
 
 pub const ERROR: Ty = Ty(0);
@@ -94,6 +113,14 @@ pub const PTR: Ty = Ty(9);
 pub const JSVAL: Ty = Ty(10);
 
 impl Types {
+    /// Forgets all variables. The types stay valid, for the next pass over the program.
+    pub fn restart(&mut self) {
+        self.vars.clear();
+        self.trail.clear();
+        self.restarts.clear();
+        self.loose = false;
+    }
+
     pub fn new() -> Self {
         let mut t = Types {
             terms: vec![],
@@ -102,6 +129,7 @@ impl Types {
             trail: vec![],
             restarts: vec![],
             decl_names: vec![],
+            loose: false,
         };
         for k in [
             TyK::Error,
@@ -132,14 +160,18 @@ impl Types {
     }
 
     pub fn fresh(&mut self) -> Ty {
-        self.vars.push(VarData { bound: None, origins: vec![] });
+        self.vars.push(VarData { bound: None, origins: vec![], vague: false });
         let v = self.vars.len() as u32 - 1;
         self.mk(TyK::Var(v))
     }
 
     /// Type of an int literal that nothing has fixed yet.
     pub fn fresh_lit(&mut self, origin: Origin) -> Ty {
-        self.vars.push(VarData { bound: None, origins: vec![origin] });
+        self.fresh_lits(vec![origin])
+    }
+
+    fn fresh_lits(&mut self, origins: Vec<Origin>) -> Ty {
+        self.vars.push(VarData { bound: None, origins, vague: false });
         let v = self.vars.len() as u32 - 1;
         self.mk(TyK::Var(v))
     }
@@ -195,7 +227,7 @@ impl Types {
     }
 
     /// The last variable in the binding chain of `t`, bound or not.
-    fn last_var(&self, mut t: Ty) -> Option<u32> {
+    pub fn root(&self, mut t: Ty) -> Option<u32> {
         let mut last = None;
         while let TyK::Var(v) = self.terms[t.0 as usize] {
             last = Some(v);
@@ -209,7 +241,7 @@ impl Types {
 
     /// `t` is a variable created by an int literal, whether or not it was fixed meanwhile.
     pub fn lit_var(&self, t: Ty) -> Option<u32> {
-        self.last_var(t).filter(|&v| !self.vars[v as usize].origins.is_empty())
+        self.root(t).filter(|&v| !self.vars[v as usize].origins.is_empty())
     }
 
     /// `t` is still an undecided literal type.
@@ -231,6 +263,24 @@ impl Types {
         self.trail.push(Undo::Bind(v));
     }
 
+    /// Gives a variable another type than it had.
+    pub fn rebind(&mut self, v: u32, t: Ty) {
+        let old = self.vars[v as usize].bound.replace(t);
+        self.trail.push(Undo::Rebind(v, old));
+    }
+
+    /// `t` is or contains the variable `v`, bound or not.
+    pub fn mentions(&self, t: Ty, v: u32) -> bool {
+        match &self.terms[t.0 as usize] {
+            TyK::Var(w) => *w == v || self.vars[*w as usize].bound.is_some_and(|b| self.mentions(b, v)),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.mentions(*a, v),
+            TyK::Dict(a, b) => self.mentions(*a, v) || self.mentions(*b, v),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.mentions(*t, v)),
+            TyK::Func(ps, r) => ps.iter().any(|t| self.mentions(*t, v)) || self.mentions(*r, v),
+            _ => false,
+        }
+    }
+
     pub fn set_origins(&mut self, v: u32, origins: Vec<Origin>) {
         let old = std::mem::replace(&mut self.vars[v as usize].origins, origins);
         self.trail.push(Undo::Origins(v, old));
@@ -244,10 +294,28 @@ impl Types {
         while self.trail.len() > mark {
             match self.trail.pop() {
                 Some(Undo::Bind(v)) => self.vars[v as usize].bound = None,
+                Some(Undo::Rebind(v, old)) => self.vars[v as usize].bound = old,
+                Some(Undo::Vague(v)) => self.vars[v as usize].vague = false,
                 Some(Undo::Origins(v, old)) => self.vars[v as usize].origins = old,
                 Some(Undo::Joined(v, n)) => self.vars[v as usize].origins.truncate(n),
                 None => break,
             }
+        }
+    }
+
+    /// `t`, but only as a guess that anything known for sure replaces.
+    pub fn guessed(&mut self, t: Ty) -> Ty {
+        let new = self.fresh();
+        if let TyK::Var(v) = self.terms[new.0 as usize] {
+            self.bind(v, t);
+            self.make_vague(v);
+        }
+        new
+    }
+
+    fn make_vague(&mut self, v: u32) {
+        if !std::mem::replace(&mut self.vars[v as usize].vague, true) {
+            self.trail.push(Undo::Vague(v));
         }
     }
 
@@ -274,26 +342,47 @@ impl Types {
         true
     }
 
+    /// Two variables that have to be the same type stay the same if one of them gets another type.
+    fn link(&mut self, a: Ty, b: Ty) {
+        let (Some(x), Some(y)) = (self.root(a), self.root(b)) else { return };
+        let plain = |v: u32| self.vars[v as usize].bound.is_some() && self.vars[v as usize].origins.is_empty();
+        if x != y && plain(x) && plain(y) {
+            let y = self.mk(TyK::Var(y));
+            self.rebind(x, y);
+        }
+    }
+
     /// Makes two types equal. On failure some variables may have been bound already.
     pub fn unify(&mut self, a: Ty, b: Ty) -> bool {
         let (sa, sb) = (self.shallow(a), self.shallow(b));
         if sa == sb {
+            self.link(a, b);
             return true;
         }
         let (ka, kb) = (self.terms[sa.0 as usize].clone(), self.terms[sb.0 as usize].clone());
         match (&ka, &kb) {
             // Spreads the error, so that nothing else complains about an unknown type.
             (TyK::Var(x), TyK::Error) | (TyK::Error, TyK::Var(x)) => {
-                self.bind(*x, ERROR);
+                if self.loose {
+                    self.make_vague(*x);
+                } else {
+                    self.bind(*x, ERROR);
+                }
                 true
             }
             (TyK::Error | TyK::Never, _) | (_, TyK::Error | TyK::Never) => true,
             (TyK::Var(x), TyK::Var(y)) => {
                 let (x, y) = (*x, *y);
+                if self.vars[x as usize].vague || self.vars[y as usize].vague {
+                    self.make_vague(x);
+                    self.make_vague(y);
+                }
                 let (ox, oy) = (&self.vars[x as usize].origins, &self.vars[y as usize].origins);
-                if ox.is_empty() {
+                if ox.is_empty() && (x > y || !oy.is_empty()) {
                     self.bind(x, sb);
                 } else if oy.is_empty() {
+                    // Of two unknown types the older one stays, so that calls of a generic function
+                    // with the same unknown type go on being the same.
                     self.bind(y, sa);
                 } else {
                     // The shorter list moves, so that long list literals take linear time.
@@ -335,8 +424,37 @@ impl Types {
         if self.occurs(v, t) {
             return false;
         }
+        let t = if self.loose && self.has_error(t) { self.without_errors(t) } else { t };
         self.bind(v, t);
         true
+    }
+
+    /// `(str, ERROR)` where the second type was put off: that part is still open.
+    fn without_errors(&mut self, t: Ty) -> Ty {
+        let t = self.shallow(t);
+        let all = |s: &mut Self, ts: &[Ty]| -> Rc<[Ty]> { ts.iter().map(|t| s.without_errors(*t)).collect() };
+        let k = match self.terms[t.0 as usize].clone() {
+            TyK::Error => {
+                let v = self.fresh();
+                if let TyK::Var(v) = self.terms[v.0 as usize] {
+                    self.make_vague(v);
+                }
+                return v;
+            }
+            TyK::List(a) => TyK::List(self.without_errors(a)),
+            TyK::Set(a) => TyK::Set(self.without_errors(a)),
+            TyK::Weak(a) => TyK::Weak(self.without_errors(a)),
+            TyK::Optional(a) => {
+                let a = self.without_errors(a);
+                return self.optional(a);
+            }
+            TyK::Dict(a, b) => TyK::Dict(self.without_errors(a), self.without_errors(b)),
+            TyK::Tuple(ts) => TyK::Tuple(all(self, &ts)),
+            TyK::Nom(d, ts) => TyK::Nom(d, all(self, &ts)),
+            TyK::Func(ps, r) => TyK::Func(all(self, &ps), self.without_errors(r)),
+            _ => return t,
+        };
+        self.mk(k)
     }
 
     /// Replaces bound variables everywhere. Unbound ones stay.
@@ -378,6 +496,86 @@ impl Types {
             }
             _ => t,
         }
+    }
+
+    /// `t` as it is known now, in a form that outlives an undo: see [`Known`].
+    pub fn capture(&mut self, t: Ty) -> Known {
+        let mut k = Known { ty: t, lits: vec![], open: false, vague: false };
+        k.ty = self.capture_in(t, &mut k);
+        k
+    }
+
+    fn capture_in(&mut self, mut t: Ty, k: &mut Known) -> Ty {
+        let mut lit = None;
+        while let TyK::Var(v) = self.terms[t.0 as usize] {
+            let d = &self.vars[v as usize];
+            k.vague |= d.vague;
+            if !d.origins.is_empty() {
+                lit = Some(v);
+            }
+            match d.bound {
+                Some(b) => t = b,
+                None => {
+                    k.open |= lit.is_none();
+                    break;
+                }
+            }
+        }
+        if let (Some(v), TyK::Var(_) | TyK::Int(IntKind::I64)) = (lit, &self.terms[t.0 as usize]) {
+            if !k.lits.iter().any(|l| l.0 == v) {
+                k.lits.push((v, self.vars[v as usize].origins.clone()));
+            }
+            return self.mk(TyK::Var(v));
+        }
+        self.map_parts(t, &mut |s, t| s.capture_in(t, k))
+    }
+
+    /// The captured type with new variables for the literals and for what was open.
+    pub fn renew(&mut self, k: &Known, lit: &mut dyn FnMut(&mut Self, &[Origin]) -> Ty) -> Ty {
+        let mut made: HashMap<u32, Ty> = HashMap::new();
+        self.renew_in(k.ty, k, lit, &mut made)
+    }
+
+    fn renew_in(&mut self, t: Ty, k: &Known, lit: &mut dyn FnMut(&mut Self, &[Origin]) -> Ty, made: &mut HashMap<u32, Ty>) -> Ty {
+        if let TyK::Var(v) = self.terms[t.0 as usize] {
+            if let Some(&t) = made.get(&v) {
+                return t;
+            }
+            let new = match k.lits.iter().find(|l| l.0 == v) {
+                Some((_, origins)) => lit(self, origins),
+                None => self.fresh(),
+            };
+            made.insert(v, new);
+            return new;
+        }
+        let new = self.map_parts(t, &mut |s, t| s.renew_in(t, k, lit, made));
+        // With variables of its own it can still get another type.
+        let v = self.fresh();
+        self.unify(v, new);
+        v
+    }
+
+    pub fn literal_type(&mut self, origins: Vec<Origin>) -> Ty {
+        if origins.is_empty() { INT } else { self.fresh_lits(origins) }
+    }
+
+    /// The same head with every part of the type replaced.
+    fn map_parts(&mut self, t: Ty, f: &mut dyn FnMut(&mut Self, Ty) -> Ty) -> Ty {
+        let k = match self.terms[t.0 as usize].clone() {
+            TyK::List(a) => TyK::List(f(self, a)),
+            TyK::Set(a) => TyK::Set(f(self, a)),
+            TyK::Weak(a) => TyK::Weak(f(self, a)),
+            TyK::Optional(a) => {
+                let a = f(self, a);
+                return self.optional(a);
+            }
+            TyK::Dict(a, b) => TyK::Dict(f(self, a), f(self, b)),
+            TyK::Tuple(ts) => TyK::Tuple(ts.iter().map(|t| f(self, *t)).collect()),
+            TyK::Nom(d, ts) => TyK::Nom(d, ts.iter().map(|t| f(self, *t)).collect()),
+            TyK::Func(ps, r) => TyK::Func(ps.iter().map(|t| f(self, *t)).collect(), f(self, r)),
+            _ => return t,
+        };
+        self.mk(k)
     }
 
     pub fn zonk_all(&mut self, ts: &[Ty]) -> Vec<Ty> {
@@ -425,6 +623,23 @@ impl Types {
                 self.free_vars(*r, out);
             }
             _ => {}
+        }
+    }
+
+    /// Number of parts of a captured type that are known.
+    pub fn weight(&self, k: &Known) -> u32 {
+        self.weight_in(k.ty, k)
+    }
+
+    fn weight_in(&self, t: Ty, k: &Known) -> u32 {
+        let all = |ts: &[Ty]| ts.iter().map(|t| self.weight_in(*t, k)).sum::<u32>();
+        match &self.terms[t.0 as usize] {
+            TyK::Var(v) => u32::from(k.lits.iter().any(|l| l.0 == *v)),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => 1 + self.weight_in(*a, k),
+            TyK::Dict(a, b) => 1 + all(&[*a, *b]),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) => 1 + all(ts),
+            TyK::Func(ps, r) => 1 + all(ps) + self.weight_in(*r, k),
+            _ => 1,
         }
     }
 

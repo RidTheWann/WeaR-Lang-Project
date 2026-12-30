@@ -54,6 +54,7 @@ extend list[T]:
   not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
   `__has_method(x, "name")` is a compile-time bool.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
+* In programs that create a `File`, sema calls `__close_files()` before every `__exit(code)`.
 * Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.
   The frequent forms (`.2f`, `5`, `<10`, `05d`, ...) are translated at compile time instead (`check/format.rs`), into `__float_to_fixed` and the `__pad_*` functions.
 
