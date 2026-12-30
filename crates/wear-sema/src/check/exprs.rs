@@ -1,5 +1,6 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
+use super::calls::is_pure;
 use super::spread::has_star;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind, UnOp};
@@ -910,7 +911,13 @@ impl<'a> Checker<'a> {
                 let mut at = Some(d);
                 while let Some(c) = at {
                     if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
-                        return self.read_global(g, span, false);
+                        let x = self.read_global(g, span, false);
+                        if is_pure(&o) {
+                            return x;
+                        }
+                        // `Dog().legs` creates the dog all the same.
+                        let ty = x.ty;
+                        return TExpr::new(TK::Block(vec![TStmt { kind: TS::Expr(o), span }], x.boxed()), ty, span);
                     }
                     at = self.d.ty(c).base_decl;
                 }
