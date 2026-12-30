@@ -1103,7 +1103,12 @@ impl<'a> Checker<'a> {
     /// `d |= e` and classes with `__iadd__`. Gives `y` back if there is no such method.
     fn change_in_place(&mut self, op: ast::BinOp, old: &TExpr, y: TExpr, span: Span) -> Result<TExpr, TExpr> {
         use ast::BinOp::*;
-        let method = match (self.kind(old.ty), op, self.kind(y.ty)) {
+        let of = self.kind(old.ty);
+        if matches!(of, TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool) {
+            // `small += 1`: the type of the literal is still open.
+            return Err(y);
+        }
+        let method = match (of, op, self.kind(y.ty)) {
             (TyK::List(_), Add, TyK::List(_)) => "extend",
             (TyK::Dict(..), BitOr, TyK::Dict(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
             (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",

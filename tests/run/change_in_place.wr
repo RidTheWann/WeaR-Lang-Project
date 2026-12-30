@@ -85,3 +85,10 @@ text = "a"
 same = text
 text += "b"
 print(text, same)
+
+# The operators keep the type of a small integer.
+var small: i8 = 5
+small += 1
+var byte: u8 = 250
+byte //= 2
+print(small, byte)

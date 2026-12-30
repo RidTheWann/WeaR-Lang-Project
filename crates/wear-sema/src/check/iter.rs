@@ -3,7 +3,7 @@
 //! Built-in forms never create an intermediate list. A source is either a counting loop or a
 //! `Walk` made of small pieces, so that `enumerate`, `zip` and the others can be combined freely.
 
-use super::calls::Av;
+use super::calls::{is_super, Av};
 use super::exprs::*;
 use super::spread::Piece;
 use super::*;
@@ -63,7 +63,7 @@ impl<'a> Checker<'a> {
         }
         if let ExprKind::Call { callee, args } = &e.kind {
             if let ExprKind::Attr { obj, name, optional: false } = &callee.kind {
-                if args.is_empty() && matches!(&*name.name, "items" | "keys" | "values") && self.static_entry(obj).is_none() {
+                if args.is_empty() && matches!(&*name.name, "items" | "keys" | "values") && self.static_entry(obj).is_none() && !is_super(obj) {
                     let o = self.value(obj, None);
                     if let TyK::Dict(k, v) = self.kind(o.ty) {
                         return Some(self.dict_walk(o, k, v, &name.name, span));
@@ -747,7 +747,8 @@ impl<'a> Checker<'a> {
                     self.unpack(t, p, out, leaf);
                 }
             }
-            TyK::Str | TyK::Set(_) | TyK::Dict(..) => {
+            // With a star every element is needed.
+            k if matches!(k, TyK::Str | TyK::Set(_) | TyK::Dict(..)) || (star.is_some() && self.collects(ty, false)) => {
                 let Some(mut i) = self.iter_value(value) else { return fail(self, out, leaf) };
                 let xs = self.collect_list(&mut i, span);
                 self.unpack(target, xs, out, leaf);
