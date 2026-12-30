@@ -270,12 +270,15 @@ enum Shape:
 * Without `__init__`, a class or struct gets a constructor with one parameter per field in order (base fields first),
   using the defaults. `Dog("Rex")` calls `__init__`; there is no `new`.
 * The type of a field without annotation is the type of its default or of the first value assigned in `__init__`, possibly from the
-  arguments of the first constructor call.
+  arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
   start with 0, false, "", empty, none; others must be assigned in `__init__` before `self` is used for anything else.
 * Methods may be overridden; calls dispatch on the dynamic type. An override must have the same parameter types (unannotated ones
   take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so
   `Rect.area` returning an int gives a float when `Circle.area` does. `super().m(...)` calls the base version.
+* A method that every subclass has with the same number of parameters can be called on the base class without a declaration there
+  (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. On an object of the base class
+  itself that panics with `NotImplementedError`.
 * `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the

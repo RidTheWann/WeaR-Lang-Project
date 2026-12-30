@@ -3,6 +3,7 @@
 mod check;
 mod decls;
 mod finish;
+mod implied;
 mod lower;
 mod modules;
 mod scan;

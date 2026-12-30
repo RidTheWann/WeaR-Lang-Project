@@ -163,8 +163,12 @@ pub struct TypeDecl<'a> {
     pub base: Option<&'a TypeExpr>,
     pub base_decl: Option<DeclId>,
     pub fields: Vec<FieldDecl<'a>>,
+    /// `legs = 3` for a field that a base class declares: objects of this class start with it.
+    pub defaults: Vec<FieldDecl<'a>>,
     pub consts: Vec<(Name, GlobId)>,
     pub methods: HashMap<Name, Vec<FnId>>,
+    /// See `implied`.
+    pub implied: HashMap<Name, FnId>,
     /// Methods in source order, for checks that must be deterministic.
     pub method_list: Vec<FnId>,
     pub variants: &'a [VariantDef],
@@ -233,7 +237,10 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
         c.module(ModId(m as u32));
     }
     c.d.error_class = c.d.scopes[PRELUDE.0 as usize].get("Error").and_then(|e| e.ty);
-    c.d
+    let mut d = c.d;
+    let found = l.implied.get_or_init(|| crate::implied::find(&d, l));
+    crate::implied::declare(&mut d, found);
+    d
 }
 
 struct Collector<'a, 'd> {
@@ -592,8 +599,10 @@ impl<'a> Collector<'a, '_> {
             base: c.base.as_ref(),
             base_decl: None,
             fields,
+            defaults: vec![],
             consts,
             methods: HashMap::new(),
+            implied: HashMap::new(),
             method_list: vec![],
             variants: &[],
             children: vec![],
@@ -632,8 +641,10 @@ impl<'a> Collector<'a, '_> {
             base: None,
             base_decl: None,
             fields: vec![],
+            defaults: vec![],
             consts: vec![],
             methods: HashMap::new(),
+            implied: HashMap::new(),
             method_list: vec![],
             variants: &e.variants,
             children: vec![],
@@ -711,13 +722,12 @@ impl<'a> Collector<'a, '_> {
         }
         for &i in &ids {
             let Some(base) = self.d.types[i].base_decl else { continue };
-            let clashes: Vec<(Name, Span)> = self.d.types[i]
-                .fields
-                .iter()
-                .filter(|f| f.ty.is_some() && self.d.has_field(base, &f.name))
-                .map(|f| (f.name.clone(), f.span))
-                .collect();
-            for (name, span) in clashes {
+            let all = std::mem::take(&mut self.d.types[i].fields);
+            let (again, own): (Vec<_>, Vec<_>) = all.into_iter().partition(|f| self.d.has_field(base, &f.name));
+            let (clashes, defaults): (Vec<_>, Vec<_>) = again.into_iter().partition(|f| f.ty.is_some());
+            self.d.types[i].fields = own;
+            self.d.types[i].defaults = defaults;
+            for FieldDecl { name, span, .. } in clashes {
                 self.diags.push(Diag::error(
                     span,
                     format!("field `{name}` already exists in a base class"),
@@ -734,6 +744,36 @@ impl<'a> Decls<'a> {
     }
     pub fn func(&self, f: FnId) -> &FnDecl<'a> {
         &self.fns[f.ix()]
+    }
+
+    /// The class at or above `d` that gives the field another default than its declaration.
+    pub fn new_default(&self, d: DeclId, name: &str) -> Option<(DeclId, &'a Expr)> {
+        let mut at = Some(d);
+        while let Some(d) = at {
+            if let Some(e) = self.ty(d).defaults.iter().find(|f| &*f.name == name).and_then(|f| f.default) {
+                return Some((d, e));
+            }
+            at = self.ty(d).base_decl;
+        }
+        None
+    }
+
+    /// The method `name` of the class itself, or one that all its subclasses have.
+    pub fn own_method(&self, d: DeclId, name: &str) -> Option<FnId> {
+        let t = self.ty(d);
+        t.methods.get(name).map(|fs| fs[0]).or_else(|| t.implied.get(name).copied())
+    }
+
+    /// A subclass, direct or not, for which `f` holds.
+    pub fn subclass_with(&self, d: DeclId, f: impl Fn(&TypeDecl) -> bool) -> Option<DeclId> {
+        let mut todo = self.ty(d).children.clone();
+        while let Some(c) = todo.pop() {
+            if f(self.ty(c)) {
+                return Some(c);
+            }
+            todo.extend(&self.ty(c).children);
+        }
+        None
     }
 
     pub fn has_field(&self, d: DeclId, name: &str) -> bool {

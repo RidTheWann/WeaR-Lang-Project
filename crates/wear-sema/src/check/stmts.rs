@@ -1573,6 +1573,11 @@ impl<'a> Checker<'a> {
 
     // ----------------------------------------------------- code nobody calls
 
+    pub(super) fn is_implied(&self, f: FnId) -> bool {
+        let d = self.d.func(f);
+        matches!(d.owner, FnOwner::Type(t) if self.d.ty(t).implied.get(d.name()) == Some(&f))
+    }
+
     /// Functions whose parameters all have types are checked even if nothing calls them; in the
     /// others only the names are looked up.
     pub(super) fn check_unused(&mut self) {
@@ -1585,7 +1590,7 @@ impl<'a> Checker<'a> {
         for i in 0..self.d.fns.len() {
             let f = FnId(i as u32);
             let decl = self.d.func(f);
-            if decl.is_std || decl.nested.is_some() {
+            if decl.is_std || decl.nested.is_some() || self.is_implied(f) {
                 continue;
             }
             let (def, module, owner): (&'a ast::FuncDef, _, _) = (decl.def, decl.module, decl.owner);

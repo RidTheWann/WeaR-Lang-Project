@@ -20,6 +20,8 @@ mod patterns;
 mod stmts;
 mod widen;
 
+pub(crate) use calls::show_te;
+
 pub use infer::{Op, Why};
 
 use crate::decls::*;
