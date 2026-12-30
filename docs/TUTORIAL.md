@@ -188,11 +188,13 @@ after work
 
 ## 8. Coming from Python
 
-Much of Python works as it is: generators, decorators such as `@cache` and `@dataclass`, `*args`, unpacking, `:=`, properties,
-`with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv` from the library.
+Much of Python works as it is: generators, decorators such as `@cache` and `@dataclass`, `Enum`, `NamedTuple`, `*args`, unpacking, `:=`,
+properties, `with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv` from the library.
 
 ```wear
+from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import Enum
 from functools import cache
 from itertools import islice
 
@@ -212,6 +214,16 @@ def naturals():
         yield n
         n += 1
 
+class Status(Enum):
+    OPEN = "open"
+    DONE = "done"
+
+@contextmanager
+def tag(name):
+    print(f"<{name}>")
+    yield name.upper()
+    print(f"</{name}>")
+
 @cache
 def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
 
@@ -224,6 +236,7 @@ print(fib(80), join("a", "b", "c"), join(*["x", "y"], sep="+"))
 first, *rest = sorted({"b": 2, "a": 1}.items())
 print(first, rest, "%s=%05.1f" % ("pi", 3.14159))
 if (n := len(rest)) == 1: print("one more:", n)
+with tag("b") as big: print(big, Status("done"), [s.value for s in Status])
 ```
 ```output
 ['write']
@@ -231,6 +244,9 @@ if (n := len(rest)) == 1: print("one more:", n)
 23416728348467685 a-b-c x+y
 ('a', 1) [('b', 2)] pi=003.1
 one more: 1
+<b>
+B Status.DONE ['open', 'done']
+</b>
 ```
 
 What is different:

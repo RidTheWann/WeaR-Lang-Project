@@ -1,0 +1,115 @@
+from contextlib import contextmanager, suppress, closing, nullcontext
+import contextlib
+
+class Timer:
+    def __init__(self, name):
+        self.name = name
+        self.log = []
+    def __enter__(self):
+        print("start", self.name)
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None: print("stop", self.name, self.log)
+        else: print("failed", self.name, exc_type.__name__, exc)
+        return False
+
+class Swallow:
+    def __enter__(self): return 1, "two"
+    def __exit__(self, kind, error, trace):
+        if kind and issubclass(kind, LookupError):
+            print("swallowed", error)
+            return True
+        if kind is ValueError: print("value error passes")
+        return False
+
+with Timer("a") as t:
+    t.log.append("1")
+with Timer("b"): print("no name")
+
+def early(n):
+    for i in range(3):
+        with Timer(f"loop {i}") as t:
+            if i == n: continue
+            if i > n: return t.name
+            t.log.append(str(i))
+    return "end"
+print(early(1), early(9))
+
+for bad in [IndexError("k"), ValueError("v")]:
+    try:
+        with Swallow() as (one, two):
+            print(one, two)
+            raise bad
+        print("after")
+    except ValueError as e:
+        print("outside", e)
+
+with (Timer("x") as a, Timer("y") as b):
+    a.log.append(b.name)
+
+try:
+    with Timer("outer"):
+        with Timer("inner"): raise RuntimeError("boom")
+except RuntimeError as e: print("caught", e)
+
+@contextmanager
+def tag(name: str, depth=1):
+    print(" " * depth + f"<{name}>")
+    try:
+        yield name.upper()
+    finally:
+        print(" " * depth + f"</{name}>")
+
+with tag("b") as x, tag("i", 2): print(x)
+try:
+    with tag("p") as x: raise ValueError("in the block")
+except ValueError as e: print("came out:", e)
+
+def find(names):
+    for n in names:
+        with tag(n) as big:
+            if big == "B": return n + "!"
+    return "none"
+print(find(["a", "b", "c"]))
+
+class Bank:
+    def __init__(self): self.money = {"ann": 5, "bob": 0}
+    @contextmanager
+    def transaction(self):
+        before = dict(self.money)
+        try:
+            yield
+        except ValueError as e:
+            self.money = before
+            print("rollback:", e)
+    def move(self, a, b, n):
+        with self.transaction():
+            self.money[b] += n
+            if self.money[a] < n: raise ValueError(f"{a} has only {self.money[a]}")
+            self.money[a] -= n
+bank = Bank()
+bank.move("ann", "bob", 3)
+bank.move("ann", "bob", 3)
+print(bank.money)
+
+@contextlib.contextmanager
+def wrong():
+    if len("a") > 1: yield 1
+try:
+    with wrong(): print("never")
+except RuntimeError as e: print(e)
+
+with suppress(ValueError, KeyError):
+    int("x")
+    print("never")
+with contextlib.suppress(LookupError): print("fine")
+
+class Door:
+    def close(self): print("closed")
+with closing(Door()) as d: print(type(d).__name__)
+with nullcontext(5) as n: print(n)
+class Keeper:
+    def __init__(self): self.timer = Timer("none")
+    def open(self):
+        with Timer("field") as self.timer: print(self.timer.name)
+Keeper().open()

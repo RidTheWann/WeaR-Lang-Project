@@ -73,6 +73,7 @@ const KNOWN: &[&str] = &[
     "wraps",
     "cache",
     "lru_cache",
+    "contextmanager",
     "dataclass",
     "total_ordering",
     "runtime_checkable",
@@ -85,22 +86,35 @@ pub const PYTHON_NAMES: &[&str] = &[
     "ABCMeta",
     "abstractmethod",
     "Any",
+    "asdict",
+    "replace",
     "cache",
     "Callable",
     "ClassVar",
+    "contextmanager",
+    "suppress",
+    "itemgetter",
+    "attrgetter",
+    "methodcaller",
+    "auto",
     "dataclass",
+    "Enum",
     "field",
     "final",
     "Final",
     "Generic",
+    "IntEnum",
     "lru_cache",
+    "NamedTuple",
     "override",
     "Protocol",
     "runtime_checkable",
+    "StrEnum",
     "total_ordering",
     "Tuple",
     "TypeVar",
     "Union",
+    "unique",
     "wraps",
 ];
 
@@ -194,30 +208,30 @@ enum Target {
 
 // ------------------------------------------------------------ building blocks
 
-fn name(n: &str, span: Span) -> Expr {
+pub fn name(n: &str, span: Span) -> Expr {
     Expr { kind: ExprKind::Name(n.into()), span }
 }
-fn ident(n: impl Into<Name>, span: Span) -> Ident {
+pub fn ident(n: impl Into<Name>, span: Span) -> Ident {
     Ident { name: n.into(), span }
 }
-fn call(callee: Expr, args: Vec<Expr>, span: Span) -> Expr {
+pub fn call(callee: Expr, args: Vec<Expr>, span: Span) -> Expr {
     let args = args.into_iter().map(|value| Arg { name: None, value }).collect();
     Expr { kind: ExprKind::Call { callee: Box::new(callee), args }, span }
 }
-fn attr(obj: &str, field: &Ident, span: Span) -> Expr {
+pub fn attr(obj: &str, field: &Ident, span: Span) -> Expr {
     let obj = Box::new(name(obj, span));
     Expr { kind: ExprKind::Attr { obj, name: ident(field.name.clone(), span), optional: false }, span }
 }
-fn stmt(kind: StmtKind, span: Span) -> Stmt {
+pub fn stmt(kind: StmtKind, span: Span) -> Stmt {
     Stmt { kind, span }
 }
-fn named_type(n: &str, span: Span) -> TypeExpr {
+pub fn named_type(n: &str, span: Span) -> TypeExpr {
     TypeExpr { kind: TypeExprKind::Name { path: vec![ident(n, span)], args: vec![] }, span }
 }
-fn param(n: impl Into<Name>, ty: Option<TypeExpr>, span: Span) -> Param {
+pub fn param(n: impl Into<Name>, ty: Option<TypeExpr>, span: Span) -> Param {
     Param { name: ident(n, span), ty, default: None, star: false, named: false }
 }
-fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span: Span) -> Rc<FuncDef> {
+pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span: Span) -> Rc<FuncDef> {
     Rc::new(FuncDef {
         name: ident(n, span),
         generics: vec![],
@@ -230,6 +244,133 @@ fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span: Spa
         doc: None,
         span,
     })
+}
+
+/// `class Point(NamedTuple)` is a frozen `struct` that can also be used like a tuple.
+fn named_tuple(c: &mut ClassDef) {
+    let at = c.name.span;
+    c.base = None;
+    c.is_struct = true;
+    let yes = |n: &str| Arg { name: Some(ident(n, at)), value: Expr { kind: ExprKind::Bool(true), span: at } };
+    let options = ExprKind::Call { callee: Box::new(name("dataclass", at)), args: vec![yes("frozen"), yes("order")] };
+    c.decorators.push(Decorator { expr: Expr { kind: options, span: at }, span: at });
+    let parts = c.fields.iter().map(|f| attr("self", &f.name, at)).collect();
+    let all = Expr { kind: ExprKind::Tuple(parts), span: at };
+    c.methods.push(method("__tuple__", vec![param("self", None, at)], None, vec![stmt(StmtKind::Return(Some(all)), at)], at));
+}
+
+/// The function of `@contextmanager` stops at its `yield` while the block of `with` runs:
+///
+/// ```text
+/// def f(a):                 def f(a):
+///     x                         __thrown = __Thrown()
+///     try: yield b              def __steps():
+///     finally: y        =>          x
+///                                   try: { yield b; __thrown.check() }
+///                                   finally: y
+///                               return __Context(__steps(), __thrown)
+/// ```
+fn context_manager(f: &mut FuncDef) {
+    fn check(b: &mut Block, some: &mut bool) {
+        for mut s in std::mem::take(b) {
+            blocks_mut(&mut s, &mut |b| check(b, some));
+            let span = s.span;
+            let stops = match &mut s.kind {
+                StmtKind::Yield(e) => {
+                    *some |= e.is_some();
+                    e.get_or_insert(Expr { kind: ExprKind::Bool(true), span });
+                    true
+                }
+                _ => false,
+            };
+            b.push(s);
+            if stops {
+                b.push(stmt(StmtKind::Expr(call(attr("__thrown", &ident("check", span), span), vec![], span)), span));
+            }
+        }
+    }
+    let at = f.name.span;
+    let mut some = false;
+    let mut body = std::mem::take(&mut f.body);
+    check(&mut body, &mut some);
+    let mut steps = method("__steps", vec![], None, body, at);
+    if let (Some(s), true) = (Rc::get_mut(&mut steps), some) {
+        s.ret = f.ret.clone();
+    }
+    f.ret = None;
+    let assign = StmtKind::Assign { targets: vec![name("__thrown", at)], value: call(name("__Thrown", at), vec![], at) };
+    let object = call(name("__Context", at), vec![call(name("__steps", at), vec![], at), name("__thrown", at)], at);
+    f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)];
+}
+
+/// `def __exit__(self, kind, error, trace)`: `kind` is a class in Python. Questions about it become
+/// questions about `error`; as a value it is the name of the class.
+fn exit_method(f: &mut FuncDef) {
+    let at = f.name.span;
+    if let [_, args] = &f.params[..] {
+        if args.star {
+            // `*args` is of use only for another `__exit__`.
+            f.params.truncate(1);
+            f.params.extend(["__kind", "__error", "__trace"].map(|n| param(n, None, at)));
+        }
+    }
+    let [_, kind, error, trace] = &mut f.params[..] else { return };
+    for p in [&mut *kind, &mut *error, &mut *trace] {
+        p.ty = None;
+    }
+    if matches!(&*error.name.name, "_" | "__") {
+        error.name.name = "__error".into();
+    }
+    let (kind, error) = (kind.name.name.clone(), error.name.name.clone());
+    let is_kind = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if *n == kind);
+    let known = |span: Span| {
+        let none = Expr { kind: ExprKind::None, span };
+        Expr { kind: ExprKind::Compare(Box::new(name(&error, span)), vec![(CmpOp::IsNot, none)]), span }
+    };
+    let test = |e: &mut Expr| {
+        if is_kind(e) {
+            *e = known(e.span);
+        }
+    };
+    fn conditions(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+        for s in b {
+            match &mut s.kind {
+                StmtKind::If { branches, .. } => branches.iter_mut().for_each(|b| f(&mut b.0)),
+                StmtKind::While { cond, .. } => f(cond),
+                _ => {}
+            }
+            blocks_mut(s, &mut |b| conditions(b, f));
+        }
+    }
+    conditions(&mut f.body, &mut |e| test(e));
+    rewrite(&mut f.body, &mut |e| {
+        let span = e.span;
+        match &mut e.kind {
+            ExprKind::Not(a) => test(a),
+            ExprKind::And(a, b) | ExprKind::Or(a, b) => {
+                test(a);
+                test(b);
+            }
+            ExprKind::Compare(a, rest) if is_kind(a) && rest.len() == 1 => {
+                if matches!(rest[0].1.kind, ExprKind::None) {
+                    **a = name(&error, span);
+                } else {
+                    let same = ExprKind::Compare(Box::new(call(name("type", span), vec![name(&error, span)], span)), std::mem::take(rest));
+                    e.kind = ExprKind::And(Box::new(known(span)), Box::new(Expr { kind: same, span }));
+                }
+            }
+            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "issubclass") => {
+                if args.len() == 2 && is_kind(&args[0].value) {
+                    **callee = name("isinstance", span);
+                    args[0].value = name(&error, span);
+                }
+            }
+            ExprKind::Attr { obj, name: n, .. } if &*n.name == "__name__" && is_kind(obj) => {
+                **obj = call(name("type", span), vec![name(&error, span)], span);
+            }
+            _ => {}
+        }
+    });
 }
 
 /// `Callable`, `Any`: says nothing about the type.
@@ -485,6 +626,16 @@ impl Pass<'_> {
                 }
                 StmtKind::Class(c) => {
                     let mut c = Rc::unwrap_or_clone(c);
+                    if let Some(k) = self.python_enum(&c) {
+                        let e = crate::enums::convert(c, k, self.diags);
+                        let mut one = vec![stmt(StmtKind::Enum(Rc::new(e)), span)];
+                        self.enum_methods(&mut one);
+                        b.append(&mut one);
+                        continue;
+                    }
+                    if self.python_base(&c) == Some("NamedTuple") {
+                        named_tuple(&mut c);
+                    }
                     self.class_decorators(&mut c);
                     let generics = c.generics.iter().map(|g| named_type(&g.name, g.span)).collect();
                     let ty = TypeExprKind::Name { path: vec![c.name.clone()], args: generics };
@@ -496,9 +647,9 @@ impl Pass<'_> {
                     b.append(&mut more);
                 }
                 StmtKind::Enum(e) => {
-                    let mut e = Rc::unwrap_or_clone(e);
-                    self.methods(&mut e.methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut vec![]);
-                    b.push(stmt(StmtKind::Enum(Rc::new(e)), span));
+                    let mut one = vec![stmt(StmtKind::Enum(e), span)];
+                    self.enum_methods(&mut one);
+                    b.append(&mut one);
                 }
                 StmtKind::Extend(e) => {
                     let mut e = Rc::unwrap_or_clone(e);
@@ -530,6 +681,22 @@ impl Pass<'_> {
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
             self.block(Rc::make_mut(b), false);
         }
+        if let ExprKind::Call { callee, .. } = &mut e.kind {
+            // `replace(x, a=1)` from `dataclasses` needs the fields of the type.
+            let std = match &callee.kind {
+                ExprKind::Name(n) => match self.own.get(n) {
+                    Some(What::Std(real)) => Some(real.clone()),
+                    _ => None,
+                },
+                ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "dataclasses") => Some(name.name.clone()),
+                _ => None,
+            };
+            match std.as_deref() {
+                Some("replace") => callee.kind = ExprKind::Name("__replace".into()),
+                Some("asdict") => callee.kind = ExprKind::Name("__asdict".into()),
+                _ => {}
+            }
+        }
         parts_mut(e, &mut |x| self.expr(x));
     }
 
@@ -537,7 +704,11 @@ impl Pass<'_> {
         for m in std::mem::take(methods) {
             let span = m.span;
             let mut out = vec![];
-            self.func(Rc::unwrap_or_clone(m), Place::Method(info), span, &mut out);
+            let mut m = Rc::unwrap_or_clone(m);
+            if &*m.name.name == "__exit__" {
+                exit_method(&mut m);
+            }
+            self.func(m, Place::Method(info), span, &mut out);
             for s in out {
                 match s.kind {
                     // The last one is the method, the others stand behind the class.
@@ -571,7 +742,7 @@ impl Pass<'_> {
         };
         let std = |n: &str| match known(n) {
             Some(k) => Target::Known(k),
-            None if matches!(n, "cached_property" | "contextmanager" | "singledispatch") => Target::Unknown,
+            None if matches!(n, "cached_property" | "singledispatch") => Target::Unknown,
             None => Target::Value(false),
         };
         if first.is_empty() {
@@ -596,7 +767,7 @@ impl Pass<'_> {
             Some(What::StdModule) => std(rest),
             Some(_) => Target::Value(false),
             None => {
-                let library = matches!(first, "functools" | "abc" | "dataclasses" | "typing");
+                let library = matches!(first, "functools" | "abc" | "contextlib" | "dataclasses" | "typing");
                 match known(if library && !rest.is_empty() { rest } else { &path }) {
                     Some(n) => Target::Known(n),
                     None => Target::Unknown,
@@ -650,6 +821,10 @@ impl Pass<'_> {
             let error = call(name("NotImplementedError", f.name.span), vec![], f.name.span);
             f.body = vec![stmt(StmtKind::Raise(Some(error), None), f.name.span)];
         }
+        if let Some(at) = outer.iter().position(|d| d.path() == "contextmanager") {
+            outer.remove(at);
+            context_manager(&mut f);
+        }
         if calls.is_empty() {
             if has(&outer, "cache") {
                 return self.cached(f, outer, place, span, out);
@@ -676,7 +851,6 @@ impl Pass<'_> {
             "setter" => ("the method of a setter has the name of the property: `@size.setter` stands above `def size(self, value):`", "metode setter bernama sama dengan propertinya: `@size.setter` berada di atas `def size(self, value):`"),
             "getter" | "deleter" => ("a property has only a method that reads it and a `@name.setter`", "properti hanya punya metode yang membacanya dan `@nama.setter`"),
             "cached_property" => ("compute the value in `__init__`, or use `@property`", "hitung nilainya di `__init__`, atau pakai `@property`"),
-            "contextmanager" => ("write a class with `__enter__` and `__exit__`", "tulis kelas dengan `__enter__` dan `__exit__`"),
             _ => ("a decorator is a function that takes a function and returns one", "dekorator adalah fungsi yang menerima fungsi dan mengembalikan fungsi"),
         };
         let mut diag = Diag::error(d.span, format!("unknown decorator `@{path}`"), format!("dekorator `@{path}` tidak dikenal"));
@@ -771,6 +945,18 @@ impl Pass<'_> {
                     return None;
                 }
                 Some("cache")
+            }
+            "contextmanager" => {
+                if scan::yields(&f.body) {
+                    return Some("contextmanager");
+                }
+                self.error(
+                    f.name.span,
+                    format!("`{n}` must contain a `yield`"),
+                    format!("`{n}` harus berisi `yield` (`hasilkan`)"),
+                    ("the block of `with` runs where the function stops at `yield`", "blok `dengan` berjalan di tempat fungsi berhenti pada `hasilkan`"),
+                );
+                None
             }
             // `@override`, `@final`, `@wraps(f)`, ...
             _ => None,
@@ -1363,6 +1549,32 @@ fn single_args(e: &mut Expr, args: &str, names: &[Name]) {
 // ------------------------------------------------------------ data classes
 
 impl Pass<'_> {
+    fn enum_methods(&mut self, one: &mut Block) {
+        for s in one {
+            if let StmtKind::Enum(e) = &mut s.kind {
+                let e = Rc::make_mut(e);
+                self.methods(&mut e.methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut vec![]);
+            }
+        }
+    }
+
+    fn python_enum(&self, c: &ClassDef) -> Option<crate::enums::Kind> {
+        crate::enums::kind(self.python_base(c)?)
+    }
+
+    /// `Enum` in `class Color(Enum)`, unless the program has a class of its own with that name.
+    fn python_base<'c>(&'c self, c: &'c ClassDef) -> Option<&'c str> {
+        let Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) = &c.base else { return None };
+        let last = &path[path.len() - 1].name;
+        let known = match self.own.get(&path[0].name) {
+            None => path.len() == 1,
+            Some(What::Std(n)) if path.len() == 1 => return Some(n),
+            Some(What::StdModule) => path.len() == 2,
+            Some(_) => false,
+        };
+        (known && args.is_empty() && !c.is_struct).then_some(&**last)
+    }
+
     fn class_decorators(&mut self, c: &mut ClassDef) {
         let fields = self.inherited(c.base.as_ref());
         if let (false, Some(root)) = (fields.is_empty(), self.root(c.base.as_ref())) {
@@ -1488,6 +1700,7 @@ impl Pass<'_> {
             }
             out.push(method("__init__", params, None, body, at));
         }
+        out.push(method("__is_data", vec![me()], None, vec![stmt(StmtKind::Pass, at)], at));
         if on("repr") && !has(c, "__repr__") {
             // The name of the class the object really has.
             let head = match c.generics.is_empty() {

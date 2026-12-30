@@ -754,6 +754,11 @@ impl<'a> Checker<'a> {
                 self.unpack(target, xs, out, leaf);
             }
             TyK::Error => fail(self, out, leaf),
+            // `x, y = point` of a `NamedTuple`
+            TyK::Nom(..) if self.find_method(ty, "__tuple__", Some(0)).is_some() => {
+                let value = self.method_call_typed(value, "__tuple__", vec![], span);
+                self.unpack(target, value, out, leaf);
+            }
             k => {
                 if self.collects(ty, false) && !matches!(value.kind, TK::Error) {
                     // An endless generator must not run on: one element too many is enough to know.

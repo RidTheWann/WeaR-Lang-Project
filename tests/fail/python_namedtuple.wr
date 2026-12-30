@@ -1,0 +1,5 @@
+from typing import NamedTuple
+class P(NamedTuple):
+    x: int
+p = P(1)
+p.x = 2 # error: frozen

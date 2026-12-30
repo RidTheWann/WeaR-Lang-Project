@@ -133,6 +133,22 @@ impl Parser<'_> {
         if &*path[path.len() - 1].name == "Callable" && self.here(Op::LBracket) {
             return self.callable(path, start);
         }
+        if matches!(&*path[path.len() - 1].name, "tuple" | "Tuple") && self.here(Op::LBracket) {
+            let close = self.pair(self.pos).unwrap_or(0);
+            if close > self.pos + 3 && self.toks[close - 1].is(Op::Ellipsis) && self.toks[close - 2].is(Op::Comma) {
+                // `tuple[int, ...]`: nobody knows the length yet.
+                self.mark(self.pos, mark::POSTFIX);
+                let b = self.open()?;
+                let of = self.ty()?;
+                if self.pos != close - 2 {
+                    return self.expected("`, ...]` after the type", "`, ...]` setelah tipenya");
+                }
+                self.pos = close;
+                self.close(b, "", "")?;
+                let path = vec![Ident { name: "__Tuple".into(), span: path[0].span }];
+                return Ok(TypeExpr { kind: TypeExprKind::Name { path, args: vec![of] }, span: self.span_from(start) });
+            }
+        }
         if self.here(Op::LBracket) && !self.ahead(1).is(Op::RBracket) {
             self.mark(self.pos, mark::POSTFIX);
             args = self.ty_list("`,` or ", "`,` atau ")?;

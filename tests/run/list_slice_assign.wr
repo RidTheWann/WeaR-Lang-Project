@@ -1,0 +1,64 @@
+# Assigning to a slice and deleting one, as in Python.
+def show(title, xs): print(title, xs)
+a = [0, 1, 2, 3, 4, 5]
+a[1:3] = [9, 9, 9]
+show("grow", a)
+a[1:4] = []
+show("shrink", a)
+a[:0] = [7]
+a[len(a):] = [8, 8]
+show("ends", a)
+a[2:2] = a
+show("itself", a)
+a[::2] = [0] * len(a[::2])
+show("step", a)
+a[::-1] = list(range(len(a)))
+show("backwards", a)
+a[-3:-1] = range(100, 104)
+show("range", a)
+a[5:2] = [1]
+show("empty place", a)
+a[:] = [3, 1, 2]
+b = a
+b[:] = sorted(b)
+show("all", a)
+words = ["a", "b", "c", "d"]
+words[1:3] = "xyz"
+words[0:1] = (w.upper() for w in ["p", "q"])
+show("text", words)
+grid = [[1, 2], [3, 4], [5, 6]]
+grid[0:2] = [grid[1], grid[0]]
+grid[0][1:] = [0]
+show("nested", grid)
+fs = [1.5, 2.5]
+fs[1:] = [3, 4]
+show("floats", fs)
+try: a[::2] = [1]
+except ValueError as e: print("ValueError")
+a[0:1], c = [5, 6], 1
+show("together", a)
+
+d = list(range(10))
+del d[2:4]
+show("del", d)
+del d[::3]
+show("del step", d)
+del d[::-2]
+show("del back", d)
+del d[5:]
+del d[1:], d[0]
+show("del all", d)
+
+order = []
+def f(n):
+    order.append(n)
+    return n
+e = [1, 2, 3]
+e[f(0):f(2)] = [f(7), f(8), f(9)]
+print(e, order)
+class Bag:
+    def __init__(self): self.items = ["x", "y", "z"]
+    def cut(self, n): self.items[:n] = ["-"]
+bag = Bag()
+bag.cut(2)
+print(bag.items)

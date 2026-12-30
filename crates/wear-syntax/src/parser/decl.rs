@@ -462,7 +462,7 @@ impl Parser<'_> {
                     }
                     continue;
                 }
-                let ty = self.ty()?;
+                let mut ty = self.ty()?;
                 if let TypeExprKind::Name { path, args } = &ty.kind {
                     // Python's way to say what needs no word here.
                     let vars = args.iter().map(|a| match &a.kind {
@@ -492,6 +492,16 @@ impl Parser<'_> {
                 if is_struct {
                     self.error(ty.span, "a struct cannot inherit", "struct tidak bisa mewarisi");
                     self.help("use `class` for inheritance, or put the other struct into a field", "pakai `class` (`kelas`) untuk pewarisan, atau simpan struct lain sebagai field");
+                }
+                // `class Color(str, Enum)`: the text is the value of the member.
+                let last = |t: &TypeExpr| match &t.kind {
+                    TypeExprKind::Name { path, .. } => path.last().map(|n| n.name.clone()),
+                    _ => None,
+                };
+                if let (Some("Enum"), Some(value @ ("str" | "int"))) = (last(&ty).as_deref(), base.as_ref().and_then(last).as_deref()) {
+                    let both = Ident { name: format!("{value} Enum").into(), span: ty.span };
+                    base = None;
+                    ty.kind = TypeExprKind::Name { path: vec![both], args: vec![] };
                 }
                 if base.is_some() {
                     self.error(ty.span, "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
@@ -576,6 +586,8 @@ impl Parser<'_> {
             }
             return Err(Reported);
         }
+        let mut ty = ty;
+        ty.iter_mut().for_each(|t| super::stmt::special_dict(t, default.as_ref()));
         fields.push(FieldDef { name, ty, default });
         Ok(())
     }

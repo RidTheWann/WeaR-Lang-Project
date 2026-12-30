@@ -1,0 +1,32 @@
+# dataclasses.replace and asdict, json.dumps with Python's options, subsets.
+import json
+import dataclasses
+from dataclasses import dataclass, field, asdict, replace
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+    y: int = 0
+
+@dataclass
+class Line:
+    a: Point
+    b: Point
+    tags: list[str] = field(default_factory=list)
+
+p = Point(3, 4)
+print(replace(p, y=9), replace(p), replace(Point(1), x=7), p)
+print(asdict(p), asdict(replace(p, x=0))["x"], sum(asdict(p).values()))
+line = Line(p, Point(5), ["thin"])
+other = dataclasses.replace(line, b=Point(0, 0))
+other.tags.append("shared")
+print(line, other.b, line.tags is other.tags)
+print(asdict(line))
+print(json.dumps(asdict(line)))
+print(json.dumps(dataclasses.asdict(line), sort_keys=True, separators=(",", ":")))
+print(json.dumps({"b": [1, 2.5, None, True], "a": {"z": 1, "c": "é😀\n"}}, indent=2, sort_keys=True))
+print(json.dumps([], indent=2), json.dumps({"k": {}}), json.dumps("é", ensure_ascii=False))
+
+a, b = {1, 2}, {1, 2, 3}
+print(a <= b, a < b, b <= a, b >= a, b > a, a <= {2, 1}, a < {1, 2}, a > a, a >= a)
+print({"x"} < set("xy"), set() <= {1}, {1} <= b <= {1, 2, 3, 4})

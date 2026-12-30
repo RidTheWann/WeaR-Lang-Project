@@ -1,5 +1,8 @@
 from typing import NamedTuple
-from enum import Enum  # error: module `enum` not found
+from enum import Enum
 class A: pass
 class B: pass
-class C(A, B): pass    # error: a class has at most one base class
+class C(A, B): pass     # error: a class has at most one base class
+class D(A, Enum): pass  # error: a class has at most one base class
+class P(NamedTuple):
+    x: int

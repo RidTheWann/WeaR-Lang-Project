@@ -1,0 +1,3 @@
+from contextlib import contextmanager
+@contextmanager
+def f(): print("no yield")  # error: `f` must contain a `yield`

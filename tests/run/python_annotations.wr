@@ -1,0 +1,49 @@
+# Annotations and small numbers as Python programs write them.
+from collections import defaultdict, Counter
+import collections
+from enum import IntEnum
+from itertools import product, islice
+from typing import Dict, Tuple
+
+class Level(IntEnum):
+    LOW = 1
+    MID = 5
+    HIGH = 9
+
+names = ["zero", "one", "two", "three", "four", "five", "six"]
+print(-Level.LOW, Level.MID + 1, 2 * Level.HIGH, Level.HIGH - Level.MID, names[Level.LOW], Level.HIGH / 2, Level.MID // 2)
+print(sorted(Level, key=lambda x: -x)[0].name, list(range(Level.MID)), f"{Level.MID:03d}", "%d" % Level.HIGH)
+def half(n: int) -> float: return n / 2
+def same(a: Level, b: Level): return a is b, a is not b
+print(same(Level.LOW, Level.LOW), same(Level.LOW, Level.MID), f"{Level.LOW:>{3}}|")
+print(half(Level.MID), max(Level.LOW, Level.HIGH).name, Level.MID % 2 == Level.LOW)
+
+groups: Dict[str, list[int]] = defaultdict(list)
+counts: dict[str, int] = Counter("banana")
+nested: dict[str, dict[str, int]] = collections.defaultdict(dict)
+groups["a"].append(3)
+counts["b"] += 10
+nested["x"]["y"] = 1
+print(dict(groups), counts.most_common(2), dict(nested), len(groups["none"]))
+class Index:
+    def __init__(self):
+        self.words: dict[str, set[int]] = defaultdict(set)
+    def add(self, i: int, text: str):
+        for w in text.split(): self.words[w].add(i)
+ix = Index()
+ix.add(1, "a b")
+ix.add(2, "b c")
+print(sorted((w, sorted(s)) for w, s in ix.words.items()))
+
+def total(xs: tuple[int, ...], *more: int) -> int: return sum(xs) + sum(more)
+def ends(xs: Tuple[str, ...]): return xs[0] + xs[-1] if xs else "?"
+print(total((1, 2, 3)), total((1, 2), 3, 4), ends(("a", "b", "c")))
+pair = (0, 0)
+if pair: print("not empty")
+
+bits = ["".join(p) for p in product("01", repeat=2)]
+print(bits, sum(1 for _ in product(range(3), repeat=3)), [a + b for a, b in product("xy", "12")])
+for a, b in product([1, 2], repeat=2):
+    if a > b: print(a, b)
+flags = [True, False, True]
+print(-(flags[0]) + 1, sum(flags) * 2)

@@ -252,7 +252,7 @@ impl Parser<'_> {
                     _ => vec![list],
                 };
                 for t in targets {
-                    if !matches!(t.kind, ExprKind::Index { .. }) {
+                    if !matches!(t.kind, ExprKind::Index { .. } | ExprKind::Slice { .. }) {
                         self.error(t.span, "only `d[key]` or `xs[index]` can be deleted", "hanya `d[kunci]` atau `xs[indeks]` yang bisa dihapus");
                         self.help(
                             "a variable is released by itself when it is no longer used",
@@ -593,10 +593,21 @@ impl Parser<'_> {
     /// `with open(path) as f:` closes `f` whatever happens in the block:
     ///
     /// ```text
-    /// f = open(path)
+    /// w = open(path)
+    /// f = w.__enter()
+    /// left = false
     /// try: ...
-    /// finally: f.close()
+    /// except as e:
+    ///     if w: { left = true; if not w.__exit(e): raise }
+    ///     else: { left = true; w.__exit(e); raise }
+    /// finally:
+    ///     if w: { if not left: w.__exit(none) }
+    ///     else: f.close()
     /// ```
+    ///
+    /// The checker knows the type of `w`. It takes the `except` only for a class with `__exit__`, there
+    /// the first branch if that method can answer that the error is dealt with, and one of the
+    /// branches in `finally`.
     fn with_stmt(&mut self, out: &mut Block) -> P<()> {
         let start = self.bump_kw();
         let place = self.place();
@@ -613,39 +624,119 @@ impl Parser<'_> {
         };
         let mut body = self.block(start)?;
         let whole = self.span_from(start);
-        for (name, value) in items.into_iter().rev() {
+        for (n, (target, value)) in items.into_iter().enumerate().rev() {
+            if let Some(types) = self.suppressed(&value) {
+                let handlers = vec![Handler { types, name: None, body: vec![], span: value.span }];
+                body = vec![Stmt { kind: StmtKind::Try { body, handlers, orelse: None, finally: None }, span: whole }];
+                continue;
+            }
             let span = value.span;
-            let var = Expr { kind: ExprKind::Name(name), span };
-            let close = Ident { name: "close".into(), span };
-            let callee = Expr { kind: ExprKind::Attr { obj: Box::new(var.clone()), name: close, optional: false }, span };
-            let call = Expr { kind: ExprKind::Call { callee: Box::new(callee), args: vec![] }, span };
-            let finally = Some(vec![Stmt { kind: StmtKind::Expr(call), span }]);
+            let name = |what: &str| Rc::<str>::from(format!("__{what}{start}_{n}"));
+            let var = |what: &str| Expr { kind: ExprKind::Name(name(what)), span };
+            let st = |kind: StmtKind| Stmt { kind, span };
+            let call = |obj: Expr, method: &str, args: Vec<Expr>| {
+                let callee = ExprKind::Attr { obj: Box::new(obj), name: Ident { name: method.into(), span }, optional: false };
+                let args = args.into_iter().map(|value| Arg { name: None, value }).collect();
+                Expr { kind: ExprKind::Call { callee: Box::new(Expr { kind: callee, span }), args }, span }
+            };
+            let when = |cond: Expr, body: Block, orelse: Option<Block>| st(StmtKind::If { branches: vec![(cond, body)], orelse });
+            let not = |e: Expr| Expr { kind: ExprKind::Not(Box::new(e)), span };
+            let assign = |target: Expr, value: Expr| st(StmtKind::Assign { targets: vec![target], value });
+            let truth = |b: bool| Expr { kind: ExprKind::Bool(b), span };
+            let left = || assign(var("left"), truth(true));
+            let exit = || call(var("with"), "__exit", vec![var("error")]);
+            let raise = || st(StmtKind::Raise(None, None));
+
+            let maybe = vec![left(), when(not(exit()), vec![raise()], None)];
+            let never = vec![left(), st(StmtKind::Expr(exit())), raise()];
+            let error = Ident { name: name("error"), span };
+            let handler = Handler { types: vec![], name: Some(error), body: vec![when(var("with"), maybe, Some(never))], span };
+            let done = call(var("with"), "__exit", vec![Expr { kind: ExprKind::None, span }]);
+            let done = when(not(var("left")), vec![st(StmtKind::Expr(done))], None);
+            let entered = match &target {
+                Some(t) if matches!(t.kind, ExprKind::Name(_)) => t.clone(),
+                _ => var("with"),
+            };
+            let close = vec![st(StmtKind::Expr(call(entered, "close", vec![])))];
+            let finally = Some(vec![when(var("with"), vec![done], Some(close))]);
+            let enter = call(var("with"), "__enter", vec![]);
             body = vec![
-                Stmt { kind: StmtKind::Assign { targets: vec![var], value }, span },
-                Stmt { kind: StmtKind::Try { body, handlers: vec![], orelse: None, finally }, span: whole },
+                assign(var("with"), value),
+                match target {
+                    Some(t) => assign(t, enter),
+                    None => st(StmtKind::Expr(enter)),
+                },
+                assign(var("left"), truth(false)),
+                Stmt { kind: StmtKind::Try { body, handlers: vec![handler], orelse: None, finally }, span: whole },
             ];
         }
         out.append(&mut body);
         Ok(())
     }
 
-    /// `a as x, b as y`; the name is optional.
-    fn with_items(&mut self) -> P<Vec<(Rc<str>, Expr)>> {
+    /// The error types of `contextlib.suppress(A, B)`.
+    fn suppressed(&self, e: &Expr) -> Option<Vec<TypeExpr>> {
+        fn path(e: &Expr) -> Option<Vec<Ident>> {
+            match &e.kind {
+                ExprKind::Name(n) => Some(vec![Ident { name: n.clone(), span: e.span }]),
+                ExprKind::Attr { obj, name, optional: false } => {
+                    let mut p = path(obj)?;
+                    p.push(name.clone());
+                    Some(p)
+                }
+                _ => None,
+            }
+        }
+        let ExprKind::Call { callee, args } = &e.kind else { return None };
+        let callee = path(callee)?;
+        if &*callee.last()?.name != "suppress" || args.is_empty() || !self.toks.iter().any(|t| t.word().is_some_and(|w| &**w == "contextlib")) {
+            return None;
+        }
+        args.iter().map(|a| Some(TypeExpr { kind: TypeExprKind::Name { path: path(&a.value)?, args: vec![] }, span: a.value.span })).collect()
+    }
+
+    /// `a as x, b as y`; the name is optional. Brackets around all of it are fine.
+    fn with_items(&mut self) -> P<Vec<(Option<Expr>, Expr)>> {
+        if self.here(Op::LParen) {
+            let after = self.pair(self.pos).map(|c| &self.toks[c + 1]);
+            if after.is_some_and(|t| !t.first && (t.is(Op::Colon) || t.is(Op::LBrace))) {
+                let b = self.open()?;
+                let mut items = vec![];
+                while self.pair(b.0) != Some(self.pos) {
+                    items.push(self.with_item()?);
+                    if !self.more(b.0) {
+                        break;
+                    }
+                }
+                self.close(b, "`,` or ", "`,` atau ")?;
+                return Ok(items);
+            }
+        }
         let mut items = vec![];
         loop {
-            let at = self.pos;
-            let value = self.expr()?;
-            let name = if self.here_kw(Kw::As) {
-                self.bump_kw();
-                self.decl_name("the opened value", "nilai yang dibuka")?.name
-            } else {
-                format!("__with{at}").into()
-            };
-            items.push((name, value));
+            items.push(self.with_item()?);
             if !self.eat_comma() {
                 return Ok(items);
             }
         }
+    }
+
+    fn with_item(&mut self) -> P<(Option<Expr>, Expr)> {
+        let value = self.expr()?;
+        if !self.at_kw(Kw::As) || (self.nl && self.broke()) {
+            return Ok((None, value));
+        }
+        self.bump_kw();
+        let target = if self.at(Op::LParen) {
+            self.loop_target()?
+        } else if self.ahead(1).is(Op::Dot) {
+            // `with open(path) as self.file:`
+            self.expr()?
+        } else {
+            let n = self.decl_name("the opened value", "nilai yang dibuka")?;
+            Expr { kind: ExprKind::Name(n.name), span: n.span }
+        };
+        Ok((Some(target), value))
     }
 
     /// `A, B as e`, `(A, B) as e` or nothing.
@@ -1037,6 +1128,8 @@ impl Parser<'_> {
                 self.help(format!("write `var {n} = 0` or `var {n}: int`"), format!("tulis `var {n} = 0` atau `var {n}: int`"));
             }
         }
+        let mut ty = ty;
+        ty.iter_mut().for_each(|t| special_dict(t, value.as_ref()));
         Ok(StmtKind::Decl { kind, target, ty, value })
     }
 
@@ -1305,7 +1398,7 @@ impl Parser<'_> {
         }
         self.bind_target(&target);
         self.bump();
-        let ty = self.ty()?;
+        let mut ty = self.ty()?;
         let mut value = None;
         if self.eat(Op::Eq) {
             if self.at_end() {
@@ -1313,6 +1406,7 @@ impl Parser<'_> {
             }
             value = Some(self.expr_list()?);
         }
+        special_dict(&mut ty, value.as_ref());
         if field && value.is_none() {
             self.error(target.span, "a field that is declared here needs a value", "field yang dideklarasikan di sini memerlukan nilai");
             self.help("fields without a value are declared in the class body", "field tanpa nilai dideklarasikan di isi kelas");
@@ -1324,6 +1418,7 @@ impl Parser<'_> {
     fn check_target(&mut self, e: &Expr, single: bool) -> P<()> {
         let (en, id) = match &e.kind {
             ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Attr { optional: false, .. } => return Ok(()),
+            ExprKind::Slice { .. } if !single => return Ok(()),
             ExprKind::Tuple(items) | ExprKind::List(items) if !single => {
                 for i in items {
                     match &i.kind {
@@ -1345,7 +1440,7 @@ impl Parser<'_> {
         };
         self.error(e.span, format!("cannot assign to {en}"), format!("tidak bisa memberi nilai pada {id}"));
         match &e.kind {
-            ExprKind::Slice { .. } => self.help("replace the elements one by one, or build a new list", "ganti elemennya satu per satu, atau buat list baru"),
+            ExprKind::Slice { .. } => self.help("write `xs[a:b] = ...` with the new elements", "tulis `xs[a:b] = ...` dengan unsur-unsur barunya"),
             ExprKind::Unwrap(_) => self.help("assign without the `!`", "beri nilai tanpa `!`"),
             ExprKind::Attr { .. } => self.help("test the object with `if x is not none:` first", "periksa objeknya dulu dengan `jika x bukan kosong:`"),
             _ => {}
@@ -1397,4 +1492,32 @@ impl Parser<'_> {
         let callee = Box::new(Expr { kind: ExprKind::Name("print".into()), span });
         Ok(StmtKind::Expr(Expr { kind: ExprKind::Call { callee, args }, span: self.span_from(start) }))
     }
+}
+
+/// `x: dict[str, list[int]] = defaultdict(list)`: Python's annotation names the base class, but the
+/// variable shall keep what is special about its value.
+pub(super) fn special_dict(ty: &mut TypeExpr, value: Option<&Expr>) {
+    let Some(ExprKind::Call { callee, .. }) = value.map(|v| &v.kind) else { return };
+    let mut path = match &callee.kind {
+        ExprKind::Attr { obj, .. } => match &obj.kind {
+            ExprKind::Name(n) => vec![Ident { name: n.clone(), span: obj.span }],
+            _ => return,
+        },
+        _ => vec![],
+    };
+    let last = match &callee.kind {
+        ExprKind::Name(n) | ExprKind::Attr { name: Ident { name: n, .. }, .. } => n.clone(),
+        _ => return,
+    };
+    let TypeExprKind::Name { path: old, args } = &mut ty.kind else { return };
+    if args.len() != 2 || !matches!(&*old[old.len() - 1].name, "dict" | "Dict" | "Mapping" | "MutableMapping") {
+        return;
+    }
+    match &*last {
+        "defaultdict" | "DefaultDict" => {}
+        "Counter" => args.truncate(1),
+        _ => return,
+    }
+    path.push(Ident { name: last, span: callee.span });
+    *old = path;
 }

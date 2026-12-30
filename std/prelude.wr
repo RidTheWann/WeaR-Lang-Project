@@ -551,6 +551,93 @@ def next(it, default):
             pass
         return default
 
+# `tuple[T, ...]`: a tuple whose length is known only when the program runs, made by `tuple(xs)`.
+# It cannot be changed, so it can be a key.
+struct __Tuple[T]:
+    _items: list[T]
+
+    # Where such a tuple is expected, `(1, 2)` is one.
+    @static
+    def __from__(xs) -> __Tuple[T]:
+        items: list[T] = list(xs)
+        return __Tuple(items)
+
+    def __len__(self) -> int: return __list_len(self._items)
+    def __getitem__(self, i: int) -> T: return self._items[i]
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> __Tuple[T]: return __Tuple(self._items.__slice__(lo, hi, step))
+    def __iter__(self): return iter(self._items)
+    def __contains__(self, x: T) -> bool: return self._items.__contains__(x)
+    def __add__(self, o: __Tuple[T]) -> __Tuple[T]: return __Tuple(self._items + o._items)
+    def __mul__(self, n: int) -> __Tuple[T]: return __Tuple(self._items * n)
+    def __eq__(self, o: __Tuple[T]) -> bool: return self._items == o._items
+    def __lt__(self, o: __Tuple[T]) -> bool: return self._items < o._items
+    def __hash__(self) -> int:
+        var h = 7
+        for x in self._items:
+            h = (h * 31 + hash(x)) & 0xffffffff
+        return h
+    def __repr__(self) -> str:
+        n = __list_len(self._items)
+        return "(" + ", ".join([repr(x) for x in self._items]) + ("," if n == 1 else "") + ")"
+    def index(self, x: T) -> int: return self._items.index(x)
+    def count(self, x: T) -> int: return self._items.count(x)
+
+def tuple(xs): return __Tuple(list(xs))
+
+# Values in the result of `dataclasses.asdict`
+def __data_value(x):
+    if __has_method(x, "__is_data"):
+        return __asdict(x)
+    elif x is list:
+        return [__data_value(v) for v in x]
+    elif x is dict:
+        return {k: __data_value(v) for k, v in x.items()}
+    else:
+        return x
+
+# -------------------------------------------------------------------- with
+
+# The arguments of `__exit__`: class, error and traceback, all none if the block ended normally.
+def __error_kind(e: Error?) -> str?:
+    if e is none:
+        return none
+    return type(e)
+
+def __maybe_error(e: Error?) -> Error?: return e
+def __no_trace() -> str?: return none
+
+# `@contextmanager def f(): ... yield x ...` returns such an object. `steps` runs the function; it
+# asks `thrown` after its `yield` whether the block ended with an error.
+class __Thrown:
+    error: Error? = none
+
+    def check(self):
+        e = self.error
+        if e is not none:
+            self.error = none
+            raise e
+
+class __Context[T]:
+    steps: iter[T]
+    thrown: __Thrown
+
+    def __enter__(self) -> T:
+        try:
+            return next(self.steps)
+        except StopIteration:
+            raise RuntimeError("generator didn't yield")
+
+    def __exit__(self, kind: str?, error: Error?, trace: str?) -> bool:
+        self.thrown.error = error
+        try:
+            for _ in self.steps:
+                raise RuntimeError("generator didn't stop")
+        except Error as e:
+            if error is not none and e is error:
+                return false
+            raise
+        return error is not none
+
 # ------------------------------------------------------------------- files
 
 def read_file(path: str) -> str:
@@ -1751,6 +1838,10 @@ def __list_step[T](xs: list[T], lo: int?, hi: int?, by: int) -> list[T]:
             i += by
     return out
 
+# The positions of xs[lo:hi:by] in a list of n elements
+def __slice_places(n: int, lo: int?, hi: int?, by: int) -> list[int]:
+    return __list_step(list(range(n)), lo, hi, by)
+
 def __slice_bound(i: int, missing: bool, n: int, first: int, last: int) -> int:
     if missing:
         return i
@@ -1874,6 +1965,49 @@ extend list[T]:
         if by == 1:
             return __list_slice(self, lo ?? 0, hi ?? __list_len(self))
         return __list_step(self, lo, hi, by)
+
+    # xs[lo:hi:step] = items
+    def __setslice__(self, lo: int?, hi: int?, step: int?, items: list[T]):
+        by = step ?? 1
+        new = __list_copy(items) if items is self else items
+        n = __list_len(self)
+        count = __list_len(new)
+        if by != 1:
+            at = __slice_places(n, lo, hi, by)
+            if __list_len(at) != count:
+                raise ValueError(f"cannot put {count} elements in a slice of {__list_len(at)}")
+            for i in range(count):
+                self[at[i]] = new[i]
+            return
+        start = __slice_bound(lo ?? 0, lo is none, n, 0, n)
+        end = max(start, __slice_bound(hi ?? n, hi is none, n, 0, n))
+        if end - start == count:
+            for i in range(count):
+                self[start + i] = new[i]
+            return
+        tail = __list_slice(self, end, n)
+        while __list_len(self) > start:
+            __list_pop(self)
+        __list_extend(self, new)
+        __list_extend(self, tail)
+
+    # del xs[lo:hi:step]
+    def __delslice__(self, lo: int?, hi: int?, step: int?):
+        gone = __slice_places(__list_len(self), lo, hi, step ?? 1)
+        if __list_len(gone) == 0:
+            return
+        if gone[0] > gone[-1]:
+            __list_reverse(gone)
+        var next = 0
+        var to = gone[0]
+        for i in range(gone[0], __list_len(self)):
+            if next < __list_len(gone) and gone[next] == i:
+                next += 1
+            else:
+                self[to] = __index_unchecked(self, i)
+                to += 1
+        while __list_len(self) > to:
+            __list_pop(self)
 
     def append(self, x: T): __list_push(self, x)
     def push(self, x: T): __list_push(self, x)
@@ -2351,3 +2485,5 @@ extend set[T]:
                 return false
         return true
     def issuperset(self, o: set[T]) -> bool: return o.issubset(self)
+    # `a <= b` and `a < b` ask whether `a` is part of `b`.
+    def __part_of(self, o: set[T]) -> bool: return len(self) < len(o) and self.issubset(o)

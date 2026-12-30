@@ -44,3 +44,10 @@ def shapes(rows):
             case [x, *rest] if x > 9: yield f"big, then {len(rest)}"
             case [x, *_, y]: yield f"{x}..{y}"
 print(list(shapes([[], [1], [1, 2, 3], [10, 1]])))
+
+# true counts as 1.
+hits = 0
+for x in [1, 5, 9]: hits += x > 3
+print(hits, 10 - (hits == 2), "ab" * (hits > 5) + "|", 0.5 + True, (1 > 0) + (2 > 0))
+word = ""
+print(f"{word or 'none'!r} {'a' + 'b'!r:>6}")

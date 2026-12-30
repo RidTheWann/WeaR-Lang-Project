@@ -1,5 +1,6 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
+use super::calls::{Av, CallArg};
 use super::spread::has_star;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind, UnOp};
@@ -599,6 +600,12 @@ impl<'a> Checker<'a> {
         if !en.funcs.is_empty() {
             return self.fn_value(e, &en.funcs, want);
         }
+        if let Some(d) = en.ty.filter(|d| self.lists_values(*d)) {
+            if want.is_none_or(|w| self.expected(w, |k| matches!(k, TyK::Func(..)).then_some(())).is_none()) {
+                // `for c in Color`, `len(Color)`
+                return self.enum_values(d, e.span);
+            }
+        }
         if en.ty.is_some() || en.builtin.is_some() || en.ext.is_some() {
             return self.lambda(LamSrc::Name(e), want, e.span);
         }
@@ -608,6 +615,12 @@ impl<'a> Checker<'a> {
             self.err(e.span, "a type is not a value here", "tipe bukan sebuah nilai di sini");
         }
         TExpr::error(e.span)
+    }
+
+    /// The name of an enum without fields stands for its values.
+    fn lists_values(&self, d: DeclId) -> bool {
+        let t = self.d.ty(d);
+        t.kind == TypeKind::Enum && t.variants.iter().all(|v| v.fields.is_empty())
     }
 
     fn fn_value(&mut self, e: &'a Expr, fs: &[FnId], want: Option<Ty>) -> TExpr {
@@ -1397,6 +1410,7 @@ impl<'a> Checker<'a> {
                 }
                 FPart::Computed { expr, spec } => {
                     let x = self.value(expr, None);
+                    let x = self.plain_value(x);
                     let spec = self.value(spec, None);
                     out.push(self.prelude_call("__format", vec![x, spec], expr.span));
                 }
@@ -1443,6 +1457,10 @@ impl<'a> Checker<'a> {
             TyK::Str => {
                 let i = self.expr_to(index, INT, &Why::Index);
                 builtin(Builtin::StrIndex, vec![o, i], STR, span)
+            }
+            TyK::Nom(..) if self.find_method(o.ty, "__tuple__", Some(0)).is_some() && self.find_method(o.ty, "__getitem__", None).is_none() => {
+                let all = self.method_call_typed(o, "__tuple__", vec![], span);
+                self.index_place(all, index, span)
             }
             TyK::Tuple(ts) => {
                 let v = match &index.kind {
@@ -1499,7 +1517,16 @@ impl<'a> Checker<'a> {
     }
 
     fn index_expr(&mut self, e: &'a Expr, obj: &'a Expr, index: &'a Expr, want: Option<Ty>, wide: bool) -> TExpr {
-        if self.static_entry(obj).is_some_and(|en| en.ty.is_some() || !en.funcs.is_empty()) {
+        let entry = self.static_entry(obj);
+        if let Some(d) = entry.as_ref().and_then(|en| en.ty).filter(|d| self.lists_values(*d)) {
+            // `Color["RED"]`
+            let ty = self.open_type(d, None, e.span);
+            let args = vec![CallArg { name: None, value: Av::E(index) }];
+            if let Ok(x) = self.enum_lookup(ty, "__named__", args, e.span) {
+                return x;
+            }
+        }
+        if entry.is_some_and(|en| en.ty.is_some() || !en.funcs.is_empty()) {
             // `Stack[int]` as a value: a constructor.
             return self.lambda(LamSrc::Name(e), want, e.span);
         }
@@ -1536,15 +1563,18 @@ impl<'a> Checker<'a> {
             let op = if kind == TyK::Str { Builtin::StrSlice } else { Builtin::ListSlice };
             return builtin(op, vec![o, lo, hi], ty, span);
         }
-        let opt = self.t.optional(INT);
-        let parts = [lo, hi, step]
-            .into_iter()
-            .map(|p| match p {
-                Some(e) => self.expr_to(e, opt, &Why::Index),
-                None => TExpr::new(TK::None, opt, span),
-            })
-            .collect();
+        let parts = self.slice_bounds([lo, hi, step], span);
         self.method_call_typed(o, "__slice__", parts, span)
+    }
+
+    /// Start, end and step as `int?`; none means missing.
+    pub(super) fn slice_bounds(&mut self, parts: [Option<&'a Expr>; 3], span: Span) -> Vec<TExpr> {
+        let opt = self.t.optional(INT);
+        let bound = |p: Option<&'a Expr>| match p {
+            Some(e) => self.expr_to(e, opt, &Why::Index),
+            None => TExpr::new(TK::None, opt, span),
+        };
+        parts.into_iter().map(bound).collect()
     }
 
     /// A slice bound may be `none`, meaning it is missing.
@@ -1588,6 +1618,7 @@ impl<'a> Checker<'a> {
             TyK::Dict(..) => zero_len(x, Builtin::DictLen),
             TyK::Set(_) => zero_len(x, Builtin::SetLen),
             TyK::Optional(_) => not(is_none(x)),
+            TyK::Tuple(ts) => block(vec![TStmt { kind: TS::Expr(x), span }], boolean(!ts.is_empty(), span)),
             TyK::Unit => {
                 self.require_value(x);
                 TExpr::error(span)

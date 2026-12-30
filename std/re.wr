@@ -453,6 +453,19 @@ class Match:
     def groups(self) -> list[str?]: return [self._part(i) for i in range(1, len(self._spans) div 2)]
     def group_dict(self) -> dict[str, str]: return {name: self[i] for name, i in self._names.items()}
     def groupdict(self) -> dict[str, str?]: return {name: self._part(i) for name, i in self._names.items()}
+    # Number and name of the group that ended last; -1 and "" if there is none.
+    @property
+    def lastindex(self) -> int:
+        var best = -1
+        for i in range(1, len(self._spans) div 2):
+            if self._spans[2 * i] >= 0 and (best < 0 or self._spans[2 * i + 1] > self._spans[2 * best + 1]): best = i
+        return best
+    @property
+    def lastgroup(self) -> str:
+        last = self.lastindex
+        for name, i in self._names.items():
+            if i == last: return name
+        return ""
     def start(self, g: int = 0) -> int: return self._spans[2 * self._index(g)]
     def end(self, g: int = 0) -> int: return self._spans[2 * self._index(g) + 1]
     def span(self) -> (int, int): return (self._spans[0], self._spans[1])

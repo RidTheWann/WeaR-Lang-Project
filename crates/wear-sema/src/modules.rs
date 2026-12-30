@@ -19,10 +19,12 @@ const STD: &[(&str, &str)] = &[
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
     ("collections/abc", include_str!("../../../std/collections/abc.wr")),
+    ("contextlib", include_str!("../../../std/contextlib.wr")),
     ("csv", include_str!("../../../std/csv.wr")),
     ("dataclasses", include_str!("../../../std/dataclasses.wr")),
     ("datetime", include_str!("../../../std/datetime.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
+    ("enum", include_str!("../../../std/enum.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
     ("heapq", include_str!("../../../std/heapq.wr")),
@@ -30,6 +32,7 @@ const STD: &[(&str, &str)] = &[
     ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
     ("math", include_str!("../../../std/math.wr")),
+    ("operator", include_str!("../../../std/operator.wr")),
     ("os", include_str!("../../../std/os.wr")),
     ("os/path", include_str!("../../../std/os/path.wr")),
     ("random", include_str!("../../../std/random.wr")),
@@ -39,6 +42,7 @@ const STD: &[(&str, &str)] = &[
     ("sys", include_str!("../../../std/sys.wr")),
     ("testing", include_str!("../../../std/testing.wr")),
     ("text", include_str!("../../../std/text.wr")),
+    ("textwrap", include_str!("../../../std/textwrap.wr")),
     ("time", include_str!("../../../std/time.wr")),
     ("typing", include_str!("../../../std/typing.wr")),
     ("web", include_str!("../../../std/web.wr")),
@@ -155,7 +159,7 @@ impl ModuleLoader<'_> {
             decorate::drop_open(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol"]) {
+        if has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
@@ -247,8 +251,6 @@ impl ModuleLoader<'_> {
                     format!("`{shown}` is only a folder; write `import {shown}.{part} as {part}`"),
                     format!("`{shown}` hanya folder; tulis `impor {shown}.{part} sebagai {part}`"),
                 );
-            } else if name == "enum" {
-                d = d.help("enums need no import: write `enum Color: Red, Green, Blue`", "enum tidak perlu diimpor: tulis `enum Warna: Merah, Hijau, Biru`");
             } else if let Some(best) = crate::scan::best_match(&name, std_module_names()) {
                 d = d.help(format!("did you mean `{best}`?"), format!("maksud Anda `{best}`?"));
             }

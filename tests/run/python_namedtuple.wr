@@ -1,0 +1,25 @@
+from typing import NamedTuple
+import re
+
+class Point(NamedTuple):
+    x: int
+    y: int = 0
+    def far(self) -> bool: return self.x * self.x + self.y * self.y > 100
+    @property
+    def swapped(self): return Point(self.y, self.x)
+
+p = Point(3, 4)
+x, y = p
+print(p, x + y, p[0], p[-1], p.far(), p.swapped, Point(1))
+print(p == Point(3, 4), p < Point(3, 5), sorted([Point(2, 1), Point(1, 9)]), {p: "here"}[Point(3, 4)])
+for i, (a, b) in enumerate([p, Point(7)]): print(i, a, b, end="; ")
+print({b: a for a, b in [p]}, [n.x for n in [p]])
+
+class Token(NamedTuple):
+    kind: str
+    text: str
+
+def tokens(text):
+    for m in re.finditer(r"(?P<num>\d+(\.\d+)?)|(?P<name>[a-z]+)|(?P<op>[-+*/])|\s+", text):
+        if m.lastgroup: yield Token(m.lastgroup, m.group())
+print(list(tokens("ab + 3.5*c")))

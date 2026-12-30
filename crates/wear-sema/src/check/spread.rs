@@ -316,7 +316,7 @@ impl<'a> Checker<'a> {
     pub(super) fn star_tuple(&mut self, xs: &'a [Expr], span: Span) -> TExpr {
         let mut setup = vec![];
         let mut items = vec![];
-        for x in xs {
+        for (at, x) in xs.iter().enumerate() {
             let ExprKind::Star(e) = &x.kind else {
                 let v = self.value(x, None);
                 items.push(self.none_is_optional(v));
@@ -341,16 +341,13 @@ impl<'a> Checker<'a> {
                 }
                 TyK::Error => return TExpr::error(span),
                 _ => {
-                    let shown = self.show(v.ty);
-                    self.diag(
-                        Diag::error(
-                            x.span,
-                            format!("the number of values in this `{shown}` is not known when the program is compiled, but a tuple has a fixed size"),
-                            format!("jumlah nilai dalam `{shown}` ini belum diketahui saat program dikompilasi, padahal ukuran tuple tetap"),
-                        )
-                        .help("make a list: `[1, *xs]`", "buat list: `[1, *xs]`"),
-                    );
-                    return TExpr::error(span);
+                    // Nobody knows how many there are: a `tuple[T, ...]`.
+                    let mut pieces: Vec<Piece<'a>> = items.into_iter().map(|i| Piece::One(Av::T(i))).collect();
+                    pieces.push(Piece::All(Av::T(TExpr { span: x.span, ..v })));
+                    pieces.extend(Self::pieces(&xs[at + 1..]));
+                    let list = self.pack(pieces, None, span);
+                    let all = self.prelude_call("tuple", vec![list], span);
+                    return block(setup, all);
                 }
             }
         }
@@ -517,6 +514,14 @@ impl<'a> Checker<'a> {
 
     /// Chooses among functions with the same name; one with `*args` takes a list of any length.
     pub(super) fn pick_for(&self, fs: &[FnId], args: &[CallArg<'a>]) -> FnId {
+        // `product(xs, repeat=2)` is not `product(a, b)`.
+        let knows = |f: &FnId| {
+            let ps = self.d.func(*f).params();
+            args.iter().filter_map(|a| a.name).all(|n| ps.iter().any(|p| p.name.name == n.name))
+        };
+        let named = args.iter().any(|a| a.name.is_some());
+        let fitting: Vec<FnId> = if named { fs.iter().copied().filter(knows).collect() } else { vec![] };
+        let fs = if fitting.is_empty() { fs } else { &fitting };
         self.pick(fs, Self::arg_count(args).or(Some(usize::MAX)))
     }
 

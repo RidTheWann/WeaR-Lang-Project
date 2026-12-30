@@ -1,0 +1,17 @@
+class A:
+    def __enter__(self): return self
+with A() as a: pass         # error: `with` cannot be used with `A`
+with 5: pass                # error: `with` cannot be used with `int`
+class B:
+    def __exit__(self, kind, error, trace): return False
+def g():
+    with B(): x = 1
+    return x
+def h(b: B):
+    class_ = b
+class C(B):
+    def __exit__(self, kind, error, trace): return True
+def k():
+    with C(): x = 1
+    return x                # error: `x` may not have a value here
+print(g(), k())
