@@ -1,0 +1,48 @@
+import configparser
+c = configparser.ConfigParser()
+c["DEFAULT"] = {"ServerAliveInterval": "45", "Compression": "yes"}
+c["forge.example"] = {}
+c["forge.example"]["User"] = "hg"
+c["topsecret.server.example"] = {}
+topsecret = c["topsecret.server.example"]
+topsecret["Port"] = "50022"
+topsecret["ForwardX11"] = "no"
+c["DEFAULT"]["ForwardX11"] = "yes"
+with open("example.ini", "w") as configfile:
+    c.write(configfile)
+print(open("example.ini").read())
+config = configparser.ConfigParser()
+print(config.sections())
+print(config.read("example.ini"))
+print(config.sections(), "forge.example" in config, "python.org" in config)
+print(config["forge.example"]["User"], config["DEFAULT"]["Compression"])
+topsecret = config["topsecret.server.example"]
+print(topsecret["ForwardX11"], topsecret["Port"], topsecret.getboolean("ForwardX11"), config["forge.example"].getboolean("ForwardX11"))
+for key in config["forge.example"]:
+    print(key)
+print(config["forge.example"]["ForwardX11"], topsecret.get("CompressionLevel"), topsecret.get("Port"), topsecret.get("CompressionLevel", "9"))
+print(config.getboolean("forge.example", "forwardx11"), config.get("forge.example", "nope", fallback=None))
+port = config.getint("topsecret.server.example", "Port", fallback=22)
+print(port + 1)
+print(dict(config["forge.example"]), list(config["forge.example"].items()), len(config["forge.example"]))
+for name, section in config.items():
+    print(name, dict(section))
+for name in config:
+    print(name, config[name].name)
+del config["forge.example"]
+print(config.sections())
+config["new"] = {"a": "1"}
+config["new"].update({"b": "2"})
+config.set("new", "c", "3")
+del config["new"]["a"]
+print(dict(config["new"]))
+print(config.has_option("new", "b"), "b" in config["new"], "B" in config["new"])
+import sys
+config.write(sys.stdout)
+m = configparser.ConfigParser(allow_no_value=True)
+m.read_string("[mysqld]\nuser = mysql\nskip-bdb\nkey =\n")
+print(m["mysqld"]["user"], m.has_option("mysqld", "skip-bdb"), m.options("mysqld"), repr(m["mysqld"]["key"]))
+m.write(sys.stdout)
+i = configparser.ConfigParser(inline_comment_prefixes=("#", ";"), empty_lines_in_values=False, delimiters=("=",))
+i.read_string("[s]\nk = v ; note\nurl = http://x#frag\nm = a\n  b\n\n  c = 5\nk:2 = z\n")
+print(dict(i["s"]))
