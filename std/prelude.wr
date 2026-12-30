@@ -2015,12 +2015,12 @@ extend str:
         return __str_repeat("0", pad) + self
 
     # Every tab goes to the next column that is a multiple of `size`.
-    def expandtabs(self, size: int = 8) -> str:
+    def expandtabs(self, tabsize: int = 8) -> str:
         out: list[str] = []
         var column = 0
         for ch in self:
             if ch == "\t":
-                n = size - column % size if size > 0 else 0
+                n = tabsize - column % tabsize if tabsize > 0 else 0
                 __list_push(out, __str_repeat(" ", n))
                 column += n
             else:
@@ -2444,7 +2444,7 @@ struct bytes:
     def zfill(self, width: int) -> bytes:
         sign = 1 if self.startswith((b"-", b"+")) else 0
         return self[:sign] + b"0" * (width - len(self)) + self[sign:]
-    def expandtabs(self, size: int = 8) -> bytes: return bytes(__Octets(__latin1(__latin1_text(self.__data).expandtabs(size))))
+    def expandtabs(self, tabsize: int = 8) -> bytes: return bytes(__Octets(__latin1(__latin1_text(self.__data).expandtabs(tabsize))))
 
     def isascii(self) -> bool: return all(x < 128 for x in self.__data)
     def isdigit(self) -> bool: return len(self) > 0 and all(x >= 48 and x <= 57 for x in self.__data)
@@ -2457,7 +2457,7 @@ struct bytes:
         return any(__letter_case(x) < 0 for x in self.__data) and not any(__letter_case(x) > 0 for x in self.__data)
     def istitle(self) -> bool: return any(__letter_case(x) != 0 for x in self.__data) and self.title() == self
 
-# Bytes that can be changed. Everything else that `bytes` can do is there after `bytes(b)`.
+# Bytes that can be changed.
 class bytearray:
     __data: list[u8]
 
@@ -2520,6 +2520,37 @@ class bytearray:
     def rstrip(self, chars: bytes? = none) -> bytearray: return bytearray(self.__view().rstrip(chars))
     def upper(self) -> bytearray: return bytearray(self.__view().upper())
     def lower(self) -> bytearray: return bytearray(self.__view().lower())
+    def swapcase(self) -> bytearray: return bytearray(self.__view().swapcase())
+    def capitalize(self) -> bytearray: return bytearray(self.__view().capitalize())
+    def title(self) -> bytearray: return bytearray(self.__view().title())
+    def ljust(self, width: int, fill: bytes = b" ") -> bytearray: return bytearray(self.__view().ljust(width, fill))
+    def rjust(self, width: int, fill: bytes = b" ") -> bytearray: return bytearray(self.__view().rjust(width, fill))
+    def center(self, width: int, fill: bytes = b" ") -> bytearray: return bytearray(self.__view().center(width, fill))
+    def zfill(self, width: int) -> bytearray: return bytearray(self.__view().zfill(width))
+    def expandtabs(self, tabsize: int = 8) -> bytearray: return bytearray(self.__view().expandtabs(tabsize))
+    def removeprefix(self, prefix: bytes) -> bytearray: return bytearray(self.__view().removeprefix(prefix))
+    def removesuffix(self, suffix: bytes) -> bytearray: return bytearray(self.__view().removesuffix(suffix))
+    def join(self, parts: list[bytes]) -> bytearray: return bytearray(self.__view().join(parts))
+    def translate(self, table: bytes?, delete: bytes = b"") -> bytearray: return bytearray(self.__view().translate(table, delete))
+    @static
+    def maketrans(a: bytes, b: bytes) -> bytes: return bytes.maketrans(a, b)
+    def partition(self, sep: bytes) -> (bytearray, bytearray, bytearray):
+        a, b, c = self.__view().partition(sep)
+        return (bytearray(a), bytearray(b), bytearray(c))
+    def rpartition(self, sep: bytes) -> (bytearray, bytearray, bytearray):
+        a, b, c = self.__view().rpartition(sep)
+        return (bytearray(a), bytearray(b), bytearray(c))
+    def rsplit(self, sep: bytes? = none, maxsplit: int = -1) -> list[bytearray]:
+        return [bytearray(p) for p in self.__view().rsplit(sep, maxsplit)]
+    def splitlines(self, keepends: bool = false) -> list[bytearray]: return [bytearray(p) for p in self.__view().splitlines(keepends)]
+    def isascii(self) -> bool: return self.__view().isascii()
+    def isdigit(self) -> bool: return self.__view().isdigit()
+    def isalpha(self) -> bool: return self.__view().isalpha()
+    def isalnum(self) -> bool: return self.__view().isalnum()
+    def isspace(self) -> bool: return self.__view().isspace()
+    def isupper(self) -> bool: return self.__view().isupper()
+    def islower(self) -> bool: return self.__view().islower()
+    def istitle(self) -> bool: return self.__view().istitle()
 
 def __is_big(byteorder: str) -> bool:
     if byteorder != "big" and byteorder != "little":

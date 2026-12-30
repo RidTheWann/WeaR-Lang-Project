@@ -55,3 +55,7 @@ OverflowError: int too big to convert
 OverflowError: can't convert negative int to unsigned
 OverflowError: int too big to convert
 5606 5606 5606
+bytearray(b'aB C\tX-Y-Z') bytearray(b'Ab C\tX-Y-Z') bytearray(b'Ab c\tx-y-z') bytearray(b'Ab c\tx-y-z..') bytearray(b'  Ab c\tx-y-z') bytearray(b'**Ab c\tx-y-z*') bytearray(b'00Ab c\tx-y-z') bytearray(b'Ab c    x-y-z')
+bytearray(b' c\tx-y-z') bytearray(b'Ab c\tx-y-') bytearray(b'a, b') bytearray(b'Ab c\tXYz')
+(bytearray(b'Ab c\tx'), bytearray(b'-'), bytearray(b'y-z')) (bytearray(b'Ab c\tx-y'), bytearray(b'-'), bytearray(b'z')) [bytearray(b'Ab c\tx-y'), bytearray(b'z')] [bytearray(b'a'), bytearray(b'b'), bytearray(b'c')] [bytearray(b'a\n'), bytearray(b'b')]
+true false true true true true false false

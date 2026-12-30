@@ -92,3 +92,9 @@ def checksum(data: bytes) -> int:
         total = (total * 31 + x) % 65521
     return total
 print(checksum(b"WeaR"), checksum(bytearray(b"WeaR")), checksum("WeaR".encode()))
+
+w = bytearray(b"Ab c\tx-y-z")
+print(w.swapcase(), w.title(), w.capitalize(), w.ljust(12, b"."), w.rjust(12), w.center(13, b"*"), w.zfill(12), w.expandtabs(4))
+print(w.removeprefix(b"Ab"), w.removesuffix(b"z"), bytearray(b", ").join([b"a", b"b"]), w.translate(bytearray.maketrans(b"xy", b"XY"), b"-"))
+print(w.partition(b"-"), w.rpartition(b"-"), w.rsplit(b"-", 1), bytearray(b"a\nb\r\nc").splitlines(), bytearray(b"a\nb").splitlines(True))
+print(w.isascii(), w.isdigit(), bytearray(b"ab").isalpha(), bytearray(b"a1").isalnum(), bytearray(b" \n").isspace(), bytearray(b"A").isupper(), w.islower(), w.istitle())

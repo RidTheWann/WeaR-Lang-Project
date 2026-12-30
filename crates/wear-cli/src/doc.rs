@@ -27,7 +27,7 @@ pub fn doc(opts: &Opts) -> Result<i32, i32> {
     Ok(0)
 }
 
-const TYPES: [&str; 8] = ["str", "list", "dict", "set", "int", "float", "Error", "File"];
+const TYPES: [&str; 10] = ["str", "bytes", "bytearray", "list", "dict", "set", "int", "float", "Error", "File"];
 
 fn overview() -> String {
     let modules: Vec<String> = std_module_names().map(|m| m.replace('/', ".")).collect();
@@ -73,7 +73,7 @@ fn type_methods(name: &str) -> Option<String> {
     for line in source.lines() {
         if !line.starts_with([' ', '#']) && !line.is_empty() {
             let mut words = line.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
-            inside = matches!(words.next(), Some("extend" | "class")) && words.next() == Some(name);
+            inside = matches!(words.next(), Some("extend" | "class" | "struct")) && words.next() == Some(name);
         }
         if inside {
             block.push_str(line);

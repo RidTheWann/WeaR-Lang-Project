@@ -513,7 +513,7 @@ none. Case and character classes know the letters below U+3000; `title`, `upper`
 
 **bytes**: `b"..."`, `bytes(n)`, `bytes([1, 2])`, `bytes(text, "utf-8")`, `text.encode(encoding="utf-8", errors="strict")`, `data.decode(encoding, errors)`, `str(data, encoding)`,
 `bytes.fromhex(text)`, `data.hex(sep, group)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that
-make sense for bytes. `bytearray` also has `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
+make sense for bytes. `bytearray` has the same and `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
 latin-1 ascii`; `errors`: `strict ignore replace backslashreplace xmlcharrefreplace`; errors are `UnicodeEncodeError` and `UnicodeDecodeError`, both `ValueError`. A `bytearray` is copied
 where `bytes` are expected; text is not converted. There is no `%` for bytes and no `memoryview`.
 
