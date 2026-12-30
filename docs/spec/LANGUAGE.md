@@ -202,6 +202,8 @@ list, str (characters), dict (keys), set, tuple with equal element types, `enume
 `d.items()`, `d.keys()`, `d.values()` and any object with `__iter__`; an iterator is an object with
 `def __next__(self) -> T?` that returns none at the end. None of the built-in forms allocates an intermediate list.
 Changing a list while iterating is allowed: the loop checks the current length before every step.
+Adding or removing entries of a dict or set in a loop over it panics before the next round, as in Python; new values
+for existing keys are fine. `zip` takes the elements from left to right, each before the next iterator runs.
 
 `match`:
 

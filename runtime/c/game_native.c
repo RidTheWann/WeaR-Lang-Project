@@ -323,7 +323,7 @@ static void wg_shot(void) {
 }
 
 bool wr_game_open(const wr_str *title, int64_t w, int64_t h) {
-    if (w > 16384 || h > 16384) return false;
+    if (w < 1 || h < 1 || w > 16384 || h > 16384) return false;
     free(wg.fb);
     memset(&wg, 0, sizeof wg);
     wg.w = (int)w;
@@ -426,7 +426,7 @@ static inline void wg_blend(uint32_t *p, uint32_t c, uint32_t a) {
 
 static inline uint32_t wg_alpha(int64_t c) { return 255 - (uint32_t)(c >> 24 & 255); }
 
-static double wg_clip(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+static double wg_clip(double v, double lo, double hi) { return !(v > lo) ? lo : v > hi ? hi : v; } /* nan is `lo` */
 
 /* One row from x0 to x1 (exclusive) with fractional coverage at both ends. `cov` scales the alpha. */
 static void wg_span(int y, double x0, double x1, uint32_t c, double alpha) {

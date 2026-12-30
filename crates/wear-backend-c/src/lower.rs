@@ -232,6 +232,15 @@ pub(crate) enum Shape {
     Value(usize),
 }
 
+/// The variable itself, perhaps as an object of a base class.
+fn is_local(e: &Expr, l: LocalId) -> bool {
+    match &e.kind {
+        ExprKind::Upcast(a) => is_local(a, l),
+        ExprKind::Local(m) => *m == l,
+        _ => false,
+    }
+}
+
 /// The container, variable or value that the place is in.
 fn shape_root(s: &Shape) -> &Shape {
     match s {
@@ -260,6 +269,8 @@ pub(crate) struct Lower<'a> {
     /// The current position cannot be reached.
     dead: bool,
     returning: bool,
+    /// The object a constructor is making, and its mark `Types::made`.
+    unmade: Option<(LocalId, String)>,
     line: (u32, usize),
 }
 
@@ -302,6 +313,7 @@ impl<'a> Unit<'a> {
             fresh: HashSet::new(),
             dead: false,
             returning: false,
+            unmade: None,
             line: (u32::MAX, 0),
         };
         l.run(id);
@@ -1879,6 +1891,13 @@ impl<'a> Lower<'a> {
         let symbol = &self.u.p.classes[c.0 as usize].symbol;
         self.line(format!("wr_obj *{name} = C_{symbol}_new();"));
         self.clear_fields(c, &name, Some(l));
+        // A constructor that can end with an error.
+        if self.f.raises && matches!(rest.last(), Some(Stmt { kind: StmtKind::Return(Some(e)), .. }) if is_local(e, l)) {
+            if let Some(made) = self.t().made(c, &name) {
+                self.line(format!("{made} = false;"));
+                self.unmade = Some((l, made));
+            }
+        }
         let uid = self.push_live(&name, ty);
         self.locals[l.0 as usize] = Some(LocalInfo { c: name, kind: Kind::Owned(uid), block: self.blocks.len() });
     }
@@ -2180,6 +2199,9 @@ impl<'a> Lower<'a> {
         let Some(e) = value else {
             return self.exit(Exit::Return, None);
         };
+        if let Some((_, made)) = self.unmade.as_ref().filter(|u| is_local(e, u.0)) {
+            self.line(format!("{made} = true;"));
+        }
         self.returning = true;
         let v = self.expr(e);
         let v = self.own(v);
