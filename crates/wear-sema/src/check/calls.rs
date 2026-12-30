@@ -634,6 +634,8 @@ impl<'a> Checker<'a> {
             let r = self.lower_ret_in(te, module, &full);
             self.hint(r, w);
         }
+        // The functions of heapq change the list they are given; a copy would be of no use.
+        let collects = is_std && self.loaded.mods[module.0 as usize].name != "heapq";
         let mut order = vec![];
         let mut failed = false;
         for (i, a) in args.iter().enumerate() {
@@ -646,7 +648,7 @@ impl<'a> Checker<'a> {
             };
             let x = match types[p] {
                 Some(t) => {
-                    let x = if is_std { self.collected(x, t) } else { x };
+                    let x = if collects { self.collected(x, t) } else { x };
                     self.coerce(x, t, &Why::Arg { func: name.clone(), param: params[p].name.name.clone() })
                 }
                 None => {

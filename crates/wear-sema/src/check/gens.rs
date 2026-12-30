@@ -198,9 +198,9 @@ impl<'a> Checker<'a> {
         let plain = simple || self.t.open_var(elem).is_some() || self.t.open_lit(elem);
         let hint = match e.kind {
             _ if plain => None,
-            ExprKind::List(_) | ExprKind::ListComp { .. } | ExprKind::Binary(..) => Some(self.t.list(elem)),
+            ExprKind::Call { .. } | ExprKind::Name(_) | ExprKind::Attr { .. } => None,
             ExprKind::GenExp { .. } => Some(self.iter_type(elem)),
-            _ => None,
+            _ => Some(self.t.list(elem)),
         };
         let src = match hint {
             Some(t) => {
