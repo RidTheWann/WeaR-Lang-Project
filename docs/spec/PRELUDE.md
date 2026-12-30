@@ -68,6 +68,11 @@ extend list[T]:
   not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
   `__has_method(x, "name")` is a compile-time bool.
 * Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`.
+* `combinations(xs, 2)` is `_combinations_2(xs)` when the module has a function of that name; likewise for 3, for `permutations` and `combinations_with_replacement`, and for
+  `product(xs, repeat=2)`. So the size of the tuples is known. `f.name(...)` for a function `f` of a module is `_f_name(...)`: `chain.from_iterable`.
+* `x.__cmp__(y, equality: bool) -> float` compares with values of other types, or of the same type when there is no `__lt__`: a number below, equal to or above 0, or nan when the two
+  have no order (then only `!=` is true). `equality` tells `==` and `!=` from the others. `y < x` asks `x` too, with the sign turned. `Fraction`, `Decimal` and `Counter` use it.
+* Named arguments of `dict`, `Counter`, `OrderedDict`, `defaultdict` and their `update` are entries of a dict (`data.rs::named_as_dict`).
 * Overloads are chosen by the number of arguments, functions and methods alike; those that lack a parameter named in the call are left out. An overload with `*args` comes last: it takes what no other one fits.
 * Names that mean something only in a decorator, base class or annotation (`dataclass`, `ABC`, `cache`, `ClassVar`, ...) are not declared anywhere: `decorate.rs` knows them
   (`PYTHON_NAMES`), and importing them from a library module gives no error. `std/abc.wr`, `std/dataclasses.wr` and `std/enum.wr` exist only for the import.

@@ -29,10 +29,12 @@ const STD: &[(&str, &str)] = &[
     ("csv", include_str!("../../../std/csv.wr")),
     ("dataclasses", include_str!("../../../std/dataclasses.wr")),
     ("datetime", include_str!("../../../std/datetime.wr")),
+    ("decimal", include_str!("../../../std/decimal.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
     ("enum", include_str!("../../../std/enum.wr")),
     ("errno", include_str!("../../../std/errno.wr")),
     ("fnmatch", include_str!("../../../std/fnmatch.wr")),
+    ("fractions", include_str!("../../../std/fractions.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
     ("glob", include_str!("../../../std/glob.wr")),
@@ -220,7 +222,7 @@ impl ModuleLoader<'_> {
             crate::reflect::module(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__"]) {
+        if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {

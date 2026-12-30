@@ -1,0 +1,270 @@
+# Every form of the built-in functions for numbers and sequences; python3 prints the same.
+from itertools import count
+
+def check_min_max():
+    print(min(3, 1, 2), max(3, 1, 2), min([3, 1]), max((3, 1)), min("hello"), max({3, 9, 1}))
+    print(min([], default=0), max([], default=-1), min([4, 2], default=0))
+
+def check_min_max_2():
+    print(min("apple", "fig", key=len), max("apple", "fig", "banana", key=len), min(["aa", "b"], key=len))
+    print(max([], key=len, default="none"), max(["a", "bbb"], key=len, default="none"))
+
+def check_min_max_3():
+    xs: list[int] = []
+    print(min(xs, default=None))
+
+def check_min_max_4():
+    print(max(x * x for x in range(5)), min((x for x in range(0)), default=7), max((len(w) for w in ["a", "bb"]), default=0))
+
+def check_min_max_5():
+    print(max((1, "a"), (1, "b")), min((3, 1), (2, 9), (2, 8)))
+
+def check_min_max_6():
+    d = {"a": 3, "b": 7, "c": 5}
+    print(max(d), max(d, key=d.get), min(d, key=lambda k: d[k]), max(d.values()), min(d.items(), key=lambda p: p[1]))
+
+def check_min_max_7():
+    print(max(3, 1, 2, key=lambda x: -x), min(-3, 2, key=abs))
+
+def check_min_max_8():
+    print(max(*[1, 5, 3]), min(*[4, 2], 1), max(*(3, 4)))
+
+def check_sum():
+    print(sum([1, 2], start=5), sum([[1], [2, 3]], []), sum((x for x in range(4)), 100), sum([1.5, 2], 1))
+
+def check_sum_2():
+    print(sum([1, 2, 3], 0.5), sum([True, False, True]), sum(x > 1 for x in [1, 2, 3]))
+
+def check_sorted():
+    print(sorted([3, 1, 2]), sorted("bca"), sorted({3: 1, 1: 2}), sorted((2, 1)), sorted([3, 1, 2], reverse=True))
+
+def check_sorted_2():
+    print(sorted(["b", "A", "c"], key=str.lower), sorted([(1, "b"), (1, "a")], key=lambda p: p[0]), sorted(["aa", "b", "cc"], key=len, reverse=True))
+
+def check_sorted_3():
+    print(sorted([True, False]), sorted([2.5, 1.0]), sorted(x % 3 for x in range(5)))
+
+def check_round():
+    print(round(2.5), round(3.5), round(-2.5), round(2.675, 2), round(1234.5678, -2), round(1.005, 2), round(0.5), round(1.5))
+
+def check_round_2():
+    print(round(7), round(1234, -2), round(1250, -2), round(1350, -2), round(5, 2), round(-1250, -2))
+
+def check_round_3():
+    print(round(2.5, 0), round(3.14159, 3), round(True))
+
+def check_round_4():
+    print(round(2.5, None), round(number=2.567, ndigits=1))
+
+def check_divmod():
+    print(divmod(7, 2), divmod(-7, 2), divmod(7, -2), divmod(7.5, 2), divmod(-7.5, 2), divmod(7, 2.5))
+
+def check_pow():
+    print(pow(2, 10), pow(2, 0.5), pow(2, 10, 1000), pow(2.0, 3), pow(3, 4, 5), pow(2, -1))
+
+def check_pow_2():
+    print(pow(3, -1, 7), pow(10, -2, 7), pow(-3, 3, 5), pow(5, 0, 1))
+
+def check_pow_3():
+    try:
+        pow(2, -1, 4)
+    except ValueError as e:
+        print("ValueError", e)
+
+def check_pow_4():
+    print(pow(base=2, exp=3), pow(2, exp=5), pow(2, 5, mod=7))
+
+def check_pow_5():
+    print(pow(7, 2, -5), pow(3, 5, -4))
+
+def check_zip():
+    print(list(zip([1, 2], "ab")), list(zip([1, 2], "ab", (3, 4))), list(zip([1, 2, 3], [1])))
+
+def check_zip_2():
+    print(list(zip([1, 2], "ab", [3.5, 4.5], [True, False])))
+    for a, b, c, d in zip([1, 2], "ab", [3.5, 4.5], [True, False]):
+        print(a, b, c, d)
+
+def check_zip_3():
+    print(list(zip([1, 2])), list(zip()))
+
+def check_zip_4():
+    for a, b in zip([1, 2], "ab", strict=True):
+        print(a, b)
+    print(list(zip([1, 2], [3, 4], strict=True)))
+
+def check_zip_5():
+    try:
+        for a, b in zip([1, 2, 3], "ab", strict=True):
+            print(a, b)
+    except ValueError as e:
+        print("ValueError", e)
+
+def check_zip_6():
+    try:
+        print(list(zip([1, 2], [3, 4], [1, 2, 3], strict=True)))
+    except ValueError as e:
+        print("ValueError", e)
+    try:
+        print(list(zip([1, 2], [3, 4, 5], strict=True)))
+    except ValueError as e:
+        print("ValueError", e)
+    try:
+        print(list(zip([1, 2], [3, 4], [1], strict=True)))
+    except ValueError as e:
+        print("ValueError", e)
+
+def check_zip_7():
+    print(dict(zip("ab", [1, 2])), dict(zip("ab", [1, 2], strict=True)))
+
+def check_enumerate():
+    print(list(enumerate("ab")), list(enumerate("ab", 1)), list(enumerate("ab", start=5)))
+    for i, c in enumerate("ab", start=2):
+        print(i, c)
+
+def check_enumerate_2():
+    for i, (a, b) in enumerate(zip([1, 2], [3, 4])):
+        print(i, a, b)
+    for i, x in enumerate(iterable=[4, 5]):
+        print(i, x)
+
+def check_reversed():
+    print(list(reversed([1, 2, 3])), list(reversed("abc")), list(reversed(range(4))), list(reversed((1, 2))))
+    for x in reversed(range(0, 10, 3)):
+        print(x)
+
+def check_reversed_2():
+    d = {"a": 1, "b": 2}
+    print(list(reversed(d)), list(reversed(d.items())), list(reversed(d.keys())), list(reversed(d.values())))
+
+def check_any_all():
+    print(any([]), all([]), any([0, 1]), all([1, 0]), any(x > 2 for x in [1, 3]), all(x > 2 for x in [1, 3]))
+    print(any({"": 1}), all("ab"), any((False, True)), all([[1], [2]]), any([None, 3]))
+
+def check_map():
+    print(list(map(str, [1, 2])), list(map(lambda a, b: a + b, [1, 2], [10, 20, 30])), list(map(max, [1, 5], [4, 2])))
+
+def check_map_2():
+    print(list(map(lambda a, b, c: a + b * c, [1, 2], [3, 4], [5, 6])), list(map(pow, [2, 3], [3, 2])))
+
+def check_map_3():
+    for x in map(lambda a, b: a * b, range(3), range(1, 4)):
+        print(x)
+    for x in map(int, "1 2 3".split()):
+        print(x + 1)
+
+def check_map_4():
+    a, b = map(int, "3 4".split())
+    print(a, b, sum(map(int, "123")), " ".join(map(str, [1, 2])))
+
+def check_map_5():
+    for x in map(lambda a, b: (a, b), count(), "ab"):
+        print(x)
+
+def check_filter():
+    print(list(filter(None, [0, 1, 2, 0])), list(filter(None, ["", "a"])), list(filter(lambda x: x > 1, [1, 2, 3])))
+
+def check_filter_2():
+    print(list(filter(None, [None, 3, 0, 4])))
+
+def check_filter_3():
+    for x in filter(None, [0, 1, 0, 2]):
+        print(x)
+    print(list(filter(str.isdigit, "a1b2")))
+
+def check_filter_4():
+    print(list(filter(None, (x % 3 for x in range(7)))))
+
+def check_abs():
+    print(abs(-3), abs(-2.5), abs(True), abs(-0.0))
+
+def check_bool_int():
+    print(bool([]), bool("a"), int("12"), int(3.9), int(-3.9), int("ff", 16), int("0b11", 0), float("1.5"), float("inf"), int(True), float("  2 "))
+
+def check_range():
+    print(list(range(5)), list(range(5, 1, -2)), len(range(0, 10, 3)), 3 in range(5), range(3)[1])
+
+def check_bin_hex_oct_chr_ord():
+    print(bin(5), hex(255), oct(8), bin(-5), hex(-255), chr(97), ord("a"), hex(0))
+
+def check_sorted_with_none():
+    print(sorted([3, 1, 2], key=None), min([3, 1], key=None), max(2, 3, key=None))
+
+def check_hash_equality_of_numbers():
+    print(1 == 1.0, {1: "a"}[1], len({1, 2, 1}))
+
+def check_slice_of_builtins_results():
+    print(sorted([3, 1, 2])[:2], list(map(str, range(3)))[-1], sorted("hello", key=lambda c: -ord(c))[0])
+
+def check_sum_of_map():
+    print(sum(map(len, ["a", "bb"])), max(map(len, ["a", "bb"])), any(map(lambda x: x > 1, [1, 2])), sorted(map(abs, [-3, 1])))
+
+def check_list_methods():
+    xs = [3, 1, 2]
+    xs.sort(key=lambda x: -x); print(xs); xs.sort(reverse=True); print(xs); print(xs.index(1), xs.count(3))
+
+def check_list_methods_2():
+    print(len(list(zip(range(3), range(4)))), [a * b for a, b in zip([1, 2], [3, 4])])
+
+def check_list_methods_3():
+    print(max("a", "b"), max([1, 2], [1, 3]), min([[2], [1, 5]]))
+
+def check_list_methods_4():
+    print(max([(1, 2), (0, 9)], key=lambda t: t[1]), max(range(5), key=lambda x: (x % 3, -x)))
+
+check_min_max()
+check_min_max_2()
+check_min_max_3()
+check_min_max_4()
+check_min_max_5()
+check_min_max_6()
+check_min_max_7()
+check_min_max_8()
+check_sum()
+check_sum_2()
+check_sorted()
+check_sorted_2()
+check_sorted_3()
+check_round()
+check_round_2()
+check_round_3()
+check_round_4()
+check_divmod()
+check_pow()
+check_pow_2()
+check_pow_3()
+check_pow_4()
+check_pow_5()
+check_zip()
+check_zip_2()
+check_zip_3()
+check_zip_4()
+check_zip_5()
+check_zip_6()
+check_zip_7()
+check_enumerate()
+check_enumerate_2()
+check_reversed()
+check_reversed_2()
+check_any_all()
+check_map()
+check_map_2()
+check_map_3()
+check_map_4()
+check_map_5()
+check_filter()
+check_filter_2()
+check_filter_3()
+check_filter_4()
+check_abs()
+check_bool_int()
+check_range()
+check_bin_hex_oct_chr_ord()
+check_sorted_with_none()
+check_hash_equality_of_numbers()
+check_slice_of_builtins_results()
+check_sum_of_map()
+check_list_methods()
+check_list_methods_2()
+check_list_methods_3()
+check_list_methods_4()

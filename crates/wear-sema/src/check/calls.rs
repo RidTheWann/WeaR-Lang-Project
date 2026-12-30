@@ -241,6 +241,9 @@ impl<'a> Checker<'a> {
                     if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
                         return x;
                     }
+                    if let Some(f) = self.function_of_function(obj, name) {
+                        return self.call_fns(&[f], None, &[], args, want, span);
+                    }
                     if let Some(en) = self.static_entry(obj) {
                         if let Some(m) = en.module {
                             return match self.d.scopes[m.0 as usize].get(&name.name).cloned() {
@@ -363,6 +366,21 @@ impl<'a> Checker<'a> {
                 self.call_value(f, &callee_name(callee), args, span)
             }
         }
+    }
+
+    /// `chain.from_iterable` is the function `_chain_from_iterable` of the library.
+    fn function_of_function(&self, obj: &'a Expr, name: &Ident) -> Option<FnId> {
+        let en = match &obj.kind {
+            ExprKind::Name(n) => match self.resolve(n) {
+                Res::Entry(en) if en.var.is_none() => en,
+                _ => return None,
+            },
+            _ => self.static_entry(obj)?,
+        };
+        let decl = self.d.func(*en.funcs.first()?);
+        let own = format!("_{}_{}", decl.name(), name.name);
+        let scope = &self.d.scopes[decl.module.0 as usize];
+        decl.is_std.then(|| scope.get(&*own).and_then(|e| e.funcs.first().copied()))?
     }
 
     fn any_var(&self, e: &Expr) -> bool {
@@ -519,8 +537,32 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
-        let f = self.pick_for(fs, &args);
+        let mut f = self.pick_for(fs, &args);
+        if owner.is_none() && self.d.func(f).is_std {
+            f = self.for_literal_size(f, &mut args);
+        }
         let decl = self.d.func(f);
+        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "next" {
+            if let Some(a) = args.first_mut() {
+                self.one_by_one(a);
+            }
+        }
+        let decl = self.d.func(f);
+        // `pow(2, -1)` is `2 ** -1`: a negative literal gives a float.
+        if decl.module == crate::modules::PRELUDE && &**decl.name() == "pow" && args.len() == 2 && args.iter().all(|a| a.name.is_none()) {
+            let [x, y] = [0, 1].map(|i| self.av(&args[i].value, None));
+            let (x, y) = (self.require_value(x), self.require_value(y));
+            return self.binary(ast::BinOp::Pow, x, y, span);
+        }
+        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "dict" && args.iter().any(|a| a.name.is_some()) {
+            let mut args = self.named_as_dict(args, span);
+            let Some(Av::T(named)) = args.pop().map(|a| a.value) else { return TExpr::error(span) };
+            if args.is_empty() {
+                return named;
+            }
+            let first = self.call_fns(fs, None, targs, args, want, span);
+            return self.binary(ast::BinOp::BitOr, first, named, span);
+        }
         // `list(x for x in xs)` is a list comprehension.
         if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "list" {
             if let [CallArg { name: None, value: Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) }] = &args[..] {
@@ -548,6 +590,60 @@ impl<'a> Checker<'a> {
             }
         }
         self.call_fn(f, owner, None, targs, args, want, span)
+    }
+
+    /// `next(filter(f, xs))`: `map`, `filter`, `zip` and `enumerate` give lists for lists, but here they
+    /// go only as far as it is needed.
+    fn one_by_one(&mut self, a: &mut CallArg<'a>) {
+        let Av::E(Expr { kind: ExprKind::Call { callee, args }, span }) = a.value else { return };
+        let ExprKind::Name(n) = &callee.kind else { return };
+        // The arguments that are walked over; `reversed` needs the whole list.
+        let walked = match &**n {
+            "map" | "filter" => 1..args.len(),
+            "zip" => 0..args.len(),
+            "enumerate" => 0..1,
+            "reversed" => 0..0,
+            _ => return,
+        };
+        let Res::Entry(en) = self.resolve(n) else { return };
+        let ours = en.funcs.first().is_some_and(|f| self.d.func(*f).module == crate::modules::PRELUDE);
+        if !ours || args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
+            return;
+        }
+        let mut inner = vec![];
+        for (i, a) in args.iter().enumerate() {
+            let mut value = Av::E(&a.value);
+            if walked.contains(&i) && a.name.is_none() {
+                let x = self.value(&a.value, None);
+                value = Av::T(self.prelude_call("iter", vec![x], a.value.span));
+            }
+            inner.push(CallArg { name: a.name.as_ref(), value });
+        }
+        let x = self.call_fns(&en.funcs, None, &[], inner, None, *span);
+        let x = if self.is_iterator(x.ty) { x } else { self.prelude_call("iter", vec![x], *span) };
+        a.value = Av::T(x);
+    }
+
+    /// `combinations(xs, 2)` is `_combinations_2(xs)`, which gives pairs: the type of a tuple contains its
+    /// length. Without such a function, or if the size is not a literal, nothing changes.
+    fn for_literal_size(&self, f: FnId, args: &mut Vec<CallArg<'a>>) -> FnId {
+        let decl = self.d.func(f);
+        let size = match &**decl.name() {
+            "combinations" | "permutations" | "combinations_with_replacement" => "r",
+            "product" => "repeat",
+            _ => return f,
+        };
+        let at = args.iter().position(|a| match a.name {
+            Some(n) => &*n.name == size,
+            None => false,
+        });
+        let at = at.or((size == "r" && args.len() == 2).then_some(1));
+        let (Some(at), 2) = (at, args.len()) else { return f };
+        let Av::E(Expr { kind: ExprKind::Int(n), .. }) = args[at].value else { return f };
+        let name = format!("_{}_{n}", decl.name());
+        let Some(own) = self.d.scopes[decl.module.0 as usize].get(&*name).and_then(|e| e.funcs.first().copied()) else { return f };
+        args.remove(at);
+        own
     }
 
     /// Parameters of a function as they were written.
@@ -1201,6 +1297,7 @@ impl<'a> Checker<'a> {
             Ok(r) => return r,
             Err(args) => args,
         };
+        let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 if !self.has_override(ty, f) {
@@ -1693,6 +1790,8 @@ impl<'a> Checker<'a> {
             );
             return failed;
         }
+        let named = args.iter().any(|a| a.name.is_some_and(|n| !matches!(&*n.name, "items" | "default_factory")));
+        let args = if named && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return failed };

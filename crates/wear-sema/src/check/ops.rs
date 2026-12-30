@@ -594,8 +594,17 @@ impl<'a> Checker<'a> {
         block(vec![st], out.unwrap_or(TExpr::error(span)))
     }
 
+    /// `x.__cmp__(y, equality)` gives a number below, equal to or above 0, or nan. Only in the library.
+    fn compares(&mut self, t: Ty) -> bool {
+        self.find_method(t, "__cmp__", Some(2)).is_some_and(|(f, _)| self.d.func(f).is_std)
+    }
+
     /// `d.keys()` and `d.items()` are lists, but Python calculates with them and compares them as sets.
     pub fn views(&mut self, a: &Expr, x: TExpr, b: &Expr, y: TExpr, compare: Option<CmpOp>) -> (TExpr, TExpr) {
+        // The library means the lists.
+        if self.cxr().env.is_std {
+            return (x, y);
+        }
         let is = |s: &mut Self, e: &Expr, v: &TExpr| {
             let own = matches!(v.kind, TK::Call(i, _) | TK::CallMethod(i, _) if !s.is_std_inst(&s.insts[i.ix()]));
             is_view(e) && !own && matches!(s.kind(v.ty), TyK::List(_))
@@ -692,6 +701,20 @@ impl<'a> Checker<'a> {
         }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
+        let test = boolean(equality, span);
+        let differs = self.t.zonk(a.ty) != self.t.zonk(b.ty);
+        // `price > 5` for a number type of the library, or an order in which not everything has a place.
+        if self.compares(a.ty) && (differs || self.find_method(a.ty, "__lt__", Some(1)).is_none()) {
+            let r = self.method_call_typed(a, "__cmp__", vec![b, test], span);
+            return TExpr::new(TK::Binary(machine, r.boxed(), TExpr::new(TK::Float(0.0), FLOAT, span).boxed()), BOOL, span);
+        }
+        if differs && self.compares(b.ty) {
+            let mut out = vec![];
+            let a = self.hold(a, &mut out);
+            let r = self.method_call_typed(b, "__cmp__", vec![a, test], span);
+            let r = TExpr::new(TK::Binary(machine, TExpr::new(TK::Float(0.0), FLOAT, span).boxed(), r.boxed()), BOOL, span);
+            return block(out, r);
+        }
         // `a > b` is `b < a` and `a != b` is `not a == b`, unless the class says it itself.
         let own = match op {
             CmpOp::Gt => "__gt__",
