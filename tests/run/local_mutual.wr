@@ -1,0 +1,78 @@
+# Local functions that call functions defined after them.
+def parity(xs):
+    def even(i):
+        if i == len(xs): return true
+        return odd(i + 1)
+    def odd(i):
+        if i == len(xs): return false
+        return even(i + 1)
+    return even(0)
+print(parity([1, 2]), parity([1]))
+def evaluate(tokens):
+    pos = 0
+    steps = []
+    def expr():
+        v = term()
+        while pos < len(tokens) and tokens[pos] in "+-":
+            op = tokens[pos]
+            pos += 1
+            w = term()
+            v = v + w if op == "+" else v - w
+        return v
+    def term():
+        v = atom()
+        while pos < len(tokens) and tokens[pos] == "*":
+            pos += 1
+            v *= atom()
+        return v
+    def atom():
+        t = tokens[pos]
+        pos += 1
+        steps.append(t)
+        if t == "(":
+            v = expr()
+            pos += 1
+            return v
+        return int(t)
+    r = expr()
+    return r, steps
+print(evaluate("2 * ( 3 + 4 ) - 5".split()))
+def pairs(tokens):
+    def expr(i):
+        v, i = term(i)
+        while i < len(tokens) and tokens[i] == "+":
+            w, i = term(i + 1)
+            v += w
+        return v, i
+    def term(i):
+        if tokens[i] == "(":
+            v, i = expr(i + 1)
+            return v, i + 1
+        return int(tokens[i]), i + 1
+    return expr(0)[0]
+print(pairs(list("(1+2)+(3+(4+5))")))
+def deep(n):
+    seen = []
+    def a(k):
+        def inner(j): return b(j - 1) + j
+        return inner(k) if k > 0 else 0
+    limit = 3
+    count = 0
+    def b(k):
+        count += 1
+        seen.append(k)
+        return a(k) if k > 0 and count < limit * n else c([k])
+    def c(xs): return len(xs) + limit
+    total = a(n)
+    return total, seen, count
+print(deep(4), deep(9))
+def keep():
+    n = 10
+    def f(k): return g(k) + n
+    def g(k): return f(k - 1) if k > 0 else 0
+    return [f, lambda k: g(k) * 2]
+print([h(3) for h in keep()])
+for i in range(2):
+    def up(k): return down(k - 1) + i if k > 0 else i
+    def down(k): return up(k - 1) if k > 0 else 100
+    print(up(3), up(2), down(1))

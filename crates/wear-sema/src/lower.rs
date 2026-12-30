@@ -571,6 +571,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         if own.is_some() && own == lam {
             return ex(ExprKind::CurrentClosure, ty, span);
         }
+        if let Some(l) = own {
+            // Defined after the function that uses it.
+            return self.closure(l, ty, span);
+        }
         let name = self.src.vars[v.ix()].name.clone();
         self.bug(span, &format!("variable `{name}` has no place"));
         ex(ExprKind::Int(0), ty, span)

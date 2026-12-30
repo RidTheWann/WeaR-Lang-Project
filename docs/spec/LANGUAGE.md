@@ -203,7 +203,7 @@ f-string and `+` one after the other.
 
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
 opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned; field paths
-also lose it at any call. `obj is Dog` narrows a local to `Dog` the same way.
+also lose it at any call, unless nothing in the program assigns a field of that name outside `__init__`. `obj is Dog` narrows a local to `Dog` the same way.
 An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it, any
 element or anything through a call may have changed; reading it still tests for none at run time. A part of a tuple (`p[1]`) is narrowed like the variable.
 
@@ -214,7 +214,8 @@ element or anything through a call may have changed; reading it still tests for 
 
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
 object that has a method `close`; several items are separated by commas. `nonlocal x` is accepted for the sake of Python programs and does nothing:
-closures share the variables of the surrounding function anyway.
+closures share the variables of the surrounding function anyway. A local function may call one that is defined after it, provided that no
+statement between the two uses a function of that block.
 
 `for` iterates over: `range(end)`, `range(start, end)`, `range(start, end, step)` (compiled to a counting loop),
 list, str (characters), dict (keys), set, tuple with equal element types, `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,

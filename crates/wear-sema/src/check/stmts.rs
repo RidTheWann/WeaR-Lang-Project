@@ -46,7 +46,12 @@ impl<'a> Checker<'a> {
                 out.extend(self.stmt(s));
                 continue;
             }
-            if !warned && !self.cxr().quiet && !matches!(s.kind, StmtKind::Pass | StmtKind::Func(_)) {
+            if self.cxr().quiet {
+                // `if isinstance(x, list): return ...` was decided by the type of `x`: the rest is
+                // the other branch, which may not fit.
+                continue;
+            }
+            if !warned && !matches!(s.kind, StmtKind::Pass | StmtKind::Func(_)) {
                 self.diag(Diag::warning(s.span, "this code is never reached", "kode ini tidak pernah dijalankan"));
             }
             warned = true;
@@ -133,6 +138,7 @@ impl<'a> Checker<'a> {
                 self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
             }
         }
+        let mut made = vec![];
         for (i, f) in defs.iter().enumerate() {
             if closes[i] {
                 let mut params = vec![];
@@ -154,6 +160,26 @@ impl<'a> Checker<'a> {
                 let ty = self.t.func(params, ret);
                 let v = self.declare(&names[i], ty, f.name.span, VarKind::Block);
                 self.cx().vars[v.ix()].def = Some(f);
+                made.push((v, f.name.span));
+            }
+        }
+        // `def even(i): ... odd(i + 1) ...` before `def odd(i)`: fine as long as nothing between
+        // the two uses any function of this block.
+        let writes = self.cxr().writes.clone();
+        let mut open: Vec<VarId> = vec![];
+        for s in b {
+            match &s.kind {
+                StmtKind::Func(f) => {
+                    let Some((v, _)) = made.iter().find(|m| m.1 == f.name.span) else { continue };
+                    if !writes.names.contains_key(&f.name.name) {
+                        open.iter().for_each(|o| self.cx().vars[o.ix()].friends.push(*v));
+                    }
+                    open.push(*v);
+                }
+                StmtKind::Assign { .. } | StmtKind::AugAssign { .. } | StmtKind::Expr(_)
+                    if !names.iter().any(|n| scan::mentions_name(s, n)) => {}
+                StmtKind::Pass => {}
+                _ => open.clear(),
             }
         }
     }
@@ -205,7 +231,12 @@ impl<'a> Checker<'a> {
                 };
                 let ty = self.var_ty(v);
                 self.flow().set_var(v);
+                let before = self.cxr().flow.clone();
+                for w in self.cxr().vars[v.ix()].friends.clone() {
+                    self.flow().set_var(w);
+                }
                 let x = self.lambda(LamSrc::Def(f), Some(ty), f.name.span);
+                self.cx().flow = before;
                 self.t.unify(ty, x.ty);
                 vec![st(TS::Let(v, Some(x)), span)]
             }
