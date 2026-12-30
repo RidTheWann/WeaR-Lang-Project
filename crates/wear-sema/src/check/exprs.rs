@@ -548,9 +548,34 @@ impl<'a> Checker<'a> {
                 p.fields.push(*i);
                 Some(p)
             }
-            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::WeakRead(a) => self.path_of(a),
+            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) | TK::WeakRead(a) => self.path_of(a),
             _ => None,
         }
+    }
+
+    /// Code that runs without a call in the program can change the place: `__del__` of an object that
+    /// goes away, `__str__` in a text, `__eq__` of a key. What a test found out about it is then tested
+    /// again where the program relies on it.
+    fn shared(&self, e: &TExpr) -> bool {
+        match &e.kind {
+            TK::Var(v) => {
+                let info = &self.cxr().vars[v.ix()];
+                self.written_in_closures(info.owner, &info.name)
+            }
+            TK::Global(g) => {
+                let g = &self.d.globals[g.ix()];
+                g.assigned_in_funcs || self.cxr().writes.in_closures.contains(&g.name)
+            }
+            TK::Field(o, _) => self.is_class(o.ty) || self.shared(o),
+            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) => self.shared(a),
+            _ => true,
+        }
+    }
+
+    /// A function inside the one that owns the variable assigns it.
+    fn written_in_closures(&self, owner: Option<LamId>, name: &Name) -> bool {
+        let nested = owner.and_then(|l| self.lambdas[l.ix()].writes.as_ref());
+        nested.unwrap_or(&self.cxr().writes).in_closures.contains(name)
     }
 
     pub fn set_narrow(&mut self, p: Path, ty: Ty) {
@@ -577,8 +602,7 @@ impl<'a> Checker<'a> {
                     // Only functions inside the one that owns the variable can change it.
                     Root::Var(v) => {
                         let info = &self.cxr().vars[v.ix()];
-                        let nested = info.owner.and_then(|l| self.lambdas[l.ix()].writes.clone());
-                        !nested.as_ref().unwrap_or(&writes).in_closures.contains(&info.name)
+                        !self.written_in_closures(info.owner, &info.name)
                     }
                     Root::Glob(g) => !self.d.globals[g.ix()].assigned_in_funcs && !writes.in_closures.contains(&self.d.globals[g.ix()].name),
                 }
@@ -600,13 +624,15 @@ impl<'a> Checker<'a> {
     pub fn narrow_to(&mut self, place: TExpr, ty: Ty) -> TExpr {
         let span = place.span;
         let mut x = self.rvalue(place);
+        let shared = self.shared(&x);
         if let TyK::Optional(t) = self.t.get(x.ty) {
             if !matches!(self.t.get(ty), TyK::Optional(_)) {
-                x = unwrap(x, t, false);
+                x = unwrap(x, t, shared);
             }
         }
         if self.is_class(ty) && self.t.zonk(x.ty) != self.t.zonk(ty) {
-            x = TExpr::new(TK::Downcast(x.boxed()), ty, span);
+            let x = x.boxed();
+            return TExpr::new(if shared { TK::DowncastChecked(x) } else { TK::Downcast(x) }, ty, span);
         }
         x
     }

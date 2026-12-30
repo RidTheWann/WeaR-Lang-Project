@@ -1,0 +1,55 @@
+# Tests on fields and shared variables hold until something changes them, also when code runs without a
+# call that the program shows: `__str__` in a text, `__hash__` and `__eq__` of a key.
+class Shape:
+    n: int = 1
+class Named(Shape):
+    name: str = "sub" * 2
+    next: Shape? = none
+class Holder:
+    shape: Shape
+    maybe: Shape?
+    text: str?
+class Loud:
+    k: int
+    said: int = 0
+    def __str__(self) -> str:
+        self.said += 1
+        return f"L{self.k}"
+    def __hash__(self) -> int:
+        self.said += 10
+        return self.k
+    def __eq__(self, o: Loud) -> bool: return self.k == o.k
+var current: Named? = none
+def use(h: Holder, l: Loud):
+    global current
+    d = {l: 1}
+    other = Loud(8)
+    if isinstance(h.shape, Named):
+        t = f"{l} {h.shape.name}"
+        h.shape.name += "!"
+        h.shape.next = Shape(5)
+        print(t, h.shape.name, h.shape.next!.n)
+        if h.shape.next is not none:
+            h.shape.next.n += 1
+            print(f"{l}{h.shape.next.n}{l}")
+    if isinstance(h.maybe, Named) and h.text is not none:
+        d[l] += len(h.text)
+        h.text += "?"
+        d[other] = len(h.text) + len(h.maybe.name)
+        print(h.maybe.name, h.text)
+    current = Named(4)
+    if current is not none:
+        s = f"{l}"
+        current.n += 1
+        print(s, current.n, current.name)
+    var count = 3
+    var last: Shape? = Named(9)
+    def step(): last = none if count < 0 else last
+    if isinstance(last, Named):
+        t = f"{l}{last.n}"
+        last.name += t
+        print(last.name)
+    step()
+    print(sorted(d.values()), last is none, l.said > 0)
+use(Holder(Named(2), Named(3), "text"), Loud(7))
+use(Holder(Shape(2), Named(3), none), Loud(7))

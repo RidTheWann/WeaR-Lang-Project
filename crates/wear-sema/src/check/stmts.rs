@@ -1032,6 +1032,7 @@ impl<'a> Checker<'a> {
                 if matches!(r.kind, TK::Error) {
                     return vec![];
                 }
+                let (seen, from) = (place.clone(), self.t.shallow(r.ty));
                 let place = self.fix_place(place, &mut out);
                 if !local {
                     let ty = self.concrete(place.ty);
@@ -1041,6 +1042,7 @@ impl<'a> Checker<'a> {
                     out.push(st(TS::Let(old_var, Some(now)), span));
                 }
                 out.extend(self.store(Dest::Place { place, name, init }, r, span));
+                self.renarrow(&seen, from); // the program names it differently than `place` does now
                 out
             }
         }

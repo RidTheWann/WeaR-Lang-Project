@@ -102,6 +102,8 @@ pub enum TK {
     Cast(Box<TExpr>),
     Upcast(Box<TExpr>),
     Downcast(Box<TExpr>),
+    /// The same where only an earlier test says so.
+    DowncastChecked(Box<TExpr>),
     IsInstance(Box<TExpr>, Ty),
     IsNone(Box<TExpr>),
     Unwrap(Box<TExpr>, bool),
@@ -198,6 +200,7 @@ pub fn walk_expr<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnM
         | TK::Cast(a)
         | TK::Upcast(a)
         | TK::Downcast(a)
+        | TK::DowncastChecked(a)
         | TK::IsInstance(a, _)
         | TK::IsNone(a)
         | TK::Unwrap(a, _)
