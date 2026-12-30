@@ -1,7 +1,7 @@
 /* A block comment
    over several lines */
 print(1_000_000, 0xFF, 0b1010, 0o17)   # numbers
-print(3.14, 1e9, 2.5e-3, .5, 1_0.5)    // floats
+print(3.14, 1e9, 2.5e-3, .5, 1_0.5)    // three floats
 print(/* inside */ 7)
 # print("not run")
 print("# not a comment", "// neither", '/* nor this */')

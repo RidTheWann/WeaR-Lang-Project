@@ -10,6 +10,7 @@ pub(super) fn assign_op(op: Op) -> Option<BinOp> {
         Op::MinusEq => BinOp::Sub,
         Op::StarEq => BinOp::Mul,
         Op::SlashEq => BinOp::Div,
+        Op::SlashSlashEq => BinOp::FloorDiv,
         Op::PercentEq => BinOp::Mod,
         Op::StarStarEq => BinOp::Pow,
         Op::AmpEq => BinOp::BitAnd,
@@ -550,10 +551,7 @@ impl Parser<'_> {
     }
 
     /// `with open(path) as f:` closes `f` whatever happens in the block:
-    ///
-    ///     f = open(path)
-    ///     try: ...
-    ///     finally: f.close()
+    /// `f = open(path)`, then `try: ...` and `finally: f.close()`.
     fn with_stmt(&mut self, out: &mut Block) -> P<()> {
         let start = self.bump_kw();
         let place = self.place();

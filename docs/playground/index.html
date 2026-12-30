@@ -406,6 +406,8 @@ const TYPES = new Set(("int float bool str list dict set i8 i16 i32 i64 u8 u16 u
 const BUILTINS = ("print cetak eprint input len str repr abs min max sum round floor ceil pow divmod sorted reversed range " +
   "enumerate zip map filter any all ord chr hex bin hash type args exit panic read_file write_file append_file file_exists super").split(" ");
 const TOKEN = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|((?:[rfRF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?))|((?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?))|(\.?[\p{L}_][\p{L}\p{N}_]*)/gu;
+// `//` divides, unless the program writes its comments with it.
+const TOKEN_DIVIDE = new RegExp(TOKEN.source.replace("\\/\\/[^\\n]*|", ""), "gu");
 /** Coloured words: English, plus Indonesian or the dialect that a `#lang es` line selects. */
 const wordCache = new Map();
 function wordsFor(text) {
@@ -429,7 +431,7 @@ function highlight(text) {
   let html = "", at = 0;
   const { keywords, builtins } = wordsFor(text);
   const add = (cls, s) => { html += cls ? `<span class="${cls}">${escapeHtml(s)}</span>` : escapeHtml(s); };
-  for (const m of text.matchAll(TOKEN)) {
+  for (const m of text.matchAll(/^[ \t]*\/\//m.test(text) ? TOKEN : TOKEN_DIVIDE)) {
     if (m.index > at) add("", text.slice(at, m.index));
     at = m.index + m[0].length;
     const word = m[4];

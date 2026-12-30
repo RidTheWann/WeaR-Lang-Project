@@ -19,6 +19,7 @@ pub fn lex(src: &str, file: FileId, words: &Words) -> Lexed {
     let mut lx = Lexer::new(src, file, words, 0, src.len());
     lx.run();
     lx.lost_divisions();
+    lx.lonely_names();
     Lexed { tokens: lx.tokens, comments: lx.comments, diags: lx.diags }
 }
 
@@ -98,7 +99,7 @@ fn rest_of_expression(text: &str, names: &HashSet<&str>) -> bool {
                 open.pop();
                 operand = true;
             }
-            '+' | '-' | '*' | '/' | '%' | '<' | '>' if operand => operand = false,
+            '+' | '-' | '*' | '/' | '%' | '<' | '>' | ',' if operand => operand = false,
             '=' if rest.starts_with("==") && operand => {
                 size = 2;
                 operand = false;
@@ -136,11 +137,26 @@ struct Lexer<'a> {
     indent: u32,
     tokens: Vec<Token>,
     comments: Vec<Comment>,
+    /// What `//` means in this file, decided by the first one.
+    slashes: Slashes,
+    /// Open `(` and `[`.
+    depth: usize,
     /// `//` after an operand, see `lost_divisions`.
     divisions: Vec<(usize, usize)>,
+    /// `// name` at the end of a line, read as a division.
+    lonely: Vec<(usize, Rc<str>)>,
     diags: Vec<Diag>,
     /// Set while reading `{...}` of an f-string.
     in_fstring: u32,
+}
+
+/// `//` is floor division as in Python. In files that write their comments with `//`, as WeaR 1 did, it
+/// always starts a comment.
+#[derive(Clone, Copy, PartialEq)]
+enum Slashes {
+    Unknown,
+    Comment,
+    Divide,
 }
 
 #[derive(Default)]
@@ -166,7 +182,10 @@ impl<'a> Lexer<'a> {
             indent: 0,
             tokens: vec![],
             comments: vec![],
+            slashes: Slashes::Unknown,
+            depth: 0,
             divisions: vec![],
+            lonely: vec![],
             diags: vec![],
             in_fstring: 0,
         };
@@ -178,9 +197,89 @@ impl<'a> Lexer<'a> {
         loop {
             let t = self.token(self.tokens.is_empty());
             let eof = t.is_eof();
+            match t.op() {
+                Some(Op::LParen | Op::LBracket) => self.depth += 1,
+                Some(Op::RParen | Op::RBracket) => self.depth = self.depth.saturating_sub(1),
+                _ => {}
+            }
             self.tokens.push(t);
             if eof {
                 break;
+            }
+        }
+    }
+
+    /// Whether the `//` at `pos` is the operator.
+    fn divides(&mut self, code_before: bool) -> bool {
+        let operand = self.tokens.last().is_some_and(|t| match &t.kind {
+            Tok::Word { kw, soft, .. } => kw.is_none() || *soft,
+            Tok::Op(op) => matches!(op, Op::RParen | Op::RBracket),
+            Tok::Eof | Tok::Bad => false,
+            _ => true,
+        });
+        if self.in_fstring > 0 {
+            return operand;
+        }
+        let code = operand && (code_before || self.depth > 0) && self.slashes != Slashes::Comment && self.code_follows();
+        if self.slashes == Slashes::Unknown {
+            self.slashes = if code { Slashes::Divide } else { Slashes::Comment };
+        }
+        code
+    }
+
+    /// Whether the text behind the `//` at `pos` can go on as an expression: an operand that is not
+    /// followed by another word, as it is in prose.
+    fn code_follows(&mut self) -> bool {
+        let lo = self.pos + 2;
+        let line = self.src[lo..self.end].split('\n').next().unwrap_or("").trim_end();
+        if line.starts_with('=') {
+            return !line.starts_with("==");
+        }
+        let text = line.trim_start_matches([' ', '\t', '-', '+', '~', '(', '[']);
+        let Some(c) = text.chars().next() else {
+            // The operand may stand on the next line inside brackets.
+            return self.depth > 0 && line.is_empty();
+        };
+        if !is_ident_part(c) && !matches!(c, '.' | '"' | '\'') {
+            return false;
+        }
+        let word = |s: &str| s.find(|c| !is_ident_part(c)).unwrap_or(s.len());
+        let mut rest = text;
+        loop {
+            rest = &rest[word(rest)..];
+            match rest.strip_prefix('.') {
+                Some(r) if r.starts_with(is_ident_part) => rest = r,
+                _ => break,
+            }
+        }
+        let after = rest.trim_start();
+        if after.is_empty() {
+            if is_ident_start(c) && !text.contains('.') {
+                self.lonely.push((self.pos, text.into()));
+            }
+            return true;
+        }
+        if after.starts_with(is_ident_part) {
+            // `a // b if c else d`, but not `// two words`
+            return self.words.keyword(&after[..word(after)]).is_some_and(|(kw, _)| kw != Kw::Is);
+        }
+        if after.starts_with(':') && self.depth == 0 {
+            // `if a // b:`, but not `// note: ...`
+            let start = self.tokens.iter().rposition(|t| t.first).unwrap_or(0);
+            let line = &self.tokens[start..];
+            return after.len() == 1 || line.iter().any(|t| t.is(Op::LBrace) || matches!(t.kind, Tok::Word { kw: Some(_), soft: false, .. }));
+        }
+        !after.starts_with('.')
+    }
+
+    /// `x = 5 // apples` divides by `apples`. If that name stands nowhere else it was meant as a comment.
+    fn lonely_names(&mut self) {
+        for (at, name) in std::mem::take(&mut self.lonely) {
+            let uses = self.tokens.iter().filter(|t| matches!(&t.kind, Tok::Word { text, .. } if *text == name)).count();
+            if uses <= 1 {
+                let d = Diag::warning(self.span(at, at + 2), "`//` divides here, as in Python", "`//` di sini berarti pembagian, seperti di Python")
+                    .help("write comments with `#`", "tulis komentar dengan `#`");
+                self.diags.push(d);
             }
         }
     }
@@ -234,7 +333,12 @@ impl<'a> Lexer<'a> {
                     code_before = false;
                 }
                 '#' => self.line_comment(1, code_before),
-                '/' if self.rest().starts_with("//") => self.line_comment(2, code_before),
+                '/' if self.rest().starts_with("//") => {
+                    if self.divides(code_before) {
+                        break;
+                    }
+                    self.line_comment(2, code_before)
+                }
                 '/' if self.rest().starts_with("/*") => {
                     if self.block_comment(!code_before) {
                         t.newline = true;
@@ -328,15 +432,15 @@ impl<'a> Lexer<'a> {
             let d = if assigns {
                 Diag::warning(
                     self.span(lo, hi),
-                    "`//=` starts a comment, it does not divide",
-                    "`//=` memulai komentar, bukan pembagian",
+                    "`//=` starts a comment in this file, as the first `//` does",
+                    "`//=` memulai komentar di berkas ini, seperti `//` yang pertama",
                 )
                 .help("write `x = x div 2`", "tulis `x = x div 2`")
             } else {
                 Diag::warning(
                     self.span(lo, hi),
-                    "`//` starts a comment, it is not a division",
-                    "`//` memulai komentar, bukan pembagian",
+                    "`//` starts a comment in this file, as the first `//` does",
+                    "`//` memulai komentar di berkas ini, seperti `//` yang pertama",
                 )
                 .help("write `div` for floor division: `a div b`", "pakai `div` untuk pembagian bulat: `a div b`")
             };
@@ -1195,12 +1299,21 @@ mod tests {
             "x = 7 // 2", "x = f(a) // 2\n", "x //= 2", "print(7 // 2)", "x = a//b\nb = 1", "f(a, b): return a // b", "if n // k == 0:\nk = 1",
             "m = (lo + hi) // 2", "x = a // len(b)\nlen = b", "x = a // b.size\nb = 1", "x = a // (b + 1)\nb = 1",
         ] {
-            assert_eq!(lexed(warned).diags.len(), 1, "{warned}");
+            assert_eq!(lexed(&format!("// a comment\n{warned}")).diags.len(), 1, "{warned}");
+            let l = lexed(warned);
+            assert!(l.comments.is_empty() && l.diags.is_empty(), "{warned}");
         }
         for fine in ["// 2", "x = 7 // seven", "x = a // b", "x = 7 // 2 is not enough", "x = 7 # 2", "} // 2", "x = 1 //",
             "b = 1  // b", "b = 1 //b", "b = 1 // b c", "b = 1 // b, c", "b = 1 // (b", "b = 1 // -"] {
-            assert!(lexed(fine).diags.is_empty(), "{fine}: {:?}", messages(fine));
+            let commented = format!("// a comment\n{fine}");
+            assert!(lexed(&commented).diags.is_empty(), "{fine}: {:?}", messages(&commented));
         }
+        for comment in ["// 2", "x = 7 // seven apples", "x = 7 // 2 is not enough", "} // 2", "x = 1 //", "f(a, // first\n b)", "x = 1 // ----",
+            "x = 1 // note: b", "if a: // b", "x = [1,\n // one\n 2]"] {
+            let l = lexed(comment);
+            assert!(l.comments.len() == 1 && l.diags.is_empty(), "{comment}");
+        }
+        assert_eq!(messages("x = 7 // seven"), ["`//` divides here, as in Python"]);
     }
 
     #[test]

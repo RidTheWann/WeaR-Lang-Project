@@ -21,7 +21,7 @@ Ada has 3 letters, pi is about 3.14
 
 ## 2. Values, control flow, functions
 
-Types are inferred and checked before the program runs. `/` always gives a float, `div` is integer division, `//` starts a comment.
+Types are inferred and checked before the program runs. `/` always gives a float, `//` (or `div`) divides and rounds down, `#` starts a comment.
 
 ```wear
 def fizzbuzz(n: int) -> str:
@@ -31,7 +31,7 @@ def fizzbuzz(n: int) -> str:
     return str(n)
 
 print(", ".join([fizzbuzz(i) for i in range(1, 16)]))
-print(7 / 2, 7 div 2, -7 % 3)
+print(7 / 2, 7 // 2, -7 % 3)
 
 var total = 0
 for i, x in enumerate([10, 20, 30]):

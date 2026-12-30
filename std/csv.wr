@@ -1,4 +1,6 @@
-# Comma separated values (RFC 4180), with "quoted ""fields""" and line breaks inside quotes.
+# Comma separated values (RFC 4180), with "quoted ""fields""" and line breaks inside quotes. `reader`, `writer`,
+# `DictReader` and `DictWriter` work as in Python, but end lines with "\n".
+from json import Json
 
 # Rows of fields. Empty lines are skipped. ParseError when a quote is not closed.
 def parse(text: str, separator: str = ",") -> list[list[str]]:
@@ -83,3 +85,68 @@ def stringify(rows, separator: str = ",") -> str:
         out += "\"\"" if line == "" and len(cells) == 1 else line
         out += "\n"
     return out
+
+# `lines`: an open file or a list of lines.
+class reader:
+    _rows: list[list[str]]
+    line_num: int = 0
+    def __init__(self, lines, delimiter: str = ","): self._rows = parse(_text(lines), delimiter)
+    def __iter__(self) -> reader: return self
+    def __next__(self) -> list[str]?:
+        if self.line_num >= len(self._rows):
+            return none
+        self.line_num += 1
+        return self._rows[self.line_num - 1]
+
+# Rows as dicts. Without `fieldnames` the first row holds the names.
+class DictReader:
+    _rows: reader
+    fieldnames: list[str]
+    def __init__(self, lines, fieldnames: list[str]? = none, delimiter: str = ","):
+        self._rows = reader(lines, delimiter)
+        self.fieldnames = fieldnames ?? self._rows.__next__() ?? []
+    def __iter__(self) -> DictReader: return self
+    def __next__(self) -> dict[str, str]?:
+        row = self._rows.__next__()
+        if row is none:
+            return none
+        entry: dict[str, str] = {}
+        for i, name in enumerate(self.fieldnames):
+            entry[name] = row[i] if i < len(row) else ""
+        return entry
+
+# The cells of a row may have different types: `w.writerow(["Budi", 20, 1.5])`; none gives an empty cell.
+class writer:
+    _file: File
+    _delimiter: str
+    def __init__(self, file: File, delimiter: str = ","):
+        self._file = file
+        self._delimiter = delimiter
+    def writerow(self, row: Json): self._file.write(stringify([[_cell(x) for x in row]], self._delimiter))
+    def writerows(self, rows: Json):
+        for row in rows:
+            self.writerow(row)
+
+# ValueError when a row has a field that is not in `fieldnames`.
+class DictWriter:
+    _writer: writer
+    fieldnames: list[str]
+    def __init__(self, file: File, fieldnames: list[str], delimiter: str = ","):
+        self._writer = writer(file, delimiter)
+        self.fieldnames = fieldnames
+    def writeheader(self): self._writer.writerow(self.fieldnames)
+    def writerow(self, row: Json):
+        for name in row.keys():
+            if name not in self.fieldnames:
+                raise ValueError("the row has a field that is not in fieldnames: " + repr(name))
+        self._writer.writerow([row.get(name, "") for name in self.fieldnames])
+    def writerows(self, rows: Json):
+        for row in rows:
+            self.writerow(row)
+
+def _cell(x: Json) -> str: return "" if x.is_null() else str(x)
+def _text(lines) -> str:
+    if lines is File:
+        return lines.read()
+    else:
+        return "\n".join([line.rstrip("\n") for line in lines])

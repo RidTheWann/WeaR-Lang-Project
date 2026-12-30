@@ -39,7 +39,7 @@ cetak 7 / 2, 7 div 2, 7 % 2, 2 ** 10
 3.5 3 1 1024
 ```
 
-`/` selalu menghasilkan pecahan; `div` adalah pembagian bulat. `//` adalah komentar.
+`/` selalu menghasilkan pecahan; `div` atau `//` adalah pembagian bulat. Komentar diawali `#`.
 
 ## 3. Percabangan dan perulangan
 
