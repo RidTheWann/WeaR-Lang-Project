@@ -154,7 +154,14 @@ impl<'a> Checker<'a> {
     /// `type(x).__name__`, `Dog.__name__`, `f.__name__`
     pub(super) fn type_name(&mut self, obj: &'a Expr, span: Span) -> Option<TExpr> {
         if let Some(x) = self.type_of(obj) {
+            // The class of `self` is known before its fields have values.
+            let whole = matches!(&x.kind, ExprKind::Name(n) if &**n == "self");
+            let before = self.cxr().init.as_ref().filter(|_| whole).map(|i| (i.leaks, i.escapes.len()));
             let x = self.value(x, None);
+            if let (Some((leaks, n)), Some(i)) = (before, &mut self.cx().init) {
+                i.leaks = leaks;
+                i.escapes.truncate(n);
+            }
             let x = self.require_value(x);
             self.concrete(x.ty);
             return Some(TExpr::new(TK::TypeName(x.boxed()), STR, span));

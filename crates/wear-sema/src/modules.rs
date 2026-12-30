@@ -34,6 +34,7 @@ const STD: &[(&str, &str)] = &[
     ("http", include_str!("../../../std/http.wr")),
     ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
+    ("logging", include_str!("../../../std/logging.wr")),
     ("math", include_str!("../../../std/math.wr")),
     ("operator", include_str!("../../../std/operator.wr")),
     ("os", include_str!("../../../std/os.wr")),
@@ -166,6 +167,9 @@ impl ModuleLoader<'_> {
             let main = self.stack.first().unwrap_or(&path);
             let program = main.rsplit('/').next().unwrap_or(main).to_string();
             crate::argparse::run(&mut ast, &mut self.out.imports, &program, self.diags);
+        }
+        if has(&["logging"]) && imports_std(&self.out, &ast.body, "logging") {
+            crate::logging::run(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
