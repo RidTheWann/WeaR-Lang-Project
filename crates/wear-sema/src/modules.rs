@@ -16,6 +16,8 @@ pub const PRELUDE: ModId = ModId(0);
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
+    ("base64", include_str!("../../../std/base64.wr")),
+    ("binascii", include_str!("../../../std/binascii.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
     ("collections/abc", include_str!("../../../std/collections/abc.wr")),
@@ -27,7 +29,9 @@ const STD: &[(&str, &str)] = &[
     ("enum", include_str!("../../../std/enum.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
+    ("hashlib", include_str!("../../../std/hashlib.wr")),
     ("heapq", include_str!("../../../std/heapq.wr")),
+    ("html", include_str!("../../../std/html.wr")),
     ("http", include_str!("../../../std/http.wr")),
     ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
@@ -37,6 +41,7 @@ const STD: &[(&str, &str)] = &[
     ("os/path", include_str!("../../../std/os/path.wr")),
     ("random", include_str!("../../../std/random.wr")),
     ("re", include_str!("../../../std/re.wr")),
+    ("secrets", include_str!("../../../std/secrets.wr")),
     ("statistics", include_str!("../../../std/statistics.wr")),
     ("string", include_str!("../../../std/string.wr")),
     ("sys", include_str!("../../../std/sys.wr")),
@@ -45,7 +50,11 @@ const STD: &[(&str, &str)] = &[
     ("textwrap", include_str!("../../../std/textwrap.wr")),
     ("time", include_str!("../../../std/time.wr")),
     ("typing", include_str!("../../../std/typing.wr")),
+    ("urllib", include_str!("../../../std/urllib.wr")),
+    ("urllib/parse", include_str!("../../../std/urllib/parse.wr")),
+    ("uuid", include_str!("../../../std/uuid.wr")),
     ("web", include_str!("../../../std/web.wr")),
+    ("zlib", include_str!("../../../std/zlib.wr")),
 ];
 
 /// Names of the importable standard modules.
@@ -72,6 +81,8 @@ pub struct Loaded {
     pub mods: Vec<Parsed>,
     /// Import statement (by position) to module.
     pub imports: HashMap<Span, ModId>,
+    /// For `import os.path` the module `os`, which Python loads too.
+    pub parents: HashMap<Span, ModId>,
     pub std_modules: Vec<String>,
     pub main: ModId,
     /// Every file could be parsed.
@@ -96,7 +107,7 @@ pub fn load(
         stack: vec![],
         entry: None,
         root: String::new(),
-        out: Loaded { mods: vec![], imports: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, implied: Default::default() },
+        out: Loaded { mods: vec![], imports: HashMap::new(), parents: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, implied: Default::default() },
     };
     l.std_module("prelude");
     let path = normalize(&l.map.file(main).path);
@@ -159,6 +170,11 @@ impl ModuleLoader<'_> {
                 }
                 if let Some(m) = self.import(import, s.span, &path, is_std) {
                     self.out.imports.insert(s.span, m);
+                    if let (Import::Module { path, alias: None }, false) = (import, is_std) {
+                        if let Some(p) = path.first().filter(|p| path.len() > 1 && std_source(&p.name).is_some()) {
+                            self.std_module(&p.name).map(|p| self.out.parents.insert(s.span, p));
+                        }
+                    }
                 }
             }
         }
@@ -175,7 +191,7 @@ impl ModuleLoader<'_> {
             crate::reflect::module(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "_replace", "_asdict"]) {
+        if has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {

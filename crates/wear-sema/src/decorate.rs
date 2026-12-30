@@ -820,17 +820,9 @@ impl Pass<'_> {
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
             self.block(Rc::make_mut(b), false);
         }
-        if let ExprKind::Call { callee, args } = &mut e.kind {
+        if let ExprKind::Call { callee, .. } = &mut e.kind {
             // `replace(x, a=1)` from `dataclasses` needs the fields of the type.
             let std = self.library_name(callee);
-            if let ExprKind::Attr { obj, name: m, .. } = &callee.kind {
-                // `p._replace(x=1)` of a `NamedTuple`
-                if let "_replace" | "_asdict" = &*m.name {
-                    let me = Arg { name: None, value: (**obj).clone() };
-                    **callee = name(&format!("_{}", m.name), m.span);
-                    args.insert(0, me);
-                }
-            }
             match std.as_deref() {
                 Some("replace") => callee.kind = ExprKind::Name("__replace".into()),
                 Some("asdict") => callee.kind = ExprKind::Name("__asdict".into()),

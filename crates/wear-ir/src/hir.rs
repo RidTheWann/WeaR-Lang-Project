@@ -580,7 +580,7 @@ pub enum Builtin {
     Args,
     /// (s) -> s?
     Env,
-    /// () -> i: 32 random bits from the system
+    /// () -> i: 32 random bits from the system, fit for secrets; -1 if it has no source of them
     Entropy,
     /// (i code): flushes and ends the process
     Exit,

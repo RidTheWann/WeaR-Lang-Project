@@ -4,8 +4,11 @@
 //! That is the case in the body of such a `try` and in everything that is called from there.
 //! Closures, overridden methods, operators and generators can be reached from anywhere, so they
 //! raise if any `try` of the program catches the error. All other code pays nothing.
+//!
+//! Nobody could catch an error of `__hash__`, `__del__` and the `__eq__` of dict keys, which the
+//! runtime calls. They and what they call stop the program.
 
-use crate::check::{Checker, InstKind};
+use crate::check::{Checker, InstKind, Op};
 use crate::scan;
 use crate::tir::*;
 use crate::ty::*;
@@ -90,6 +93,13 @@ impl Walk<'_, '_> {
         match &e.kind {
             TK::Call(i, _) | TK::CallMethod(i, _) => self.calls.push((from, i.ix(), around)),
             TK::Func(i) => self.values.push(i.ix()),
+            TK::Cmp(how, a, _) => {
+                let ty = self.c.t.zonk(a.ty);
+                let op = if matches!(how, Cmp::Eq | Cmp::Ne) { Op::Eq } else { Op::Lt };
+                if let Some(Some(i)) = self.c.ops.get(&(op, ty)) {
+                    self.calls.push((from, i.ix(), around));
+                }
+            }
             _ => {}
         }
         let (mut parts, mut stmts) = (vec![], vec![]);
@@ -130,7 +140,7 @@ pub fn analyse(c: &mut Checker, lams: &LamBodies, canon: &[InstId]) -> Raising {
         }
     }
     let of = |i: usize| canon.get(i).map_or(i, |c| c.ix());
-    let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut next: HashMap<usize, Vec<(usize, Kinds)>> = HashMap::new();
     let mut kinds = vec![0; n + 1];
     let mut todo = vec![];
     let mut raise = |i: usize, k: Kinds, todo: &mut Vec<usize>| {
@@ -142,17 +152,27 @@ pub fn analyse(c: &mut Checker, lams: &LamBodies, canon: &[InstId]) -> Raising {
     };
     for (from, to, around) in calls {
         raise(of(to), around, &mut todo);
-        next.entry(of(from)).or_default().push(of(to));
+        next.entry(of(from)).or_default().push((of(to), around));
     }
     for v in values {
         raise(of(v), any, &mut todo);
     }
     while let Some(i) = todo.pop() {
         let k = raise(i, 0, &mut todo);
-        for to in next.get(&i).into_iter().flatten() {
+        for (to, _) in next.get(&i).into_iter().flatten() {
             raise(*to, k, &mut todo);
         }
     }
+    let mut quiet = vec![0; n + 1];
+    let quiet_op = |op: Op, ty: Ty| op == Op::Hash || op == Op::Del || (op == Op::Eq && c.ops.contains_key(&(Op::Hash, ty)));
+    let mut todo: Vec<(usize, Kinds)> = c.ops.iter().filter(|o| quiet_op(o.0 .0, o.0 .1)).filter_map(|o| Some((of(o.1.as_ref()?.ix()), ALL))).collect();
+    while let Some((i, k)) = todo.pop() {
+        if quiet[i] | k != quiet[i] {
+            quiet[i] |= k;
+            todo.extend(next.get(&i).into_iter().flatten().map(|(to, around)| (*to, k & !around)));
+        }
+    }
+    kinds.iter_mut().zip(quiet).for_each(|(k, q)| *k &= !q);
     kinds.truncate(n);
     let insts = (0..n).map(|i| kinds[of(i)]).collect();
     Raising { insts, any }

@@ -32,7 +32,7 @@ enum Infix {
 /// True if an operand can start with this token.
 pub(super) fn starts_operand(t: &Token) -> bool {
     match &t.kind {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bad => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Bad => true,
         Tok::Word { kw, soft, .. } => {
             *soft || matches!(kw, None | Some(Kw::True | Kw::False | Kw::None | Kw::Not | Kw::Lambda))
         }
@@ -47,7 +47,7 @@ pub(super) fn starts_operand(t: &Token) -> bool {
 /// An operand starts here and nothing in front of it could take it as its right side or arguments.
 fn starts_value(t: &Token) -> bool {
     match &t.kind {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) => true,
         Tok::Word { kw, .. } => matches!(kw, None | Some(Kw::True | Kw::False | Kw::None | Kw::Lambda)),
         _ => false,
     }
@@ -848,7 +848,7 @@ impl Parser<'_> {
 
     /// `{` after `=>` starts a block, unless what follows can only be a dict.
     fn brace_is_dict(&self) -> bool {
-        matches!(self.ahead(1).kind, Tok::Str(_) | Tok::FStr(_) | Tok::Int(_) | Tok::Float(_)) && self.ahead(2).is(Op::Colon)
+        matches!(self.ahead(1).kind, Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Int(_) | Tok::Float(_)) && self.ahead(2).is(Op::Colon)
     }
 
     fn lambda_value(&mut self) -> P<Expr> {
@@ -899,6 +899,7 @@ impl Parser<'_> {
                 ExprKind::None // reported by the lexer
             }
             Tok::Str(_) | Tok::FStr(_) => self.strings(),
+            Tok::Bytes(_) => self.bytes(),
             Tok::Op(Op::LParen) => return self.paren(),
             Tok::Op(Op::LBracket) => self.list()?,
             Tok::Op(Op::LBrace) => self.dict_or_set()?,
@@ -1042,6 +1043,28 @@ impl Parser<'_> {
             Some(FPart::Lit(s)) => ExprKind::Str(s),
             _ => ExprKind::Str("".into()),
         }
+    }
+
+    /// `b"..."` is the call `__Octets.literal("...")`. Adjacent literals are one.
+    fn bytes(&mut self) -> ExprKind {
+        let start = self.pos;
+        let mut text = String::new();
+        while let Tok::Bytes(s) = self.tok().kind.clone() {
+            self.bump();
+            text.push_str(&s);
+            if self.broke() {
+                break;
+            }
+        }
+        if !self.broke() && matches!(self.tok().kind, Tok::Str(_) | Tok::FStr(_)) {
+            self.error(self.span(), "bytes and text cannot be joined", "bytes dan teks tidak bisa digabung");
+        }
+        let span = self.span_from(start);
+        let owner = Expr { kind: ExprKind::Name("__Octets".into()), span };
+        let name = Ident { name: "literal".into(), span };
+        let callee = Expr { kind: ExprKind::Attr { obj: Box::new(owner), name, optional: false }, span };
+        let value = Expr { kind: ExprKind::Str(text.into()), span };
+        ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value }] }
     }
 
     /// `{expr:spec}` of an f-string.

@@ -616,6 +616,27 @@ impl<'a> Checker<'a> {
         slots
     }
 
+    /// A library function whose last parameter is `__named: dict[str, T]` takes any `name=value`:
+    /// those of other names become that dict.
+    fn pack_named(&mut self, params: &'a [ast::Param], m: ModId, env: &[(Name, Ty)], args: &mut Vec<CallArg<'a>>, span: Span) {
+        let Some(last) = params.last().filter(|p| &*p.name.name == "__named") else { return };
+        let Some(ty) = last.ty.as_ref().map(|t| self.lower_type_in(t, m, env)) else { return };
+        let TyK::Dict(_, item) = self.t.get(ty) else { return };
+        let fixed = |a: &CallArg| a.name.is_none_or(|n| params.iter().any(|p| p.name.name == n.name));
+        let (known, extra): (Vec<_>, Vec<_>) = std::mem::take(args).into_iter().partition(fixed);
+        *args = known;
+        let mut items: Vec<(TExpr, TExpr)> = vec![];
+        for a in &extra {
+            let Some(n) = a.name else { continue };
+            let x = self.av(&a.value, Some(item));
+            let x = self.coerce(x, item, &Why::Value);
+            items.push((TExpr::new(TK::Str(n.name.clone()), STR, n.span), x));
+        }
+        if !items.is_empty() {
+            args.push(CallArg { name: Some(&last.name), value: Av::T(TExpr::new(TK::DictLit(items), ty, span)) });
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn assign_args(
         &mut self,
@@ -810,6 +831,9 @@ impl<'a> Checker<'a> {
         full.extend(env.iter().cloned());
         let sig = self.signature(f);
         let mut first = vec![];
+        if is_std {
+            self.pack_named(params, module, &full, &mut args, span);
+        }
         let at = (!is_std).then_some(def.name.span);
         let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at)?;
         let mut types: Vec<Option<Ty>> = vec![];
@@ -1130,7 +1154,7 @@ impl<'a> Checker<'a> {
         if let "__enter" | "__exit" = name {
             return self.with_method(o, ty, name, args, span);
         }
-        if matches!(name, "_replace" | "_asdict") && self.is_named_tuple(ty) {
+        if matches!(name, "_replace" | "_asdict") && self.is_named_tuple(ty) && self.find_method(ty, name, None).is_none() {
             let mut all = vec![CallArg { name: None, value: Av::T(o) }];
             all.extend(args);
             return if name == "_replace" { self.data_replace(name, all, span) } else { self.data_dict(name, all, span) };
@@ -1809,6 +1833,14 @@ impl<'a> Checker<'a> {
                 }
                 return self.prelude_call("__int_base", vec![text, base], span);
             }
+        }
+        if b == Bi::Str && args.len() > 1 && args.iter().skip(1).all(|a| a.name.is_none_or(|n| matches!(&*n.name, "encoding" | "errors"))) {
+            // `str(data, "utf-8")`
+            let data = self.av(&args[0].value, None);
+            if self.find_method(data.ty, "decode", Some(args.len() - 1)).is_some() {
+                return self.method_call(data, "decode", span, args.split_off(1), want, span);
+            }
+            args[0].value = Av::T(data);
         }
         let (params, sig): (&[(&str, bool)], String) = match b {
             Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], format!("{name}(x)")),

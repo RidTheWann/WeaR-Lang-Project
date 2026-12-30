@@ -1,0 +1,9 @@
+import html
+from html import escape, unescape
+
+print(html.escape("<a href=\"x\">Tom & 'Jerry'</a>"), escape("\"a\" < 'b'", quote=False), escape(""))
+print(html.unescape("&lt;b&gt; &amp;amp; &quot;x&quot; &#39;y&#x27; &apos;z&apos;"), unescape("no entities"), unescape(escape("<\"&'>")))
+print(unescape("caf&eacute; &euro;5 &copy;2024 &mdash; &hellip; &nbsp;| &frac12; &alpha;&Omega; &hearts; &rarr; &lang;x&rang;").encode("utf-8"))
+print(unescape("&ltb&gt &copy2024 &notit; &notin; &ampersand &eacuteX &AMP; &REG"), unescape("&unknown; & &; &# &#; &#x; &#xg; a&b"))
+print(repr(unescape("&#128;&#150;&#0;&#xD800;&#x110000;&#1;&#13;&#9731;&#x1F600;&#0065&#xfffe;&#99999999999999999999;")))
+print(unescape("&percnt;&lbrace;&check;&Tab;|&lcub;&Zcaron;"), unescape("&thetasym;&thinsp;|&le;&ge;&ne;&infin;&radic;&sum;"))
