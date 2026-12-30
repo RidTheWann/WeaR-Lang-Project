@@ -1,0 +1,11 @@
+usage: copy [-h] [--times TIMES] source target
+
+Copies a file.
+
+positional arguments:
+  source
+  target
+
+options:
+  -h, --help     show this help message and exit
+  --times TIMES

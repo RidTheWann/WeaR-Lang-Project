@@ -2,7 +2,7 @@
 
 use crate::{decorate, Loader, Options};
 use std::collections::HashMap;
-use wear_syntax::ast::{Import, Module, StmtKind};
+use wear_syntax::ast::{Block, Import, Module, StmtKind};
 use wear_syntax::diag::Diag;
 use wear_syntax::source::{FileId, SourceMap, Span};
 use wear_syntax::{parse_module, ParseOptions};
@@ -16,6 +16,7 @@ pub const PRELUDE: ModId = ModId(0);
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
+    ("argparse", include_str!("../../../std/argparse.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("calendar", include_str!("../../../std/calendar.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
@@ -160,6 +161,11 @@ impl ModuleLoader<'_> {
         if has(&["Any", "Callable"]) {
             decorate::drop_open(&mut ast.body);
         }
+        if has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse") {
+            let main = self.stack.first().unwrap_or(&path);
+            let program = main.rsplit('/').next().unwrap_or(main).to_string();
+            crate::argparse::run(&mut ast, &mut self.out.imports, &program, self.diags);
+        }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
@@ -289,6 +295,12 @@ pub fn normalize(path: &str) -> String {
     }
     let joined = parts.join("/");
     if absolute { format!("/{joined}") } else { joined }
+}
+
+/// Whether one of the statements imports this module of the library.
+pub fn imports_std(l: &Loaded, b: &Block, name: &str) -> bool {
+    let std = |m: &ModId| l.mods[m.0 as usize].is_std && l.mods[m.0 as usize].name == name;
+    b.iter().filter(|s| matches!(s.kind, StmtKind::Import(_))).filter_map(|s| l.imports.get(&s.span)).any(std)
 }
 
 #[cfg(test)]

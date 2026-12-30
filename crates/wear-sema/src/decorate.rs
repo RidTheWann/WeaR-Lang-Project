@@ -408,7 +408,7 @@ fn is_stub(b: &Block) -> bool {
 // ------------------------------------------------------- walking the program
 
 /// Calls `f` for every direct part of an expression.
-fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+pub fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     let clause = |c: &mut CompClause, f: &mut dyn FnMut(&mut Expr)| match c {
         CompClause::For { target, iter } => {
             f(target);
@@ -483,7 +483,7 @@ fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
 }
 
 /// Calls `f` for the expressions directly inside a statement.
-fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
+pub fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
     match &mut s.kind {
         StmtKind::Expr(e) | StmtKind::Del(e) => f(e),
         StmtKind::Decl { target, value, .. } => {
@@ -520,7 +520,7 @@ fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
 }
 
 /// Calls `f` for the blocks of a statement, not those of functions and classes.
-fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
+pub fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
     match &mut s.kind {
         StmtKind::If { branches, orelse } => {
             branches.iter_mut().for_each(|b| f(&mut b.1));

@@ -1,0 +1,13 @@
+import argparse
+
+def upper(text):
+    return text.upper()
+
+parser = argparse.ArgumentParser()
+names = ["--a", "--b"]
+for n in names:
+    parser.add_argument(n)  # error: the name of an argument must be written out as a text
+parser.add_argument("--up", action=upper)  # error: actions of your own are not supported
+parser.add_argument("--size", type=int, default=1.5)  # error: the default is `float`, but the argument itself is `int`
+parser.add_argument("--what", action="toggle")  # error: unknown action "toggle"
+args = parser.parse_args()

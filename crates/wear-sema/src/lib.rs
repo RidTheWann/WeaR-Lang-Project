@@ -1,11 +1,13 @@
 //! Semantic analysis: modules, names, types, monomorphization, lowering to IR.
 
+mod argparse;
 mod check;
 mod class_attrs;
 mod decls;
 mod decorate;
 mod finish;
 mod gen_use;
+mod imported;
 mod enums;
 mod generators;
 mod iterables;
