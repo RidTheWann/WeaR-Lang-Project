@@ -526,6 +526,12 @@ def __first(xs, n: int):
             break
     return out
 
+# What stops the program raises these errors where a `try` catches them.
+def __raise_key(text: str): raise KeyError(text)
+def __raise_index(text: str): raise IndexError(text)
+def __raise_zero(text: str): raise ZeroDivisionError(text)
+def __raise_assert(text: str): raise AssertionError(text)
+
 def next(it):
     if it is iter:
         for x in it:
@@ -583,6 +589,10 @@ struct __Tuple[T]:
     def count(self, x: T) -> int: return self._items.count(x)
 
 def tuple(xs): return __Tuple(list(xs))
+
+# `a.keys() & b.keys()` and `a.items() == b.items()`
+def __key_set(xs): return set(xs)
+def __item_dict(xs): return {k: v for k, v in xs}
 
 # Values in the result of `dataclasses.asdict`
 def __data_value(x):
@@ -2420,7 +2430,7 @@ extend set[T]:
     def pop(self) -> T:
         i = __set_next(self, 0)
         if i < 0:
-            __panic("pop from an empty set")
+            __stop_key("pop from an empty set")
         x = __set_at(self, i)
         __set_remove(self, x)
         return x
@@ -2473,6 +2483,11 @@ extend set[T]:
             if not __set_has(o, x):
                 __set_add(out, x)
         return out
+    def difference(self, *others: set[T]) -> set[T]:
+        out = __set_copy(self)
+        for o in others:
+            out.difference_update(o)
+        return out
     def symmetric_difference(self, o: set[T]) -> set[T]:
         out = self.difference(o)
         for x in o:
@@ -2485,5 +2500,10 @@ extend set[T]:
                 return false
         return true
     def issuperset(self, o: set[T]) -> bool: return o.issubset(self)
+    def isdisjoint(self, o: set[T]) -> bool:
+        for x in self:
+            if __set_has(o, x):
+                return false
+        return true
     # `a <= b` and `a < b` ask whether `a` is part of `b`.
     def __part_of(self, o: set[T]) -> bool: return len(self) < len(o) and self.issubset(o)

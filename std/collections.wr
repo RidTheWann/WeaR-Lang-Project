@@ -55,7 +55,7 @@ class Deque[T]:
 
     def pop(self) -> T:
         if self._count == 0:
-            panic("pop from an empty Deque")
+            __stop_index("pop from an empty deque")
         i = self._slot(self._count - 1)
         x = self._slots[i]!
         self._slots[i] = none
@@ -64,7 +64,7 @@ class Deque[T]:
 
     def popleft(self) -> T:
         if self._count == 0:
-            panic("pop from an empty Deque")
+            __stop_index("pop from an empty deque")
         x = self._slots[self._head]!
         self._slots[self._head] = none
         self._head = self._slot(1)
@@ -77,7 +77,7 @@ class Deque[T]:
     def _checked(self, i: int) -> int:
         j = i + self._count if i < 0 else i
         if j < 0 or j >= self._count:
-            panic(f"index out of range: index {i}, length {self._count}")
+            __stop_index(f"index out of range: index {i}, length {self._count}")
         return self._slot(j)
     def __getitem__(self, i: int) -> T: return self._slots[self._checked(i)]!
     def __setitem__(self, i: int, x: T):
@@ -249,7 +249,7 @@ class Heap[T]:
 
     def pop(self) -> T:
         if len(self._items) == 0:
-            panic("pop from an empty Heap")
+            __stop_index("pop from an empty heap")
         last = self._items.pop()
         if len(self._items) == 0:
             return last
@@ -316,12 +316,12 @@ class PriorityQueue[T, P]:
 
     def pop(self) -> T:
         if self._heap.is_empty():
-            panic("pop from an empty PriorityQueue")
+            __stop_index("pop from an empty queue")
         return self._heap.pop().item
     # (item, priority)
     def pop_entry(self) -> (T, P):
         if self._heap.is_empty():
-            panic("pop from an empty PriorityQueue")
+            __stop_index("pop from an empty queue")
         e = self._heap.pop()
         return (e.item, e.priority)
     def peek(self) -> T?:

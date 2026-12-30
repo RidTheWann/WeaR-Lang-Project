@@ -307,6 +307,7 @@ pub enum ExprKind {
     /// zero, saturates at the limits and maps NaN to 0. Int to narrower int wraps.
     Cast(Box<Expr>),
     /// Subclass to base class (no-op). Also `Optional[Sub]` to `Optional[Base]`.
+    /// Also of the object that a function returns.
     Upcast(Box<Expr>),
     /// Base class to subclass; sema already proved it with an `IsInstance` test.
     Downcast(Box<Expr>),

@@ -428,7 +428,7 @@ impl Parser<'_> {
             self.error(n.span, format!("the field `{}` is defined twice", n.name), format!("field `{}` didefinisikan dua kali", n.name));
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
-        Ok(ClassDef { name, generics, is_struct, base, fields, consts, methods, decorators, doc, span: self.span_from(at) })
+        Ok(ClassDef { name, generics, is_struct, base, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
     /// Name, type parameters, base class, and whether it is a `Protocol`.
@@ -498,7 +498,12 @@ impl Parser<'_> {
                     TypeExprKind::Name { path, .. } => path.last().map(|n| n.name.clone()),
                     _ => None,
                 };
-                if let (Some("Enum"), Some(value @ ("str" | "int"))) = (last(&ty).as_deref(), base.as_ref().and_then(last).as_deref()) {
+                let of = base.as_ref().and_then(last).and_then(|n| match &*n {
+                    "str" | "teks" | "string" => Some("str"),
+                    "int" | "bulat" => Some("int"),
+                    _ => None,
+                });
+                if let (Some("Enum"), Some(value)) = (last(&ty).as_deref(), of) {
                     let both = Ident { name: format!("{value} Enum").into(), span: ty.span };
                     base = None;
                     ty.kind = TypeExprKind::Name { path: vec![both], args: vec![] };

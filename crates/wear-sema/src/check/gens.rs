@@ -277,13 +277,23 @@ impl<'a> Checker<'a> {
 
     /// The library takes lists and sets; as in Python, anything that can be iterated will do.
     pub fn collected(&mut self, x: TExpr, want: Ty) -> TExpr {
-        let (make, set) = match self.t.get(want) {
-            TyK::List(_) => ("list", false),
-            TyK::Set(_) => ("set", true),
+        let (make, set, elem) = match self.t.get(want) {
+            TyK::List(t) => ("list", false, t),
+            TyK::Set(t) => ("set", true, t),
             _ => return x,
         };
         let t = self.concrete(x.ty);
         let span = x.span;
+        if let TyK::Tuple(ts) = self.t.get(t) {
+            let (s, r) = self.temp("t", x);
+            let mut xs = vec![];
+            for (i, t) in ts.iter().enumerate() {
+                let x = TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), *t, span);
+                xs.push(self.coerce(x, elem, &Why::Element));
+            }
+            let all = TExpr::new(if set { TK::SetLit(xs) } else { TK::ListLit(xs) }, want, span);
+            return TExpr::new(TK::Block(vec![s], all.boxed()), want, span);
+        }
         if self.collects(t, set) { self.prelude_call(make, vec![x], span) } else { x }
     }
 

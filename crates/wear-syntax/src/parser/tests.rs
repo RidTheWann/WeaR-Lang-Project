@@ -465,14 +465,17 @@ fn blocks() {
 
 #[test]
 fn with_blocks() {
-    let want = "(= f (call open p)); (try {(call g f)} finally {(call (. f close))}); h";
+    // What becomes of `__enter__`, `__exit__` and `close` is tested by running programs.
+    let same = |a: &str, b: &str| assert_eq!(ok(a), ok(b), "{a}");
+    let block = "with open(p) as f:\n  g(f)\nh";
+    same(block, "with open(p) as f { g(f) }\nh");
+    same(block, "dengan open(p) sebagai f:\n  g(f)\nh");
+    same("with a as x, b as y: c", "with (a as x, b as y):\n  c");
+    same("with a as x: c", "with (a as x,): c");
+    for part in ["(= f ", "(call open p)", "{(call g f)}", "__enter", "__exit", "(. f close)"] {
+        assert!(ok(block).contains(part), "{part}: {}", ok(block));
+    }
     same! {
-        "with open(p) as f:\n  g(f)\nh" => want,
-        "with open(p) as f { g(f) }\nh" => want,
-        "dengan open(p) sebagai f:\n  g(f)\nh" => want,
-        "with a as x, b as y: c" =>
-            "(= x a); (try {(= y b); (try {c} finally {(call (. y close))})} finally {(call (. x close))})",
-        "with (a): b" => "(= __with1 a); (try {b} finally {(call (. __with1 close))})",
         // Still ordinary names.
         "with = 1; dengan = with" => "(= with 1); (= dengan with)",
         "with(1)" => "(call with 1)",

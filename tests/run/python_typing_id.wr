@@ -1,0 +1,19 @@
+# Kata-kata Indonesia di tempat yang sama dengan nama tipe Python.
+dari enum impor Enum
+dari collections impor defaultdict
+dari typing impor TypeVar, Generic, Callable, Iterable
+T = TypeVar("T")
+kelas Warna(teks, Enum):
+    MERAH = "merah"
+kelas Kotak(Generic[T]):
+    fungsi __init__(diri, isi: T): diri.isi = isi
+    fungsi ambil(diri) -> T: kembalikan diri.isi
+Baris = kamus[teks, bulat]
+fungsi lihat(b: Baris, x: bulat | teks) -> teks: kembalikan f"{b['a']} {x}"
+fungsi jumlah_semua(xs: Iterable[bulat]) -> bulat: kembalikan jumlah(xs)
+kelas Indeks:
+    fungsi __init__(diri):
+        diri.kata: kamus[teks, himpunan[bulat]] = defaultdict(himpunan)
+i = Indeks()
+i.kata["a"].add(4)
+cetak(Warna.MERAH.value, i.kata["a"], Kotak(3).ambil(), lihat({"a": 1}, "z"), lihat({"a": 1}, 2), jumlah_semua((1, 2)))
