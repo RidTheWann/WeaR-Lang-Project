@@ -589,6 +589,9 @@ impl<'a> Checker<'a> {
         if matches!(a.kind, TK::Error) || matches!(b.kind, TK::Error) {
             return TExpr { ty: BOOL, ..TExpr::error(span) };
         }
+        if !equality && self.partly_ordered(common) && !self.ordered(common) {
+            return self.cmp_parts(machine, a, b, common, span);
+        }
         if equality {
             self.need(Op::Eq, common, span);
         } else {
@@ -609,6 +612,51 @@ impl<'a> Checker<'a> {
             _ => Cmp::Ge,
         };
         TExpr::new(TK::Cmp(c, a.boxed(), b.boxed()), BOOL, span)
+    }
+
+    /// Values of the type can be sorted.
+    fn ordered(&mut self, ty: Ty) -> bool {
+        match self.t.get(ty) {
+            TyK::Tuple(ts) => ts.iter().all(|t| self.ordered(*t)),
+            TyK::List(t) => self.ordered(t),
+            TyK::Dict(..) | TyK::Set(_) | TyK::Optional(_) | TyK::Func(..) | TyK::NoneT => false,
+            TyK::Nom(..) => self.find_method(ty, "__lt__", Some(1)).is_some(),
+            _ => true,
+        }
+    }
+
+    /// Tuples can be sorted as long as the parts that have an order differ.
+    fn partly_ordered(&mut self, ty: Ty) -> bool {
+        match self.t.get(ty) {
+            TyK::Tuple(ts) => ts.first().is_some_and(|t| self.partly_ordered(*t)),
+            _ => self.ordered(ty),
+        }
+    }
+
+    /// `(name, info) < (name, info)` where `info` has no order, as in `sorted(d.items())`: the names decide.
+    fn cmp_parts(&mut self, op: Op2, a: TExpr, b: TExpr, ty: Ty, span: Span) -> TExpr {
+        let TyK::Tuple(ts) = self.t.get(ty) else { return TExpr::error(span) };
+        let (s1, a) = self.temp("a", a);
+        let (s2, b) = self.temp("b", b);
+        let mut tests = vec![];
+        let mut last = boolean(matches!(op, Op2::Le | Op2::Ge), span);
+        for (i, t) in ts.iter().enumerate() {
+            if !self.partly_ordered(*t) {
+                let shown = self.show(*t);
+                let msg = str_lit(&format!("values of type `{shown}` have no order, and the parts before them are equal"), span);
+                let bad = TStmt { kind: TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span };
+                last = block(vec![bad], last);
+                break;
+            }
+            let part = |x: &TExpr| TExpr::new(TK::TupleField(x.clone().boxed(), i as u32), *t, span);
+            let less = if matches!(op, Op2::Lt | Op2::Le) { CmpOp::Lt } else { CmpOp::Gt };
+            let differ = self.cmp_typed(CmpOp::Ne, part(&a), part(&b), span);
+            tests.push((differ, self.cmp_typed(less, part(&a), part(&b), span)));
+        }
+        let r = tests.into_iter().rev().fold(last, |rest, (differ, less)| {
+            TExpr::new(TK::Cond(differ.boxed(), less.boxed(), rest.boxed()), BOOL, span)
+        });
+        block(vec![s1, s2], r)
     }
 
     /// `x: u8; x < 1000` compares as int.

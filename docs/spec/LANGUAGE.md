@@ -172,6 +172,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `==` compares by value for numbers, strings, tuples, structs, enums, lists, dicts, sets and optionals; classes
   compare by identity unless they define `__eq__`. Comparing unrelated types is an error. `<` works on numbers, strings, bools,
   tuples, lists, and types with `__lt__`; `>`, `<=`, `>=` are derived from `__lt__` and `__eq__`.
+  A tuple may end with parts that have no order (`sorted(d.items())` with sets as values): the parts before decide, and
+  it panics if they are equal.
 * `x is none` / `x is not none` (also `== none`), `obj is Dog` (type test, true for subclasses), `a is b` (identity of
   references).
 * `in` / `not in`: substring, list/set element, dict key, range, tuple element, or `__contains__`.
