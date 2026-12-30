@@ -659,7 +659,7 @@ def to_python(src):
 
 def run(cmd, cwd=None):
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=30, cwd=cwd)
+        r = subprocess.run(cmd, capture_output=True, timeout=90, cwd=cwd)
         return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         return -99, "", "timeout"

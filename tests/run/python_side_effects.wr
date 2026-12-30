@@ -1,0 +1,38 @@
+# An object is evaluated even when only its class matters.
+class A:
+    count = 0
+    limit = 3
+    LIMIT = 7
+    def __init__(self): A.count += 1
+    @staticmethod
+    def st(x: int) -> int: return x
+    @classmethod
+    def cl(cls) -> int: return cls.limit
+    @property
+    def p(self) -> int: return 1
+def make() -> A:
+    print("make", end=" ")
+    return A()
+def num() -> int:
+    print("num", end=" ")
+    return 5
+print(A().limit, A.count)
+print(make().limit, A.count)
+print(make().st(4), A.count)
+print(make().cl(), A.count)
+print(make().p, A.count)
+print(type(num()) == int, type(num()) is str)
+print(type(make()) is A, isinstance(make(), A), isinstance(num(), int), isinstance(num(), (str, A)))
+print(type(make()).__name__, make().__class__.__name__, type(num()).__name__)
+if isinstance(num(), int): print("int")
+if not isinstance(num(), str): print("not str")
+x = make() if type(num()) == int else make()
+print(num() is None, num() is not None)
+print([num() for _ in range(2)], len([num(), num()]), len((num(), num())))
+print(num() and 0, 0 and num(), num() or 1)
+make().limit
+type(num())
+print()
+print(f"{num()}" if num() else "", "%d" % num(), "{}".format(num()))
+print(*[num()], *(num(), num()))
+print({**{num(): 1}}, [*[num()], num()])

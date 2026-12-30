@@ -1,0 +1,17 @@
+3 1
+make 3 2
+make 4 3
+make 3 4
+make 1 5
+num num true false
+make make num num true true true false
+make make num A A int
+num int
+num not str
+num make num num false true
+num num num num num num [5, 5] 2 2
+num num 0 0 5
+make num 
+num num num num 5 5 5
+num num num 5 5 5
+num num num {5: 1} [5, 5]
