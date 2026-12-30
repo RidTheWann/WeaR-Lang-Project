@@ -1,0 +1,107 @@
+# Annotations of Python programs that WeaR has other names for, or none.
+from __future__ import annotations
+from typing import TYPE_CHECKING, Annotated, Any, Callable, ClassVar, Final, Generic, Iterable, List, Literal, Mapping, NewType, NoReturn, Optional, Protocol, Self, Sequence, Tuple, Type, TypeAlias, TypeVar, Union, cast, overload, runtime_checkable
+import collections.abc
+import typing as t
+if TYPE_CHECKING:
+    from collections import OrderedDict
+
+T = TypeVar("T")
+U = TypeVar("U")
+N = TypeVar("N", int, float)
+S = TypeVar("S", bound="Shape")
+
+# ---- names for types
+Vector: TypeAlias = List[float]
+Row = dict[str, int]
+Mode = Literal["r", "w"]
+Point = Tuple[int, int]
+UserId = NewType("UserId", int)
+MAX: Final = 3
+def total(v: Vector) -> float: return sum(v)
+def look(r: Row) -> int: return r["a"]
+def user(u: UserId) -> str: return f"user {u}"
+def half(x: Annotated[float, "meters"]) -> float: return x / 2
+def times(m: Literal["a", "b"], n: Literal[1, 2] = 1) -> str: return m * n
+def opened(m: Mode) -> str: return m
+def near(p: Point) -> set[Point]: return {(p[0] + 1, p[1])}
+print(total([1.0, 2.5]), look({"a": 4}), user(UserId(7)), half(3), times("a", 2), opened("r"), near((1, 2)), MAX)
+
+# ---- type variables
+class Shape:
+    def area(self) -> float: return 1.5
+class Sq(Shape):
+    def area(self) -> float: return 4.5
+def first(xs: Sequence[T], default: Optional[T] = None) -> Optional[T]: return xs[0] if xs else default
+def apply(f: Callable[[T], U], xs: Iterable[T]) -> list[U]: return [f(x) for x in xs]
+def add(a: N, b: N) -> N: return a + b
+def biggest(xs: list[S]) -> S: return max(xs, key=lambda s: s.area())
+class Box(Generic[T]):
+    def __init__(self, x: T) -> None: self.x = x
+    def get(self) -> T: return self.x
+    def map(self, f: Callable[[T], U]) -> "Box[U]": return Box(f(self.x))
+class Pair(Box[T]):
+    def __init__(self, x: T, y: T):
+        super().__init__(x)
+        self.y = y
+    def swap(self) -> "Pair[T]": return Pair(self.y, self.x)
+class Tree(Generic[T, U]):
+    def __init__(self):
+        self.items: dict[T, U] = {}
+    def put(self, k: T, v: U) -> None: self.items[k] = v
+print(first([3, 4]), first([], 9), apply(lambda x: str(x) + "!", [1, 2]), add(1, 2), add(0.5, 1.0), biggest([Shape(), Sq()]).area())
+print(Box(3).map(lambda v: v * 1.5).get(), Pair("a", "b").swap().get(), Box[int](4).get())
+tree = Tree[str, int]()
+tree.put("k", 1)
+print(tree.items)
+
+# ---- what says nothing about the type
+def describe(x: int | str | None) -> str: return "nothing" if x is None else f"<{x}>"
+def norm(x: Union[int, float]) -> float: return x / 2
+def mean(xs: Sequence[float]) -> float: return sum(xs) / len(xs)
+def names(m: Mapping[str, int]) -> list[str]: return sorted(m.keys())
+def both(xs: t.Iterable[int], f: t.Callable[[int], int]) -> t.List[int]: return [f(x) for x in xs]
+def count(n: int) -> collections.abc.Iterator[int]:
+    for i in range(n): yield i
+def fail(msg: str) -> NoReturn:
+    raise ValueError(msg)
+print(describe(3), describe("a"), describe(None), norm(3), mean([1, 2, 4.5]), mean((1.0, 2.0)), names({"b": 1, "a": 2}), both({3}, lambda x: x + 1), list(count(3)))
+try:
+    fail("bad")
+except ValueError as e:
+    print("caught", e)
+
+@overload
+def twice(x: int) -> int: ...
+@overload
+def twice(x: str) -> str: ...
+def twice(x): return x * 2
+class Chain:
+    made: ClassVar[int] = 0
+    def __init__(self):
+        self.parts: list[str] = []
+        self.data: dict[str, Any] = {"n": 1}
+    def add(self, x: str) -> Self:
+        self.parts.append(x)
+        return self
+    def two(self, x: str) -> "Chain": return self.add(x).add(x)
+print(twice(3), twice("a"), Chain().add("q").two("z").parts, cast(int, 5) + 1)
+
+# ---- a class fits a protocol when it has the methods
+@runtime_checkable
+class Drawable(Protocol):
+    def draw(self) -> str: ...
+    def size(self, k: int) -> int: ...
+class A:
+    def draw(self) -> str: return "A"
+    def size(self, k: int) -> int: return k
+class B:
+    def draw(self) -> str: return "B"
+    def size(self, k: int) -> int: return k * 2
+class C(B):
+    def draw(self) -> str: return "C"
+def show(xs: list[Drawable]) -> None:
+    for x in xs: print(x.draw(), x.size(3))
+show([A(), B(), C()])
+items: list[Drawable] = [A(), C()]
+print([i.draw() for i in items])

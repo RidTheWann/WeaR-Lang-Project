@@ -1,6 +1,7 @@
 //! Declaration tables: every function, type, alias, extern and global of the program, and the
 //! scope of each module.
 
+use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
 use crate::modules::{Loaded, ModId, PRELUDE};
 use crate::scan::{self, Name};
@@ -40,10 +41,13 @@ pub enum Bi {
     Exit,
     Panic,
     IsInstance,
+    /// Library: stops the program or raises the error.
+    Stop(Stop),
     HasAttr,
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
+    DataTuple,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -71,9 +75,12 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("exit", Bi::Exit),
     ("panic", Bi::Panic),
     ("isinstance", Bi::IsInstance),
+    ("__stop_key", Bi::Stop(Stop::Key)),
+    ("__stop_index", Bi::Stop(Stop::Index)),
     (crate::reflect::HAS, Bi::HasAttr),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
+    ("__astuple", Bi::DataTuple),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -445,6 +452,11 @@ impl<'a> Collector<'a, '_> {
                 let name = alias.as_ref().or(path.last());
                 if let Some(name) = name {
                     scope.entry(name.name.clone()).or_default().module = Some(m);
+                }
+                // `import a.b` makes `a.b.f` possible too.
+                if let (None, [_, _, ..]) = (alias, &path[..]) {
+                    let whole = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+                    scope.entry(whole.into()).or_default().module = Some(m);
                 }
             }
             Import::File { .. } => {
@@ -873,17 +885,36 @@ impl<'a> Collector<'a, '_> {
             let Some(base) = self.d.types[i].base_decl else { continue };
             let all = std::mem::take(&mut self.d.types[i].fields);
             let (again, own): (Vec<_>, Vec<_>) = all.into_iter().partition(|f| self.d.has_field(base, &f.name));
-            let (clashes, defaults): (Vec<_>, Vec<_>) = again.into_iter().partition(|f| f.ty.is_some());
+            // `legs: int = 2` may repeat the type to give another default.
+            let (clashes, defaults): (Vec<_>, Vec<_>) = again.into_iter().partition(|f| {
+                let old = std::iter::successors(Some(base), |d| self.d.ty(*d).base_decl)
+                    .find_map(|d| self.d.ty(d).fields.iter().find(|g| g.name == f.name));
+                matches!((f.ty, old.and_then(|g| g.ty)), (Some(new), Some(old)) if !same_type(new, old))
+            });
             self.d.types[i].fields = own;
             self.d.types[i].defaults = defaults;
             for FieldDecl { name, span, .. } in clashes {
                 self.diags.push(Diag::error(
                     span,
-                    format!("field `{name}` already exists in a base class"),
-                    format!("atribut `{name}` sudah ada di kelas induk"),
+                    format!("field `{name}` has another type in a base class"),
+                    format!("atribut `{name}` bertipe lain di kelas induk"),
                 ));
             }
         }
+    }
+}
+
+/// Both are written in the same way.
+fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
+    let all = |x: &[TypeExpr], y: &[TypeExpr]| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_type(a, b));
+    match (&a.kind, &b.kind) {
+        (TypeExprKind::Name { path: p, args: x }, TypeExprKind::Name { path: q, args: y }) => p.last().map(|n| &n.name) == q.last().map(|n| &n.name) && all(x, y),
+        (TypeExprKind::Optional(a), TypeExprKind::Optional(b)) | (TypeExprKind::Weak(a), TypeExprKind::Weak(b)) => same_type(a, b),
+        (TypeExprKind::Tuple(x), TypeExprKind::Tuple(y)) => all(x, y),
+        (TypeExprKind::Func { params: x, ret: r }, TypeExprKind::Func { params: y, ret: s }) => {
+            all(x, y) && r.is_some() == s.is_some() && r.iter().zip(s).all(|(a, b)| same_type(a, b))
+        }
+        _ => false,
     }
 }
 
@@ -965,8 +996,13 @@ impl<'a> Decls<'a> {
     }
 
     pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {
-        let mut e = self.lookup(m, &path[0].name)?;
-        for p in &path[1..] {
+        let whole = |n: usize| path[..n].iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+        let (first, mut e) = match self.lookup(m, &path[0].name) {
+            Some(e) => (1, e),
+            // `import a.b`
+            None => (2..path.len()).rev().find_map(|n| Some((n, self.lookup(m, &whole(n))?)))?,
+        };
+        for p in &path[first..] {
             let module = e.module?;
             e = self.scopes[module.0 as usize].get(&p.name)?.clone();
         }

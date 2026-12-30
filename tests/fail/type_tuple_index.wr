@@ -1,5 +1,5 @@
 t = (1, "a")
 print(t[2])               # error: outside this tuple of 2
 for i in range(2):
-    print(t[i])           # error: its index must be a literal number
-    print(t[i:])          # error: the bounds must be literal numbers
+    print(t[i])           # error: the index of a tuple must be a literal number
+    print(t[i:])          # error: the index of a tuple must be a literal number

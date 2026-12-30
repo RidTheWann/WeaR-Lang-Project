@@ -117,21 +117,22 @@ pub enum PatternKind {
     Name(Ident),
     /// Literal: int, float, str, bool, none (possibly negated number).
     Literal(Expr),
-    /// `Circle(r)`, `Shape.Circle(r)`, `Shape.Empty`, or a class name `Dog(d)` for type tests.
+    /// `Circle(r)`, `Shape.Circle(r)`, `Shape.Empty`, a data class `Point(x, y)`, or any class name
+    /// `Dog(d)` for type tests.
     Variant { path: Vec<Ident>, args: Option<Vec<Pattern>> },
     Tuple(Vec<Pattern>),
     /// `[a, b, *rest]`; at most one `Rest`.
     List(Vec<Pattern>),
     /// `*rest` or `*_` inside a list or tuple pattern.
     Rest(Option<Ident>),
+    /// `x=0` inside `Point(x=0)`
+    Field(Ident, Box<Pattern>),
     /// `{"kind": "circle", "r": r}`: these keys exist and their values match.
     Dict(Vec<(Expr, Pattern)>),
     /// `1 | 2` inside another pattern; alternatives of a whole arm are in `MatchArm::patterns`.
     Or(Vec<Pattern>),
     /// `[x, y] as pair`
     As(Box<Pattern>, Ident),
-    /// `r=0` in `Circle(r=0)`
-    Named(Ident, Box<Pattern>),
 }
 
 #[derive(Clone, Debug)]
@@ -214,6 +215,8 @@ pub struct ClassDef {
     /// `class` (reference type) or `struct` (value type, no inheritance).
     pub is_struct: bool,
     pub base: Option<TypeExpr>,
+    /// `class Drawable(Protocol)`
+    pub protocol: bool,
     pub fields: Vec<FieldDef>,
     /// `const MAX: int = 10` in the class body.
     pub consts: Vec<(Ident, Option<TypeExpr>, Expr)>,
@@ -246,6 +249,14 @@ pub struct VariantDef {
     pub name: Ident,
     /// Payload fields. The name is `None` for `Circle(float)`.
     pub fields: Vec<(Option<Ident>, TypeExpr)>,
+    /// Other names: `CRIMSON = 1` after `RED = 1` in a Python enum.
+    pub also: Vec<Ident>,
+}
+
+impl VariantDef {
+    pub fn is_named(&self, n: &str) -> bool {
+        *self.name.name == *n || self.also.iter().any(|a| *a.name == *n)
+    }
 }
 
 #[derive(Clone, Debug)]

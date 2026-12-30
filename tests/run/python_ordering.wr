@@ -1,0 +1,27 @@
+# Classes that define their own `>`, `<=`, `>=` and `!=`.
+from functools import total_ordering
+class V:
+    def __init__(self, x): self.x = x
+    def __ge__(self, o): return self.x >= o.x
+    def __gt__(self, o): return self.x > o.x
+    def __ne__(self, o): return False
+    def __repr__(self): return f"V{self.x}"
+print(V(3) > V(2), V(1) >= V(2), V(1) != V(2), V(1) < V(2), max([V(1), V(5), V(3)]), sorted([V(4), V(1), V(3)]))
+@total_ordering
+class W:
+    def __init__(self, x: int): self.x = x
+    def __eq__(self, o: "W") -> bool: return self.x == o.x
+    def __le__(self, o: "W") -> bool: return self.x <= o.x
+    def __repr__(self) -> str: return f"W{self.x}"
+print(W(1) < W(2), W(2) < W(2), W(2) > W(1), W(2) >= W(2), W(3) <= W(2), sorted([W(3), W(1)]), min(W(3), W(2)))
+class Money:
+    def __init__(self, c): self.c = c
+    def __lt__(self, o): return self.c < o.c
+    def __gt__(self, o):
+        print("gt")
+        return self.c > o.c
+    def __le__(self, o): return self.c <= o.c
+    def __ge__(self, o): return self.c >= o.c
+    def __eq__(self, o): return self.c == o.c
+a, b = Money(1), Money(2)
+print(a < b, a > b, a <= b, a >= b, a == b, a != b, b > a)

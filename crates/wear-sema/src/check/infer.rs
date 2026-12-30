@@ -195,6 +195,10 @@ impl<'a> Checker<'a> {
                 return g.1;
             }
         }
+        if &**name == "__Class" {
+            let t = self.lower_te(&args[0], m, generics, depth);
+            return self.class_value(t, te.span);
+        }
         let entry = self.d.lookup_path(m, path);
         let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
         if path.len() == 1 && !own {
@@ -313,6 +317,45 @@ impl<'a> Checker<'a> {
         }
         self.diag(d);
         ERROR
+    }
+
+    /// `type[Shape]`: a class that makes a `Shape`, which is a function. Subclasses are made with the
+    /// arguments of the first class that takes some.
+    fn class_value(&mut self, t: Ty, span: Span) -> Ty {
+        let TyK::Nom(d, _) = self.t.get(t) else { return self.open(span, 0) };
+        if !self.is_class(t) {
+            return self.open(span, 0);
+        }
+        let mut todo = vec![d];
+        let mut params = vec![];
+        while let Some(c) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            if let Some((_, fs)) = self.d.find_method(c, "__init__") {
+                let decl = self.d.func(fs[0]);
+                let (def, module): (&'a ast::FuncDef, _) = (decl.def, decl.module);
+                let own = |s: &Self, p: &ast::Param| match &p.ty {
+                    Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. }) => s.d.ty(c).generics.iter().any(|g| *g == path[0].name),
+                    _ => false,
+                };
+                for (i, p) in def.params.iter().skip(1).filter(|p| p.default.is_none() && !p.star).enumerate() {
+                    params.push(match &p.ty {
+                        Some(te) if !own(self, p) => self.lower_type_in(te, module, &[]),
+                        _ => self.open(span, i as u32 + 1),
+                    });
+                }
+            } else {
+                for f in self.d.ty(c).fields.iter().filter(|f| f.default.is_none()).map(|f| f.ty).collect::<Vec<_>>() {
+                    params.push(match f {
+                        Some(te) if self.d.ty(c).generics.is_empty() => self.lower_type_in(te, self.d.ty(c).module, &[]),
+                        _ => self.open(span, params.len() as u32 + 1),
+                    });
+                }
+            }
+            if !params.is_empty() {
+                break;
+            }
+            todo.extend(&self.d.ty(c).children);
+        }
+        self.t.func(params, t)
     }
 
     fn type_args(&mut self, te: &TypeExpr, name: &str, mut ts: Vec<Ty>, n: usize) -> Option<Vec<Ty>> {
@@ -578,7 +621,12 @@ impl<'a> Checker<'a> {
     /// The type of a list or dict literal's elements when they have nothing else in common.
     pub fn mixed_type(&mut self) -> Option<Ty> {
         let module = self.cxr().env.module;
-        let json = self.d.json.get(module.0 as usize).copied().flatten()?;
+        // `asdict` goes through the prelude for the data classes inside.
+        let known = match module {
+            crate::modules::PRELUDE => self.d.json.iter().copied().flatten().next(),
+            m => self.d.json.get(m.0 as usize).copied().flatten(),
+        };
+        let json = known?;
         Some(self.t.mk(TyK::Nom(json, Rc::from([]))))
     }
 
@@ -604,10 +652,7 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return Err(e) };
         let span = e.span;
-        let long = match self.t.get(to) {
-            TyK::Nom(d, ts) if self.d.scopes[0].get("__Tuple").and_then(|e| e.ty) == Some(d) => ts.first().copied(),
-            _ => None,
-        };
+        let long = self.long_tuple(to);
         let e = match self.t.get(e.ty) {
             // `none` alone has no type yet.
             TyK::NoneT => TExpr::new(TK::None, self.t.optional(INT), span),
@@ -702,6 +747,15 @@ impl<'a> Checker<'a> {
                 Some(false) => Ok(e),
                 None => Err(e),
             },
+            // A function that returns a `Dog` is one that returns an `Animal`.
+            (TyK::Func(a, r), TyK::Func(b, q)) if a.len() == b.len() && self.is_class(*r) && self.is_class(*q) => {
+                let (a, b, r, q) = (a.clone(), b.clone(), *r, *q);
+                let up = self.upcast_path(r, q);
+                if up.is_none() || !a.iter().zip(b.iter()).all(|(x, y)| self.t.unify(*x, *y)) {
+                    return Err(e);
+                }
+                Ok(if up == Some(true) { TExpr::new(TK::Upcast(e.boxed()), to, span) } else { e })
+            }
             (TyK::Tuple(a), TyK::Tuple(b)) if a.len() == b.len() => {
                 let (a, b) = (a.clone(), b.clone());
                 if let TK::TupleLit(items) = e.kind {
@@ -787,7 +841,7 @@ impl<'a> Checker<'a> {
             return Some(t);
         }
         if self.from_hook(a).is_none() && self.from_hook(b).is_none() {
-            return None;
+            return self.join_lengths(a, b);
         }
         self.t.rollback(mark);
         Some(if self.from_hook(a).is_some() { a } else { b })
@@ -852,6 +906,14 @@ impl<'a> Checker<'a> {
                 }
                 self.note_apart(sa, sb);
                 None
+            }
+            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_class(*r) && self.is_class(*q) => {
+                let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);
+                if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
+                    return None;
+                }
+                let r = self.join_types(r, q)?;
+                Some(self.t.func(x.to_vec(), r))
             }
             (TyK::Tuple(x), TyK::Tuple(y)) if x.len() == y.len() => {
                 let (x, y) = (x.clone(), y.clone());
@@ -973,7 +1035,7 @@ impl<'a> Checker<'a> {
                             self.compares_identity(d, span);
                         }
                         // Objects without `__eq__` are equal only to themselves.
-                        matches!(op, Op::Eq | Op::Str | Op::Repr) || (op == Op::Hash && self.find_method(ty, "__eq__", None).is_none())
+                        matches!(op, Op::Eq | Op::Str | Op::Repr) || (op == Op::Hash && self.find_method(ty, "__eq__", None).is_none_or(|m| self.is_implied(m.0)))
                     }
                     TypeKind::Struct if op != Op::Lt => {
                         let inner = if op == Op::Str { Op::Repr } else { op };

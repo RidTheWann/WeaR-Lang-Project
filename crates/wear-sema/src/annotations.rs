@@ -1,6 +1,5 @@
 //! Python's ways to write types that the parser reads as values: `Grid = List[List[int]]`,
-//! `Number = Union[int, float]`, `Symbol = str`, `UserId = NewType("UserId", int)`. Such an
-//! assignment at the top level of a file becomes a type alias.
+//! `Number = Union[int, float]`, `Symbol = str`. Such an assignment at the top level of a file becomes a type alias.
 
 use crate::scan;
 use std::collections::{HashMap, HashSet};
@@ -48,13 +47,6 @@ pub fn aliases(body: &mut Block) {
         let (ty, also) = match &value.kind {
             // Also a function: `Symbol("x")`.
             ExprKind::Name(of) if is_type(of) => (as_type(value), same(of)),
-            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "NewType") && args.len() == 2 => {
-                let of = match &args[1].value.kind {
-                    ExprKind::Name(of) if is_type(of) => same(of),
-                    _ => None,
-                };
-                (as_type(&args[1].value), of)
-            }
             _ if says_type(value, &|n| is_type(n), &|n| !hidden(n) || types.contains(n)) => (as_type(value), None),
             _ => continue,
         };

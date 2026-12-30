@@ -893,6 +893,10 @@ impl<'a> Checker<'a> {
     fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
         let mut out = vec![];
         if let [t] = targets {
+            if is_ignored(t) {
+                let x = self.value(value, None);
+                return self.assign_part(t, x, span);
+            }
             if !matches!(t.kind, ExprKind::Tuple(_) | ExprKind::List(_)) {
                 let d = self.dest(t);
                 let want = self.dest_type(&d);
@@ -902,10 +906,7 @@ impl<'a> Checker<'a> {
             }
             let x = self.value(value, None);
             let x = self.fix_parts(x, &mut out);
-            self.unpack(t, x, &mut out, &mut |s, t, x, out| {
-                let d = s.dest(t);
-                out.extend(s.store(d, x, span));
-            });
+            self.unpack(t, x, &mut out, &mut |s, t, x, out| out.extend(s.assign_part(t, x, span)));
             return out;
         }
         let x = self.value(value, None);
@@ -918,12 +919,21 @@ impl<'a> Checker<'a> {
             r
         };
         for t in targets {
-            self.unpack(t, x.clone(), &mut out, &mut |s, t, x, out| {
-                let d = s.dest(t);
-                out.extend(s.store(d, x, span));
-            });
+            self.unpack(t, x.clone(), &mut out, &mut |s, t, x, out| out.extend(s.assign_part(t, x, span)));
         }
         out
+    }
+
+    fn assign_part(&mut self, t: &'a Expr, x: TExpr, span: Span) -> TBlock {
+        let d = self.dest(t);
+        if let (true, Some(have)) = (is_ignored(t), self.dest_type(&d)) {
+            // `_, a = f()`: every `_` may have another type.
+            let (have, new) = (self.concrete(have), self.concrete(x.ty));
+            if !matches!(self.t.get(have), TyK::Var(_)) && self.t.zonk(have) != self.t.zonk(new) {
+                return self.declare_with(&"_".into(), t.span, None, Some(x), VarKind::Block, span);
+            }
+        }
+        self.store(d, x, span)
     }
 
     /// Evaluates all parts of a tuple on the right side before anything on the left changes.
@@ -1138,8 +1148,9 @@ impl<'a> Checker<'a> {
             // `small += 1`: the type of the literal is still open.
             return Err(y);
         }
+        let more = matches!((&of, op), (TyK::List(_), Add)) && (matches!(self.kind(y.ty), TyK::Tuple(_)) || self.collects(y.ty, false));
         let method = match (of, op, self.kind(y.ty)) {
-            (TyK::List(_), Add, TyK::List(_)) => "extend",
+            (TyK::List(_), Add, k) if more || matches!(k, TyK::List(_)) => "extend",
             (TyK::Dict(..), BitOr, TyK::Dict(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
             (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",
             (TyK::Set(_), Sub, TyK::Set(_)) => "difference_update",
@@ -1201,7 +1212,23 @@ impl<'a> Checker<'a> {
                 self.value(value, None);
                 vec![]
             }
-            Dest::SetSlice(..) => vec![],
+            Dest::SetSlice(o, bounds) => {
+                let (s1, o) = self.hoist(o, "o");
+                out.extend(s1);
+                let mut at = vec![];
+                for b in bounds {
+                    let (s, b) = self.hoist(b, "b");
+                    out.extend(s);
+                    at.push(b);
+                }
+                let old = self.method_call_typed(o.clone(), "__slice__", at.clone(), span);
+                let (s2, old) = self.hoist(old, "old");
+                out.extend(s2);
+                let y = self.value(value, None);
+                let r = self.binary(op, old, y, span);
+                out.extend(self.store(Dest::SetSlice(o, at), r, span));
+                out
+            }
             Dest::Rebind(n, at) => {
                 self.err(at, format!("`{n}` is none here"), format!("`{n}` kosong di sini"));
                 vec![]
@@ -1669,6 +1696,9 @@ impl<'a> Checker<'a> {
             return self.try_blocks(body, vec![], None, Some(w.close), span);
         }
         let answer = if self.may_swallow(ty) { w.maybe } else { w.never };
+        if self.may_swallow(ty) && matches!(body.last().map(|s| &s.kind), Some(StmtKind::Return(_) | StmtKind::Raise(..))) {
+            self.frame().ret.ended = Some(span);
+        }
         self.try_blocks(body, vec![(&handlers[0], answer)], None, Some(w.exit), span)
     }
 
@@ -1737,6 +1767,17 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
+                if !self.cxr().env.is_std && &*self.show(t) == "GeneratorExit" {
+                    self.diag(
+                        Diag::error(
+                            te.span,
+                            "a generator that is left half way runs only its `finally` blocks",
+                            "generator yang ditinggalkan di tengah jalan hanya menjalankan blok `finally`-nya",
+                        )
+                        .help("write `finally` instead of this `except`", "tulis `finally` sebagai ganti `except` ini"),
+                    );
+                    continue;
+                }
                 types.push(t);
             }
             if h.types.is_empty() {
@@ -1785,9 +1826,6 @@ impl<'a> Checker<'a> {
             let end = std::mem::take(self.flow());
             after = after.join(end);
             if !fresh.is_empty() {
-                if !self.cxr().env.is_std {
-                    self.check_except(&types, &checked, h.span);
-                }
                 parts.push((types, v, b));
             }
         }
@@ -1936,8 +1974,7 @@ impl<'a> Checker<'a> {
                 self.need(Op::Repr, kt, span);
                 let gone = builtin(Builtin::DictRemove, vec![o, key.clone()], BOOL, span);
                 let text = TExpr::new(TK::Repr(TExpr { ty: kt, ..key }.boxed()), STR, span);
-                let msg = TExpr::new(TK::Concat(vec![str_lit("key not found: ", span), text]), STR, span);
-                let panic = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+                let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Key, text.boxed()), NEVER, span)), span);
                 out.push(st(TS::If(not(gone), vec![panic], vec![]), span));
                 out
             }
@@ -1964,18 +2001,12 @@ impl<'a> Checker<'a> {
         let text = match msg {
             Some(m) => {
                 let x = self.value(m, None);
-                let x = self.to_str(x);
-                let mut parts = vec![str_lit("assertion failed: ", span)];
-                match x.kind {
-                    TK::Concat(ps) => parts.extend(ps),
-                    _ => parts.push(x),
-                }
-                TExpr::new(TK::Concat(parts), STR, span)
+                self.to_str(x)
             }
-            None => str_lit("assertion failed", span),
+            None => str_lit("", span),
         };
         self.cx().flow = c.yes;
-        let panic = st(TS::Expr(builtin(Builtin::Panic, vec![text], NEVER, span)), span);
+        let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text.boxed()), NEVER, span)), span);
         vec![st(TS::If(not(c.expr), vec![panic], vec![]), span)]
     }
 
@@ -2006,7 +2037,8 @@ impl<'a> Checker<'a> {
             if def.export {
                 self.check_export(f);
             }
-            if used.contains(&f) {
+            // Methods written for `@dataclass` need not work for fields that nobody compares.
+            if used.contains(&f) || def.span == def.name.span {
                 continue;
             }
             if !self.is_annotated(f) {
@@ -2079,7 +2111,7 @@ impl<'a> Checker<'a> {
                 || self.d.lookup(module, &name).is_some()
                 || is_basic_type(&name)
                 || &*name == "super"
-                || self.d.types.iter().any(|t| t.variants.iter().any(|v| v.name.name == name));
+                || self.d.types.iter().any(|t| t.variants.iter().any(|v| v.is_named(&name)));
             if fine {
                 continue;
             }
@@ -2106,6 +2138,10 @@ fn type_names(te: &ast::TypeExpr, out: &mut HashSet<Name>) {
             ret.iter().for_each(|t| type_names(t, out));
         }
     }
+}
+
+fn is_ignored(target: &Expr) -> bool {
+    matches!(&target.kind, ExprKind::Name(n) if &**n == "_")
 }
 
 /// The parts of the `try` that the parser makes of `with`, see `with_stmt` there.

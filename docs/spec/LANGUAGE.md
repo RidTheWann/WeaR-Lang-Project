@@ -101,11 +101,22 @@ ordinary functions, not keywords.
 Aliases in annotations: `string` `teks` = `str`; `bulat` = `int`; `desimal` = `float`; `logika` = `bool`; `daftar` =
 `list`; `kamus` = `dict`; `himpunan` = `set`; `i64`, `f64`, `byte`, `void`/`none` as a return type.
 
-`tuple[int, ...]` leaves the number of elements to the caller, like a missing annotation. `x: dict[K, V] = defaultdict(...)` and `= Counter(...)` keep the special dict.
-`T | None`, `None | T` and `Optional[T]` are `T?`. A union of classes, `Circle | Square` or `Union[Circle, Square]`, is a hidden common base class of them: it has the
-methods and fields that all of them have, `isinstance` and `match` tell them apart, and after a test for all but one it is that one. A parameter or result with another
-union (`x: int | str`) counts as not annotated. A type may stand in quotes: `next: "Node?"`. `Expr = Union[Num, Add]`, `Grid = list[list[int]]` and `UserId = NewType("UserId", int)` name types.
-`Callable[[A, B], R]` is `fn(A, B) -> R`. A parameter, result, variable or field annotated `Any`, `object`, `Callable`, `Callable[..., R]`, `Sequence[T]`, `Mapping[K, V]` and the like counts as not annotated.
+`tuple[T, ...]` is a tuple of any length whose elements have one type; `tuple(xs)` makes one, and where it is expected `(1, 2)` is one too. It has an index, slices, `+`, `*`, an
+order and a hash. `x: dict[K, V] = defaultdict(...)` and `= Counter(...)` keep the special dict.
+`T | None`, `None | T` and `Optional[T]` are `T?`. A type may stand in quotes: `next: "Node?"`. `Callable[[A, B], R]` is `fn(A, B) -> R`.
+
+A union of classes, `Circle | Square` or `Union[Circle, Square]`, is a hidden common base class of them: it has the methods and fields that all of them have, `isinstance` and `match` tell them
+apart, and after a test for all but one it is that one. `[Circle(1), Square(2)]` has elements of such a type.
+
+Annotations of Python that WeaR has no type for are comments where the type can be found out: `Any`, `object`, `Callable`, `Callable[..., R]` and unions like `int | str` for a parameter, a
+result, a field or a variable with a value; a parameter also takes `Iterable[T]`, `Sequence[T]`, `Mapping[K, V]`, `type[C]` and the other names of `collections.abc`, whose methods are then
+looked for in the type of the argument. All uses of a field or variable must agree on one type; for several, define an enum with one variant per type.
+`T = TypeVar("T")` makes `T` a type parameter of the classes with `Generic[T]` or a base such as `Box[T]`; elsewhere it says nothing. `Literal["r", "w"]` is `str`, `Annotated[T, ...]` is `T`,
+`NewType("Id", int)` is `int`, `Self` the type that the method returns, `X: Final = 3` declares `X`. `Row = dict[str, int]` at the top level is an alias, like `type Row = dict[str, int]`.
+`@overload` headers and `if TYPE_CHECKING:` are read as Python means them, and `cast(T, x)` is `x`.
+
+A class name is a value: a function that makes an object. `{"dog": Dog, "cat": Cat}` holds functions that return the common base class, and so does `dict[str, type[Animal]]`; they all need
+constructors with the same parameters.
 
 Dict keys and set elements must be hashable: int kinds, float, bool, str, enums, and tuples/structs of
 hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects of a class without `__eq__` are hashed by identity.
@@ -202,7 +213,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `a ?? b`: `a` if it is not none, else `b`. `a?.b`, `a?.m(x)`: none if `a` is none. `a!`: value or panic.
 * `not x` and `!x` are the same; postfix `!` is unwrap, when it directly follows an operand on the same line and is not followed by `=`.
 * Indexing: negative indices count from the end; out of range panics. `s[i]` is a one-character `str`. Slices
-  `x[a:b:c]` on str and list as in Python (copies). `xs[a:b] = ys` is not supported.
+  `x[a:b:c]` on str and list as in Python (copies). `xs[a:b] = ys` and `del xs[a:b]` change the list, also with a step.
 * A tuple `(A, B)` has a fixed length, so an index and the bounds of a slice must be literal numbers: `p[0]`, `p[1:]`. When all elements have one type, `t[i]`, `t[a:b]`, `t + (x,)`,
   `t * n`, `()` and `for x in t` also work with a length that is known only when the program runs (`tuple[T, ...]`).
 * `a @ b` is `a.__matmul__(b)`.
@@ -260,15 +271,15 @@ when the narrowing no longer holds.
 
 ## 5. Statements
 
-`if/elif/else`, `while`, `for x in it`, `break`, `continue`, `pass`, `return`, `del d[k]` / `del xs[i]`, `assert c, "msg"` (panics
-`assertion failed: msg`, kept in release builds).
+`if/elif/else`, `while`, `for x in it`, `break`, `continue`, `pass`, `return`, `del d[k]` / `del xs[i]` / `del xs[a:b]`, `assert c, "msg"` (stops with
+`assertion failed: msg`, kept in release builds; see section 7).
 
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
 object that has a method `close`, and with Python's protocol: `__enter__(self)` gives the value for `as`; `__exit__(self, kind, error, trace)` runs at the
 end. If the block raised an error, `error` is that error, `kind` its class (`kind is ValueError`, `issubclass(kind, LookupError)`, `kind.__name__`; as a plain
 value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block. The variables
 assigned in the block may then have no value; if every `return` in `__exit__` gives `False` or nothing, they do. Several items are separated by commas and may stand in brackets; `as` also takes `(a, b)` and `self.x`.
-`@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic does not run `__exit__`.
+`@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic (section 7) does not run `__exit__`.
 `nonlocal x` is accepted for the sake of Python programs and does nothing:
 closures share the variables of the surrounding function anyway. A local function may call one that is defined after it, provided that no
 statement between the two uses a function of that block.
@@ -405,7 +416,8 @@ enum Shape:
   `_replace`, `_asdict` (if the fields have one type) and `_fields`. `Point = namedtuple("Point", "x y")` makes the same; the types come from the first use.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
 * Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing,
-  except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class must name the protocol as its base to be accepted where it is asked for.
+  except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class of the same file that has all methods of the protocol
+  gets it as its base if it has no other one. A parameter with a protocol as its type accepts every class with these methods.
 
 ### 6.1 Decorators
 
@@ -434,10 +446,11 @@ The names below need no import; importing them as in Python is fine.
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
   NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `IOError`, and `next(it)` raises `StopIteration`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
-* **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
-  assert, integer overflow in debug builds. They print `panic: text` and `  at file.wr:12`, exit with status 101 and cannot be caught.
-  An `except KeyError`, `IndexError` or `ZeroDivisionError` that waits for a panic, because no code raises the error, gets a warning; use
-  `k in d`, `d.get(k)` or a test of the length or the divisor.
+* A wrong index, a missing key, an integer division by zero and a failed `assert` raise `IndexError`, `KeyError`, `ZeroDivisionError` and `AssertionError` in code that runs inside a `try`
+  (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
+  same mistake is a panic.
+* **Panics** are programming errors that nobody catches: these four, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
+  They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
 
 ## 8. Modules
 

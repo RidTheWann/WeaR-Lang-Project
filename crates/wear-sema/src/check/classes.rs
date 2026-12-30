@@ -235,7 +235,7 @@ impl<'a> Checker<'a> {
     /// Runs `f` with names looked up at the top level of a module.
     pub fn in_module<R>(&mut self, module: ModId, generics: Vec<(Name, Ty)>, f: impl FnOnce(&mut Self) -> R) -> R {
         let is_std = self.is_std_mod(module);
-        let ret = Ret { ty: UNIT, inferred: false, first: None, gen: None };
+        let ret = Ret { ty: UNIT, inferred: false, first: None, ended: None, gen: None };
         let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
         let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
@@ -672,8 +672,10 @@ impl<'a> Checker<'a> {
         // Annotated parameters must agree.
         let env = self.owner_generics(f, owner);
         let (module, def) = (self.d.func(f).module, self.d.func(f).def);
+        // The `__eq__` of a data class tests the class of the other object first.
+        let any = def.span == def.name.span && &*def.name.name == "__eq__";
         for (p, want) in def.params[1..].iter().zip(&params) {
-            if let Some(te) = &p.ty {
+            if let Some(te) = p.ty.as_ref().filter(|_| !any) {
                 let t = self.lower_type_in(te, module, &env);
                 if !self.t.unify(t, *want) {
                     let (t, w) = (self.show(t), self.show(*want));

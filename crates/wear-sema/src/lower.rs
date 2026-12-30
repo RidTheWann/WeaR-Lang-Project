@@ -3,6 +3,7 @@
 
 use crate::check::{Checker, InstKey, InstKind, LamState, Op, VarInfo};
 use crate::decls::{ExtId, GlobId, TypeKind};
+use crate::raising::{self, Kinds, Raising};
 use crate::scan::{self, Name};
 use crate::tir::*;
 use crate::ty::*;
@@ -41,6 +42,8 @@ struct FnState {
     locals: Vec<Local>,
     map: HashMap<VarId, LocalId>,
     captures: Vec<LocalId>,
+    /// What stops the program elsewhere but raises an error at this place.
+    raises: Kinds,
 }
 
 /// The checked instance whose code is being translated.
@@ -87,6 +90,7 @@ pub struct Lower<'c, 'a> {
     changes: HashSet<InstId>,
     src: Source<'a>,
     fns: Vec<FnState>,
+    raising: Raising,
 }
 
 const INT_T: TypeId = TypeTable::INT;
@@ -161,6 +165,16 @@ fn is_simple(e: &Expr) -> bool {
     }
 }
 
+/// Reading it again, with nothing done in between, gives the same and costs next to nothing.
+fn is_path(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Local(_) | ExprKind::Global(_) => true,
+        ExprKind::Field(a, _) | ExprKind::TupleField(a, _) | ExprKind::Downcast(a) | ExprKind::Unwrap { expr: a, checked: false } => is_path(a),
+        ExprKind::Index { list, index, .. } => is_path(list) && is_simple(index),
+        _ => false,
+    }
+}
+
 /// Evaluating the expression can do something that is visible elsewhere. Panics do not count.
 fn runs_code(e: &TExpr) -> bool {
     let mut found = matches!(
@@ -198,6 +212,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         let lams = uses::take_lambdas(c);
         let changes = uses::self_changes(c, &lams);
+        let raising = raising::analyse(c, &lams, &canon);
         Lower {
             c,
             types: TypeTable::new(),
@@ -230,6 +245,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             changes,
             src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::new() },
             fns: vec![],
+            raising,
         }
     }
 
@@ -498,7 +514,8 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
         }
         self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::new() };
-        self.function(f, None, &body.params, &body.stmts);
+        let raises = self.raising.of(i);
+        self.function(f, None, raises, &body.params, &body.stmts);
     }
 
     /// Closures of instances that were created during lowering.
@@ -514,10 +531,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
     }
 
-    fn function(&mut self, f: FuncId, lam: Option<LamId>, params: &[VarId], body: &TBlock) {
+    fn function(&mut self, f: FuncId, lam: Option<LamId>, raises: Kinds, params: &[VarId], body: &TBlock) {
         let uses = self.src.uses.clone();
         let span = self.funcs[f.0 as usize].span;
-        self.fns.push(FnState { lam, locals: vec![], map: HashMap::new(), captures: vec![] });
+        self.fns.push(FnState { lam, locals: vec![], map: HashMap::new(), captures: vec![], raises });
         for v in params {
             let l = self.local(*v, false);
             self.f().map.insert(*v, l);
@@ -725,7 +742,14 @@ impl<'c, 'a> Lower<'c, 'a> {
             TS::Assign(p, x) => {
                 let mut pre = vec![];
                 let mut post = vec![];
-                let place = self.place(p, &mut pre, &mut post);
+                let place = match &p.kind {
+                    // A new key is added.
+                    TK::DictIndex(d, k) => {
+                        let (d, k) = (self.expr(d), self.expr(k));
+                        ex(ExprKind::DictIndex(Box::new(d), Box::new(k)), self.ty(p.ty), p.span)
+                    }
+                    _ => self.place(p, &mut pre, &mut post),
+                };
                 let value = if matches!(x.kind, TK::Zero) {
                     match self.zero(place.ty, span) {
                         Some(z) => z,
@@ -745,6 +769,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let (mut pre, mut post) = (vec![], vec![]);
                 let place = self.place(p, &mut pre, &mut post);
                 let value = self.expr(x);
+                let value = self.divisor(*op, value, false, span);
                 pre.push(st(StmtKind::OpAssign(place, *op, value), span));
                 self.wrap(pre, post, span, out);
             }
@@ -818,7 +843,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                 self.peeled(e, span, out, StmtKind::Raise);
             }
             TS::Try { body, catches, finally } => {
+                let around = self.f().raises;
+                self.f().raises |= raising::caught(self.c, catches, finally.is_some());
                 let body = self.block(body);
+                self.f().raises = around;
+                if finally.is_some() {
+                    self.f().raises |= raising::caught(self.c, &[], true);
+                }
                 let mut cs = vec![];
                 for c in catches {
                     let class = self.ty(c.class);
@@ -833,6 +864,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.stmts(&c.body, &mut ss);
                     cs.push(Catch { class, var, body: ss });
                 }
+                self.f().raises = around;
                 let finally = finally.as_ref().map(|b| self.block(b)).filter(|b| !b.is_empty());
                 if cs.is_empty() && finally.is_none() {
                     self.scoped(body, span, out);
@@ -886,8 +918,32 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let g = self.global(*g);
                 ex(ExprKind::Global(g), ty, span)
             }
+            TK::Index(..) | TK::DictIndex(..) => self.element(e, pre),
             _ => self.expr(e),
         }
+    }
+
+    /// `xs[i]` or `d[k]`. Tests whether it exists go to `out`.
+    fn element(&mut self, e: &TExpr, out: &mut Block) -> Expr {
+        let (ty, span) = (self.ty(e.ty), e.span);
+        let kind = match &e.kind {
+            TK::Index(xs, i, unchecked) => {
+                let xs = self.element(xs, out);
+                let (mut xs, mut i) = (xs, self.expr(i));
+                if !unchecked {
+                    (xs, i) = self.in_range(xs, i, Builtin::ListLen, "list index out of range", span, out);
+                }
+                ExprKind::Index { list: Box::new(xs), index: Box::new(i), unchecked: *unchecked }
+            }
+            TK::DictIndex(d, k) => {
+                let d = self.element(d, out);
+                let k = self.expr(k);
+                let (d, k) = self.has_key(d, k, span, out);
+                ExprKind::DictIndex(Box::new(d), Box::new(k))
+            }
+            _ => return self.expr(e),
+        };
+        ex(kind, ty, span)
     }
 
     /// Runs an expression whose value nobody wants.
@@ -1041,7 +1097,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
             }
             TK::Binary(op, a, b) => {
+                let ints = matches!(&a.kind, TK::Cast(x) if !matches!(self.c.t.get(x.ty), TyK::Float(_)));
                 let (a, b) = (self.expr(a), self.expr(b));
+                let b = self.divisor(*op, b, ints, span);
                 ExprKind::Binary(*op, Box::new(a), Box::new(b))
             }
             TK::And(a, b) | TK::Or(a, b) => {
@@ -1206,10 +1264,25 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             TK::EnumTag(o) => ExprKind::EnumTag(Box::new(self.expr(o))),
             TK::EnumField(o, v, i) => ExprKind::EnumField(Box::new(self.expr(o)), *v, *i),
-            TK::Index(xs, i, unchecked) => {
-                ExprKind::Index { list: Box::new(self.expr(xs)), index: Box::new(self.expr(i)), unchecked: *unchecked }
+            TK::Index(..) | TK::DictIndex(..) => {
+                let mut ss = vec![];
+                let x = self.element(e, &mut ss);
+                return self.with(ss, x);
             }
-            TK::DictIndex(d, k) => ExprKind::DictIndex(Box::new(self.expr(d)), Box::new(self.expr(k))),
+            TK::Stop(kind, text) => {
+                let x = self.expr(text);
+                if self.f().raises & kind.bit() != 0 {
+                    return self.raise(*kind, x, span);
+                }
+                let before = match (kind, &x.kind) {
+                    (Stop::Key, _) => "key not found: ",
+                    (Stop::Assert, ExprKind::Str(s)) if s.is_empty() => "assertion failed",
+                    (Stop::Assert, _) => "assertion failed: ",
+                    _ => "",
+                };
+                let all = concat(vec![self::text(before, span), x], span);
+                ExprKind::Builtin(Builtin::Panic, vec![all])
+            }
             TK::ToStr(a) => {
                 let x = self.expr(a);
                 return self.text_of(Op::Str, x, a.ty);
@@ -1305,6 +1378,101 @@ impl<'c, 'a> Lower<'c, 'a> {
         ex(kind, ty, span)
     }
 
+    // -------------------------------------------------- errors to be caught
+
+    fn raise(&mut self, kind: Stop, text: Expr, span: Span) -> Expr {
+        let f = self.func(self.c.raisers[kind as usize]);
+        ex(ExprKind::Call(f, vec![text]), UNIT_T, span)
+    }
+
+    /// Both operands evaluated in this order, so that they can be used twice.
+    fn hold_both(&mut self, a: Expr, b: Expr, out: &mut Block) -> (Expr, Expr) {
+        let a = if is_simple(&b) {
+            if is_path(&a) { a } else { self.hold(a, "xs", out) }
+        } else {
+            let (ty, span) = (a.ty, a.span);
+            let l = self.new_local("xs", ty);
+            out.push(st(StmtKind::Let(l, Some(a)), span));
+            ex(ExprKind::Local(l), ty, span)
+        };
+        (a, self.hold(b, "i", out))
+    }
+
+    fn in_range(&mut self, xs: Expr, i: Expr, len: Builtin, message: &str, span: Span, out: &mut Block) -> (Expr, Expr) {
+        if self.f().raises & Stop::Index.bit() == 0 {
+            return (xs, i);
+        }
+        let (xs, i) = self.hold_both(xs, i, out);
+        let len = bi(len, vec![xs.clone()], INT_T, span);
+        let less = |a: Expr, b: Expr| ex(ExprKind::Binary(BinOp::Lt, Box::new(a), Box::new(b)), BOOL_T, span);
+        let inside = less(i.clone(), len.clone());
+        let ok = match i.kind {
+            ExprKind::Int(n) if n >= 0 => inside,
+            _ => {
+                let least = ex(ExprKind::Unary(UnOp::Neg, Box::new(len)), INT_T, span);
+                let ge = ex(ExprKind::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(least)), BOOL_T, span);
+                ex(ExprKind::And(Box::new(inside), Box::new(ge)), BOOL_T, span)
+            }
+        };
+        let raise = self.raise(Stop::Index, text(message, span), span);
+        out.push(st(StmtKind::If(not(ok), vec![st(StmtKind::Expr(raise), span)], vec![]), span));
+        (xs, i)
+    }
+
+    fn not_empty(&mut self, xs: Expr, span: Span) -> Expr {
+        if self.f().raises & Stop::Index.bit() == 0 {
+            return xs;
+        }
+        let mut ss = vec![];
+        let xs = self.hold(xs, "xs", &mut ss);
+        let len = bi(Builtin::ListLen, vec![xs.clone()], INT_T, span);
+        let zero = ex(ExprKind::Int(0), INT_T, span);
+        let empty = ex(ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(zero)), BOOL_T, span);
+        let raise = self.raise(Stop::Index, text("pop from empty list", span), span);
+        ss.push(st(StmtKind::If(empty, vec![st(StmtKind::Expr(raise), span)], vec![]), span));
+        self.with(ss, xs)
+    }
+
+    fn has_key(&mut self, d: Expr, k: Expr, span: Span, out: &mut Block) -> (Expr, Expr) {
+        let Some(kt) = self.checker_type(k.ty).filter(|_| self.f().raises & Stop::Key.bit() != 0) else { return (d, k) };
+        let (d, k) = self.hold_both(d, k, out);
+        let has = bi(Builtin::DictHas, vec![d.clone(), k.clone()], BOOL_T, span);
+        let shown = self.text_of(Op::Repr, k.clone(), kt);
+        let raise = self.raise(Stop::Key, shown, span);
+        out.push(st(StmtKind::If(not(has), vec![st(StmtKind::Expr(raise), span)], vec![]), span));
+        (d, k)
+    }
+
+    /// The right operand of a division. `ints`: the operands were whole numbers.
+    fn divisor(&mut self, op: BinOp, b: Expr, ints: bool, span: Span) -> Expr {
+        let float = matches!(self.types.get(b.ty), Type::Float(_));
+        let message = match op {
+            BinOp::Div if ints => "division by zero",
+            BinOp::Div => "float division by zero",
+            BinOp::FloorDiv if float => "float floor division by zero",
+            BinOp::FloorDiv => "integer division or modulo by zero",
+            BinOp::Mod if float => "float modulo by zero",
+            BinOp::Mod => "integer modulo by zero",
+            _ => return b,
+        };
+        let known = match b.kind {
+            ExprKind::Int(n) => n != 0,
+            ExprKind::Float(x) => x != 0.0,
+            _ => false,
+        };
+        if known || self.f().raises & Stop::Zero.bit() == 0 {
+            return b;
+        }
+        let mut ss = vec![];
+        let b = self.hold(b, "by", &mut ss);
+        let zero = ex(if float { ExprKind::Float(0.0) } else { ExprKind::Int(0) }, b.ty, span);
+        let test = ex(ExprKind::Binary(BinOp::Eq, Box::new(b.clone()), Box::new(zero)), BOOL_T, span);
+        let raise = self.raise(Stop::Zero, text(message, span), span);
+        ss.push(st(StmtKind::If(test, vec![st(StmtKind::Expr(raise), span)], vec![]), span));
+        // A block even around a simple value: the test runs after the left operand.
+        self.with(ss, b)
+    }
+
     fn call(&mut self, i: InstId, args: &[TExpr], ty: TypeId, span: Span) -> Expr {
         let f = self.func(i);
         let i = self.canon.get(i.ix()).copied().unwrap_or(i);
@@ -1353,7 +1521,27 @@ impl<'c, 'a> Lower<'c, 'a> {
         if b == Builtin::StrConcat {
             return concat(args, span);
         }
-        ex(ExprKind::Builtin(b, args), ty, span)
+        let mut args = args;
+        let mut ss = vec![];
+        match (b, args.len()) {
+            (Builtin::StrIndex | Builtin::ListRemoveAt, 2) => {
+                let i = args.pop().expect("two arguments");
+                let xs = args.pop().expect("two arguments");
+                let (len, message) = match b {
+                    Builtin::StrIndex => (Builtin::StrLen, "string index out of range"),
+                    _ => (Builtin::ListLen, "pop index out of range"),
+                };
+                let (xs, i) = self.in_range(xs, i, len, message, span, &mut ss);
+                args = vec![xs, i];
+            }
+            (Builtin::ListPop, 1) => {
+                let xs = args.pop().expect("one argument");
+                args = vec![self.not_empty(xs, span)];
+            }
+            _ => {}
+        }
+        let r = ex(ExprKind::Builtin(b, args), ty, span);
+        self.with(ss, r)
     }
 
     fn closure(&mut self, l: LamId, ty: TypeId, span: Span) -> Expr {
@@ -1384,7 +1572,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
                 self.src.lam_funcs.insert(l, f);
                 match self.lams.get(&l).cloned() {
-                    Some(b) => self.function(f, Some(l), &params, &b),
+                    Some(b) => self.function(f, Some(l), self.raising.any, &params, &b),
                     None => self.bug(span, "a closure without a body"),
                 }
                 f
@@ -1531,7 +1719,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             return f;
         }
         let locals = std::mem::take(&mut self.funcs[f.0 as usize].locals);
-        self.fns.push(FnState { lam: None, locals, map: HashMap::new(), captures: vec![] });
+        self.fns.push(FnState { lam: None, locals, map: HashMap::new(), captures: vec![], raises: 0 });
         let a = ex(ExprKind::Local(LocalId(0)), ty, span);
         let b = ex(ExprKind::Local(LocalId(1)), ty, span);
         let body = match s {

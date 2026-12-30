@@ -1,5 +1,6 @@
 //! Operators.
 
+use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::*;
 use wear_ir::{BinOp as Op2, Builtin, FloatKind, IntKind, UnOp};
@@ -20,6 +21,12 @@ pub(super) fn op_name(op: BinOp) -> (&'static str, &'static str, &'static str) {
         BinOp::Shl => ("<<", "__lshift__", "__rlshift__"),
         BinOp::Shr => (">>", "__rshift__", "__rrshift__"),
     }
+}
+
+/// `d.keys()`, `d.items()`
+pub(super) fn is_view(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { callee, args } if args.is_empty()
+        && matches!(&callee.kind, ExprKind::Attr { name, optional: false, .. } if matches!(&*name.name, "keys" | "items")))
 }
 
 pub fn machine_op(op: BinOp) -> Option<Op2> {
@@ -65,7 +72,7 @@ impl<'a> Checker<'a> {
     /// A member of `class Level(IntEnum)` can stand where a number is needed.
     pub(super) fn is_plain_enum(&mut self, ty: Ty) -> bool {
         // `kind` would fix the type of a literal.
-        matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Enum) && self.find_method(ty, "__plain__", Some(0)).is_some()
+        matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.ty(d).kind != TypeKind::Class) && self.find_method(ty, "__plain__", Some(0)).is_some()
     }
 
     pub(super) fn plain_value(&mut self, x: TExpr) -> TExpr {
@@ -299,6 +306,15 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         let (sign, method, reflected) = op_name(op);
+        let own = [(a.ty, method), (b.ty, reflected)].iter().any(|(t, m)| self.find_method(*t, m, Some(1)).is_some());
+        let (a, b) = if own && !matches!(ka, TyK::Tuple(_)) {
+            (a, b)
+        } else {
+            match self.tuple_binary(op, a, b, span) {
+                Ok(x) => return x,
+                Err(x) => x,
+            }
+        };
         if matches!(ka, TyK::Nom(..) | TyK::Set(_) | TyK::Dict(..)) && self.find_method(a.ty, method, Some(1)).is_some() {
             // `2 * v`-like calls on the right operand only when the left one cannot do it.
             if self.accepts(a.ty, method, &b) || !self.accepts(b.ty, reflected, &a) {
@@ -347,12 +363,11 @@ impl<'a> Checker<'a> {
         let module = decl.module;
         let env = self.owner_generics(f, owner);
         let want = self.lower_type_in(&te, module, &env);
-        let before = self.snapshot();
-        let (n, m) = (self.cxr().diags.len(), self.cxr().vars.len());
+        // `__from__` of the parameter may call functions that nobody has called before.
+        let (start, n) = (self.snapshot(), self.cxr().diags.len());
         let ok = self.try_coerce(arg.clone(), want).is_ok();
-        self.rollback(&before);
+        self.rollback(&start);
         self.cx().diags.truncate(n);
-        self.cx().vars.truncate(m);
         ok
     }
 
@@ -541,6 +556,7 @@ impl<'a> Checker<'a> {
             // `level == Level.Low` and `level == Low` alike.
             let hint = (!x.is_literal_int()).then_some(x.ty);
             let y = self.value(b, hint);
+            let (x, y) = if is_view(a) || is_view(b) { self.views(a, x, b, y, Some(*op)) } else { (x, y) };
             return self.cmp_typed(*op, x, y, span);
         }
         // `a < b < c`: every operand is evaluated once, and `c` only if `a < b`.
@@ -576,6 +592,30 @@ impl<'a> Checker<'a> {
             out = Some(block(ss, t));
         }
         block(vec![st], out.unwrap_or(TExpr::error(span)))
+    }
+
+    /// `d.keys()` and `d.items()` are lists, but Python calculates with them and compares them as sets.
+    pub fn views(&mut self, a: &Expr, x: TExpr, b: &Expr, y: TExpr, compare: Option<CmpOp>) -> (TExpr, TExpr) {
+        let is = |s: &mut Self, e: &Expr, v: &TExpr| {
+            let own = matches!(v.kind, TK::Call(i, _) | TK::CallMethod(i, _) if !s.is_std_inst(&s.insts[i.ix()]));
+            is_view(e) && !own && matches!(s.kind(v.ty), TyK::List(_))
+        };
+        let (va, vb) = (is(self, a, &x), is(self, b, &y));
+        if !va && !vb {
+            return (x, y);
+        }
+        // Values that cannot stand in a set may be compared.
+        let items = |e: &Expr| matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "items"));
+        let f = if matches!(compare, Some(CmpOp::Eq | CmpOp::Ne)) && va && vb && items(a) && items(b) { "__item_dict" } else { "__key_set" };
+        let mut turn = |v: TExpr, view: bool| {
+            if !(view || compare.is_none() && matches!(self.kind(v.ty), TyK::List(_) | TyK::Dict(..))) {
+                return v;
+            }
+            let Some(f) = self.prelude_fn(f) else { return v };
+            let span = v.span;
+            self.call_fn(f, None, None, &[], vec![CallArg { name: None, value: Av::T(v) }], None, span)
+        };
+        (turn(x, va), turn(y, vb))
     }
 
     /// Compares two values.
@@ -640,21 +680,25 @@ impl<'a> Checker<'a> {
             let (a, b) = (self.plain_value(a), self.plain_value(b));
             return self.cmp_typed(op, a, b, span);
         }
-        // `point == (3, 4)` where `class Point(NamedTuple)`
-        let is_tuple = |k: &TyK| matches!(k, TyK::Tuple(_));
-        if is_tuple(&kb) && self.find_method(a.ty, "__tuple__", Some(0)).is_some() {
-            let a = self.method_call_typed(a, "__tuple__", vec![], span);
+        // `edge == (1, "a")` where `class Edge(NamedTuple)`
+        if self.is_named_tuple(a.ty) != self.is_named_tuple(b.ty) && (matches!(ka, TyK::Tuple(_)) || matches!(kb, TyK::Tuple(_))) {
+            let (a, b) = (self.plain_tuple(a), self.plain_tuple(b));
             return self.cmp_typed(op, a, b, span);
-        }
-        if is_tuple(&ka) && self.find_method(b.ty, "__tuple__", Some(0)).is_some() {
-            let mut out = vec![];
-            let a = self.hold(a, &mut out);
-            let b = self.method_call_typed(b, "__tuple__", vec![], span);
-            let r = self.cmp_typed(op, a, b, span);
-            return block(out, r);
         }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
+        // `a > b` is `b < a` and `a != b` is `not a == b`, unless the class says it itself.
+        let own = match op {
+            CmpOp::Gt => "__gt__",
+            CmpOp::Ge => "__ge__",
+            CmpOp::Le => "__le__",
+            CmpOp::Ne => "__ne__",
+            _ => "",
+        };
+        if matches!(ka, TyK::Nom(..)) && !own.is_empty() && self.find_method(a.ty, own, Some(1)).is_some() {
+            let r = self.method_call_typed(a, own, vec![b], span);
+            return self.coerce(r, BOOL, &Why::Value);
+        }
         if let TyK::Nom(..) = ka {
             let method = if equality { "__eq__" } else { "__lt__" };
             if matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::Lt) && self.t.zonk(a.ty) != self.t.zonk(b.ty) {
@@ -868,6 +912,7 @@ impl<'a> Checker<'a> {
             }
         }
         let c = self.value(b, None);
+        let c = if self.find_method(c.ty, "__contains__", Some(1)).is_some() { c } else { self.plain_tuple(c) };
         match self.kind(c.ty) {
             TyK::Error => TExpr::error(span),
             TyK::Str => {

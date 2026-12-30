@@ -66,6 +66,10 @@ class StopIteration(Error):
 class RuntimeError(Error):
     pass
 
+# What `__exit__` gets when a generator with a `with` around its `yield` is left half way.
+class GeneratorExit(Error):
+    pass
+
 class NotImplementedError(RuntimeError):
     pass
 
@@ -238,6 +242,10 @@ def __greatest[T](xs: iter[T], key) -> T:
     if best is none:
         raise ValueError("max() of an empty generator")
     return best
+
+# The values of the members of an `IntEnum` or `StrEnum`.
+def __plain_items(xs):
+    return [x.__plain__() for x in xs]
 
 def sum(xs):
     if xs is list:
@@ -433,11 +441,11 @@ def __zip(a, b):
     for x, y in zip(a, b):
         yield (x, y)
 
-# `zip(*rows)`: the length of the rows is not known to the compiler, so the columns are lists.
+# `zip(*rows)`
 def __columns(rows):
     lists = [list(r) for r in rows]
     n = min([len(r) for r in lists]) if len(lists) > 0 else 0
-    return [[r[i] for r in lists] for i in range(n)]
+    return [__Tuple([r[i] for r in lists]) for i in range(n)]
 
 def zip(a, b, c):
     if a is iter:
@@ -526,6 +534,12 @@ def __first(xs, n: int):
             break
     return out
 
+# What stops the program raises these errors where a `try` catches them.
+def __raise_key(text: str): raise KeyError(text)
+def __raise_index(text: str): raise IndexError(text)
+def __raise_zero(text: str): raise ZeroDivisionError(text)
+def __raise_assert(text: str): raise AssertionError(text)
+
 def next(it):
     if it is iter:
         for x in it:
@@ -582,7 +596,154 @@ struct __Tuple[T]:
     def index(self, x: T) -> int: return self._items.index(x)
     def count(self, x: T) -> int: return self._items.count(x)
 
-def tuple(xs): return __Tuple(list(xs))
+def tuple(xs):
+    if xs is tuple:
+        return xs
+    elif __has_method(xs, "__tuple__"):
+        return xs.__tuple__()
+    else:
+        return __Tuple(list(xs))
+
+# `s.union(*sets)`: the sets may be anything that can be iterated.
+def __union_all(s, sets):
+    out = set(s)
+    for x in sets:
+        out.update(set(x))
+    return out
+
+def __intersection_all(s, sets):
+    var out = set(s)
+    for x in sets:
+        out = out.intersection(set(x))
+    return out
+
+def __difference_all(s, sets):
+    out = set(s)
+    for x in sets:
+        out.difference_update(set(x))
+    return out
+
+def __update_all(s, sets):
+    for x in sets:
+        s.update(set(x))
+
+# `set.union(*sets)` and `set.intersection(*sets)`
+def __union_of(sets):
+    if len(sets) == 0:
+        raise TypeError("set.union() needs an argument")
+    out = set(sets[0])
+    for s in sets:
+        out.update(s)
+    return out
+
+def __intersection_of(sets):
+    if len(sets) == 0:
+        raise TypeError("set.intersection() needs an argument")
+    var out = set(sets[0])
+    for s in sets:
+        out = out.intersection(s)
+    return out
+
+# A set that never changes, so it can be an element of a set and a key.
+struct frozenset[T]:
+    _items: set[T]
+
+    def __init__(self, xs):
+        self._items = set(xs)
+
+    def __init__(self):
+        self._items = set()
+
+    @static
+    def __from__(xs) -> frozenset[T]:
+        items: set[T] = set(xs)
+        return frozenset(items)
+
+    def __len__(self) -> int: return len(self._items)
+    def __contains__(self, x: T) -> bool: return x in self._items
+    def __iter__(self): return iter(self._items)
+    def __eq__(self, o: frozenset[T]) -> bool: return self._items == o._items
+    def __lt__(self, o: frozenset[T]) -> bool: return self._items < o._items
+    def __le__(self, o: frozenset[T]) -> bool: return self._items <= o._items
+    def __hash__(self) -> int:
+        var h = __set_len(self._items)
+        for x in self._items:
+            h += hash(x) & 0xffffffff
+        return h
+    def __repr__(self) -> str:
+        return "frozenset(" + (repr(self._items) if len(self._items) > 0 else "") + ")"
+    def __or__(self, o: frozenset[T]) -> frozenset[T]: return frozenset(self._items | o._items)
+    def __and__(self, o: frozenset[T]) -> frozenset[T]: return frozenset(self._items & o._items)
+    def __sub__(self, o: frozenset[T]) -> frozenset[T]: return frozenset(self._items - o._items)
+    def __xor__(self, o: frozenset[T]) -> frozenset[T]: return frozenset(self._items ^ o._items)
+    def union(self, o: frozenset[T]) -> frozenset[T]: return self | o
+    def intersection(self, o: frozenset[T]) -> frozenset[T]: return self & o
+    def difference(self, o: frozenset[T]) -> frozenset[T]: return self - o
+    def symmetric_difference(self, o: frozenset[T]) -> frozenset[T]: return self ^ o
+    def issubset(self, o: frozenset[T]) -> bool: return self <= o
+    def issuperset(self, o: frozenset[T]) -> bool: return o <= self
+    def isdisjoint(self, o: frozenset[T]) -> bool: return self._items.isdisjoint(o._items)
+    def copy(self) -> frozenset[T]: return self
+
+# --------------------------------------------------------------- class Perm(Flag)
+
+# `names`: the members with their bits, in order.
+struct __Flag:
+    @static
+    def bits_of(value: int, mask: int, strict: bool, name: str) -> int:
+        if value < 0:
+            return value & mask
+        if strict and value & ~mask != 0:
+            raise ValueError(str(value) + " is not a valid " + name)
+        return value
+
+    @static
+    def is_single(n: int) -> bool: return n > 0 and n & (n - 1) == 0
+
+    @static
+    def name_of(value: int, names: list[(str, int)]) -> str:
+        var parts: list[str] = []
+        var rest = value
+        for name, bits in names:
+            if bits == value:
+                return name
+            if __Flag.is_single(bits) and bits & value != 0:
+                parts.append(name)
+                rest &= ~bits
+        if rest != 0 and __list_len(parts) > 0:
+            parts.append(str(rest))
+        return "|".join(parts)
+
+    @static
+    def text(flag: str, name: str, value: int, repr: bool) -> str:
+        n = str(value)
+        if repr:
+            return "<" + flag + ("." + name if name != "" else "") + ": " + n + ">"
+        return flag + "." + name if name != "" else flag + "(" + n + ")"
+
+    @static
+    def singles(value: int, names: list[(str, int)]) -> list[int]:
+        return [bits for _, bits in names if __Flag.is_single(bits) and bits & value != 0]
+
+    @static
+    def count(value: int) -> int:
+        var n = 0
+        var rest = value
+        while rest != 0:
+            rest &= rest - 1
+            n += 1
+        return n
+
+    @static
+    def find(name: str, names: list[(str, int)]) -> int:
+        for known, bits in names:
+            if known == name:
+                return bits
+        raise KeyError(name)
+
+# `a.keys() & b.keys()` and `a.items() == b.items()`
+def __key_set(xs): return set(xs)
+def __item_dict(xs): return {k: v for k, v in xs}
 
 # `getattr(self, "on_" + event)`
 def __attr_of(methods, name: str):
@@ -592,12 +753,29 @@ def __attr_of(methods, name: str):
 
 # Values in the result of `dataclasses.asdict`
 def __data_value(x):
-    if __has_method(x, "__is_data"):
+    if __has_method(x, "__tuple__"):
+        return x
+    elif __has_method(x, "__is_data"):
         return __asdict(x)
     elif x is list:
         return [__data_value(v) for v in x]
     elif x is dict:
         return {k: __data_value(v) for k, v in x.items()}
+    elif x is tuple:
+        return __Tuple([__data_value(v) for v in x])
+    else:
+        return x
+
+# The same for `astuple`
+def __tuple_value(x):
+    if __has_method(x, "__tuple__"):
+        return x
+    elif __has_method(x, "__is_data"):
+        return __astuple(x)
+    elif x is list:
+        return [__tuple_value(v) for v in x]
+    elif x is dict:
+        return {k: __tuple_value(v) for k, v in x.items()}
     else:
         return x
 
@@ -611,6 +789,9 @@ def __error_kind(e: Error?) -> str?:
 
 def __maybe_error(e: Error?) -> Error?: return e
 def __no_trace() -> str?: return none
+def __closed_error(closing: bool) -> Error?: return GeneratorExit() if closing else none
+# Whether the generator that asks is being closed. The compiler puts the answer in its place.
+def __closing() -> bool: return false
 
 # `@contextmanager def f(): ... yield x ...` returns such an object. `steps` runs the function; it
 # asks `thrown` after its `yield` whether the block ended with an error.
@@ -623,7 +804,7 @@ class __Thrown:
             self.error = none
             raise e
 
-class __Context[T]:
+class __Steps[T]:
     steps: iter[T]
     thrown: __Thrown
 
@@ -633,7 +814,8 @@ class __Context[T]:
         except StopIteration:
             raise RuntimeError("generator didn't yield")
 
-    def __exit__(self, kind: str?, error: Error?, trace: str?) -> bool:
+    # Whether the function caught the error.
+    def leave(self, error: Error?) -> bool:
         self.thrown.error = error
         try:
             for _ in self.steps:
@@ -643,6 +825,13 @@ class __Context[T]:
                 return false
             raise
         return error is not none
+
+class __Context[T](__Steps[T]):
+    def __exit__(self, kind: str?, error: Error?, trace: str?) -> bool: return self.leave(error)
+
+class __Passing[T](__Steps[T]):
+    def __exit__(self, kind: str?, error: Error?, trace: str?):
+        self.leave(error)
 
 # ------------------------------------------------------------------- files
 
@@ -1981,7 +2170,7 @@ extend list[T]:
         if by != 1:
             at = __slice_places(n, lo, hi, by)
             if __list_len(at) != count:
-                raise ValueError(f"cannot put {count} elements in a slice of {__list_len(at)}")
+                raise ValueError(f"attempt to assign sequence of size {count} to extended slice of size {__list_len(at)}")
             for i in range(count):
                 self[at[i]] = new[i]
             return
@@ -2148,7 +2337,9 @@ extend list[T]:
     def join(self, sep: str) -> str:
         return __str_join(sep, [str(x) for x in self])
 
-    def sum(self) -> T:
+    def sum(self):
+        if __has_method(self[0], "__plain__"):
+            return __plain_items(self).sum()
         n = __list_len(self)
         if n == 0:
             raise ValueError("sum() of an empty list")
@@ -2426,7 +2617,7 @@ extend set[T]:
     def pop(self) -> T:
         i = __set_next(self, 0)
         if i < 0:
-            __panic("pop from an empty set")
+            __stop_key("pop from an empty set")
         x = __set_at(self, i)
         __set_remove(self, x)
         return x
@@ -2479,6 +2670,11 @@ extend set[T]:
             if not __set_has(o, x):
                 __set_add(out, x)
         return out
+    def difference(self, *others: set[T]) -> set[T]:
+        out = __set_copy(self)
+        for o in others:
+            out.difference_update(o)
+        return out
     def symmetric_difference(self, o: set[T]) -> set[T]:
         out = self.difference(o)
         for x in o:
@@ -2491,5 +2687,10 @@ extend set[T]:
                 return false
         return true
     def issuperset(self, o: set[T]) -> bool: return o.issubset(self)
+    def isdisjoint(self, o: set[T]) -> bool:
+        for x in self:
+            if __set_has(o, x):
+                return false
+        return true
     # `a <= b` and `a < b` ask whether `a` is part of `b`.
     def __part_of(self, o: set[T]) -> bool: return len(self) < len(o) and self.issubset(o)

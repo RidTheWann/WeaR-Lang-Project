@@ -60,6 +60,14 @@ struct DataField {
     compare: bool,
     /// `field(init=False)`
     init: bool,
+    /// `kw_only`: the constructor takes it only by name.
+    named: bool,
+}
+
+enum PostInit {
+    Inline(Block),
+    /// It returns early, or stands in another file.
+    Call,
 }
 
 const KNOWN: &[&str] = &[
@@ -86,13 +94,45 @@ pub const PYTHON_NAMES: &[&str] = &[
     "ABCMeta",
     "abstractmethod",
     "Any",
+    "AnyStr",
+    "AbstractSet",
+    "Collection",
+    "Container",
+    "Hashable",
+    "LiteralString",
+    "Literal",
+    "Mapping",
+    "MutableMapping",
+    "MutableSequence",
+    "MutableSet",
+    "Never",
+    "NewType",
+    "NoReturn",
+    "overload",
+    "cast",
+    "Reversible",
+    "Self",
+    "Sequence",
+    "Sized",
+    "SupportsAbs",
+    "SupportsFloat",
+    "SupportsIndex",
+    "SupportsInt",
+    "SupportsRound",
+    "Text",
+    "Type",
+    "TypeAlias",
+    "TYPE_CHECKING",
+    "Annotated",
     "asdict",
+    "astuple",
     "replace",
     "cache",
     "Callable",
     "ClassVar",
     "contextmanager",
     "suppress",
+    "KW_ONLY",
     "itemgetter",
     "attrgetter",
     "methodcaller",
@@ -100,10 +140,12 @@ pub const PYTHON_NAMES: &[&str] = &[
     "dataclass",
     "Enum",
     "field",
+    "Flag",
     "final",
     "Final",
     "Generic",
     "IntEnum",
+    "IntFlag",
     "lru_cache",
     "NamedTuple",
     "namedtuple",
@@ -113,6 +155,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "StrEnum",
     "total_ordering",
     "Tuple",
+    "TypeAlias",
     "TypeVar",
     "Union",
     "unique",
@@ -145,7 +188,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], extra: vec![], data: HashMap::new(), roots: HashMap::new(), copied: vec![], count: 0 };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], count: 0 };
     let mut body = std::mem::take(&mut ast.body);
     p.block(&mut body, true);
     body.append(&mut p.extra);
@@ -192,6 +235,10 @@ struct Pass<'a> {
     data: HashMap<Name, Vec<DataField>>,
     /// The first data class each of them inherits from: overrides of `__eq__` take that type.
     roots: HashMap<Name, TypeExpr>,
+    /// What `__post_init__` does in the classes of this module, own or inherited.
+    posts: HashMap<Name, Block>,
+    /// `class Shown(Enum)` without members, and its methods: other enums inherit them.
+    enum_bases: HashMap<Name, (crate::enums::Kind, Vec<Rc<FuncDef>>)>,
     /// Local functions that were copied as decorators.
     copied: Vec<Name>,
     count: u32,
@@ -232,6 +279,7 @@ pub fn named_type(n: &str, span: Span) -> TypeExpr {
 pub fn param(n: impl Into<Name>, ty: Option<TypeExpr>, span: Span) -> Param {
     Param { name: ident(n, span), ty, default: None, star: false, named: false }
 }
+/// A method that the source does not contain: its name stands where the class has its own.
 pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span: Span) -> Rc<FuncDef> {
     Rc::new(FuncDef {
         name: ident(n, span),
@@ -247,56 +295,15 @@ pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span:
     })
 }
 
+fn is_type(t: &TypeExpr, n: &str) -> bool {
+    matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == n)
+}
+
 /// The type of a field that is written `Any`: its uses tell.
-const OPEN: &str = "__Any";
+pub const OPEN: &str = "__Any";
 
 pub fn is_any(t: &TypeExpr) -> bool {
     matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == OPEN)
-}
-
-/// `namedtuple("Point", ["x", "y"])`, `namedtuple("Point", "x y", defaults=[0])`
-fn tuple_class(n: &Ident, args: &[Arg]) -> Option<ClassDef> {
-    let text = |e: &Expr| match &e.kind {
-        ExprKind::Str(s) => Some(s.to_string()),
-        _ => None,
-    };
-    let (mut names, mut defaults) = (None, vec![]);
-    for (i, a) in args.iter().enumerate() {
-        match (i, a.name.as_ref().map(|n| &*n.name)) {
-            (0, None) => {}
-            (1, None) | (_, Some("field_names")) => {
-                names = match &a.value.kind {
-                    ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().map(text).collect::<Option<Vec<_>>>(),
-                    _ => text(&a.value).map(|s| s.split([' ', ',']).filter(|p| !p.is_empty()).map(str::to_string).collect()),
-                };
-            }
-            (_, Some("defaults")) => {
-                let (ExprKind::List(xs) | ExprKind::Tuple(xs)) = &a.value.kind else { return None };
-                defaults = xs.clone();
-            }
-            _ => return None,
-        }
-    }
-    let names = names.filter(|n| !n.is_empty() && defaults.len() <= n.len())?;
-    let first = names.len() - defaults.len();
-    let at = n.span;
-    let field = |(i, f): (usize, &String)| FieldDef {
-        name: ident(&**f, at),
-        ty: Some(named_type(OPEN, at)),
-        default: i.checked_sub(first).map(|k| defaults[k].clone()),
-    };
-    Some(ClassDef {
-        name: n.clone(),
-        generics: vec![],
-        is_struct: false,
-        base: None,
-        fields: names.iter().enumerate().map(field).collect(),
-        consts: vec![],
-        methods: vec![],
-        decorators: vec![],
-        doc: None,
-        span: at,
-    })
 }
 
 /// `class Point(NamedTuple)` is a frozen `struct` that can also be used like a tuple.
@@ -307,13 +314,28 @@ fn named_tuple(c: &mut ClassDef) {
     let yes = |n: &str| Arg { name: Some(ident(n, at)), value: Expr { kind: ExprKind::Bool(true), span: at } };
     let options = ExprKind::Call { callee: Box::new(name("dataclass", at)), args: vec![yes("frozen"), yes("order")] };
     c.decorators.push(Decorator { expr: Expr { kind: options, span: at }, span: at });
-    let parts = c.fields.iter().map(|f| attr("self", &f.name, at)).collect();
+    // `SCALE = 10` without a type belongs to the class.
+    let fields: Vec<Ident> = c.fields.iter().filter(|f| f.ty.as_ref().is_some_and(|t| !is_type(t, "ClassVar"))).map(|f| f.name.clone()).collect();
+    let parts = fields.iter().map(|f| attr("self", f, at)).collect();
     let all = Expr { kind: ExprKind::Tuple(parts), span: at };
-    let names = c.fields.iter().map(|f| Expr { kind: ExprKind::Str(f.name.name.clone()), span: at }).collect();
-    c.consts.push((ident("_fields", at), None, Expr { kind: ExprKind::Tuple(names), span: at }));
-    let len = Expr { kind: ExprKind::Int(c.fields.len() as u64), span: at };
+    let len = Expr { kind: ExprKind::Int(fields.len() as u64), span: at };
     c.methods.push(method("__len__", vec![param("self", None, at)], None, vec![stmt(StmtKind::Return(Some(len)), at)], at));
     c.methods.push(method("__tuple__", vec![param("self", None, at)], None, vec![stmt(StmtKind::Return(Some(all)), at)], at));
+    // `Point._make(row)`: `x, y = row` and `return Point(x, y)`.
+    let names: Vec<Expr> = fields.iter().map(|f| name(&f.name, at)).collect();
+    if !names.is_empty() {
+        let parts = Expr { kind: ExprKind::Tuple(names.clone()), span: at };
+        let take = StmtKind::Assign { targets: vec![parts], value: name("__row", at) };
+        let made = StmtKind::Return(Some(call(name(&c.name.name, at), names, at)));
+        let mut make = method("_make", vec![param("__row", None, at)], None, vec![stmt(take, at), stmt(made, at)], at);
+        if let Some(m) = Rc::get_mut(&mut make) {
+            m.decorators.push(Decorator { expr: name("staticmethod", at), span: at });
+        }
+        c.methods.push(make);
+    }
+    let names = fields.iter().map(|f| Expr { kind: ExprKind::Str(f.name.clone()), span: at }).collect();
+    let names = Expr { kind: ExprKind::Tuple(names), span: at };
+    c.fields.push(FieldDef { name: ident("_fields", at), ty: Some(named_type("ClassVar", at)), default: Some(names) });
 }
 
 /// The function of `@contextmanager` stops at its `yield` while the block of `with` runs:
@@ -325,9 +347,25 @@ fn named_tuple(c: &mut ClassDef) {
 ///     finally: y        =>          x
 ///                                   try: { yield b; __thrown.check() }
 ///                                   finally: y
-///                               return __Context(__steps(), __thrown)
+///                               return __Passing(__steps(), __thrown)
 /// ```
+///
+/// With an `except` around the `yield` it is a `__Context`, which may end the error of the block.
 fn context_manager(f: &mut FuncDef) {
+    fn yields(b: &Block) -> bool {
+        b.iter().any(|s| matches!(s.kind, StmtKind::Yield(_)) || crate::scan::child_blocks(s).into_iter().any(yields))
+    }
+    fn returns(b: &Block) -> bool {
+        b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || crate::scan::child_blocks(s).into_iter().any(returns))
+    }
+    fn swallows(b: &Block) -> bool {
+        b.iter().any(|s| match &s.kind {
+            StmtKind::Try { body, handlers, .. } if yields(body) => {
+                handlers.iter().any(|h| returns(&h.body) || !matches!(h.body.last().map(|s| &s.kind), Some(StmtKind::Raise(..)))) || swallows(body)
+            }
+            _ => crate::scan::child_blocks(s).into_iter().any(swallows),
+        })
+    }
     fn check(b: &mut Block, some: &mut bool) {
         for mut s in std::mem::take(b) {
             blocks_mut(&mut s, &mut |b| check(b, some));
@@ -349,6 +387,7 @@ fn context_manager(f: &mut FuncDef) {
     let at = f.name.span;
     let mut some = false;
     let mut body = std::mem::take(&mut f.body);
+    let class = if swallows(&body) { "__Context" } else { "__Passing" };
     check(&mut body, &mut some);
     let mut steps = method("__steps", vec![], None, body, at);
     if let (Some(s), true) = (Rc::get_mut(&mut steps), some) {
@@ -356,7 +395,7 @@ fn context_manager(f: &mut FuncDef) {
     }
     f.ret = None;
     let assign = StmtKind::Assign { targets: vec![name("__thrown", at)], value: call(name("__Thrown", at), vec![], at) };
-    let object = call(name("__Context", at), vec![call(name("__steps", at), vec![], at), name("__thrown", at)], at);
+    let object = call(name(class, at), vec![call(name("__steps", at), vec![], at), name("__thrown", at)], at);
     f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)];
 }
 
@@ -404,6 +443,7 @@ fn exit_method(f: &mut FuncDef) {
         let span = e.span;
         match &mut e.kind {
             ExprKind::Not(a) => test(a),
+            ExprKind::Cond { cond, .. } => test(cond),
             ExprKind::And(a, b) | ExprKind::Or(a, b) => {
                 test(a);
                 test(b);
@@ -437,6 +477,13 @@ pub fn is_open(path: &[Ident]) -> bool {
 
 fn open_type(t: &TypeExpr) -> bool {
     matches!(&t.kind, TypeExprKind::Name { path, .. } if is_open(path))
+}
+
+fn base_name(t: &TypeExpr) -> Option<&Name> {
+    match &t.kind {
+        TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() => Some(&path[0].name),
+        _ => None,
+    }
 }
 
 pub fn no_result(f: &FuncDef) -> bool {
@@ -597,104 +644,32 @@ pub fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
     }
 }
 
-/// `x: Any` and `-> Callable` say nothing: like no annotation. The same goes for `x: int | str`, because a
-/// function is compiled for every type it is called with.
-pub fn drop_open(block: &mut Block) {
-    let own = |s: &Stmt| match &s.kind {
-        StmtKind::Class(c) => c.name.name.clone(),
-        StmtKind::Enum(e) => e.name.name.clone(),
-        StmtKind::TypeAlias { name, .. } => name.name.clone(),
-        _ => "".into(),
-    };
-    if block.iter().any(|s| matches!(&*own(s), "Any" | "Callable" | "Union" | "object")) {
-        return;
-    }
-    // `Number = Union[int, float]`
-    let mut names: Vec<Name> = vec![];
-    for s in block.iter() {
-        if let StmtKind::TypeAlias { name, ty, .. } = &s.kind {
-            if reduce(&mut ty.clone(), &names) {
-                names.push(name.name.clone());
-            }
-        }
-    }
-    block.retain(|s| !matches!(&s.kind, StmtKind::TypeAlias { name, ty, .. } if names.contains(&name.name) && open_type(ty)));
-    drop_in(block, &names);
-}
-
-/// A union of types that only code without a declared type can work with. Those of classes get a common base class.
-fn open_union(args: &[TypeExpr]) -> bool {
-    let plain = |t: &TypeExpr| match &t.kind {
-        TypeExprKind::Name { path, .. } => {
-            crate::check::exprs::is_basic_type(&path[0].name) || matches!(&*path[0].name, "List" | "Dict" | "Set" | "Tuple" | "__Tuple" | "Callable" | "Any")
-        }
-        _ => true,
-    };
-    let none = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "none");
-    args.iter().filter(|t| !none(t)).count() > 1 && args.iter().any(|t| !none(t) && plain(t))
-}
-
-/// Takes out what says nothing: `list[Any]` becomes `list`. True when nothing is left of the type.
-fn reduce(t: &mut TypeExpr, open: &[Name]) -> bool {
-    match &mut t.kind {
-        TypeExprKind::Name { path, args } => {
-            let last = &*path[path.len() - 1].name;
-            if last == "Union" {
-                // `Union[int, None]`
-                let none = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "none");
-                let rest: Vec<TypeExpr> = args.iter().filter(|t| !none(t)).cloned().collect();
-                if let [one] = &rest[..] {
-                    *t = if args.len() > 1 { TypeExpr { kind: TypeExprKind::Optional(one.clone().into()), span: t.span } } else { one.clone() };
-                    return reduce(t, open);
-                }
-            }
-            if is_open(path) || open.contains(&path[0].name) || (last == "Union" && open_union(args)) {
-                return true;
-            }
-            let any = args.iter_mut().fold(false, |any, a| reduce(a, open) || any);
-            if any && matches!(last, "list" | "dict" | "set" | "List" | "Dict" | "Set") {
-                args.clear();
-                return false;
-            }
-            any
-        }
-        TypeExprKind::Optional(t) | TypeExprKind::Weak(t) => reduce(t, open),
-        TypeExprKind::Tuple(ts) => ts.iter_mut().fold(false, |any, a| reduce(a, open) || any),
-        TypeExprKind::Func { params, ret } => {
-            let any = params.iter_mut().fold(false, |any, a| reduce(a, open) || any);
-            ret.as_mut().is_some_and(|r| reduce(r, open)) || any
-        }
-    }
-}
-
-fn drop_in(block: &mut Block, open: &[Name]) {
-    let drop = |ty: &mut Option<TypeExpr>| {
-        ty.take_if(|t| reduce(t, open));
-    };
-    let func = |f: &mut Rc<FuncDef>| {
-        let f = Rc::make_mut(f);
-        f.params.iter_mut().for_each(|p| drop(&mut p.ty));
-        drop(&mut f.ret);
-        drop_in(&mut f.body, open);
-    };
+/// A class with `__gt__`, `__le__` or `__ge__` but without `__lt__` can be sorted too.
+pub fn order(block: &mut Block) {
     for s in block {
-        match &mut s.kind {
-            StmtKind::Func(f) => func(f),
-            StmtKind::Class(c) => {
-                let c = Rc::make_mut(c);
-                c.methods.iter_mut().for_each(func);
-                for t in c.fields.iter_mut().filter_map(|f| f.ty.as_mut()) {
-                    if reduce(t, open) {
-                        *t = named_type(OPEN, t.span);
+        if let StmtKind::Class(c) = &mut s.kind {
+            let find = |n: &str| c.methods.iter().find(|m| &*m.name.name == n && m.params.len() == 2).cloned();
+            if find("__lt__").is_none() {
+                let used = [("__gt__", CmpOp::Gt), ("__le__", CmpOp::Le), ("__ge__", CmpOp::Ge)].into_iter().find_map(|(n, op)| Some((find(n)?, op)));
+                if let Some((m, op)) = used {
+                    let at = m.name.span;
+                    let of = |i: usize| name(&m.params[i].name.name, at);
+                    let test = |a: Expr, op: CmpOp, b: Expr| Expr { kind: ExprKind::Compare(Box::new(a), vec![(op, b)]), span: at };
+                    let not = |e: Expr| Expr { kind: ExprKind::Not(Box::new(e)), span: at };
+                    let less = match op {
+                        CmpOp::Gt => test(of(1), op, of(0)),
+                        CmpOp::Le => not(test(of(1), op, of(0))),
+                        _ => not(test(of(0), op, of(1))),
+                    };
+                    let mut lt = method("__lt__", m.params.clone(), Some("bool"), vec![stmt(StmtKind::Return(Some(less)), at)], at);
+                    if m.params[1].ty.is_none() {
+                        Rc::make_mut(&mut lt).params[1].ty = Some(named_type(&c.name.name, at)).filter(|_| c.generics.is_empty());
                     }
+                    Rc::make_mut(c).methods.push(lt);
                 }
             }
-            StmtKind::Enum(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
-            StmtKind::Extend(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
-            StmtKind::Decl { ty, value: Some(_), .. } => drop(ty),
-            _ => {}
         }
-        blocks_mut(s, &mut |b| drop_in(b, open));
+        blocks_mut(s, &mut order);
     }
 }
 
@@ -717,6 +692,50 @@ pub fn rewrite_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     parts_mut(e, &mut |x| rewrite_expr(x, f));
 }
 
+/// Names of a class body are known in the rest of it: `SIZE = LIMIT * 2` and `def f(self, n=LIMIT)`
+/// become `Dog.LIMIT`. `__slots__` says nothing new here.
+pub fn class_bodies(b: &mut Block) {
+    for s in b {
+        let StmtKind::Class(c) = &mut s.kind else { continue };
+        if c.fields.iter().any(|f| &*f.name.name == "__slots__") {
+            Rc::make_mut(c).fields.retain(|f| &*f.name.name != "__slots__");
+        }
+        let mut known: Vec<Ident> = c.fields.iter().filter(|f| f.default.is_some()).map(|f| f.name.clone()).collect();
+        known.extend(c.consts.iter().map(|c| c.0.clone()));
+        let mentions = |e: &Expr| {
+            let mut found = false;
+            rewrite_expr(&mut e.clone(), &mut |e| found |= matches!(&e.kind, ExprKind::Name(n) if known.iter().any(|k| k.name == *n)));
+            found
+        };
+        let values = c.fields.iter().filter_map(|f| f.default.as_ref()).chain(c.consts.iter().map(|c| &c.2));
+        let defaults = c.methods.iter().flat_map(|m| m.params.iter().filter_map(|p| p.default.as_ref()));
+        if known.is_empty() || !values.chain(defaults).any(mentions) {
+            continue;
+        }
+        let c = Rc::make_mut(c);
+        let class = c.name.clone();
+        let mut fix = |e: &mut Expr| {
+            rewrite_expr(e, &mut |e| {
+                let ExprKind::Name(n) = &e.kind else { return };
+                if known.iter().any(|k| k.name == *n && k.span.lo < e.span.lo) {
+                    e.kind = ExprKind::Attr {
+                        obj: Box::new(name(&class.name, e.span)),
+                        name: Ident { name: n.clone(), span: e.span },
+                        optional: false,
+                    };
+                }
+            })
+        };
+        c.fields.iter_mut().filter_map(|f| f.default.as_mut()).for_each(&mut fix);
+        c.consts.iter_mut().for_each(|c| fix(&mut c.2));
+        for m in &mut c.methods {
+            if m.params.iter().any(|p| p.default.is_some()) {
+                Rc::make_mut(m).params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(&mut fix);
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------- finding decorators
 
 impl Pass<'_> {
@@ -730,22 +749,6 @@ impl Pass<'_> {
             self.scopes.push(own.collect());
         }
         for mut s in std::mem::take(b) {
-            if let StmtKind::Assign { targets, value: Expr { kind: ExprKind::Call { callee, args }, .. } } = &s.kind {
-                if let ([Expr { kind: ExprKind::Name(n), span }], Some("namedtuple")) = (&targets[..], self.library_name(callee).as_deref()) {
-                    match tuple_class(&ident(n.clone(), *span), args) {
-                        Some(mut c) => {
-                            named_tuple(&mut c);
-                            s.kind = StmtKind::Class(Rc::new(c));
-                        }
-                        None => self.error(
-                            s.span,
-                            "the names of the fields must be written here as texts",
-                            "nama field harus ditulis di sini sebagai teks",
-                            ("for example `Point = namedtuple(\"Point\", [\"x\", \"y\"])`", "misalnya `Titik = namedtuple(\"Titik\", [\"x\", \"y\"])`"),
-                        ),
-                    }
-                }
-            }
             // Blocks of `x => { ... }`.
             exprs_mut(&mut s, &mut |e| self.expr(e));
             blocks_mut(&mut s, &mut |b| self.block(b, false));
@@ -758,8 +761,13 @@ impl Pass<'_> {
                 StmtKind::Class(c) => {
                     let mut c = Rc::unwrap_or_clone(c);
                     if let Some(k) = self.python_enum(&c) {
-                        let e = crate::enums::convert(c, k, self.diags);
-                        let mut one = vec![stmt(StmtKind::Enum(Rc::new(e)), span)];
+                        let more = c.base.as_ref().and_then(|b| self.enum_bases.get(base_name(b)?)).map(|b| b.1.clone()).unwrap_or_default();
+                        if c.fields.iter().all(|f| f.default.is_none()) {
+                            let own: HashSet<Name> = c.methods.iter().map(|m| m.name.name.clone()).collect();
+                            let all = c.methods.iter().cloned().chain(more.iter().filter(|m| !own.contains(&m.name.name)).cloned()).collect();
+                            self.enum_bases.insert(c.name.name.clone(), (k, all));
+                        }
+                        let mut one = vec![stmt(crate::enums::convert(c, k, more, self.diags), span)];
                         self.enum_methods(&mut one);
                         b.append(&mut one);
                         continue;
@@ -826,6 +834,7 @@ impl Pass<'_> {
             match std.as_deref() {
                 Some("replace") => callee.kind = ExprKind::Name("__replace".into()),
                 Some("asdict") => callee.kind = ExprKind::Name("__asdict".into()),
+                Some("astuple") => callee.kind = ExprKind::Name("__astuple".into()),
                 _ => {}
             }
         }
@@ -1706,14 +1715,19 @@ fn single_args(e: &mut Expr, args: &str, names: &[Name]) {
 impl Pass<'_> {
     fn enum_methods(&mut self, one: &mut Block) {
         for s in one {
-            if let StmtKind::Enum(e) = &mut s.kind {
-                let e = Rc::make_mut(e);
-                self.methods(&mut e.methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut vec![]);
-            }
+            let methods = match &mut s.kind {
+                StmtKind::Enum(e) => &mut Rc::make_mut(e).methods,
+                StmtKind::Class(c) => &mut Rc::make_mut(c).methods,
+                _ => continue,
+            };
+            self.methods(methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut vec![]);
         }
     }
 
     fn python_enum(&self, c: &ClassDef) -> Option<crate::enums::Kind> {
+        if let Some(b) = c.base.as_ref().and_then(|b| self.enum_bases.get(base_name(b)?)) {
+            return Some(b.0);
+        }
         crate::enums::kind(self.python_base(c)?)
     }
 
@@ -1785,6 +1799,9 @@ impl Pass<'_> {
                         repr: true,
                         compare: true,
                         init: true,
+                        named: c.methods.iter().any(|m| {
+                            &*m.name.name == "__init__" && m.params.iter().any(|p| p.named && p.name.name == f.name.name)
+                        }),
                     };
                     return fields.map(open).collect();
                 }
@@ -1815,12 +1832,14 @@ impl Pass<'_> {
         let on = |n: &str| on.get(n).copied().unwrap_or(false);
         let mut all = self.inherited(c.base.as_ref());
         let inherits = !all.is_empty();
+        let mut named = on("kw_only");
         for f in &mut c.fields {
             let Some(ty) = f.ty.clone() else { continue };
-            if matches!(&ty.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == "ClassVar") {
+            named |= is_type(&ty, "KW_ONLY");
+            if is_type(&ty, "ClassVar") || is_type(&ty, "KW_ONLY") {
                 continue;
             }
-            let mut field = DataField { name: f.name.clone(), ty: Some(ty).filter(|t| !is_any(t)), default: None, repr: true, compare: true, init: true };
+            let mut field = DataField { name: f.name.clone(), ty: Some(ty).filter(|t| !is_any(t)), default: None, repr: true, compare: true, init: true, named };
             if let Some(e) = f.default.take() {
                 f.default = self.field_call(e, &mut field);
             }
@@ -1830,6 +1849,7 @@ impl Pass<'_> {
                 None => all.push(field),
             }
         }
+        c.fields.retain(|f| f.ty.as_ref().is_none_or(|t| !is_type(t, "KW_ONLY")));
         let has = |c: &ClassDef, n: &str| c.methods.iter().any(|m| &*m.name.name == n);
         let this = match c.generics.is_empty() {
             true => named_type(&c.name.name, at),
@@ -1842,16 +1862,36 @@ impl Pass<'_> {
         let ret = |e: Expr| vec![stmt(StmtKind::Return(Some(e)), at)];
         let kind = |k: ExprKind| Expr { kind: k, span: at };
         let mut out = vec![];
-        let post = has(c, "__post_init__");
-        if !has(c, "__init__") && (post || all.iter().any(|f| !f.init)) {
+        let post = self.post_init(c);
+        if let Some(PostInit::Inline(b)) = &post {
+            self.posts.insert(c.name.name.clone(), b.clone());
+        }
+        // What a base class that is no data class has is not a parameter.
+        let plain_base = c.base.is_some() && !inherits && !all.is_empty();
+        if !has(c, "__init__") && (post.is_some() || plain_base || all.iter().any(|f| !f.init || f.named)) {
             let mut params = vec![me()];
             let mut body = vec![];
-            for f in all.iter().filter(|f| f.init) {
-                params.push(Param { default: f.default.clone(), ..param(f.name.name.clone(), f.ty.clone(), at) });
+            let (last, first): (Vec<_>, Vec<_>) = all.iter().filter(|f| f.init).partition(|f| f.named);
+            for f in first.into_iter().chain(last) {
+                params.push(Param { default: f.default.clone(), named: f.named, ..param(f.name.name.clone(), f.ty.clone(), at) });
                 body.push(stmt(StmtKind::Assign { targets: vec![attr("self", &f.name, at)], value: name(&f.name.name, at) }, at));
             }
-            if post {
-                body.push(stmt(StmtKind::Expr(call(attr("self", &ident("__post_init__", at), at), vec![], at)), at));
+            match post {
+                Some(PostInit::Inline(mut b)) => {
+                    // Its variables are not the parameters.
+                    let own = scan::plain_locals(&b, &[], false);
+                    let clash = |n: &Name| params.iter().any(|p| p.name.name == *n) && own.contains_key(n);
+                    rewrite(&mut b, &mut |e| {
+                        if let ExprKind::Name(n) = &mut e.kind {
+                            if clash(n) {
+                                *n = format!("{n}'").into();
+                            }
+                        }
+                    });
+                    body.append(&mut b);
+                }
+                Some(PostInit::Call) => body.push(stmt(StmtKind::Expr(call(attr("self", &ident("__post_init__", at), at), vec![], at)), at)),
+                None => {}
             }
             out.push(method("__init__", params, None, body, at));
         }
@@ -1882,7 +1922,7 @@ impl Pass<'_> {
             if !c.is_struct && c.generics.is_empty() {
                 tests.push(equal(class("self"), class("other")));
             }
-            if root.is_some() {
+            if c.base.is_some() && !c.is_struct && c.generics.is_empty() {
                 tests.push(call(name("isinstance", at), vec![name("other", at), name(&c.name.name, at)], at));
             }
             tests.extend(of("self").into_iter().zip(of("other")).map(|(a, b)| equal(a, b)));
@@ -1912,6 +1952,48 @@ impl Pass<'_> {
         let root = if inherits { self.root(c.base.as_ref()) } else { None };
         self.roots.insert(c.name.name.clone(), root.unwrap_or(this));
         self.data.insert(c.name.name.clone(), all);
+    }
+
+    /// The `__post_init__` that the constructor of a data class has to run.
+    fn post_init(&self, c: &ClassDef) -> Option<PostInit> {
+        let base = match c.base.as_ref().map(|b| &b.kind) {
+            Some(TypeExprKind::Name { path, .. }) if path.len() == 1 && self.data.contains_key(&path[0].name) => self.posts.get(&path[0].name),
+            Some(TypeExprKind::Name { path, .. }) => {
+                let (m, n) = match self.own.get(&path[0].name) {
+                    Some(What::From(m, n)) if path.len() == 1 => (*m, n),
+                    Some(What::Module(m)) if path.len() == 2 => (*m, &path[1].name),
+                    _ => return self.own_post_init(c, None),
+                };
+                let there = self.mods[m.0 as usize].ast.body.iter().any(|s| {
+                    matches!(&s.kind, StmtKind::Class(c) if c.name.name == *n && c.methods.iter().any(|m| &*m.name.name == "__post_init__"))
+                });
+                return self.own_post_init(c, None).or(there.then_some(PostInit::Call));
+            }
+            _ => None,
+        };
+        self.own_post_init(c, base).or(base.cloned().map(PostInit::Inline))
+    }
+
+    fn own_post_init(&self, c: &ClassDef, base: Option<&Block>) -> Option<PostInit> {
+        let f = c.methods.iter().find(|m| &*m.name.name == "__post_init__")?;
+        fn returns(b: &Block) -> bool {
+            b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || scan::child_blocks(s).into_iter().any(returns))
+        }
+        if returns(&f.body) {
+            return Some(PostInit::Call);
+        }
+        // Fields that it introduces are known when its statements stand in `__init__`.
+        let mut out = vec![];
+        for s in &f.body {
+            let inherits = matches!(&s.kind, StmtKind::Expr(Expr { kind: ExprKind::Call { callee, .. }, .. })
+                if matches!(&callee.kind, ExprKind::Attr { obj, name, .. } if &*name.name == "__post_init__"
+                    && matches!(&obj.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "super"))));
+            match base {
+                Some(b) if inherits => out.extend(b.iter().cloned()),
+                _ => out.push(s.clone()),
+            }
+        }
+        Some(PostInit::Inline(out))
     }
 
     fn root(&self, base: Option<&TypeExpr>) -> Option<TypeExpr> {
@@ -1949,7 +2031,8 @@ impl Pass<'_> {
                 ("repr", ExprKind::Bool(b)) => f.repr = *b,
                 ("compare", ExprKind::Bool(b)) => f.compare = *b,
                 ("init", ExprKind::Bool(b)) => f.init = *b,
-                ("hash" | "kw_only", ExprKind::Bool(_)) | ("metadata", _) => {}
+                ("kw_only", ExprKind::Bool(b)) => f.named = *b,
+                ("hash", ExprKind::Bool(_)) | ("metadata", _) => {}
                 _ => self.error(
                     a.value.span,
                     "`field` takes `default`, `default_factory`, `init`, `repr` and `compare`",

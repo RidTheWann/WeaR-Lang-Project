@@ -48,6 +48,16 @@ pub enum TS {
     Block(TBlock),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stop {
+    /// The text is the key.
+    Key,
+    Index,
+    Zero,
+    /// The text is the one behind the condition, or empty.
+    Assert,
+}
+
 #[derive(Clone, Debug)]
 pub struct TCatch {
     pub class: Ty,
@@ -115,6 +125,8 @@ pub enum TK {
     CallClosure(Box<TExpr>, Vec<TExpr>),
     CallExtern(ExtId, Vec<TExpr>),
     Builtin(Builtin, Vec<TExpr>),
+    /// Stops the program with this text, or raises the error where one is caught (`raising.rs`).
+    Stop(Stop, Box<TExpr>),
     /// New instance; fields unassigned.
     New,
     StructLit(Vec<TExpr>),
@@ -207,6 +219,7 @@ pub fn walk_expr<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnM
         | TK::Downcast(a)
         | TK::DowncastChecked(a)
         | TK::IsInstance(a, _)
+        | TK::Stop(_, a)
         | TK::IsNone(a)
         | TK::Unwrap(a, _)
         | TK::Field(a, _)

@@ -1,0 +1,92 @@
+# Wrong indices, missing keys, divisions by zero and failed asserts can be caught, as in Python.
+from collections import deque
+
+def divide(a, b): return a / b
+def attempt(f):
+    try:
+        return str(f())
+    except (KeyError, IndexError) as e:
+        return f"{type(e).__name__}: {e}"
+    except ZeroDivisionError as e:
+        return "zero"
+    except AssertionError as e:
+        return f"assert {e}"
+
+d = {"a": 1}
+xs = [1, 2, 3]
+empty: list[int] = []
+word = "abc"
+try:
+    print(d["b"])
+except KeyError as e:
+    print("missing", e)
+try:
+    print(xs[3])
+except IndexError as e:
+    print(e)
+try: print(divide(1, 0))
+except ZeroDivisionError as e: print("divided:", e)
+print(attempt(lambda: d["zz"]), attempt(lambda: xs[-4]), attempt(lambda: xs[2]), attempt(lambda: word[9]), attempt(lambda: 5 % len(empty)))
+print(attempt(lambda: xs.pop(7)), attempt(lambda: empty.pop()), attempt(lambda: 7 // len(empty)), attempt(lambda: 1.5 / len(empty)))
+q: deque[int] = deque()
+print(attempt(lambda: q.popleft()))
+
+def check(n):
+    assert n > 0, f"{n} is too small"
+    assert n < 10
+    return n
+print(attempt(lambda: check(3)), attempt(lambda: check(-1)), attempt(lambda: check(11)))
+
+def change(op):
+    try:
+        if op == 0: xs[5] = 1
+        elif op == 1: d["none"] += 1
+        elif op == 2: del d["none"]
+        elif op == 3: del xs[9]
+        elif op == 4: xs[len(xs)] += 2
+        elif op == 5: d["new"] = 5
+        else:
+            n = 10
+            n //= len(empty)
+    except KeyError as e: print("key", e)
+    except LookupError as e: print("lookup", type(e).__name__)
+    except Exception as e: print("other", type(e).__name__, e)
+    else: print("fine")
+    finally: print("done", op)
+for i in range(7): change(i)
+print(xs, d)
+
+class Table:
+    def __init__(self): self.rows = {1: ["x", "y"]}
+    def cell(self, r, c): return self.rows[r][c]
+class Loud(Table):
+    def cell(self, r, c): return super().cell(r, c).upper()
+for t in [Table(), Loud()]:
+    for r, c in [(1, 1), (2, 0), (1, 5)]:
+        try: print(t.cell(r, c))
+        except KeyError: print("no row", r)
+        except IndexError: print("no column", c)
+
+def numbers(limit):
+    for i in range(limit): yield 10 // (2 - i)
+got = []
+try:
+    for n in numbers(5): got.append(n)
+except ZeroDivisionError: print("stopped with", got)
+
+# Only the parts of the condition that are evaluated can fail.
+def safe(i):
+    try: return i < len(xs) and xs[i] > 1
+    except IndexError: return False
+print(safe(1), safe(10), safe(-7))
+grid = [[1, 2], [3]]
+total = 0
+for r in range(3):
+    for c in range(2):
+        try: total += grid[r][c]
+        except IndexError: total += 100
+print(total)
+try:
+    try: print({1: 2}[(3)])
+    finally: print("cleanup")
+except KeyError as e: print("outer", e)
