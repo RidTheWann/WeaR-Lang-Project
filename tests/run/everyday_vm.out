@@ -1,0 +1,12 @@
+720
+1 4 9 16 25
+  0 PUSH  2   []
+  1 PUSH  3   [2]
+  2 ADD       [2, 3]
+  3 PUSH  4   [5]
+  4 MUL       [5, 4]
+  5 PRINT     [20]
+20
+VMError: stack underflow at 0
+VMError: unknown instruction FLY
+VMError: too many steps

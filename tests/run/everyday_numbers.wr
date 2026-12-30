@@ -1,0 +1,109 @@
+"""Number theory toolbox."""
+from math import gcd, isqrt, sqrt
+from functools import reduce
+
+
+def sieve(limit):
+    is_prime = [True] * (limit + 1)
+    is_prime[0] = is_prime[1] = False
+    for i in range(2, isqrt(limit) + 1):
+        if is_prime[i]:
+            for j in range(i * i, limit + 1, i):
+                is_prime[j] = False
+    return [i for i, p in enumerate(is_prime) if p]
+
+
+def prime_factors(n):
+    factors = {}
+    d = 2
+    while d * d <= n:
+        while n % d == 0:
+            factors[d] = factors.get(d, 0) + 1
+            n //= d
+        d += 1
+    if n > 1:
+        factors[n] = factors.get(n, 0) + 1
+    return factors
+
+
+def divisors(n):
+    small = [d for d in range(1, isqrt(n) + 1) if n % d == 0]
+    large = [n // d for d in reversed(small) if d * d != n]
+    return small + large
+
+
+def extended_gcd(a, b):
+    if b == 0:
+        return a, 1, 0
+    g, x, y = extended_gcd(b, a % b)
+    return g, y, x - (a // b) * y
+
+
+def mod_inverse(a, m):
+    g, x, _ = extended_gcd(a, m)
+    if g != 1:
+        raise ValueError(f"{a} has no inverse modulo {m}")
+    return x % m
+
+
+def is_probable_prime(n):
+    if n < 2:
+        return False
+    for p in (2, 3, 5, 7, 11, 13):
+        if n % p == 0:
+            return n == p
+    d, r = n - 1, 0
+    while d % 2 == 0:
+        d //= 2
+        r += 1
+    for a in (2, 3, 5, 7):
+        x = pow(a, d, n)
+        if x in (1, n - 1):
+            continue
+        for _ in range(r - 1):
+            x = pow(x, 2, n)
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def collatz(n):
+    sequence = [n]
+    while n != 1:
+        n = n // 2 if n % 2 == 0 else 3 * n + 1
+        sequence.append(n)
+    return sequence
+
+
+def lcm(*numbers):
+    return reduce(lambda a, b: a * b // gcd(a, b), numbers)
+
+
+def format_factors(n):
+    parts = []
+    for p, e in prime_factors(n).items():
+        parts.append(f"{p}^{e}" if e > 1 else str(p))
+    return " * ".join(parts)
+
+
+print(sieve(50))
+for n in (12, 97, 360, 1001, 65536):
+    print(f"{n} = {format_factors(n)}; {len(divisors(n))} divisors")
+print("perfect:", [n for n in range(2, 1000) if sum(divisors(n)[:-1]) == n])
+print("gcd:", gcd(84, 36), "lcm:", lcm(4, 6, 10), extended_gcd(240, 46))
+print("inverse:", mod_inverse(3, 11), mod_inverse(17, 3120))
+try:
+    mod_inverse(6, 9)
+except ValueError as e:
+    print("error:", e)
+print([n for n in range(100, 150) if is_probable_prime(n)])
+print(is_probable_prime(1000003), is_probable_prime(1000001))
+longest = max(range(1, 1000), key=lambda n: len(collatz(n)))
+print("longest collatz:", longest, len(collatz(longest)), max(collatz(longest)))
+print("digits:", sum(int(d) for d in str(2 ** 50)), sum(map(int, str(12345))))
+print("armstrong:", [n for n in range(10, 1000) if n == sum(int(c) ** len(str(n)) for c in str(n))])
+print("triples:", [(a, b, c) for a in range(1, 21) for b in range(a, 21) for c in range(b, 21) if a * a + b * b == c * c])
+print(round(sqrt(2), 5), 17 // 5, -17 // 5, -17 % 5, 2 ** -1, 7 / 2, divmod(-7, 3))
+print(bin(37), hex(255), oct(8), int("101", 2), int("ff", 16), f"{37:b}")
