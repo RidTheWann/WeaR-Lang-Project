@@ -1,0 +1,133 @@
+# web — the browser from WeaR: page elements, events, timers, storage, network.
+# Works on the js, wasm and web targets.
+#
+#   import web
+#
+#   var count = 0
+#   button = web.create("button", "Clicked 0 times")
+#   web.body().add(button)
+#
+#   def click():
+#       global count
+#       count += 1
+#       button.set_text(f"Clicked {count} times")
+#
+#   button.on("click", click)
+
+extern js def _query(selector: str) -> jsval = "(s) => document.querySelector(s)"
+extern js def _query_all(selector: str) -> jsval = "(s) => [...document.querySelectorAll(s)]"
+extern js def _list_len(list: jsval) -> int = "(l) => l.length"
+extern js def _list_at(list: jsval, i: int) -> jsval = "(l, i) => l[Number(i)]"
+extern js def _is_null(v: jsval) -> bool = "(v) => v == null"
+extern js def _body() -> jsval = "() => document.body"
+extern js def _create(tag: str) -> jsval = "(t) => document.createElement(t)"
+extern js def _append(parent: jsval, child: jsval) = "(p, c) => { p.append(c); }"
+extern js def _remove(e: jsval) = "(e) => { e.remove(); }"
+extern js def _get(e: jsval, name: str) -> str = "(e, n) => String(e[n] ?? '')"
+extern js def _set(e: jsval, name: str, value: str) = "(e, n, v) => { e[n] = v; }"
+extern js def _set_bool(e: jsval, name: str, value: bool) = "(e, n, v) => { e[n] = v; }"
+extern js def _get_attr(e: jsval, name: str) -> str = "(e, n) => e.getAttribute(n) ?? ''"
+extern js def _set_attr(e: jsval, name: str, value: str) = "(e, n, v) => { e.setAttribute(n, v); }"
+extern js def _style(e: jsval, name: str, value: str) = "(e, n, v) => { e.style.setProperty(n, v); }"
+extern js def _class(e: jsval, name: str, on: bool) = "(e, n, on) => { e.classList.toggle(n, on); }"
+extern js def _on(e: jsval, event: str, f: fn()) = "(e, n, f) => { e.addEventListener(n, () => f()); }"
+extern js def _on_key(event: str, f: fn(str)) = "(n, f) => { addEventListener(n, (e) => f(e.key)); }"
+extern js def _submit(e: jsval, f: fn()) = "(e, f) => { e.addEventListener('submit', (ev) => { ev.preventDefault(); f(); }); }"
+extern js def _timeout(ms: float, f: fn()) -> int = "(ms, f) => Number(setTimeout(() => f(), ms))"
+extern js def _interval(ms: float, f: fn()) -> int = "(ms, f) => Number(setInterval(() => f(), ms))"
+extern js def _clear(id: int) = "(id) => { clearInterval(Number(id)); }"
+extern js def _store_get(key: str) -> str = "(k) => globalThis.localStorage?.getItem(k) ?? ''"
+extern js def _store_has(key: str) -> bool = "(k) => globalThis.localStorage?.getItem(k) != null"
+extern js def _store_set(key: str, value: str) = "(k, v) => { globalThis.localStorage?.setItem(k, v); }"
+extern js def _store_remove(key: str) = "(k) => { globalThis.localStorage?.removeItem(k); }"
+extern js def _fetch(url: str, method: str, body: str, done: fn(int, str)) = "(url, method, body, done) => { fetch(url, method === 'GET' ? {} : { method, body, headers: { 'content-type': 'application/json' } }).then(async (r) => [r.status, await r.text()], (e) => [0, String(e.message ?? e)]).then(([s, t]) => done(s, t)); }"
+extern js def _log(text: str) = "(t) => { console.log(t); }"
+extern js def _location() -> str = "() => String(globalThis.location?.href ?? '')"
+extern js def _title(text: str) = "(t) => { document.title = t; }"
+
+
+# One element of the page.
+class Element:
+    node: jsval
+
+    def __init__(self, node: jsval):
+        self.node = node
+
+    # Text content, safely escaped.
+    def text(self) -> str: return _get(self.node, "textContent")
+    def set_text(self, value: str): _set(self.node, "textContent", value)
+    # Raw HTML. Never pass text that comes from users.
+    def html(self) -> str: return _get(self.node, "innerHTML")
+    def set_html(self, value: str): _set(self.node, "innerHTML", value)
+    # Content of an input, textarea or select.
+    def value(self) -> str: return _get(self.node, "value")
+    def set_value(self, value: str): _set(self.node, "value", value)
+    def checked(self) -> bool: return _get(self.node, "checked") == "true"
+    def set_checked(self, on: bool): _set_bool(self.node, "checked", on)
+    def set_disabled(self, on: bool): _set_bool(self.node, "disabled", on)
+
+    def attr(self, name: str) -> str: return _get_attr(self.node, name)
+
+    # The following methods return the element, so that calls can be chained.
+    def set_attr(self, name: str, value: str) -> Element:
+        _set_attr(self.node, name, value)
+        return self
+    def style(self, name: str, value: str) -> Element:
+        _style(self.node, name, value)
+        return self
+    def add_class(self, name: str) -> Element:
+        _class(self.node, name, true)
+        return self
+    def remove_class(self, name: str) -> Element:
+        _class(self.node, name, false)
+        return self
+    def add(self, child: Element) -> Element:
+        _append(self.node, child.node)
+        return self
+    def on(self, event: str, handler: fn()) -> Element:
+        if event == "submit":
+            _submit(self.node, handler)
+        else:
+            _on(self.node, event, handler)
+        return self
+    def remove(self): _remove(self.node)
+
+
+# First element that matches a CSS selector, or none.
+def query(selector: str) -> Element?:
+    node = _query(selector)
+    if _is_null(node): return none
+    return Element(node)
+
+def query_all(selector: str) -> list[Element]:
+    nodes = _query_all(selector)
+    return [Element(_list_at(nodes, i)) for i in range(_list_len(nodes))]
+
+def body() -> Element: return Element(_body())
+
+# New element that is not on the page yet: `web.body().add(web.create("p", "Hello"))`.
+def create(tag: str, text: str = "") -> Element:
+    e = Element(_create(tag))
+    if text != "": e.set_text(text)
+    return e
+
+def on_key(handler: fn(str)): _on_key("keydown", handler)
+def set_title(text: str): _title(text)
+def url() -> str: return _location()
+def log(text: str): _log(text)
+
+# Timers. The result can be passed to `cancel`.
+def after(milliseconds: float, handler: fn()) -> int: return _timeout(milliseconds, handler)
+def every(milliseconds: float, handler: fn()) -> int: return _interval(milliseconds, handler)
+def cancel(timer: int): _clear(timer)
+
+# Values kept by the browser between visits.
+def load(key: str) -> str?:
+    if _store_has(key): return _store_get(key)
+    return none
+def save(key: str, value: str): _store_set(key, value)
+def forget(key: str): _store_remove(key)
+
+# Network. `done` receives the HTTP status (0 = no connection) and the body.
+def fetch(url: str, done: fn(int, str)): _fetch(url, "GET", "", done)
+def post(url: str, body: str, done: fn(int, str)): _fetch(url, "POST", body, done)
