@@ -430,23 +430,25 @@ def parse(text: str) -> Json:
         raise p.unexpected("the end of the text")
     return v
 
-# Text with quotes and escapes.
-def quote(s: str) -> str:
+# Text with quotes and escapes. `ascii`: other characters are escaped too.
+def quote(s: str, ascii: bool = false) -> str:
     var out = "\""
     for ch in s:
         c = ord(ch)
-        if c >= 32 and c != 34 and c != 92:
-            out += ch
-        elif c == 34:
+        if c == 34:
             out += "\\\""
         elif c == 92:
             out += "\\\\"
+        elif c >= 32 and (c < 127 or not ascii):
+            out += ch
         elif c == 10:
             out += "\\n"
         elif c == 13:
             out += "\\r"
         elif c == 9:
             out += "\\t"
+        elif c > 0xffff:
+            out += f"\\u{0xd800 + (c - 0x10000) div 1024:04x}\\u{0xdc00 + (c - 0x10000) % 1024:04x}"
         else:
             out += f"\\u{c:04x}"
     out += "\""
@@ -478,24 +480,32 @@ def to_json(value) -> Json:
         return Json.Int(int(value))
 
 # `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
-def stringify(value: Json, indent: int = 0) -> str: return _write(value, indent)
+def stringify(value: Json, indent: int = 0) -> str:
+    return _write(value, _Style(indent, ",", ": " if indent > 0 else ":", false, false))
 
-def _write(j: Json, indent: int) -> str:
+struct _Style:
+    indent: int
+    comma: str
+    colon: str
+    sorted: bool
+    ascii: bool
+
+def _write(j: Json, style: _Style) -> str:
     parts: list[str] = []
-    _emit(j, indent, 0, parts)
+    _emit(j, style, 0, parts)
     return "".join(parts)
 
-def _new_line(indent: int, level: int, parts: list[str]):
-    if indent > 0:
-        parts.append("\n" + " " * (indent * level))
+def _new_line(style: _Style, level: int, parts: list[str]):
+    if style.indent > 0:
+        parts.append("\n" + " " * (style.indent * level))
 
-def _emit(j: Json, indent: int, level: int, parts: list[str]):
+def _emit(j: Json, style: _Style, level: int, parts: list[str]):
     match j:
         case Null: parts.append("null")
         case Bool(v): parts.append(str(v))
         case Int(v): parts.append(str(v))
         case Float(v): parts.append(str(v) if v - v == 0.0 else "null")
-        case Str(v): parts.append(quote(v))
+        case Str(v): parts.append(quote(v, style.ascii))
         case List(items):
             if len(items) == 0:
                 parts.append("[]")
@@ -504,11 +514,11 @@ def _emit(j: Json, indent: int, level: int, parts: list[str]):
             var first = true
             for x in items:
                 if not first:
-                    parts.append(",")
+                    parts.append(style.comma)
                 first = false
-                _new_line(indent, level + 1, parts)
-                _emit(x, indent, level + 1, parts)
-            _new_line(indent, level, parts)
+                _new_line(style, level + 1, parts)
+                _emit(x, style, level + 1, parts)
+            _new_line(style, level, parts)
             parts.append("]")
         case Object(fields):
             if len(fields) == 0:
@@ -516,19 +526,23 @@ def _emit(j: Json, indent: int, level: int, parts: list[str]):
                 return
             parts.append("{")
             var first = true
-            for k, v in fields.items():
+            for k in sorted(fields.keys()) if style.sorted else list(fields.keys()):
                 if not first:
-                    parts.append(",")
+                    parts.append(style.comma)
                 first = false
-                _new_line(indent, level + 1, parts)
-                parts.append(quote(k))
-                parts.append(": " if indent > 0 else ":")
-                _emit(v, indent, level + 1, parts)
-            _new_line(indent, level, parts)
+                _new_line(style, level + 1, parts)
+                parts.append(quote(k, style.ascii))
+                parts.append(style.colon)
+                _emit(fields[k], style, level + 1, parts)
+            _new_line(style, level, parts)
             parts.append("}")
 
-# The names of Python's json module.
+# Python's json module. Its output has blanks behind `,` and `:`, and only ASCII characters.
 alias loads = parse
-alias dumps = stringify
+def dumps(value: Json, *, indent: int? = none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str:
+    n = indent ?? 0
+    s = separators ?? ("," if n > 0 else ", ", ": ")
+    return _write(value, _Style(n, s[0], s[1], sort_keys, ensure_ascii))
 def load(file: File) -> Json: return parse(file.read())
-def dump(value: Json, file: File, indent: int = 0): file.write(_write(value, indent))
+def dump(value: Json, file: File, *, indent: int? = none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true):
+    file.write(dumps(value, indent=indent, sort_keys=sort_keys, separators=separators, ensure_ascii=ensure_ascii))

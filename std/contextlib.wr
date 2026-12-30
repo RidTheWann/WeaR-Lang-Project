@@ -1,0 +1,14 @@
+# Helpers for `with`, as in Python. `@contextmanager` and `suppress(ValueError, ...)` are part of the
+# language.
+
+# `with closing(x) as y:` calls `x.close()` at the end; `with x as y:` does the same.
+def closing(thing): return thing
+
+class _Null[T]:
+    _value: T
+    def __enter__(self) -> T: return self._value
+    def __exit__(self, kind, error, trace): pass
+
+# Does nothing at the end.
+def nullcontext(): return _Null(false)
+def nullcontext(enter_result): return _Null(enter_result)

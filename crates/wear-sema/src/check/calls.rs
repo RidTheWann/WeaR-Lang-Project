@@ -64,7 +64,11 @@ pub fn show_te(t: &TypeExpr) -> String {
     match &t.kind {
         TypeExprKind::Name { path, args } => {
             let name = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-            if args.is_empty() { name } else { format!("{name}[{}]", all(args)) }
+            match &*name {
+                "__Tuple" => format!("tuple[{}, ...]", all(args)),
+                _ if args.is_empty() => name,
+                _ => format!("{name}[{}]", all(args)),
+            }
         }
         TypeExprKind::Optional(t) => format!("{}?", show_te(t)),
         TypeExprKind::Func { params, ret } => match ret {
@@ -1072,6 +1076,9 @@ impl<'a> Checker<'a> {
             self.check_only(&args);
             return TExpr::error(span);
         }
+        if let "__enter" | "__exit" = name {
+            return self.with_method(o, ty, name, args, span);
+        }
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 if !self.has_override(ty, f) {
@@ -1120,6 +1127,44 @@ impl<'a> Checker<'a> {
         }
         let f = self.narrowed(place);
         self.call_value(f, name, args, span)
+    }
+
+    /// What `with` calls at the start and at the end of its block.
+    fn with_method(&mut self, o: TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        if name == "__exit" {
+            let mut args = args.into_iter().map(|a| match a.value {
+                Av::E(e) => self.value(e, None),
+                Av::T(x) => x,
+                _ => TExpr::error(span),
+            });
+            let error = args.next().unwrap_or_else(|| TExpr::error(span));
+            drop(args);
+            if self.find_method(ty, "__exit__", None).is_some_and(|(f, _)| self.d.func(f).def.params.len() == 1) {
+                return self.method_call(o, "__exit__", span, vec![], None, span);
+            }
+            let kind = self.prelude_call("__error_kind", vec![error.clone()], span);
+            let error = self.prelude_call("__maybe_error", vec![error], span);
+            let trace = self.prelude_call("__no_trace", vec![], span);
+            let args = [kind, error, trace].map(|x| CallArg { name: None, value: Av::T(x) }).into();
+            return self.method_call(o, "__exit__", span, args, None, span);
+        }
+        if self.find_method(ty, "__exit__", None).is_some() {
+            if self.find_method(ty, "__enter__", None).is_some() {
+                return self.method_call(o, "__enter__", span, vec![], None, span);
+            }
+            return o;
+        }
+        if self.find_method(ty, "close", Some(0)).is_none() {
+            let shown = self.show(ty);
+            self.diag(
+                Diag::error(span, format!("`with` cannot be used with `{shown}`"), format!("`with` (`dengan`) tidak bisa dipakai dengan `{shown}`")).help(
+                    "it needs an object with the methods `__enter__` and `__exit__`, or with `close`",
+                    "diperlukan objek yang punya metode `__enter__` dan `__exit__`, atau `close`",
+                ),
+            );
+            return TExpr::error(span);
+        }
+        o
     }
 
     /// Objects of type `ty` may have another version of this static method or class method.
@@ -1279,20 +1324,7 @@ impl<'a> Checker<'a> {
             return self.call_fn(f, Some(owner), None, &[], args, want, span);
         }
         if self.d.ty(d).kind == TypeKind::Enum && &*name.name == "values" && args.is_empty() {
-            let ty = self.open_type(d, None, span);
-            if let Some(v) = self.d.ty(d).variants.iter().find(|v| !v.fields.is_empty()) {
-                let v = v.name.name.clone();
-                self.err(
-                    span,
-                    format!("`values()` works only for enums without fields; `{v}` has some"),
-                    format!("`values()` hanya untuk enum tanpa atribut; `{v}` memilikinya"),
-                );
-                return TExpr::error(span);
-            }
-            let n = self.d.ty(d).variants.len() as u32;
-            let items = (0..n).map(|i| TExpr::new(TK::EnumLit(i, vec![]), ty, span)).collect();
-            let list = self.t.list(ty);
-            return TExpr::new(TK::ListLit(items), list, span);
+            return self.enum_values(d, span);
         }
         self.check_only(&args);
         // Constants that hold a function, and the error message for unknown names.
@@ -1301,6 +1333,32 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         self.call_value(f, &callee_name(callee), args, span)
+    }
+
+    /// All values of an enum, in the order of the declaration.
+    pub(super) fn enum_values(&mut self, d: DeclId, span: Span) -> TExpr {
+        let ty = self.open_type(d, None, span);
+        if let Some(v) = self.d.ty(d).variants.iter().find(|v| !v.fields.is_empty()) {
+            let v = v.name.name.clone();
+            self.err(
+                span,
+                format!("`values()` works only for enums without fields; `{v}` has some"),
+                format!("`values()` hanya untuk enum tanpa atribut; `{v}` memilikinya"),
+            );
+            return TExpr::error(span);
+        }
+        let n = self.d.ty(d).variants.len() as u32;
+        let items = (0..n).map(|i| TExpr::new(TK::EnumLit(i, vec![]), ty, span)).collect();
+        let list = self.t.list(ty);
+        TExpr::new(TK::ListLit(items), list, span)
+    }
+
+    /// `Color(1)` and `Color["RED"]` of an enum that has these ways to find a value.
+    pub(super) fn enum_lookup(&mut self, ty: Ty, by: &str, args: Vec<CallArg<'a>>, span: Span) -> Result<TExpr, Vec<CallArg<'a>>> {
+        match self.method_for(ty, by, &args).filter(|(f, _)| self.d.func(*f).is_static) {
+            Some((f, owner)) => Ok(self.call_fn(f, Some(owner), None, &[], args, None, span)),
+            None => Err(args),
+        }
     }
 
     fn super_call(&mut self, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
@@ -1445,6 +1503,10 @@ impl<'a> Checker<'a> {
         let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
         let kind = self.d.ty(d).kind;
         if kind == TypeKind::Enum {
+            let args = match self.enum_lookup(ty, "__of__", args, span) {
+                Ok(x) => return x,
+                Err(args) => args,
+            };
             self.check_only(&args);
             let name = self.d.ty(d).name.clone();
             let v = self.d.ty(d).variants.first().map_or(String::new(), |v| v.name.name.to_string());
@@ -1507,6 +1569,10 @@ impl<'a> Checker<'a> {
         let Some(d) = self.d.scopes[0].get(class).and_then(|e| e.ty) else { return TExpr::error(span) };
         let ty = self.t.mk(TyK::Nom(d, Rc::from([])));
         let args = args.into_iter().map(|a| CallArg { name: None, value: Av::T(a) }).collect();
+        self.construct(ty, args, None, span, span)
+    }
+
+    pub(super) fn construct_from(&mut self, ty: Ty, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         self.construct(ty, args, None, span, span)
     }
 
@@ -1626,6 +1692,11 @@ impl<'a> Checker<'a> {
         if matches!(b, Bi::Print | Bi::Eprint) {
             return self.print(name, args, b == Bi::Eprint, span);
         }
+        match b {
+            Bi::DataReplace => return self.data_replace("replace", args, span),
+            Bi::DataDict => return self.data_dict("asdict", args, span),
+            _ => {}
+        }
         if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
             // `int("ff", 16)`
             if args[0].name.is_none() && args[1].name.is_none_or(|n| &*n.name == "base") {
@@ -1671,7 +1742,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.
@@ -1803,15 +1874,15 @@ impl<'a> Checker<'a> {
                 let v = if base == to { v } else { self.cast(v, to) };
                 block(vec![st, st2, test], v)
             }
-            TyK::Nom(d, _) if whole && self.d.ty(d).kind == TypeKind::Enum && self.d.ty(d).variants.iter().all(|v| v.fields.is_empty()) => {
-                let tag = TExpr::new(TK::EnumTag(x.boxed()), INT, span);
-                if to == INT { tag } else { self.cast(tag, to) }
-            }
             TyK::Nom(..) if self.find_method(ty, if whole { "__int__" } else { "__float__" }, None).is_some() => {
                 let base = if whole { INT } else { FLOAT };
                 let r = self.method_call_typed(x, if whole { "__int__" } else { "__float__" }, vec![], span);
                 let r = self.coerce(r, base, &Why::Value);
                 if base == to { r } else { self.cast(r, to) }
+            }
+            TyK::Nom(d, _) if whole && self.d.ty(d).kind == TypeKind::Enum && self.d.ty(d).variants.iter().all(|v| v.fields.is_empty()) => {
+                let tag = TExpr::new(TK::EnumTag(x.boxed()), INT, span);
+                if to == INT { tag } else { self.cast(tag, to) }
             }
             TyK::Var(_) => {
                 self.unknown_type(&x);

@@ -1,0 +1,21 @@
+Point(x=3, y=9) Point(x=3, y=4) Point(x=7, y=0) Point(x=3, y=4)
+{'x': 3, 'y': 4} 0 7
+Line(a=Point(x=3, y=4), b=Point(x=5, y=0), tags=['thin', 'shared']) Point(x=0, y=0) true
+{'a': {'x': 3, 'y': 4}, 'b': {'x': 5, 'y': 0}, 'tags': ['thin', 'shared']}
+{"a": {"x": 3, "y": 4}, "b": {"x": 5, "y": 0}, "tags": ["thin", "shared"]}
+{"a":{"x":3,"y":4},"b":{"x":5,"y":0},"tags":["thin","shared"]}
+{
+  "a": {
+    "c": "\u00e9\ud83d\ude00\n",
+    "z": 1
+  },
+  "b": [
+    1,
+    2.5,
+    null,
+    true
+  ]
+}
+[] {"k": {}} "é"
+true true false true true true false false true
+true true true

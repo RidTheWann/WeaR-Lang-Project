@@ -1,0 +1,13 @@
+Status.NEW <Status.PAID: 'paid'> LOST lost
+Status.PAID Status.LOST Status.PAID true
+NEW new true; PAID paid true; LOST lost false; 3 [<Status.NEW: 'new'>, <Status.PAID: 'paid'>, <Status.LOST: 'lost'>] ['new', 'paid'] true
+Status.NEW <Status.NEW: 'new'>    new|
+'x' is not a valid Status
+KeyError
+true 6 5 HIGH [<Level.LOW: 1>, <Level.HIGH: 6>]
+MID
+2 Mode.A bold <italic> x
+true true true true Mixed.X 1
+2 {<Status.NEW: 'new'>: 0, <Status.PAID: 'paid'>: 2, <Status.LOST: 'lost'>: 0}
+just in done
+['Red', 'Green', 'Blue'] 3 true

@@ -1,0 +1,30 @@
+# Operators as functions, as in Python: `reduce(mul, xs)`, `map(neg, xs)`. `itemgetter(1)`,
+# `attrgetter("name")` and `methodcaller("strip")` are part of the language: they become lambdas.
+def add(a, b): return a + b
+def sub(a, b): return a - b
+def mul(a, b): return a * b
+def truediv(a, b): return a / b
+def floordiv(a, b): return a div b
+def mod(a, b): return a % b
+def pow(a, b): return a ** b
+def neg(a): return -a
+def pos(a): return a
+def abs(a): return -a if a < 0 else a
+def eq(a, b) -> bool: return a == b
+def ne(a, b) -> bool: return a != b
+def lt(a, b) -> bool: return a < b
+def le(a, b) -> bool: return a <= b
+def gt(a, b) -> bool: return a > b
+def ge(a, b) -> bool: return a >= b
+def and_(a, b): return a & b
+def or_(a, b): return a | b
+def xor(a, b): return a ^ b
+def invert(a): return ~a
+def lshift(a, b): return a << b
+def rshift(a, b): return a >> b
+def not_(a) -> bool: return not a
+def truth(a) -> bool: return bool(a)
+def concat(a, b): return a + b
+def contains(a, b) -> bool: return b in a
+def getitem(a, i): return a[i]
+def setitem(a, i, x): a[i] = x

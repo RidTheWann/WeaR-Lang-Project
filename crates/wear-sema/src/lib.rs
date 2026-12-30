@@ -6,6 +6,7 @@ mod decls;
 mod decorate;
 mod finish;
 mod gen_use;
+mod enums;
 mod generators;
 mod iterables;
 mod implied;

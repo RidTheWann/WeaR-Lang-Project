@@ -17,6 +17,8 @@ pub(super) enum Dest {
     /// The variable so far only held `none` (a parameter nobody passed): it gets a new type.
     Rebind(Name, Span),
     SetItem(TExpr, TExpr),
+    /// `xs[a:b:c]` of a list
+    SetSlice(TExpr, Vec<TExpr>),
     /// `obj.name` where `name` is a property with a setter.
     Setter(TExpr, Setter),
     /// Already reported.
@@ -518,13 +520,17 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            ExprKind::Slice { .. } => {
-                self.expr(t, None);
-                self.err(
-                    span,
-                    "a slice cannot be assigned; change the elements one by one, or build a new list",
-                    "irisan tidak bisa diisi; ubah elemennya satu per satu, atau buat list baru",
-                );
+            ExprKind::Slice { obj, lo, hi, step } => {
+                let o = self.value(obj, None);
+                let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
+                match self.kind(o.ty) {
+                    TyK::List(_) => return Dest::SetSlice(o, bounds),
+                    TyK::Error => {}
+                    _ => {
+                        let shown = self.show(o.ty);
+                        self.err(span, format!("a slice of `{shown}` cannot be changed"), format!("irisan `{shown}` tidak bisa diubah"));
+                    }
+                }
                 Dest::Bad
             }
             _ => {
@@ -718,6 +724,7 @@ impl<'a> Checker<'a> {
         match d {
             Dest::Place { place, .. } if self.t.open_var(place.ty).is_none() => Some(place.ty),
             Dest::Setter(_, s) => s.ty,
+            Dest::SetSlice(o, _) => Some(o.ty),
             _ => None,
         }
     }
@@ -767,6 +774,18 @@ impl<'a> Checker<'a> {
                 let (at, value) = self.value_first(at, value, &mut out);
                 let TK::Index(o, i, _) = at.kind else { return out };
                 let x = self.method_call_typed(*o, "__setitem__", vec![*i, value], span);
+                if !matches!(x.kind, TK::Error) {
+                    out.push(st(TS::Expr(x), span));
+                }
+                out
+            }
+            Dest::SetSlice(o, mut args) => {
+                let mut out = vec![];
+                let value = if matches!(self.kind(value.ty), TyK::List(_)) { value } else { self.prelude_call("list", vec![value], span) };
+                let value = self.coerce(value, o.ty, &Why::Value);
+                let value = self.hold(value, &mut out);
+                args.push(value);
+                let x = self.method_call_typed(o, "__setslice__", args, span);
                 if !matches!(x.kind, TK::Error) {
                     out.push(st(TS::Expr(x), span));
                 }
@@ -823,7 +842,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The assigned value is evaluated before the object it is given to.
-    fn hold(&mut self, value: TExpr, out: &mut TBlock) -> TExpr {
+    pub(super) fn hold(&mut self, value: TExpr, out: &mut TBlock) -> TExpr {
         if is_pure(&value) || matches!(value.kind, TK::Lambda(_) | TK::Error) {
             return value;
         }
@@ -1171,6 +1190,7 @@ impl<'a> Checker<'a> {
                 self.value(value, None);
                 vec![]
             }
+            Dest::SetSlice(..) => vec![],
             Dest::Rebind(n, at) => {
                 self.err(at, format!("`{n}` is none here"), format!("`{n}` kosong di sini"));
                 vec![]
@@ -1629,6 +1649,48 @@ impl<'a> Checker<'a> {
         finally: Option<&'a Block>,
         span: Span,
     ) -> TBlock {
+        let plain = || handlers.iter().map(|h| (h, &h.body)).collect();
+        let Some(w) = With::of(handlers, finally) else { return self.try_blocks(body, plain(), orelse, finally, span) };
+        let ty = self.value(w.object, None).ty;
+        if self.find_method(ty, "__exit__", None).is_none() {
+            return self.try_blocks(body, vec![], None, Some(w.close), span);
+        }
+        let answer = if self.may_swallow(ty) { w.maybe } else { w.never };
+        self.try_blocks(body, vec![(&handlers[0], answer)], None, Some(w.exit), span)
+    }
+
+    /// `__exit__` of this type or of a class derived from it can return something that is not false.
+    fn may_swallow(&mut self, ty: Ty) -> bool {
+        fn answers(b: &Block) -> bool {
+            b.iter().any(|s| match &s.kind {
+                StmtKind::Return(Some(e)) => !matches!(e.kind, ExprKind::None | ExprKind::Bool(false)),
+                _ => scan::child_blocks(s).into_iter().any(answers),
+            })
+        }
+        if self.find_method(ty, "__exit__", None).is_some_and(|(f, _)| answers(&self.d.func(f).def.body)) {
+            return true;
+        }
+        let TyK::Nom(d, _) = self.kind(ty) else { return false };
+        let mut todo = self.d.ty(d).children.clone();
+        while let Some(c) = todo.pop() {
+            let t = self.d.ty(c);
+            if t.methods.get("__exit__").is_some_and(|fs| fs.iter().any(|f| answers(&self.d.func(*f).def.body))) {
+                return true;
+            }
+            todo.extend(&t.children);
+        }
+        false
+    }
+
+    /// Every handler comes with the block to run.
+    fn try_blocks(
+        &mut self,
+        body: &'a Block,
+        handlers: Vec<(&'a Handler, &'a Block)>,
+        orelse: Option<&'a Block>,
+        finally: Option<&'a Block>,
+        span: Span,
+    ) -> TBlock {
         let before = self.cxr().flow.clone();
         let w = scan::writes(body);
         let mut checked = self.block(body);
@@ -1642,7 +1704,7 @@ impl<'a> Checker<'a> {
         let base = self.error_type();
         let mut parts: Vec<(Vec<Ty>, VarId, TBlock)> = vec![];
         let mut covered: Vec<Ty> = vec![];
-        for h in handlers {
+        for (h, block) in &handlers {
             self.cx().flow = middle.clone();
             let mut types = vec![];
             for te in &h.types {
@@ -1704,7 +1766,7 @@ impl<'a> Checker<'a> {
             self.flow().set_var(v);
             // A bare `raise` needs the original object even when the name was assigned meanwhile.
             self.cx().caught.push(v);
-            let b = self.block(&h.body);
+            let b = self.block(block);
             self.cx().caught.pop();
             self.frame().scopes.pop();
             let end = std::mem::take(self.flow());
@@ -1739,8 +1801,8 @@ impl<'a> Checker<'a> {
             let normal = std::mem::take(self.flow());
             // It also runs when the body or a handler was left early.
             let mut w = scan::writes(body);
-            for h in handlers {
-                let more = scan::writes(&h.body);
+            for (_, block) in &handlers {
+                let more = scan::writes(block);
                 w.names.extend(more.names);
                 w.fields |= more.fields;
             }
@@ -1821,6 +1883,17 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------- small statements
 
     fn del_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
+        if let ExprKind::Slice { obj, lo, hi, step } = &e.kind {
+            let o = self.value(obj, None);
+            let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
+            self.forget_items(None);
+            if matches!(self.kind(o.ty), TyK::List(_)) {
+                return vec![st(TS::Expr(self.method_call_typed(o, "__delslice__", bounds, span)), span)];
+            }
+            let shown = self.show(o.ty);
+            self.err(span, format!("a slice of `{shown}` cannot be deleted"), format!("irisan `{shown}` tidak bisa dihapus"));
+            return vec![];
+        }
         let ExprKind::Index { obj, index } = &e.kind else {
             if !matches!(e.kind, ExprKind::Name(_)) {
                 self.expr(e, None);
@@ -2019,5 +2092,30 @@ fn type_names(te: &ast::TypeExpr, out: &mut HashSet<Name>) {
             params.iter().for_each(|t| type_names(t, out));
             ret.iter().for_each(|t| type_names(t, out));
         }
+    }
+}
+
+/// The parts of the `try` that the parser makes of `with`, see `with_stmt` there.
+struct With<'a> {
+    object: &'a Expr,
+    maybe: &'a Block,
+    never: &'a Block,
+    exit: &'a Block,
+    close: &'a Block,
+}
+
+impl<'a> With<'a> {
+    fn of(handlers: &'a [Handler], finally: Option<&'a Block>) -> Option<Self> {
+        let [Handler { name: Some(n), body, .. }] = handlers else { return None };
+        if !n.name.starts_with("__error") {
+            return None;
+        }
+        let two = |b: &'a Block| match &b[..] {
+            [Stmt { kind: StmtKind::If { branches, orelse: Some(no) }, .. }] if branches.len() == 1 => Some((&branches[0].0, &branches[0].1, no)),
+            _ => None,
+        };
+        let (object, maybe, never) = two(body)?;
+        let (_, exit, close) = two(finally?)?;
+        Some(With { object, maybe, never, exit, close })
     }
 }

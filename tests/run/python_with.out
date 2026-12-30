@@ -1,0 +1,56 @@
+start a
+stop a ['1']
+start b
+no name
+stop b []
+start loop 0
+stop loop 0 ['0']
+start loop 1
+stop loop 1 []
+start loop 2
+stop loop 2 []
+start loop 0
+stop loop 0 ['0']
+start loop 1
+stop loop 1 ['1']
+start loop 2
+stop loop 2 ['2']
+loop 2 end
+1 two
+swallowed k
+after
+1 two
+value error passes
+outside v
+start x
+start y
+stop y []
+stop x ['y']
+start outer
+start inner
+failed inner RuntimeError boom
+failed outer RuntimeError boom
+caught boom
+ <b>
+  <i>
+B
+  </i>
+ </b>
+ <p>
+ </p>
+came out: in the block
+ <a>
+ </a>
+ <b>
+ </b>
+b!
+rollback: ann has only 2
+{'ann': 2, 'bob': 3}
+generator didn't yield
+fine
+Door
+closed
+5
+start field
+field
+stop field []

@@ -40,6 +40,9 @@ pub enum Bi {
     Exit,
     Panic,
     IsInstance,
+    /// `dataclasses.replace` and `dataclasses.asdict`
+    DataReplace,
+    DataDict,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -67,6 +70,8 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("exit", Bi::Exit),
     ("panic", Bi::Panic),
     ("isinstance", Bi::IsInstance),
+    ("__replace", Bi::DataReplace),
+    ("__asdict", Bi::DataDict),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -481,6 +486,11 @@ impl<'a> Collector<'a, '_> {
                             );
                             if module == "functools" && &*name.name == "partial" {
                                 d = d.help("`partial(f, 1)` is `lambda x: f(1, x)`", "`partial(f, 1)` sama dengan `lambda x: f(1, x)`");
+                            } else if module == "collections" && &*name.name == "namedtuple" {
+                                d = d.help(
+                                    "write a class with the types of the fields: `class Point(NamedTuple):` and below it `x: int`, `y: int`",
+                                    "tulis kelas dengan tipe field-nya: `class Point(NamedTuple):` lalu di bawahnya `x: int`, `y: int`",
+                                );
                             } else if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
                                 d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                             }

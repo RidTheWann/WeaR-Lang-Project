@@ -1,0 +1,21 @@
+# Python's `textwrap`; the module `text` has the same and more.
+import text as plain
+
+def wrap(text: str, width: int = 70) -> list[str]: return plain.wrap(text, width)
+def fill(text: str, width: int = 70) -> str: return plain.fill(text, width)
+def dedent(text: str) -> str: return plain.dedent(text)
+def indent(text: str, prefix: str) -> str: return plain.indent(text, prefix)
+
+# White space becomes one blank; words that do not fit are left out at the end.
+def shorten(text: str, width: int, placeholder: str = " [...]") -> str:
+    words = text.split()
+    whole = " ".join(words)
+    if len(whole) <= width:
+        return whole
+    var out = ""
+    for w in words:
+        more = w if out == "" else out + " " + w
+        if len(more) + len(placeholder) > width:
+            break
+        out = more
+    return out + placeholder if out != "" else placeholder.strip()

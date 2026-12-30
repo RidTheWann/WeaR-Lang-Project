@@ -9,6 +9,7 @@
 mod advice;
 mod calls;
 mod classes;
+mod data;
 mod direct;
 mod exprs;
 mod format;

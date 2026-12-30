@@ -572,6 +572,10 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return Err(e) };
         let span = e.span;
+        let long = match self.t.get(to) {
+            TyK::Nom(d, ts) if self.d.scopes[0].get("__Tuple").and_then(|e| e.ty) == Some(d) => ts.first().copied(),
+            _ => None,
+        };
         let e = match self.t.get(e.ty) {
             // `none` alone has no type yet.
             TyK::NoneT => TExpr::new(TK::None, self.t.optional(INT), span),
@@ -582,9 +586,9 @@ impl<'a> Checker<'a> {
                 let mut items = vec![];
                 for (i, t) in ts.iter().enumerate() {
                     let x = TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), *t, span);
-                    items.push(self.coerce(x, to, &Why::Element));
+                    items.push(self.coerce(x, long.unwrap_or(to), &Why::Element));
                 }
-                let ty = self.t.list(to);
+                let ty = self.t.list(long.unwrap_or(to));
                 TExpr::new(TK::Block(vec![st], TExpr::new(TK::ListLit(items), ty, span).boxed()), ty, span)
             }
             _ => e,
@@ -636,6 +640,10 @@ impl<'a> Checker<'a> {
                 } else {
                     Err(e)
                 }
+            }
+            (TyK::Nom(..), TyK::Int(_) | TyK::Float(_) | TyK::Str) if self.is_plain_enum(e.ty) => {
+                let e = self.method_call_typed(e, "__plain__", vec![], span);
+                self.try_coerce(e, to)
             }
             (TyK::Int(a), TyK::Int(b)) if Self::int_fits(*a, *b) => Ok(self.cast(e, to)),
             (TyK::Int(_), TyK::Float(_)) => Ok(self.cast(e, to)),

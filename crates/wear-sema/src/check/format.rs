@@ -491,6 +491,7 @@ impl<'a> Checker<'a> {
 
     /// One `%` conversion, as the f-string format that gives the same text.
     fn conversion(&mut self, v: &Conv, x: TExpr, width: Option<TExpr>, precision: Option<TExpr>, span: Span) -> Option<TExpr> {
+        let x = if matches!(v.kind, 's' | 'r') { x } else { self.plain_value(x) };
         let ty = self.concrete(x.ty);
         let kind = self.t.get(ty);
         let at = x.span;

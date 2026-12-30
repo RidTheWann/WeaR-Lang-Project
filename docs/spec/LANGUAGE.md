@@ -19,7 +19,7 @@ This document is normative. When an implementation and this text disagree, one o
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}` and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
-* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str`. Expressions may contain
+* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
 ### 1.1 Blocks
@@ -101,6 +101,7 @@ ordinary functions, not keywords.
 Aliases in annotations: `string` `teks` = `str`; `bulat` = `int`; `desimal` = `float`; `logika` = `bool`; `daftar` =
 `list`; `kamus` = `dict`; `himpunan` = `set`; `i64`, `f64`, `byte`, `void`/`none` as a return type.
 
+`tuple[int, ...]` leaves the number of elements to the caller, like a missing annotation. `x: dict[K, V] = defaultdict(...)` and `= Counter(...)` keep the special dict.
 `T | None`, `None | T` and `Optional[T]` are `T?`; other unions are an error (define an enum). A type may stand in quotes: `next: "Node?"`.
 `Callable[[A, B], R]` is `fn(A, B) -> R`. A parameter, result or variable annotated `Any`, `Callable` or `Callable[..., R]` counts as not annotated.
 
@@ -178,6 +179,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   `div` and `%` by zero panic for ints; float division by zero follows IEEE.
 * `**`: int to a non-negative int power is int (a negative literal exponent makes it float; a negative runtime exponent
   panics); anything with a float is float.
+* In `+`, `-`, `*` and in front of `-x`, `true` counts as 1 and `false` as 0: `n += x > 3`.
 * `+` on two strings concatenates. If exactly one side is a `str` and the other a number or bool, the other side is converted
   (`"n = " + 5`). `str * int`, `list + list`, `list * int` work as in Python.
 * `==` compares by value for numbers, strings, tuples, structs, enums, lists, dicts, sets and optionals; classes
@@ -249,7 +251,12 @@ when the narrowing no longer holds.
 `assertion failed: msg`, kept in release builds).
 
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
-object that has a method `close`; several items are separated by commas. `nonlocal x` is accepted for the sake of Python programs and does nothing:
+object that has a method `close`, and with Python's protocol: `__enter__(self)` gives the value for `as`; `__exit__(self, kind, error, trace)` runs at the
+end. If the block raised an error, `error` is that error, `kind` its class (`kind is ValueError`, `issubclass(kind, LookupError)`, `kind.__name__`; as a plain
+value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block. The variables
+assigned in the block may then have no value; if every `return` in `__exit__` gives `False` or nothing, they do. Several items are separated by commas and may stand in brackets; `as` also takes `(a, b)` and `self.x`.
+`@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic does not run `__exit__`.
+`nonlocal x` is accepted for the sake of Python programs and does nothing:
 closures share the variables of the surrounding function anyway. A local function may call one that is defined after it, provided that no
 statement between the two uses a function of that block.
 
@@ -373,7 +380,12 @@ enum Shape:
   When the variable or field it is stored in is assigned meanwhile, `self` is the new value. On an element of a list or dict that the
   method itself makes longer or shorter, changes to `self` are stored when it returns, and dropped if the element was removed.
 * Enum variants are written `Shape.Circle(1.0)`, or `Circle(1.0)` when the name is not otherwise defined. Payload-free
-  enums convert with `int(e)`; `e.name` is the variant name; `Shape.values()` lists the values of a plain enum.
+  enums convert with `int(e)`; `e.name` is the variant name; `Shape.values()`, or only the name of the enum (`for c in Color`, `len(Color)`, `x in Color`),
+  lists the values of a plain enum. `is` and `==` are the same for them.
+* Python's `class Color(Enum):` with members `RED = 1` is such an enum with a `value`: `Color.RED.value`, `Color(1)` (`ValueError` if there is none), `Color["RED"]` (`KeyError`).
+  `str` gives `Color.RED`, `repr` gives `<Color.RED: 1>`. `auto()` counts on. All values have one type. The members of `IntEnum` stand for their number wherever one is needed, `print` shows the number;
+  `StrEnum`, `class C(str, Enum)` and `class C(int, Enum)` work alike. `@unique` means nothing. Methods and properties are allowed, `__init__` is not.
+* `class Point(NamedTuple):` is a frozen `struct` that also unpacks (`x, y = p`), takes an index (`p[0]`) and has an order. `namedtuple("Point", "x y")` does not exist, because the fields need types.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
 * Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing,
   except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class must name the protocol as its base to be accepted where it is asked for.
@@ -388,6 +400,7 @@ The names below need no import; importing them as in Python is fine.
 * `@dataclass`: `repr` as `P(x=1, y=2)`, `==` by value, `field(default=, default_factory=, init=, repr=, compare=)`, `__post_init__`, and the options `order`, `frozen` (assigning
   to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`.
 * `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored). Parameters must be hashable; a method also remembers its object.
+* `@contextmanager`: a function with one `yield` becomes something for `with`. The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
 * Every other `@deco` stands for `f = deco(f)`. `f` needs types for its parameters. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
   `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `args` is a tuple of all of them, with the defaults filled in;
@@ -444,6 +457,7 @@ implementation for is a compile error at the call.
 |---|---|
 | `math` `random` `statistics` | numbers: `sqrt gcd isqrt clamp lerp ...`; seeded generators, `shuffle sample gauss`; `mean median stdev` |
 | `string` `text` `re` | character classes; `wrap dedent table`; regular expressions with groups |
+| `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
 | `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `sys` `time` `datetime` | files and folders, `argv`, `exit`, clocks, dates |

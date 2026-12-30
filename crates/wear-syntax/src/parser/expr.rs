@@ -54,29 +54,27 @@ fn starts_value(t: &Token) -> bool {
 impl Parser<'_> {
     /// A complete expression that must fill all tokens (inside an f-string).
     pub(super) fn whole_expr(&mut self) -> P<Expr> {
+        let n = self.toks.len();
+        if n > 3 && self.pos == 0 && self.toks[n - 1].is_eof() && self.toks[n - 3].is(Op::Bang) {
+            if let Some(w @ ("r" | "s" | "a")) = self.toks[n - 2].word().map(|w| &**w) {
+                let call = if w == "s" { "str" } else { "repr" };
+                let span = self.span_of(n - 3).to(self.span_of(n - 2));
+                if w == "a" {
+                    self.error(span, "`!a` conversions do not exist here", "konversi `!a` tidak ada di sini");
+                    self.help("write `{repr(x)}`", "tulis `{repr(x)}`");
+                    return Err(Reported);
+                }
+                // `{x or y!r}` is `{repr(x or y)}`: the conversion belongs to the whole expression.
+                self.toks.drain(n - 3..n - 1);
+                let value = self.whole_expr()?;
+                let callee = Box::new(Expr { kind: ExprKind::Name(call.into()), span });
+                let of = value.span;
+                return Ok(Expr { kind: ExprKind::Call { callee, args: vec![Arg { name: None, value }] }, span: of });
+            }
+        }
         let e = self.expr_list()?;
         if self.tok().is_eof() {
             return Ok(e);
-        }
-        if self.pos > 0 && self.toks[self.pos - 1].is(Op::Bang) {
-            if let Some(w @ ("r" | "s" | "a")) = self.tok().word().map(|w| &**w) {
-                let call = if w == "s" { "str" } else { "repr" };
-                if let (ExprKind::Unwrap(x), true, true) = (&e.kind, w != "a", self.ahead(1).is_eof()) {
-                    // `{x!r}` is `{repr(x)}`.
-                    let callee = Box::new(Expr { kind: ExprKind::Name(call.into()), span: self.span() });
-                    let args = vec![Arg { name: None, value: (**x).clone() }];
-                    self.bump();
-                    return Ok(Expr { kind: ExprKind::Call { callee, args }, span: e.span });
-                }
-                let span = self.span_of(self.pos - 1).to(self.span());
-                self.error(
-                    span,
-                    format!("`!{w}` conversions do not exist here"),
-                    format!("konversi `!{w}` tidak ada di sini"),
-                );
-                self.help(format!("write `{{{call}(x)}}`"), format!("tulis `{{{call}(x)}}`"));
-                return Err(Reported);
-            }
         }
         self.expected("the end of the expression", "akhir ekspresi")
     }
@@ -460,7 +458,7 @@ impl Parser<'_> {
                 Op::LParen => {
                     self.mark(self.pos, mark::POSTFIX);
                     let args = self.args()?;
-                    ExprKind::Call { callee: Box::new(e), args }
+                    self.getter(&e, &args).unwrap_or(ExprKind::Call { callee: Box::new(e), args })
                 }
                 Op::LBracket => {
                     self.mark(self.pos, mark::POSTFIX);
@@ -1057,6 +1055,47 @@ impl Parser<'_> {
     }
 
     /// Runs `f` on tokens that stand inside another token. Newlines do not matter there.
+    /// Python's `itemgetter(1, 0)` is `lambda x: (x[1], x[0])`, `attrgetter("name")` is `lambda x: x.name` and
+    /// `methodcaller("split", ",")` is `lambda x: x.split(",")`.
+    fn getter(&self, callee: &Expr, args: &[Arg]) -> Option<ExprKind> {
+        let last = match &callee.kind {
+            ExprKind::Name(n) => n,
+            ExprKind::Attr { name, optional: false, .. } => &name.name,
+            _ => return None,
+        };
+        if !matches!(&**last, "itemgetter" | "attrgetter" | "methodcaller") || args.is_empty() {
+            return None;
+        }
+        if !self.toks.iter().any(|t| t.word().is_some_and(|w| &**w == "operator")) {
+            return None;
+        }
+        let span = callee.span;
+        let param: Rc<str> = "__x".into();
+        let var = || Expr { kind: ExprKind::Name(param.clone()), span };
+        let attr = |of: Expr, name: &str| {
+            let name = Ident { name: name.into(), span };
+            Expr { kind: ExprKind::Attr { obj: Box::new(of), name, optional: false }, span }
+        };
+        let text = |a: &Arg| match &a.value.kind {
+            ExprKind::Str(s) if a.name.is_none() => Some(s.clone()),
+            _ => None,
+        };
+        let mut parts = match &**last {
+            "itemgetter" => {
+                let part = |a: &Arg| Expr { kind: ExprKind::Index { obj: Box::new(var()), index: Box::new(a.value.clone()) }, span };
+                args.iter().map(part).collect::<Vec<_>>()
+            }
+            "attrgetter" => args.iter().map(|a| Some(text(a)?.split('.').fold(var(), attr))).collect::<Option<_>>()?,
+            _ => {
+                let callee = Box::new(attr(var(), &text(&args[0])?));
+                vec![Expr { kind: ExprKind::Call { callee, args: args[1..].to_vec() }, span }]
+            }
+        };
+        let body = if parts.len() == 1 { parts.pop()? } else { Expr { kind: ExprKind::Tuple(parts), span } };
+        let param = Param { name: Ident { name: param.clone(), span }, ty: None, default: None, star: false, named: false };
+        Some(ExprKind::Lambda { params: vec![param], body: LambdaBody::Expr(Box::new(body)) })
+    }
+
     pub(super) fn with_tokens<T>(&mut self, mut tokens: Vec<Token>, f: impl FnOnce(&mut Self) -> P<T>) -> P<T> {
         let pairs = match_brackets(&mut tokens, self.file, &mut self.diags);
         func_names(&mut tokens, &pairs);

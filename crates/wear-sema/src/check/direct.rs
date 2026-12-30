@@ -61,6 +61,7 @@ fn parse(text: &str) -> Option<Spec> {
 impl Checker<'_> {
     /// Text of `x` in the format `spec`, or `x` back when the library has to do it.
     pub(super) fn format_direct(&mut self, x: TExpr, spec: &str) -> Result<TExpr, TExpr> {
+        let x = if spec.is_empty() { x } else { self.plain_value(x) };
         let Some(spec) = parse(spec) else { return Err(x) };
         let span = x.span;
         let ty = self.concrete(x.ty);

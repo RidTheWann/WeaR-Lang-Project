@@ -1,0 +1,15 @@
+from dataclasses import dataclass, asdict, replace
+@dataclass
+class P:
+    x: int
+    y: str
+class Q:
+    x: int
+p = P(1, "a")
+print(asdict(p))  # error: the fields have different types (`int` and `str`)
+print(asdict(p, 3))  # error: `asdict` takes one object
+print(replace(p, z=3))  # error: `P` has no field `z`
+print(replace(p, 5, y="b"))  # error: `replace` takes one object
+print(replace(p, y=3))  # error: argument `y` of `P` must be `str`, not `int`
+print(replace(Q(1), x=3))  # error: `replace` needs an object of a data class, not `Q`
+print(replace(x=3))  # error: `replace` needs an object

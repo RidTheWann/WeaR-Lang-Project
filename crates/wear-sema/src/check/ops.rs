@@ -62,6 +62,17 @@ fn fold(op: BinOp, a: i128, b: i128) -> Option<i128> {
 }
 
 impl<'a> Checker<'a> {
+    /// A member of `class Level(IntEnum)` can stand where a number is needed.
+    pub(super) fn is_plain_enum(&mut self, ty: Ty) -> bool {
+        // `kind` would fix the type of a literal.
+        matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Enum) && self.find_method(ty, "__plain__", Some(0)).is_some()
+    }
+
+    pub(super) fn plain_value(&mut self, x: TExpr) -> TExpr {
+        let span = x.span;
+        if self.is_plain_enum(x.ty) { self.method_call_typed(x, "__plain__", vec![], span) } else { x }
+    }
+
     pub fn unary(&mut self, op: ast::UnOp, a: &'a Expr, want: Option<Ty>, span: Span) -> TExpr {
         if let (ast::UnOp::Neg, ExprKind::Int(v)) = (op, &a.kind) {
             return self.int_literal(-(*v as i128), want, span);
@@ -103,6 +114,19 @@ impl<'a> Checker<'a> {
                 };
                 if self.find_method(ty, method, Some(0)).is_some() {
                     return self.method_call_typed(x, method, vec![], span);
+                }
+                let number = match k {
+                    TyK::Bool => self.cast(x.clone(), INT),
+                    _ => self.plain_value(x.clone()),
+                };
+                if matches!(self.kind(number.ty), TyK::Int(_)) {
+                    let op = match op {
+                        ast::UnOp::Neg => UnOp::Neg,
+                        ast::UnOp::Pos => return number,
+                        ast::UnOp::BitNot => UnOp::BitNot,
+                    };
+                    let ty = number.ty;
+                    return TExpr::new(TK::Unary(op, number.boxed()), ty, span);
                 }
                 if matches!(k, TyK::Var(_)) {
                     self.unknown_type(&x);
@@ -184,9 +208,27 @@ impl<'a> Checker<'a> {
                 return if endless { TExpr::error(span) } else { self.half_known(op, [&ka, &kb], span) };
             }
         }
+        let (_, method, _) = op_name(op);
+        let mut enums = false;
+        for x in [&a, &b] {
+            enums |= self.is_plain_enum(x.ty) && self.find_method(x.ty, method, Some(1)).is_none();
+        }
+        if enums && !matches!((&ka, &kb), (TyK::List(_), _) | (_, TyK::List(_))) {
+            let (a, b) = (self.plain_value(a), self.plain_value(b));
+            return self.binary(op, a, b, span);
+        }
         let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_));
         if number(&ka) && number(&kb) {
             return self.arithmetic(op, a, b, &ka, &kb, span);
+        }
+        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) && (ka == TyK::Bool || kb == TyK::Bool) {
+            // `count += x > 3`, `"  " * nested`: true is 1, as in Python.
+            let counts = |k: &TyK| number(k) || *k == TyK::Bool || (op == BinOp::Mul && matches!(k, TyK::Str | TyK::List(_)));
+            if counts(&ka) && counts(&kb) {
+                let a = if ka == TyK::Bool { self.cast(a, INT) } else { a };
+                let b = if kb == TyK::Bool { self.cast(b, INT) } else { b };
+                return self.binary(op, a, b, span);
+            }
         }
         let texty = |k: &TyK| matches!(k, TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
         if op == BinOp::Add && (ka == TyK::Str || kb == TyK::Str) && texty(&ka) && texty(&kb) {
@@ -551,6 +593,26 @@ impl<'a> Checker<'a> {
         if ka == TyK::Bool && kb == TyK::Bool {
             return TExpr::new(TK::Binary(machine, a.boxed(), b.boxed()), BOOL, span);
         }
+        if let (TyK::Set(_), TyK::Set(_), CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge) = (&ka, &kb, op) {
+            let method = match op {
+                CmpOp::Le => "issubset",
+                CmpOp::Ge => "issuperset",
+                _ => "__part_of",
+            };
+            if op != CmpOp::Gt {
+                return self.method_call_typed(a, method, vec![b], span);
+            }
+            let mut out = vec![];
+            let a = self.hold(a, &mut out);
+            let r = self.method_call_typed(b, method, vec![a], span);
+            return block(out, r);
+        }
+        // `level == 3` where `class Level(IntEnum)`
+        let value = |k: &TyK| number(k) || *k == TyK::Str;
+        if (value(&kb) && self.is_plain_enum(a.ty)) || (value(&ka) && self.is_plain_enum(b.ty)) {
+            let (a, b) = (self.plain_value(a), self.plain_value(b));
+            return self.cmp_typed(op, a, b, span);
+        }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
         if let TyK::Nom(..) = ka {
@@ -681,6 +743,14 @@ impl<'a> Checker<'a> {
     fn identity(&mut self, a: TExpr, b: TExpr, negated: bool, span: Span) -> TExpr {
         let (x, y) = (self.show(a.ty), self.show(b.ty));
         let common = self.join_types(a.ty, b.ty);
+        let inner = common.map(|c| if let TyK::Optional(t) = self.kind(c) { t } else { c });
+        if let Some(TyK::Nom(d, _)) = inner.map(|t| self.kind(t)) {
+            // There is only one of each member of an enum.
+            let t = self.d.ty(d);
+            if t.kind == TypeKind::Enum && t.variants.iter().all(|v| v.fields.is_empty()) {
+                return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
+            }
+        }
         let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || self.is_class(c));
         let (Some(c), true) = (common, reference) else {
             self.diag(

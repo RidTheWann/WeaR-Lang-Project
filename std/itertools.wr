@@ -140,6 +140,13 @@ def groupby(xs, key = _same):
         yield (last, group)
 
 def product(a, b): return [(x, y) for x in list(a) for y in list(b)]
+# Lists of `repeat` elements.
+def product(xs, *, repeat: int):
+    items = list(xs)
+    var out = [items[:0]]
+    for _ in range(repeat):
+        out = [row + [x] for row in out for x in items]
+    return out
 def product(a, b, c): return [(x, y, z) for x in list(a) for y in list(b) for z in list(c)]
 
 # Neighbouring elements with the same key: [(key, [elements])]
