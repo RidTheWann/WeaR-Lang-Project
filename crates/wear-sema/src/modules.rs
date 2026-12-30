@@ -23,6 +23,7 @@ const STD: &[(&str, &str)] = &[
     ("csv", include_str!("../../../std/csv.wr")),
     ("dataclasses", include_str!("../../../std/dataclasses.wr")),
     ("datetime", include_str!("../../../std/datetime.wr")),
+    ("decimal", include_str!("../../../std/decimal.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
     ("enum", include_str!("../../../std/enum.wr")),
     ("fractions", include_str!("../../../std/fractions.wr")),
