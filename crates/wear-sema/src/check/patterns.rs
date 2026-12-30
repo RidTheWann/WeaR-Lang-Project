@@ -111,7 +111,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             chain.push((pre, test, body));
-            complete = !failed && self.missing(&rows, &[ty], &mut 2000).is_empty();
+            complete = !failed && self.covers_all(&rows, ty);
             // From here on the subject is known to be there.
             if let (Some(p), Some(t)) = (&path, inner) {
                 if rows.iter().any(|r| matches!(r[0], Pat::Con(Con::Index(0), _))) {
@@ -551,6 +551,20 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The rows certainly match every value. `false` if finding out takes too long.
+    fn covers_all(&mut self, rows: &[Vec<Pat>], ty: Ty) -> bool {
+        if !rows.iter().any(|r| matches!(r[0], Pat::Any)) {
+            // Most often there are just not enough cases yet.
+            let seen: HashSet<usize> =
+                rows.iter().filter_map(|r| if let Pat::Con(Con::Index(i), _) = r[0] { Some(i) } else { None }).collect();
+            if self.constructors(ty).is_none_or(|c| c.len() > seen.len()) {
+                return false;
+            }
+        }
+        let mut fuel = 20_000;
+        self.missing(rows, &[ty], &mut fuel).is_empty() && fuel > 0
+    }
+
     /// Examples of values that no row matches, one text per column.
     fn missing(&mut self, rows: &[Vec<Pat>], tys: &[Ty], fuel: &mut u32) -> Vec<Vec<String>> {
         if rows.is_empty() {
@@ -607,7 +621,18 @@ impl<'a> Checker<'a> {
         if !required {
             return false;
         }
-        let cases: Vec<String> = self.missing(rows, &[ty], &mut 2000).into_iter().map(|w| format!("`{}`", w[0])).collect();
+        let cases: Vec<String> = self.missing(rows, &[ty], &mut 20_000).into_iter().map(|w| format!("`{}`", w[0])).collect();
+        if cases.is_empty() {
+            self.diag(
+                Diag::error(
+                    span,
+                    "this `match` has too many combinations to see whether it covers all of them",
+                    "kombinasi `match` (`cocokkan`) ini terlalu banyak untuk diperiksa kelengkapannya",
+                )
+                .help("add `case _:`", "tambahkan `kasus _:`"),
+            );
+            return true;
+        }
         let more = if cases.len() > 6 { ", ..." } else { "" };
         let list = format!("{}{more}", cases[..cases.len().min(6)].join(", "));
         self.diag(

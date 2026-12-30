@@ -134,7 +134,10 @@ def cp(v):
     if isinstance(v, tuple): return tuple(cp(x) for x in v)
     return v
 class Struct:
-    def set(self, v): self.__dict__.update(cp(v).__dict__)
+    def set(self, v):
+        for k, x in cp(v).__dict__.items():
+            if isinstance(x, Struct): getattr(self, k).set(x)
+            else: setattr(self, k, x)
 class Q(Struct):
     def __init__(self, n, ys): self.n, self.ys = n, ys
 class B:
@@ -626,6 +629,8 @@ class Gen:
         env = {n: (t, True) for n, t in zip(names, params)}
         if this: env["self"] = (this, False)
         body = self.body(env, ret, n)
+        # A method that only reads `self` works on a copy.
+        if this == SS: body.insert(0, say("self.a += 0", "self.a += 0"))
         first = ["self"] if this else []
         w = ", ".join(first + [f"{n}: {t}" for n, t in zip(names, params)])
         return Node([f"def {name}({w}) -> {ret}:"], [f"def {name}({', '.join(first + names)}):"], body)

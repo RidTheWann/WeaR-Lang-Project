@@ -435,8 +435,8 @@ impl<'p> Types<'p> {
             Type::Int(IntKind::U64) => s("wr_hash_key_int", "wr_key_eq", "wr_badkey_u64"),
             Type::Int(_) => s("wr_hash_key_int", "wr_key_eq", "wr_badkey_i64"),
             Type::Bool => s("wr_hash_key_int", "wr_key_eq", "wr_badkey_bool"),
-            Type::Float(FloatKind::F64) => s("wr_hash_key_f64", "wr_key_eq", "wr_badkey_f64"),
-            Type::Float(FloatKind::F32) => s("wr_hash_key_f64", "wr_key_eq", "wr_badkey_f32"),
+            Type::Float(FloatKind::F64) => s("wr_hash_key_f64", "wr_key_eq_float", "wr_badkey_f64"),
+            Type::Float(FloatKind::F32) => s("wr_hash_key_f64", "wr_key_eq_float", "wr_badkey_f32"),
             Type::Str => s("wr_hash_key_str", "wr_key_same", "wr_badkey_str"),
             _ => (format!("K{}_hash", k.0), format!("K{}_eq", k.0), "wr_badkey_other".into()),
         }
@@ -490,6 +490,33 @@ impl<'p> Types<'p> {
             Type::Struct(s) => named(&self.p.structs[s.0 as usize].fields, 0),
             _ => vec![],
         }
+    }
+
+    /// C condition: two values of the same type have the same bits, padding aside.
+    pub fn same_bits(&self, t: TypeId, a: &str, b: &str) -> String {
+        fn visit(types: &Types, t: TypeId, path: &str, out: &mut Vec<(String, bool)>) {
+            match types.get(t) {
+                Type::Unit => {}
+                Type::Tuple(_) | Type::Struct(_) | Type::Optional(_) if !types.is_ptr(t) => {
+                    if matches!(types.get(t), Type::Optional(_)) {
+                        out.push((format!("{path}.has"), false));
+                    }
+                    for (name, ty) in types.members(t) {
+                        visit(types, ty, &format!("{path}.{name}"), out);
+                    }
+                }
+                other => out.push((path.into(), matches!(other, Type::Float(_)))),
+            }
+        }
+        let mut parts = vec![];
+        visit(self, t, "", &mut parts);
+        let tests: Vec<String> = parts
+            .iter()
+            .map(|(p, float)| {
+                if *float { format!("!memcmp(&{a}{p}, &{b}{p}, sizeof {a}{p})") } else { format!("{a}{p} == {b}{p}") }
+            })
+            .collect();
+        if tests.is_empty() { "true".into() } else { tests.join(" && ") }
     }
 
     /// Struct definitions of every type.

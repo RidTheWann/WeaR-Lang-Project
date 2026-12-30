@@ -1,0 +1,22 @@
+# Captured and rarely assigned integers of every sign: remainders must not be negative.
+x = 9
+def f1(a: i32):
+    change = (p: int) => { a = (a | a) % 7 }
+    change(1)
+    print(a)
+def f2(a: i32):
+    change = (p: int) => { a = (a if x > p else a) % 7 }
+    change(1)
+    print(a)
+def f3(a: int):
+    show = (p: int) => { print((a ^ 0) % 7, a div p, (a & -4) % 5) }
+    show(3)
+def f4(a: i8):
+    change = () => { a = a - i8(40) }
+    change()
+    change()
+    print(a, a % i8(7))
+f1(-10)
+f2(-10)
+f3(-10)
+f4(30)

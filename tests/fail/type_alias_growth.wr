@@ -1,0 +1,8 @@
+type A = (int, int)
+type B = (A, A, A, A)
+type C = (B, B, B, B)
+type D = (C, C, C, C)
+type E = (D, D, D, D)
+type F = (E, E, E, E)
+type G = (F, F, F, F)
+def f(x: G): pass  # error: this type is nested too deeply or refers to itself

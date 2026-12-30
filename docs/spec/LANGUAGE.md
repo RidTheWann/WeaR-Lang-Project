@@ -176,6 +176,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Parameter types come from the
   context; without context the lambda is an error unless annotated: `(x: int) => x + 1`.
 * Calls: positional then `name=value` arguments; defaults are evaluated at each call. No `*args`.
+* Operands are evaluated from left to right. `t = v` evaluates the object and the index in `t`, then `v`, then stores.
+  `t op= v` reads the old value of `t` before `v`, also for `s = s + f()`. If `v` replaces the struct that `t` is a part of,
+  the new struct changes; `xs[-1].n += f()` changes the element that was last before the call.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
 * Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`).
 
@@ -255,7 +258,11 @@ enum Shape:
   __iter__ __next__ __call__ __bool__ __neg__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` uses `a = a + b`.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
+  At the end of the program, globals that reach a class with `__del__` are released first, the newest first; using one of
+  them in a later `__del__` panics.
 * Struct parameters are copies; assigning to a struct parameter's field changes the copy. Methods that modify `self` need an assignable receiver.
+  When the variable or field it is stored in is assigned meanwhile, `self` is the new value. On an element of a list or dict that the
+  method itself makes longer or shorter, changes to `self` are stored when it returns, and dropped if the element was removed.
 * Enum variants are written `Shape.Circle(1.0)`, or `Circle(1.0)` when the name is not otherwise defined. Payload-free
   enums convert with `int(e)`; `e.name` is the variant name; `Shape.values()` lists the values of a plain enum.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
@@ -334,4 +341,6 @@ Built-in names are ordinary names in the outermost scope: user definitions shado
 * On JavaScript `int` is exact only between -(2^53-1) and 2^53-1. A result outside that range panics with `integer overflow: use the wasm or native target for 64-bit integers`; it is never silently wrong.
 * Release builds on native/wasm wrap on overflow; debug builds panic.
 * `__del__` and `weak` depend on deterministic release and are exact on native/wasm; on JavaScript `__del__` never runs and a weak reference stays valid.
+* A method that changes `self` and appends to the list that holds `self` sees its own changes through the list at once on JavaScript, on
+  native/wasm only after it returned.
 * Results of `sin`, `exp`, ... may differ in the last digit between math libraries.
