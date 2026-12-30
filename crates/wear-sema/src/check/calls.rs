@@ -571,6 +571,9 @@ impl<'a> Checker<'a> {
             "product" => "repeat",
             _ => return f,
         };
+        if !decl.is_std {
+            return f;
+        }
         let at = args.iter().position(|a| match a.name {
             Some(n) => &*n.name == size,
             None => false,
