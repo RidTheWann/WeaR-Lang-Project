@@ -175,9 +175,7 @@ def min(a, b=none, key=none):
         if a is list:
             return a.min(key=key)
         elif a is iter:
-            for first in a:
-                return __least(first, a, key)
-            raise ValueError("min() iterable argument is empty")
+            return __least(a, key, none)
         else:
             return list(a).min(key=key)
     elif key is none:
@@ -190,9 +188,7 @@ def max(a, b=none, key=none):
         if a is list:
             return a.max(key=key)
         elif a is iter:
-            for first in a:
-                return __greatest(first, a, key)
-            raise ValueError("max() iterable argument is empty")
+            return __greatest(a, key, none)
         else:
             return list(a).max(key=key)
     elif key is none:
@@ -201,16 +197,10 @@ def max(a, b=none, key=none):
         return b if __key_less(key(a), key(b)) else a
 
 def min(iterable, *, default, key=none):
-    rest = iter(iterable)
-    for first in rest:
-        return __like(__least(first, rest, key), default)
-    return default
+    return __least(iter(iterable), key, (default,))
 
 def max(iterable, *, default, key=none):
-    rest = iter(iterable)
-    for first in rest:
-        return __like(__greatest(first, rest, key), default)
-    return default
+    return __greatest(iter(iterable), key, (default,))
 
 # x as a float if `other` is one: the result of a function has one type.
 def __like(x, other):
@@ -230,42 +220,58 @@ def __key_less(a, b) -> bool:
         return true
     return a < b
 
-# The extremes of `first` and what is left of a generator, without a list of all elements.
-def __least(first, rest, key):
-    var best = first
-    if key is none:
-        for x in rest:
-            if x < best:
-                best = x
+# The extremes of a generator, without a list of all elements. `other` is (default,) or none.
+def __least(xs, key, other):
+    for first in xs:
+        var best = first
+        if key is none:
+            for x in xs:
+                if x < best:
+                    best = x
+        else:
+            var top = key(first)
+            for x in xs:
+                k = key(x)
+                if __key_less(k, top):
+                    best = x
+                    top = k
+        if other is none:
+            return best
+        else:
+            return __like(best, other[0])
+    if other is none:
+        raise ValueError("min() iterable argument is empty")
     else:
-        var top = key(first)
-        for x in rest:
-            k = key(x)
-            if __key_less(k, top):
-                best = x
-                top = k
-    return best
+        return other[0]
 
-def __greatest(first, rest, key):
-    var best = first
-    if key is none:
-        for x in rest:
-            if best < x:
-                best = x
+def __greatest(xs, key, other):
+    for first in xs:
+        var best = first
+        if key is none:
+            for x in xs:
+                if best < x:
+                    best = x
+        else:
+            var top = key(first)
+            for x in xs:
+                k = key(x)
+                if __key_less(top, k):
+                    best = x
+                    top = k
+        if other is none:
+            return best
+        else:
+            return __like(best, other[0])
+    if other is none:
+        raise ValueError("max() iterable argument is empty")
     else:
-        var top = key(first)
-        for x in rest:
-            k = key(x)
-            if __key_less(top, k):
-                best = x
-                top = k
-    return best
+        return other[0]
 
 def sum(xs):
     if xs is list:
         return xs.sum()
     elif xs is iter[int]:
-        return sum(xs, 0)
+        return __sum_ints(xs, 0)
     elif xs is iter[float]:
         return __sum_floats(xs, 0.0)
     elif xs is iter[bool]:
@@ -283,6 +289,14 @@ def sum(iterable, start):
             return __sum_from(start + iterable[i], iterable, i + 1)
         return start
     elif iterable is iter:
+        if start is int:
+            if iterable is iter[int]:
+                return __sum_ints(iterable, start)
+            elif iterable is iter[float]:
+                return __sum_floats(iterable, float(start))
+        elif start is float:
+            if iterable is iter[float]:
+                return __sum_floats(iterable, start)
         for x in iterable:
             var total = start + x
             if total is float:
@@ -294,6 +308,12 @@ def sum(iterable, start):
         return start
     else:
         return sum(list(iterable), start)
+
+def __sum_ints(xs, start: int) -> int:
+    var total = start
+    for x in xs:
+        total += x
+    return total
 
 def __sum_from(first, xs, at: int):
     var total = first
