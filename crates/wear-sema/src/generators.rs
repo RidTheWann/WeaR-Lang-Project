@@ -89,6 +89,7 @@ pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(Class
     cells(p, &generators);
     gen_use::lift(p, &generators);
     gen_use::forward(p, &generators);
+    gen_use::one_name(p, &steps);
     gen_use::specialise(p, &mut generators, &steps);
 
     let mut slots: HashMap<ClassId, SlotId> = HashMap::new();

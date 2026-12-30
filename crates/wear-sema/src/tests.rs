@@ -270,6 +270,9 @@ fn ranges_are_counted_loops() {
     // A generator that never leaves the function: neither a list nor an object.
     has("print(sum(x * x for x in range(9)))", &["self.i < 9", "let it: generator generator = generator generator(0, 0)"]);
     lacks("print(sum(x * x for x in range(9)))", &["list_push", "new generator"]);
+    // Neither when two loops share it: the first element, then the others.
+    lacks("print(max(x * x for x in range(9)), min((x for x in range(9)), default=1))", &["list_push", "new generator"]);
+    lacks("def f():\n    g = (x * x for x in range(9))\n    for a in g: break\n    for b in g: print(b)\nf()", &["new generator"]);
 }
 
 #[test]
