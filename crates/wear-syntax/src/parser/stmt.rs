@@ -89,6 +89,7 @@ impl Parser<'_> {
         let call = same_line && next.is(Op::LParen);
         // `name (` is a call when the file defines a function of that name.
         let defined = t.word().is_some_and(|w| self.defs.contains(w));
+        let calls = call && (defined || t.word().is_some_and(|w| self.params.contains(w)));
         let fits = match kw {
             Kw::Match => {
                 operand && (!next.op().is_some_and(|o| matches!(o, Op::LParen | Op::LBracket | Op::Minus | Op::Plus)) || self.block_follows(self.pos + 1))
@@ -96,20 +97,20 @@ impl Parser<'_> {
             Kw::Type => word,
             Kw::Extern | Kw::Export => same_line && next.word().is_some(),
             Kw::Extend | Kw::Struct | Kw::Enum | Kw::Global | Kw::Nonlocal => word,
-            Kw::With => operand && !(call && defined) && self.block_follows(self.pos + 1),
+            Kw::With => operand && !calls && self.block_follows(self.pos + 1),
             Kw::Pass | Kw::Break | Kw::Continue => alone && !defined,
-            Kw::Del | Kw::Assert => operand && !(call && defined),
-            Kw::Return => alone || (operand && !(call && defined)),
+            Kw::Del | Kw::Assert => operand && !calls,
+            Kw::Return => alone || (operand && !calls),
             // `yield[i] = x` assigns an element of a list with that name.
             Kw::Yield => {
                 (alone && !defined)
                     || (same_line && next.kw() == Some(Kw::From))
-                    || (operand && !(call && (defined || !self.in_func)) && !self.element_assigned(self.pos + 1))
+                    || (operand && !(calls || (call && !self.in_func)) && !self.element_assigned(self.pos + 1))
             }
             Kw::Const | Kw::Var => word || (call && self.pair(self.pos + 1).is_some_and(|c| self.toks[c + 1].is(Op::Eq))),
             Kw::From => word && self.import_follows(self.pos + 1),
             Kw::Raise if alone => self.in_handler && !defined,
-            Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !(call && defined),
+            Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !calls,
             Kw::Try => same_line && (next.is(Op::Colon) || next.is(Op::LBrace)),
             _ => false,
         };
