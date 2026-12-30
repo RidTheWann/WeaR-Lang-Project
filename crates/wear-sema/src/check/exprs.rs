@@ -1219,6 +1219,7 @@ impl<'a> Checker<'a> {
             match p {
                 FPart::Lit(s) => out.push(TExpr::new(TK::Str(s.clone()), STR, span)),
                 FPart::Expr { expr, spec } => {
+                    self.cx().as_text = spec.is_none().then_some(expr.span);
                     let x = self.value(expr, None);
                     match spec {
                         Some(spec) => {
@@ -1796,6 +1797,7 @@ impl<'a> Checker<'a> {
     /// `a and b` / `a or b` as a value.
     fn and_or(&mut self, e: &'a Expr, a: &'a Expr, b: &'a Expr, is_and: bool, want: Option<Ty>) -> TExpr {
         let span = e.span;
+        let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
         // Two operands of the same type that is not bool give one of the operands.
         let start = self.cxr().flow.clone();
         let errors = self.cxr().diags.len();
@@ -1806,6 +1808,15 @@ impl<'a> Checker<'a> {
                 false
             }
         };
+        if first.known == Some(false) {
+            // `env or {}` in an instance where `env` is none.
+            self.cx().flow = start.clone();
+            let x = self.expr(a, None);
+            if self.t.get(x.ty) == TyK::NoneT && x.is_simple() {
+                self.cx().diags.truncate(errors);
+                return if is_and { x } else { self.expr(b, want) };
+            }
+        }
         if first.known.is_some() || is_bool(self, a) || is_bool(self, b) {
             self.cx().flow = start;
             self.cx().diags.truncate(errors);
@@ -1834,7 +1845,16 @@ impl<'a> Checker<'a> {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         }
-        let (Some(common), false) = (self.join_types(x.ty, y.ty), self.t.has_error(y.ty)) else {
+        let common = self.join_types(x.ty, y.ty);
+        if as_text && common.is_none() && !self.t.has_error(y.ty) {
+            // `print(count or "none")`
+            let (st, r) = self.temp("v", x);
+            let test = self.truthy(r.clone());
+            let (r, y) = (self.to_str(r), self.to_str(y));
+            let (then, other) = if is_and { (y, r) } else { (r, y) };
+            return block(vec![st], TExpr::new(TK::Cond(test.boxed(), then.boxed(), other.boxed()), STR, span));
+        }
+        let (Some(common), false) = (common, self.t.has_error(y.ty)) else {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         };
@@ -1856,10 +1876,13 @@ impl<'a> Checker<'a> {
         result: Option<Name>,
         span: Span,
     ) -> TExpr {
+        let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
         let c = self.cond(cond);
         if let Some(k) = c.known {
             self.cx().flow = if k { c.yes } else { c.no };
-            let v = self.expr(if k { then } else { other }, want);
+            let v = if k { then } else { other };
+            self.cx().as_text = as_text.then_some(v.span);
+            let v = self.expr(v, want);
             return if c.expr.is_literal() { v } else { block(vec![TStmt { kind: TS::Expr(c.expr), span }], v) };
         }
         // `1 if n == 0 else n * f(n - 1)`: the branch without a call gives the type of the other.
@@ -1879,6 +1902,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.cx().flow = c.yes;
+        self.cx().as_text = as_text.then_some(then.span);
         let x = self.expr(then, want);
         if second && !first {
             self.result_type(x.ty);
@@ -1889,7 +1913,9 @@ impl<'a> Checker<'a> {
         if second {
             self.cx().result = result;
         }
+        self.cx().as_text = as_text.then_some(other.span);
         let y = self.expr(other, hint);
+        self.cx().as_text = None;
         let after2 = std::mem::take(self.flow());
         self.cx().flow = after.join(after2);
         let units = [x.ty, y.ty].map(|t| matches!(self.t.get(t), TyK::Unit | TyK::Never));
@@ -1905,6 +1931,12 @@ impl<'a> Checker<'a> {
             Some(w) => Some(w),
             None => self.join_types(x.ty, y.ty),
         };
+        // `print(x if x > 0 else "none")`
+        let number = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Float(_)) as u8;
+        if as_text && units == [false, false] && (common.is_none() || number(self, x.ty) != number(self, y.ty)) {
+            let (x, y) = (self.to_str(x), self.to_str(y));
+            return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), STR, span);
+        }
         let Some(ty) = common else {
             let (a, b) = (self.show(x.ty), self.show(y.ty));
             self.err(

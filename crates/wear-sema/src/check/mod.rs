@@ -228,6 +228,8 @@ pub struct Ctx<'a> {
     pub quiet: bool,
     /// Inside a statement that is never reached and not compiled.
     pub skipping: bool,
+    /// Only the text of the expression at this place matters: `a if c else b` may mix types.
+    pub as_text: Option<Span>,
     /// The next expression is the result of this function, whose return type is not known yet.
     pub result: Option<Name>,
     first_var: usize,
@@ -695,6 +697,7 @@ impl<'a> Checker<'a> {
                 in_finally: false,
                 quiet: false,
                 skipping: false,
+                as_text: None,
                 result: None,
                 first_var: self.t.vars.len(),
                 first_site: snap.sites,

@@ -176,7 +176,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `in` / `not in`: substring, list/set element, dict key, range, tuple element, or `__contains__`.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
   not empty; optionals not none (and narrows); other types are an error. `a and b` / `a or b` give a bool, except that when both operands have the
-  same non-bool type, they give one of the operands as in Python.
+  same non-bool type, they give one of the operands as in Python. As an argument of `print` and in an f-string without a format, the
+  operands and the two branches of `a if c else b` may have different types: `print(x if x is not none else "-")`.
 * `a ?? b`: `a` if it is not none, else `b`. `a?.b`, `a?.m(x)`: none if `a` is none. `a!`: value or panic.
 * `not x` and `!x` are the same; postfix `!` is unwrap, when it directly follows an operand on the same line and is not followed by `=`.
 * Indexing: negative indices count from the end; out of range panics. `s[i]` is a one-character `str`. Slices
