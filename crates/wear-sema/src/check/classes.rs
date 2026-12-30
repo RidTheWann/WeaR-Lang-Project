@@ -882,8 +882,15 @@ impl<'a> Checker<'a> {
                 }
             }
             Some(init) => {
-                for (i, (_, t)) in fields.iter().enumerate() {
-                    let value = self.field_default(class, i as u32).unwrap_or(TExpr::new(TK::Zero, *t, span));
+                // The `__init__` of a data class sets the fields from its parameters, which have the same defaults.
+                let def = match self.insts[init.ix()].kind {
+                    InstKind::Fn(f) => Some(self.d.func(f).def).filter(|d| d.span == d.name.span),
+                    _ => None,
+                };
+                let given = |n: &Name| def.is_some_and(|d| d.params.iter().any(|p| p.name.name == *n));
+                for (i, (name, t)) in fields.iter().enumerate() {
+                    let default = if given(name) { None } else { self.field_default(class, i as u32) };
+                    let value = default.unwrap_or(TExpr::new(TK::Zero, *t, span));
                     out.push(stmt(TS::Assign(place(i, *t), value)));
                 }
                 let types = self.insts[init.ix()].params.clone();

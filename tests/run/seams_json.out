@@ -31,3 +31,6 @@ zed 6
 'nope' Expecting value 1 1 0
 '{"a" 1}' Expecting ':' delimiter 1 6 5
 '' Expecting value 1 1 0
+Object of type Secret is not JSON serializable
+Object of type Secret is not JSON serializable
+Object of type User is not JSON serializable

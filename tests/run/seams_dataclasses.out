@@ -11,3 +11,5 @@ again negative: -1
 Page(items=['a', 'bb'], number=1, total=2) Page(items=[1, 2], number=1, total=2) 3
 ['1.9', '1.9.3', '1.10'] true true
 ['cat', 'robin', 'wren'] ['Animal', 'Bird']
+Stack[1, 2] Named['a'] Stack NoneType Named
+Page tuple list Money NoneType

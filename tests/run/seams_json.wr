@@ -61,3 +61,11 @@ for bad in ["{", "[1,]", "nope", '{"a" 1}', ""]:
         json.loads(bad)
     except json.JSONDecodeError as e:
         print(repr(bad), e.msg, e.lineno, e.colno, e.pos)
+
+class Secret:
+    def __init__(self, x: int): self.x = x
+for make in (lambda: json.dumps({"s": Secret(1)}), lambda: json.dumps([Secret(2)]), lambda: json.dumps(ann)):
+    try:
+        print(make())
+    except TypeError as e:
+        print(e)
