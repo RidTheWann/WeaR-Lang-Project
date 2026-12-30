@@ -279,7 +279,9 @@ impl Parser<'_> {
     }
 
     fn reject_self(&mut self, f: &FuncDef) {
-        if let Some(p) = f.params.first().filter(|p| &*p.name.name == "self" && !self.in_method) {
+        // A decorator for methods has it: `def wrapper(self, *args):` inside a function.
+        let wrapper = self.in_func && !self.in_method;
+        if let Some(p) = f.params.first().filter(|p| &*p.name.name == "self" && !self.in_method && !wrapper) {
             self.error(p.name.span, "only methods have a `self` parameter", "hanya metode yang punya parameter `self` (`diri`)");
             self.help("indent the function so that it belongs to the class", "jorokkan fungsi ini supaya menjadi bagian dari kelasnya");
         }

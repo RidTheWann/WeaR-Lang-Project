@@ -2,6 +2,7 @@
 
 def chain(a, b): return list(a) + list(b)
 def chain(a, b, c): return list(a) + list(b) + list(c)
+def chain(*parts): return [x for part in parts for x in part]
 
 # [[1], [2, 3]] -> [1, 2, 3]
 def flatten[T](lists: list[list[T]]) -> list[T]:

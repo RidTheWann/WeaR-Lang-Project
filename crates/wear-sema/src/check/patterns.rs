@@ -68,7 +68,7 @@ impl<'a> Checker<'a> {
         if matches!(self.t.get(ty), TyK::Var(_)) {
             self.unknown_type(&x);
         }
-        let failed = matches!(self.t.get(ty), TyK::Var(_) | TyK::Error | TyK::Never);
+        let mut failed = matches!(self.t.get(ty), TyK::Var(_) | TyK::Error | TyK::Never);
         let ty = if failed { ERROR } else { ty };
         let mut out = vec![];
         let v = if x.is_literal() {
@@ -93,7 +93,9 @@ impl<'a> Checker<'a> {
             let mut alts: Vec<(TExpr, Binds, Pat)> = vec![];
             for p in &arm.patterns {
                 let mut binds = vec![];
+                let errors = self.cxr().diags.len();
                 let (test, pat) = self.pattern(p, v.clone(), true, &mut binds);
+                failed |= self.cxr().diags.len() > errors;
                 let mut seen: HashSet<Name> = HashSet::new();
                 for (n, _) in &binds {
                     if !seen.insert(n.name.clone()) {

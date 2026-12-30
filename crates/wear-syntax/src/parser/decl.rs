@@ -13,6 +13,8 @@ impl Parser<'_> {
         let mut named = false;
         while self.pair(b.0) != Some(self.pos) {
             if self.at(Op::StarStar) && self.nested && self.ahead(1).name().is_some() {
+                // Decorators written for Python have it. No call can pass names to a function
+                // value, so it is always empty: it is no parameter, and its uses are an empty dict.
                 self.mark(self.pos, mark::UNARY);
                 self.bump();
                 let name = self.decl_name("a parameter", "parameter")?;
@@ -233,7 +235,7 @@ impl Parser<'_> {
         let nl = self.nl;
         self.restore(place);
         self.nl = nl;
-        let kwargs = self.kwargs.drain(outer..).next();
+        self.kwargs.truncate(outer);
         let (name, generics, mut params, ret) = header?;
         let mut body = body?;
         let mut cls = None;
@@ -265,7 +267,7 @@ impl Parser<'_> {
                 self.error(g.span, "an exported function cannot be generic", "fungsi yang diekspor tidak boleh generik");
             }
         }
-        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, kwargs, doc, span: self.span_from(at) })
+        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, doc, span: self.span_from(at) })
     }
 
     /// Reports a `*` parameter where the number of arguments must be fixed.
@@ -324,7 +326,8 @@ impl Parser<'_> {
             return self.expected("`def`", "`def` (`fungsi`)");
         }
         let f = self.func(at, false, decorators, true)?;
-        if let Some(earlier) = out.iter().find(|m| m.name.name == f.name.name && m.params.len() == f.params.len()) {
+        let shape = |f: &FuncDef| (f.name.name.clone(), f.params.len(), f.params.iter().any(|p| p.star));
+        if let Some(earlier) = out.iter().find(|m| shape(m) == shape(&f)) {
             let span = earlier.name.span;
             self.error(
                 f.name.span,
@@ -526,6 +529,14 @@ impl Parser<'_> {
                 return self.expected("a value after `=`", "nilai setelah `=`");
             }
             default = Some(self.expr()?);
+        }
+        // Python's `LIMIT: Final = 10` and `LIMIT: Final[int] = 10`
+        let mut ty = ty;
+        if let Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) = &mut ty {
+            if &*path[path.len() - 1].name == "Final" && args.len() <= 1 && default.is_some() {
+                constant = true;
+                ty = args.pop();
+            }
         }
         if constant {
             match default {

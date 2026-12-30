@@ -508,7 +508,7 @@ impl Parser<'_> {
         while self.pair(b.0) != Some(self.pos) {
             let at = self.pos;
             if self.at(Op::StarStar) && self.ahead(1).word().is_some_and(|w| self.kwargs.iter().any(|k| k.name == *w)) {
-                // Always empty: see `FuncDef::kwargs`.
+                // Always empty.
                 self.mark(self.pos, mark::UNARY);
                 self.bump();
                 self.bump();
@@ -957,6 +957,13 @@ impl Parser<'_> {
         }
         self.use_name(start);
         self.bump();
+        if self.kwargs.iter().any(|k| *k.name == *text) {
+            // `kwargs` is `dict[str, int]()`.
+            let e = |kind: ExprKind| Expr { kind, span };
+            let of = e(ExprKind::Tuple(["str", "int"].map(|t| e(ExprKind::Name(t.into()))).into()));
+            let ty = e(ExprKind::Index { obj: Box::new(e(ExprKind::Name("dict".into()))), index: Box::new(of) });
+            return lit(ExprKind::Call { callee: Box::new(ty), args: vec![] });
+        }
         lit(ExprKind::Name(self.canonical(&text)))
     }
 

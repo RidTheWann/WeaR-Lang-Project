@@ -130,7 +130,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], extra: vec![], data: HashMap::new(), roots: HashMap::new(), count: 0 };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], extra: vec![], data: HashMap::new(), roots: HashMap::new(), copied: vec![], count: 0 };
     let mut body = std::mem::take(&mut ast.body);
     p.block(&mut body, true);
     body.append(&mut p.extra);
@@ -177,6 +177,8 @@ struct Pass<'a> {
     data: HashMap<Name, Vec<DataField>>,
     /// The first data class each of them inherits from: overrides of `__eq__` take that type.
     roots: HashMap<Name, TypeExpr>,
+    /// Local functions that were copied as decorators.
+    copied: Vec<Name>,
     count: u32,
 }
 
@@ -225,15 +227,18 @@ fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span: Spa
         export: false,
         decorators: vec![],
         cls: None,
-        kwargs: None,
         doc: None,
         span,
     })
 }
 
-/// `none` or `Callable`, `Any`: says nothing about the type.
-fn is_open(t: &TypeExpr) -> bool {
-    matches!(&t.kind, TypeExprKind::Name { path, .. } if matches!(&*path[path.len() - 1].name, "Callable" | "Any"))
+/// `Callable`, `Any`: says nothing about the type.
+pub fn is_open(path: &[Ident]) -> bool {
+    matches!(&*path[path.len() - 1].name, "Callable" | "Any")
+}
+
+fn open_type(t: &TypeExpr) -> bool {
+    matches!(&t.kind, TypeExprKind::Name { path, .. } if is_open(path))
 }
 
 fn no_result(f: &FuncDef) -> bool {
@@ -395,20 +400,21 @@ fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
 
 /// Rewrites every expression of a block, outer ones first, functions inside it included.
 fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
-    fn expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
-        f(e);
-        if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
-            rewrite(Rc::make_mut(b), f);
-        }
-        parts_mut(e, &mut |x| expr(x, f));
-    }
     for s in block {
         if let StmtKind::Func(d) = &mut s.kind {
             rewrite(&mut Rc::make_mut(d).body, f);
         }
-        exprs_mut(s, &mut |e| expr(e, f));
+        exprs_mut(s, &mut |e| rewrite_expr(e, f));
         blocks_mut(s, &mut |b| rewrite(b, f));
     }
+}
+
+fn rewrite_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    f(e);
+    if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
+        rewrite(Rc::make_mut(b), f);
+    }
+    parts_mut(e, &mut |x| rewrite_expr(x, f));
 }
 
 // ------------------------------------------------------- finding decorators
@@ -460,6 +466,19 @@ impl Pass<'_> {
         }
         if !top {
             self.scopes.pop();
+            // A local function that was only a decorator has no use any more.
+            for n in std::mem::take(&mut self.copied) {
+                let at = b.iter().position(|s| matches!(&s.kind, StmtKind::Func(f) if f.name.name == n));
+                match at {
+                    Some(at) => {
+                        let def = b.remove(at);
+                        if scan::free_names(&[], b).contains(&n) {
+                            b.insert(at, def);
+                        }
+                    }
+                    None => self.copied.push(n),
+                }
+            }
         }
     }
 
@@ -506,7 +525,11 @@ impl Pass<'_> {
             "statis" => Some(Name::from("static")),
             _ => KNOWN.contains(&n).then(|| n.into()),
         };
-        let std = |n: &str| known(n).map_or(Target::Value(false), Target::Known);
+        let std = |n: &str| match known(n) {
+            Some(k) => Target::Known(k),
+            None if matches!(n, "cached_property" | "contextmanager" | "singledispatch") => Target::Unknown,
+            None => Target::Value(false),
+        };
         if first.is_empty() {
             return Target::Value(false);
         }
@@ -793,6 +816,24 @@ impl Pass<'_> {
 struct Signature {
     params: Vec<TypeExpr>,
     ret: Option<TypeExpr>,
+    /// `func.__name__`
+    name: Name,
+}
+
+/// What the function that a decorator returns looks like.
+struct Wrapper {
+    /// It has a result.
+    result: bool,
+    /// Its parameters, when there are more or fewer than those of the decorated function.
+    params: Option<Vec<Param>>,
+}
+
+/// `deco(value)`
+struct Applied {
+    value: Expr,
+    result: bool,
+    object: bool,
+    params: Option<Vec<Param>>,
 }
 
 impl Signature {
@@ -862,8 +903,9 @@ impl Pass<'_> {
                 p.ty = method.and_then(|m| m.ty.clone());
             }
         }
-        let names: Vec<Name> = raw.params.iter().map(|p| p.name.name.clone()).collect();
-        let args = |s: Span| names.iter().map(|n| name(n, s)).collect::<Vec<_>>();
+        let mut names: Vec<Name> = raw.params.iter().map(|p| p.name.name.clone()).collect();
+        let mut types: Vec<TypeExpr> = raw.params.iter().filter_map(|p| p.ty.clone()).collect();
+        let args = |names: &[Name], s: Span| names.iter().map(|n| name(n, s)).collect::<Vec<_>>();
         let raw_name = raw.name.name.clone();
         let mut silent = no_result(&f);
         let mut defs = vec![];
@@ -876,7 +918,7 @@ impl Pass<'_> {
             run.decorators = vec![];
             run.ret = Some(none);
             run.body = vec![
-                stmt(StmtKind::Expr(call(name(&raw_name, at), args(at), at)), at),
+                stmt(StmtKind::Expr(call(name(&raw_name, at), args(&names, at), at)), at),
                 stmt(StmtKind::Return(Some(Expr { kind: ExprKind::None, span: at })), at),
             ];
             value = name(&run.name.name, at);
@@ -891,8 +933,32 @@ impl Pass<'_> {
         out.extend(defs.into_iter().map(|d| stmt(StmtKind::Func(Rc::new(d)), span)));
         let mut result = true;
         let mut object = false;
+        let mut shown = n.clone();
+        let mut changed = None;
         for (d, target) in calls.into_iter().rev() {
-            (value, result, object) = self.apply(&d, target, value, names.len(), result, out);
+            let renamed = match &target {
+                Target::Func(def, ..) => wrapper_name(&def.body),
+                _ => None,
+            };
+            let sig = Signature { params: types.clone(), ret: f.ret.clone(), name: shown.clone() };
+            let Some(a) = self.apply(&d, target, value, sig, result, out) else { return };
+            (value, result, object) = (a.value, a.result, a.object);
+            if let Some(ps) = a.params {
+                if let Some(p) = ps.iter().find(|p| p.ty.is_none()) {
+                    let (deco, p, count, own) = (d.path(), &p.name.name, ps.len(), types.len());
+                    self.error(
+                        d.span,
+                        format!("the function that `@{deco}` returns has not the same parameters as `{n}` ({count} instead of {own}), so `{p}` needs a type"),
+                        format!("parameter fungsi yang dikembalikan `@{deco}` tidak sama dengan `{n}` ({count}, bukan {own}), jadi `{p}` memerlukan tipe"),
+                        ("write it in the decorator, for example `def wrapper(x: int):`", "tulis di dekoratornya, misalnya `def wrapper(x: int):`"),
+                    );
+                    return;
+                }
+                names = ps.iter().map(|p| p.name.name.clone()).collect();
+                types = ps.iter().filter_map(|p| p.ty.clone()).collect();
+                changed = Some(ps);
+            }
+            shown = renamed.unwrap_or(shown);
         }
         silent |= !result;
         if object && method.is_none() {
@@ -902,21 +968,48 @@ impl Pass<'_> {
         }
         let decorated = format!("{base}.decorated");
         let target = name(&decorated, at);
+        // Recursive calls need the type before the decorator has run.
+        let ty = (!nested && method.is_none() && self.is_recursive(&n))
+            .then(|| TypeExpr { kind: TypeExprKind::Func { params: types, ret: f.ret.clone().map(Box::new) }, span: at });
         out.push(match nested {
             true => stmt(StmtKind::Assign { targets: vec![target], value }, at),
-            false => stmt(StmtKind::Decl { kind: DeclKind::Const, target, ty: None, value: Some(value) }, at),
+            false => stmt(StmtKind::Decl { kind: DeclKind::Const, target, ty, value: Some(value) }, at),
         });
         let mut front = f;
-        let run = call(name(&decorated, at), args(at), at);
+        if let Some(mut ps) = changed {
+            if has_self && !ps.is_empty() {
+                ps.splice(..1, front.params.drain(..1));
+                names[0] = "self".into();
+            }
+            front.params = ps;
+        }
+        let run = call(name(&decorated, at), args(&names, at), at);
         front.body = vec![stmt(if silent { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
         front.ret = None;
         front.decorators = outer;
         out.push(stmt(StmtKind::Func(Rc::new(front)), span));
     }
 
-    /// `deco(value)`, whether the result returns something, and whether it is an object.
-    /// `n`: number of parameters; `result`: calling `value` gives something.
-    fn apply(&mut self, d: &Decorator, target: Target, value: Expr, n: usize, result: bool, out: &mut Block) -> (Expr, bool, bool) {
+    /// The function of this module can call itself, directly or through others.
+    fn is_recursive(&self, f: &Name) -> bool {
+        let mut todo = vec![f.clone()];
+        let mut seen: HashSet<Name> = HashSet::new();
+        while let Some(n) = todo.pop() {
+            let Some(def) = self.scopes[0].get(&n) else { continue };
+            for m in scan::free_names(&def.params, &def.body) {
+                if m == *f {
+                    return true;
+                }
+                if seen.insert(m.clone()) {
+                    todo.push(m);
+                }
+            }
+        }
+        false
+    }
+
+    /// `real`: signature of the decorated function; `result`: calling `value` gives something.
+    fn apply(&mut self, d: &Decorator, target: Target, value: Expr, real: Signature, result: bool, out: &mut Block) -> Option<Applied> {
         let at = d.span;
         let args = match &d.expr.kind {
             ExprKind::Call { args, .. } => Some(args.clone()),
@@ -926,7 +1019,7 @@ impl Pass<'_> {
             Target::Func(def, module, local) => (def, module, local),
             t => {
                 let object = matches!(t, Target::Value(true)) && args.is_none();
-                return (call(d.expr.clone(), vec![value], at), result, object);
+                return Some(Applied { value: call(d.expr.clone(), vec![value], at), result, object, params: None });
             }
         };
         self.count += 1;
@@ -935,29 +1028,58 @@ impl Pass<'_> {
         (copy.export, copy.doc) = (false, None);
         copy.decorators.clear();
         self.block(&mut copy.body, false);
-        let letters: Vec<Ident> = (0..n).map(|i| ident(format!("T.{i}"), at)).collect();
-        let sig = Signature {
-            params: letters.iter().map(|l| named_type(&l.name, at)).collect(),
-            ret: result.then(|| named_type("T.result", at)),
+        let mut letters: Vec<Ident> = (0..real.params.len()).map(|i| ident(format!("T.{i}"), at)).collect();
+        letters.extend(result.then(|| ident("T.result", at)));
+        let n = real.params.len();
+        let sig = if local {
+            // A closure cannot have type parameters.
+            if result && real.ret.is_none() {
+                let f = &real.name;
+                self.error(
+                    d.span,
+                    format!("`{f}` needs a result type, because `@{}` is a local function", d.path()),
+                    format!("`{f}` memerlukan tipe hasil, karena `@{}` adalah fungsi lokal", d.path()),
+                    ("for example `def f(n: int) -> int:`", "misalnya `def f(n: int) -> int:`"),
+                );
+                return None;
+            }
+            letters.clear();
+            self.copied.push(def.name.name.clone());
+            Signature { ret: if result { real.ret } else { None }, ..real }
+        } else {
+            let mut types: Vec<TypeExpr> = letters.iter().map(|l| named_type(&l.name, at)).collect();
+            let ret = types.drain(n..).next();
+            Signature { params: types, ret, name: real.name }
         };
         let copy_name = copy.name.name.clone();
-        let mut returns = result;
+        let mut wrapper = None;
         let run = match args {
             None => {
-                if let Some(r) = specialise(&mut copy, &sig) {
-                    returns = r;
-                }
+                wrapper = specialise(&mut copy, &sig);
                 call(name(&copy_name, at), vec![value], at)
             }
             Some(mut args) => {
                 // `def repeat(n): def deco(f): ...; return deco` becomes `def repeat(n, *, f)`.
                 let func = ident("f.0", at);
+                let mut found = false;
                 for s in returned(&mut copy.body) {
-                    if s.params.len() == 1 {
-                        if let Some(r) = specialise(s, &sig) {
-                            returns = r;
-                        }
+                    if s.params.len() == 1 && !s.params[0].star && is_decorator(s) {
+                        found = true;
+                        wrapper = specialise(s, &sig).or(wrapper);
                     }
+                }
+                if !found {
+                    let n = &def.name.name;
+                    self.error(
+                        d.span,
+                        format!("`{n}` does not return a decorator, so it is written without arguments here"),
+                        format!("`{n}` tidak mengembalikan dekorator, jadi di sini ditulis tanpa argumen"),
+                        (
+                            "with arguments it is a function that returns the decorator, which takes the function",
+                            "dengan argumen, ia adalah fungsi yang mengembalikan dekorator, dan dekorator itu menerima fungsinya",
+                        ),
+                    );
+                    return None;
                 }
                 hand_over(&mut copy.body, &func.name);
                 copy.params.push(Param { named: true, ..param(func.name.clone(), Some(sig.ty(at)), at) });
@@ -968,9 +1090,6 @@ impl Pass<'_> {
             }
         };
         copy.generics.extend(letters);
-        if result {
-            copy.generics.push(ident("T.result", at));
-        }
         let copy = stmt(StmtKind::Func(Rc::new(copy)), def.span);
         match module {
             None if local => out.push(copy),
@@ -984,8 +1103,60 @@ impl Pass<'_> {
                 self.extra.push(stmt(StmtKind::Import(import), at));
             }
         }
-        (run, returns, false)
+        let (result, params) = wrapper.map_or((result, None), |w| (w.result, w.params));
+        Some(Applied { value: run, result, object: false, params })
     }
+}
+
+/// `def deco(f): ...` returns a function, or `f` itself.
+fn is_decorator(f: &FuncDef) -> bool {
+    returns_function(&f.body)
+        || f.body.iter().any(|s| match &s.kind {
+            StmtKind::Return(Some(e)) => match &e.kind {
+                ExprKind::Name(n) => *n == f.params[0].name.name,
+                ExprKind::Lambda { .. } | ExprKind::Call { .. } => true,
+                _ => false,
+            },
+            _ => false,
+        })
+}
+
+/// `__name__` of what a decorator returns, unless it is still the one of the decorated function.
+fn wrapper_name(b: &Block) -> Option<Name> {
+    let defs = || b.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some(f) } else { None });
+    if defs().any(|f| f.decorators.iter().any(|d| d.path().ends_with("wraps"))) {
+        return None;
+    }
+    let name = b.iter().find_map(|s| match &s.kind {
+        StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) => Some(n),
+        _ => None,
+    })?;
+    let def = defs().find(|f| f.name.name == *name)?;
+    // `return deco` of a decorator with arguments: what matters is what `deco` returns.
+    match def.params.len() == 1 && !def.params[0].star && returns_function(&def.body) {
+        true => wrapper_name(&def.body),
+        false => Some(name.clone()),
+    }
+}
+
+fn returns_function(b: &Block) -> bool {
+    b.iter().any(|s| match &s.kind {
+        StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) => {
+            b.iter().any(|s| matches!(&s.kind, StmtKind::Func(f) if f.name.name == *n))
+        }
+        _ => false,
+    })
+}
+
+/// It returns a function inside it whose parameters have no types, as decorators do.
+pub fn returns_open(b: &Block) -> bool {
+    let open = |n: &Name| {
+        b.iter().any(|s| match &s.kind {
+            StmtKind::Func(f) => f.name.name == *n && f.params.iter().any(|p| p.ty.as_ref().is_none_or(open_type)),
+            _ => false,
+        })
+    };
+    b.iter().any(|s| matches!(&s.kind, StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) if open(n)))
 }
 
 /// Functions of a block that it returns by name.
@@ -1019,78 +1190,100 @@ fn hand_over(b: &mut Block, f: &str) {
 }
 
 /// Gives the parameters of a decorator and of the functions it returns the types of the decorated
-/// function. Some(true): the function it returns has a result.
-fn specialise(deco: &mut FuncDef, sig: &Signature) -> Option<bool> {
+/// function. Returns what the function it returns is like, unless it is the decorated one.
+fn specialise(deco: &mut FuncDef, sig: &Signature) -> Option<Wrapper> {
     let func = deco.params.first_mut()?;
+    let func_name = func.name.name.clone();
     let given = match &func.ty {
         // Types that are written out count.
         Some(TypeExpr { kind: TypeExprKind::Func { params, ret }, .. }) if params.len() == sig.params.len() => {
-            Some(Signature { params: params.clone(), ret: ret.as_ref().map(|r| (**r).clone()) })
+            Some(Signature { params: params.clone(), ret: ret.as_ref().map(|r| (**r).clone()), name: sig.name.clone() })
         }
-        Some(t) if !is_open(t) => None,
+        Some(t) if !open_type(t) => None,
         _ => {
             func.ty = Some(sig.ty(func.name.span));
             None
         }
     };
     let sig = given.as_ref().unwrap_or(sig);
-    if deco.ret.as_ref().is_some_and(is_open) {
+    if deco.ret.as_ref().is_some_and(open_type) {
         deco.ret = None;
     }
+    rewrite(&mut deco.body, &mut |e| {
+        let ExprKind::Attr { obj, name, .. } = &e.kind else { return };
+        if matches!(&*name.name, "__name__" | "__qualname__") && matches!(&obj.kind, ExprKind::Name(n) if *n == func_name) {
+            e.kind = ExprKind::Str(sig.name.clone());
+        }
+    });
     let mut result = None;
+    for s in &mut deco.body {
+        // `return lambda x: ...`
+        let StmtKind::Return(Some(Expr { kind: ExprKind::Lambda { params, body }, .. })) = &mut s.kind else { continue };
+        let args = fit(params, sig);
+        result = Some(Wrapper { result: true, params: other_count(params, sig) });
+        match body {
+            LambdaBody::Expr(e) => {
+                if let Some((args, names)) = args {
+                    rewrite_expr(e, &mut |e| single_args(e, &args, &names));
+                }
+            }
+            LambdaBody::Block(b) => {
+                result = Some(Wrapper { result: scan::returns_value(b), params: other_count(params, sig) });
+                if let Some((args, names)) = args {
+                    rewrite(Rc::make_mut(b), &mut |e| single_args(e, &args, &names));
+                }
+            }
+        }
+    }
     for w in returned(&mut deco.body) {
-        fit(w, sig);
-        result = Some(!no_result(w));
+        if w.ret.as_ref().is_some_and(open_type) {
+            w.ret = None;
+        }
+        let has_result = !no_result(w);
+        // Nobody can pass `def wrapper(*args, times=3)` a value for `times`.
+        let at = w.params.iter().position(|p| p.star).map_or(w.params.len(), |i| i + 1);
+        let named: Vec<Param> = w.params.drain(at..).collect();
+        if let Some((args, names)) = fit(&mut w.params, sig) {
+            rewrite(&mut w.body, &mut |e| single_args(e, &args, &names));
+        }
+        let fixed = named.into_iter().filter_map(|p| {
+            let span = p.name.span;
+            Some(stmt(StmtKind::Assign { targets: vec![name(&p.name.name, span)], value: p.default? }, span))
+        });
+        let fixed: Block = fixed.collect();
+        w.body.splice(0..0, fixed);
+        result = Some(Wrapper { result: has_result, params: other_count(&w.params, sig) });
     }
     result
 }
 
 /// `def wrapper(*args, **kwargs)` gets one parameter for each one of the decorated function.
-fn fit(w: &mut FuncDef, sig: &Signature) {
-    if w.ret.as_ref().is_some_and(is_open) {
-        w.ret = None;
-    }
-    let star = w.params.iter().position(|p| p.star);
-    let plain = star.unwrap_or(w.params.len());
+/// Returns the name `args` and the names that take its place.
+fn fit(params: &mut Vec<Param>, sig: &Signature) -> Option<(Name, Vec<Name>)> {
+    let star = params.iter().position(|p| p.star);
+    let plain = star.unwrap_or(params.len());
     if plain > sig.params.len() || (star.is_none() && plain != sig.params.len()) {
-        return;
+        if let (Some(p), Some(t)) = (params.first_mut().filter(|p| &*p.name.name == "self"), sig.params.first()) {
+            p.ty = Some(t.clone());
+        }
+        return None;
     }
-    for (p, t) in w.params.iter_mut().zip(&sig.params) {
-        if !p.star && p.ty.as_ref().is_none_or(is_open) {
+    for (p, t) in params.iter_mut().zip(&sig.params) {
+        if !p.star && p.ty.as_ref().is_none_or(open_type) {
             p.ty = Some(t.clone());
         }
     }
-    if let Some(at) = star {
-        let args = w.params[at].name.clone();
-        let news: Vec<Param> = sig.params[at..]
-            .iter()
-            .enumerate()
-            .map(|(i, t)| param(format!("{}.{i}", args.name), Some(t.clone()), args.span))
-            .collect();
-        let names: Vec<Name> = news.iter().map(|p| p.name.name.clone()).collect();
-        // Nobody can pass `def wrapper(*args, times=3)` a value for `times`.
-        let named: Vec<Param> = w.params.drain(at..).skip(1).collect();
-        w.params.extend(news);
-        rewrite(&mut w.body, &mut |e| single_args(e, &args.name, &names));
-        let fixed = named.into_iter().filter_map(|p| {
-            let span = p.name.span;
-            let value = p.default?;
-            Some(stmt(StmtKind::Assign { targets: vec![name(&p.name.name, span)], value }, span))
-        });
-        let fixed: Block = fixed.collect();
-        w.body.splice(0..0, fixed);
+    let args = params.drain(star?..).next()?.name;
+    let first = params.len();
+    for (i, t) in sig.params[first..].iter().enumerate() {
+        params.push(param(format!("{}.{i}", args.name), Some(t.clone()), args.span));
     }
-    if let Some(k) = w.kwargs.take() {
-        // `kwargs` as a value: always the empty dict.
-        rewrite(&mut w.body, &mut |e| {
-            if matches!(&e.kind, ExprKind::Name(n) if *n == k.name) {
-                let types = ["str", "int"].map(|t| name(t, e.span)).into();
-                let index = Box::new(Expr { kind: ExprKind::Tuple(types), span: e.span });
-                let ty = ExprKind::Index { obj: Box::new(name("dict", e.span)), index };
-                *e = call(Expr { kind: ty, span: e.span }, vec![], e.span);
-            }
-        });
-    }
+    Some((args.name, params[first..].iter().map(|p| p.name.name.clone()).collect()))
+}
+
+/// The parameters, if there are not as many as in the decorated function.
+fn other_count(params: &[Param], sig: &Signature) -> Option<Vec<Param>> {
+    (params.len() != sig.params.len()).then(|| params.iter().map(|p| Param { default: None, ..p.clone() }).collect())
 }
 
 /// `f(*args)` becomes `f(args.0, args.1)`, any other `args` the tuple of all of them.
@@ -1210,6 +1403,9 @@ impl Pass<'_> {
         let inherits = !all.is_empty();
         for f in &mut c.fields {
             let Some(ty) = f.ty.clone() else { continue };
+            if matches!(&ty.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == "ClassVar") {
+                continue;
+            }
             let mut field = DataField { name: f.name.clone(), ty: Some(ty), default: None, repr: true, compare: true, init: true };
             if let Some(e) = f.default.take() {
                 f.default = self.field_call(e, &mut field);

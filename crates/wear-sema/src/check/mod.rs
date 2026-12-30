@@ -725,6 +725,22 @@ impl<'a> Checker<'a> {
             let ty = self.t.dict(k, v);
             self.globals.push(GlobState { ty, literal: None });
             self.frame().scopes[0].insert(name, Binding::Glob(g));
+            for (v, p) in params.clone().into_iter().zip(def.params.iter()) {
+                let ty = self.cxr().vars[v.ix()].ty;
+                if !matches!(self.kind(ty), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) {
+                    self.need(Op::Hash, ty, p.name.span);
+                    continue;
+                }
+                let (n, shown) = (&def.name.name, self.show(ty));
+                self.diag(
+                    Diag::error(
+                        p.name.span,
+                        format!("the results of `{n}` cannot be remembered: `{}` is `{shown}`, which can change", p.name.name),
+                        format!("hasil `{n}` tidak bisa diingat: `{}` bertipe `{shown}`, yang bisa berubah", p.name.name),
+                    )
+                    .help("pass a tuple, a number or a text", "berikan tuple, angka, atau teks"),
+                );
+            }
         }
         let mut start = vec![];
         if is_init {
