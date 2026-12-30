@@ -91,11 +91,30 @@ pub struct Entry {
     pub ty: Option<DeclId>,
     pub alias: Option<AliasId>,
     pub module: Option<ModId>,
+    /// `import a.b` makes `a` a package that has `b`.
+    pub package: Option<Rc<HashMap<Name, Entry>>>,
     pub ext: Option<ExtId>,
     pub builtin: Option<Bi>,
 }
 
 impl Entry {
+    /// The module that `import a.b.c` names by the parts `path`.
+    fn place(&mut self, path: &[Ident], m: ModId) {
+        match path {
+            [] => self.module = Some(m),
+            [first, rest @ ..] => {
+                let parts = Rc::make_mut(self.package.get_or_insert_with(Default::default));
+                parts.entry(first.name.clone()).or_default().place(rest, m);
+            }
+        }
+    }
+
+    /// `name` of the module or package this is.
+    pub fn member(&self, d: &Decls, name: &str) -> Option<Entry> {
+        let part = self.package.as_ref().and_then(|p| p.get(name));
+        part.or_else(|| d.scopes[self.module?.0 as usize].get(name)).cloned()
+    }
+
     fn merge(&mut self, o: &Entry) {
         self.var = o.var.or(self.var);
         let callable = !o.funcs.is_empty() || o.ty.is_some() || o.ext.is_some() || o.builtin.is_some();
@@ -107,6 +126,7 @@ impl Entry {
         }
         self.alias = o.alias.or(self.alias);
         self.module = o.module.or(self.module);
+        self.package = o.package.clone().or(self.package.take());
     }
     pub fn is_callable(&self) -> bool {
         !self.funcs.is_empty() || self.ty.is_some() || self.ext.is_some() || self.builtin.is_some()
@@ -453,10 +473,10 @@ impl<'a> Collector<'a, '_> {
                 if let Some(name) = name {
                     scope.entry(name.name.clone()).or_default().module = Some(m);
                 }
-                // `import a.b` makes `a.b.f` possible too.
-                if let (None, [_, _, ..]) = (alias, &path[..]) {
-                    let whole = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-                    scope.entry(whole.into()).or_default().module = Some(m);
+                if let ([first, rest @ ..], None) = (&path[..], alias) {
+                    let e = scope.entry(first.name.clone()).or_default();
+                    e.place(rest, m);
+                    e.module = e.module.or(self.l.parents.get(&at).copied());
                 }
             }
             Import::File { .. } => {
@@ -474,6 +494,7 @@ impl<'a> Collector<'a, '_> {
                         ty: e.ty.filter(|t| self.d.types[t.0 as usize].module == m),
                         alias: e.alias.filter(|a| self.d.aliases[a.ix()].module == m),
                         module: None,
+                        package: None,
                         ext: e.ext.filter(|x| self.d.externs[x.ix()].module == m),
                         builtin: None,
                     };
@@ -983,7 +1004,7 @@ impl<'a> Decls<'a> {
                             own.builtin = p.builtin;
                         }
                     }
-                    None => e = Some(Entry { var: None, module: None, ..p.clone() }),
+                    None => e = Some(Entry { var: None, module: None, package: None, ..p.clone() }),
                 }
             }
         }
@@ -996,15 +1017,9 @@ impl<'a> Decls<'a> {
     }
 
     pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {
-        let whole = |n: usize| path[..n].iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-        let (first, mut e) = match self.lookup(m, &path[0].name) {
-            Some(e) => (1, e),
-            // `import a.b`
-            None => (2..path.len()).rev().find_map(|n| Some((n, self.lookup(m, &whole(n))?)))?,
-        };
-        for p in &path[first..] {
-            let module = e.module?;
-            e = self.scopes[module.0 as usize].get(&p.name)?.clone();
+        let mut e = self.lookup(m, &path[0].name)?;
+        for p in &path[1..] {
+            e = e.member(self, &p.name)?;
         }
         Some(e)
     }

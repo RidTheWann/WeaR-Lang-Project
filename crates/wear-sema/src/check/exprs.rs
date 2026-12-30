@@ -80,14 +80,7 @@ pub fn is_none(e: TExpr) -> TExpr {
     let span = e.span;
     TExpr::new(TK::IsNone(e.boxed()), BOOL, span)
 }
-/// `a.b.c`
-fn dotted(e: &Expr) -> Option<String> {
-    match &e.kind {
-        ExprKind::Name(n) => Some(n.to_string()),
-        ExprKind::Attr { obj, name, optional: false } => Some(format!("{}.{}", dotted(obj)?, name.name)),
-        _ => None,
-    }
-}
+
 /// The text of an index that has the same value as long as its variables have.
 fn index_text(e: &TExpr, out: &mut Item) -> bool {
     use std::fmt::Write;
@@ -363,7 +356,6 @@ impl<'a> Checker<'a> {
         (self.value(a, Some(ty)), self.value(b, Some(ty)))
     }
 
-    /// Takes a part out of the expected type, looking through optionals.
     /// What a container literal should become where a type with `__from__` is expected: the type of
     /// the parameter of `__from__`; for `Json` a container of Json values, so that they may be mixed.
     fn literal_want(&mut self, e: &Expr, want: Ty) -> Ty {
@@ -378,24 +370,25 @@ impl<'a> Checker<'a> {
             _ => want,
         });
         let Some((f, owner)) = target.and_then(|t| self.from_hook(t)) else { return want };
-        let decl = self.d.func(f);
-        if let Some(te) = decl.params().first().and_then(|p| p.ty.as_ref()) {
-            let (te, module) = (te.clone(), decl.module);
-            let env = self.owner_generics(f, owner);
-            self.lower_type_in(&te, module, &env)
-        } else if !decl.is_std || self.d.json.iter().flatten().all(|j| !matches!(self.t.get(owner), TyK::Nom(d, _) if d == *j)) {
+        let is_std = self.d.func(f).is_std;
+        if let Some(param) = self.hook_param(f, owner) {
+            param
+        } else if !is_std || matches!(self.t.get(owner), TyK::Nom(_, args) if !args.is_empty()) {
             // The elements of `frozenset` come from the argument alone.
             want
         } else if list {
             self.t.list(owner)
         } else if dict {
-            let key = self.t.fresh();
+            // `{}` says nothing about its keys.
+            let empty = matches!(&e.kind, ExprKind::Dict(items) if items.is_empty());
+            let key = if empty { STR } else { self.t.fresh() };
             self.t.dict(key, owner)
         } else {
             want
         }
     }
 
+    /// Takes a part out of the expected type, looking through optionals.
     pub fn expected<R>(&mut self, want: Ty, f: impl Fn(TyK) -> Option<R>) -> Option<R> {
         match self.t.get(want) {
             TyK::Optional(t) => f(self.t.get(t)),
@@ -699,11 +692,9 @@ impl<'a> Checker<'a> {
                 Res::Entry(en) if en.var.is_none() || en.module.is_some() || en.ty.is_some() => Some(Entry { var: None, ..en }),
                 _ => None,
             },
-            ExprKind::Attr { obj, name, optional: false } => match self.static_entry(obj) {
-                Some(en) => self.d.scopes[en.module?.0 as usize].get(&name.name).cloned(),
-                // `import a.b`
-                None => self.d.lookup(self.cxr().env.module, &dotted(e)?).filter(|en| en.module.is_some()),
-            },
+            ExprKind::Attr { obj, name, optional: false } => {
+                self.static_entry(obj)?.member(&self.d, &name.name)
+            }
             _ => None,
         }
     }

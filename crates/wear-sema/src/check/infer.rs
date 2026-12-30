@@ -464,7 +464,11 @@ impl<'a> Checker<'a> {
             }
             (TyK::Str, TyK::Int(_)) => d.help("convert it with `int(x)`", "ubah dengan `int(x)`"),
             (TyK::Str, TyK::Float(_)) => d.help("convert it with `float(x)`", "ubah dengan `float(x)`"),
+            (TyK::Nom(n, _), TyK::Str) if self.is_bytes(*n) => d.help("turn bytes into text with `x.decode()`", "ubah byte menjadi teks dengan `x.decode()`"),
             (_, TyK::Str) => d.help("convert it with `str(x)`", "ubah dengan `str(x)`"),
+            (TyK::Str, TyK::Nom(n, _)) if self.is_bytes(*n) => {
+                d.help("turn text into bytes with `x.encode()`, or write `b\"...\"`", "ubah teks menjadi byte dengan `x.encode()`, atau tulis `b\"...\"`")
+            }
             (TyK::NoneT, _) => {
                 let t = self.show(to);
                 match why {
@@ -481,6 +485,10 @@ impl<'a> Checker<'a> {
             _ => d,
         };
         self.diag(d);
+    }
+
+    fn is_bytes(&self, d: DeclId) -> bool {
+        ["bytes", "bytearray"].iter().any(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty) == Some(d))
     }
 
     /// The class whose method is checked, if `t` is (part of) the inferred type of one of its fields,
@@ -645,6 +653,18 @@ impl<'a> Checker<'a> {
         self.d.func(f).is_static.then_some((f, to))
     }
 
+    /// The type written at the parameter of a hook that `from_hook` found.
+    pub fn hook_param(&mut self, f: FnId, owner: Ty) -> Option<Ty> {
+        let decl = self.d.func(f);
+        if !decl.def.generics.is_empty() {
+            return None;
+        }
+        let te = decl.params().first()?.ty.clone()?;
+        let module = decl.module;
+        let env = self.owner_generics(f, owner);
+        Some(self.lower_type_in(&te, module, &env))
+    }
+
     fn try_coerce_known(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
         let e = match self.try_coerce_plain(e, to) {
             Err(e) if !matches!(e.kind, TK::Error) => e,
@@ -669,6 +689,11 @@ impl<'a> Checker<'a> {
                 TExpr::new(TK::Block(vec![st], TExpr::new(TK::ListLit(items), ty, span).boxed()), ty, span)
             }
             _ => e,
+        };
+        // The error names the type that is wanted here, not the parameter of `__from__`.
+        let e = match self.hook_param(f, owner) {
+            Some(param) => self.try_coerce_plain(e, param)?,
+            None => e,
         };
         Ok(self.call_static(f, owner, vec![e], span))
     }

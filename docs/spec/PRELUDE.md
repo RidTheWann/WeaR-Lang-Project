@@ -71,6 +71,11 @@ extend list[T]:
 * `with`: the parser writes it as a `try` that calls the methods `__enter` and `__exit` of the opened value; sema replaces them by `__enter__`/`__exit__` or by nothing and
   `close` (`stmts.rs`, `calls.rs::with_method`). `__error_kind`, `__maybe_error` and `__no_trace` make the arguments of `__exit__`; `@contextmanager` uses `__Thrown` and `__Context`.
 * `enums.rs` turns `class Color(Enum)` into an `enum` with the static methods `__of__` (`Color(1)`) and `__named__` (`Color["RED"]`); `__plain__` marks enums that stand for their value.
+* `b"..."` is the call `__Octets.literal("...")`, one character per byte. `bytes` keeps its data in the field `__data: list[u8]`, which the library may read but not change;
+  `bytes(__Octets(xs))` takes over a list without a copy.
+* A last parameter `__named: dict[str, T]` receives every `name=value` of the call that belongs to no other parameter (`string.Template.substitute`).
+* The static method `__from__(x)` of a type converts values where that type is expected. If the type of `x` is written, only such values are converted.
+* `__entropy()` gives 32 random bits of the system's secure source, or -1 if there is none.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
 * In programs that create a `File`, sema calls `__close_files()` before every `__exit(code)`.
 * Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.

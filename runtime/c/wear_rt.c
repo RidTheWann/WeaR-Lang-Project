@@ -1358,17 +1358,38 @@ static wr_str *wr_str_split_next(const wr_str *s, const wr_str *sep, int64_t *of
 
 WR_INLINE bool wr_is_space(char c) { return c == ' ' || (unsigned char)(c - '\t') < 5; }
 
+/* Bytes of the white space character at p, 0 if there is another one. */
+static int wr_wide_space_len(const char *p) {
+    const unsigned char *u = (const unsigned char *)p;
+    switch (u[0]) {
+    case 0xC2: return u[1] == 0x85 || u[1] == 0xA0 ? 2 : 0;
+    case 0xE1: return u[1] == 0x9A && u[2] == 0x80 ? 3 : 0;
+    case 0xE2:
+        if (u[1] == 0x80) return u[2] <= 0x8A || u[2] == 0xA8 || u[2] == 0xA9 || u[2] == 0xAF ? 3 : 0;
+        return u[1] == 0x81 && u[2] == 0x9F ? 3 : 0;
+    case 0xE3: return u[1] == 0x80 && u[2] == 0x80 ? 3 : 0;
+    }
+    return 0;
+}
+WR_INLINE int wr_space_len(const char *p) {
+    unsigned char c = (unsigned char)*p;
+    if (c <= ' ') return c == ' ' || (unsigned char)(c - 9) < 5 || (unsigned char)(c - 28) < 4;
+    return c < 0xC2 ? 0 : wr_wide_space_len(p);
+}
+
 static wr_str *wr_str_split_ws_next(const wr_str *s, int64_t *off) {
     int64_t at = *off, n = s->len;
     if (at < 0) return NULL;
-    while (at < n && wr_is_space(s->data[at])) at++;
+    int size;
+    while (at < n && (size = wr_space_len(s->data + at))) at += size;
     if (at == n) {
         *off = -1;
         return NULL;
     }
     int64_t end = at + 1;
-    while (end < n && !wr_is_space(s->data[end])) end++;
-    *off = end == n ? -1 : end + 1;
+    size = 0;
+    while (end < n && !(size = wr_space_len(s->data + end))) end++;
+    *off = end == n ? -1 : end + size;
     return wr_str_part(s, at, end);
 }
 
@@ -2813,12 +2834,7 @@ static wr_str *wr_list_dir_joined(const wr_str *path) {
 
 static int64_t wr_entropy(void) {
     uint32_t v = 0;
-    if (!SystemFunction036(&v, sizeof v)) {
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        v = (uint32_t)wr_mix64((uint64_t)now.QuadPart ^ GetCurrentProcessId());
-    }
-    return v;
+    return SystemFunction036(&v, sizeof v) ? (int64_t)v : -1;
 }
 
 #else
@@ -3037,12 +3053,7 @@ static int64_t wr_entropy(void) {
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     bool ok = fd >= 0 && read(fd, &v, sizeof v) == (ssize_t)sizeof v;
     if (fd >= 0) close(fd);
-    if (!ok) {
-        struct timespec t = {0};
-        clock_gettime(CLOCK_REALTIME, &t);
-        v = (uint32_t)wr_mix64((uint64_t)t.tv_nsec ^ (uint64_t)t.tv_sec << 30 ^ (uint64_t)getpid() << 48);
-    }
-    return v;
+    return ok ? (int64_t)v : -1;
 }
 
 #endif

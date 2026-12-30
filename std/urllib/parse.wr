@@ -1,0 +1,354 @@
+# Python's `urllib.parse`: parts of URLs, percent encoding and query strings.
+from string import _Value
+
+# Letters, digits and _.-~ are never quoted; `safe` holds other ASCII characters to keep.
+const _always: set[int] = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-~")
+
+# `string` may also be bytes.
+def quote(string, safe: str = "/", encoding: str = "utf-8", errors: str = "strict") -> str:
+    if string is str:
+        return quote_from_bytes(string.encode(encoding, errors), safe)
+    else:
+        return quote_from_bytes(string, safe)
+
+# As in forms: a space becomes "+".
+def quote_plus(string, safe: str = "", encoding: str = "utf-8", errors: str = "strict") -> str:
+    return quote(string, safe + " ", encoding, errors).replace(" ", "+")
+
+def quote_from_bytes(bs: bytes, safe: str = "/") -> str:
+    out: list[str] = []
+    for x in bs:
+        if x in _always or x < 128 and chr(x) in safe:
+            out.append(chr(x))
+        else:
+            out.append(f"%{x:02X}")
+    return "".join(out)
+
+def unquote_to_bytes(string) -> bytes:
+    data = string.encode() if string is str else string
+    out = bytearray()
+    parts = data.split(b"%")
+    out.extend(parts[0])
+    for part in parts[1:]:
+        high = __hex_digit(part[0]) if len(part) > 0 else -1
+        low = __hex_digit(part[1]) if len(part) > 1 else -1
+        if high < 0 or low < 0:
+            out.extend(b"%")
+            out.extend(part)
+        else:
+            out.append(high * 16 + low)
+            out.extend(part[2:])
+    return bytes(out)
+
+def unquote(string, encoding: str = "utf-8", errors: str = "replace") -> str:
+    if string is str:
+        if "%" not in string:
+            return string
+        # Characters that are not ASCII stay as they are, also when the encoding is another one.
+        out: list[str] = []
+        n = len(string)
+        var i = 0
+        while i < n:
+            start = i
+            while i < n and string[i].isascii():
+                i += 1
+            out.append(unquote_to_bytes(string[start:i]).decode(encoding, errors))
+            rest = i
+            while i < n and not string[i].isascii():
+                i += 1
+            out.append(string[rest:i])
+        return "".join(out)
+    else:
+        return unquote_to_bytes(string).decode(encoding, errors)
+
+def unquote_plus(string: str, encoding: str = "utf-8", errors: str = "replace") -> str:
+    return unquote(string.replace("+", " "), encoding, errors)
+
+# `query` is a dict or a list of pairs; the values may have several types. With `doseq` a list gives
+# one `name=value` for each element.
+def urlencode(query: _Value, doseq: bool = false, safe: str = "", encoding: str = "utf-8", errors: str = "strict", quote_via: fn(str, str) -> str = quote_plus) -> str:
+    # `quote_via` takes text only, for bytes it just shows what becomes of a space.
+    plus = quote_via(" ", safe) == "+"
+    def quoted(x: _Value) -> str:
+        match x:
+            case Data(data): return quote_plus(data, safe) if plus else quote(data, safe)
+            case _:
+                text = str(x)
+                return quote_via(text, safe) if encoding == "utf-8" else (quote_plus(text, safe, encoding, errors) if plus else quote(text, safe, encoding, errors))
+    out: list[str] = []
+    for name, value in query.pairs():
+        values = [value]
+        if doseq:
+            match value:
+                case Many(items, _): values = items
+                case _: pass
+        for x in values:
+            out.append(quoted(name) + "=" + quoted(x))
+    return "&".join(out)
+
+def parse_qsl(qs: str, keep_blank_values: bool = false, strict_parsing: bool = false, encoding: str = "utf-8", errors: str = "replace", max_num_fields: int? = none, separator: str = "&") -> list[(str, str)]:
+    out: list[(str, str)] = []
+    if separator == "":
+        raise ValueError("Separator must be of type string or bytes.")
+    if qs == "":
+        return out
+    if max_num_fields is not none and max_num_fields < 1 + qs.count(separator):
+        raise ValueError("Max number of fields exceeded")
+    for field in qs.split(separator):
+        if field == "" and not strict_parsing:
+            continue
+        name, equals, value = field.partition("=")
+        if equals == "" and strict_parsing:
+            raise ValueError("bad query field: " + repr(field))
+        if value != "" or keep_blank_values:
+            out.append((unquote_plus(name, encoding, errors), unquote_plus(value, encoding, errors)))
+    return out
+
+# {name: [value, ...]}
+def parse_qs(qs: str, keep_blank_values: bool = false, strict_parsing: bool = false, encoding: str = "utf-8", errors: str = "replace", max_num_fields: int? = none, separator: str = "&") -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for name, value in parse_qsl(qs, keep_blank_values, strict_parsing, encoding, errors, max_num_fields, separator):
+        if name in out:
+            out[name].append(value)
+        else:
+            out[name] = [value]
+    return out
+
+# -------------------------------------------------------------- parts of a URL
+
+const _uses_relative = {"", "ftp", "http", "gopher", "nntp", "imap", "wais", "file", "https", "shttp", "mms",
+    "prospero", "rtsp", "rtsps", "rtspu", "sftp", "svn", "svn+ssh", "ws", "wss"}
+const _uses_netloc = {"", "ftp", "http", "gopher", "nntp", "telnet", "imap", "wais", "file", "mms", "https", "shttp",
+    "snews", "prospero", "rtsp", "rtsps", "rtspu", "rsync", "svn", "svn+ssh", "sftp", "nfs", "git", "git+ssh", "ws", "wss", "itms-services"}
+const _uses_params = {"", "ftp", "hdl", "prospero", "http", "imap", "https", "shttp", "rtsp", "rtsps", "rtspu", "sip", "sips", "mms", "sftp", "tel"}
+
+# user:password@host:port
+def _user(netloc: str) -> (str?, str?):
+    info, at, _ = netloc.rpartition("@")
+    if at == "":
+        return (none, none)
+    name, colon, password = info.partition(":")
+    return (name, password if colon != "" else none)
+
+def _host(netloc: str) -> (str, str):
+    _, _, info = netloc.rpartition("@")
+    _, bracket, rest = info.partition("[")
+    if bracket != "":
+        host, _, after = rest.partition("]")
+        return (host, after.partition(":")[2])
+    host, _, port = info.partition(":")
+    return (host, port)
+
+def _hostname(netloc: str) -> str?:
+    host = _host(netloc)[0]
+    if host == "":
+        return none
+    # The zone of an IPv6 address keeps its case.
+    name, percent, zone = host.partition("%")
+    return name.lower() + percent + zone
+
+def _port(netloc: str) -> int?:
+    port = _host(netloc)[1]
+    if port == "":
+        return none
+    if not (port.isdigit() and port.isascii()):
+        raise ValueError("Port could not be cast to integer value as " + repr(port))
+    digits = port.lstrip("0")
+    number = 65536 if len(digits) > 5 else (int(digits) if digits != "" else 0)
+    if number > 65535:
+        raise ValueError("Port out of range 0-65535")
+    return number
+
+struct SplitResult:
+    scheme: str
+    netloc: str
+    path: str
+    query: str
+    fragment: str
+
+    @property
+    def username(self) -> str?: return _user(self.netloc)[0]
+    @property
+    def password(self) -> str?: return _user(self.netloc)[1]
+    @property
+    def hostname(self) -> str?: return _hostname(self.netloc)
+    @property
+    def port(self) -> int?: return _port(self.netloc)
+
+    def geturl(self) -> str: return urlunsplit(self)
+    def __tuple__(self) -> (str, str, str, str, str): return (self.scheme, self.netloc, self.path, self.query, self.fragment)
+    def __iter__(self) -> list[str]: return [self.scheme, self.netloc, self.path, self.query, self.fragment]
+    def __getitem__(self, i: int) -> str: return self.__iter__()[i]
+    def __len__(self) -> int: return 5
+    def _replace(self, scheme: str? = none, netloc: str? = none, path: str? = none, query: str? = none, fragment: str? = none) -> SplitResult:
+        return SplitResult(scheme ?? self.scheme, netloc ?? self.netloc, path ?? self.path, query ?? self.query, fragment ?? self.fragment)
+
+struct ParseResult:
+    scheme: str
+    netloc: str
+    path: str
+    params: str
+    query: str
+    fragment: str
+
+    @property
+    def username(self) -> str?: return _user(self.netloc)[0]
+    @property
+    def password(self) -> str?: return _user(self.netloc)[1]
+    @property
+    def hostname(self) -> str?: return _hostname(self.netloc)
+    @property
+    def port(self) -> int?: return _port(self.netloc)
+
+    def geturl(self) -> str: return urlunparse(self)
+    def __tuple__(self) -> (str, str, str, str, str, str): return (self.scheme, self.netloc, self.path, self.params, self.query, self.fragment)
+    def __iter__(self) -> list[str]: return [self.scheme, self.netloc, self.path, self.params, self.query, self.fragment]
+    def __getitem__(self, i: int) -> str: return self.__iter__()[i]
+    def __len__(self) -> int: return 6
+    def _replace(self, scheme: str? = none, netloc: str? = none, path: str? = none, params: str? = none, query: str? = none, fragment: str? = none) -> ParseResult:
+        return ParseResult(scheme ?? self.scheme, netloc ?? self.netloc, path ?? self.path, params ?? self.params, query ?? self.query, fragment ?? self.fragment)
+
+struct DefragResult:
+    url: str
+    fragment: str
+
+    def geturl(self) -> str: return self.url + "#" + self.fragment if self.fragment != "" else self.url
+    def __tuple__(self) -> (str, str): return (self.url, self.fragment)
+    def __iter__(self) -> list[str]: return [self.url, self.fragment]
+    def __getitem__(self, i: int) -> str: return self.__iter__()[i]
+    def __len__(self) -> int: return 2
+
+# scheme://netloc/path?query#fragment
+def urlsplit(url: str, scheme: str = "", allow_fragments: bool = true) -> SplitResult:
+    const control = "".join([chr(i) for i in range(33)])
+    clean = lambda s: s.replace("\t", "").replace("\r", "").replace("\n", "")
+    var rest = clean(url.lstrip(control))
+    var kind = clean(scheme.strip(control))
+    var netloc = ""
+    var query = ""
+    var fragment = ""
+    colon = rest.find(":")
+    if colon > 0 and rest[0].isascii() and rest[0].isalpha() and all(c.isascii() and c.isalnum() or c in "+-." for c in rest[:colon]):
+        kind = rest[:colon].lower()
+        rest = rest[colon + 1:]
+    if rest.startswith("//"):
+        ends = [i for i in [rest.find(c, 2) for c in "/?#"] if i >= 0]
+        end = min(ends) if len(ends) > 0 else len(rest)
+        netloc = rest[2:end]
+        rest = rest[end:]
+        if ("[" in netloc) != ("]" in netloc):
+            raise ValueError("Invalid IPv6 URL")
+        if "[" in netloc:
+            _check_bracketed(netloc)
+    if allow_fragments:
+        rest, _, fragment = rest.partition("#")
+    rest, _, query = rest.partition("?")
+    # Characters that stand for one of /?#@: and could make another host of this.
+    if any(c in "\u2047\u2048\u2049\u2100\u2101\u2105\u2106\u2a74\ufe13\ufe16\ufe55\ufe56\ufe5f\ufe6b\uff03\uff0f\uff1a\uff1f\uff20" for c in netloc):
+        raise ValueError("netloc '" + netloc + "' contains invalid characters under NFKC normalization")
+    return SplitResult(kind, netloc, rest, query, fragment)
+
+def _check_bracketed(netloc: str):
+    before, _, rest = netloc.rpartition("@")[2].partition("[")
+    host, _, port = rest.partition("]")
+    if before != "" or port != "" and not port.startswith(":"):
+        raise ValueError("Invalid IPv6 URL")
+    if host[:1] in ("v", "V"):
+        version, dot, address = host[1:].partition(".")
+        if dot == "" or address == "" or version == "" or any(__hex_digit(ord(c)) < 0 for c in version):
+            raise ValueError("IPvFuture address is invalid")
+    elif _is_ipv4(host):
+        raise ValueError("An IPv4 address cannot be in brackets")
+    elif not _is_ipv6(host):
+        raise ValueError(repr(host) + " does not appear to be an IPv4 or IPv6 address")
+
+def _is_ipv4(text: str) -> bool:
+    parts = text.split(".")
+    return len(parts) == 4 and all(p.isascii() and p.isdigit() and len(p) <= 3 and int(p) < 256 and (len(p) == 1 or p[0] != "0") for p in parts)
+
+def _is_ipv6(text: str) -> bool:
+    address, percent, zone = text.partition("%")
+    if percent != "" and (zone == "" or "%" in zone):
+        return false
+    var parts = address.split(":")
+    if "." in parts[-1]:
+        if not _is_ipv4(parts[-1]):
+            return false
+        parts = parts[:-1] + ["0", "0"]
+    if len(parts) < 3 or len(parts) > 9:
+        return false
+    if parts[0] == "" and parts[1] != "" or parts[-1] == "" and parts[-2] != "":
+        return false
+    empty = sum([1 for p in parts[1:-1] if p == ""])
+    if empty > 1 or empty == 0 and len(parts) != 8 or not all(len(p) <= 4 and all(__hex_digit(ord(c)) >= 0 for c in p) for p in parts):
+        return false
+    return empty == 0 or len([p for p in parts if p != ""]) < 8
+
+# Like `urlsplit`, and divides the last part of the path at ";".
+def urlparse(url: str, scheme: str = "", allow_fragments: bool = true) -> ParseResult:
+    s = urlsplit(url, scheme, allow_fragments)
+    at = s.path.find(";", max(s.path.rfind("/"), 0)) if s.scheme in _uses_params else -1
+    if at < 0:
+        return ParseResult(s.scheme, s.netloc, s.path, "", s.query, s.fragment)
+    return ParseResult(s.scheme, s.netloc, s.path[:at], s.path[at + 1:], s.query, s.fragment)
+
+def urlunsplit(components: list[str]) -> str:
+    if len(components) != 5:
+        raise ValueError(f"a URL has 5 parts here, not {len(components)}")
+    scheme, netloc, path, query, fragment = components
+    var url = path
+    if netloc != "":
+        url = "//" + netloc + ("/" if url != "" and url[0] != "/" else "") + url
+    elif url.startswith("//") or scheme != "" and scheme in _uses_netloc and (url == "" or url[0] == "/"):
+        url = "//" + url
+    if scheme != "":
+        url = scheme + ":" + url
+    if query != "":
+        url += "?" + query
+    return url + "#" + fragment if fragment != "" else url
+
+def urlunparse(components: list[str]) -> str:
+    if len(components) != 6:
+        raise ValueError(f"a URL has 6 parts here, not {len(components)}")
+    scheme, netloc, path, params, query, fragment = components
+    return urlunsplit([scheme, netloc, path + ";" + params if params != "" else path, query, fragment])
+
+# The address that `url` means in a page at `base`.
+def urljoin(base: str, url: str, allow_fragments: bool = true) -> str:
+    if base == "":
+        return url
+    if url == "":
+        return base
+    b = urlparse(base, "", allow_fragments)
+    u = urlparse(url, b.scheme, allow_fragments)
+    if u.scheme != b.scheme or u.scheme not in _uses_relative:
+        return url
+    var netloc = u.netloc
+    if u.scheme in _uses_netloc:
+        if netloc != "":
+            return u.geturl()
+        netloc = b.netloc
+    if u.path == "" and u.params == "":
+        return ParseResult(u.scheme, netloc, b.path, b.params, u.query if u.query != "" else b.query, u.fragment).geturl()
+    var parts = u.path.split("/")
+    if not u.path.startswith("/"):
+        folder = b.path.split("/")
+        all_ = (folder[:-1] if folder[-1] != "" else folder) + parts
+        parts = [p for i, p in enumerate(all_) if i == 0 or i == len(all_) - 1 or p != ""]
+    path: list[str] = []
+    for p in parts:
+        if p == "..":
+            if len(path) > 0:
+                path.pop()
+        elif p != ".":
+            path.append(p)
+    if parts[-1] == "." or parts[-1] == "..":
+        path.append("")
+    joined = "/".join(path)
+    return ParseResult(u.scheme, netloc, joined if joined != "" else "/", u.params, u.query, u.fragment).geturl()
+
+def urldefrag(url: str) -> DefragResult:
+    if "#" not in url:
+        return DefragResult(url, "")
+    u = urlparse(url)
+    return DefragResult(u._replace(fragment="").geturl(), u.fragment)
