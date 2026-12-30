@@ -502,7 +502,7 @@ impl<'a> Checker<'a> {
     /// Body of a closure that is a single expression.
     fn lambda_result(&mut self, x: TExpr, ret: Ty) -> TBlock {
         let span = x.span;
-        let ret = self.t.shallow(ret);
+        let (ret, open) = (self.t.shallow(ret), ret);
         if self.t.open_var(ret).is_some() {
             match self.t.get(x.ty) {
                 TyK::Unit | TyK::Never => {
@@ -522,7 +522,11 @@ impl<'a> Checker<'a> {
         if self.t.get(ret) == TyK::Unit {
             return vec![TStmt { kind: TS::Expr(x), span }];
         }
-        let x = self.coerce(x, ret, &Why::Return("lambda".into()));
+        if let (TyK::Unit, TyK::Optional(_)) = (self.t.get(x.ty), self.t.get(ret)) {
+            let none = TExpr::new(TK::None, ret, span);
+            return vec![TStmt { kind: TS::Expr(x), span }, TStmt { kind: TS::Return(Some(none)), span }];
+        }
+        let x = self.coerce(x, open, &Why::Return("lambda".into()));
         vec![TStmt { kind: TS::Return(Some(x)), span }]
     }
 

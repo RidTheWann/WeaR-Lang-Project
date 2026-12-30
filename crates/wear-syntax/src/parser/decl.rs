@@ -36,9 +36,10 @@ impl Parser<'_> {
                     format!("there is no `**{name}`: the names of all arguments are fixed when the program is compiled"),
                     format!("tidak ada `**{name}`: nama semua argumen sudah tetap saat program dikompilasi"),
                 );
+                let f = b.0.checked_sub(1).and_then(|i| self.toks[i].word()).map_or("f".to_string(), |w| w.to_string());
                 self.help(
-                    format!("list the options as parameters with default values, or take a dict: `{name}: dict[str, int]`"),
-                    format!("tulis pilihannya sebagai parameter dengan nilai bawaan, atau terima dict: `{name}: dict[str, int]`"),
+                    format!("write every option with its default value, for example `def {f}(size=1, color=\"red\")`, or take a dict: `{name}: dict[str, int]`"),
+                    format!("tulis setiap pilihan dengan nilai bawaannya, misalnya `fungsi {f}(ukuran=1, warna=\"merah\")`, atau terima dict: `{name}: dict[str, int]`"),
                 );
                 return Err(Reported);
             }
