@@ -1,0 +1,24 @@
+11
+'hai\n'
+'dünya\n'
+'akhir'
+'hai\n' 'dünya\nakhir' '' ''
+['hai\n', 'dünya\n', 'akhir!\n', 'x'] true
+cannot read file 'missing.txt'
+the file 'a.txt' is closed
+the file 'a.txt' is not open for writing
+ValueError cannot open a file with mode 'rb'; use 'r', 'w', 'a' or 'x'
+IOError the file 'a.txt' exists already
+ValueError cannot open a file with mode 'r+'; use 'r', 'w', 'a' or 'x'
+5 b c
+stop before
+kept
+199990000
+closing a
+in b
+closing b
+no name
+closing unnamed
+hai
+2 1 true
+out

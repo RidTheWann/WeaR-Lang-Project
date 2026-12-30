@@ -1,0 +1,13 @@
+Circle(r=1.0) 3.0
+square
+Rect(w=2.0, h=2.0) 4.0
+Rect(w=2.0, h=3.0) 6.0
+Tagged('t', 5) 5.0
+Empty 0.0
+Empty 0.0
+true false true true Circle
+Green 1 Green [Red, Green, Blue] true false Color
+g or b
+biru false {Red: 'merah', Blue: 'biru'}
+-10
+Add(left=Num(value=2), right=Mul(left=Num(value=3), right=Neg(of=Num(value=4))))

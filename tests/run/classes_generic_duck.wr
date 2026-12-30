@@ -1,0 +1,52 @@
+# generic classes, inheritance, operators, static dispatch on duck types
+class Stack[T]:
+    items: list[T] = []
+    def push(self, x: T) -> Stack[T]:
+        self.items.append(x)
+        return self
+    def pop(self) -> T?: return self.items.pop() if self.items else none
+    def __len__(self) -> int: return len(self.items)
+    def __iter__(self): return self.items
+    def __contains__(self, x: T) -> bool: return x in self.items
+    def __getitem__(self, i: int) -> T: return self.items[i]
+    def __setitem__(self, i: int, v: T): self.items[i] = v
+s: Stack[str] = Stack()
+s.push("a").push("b")
+s[0] = "z"
+print(len(s), "z" in s, s[0], s.pop(), s.pop(), s.pop(), bool(s))
+class Animal:
+    name: str
+    def speak(self) -> str: return "..."
+    def intro(self) -> str: return f"{self.name}: {self.speak()}"
+class Dog(Animal):
+    def speak(self): return "Woof"
+class Puppy(Dog):
+    age: int = 1
+    def speak(self): return super().speak().lower() + "!" * self.age
+zoo: list[Animal] = [Dog("Rex"), Puppy("Bit", 2), Animal("X")]
+for a in zoo:
+    print(a.intro(), type(a), a is Dog, a.age if a is Puppy else -1)
+pups = [a for a in zoo if a is Puppy]
+print(len(pups))
+match zoo[1]:
+    case Puppy(p): print("puppy", p.age)
+    case Dog(d): print("dog", d.name)
+    case _: print("other")
+def loud(x) -> str: return x.speak().upper()
+class Car:
+    def speak(self) -> str: return "vroom"
+print(loud(Car()), loud(zoo[0]))
+class Vec:
+    x: int
+    y: int
+    def __add__(self, o: Vec) -> Vec: return Vec(self.x + o.x, self.y + o.y)
+    def __mul__(self, k: int) -> Vec: return Vec(self.x * k, self.y * k)
+    def __rmul__(self, k: int) -> Vec: return self * k
+    def __neg__(self) -> Vec: return Vec(-self.x, -self.y)
+    def __eq__(self, o: Vec) -> bool: return self.x == o.x and self.y == o.y
+    def __lt__(self, o: Vec) -> bool: return self.x < o.x
+    def __str__(self) -> str: return f"<{self.x},{self.y}>"
+v = Vec(1, 2)
+v += Vec(1, 1)
+print(v * 2, 3 * v, -v, v == Vec(2, 3), v != Vec(2, 3), v < Vec(3, 0), max(v, Vec(9, 9)), sorted([Vec(3, 0), v])[0], sum([1, 2]))
+print(sum([v, v], Vec(0, 0)))

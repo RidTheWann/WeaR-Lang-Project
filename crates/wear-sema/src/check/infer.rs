@@ -1,0 +1,921 @@
+//! Type expressions, conversions between types, common types, and the type-directed operations
+//! (`==`, `<`, hashing, conversion to text) a type must support.
+
+use super::*;
+use wear_ir::{FloatKind, IntKind};
+use wear_syntax::ast::{Ident, TypeExpr, TypeExprKind};
+
+/// Operations that every use of a type may need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Op {
+    Eq,
+    Lt,
+    Hash,
+    Str,
+    Repr,
+    /// `__del__` of a class; not an operation, but found the same way.
+    Del,
+}
+
+/// Where a value goes, for error messages.
+#[derive(Clone)]
+pub enum Why {
+    Value,
+    Arg { func: String, param: Name },
+    Assign(String),
+    Return(String),
+    Field(String),
+    Element,
+    Index,
+}
+
+impl<'a> Checker<'a> {
+    // -------------------------------------------------- resolving variables
+
+    /// Fixes the type of an int literal.
+    fn default_lit(&mut self, v: u32) {
+        let origins = self.t.vars[v as usize].origins.clone();
+        let float = origins.iter().any(|o| match o.owner {
+            Owner::Program => self.global_promos.contains(&o.span),
+            Owner::Inst(i) => {
+                self.ctxs.iter().rev().find(|c| c.inst.0 == i).is_some_and(|c| c.promos.lits.contains(&o.span))
+            }
+        });
+        self.t.bind(v, if float { FLOAT } else { INT });
+    }
+
+    /// Fixes all literal types this instance created.
+    pub(super) fn default_literals(&mut self, id: InstId) {
+        for v in self.cxr().first_var..self.t.vars.len() {
+            let d = &self.t.vars[v];
+            if d.bound.is_none() && d.origins.iter().any(|o| o.owner == Owner::Inst(id.0)) {
+                self.default_lit(v as u32);
+            }
+        }
+    }
+
+    /// The type as far as it is known, with an undecided literal fixed. May still be a variable.
+    pub fn concrete(&mut self, t: Ty) -> Ty {
+        if self.t.open_lit(t) {
+            if let Some(v) = self.t.lit_var(t) {
+                self.default_lit(v);
+            }
+        }
+        let s = self.t.shallow(t);
+        if self.t.open_var(s).is_some() && !self.pending.is_empty() {
+            self.force_lambdas();
+            return self.t.shallow(t);
+        }
+        s
+    }
+
+    pub fn kind(&mut self, t: Ty) -> TyK {
+        let t = self.concrete(t);
+        self.t.get(t)
+    }
+
+    /// Replaces all variables that are known, and fixes all literals inside.
+    pub fn settle(&mut self, t: Ty) -> Ty {
+        let mut vars = vec![];
+        self.t.free_vars(t, &mut vars);
+        for v in vars {
+            if !self.t.vars[v as usize].origins.is_empty() && self.t.vars[v as usize].bound.is_none() {
+                self.default_lit(v);
+            }
+        }
+        self.t.zonk(t)
+    }
+
+    /// Literals in the type of a global or field may be used by the whole program.
+    pub fn share_literals(&mut self, t: Ty) {
+        let mut vars = vec![];
+        self.t.free_vars(t, &mut vars);
+        for v in vars {
+            let origins = self.t.vars[v as usize].origins.clone();
+            if !origins.is_empty() && origins.iter().any(|o| o.owner != Owner::Program) {
+                let shared = origins.into_iter().map(|o| Origin { owner: Owner::Program, ..o }).collect();
+                self.t.set_origins(v, shared);
+            }
+        }
+    }
+
+    // ----------------------------------------------------- type expressions
+
+    pub fn lower_type(&mut self, te: &TypeExpr) -> Ty {
+        let env = &self.cxr().env;
+        let (module, generics) = (env.module, env.generics.clone());
+        self.lower_type_in(te, module, &generics)
+    }
+
+    /// Return types may also be `none`/`void`.
+    pub fn lower_ret_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
+        if let TypeExprKind::Name { path, args } = &te.kind {
+            if path.len() == 1 && args.is_empty() && matches!(&*path[0].name, "none" | "void" | "None" | "kosong") {
+                return UNIT;
+            }
+        }
+        self.lower_type_in(te, m, generics)
+    }
+
+    pub fn lower_type_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
+        self.lower_te(te, m, generics, 0)
+    }
+
+    fn lower_te(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)], depth: u32) -> Ty {
+        if depth > 40 {
+            self.err(te.span, "this type is nested too deeply or refers to itself", "tipe ini bersarang terlalu dalam atau merujuk dirinya sendiri");
+            return ERROR;
+        }
+        let d = depth + 1;
+        match &te.kind {
+            TypeExprKind::Optional(t) => {
+                let t = self.lower_te(t, m, generics, d);
+                self.t.optional(t)
+            }
+            TypeExprKind::Func { params, ret } => {
+                let ps = params.iter().map(|p| self.lower_te(p, m, generics, d)).collect();
+                let r = match ret {
+                    Some(r) => self.lower_ret_in(r, m, generics),
+                    None => UNIT,
+                };
+                self.t.func(ps, r)
+            }
+            TypeExprKind::Tuple(ts) => {
+                let ts = ts.iter().map(|p| self.lower_te(p, m, generics, d)).collect();
+                self.t.tuple(ts)
+            }
+            TypeExprKind::Weak(t) => {
+                let mut c = self.lower_te(t, m, generics, d);
+                if let TyK::Optional(inner) = self.t.get(c) {
+                    c = inner;
+                }
+                if !self.is_class(c) {
+                    if !self.t.has_error(c) {
+                        self.err(te.span, "`weak` needs a class", "`weak` (`lemah`) memerlukan sebuah kelas");
+                    }
+                    return ERROR;
+                }
+                self.t.mk(TyK::Weak(c))
+            }
+            TypeExprKind::Name { path, args } => self.lower_named(te, path, args, m, generics, d),
+        }
+    }
+
+    pub fn is_class(&self, t: Ty) -> bool {
+        matches!(self.t.kind_ref(t), TyK::Nom(d, _) if self.d.ty(*d).kind == TypeKind::Class)
+    }
+
+    fn lower_named(
+        &mut self,
+        te: &TypeExpr,
+        path: &[Ident],
+        args: &[TypeExpr],
+        m: ModId,
+        generics: &[(Name, Ty)],
+        depth: u32,
+    ) -> Ty {
+        let name = &path[0].name;
+        if path.len() == 1 && args.is_empty() {
+            if let Some(g) = generics.iter().rev().find(|g| g.0 == *name) {
+                return g.1;
+            }
+        }
+        let entry = self.d.lookup_path(m, path);
+        let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
+        if path.len() == 1 && !own {
+            let simple = match &**name {
+                "int" | "i64" | "bulat" => Some(INT),
+                "float" | "f64" | "desimal" => Some(FLOAT),
+                "f32" => Some(F32),
+                "bool" | "logika" => Some(BOOL),
+                "str" | "string" | "teks" => Some(STR),
+                "i8" => Some(self.t.int(IntKind::I8)),
+                "i16" => Some(self.t.int(IntKind::I16)),
+                "i32" => Some(self.t.int(IntKind::I32)),
+                "u8" | "byte" => Some(self.t.int(IntKind::U8)),
+                "u16" => Some(self.t.int(IntKind::U16)),
+                "u32" => Some(self.t.int(IntKind::U32)),
+                "u64" => Some(self.t.int(IntKind::U64)),
+                "ptr" => Some(PTR),
+                "jsval" => Some(JSVAL),
+                _ => None,
+            };
+            if let Some(t) = simple {
+                if !args.is_empty() {
+                    self.err(
+                        te.span,
+                        format!("`{name}` takes no type arguments"),
+                        format!("`{name}` tidak punya argumen tipe"),
+                    );
+                }
+                return t;
+            }
+            let arity = match &**name {
+                "list" | "daftar" | "set" | "himpunan" => Some(1),
+                "dict" | "kamus" => Some(2),
+                "tuple" if !args.is_empty() => Some(args.len()),
+                "Optional" if args.len() == 1 => Some(1),
+                _ => None,
+            };
+            if let Some(n) = arity {
+                let mut ts: Vec<Ty> = args.iter().map(|a| self.lower_te(a, m, generics, depth)).collect();
+                if ts.is_empty() {
+                    ts = (0..n).map(|_| self.t.fresh()).collect();
+                } else if ts.len() != n {
+                    self.err(
+                        te.span,
+                        format!("`{name}` takes {n} type argument{}, found {}", if n == 1 { "" } else { "s" }, ts.len()),
+                        format!("`{name}` memerlukan {n} argumen tipe, ditemukan {}", ts.len()),
+                    );
+                    return ERROR;
+                }
+                return match &**name {
+                    "list" | "daftar" => self.t.list(ts[0]),
+                    "set" | "himpunan" => {
+                        self.needs.push((Op::Hash, ts[0], te.span));
+                        self.t.set(ts[0])
+                    }
+                    "dict" | "kamus" => {
+                        self.needs.push((Op::Hash, ts[0], te.span));
+                        self.t.dict(ts[0], ts[1])
+                    }
+                    "Optional" => self.t.optional(ts[0]),
+                    _ => self.t.tuple(ts),
+                };
+            }
+        }
+        if let Some(e) = &entry {
+            let ts: Vec<Ty> = args.iter().map(|a| self.lower_te(a, m, generics, depth)).collect();
+            if let Some(a) = e.alias {
+                let al = &self.d.aliases[a.ix()];
+                let (params, body, module) = (al.generics.clone(), al.ty, al.module);
+                let Some(ts) = self.type_args(te, name, ts, params.len()) else { return ERROR };
+                let env: Vec<(Name, Ty)> = params.into_iter().zip(ts).collect();
+                return self.lower_te(body, module, &env, depth);
+            }
+            if let Some(d) = e.ty {
+                let n = self.d.ty(d).generics.len();
+                let Some(ts) = self.type_args(te, name, ts, n) else { return ERROR };
+                return self.t.mk(TyK::Nom(d, ts.into()));
+            }
+        }
+        let shown = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+        let mut d = Diag::error(te.span, format!("unknown type `{shown}`"), format!("tipe `{shown}` tidak dikenal"));
+        let mut names: Vec<Name> = self
+            .d
+            .visible_names(m)
+            .into_iter()
+            .filter(|n| self.d.lookup(m, n).is_some_and(|e| e.ty.is_some() || e.alias.is_some()))
+            .collect();
+        for b in ["int", "float", "str", "bool", "list", "dict", "set", "teks", "bulat", "desimal"] {
+            names.push(b.into());
+        }
+        if let Some(b) = scan::best_match(&shown, names.iter().map(|n| &**n)) {
+            d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
+        }
+        self.diag(d);
+        ERROR
+    }
+
+    fn type_args(&mut self, te: &TypeExpr, name: &str, mut ts: Vec<Ty>, n: usize) -> Option<Vec<Ty>> {
+        if ts.is_empty() {
+            ts = (0..n).map(|_| self.t.fresh()).collect();
+        }
+        if ts.len() != n {
+            self.err(
+                te.span,
+                format!("`{name}` takes {n} type argument{}, found {}", if n == 1 { "" } else { "s" }, ts.len()),
+                format!("`{name}` memerlukan {n} argumen tipe, ditemukan {}", ts.len()),
+            );
+            return None;
+        }
+        Some(ts)
+    }
+
+    // --------------------------------------------------------- conversions
+
+    pub(super) fn mismatch(&mut self, span: Span, from: Ty, to: Ty, why: &Why) {
+        if self.t.has_error(from) || self.t.has_error(to) {
+            return;
+        }
+        let (f, t) = (self.show(from), self.show(to));
+        let mut d = match why {
+            Why::Value => Diag::error(span, format!("expected `{t}`, found `{f}`"), format!("seharusnya `{t}`, ditemukan `{f}`")),
+            Why::Arg { func, param } => Diag::error(
+                span,
+                format!("argument `{param}` of `{func}` must be `{t}`, not `{f}`"),
+                format!("argumen `{param}` dari `{func}` harus `{t}`, bukan `{f}`"),
+            ),
+            Why::Assign(name) => Diag::error(
+                span,
+                format!("`{name}` is `{t}`; cannot assign a value of type `{f}`"),
+                format!("`{name}` bertipe `{t}`; tidak bisa diisi nilai bertipe `{f}`"),
+            )
+            .help(
+                "use `var` to make a new variable with another type, or annotate the first one",
+                "gunakan `var` untuk membuat variabel baru dengan tipe lain, atau beri anotasi tipe pada yang pertama",
+            ),
+            Why::Return(name) => Diag::error(
+                span,
+                format!("`{name}` returns `{t}`, but this value is `{f}`"),
+                format!("`{name}` mengembalikan `{t}`, tetapi nilai ini `{f}`"),
+            ),
+            Why::Field(name) => Diag::error(
+                span,
+                format!("field `{name}` is `{t}`; cannot store a value of type `{f}`"),
+                format!("atribut `{name}` bertipe `{t}`; tidak bisa menyimpan nilai bertipe `{f}`"),
+            ),
+            Why::Element => Diag::error(
+                span,
+                format!("elements must have one type: expected `{t}`, found `{f}`"),
+                format!("semua elemen harus setipe: seharusnya `{t}`, ditemukan `{f}`"),
+            ),
+            Why::Index => Diag::error(span, format!("the index must be `{t}`, not `{f}`"), format!("indeks harus `{t}`, bukan `{f}`")),
+        };
+        let (fk, tk) = (self.t.get(from), self.t.get(to));
+        d = match (&fk, &tk) {
+            (TyK::Optional(x), _) if self.t.shallow(*x) == self.t.shallow(to) => d.help(
+                "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
+                "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
+            ),
+            (TyK::Float(_), TyK::Int(_)) => d.help(
+                "convert it explicitly: `int(x)` drops the fraction, `round(x)` rounds",
+                "ubah secara eksplisit: `int(x)` membuang pecahan, `round(x)` membulatkan",
+            ),
+            (TyK::Int(_), TyK::Int(k)) => {
+                let n = k.name();
+                d.help(format!("convert it explicitly: `{n}(x)`"), format!("ubah secara eksplisit: `{n}(x)`"))
+            }
+            (TyK::Str, TyK::Int(_)) => d.help("convert it with `int(x)`", "ubah dengan `int(x)`"),
+            (TyK::Str, TyK::Float(_)) => d.help("convert it with `float(x)`", "ubah dengan `float(x)`"),
+            (_, TyK::Str) => d.help("convert it with `str(x)`", "ubah dengan `str(x)`"),
+            (TyK::NoneT, _) => {
+                let t = self.show(to);
+                match why {
+                    Why::Assign(_) | Why::Field(_) => {
+                        d.help(format!("declare it as `{t}?` to allow none"), format!("deklarasikan sebagai `{t}?` agar boleh kosong"))
+                    }
+                    _ => d.help(format!("only a `{t}?` can be none"), format!("hanya `{t}?` yang boleh kosong")),
+                }
+            }
+            _ => d,
+        };
+        self.diag(d);
+    }
+
+    /// Lossless conversion between int kinds.
+    pub fn int_fits(from: IntKind, to: IntKind) -> bool {
+        to.min() <= from.min() && from.max() <= to.max()
+    }
+
+    /// Gives an int literal expression another numeric type.
+    fn adapt_literal(&mut self, mut e: TExpr, to: Ty) -> TExpr {
+        match self.t.get(to) {
+            TyK::Float(_) => match e.kind {
+                TK::Int(v) => TExpr::new(TK::Float(v as f64), to, e.span),
+                _ => {
+                    let from = self.concrete(e.ty);
+                    e.ty = from;
+                    let span = e.span;
+                    TExpr::new(TK::Cast(e.boxed()), to, span)
+                }
+            },
+            TyK::Int(k) => {
+                match &mut e.kind {
+                    TK::Int(v) => {
+                        if *v < k.min() || *v > k.max() {
+                            let (v, n) = (*v, k.name());
+                            self.err(
+                                e.span,
+                                format!("{v} does not fit in `{n}` ({} to {})", k.min(), k.max()),
+                                format!("{v} tidak muat dalam `{n}` ({} sampai {})", k.min(), k.max()),
+                            );
+                        }
+                    }
+                    TK::Unary(_, a) => {
+                        let x = std::mem::replace(&mut **a, TExpr::error(e.span));
+                        **a = self.adapt_literal(x, to);
+                    }
+                    TK::Binary(_, a, b) => {
+                        let x = std::mem::replace(&mut **a, TExpr::error(e.span));
+                        **a = self.adapt_literal(x, to);
+                        let x = std::mem::replace(&mut **b, TExpr::error(e.span));
+                        **b = self.adapt_literal(x, to);
+                    }
+                    _ => {}
+                }
+                e.ty = to;
+                e
+            }
+            _ => e,
+        }
+    }
+
+    /// Converts `e` to type `to` where the language allows it, else reports an error.
+    pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
+        match self.try_coerce(e, to) {
+            Ok(e) => e,
+            Err(e) => {
+                self.mismatch(e.span, e.ty, to, why);
+                TExpr::error(e.span)
+            }
+        }
+    }
+
+    pub fn try_coerce(&mut self, mut e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
+        let span = e.span;
+        let sto = self.t.shallow(to);
+        let sfrom = self.t.shallow(e.ty);
+        if sfrom == sto {
+            return Ok(e);
+        }
+        let (kf, kt) = (self.t.get(sfrom), self.t.get(sto));
+        if matches!(kf, TyK::Error) || matches!(kt, TyK::Error) {
+            self.t.unify(e.ty, to);
+            return Ok(TExpr { ty: to, ..e });
+        }
+        if matches!(kf, TyK::Never) {
+            return Ok(self.never_as(e, to));
+        }
+        if matches!(kf, TyK::Unit) {
+            if matches!(kt, TyK::Unit) {
+                return Ok(e);
+            }
+            self.err(span, "this call returns no value", "pemanggilan ini tidak mengembalikan nilai");
+            return Ok(TExpr::error(span));
+        }
+        // The target is the type of a variable that started as an int literal.
+        if self.t.lit_var(to).is_some() {
+            if e.is_literal_int() && self.t.open_lit(e.ty) {
+                self.t.unify(e.ty, to);
+                return Ok(e);
+            }
+            match kf {
+                TyK::Float(_) => {
+                    if self.t.get(sto) == TyK::Int(IntKind::I64) || self.t.open_lit(to) {
+                        self.t.promote(to, FLOAT);
+                        if self.t.shallow(to) == INT {
+                            // Checked again later with the right type.
+                            return Ok(TExpr { ty: to, ..e });
+                        }
+                    }
+                    return self.try_coerce_known(e, to);
+                }
+                TyK::Int(_) => {
+                    self.concrete(to);
+                    return self.try_coerce_known(e, to);
+                }
+                _ => {}
+            }
+        }
+        if let (TK::Float(_), TyK::Float(FloatKind::F32)) = (&e.kind, &kt) {
+            return Ok(TExpr { ty: to, ..e });
+        }
+        if self.t.open_lit(e.ty) {
+            if e.is_literal_int() && matches!(kt, TyK::Int(_) | TyK::Float(_)) {
+                return Ok(self.adapt_literal(e, to));
+            }
+            if !matches!(kt, TyK::Var(_) | TyK::Optional(_)) {
+                e.ty = self.concrete(e.ty);
+            }
+        }
+        self.try_coerce_known(e, to)
+    }
+
+    fn try_coerce_known(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
+        let span = e.span;
+        let sto = self.t.shallow(to);
+        let sfrom = self.t.shallow(e.ty);
+        if sfrom == sto {
+            return Ok(e);
+        }
+        let (kf, kt) = (self.t.get(sfrom), self.t.get(sto));
+        match (&kf, &kt) {
+            (TyK::NoneT, TyK::Optional(_)) => Ok(TExpr::new(TK::None, to, span)),
+            (TyK::NoneT, TyK::Weak(_)) => Ok(TExpr::new(TK::None, to, span)),
+            (TyK::NoneT, TyK::Var(_)) => {
+                let v = self.t.fresh();
+                let o = self.t.optional(v);
+                if self.t.unify(sto, o) { Ok(TExpr::new(TK::None, to, span)) } else { Err(e) }
+            }
+            (_, TyK::Weak(c)) => {
+                let target = self.t.optional(*c);
+                let e = self.try_coerce(e, target)?;
+                Ok(TExpr::new(TK::WeakMake(e.boxed()), to, span))
+            }
+            (TyK::Optional(a), TyK::Optional(b)) => {
+                if self.is_class(*a) && self.is_class(*b) {
+                    if let Some(up) = self.upcast_path(*a, *b) {
+                        return if up { Ok(TExpr::new(TK::Upcast(e.boxed()), to, span)) } else { Ok(e) };
+                    }
+                    return Err(e);
+                }
+                if self.t.unify(*a, *b) { Ok(e) } else { Err(e) }
+            }
+            (TyK::Var(_), TyK::Optional(_)) if !self.t.open_lit(sfrom) => {
+                if self.t.unify(e.ty, to) { Ok(e) } else { Err(e) }
+            }
+            (_, TyK::Optional(b)) => {
+                let b = *b;
+                let inner = self.try_coerce(e, b)?;
+                Ok(TExpr::new(TK::Some(inner.boxed()), to, span))
+            }
+            (_, TyK::Var(_)) | (TyK::Var(_), _) => {
+                if self.t.unify(e.ty, to) {
+                    Ok(TExpr { ty: to, ..e })
+                } else {
+                    Err(e)
+                }
+            }
+            (TyK::Int(a), TyK::Int(b)) if Self::int_fits(*a, *b) => Ok(self.cast(e, to)),
+            (TyK::Int(_), TyK::Float(_)) => Ok(self.cast(e, to)),
+            (TyK::Float(FloatKind::F32), TyK::Float(FloatKind::F64)) => Ok(self.cast(e, to)),
+            (TyK::Nom(..), TyK::Nom(..)) if self.is_class(sfrom) && self.is_class(sto) => match self.upcast_path(sfrom, sto) {
+                Some(true) => Ok(TExpr::new(TK::Upcast(e.boxed()), to, span)),
+                Some(false) => Ok(e),
+                None => Err(e),
+            },
+            (TyK::Tuple(a), TyK::Tuple(b)) if a.len() == b.len() => {
+                let (a, b) = (a.clone(), b.clone());
+                if let TK::TupleLit(items) = e.kind {
+                    let mut out = vec![];
+                    for (x, t) in items.into_iter().zip(b.iter()) {
+                        match self.try_coerce(x, *t) {
+                            Ok(x) => out.push(x),
+                            Err(_) => return Err(TExpr { kind: TK::Error, ty: e.ty, span }),
+                        }
+                    }
+                    return Ok(TExpr::new(TK::TupleLit(out), to, span));
+                }
+                if a.iter().zip(b.iter()).all(|(x, y)| self.same_or_open(*x, *y)) && self.t.unify(e.ty, to) {
+                    return Ok(e);
+                }
+                // Convert element by element.
+                let ty = e.ty;
+                let (st, r) = self.temp("t", e);
+                let mut out = vec![];
+                for (i, t) in b.iter().enumerate() {
+                    let x = TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), a[i], span);
+                    match self.try_coerce(x, *t) {
+                        Ok(x) => out.push(x),
+                        Err(_) => return Err(TExpr { kind: TK::Error, ty, span }),
+                    }
+                }
+                let lit = TExpr::new(TK::TupleLit(out), to, span);
+                Ok(TExpr::new(TK::Block(vec![st], lit.boxed()), to, span))
+            }
+            _ => {
+                if self.t.unify(e.ty, to) { Ok(e) } else { Err(e) }
+            }
+        }
+    }
+
+    fn same_or_open(&self, a: Ty, b: Ty) -> bool {
+        let (a, b) = (self.t.shallow(a), self.t.shallow(b));
+        a == b || self.t.has_vars(a) || self.t.has_vars(b)
+    }
+
+    pub fn cast(&mut self, e: TExpr, to: Ty) -> TExpr {
+        let span = e.span;
+        TExpr::new(TK::Cast(e.boxed()), to, span)
+    }
+
+    /// A call that never returns, used where a value is expected.
+    fn never_as(&mut self, e: TExpr, to: Ty) -> TExpr {
+        let span = e.span;
+        if self.t.get(to) == TyK::Unit {
+            return e;
+        }
+        let opt = self.t.optional(to);
+        let none = TExpr::new(TK::None, opt, span);
+        let value = if matches!(self.t.get(to), TyK::Optional(_) | TyK::Weak(_)) {
+            TExpr { ty: to, ..none }
+        } else {
+            TExpr::new(TK::Unwrap(none.boxed(), true), to, span)
+        };
+        TExpr::new(TK::Block(vec![TStmt { kind: TS::Expr(e), span }], value.boxed()), to, span)
+    }
+
+    /// `Some(true)` when `sub` is a proper subclass of `base`, `Some(false)` when they are equal.
+    pub fn upcast_path(&mut self, sub: Ty, base: Ty) -> Option<bool> {
+        let TyK::Nom(target, _) = self.t.get(base) else { return None };
+        let mut at = sub;
+        let mut moved = false;
+        loop {
+            let TyK::Nom(d, _) = self.t.get(at) else { return None };
+            if d == target {
+                return self.t.unify(at, base).then_some(moved);
+            }
+            at = self.base_type(at)?;
+            moved = true;
+        }
+    }
+
+    // -------------------------------------------------------- common types
+
+    /// Common type of two values that meet in a list literal, a conditional expression, ...
+    pub fn join_types(&mut self, a: Ty, b: Ty) -> Option<Ty> {
+        let (sa, sb) = (self.t.shallow(a), self.t.shallow(b));
+        if sa == sb {
+            return Some(a);
+        }
+        let (la, lb) = (self.t.open_lit(a), self.t.open_lit(b));
+        let (ka, kb) = (self.t.get(sa), self.t.get(sb));
+        match (&ka, &kb) {
+            (TyK::Error | TyK::Never, _) => Some(b),
+            (_, TyK::Error | TyK::Never) => Some(a),
+            _ if la && lb => self.t.unify(a, b).then_some(a),
+            (_, TyK::Float(_)) if la => Some(b),
+            (TyK::Float(_), _) if lb => Some(a),
+            (_, TyK::Int(_)) if la => Some(b),
+            (TyK::Int(_), _) if lb => Some(a),
+            (TyK::NoneT, TyK::Optional(_)) => Some(b),
+            (TyK::Optional(_), TyK::NoneT) => Some(a),
+            (TyK::NoneT, _) => Some(self.t.optional(b)),
+            (_, TyK::NoneT) => Some(self.t.optional(a)),
+            (TyK::Var(_), _) if !la => self.t.unify(a, b).then_some(a),
+            (_, TyK::Var(_)) if !lb => self.t.unify(a, b).then_some(a),
+            (TyK::Optional(x), TyK::Optional(y)) => {
+                let j = self.join_types(*x, *y)?;
+                Some(self.t.optional(j))
+            }
+            (TyK::Optional(x), _) => {
+                let j = self.join_types(*x, b)?;
+                Some(self.t.optional(j))
+            }
+            (_, TyK::Optional(y)) => {
+                let j = self.join_types(a, *y)?;
+                Some(self.t.optional(j))
+            }
+            (TyK::Int(x), TyK::Int(y)) => {
+                if Self::int_fits(*x, *y) {
+                    Some(b)
+                } else if Self::int_fits(*y, *x) {
+                    Some(a)
+                } else {
+                    // The smallest signed kind that holds both, if there is one.
+                    [IntKind::I16, IntKind::I32, IntKind::I64]
+                        .into_iter()
+                        .find(|k| Self::int_fits(*x, *k) && Self::int_fits(*y, *k))
+                        .map(|k| self.t.int(k))
+                }
+            }
+            (TyK::Int(_), TyK::Float(_)) => Some(b),
+            (TyK::Float(_), TyK::Int(_)) => Some(a),
+            (TyK::Float(_), TyK::Float(_)) => Some(FLOAT),
+            (TyK::Nom(..), TyK::Nom(..)) if self.is_class(sa) && self.is_class(sb) => {
+                let mut at = Some(sa);
+                while let Some(c) = at {
+                    if self.upcast_path(sb, c).is_some() {
+                        return Some(c);
+                    }
+                    at = self.base_type(c);
+                }
+                None
+            }
+            (TyK::Tuple(x), TyK::Tuple(y)) if x.len() == y.len() => {
+                let (x, y) = (x.clone(), y.clone());
+                let mut out = vec![];
+                for (p, q) in x.iter().zip(y.iter()) {
+                    out.push(self.join_types(*p, *q)?);
+                }
+                Some(self.t.tuple(out))
+            }
+            _ => self.t.unify(a, b).then_some(a),
+        }
+    }
+
+    // ------------------------------------------------------ needed methods
+
+    pub(super) fn prelude_fn(&self, name: &str) -> Option<FnId> {
+        self.d.scopes[0].get(name).and_then(|e| e.funcs.first().copied())
+    }
+
+    /// Makes sure that `op` works on type `ty`, checking the methods it uses.
+    pub fn need(&mut self, op: Op, ty: Ty, span: Span) {
+        self.check_op(op, ty, span);
+    }
+
+    fn check_op(&mut self, op: Op, ty: Ty, span: Span) -> bool {
+        let ty = self.settle(ty);
+        if op == Op::Del {
+            if let Some(i) = self.op_method(op, ty, span) {
+                self.ops.insert((op, ty), Some(i));
+                self.op_log.push((op, ty));
+            }
+            return true;
+        }
+        if self.t.has_error(ty) {
+            return true;
+        }
+        let known = self.ops.contains_key(&(op, ty));
+        if known && !self.failed_ops.contains(&(op, ty)) {
+            return true;
+        }
+        if self.t.has_vars(ty) {
+            self.needs.push((op, ty, span));
+            return true;
+        }
+        // Registered before looking inside, so that recursive types end.
+        if !known {
+            self.ops.insert((op, ty), None);
+            self.op_log.push((op, ty));
+        }
+        // Something inside the type cannot do it, which was reported already.
+        let mut inner_ok = true;
+        let ok = match self.t.get(ty) {
+            TyK::Int(_) | TyK::Float(_) | TyK::Bool => true,
+            TyK::Str => {
+                if op == Op::Repr {
+                    if let Some(f) = self.prelude_fn("__repr_str") {
+                        let i = self.instantiate(f, None, vec![], vec![STR], span);
+                        self.ops.insert((op, ty), Some(i));
+                    }
+                }
+                true
+            }
+            TyK::NoneT | TyK::Unit => matches!(op, Op::Str | Op::Repr),
+            TyK::Func(..) | TyK::Ptr | TyK::JsVal => matches!(op, Op::Str | Op::Repr),
+            TyK::Weak(c) => {
+                let o = self.t.optional(c);
+                inner_ok &= self.check_op(op, o, span);
+                true
+            }
+            TyK::Optional(t) => {
+                if op == Op::Lt {
+                    false
+                } else {
+                    inner_ok &= self.check_op(op, t, span);
+                    true
+                }
+            }
+            TyK::Tuple(ts) => {
+                let inner = if op == Op::Str { Op::Repr } else { op };
+                for t in ts.iter() {
+                    inner_ok &= self.check_op(inner, *t, span);
+                    if op == Op::Lt {
+                        inner_ok &= self.check_op(Op::Eq, *t, span);
+                    }
+                }
+                true
+            }
+            TyK::List(_) | TyK::Dict(..) | TyK::Set(_) => match self.op_method(op, ty, span) {
+                Some(i) => {
+                    self.ops.insert((op, ty), Some(i));
+                    true
+                }
+                None => false,
+            },
+            TyK::Nom(d, _) => match self.op_method(op, ty, span) {
+                Some(i) => {
+                    self.ops.insert((op, ty), Some(i));
+                    if op == Op::Hash {
+                        self.need(Op::Eq, ty, span);
+                    }
+                    if self.d.ty(d).kind == TypeKind::Class {
+                        self.class_text(op, ty, span);
+                    }
+                    true
+                }
+                None => match self.d.ty(d).kind {
+                    TypeKind::Class => {
+                        self.class_text(op, ty, span);
+                        matches!(op, Op::Eq | Op::Str | Op::Repr)
+                    }
+                    TypeKind::Struct if op != Op::Lt => {
+                        let inner = if op == Op::Str { Op::Repr } else { op };
+                        for (_, t) in self.fields(ty) {
+                            inner_ok &= self.check_op(inner, t, span);
+                        }
+                        true
+                    }
+                    TypeKind::Enum if op != Op::Lt => {
+                        let inner = if op == Op::Str { Op::Repr } else { op };
+                        for t in self.payload_types(ty) {
+                            inner_ok &= self.check_op(inner, t, span);
+                        }
+                        true
+                    }
+                    _ => false,
+                },
+            },
+            TyK::Error | TyK::Never | TyK::Var(_) => true,
+        };
+        if !ok {
+            let s = self.show(ty);
+            let d = match op {
+                Op::Hash => Diag::error(
+                    span,
+                    format!("`{s}` cannot be a dict key or set element"),
+                    format!("`{s}` tidak bisa menjadi kunci dict atau elemen set"),
+                )
+                .help(
+                    "keys must be numbers, bool, str, enums, tuples or structs of these, or define `__hash__` and `__eq__`",
+                    "kunci harus berupa angka, bool, str, enum, tuple atau struct dari itu, atau punya `__hash__` dan `__eq__`",
+                ),
+                Op::Lt => {
+                    let d = Diag::error(
+                        span,
+                        format!("values of type `{s}` have no order"),
+                        format!("nilai bertipe `{s}` tidak punya urutan"),
+                    );
+                    match self.t.get(ty) {
+                        TyK::Nom(..) => d.help("define `__lt__(self, other) -> bool`", "definisikan `__lt__(self, other) -> bool`"),
+                        TyK::Set(_) => d.help("use `a.issubset(b)`", "pakai `a.issubset(b)`"),
+                        TyK::Optional(_) => d.help(
+                            "test for `none` first, or use `x ?? default`",
+                            "uji `none` (`kosong`) dulu, atau pakai `x ?? bawaan`",
+                        ),
+                        _ => d,
+                    }
+                }
+                _ => Diag::error(
+                    span,
+                    format!("values of type `{s}` cannot be compared"),
+                    format!("nilai bertipe `{s}` tidak bisa dibandingkan"),
+                ),
+            };
+            self.diag(d);
+        }
+        let ok = ok && inner_ok;
+        if !ok {
+            self.failed_ops.insert((op, ty));
+        }
+        ok
+    }
+
+    /// Text of a class instance depends on its dynamic class.
+    fn class_text(&mut self, op: Op, ty: Ty, span: Span) {
+        if !matches!(op, Op::Str | Op::Repr) {
+            return;
+        }
+        for c in self.constructed.clone() {
+            if self.t.shallow(c) != self.t.shallow(ty) && self.is_subtype(c, ty) {
+                self.need(op, c, span);
+            }
+        }
+    }
+
+    pub fn is_subtype(&mut self, sub: Ty, base: Ty) -> bool {
+        let base = self.t.zonk(base);
+        let mut at = Some(self.t.zonk(sub));
+        while let Some(c) = at {
+            if c == base {
+                return true;
+            }
+            at = self.base_type(c);
+            if let Some(c) = at {
+                at = Some(self.t.zonk(c));
+            }
+        }
+        false
+    }
+
+    /// The user's or the library's method behind an operation.
+    fn op_method(&mut self, op: Op, ty: Ty, span: Span) -> Option<InstId> {
+        let names: &[&str] = match op {
+            Op::Eq => &["__eq__"],
+            Op::Lt => &["__lt__"],
+            Op::Hash => &["__hash__"],
+            Op::Str => &["__str__", "__repr__"],
+            Op::Repr => &["__repr__", "__str__"],
+            Op::Del => &["__del__"],
+        };
+        for name in names {
+            let Some((f, owner)) = self.find_method(ty, name, None) else { continue };
+            let params = match op {
+                Op::Eq | Op::Lt => {
+                    let decl = self.d.func(f);
+                    let (def, m): (&'a wear_syntax::ast::FuncDef, _) = (decl.def, decl.module);
+                    let Some(p) = def.params.get(usize::from(decl.has_self())) else { continue };
+                    match &p.ty {
+                        Some(te) => {
+                            let g = self.owner_generics(f, owner);
+                            vec![self.lower_type_in(te, m, &g)]
+                        }
+                        None => vec![ty],
+                    }
+                }
+                _ => vec![],
+            };
+            let i = self.instantiate_method(f, owner, params, span);
+            let want = match op {
+                Op::Eq | Op::Lt => BOOL,
+                Op::Hash => INT,
+                Op::Str | Op::Repr => STR,
+                Op::Del => UNIT,
+            };
+            let ret = self.insts[i.ix()].ret;
+            if !self.t.unify(ret, want) {
+                let (r, w) = (self.show(ret), self.show(want));
+                let at = self.d.func(f).def.name.span;
+                self.err(at, format!("`{name}` must return `{w}`, not `{r}`"), format!("`{name}` harus mengembalikan `{w}`, bukan `{r}`"));
+            }
+            if op != Op::Del && self.is_class(ty) {
+                self.virtual_call(ty, name, i);
+            }
+            return Some(i);
+        }
+        None
+    }
+}

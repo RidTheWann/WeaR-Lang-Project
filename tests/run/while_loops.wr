@@ -1,0 +1,22 @@
+i = 0
+while true:
+    i += 1
+    if i % 2 == 0: continue
+    if i > 7: break
+    print(i, end=" ")
+print()
+n = 27
+steps = 0
+while n != 1:
+    n = n div 2 if n % 2 == 0 else 3 * n + 1
+    steps += 1
+print(steps)
+a, b = 1071, 462
+while b: a, b = b, a % b
+print(a)
+xs = [3, 2, 1]
+while xs: print(xs.pop(), end=" ")
+print()
+s = "aaa"
+while s != "": s = s[1:]
+print("[" + s + "]")

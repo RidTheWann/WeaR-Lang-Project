@@ -66,9 +66,10 @@ Indonesian are always active, and may be mixed. A first line `#lang es` (or `# b
 | del / assert / global | `del` / `assert` / `global` | `hapus` / `pastikan` / `global` |
 | extern / export / extend / type / weak / fn | same words | `luar` / `ekspor` / `perluas` / `tipe` / `lemah` / `fn` |
 | div | `div` | `div` |
+| with / nonlocal | `with` / `nonlocal` | `dengan` / `nonlocal` |
 
-`else if` and `lainnya jika` equal `elif`. These are **soft** keywords, ordinary identifiers anywhere the
-keyword reading does not fit: `match case type extern export extend weak struct enum global fn div del assert
+Between two operands `bukan` means `is not`: `jika x bukan kosong:`. `else if` and `lainnya jika` equal `elif`. These are **soft** keywords, ordinary identifiers anywhere the
+keyword reading does not fit: `match case type extern export extend weak struct enum global nonlocal with dengan fn div del assert
 pass const ubah tetap pilihan struktur tipe luar ekspor perluas lemah hapus pastikan lewati kembali dalam dari
 sebagai adalah jikalau lanjut` and `self`/`diri` outside methods. After `.` every word is a plain name.
 
@@ -139,7 +140,8 @@ from the call (`Stack[int]()` is needed only when nothing else tells). Bodies ar
 * Assigning a different type to a variable is an error; suggest `var` to shadow.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
   creates a local unless the function says `global x`. `x += 1` on an undeclared global is an error with that
-  hint. Modifying (`items.append`, `state.hp = 1`) needs no `global`.
+  hint. Modifying (`items.append`, `state.hp = 1`) needs no `global`. A lambda in top-level code is part of that code:
+  it assigns to the top-level variables without `global`.
 * Variables and functions have separate namespaces at module level (v1 allowed `var value` and `fungsi value`):
   a call uses the variable if its type is callable, otherwise the function.
 * `a, b = b, a`, `(x, y), z = ...`, `a = b = 0`, and `for i, (a, b) in ...` unpack tuples; lists can be unpacked too (length checked at run time).
@@ -187,6 +189,10 @@ also lose it at any call. `obj is Dog` narrows a local to `Dog` the same way.
 
 `if/elif/else`, `while`, `for x in it`, `break`, `continue`, `pass`, `return`, `del d[k]` / `del xs[i]`, `assert c, "msg"` (panics
 `assertion failed: msg`, kept in release builds).
+
+`with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
+object that has a method `close`; several items are separated by commas. `nonlocal x` is accepted for the sake of Python programs and does nothing:
+closures share the variables of the surrounding function anyway.
 
 `for` iterates over: `range(end)`, `range(start, end)`, `range(start, end, step)` (compiled to a counting loop),
 list, str (characters), dict (keys), set, tuple with equal element types, `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
@@ -258,6 +264,7 @@ enum Shape:
 
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/finally` as in Python; `except A, B as e` and `except (A, B) as e`.
+* `Exception` is another name of `Error`; `OSError` and `FileNotFoundError` are other names of `IOError`.
 * Built-in subclasses: `ValueError KeyError IndexError IOError TypeError ZeroDivisionError RuntimeError NotImplementedError ParseError(ValueError)`. User code raises them;
   the library raises `ValueError`, `ParseError` and `IOError`.
 * An error that nobody catches prints `error: ValueError: text` to stderr and exits with status 1.
@@ -313,6 +320,9 @@ Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python
 `__str__`/`__repr__`. `str` prefers `__str__`, `repr` and containers prefer `__repr__`, each falls back to the other.
 
 Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d x X b o c f e g % s`, as in Python.
+
+**Files**: `open(path, mode="r")` with mode `r`, `w`, `a` or `x` gives a `File`: `read() readline() readlines() write(text) writelines(lines) flush() close()`, `for line in f`.
+Files are UTF-8 text. A file that is never closed is closed with its last reference, and by `exit`.
 
 v1 names: `cetak panjang sama char_at baca_file tulis_file is_quote is_newline quote_char newline_char`.
 Indonesian aliases: `masukan`=`input`, `teks`=`str`, `bulat`=`int`, `desimal`=`float`, `rentang`=`range`, `mutlak`=`abs`, `jumlah`=`sum`, `terkecil`=`min`, `terbesar`=`max`, `urutkan`=`sorted`, `bulatkan`=`round`, `keluar`=`exit`.

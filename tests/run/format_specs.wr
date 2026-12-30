@@ -1,0 +1,19 @@
+# Every part of [[fill]align][sign][#][0][width][,|_][.precision][type].
+print("[" + format(255, "#06x") + "]", format(255, "#X"), format(-255, "x"), format(-255, "#010b"), format(10, "o"))
+print("[" + format(1234, "010,") + "]", "[" + format(1234, "08,") + "]", format(-1234567, ","), format(1234.5, "012,.2f"))
+print("[" + format(5, "=+6") + "]", "[" + format(-5, "=6") + "]", "[" + format(-5, "0=6") + "]", "[" + format(5, " ") + "]", "[" + format(-5, "x<4") + "]")
+print(format(4294906420, "_x"), format(65, "c"), "[" + format(65, "4c") + "]", format(3, ".2f"), format(3, "e"))
+print(format(0.0, "e"), format(1e23, ".20e"), format(1.5, ".0f"), format(2.5, ".0f"), format(1.5, "#.0f"), format(0.00012345, ".2e"))
+print(format(0.0001, "g"), format(0.00001, "g"), format(123456.0, "g"), format(1234567.0, "g"), format(100000.0, "#g"), format(0.0, "g"))
+print(format(100.0, ".3"), format(100.0, ".4"), format(12.0, ".2"), format(12345.678, ".10"), format(1e20, ","), format(1234567.891, ","))
+print(format(-0.0, ".1f"), format(1.0 / 0.0, "08.2f"), format(1.0 / 0.0 - 1.0 / 0.0, "+f"), format(9.996, ".2f"), format(9.996, ".2e"), format(1e100, ".3g"))
+print(format(0.5, "%"), format(1.2345, ".1%"), format(12, ".0%"), format(1e10, "E"), format(1e-7, "G"), format(1.0 / 0.0, "F"))
+print("[" + format("ab", "05") + "]", "[" + format("abcdef", "^10.3") + "]", "[" + format("é", ">3") + "]", "[" + format("x", "€^5") + "]")
+print("[" + format(true, ">6") + "]", format(true, "d"), "[" + format(none, ">6") + "]" if false else "", "[" + format([1, 2], ">8") + "]")
+print(format(1e300, ".3f")[:60], len(format(1e300, ".0f")))
+print(f"{123456789.125:.2f} {0.1:.20f} {1e-10:.3f} {123.456:10.1e}|{5e-324:.3e}|{1.7976931348623157e308:.5e}")
+for spec in ["q", "5.f", "=5", "1234567890123d", ",x", ".2d", "zz"]:
+    try:
+        print(format(7, spec) if spec != "=5" else format("text", spec))
+    except ValueError as e:
+        print("ValueError")

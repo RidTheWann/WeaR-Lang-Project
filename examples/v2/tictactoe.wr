@@ -1,0 +1,86 @@
+# Tic-tac-toe against an opponent that never loses (minimax).
+#
+#     wear run examples/v2/tictactoe.wr -- play     you are X
+#     wear run examples/v2/tictactoe.wr             the computer plays against itself
+
+enum Mark:
+    Free
+    X
+    O
+    def other(self) -> Mark: return Mark.O if self == Mark.X else Mark.X
+    def symbol(self) -> str:
+        match self:
+            case Free: return "."
+            case X: return "X"
+            case O: return "O"
+
+const LINES = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
+
+class Board:
+    cells: list[Mark] = [Mark.Free] * 9
+
+    def winner(self) -> Mark:
+        for a, b, c in LINES:
+            if self.cells[a] != Mark.Free and self.cells[a] == self.cells[b] and self.cells[b] == self.cells[c]:
+                return self.cells[a]
+        return Mark.Free
+
+    def free(self) -> list[int]: return [i for i, m in enumerate(self.cells) if m == Mark.Free]
+    def over(self) -> bool: return self.winner() != Mark.Free or not self.free()
+
+    # Value of the position for the player to move: 1 wins, 0 draw, -1 loses.
+    def value(self, player: Mark) -> int:
+        if self.winner() != Mark.Free: return -1
+        if not self.free(): return 0
+        best = -1
+        for i in self.free():
+            self.cells[i] = player
+            best = max(best, -self.value(player.other()))
+            self.cells[i] = Mark.Free
+            if best == 1: break
+        return best
+
+    def best_move(self, player: Mark) -> int:
+        best = -2
+        move = -1
+        for i in self.free():
+            self.cells[i] = player
+            v = -self.value(player.other())
+            self.cells[i] = Mark.Free
+            if v > best:
+                best = v
+                move = i
+        return move
+
+    def __str__(self) -> str:
+        rows = [self.cells[r:r + 3] for r in range(0, 9, 3)]
+        return "\n".join(rows.map(row => " ".join(row.map(m => m.symbol()))))
+
+def ask(board: Board) -> int:
+    while true:
+        answer = input("Your move (1-9): ").to_int()
+        if answer is none:
+            print("Please type a number.")
+        elif answer - 1 not in board.free():
+            print("That square is not free.")
+        else:
+            return answer - 1
+
+board = Board()
+human = args() and args()[0] == "play"
+player = Mark.X
+# The first move of the demo is given, to save the search through the empty board.
+if not human:
+    board.cells[0] = Mark.X
+    player = Mark.O
+while not board.over():
+    if human and player == Mark.X:
+        print(board)
+        board.cells[ask(board)] = player
+    else:
+        board.cells[board.best_move(player)] = player
+    player = player.other()
+print(board)
+match board.winner():
+    case Free: print("Draw!")
+    case winner: print(winner.symbol() + " wins!")

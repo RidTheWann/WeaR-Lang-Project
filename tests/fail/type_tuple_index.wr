@@ -1,0 +1,4 @@
+t = (1, "a")
+print(t[2])               # error: outside this tuple of 2
+i = 0
+print(t[i])               # error: the index of a tuple must be a literal number

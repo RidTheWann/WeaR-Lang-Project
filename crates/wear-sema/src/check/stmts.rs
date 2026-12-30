@@ -1,0 +1,1640 @@
+//! Statements: assignments, control flow, returns, errors; and the checks of code nobody calls.
+
+use super::exprs::*;
+use super::*;
+use wear_ir::Builtin;
+use wear_syntax::ast::{Block, DeclKind, Expr, ExprKind, Handler, Ident, Stmt, StmtKind};
+
+/// Where an assignment stores its value.
+enum Dest {
+    Place {
+        place: TExpr,
+        name: String,
+        /// Field of the object that `__init__` is filling in.
+        init: Option<u32>,
+    },
+    /// The variable so far only held `none` (a parameter nobody passed): it gets a new type.
+    Rebind(Name, Span),
+    SetItem(TExpr, TExpr),
+    /// Already reported.
+    Bad,
+}
+
+fn st(kind: TS, span: Span) -> TStmt {
+    TStmt { kind, span }
+}
+
+impl<'a> Checker<'a> {
+    // -------------------------------------------------------------- blocks
+
+    fn at_module_top(&self) -> bool {
+        let c = self.cxr();
+        c.env.frames.len() == 1
+            && c.env.frames[0].scopes.len() == 2
+            && matches!(self.insts[c.inst.ix()].kind, InstKind::Module(_))
+    }
+
+    pub fn block(&mut self, b: &'a Block) -> TBlock {
+        self.frame().scopes.push(HashMap::new());
+        let mut out = vec![];
+        if !self.at_module_top() {
+            self.local_functions(b);
+        }
+        let mut warned = self.cxr().env.is_std || self.cxr().skipping;
+        for s in b {
+            if !self.cxr().flow.dead {
+                out.extend(self.stmt(s));
+                continue;
+            }
+            if !warned && !self.cxr().quiet && !matches!(s.kind, StmtKind::Pass | StmtKind::Func(_)) {
+                self.diag(Diag::warning(s.span, "this code is never reached", "kode ini tidak pernah dijalankan"));
+            }
+            warned = true;
+            // Checked all the same, but not compiled.
+            let outer = std::mem::replace(&mut self.cx().skipping, true);
+            self.stmt(s);
+            self.cx().skipping = outer;
+            self.flow().dead = true;
+        }
+        self.frame().scopes.pop();
+        out
+    }
+
+    /// Functions defined in a block are known in the whole block. Those that use no variables of
+    /// the enclosing function are ordinary functions; the others become closures.
+    fn local_functions(&mut self, b: &'a Block) {
+        let defs: Vec<&'a Rc<ast::FuncDef>> =
+            b.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some(f) } else { None }).collect();
+        if defs.is_empty() {
+            return;
+        }
+        let mut seen: HashMap<Name, Span> = HashMap::new();
+        for f in &defs {
+            if let Some(first) = seen.insert(f.name.name.clone(), f.name.span) {
+                self.diag(
+                    Diag::error(
+                        f.name.span,
+                        format!("function `{}` is defined twice", f.name.name),
+                        format!("fungsi `{}` didefinisikan dua kali", f.name.name),
+                    )
+                    .note(first, "first defined here", "pertama kali didefinisikan di sini"),
+                );
+            }
+            if f.export {
+                self.err(f.name.span, "only top-level functions can be exported", "hanya fungsi tingkat atas yang bisa diekspor");
+            }
+        }
+        let free: Vec<HashSet<Name>> = defs.iter().map(|f| scan::free_names(&f.params, &f.body)).collect();
+        let names: Vec<Name> = defs.iter().map(|f| f.name.name.clone()).collect();
+        let uses_outer = |s: &Self, n: &Name| match s.resolve(n) {
+            Res::Var(_) | Res::Later(_) => true,
+            _ => &**n == "self" && s.cxr().env.self_ty.is_some(),
+        };
+        let mut closes: Vec<bool> = free.iter().map(|f| f.iter().any(|n| !names.contains(n) && uses_outer(self, n))).collect();
+        loop {
+            let spread = |i: usize| free[i].iter().any(|n| names.iter().zip(&closes).any(|(m, c)| m == n && *c));
+            let Some(i) = (0..defs.len()).find(|&i| !closes[i] && spread(i)) else { break };
+            closes[i] = true;
+        }
+        let env = &self.cxr().env;
+        let (module, is_std, generics) = (env.module, env.is_std, env.generics.clone());
+        let mut funcs: HashMap<Name, FnId> = HashMap::new();
+        for f in &env.frames {
+            for s in &f.scopes {
+                for (n, b) in s {
+                    match b {
+                        Binding::Fn(id) => funcs.insert(n.clone(), *id),
+                        Binding::Var(_) => funcs.remove(n),
+                    };
+                }
+            }
+        }
+        let mut next = self.d.fns.len() as u32;
+        for (i, n) in names.iter().enumerate() {
+            if !closes[i] {
+                funcs.insert(n.clone(), FnId(next));
+                next += 1;
+            }
+        }
+        let nested = Rc::new(NestedEnv { funcs, generics });
+        for (i, f) in defs.iter().enumerate() {
+            if !closes[i] {
+                let id = FnId(self.d.fns.len() as u32);
+                let nested = Some(nested.clone());
+                self.d.fns.push(FnDecl { module, owner: FnOwner::None, def: f, is_static: false, is_std, nested });
+                self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
+            }
+        }
+        for (i, f) in defs.iter().enumerate() {
+            if closes[i] {
+                let mut params = vec![];
+                for p in &f.params {
+                    params.push(match &p.ty {
+                        Some(te) => self.lower_type(te),
+                        None => self.t.fresh(),
+                    });
+                }
+                let ret = match &f.ret {
+                    Some(te) => {
+                        let env = &self.cxr().env;
+                        let (module, generics) = (env.module, env.generics.clone());
+                        self.lower_ret_in(te, module, &generics)
+                    }
+                    None if scan::returns_value(&f.body) => self.t.fresh(),
+                    None => UNIT,
+                };
+                let ty = self.t.func(params, ret);
+                let v = self.declare(&names[i], ty, f.name.span, VarKind::Block);
+                self.cx().vars[v.ix()].def = Some(f);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- statements
+
+    fn stmt(&mut self, s: &'a Stmt) -> TBlock {
+        let span = s.span;
+        match &s.kind {
+            StmtKind::Expr(e) => self.expr_stmt(e, span),
+            StmtKind::Decl { kind, target, ty, value } => self.decl_stmt(*kind, target, ty.as_ref(), value.as_ref(), span),
+            StmtKind::Assign { targets, value } => self.assign_stmt(targets, value, span),
+            StmtKind::AugAssign { op, target, value } => self.aug_assign(*op, target, value, span),
+            StmtKind::If { branches, orelse } => self.if_stmt(branches, orelse.as_ref(), span),
+            StmtKind::While { cond, body } => self.while_stmt(cond, body, span),
+            StmtKind::For { target, iter, body } => self.for_stmt(target, iter, body, span),
+            StmtKind::Match { subject, arms } => self.match_stmt(subject, arms, span),
+            StmtKind::Return(e) => self.return_stmt(e.as_ref(), span),
+            StmtKind::Break | StmtKind::Continue => {
+                let is_break = matches!(s.kind, StmtKind::Break);
+                let here = self.cxr().flow.clone();
+                self.flow().dead = true;
+                let Some(l) = self.cx().loops.last_mut() else {
+                    let (en, id) = if is_break { ("break", "berhenti") } else { ("continue", "lanjut") };
+                    self.err(
+                        span,
+                        format!("`{en}` is not inside a loop here (it cannot leave a `finally` block or a function)"),
+                        format!("`{en}` (`{id}`) tidak berada di dalam perulangan (tidak bisa keluar dari blok `finally` atau fungsi)"),
+                    );
+                    return vec![];
+                };
+                if is_break {
+                    l.push(here);
+                }
+                vec![st(if is_break { TS::Break } else { TS::Continue }, span)]
+            }
+            StmtKind::Pass => vec![],
+            StmtKind::Raise(e) => self.raise_stmt(e.as_ref(), span),
+            StmtKind::Try { body, handlers, finally } => self.try_stmt(body, handlers, finally.as_ref(), span),
+            StmtKind::Del(e) => self.del_stmt(e, span),
+            StmtKind::Assert { cond, msg } => self.assert_stmt(cond, msg.as_ref(), span),
+            StmtKind::Global(names) => self.global_stmt(names),
+            StmtKind::Func(f) => {
+                if self.at_module_top() {
+                    return vec![];
+                }
+                let Some(Binding::Var(v)) = self.frame().scopes.last().and_then(|s| s.get(&f.name.name)).copied() else {
+                    return vec![];
+                };
+                let ty = self.var_ty(v);
+                self.flow().set_var(v);
+                let x = self.lambda(LamSrc::Def(f), Some(ty), f.name.span);
+                self.t.unify(ty, x.ty);
+                vec![st(TS::Let(v, Some(x)), span)]
+            }
+            StmtKind::Class(c) if self.at_module_top() => self.class_consts(c, span),
+            StmtKind::Import(_)
+            | StmtKind::Class(_)
+            | StmtKind::Enum(_)
+            | StmtKind::Extern(_)
+            | StmtKind::Extend(_)
+            | StmtKind::TypeAlias { .. }
+            | StmtKind::Alias { .. } => {
+                if !self.at_module_top() {
+                    let (en, id) = match &s.kind {
+                        StmtKind::Import(_) => ("imports are", "impor hanya"),
+                        StmtKind::Class(c) if c.is_struct => ("structs are", "struct hanya"),
+                        StmtKind::Class(_) => ("classes are", "kelas hanya"),
+                        StmtKind::Enum(_) => ("enums are", "enum hanya"),
+                        StmtKind::Extern(_) => ("extern functions are", "fungsi luar hanya"),
+                        StmtKind::Extend(_) => ("`extend` blocks are", "blok `extend` hanya"),
+                        _ => ("type names are", "nama tipe hanya"),
+                    };
+                    self.err(
+                        span,
+                        format!("{en} only possible at the top level of a file"),
+                        format!("{id} bisa ditulis di tingkat atas berkas"),
+                    );
+                }
+                vec![]
+            }
+        }
+    }
+
+    /// `const` members of a class get their values where the class is defined.
+    fn class_consts(&mut self, c: &'a ast::ClassDef, span: Span) -> TBlock {
+        let module = self.cxr().env.module;
+        let Some(d) = self.d.scopes[module.0 as usize].get(&c.name.name).and_then(|e| e.ty) else { return vec![] };
+        let mut out = vec![];
+        for (name, g) in self.d.ty(d).consts.clone() {
+            let Some(value) = self.d.globals[g.ix()].value else { continue };
+            let place = TExpr::new(TK::Global(g), self.globals[g.ix()].ty, value.span);
+            let x = self.typed_value(value, place.ty);
+            let literal = self.globals[g.ix()].literal.is_some();
+            let assign = self.store(Dest::Place { place, name: name.to_string(), init: None }, x, span);
+            if !literal {
+                out.extend(assign);
+            }
+        }
+        out
+    }
+
+    fn expr_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
+        // Descriptions in quotes and `...` do nothing.
+        if matches!(e.kind, ExprKind::Str(_)) {
+            return vec![];
+        }
+        let errors = self.cxr().diags.len();
+        let x = self.expr(e, None);
+        let useless = matches!(
+            e.kind,
+            ExprKind::Compare(..) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Binary(..)
+        );
+        if useless && !self.cxr().env.is_std && self.cxr().diags.len() == errors && !matches!(x.kind, TK::Error) {
+            let mut d = Diag::warning(e.span, "the value of this expression is not used", "nilai ekspresi ini tidak dipakai");
+            let is_func = matches!(self.t.get(x.ty), TyK::Func(..));
+            if let ExprKind::Compare(_, rest) = &e.kind {
+                if matches!(rest[0].0, ast::CmpOp::Eq) {
+                    d = d.help("use `=` to assign", "gunakan `=` untuk mengisi variabel");
+                }
+            } else if is_func {
+                d = d.help("add `()` to call the function", "tambahkan `()` untuk memanggil fungsinya");
+            }
+            self.diag(d);
+        }
+        if x.is_simple() || matches!(x.kind, TK::Error | TK::Lambda(_) | TK::Global(_)) {
+            return vec![];
+        }
+        vec![st(TS::Expr(x), span)]
+    }
+
+    // --------------------------------------------------------- assignments
+
+    /// Creates the variable of a plain assignment in the function that owns the name.
+    fn create_plain(&mut self, name: &Name, ty: Ty, span: Span) -> VarId {
+        let v = self.new_var(name, ty, span, VarKind::Plain);
+        self.frame().scopes[0].insert(name.clone(), Binding::Var(v));
+        self.shadows_global(name, span);
+        v
+    }
+
+    /// Remembers a local that hides a global of the module; reported when functions use the global.
+    fn shadows_global(&mut self, name: &Name, span: Span) {
+        let env = &self.cxr().env;
+        if env.is_std {
+            return;
+        }
+        let global = self.d.scopes[env.module.0 as usize].get(name).and_then(|e| e.var);
+        if let Some(g) = global.filter(|g| self.d.globals[g.ix()].module == env.module) {
+            self.shadows.push((g, span));
+        }
+    }
+
+    fn dest_name(&mut self, name: &Name, span: Span) -> Dest {
+        let own = |place: TExpr| Dest::Place { place, name: name.to_string(), init: None };
+        match self.resolve(name) {
+            Res::Var(v) => {
+                let info = &self.cxr().vars[v.ix()];
+                let (kind, at, ty) = (info.kind, info.span, info.ty);
+                if &**name == "self" && kind == VarKind::Param && self.cxr().env.self_ty.is_some() {
+                    self.err(span, "`self` cannot be assigned", "`self` (`diri`) tidak bisa diisi");
+                    return Dest::Bad;
+                }
+                if kind == VarKind::Const {
+                    self.const_error(name, span, at);
+                    return Dest::Bad;
+                }
+                if self.t.get(ty) == TyK::NoneT {
+                    return Dest::Rebind(name.clone(), span);
+                }
+                own(TExpr::new(TK::Var(v), ty, span))
+            }
+            Res::Later(at) => {
+                if !self.frame().plain.contains_key(name) {
+                    self.diag(
+                        Diag::error(
+                            span,
+                            format!("`{name}` belongs to the enclosing function, which has not given it a value yet"),
+                            format!("`{name}` milik fungsi di luarnya, yang belum memberinya nilai"),
+                        )
+                        .note(at, "it gets its value here", "nilainya diisi di sini")
+                        .help(
+                            format!("assign it before the inner function, or write `var {name} = ...` for a new variable"),
+                            format!("isi sebelum fungsi dalam, atau tulis `var {name} = ...` untuk variabel baru"),
+                        ),
+                    );
+                    return Dest::Bad;
+                }
+                let ty = self.t.fresh();
+                let v = self.create_plain(name, ty, span);
+                own(TExpr::new(TK::Var(v), ty, span))
+            }
+            Res::Fn(_) => {
+                self.err(
+                    span,
+                    format!("`{name}` is a function; use another name for the variable"),
+                    format!("`{name}` adalah fungsi; pakai nama lain untuk variabelnya"),
+                );
+                Dest::Bad
+            }
+            Res::Entry(e) => {
+                let Some(g) = e.var else {
+                    self.err(
+                        span,
+                        format!("`{name}` is not a variable"),
+                        format!("`{name}` bukan variabel"),
+                    );
+                    return Dest::Bad;
+                };
+                self.dest_global(g, name, span)
+            }
+            Res::None => {
+                self.unknown_name(name, span, false);
+                Dest::Bad
+            }
+        }
+    }
+
+    fn const_error(&mut self, name: &str, span: Span, at: Span) {
+        self.diag(
+            Diag::error(
+                span,
+                format!("`{name}` is a constant and cannot be changed"),
+                format!("`{name}` adalah konstanta dan tidak bisa diubah"),
+            )
+            .note(at, "defined here", "didefinisikan di sini")
+            .help("declare it with `var` instead of `const`", "deklarasikan dengan `var` (`ubah`), bukan `const` (`tetap`)"),
+        );
+    }
+
+    fn dest_global(&mut self, g: GlobId, name: &str, span: Span) -> Dest {
+        let decl = &self.d.globals[g.ix()];
+        if decl.is_const && decl.span != span {
+            let at = decl.span;
+            self.const_error(name, span, at);
+            return Dest::Bad;
+        }
+        let place = TExpr::new(TK::Global(g), self.globals[g.ix()].ty, span);
+        Dest::Place { place, name: name.to_string(), init: None }
+    }
+
+    /// Checks the target of an assignment.
+    fn dest(&mut self, t: &'a Expr) -> Dest {
+        let span = t.span;
+        match &t.kind {
+            ExprKind::Name(n) => self.dest_name(n, span),
+            ExprKind::Attr { obj, name, optional } => self.dest_attr(obj, name, *optional, span),
+            ExprKind::Index { obj, index } => {
+                let o = self.value(obj, None);
+                match self.kind(o.ty) {
+                    TyK::Str => {
+                        self.expr(index, None);
+                        self.diag(
+                            Diag::error(span, "a `str` cannot be changed", "`str` tidak bisa diubah").help(
+                                "build a new string, for example with slices or `replace`",
+                                "buat teks baru, misalnya dengan irisan atau `replace`",
+                            ),
+                        );
+                        Dest::Bad
+                    }
+                    TyK::Tuple(_) => {
+                        self.err(span, "a tuple cannot be changed", "tuple tidak bisa diubah");
+                        Dest::Bad
+                    }
+                    TyK::Nom(..) => {
+                        if self.find_method(o.ty, "__setitem__", Some(2)).is_none() {
+                            let shown = self.show(o.ty);
+                            self.diag(
+                                Diag::error(
+                                    span,
+                                    format!("`{shown}` does not support assignment to elements"),
+                                    format!("elemen `{shown}` tidak bisa diisi"),
+                                )
+                                .help("define `__setitem__(self, key, value)`", "definisikan `__setitem__(self, key, value)`"),
+                            );
+                            return Dest::Bad;
+                        }
+                        let i = self.value(index, None);
+                        Dest::SetItem(o, i)
+                    }
+                    _ => {
+                        let place = self.index_place(o, index, span);
+                        if matches!(place.kind, TK::Error) {
+                            return Dest::Bad;
+                        }
+                        Dest::Place { place, name: "element".into(), init: None }
+                    }
+                }
+            }
+            ExprKind::Slice { .. } => {
+                self.expr(t, None);
+                self.err(
+                    span,
+                    "a slice cannot be assigned; change the elements one by one, or build a new list",
+                    "irisan tidak bisa diisi; ubah elemennya satu per satu, atau buat list baru",
+                );
+                Dest::Bad
+            }
+            _ => {
+                self.expr(t, None);
+                self.err(span, "this cannot be assigned to", "ini tidak bisa diisi");
+                Dest::Bad
+            }
+        }
+    }
+
+    fn dest_attr(&mut self, obj: &'a Expr, name: &'a Ident, optional: bool, span: Span) -> Dest {
+        if optional {
+            self.expr(obj, None);
+            self.err(
+                span,
+                "`?.` cannot be used on the left of an assignment",
+                "`?.` tidak bisa dipakai di kiri tanda sama dengan",
+            );
+            return Dest::Bad;
+        }
+        if let Some(en) = self.static_entry(obj) {
+            if let Some(m) = en.module {
+                return match self.d.scopes[m.0 as usize].get(&name.name).and_then(|e| e.var) {
+                    Some(g) => self.dest_global(g, &name.name, span),
+                    None => {
+                        self.no_member(m, name);
+                        Dest::Bad
+                    }
+                };
+            }
+            if let Some(d) = en.ty {
+                let mut at = Some(d);
+                while let Some(c) = at {
+                    if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
+                        let place = self.d.globals[g.ix()].span;
+                        self.const_error(&name.name, span, place);
+                        return Dest::Bad;
+                    }
+                    at = self.d.ty(c).base_decl;
+                }
+                let type_name = self.d.ty(d).name.clone();
+                self.diag(
+                    Diag::error(
+                        span,
+                        format!("fields belong to objects, not to the type `{type_name}`"),
+                        format!("atribut dimiliki objek, bukan tipe `{type_name}`"),
+                    )
+                    .help(
+                        "use a global variable, or `const` in the class for a value that never changes",
+                        "gunakan variabel global, atau `const` di kelas untuk nilai yang tidak berubah",
+                    ),
+                );
+                return Dest::Bad;
+            }
+        }
+        let on_self = matches!(&obj.kind, ExprKind::Name(n) if &**n == "self");
+        if let (true, Some(class)) = (on_self, self.cxr().init.as_ref().map(|i| i.class)) {
+            if let Some((i, ty)) = self.field(class, &name.name) {
+                if let Some(place) = self.init_place(i, ty, span) {
+                    return Dest::Place { place, name: name.name.to_string(), init: Some(i) };
+                }
+            }
+        }
+        let o = self.value(obj, None);
+        if matches!(o.kind, TK::Error) {
+            return Dest::Bad;
+        }
+        let of_struct = matches!(self.kind(o.ty), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct);
+        if of_struct && !self.is_place(&o) {
+            self.diag(
+                Diag::error(
+                    span,
+                    "this changes only a temporary copy of the struct",
+                    "ini hanya mengubah salinan sementara dari struct",
+                )
+                .help("store the struct in a variable first", "simpan dulu struct-nya di sebuah variabel"),
+            );
+            return Dest::Bad;
+        }
+        let place = self.field_of(o, name, span, None);
+        match &place.kind {
+            TK::Field(..) => Dest::Place { place, name: name.name.to_string(), init: None },
+            TK::Error => Dest::Bad,
+            TK::Global(_) | TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) => {
+                self.const_error(&name.name, span, name.span);
+                Dest::Bad
+            }
+            _ => {
+                self.err(
+                    span,
+                    format!("`{}` is not a field and cannot be assigned", name.name),
+                    format!("`{}` bukan atribut dan tidak bisa diisi", name.name),
+                );
+                Dest::Bad
+            }
+        }
+    }
+
+    /// Storage that can be changed in place (constants are found by lowering).
+    pub fn is_place(&self, e: &TExpr) -> bool {
+        match &e.kind {
+            TK::Var(_) | TK::Global(_) | TK::Index(..) | TK::DictIndex(..) => true,
+            TK::Field(o, _) => self.is_class(o.ty) || self.is_place(o),
+            TK::Unwrap(a, _) => self.is_place(a),
+            _ => false,
+        }
+    }
+
+    /// Type an assigned value should have, as far as it is known.
+    fn dest_type(&self, d: &Dest) -> Option<Ty> {
+        match d {
+            Dest::Place { place, .. } if self.t.open_var(place.ty).is_none() => Some(place.ty),
+            _ => None,
+        }
+    }
+
+    fn typed_value(&mut self, e: &'a Expr, ty: Ty) -> TExpr {
+        let want = self.t.open_var(ty).is_none().then_some(ty);
+        self.value(e, want)
+    }
+
+    /// Stores a checked value.
+    fn store(&mut self, d: Dest, value: TExpr, span: Span) -> TBlock {
+        let value = self.require_value(value);
+        if self.t.get(value.ty) == TyK::Never {
+            if let Dest::Place { place, .. } = &d {
+                let at = match place.kind {
+                    TK::Var(v) => Some(self.cxr().vars[v.ix()].span),
+                    TK::Global(g) => Some(self.d.globals[g.ix()].span),
+                    _ => None,
+                };
+                self.valueless.extend(at);
+            }
+            return vec![st(TS::Expr(value), span)];
+        }
+        match d {
+            Dest::Bad => vec![],
+            Dest::Rebind(name, at) => {
+                let value = self.none_is_optional(value);
+                let v = self.new_var(&name, value.ty, at, VarKind::Plain);
+                let from = self.resolve(&name);
+                for f in self.cx().env.frames.iter_mut().rev() {
+                    for s in f.scopes.iter_mut().rev() {
+                        if let (Some(Binding::Var(old)), Res::Var(now)) = (s.get(&name), &from) {
+                            if old == now {
+                                s.insert(name.clone(), Binding::Var(v));
+                                self.flow().set_var(v);
+                                let place = TExpr::new(TK::Var(v), value.ty, at);
+                                return vec![st(TS::Assign(place, value), span)];
+                            }
+                        }
+                    }
+                }
+                vec![]
+            }
+            Dest::SetItem(o, i) => {
+                let x = self.method_call_typed(o, "__setitem__", vec![i, value], span);
+                if matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), span)] }
+            }
+            Dest::Place { place, name, init } => {
+                let from = self.t.shallow(value.ty);
+                let value = if self.t.open_var(place.ty).is_some() { self.none_is_optional(value) } else { value };
+                let why = match &place.kind {
+                    TK::Field(..) => Why::Field(name),
+                    TK::Index(..) | TK::DictIndex(..) => Why::Element,
+                    _ if init.is_some() => Why::Field(name),
+                    _ => Why::Assign(name),
+                };
+                let x = self.coerce(value, place.ty, &why);
+                match &place.kind {
+                    TK::Var(v) => self.flow().set_var(*v),
+                    TK::Global(g) => {
+                        self.share_literals(place.ty);
+                        let g = *g;
+                        if !self.cxr().flow.globs.contains(&g) {
+                            self.flow().globs.push(g);
+                        }
+                    }
+                    TK::Field(..) => self.share_literals(place.ty),
+                    _ => {}
+                }
+                if let Some(i) = init {
+                    self.share_literals(place.ty);
+                    self.flow().fields.push(i);
+                }
+                self.renarrow(&place, from);
+                if matches!(x.kind, TK::Error) {
+                    return vec![];
+                }
+                vec![st(TS::Assign(place, x), span)]
+            }
+        }
+    }
+
+    /// After an assignment: what was known about the place is void, but the type of the new value
+    /// tells whether it is none.
+    fn renarrow(&mut self, place: &TExpr, from: Ty) {
+        let Some(p) = self.path_of(place) else { return };
+        if let Some(last) = p.fields.last() {
+            // The same field may be reachable under another name.
+            self.flow().narrow.retain(|n| !n.0.fields.contains(last));
+        }
+        self.forget(&p);
+        if let TyK::Optional(t) = self.t.get(place.ty) {
+            let unknown = matches!(self.t.get(from), TyK::Optional(_) | TyK::NoneT | TyK::Weak(_) | TyK::Error | TyK::Var(_));
+            if !unknown || self.t.open_lit(from) {
+                self.set_narrow(p, t);
+            }
+        }
+    }
+
+    fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
+        let mut out = vec![];
+        if let [t] = targets {
+            if !matches!(t.kind, ExprKind::Tuple(_) | ExprKind::List(_)) {
+                let d = self.dest(t);
+                let want = self.dest_type(&d);
+                let x = self.value(value, want);
+                return self.store(d, x, span);
+            }
+            let x = self.value(value, None);
+            let x = self.fix_parts(x, &mut out);
+            self.unpack(t, x, &mut out, &mut |s, t, x, out| {
+                let d = s.dest(t);
+                out.extend(s.store(d, x, span));
+            });
+            return out;
+        }
+        let x = self.value(value, None);
+        let x = self.none_is_optional(x);
+        let x = if x.is_literal() {
+            x
+        } else {
+            let (s, r) = self.temp("v", x);
+            out.push(s);
+            r
+        };
+        for t in targets {
+            self.unpack(t, x.clone(), &mut out, &mut |s, t, x, out| {
+                let d = s.dest(t);
+                out.extend(s.store(d, x, span));
+            });
+        }
+        out
+    }
+
+    /// Evaluates all parts of a tuple on the right side before anything on the left changes.
+    fn fix_parts(&mut self, x: TExpr, out: &mut TBlock) -> TExpr {
+        let TK::TupleLit(parts) = x.kind else { return x };
+        let parts = parts
+            .into_iter()
+            .map(|p| {
+                if p.is_literal() || matches!(p.kind, TK::Error) {
+                    return p;
+                }
+                if matches!(p.kind, TK::TupleLit(_)) {
+                    return self.fix_parts(p, out);
+                }
+                let (s, r) = self.temp("v", p);
+                out.push(s);
+                r
+            })
+            .collect();
+        TExpr { kind: TK::TupleLit(parts), ..x }
+    }
+
+    fn decl_stmt(&mut self, kind: DeclKind, target: &'a Expr, ty: Option<&'a ast::TypeExpr>, value: Option<&'a Expr>, span: Span) -> TBlock {
+        let top = self.at_module_top();
+        let ExprKind::Name(name) = &target.kind else {
+            if kind == DeclKind::Bare {
+                // `self.items: list[int] = []`; the type is read with the class.
+                let d = self.dest(target);
+                if let (Some(te), Some(have)) = (ty, self.dest_type(&d)) {
+                    let t = self.lower_type(te);
+                    self.same_type(have, t, te.span);
+                }
+                let Some(value) = value else { return vec![] };
+                let want = self.dest_type(&d);
+                let x = self.value(value, want);
+                return self.store(d, x, span);
+            }
+            let Some(value) = value else { return vec![] };
+            let mut out = vec![];
+            let x = self.value(value, None);
+            let var_kind = if kind == DeclKind::Const { VarKind::Const } else { VarKind::Block };
+            self.unpack(target, x, &mut out, &mut |s, t, x, out| {
+                let ExprKind::Name(n) = &t.kind else {
+                    s.err(t.span, "only names are possible here", "di sini hanya boleh nama");
+                    return;
+                };
+                if top {
+                    let d = s.dest_name(n, t.span);
+                    out.extend(s.store(d, x, span));
+                } else {
+                    out.extend(s.declare_with(n, t.span, None, Some(x), var_kind, span));
+                }
+            });
+            return out;
+        };
+        if kind == DeclKind::Bare {
+            let declared = ty.map(|t| self.lower_type(t));
+            if let Res::Later(_) = self.resolve(name) {
+                if self.frame().plain.contains_key(name) {
+                    let t = declared.unwrap_or_else(|| self.t.fresh());
+                    self.create_plain(name, t, target.span);
+                }
+            }
+            let d = self.dest_name(name, target.span);
+            if let (Some(t), Some(have), Some(te)) = (declared, self.dest_type(&d), ty) {
+                self.same_type(have, t, te.span);
+            }
+            let Some(value) = value else { return vec![] };
+            let want = self.dest_type(&d);
+            let x = self.value(value, want);
+            return self.store(d, x, span);
+        }
+        let global = match self.resolve(name) {
+            Res::Entry(e) if top => e.var.filter(|g| self.d.globals[g.ix()].module == self.cxr().env.module),
+            _ => None,
+        };
+        let var_kind = if kind == DeclKind::Const { VarKind::Const } else { VarKind::Block };
+        if let Some(g) = global {
+            if self.d.globals[g.ix()].span == target.span {
+                let d = self.dest_global(g, name, target.span);
+                let Some(value) = value else { return vec![] };
+                let want = self.dest_type(&d);
+                let x = self.value(value, want);
+                let literal = self.globals[g.ix()].literal.is_some();
+                let ss = self.store(d, x, span);
+                return if literal { vec![] } else { ss };
+            }
+            if self.d.globals[g.ix()].is_const {
+                let at = self.d.globals[g.ix()].span;
+                self.const_error(name, target.span, at);
+                return vec![];
+            }
+            // `var` again at top level: the same variable if the type fits, else a new one that
+            // the rest of the file sees.
+            let have = self.globals[g.ix()].ty;
+            let declared = ty.map(|t| self.lower_type(t));
+            let x = value.map(|v| match declared {
+                Some(t) => self.typed_value(v, t),
+                None => self.value(v, None),
+            });
+            let new = declared.or(x.as_ref().map(|x| x.ty)).unwrap_or(have);
+            let (new, have) = (self.concrete(new), self.concrete(have));
+            if kind != DeclKind::Const && self.t.zonk(new) == self.t.zonk(have) {
+                let Some(x) = x else { return vec![] };
+                let d = self.dest_global(g, name, target.span);
+                return self.store(d, x, span);
+            }
+            return self.declare_with(name, target.span, declared, x, var_kind, span);
+        }
+        let declared = ty.map(|t| self.lower_type(t));
+        let x = value.map(|v| match declared {
+            Some(t) => self.typed_value(v, t),
+            None => self.value(v, None),
+        });
+        self.declare_with(name, target.span, declared, x, var_kind, span)
+    }
+
+    fn same_type(&mut self, have: Ty, new: Ty, span: Span) {
+        if self.t.has_error(have) || self.t.has_error(new) || self.t.unify(have, new) {
+            return;
+        }
+        let (a, b) = (self.show(have), self.show(new));
+        self.diag(
+            Diag::error(
+                span,
+                format!("this variable already has the type `{a}`, not `{b}`"),
+                format!("variabel ini sudah bertipe `{a}`, bukan `{b}`"),
+            )
+            .help("use `var` to make a new variable", "gunakan `var` untuk membuat variabel baru"),
+        );
+    }
+
+    /// `var name: declared = value` in the current block.
+    fn declare_with(&mut self, name: &Name, at: Span, declared: Option<Ty>, value: Option<TExpr>, kind: VarKind, span: Span) -> TBlock {
+        let Some(value) = value else {
+            let ty = declared.unwrap_or_else(|| self.t.fresh());
+            let v = self.declare(name, ty, at, kind);
+            return vec![st(TS::Let(v, None), span)];
+        };
+        let value = self.require_value(value);
+        if self.t.get(value.ty) == TyK::Never {
+            let ty = declared.unwrap_or_else(|| self.t.fresh());
+            let v = self.declare(name, ty, at, kind);
+            self.valueless.insert(at);
+            return vec![st(TS::Let(v, None), span), st(TS::Expr(value), span)];
+        }
+        let from = self.t.shallow(value.ty);
+        let value = if declared.is_none() { self.none_is_optional(value) } else { value };
+        let ty = declared.unwrap_or(value.ty);
+        let x = self.coerce(value, ty, &Why::Assign(name.to_string()));
+        let v = self.declare(name, ty, at, kind);
+        self.flow().set_var(v);
+        self.renarrow(&TExpr::new(TK::Var(v), ty, at), from);
+        if matches!(x.kind, TK::Error) {
+            return vec![];
+        }
+        vec![st(TS::Let(v, Some(x)), span)]
+    }
+
+    /// The place with everything in it evaluated, so that it can be used twice.
+    fn fix_place(&mut self, place: TExpr, out: &mut TBlock) -> TExpr {
+        let TExpr { kind, ty, span } = place;
+        let mut hold = |s: &mut Self, x: TExpr, name: &str| {
+            let (ss, r) = s.hoist(x, name);
+            out.extend(ss);
+            r
+        };
+        let kind = match kind {
+            TK::Field(o, i) if self.is_class(o.ty) => TK::Field(hold(self, *o, "o").boxed(), i),
+            TK::Index(xs, i, u) => {
+                let xs = hold(self, *xs, "xs");
+                TK::Index(xs.boxed(), hold(self, *i, "i").boxed(), u)
+            }
+            TK::DictIndex(d, k) => {
+                let d = hold(self, *d, "d");
+                TK::DictIndex(d.boxed(), hold(self, *k, "k").boxed())
+            }
+            TK::Field(o, i) => TK::Field(self.fix_place(*o, out).boxed(), i),
+            TK::Unwrap(o, c) => TK::Unwrap(self.fix_place(*o, out).boxed(), c),
+            k => k,
+        };
+        TExpr { kind, ty, span }
+    }
+
+    fn aug_assign(&mut self, op: ast::BinOp, target: &'a Expr, value: &'a Expr, span: Span) -> TBlock {
+        if let ExprKind::Name(n) = &target.kind {
+            if let Res::Entry(e) = self.resolve(n) {
+                let c = self.cxr();
+                let top = c.env.frames.len() == 1 && matches!(self.insts[c.inst.ix()].kind, InstKind::Module(_));
+                let declared = c.env.frames.last().is_some_and(|f| f.globals.contains(n));
+                if let (Some(g), false, false) = (e.var, top, declared) {
+                    let at = self.d.globals[g.ix()].span;
+                    self.value(value, None);
+                    self.diag(
+                        Diag::error(
+                            span,
+                            format!("`{n}` is a global variable; this function must declare it to change it"),
+                            format!("`{n}` adalah variabel global; fungsi ini harus mendeklarasikannya untuk mengubahnya"),
+                        )
+                        .note(at, "the global variable", "variabel globalnya")
+                        .help(
+                            format!("write `global {n}` at the start of the function"),
+                            format!("tulis `global {n}` di awal fungsi"),
+                        ),
+                    );
+                    return vec![];
+                }
+            }
+            if let Res::Later(at) = self.resolve(n) {
+                self.unassigned(n, target.span, Some(at));
+                self.value(value, None);
+                return vec![];
+            }
+        }
+        let mut out = vec![];
+        let d = self.dest(target);
+        match d {
+            Dest::Bad => {
+                self.value(value, None);
+                vec![]
+            }
+            Dest::Rebind(n, at) => {
+                self.err(at, format!("`{n}` is none here"), format!("`{n}` kosong di sini"));
+                vec![]
+            }
+            Dest::SetItem(o, i) => {
+                let (s1, o) = self.hoist(o, "o");
+                let (s2, i) = self.hoist(i, "k");
+                out.extend(s1.into_iter().chain(s2));
+                let old = self.method_call_typed(o.clone(), "__getitem__", vec![i.clone()], span);
+                let y = self.value(value, None);
+                let r = self.binary(op, old, y, span);
+                out.extend(self.store(Dest::SetItem(o, i), r, span));
+                out
+            }
+            Dest::Place { place, name, init } => {
+                // An undecided literal should see a float before it is fixed as an int.
+                let early = (self.t.open_lit(place.ty)).then(|| self.value(value, None));
+                if let Some(y) = &early {
+                    let ty = y.ty;
+                    if matches!(self.t.get(ty), TyK::Float(_)) {
+                        self.t.unify(place.ty, ty);
+                    }
+                }
+                let read = match &place.kind {
+                    TK::Var(v) => self.read_var(*v, target.span, false),
+                    TK::Global(g) => self.read_global(*g, target.span, false),
+                    _ => {
+                        if let Some(i) = init {
+                            if self.unassigned_fields().contains(&i) {
+                                if let Some(c) = &mut self.cx().init {
+                                    c.early.push((target.span, i));
+                                }
+                            }
+                        }
+                        let ty = self.concrete(place.ty);
+                        self.narrowed(TExpr { ty, ..place.clone() })
+                    }
+                };
+                if matches!(read.kind, TK::Error) {
+                    if early.is_none() {
+                        self.value(value, None);
+                    }
+                    return vec![];
+                }
+                let y = match early {
+                    Some(y) => y,
+                    None => {
+                        let container = matches!(self.kind(read.ty), TyK::List(_) | TyK::Set(_) | TyK::Dict(..));
+                        let want = container.then_some(read.ty);
+                        self.value(value, want)
+                    }
+                };
+                let ty = self.concrete(read.ty);
+                let plain = std::mem::discriminant(&read.kind) == std::mem::discriminant(&place.kind);
+                // The old value in the calculation: the variable itself, or a stand-in that is
+                // filled in only when the change cannot be made in place.
+                let local = matches!((&place.kind, &read.kind), (TK::Var(_), TK::Var(_)));
+                let old = if local { read } else { TExpr::new(TK::Var(self.new_var("old", ty, span, VarKind::Temp)), ty, target.span) };
+                let TK::Var(old_var) = old.kind else { return vec![] };
+                let is_old = |e: &TExpr| matches!(e.kind, TK::Var(v) if v == old_var);
+                let direct = plain && (local || !has_calls(&y));
+                let r = self.binary(op, old, y, span);
+                let same = self.t.zonk(r.ty) == self.t.zonk(place.ty);
+                let r = match r.kind {
+                    TK::Concat(mut parts) if plain && same && parts.first().is_some_and(is_old) => {
+                        parts.remove(0);
+                        let mut tail = TExpr::new(TK::Concat(parts), STR, span);
+                        if !direct {
+                            let (s, r) = self.temp("s", tail);
+                            out.push(s);
+                            tail = r;
+                        }
+                        out.push(st(TS::StrAppend(place, tail), span));
+                        return out;
+                    }
+                    // `g **= 2` reads the old value twice.
+                    TK::Binary(m, a, b)
+                        if direct
+                            && same
+                            && is_old(&a)
+                            && !m.is_comparison()
+                            && (local || !crate::uses::mentions(&b, old_var, &HashMap::new())) =>
+                    {
+                        return vec![st(TS::OpAssign(place, m, *b), span)];
+                    }
+                    kind => TExpr { kind, ..r },
+                };
+                if matches!(r.kind, TK::Error) {
+                    return vec![];
+                }
+                let place = self.fix_place(place, &mut out);
+                if !local {
+                    let ty = self.concrete(place.ty);
+                    let now = TExpr { ty, ..place.clone() };
+                    let old_ty = self.var_ty(old_var);
+                    let now = if plain { now } else { self.narrow_to(now, old_ty) };
+                    out.push(st(TS::Let(old_var, Some(now)), span));
+                }
+                out.extend(self.store(Dest::Place { place, name, init }, r, span));
+                out
+            }
+        }
+    }
+
+    fn global_stmt(&mut self, names: &'a [Ident]) -> TBlock {
+        let c = self.cxr();
+        if c.env.frames.len() == 1 && matches!(self.insts[c.inst.ix()].kind, InstKind::Module(_)) {
+            return vec![];
+        }
+        for n in names {
+            if let Some(Binding::Var(v)) = self.frame().scopes.iter().rev().find_map(|s| s.get(&n.name)).copied() {
+                let at = self.cxr().vars[v.ix()].span;
+                self.diag(
+                    Diag::error(
+                        n.span,
+                        format!("`{}` is already a local variable of this function", n.name),
+                        format!("`{}` sudah menjadi variabel lokal fungsi ini", n.name),
+                    )
+                    .note(at, "the local variable", "variabel lokalnya"),
+                );
+                continue;
+            }
+            self.frame().globals.insert(n.name.clone());
+        }
+        vec![]
+    }
+
+    // -------------------------------------------------------- control flow
+
+    fn if_stmt(&mut self, branches: &'a [(Expr, Block)], orelse: Option<&'a Block>, span: Span) -> TBlock {
+        let Some(((test, body), rest)) = branches.split_first() else {
+            return orelse.map_or_else(Vec::new, |b| self.block(b));
+        };
+        let c = self.cond(test);
+        if let Some(k) = c.known {
+            // Only the branch that fits these types is compiled.
+            let mut out = if c.expr.is_literal() { vec![] } else { vec![st(TS::Expr(c.expr), test.span)] };
+            let before = self.cxr().quiet;
+            self.cx().flow = if k { c.yes } else { c.no };
+            out.extend(if k { self.block(body) } else { self.if_stmt(rest, orelse, span) });
+            self.cx().quiet = before || self.cxr().flow.dead;
+            return out;
+        }
+        self.cx().flow = c.yes;
+        let yes = self.block(body);
+        let after = std::mem::replace(self.flow(), c.no);
+        let no = self.if_stmt(rest, orelse, span);
+        let last = std::mem::take(self.flow());
+        self.cx().flow = after.join(last);
+        vec![st(TS::If(c.expr, yes, no), span)]
+    }
+
+    fn while_stmt(&mut self, cond: &'a Expr, body: &'a Block, span: Span) -> TBlock {
+        let mut w = scan::writes(body);
+        scan::writes_expr(cond, &mut w);
+        self.enter_loop(&w);
+        let c = self.cond(cond);
+        self.cx().flow = c.yes;
+        self.cx().loops.push(vec![]);
+        let body = self.block(body);
+        let breaks = self.cx().loops.pop().unwrap_or_default();
+        self.cx().flow = breaks.into_iter().fold(c.no, |a, b| a.join(b));
+        vec![st(TS::Loop { cond: c.expr, body, step: vec![] }, span)]
+    }
+
+    fn return_stmt(&mut self, e: Option<&'a Expr>, span: Span) -> TBlock {
+        let c = self.cxr();
+        let own = c.env.frames.len() == 1;
+        if c.in_finally {
+            self.err(span, "`return` cannot be used inside `finally`", "`return` tidak bisa dipakai di dalam `finally`");
+        }
+        if own && matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Module(_)) {
+            if let Some(e) = e {
+                self.expr(e, None);
+            }
+            self.err(span, "`return` works only inside functions", "`return` hanya bisa dipakai di dalam fungsi");
+            return vec![];
+        }
+        let name = match self.cxr().env.frames.last().and_then(|f| f.lambda) {
+            Some(l) => self.lambdas[l.ix()].name.clone(),
+            None => match &self.insts[self.cxr().inst.ix()].kind {
+                InstKind::Fn(f) => self.d.func(*f).name().to_string(),
+                _ => String::new(),
+            },
+        };
+        if own && self.cxr().init.is_some() {
+            if let Some(e) = e {
+                self.expr(e, None);
+                self.err(e.span, "`__init__` cannot return a value", "`__init__` tidak bisa mengembalikan nilai");
+            }
+            self.init_exit(span);
+            let value = self.struct_self(span);
+            self.flow().dead = true;
+            return vec![st(TS::Return(value), span)];
+        }
+        let ret = self.frame().ret.clone();
+        let rt = self.t.shallow(ret.ty);
+        let done = |s: &mut Self| s.flow().dead = true;
+        let Some(e) = e else {
+            done(self);
+            return match self.t.get(rt) {
+                TyK::Unit | TyK::Error => vec![st(TS::Return(None), span)],
+                TyK::Optional(_) => vec![st(TS::Return(Some(TExpr::new(TK::None, rt, span))), span)],
+                k => {
+                    let mut d = Diag::error(
+                        span,
+                        format!("`{name}` must return a value here"),
+                        format!("`{name}` harus mengembalikan nilai di sini"),
+                    )
+                    .help(
+                        "write `return none` if there is no result; the return type becomes optional",
+                        "tulis `return none` jika tidak ada hasil; tipe hasilnya menjadi opsional",
+                    );
+                    if let Some(first) = ret.first {
+                        d = d.note(first, "a value is returned here", "nilai dikembalikan di sini");
+                    } else if !matches!(k, TyK::Var(_)) {
+                        let shown = self.show(rt);
+                        d = d.help(format!("the return type is `{shown}`"), format!("tipe hasilnya `{shown}`"));
+                    }
+                    self.diag(d);
+                    vec![]
+                }
+            };
+        };
+        let want = (self.t.open_var(rt).is_none() && self.t.get(rt) != TyK::Unit).then_some(ret.ty);
+        if own && self.t.open_var(rt).is_some() {
+            self.cx().result = Some(name.as_str().into());
+        }
+        let x = self.expr(e, want);
+        done(self);
+        if self.frame().ret.first.is_none() {
+            self.frame().ret.first = Some(e.span);
+        }
+        let from = self.concrete_unless_literal(x.ty);
+        match self.t.get(from) {
+            TyK::Never => return vec![st(TS::Expr(x), span)],
+            TyK::Unit => {
+                if self.t.open_var(rt).is_some() {
+                    self.t.unify(rt, UNIT);
+                }
+                if self.t.get(rt) == TyK::Unit {
+                    return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
+                }
+            }
+            _ => {}
+        }
+        if self.t.get(rt) == TyK::Unit {
+            if !matches!(self.t.get(from), TyK::Error) {
+                let shown = self.show(from);
+                self.diag(
+                    Diag::error(
+                        e.span,
+                        format!("`{name}` returns nothing, but this is a value of type `{shown}`"),
+                        format!("`{name}` tidak mengembalikan apa pun, tetapi ini nilai bertipe `{shown}`"),
+                    )
+                    .help(format!("declare the result: `-> {shown}`"), format!("deklarasikan hasilnya: `-> {shown}`")),
+                );
+            }
+            return vec![];
+        }
+        if self.t.open_var(rt).is_some() {
+            let x = self.none_is_optional(x);
+            let x = self.coerce(x, ret.ty, &Why::Return(name));
+            return vec![st(TS::Return(Some(x)), span)];
+        }
+        let optional = matches!(self.t.get(from), TyK::NoneT | TyK::Optional(_));
+        if ret.inferred && own && optional && !matches!(self.t.get(rt), TyK::Optional(_) | TyK::Error) {
+            // The function is checked again with an optional result.
+            self.cx().want_ret_opt = true;
+            return vec![];
+        }
+        match self.try_coerce(x, ret.ty) {
+            Ok(x) => vec![st(TS::Return(Some(x)), span)],
+            Err(x) => {
+                match ret.first.filter(|_| ret.inferred) {
+                    Some(first) => {
+                        let (a, b) = (self.show(ret.ty), self.show(x.ty));
+                        self.diag(
+                            Diag::error(
+                                e.span,
+                                format!("`{name}` returns `{b}` here but `{a}` in another place"),
+                                format!("`{name}` mengembalikan `{b}` di sini tetapi `{a}` di tempat lain"),
+                            )
+                            .note(first, format!("`{a}` is returned here"), format!("`{a}` dikembalikan di sini"))
+                            .help(
+                                "all results must have one type; an enum can hold different types",
+                                "semua hasil harus setipe; enum bisa memuat tipe yang berbeda",
+                            ),
+                        );
+                    }
+                    None => {
+                        self.mismatch(x.span, x.ty, ret.ty, &Why::Return(name));
+                    }
+                }
+                vec![]
+            }
+        }
+    }
+
+    /// Head of a type without fixing a literal.
+    fn concrete_unless_literal(&mut self, t: Ty) -> Ty {
+        if self.t.open_lit(t) { t } else { self.concrete(t) }
+    }
+
+    // -------------------------------------------------------------- errors
+
+    pub fn error_type(&mut self) -> Ty {
+        match self.d.error_class {
+            Some(d) => self.t.mk(TyK::Nom(d, Rc::from([]))),
+            None => ERROR,
+        }
+    }
+
+    fn raise_stmt(&mut self, e: Option<&'a Expr>, span: Span) -> TBlock {
+        let Some(e) = e else {
+            let Some(v) = self.cxr().caught.last().copied() else {
+                self.err(
+                    span,
+                    "`raise` without a value works only inside `except`",
+                    "`raise` tanpa nilai hanya bisa dipakai di dalam `except`",
+                );
+                return vec![];
+            };
+            self.flow().dead = true;
+            let x = TExpr::new(TK::Var(v), self.var_ty(v), span);
+            return vec![st(TS::Raise(x), span)];
+        };
+        let base = self.error_type();
+        // `raise ValueError` creates the object.
+        let class = self.static_entry(e).and_then(|en| en.ty);
+        let x = match class {
+            Some(d) if self.d.ty(d).kind == TypeKind::Class => {
+                let ty = self.open_type(d, None);
+                self.construct_type(ty, e.span)
+            }
+            _ => self.value(e, None),
+        };
+        self.flow().dead = true;
+        let ty = self.concrete(x.ty);
+        let x = match self.t.get(ty) {
+            TyK::Error => return vec![],
+            TyK::Never => return vec![st(TS::Expr(x), span)],
+            TyK::Str => self.construct_std("Error", vec![x], e.span),
+            _ => x,
+        };
+        if matches!(x.kind, TK::Error) {
+            return vec![];
+        }
+        if self.t.has_error(base) || (self.is_class(x.ty) && self.upcast_path(x.ty, base).is_some()) {
+            return vec![st(TS::Raise(x), span)];
+        }
+        let shown = self.show(ty);
+        self.diag(
+            Diag::error(
+                e.span,
+                format!("`{shown}` cannot be raised: it is not derived from `Error`"),
+                format!("`{shown}` tidak bisa dilempar: bukan turunan `Error`"),
+            )
+            .help(
+                "raise a text or an object of a class such as `class MyError(Error): pass`",
+                "lempar sebuah teks atau objek dari kelas seperti `class MyError(Error): pass`",
+            ),
+        );
+        vec![]
+    }
+
+    fn try_stmt(&mut self, body: &'a Block, handlers: &'a [Handler], finally: Option<&'a Block>, span: Span) -> TBlock {
+        let before = self.cxr().flow.clone();
+        let w = scan::writes(body);
+        let checked = self.block(body);
+        let mut after = std::mem::take(self.flow());
+        // What holds when the body was left somewhere in the middle.
+        self.cx().flow = before;
+        self.enter_loop(&w);
+        let middle = std::mem::take(self.flow());
+        let base = self.error_type();
+        let mut parts: Vec<(Vec<Ty>, VarId, TBlock)> = vec![];
+        let mut covered: Vec<Ty> = vec![];
+        for h in handlers {
+            self.cx().flow = middle.clone();
+            let mut types = vec![];
+            for te in &h.types {
+                let t = self.lower_type(te);
+                if self.t.has_error(t) {
+                    continue;
+                }
+                if !self.is_class(t) || self.upcast_path(t, base).is_none() {
+                    let shown = self.show(t);
+                    self.diag(
+                        Diag::error(
+                            te.span,
+                            format!("`{shown}` is not an error class, so it can never be caught"),
+                            format!("`{shown}` bukan kelas galat, jadi tidak pernah bisa ditangkap"),
+                        )
+                        .help("error classes are derived from `Error`", "kelas galat diturunkan dari `Error`"),
+                    );
+                    continue;
+                }
+                types.push(t);
+            }
+            if h.types.is_empty() {
+                types.push(base);
+            }
+            let mut fresh = vec![];
+            for t in &types {
+                let mut known = false;
+                for c in &covered {
+                    known |= self.is_subtype(*t, *c);
+                }
+                if !known {
+                    fresh.push(*t);
+                }
+            }
+            if fresh.is_empty() && !types.is_empty() && !self.cxr().env.is_std {
+                self.diag(Diag::warning(
+                    h.span,
+                    "this `except` is never reached: earlier ones catch these errors",
+                    "`except` ini tidak pernah tercapai: galatnya sudah ditangkap yang sebelumnya",
+                ));
+            }
+            covered.extend(&fresh);
+            let ty = match &types[..] {
+                [] => ERROR,
+                [t] => *t,
+                [first, rest @ ..] => {
+                    let mut t = *first;
+                    for u in rest {
+                        t = self.join_types(t, *u).unwrap_or(base);
+                    }
+                    t
+                }
+            };
+            self.frame().scopes.push(HashMap::new());
+            let v = match &h.name {
+                Some(n) => self.declare(&n.name, ty, n.span, VarKind::Block),
+                None => self.new_var("e", ty, h.span, VarKind::Temp),
+            };
+            self.flow().set_var(v);
+            // A bare `raise` needs the original object even when the name was assigned meanwhile.
+            self.cx().caught.push(v);
+            let b = self.block(&h.body);
+            self.cx().caught.pop();
+            self.frame().scopes.pop();
+            let end = std::mem::take(self.flow());
+            after = after.join(end);
+            if !fresh.is_empty() {
+                parts.push((types, v, b));
+            }
+        }
+        let catches = if parts.iter().any(|p| p.0.len() > 1) {
+            vec![self.combine_handlers(parts, base, span)]
+        } else {
+            parts.into_iter().map(|(t, v, body)| TCatch { class: t[0], var: Some(v), body }).collect()
+        };
+        self.cx().flow = after;
+        let finally = finally.map(|f| {
+            let normal = std::mem::take(self.flow());
+            // It also runs when the body or a handler was left early.
+            let mut w = scan::writes(body);
+            for h in handlers {
+                let more = scan::writes(&h.body);
+                w.names.extend(more.names);
+                w.fields |= more.fields;
+            }
+            self.cx().flow = middle;
+            self.enter_loop(&w);
+            let start = self.cxr().flow.assigned.clone();
+            let loops = std::mem::take(&mut self.cx().loops);
+            let outer = std::mem::replace(&mut self.cx().in_finally, true);
+            let b = self.block(f);
+            self.cx().in_finally = outer;
+            self.cx().loops = loops;
+            let end = std::mem::take(self.flow());
+            let mut flow = normal;
+            flow.dead |= end.dead;
+            if flow.assigned.len() < end.assigned.len() {
+                flow.assigned.resize(end.assigned.len(), 0);
+            }
+            for (i, bits) in end.assigned.iter().enumerate() {
+                flow.assigned[i] |= bits & !start.get(i).copied().unwrap_or(0);
+            }
+            flow.globs.extend(end.globs);
+            flow.fields.extend(end.fields);
+            self.cx().flow = flow;
+            self.enter_loop(&scan::writes(f));
+            b
+        });
+        if catches.is_empty() && finally.is_none() {
+            return vec![st(TS::Block(checked), span)];
+        }
+        vec![st(TS::Try { body: checked, catches, finally }, span)]
+    }
+
+    /// One `except` for everything that tests the classes itself; used when an `except` names
+    /// several classes, whose body must not be compiled twice.
+    fn combine_handlers(&mut self, parts: Vec<(Vec<Ty>, VarId, TBlock)>, base: Ty, span: Span) -> TCatch {
+        let e = self.new_var("error", base, span, VarKind::Temp);
+        self.flow().set_var(e);
+        let caught = TExpr::new(TK::Var(e), base, span);
+        let mut chain: TBlock = vec![st(TS::Raise(caught.clone()), span)];
+        for (types, v, mut body) in parts.into_iter().rev() {
+            let ty = self.var_ty(v);
+            let same = self.t.zonk(ty) == self.t.zonk(base);
+            let value = if same { caught.clone() } else { TExpr::new(TK::Downcast(caught.clone().boxed()), ty, span) };
+            body.insert(0, st(TS::Let(v, Some(value)), span));
+            let mut test = boolean(false, span);
+            for t in types {
+                let is = if self.t.zonk(t) == self.t.zonk(base) {
+                    boolean(true, span)
+                } else {
+                    TExpr::new(TK::IsInstance(caught.clone().boxed(), t), BOOL, span)
+                };
+                test = or(test, is);
+            }
+            chain = if matches!(test.kind, TK::Bool(true)) { body } else { vec![st(TS::If(test, body, chain), span)] };
+        }
+        TCatch { class: base, var: Some(e), body: chain }
+    }
+
+    // ------------------------------------------------------- small statements
+
+    fn del_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
+        let ExprKind::Index { obj, index } = &e.kind else {
+            if !matches!(e.kind, ExprKind::Name(_)) {
+                self.expr(e, None);
+            }
+            self.err(
+                span,
+                "`del` removes elements: `del xs[i]` or `del d[key]`",
+                "`del` (`hapus`) menghapus elemen: `del xs[i]` atau `del d[kunci]`",
+            );
+            return vec![];
+        };
+        let o = self.value(obj, None);
+        match self.kind(o.ty) {
+            TyK::Error => vec![],
+            TyK::List(t) => {
+                let i = self.expr_to(index, INT, &Why::Index);
+                vec![st(TS::Expr(builtin(Builtin::ListRemoveAt, vec![o, i], t, span)), span)]
+            }
+            TyK::Dict(k, _) => {
+                let key = self.expr_to(index, k, &Why::Index);
+                let mut out = vec![];
+                let (s1, o) = self.hoist(o, "d");
+                let (s2, key) = self.hoist(key, "k");
+                out.extend(s1.into_iter().chain(s2));
+                let kt = self.concrete(key.ty);
+                self.need(Op::Repr, kt, span);
+                let gone = builtin(Builtin::DictRemove, vec![o, key.clone()], BOOL, span);
+                let text = TExpr::new(TK::Repr(TExpr { ty: kt, ..key }.boxed()), STR, span);
+                let msg = TExpr::new(TK::Concat(vec![str_lit("key not found: ", span), text]), STR, span);
+                let panic = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+                out.push(st(TS::If(not(gone), vec![panic], vec![]), span));
+                out
+            }
+            _ if self.find_method(o.ty, "__delitem__", Some(1)).is_some() => {
+                let x = self.method_call_ast(o, "__delitem__", std::slice::from_ref(&**index), span);
+                vec![st(TS::Expr(x), span)]
+            }
+            _ => {
+                self.expr(index, None);
+                let shown = self.show(o.ty);
+                self.err(
+                    span,
+                    format!("elements of `{shown}` cannot be deleted"),
+                    format!("elemen `{shown}` tidak bisa dihapus"),
+                );
+                vec![]
+            }
+        }
+    }
+
+    fn assert_stmt(&mut self, cond: &'a Expr, msg: Option<&'a Expr>, span: Span) -> TBlock {
+        let c = self.cond(cond);
+        self.cx().flow = c.no;
+        let text = match msg {
+            Some(m) => {
+                let x = self.value(m, None);
+                let x = self.to_str(x);
+                let mut parts = vec![str_lit("assertion failed: ", span)];
+                match x.kind {
+                    TK::Concat(ps) => parts.extend(ps),
+                    _ => parts.push(x),
+                }
+                TExpr::new(TK::Concat(parts), STR, span)
+            }
+            None => str_lit("assertion failed", span),
+        };
+        self.cx().flow = c.yes;
+        let panic = st(TS::Expr(builtin(Builtin::Panic, vec![text], NEVER, span)), span);
+        vec![st(TS::If(not(c.expr), vec![panic], vec![]), span)]
+    }
+
+    // ----------------------------------------------------- code nobody calls
+
+    /// Functions whose parameters all have types are checked even if nothing calls them; in the
+    /// others only the names are looked up.
+    pub(super) fn check_unused(&mut self) {
+        let mut used: HashSet<FnId> = HashSet::new();
+        for i in &self.insts {
+            if let InstKind::Fn(f) = i.kind {
+                used.insert(f);
+            }
+        }
+        for i in 0..self.d.fns.len() {
+            let f = FnId(i as u32);
+            let decl = self.d.func(f);
+            if decl.is_std || decl.nested.is_some() {
+                continue;
+            }
+            let (def, module, owner): (&'a ast::FuncDef, _, _) = (decl.def, decl.module, decl.owner);
+            let has_self = decl.has_self();
+            if def.export {
+                self.check_export(f);
+            }
+            if used.contains(&f) {
+                continue;
+            }
+            if !self.is_annotated(f) {
+                self.check_names(def, module, owner);
+                continue;
+            }
+            let owner_ty = match owner {
+                FnOwner::None => None,
+                FnOwner::Type(d) => Some(self.t.mk(TyK::Nom(d, Rc::from([])))),
+                FnOwner::Extend(e) => {
+                    let te = self.d.extends[e.ix()].ty;
+                    Some(self.lower_type_in(te, module, &[]))
+                }
+            };
+            let params: Vec<Ty> = def.params[usize::from(has_self)..]
+                .iter()
+                .filter_map(|p| p.ty.as_ref())
+                .map(|t| self.lower_type_in(t, module, &[]))
+                .collect();
+            if owner_ty.into_iter().chain(params.iter().copied()).any(|t| self.t.has_error(t)) {
+                continue;
+            }
+            match owner_ty {
+                Some(o) => self.instantiate_method(f, o, params, def.name.span),
+                None => self.instantiate(f, None, vec![], params, def.name.span),
+            };
+        }
+        // Defaults and constants of types nobody uses.
+        for i in 0..self.d.types.len() {
+            let d = DeclId(i as u32);
+            if self.d.ty(d).generics.is_empty() && !self.is_std_mod(self.d.ty(d).module) {
+                let ty = self.t.mk(TyK::Nom(d, Rc::from([])));
+                self.fields(ty);
+                for v in 0..self.d.ty(d).variants.len() {
+                    self.variant_fields(ty, v);
+                }
+            }
+        }
+    }
+
+    fn check_export(&mut self, f: FnId) {
+        let def: &'a ast::FuncDef = self.d.func(f).def;
+        for p in def.params.iter().filter(|p| p.ty.is_none()) {
+            self.diags.push(
+                Diag::error(
+                    p.name.span,
+                    format!("parameter `{}` of the exported function `{}` needs a type", p.name.name, def.name.name),
+                    format!("parameter `{}` dari fungsi ekspor `{}` memerlukan tipe", p.name.name, def.name.name),
+                )
+                .help(format!("for example `{}: int`", p.name.name), format!("misalnya `{}: int`", p.name.name)),
+            );
+        }
+        if let Some(g) = def.generics.first() {
+            self.diags.push(Diag::error(g.span, "exported functions cannot be generic", "fungsi ekspor tidak bisa generik"));
+        }
+    }
+
+    fn check_names(&mut self, def: &'a ast::FuncDef, module: ModId, owner: FnOwner) {
+        let mut known: HashSet<Name> = def.generics.iter().map(|g| g.name.clone()).collect();
+        if let FnOwner::Type(d) = owner {
+            known.extend(self.d.ty(d).generics.iter().cloned());
+        }
+        if let FnOwner::Extend(e) = owner {
+            type_names(self.d.extends[e.ix()].ty, &mut known);
+        }
+        for (name, span) in scan::unbound_names(&def.params, &def.body) {
+            let fine = known.contains(&name)
+                || self.d.lookup(module, &name).is_some()
+                || is_basic_type(&name)
+                || &*name == "super"
+                || self.d.types.iter().any(|t| t.variants.iter().any(|v| v.name.name == name));
+            if fine {
+                continue;
+            }
+            let mut d = Diag::error(span, format!("unknown name `{name}`"), format!("nama `{name}` tidak dikenal"));
+            let names = self.d.visible_names(module);
+            if let Some(b) = scan::best_match(&name, names.iter().map(|n| &**n)) {
+                d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
+            }
+            self.diags.push(d);
+        }
+    }
+}
+
+fn type_names(te: &ast::TypeExpr, out: &mut HashSet<Name>) {
+    match &te.kind {
+        ast::TypeExprKind::Name { path, args } => {
+            out.insert(path[0].name.clone());
+            args.iter().for_each(|a| type_names(a, out));
+        }
+        ast::TypeExprKind::Optional(t) | ast::TypeExprKind::Weak(t) => type_names(t, out),
+        ast::TypeExprKind::Tuple(ts) => ts.iter().for_each(|t| type_names(t, out)),
+        ast::TypeExprKind::Func { params, ret } => {
+            params.iter().for_each(|t| type_names(t, out));
+            ret.iter().for_each(|t| type_names(t, out));
+        }
+    }
+}
+
+/// Something in `e` may change storage that is not local.
+fn has_calls(e: &TExpr) -> bool {
+    let mut found = match &e.kind {
+        TK::Call(..) | TK::CallMethod(..) | TK::CallClosure(..) | TK::CallExtern(..) | TK::ToStr(_) | TK::Repr(_) | TK::Cmp(..) => {
+            !matches!(&e.kind, TK::ToStr(a) if matches!(a.ty, INT | FLOAT | BOOL | STR))
+        }
+        TK::Builtin(b, _) => matches!(
+            b,
+            Builtin::ListPop | Builtin::ListRemoveAt | Builtin::DictRemove | Builtin::SetAdd | Builtin::SetRemove | Builtin::ReadLine
+        ),
+        TK::Block(ss, _) => !ss.is_empty(),
+        _ => false,
+    };
+    walk_expr(e, &mut |x| found |= has_calls(x), &mut |_| {});
+    found
+}

@@ -1,0 +1,74 @@
+# Generic classes and weak references: a least-recently-used cache as a doubly linked list.
+
+class Node[K, V]:
+    key: K
+    value: V
+    next: Node[K, V]? = none
+    # Only one direction owns the neighbour, so the list is freed as soon as it is dropped.
+    prev: weak Node[K, V]? = none
+
+class LruCache[K, V]:
+    capacity: int
+    nodes: dict[K, Node[K, V]] = {}
+    newest: Node[K, V]? = none
+    oldest: weak Node[K, V]? = none
+
+    def __init__(self, capacity: int): self.capacity = capacity
+
+    def get(self, key: K) -> V?:
+        node = self.nodes.get(key)
+        if node is none: return none
+        self.unlink(node)
+        self.push_front(node)
+        return node.value
+
+    def put(self, key: K, value: V):
+        old = self.nodes.get(key)
+        if old is not none: self.unlink(old)
+        node = Node(key, value)
+        self.nodes[key] = node
+        self.push_front(node)
+        if len(self.nodes) > self.capacity:
+            last = self.oldest
+            if last is not none:
+                self.unlink(last)
+                self.nodes.remove(last.key)
+
+    def push_front(self, node: Node[K, V]):
+        node.next = self.newest
+        node.prev = none
+        first = self.newest
+        if first is not none: first.prev = node
+        else: self.oldest = node
+        self.newest = node
+
+    def unlink(self, node: Node[K, V]):
+        before = node.prev
+        after = node.next
+        if before is not none: before.next = after
+        else: self.newest = after
+        if after is not none: after.prev = before
+        else: self.oldest = before
+
+    def keys(self) -> list[K]:
+        out: list[K] = []
+        node = self.newest
+        while node is not none:
+            out.append(node.key)
+            node = node.next
+        return out
+
+calls = 0
+cache: LruCache[int, int] = LruCache(3)
+
+def slow_square(n: int) -> int:
+    global calls
+    known = cache.get(n)
+    if known is not none: return known
+    calls += 1
+    cache.put(n, n * n)
+    return n * n
+
+for n in [1, 2, 3, 1, 4, 1, 2]:
+    print(f"square({n}) = {slow_square(n)}, cached: {cache.keys()}")
+print(f"{calls} of 7 calls had to compute")

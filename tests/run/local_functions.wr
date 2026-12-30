@@ -1,0 +1,30 @@
+def outer(n: int) -> int:
+    def fact(k: int) -> int: return 1 if k <= 1 else k * fact(k - 1)
+    def add(k: int) -> int: return k + n
+    return add(fact(5))
+print(outer(3))
+def walk(tree: dict[str, list[str]], root: str) -> list[str]:
+    out: list[str] = []
+    def visit(name: str, depth: int):
+        out.append("-" * depth + name)
+        for child in tree.get(name, []): visit(child, depth + 1)
+    visit(root, 0)
+    return out
+print(walk({"a": ["b", "c"], "b": ["d"]}, "a"))
+def counter_pair() -> (int, int):
+    a = 0
+    def inc():
+        a += 1
+    inc()
+    inc()
+    b = a
+    inc()
+    return a, b
+print(counter_pair())
+def make_ops() -> list[fn(int) -> int]:
+    ops: list[fn(int) -> int] = []
+    for k in [1, 10]:
+        def op(x: int) -> int: return x * k
+        ops.append(op)
+    return ops
+print([op(3) for op in make_ops()])

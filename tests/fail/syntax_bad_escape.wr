@@ -1,0 +1,2 @@
+print("tab\t ok")
+print("bad\q")    # error: unknown escape `\q`

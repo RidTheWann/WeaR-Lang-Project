@@ -1,0 +1,37 @@
+class Animal:
+    name: str
+    legs = 4
+    const KINGDOM = "animalia"
+    def __init__(self, name):
+        self.name = name
+        self.energy = 10
+    def speak(self) -> str: return "..."
+    def eat(self, n: int = 1):
+        self.energy += n
+    def info(self) -> str: return f"{self.name}: {self.speak()} ({self.legs} legs, energy {self.energy})"
+    @static
+    def create(name: str) -> Animal: return Animal(name)
+
+class Dog(Animal):
+    def speak(self): return "guk"
+    def fetch(self) -> str: return self.name + " fetches"
+
+class Puppy(Dog):
+    def __init__(self, name):
+        super().__init__(name + " jr")
+        self.age = 1
+    def speak(self): return super().speak() + "?"
+
+a = Animal("Generic")
+d = Dog("Rex")
+p = Puppy("Rex")
+for x in [a, d, p]: print(x.info())
+d.eat()
+d.eat(5)
+print(d.energy, d.fetch(), p.age, p.fetch())
+print(Animal.KINGDOM, Animal.create("New").info())
+print(d is d, d == d, d == Dog("Rex"), a is not d)
+print(d, [p], type(d))
+q: Animal = d
+q.name = "Max"
+print(d.name, q is Dog, q is Puppy, q is Animal, type(q))

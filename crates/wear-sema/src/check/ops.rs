@@ -1,0 +1,760 @@
+//! Operators.
+
+use super::exprs::*;
+use super::*;
+use wear_ir::{BinOp as Op2, Builtin, FloatKind, IntKind, UnOp};
+use wear_syntax::ast::{BinOp, CmpOp, Expr, ExprKind};
+
+fn op_name(op: BinOp) -> (&'static str, &'static str, &'static str) {
+    match op {
+        BinOp::Add => ("+", "__add__", "__radd__"),
+        BinOp::Sub => ("-", "__sub__", "__rsub__"),
+        BinOp::Mul => ("*", "__mul__", "__rmul__"),
+        BinOp::Div => ("/", "__div__", "__rdiv__"),
+        BinOp::FloorDiv => ("div", "__floordiv__", "__rfloordiv__"),
+        BinOp::Mod => ("%", "__mod__", "__rmod__"),
+        BinOp::Pow => ("**", "__pow__", "__rpow__"),
+        BinOp::BitAnd => ("&", "__and__", "__rand__"),
+        BinOp::BitOr => ("|", "__or__", "__ror__"),
+        BinOp::BitXor => ("^", "__xor__", "__rxor__"),
+        BinOp::Shl => ("<<", "__lshift__", "__rlshift__"),
+        BinOp::Shr => (">>", "__rshift__", "__rrshift__"),
+    }
+}
+
+pub fn machine_op(op: BinOp) -> Option<Op2> {
+    Some(match op {
+        BinOp::Add => Op2::Add,
+        BinOp::Sub => Op2::Sub,
+        BinOp::Mul => Op2::Mul,
+        BinOp::Div => Op2::Div,
+        BinOp::FloorDiv => Op2::FloorDiv,
+        BinOp::Mod => Op2::Mod,
+        BinOp::BitAnd => Op2::BitAnd,
+        BinOp::BitOr => Op2::BitOr,
+        BinOp::BitXor => Op2::BitXor,
+        BinOp::Shl => Op2::Shl,
+        BinOp::Shr => Op2::Shr,
+        BinOp::Pow => return None,
+    })
+}
+
+/// Value of an operation on two int literals, if it is one that cannot fail at run time.
+fn fold(op: BinOp, a: i128, b: i128) -> Option<i128> {
+    let v = match op {
+        BinOp::Add => a + b,
+        BinOp::Sub => a - b,
+        BinOp::Mul => a.checked_mul(b)?,
+        BinOp::FloorDiv if b != 0 => a.div_euclid(b) - i128::from(b < 0 && a.rem_euclid(b) != 0),
+        BinOp::Mod if b != 0 => {
+            let r = a % b;
+            if r != 0 && (r < 0) != (b < 0) { r + b } else { r }
+        }
+        BinOp::BitAnd => a & b,
+        BinOp::BitOr => a | b,
+        BinOp::BitXor => a ^ b,
+        BinOp::Shl if (0..63).contains(&b) => a.checked_mul(1 << b)?,
+        BinOp::Shr if (0..64).contains(&b) => a >> b,
+        BinOp::Pow if (0..64).contains(&b) => a.checked_pow(b as u32)?,
+        _ => return None,
+    };
+    (i64::MIN as i128..=i64::MAX as i128).contains(&v).then_some(v)
+}
+
+impl<'a> Checker<'a> {
+    pub fn unary(&mut self, op: ast::UnOp, a: &'a Expr, want: Option<Ty>, span: Span) -> TExpr {
+        if let (ast::UnOp::Neg, ExprKind::Int(v)) = (op, &a.kind) {
+            return self.int_literal(-(*v as i128), want, span);
+        }
+        let x = self.value(a, want.filter(|w| matches!(self.t.get(*w), TyK::Int(_) | TyK::Float(_))));
+        let k = if self.t.open_lit(x.ty) && x.is_literal_int() { TyK::Int(IntKind::I64) } else { self.kind(x.ty) };
+        let ty = x.ty;
+        match (op, &k) {
+            (_, TyK::Error) => TExpr::error(span),
+            (_, TyK::Never) => x,
+            (ast::UnOp::Pos, TyK::Int(_) | TyK::Float(_)) => TExpr { span, ..x },
+            (ast::UnOp::Neg, TyK::Int(k)) => {
+                if let TK::Int(v) = x.kind {
+                    return TExpr::new(TK::Int(-v), ty, span);
+                }
+                if !k.signed() {
+                    let n = k.name();
+                    self.diag(
+                        Diag::error(span, format!("`{n}` has no negative values"), format!("`{n}` tidak punya nilai negatif"))
+                            .help("convert it first: `-int(x)`", "ubah dulu: `-int(x)`"),
+                    );
+                    return TExpr::error(span);
+                }
+                TExpr::new(TK::Unary(UnOp::Neg, x.boxed()), ty, span)
+            }
+            (ast::UnOp::Neg, TyK::Float(_)) => match x.kind {
+                TK::Float(v) => TExpr::new(TK::Float(-v), ty, span),
+                _ => TExpr::new(TK::Unary(UnOp::Neg, x.boxed()), ty, span),
+            },
+            (ast::UnOp::BitNot, TyK::Int(k)) => match x.kind {
+                TK::Int(v) => TExpr::new(TK::Int(if k.signed() { !v } else { (*k).max() - v }), ty, span),
+                _ => TExpr::new(TK::Unary(UnOp::BitNot, x.boxed()), ty, span),
+            },
+            _ => {
+                let (sign, method) = match op {
+                    ast::UnOp::Neg => ("-", "__neg__"),
+                    ast::UnOp::Pos => ("+", "__pos__"),
+                    ast::UnOp::BitNot => ("~", "__invert__"),
+                };
+                if self.find_method(ty, method, Some(0)).is_some() {
+                    return self.method_call_typed(x, method, vec![], span);
+                }
+                if matches!(k, TyK::Var(_)) {
+                    self.unknown_type(&x);
+                    return TExpr::error(span);
+                }
+                let shown = self.show(ty);
+                let d = Diag::error(
+                    span,
+                    format!("`{sign}` does not work on `{shown}`"),
+                    format!("`{sign}` tidak bisa dipakai pada `{shown}`"),
+                );
+                let d = self.optional_help(d, &k);
+                self.diag(d);
+                TExpr::error(span)
+            }
+        }
+    }
+
+    fn optional_help(&self, d: Diag, k: &TyK) -> Diag {
+        match k {
+            TyK::Optional(_) => d.help(
+                "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
+                "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
+            ),
+            _ => d,
+        }
+    }
+
+    /// Brings two numbers to a common type.
+    fn numeric_pair(&mut self, a: TExpr, b: TExpr) -> Result<(TExpr, TExpr), (TExpr, TExpr)> {
+        match self.join_types(a.ty, b.ty) {
+            Some(t) => {
+                let a = self.coerce(a, t, &Why::Value);
+                let b = self.coerce(b, t, &Why::Value);
+                Ok((a, b))
+            }
+            None => Err((a, b)),
+        }
+    }
+
+    pub fn binary(&mut self, op: BinOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
+        let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
+        let mut ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
+        let mut kb = if lb { TyK::Int(IntKind::I64) } else { self.kind(b.ty) };
+        if ka == TyK::Error || kb == TyK::Error {
+            return TExpr::error(span);
+        }
+        if op == BinOp::Add {
+            // `text + rest(...)` in a recursive function: the unknown side must be the same.
+            let known = |k: &TyK| matches!(k, TyK::Str | TyK::List(_));
+            if (known(&ka) && matches!(kb, TyK::Var(_))) || (known(&kb) && matches!(ka, TyK::Var(_))) {
+                self.t.unify(a.ty, b.ty);
+                (ka, kb) = (self.kind(a.ty), self.kind(b.ty));
+            }
+        }
+        if ka == TyK::Never || kb == TyK::Never {
+            let bad = if ka == TyK::Never { &a } else { &b };
+            self.err(bad.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
+            return TExpr::error(span);
+        }
+        for (k, x) in [(&ka, &a), (&kb, &b)] {
+            if matches!(k, TyK::Var(_)) {
+                self.unknown_type(x);
+                return TExpr::error(span);
+            }
+        }
+        let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_));
+        if number(&ka) && number(&kb) {
+            return self.arithmetic(op, a, b, &ka, &kb, span);
+        }
+        let texty = |k: &TyK| matches!(k, TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
+        if op == BinOp::Add && (ka == TyK::Str || kb == TyK::Str) && texty(&ka) && texty(&kb) {
+            let (x, y) = (self.to_str(a), self.to_str(b));
+            let mut parts = vec![];
+            for e in [x, y] {
+                match e.kind {
+                    TK::Concat(ps) => parts.extend(ps),
+                    _ => parts.push(e),
+                }
+            }
+            return TExpr::new(TK::Concat(parts), STR, span);
+        }
+        if op == BinOp::Mul {
+            // `"ab" * 3`, `3 * [0]`
+            let seq = |k: &TyK| matches!(k, TyK::Str | TyK::List(_));
+            let whole = |k: &TyK| matches!(k, TyK::Int(_));
+            if (seq(&ka) && whole(&kb)) || (whole(&ka) && seq(&kb)) {
+                let swapped = whole(&ka);
+                let (kind, ty) = if swapped { (kb, b.ty) } else { (ka, a.ty) };
+                let f = if kind == TyK::Str { Builtin::StrRepeat } else { Builtin::ListRepeat };
+                if swapped {
+                    let n = self.coerce(a, INT, &Why::Value);
+                    if n.is_literal() {
+                        return builtin(f, vec![b, n], ty, span);
+                    }
+                    let (st, r) = self.temp("n", n);
+                    return block(vec![st], builtin(f, vec![b, r], ty, span));
+                }
+                let n = self.coerce(b, INT, &Why::Value);
+                return builtin(f, vec![a, n], ty, span);
+            }
+        }
+        if let (BinOp::Add, TyK::List(_), TyK::List(_)) = (op, &ka, &kb) {
+            if self.t.unify(a.ty, b.ty) {
+                let ty = a.ty;
+                return builtin(Builtin::ListConcat, vec![a, b], ty, span);
+            }
+            let (x, y) = (self.show(a.ty), self.show(b.ty));
+            self.err(span, format!("cannot join `{x}` and `{y}`"), format!("tidak bisa menggabungkan `{x}` dan `{y}`"));
+            return TExpr::error(span);
+        }
+        let (sign, method, reflected) = op_name(op);
+        if matches!(ka, TyK::Nom(..) | TyK::Set(_) | TyK::Dict(..)) && self.find_method(a.ty, method, Some(1)).is_some() {
+            // `2 * v`-like calls on the right operand only when the left one cannot do it.
+            if self.accepts(a.ty, method, &b) || !self.accepts(b.ty, reflected, &a) {
+                return self.method_call_typed(a, method, vec![b], span);
+            }
+        }
+        if matches!(kb, TyK::Nom(..)) && self.find_method(b.ty, reflected, Some(1)).is_some() {
+            if a.is_literal() {
+                return self.method_call_typed(b, reflected, vec![a], span);
+            }
+            let (st, r) = self.temp("a", a);
+            let x = self.method_call_typed(b, reflected, vec![r], span);
+            return block(vec![st], x);
+        }
+        let (x, y) = (self.show(a.ty), self.show(b.ty));
+        let mut d = Diag::error(
+            span,
+            format!("`{sign}` does not work between `{x}` and `{y}`"),
+            format!("`{sign}` tidak bisa dipakai antara `{x}` dan `{y}`"),
+        );
+        d = self.optional_help(d, if matches!(ka, TyK::Optional(_)) { &ka } else { &kb });
+        if d.help.is_none() {
+            if op == BinOp::Add && (ka == TyK::Str || kb == TyK::Str) {
+                d = d.help("convert the other value with `str(...)`", "ubah nilai lainnya dengan `str(...)`");
+            } else if (ka == TyK::Str && number(&kb)) || (kb == TyK::Str && number(&ka)) {
+                d = d.help("convert the text with `int(...)` or `float(...)`", "ubah teksnya dengan `int(...)` atau `float(...)`");
+            } else if (ka == TyK::Bool || kb == TyK::Bool) && matches!(op, BinOp::BitAnd | BinOp::BitOr) {
+                d = d.help("use `and` / `or` for conditions", "gunakan `and` / `or` untuk syarat");
+            } else if ka == TyK::Bool || kb == TyK::Bool {
+                d = d.help("convert it with `int(...)`", "ubah dengan `int(...)`");
+            } else if matches!(ka, TyK::Nom(..)) {
+                d = d.help(format!("define `{method}(self, other)` in `{x}`"), format!("definisikan `{method}(self, other)` di `{x}`"));
+            }
+        }
+        self.diag(d);
+        TExpr::error(span)
+    }
+
+    /// The operator method of `ty` can take `arg` without a type error.
+    fn accepts(&mut self, ty: Ty, method: &str, arg: &TExpr) -> bool {
+        let Some((f, owner)) = self.find_method(ty, method, Some(1)) else { return false };
+        let decl = self.d.func(f);
+        let Some(te) = decl.params().first().and_then(|p| p.ty.clone()) else { return true };
+        let module = decl.module;
+        let env = self.owner_generics(f, owner);
+        let want = self.lower_type_in(&te, module, &env);
+        let mark = self.t.mark();
+        let (n, m) = (self.cxr().diags.len(), self.cxr().vars.len());
+        let ok = self.try_coerce(arg.clone(), want).is_ok();
+        self.t.rollback(mark);
+        self.cx().diags.truncate(n);
+        self.cx().vars.truncate(m);
+        ok
+    }
+
+    fn arithmetic(&mut self, op: BinOp, a: TExpr, b: TExpr, ka: &TyK, kb: &TyK, span: Span) -> TExpr {
+        let floaty = matches!(ka, TyK::Float(_)) || matches!(kb, TyK::Float(_));
+        if op == BinOp::Pow {
+            return self.power(a, b, floaty, span);
+        }
+        if op == BinOp::Div {
+            // Always a float; f32 only when nothing wider takes part.
+            let narrow = |k: &TyK, x: &TExpr| matches!(k, TyK::Float(FloatKind::F32)) || x.is_literal_int();
+            let f32s = [ka, kb].iter().any(|k| matches!(k, TyK::Float(FloatKind::F32)));
+            let to = if f32s && narrow(ka, &a) && narrow(kb, &b) { F32 } else { FLOAT };
+            let (a, b) = (self.to_float(a, to), self.to_float(b, to));
+            return TExpr { span, ..self.arith(Op2::Div, a, b) };
+        }
+        let bits = matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr);
+        if bits && floaty {
+            let (sign, ..) = op_name(op);
+            self.err(
+                span,
+                format!("`{sign}` works only on ints, not on floats"),
+                format!("`{sign}` hanya untuk bilangan bulat, bukan float"),
+            );
+            return TExpr::error(span);
+        }
+        if let (TK::Int(x), TK::Int(y)) = (&a.kind, &b.kind) {
+            if self.t.open_lit(a.ty) && self.t.open_lit(b.ty) {
+                if let Some(v) = fold(op, *x, *y) {
+                    self.t.unify(a.ty, b.ty);
+                    return TExpr::new(TK::Int(v), a.ty, span);
+                }
+            }
+        }
+        let Some(machine) = machine_op(op) else { return TExpr::error(span) };
+        if matches!(op, BinOp::Shl | BinOp::Shr) {
+            return self.shift(machine, a, b, span);
+        }
+        match self.numeric_pair(a, b) {
+            Ok((a, b)) => TExpr { span, ..self.arith(machine, a, b) },
+            Err((a, b)) => {
+                let (x, y) = (self.show(a.ty), self.show(b.ty));
+                let (sign, ..) = op_name(op);
+                self.diag(
+                    Diag::error(
+                        span,
+                        format!("`{sign}` between `{x}` and `{y}`: neither type holds all values of the other"),
+                        format!("`{sign}` antara `{x}` dan `{y}`: tidak ada tipe yang memuat semua nilai tipe lainnya"),
+                    )
+                    .help(format!("convert one side, for example `{x}(...)`"), format!("ubah salah satu sisi, misalnya `{x}(...)`")),
+                );
+                TExpr::error(span)
+            }
+        }
+    }
+
+    fn to_float(&mut self, x: TExpr, to: Ty) -> TExpr {
+        if let TK::Int(v) = x.kind {
+            return TExpr::new(TK::Float(v as f64), to, x.span);
+        }
+        let ty = self.concrete(x.ty);
+        if ty == to { x } else { self.cast(TExpr { ty, ..x }, to) }
+    }
+
+    /// The result has the type of the left operand.
+    fn shift(&mut self, op: Op2, a: TExpr, b: TExpr, span: Span) -> TExpr {
+        if self.t.open_lit(b.ty) && b.is_literal_int() && !(self.t.open_lit(a.ty) && a.is_literal_int()) {
+            if let TK::Int(v) = b.kind {
+                if (0..=i8::MAX as i128).contains(&v) {
+                    let to = self.concrete(a.ty);
+                    let b = self.coerce(b, to, &Why::Value);
+                    return TExpr { span, ..self.arith(op, a, b) };
+                }
+            }
+        }
+        let (ta, tb) = (self.concrete(a.ty), self.concrete(b.ty));
+        let (a, b) = (TExpr { ty: ta, ..a }, TExpr { ty: tb, ..b });
+        if ta == tb {
+            return TExpr { span, ..self.arith(op, a, b) };
+        }
+        // Shift in 64 bits: every shift count is meaningful there.
+        let wide = if ta == self.t.int(IntKind::U64) { ta } else { INT };
+        let a = if ta == wide { a } else { self.cast(a, wide) };
+        let b = if tb == wide { b } else { self.cast(b, wide) };
+        let r = TExpr { span, ..self.arith(op, a, b) };
+        if ta == wide { r } else { self.cast(r, ta) }
+    }
+
+    fn power(&mut self, a: TExpr, b: TExpr, floaty: bool, span: Span) -> TExpr {
+        let negative = matches!(b.kind, TK::Int(v) if v < 0);
+        if floaty || negative {
+            let f32s = self.t.get(a.ty) == TyK::Float(FloatKind::F32) && !matches!(self.t.get(b.ty), TyK::Float(FloatKind::F64));
+            let (a, b) = (self.to_float(a, FLOAT), self.to_float(b, FLOAT));
+            let small = match b.kind {
+                TK::Float(2.0) => Some(2),
+                TK::Float(3.0) => Some(3),
+                _ => None,
+            };
+            let r = match small {
+                Some(n) => self.repeat_mul(a, n, span),
+                None => builtin(Builtin::Pow, vec![a, b], FLOAT, span),
+            };
+            return if f32s { self.cast(r, F32) } else { r };
+        }
+        if let (TK::Int(x), TK::Int(y)) = (&a.kind, &b.kind) {
+            if self.t.open_lit(a.ty) && self.t.open_lit(b.ty) {
+                if let Some(v) = fold(BinOp::Pow, *x, *y) {
+                    return TExpr::new(TK::Int(v), a.ty, span);
+                }
+            }
+        }
+        let ty = self.concrete(a.ty);
+        let a = TExpr { ty, ..a };
+        if let TK::Int(n @ 1..=4) = b.kind {
+            return self.repeat_mul(a, n, span);
+        }
+        let b = self.coerce(b, INT, &Why::Value);
+        // Square and multiply. The base is not squared once more after the last step, so that only
+        // results that are too large overflow.
+        let one = TExpr::new(TK::Int(1), ty, span);
+        let zero = int_lit(0, span);
+        let (s1, base) = self.temp("base", a);
+        let (s2, e) = self.temp("e", b);
+        let (s3, r) = self.temp("pow", one);
+        let st = |kind: TS| TStmt { kind, span };
+        let msg = str_lit("negative exponent in an int power", span);
+        let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)));
+        let check = st(TS::If(binary(Op2::Lt, e.clone(), zero.clone()), vec![bad], vec![]));
+        let odd = binary(Op2::Eq, binary(Op2::BitAnd, e.clone(), int_lit(1, span)), int_lit(1, span));
+        let mul = st(TS::OpAssign(r.clone(), Op2::Mul, base.clone()));
+        let half = st(TS::OpAssign(e.clone(), Op2::Shr, int_lit(1, span)));
+        let square = st(TS::OpAssign(base.clone(), Op2::Mul, base));
+        let more = binary(Op2::Gt, e.clone(), zero.clone());
+        let body = vec![st(TS::If(odd, vec![mul], vec![])), half, st(TS::If(more, vec![square], vec![]))];
+        let run = st(TS::Loop { cond: binary(Op2::Gt, e, zero), body, step: vec![] });
+        block(vec![s1, s2, check, s3, run], r)
+    }
+
+    fn repeat_mul(&mut self, a: TExpr, n: i128, span: Span) -> TExpr {
+        if n == 1 {
+            return a;
+        }
+        let (st, x) = if a.is_simple() { (vec![], a) } else {
+            let (st, x) = self.temp("x", a);
+            (vec![st], x)
+        };
+        let sq = TExpr { span, ..binary(Op2::Mul, x.clone(), x.clone()) };
+        let r = match n {
+            2 => sq,
+            3 => TExpr { span, ..binary(Op2::Mul, sq, x) },
+            _ => {
+                let (s2, q) = self.temp("q", sq);
+                block(vec![s2], TExpr { span, ..binary(Op2::Mul, q.clone(), q) })
+            }
+        };
+        block(st, r)
+    }
+
+    // --------------------------------------------------------- comparisons
+
+    fn special(&self, a: &Expr, op: CmpOp, b: &Expr) -> bool {
+        let none = |e: &Expr| matches!(e.kind, ExprKind::None);
+        match op {
+            CmpOp::Eq | CmpOp::Ne => none(a) || none(b),
+            CmpOp::Is | CmpOp::IsNot => none(a) || none(b) || self.names_type(b),
+            _ => false,
+        }
+    }
+
+    pub fn compare(&mut self, e: &'a Expr, a: &'a Expr, rest: &'a [(CmpOp, Expr)]) -> TExpr {
+        let span = e.span;
+        if let [(op, b)] = rest {
+            if self.special(a, *op, b) {
+                let c = self.cond(e);
+                self.cx().flow = c.yes.join(c.no);
+                return c.expr;
+            }
+            if matches!(op, CmpOp::In | CmpOp::NotIn) {
+                let x = self.value(a, None);
+                return self.membership(x, b, *op == CmpOp::NotIn, span);
+            }
+            let x = self.value(a, None);
+            // `level == Level.Low` and `level == Low` alike.
+            let hint = (!x.is_literal_int()).then_some(x.ty);
+            let y = self.value(b, hint);
+            return self.cmp_typed(*op, x, y, span);
+        }
+        // `a < b < c`: every operand is evaluated once, and `c` only if `a < b`.
+        let x = self.value(a, None);
+        let (st, mut left) = self.temp("c", x);
+        let mut tests: Vec<(TBlock, TExpr)> = vec![];
+        for (i, (op, b)) in rest.iter().enumerate() {
+            if matches!(op, CmpOp::In | CmpOp::NotIn) {
+                let t = self.membership(left.clone(), b, *op == CmpOp::NotIn, span);
+                tests.push((vec![], t));
+                if i + 1 < rest.len() {
+                    self.err(b.span, "`in` can only be the last comparison of a chain", "`in` hanya boleh menjadi perbandingan terakhir dalam rantai");
+                }
+                break;
+            }
+            let hint = Some(left.ty);
+            let y = self.value(b, hint);
+            if y.is_literal() {
+                tests.push((vec![], self.cmp_typed(*op, left, y.clone(), span)));
+                left = y;
+                continue;
+            }
+            let (st, r) = self.temp("c", y);
+            tests.push((vec![st], self.cmp_typed(*op, left, r.clone(), span)));
+            left = r;
+        }
+        let mut out: Option<TExpr> = None;
+        for (ss, t) in tests.into_iter().rev() {
+            let t = match out {
+                Some(o) => TExpr::new(TK::And(t.boxed(), o.boxed()), BOOL, span),
+                None => t,
+            };
+            out = Some(block(ss, t));
+        }
+        block(vec![st], out.unwrap_or(TExpr::error(span)))
+    }
+
+    /// Compares two values.
+    pub fn cmp_typed(&mut self, op: CmpOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
+        let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
+        let ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
+        let kb = if lb { TyK::Int(IntKind::I64) } else { self.kind(b.ty) };
+        if ka == TyK::Error || kb == TyK::Error {
+            return TExpr { ty: BOOL, ..TExpr::error(span) };
+        }
+        if matches!(op, CmpOp::Is | CmpOp::IsNot) {
+            return self.identity(a, b, op == CmpOp::IsNot, span);
+        }
+        let machine = match op {
+            CmpOp::Eq => Op2::Eq,
+            CmpOp::Ne => Op2::Ne,
+            CmpOp::Lt => Op2::Lt,
+            CmpOp::Le => Op2::Le,
+            CmpOp::Gt => Op2::Gt,
+            _ => Op2::Ge,
+        };
+        let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_));
+        if number(&ka) && number(&kb) {
+            // Comparing with a literal outside the range of a small type is still well defined.
+            let (a, b) = self.widen_for_literal(a, b);
+            return match self.numeric_pair(a, b) {
+                Ok((a, b)) => TExpr::new(TK::Binary(machine, a.boxed(), b.boxed()), BOOL, span),
+                Err((a, b)) => {
+                    let (x, y) = (self.show(a.ty), self.show(b.ty));
+                    self.diag(
+                        Diag::error(
+                            span,
+                            format!("cannot compare `{x}` with `{y}`: neither type holds all values of the other"),
+                            format!("tidak bisa membandingkan `{x}` dengan `{y}`: tidak ada tipe yang memuat semua nilai tipe lainnya"),
+                        )
+                        .help(format!("convert one side, for example `{x}(...)`"), format!("ubah salah satu sisi, misalnya `{x}(...)`")),
+                    );
+                    TExpr { ty: BOOL, ..TExpr::error(span) }
+                }
+            };
+        }
+        if ka == TyK::Bool && kb == TyK::Bool {
+            return TExpr::new(TK::Binary(machine, a.boxed(), b.boxed()), BOOL, span);
+        }
+        // An operator method that takes another type than its own.
+        let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
+        if let TyK::Nom(..) = ka {
+            let method = if equality { "__eq__" } else { "__lt__" };
+            if matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::Lt) && self.t.zonk(a.ty) != self.t.zonk(b.ty) {
+                if let Some((f, owner)) = self.find_method(a.ty, method, Some(1)) {
+                    let same = match &self.d.func(f).params()[0].ty {
+                        Some(te) => {
+                            let (te, module) = (te.clone(), self.d.func(f).module);
+                            let env = self.owner_generics(f, owner);
+                            let t = self.lower_type_in(&te, module, &env);
+                            self.is_class(t) || self.t.get(t) == self.t.get(a.ty)
+                        }
+                        None => false,
+                    };
+                    if !same {
+                        let r = self.method_call_typed(a, method, vec![b], span);
+                        let r = self.coerce(r, BOOL, &Why::Value);
+                        return if op == CmpOp::Ne { TExpr { span, ..not(r) } } else { r };
+                    }
+                }
+            }
+        }
+        let mark = self.t.mark();
+        let Some(common) = self.join_types(a.ty, b.ty) else {
+            self.t.rollback(mark);
+            let (x, y) = (self.show(a.ty), self.show(b.ty));
+            let mut d = Diag::error(
+                span,
+                format!("cannot compare `{x}` with `{y}`"),
+                format!("tidak bisa membandingkan `{x}` dengan `{y}`"),
+            );
+            if (ka == TyK::Str && number(&kb)) || (kb == TyK::Str && number(&ka)) {
+                d = d.help("convert one side with `str(...)` or `int(...)`", "ubah salah satu sisi dengan `str(...)` atau `int(...)`");
+            }
+            self.diag(d);
+            return TExpr { ty: BOOL, ..TExpr::error(span) };
+        };
+        let a = self.coerce(a, common, &Why::Value);
+        let b = self.coerce(b, common, &Why::Value);
+        if matches!(a.kind, TK::Error) || matches!(b.kind, TK::Error) {
+            return TExpr { ty: BOOL, ..TExpr::error(span) };
+        }
+        if equality {
+            self.need(Op::Eq, common, span);
+        } else {
+            self.need(Op::Lt, common, span);
+            if matches!(op, CmpOp::Le | CmpOp::Ge) {
+                self.need(Op::Eq, common, span);
+            }
+        }
+        if self.may_run_code(common, 0) {
+            self.after_call();
+        }
+        let c = match op {
+            CmpOp::Eq => Cmp::Eq,
+            CmpOp::Ne => Cmp::Ne,
+            CmpOp::Lt => Cmp::Lt,
+            CmpOp::Le => Cmp::Le,
+            CmpOp::Gt => Cmp::Gt,
+            _ => Cmp::Ge,
+        };
+        TExpr::new(TK::Cmp(c, a.boxed(), b.boxed()), BOOL, span)
+    }
+
+    /// `x: u8; x < 1000` compares as int.
+    fn widen_for_literal(&mut self, mut a: TExpr, mut b: TExpr) -> (TExpr, TExpr) {
+        for swap in [false, true] {
+            let (x, y) = if swap { (&mut b, &mut a) } else { (&mut a, &mut b) };
+            if let (TK::Int(v), true, TyK::Int(k)) = (&y.kind, self.t.open_lit(y.ty), self.t.get(x.ty)) {
+                if (*v < k.min() || *v > k.max()) && Self::int_fits(k, IntKind::I64) && k != IntKind::I64 {
+                    let old = std::mem::replace(x, TExpr::error(x.span));
+                    *x = self.cast(old, INT);
+                }
+            }
+        }
+        (a, b)
+    }
+
+    fn identity(&mut self, a: TExpr, b: TExpr, negated: bool, span: Span) -> TExpr {
+        let (x, y) = (self.show(a.ty), self.show(b.ty));
+        let common = self.join_types(a.ty, b.ty);
+        let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || self.is_class(c));
+        let (Some(c), true) = (common, reference) else {
+            self.diag(
+                Diag::error(
+                    span,
+                    format!("`is` compares the identity of two objects; it does not work between `{x}` and `{y}`"),
+                    format!("`is` membandingkan identitas dua objek; tidak bisa dipakai antara `{x}` dan `{y}`"),
+                )
+                .help("use `==` to compare values", "gunakan `==` untuk membandingkan nilai"),
+            );
+            return TExpr { ty: BOOL, ..TExpr::error(span) };
+        };
+        let a = self.coerce(a, c, &Why::Value);
+        let b = self.coerce(b, c, &Why::Value);
+        let e = builtin(Builtin::RefEq, vec![a, b], BOOL, span);
+        if negated { not(e) } else { e }
+    }
+
+    // ----------------------------------------------------------------- in
+
+    fn membership(&mut self, x: TExpr, b: &'a Expr, negated: bool, span: Span) -> TExpr {
+        let e = self.contains(x, b, span);
+        TExpr { span, ty: BOOL, ..if negated && !matches!(e.kind, TK::Error) { not(e) } else { e } }
+    }
+
+    fn contains(&mut self, x: TExpr, b: &'a Expr, span: Span) -> TExpr {
+        // `x in range(a, b)`
+        if let ExprKind::Call { callee, args } = &b.kind {
+            let is_range = matches!(&callee.kind, ExprKind::Name(n)
+                if matches!(self.resolve(n), Res::Entry(en) if en.builtin == Some(Bi::Range) && en.var.is_none()));
+            if is_range && (1..=3).contains(&args.len()) && args.iter().all(|a| a.name.is_none()) {
+                let x = self.coerce(x, INT, &Why::Value);
+                let (s0, x) = self.temp("x", x);
+                let mut ss = vec![s0];
+                let mut bounds = vec![];
+                for a in args {
+                    let v = self.expr_to(&a.value, INT, &Why::Value);
+                    let v = if v.is_literal() { v } else {
+                        let (st, r) = self.temp("b", v);
+                        ss.push(st);
+                        r
+                    };
+                    bounds.push(v);
+                }
+                let (lo, hi) = if bounds.len() == 1 { (int_lit(0, span), bounds[0].clone()) } else { (bounds[0].clone(), bounds[1].clone()) };
+                let Some(step) = bounds.get(2).cloned() else {
+                    return block(ss, and(binary(Op2::Le, lo, x.clone()), binary(Op2::Lt, x, hi)));
+                };
+                let up = and(binary(Op2::Le, lo.clone(), x.clone()), binary(Op2::Lt, x.clone(), hi.clone()));
+                let down = and(binary(Op2::Ge, lo.clone(), x.clone()), binary(Op2::Gt, x.clone(), hi));
+                let positive = binary(Op2::Gt, step.clone(), int_lit(0, span));
+                let within = TExpr::new(TK::Cond(positive.boxed(), up.boxed(), down.boxed()), BOOL, span);
+                let hits = binary(Op2::Eq, binary(Op2::Mod, binary(Op2::Sub, x, lo), step), int_lit(0, span));
+                return block(ss, and(within, hits));
+            }
+        }
+        // `x in ["a", "b"]`: no list is built.
+        if let ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) = &b.kind {
+            let literal = |e: &Expr| matches!(e.kind, ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_));
+            if (1..=8).contains(&items.len()) && (matches!(b.kind, ExprKind::Tuple(_)) || items.iter().all(literal)) {
+                let (st, x) = if x.is_literal() { (vec![], x) } else {
+                    let (st, r) = self.temp("x", x);
+                    (vec![st], r)
+                };
+                let mut out: Option<TExpr> = None;
+                for i in items {
+                    let y = self.value(i, Some(x.ty));
+                    let t = self.cmp_typed(CmpOp::Eq, x.clone(), y, span);
+                    out = Some(match out {
+                        Some(o) => or(o, t),
+                        None => t,
+                    });
+                }
+                return block(st, out.unwrap_or(boolean(false, span)));
+            }
+        }
+        let c = self.value(b, None);
+        match self.kind(c.ty) {
+            TyK::Error => TExpr::error(span),
+            TyK::Str => {
+                let x = self.coerce(x, STR, &Why::Value);
+                let (st, x) = self.hoist(x, "x");
+                let at = builtin(Builtin::StrFind, vec![c, x, int_lit(0, span)], INT, span);
+                block(st, binary(Op2::Ge, at, int_lit(0, span)))
+            }
+            TyK::Dict(k, _) => self.lookup_in(Builtin::DictHas, c, x, k, span),
+            TyK::Set(k) => self.lookup_in(Builtin::SetHas, c, x, k, span),
+            TyK::Tuple(ts) => {
+                let (st, x) = self.hoist(x, "x");
+                let (st2, c) = self.temp("t", c);
+                let mut out: Option<TExpr> = None;
+                for (i, t) in ts.iter().enumerate() {
+                    let y = TExpr::new(TK::TupleField(c.clone().boxed(), i as u32), *t, span);
+                    let t = self.cmp_typed(CmpOp::Eq, x.clone(), y, span);
+                    out = Some(match out {
+                        Some(o) => or(o, t),
+                        None => t,
+                    });
+                }
+                let mut ss = st;
+                ss.push(st2);
+                block(ss, out.unwrap_or(boolean(false, span)))
+            }
+            k => {
+                if self.find_method(c.ty, "__contains__", Some(1)).is_some() {
+                    let (st, x) = self.hoist(x, "x");
+                    let r = self.method_call_typed(c, "__contains__", vec![x], span);
+                    let r = self.coerce(r, BOOL, &Why::Value);
+                    return block(st, r);
+                }
+                if matches!(k, TyK::Var(_)) {
+                    self.unknown_type(&c);
+                    return TExpr::error(span);
+                }
+                let shown = self.show(c.ty);
+                let d = Diag::error(
+                    c.span,
+                    format!("`in` does not work on `{shown}`"),
+                    format!("`in` tidak bisa dipakai pada `{shown}`"),
+                );
+                let d = self.optional_help(d, &k);
+                self.diag(d);
+                TExpr::error(span)
+            }
+        }
+    }
+
+    /// The value goes into a variable if evaluating it later could be noticed.
+    pub fn hoist(&mut self, x: TExpr, name: &str) -> (TBlock, TExpr) {
+        if x.is_literal() {
+            return (vec![], x);
+        }
+        let (st, r) = self.temp(name, x);
+        (vec![st], r)
+    }
+
+    fn lookup_in(&mut self, op: Builtin, c: TExpr, x: TExpr, k: Ty, span: Span) -> TExpr {
+        let x = self.coerce(x, k, &Why::Value);
+        if matches!(x.kind, TK::Error) {
+            return x;
+        }
+        let (st, x) = self.hoist(x, "x");
+        block(st, builtin(op, vec![c, x], BOOL, span))
+    }
+}

@@ -1,0 +1,13 @@
+# Floats print like Python: shortest digits that read back as the same number.
+for x in [1.0, 0.1, 100.0, 1e15, 1e16, 1.5e16, 123456789012345680.0, 0.0001, 0.00001, 1.5e-7, 1e100, 1e-100, 5e-324, 1.7976931348623157e308]:
+    print(x, -x)
+print(0.1 + 0.2, 1 / 3, 2 / 3, 1e22, 1e21, 10 ** 2.0)
+print(-0.0, 0.0, 3.0 * 2)
+inf = 1.0 / 0.0
+print(inf, -inf, inf - inf, 1 / 0.0, 0 / 1)
+print(4.35, 2.675, 1.005, 9.95, 0.3, 2.5, 1e2)
+print(7.0 div 2.0, -7.5 div 2, -7.5 % 2, 7.5 % -2, 5.5 % 5)
+print(2 ** 0.5, 2.0 ** 3, 4 ** -0.5, 2.0 ** -1)
+print(float("1.25"), float("  -3e2 "), float("inf"), float("7"))
+print(1.5 < 2, 2 == 2.0, 0.1 + 0.2 == 0.3, 1e3 == 1000)
+print([1.0, 2.5], (1.0, 1e-9))

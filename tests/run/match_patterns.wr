@@ -1,0 +1,48 @@
+def kind(n: int) -> str:
+    match n:
+        case 0: return "zero"
+        case 1 | 2 | 3: return "small"
+        case -1: return "minus one"
+        case x if x < 0: return "negative " + x
+        case _: return "big"
+for n in [0, 2, -1, -9, 77]: print(kind(n))
+def word(s: str) -> int:
+    match s:
+        case "one": return 1
+        case "two": return 2
+    return -1
+print(word("one"), word("two"), word("three"))
+def point(p: (int, int)) -> str:
+    match p:
+        case (0, 0): return "origin"
+        case (x, 0): return "on x at " + x
+        case (0, y): return "on y at " + y
+        case (x, y): return f"at {x},{y}"
+print(point((0, 0)), point((3, 0)), point((0, 4)), point((1, 2)))
+def opt(x: int?) -> str:
+    match x:
+        case none: return "nothing"
+        case 7: return "seven"
+        case v: return "value " + (v + 1)
+print(opt(none), opt(7), opt(1))
+match true:
+    case true: print("T")
+    case false: print("F")
+class Animal: pass
+class Dog(Animal):
+    name: str
+class Cat(Animal): pass
+for a in [Dog("Rex"), Cat(), Animal()]:
+    match a:
+        case Dog(d): print("dog", d.name)
+        case Cat: print("cat")
+        case _: print("animal")
+n = 5
+match n { case 1 { print("one") } case 5 { print("five") } case _ { print("?") } }
+match 2.5:
+    case 2.5: print("float literal")
+match 100:
+    case 1: print("never printed, and no case is needed")
+match (1, "a", none if n == 5 else 3):
+    case (1, s, none): print("tuple with", s)
+    case _: print("no")

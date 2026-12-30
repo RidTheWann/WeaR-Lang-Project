@@ -1,0 +1,22 @@
+# The loop checks the current length before every step.
+xs = [1, 2, 3]
+for x in xs:
+    if x < 4: xs.append(x + 3)
+print(xs)
+ys = [1, 2, 3, 4, 5, 6]
+for y in ys:
+    if y % 2 == 0: ys.pop()
+print(ys)
+zs = [1, 2, 3]
+for z in zs:
+    zs.clear()
+print(zs)
+i = 0
+queue = ["a"]
+while i < len(queue):
+    s = queue[i]
+    if len(s) < 3:
+        queue.append(s + "l")
+        queue.append(s + "r")
+    i += 1
+print(queue)

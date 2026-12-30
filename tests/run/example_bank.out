@@ -1,0 +1,12 @@
+Ana -> Budi: 2,500.00
+Budi -> Citra: 3,200.00
+refused: Citra lacks 6,748.50 (missing 6748.50)
+failed: no account for Dewi
+failed: the amount of a transfer must be positive
+
+After the end of the month
+Savings  Ana      9,539.58
+Checking Budi      -404.00
+Account  Citra    3,250.50
+total            12,386.08
+Budi: [('deposit', 2500.0), ('withdraw', -3200.0), ('interest', -4.0)]

@@ -1,0 +1,4 @@
+print("before")
+def f(): raise KeyError("no such user")
+f()
+print("not reached")

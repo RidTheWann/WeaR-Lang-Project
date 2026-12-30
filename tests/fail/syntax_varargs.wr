@@ -1,0 +1,2 @@
+def f(*xs): pass  # error: parameters with `*` do not exist
+f()

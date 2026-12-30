@@ -1,0 +1,51 @@
+# value semantics of structs in every container
+struct P:
+    x: int = 0
+    tags: list[str] = []
+    def moved(self, d: int) -> P:
+        self.x += d
+        return self
+struct Seg:
+    a: P
+    b: P
+s = Seg(P(1), P(2))
+t = s
+t.a.x = 9
+print(s.a.x, t.a.x, s == t)
+xs = [P(1), P(2)]
+ys = xs.copy()
+ys[0].x = 5
+xs[1].x += 10
+for p in xs: p.x = 100
+print(xs, ys)
+d = {"p": P(1)}
+d["p"].x += 1
+q = d["p"]
+q.x = 50
+print(d, q.x)
+print(xs[0].moved(1).x, xs[0].x)
+class Holder:
+    p: P = P(7)
+    ps: list[P] = [P(1)]
+h = Holder()
+h.p.x += 1
+h.ps[0].x = 3
+k = Holder()
+print(h.p.x, h.ps, k.p.x, k.ps)
+tp = (P(1), 2)
+u = tp
+print(tp[0].x, u == tp)
+o: P? = P(4)
+if o is not none:
+    o.x = 6
+print(o)
+xs.append(xs[0])
+xs[0].x = -1
+print([p.x for p in xs])
+def mod(p: P) -> int:
+    p.x = 77
+    p.tags.append("shared")
+    return p.x
+print(mod(xs[1]), xs[1])
+xs[0], xs[1] = xs[1], xs[0]
+print([p.x for p in xs])

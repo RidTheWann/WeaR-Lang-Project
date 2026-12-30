@@ -1,0 +1,31 @@
+data: dict[str, list[dict[str, int]]] = {}
+data["a"] = [{"x": 1}]
+data["a"].append({"y": 2})
+data["a"][0]["x"] += 5
+print(data, data["a"][1]["y"])
+rows = [[0] * 3] * 2          # the same row twice, as in Python
+rows[0][1] = 7
+print(rows)
+rows2 = [[0] * 3 for _ in range(2)]
+rows2[0][1] = 7
+print(rows2)
+cube = [[[i + j + k for k in range(2)] for j in range(2)] for i in range(2)]
+cube[1][1][1] = 9
+print(cube, cube[1][0])
+sets = [{1}, {2, 3}]
+sets[0].add(4)
+print(sets)
+t = ([1], {"k": [2]})
+t[0].append(5)
+t[1]["k"].append(6)
+print(t)
+class Inventory:
+    slots: dict[str, int] = {}
+    log: list[(str, int)] = []
+    def add(self, item: str, n: int):
+        self.slots[item] = self.slots.get(item, 0) + n
+        self.log.append((item, n))
+inv = Inventory()
+inv.add("wood", 3)
+inv.add("wood", 2)
+print(inv.slots, inv.log)

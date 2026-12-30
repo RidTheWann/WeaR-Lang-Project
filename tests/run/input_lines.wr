@@ -1,0 +1,9 @@
+name = input("Name? ")
+print("Hello " + name)
+total = 0
+while true:
+    line = input()
+    if line == "": break
+    total += int(line)
+print(total)
+print("[" + input() + "]", "[" + input("again? ") + "]")

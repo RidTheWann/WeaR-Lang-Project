@@ -1,0 +1,35 @@
+d = {"b": 2, "a": 1}
+d["c"] = 3
+print(d, len(d), d["a"], "b" in d, "z" in d, "z" not in d)
+d["b"] = 20          # replacing keeps the position
+d["a"] += 5
+print(d)
+print(d.get("a"), d.get("zz"), d.get("zz", 0), d.get("a", 0))
+print(d.keys(), d.values(), d.items())
+print(d.pop("b"), d.pop("b"), d.pop("b", -1), d)
+d["b"] = 7           # comes back at the end
+print(d)
+print(d.setdefault("x", 1), d.setdefault("x", 2), d)
+del d["x"]
+print(d.remove("a"), d.remove("a"), d)
+d.update({"c": 30, "e": 5})
+print(d)
+e = d.copy()
+e["c"] = 0
+print(d["c"], e["c"], d == e, d == {"e": 5, "b": 7, "c": 30})
+for k in d: print(k, d[k])
+for k, v in d.items(): print(k, v, end=";")
+print()
+for v in d.values(): print(v, end=" ")
+print()
+for i, k in enumerate(d.keys()): print(i, k, end=" ")
+print()
+d.clear()
+print(d, d.is_empty(), {} == d)
+count: dict[int, list[str]] = {}
+for w in ["one", "two", "three", "four", "six"]:
+    if len(w) not in count: count[len(w)] = []
+    count[len(w)].append(w)
+print(count)
+print({(1, 2): "t", (0, 0): "o"}[(1, 2)], {1.5: "x"}[1.5], {true: 1, false: 0}[1 > 0])
+print({k: v * 2 for k, v in {"a": 1, "b": 2}.items()}, dict([(1, "x"), (2, "y")]))

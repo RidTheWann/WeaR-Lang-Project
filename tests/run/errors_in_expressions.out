@@ -1,0 +1,14 @@
+sum 3
+sum failed: three
+comp failed: three
+map failed: three
+cond 9
+and 2
+ctor 5
+ctor failed: negative balance
+unchanged {'a': 1}
+unchanged [1, 2]
+text
+0 1 2 stopped by three
+key raised
+list.index(x): x is not in the list

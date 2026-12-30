@@ -1,0 +1,44 @@
+# closures capturing loop variables, self, nested lambdas
+class Btn:
+    n: int = 0
+    cb: fn() -> int = () => 0
+    def setup(self):
+        me = self
+        self.cb = () => { me.n += 1; return me.n }
+b = Btn()
+b.setup()
+b.cb()
+print(b.cb(), b.n)
+b.cb = () => 0     # breaks the reference cycle b -> cb -> b
+fs: list[fn(int) -> fn(int) -> int] = []
+for i in range(3): fs.append(x => y => x * 10 + y + i)
+print([f(1)(2) for f in fs])
+def compose[A, B, C](f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C: return x => g(f(x))
+print(compose((x: int) => x + 1, (y: int) => "v" + y)(4))
+def fold[T, U](xs: list[T], init: U, f: fn(U, T) -> U) -> U:
+    acc = init
+    for x in xs: acc = f(acc, x)
+    return acc
+print(fold([1, 2, 3], "", (a, x) => a + x), fold(["a", "bb"], 0, (n, s) => n + len(s)))
+def counter() -> (fn() -> int, fn() -> none):
+    n = 0
+    def inc() -> int:
+        n += 1
+        return n
+    def reset(): n = 0
+    return inc, reset
+inc, reset = counter()
+inc(); inc()
+reset()
+print(inc())
+memo: dict[int, int] = {}
+def fib(n: int) -> int:
+    if n < 2: return n
+    if n in memo: return memo[n]
+    r = fib(n - 1) + fib(n - 2)
+    memo[n] = r
+    return r
+print(fib(70))
+print(sorted(["b", "A", "c"], key=s => s.lower()))
+ops = {"+": (a: int, b: int) => a + b, "-": (a: int, b: int) => a - b}
+print(ops["+"](1, 2), ops["-"](1, 2))

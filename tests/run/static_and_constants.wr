@@ -1,0 +1,24 @@
+class Color:
+    const MAX = 255
+    r: int
+    g: int
+    @static
+    def gray(v: int) -> Color: return Color(v, v)
+    @static
+    def limit() -> int: return Color.MAX
+    def inverted(self) -> Color: return Color(Color.MAX - self.r, self.MAX - self.g)
+c = Color.gray(100).inverted()
+print(c.r, c.g, Color.limit(), Color.MAX)
+struct Angle:
+    const FULL = 360.0
+    deg: float
+    @static
+    def right() -> Angle: return Angle(90)
+    def turn(self) -> float: return self.deg / Angle.FULL
+print(Angle.right().turn())
+enum Level:
+    Low
+    High
+    @static
+    def parse(s: str) -> Level: return Level.High if s == "high" else Level.Low
+print(Level.parse("high"), Level.parse("x"))

@@ -1,0 +1,35 @@
+for i in range(3): print(i, end=" ")
+for i in range(2, 5): print(i, end=" ")
+for i in range(10, 0, -3): print(i, end=" ")
+for i in range(0, 10, 4): print(i, end=" ")
+for i in range(5, 5): print("never")
+for i in range(3, 0): print("never")
+print()
+# Assigning to the variable does not change the iteration; the bounds are evaluated once.
+n = 3
+for i in range(n):
+    n = 10
+    print(i, end=" ")
+    i = 100
+print(n)
+for i in range(3):
+    for j in range(3):
+        if j == 2: break
+        if i == 1: continue
+        print(i, j, end=";")
+print()
+r = [i for i in range(-2, 3)]
+print(r, list(range(5, 0, -2)), 3 in range(5), 5 in range(5), 4 in range(0, 10, 3))
+for i in reversed(range(3)): print(i, end=" ")
+for x in reversed([1, 2]): print(x, end=" ")
+for c in reversed("ab"): print(c, end=" ")
+print()
+for i, x in enumerate(["a", "b"], 1): print(i, x, end=" ")
+for a, b in zip([1, 2, 3], "xy"): print(a, b, end=" ")
+for a, b, c in zip([1, 2], [3, 4], [5, 6]): print(a + b + c, end=" ")
+print()
+print(enumerate(["a", "b"]), zip([1, 2], ["x", "y"]), enumerate("z", 5))
+last = -1
+for last in range(4): pass
+for i in range(2, 0, -1): print(i, end=" ")
+print()

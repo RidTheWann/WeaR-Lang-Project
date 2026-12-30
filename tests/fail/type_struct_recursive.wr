@@ -1,0 +1,4 @@
+struct Node:
+    next: Node?           # error: `Node`
+    v: int
+print(Node(none, 1))

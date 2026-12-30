@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WeaR Playground</title>
+<meta name="description" content="Write and run WeaR programs in the browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f766e'/%3E%3Cpath d='M6 10l5 13 5-11 5 11 5-13' fill='none' stroke='white' stroke-width='3' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --panel: #f3f5f6; --line: #d9dee1; --text: #1b2326; --soft: #5a676d;
+  --accent: #0f766e; --on-accent: #ffffff; --hover: #e6eaec;
+  --error: #b42318; --warning: #8a5a00; --error-bg: #fdf0ee;
+  --keyword: #0f766e; --string: #9a4a00; --number: #7a3aa5; --comment: #6b777c; --builtin: #1f5fb0; --type: #a02c5a;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #14181a; --panel: #1c2225; --line: #30393d; --text: #e4e9ea; --soft: #9aa7ac;
+  --accent: #2dd4bf; --on-accent: #06302b; --hover: #283034;
+  --error: #ff8a7a; --warning: #e9b949; --error-bg: #33201d;
+  --keyword: #4fd1c0; --string: #eaa76a; --number: #c9a0ec; --comment: #87959a; --builtin: #83b8f5; --type: #f093b8;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+[hidden] { display: none !important; }
+button, select {
+  font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  height: 32px; padding: 0 10px; cursor: pointer; white-space: nowrap;
+}
+button:hover, select:hover { background: var(--hover); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+h1 { font-size: 16px; margin: 0 8px 0 0; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+h1 svg { width: 24px; height: 24px; flex: none; }
+h1 span { color: var(--soft); font-weight: 400; }
+.group { display: flex; }
+.group > * { border-radius: 0; margin-left: -1px; }
+.group > :first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.group > :last-child { border-radius: 0 6px 6px 0; }
+.group > [aria-pressed="true"] { background: var(--hover); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
+.space { flex: 1; }
+.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; min-width: 84px; }
+.primary:hover { background: var(--accent); filter: brightness(1.1); }
+.primary.stop { background: var(--error); color: var(--bg); }
+#examples { max-width: 220px; }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+section { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+section + section { border-left: 1px solid var(--line); }
+
+.editor { flex: 1; min-height: 0; display: flex; font: 13.5px/1.55 var(--mono); }
+.editor pre, .editor textarea { font: inherit; tab-size: 4; margin: 0; padding: 12px; letter-spacing: 0; }
+#gutter {
+  overflow: hidden; color: var(--comment); text-align: right; user-select: none; min-width: 48px;
+  border-right: 1px solid var(--line); padding-left: 8px; padding-right: 10px;
+}
+#gutter .bad { color: var(--error); font-weight: 700; }
+#gutter .warn { color: var(--warning); font-weight: 700; }
+.code { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.code pre { position: absolute; top: 0; left: 0; min-width: 100%; white-space: pre; pointer-events: none; }
+#marks { color: transparent; }
+#marks .error, #marks .warning {
+  text-decoration: underline wavy var(--error) 1.2px; text-underline-offset: 3px; text-decoration-skip-ink: none;
+}
+#marks .warning { text-decoration-color: var(--warning); }
+#source {
+  position: absolute; inset: 0; width: 100%; height: 100%; resize: none; border: 0; outline: 0; overflow: auto;
+  background: transparent; color: transparent; caret-color: var(--text); white-space: pre;
+}
+#source::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); color: transparent; }
+.editor:focus-within #gutter { border-right-color: var(--accent); }
+.k { color: var(--keyword); font-weight: 600; } .s { color: var(--string); } .n { color: var(--number); }
+.c { color: var(--comment); font-style: italic; } .b { color: var(--builtin); } .t { color: var(--type); }
+
+#problems {
+  border-top: 1px solid var(--line); background: var(--panel); max-height: 34%; overflow: auto;
+  margin: 0; padding: 4px 0; list-style: none; font-size: 13px;
+}
+#problems button {
+  display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; width: 100%; height: auto; padding: 6px 12px;
+  border: 0; border-radius: 0; background: none; text-align: left; white-space: normal;
+}
+#problems button:hover { background: var(--hover); }
+#problems .where { color: var(--error); font-weight: 600; font-variant-numeric: tabular-nums; }
+#problems .warning .where { color: var(--warning); }
+#problems .help { grid-column: 2; color: var(--soft); }
+
+.tabs { display: flex; align-items: center; background: var(--panel); border-bottom: 1px solid var(--line); padding: 0 8px; min-height: 40px; }
+.tabs button { border: 0; background: none; border-radius: 0; height: 40px; color: var(--soft); border-bottom: 2px solid transparent; }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected="true"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+#status { margin-left: auto; color: var(--soft); font-size: 13px; padding: 0 6px; text-align: right; }
+.view { flex: 1; min-height: 0; overflow: auto; }
+#output, #js { margin: 0; padding: 12px; font: 13.5px/1.55 var(--mono); }
+#output { white-space: pre-wrap; overflow-wrap: anywhere; }
+#js { white-space: pre; tab-size: 2; }
+#output .err { color: var(--error); }
+#output .note { color: var(--soft); font-family: system-ui, sans-serif; }
+#input-view { display: flex; flex-direction: column; padding: 12px; gap: 8px; }
+#input-view label { color: var(--soft); }
+#stdin {
+  flex: 1; min-height: 120px; resize: none; padding: 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--text); font: 13.5px/1.55 var(--mono);
+}
+#page-view { padding: 0; overflow: hidden; }
+#page-view iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+#toast {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text); color: var(--bg);
+  padding: 8px 14px; border-radius: 6px; max-width: calc(100vw - 32px);
+}
+.pane-switch { display: none; }
+
+@media (max-width: 760px) {
+  header { gap: 6px; padding: 8px; }
+  h1 span, .space { display: none; }
+  h1 { margin-right: auto; }
+  #run { order: -1; } h1 { order: -2; }
+  main { grid-template-columns: minmax(0, 1fr); }
+  main > section { display: none; }
+  main[data-pane="code"] > .left, main[data-pane="result"] > .right { display: flex; }
+  section + section { border-left: 0; }
+  .pane-switch { display: flex; border-bottom: 1px solid var(--line); }
+  .pane-switch button { flex: 1; border: 0; border-radius: 0; height: 40px; border-bottom: 2px solid transparent; color: var(--soft); }
+  .pane-switch button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+  /* Smaller text would make iOS zoom in when the field gets the focus. */
+  .editor, #stdin { font-size: 16px; }
+  #examples { max-width: 150px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background .12s; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#0f766e"/><path d="M6 10l5 13 5-11 5 11 5-13" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg>
+    WeaR <span>playground</span>
+  </h1>
+  <select id="examples" data-label="examples"></select>
+  <div class="group" id="translate" role="group" data-label="translate">
+    <button type="button" data-dialect="en" aria-pressed="false">English</button>
+    <button type="button" data-dialect="id" aria-pressed="false">Indonesia</button>
+    <select id="more-dialects" data-label="more"></select>
+  </div>
+  <button type="button" id="format" data-text="format"></button>
+  <button type="button" id="share" data-text="share"></button>
+  <span class="space"></span>
+  <button type="button" id="language"></button>
+  <button type="button" id="theme"></button>
+  <button type="button" id="run" class="primary" disabled></button>
+</header>
+<div class="pane-switch" role="tablist">
+  <button type="button" role="tab" data-pane="code" aria-selected="true" data-text="code"></button>
+  <button type="button" role="tab" data-pane="result" aria-selected="false" data-text="result"></button>
+</div>
+<main data-pane="code">
+  <section class="left">
+    <div class="editor">
+      <pre id="gutter" aria-hidden="true">1</pre>
+      <div class="code">
+        <pre id="highlight" aria-hidden="true"></pre>
+        <pre id="marks" aria-hidden="true"></pre>
+        <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off" data-label="editor"></textarea>
+      </div>
+    </div>
+    <ul id="problems" hidden aria-live="polite"></ul>
+  </section>
+  <section class="right">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-view="output-view" aria-selected="true" data-text="output"></button>
+      <button type="button" role="tab" data-view="page-view" aria-selected="false" data-text="page" hidden></button>
+      <button type="button" role="tab" data-view="js-view" aria-selected="false" data-text="js"></button>
+      <button type="button" role="tab" data-view="input-view" aria-selected="false" data-text="input"></button>
+      <span id="status" role="status"></span>
+    </div>
+    <div class="view" id="output-view"><pre id="output"></pre></div>
+    <div class="view" id="page-view" hidden></div>
+    <div class="view" id="js-view" hidden><pre id="js" tabindex="0"></pre></div>
+    <div class="view" id="input-view" hidden>
+      <label for="stdin" data-text="inputHint"></label>
+      <textarea id="stdin" spellcheck="false"></textarea>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status" hidden></div>
+<noscript>This page needs JavaScript. / Halaman ini membutuhkan JavaScript.</noscript>
+
+<!-- The compiler runs in a worker, so that a slow compilation never blocks the page. -->
+<script type="text/plain" id="compiler-worker">
+let instance = null;
+const encoder = new TextEncoder(), decoder = new TextDecoder();
+const read = (ptr) => {
+  const { memory, dealloc } = instance.exports;
+  const size = new DataView(memory.buffer).getUint32(ptr, true);
+  const text = decoder.decode(new Uint8Array(memory.buffer, ptr + 4, size));
+  dealloc(ptr, size + 4);
+  return JSON.parse(text);
+};
+const call = (name, text, argument) => {
+  const { memory, alloc, dealloc } = instance.exports;
+  const bytes = encoder.encode(text);
+  const ptr = alloc(bytes.length);
+  new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
+  const result = instance.exports[name](ptr, bytes.length, argument);
+  dealloc(ptr, bytes.length);
+  return read(result);
+};
+onmessage = async ({ data }) => {
+  try {
+    if (data.module) {
+      instance = await WebAssembly.instantiate(data.module, {});
+      postMessage({ id: data.id, value: { version: read(instance.exports.version()), dialects: read(instance.exports.dialects()) } });
+      return;
+    }
+    postMessage({ id: data.id, value: call(data.name, data.text, data.argument) });
+  } catch (error) {
+    let message = String(error);
+    try { message = read(instance.exports.last_panic()) || message; } catch {}
+    postMessage({ id: data.id, crash: message });
+  }
+};
+</script>
+
+<!-- Runs inside a sandboxed frame without access to this site. Console programs get their own worker
+     there; programs that draw or use the page run in the frame itself. -->
+<script type="text/plain" id="runner">
+const LIMIT = 4e6;
+const post = (message) => parent.postMessage({ wear: RUN_ID, ...message }, "*");
+const workerSource = (code, stdin) => `
+const LIMIT = ${LIMIT};
+let queue = [], size = 0, timer = 0;
+const flush = () => { clearTimeout(timer); timer = 0; if (queue.length) { postMessage({ out: queue }); queue = []; } };
+let last = Date.now(), early = 100;
+const emit = (error, text) => {
+  if (size > LIMIT) return;
+  size += text.length;
+  if (size > LIMIT) { queue.push([0, text]); flush(); postMessage({ truncated: true }); return; }
+  const tail = queue[queue.length - 1];
+  if (tail && tail[0] === error) tail[1] += text; else queue.push([error, text]);
+  // A program that never pauses gives timers no chance to run.
+  if (early > 0 || Date.now() - last > 60) { early--; last = Date.now(); flush(); } else if (!timer) timer = setTimeout(flush, 30);
+};
+const show = (args) => args.map((a) => typeof a === "string" ? a : String(a)).join(" ");
+console.log = console.info = console.debug = (...a) => emit(0, show(a) + "\\n");
+console.error = console.warn = (...a) => emit(1, show(a) + "\\n");
+const lines = ${JSON.stringify(stdin)};
+// Hooks of the runtime (runtime/js/wear_rt.js). The input is echoed like in a terminal.
+let status = 0;
+globalThis.__wear_write = (fd, text) => emit(fd === 2 ? 1 : 0, text);
+globalThis.__wear_read = () => {
+  const line = lines.length ? lines.shift() : null;
+  emit(0, (line ?? "") + "\\n");
+  return line;
+};
+globalThis.__wear_exit = (code) => { status = code; };
+(async () => {
+  const url = URL.createObjectURL(new Blob([${JSON.stringify(code)}], { type: "text/javascript" }));
+  try {
+    await import(url);
+    flush();
+    postMessage({ done: status });
+  } catch (error) {
+    emit(1, (error && error.stack ? error.stack.replaceAll(url, "main.js") : String(error)) + "\\n");
+    flush();
+    postMessage({ done: 1 });
+  }
+})();
+`;
+addEventListener("message", ({ data }) => {
+  if (data.kind === "worker") {
+    // A classic worker: Chromium does not start module workers from blob URLs in a sandboxed frame.
+    const worker = new Worker(URL.createObjectURL(new Blob([workerSource(data.code, data.stdin)], { type: "text/javascript" })));
+    worker.onmessage = (event) => post(event.data);
+    worker.onerror = (event) => { event.preventDefault(); post({ out: [[1, (event.message || "worker error") + "\n"]], done: 1 }); };
+  }
+}, { once: true });
+post({ ready: true });
+</script>
+
+<script src="examples.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(key) { try { return localStorage.getItem("wear-playground-" + key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem("wear-playground-" + key, value); } catch {} },
+};
+
+// ---------------------------------------------------------------- texts
+const TEXT = {
+  en: {
+    examples: "Examples", translate: "Rewrite keywords in", more: "Other languages", moreItem: "More…", format: "Format",
+    share: "Share", run: "Run", stop: "Stop", code: "Code", result: "Result", output: "Output", page: "Page",
+    js: "Generated JS", input: "Input", editor: "Program", inputHint: "Lines for input(), one per line:",
+    english: "English", indonesian: "Bahasa Indonesia", dark: "Dark", light: "Light",
+    loading: "Loading the compiler…", ready: "Ready", compiling: "Compiling…", running: "Running…",
+    finished: (ms) => `Finished in ${ms} ms`, exited: (code) => `Exit status ${code}`, stopped: "Stopped",
+    failed: (n) => n === 1 ? "1 error" : `${n} errors`,
+    timeout: (s) => `Stopped after ${s} seconds.`, truncated: "The output is too long; the rest is not shown.",
+    copied: "Link copied", linkInBar: "The link is in the address bar", line: (l) => `Line ${l}`,
+    noCompiler: "The compiler could not be loaded. Serve this folder over HTTP and reload the page.",
+    crash: "The compiler crashed. Please report this program:", slow: "The compiler took too long and was restarted.",
+    welcome: "Press Run or Ctrl+Enter.", formatFailed: "Fix the errors first, then format.",
+    switchTo: "Ganti ke Bahasa Indonesia", replaced: "Example loaded; undo with Ctrl+Z",
+  },
+  id: {
+    examples: "Contoh", translate: "Tulis ulang kata kunci dalam", more: "Bahasa lain", moreItem: "Lainnya…", format: "Rapikan",
+    share: "Bagikan", run: "Jalankan", stop: "Hentikan", code: "Kode", result: "Hasil", output: "Keluaran", page: "Halaman",
+    js: "Hasil JS", input: "Masukan", editor: "Program", inputHint: "Baris untuk masukan(), satu per baris:",
+    english: "English", indonesian: "Bahasa Indonesia", dark: "Gelap", light: "Terang",
+    loading: "Memuat kompiler…", ready: "Siap", compiling: "Mengompilasi…", running: "Berjalan…",
+    finished: (ms) => `Selesai dalam ${ms} ms`, exited: (code) => `Status keluar ${code}`, stopped: "Dihentikan",
+    failed: (n) => `${n} galat`,
+    timeout: (s) => `Dihentikan setelah ${s} detik.`, truncated: "Keluaran terlalu panjang; sisanya tidak ditampilkan.",
+    copied: "Tautan disalin", linkInBar: "Tautan ada di bilah alamat", line: (l) => `Baris ${l}`,
+    noCompiler: "Kompiler tidak bisa dimuat. Sajikan folder ini lewat HTTP lalu muat ulang halaman.",
+    crash: "Kompiler mengalami galat. Mohon laporkan program ini:", slow: "Kompiler terlalu lama dan dimulai ulang.",
+    welcome: "Tekan Jalankan atau Ctrl+Enter.", formatFailed: "Perbaiki galatnya dulu, lalu rapikan.",
+    switchTo: "Switch to English", replaced: "Contoh dimuat; batalkan dengan Ctrl+Z",
+  },
+};
+let lang = store.get("language") ?? (navigator.language?.startsWith("id") ? "id" : "en");
+const t = (key, ...args) => { const text = TEXT[lang][key]; return typeof text === "function" ? text(...args) : text; };
+
+function applyLanguage() {
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll("[data-text]")) el.textContent = t(el.dataset.text);
+  for (const el of document.querySelectorAll("[data-label]")) { el.setAttribute("aria-label", t(el.dataset.label)); el.title = t(el.dataset.label); }
+  $("source").removeAttribute("title");
+  $("language").textContent = lang === "id" ? "EN" : "ID";
+  $("language").title = t("switchTo");
+  $("language").setAttribute("aria-label", t("switchTo"));
+  $("run").textContent = t(running ? "stop" : "run");
+  applyTheme();
+  fillExamples();
+  fillDialects();
+}
+
+// ---------------------------------------------------------------- theme
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const theme = store.get("theme") ?? (systemDark.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = theme;
+  const other = theme === "dark" ? "light" : "dark";
+  $("theme").textContent = t(other);
+}
+systemDark.addEventListener("change", applyTheme);
+$("theme").onclick = () => {
+  store.set("theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  applyTheme();
+};
+
+// ---------------------------------------------------------------- compiler
+const COMPILE_LIMIT = 20000;
+let compiler = null, wasmModule = null, dialects = [], nextId = 1;
+const waiting = new Map();
+
+function startCompiler() {
+  compiler?.terminate();
+  for (const { reject } of waiting.values()) reject(new Error("restarted"));
+  waiting.clear();
+  compiler = new Worker(URL.createObjectURL(new Blob([$("compiler-worker").textContent], { type: "text/javascript" })));
+  compiler.onmessage = ({ data }) => {
+    const entry = waiting.get(data.id);
+    if (!entry) return;
+    waiting.delete(data.id);
+    clearTimeout(entry.timer);
+    if (data.crash) {
+      startCompiler();
+      entry.reject(Object.assign(new Error(data.crash), { crash: true }));
+    } else entry.resolve(data.value);
+  };
+  return ask({ module: wasmModule });
+}
+function ask(message) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      startCompiler();
+      reject(Object.assign(new Error(t("slow")), { slow: true }));
+    }, COMPILE_LIMIT);
+    waiting.set(id, { resolve, reject, timer });
+    compiler.postMessage({ id, ...message });
+  });
+}
+const flags = () => lang === "id" ? 1 : 0;
+const compile = (text) => ask({ name: "compile", text, argument: flags() });
+
+// ---------------------------------------------------------------- editor
+const source = $("source");
+let marks = [];
+const TYPES = new Set(("int float bool str list dict set i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 byte ptr jsval void " +
+  "string teks bulat desimal logika daftar kamus himpunan").split(" "));
+const BUILTINS = ("print cetak eprint input len str repr abs min max sum round floor ceil pow divmod sorted reversed range " +
+  "enumerate zip map filter any all ord chr hex bin hash type args exit panic read_file write_file append_file file_exists super").split(" ");
+const TOKEN = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|((?:[rfRF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?))|((?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?))|(\.?[\p{L}_][\p{L}\p{N}_]*)/gu;
+/** Coloured words: English, plus Indonesian or the dialect that a `#lang es` line selects. */
+const wordCache = new Map();
+function wordsFor(text) {
+  const name = /^\s*(?:#|\/\/)\s*(?:lang|language|bahasa)\s*[:\s]\s*([\p{L}-]+)/iu.exec(text)?.[1].toLowerCase();
+  const extra = dialects.find((d) => name && [d.code, d.name.toLowerCase(), d.native.toLowerCase()].includes(name));
+  const code = extra?.code ?? "id";
+  if (!wordCache.has(code)) {
+    const words = { keywords: new Set(), builtins: new Set(BUILTINS) };
+    for (const d of dialects.filter((d) => d.code === "en" || d.code === code)) {
+      d.keywords.forEach((w) => words.keywords.add(w));
+      d.library.forEach((w) => words.builtins.add(w));
+    }
+    if (dialects.length === 0) return words;
+    wordCache.set(code, words);
+  }
+  return wordCache.get(code);
+}
+const escapeHtml = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+
+function highlight(text) {
+  let html = "", at = 0;
+  const { keywords, builtins } = wordsFor(text);
+  const add = (cls, s) => { html += cls ? `<span class="${cls}">${escapeHtml(s)}</span>` : escapeHtml(s); };
+  for (const m of text.matchAll(TOKEN)) {
+    if (m.index > at) add("", text.slice(at, m.index));
+    at = m.index + m[0].length;
+    const word = m[4];
+    if (m[1]) add("c", m[0]);
+    else if (m[2]) add("s", m[0]);
+    else if (m[3]) add("n", m[0]);
+    else if (word[0] === ".") add("", word);
+    else if (TYPES.has(word)) add("t", word);
+    else if (builtins.has(word)) add("b", word);
+    else if (keywords.has(word)) add("k", word);
+    else if (/^\p{Lu}\p{L}*\p{Ll}/u.test(word)) add("t", word);
+    else add("", word);
+  }
+  add("", text.slice(at));
+  return html + "\n";
+}
+
+/** Offset of a 1-based line and a 1-based column that counts characters, not UTF-16 units. */
+function offsetOf(text, line, col) {
+  let at = 0;
+  for (let i = 1; i < line; i++) {
+    const next = text.indexOf("\n", at);
+    if (next < 0) return text.length;
+    at = next + 1;
+  }
+  for (let i = 1; i < col && at < text.length && text[at] !== "\n"; i++) at += text.codePointAt(at) > 0xffff ? 2 : 1;
+  return at;
+}
+
+function drawMarks() {
+  const text = source.value;
+  let html = "", at = 0;
+  const ranges = marks.map((d) => {
+    const lo = offsetOf(text, d.line, d.col);
+    let hi = Math.max(offsetOf(text, d.endLine, d.endCol), lo + 1);
+    const end = text.indexOf("\n", lo);
+    if (end >= 0 && hi > end) hi = Math.max(end, lo + 1);
+    return [lo, hi, d.severity];
+  }).sort((a, b) => a[0] - b[0]);
+  for (const [lo, hi, severity] of ranges) {
+    if (lo < at) continue;
+    // A mark on the line end has nothing to underline; show it on a space.
+    const piece = text.slice(lo, hi).replace(/^\n?$/, " ");
+    html += escapeHtml(text.slice(at, lo)) + `<span class="${severity}">${escapeHtml(piece)}</span>`;
+    at = text[lo] === "\n" ? lo : Math.min(hi, text.length);
+  }
+  $("marks").innerHTML = html + escapeHtml(text.slice(at)) + "\n";
+  const bad = new Map();
+  for (const d of marks) if (bad.get(d.line) !== "bad") bad.set(d.line, d.severity === "error" ? "bad" : "warn");
+  const lines = text.split("\n").length;
+  $("gutter").innerHTML = Array.from({ length: lines }, (_, i) =>
+    bad.has(i + 1) ? `<span class="${bad.get(i + 1)}">${i + 1}</span>` : i + 1).join("\n") + "\n";
+}
+
+function redraw() {
+  $("highlight").innerHTML = highlight(source.value);
+  drawMarks();
+  syncScroll();
+}
+function syncScroll() {
+  const move = `translate(${-source.scrollLeft}px, ${-source.scrollTop}px)`;
+  $("highlight").style.transform = $("marks").style.transform = move;
+  $("gutter").scrollTop = source.scrollTop;
+}
+source.addEventListener("scroll", syncScroll, { passive: true });
+
+/** Replaces the selection so that the browser's undo still works. */
+function insert(text) {
+  source.focus();
+  if (!document.execCommand("insertText", false, text)) {
+    source.setRangeText(text, source.selectionStart, source.selectionEnd, "end");
+    source.dispatchEvent(new Event("input"));
+  }
+}
+function setText(text) {
+  if (text === source.value) return;
+  const { scrollTop } = source, caret = Math.min(source.selectionStart, text.length);
+  source.select();
+  if (text) insert(text); else document.execCommand("delete");
+  source.setSelectionRange(caret, caret);
+  source.scrollTop = scrollTop;
+}
+
+let leaveWithTab = false;
+source.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); return; }
+  if (e.key === "Escape") { leaveWithTab = true; return; }
+  if (e.key === "Tab" && !leaveWithTab && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    const { value, selectionStart: lo, selectionEnd: hi } = source;
+    const start = value.lastIndexOf("\n", lo - 1) + 1;
+    if (!e.shiftKey && !value.slice(lo, hi).includes("\n")) {
+      insert(" ".repeat(4 - [...value.slice(start, lo)].length % 4));
+      return;
+    }
+    const block = value.slice(start, hi);
+    const changed = e.shiftKey ? block.replace(/^( {1,4}|\t)/gm, "") : block.replace(/^(?=[^\n])/gm, "    ");
+    if (changed === block) return;
+    source.setSelectionRange(start, hi);
+    insert(changed);
+    if (lo !== hi) source.setSelectionRange(start, start + changed.length);
+  } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    const { value, selectionStart: lo } = source;
+    const line = value.slice(value.lastIndexOf("\n", lo - 1) + 1, lo);
+    const deeper = /[:{(\[]\s*(#.*|\/\/.*)?$/.test(line) ? "    " : "";
+    insert("\n" + line.match(/^[ \t]*/)[0] + deeper);
+  }
+  leaveWithTab = false;
+});
+let checkTimer = 0;
+source.addEventListener("input", () => {
+  marks = [];
+  redraw();
+  store.set("code", source.value);
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(check, 350);
+});
+
+let checks = 0;
+/** Compiles in the background to show problems while typing. */
+async function check() {
+  if (!compiler) return;
+  const number = ++checks, text = source.value;
+  try {
+    const result = await compile(text);
+    if (number !== checks || text !== source.value) return;
+    showProblems(result);
+    if (result.ok) $("js").textContent = result.js;
+  } catch (error) {
+    if (error.crash) console.warn(error.message);
+  }
+}
+
+function showProblems(result) {
+  marks = result.diagnostics.filter((d) => !d.file);
+  drawMarks();
+  const list = $("problems");
+  list.replaceChildren(...result.diagnostics.map((d) => {
+    const item = document.createElement("li"), button = document.createElement("button");
+    item.className = d.severity;
+    button.type = "button";
+    const part = (cls, text) => { const s = document.createElement("span"); s.className = cls; s.textContent = text; button.append(s); };
+    part("where", t("line", d.line));
+    part("message", d.message);
+    if (d.help) part("help", d.help);
+    button.onclick = () => {
+      const at = offsetOf(source.value, d.line, d.col);
+      source.focus();
+      source.setSelectionRange(at, Math.max(at, offsetOf(source.value, d.endLine, d.endCol)));
+      const lineHeight = parseFloat(getComputedStyle(source).lineHeight);
+      source.scrollTop = Math.max(0, (d.line - 6) * lineHeight);
+    };
+    item.append(button);
+    return item;
+  }));
+  list.hidden = result.diagnostics.length === 0;
+}
+
+// ---------------------------------------------------------------- running
+const RUN_LIMIT = 30;
+let running = null, runId = 0;
+const output = $("output");
+
+function print(cls, text) {
+  const view = $("output-view");
+  const follow = view.scrollTop + view.clientHeight > view.scrollHeight - 40;
+  const last = output.lastElementChild;
+  if (last && last.className === cls) last.append(text);
+  else { const s = document.createElement("span"); s.className = cls; s.textContent = text; output.append(s); }
+  if (follow) view.scrollTop = view.scrollHeight;
+}
+/** A line of the page itself, never glued to unfinished program output. */
+function note(text, cls = "note") {
+  if (output.textContent && !output.textContent.endsWith("\n")) print("", "\n");
+  print(cls, text + "\n");
+}
+const status = (text) => { $("status").textContent = text; };
+
+function finish(text) {
+  if (!running) return;
+  clearTimeout(running.timer);
+  if (!running.page) running.frame.remove();
+  running = null;
+  $("run").textContent = t("run");
+  $("run").classList.remove("stop");
+  status(text);
+}
+
+function stopRun(text) {
+  running?.frame.remove();
+  finish(text);
+}
+
+async function run() {
+  if (running) { stopRun(t("stopped")); return; }
+  if (!compiler) return;
+  clearTimeout(checkTimer);
+  checks++;
+  output.textContent = "";
+  $("page-view").replaceChildren();
+  showView("output-view");
+  showPane("result");
+  status(t("compiling"));
+  let result;
+  try {
+    result = await compile(source.value);
+  } catch (error) {
+    status("");
+    if (error.slow) note(t("slow"), "err");
+    else if (error.crash) note(`${t("crash")}\n${error.message}`, "err");
+    return;
+  }
+  showProblems(result);
+  if (!result.ok) {
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    for (const d of errors) note(`${d.file ?? "main.wr"}:${d.line}:${d.col}: ${d.message}`, "err");
+    status(t("failed", errors.length));
+    return;
+  }
+  $("js").textContent = result.js;
+  const id = ++runId;
+  const page = result.modules.some((m) => m === "game" || m === "web");
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.title = t("page");
+  document.querySelector('[data-view="page-view"]').hidden = !page;
+  if (page) {
+    frame.srcdoc = pageDocument(result.js, id);
+    $("page-view").append(frame);
+    showView("page-view");
+  } else {
+    frame.hidden = true;
+    frame.srcdoc = `<script>const RUN_ID = ${id};${$("runner").textContent}<\/script>`;
+    document.body.append(frame);
+  }
+  const started = performance.now();
+  running = { frame, page, id, started, code: result.js };
+  if (!page) {
+    running.timer = setTimeout(() => {
+      note(t("timeout", RUN_LIMIT), "err");
+      stopRun(t("stopped"));
+    }, RUN_LIMIT * 1000);
+  }
+  $("run").textContent = t("stop");
+  $("run").classList.add("stop");
+  status(t("running"));
+}
+
+/** Programs that use the page itself. Their console output is passed on as well. */
+function pageDocument(code, id) {
+  const script = `
+    const post = (m) => parent.postMessage({ wear: ${id}, ...m }, "*");
+    const show = (a) => a.map(String).join(" ") + "\\n";
+    globalThis.__wear_write = (fd, text) => post({ out: [[fd === 2 ? 1 : 0, text]] });
+    globalThis.__wear_exit = (code) => { if (code !== 0) post({ out: [[1, "exit status " + code + "\\n"]] }); };
+    console.log = console.info = (...a) => post({ out: [[0, show(a)]] });
+    console.error = console.warn = (...a) => post({ out: [[1, show(a)]] });
+    // The sandbox has no storage; programs get one that lasts as long as the page.
+    const kept = new Map();
+    Object.defineProperty(globalThis, "localStorage", { value: {
+      getItem: (k) => kept.get(String(k)) ?? null, setItem: (k, v) => { kept.set(String(k), String(v)); },
+      removeItem: (k) => { kept.delete(String(k)); }, clear: () => kept.clear() } });
+    addEventListener("error", (e) => post({ out: [[1, (e.message || "error") + "\\n"]] }));
+    addEventListener("unhandledrejection", (e) => post({ out: [[1, String(e.reason) + "\\n"]] }));`;
+  // Keeps the HTML parser from seeing the end of the script, or a comment, inside string literals.
+  const safe = code.replace(/<(\/script)/gi, "\\x3C$1").replace(/<(!--)/g, "\\x3C$1");
+  return `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#fff;color:#111;font:16px system-ui}` +
+    `</style><body><script>${script}<\/script><script type="module">${safe}<\/script></body>`;
+}
+
+addEventListener("message", ({ data, source: from }) => {
+  if (!running || data?.wear !== running.id || from !== running.frame.contentWindow) return;
+  if (data.ready) {
+    const text = $("stdin").value.replace(/\r/g, "");
+    const lines = text === "" ? [] : text.replace(/\n$/, "").split("\n");
+    from.postMessage({ kind: "worker", code: running.code, stdin: lines }, "*");
+    return;
+  }
+  for (const [error, text] of data.out ?? []) print(error ? "err" : "", text);
+  if (data.truncated) note(t("truncated"));
+  if (data.done !== undefined) {
+    const ms = Math.round(performance.now() - running.started);
+    finish(data.done === 0 ? t("finished", ms) : t("exited", data.done));
+  }
+});
+$("run").onclick = run;
+addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && e.target !== source) { e.preventDefault(); run(); }
+});
+
+// ---------------------------------------------------------------- views
+function showView(id) {
+  for (const tab of document.querySelectorAll("[data-view]")) {
+    const on = tab.dataset.view === id;
+    tab.setAttribute("aria-selected", on);
+    $(tab.dataset.view).hidden = !on;
+  }
+}
+for (const tab of document.querySelectorAll("[data-view]")) tab.onclick = () => showView(tab.dataset.view);
+function showPane(name) {
+  document.querySelector("main").dataset.pane = name;
+  for (const tab of document.querySelectorAll("button[data-pane]")) tab.setAttribute("aria-selected", tab.dataset.pane === name);
+}
+for (const tab of document.querySelectorAll("button[data-pane]")) tab.onclick = () => showPane(tab.dataset.pane);
+
+let toastTimer = 0;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 2500);
+}
+
+// ---------------------------------------------------------------- toolbar
+function fillExamples() {
+  const select = $("examples");
+  select.replaceChildren(new Option(t("examples"), ""));
+  for (const [group, label] of lang === "id" ? [["id", "Indonesia"], ["en", "English"]] : [["en", "English"], ["id", "Indonesia"]]) {
+    const list = document.createElement("optgroup");
+    list.label = label;
+    WEAR_EXAMPLES.forEach(([g, title], i) => { if (g === group) list.append(new Option(title, i)); });
+    select.append(list);
+  }
+}
+$("examples").onchange = (e) => {
+  const example = WEAR_EXAMPLES[e.target.value];
+  e.target.value = "";
+  if (!example) return;
+  setText(example[2]);
+  source.setSelectionRange(0, 0);
+  source.scrollTop = 0;
+  showPane("code");
+  markDialect(example[0]);
+  if (matchMedia("(pointer: coarse)").matches) source.blur();
+};
+
+function fillDialects() {
+  const select = $("more-dialects");
+  select.replaceChildren(new Option(t("moreItem"), ""));
+  dialects.forEach((d) => { if (d.code !== "en" && d.code !== "id") select.append(new Option(d.native, d.code)); });
+}
+function markDialect(code) {
+  for (const b of document.querySelectorAll("[data-dialect]")) b.setAttribute("aria-pressed", b.dataset.dialect === code);
+  $("more-dialects").value = code === "en" || code === "id" ? "" : code;
+}
+async function translate(code) {
+  const index = dialects.findIndex((d) => d.code === code);
+  if (index < 0) return;
+  try {
+    const result = await ask({ name: "translate", text: source.value, argument: index });
+    if (result.ok) { setText(result.text); markDialect(code); } else showProblems(result);
+  } catch (error) { toast(error.message); }
+}
+for (const b of document.querySelectorAll("[data-dialect]")) b.onclick = () => translate(b.dataset.dialect);
+$("more-dialects").onchange = (e) => { if (e.target.value) translate(e.target.value); };
+
+$("format").onclick = async () => {
+  try {
+    const result = await ask({ name: "format", text: source.value, argument: flags() });
+    if (result.ok) setText(result.text); else { showProblems(result); toast(t("formatFailed")); }
+  } catch (error) { toast(error.message); }
+};
+$("language").onclick = () => {
+  lang = lang === "id" ? "en" : "id";
+  store.set("language", lang);
+  applyLanguage();
+  check();
+};
+
+// ---------------------------------------------------------------- sharing: the program is in the URL hash
+const toBase64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))
+  .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromBase64 = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+async function pipe(bytes, transform) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer());
+}
+async function encodeProgram(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (typeof CompressionStream === "function") {
+    try { return "z=" + toBase64(await pipe(bytes, new CompressionStream("deflate-raw"))); } catch {}
+  }
+  return "code=" + toBase64(bytes);
+}
+async function decodeProgram(hash) {
+  const [kind, data] = hash.replace(/^#/, "").split("=");
+  if (!data) return null;
+  try {
+    let bytes = fromBase64(data);
+    if (kind === "z") bytes = await pipe(bytes, new DecompressionStream("deflate-raw"));
+    else if (kind !== "code") return null;
+    return new TextDecoder().decode(bytes);
+  } catch { return null; }
+}
+$("share").onclick = async () => {
+  const hash = await encodeProgram(source.value);
+  history.replaceState(null, "", "#" + hash);
+  try {
+    await navigator.clipboard.writeText(location.href);
+    toast(t("copied"));
+  } catch { toast(t("linkInBar")); }
+};
+addEventListener("hashchange", async () => {
+  const shared = await decodeProgram(location.hash);
+  if (shared !== null) setText(shared);
+});
+
+// ---------------------------------------------------------------- start
+(async () => {
+  applyLanguage();
+  const shared = await decodeProgram(location.hash);
+  const first = WEAR_EXAMPLES.find((e) => e[0] === lang)[2];
+  // A shared program is only shown, never run without a click.
+  source.value = shared ?? (store.get("code") || first);
+  redraw();
+  note(t("welcome"));
+  status(t("loading"));
+  try {
+    const response = await fetch("wear_playground.wasm");
+    if (!response.ok) throw new Error(response.statusText);
+    wasmModule = await WebAssembly.compile(await response.arrayBuffer());
+    const info = await startCompiler();
+    dialects = info.dialects;
+    $("status").title = "WeaR " + info.version;
+  } catch (error) {
+    console.error(error);
+    status("");
+    note(t("noCompiler"), "err");
+    return;
+  }
+  fillDialects();
+  $("run").disabled = false;
+  status(t("ready"));
+  redraw();
+  check();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Division floors, the remainder has the sign of the divisor, `/` gives a float.
+for a in [7, -7]:
+    for b in [2, -2, 3, -3]:
+        print(a, b, a div b, a % b, a / b)
+print(7 div 1, 0 div 5, -1 div 1000, 1 % 1000, -1 % 1000)
+print(2 ** 10, (-2) ** 3, -2 ** 2, 2 ** 3 ** 2, 2 ** -1, 0 ** 0)
+print(1 << 10, 1024 >> 3, -16 >> 2, 5 & 3, 5 | 3, 5 ^ 3, ~5, ~-1)
+print(0xFF & ~0x0F, 1 | 2 ^ 3 & 4)
+print(9007199254740991, -9007199254740991)
+print(10 - 4 - 3, 2 * 3 + 4 * 5, (2 + 3) * 4, 100 div 7 * 7 + 100 % 7)
+print(divmod(17, 5), divmod(-17, 5), divmod(17, -5))
+print(abs(-3), abs(3), pow(3, 4), pow(3, 200, 1000007), pow(2, 62, 1000000007))
+print((-5).abs(), (12).clamp(0, 10), (-1).clamp(0, 10), (5).clamp(0, 10), (255).bit_count(), 0.bit_count(), (-7).bit_count())

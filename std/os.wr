@@ -1,0 +1,104 @@
+# Files, environment and paths. In browsers files live in memory and are gone with the page.
+
+# Program arguments without the program name.
+def args() -> list[str]: return __args()
+def exit(code: int = 0):
+    __close_files()
+    __exit(code)
+def env(name: str) -> str?: return __env(name)
+def env(name: str, default: str) -> str: return __env(name) ?? default
+
+def read(path: str) -> str:
+    text = __read_file(path)
+    if text is none:
+        raise IOError("cannot read file '" + path + "'")
+    return text
+
+def write(path: str, text: str):
+    if not __write_file(path, text, false):
+        raise IOError("cannot write file '" + path + "'")
+
+def append(path: str, text: str):
+    if not __write_file(path, text, true):
+        raise IOError("cannot write file '" + path + "'")
+
+def exists(path: str) -> bool: return __file_exists(path)
+
+def remove(path: str):
+    if not __remove_file(path):
+        raise IOError("cannot remove file '" + path + "'")
+
+# Also succeeds when the directory is already there.
+def mkdir(path: str):
+    if not __make_dir(path):
+        raise IOError("cannot create directory '" + path + "'")
+
+# Creates the missing parents too.
+def makedirs(path: str):
+    var made = ""
+    for i, part in enumerate(path.split("/")):
+        made = part if i == 0 else made + "/" + part
+        if part != "" and part != "." and part != "..":
+            mkdir(made)
+
+# Sorted names, without "." and "..".
+def listdir(path: str = ".") -> list[str]:
+    names = __list_dir(path)
+    if names is none:
+        raise IOError("cannot list directory '" + path + "'")
+    return names
+
+# ------------------------------------------------------------------- paths
+
+def _last_slash(path: str) -> int:
+    i = path.rfind("/")
+    j = path.rfind("\\")
+    return i if i > j else j
+
+# An absolute second part replaces the first one, as in Python.
+def join(a: str, b: str) -> str:
+    if a == "" or b.startswith("/"):
+        return b
+    return a + b if a.endswith("/") else a + "/" + b
+def join(a: str, b: str, c: str) -> str: return join(join(a, b), c)
+def join(a: str, b: str, c: str, d: str) -> str: return join(join(join(a, b), c), d)
+
+# "a/b.txt" -> "b.txt"
+def basename(path: str) -> str: return path[_last_slash(path) + 1:]
+
+# "a/b.txt" -> "a"; "/a" -> "/"; "a" -> ""
+def dirname(path: str) -> str:
+    i = _last_slash(path)
+    if i < 0:
+        return ""
+    return path[:1] if i == 0 else path[:i]
+
+# "a/b.tar.gz" -> ".gz"; "" when there is none. Leading dots belong to the name.
+def ext(path: str) -> str:
+    name = basename(path)
+    i = name.rfind(".")
+    if i <= 0 or name[:i].strip(".") == "":
+        return ""
+    return name[i:]
+
+# "a/b.txt" -> "b"
+def stem(path: str) -> str: return basename(path).removesuffix(ext(path))
+
+# Resolves "." and ".." and doubled slashes in the text of the path.
+def normalize(path: str) -> str:
+    absolute = path.startswith("/")
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part == "" or part == ".":
+            continue
+        if part == "..":
+            if len(parts) > 0 and parts[-1] != "..":
+                parts.pop()
+                continue
+            if absolute:
+                continue
+        parts.append(part)
+    text = "/".join(parts)
+    if absolute:
+        return "/" + text
+    return "." if text == "" else text

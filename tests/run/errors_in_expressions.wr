@@ -1,0 +1,37 @@
+# Errors leave from the middle of expressions, loops, comprehensions, lambdas and constructors.
+def bad(n: int) -> int:
+    if n == 3: raise ValueError("three")
+    return n
+def attempt(name: str, f: fn() -> int):
+    try: print(name, f())
+    except ValueError as e: print(name, "failed:", e)
+attempt("sum", () => bad(1) + bad(2))
+attempt("sum", () => bad(1) + bad(3) + bad(2))
+attempt("comp", () => len([bad(x) for x in range(5)]))
+attempt("map", () => [1, 2, 3].map(bad).sum())
+attempt("cond", () => bad(3) if false else 9)
+attempt("and", () => 1 if false and bad(3) == 3 else 2)
+class Account:
+    balance: int
+    def __init__(self, balance: int):
+        if balance < 0: raise ValueError("negative balance")
+        self.balance = balance
+attempt("ctor", () => Account(5).balance)
+attempt("ctor", () => Account(-5).balance)
+d = {"a": 1}
+try: d["a"] = bad(3)
+except ValueError: print("unchanged", d)
+xs = [1, 2]
+try: xs.append(bad(3))
+except ValueError: print("unchanged", xs)
+s = "text"
+try: s += str(bad(3))
+except ValueError: print(s)
+try:
+    for x in range(10):
+        print(bad(x), end=" ")
+except ValueError as e: print("stopped by", e)
+try: print(sorted([1, 3], key=bad))
+except ValueError: print("key raised")
+try: [1].index(5)
+except ValueError as e: print(e)

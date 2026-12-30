@@ -1,0 +1,276 @@
+# Containers beyond list, dict and set.
+
+# Double-ended queue: adding and removing at both ends takes constant time.
+class Deque[T]:
+    # Ring buffer; its length is always a power of two. Free slots hold none, so that removed
+    # objects are released at once.
+    _slots: list[T?] = []
+    _head: int = 0
+    _count: int = 0
+
+    def __init__(self, items: list[T] = []):
+        for x in items:
+            self.append(x)
+
+    def _slot(self, i: int) -> int: return self._head + i & len(self._slots) - 1
+
+    def _grow(self):
+        n = len(self._slots)
+        slots: list[T?] = []
+        slots.reserve(8 if n == 0 else 2 * n)
+        for i in range(n):
+            slots.append(self._slots[self._slot(i)])
+        while len(slots) < 8 or len(slots) < 2 * n:
+            slots.append(none)
+        self._slots = slots
+        self._head = 0
+
+    def append(self, x: T):
+        if self._count == len(self._slots):
+            self._grow()
+        self._slots[self._slot(self._count)] = x
+        self._count += 1
+
+    def appendleft(self, x: T):
+        if self._count == len(self._slots):
+            self._grow()
+        self._head = self._slot(-1)
+        self._slots[self._head] = x
+        self._count += 1
+
+    def pop(self) -> T:
+        if self._count == 0:
+            panic("pop from an empty Deque")
+        i = self._slot(self._count - 1)
+        x = self._slots[i]!
+        self._slots[i] = none
+        self._count -= 1
+        return x
+
+    def popleft(self) -> T:
+        if self._count == 0:
+            panic("pop from an empty Deque")
+        x = self._slots[self._head]!
+        self._slots[self._head] = none
+        self._head = self._slot(1)
+        self._count -= 1
+        return x
+
+    def first(self) -> T?: return none if self._count == 0 else self._slots[self._head]
+    def last(self) -> T?: return none if self._count == 0 else self._slots[self._slot(self._count - 1)]
+
+    def _checked(self, i: int) -> int:
+        j = i + self._count if i < 0 else i
+        if j < 0 or j >= self._count:
+            panic(f"index out of range: index {i}, length {self._count}")
+        return self._slot(j)
+    def __getitem__(self, i: int) -> T: return self._slots[self._checked(i)]!
+    def __setitem__(self, i: int, x: T):
+        self._slots[self._checked(i)] = x
+
+    def extend(self, items: list[T]):
+        for x in items:
+            self.append(x)
+
+    # Moves the last n elements to the front (to the back for a negative n).
+    def rotate(self, n: int = 1):
+        if self._count < 2:
+            return
+        k = n % self._count
+        if k <= self._count div 2:
+            for i in range(k):
+                self.appendleft(self.pop())
+        else:
+            for i in range(self._count - k):
+                self.append(self.popleft())
+
+    def clear(self):
+        self._slots = []
+        self._head = 0
+        self._count = 0
+
+    def is_empty(self) -> bool: return self._count == 0
+    def __len__(self) -> int: return self._count
+    def __bool__(self) -> bool: return self._count > 0
+    def __contains__(self, x: T) -> bool:
+        for i in range(self._count):
+            if self._slots[self._slot(i)]! == x:
+                return true
+        return false
+    def to_list(self) -> list[T]: return [self._slots[self._slot(i)]! for i in range(self._count)]
+    def __iter__(self) -> DequeIterator[T]: return DequeIterator(self, 0)
+    def __repr__(self) -> str: return "Deque(" + repr(self.to_list()) + ")"
+
+class DequeIterator[T]:
+    _deque: Deque[T]
+    _next: int
+    def __next__(self) -> T?:
+        if self._next >= len(self._deque):
+            return none
+        self._next += 1
+        return self._deque[self._next - 1]
+
+# Counts hashable things. A missing key counts 0.
+class Counter[K]:
+    counts: dict[K, int] = {}
+
+    # `items`: a list, set or dict of keys, or a str whose characters are counted.
+    def __init__(self, items = none):
+        if items is not none:
+            for x in items:
+                self.add(x)
+
+    def add(self, x: K, n: int = 1):
+        self.counts[x] = self.counts.get(x, 0) + n
+    def update(self, items):
+        for x in items:
+            self.add(x)
+
+    def __getitem__(self, x: K) -> int: return self.counts.get(x, 0)
+    def __setitem__(self, x: K, n: int):
+        self.counts[x] = n
+    def __contains__(self, x: K) -> bool: return x in self.counts
+    def __len__(self) -> int: return len(self.counts)
+    def __bool__(self) -> bool: return len(self.counts) > 0
+
+    # Highest count first; equal counts in the order of their first appearance.
+    def most_common(self) -> list[(K, int)]:
+        return sorted(self.counts.items(), key=(p: (K, int)) => p[1], reverse=true)
+    def most_common(self, n: int) -> list[(K, int)]:
+        return self.most_common()[:n]
+
+    def total(self) -> int: return self.counts.values().sum()
+    def keys(self) -> list[K]: return self.counts.keys()
+    def values(self) -> list[int]: return self.counts.values()
+    def items(self) -> list[(K, int)]: return self.counts.items()
+    def __repr__(self) -> str: return "Counter(" + repr(self.counts) + ")"
+
+# Binary heap: pop() returns the smallest element. Tuples compare element by element, so
+# (priority, item) works when the items can be compared too.
+class Heap[T]:
+    _items: list[T] = []
+
+    def __init__(self, items: list[T] = []):
+        self._items = items.copy()
+        for i in range(len(items) div 2 - 1, -1, -1):
+            self._down(i)
+
+    def push(self, x: T):
+        self._items.append(x)
+        self._up(len(self._items) - 1)
+
+    def pop(self) -> T:
+        if len(self._items) == 0:
+            panic("pop from an empty Heap")
+        last = self._items.pop()
+        if len(self._items) == 0:
+            return last
+        top = self._items[0]
+        self._items[0] = last
+        self._down(0)
+        return top
+
+    def peek(self) -> T?: return self._items.first()
+
+    def _up(self, start: int):
+        x = self._items[start]
+        var i = start
+        while i > 0:
+            parent = (i - 1) div 2
+            if not (x < self._items[parent]):
+                break
+            self._items[i] = self._items[parent]
+            i = parent
+        self._items[i] = x
+
+    def _down(self, start: int):
+        n = len(self._items)
+        x = self._items[start]
+        var i = start
+        while true:
+            var child = 2 * i + 1
+            if child >= n:
+                break
+            if child + 1 < n and self._items[child + 1] < self._items[child]:
+                child += 1
+            if not (self._items[child] < x):
+                break
+            self._items[i] = self._items[child]
+            i = child
+        self._items[i] = x
+
+    def is_empty(self) -> bool: return len(self._items) == 0
+    def clear(self): self._items.clear()
+    def __len__(self) -> int: return len(self._items)
+    def __bool__(self) -> bool: return len(self._items) > 0
+
+struct _Entry[T, P]:
+    priority: P
+    order: int
+    item: T
+    def __lt__(self, o: _Entry[T, P]) -> bool:
+        if self.priority < o.priority:
+            return true
+        if o.priority < self.priority:
+            return false
+        return self.order < o.order
+
+# Items leave in the order of their priority, smallest first; equal priorities first come, first served.
+class PriorityQueue[T, P]:
+    _heap: Heap[_Entry[T, P]] = Heap()
+    _pushed: int = 0
+
+    def __init__(self): pass
+
+    def push(self, item: T, priority: P):
+        self._heap.push(_Entry(priority, self._pushed, item))
+        self._pushed += 1
+
+    def pop(self) -> T:
+        if self._heap.is_empty():
+            panic("pop from an empty PriorityQueue")
+        return self._heap.pop().item
+    # (item, priority)
+    def pop_entry(self) -> (T, P):
+        if self._heap.is_empty():
+            panic("pop from an empty PriorityQueue")
+        e = self._heap.pop()
+        return (e.item, e.priority)
+    def peek(self) -> T?:
+        e = self._heap.peek()
+        return none if e is none else e.item
+
+    def is_empty(self) -> bool: return self._heap.is_empty()
+    def clear(self): self._heap.clear()
+    def __len__(self) -> int: return len(self._heap)
+    def __bool__(self) -> bool: return len(self._heap) > 0
+
+# A dict that creates missing values: `groups = DefaultDict(() => [])`, `groups[k].append(x)`.
+class DefaultDict[K, V]:
+    items_: dict[K, V] = {}
+    make: fn() -> V
+
+    def __init__(self, make: fn() -> V):
+        self.make = make
+
+    def __getitem__(self, k: K) -> V:
+        if k not in self.items_:
+            self.items_[k] = self.make()
+        return self.items_[k]
+    def __setitem__(self, k: K, v: V):
+        self.items_[k] = v
+    # Does not create anything.
+    def get(self, k: K) -> V?: return self.items_.get(k)
+    def __contains__(self, k: K) -> bool: return k in self.items_
+    def __len__(self) -> int: return len(self.items_)
+    def __bool__(self) -> bool: return len(self.items_) > 0
+    def remove(self, k: K) -> bool: return self.items_.remove(k)
+    def keys(self) -> list[K]: return self.items_.keys()
+    def values(self) -> list[V]: return self.items_.values()
+    def items(self) -> list[(K, V)]: return self.items_.items()
+    def to_dict(self) -> dict[K, V]: return self.items_.copy()
+    def __repr__(self) -> str: return "DefaultDict(" + repr(self.items_) + ")"
+
+# The names of Python's collections module.
+alias deque = Deque
+alias defaultdict = DefaultDict

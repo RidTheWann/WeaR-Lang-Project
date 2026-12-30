@@ -1,0 +1,51 @@
+# sort() is stable, also with reverse=true; key is called once per element.
+words = ["pear", "fig", "apple", "kiwi", "date", "plum", "nut", "cherry", "lime", "oat"]
+words.sort(key=len)
+print(words)
+words.sort(key=len, reverse=true)
+print(words)
+words.sort()
+print(words)
+words.sort(reverse=true)
+print(words)
+
+calls = 0
+def key(p: (int, str)) -> int:
+    global calls
+    calls += 1
+    return p[0]
+
+# Many equal keys: 200 elements, keys 0..6 in a fixed pseudo-random order.
+items: list[(int, str)] = []
+seed = 12345
+for i in range(200):
+    seed = (seed * 69069 + 12345) % 2147483648
+    items.append((seed div 65536 % 7, f"i{i:03d}"))
+order = items.copy()
+items.sort(key=key)
+print(calls)
+ok = true
+for i in range(1, 200):
+    a = items[i - 1]
+    b = items[i]
+    if a[0] > b[0] or (a[0] == b[0] and a[1] >= b[1]): ok = false
+print(ok, items[0], items[-1])
+order.sort(key=p => p[0], reverse=true)
+for i in range(1, 200):
+    a = order[i - 1]
+    b = order[i]
+    if a[0] < b[0] or (a[0] == b[0] and a[1] >= b[1]): ok = false
+print(ok, order[0][0], order[-1][0])
+
+numbers = [(i * 7919) % 1009 for i in range(1009)]
+numbers.sort()
+print(numbers == list(range(1009)), numbers[:5])
+floats = [3.5, -1.0, 2.25, 0.0, -7.5]
+floats.sort()
+print(floats)
+pairs = [(2, "b"), (1, "z"), (2, "a"), (1, "a")]
+pairs.sort()
+print(pairs)
+print(sorted([[2, 1], [1, 9], [1]]), sorted({3, 1, 2}), sorted("hello"))
+pairs.sort(key=p => (-p[0], p[1]))
+print(pairs)

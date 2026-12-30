@@ -1,0 +1,3 @@
+class A(B): pass  # error: inherits from itself
+class B(A): pass  # error: inherits from itself
+print(A())

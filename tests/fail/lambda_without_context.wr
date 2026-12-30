@@ -1,0 +1,2 @@
+f = x => x + 1    # error: the type of parameter `x` is not known
+print(1)

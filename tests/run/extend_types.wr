@@ -1,0 +1,23 @@
+extend str:
+    def shout(self) -> str: return self.upper() + "!"
+    def vowels(self) -> int: return len([c for c in self if c in "aeiou"])
+extend int:
+    def is_even(self) -> bool: return self % 2 == 0
+    def times(self, f: fn(int)):
+        for i in range(self): f(i)
+extend list[T]:
+    def second(self) -> T?: return self[1] if len(self) > 1 else none
+    def chunks(self, n: int) -> list[list[T]]: return [self[i:i + n] for i in range(0, len(self), n)]
+extend list[int]:
+    def total(self) -> int: return self.sum()
+extend dict[K, V]:
+    def largest_key(self) -> K: return max(self.keys())
+print("hi".shout(), "education".vowels(), 4.is_even(), (3).is_even())
+3.times(i => print(i, end=" "))
+print()
+print([1, 2, 3].second(), ["a"].second(), [1, 2, 3, 4, 5].chunks(2), [1, 2].total(), {"a": 1, "c": 2}.largest_key())
+class Temp:
+    c: float
+extend Temp:
+    def f(self) -> float: return self.c * 9 / 5 + 32
+print(Temp(100).f())

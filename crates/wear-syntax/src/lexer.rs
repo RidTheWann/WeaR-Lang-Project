@@ -1,0 +1,1239 @@
+//! Turns source text into tokens. Never fails: problems are reported and lexing goes on.
+
+use crate::diag::Diag;
+use crate::dialect::Words;
+use crate::source::{FileId, Span};
+use crate::token::{Comment, FTok, Kw, Op, Tok, Token, OPS};
+use std::collections::HashSet;
+use std::rc::Rc;
+
+pub struct Lexed {
+    /// Ends with exactly one `Eof`.
+    pub tokens: Vec<Token>,
+    pub comments: Vec<Comment>,
+    pub diags: Vec<Diag>,
+}
+
+/// Lexes a whole file.
+pub fn lex(src: &str, file: FileId, words: &Words) -> Lexed {
+    let mut lx = Lexer::new(src, file, words, 0, src.len());
+    lx.run();
+    lx.lost_divisions();
+    Lexed { tokens: lx.tokens, comments: lx.comments, diags: lx.diags }
+}
+
+/// Lexes `src[lo..hi]`; all positions refer to `src`.
+pub fn lex_range(src: &str, file: FileId, words: &Words, lo: usize, hi: usize) -> Lexed {
+    let mut lx = Lexer::new(src, file, words, lo, hi.min(src.len()));
+    lx.run();
+    Lexed { tokens: lx.tokens, comments: lx.comments, diags: lx.diags }
+}
+
+/// The `#lang es` / `# bahasa: es` line: byte range of the name and the name itself. It must be the
+/// first line, or the second one after `#!`.
+pub fn directive(src: &str) -> Option<(usize, usize, &str)> {
+    let mut at = 0;
+    for (n, line) in src.split_inclusive('\n').take(2).enumerate() {
+        if n == 0 && line.starts_with("#!") {
+            at += line.len();
+            continue;
+        }
+        let text = line.trim_end();
+        let body = text.trim_start().strip_prefix('#').or_else(|| text.trim_start().strip_prefix("//"))?;
+        let name = match body.strip_prefix("lang") {
+            Some(rest) if rest.starts_with([' ', '\t']) => rest,
+            _ => {
+                let (key, rest) = body.split_once(':')?;
+                if !["lang", "language", "bahasa"].contains(&key.trim().to_lowercase().as_str()) {
+                    return None;
+                }
+                rest
+            }
+        };
+        let name = name.trim_start_matches([':', ' ', '\t']);
+        let hi = at + text.len();
+        let lo = hi - name.len();
+        // Prose such as `# language: this file ...` is not a directive.
+        if name.is_empty() || name.split_whitespace().count() > 2 {
+            return None;
+        }
+        return Some((lo, hi, name));
+    }
+    None
+}
+
+/// `2`, `len(b) + 1)`, `b.size:` - operands and operators in turn, made of known names.
+fn rest_of_expression(text: &str, names: &HashSet<&str>) -> bool {
+    let mut rest = text.trim().trim_end_matches([';', ':', ',', '{']).trim_end();
+    let mut open = vec![];
+    let mut operand = false;
+    while let Some(c) = rest.chars().next() {
+        let word = |s: &str| s.find(|c| !is_ident_part(c)).unwrap_or(s.len());
+        let mut size = c.len_utf8();
+        match c {
+            ' ' => {}
+            _ if is_ident_part(c) && !operand => {
+                size = word(rest);
+                if c.is_ascii_digit() {
+                    let fraction = rest[size..].strip_prefix('.').map_or(0, |f| word(f) + 1);
+                    size += fraction;
+                } else if !names.contains(&rest[..size]) {
+                    return false;
+                }
+                operand = true;
+            }
+            '.' if operand => {
+                let n = word(&rest[1..]);
+                if n == 0 {
+                    return false;
+                }
+                size += n;
+            }
+            '(' | '[' => {
+                open.push(operand);
+                operand = false;
+            }
+            // `f()`, and brackets that were opened before the `//`.
+            ')' | ']' if operand || open.last() == Some(&true) => {
+                open.pop();
+                operand = true;
+            }
+            '+' | '-' | '*' | '/' | '%' | '<' | '>' if operand => operand = false,
+            '=' if rest.starts_with("==") && operand => {
+                size = 2;
+                operand = false;
+            }
+            _ => return false,
+        }
+        rest = &rest[size..];
+    }
+    operand && open.is_empty()
+}
+
+pub(crate) fn is_ident_start(c: char) -> bool {
+    c == '_' || c.is_alphabetic()
+}
+
+pub(crate) fn is_ident_part(c: char) -> bool {
+    // Combining marks follow their base letter in decomposed text.
+    c == '_' || c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
+}
+
+/// How many f-strings may be nested inside each other.
+const MAX_FSTRING_DEPTH: u32 = 8;
+
+struct Lexer<'a> {
+    src: &'a str,
+    file: FileId,
+    words: &'a Words,
+    pos: usize,
+    end: usize,
+    line: u32,
+    /// Byte offset and column up to which columns were computed on the current line.
+    col_pos: usize,
+    col: u32,
+    /// Column of the first token of the current logical line.
+    indent: u32,
+    tokens: Vec<Token>,
+    comments: Vec<Comment>,
+    /// `//` after an operand, see `lost_divisions`.
+    divisions: Vec<(usize, usize)>,
+    diags: Vec<Diag>,
+    /// Set while reading `{...}` of an f-string.
+    in_fstring: u32,
+}
+
+#[derive(Default)]
+struct Trivia {
+    newline: bool,
+    joined: bool,
+    space: bool,
+}
+
+impl<'a> Lexer<'a> {
+    fn new(src: &'a str, file: FileId, words: &'a Words, lo: usize, hi: usize) -> Self {
+        let line_start = src[..lo].rfind('\n').map_or(0, |i| i + 1);
+        let line = src[..lo].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+        let mut lx = Lexer {
+            src,
+            file,
+            words,
+            pos: lo,
+            end: hi,
+            line,
+            col_pos: line_start,
+            col: 0,
+            indent: 0,
+            tokens: vec![],
+            comments: vec![],
+            divisions: vec![],
+            diags: vec![],
+            in_fstring: 0,
+        };
+        lx.indent = lx.column(lo);
+        lx
+    }
+
+    fn run(&mut self) {
+        loop {
+            let t = self.token(self.tokens.is_empty());
+            let eof = t.is_eof();
+            self.tokens.push(t);
+            if eof {
+                break;
+            }
+        }
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..self.end]
+    }
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+    fn span(&self, lo: usize, hi: usize) -> Span {
+        Span::new(self.file, lo, hi)
+    }
+    fn error(&mut self, lo: usize, hi: usize, en: impl Into<String>, id: impl Into<String>) -> &mut Diag {
+        self.diags.push(Diag::error(self.span(lo, hi), en, id));
+        self.diags.last_mut().expect("just pushed")
+    }
+
+    /// Column of a position on the current line, at or after the last one asked for.
+    fn column(&mut self, pos: usize) -> u32 {
+        for c in self.src[self.col_pos..pos].chars() {
+            self.col = match c {
+                '\t' => self.col / 4 * 4 + 4,
+                // Invisible characters must not shift a line against the others.
+                '\r' | '\u{feff}' | '\u{200b}' => self.col,
+                _ => self.col + 1,
+            };
+        }
+        self.col_pos = pos;
+        self.col
+    }
+
+    fn newline(&mut self, next_line: usize) {
+        self.line += 1;
+        self.col_pos = next_line;
+        self.col = 0;
+    }
+
+    /// Skips white space and comments.
+    fn trivia(&mut self) -> Trivia {
+        let mut t = Trivia::default();
+        // True when something other than white space stands before `pos` on its line.
+        let mut code_before = !self.tokens.is_empty() || self.in_fstring > 0;
+        while let Some(c) = self.peek() {
+            let start = self.pos;
+            match c {
+                '\n' => {
+                    self.pos += 1;
+                    self.newline(self.pos);
+                    t.newline = true;
+                    code_before = false;
+                }
+                '#' => self.line_comment(1, code_before),
+                '/' if self.rest().starts_with("//") => self.line_comment(2, code_before),
+                '/' if self.rest().starts_with("/*") => {
+                    if self.block_comment(!code_before) {
+                        t.newline = true;
+                    }
+                    code_before = true;
+                }
+                '\\' => {
+                    let after = self.rest()[1..].trim_start_matches([' ', '\t', '\r']);
+                    let next = self.end - after.len();
+                    if after.starts_with('\n') {
+                        self.pos = next + 1;
+                        self.newline(self.pos);
+                        t.joined = true;
+                    } else if after.is_empty() {
+                        self.pos = next;
+                    } else {
+                        self.pos += 1;
+                        let d = self.error(
+                            start,
+                            start + 1,
+                            "unexpected `\\`",
+                            "`\\` tidak diharapkan di sini",
+                        );
+                        *d = d.clone().help(
+                            "a backslash is only used at the very end of a line, to continue it on the next one",
+                            "garis miring terbalik hanya dipakai di ujung baris untuk menyambung ke baris berikutnya",
+                        );
+                    }
+                }
+                c if c.is_whitespace() || c == '\u{feff}' || c == '\u{200b}' => self.pos += c.len_utf8(),
+                _ => break,
+            }
+            t.space |= self.pos > start;
+        }
+        // `a \` newline `b` stays one line only if no real line break followed.
+        t.joined &= !t.newline;
+        t
+    }
+
+    fn line_comment(&mut self, marker: usize, code_before: bool) {
+        let lo = self.pos;
+        let line = self.rest().split('\n').next().unwrap_or("").trim_end_matches('\r');
+        let text = &line[marker..];
+        self.pos += line.len();
+        if self.in_fstring > 0 {
+            return; // reported by the caller: the closing brace is missing
+        }
+        let col = self.column(lo);
+        self.comments.push(Comment {
+            lo: lo as u32,
+            hi: self.pos as u32,
+            line: self.line,
+            end_line: self.line,
+            col,
+            own_line: !code_before,
+        });
+        let operand = |c: char| is_ident_part(c) || matches!(c, ')' | ']' | '"' | '\'' | '!');
+        if marker != 2 || !code_before || !self.src[..lo].trim_end().ends_with(operand) {
+            return;
+        }
+        // `a // b` and `a//b`, but not `a  // b` or `a //b`.
+        let before = &self.src[..lo];
+        let gap = before.len() - before.trim_end_matches(' ').len();
+        let after = text.strip_prefix('=').unwrap_or(text);
+        if gap <= 1 && after.starts_with(' ') == (gap == 1) {
+            self.divisions.push((lo, self.pos));
+        }
+    }
+
+    /// Warns about comments that were probably meant as a floor division: the text is the rest of an
+    /// expression, and all names in it are used elsewhere in the file.
+    fn lost_divisions(&mut self) {
+        if self.divisions.is_empty() {
+            return;
+        }
+        let names: HashSet<&str> = self
+            .tokens
+            .iter()
+            .filter_map(|t| match &t.kind {
+                Tok::Word { text, kw: None, .. } => Some(&**text),
+                _ => None,
+            })
+            .collect();
+        let mut found = vec![];
+        for &(lo, hi) in &self.divisions {
+            let text = &self.src[lo + 2..hi];
+            let assigns = text.starts_with('=');
+            if !rest_of_expression(text.strip_prefix('=').unwrap_or(text), &names) {
+                continue;
+            }
+            let d = if assigns {
+                Diag::warning(
+                    self.span(lo, hi),
+                    "`//=` starts a comment, it does not divide",
+                    "`//=` memulai komentar, bukan pembagian",
+                )
+                .help("write `x = x div 2`", "tulis `x = x div 2`")
+            } else {
+                Diag::warning(
+                    self.span(lo, hi),
+                    "`//` starts a comment, it is not a division",
+                    "`//` memulai komentar, bukan pembagian",
+                )
+                .help("write `div` for floor division: `a div b`", "pakai `div` untuk pembagian bulat: `a div b`")
+            };
+            found.push(d);
+        }
+        self.diags.append(&mut found);
+    }
+
+    /// Returns true if the comment contains a line break.
+    fn block_comment(&mut self, own_line: bool) -> bool {
+        let lo = self.pos;
+        let line = self.line;
+        let col = self.column(lo);
+        let hi = match self.rest()[2..].find("*/") {
+            Some(i) => lo + 2 + i + 2,
+            None => {
+                self.error(lo, lo + 2, "this comment is never closed", "komentar ini tidak pernah ditutup");
+                self.end
+            }
+        };
+        let text = &self.src[lo..hi];
+        for (i, _) in text.match_indices('\n') {
+            self.newline(lo + i + 1);
+        }
+        self.pos = hi;
+        self.comments.push(Comment {
+            lo: lo as u32,
+            hi: hi as u32,
+            line,
+            end_line: self.line,
+            col,
+            own_line,
+        });
+        self.line != line
+    }
+
+    /// Reads the next token. `start` is true at the beginning of the file.
+    fn token(&mut self, start: bool) -> Token {
+        let t = self.trivia();
+        let lo = self.pos;
+        let line = self.line;
+        let first = t.newline || start;
+        let mut col = self.column(lo);
+        if first {
+            // `/* note */ x = 1` is indented like its comment.
+            let mut at = line;
+            for c in self.comments.iter().rev().take_while(|_| self.in_fstring == 0) {
+                if c.end_line != at {
+                    break;
+                }
+                at = c.line;
+                if c.own_line {
+                    col = c.col;
+                }
+            }
+            self.indent = col;
+        }
+        let kind = match self.peek() {
+            None => Tok::Eof,
+            Some(c) => self.scan(c),
+        };
+        Token {
+            kind,
+            lo: lo as u32,
+            hi: self.pos as u32,
+            line,
+            end_line: self.line,
+            col,
+            indent: self.indent,
+            first,
+            joined: t.joined,
+            space: t.space || first,
+        }
+    }
+
+    fn scan(&mut self, c: char) -> Tok {
+        let lo = self.pos;
+        if is_ident_start(c) {
+            let len = self.rest().find(|c| !is_ident_part(c)).unwrap_or(self.rest().len());
+            let text = &self.rest()[..len];
+            if len <= 2 && self.rest()[len..].starts_with(['"', '\'']) {
+                let raw = matches!(text, "r" | "R" | "rf" | "fr" | "Rf" | "rF" | "RF" | "fR" | "Fr" | "FR");
+                let fmt = text.contains(['f', 'F']) && (raw || len == 1);
+                if raw || fmt {
+                    self.pos += len;
+                    return self.string(lo, raw, fmt);
+                }
+                if matches!(text, "b" | "B" | "u" | "U") {
+                    self.error(
+                        lo,
+                        lo + len,
+                        format!("strings have no `{text}` prefix"),
+                        format!("string tidak mengenal awalan `{text}`"),
+                    );
+                    self.pos += len;
+                    return self.string(lo, false, false);
+                }
+            }
+            self.pos += len;
+            let (kw, soft) = match self.words.keyword(text) {
+                Some((k, s)) => (Some(k), s),
+                None => (None, false),
+            };
+            return Tok::Word { text: text.into(), kw, soft };
+        }
+        let second = self.rest()[c.len_utf8()..].chars().next();
+        if c.is_ascii_digit() || (c == '.' && second.is_some_and(|d| d.is_ascii_digit())) {
+            return self.number();
+        }
+        if c == '"' || c == '\'' {
+            return self.string(lo, false, false);
+        }
+        for (text, op) in OPS {
+            if self.rest().starts_with(text) {
+                self.pos += text.len();
+                return Tok::Op(*op);
+            }
+        }
+        self.pos += c.len_utf8();
+        self.bad_char(c, lo)
+    }
+
+    fn bad_char(&mut self, c: char, lo: usize) -> Tok {
+        let hi = self.pos;
+        // Characters that keyboards and word processors put in place of the ASCII ones.
+        let op = match c {
+            '（' => Some(Op::LParen),
+            '）' => Some(Op::RParen),
+            '［' | '【' => Some(Op::LBracket),
+            '］' | '】' => Some(Op::RBracket),
+            '｛' => Some(Op::LBrace),
+            '｝' => Some(Op::RBrace),
+            '，' | '、' => Some(Op::Comma),
+            '：' => Some(Op::Colon),
+            '；' => Some(Op::Semi),
+            '＝' => Some(Op::Eq),
+            '＋' => Some(Op::Plus),
+            '−' | '–' | '—' | '－' => Some(Op::Minus),
+            '×' | '＊' => Some(Op::Star),
+            '÷' | '／' => Some(Op::Slash),
+            '＜' => Some(Op::Lt),
+            '＞' => Some(Op::Gt),
+            '。' => Some(Op::Dot),
+            '≤' => Some(Op::Le),
+            '≥' => Some(Op::Ge),
+            '≠' => Some(Op::NotEq),
+            _ => None,
+        };
+        if let Some(op) = op {
+            let ascii = op.text();
+            self.error(lo, hi, format!("`{c}` is not `{ascii}`"), format!("`{c}` bukan `{ascii}`"));
+            let d = self.diags.last_mut().expect("just pushed");
+            d.help = Some(crate::diag::Msg::new(format!("write `{ascii}`"), format!("tulis `{ascii}`")));
+            return Tok::Op(op);
+        }
+        if matches!(c, '“' | '”' | '„' | '‘' | '’' | '«' | '»' | '「' | '」') {
+            // The text up to the closing quote is the string that was meant.
+            let line = self.rest().split('\n').next().unwrap_or("");
+            if let Some(i) = line.find(['”', '“', '’', '»', '」', '"']) {
+                let close = line[i..].chars().next().map_or(1, char::len_utf8);
+                self.pos += i + close;
+            }
+            let d = self.error(
+                lo,
+                hi,
+                format!("`{c}` cannot be used as a quotation mark"),
+                format!("`{c}` tidak bisa dipakai sebagai tanda kutip"),
+            );
+            *d = d.clone().help("use straight quotes: \"text\"", "pakai kutip lurus: \"teks\"");
+            return Tok::Bad;
+        }
+        let shown = if c.is_control() { format!("U+{:04X}", c as u32) } else { c.to_string() };
+        self.error(lo, hi, format!("unexpected character `{shown}`"), format!("karakter `{shown}` tidak dikenal"));
+        Tok::Bad
+    }
+
+    // ------------------------------------------------------------ numbers
+
+    fn number(&mut self) -> Tok {
+        let lo = self.pos;
+        let bytes = self.rest().as_bytes();
+        let radix = match bytes {
+            [b'0', b'x' | b'X', ..] => 16,
+            [b'0', b'b' | b'B', ..] => 2,
+            [b'0', b'o' | b'O', ..] => 8,
+            _ => 10,
+        };
+        if radix != 10 {
+            let len = self.rest().find(|c| !is_ident_part(c)).unwrap_or(self.rest().len());
+            let digits = &self.rest()[2..len];
+            self.pos += len;
+            let clean: String = digits.chars().filter(|&c| c != '_').collect();
+            if clean.is_empty() || digits.ends_with('_') || !clean.chars().all(|c| c.is_digit(radix)) {
+                let text = &self.src[lo..self.pos];
+                self.error(
+                    lo,
+                    self.pos,
+                    format!("`{text}` is not a valid number"),
+                    format!("`{text}` bukan angka yang sah"),
+                );
+                return Tok::Bad;
+            }
+            return match u64::from_str_radix(&clean, radix) {
+                Ok(v) => Tok::Int(v),
+                Err(_) => self.too_large(lo),
+            };
+        }
+        let digits = |mut i: usize| {
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                i += 1;
+            }
+            i
+        };
+        let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
+        let mut i = digits(0);
+        let mut float = false;
+        if at(i) == b'.' && at(i + 1).is_ascii_digit() {
+            float = true;
+            i = digits(i + 1);
+        }
+        if matches!(at(i), b'e' | b'E')
+            && (at(i + 1).is_ascii_digit() || (matches!(at(i + 1), b'+' | b'-') && at(i + 2).is_ascii_digit()))
+        {
+            float = true;
+            i = digits(i + 2);
+        }
+        let text = &self.src[lo..lo + i];
+        self.pos += i;
+        let tail = self.rest().find(|c| !is_ident_part(c)).unwrap_or(self.rest().len());
+        if tail > 0 {
+            self.pos += tail;
+            let all = &self.src[lo..self.pos];
+            let d = self.error(
+                lo,
+                self.pos,
+                format!("`{all}` is neither a number nor a name"),
+                format!("`{all}` bukan angka dan bukan nama"),
+            );
+            *d = d.clone().help("names cannot start with a digit", "nama tidak boleh diawali angka");
+            return Tok::Bad;
+        }
+        // `1.` before something that cannot be a method name or a range is an unfinished float.
+        if !float && self.rest().starts_with('.') && !self.rest()[1..].starts_with(|c| is_ident_start(c) || c == '.') {
+            self.pos += 1;
+            let d = self.error(
+                lo,
+                self.pos,
+                format!("`{text}.` is not a complete number"),
+                format!("`{text}.` bukan angka yang lengkap"),
+            );
+            *d = d.clone().help(format!("write `{text}.0`"), format!("tulis `{text}.0`"));
+            return Tok::Bad;
+        }
+        if text.ends_with('_') || text.contains("__") || text.contains("_.") {
+            self.error(
+                lo,
+                self.pos,
+                "`_` in a number must stand between two digits",
+                "`_` dalam angka harus berada di antara dua digit",
+            );
+            return Tok::Bad;
+        }
+        let clean: String = text.chars().filter(|&c| c != '_').collect();
+        if float {
+            return match clean.parse::<f64>() {
+                Ok(v) if v.is_finite() => Tok::Float(v),
+                _ => self.too_large(lo),
+            };
+        }
+        if clean.len() > 1 && clean.starts_with('0') {
+            let value = clean.trim_start_matches('0');
+            let value = if value.is_empty() { "0" } else { value };
+            let d = self.error(
+                lo,
+                self.pos,
+                "a whole number cannot start with 0",
+                "bilangan bulat tidak boleh diawali 0",
+            );
+            *d = d.clone().help(
+                format!("write `{value}` (octal numbers start with `0o`)"),
+                format!("tulis `{value}` (bilangan oktal diawali `0o`)"),
+            );
+            return Tok::Bad;
+        }
+        match clean.parse::<u64>() {
+            Ok(v) => Tok::Int(v),
+            Err(_) => self.too_large(lo),
+        }
+    }
+
+    fn too_large(&mut self, lo: usize) -> Tok {
+        self.error(lo, self.pos, "this number is too large", "angka ini terlalu besar");
+        Tok::Bad
+    }
+
+    // ------------------------------------------------------------ strings
+
+    /// `self.pos` is at the opening quote, `lo` at the prefix.
+    fn string(&mut self, lo: usize, raw: bool, fmt: bool) -> Tok {
+        let quote = self.peek().unwrap_or('"');
+        let triple = self.rest().starts_with(if quote == '"' { "\"\"\"" } else { "'''" });
+        self.pos += if triple { 3 } else { 1 };
+        let open_hi = self.pos;
+        let mut text = String::new();
+        let mut parts: Vec<FTok> = vec![];
+        loop {
+            let at = self.pos;
+            let Some(c) = self.peek() else {
+                return self.unclosed_string(lo, open_hi, triple, text, fmt);
+            };
+            if c == quote {
+                if !triple {
+                    self.pos += 1;
+                    break;
+                }
+                if self.rest().bytes().take(3).filter(|&b| b == quote as u8).count() == 3 {
+                    self.pos += 3;
+                    break;
+                }
+                text.push(c);
+                self.pos += 1;
+                continue;
+            }
+            match c {
+                '\n' if !triple => return self.unclosed_string(lo, open_hi, triple, text, fmt),
+                '\n' => {
+                    text.push('\n');
+                    self.pos += 1;
+                    self.newline(self.pos);
+                }
+                '\r' if self.rest().starts_with("\r\n") => self.pos += 1,
+                '\\' if raw => {
+                    text.push('\\');
+                    self.pos += 1;
+                    match self.peek() {
+                        Some(n) if n != '\n' && n != '\r' => {
+                            text.push(n);
+                            self.pos += n.len_utf8();
+                        }
+                        _ => {}
+                    }
+                }
+                '\\' => self.escape(at, &mut text),
+                '{' if fmt && self.rest().starts_with("{{") => {
+                    text.push('{');
+                    self.pos += 2;
+                }
+                '}' if fmt => {
+                    self.pos += if self.rest().starts_with("}}") {
+                        2
+                    } else {
+                        let d = self.error(at, at + 1, "single `}` in an f-string", "`}` tunggal di dalam f-string");
+                        *d = d.clone().help("write `}}` for a brace in the text", "tulis `}}` untuk kurung kurawal sebagai teks");
+                        1
+                    };
+                    text.push('}');
+                }
+                '{' if fmt => {
+                    self.pos += 1;
+                    match self.interpolation(at, triple) {
+                        Some(part) => {
+                            if let (Some(shown), FTok::Expr { tokens, spec }) = part {
+                                text.push_str(&shown);
+                                if !text.is_empty() {
+                                    parts.push(FTok::Lit(std::mem::take(&mut text).into()));
+                                }
+                                parts.push(FTok::Expr { tokens, spec });
+                            }
+                        }
+                        // Already reported. Skip to the closing quote so that the rest of the line
+                        // is not read as code.
+                        None => {
+                            self.skip_string(quote, triple);
+                            return Tok::Bad;
+                        }
+                    }
+                }
+                c => {
+                    text.push(c);
+                    self.pos += c.len_utf8();
+                }
+            }
+        }
+        if !fmt {
+            return Tok::Str(text.into());
+        }
+        if !text.is_empty() {
+            parts.push(FTok::Lit(text.into()));
+        }
+        Tok::FStr(Rc::new(parts))
+    }
+
+    fn unclosed_string(
+        &mut self,
+        lo: usize,
+        open_hi: usize,
+        triple: bool,
+        text: String,
+        fmt: bool,
+    ) -> Tok {
+        let quote = &self.src[lo..open_hi];
+        let close = quote.trim_start_matches(|c: char| c.is_ascii_alphabetic()).to_string();
+        // `'it's'`: the quote inside the text ended the string too early.
+        if let [.., text, word] = self.tokens.as_mut_slice() {
+            if !triple && matches!(text.kind, Tok::Str(_)) && word.word().is_some() && text.hi == word.lo && word.hi == lo as u32 {
+                word.kind = Tok::Bad;
+                let at = word.lo as usize - 1;
+                let d = self.error(at, at + 1, "this quotation mark ends the string", "tanda kutip ini mengakhiri string");
+                *d = d.clone().help(
+                    format!("inside the text write `\\{close}`, or use the other kind of quotation marks around it"),
+                    format!("di dalam teks tulis `\\{close}`, atau pakai jenis tanda kutip yang lain di sekelilingnya"),
+                );
+                return Tok::Bad;
+            }
+        }
+        let d = self.error(lo, open_hi, "this string is never closed", "string ini tidak pernah ditutup");
+        if triple {
+            *d = d.clone().help(format!("add `{close}` at its end"), format!("tambahkan `{close}` di ujungnya"));
+        } else {
+            *d = d.clone().help(
+                format!("add `{close}` at the end of the text; strings over several lines need `\"\"\"`"),
+                format!("tambahkan `{close}` di ujung teks; string beberapa baris memakai `\"\"\"`"),
+            );
+        }
+        if fmt {
+            Tok::Bad
+        } else {
+            Tok::Str(text.into())
+        }
+    }
+
+    /// Moves behind the closing quote, or to the end of the line if there is none.
+    fn skip_string(&mut self, quote: char, triple: bool) {
+        let rest = self.rest();
+        if triple {
+            let q: String = std::iter::repeat(quote).take(3).collect();
+            let len = rest.find(&q).map_or(rest.len(), |i| i + 3);
+            for (i, _) in rest[..len].match_indices('\n') {
+                self.newline(self.pos + i + 1);
+            }
+            self.pos += len;
+        } else {
+            let line = rest.split('\n').next().unwrap_or("");
+            self.pos += line.rfind(quote).map_or(line.len(), |i| i + 1);
+        }
+    }
+
+    fn escape(&mut self, at: usize, out: &mut String) {
+        self.pos += 1;
+        let Some(c) = self.peek() else { return };
+        self.pos += c.len_utf8();
+        let simple = match c {
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            '0' => '\0',
+            '\\' => '\\',
+            '"' => '"',
+            '\'' => '\'',
+            'a' => '\x07',
+            'b' => '\x08',
+            'f' => '\x0c',
+            'v' => '\x0b',
+            '\n' => {
+                self.newline(self.pos);
+                return;
+            }
+            '\r' if self.peek() == Some('\n') => {
+                self.pos += 1;
+                self.newline(self.pos);
+                return;
+            }
+            'x' => return self.hex_escape(at, 2, out),
+            'u' if self.peek() == Some('{') => return self.braced_escape(at, out),
+            'u' => return self.hex_escape(at, 4, out),
+            'U' => return self.hex_escape(at, 8, out),
+            c => {
+                out.push(c);
+                let shown = c.escape_default().to_string();
+                let d = self.error(
+                    at,
+                    self.pos,
+                    format!("unknown escape `\\{shown}`"),
+                    format!("escape `\\{shown}` tidak dikenal"),
+                );
+                *d = d.clone().help(
+                    "write `\\\\` for a backslash, or put `r` before the string",
+                    "tulis `\\\\` untuk garis miring terbalik, atau beri awalan `r` pada string",
+                );
+                return;
+            }
+        };
+        out.push(simple);
+    }
+
+    fn hex_escape(&mut self, at: usize, len: usize, out: &mut String) {
+        let digits: String = self.rest().chars().take(len).take_while(char::is_ascii_hexdigit).collect();
+        self.pos += digits.len();
+        if digits.len() < len {
+            self.error(
+                at,
+                self.pos,
+                format!("this escape needs {len} hexadecimal digits"),
+                format!("escape ini memerlukan {len} digit heksadesimal"),
+            );
+            return;
+        }
+        self.code_point(at, u32::from_str_radix(&digits, 16).ok(), out);
+    }
+
+    fn braced_escape(&mut self, at: usize, out: &mut String) {
+        let body: &str = &self.rest()[1..];
+        let digits: String = body.chars().take_while(char::is_ascii_hexdigit).collect();
+        self.pos += 1 + digits.len();
+        if digits.is_empty() || self.peek() != Some('}') {
+            self.error(
+                at,
+                self.pos,
+                "this escape is written `\\u{1F600}`",
+                "escape ini ditulis seperti `\\u{1F600}`",
+            );
+            return;
+        }
+        self.pos += 1;
+        self.code_point(at, u32::from_str_radix(&digits, 16).ok(), out);
+    }
+
+    fn code_point(&mut self, at: usize, code: Option<u32>, out: &mut String) {
+        match code.and_then(char::from_u32) {
+            Some(c) => out.push(c),
+            None => {
+                self.error(at, self.pos, "this is not a Unicode character", "ini bukan karakter Unicode");
+            }
+        }
+    }
+
+    /// Reads `expr}` of an f-string; `open` is the position of `{`. Returns the text shown before
+    /// the value (for `{x=}`) and the tokens.
+    #[allow(clippy::type_complexity)]
+    fn interpolation(&mut self, open: usize, triple: bool) -> Option<(Option<String>, FTok)> {
+        if self.in_fstring >= MAX_FSTRING_DEPTH {
+            self.error(open, open + 1, "f-strings are nested too deeply", "f-string bersarang terlalu dalam");
+            return None;
+        }
+        let outer = std::mem::take(&mut self.tokens);
+        let saved_line = (self.line, self.col_pos, self.col, self.indent);
+        let diags = self.diags.len();
+        self.in_fstring += 1;
+        let mut depth = 0usize;
+        let mut shown = None;
+        let lo = self.pos;
+        // Position behind the tokens and the character that ended them.
+        let end = loop {
+            let before = self.pos;
+            let t = self.token(false);
+            // `//` or `#` swallowed the closing brace, or the line ended.
+            if t.is_eof() || (t.first && !triple) {
+                break None;
+            }
+            let rest = &self.src[t.hi as usize..self.end];
+            match t.op() {
+                Some(Op::RBrace) if depth == 0 => break Some((before, t.lo as usize)),
+                Some(Op::Colon) if depth == 0 => break Some((before, t.lo as usize)),
+                // `:=` and `?:`-like pairs do not exist here, so `{x:=^9}` is a format.
+                Some(Op::ColonEq) if depth == 0 => {
+                    self.pos = t.lo as usize + 1;
+                    break Some((before, t.lo as usize));
+                }
+                Some(Op::Eq) if depth == 0 && rest.trim_start().starts_with(['}', ':']) => {
+                    let until = self.end - rest.trim_start().len();
+                    shown = Some(self.src[lo..until].to_string());
+                    self.pos = until;
+                    let close = self.token(false);
+                    break Some((t.lo as usize, close.lo as usize));
+                }
+                Some(op) if op.is_opener() => depth += 1,
+                Some(op) if op.is_closer() => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.tokens.push(t);
+        };
+        self.in_fstring -= 1;
+        let mut tokens = std::mem::replace(&mut self.tokens, outer);
+        let Some((code_end, close)) = end else {
+            let comment = self.src[lo..self.pos].split('\n').next().unwrap_or("").contains("//");
+            self.diags.truncate(diags);
+            let d = self.error(
+                open,
+                open + 1,
+                "this `{` in the f-string is never closed",
+                "`{` di dalam f-string ini tidak pernah ditutup",
+            );
+            *d = if comment {
+                d.clone().help(
+                    "`//` starts a comment; write `div` for floor division",
+                    "`//` memulai komentar; pakai `div` untuk pembagian bulat",
+                )
+            } else {
+                d.clone().help("write `{{` for a brace in the text", "tulis `{{` untuk kurung kurawal sebagai teks")
+            };
+            self.pos = lo;
+            (self.line, self.col_pos, self.col, self.indent) = saved_line;
+            return None;
+        };
+        if tokens.is_empty() {
+            self.error(open, self.pos, "there is no expression inside `{}`", "tidak ada ekspresi di dalam `{}`");
+            let d = self.diags.last_mut().expect("just pushed");
+            d.help = Some(crate::diag::Msg::new("write `{{}}` for braces in the text", "tulis `{{}}` untuk kurung kurawal sebagai teks"));
+        }
+        let eof_at = code_end as u32;
+        let (line, col) = tokens.last().map_or((self.line, 0), |t| (t.end_line, t.col));
+        tokens.push(Token {
+            kind: Tok::Eof,
+            lo: eof_at,
+            hi: eof_at,
+            line,
+            end_line: line,
+            col,
+            indent: self.indent,
+            first: false,
+            joined: false,
+            space: false,
+        });
+        let mut spec = None;
+        if self.src[close..].starts_with(':') {
+            let text = &self.src[self.pos..self.end];
+            let len = text.find(['}', '{', '\n']).unwrap_or(text.len());
+            let stop = text[len..].chars().next();
+            let at = self.pos;
+            self.pos += len;
+            match stop {
+                Some('}') => {
+                    spec = (len > 0).then(|| text[..len].into());
+                    self.pos += 1;
+                }
+                Some('{') => {
+                    let d = self.error(
+                        self.pos,
+                        self.pos + 1,
+                        "a format cannot contain `{...}`",
+                        "format tidak boleh berisi `{...}`",
+                    );
+                    *d = d.clone().help(
+                        "use `format(value, spec)` for a computed format",
+                        "pakai `format(nilai, spek)` untuk format yang dihitung",
+                    );
+                    return None;
+                }
+                _ => {
+                    self.error(open, at, "this `{` in the f-string is never closed", "`{` di dalam f-string ini tidak pernah ditutup");
+                    return None;
+                }
+            }
+        }
+        Some((shown.or(Some(String::new())), FTok::Expr { tokens, spec }))
+    }
+}
+
+/// Partner of every opening bracket, found before parsing so that errors point to the bracket that
+/// was left open. Closers without a partner are reported; braces are removed from the tokens then, the
+/// others become `Bad`, which stands for the operand that may be missing.
+pub(crate) const NO_PAIR: u32 = u32::MAX;
+
+pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut Vec<Diag>) -> Vec<u32> {
+    let span = |t: &Token| Span { file, lo: t.lo, hi: t.hi };
+    let mut pairs = vec![NO_PAIR; tokens.len()];
+    let mut stack: Vec<usize> = vec![];
+    let mut unmatched: Vec<usize> = vec![];
+    let mut unclosed: Vec<(usize, Option<usize>)> = vec![];
+    for i in 0..tokens.len() {
+        let t = &tokens[i];
+        if t.first && t.hard_kw().is_some_and(Kw::starts_statement) {
+            // `def`, `return`, ... cannot continue an expression.
+            while let Some(&o) = stack.last() {
+                if tokens[o].is(Op::LBrace) {
+                    break;
+                }
+                stack.pop();
+                unclosed.push((o, None));
+            }
+        }
+        let Some(op) = t.op() else { continue };
+        if op.is_opener() {
+            stack.push(i);
+        } else if op.is_closer() {
+            let fits = |&o: &usize| tokens[o].op().is_some_and(|open| op.closes(open));
+            if stack.last().is_some_and(fits) {
+                let o = stack.pop().expect("checked");
+                pairs[o] = i as u32;
+            } else if let Some(at) = stack.iter().rposition(fits) {
+                // Closing an outer bracket: everything opened since then was left open.
+                for o in stack.drain(at + 1..) {
+                    unclosed.push((o, Some(i)));
+                }
+                pairs[stack.pop().expect("checked")] = i as u32;
+            } else {
+                unmatched.push(i);
+            }
+        }
+    }
+    unclosed.extend(stack.into_iter().map(|o| (o, None)));
+    unclosed.sort();
+    // One missing bracket often leaves several open; the innermost of a run is the one to blame.
+    let mut shown = 0;
+    for (k, &(o, closer)) in unclosed.iter().enumerate() {
+        let text = tokens[o].op().map_or("", Op::text);
+        let close = match text {
+            "(" => ")",
+            "[" => "]",
+            _ => "}",
+        };
+        if shown == 3 || (text == "{" && k > 0 && tokens[unclosed[k - 1].0].is(Op::LBrace)) {
+            continue;
+        }
+        shown += 1;
+        let mut d = Diag::error(
+            span(&tokens[o]),
+            format!("this `{text}` is never closed"),
+            format!("`{text}` ini tidak pernah ditutup"),
+        );
+        if let Some(c) = closer {
+            let found = tokens[c].op().map_or("", Op::text);
+            d = d.note(
+                span(&tokens[c]),
+                format!("expected `{close}` before this `{found}`"),
+                format!("seharusnya ada `{close}` sebelum `{found}` ini"),
+            );
+        }
+        if text == "{" {
+            // A block whose `}` stands further left than its header probably took the brace of an
+            // outer block.
+            let suspect = pairs.iter().enumerate().skip(o + 1).find(|(i, &c)| {
+                c != NO_PAIR
+                    && tokens[*i].is(Op::LBrace)
+                    && tokens[c as usize].first
+                    && tokens[c as usize].col < tokens[*i].indent
+            });
+            if let Some((i, &c)) = suspect {
+                d = d
+                    .note(
+                        span(&tokens[i]),
+                        "maybe the `}` of this block is missing",
+                        "mungkin `}` milik blok ini yang hilang",
+                    )
+                    .note(
+                        span(&tokens[c as usize]),
+                        "because it is closed by this one, which stands further left",
+                        "karena ditutup oleh yang ini, yang letaknya lebih ke kiri",
+                    );
+            }
+        }
+        diags.push(d);
+    }
+    for &i in unmatched.iter().take(3) {
+        let text = tokens[i].op().map_or("", Op::text);
+        diags.push(Diag::error(
+            span(&tokens[i]),
+            format!("`{text}` closes nothing"),
+            format!("`{text}` tidak punya pasangan pembuka"),
+        ));
+    }
+    unmatched.retain(|&i| {
+        let brace = tokens[i].is(Op::RBrace);
+        if !brace {
+            tokens[i].kind = Tok::Bad;
+        }
+        brace
+    });
+    if !unmatched.is_empty() {
+        // Indices shift when tokens are removed.
+        let mut removed = vec![0u32; tokens.len() + 1];
+        let mut n = 0;
+        let mut gone = unmatched.iter().peekable();
+        for (i, r) in removed.iter_mut().enumerate() {
+            *r = n;
+            if gone.next_if(|&&g| g == i).is_some() {
+                n += 1;
+            }
+        }
+        let is_gone: Vec<bool> = (0..tokens.len()).map(|i| removed[i + 1] > removed[i]).collect();
+        for p in pairs.iter_mut().filter(|p| **p != NO_PAIR) {
+            *p -= removed[*p as usize];
+        }
+        // The token behind a removed one inherits its line start.
+        for i in (0..tokens.len() - 1).rev() {
+            if is_gone[i] && tokens[i].first && !tokens[i + 1].first {
+                tokens[i + 1].first = true;
+                tokens[i + 1].col = tokens[i].col;
+            }
+        }
+        let mut i = 0;
+        tokens.retain(|_| {
+            i += 1;
+            !is_gone[i - 1]
+        });
+        let mut i = 0;
+        pairs.retain(|_| {
+            i += 1;
+            !is_gone[i - 1]
+        });
+    }
+    pairs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lexed(src: &str) -> Lexed {
+        lex(src, FileId(0), &Words::new(None))
+    }
+    fn kinds(src: &str) -> Vec<Tok> {
+        let l = lexed(src);
+        assert!(l.diags.is_empty(), "{src}: {:?}", l.diags);
+        l.tokens.into_iter().map(|t| t.kind).filter(|k| *k != Tok::Eof).collect()
+    }
+    fn messages(src: &str) -> Vec<String> {
+        lexed(src).diags.iter().map(|d| d.msg.en.clone()).collect()
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!(kinds("0 1_000 0xfF 0b1_0 0o17"), [0, 1000, 255, 2, 15].map(Tok::Int));
+        assert_eq!(kinds("1.5 1e3 1E-2 2.5e+3 .25 1_0.0_1"), [1.5, 1000.0, 0.01, 2500.0, 0.25, 10.01].map(Tok::Float));
+        assert_eq!(kinds("1.abs")[..2], [Tok::Int(1), Tok::Op(Op::Dot)]);
+        assert_eq!(kinds("1..2").len(), 3);
+        for bad in ["1_", "1__0", "0x", "0b12", "0o8", "1e", "1.5.5x", "007", "1abc", "18446744073709551616", "1e999"] {
+            let l = lexed(bad);
+            assert!(!l.diags.is_empty() || l.tokens.len() > 2, "{bad} was accepted: {:?}", l.tokens);
+        }
+        assert_eq!(kinds("18446744073709551615"), [Tok::Int(u64::MAX)]);
+    }
+
+    #[test]
+    fn strings() {
+        assert_eq!(kinds(r#""a\tb\"" 'c"\'' r"\n" '''x'y'''"#), ["a\tb\"", "c\"'", "\\n", "x'y"].map(|s| Tok::Str(s.into())));
+        assert_eq!(kinds(r#""\0\r\x7f\u00e9\u{1F600}""#), [Tok::Str("\0\r\x7f\u{e9}\u{1F600}".into())]);
+        for bad in ["'\\u{110000}'", "'\\u{d800}'", "'\\ud800'", "'\\x4'", "'\\u12'", "'\\u{}'", "'\\u{12'", "'a", "\"\"\"a\"\"", "'\\"] {
+            assert_eq!(messages(bad).len(), 1, "{bad}: {:?}", messages(bad));
+        }
+    }
+
+    #[test]
+    fn comments() {
+        let l = lexed("# a\nx # b\n// c\ny /* d\n e */ z // f\n\"# no\"");
+        let found: Vec<(u32, bool)> = l.comments.iter().map(|c| (c.line, c.own_line)).collect();
+        assert_eq!(found, [(1, true), (2, false), (3, true), (4, false), (5, false)]);
+        assert!(l.diags.is_empty());
+        assert_eq!(messages("/* a /* b */"), [] as [&str; 0]);
+        assert_eq!(messages("x /* a"), ["this comment is never closed"]);
+    }
+
+    #[test]
+    fn floor_division_habit() {
+        for warned in [
+            "x = 7 // 2", "x = f(a) // 2\n", "x //= 2", "print(7 // 2)", "x = a//b\nb = 1", "f(a, b): return a // b", "if n // k == 0:\nk = 1",
+            "m = (lo + hi) // 2", "x = a // len(b)\nlen = b", "x = a // b.size\nb = 1", "x = a // (b + 1)\nb = 1",
+        ] {
+            assert_eq!(lexed(warned).diags.len(), 1, "{warned}");
+        }
+        for fine in ["// 2", "x = 7 // seven", "x = a // b", "x = 7 // 2 is not enough", "x = 7 # 2", "} // 2", "x = 1 //",
+            "b = 1  // b", "b = 1 //b", "b = 1 // b c", "b = 1 // b, c", "b = 1 // (b", "b = 1 // -"] {
+            assert!(lexed(fine).diags.is_empty(), "{fine}: {:?}", messages(fine));
+        }
+    }
+
+    #[test]
+    fn layout_facts() {
+        let l = lexed("if a:\n\tb\n  \tc\n    d \\\n  e\nf\r\n  g");
+        let found: Vec<(bool, u32, u32)> = l.tokens.iter().map(|t| (t.first, t.col, t.line)).collect();
+        assert_eq!(found[3..6], [(true, 4, 2), (true, 4, 3), (true, 4, 4)]);
+        assert_eq!((found[6].0, l.tokens[6].joined), (false, true));
+        assert_eq!(found[7..9], [(true, 0, 6), (true, 2, 7)]);
+        assert_eq!(lexed("/* a\n b */ x").tokens[0].col, 0);
+        assert_eq!(lexed("\u{feff}x").tokens[0].col, 0);
+    }
+
+    #[test]
+    fn unicode_names() {
+        assert_eq!(kinds("größe 変数 _x x1 été").len(), 5);
+        assert_eq!(messages("a \u{a0}b"), [] as [&str; 0]);
+        assert_eq!(messages("$"), ["unexpected character `$`"]);
+        assert_eq!(messages("x\u{0}").len(), 1);
+    }
+
+    #[test]
+    fn first_line() {
+        for (text, want) in [
+            ("#lang es", Some("es")),
+            ("# lang: es\nx", Some("es")),
+            ("# bahasa: jv", Some("jv")),
+            ("#!/usr/bin/env wear\n#lang ja", Some("ja")),
+            ("# language is fun", None),
+            ("x\n#lang es", None),
+            ("", None),
+        ] {
+            assert_eq!(directive(text).map(|d| d.2), want, "{text}");
+        }
+    }
+}

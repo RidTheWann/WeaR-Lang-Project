@@ -37,3 +37,4 @@ coverage/
 /target/
 /build/
 .wear-cache/
+/docs/playground/*.wasm

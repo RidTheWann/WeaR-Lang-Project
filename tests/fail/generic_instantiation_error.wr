@@ -1,0 +1,2 @@
+def add(a, b): return a + b   # error: `+` does not work between `list[int]` and `str`
+print(add([1], "x"))

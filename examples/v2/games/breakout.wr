@@ -52,6 +52,9 @@ class Game:
     def __init__(self):
         self.sparks = []
         self.last_mouse = -1
+        self.state = State.Ready
+        self.ball = game.Vec2(W / 2, PADDLE_Y - 9)
+        self.velocity = game.Vec2(0, 0)
         self.restart()
 
     def restart(self):

@@ -1,0 +1,806 @@
+//! Declaration tables: every function, type, alias, extern and global of the program, and the
+//! scope of each module.
+
+use crate::modules::{Loaded, ModId, PRELUDE};
+use crate::scan::{self, Name};
+use crate::ty::{DeclId, Ty};
+use std::collections::HashMap;
+use std::rc::Rc;
+use wear_ir::IntKind;
+use wear_syntax::ast::*;
+use wear_syntax::diag::Diag;
+use wear_syntax::source::Span;
+
+macro_rules! id {
+    ($($name:ident),*) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(pub u32);
+        impl $name {
+            pub fn ix(self) -> usize { self.0 as usize }
+        }
+    )*};
+}
+id!(FnId, GlobId, ExtId, AliasId, ExtendId);
+
+/// Functions whose calls the checker handles itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Bi {
+    Print,
+    Eprint,
+    Str,
+    Repr,
+    Type,
+    Int(IntKind),
+    Float,
+    F32,
+    Bool,
+    Range,
+    Args,
+    Exit,
+    Panic,
+    IsInstance,
+}
+
+pub const BUILTINS: &[(&str, Bi)] = &[
+    ("print", Bi::Print),
+    ("eprint", Bi::Eprint),
+    ("str", Bi::Str),
+    ("repr", Bi::Repr),
+    ("type", Bi::Type),
+    ("int", Bi::Int(IntKind::I64)),
+    ("i64", Bi::Int(IntKind::I64)),
+    ("i8", Bi::Int(IntKind::I8)),
+    ("i16", Bi::Int(IntKind::I16)),
+    ("i32", Bi::Int(IntKind::I32)),
+    ("u8", Bi::Int(IntKind::U8)),
+    ("byte", Bi::Int(IntKind::U8)),
+    ("u16", Bi::Int(IntKind::U16)),
+    ("u32", Bi::Int(IntKind::U32)),
+    ("u64", Bi::Int(IntKind::U64)),
+    ("float", Bi::Float),
+    ("f64", Bi::Float),
+    ("f32", Bi::F32),
+    ("bool", Bi::Bool),
+    ("range", Bi::Range),
+    ("args", Bi::Args),
+    ("exit", Bi::Exit),
+    ("panic", Bi::Panic),
+    ("isinstance", Bi::IsInstance),
+];
+
+/// Everything one name can mean in a module. Variables and functions do not collide.
+#[derive(Clone, Debug, Default)]
+pub struct Entry {
+    pub var: Option<GlobId>,
+    pub funcs: Vec<FnId>,
+    pub ty: Option<DeclId>,
+    pub alias: Option<AliasId>,
+    pub module: Option<ModId>,
+    pub ext: Option<ExtId>,
+    pub builtin: Option<Bi>,
+}
+
+impl Entry {
+    fn merge(&mut self, o: &Entry) {
+        self.var = o.var.or(self.var);
+        let callable = !o.funcs.is_empty() || o.ty.is_some() || o.ext.is_some() || o.builtin.is_some();
+        if callable {
+            self.funcs = o.funcs.clone();
+            self.ty = o.ty;
+            self.ext = o.ext;
+            self.builtin = o.builtin;
+        }
+        self.alias = o.alias.or(self.alias);
+        self.module = o.module.or(self.module);
+    }
+    pub fn is_callable(&self) -> bool {
+        !self.funcs.is_empty() || self.ty.is_some() || self.ext.is_some() || self.builtin.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FnOwner {
+    None,
+    Type(DeclId),
+    Extend(ExtendId),
+}
+
+pub struct FnDecl<'a> {
+    pub module: ModId,
+    pub owner: FnOwner,
+    pub def: &'a FuncDef,
+    /// Method without `self`.
+    pub is_static: bool,
+    pub is_std: bool,
+    /// For functions defined inside other functions: visible sibling functions and type parameters
+    /// of the enclosing instance.
+    pub nested: Option<Rc<NestedEnv>>,
+}
+
+pub struct NestedEnv {
+    pub funcs: HashMap<Name, FnId>,
+    pub generics: Vec<(Name, Ty)>,
+}
+
+impl FnDecl<'_> {
+    pub fn has_self(&self) -> bool {
+        self.owner != FnOwner::None && !self.is_static
+    }
+    /// Parameters without `self`.
+    pub fn params(&self) -> &[Param] {
+        if self.has_self() { &self.def.params[1..] } else { &self.def.params }
+    }
+    pub fn name(&self) -> &Name {
+        &self.def.name.name
+    }
+    /// Smallest and largest number of arguments.
+    pub fn arity(&self) -> (usize, usize) {
+        let ps = self.params();
+        (ps.iter().filter(|p| p.default.is_none()).count(), ps.len())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeKind {
+    Class,
+    Struct,
+    Enum,
+}
+
+pub struct FieldDecl<'a> {
+    pub name: Name,
+    pub ty: Option<&'a TypeExpr>,
+    pub default: Option<&'a Expr>,
+    pub span: Span,
+}
+
+pub struct TypeDecl<'a> {
+    pub kind: TypeKind,
+    pub module: ModId,
+    pub name: Name,
+    pub span: Span,
+    pub generics: Vec<Name>,
+    pub base: Option<&'a TypeExpr>,
+    pub base_decl: Option<DeclId>,
+    pub fields: Vec<FieldDecl<'a>>,
+    pub consts: Vec<(Name, GlobId)>,
+    pub methods: HashMap<Name, Vec<FnId>>,
+    /// Methods in source order, for checks that must be deterministic.
+    pub method_list: Vec<FnId>,
+    pub variants: &'a [VariantDef],
+    /// Direct subclasses.
+    pub children: Vec<DeclId>,
+}
+
+pub struct AliasDecl<'a> {
+    pub module: ModId,
+    pub generics: Vec<Name>,
+    pub ty: &'a TypeExpr,
+}
+
+pub struct ExternInfo<'a> {
+    pub module: ModId,
+    pub def: &'a ExternDef,
+}
+
+pub struct ExtendDecl<'a> {
+    pub module: ModId,
+    pub ty: &'a TypeExpr,
+}
+
+pub struct GlobDecl<'a> {
+    pub module: ModId,
+    pub name: Name,
+    pub span: Span,
+    pub is_const: bool,
+    pub ty: Option<&'a TypeExpr>,
+    /// `const X = <expr>` with this value.
+    pub value: Option<&'a Expr>,
+    /// Some function assigns it (`global x`), so calls may change it.
+    pub assigned_in_funcs: bool,
+}
+
+pub struct Decls<'a> {
+    pub fns: Vec<FnDecl<'a>>,
+    pub types: Vec<TypeDecl<'a>>,
+    pub aliases: Vec<AliasDecl<'a>>,
+    pub externs: Vec<ExternInfo<'a>>,
+    pub extends: Vec<ExtendDecl<'a>>,
+    /// Methods of `extend` blocks by name.
+    pub extend_methods: HashMap<Name, Vec<FnId>>,
+    pub globals: Vec<GlobDecl<'a>>,
+    pub scopes: Vec<HashMap<Name, Entry>>,
+    pub error_class: Option<DeclId>,
+}
+
+pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
+    let mut c = Collector {
+        l,
+        diags,
+        d: Decls {
+            fns: vec![],
+            types: vec![],
+            aliases: vec![],
+            externs: vec![],
+            extends: vec![],
+            extend_methods: HashMap::new(),
+            globals: vec![],
+            scopes: vec![],
+            error_class: None,
+        },
+    };
+    for m in 0..l.mods.len() {
+        c.module(ModId(m as u32));
+    }
+    c.d.error_class = c.d.scopes[PRELUDE.0 as usize].get("Error").and_then(|e| e.ty);
+    c.d
+}
+
+struct Collector<'a, 'd> {
+    l: &'a Loaded,
+    diags: &'d mut Vec<Diag>,
+    d: Decls<'a>,
+}
+
+fn dup(name: &str, what: (&str, &str), at: Span, first: Span) -> Diag {
+    Diag::error(at, format!("{} `{name}` is defined twice", what.0), format!("{} `{name}` didefinisikan dua kali", what.1))
+        .note(first, "first defined here", "pertama kali didefinisikan di sini")
+}
+
+impl<'a> Collector<'a, '_> {
+    fn module(&mut self, m: ModId) {
+        let parsed = &self.l.mods[m.0 as usize];
+        let is_std = parsed.is_std;
+        let body = &parsed.ast.body;
+        // Imports first: the module's own definitions win over imported names.
+        let mut scope: HashMap<Name, Entry> = HashMap::new();
+        for s in body {
+            if let StmtKind::Import(i) = &s.kind {
+                self.import(i, s.span, &mut scope);
+            }
+        }
+        let mut own: HashMap<Name, Entry> = HashMap::new();
+        let mut spans: HashMap<Name, Span> = HashMap::new();
+        for s in body {
+            self.item(m, is_std, s, &mut own, &mut spans);
+        }
+        let assigned = scan::plain_locals(body, &[], true);
+        let mut names: Vec<(Name, Span)> = assigned.into_iter().collect();
+        let mut in_funcs = vec![];
+        scan::declared_globals(body, &mut in_funcs);
+        for i in &in_funcs {
+            // `global x` may refer to a variable imported from a v1 style file import.
+            let imported = scope.get(&i.name).is_some_and(|e| e.var.is_some());
+            if !imported && !names.iter().any(|n| n.0 == i.name) {
+                names.push((i.name.clone(), i.span));
+            }
+        }
+        names.sort_by_key(|n| n.1);
+        for (name, span) in names {
+            // A file import shares its variables: assigning to one here does not create another.
+            if scope.get(&name).and_then(|e| e.var).is_some_and(|g| self.shared_var(body, g)) {
+                continue;
+            }
+            let g = GlobId(self.d.globals.len() as u32);
+            self.d.globals.push(GlobDecl {
+                module: m,
+                name: name.clone(),
+                span,
+                is_const: false,
+                ty: None,
+                value: None,
+                assigned_in_funcs: false,
+            });
+            own.entry(name).or_default().var = Some(g);
+        }
+        for s in body {
+            if let StmtKind::Decl { kind, target, ty, value } = &s.kind {
+                if let ExprKind::Name(n) = &target.kind {
+                    if let Some(g) = own.get(n).and_then(|e| e.var) {
+                        let g = &mut self.d.globals[g.ix()];
+                        if g.span == target.span {
+                            g.ty = ty.as_ref();
+                            if *kind == DeclKind::Const {
+                                g.is_const = true;
+                                g.value = value.as_ref();
+                            }
+                        } else if g.ty.is_none() && *kind == DeclKind::Bare {
+                            g.ty = ty.as_ref();
+                        }
+                    }
+                }
+            }
+        }
+        for i in &in_funcs {
+            let var = own.get(&i.name).and_then(|e| e.var).or(scope.get(&i.name).and_then(|e| e.var));
+            if let Some(g) = var {
+                self.d.globals[g.ix()].assigned_in_funcs = true;
+            }
+        }
+        for n in scan::lambda_writes(body) {
+            if let Some(g) = own.get(&n).and_then(|e| e.var) {
+                self.d.globals[g.ix()].assigned_in_funcs = true;
+            }
+        }
+        for (name, e) in own {
+            scope.entry(name).or_default().merge(&e);
+        }
+        // Aliases may name functions of the same module that come later.
+        for s in body {
+            if let StmtKind::Alias { name, target } = &s.kind {
+                let e = scope.get(&target.name).cloned().filter(|e| e.is_callable()).or_else(|| {
+                    BUILTINS
+                        .iter()
+                        .find(|b| *b.0 == *target.name)
+                        .map(|b| Entry { builtin: Some(b.1), ..Entry::default() })
+                });
+                match e {
+                    Some(mut e) => {
+                        e.var = None;
+                        scope.entry(name.name.clone()).or_default().merge(&e);
+                    }
+                    None => self.diags.push(Diag::error(
+                        target.span,
+                        format!("unknown function `{}`", target.name),
+                        format!("fungsi `{}` tidak dikenal", target.name),
+                    )),
+                }
+            }
+        }
+        self.d.scopes.push(scope);
+        self.bases(m);
+    }
+
+    /// The variable came in through `import "file.wr"`.
+    fn shared_var(&self, body: &'a Block, g: GlobId) -> bool {
+        body.iter().any(|s| {
+            matches!(&s.kind, StmtKind::Import(Import::File { .. }))
+                && self.l.imports.get(&s.span).is_some_and(|m| {
+                    self.d.scopes[m.0 as usize].get(&self.d.globals[g.ix()].name).is_some_and(|e| e.var == Some(g))
+                })
+        })
+    }
+
+    fn import(&mut self, i: &'a Import, at: Span, scope: &mut HashMap<Name, Entry>) {
+        let Some(&m) = self.l.imports.get(&at) else { return };
+        match i {
+            Import::Module { path, alias } => {
+                let name = alias.as_ref().or(path.last());
+                if let Some(name) = name {
+                    scope.entry(name.name.clone()).or_default().module = Some(m);
+                }
+            }
+            Import::File { .. } => {
+                for (name, e) in &self.d.scopes[m.0 as usize] {
+                    if !name.starts_with('_') {
+                        scope.entry(name.clone()).or_default().merge(e);
+                    }
+                }
+            }
+            Import::From { names, .. } if names.is_empty() => {
+                for (name, e) in &self.d.scopes[m.0 as usize] {
+                    let own = Entry {
+                        var: e.var.filter(|g| self.d.globals[g.ix()].module == m),
+                        funcs: e.funcs.iter().copied().filter(|f| self.d.fns[f.ix()].module == m).collect(),
+                        ty: e.ty.filter(|t| self.d.types[t.0 as usize].module == m),
+                        alias: e.alias.filter(|a| self.d.aliases[a.ix()].module == m),
+                        module: None,
+                        ext: e.ext.filter(|x| self.d.externs[x.ix()].module == m),
+                        builtin: None,
+                    };
+                    if !name.starts_with('_') && (own.is_callable() || own.var.is_some() || own.alias.is_some()) {
+                        scope.entry(name.clone()).or_default().merge(&own);
+                    }
+                }
+            }
+            Import::From { path, names } => {
+                for (name, alias) in names {
+                    let source = &self.d.scopes[m.0 as usize];
+                    match source.get(&name.name) {
+                        Some(e) => {
+                            let e = e.clone();
+                            scope.entry(alias.as_ref().unwrap_or(name).name.clone()).or_default().merge(&e);
+                        }
+                        None => {
+                            let module = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+                            let mut d = Diag::error(
+                                name.span,
+                                format!("module `{module}` has no `{}`", name.name),
+                                format!("modul `{module}` tidak punya `{}`", name.name),
+                            );
+                            if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
+                                d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
+                            }
+                            self.diags.push(d);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn claim(&mut self, spans: &mut HashMap<Name, Span>, name: &Ident, what: (&str, &str)) -> bool {
+        if let Some(&first) = spans.get(&name.name) {
+            self.diags.push(dup(&name.name, what, name.span, first));
+            return false;
+        }
+        spans.insert(name.name.clone(), name.span);
+        true
+    }
+
+    fn item(
+        &mut self,
+        m: ModId,
+        is_std: bool,
+        s: &'a Stmt,
+        own: &mut HashMap<Name, Entry>,
+        spans: &mut HashMap<Name, Span>,
+    ) {
+        match &s.kind {
+            StmtKind::Func(f) => {
+                let overload = is_std && own.get(&f.name.name).is_some_and(|e| !e.funcs.is_empty());
+                if !overload && !self.claim(spans, &f.name, ("function", "fungsi")) {
+                    return;
+                }
+                let id = self.func(m, is_std, FnOwner::None, f);
+                own.entry(f.name.name.clone()).or_default().funcs.push(id);
+            }
+            StmtKind::Class(c) => {
+                if !self.claim(spans, &c.name, ("type", "tipe")) {
+                    return;
+                }
+                let id = self.class(m, is_std, c);
+                own.entry(c.name.name.clone()).or_default().ty = Some(id);
+            }
+            StmtKind::Enum(e) => {
+                if !self.claim(spans, &e.name, ("type", "tipe")) {
+                    return;
+                }
+                let id = self.enumeration(m, is_std, e);
+                own.entry(e.name.name.clone()).or_default().ty = Some(id);
+            }
+            StmtKind::Extern(e) => {
+                if !self.claim(spans, &e.name, ("function", "fungsi")) {
+                    return;
+                }
+                let id = ExtId(self.d.externs.len() as u32);
+                self.d.externs.push(ExternInfo { module: m, def: e });
+                own.entry(e.name.name.clone()).or_default().ext = Some(id);
+            }
+            StmtKind::TypeAlias { name, generics, ty } => {
+                if !self.claim(spans, name, ("type", "tipe")) {
+                    return;
+                }
+                let id = AliasId(self.d.aliases.len() as u32);
+                let generics = generics.iter().map(|g| g.name.clone()).collect();
+                self.d.aliases.push(AliasDecl { module: m, generics, ty });
+                own.entry(name.name.clone()).or_default().alias = Some(id);
+            }
+            StmtKind::Extend(e) => {
+                let id = ExtendId(self.d.extends.len() as u32);
+                self.d.extends.push(ExtendDecl { module: m, ty: &e.ty });
+                let mut seen: HashMap<Name, Span> = HashMap::new();
+                for f in &e.methods {
+                    if !is_std {
+                        if let Some(first) = seen.insert(f.name.name.clone(), f.name.span) {
+                            self.diags.push(dup(&f.name.name, ("method", "metode"), f.name.span, first));
+                            continue;
+                        }
+                    }
+                    let fid = self.func(m, is_std, FnOwner::Extend(id), f);
+                    self.d.extend_methods.entry(f.name.name.clone()).or_default().push(fid);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn func(&mut self, module: ModId, is_std: bool, owner: FnOwner, def: &'a FuncDef) -> FnId {
+        let mut is_static = false;
+        for d in &def.decorators {
+            match &*d.name {
+                "static" | "staticmethod" | "statis" if owner != FnOwner::None => is_static = true,
+                _ => self.diags.push(
+                    Diag::error(d.span, format!("unknown decorator `@{}`", d.name), format!("dekorator `@{}` tidak dikenal", d.name))
+                        .help("only `@static` on methods is supported", "hanya `@static` pada metode yang didukung"),
+                ),
+            }
+        }
+        if owner != FnOwner::None && !is_static && def.params.first().is_none_or(|p| &*p.name.name != "self") {
+            self.diags.push(
+                Diag::error(
+                    def.name.span,
+                    format!("method `{}` needs `self` as its first parameter", def.name.name),
+                    format!("metode `{}` perlu `self` (`diri`) sebagai parameter pertama", def.name.name),
+                )
+                .help("write `@static` before it for a function without `self`", "tulis `@static` di atasnya untuk fungsi tanpa `self`"),
+            );
+            is_static = true;
+        }
+        let mut seen: HashMap<Name, Span> = HashMap::new();
+        for p in &def.params {
+            if let Some(first) = seen.insert(p.name.name.clone(), p.name.span) {
+                self.diags.push(dup(&p.name.name, ("parameter", "parameter"), p.name.span, first));
+            }
+        }
+        if let Some(i) = def.params.iter().position(|p| p.default.is_some()) {
+            if let Some(p) = def.params[i..].iter().find(|p| p.default.is_none()) {
+                self.diags.push(Diag::error(
+                    p.name.span,
+                    format!("parameter `{}` without a default follows one that has a default", p.name.name),
+                    format!("parameter `{}` tanpa nilai bawaan berada setelah parameter yang punya nilai bawaan", p.name.name),
+                ));
+            }
+        }
+        let id = FnId(self.d.fns.len() as u32);
+        self.d.fns.push(FnDecl { module, owner, def, is_static, is_std, nested: None });
+        id
+    }
+
+    fn methods(&mut self, id: DeclId, is_std: bool, methods: &'a [Rc<FuncDef>]) {
+        let module = self.d.types[id.0 as usize].module;
+        for f in methods {
+            // `__truediv__` is Python's name for `__div__`.
+            let name: Name = match &*f.name.name {
+                "__truediv__" => "__div__".into(),
+                "__rtruediv__" => "__rdiv__".into(),
+                _ => f.name.name.clone(),
+            };
+            let old = self.d.types[id.0 as usize].methods.get(&name).and_then(|v| v.first().copied());
+            if let (Some(old), false) = (old, is_std) {
+                let first = self.d.fns[old.ix()].def.name.span;
+                self.diags.push(dup(&name, ("method", "metode"), f.name.span, first));
+                continue;
+            }
+            let fid = self.func(module, is_std, FnOwner::Type(id), f);
+            let t = &mut self.d.types[id.0 as usize];
+            t.methods.entry(name).or_default().push(fid);
+            t.method_list.push(fid);
+        }
+    }
+
+    fn class(&mut self, m: ModId, is_std: bool, c: &'a ClassDef) -> DeclId {
+        let id = DeclId(self.d.types.len() as u32);
+        let mut fields: Vec<FieldDecl<'a>> = vec![];
+        for f in &c.fields {
+            if let Some(first) = fields.iter().find(|g| g.name == f.name.name) {
+                self.diags.push(dup(&f.name.name, ("field", "atribut"), f.name.span, first.span));
+                continue;
+            }
+            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref(), default: f.default.as_ref(), span: f.name.span });
+        }
+        let mut consts = vec![];
+        for (name, ty, value) in &c.consts {
+            let g = GlobId(self.d.globals.len() as u32);
+            self.d.globals.push(GlobDecl {
+                module: m,
+                name: format!("{}.{}", c.name.name, name.name).into(),
+                span: name.span,
+                is_const: true,
+                ty: ty.as_ref(),
+                value: Some(value),
+                assigned_in_funcs: false,
+            });
+            consts.push((name.name.clone(), g));
+        }
+        self.d.types.push(TypeDecl {
+            kind: if c.is_struct { TypeKind::Struct } else { TypeKind::Class },
+            module: m,
+            name: c.name.name.clone(),
+            span: c.name.span,
+            generics: c.generics.iter().map(|g| g.name.clone()).collect(),
+            base: c.base.as_ref(),
+            base_decl: None,
+            fields,
+            consts,
+            methods: HashMap::new(),
+            method_list: vec![],
+            variants: &[],
+            children: vec![],
+        });
+        self.methods(id, is_std, &c.methods);
+        for f in &c.methods {
+            let clash = self.d.types[id.0 as usize].fields.iter().find(|g| g.name == f.name.name).map(|g| g.span);
+            if let Some(first) = clash {
+                self.diags.push(
+                    Diag::error(
+                        f.name.span,
+                        format!("`{}` is both a field and a method", f.name.name),
+                        format!("`{}` adalah atribut sekaligus metode", f.name.name),
+                    )
+                    .note(first, "the field", "atributnya"),
+                );
+            }
+        }
+        id
+    }
+
+    fn enumeration(&mut self, m: ModId, is_std: bool, e: &'a EnumDef) -> DeclId {
+        let id = DeclId(self.d.types.len() as u32);
+        let mut seen: HashMap<Name, Span> = HashMap::new();
+        for v in &e.variants {
+            if let Some(first) = seen.insert(v.name.name.clone(), v.name.span) {
+                self.diags.push(dup(&v.name.name, ("variant", "varian"), v.name.span, first));
+            }
+        }
+        self.d.types.push(TypeDecl {
+            kind: TypeKind::Enum,
+            module: m,
+            name: e.name.name.clone(),
+            span: e.name.span,
+            generics: e.generics.iter().map(|g| g.name.clone()).collect(),
+            base: None,
+            base_decl: None,
+            fields: vec![],
+            consts: vec![],
+            methods: HashMap::new(),
+            method_list: vec![],
+            variants: &e.variants,
+            children: vec![],
+        });
+        self.methods(id, is_std, &e.methods);
+        id
+    }
+
+    /// Finds the entry a dotted type path names, starting in module `m`.
+    fn bases(&mut self, m: ModId) {
+        let ids: Vec<usize> = (0..self.d.types.len()).filter(|&i| self.d.types[i].module == m).collect();
+        // Direct bases of this module by position, to name the first class of a cycle.
+        let direct: HashMap<usize, usize> = ids
+            .iter()
+            .filter_map(|&i| match &self.d.types[i].base?.kind {
+                TypeExprKind::Name { path, .. } => Some((i, self.d.lookup_path(m, path)?.ty?.0 as usize)),
+                _ => None,
+            })
+            .collect();
+        for &i in &ids {
+            let Some(base) = self.d.types[i].base else { continue };
+            let TypeExprKind::Name { path, .. } = &base.kind else {
+                self.diags.push(Diag::error(base.span, "the base must be a class", "induknya harus berupa kelas"));
+                self.d.types[i].base = None;
+                continue;
+            };
+            let found = self.d.lookup_path(m, path).and_then(|e| e.ty);
+            let name = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+            let problem = match found {
+                None => Some((format!("unknown class `{name}`"), format!("kelas `{name}` tidak dikenal"))),
+                Some(b) if self.d.types[b.0 as usize].kind != TypeKind::Class => Some((
+                    format!("`{name}` is not a class; only classes can be inherited from"),
+                    format!("`{name}` bukan kelas; hanya kelas yang bisa diwarisi"),
+                )),
+                Some(_) if self.d.types[i].kind != TypeKind::Class => Some((
+                    "a struct cannot inherit; use a class".to_string(),
+                    "struct tidak bisa mewarisi; gunakan kelas".to_string(),
+                )),
+                Some(b) => {
+                    let mut up = Some(b.0 as usize);
+                    let mut steps = 0;
+                    while up.is_some_and(|u| u != i) && steps <= direct.len() {
+                        up = up.and_then(|u| direct.get(&u).copied());
+                        steps += 1;
+                    }
+                    let cyclic = up == Some(i);
+                    let name = &self.d.types[i].name;
+                    cyclic.then(|| (format!("class `{name}` inherits from itself"), format!("kelas `{name}` mewarisi dirinya sendiri")))
+                }
+            };
+            match (problem, found) {
+                (Some((en, id)), _) => {
+                    self.diags.push(Diag::error(base.span, en, id));
+                    self.d.types[i].base = None;
+                }
+                (None, Some(b)) => {
+                    self.d.types[i].base_decl = Some(b);
+                    self.d.types[b.0 as usize].children.push(DeclId(i as u32));
+                }
+                _ => {}
+            }
+        }
+        // Fields introduced in `__init__`, unless the class or a base already has them.
+        for &i in &ids {
+            let inits = self.d.types[i].methods.get("__init__").cloned().unwrap_or_default();
+            let mut found = vec![];
+            for f in inits {
+                scan::init_fields(&self.d.fns[f.ix()].def.body, &mut found);
+            }
+            for (name, span, ty) in found {
+                if !self.d.has_field(DeclId(i as u32), &name) {
+                    self.d.types[i].fields.push(FieldDecl { name, ty, default: None, span });
+                }
+            }
+        }
+        for &i in &ids {
+            let Some(base) = self.d.types[i].base_decl else { continue };
+            let clashes: Vec<(Name, Span)> = self.d.types[i]
+                .fields
+                .iter()
+                .filter(|f| f.ty.is_some() && self.d.has_field(base, &f.name))
+                .map(|f| (f.name.clone(), f.span))
+                .collect();
+            for (name, span) in clashes {
+                self.diags.push(Diag::error(
+                    span,
+                    format!("field `{name}` already exists in a base class"),
+                    format!("atribut `{name}` sudah ada di kelas induk"),
+                ));
+            }
+        }
+    }
+}
+
+impl<'a> Decls<'a> {
+    pub fn ty(&self, d: DeclId) -> &TypeDecl<'a> {
+        &self.types[d.0 as usize]
+    }
+    pub fn func(&self, f: FnId) -> &FnDecl<'a> {
+        &self.fns[f.ix()]
+    }
+
+    pub fn has_field(&self, d: DeclId, name: &str) -> bool {
+        let mut at = Some(d);
+        while let Some(d) = at {
+            if self.ty(d).fields.iter().any(|f| &*f.name == name) {
+                return true;
+            }
+            at = self.ty(d).base_decl;
+        }
+        false
+    }
+
+    /// Looks `name` up in the module, then in the prelude.
+    pub fn lookup(&self, m: ModId, name: &str) -> Option<Entry> {
+        let mut e = self.scopes.get(m.0 as usize).and_then(|s| s.get(name)).cloned();
+        if m != PRELUDE {
+            if let Some(p) = self.scopes[PRELUDE.0 as usize].get(name) {
+                match &mut e {
+                    // The module only has a variable (or module) of that name: functions still come
+                    // from the prelude.
+                    Some(own) => {
+                        if !own.is_callable() {
+                            own.funcs = p.funcs.clone();
+                            own.ty = p.ty;
+                            own.ext = p.ext;
+                            own.builtin = p.builtin;
+                        }
+                    }
+                    None => e = Some(Entry { var: None, module: None, ..p.clone() }),
+                }
+            }
+        }
+        if e.as_ref().is_none_or(|e| !e.is_callable()) {
+            if let Some(b) = BUILTINS.iter().find(|b| b.0 == name) {
+                e.get_or_insert_with(Entry::default).builtin = Some(b.1);
+            }
+        }
+        e
+    }
+
+    pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {
+        let mut e = self.lookup(m, &path[0].name)?;
+        for p in &path[1..] {
+            let module = e.module?;
+            e = self.scopes[module.0 as usize].get(&p.name)?.clone();
+        }
+        Some(e)
+    }
+
+    /// The method `name` of a class or one of its bases, and the class that declares it.
+    pub fn find_method(&self, d: DeclId, name: &str) -> Option<(DeclId, &[FnId])> {
+        let mut at = Some(d);
+        while let Some(d) = at {
+            if let Some(fs) = self.ty(d).methods.get(name) {
+                return Some((d, fs));
+            }
+            at = self.ty(d).base_decl;
+        }
+        None
+    }
+
+    /// Names visible in a module, for suggestions.
+    pub fn visible_names(&self, m: ModId) -> Vec<Name> {
+        let mut v: Vec<Name> = self.scopes[m.0 as usize].keys().cloned().collect();
+        v.extend(self.scopes[PRELUDE.0 as usize].keys().filter(|k| !k.starts_with('_')).cloned());
+        v.extend(BUILTINS.iter().map(|b| Name::from(b.0)));
+        v
+    }
+}

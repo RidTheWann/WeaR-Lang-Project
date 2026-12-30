@@ -1,0 +1,2 @@
+# Runs examples/v2/fizzbuzz.wr.
+import "../../examples/v2/fizzbuzz.wr"

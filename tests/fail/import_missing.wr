@@ -1,0 +1,3 @@
+import no_such_module         # error: module `no_such_module` not found
+from math import squareroot   # error: module `math` has no `squareroot`
+print(1)

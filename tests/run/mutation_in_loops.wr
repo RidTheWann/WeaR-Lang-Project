@@ -1,0 +1,45 @@
+# mutation while iterating, removing during loops, aliasing of the loop list
+xs = ["a", "b", "c", "d"]
+for x in xs:
+    if x == "b": xs.remove("b")
+    print(x, end=" ")
+print(xs)
+ys = [1, 2, 3]
+for y in ys:
+    if y < 3: ys.append(y + 10)
+    if len(ys) > 6: break
+print(ys)
+zs = ["p", "q"]
+for z in zs:
+    zs = ["new"]
+    print(z, end=" ")
+print(zs)
+d = {"a": 1, "b": 2}
+for k, v in d.items(): d[k] = v * 10
+print(d)
+for k in list(d.keys()): d.remove(k)
+print(d, len(d))
+class Owner:
+    items: list[str] = ["i1", "i2"]
+    def drop(self): self.items = []
+o = Owner()
+for i in o.items:
+    o.drop()
+    print(i, end=" ")
+print(o.items)
+def first(o: Owner) -> str:
+    s = "s" + str(len(o.items))
+    o.items = [s]
+    return o.items[0]
+print(first(o), o.items)
+g = ["g"]
+def clear_g() -> str:
+    global g
+    g = []
+    return "cleared"
+def use(x: str, y: str) -> str: return x + y
+print(use(g[0], clear_g()), g)
+st = "abc"
+for c in st:
+    st = st + c
+print(st)

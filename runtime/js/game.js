@@ -175,6 +175,8 @@ const wear_game = (() => {
     beep(freq, seconds, volume, shape) {
       const A = g.AudioContext ?? g.webkitAudioContext;
       if (!A || !(seconds > 0)) return;
+      seconds = Math.min(seconds, 10);
+      volume = Math.min(Math.max(volume, 0), 1);
       audio ??= new A();
       // Browsers keep audio suspended until the first key press or click.
       if (audio.state === "suspended") audio.resume();

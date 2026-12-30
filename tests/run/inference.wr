@@ -1,0 +1,38 @@
+xs = []
+xs.append(1)
+print(xs, type(xs))
+d = {}
+d["a"] = [1.5]
+print(d, type(d))
+last = none
+for w in ["a", "b"]: last = w
+print(last, type(last))
+def fill(target: list[str]): target.append("x")
+ys = []
+fill(ys)
+print(ys)
+def empty() -> list[int]:
+    out = []
+    return out
+print(empty(), type(empty()))
+def mixed(flag: bool):
+    if flag: return none
+    return 5
+print(mixed(true), mixed(false), type(mixed(true)))
+maybe = [1, none, 3]
+print(maybe, type(maybe))
+class Node:
+    items = []
+    def __init__(self, first):
+        self.items.append(first)
+        self.size = 1
+n = Node("k")
+print(n.items, n.size)
+grid = [[0] * 3 for _ in range(2)]
+grid[1][2] = 5
+print(grid, type(grid))
+s = set()
+s.add("q")
+print(s, type(s))
+pair = (1, "a")
+print(type(pair), type(pair[1]), type(1.0), type(true), type("s"))

@@ -1,0 +1,6 @@
+class A:
+    def f(self): pass
+    @static
+    def g(): pass
+A.f()                     # error: `f` needs an object of type `A`
+A.g()

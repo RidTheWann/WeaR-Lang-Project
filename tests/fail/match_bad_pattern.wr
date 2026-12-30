@@ -1,0 +1,9 @@
+enum Shape:
+    Circle(r: float)
+    Empty
+def f(s: Shape):
+    match s:
+        case Circle(a, b): print("x")   # error: `Circle` has 1 field, but the pattern has 2
+        case Square(x): print("y")      # error: `Square` is not a variant of `Shape`
+        case _: pass
+f(Shape.Empty)

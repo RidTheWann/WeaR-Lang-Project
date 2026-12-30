@@ -1,0 +1,35 @@
+# Line ends inside brackets, after operators, after a backslash and before `.name`.
+total = (1 +
+    2
+    + 3)
+print(total)
+xs = [
+    1,
+    2,
+    3,
+]
+print(xs)
+d = {
+    "a": 1,
+    "b": 2,
+}
+print(d)
+y = 1 +
+    2 +
+    3
+print(y)
+z = 10 \
+    - 4
+print(z)
+text = "  Hello World  "
+    .strip()
+    .lower()
+    .replace("world", "there")
+print(text)
+ok = total == 6 and
+    y == 6
+print(ok)
+print(
+    "last"
+)
+a = 1; b = 2; print(a, b)

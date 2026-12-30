@@ -1,0 +1,266 @@
+//! Loading of source files: imports, search paths, cycles, the embedded standard library.
+
+use crate::{Loader, Options};
+use std::collections::HashMap;
+use wear_syntax::ast::{Import, Module, StmtKind};
+use wear_syntax::diag::Diag;
+use wear_syntax::source::{FileId, SourceMap, Span};
+use wear_syntax::{parse_module, ParseOptions};
+
+/// Index into [`Loaded::mods`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModId(pub u32);
+
+pub const PRELUDE: ModId = ModId(0);
+
+const STD: &[(&str, &str)] = &[
+    ("prelude", include_str!("../../../std/prelude.wr")),
+    ("collections", include_str!("../../../std/collections.wr")),
+    ("csv", include_str!("../../../std/csv.wr")),
+    ("encoding", include_str!("../../../std/encoding.wr")),
+    ("game", include_str!("../../../std/game.wr")),
+    ("http", include_str!("../../../std/http.wr")),
+    ("json", include_str!("../../../std/json.wr")),
+    ("math", include_str!("../../../std/math.wr")),
+    ("os", include_str!("../../../std/os.wr")),
+    ("random", include_str!("../../../std/random.wr")),
+    ("re", include_str!("../../../std/re.wr")),
+    ("sys", include_str!("../../../std/sys.wr")),
+    ("testing", include_str!("../../../std/testing.wr")),
+    ("text", include_str!("../../../std/text.wr")),
+    ("time", include_str!("../../../std/time.wr")),
+    ("web", include_str!("../../../std/web.wr")),
+];
+
+/// Names of the importable standard modules.
+pub fn std_module_names() -> impl Iterator<Item = &'static str> {
+    STD.iter().map(|m| m.0).filter(|m| *m != "prelude")
+}
+
+pub struct Parsed {
+    pub ast: Module,
+    /// Last component of the module path, used in generated names.
+    pub name: String,
+    pub is_std: bool,
+}
+
+pub struct Loaded {
+    /// Every module after the modules it imports; the prelude comes first.
+    pub mods: Vec<Parsed>,
+    /// Import statement (by position) to module.
+    pub imports: HashMap<Span, ModId>,
+    pub std_modules: Vec<String>,
+    pub main: ModId,
+    /// Every file could be parsed.
+    pub syntax_ok: bool,
+}
+
+pub fn load(
+    map: &mut SourceMap,
+    main: FileId,
+    loader: &dyn Loader,
+    options: &Options,
+    diags: &mut Vec<Diag>,
+) -> Loaded {
+    let mut l = ModuleLoader {
+        map,
+        loader,
+        options,
+        diags,
+        done: HashMap::new(),
+        stack: vec![],
+        entry: None,
+        root: String::new(),
+        out: Loaded { mods: vec![], imports: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true },
+    };
+    l.std_module("prelude");
+    let path = normalize(&l.map.file(main).path);
+    l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
+    let main = l.module(main, path, false);
+    l.out.main = main;
+    l.out
+}
+
+struct ModuleLoader<'a> {
+    map: &'a mut SourceMap,
+    loader: &'a dyn Loader,
+    options: &'a Options,
+    diags: &'a mut Vec<Diag>,
+    done: HashMap<String, ModId>,
+    /// Paths of the modules being loaded, for cycle detection.
+    stack: Vec<String>,
+    /// The import of the main file that is being followed.
+    entry: Option<Span>,
+    /// Folder of the main file with the final slash.
+    root: String,
+    out: Loaded,
+}
+
+impl ModuleLoader<'_> {
+    fn std_module(&mut self, name: &str) -> Option<ModId> {
+        let key = format!("<std>/{name}.wr");
+        if let Some(&m) = self.done.get(&key) {
+            return Some(m);
+        }
+        let text = STD.iter().find(|m| m.0 == name)?.1;
+        let file = self.map.add(key.clone(), text);
+        let id = self.module(file, key, true);
+        if name != "prelude" {
+            self.out.std_modules.push(name.to_string());
+        }
+        Some(id)
+    }
+
+    fn module(&mut self, file: FileId, path: String, is_std: bool) -> ModId {
+        self.stack.push(path.clone());
+        let options = ParseOptions {
+            dialect: if is_std { None } else { self.options.dialect.clone() },
+        };
+        let (ast, diags) = parse_module(self.map, file, &options);
+        self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
+        self.diags.extend(diags);
+        for s in &ast.body {
+            if let StmtKind::Import(import) = &s.kind {
+                if self.stack.len() == 1 && !is_std {
+                    self.entry = None;
+                }
+                if let Some(m) = self.import(import, s.span, &path, is_std) {
+                    self.out.imports.insert(s.span, m);
+                }
+            }
+        }
+        self.stack.pop();
+        let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
+        let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
+        self.out.mods.push(Parsed { ast, name, is_std });
+        let id = ModId(self.out.mods.len() as u32 - 1);
+        self.done.insert(path, id);
+        id
+    }
+
+    fn import(&mut self, import: &Import, at: Span, from: &str, from_std: bool) -> Option<ModId> {
+        let dir = match from.rfind('/') {
+            Some(i) => &from[..=i],
+            None => "",
+        };
+        let (candidates, std_name, shown, span) = match import {
+            Import::File { path, span } => {
+                (vec![normalize(&format!("{dir}{path}")), normalize(path)], None, path.clone(), *span)
+            }
+            Import::Module { path, .. } | Import::From { path, .. } => {
+                let parts: Vec<&str> = path.iter().map(|p| &*p.name).collect();
+                let rel = parts.join("/");
+                let span = path.iter().map(|p| p.span).reduce(|a, b| a.to(b)).unwrap_or(at);
+                let mut files = vec![];
+                if !from_std {
+                    // Next to the importing file, then from the folder of the main file, so that
+                    // files of a package can name the package.
+                    for dir in [dir, &self.root] {
+                        for file in [normalize(&format!("{dir}{rel}.wr")), normalize(&format!("{dir}{rel}/mod.wr"))] {
+                            if !files.contains(&file) {
+                                files.push(file);
+                            }
+                        }
+                    }
+                }
+                (files, Some(rel), parts.join("."), span)
+            }
+        };
+        let entry = *self.entry.get_or_insert(span);
+        for path in &candidates {
+            if let Some(i) = self.stack.iter().position(|p| p == path) {
+                let mut cycle: Vec<&str> = self.stack[i..].iter().map(|s| s.as_str()).collect();
+                cycle.push(path);
+                let cycle = cycle.join(" -> ");
+                let mut d = Diag::error(entry, format!("cyclic import: {cycle}"), format!("impor melingkar: {cycle}"));
+                if entry != span {
+                    d = d.note(span, "the circle closes here", "lingkarannya tertutup di sini");
+                }
+                self.diags.push(d.help(
+                    "move the shared definitions into a third module",
+                    "pindahkan definisi yang dipakai bersama ke modul ketiga",
+                ));
+                return None;
+            }
+            if let Some(&m) = self.done.get(path) {
+                return Some(m);
+            }
+            if let Some(text) = self.loader.load(path) {
+                let file = self.map.add(path.clone(), text);
+                return Some(self.module(file, path.clone(), false));
+            }
+        }
+        if let Some(name) = std_name {
+            if name != "prelude" {
+                if let Some(m) = self.std_module(&name) {
+                    return Some(m);
+                }
+            }
+            let mut d = Diag::error(span, format!("module `{shown}` not found"), format!("modul `{shown}` tidak ditemukan"))
+                .help(
+                    format!("looked for `{}` and in the standard library ({})", candidates.join("`, `"), std_list()),
+                    format!("sudah dicari `{}` dan di pustaka standar ({})", candidates.join("`, `"), std_list()),
+                );
+            // `from pkg import part` where `pkg` is only a folder.
+            let part = match import {
+                Import::From { names, .. } => names.iter().find(|n| {
+                    let file = |d: &str| normalize(&format!("{d}{name}/{}.wr", n.0.name));
+                    self.loader.load(&file(dir)).or_else(|| self.loader.load(&file(&self.root))).is_some()
+                }),
+                _ => None,
+            };
+            if let Some((part, _)) = part {
+                let part = &part.name;
+                d = d.help(
+                    format!("`{shown}` is only a folder; write `import {shown}.{part} as {part}`"),
+                    format!("`{shown}` hanya folder; tulis `impor {shown}.{part} sebagai {part}`"),
+                );
+            } else if let Some(best) = crate::scan::best_match(&name, std_module_names()) {
+                d = d.help(format!("did you mean `{best}`?"), format!("maksud Anda `{best}`?"));
+            }
+            self.diags.push(d);
+        } else {
+            self.diags.push(Diag::error(
+                span,
+                format!("file \"{shown}\" not found"),
+                format!("berkas \"{shown}\" tidak ditemukan"),
+            ));
+        }
+        None
+    }
+}
+
+fn std_list() -> String {
+    std_module_names().collect::<Vec<_>>().join(", ")
+}
+
+/// Uses `/` everywhere and resolves `.` and `..`, so that one file has one name.
+pub fn normalize(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = vec![];
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|l| *l != "..") => {
+                parts.pop();
+            }
+            ".." if absolute => {}
+            _ => parts.push(p),
+        }
+    }
+    let joined = parts.join("/");
+    if absolute { format!("/{joined}") } else { joined }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize;
+
+    #[test]
+    fn paths() {
+        assert_eq!(normalize("a/./b/../c.wr"), "a/c.wr");
+        assert_eq!(normalize("../x.wr"), "../x.wr");
+        assert_eq!(normalize("/a//b\\c"), "/a/b/c");
+    }
+}

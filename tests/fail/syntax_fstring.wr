@@ -1,0 +1,4 @@
+x = 1
+print(f"{x")      # error: in the f-string is never closed
+print(f"{}")      # error: there is no expression inside
+print(f"}")       # error: single `}` in an f-string

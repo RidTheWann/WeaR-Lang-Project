@@ -1,0 +1,43 @@
+from collections import Deque, Counter, Heap, PriorityQueue, DefaultDict
+q = Deque([1, 2, 3])
+q.append(4)
+q.appendleft(0)
+print(q, len(q), q[0], q[-1], 3 in q, 9 in q, q.first(), q.last())
+print(q.popleft(), q.pop(), q.to_list())
+for i in range(20): q.append(i * 10)
+while len(q) > 3: q.popleft()
+print(q, sum(q.to_list()))
+for x in q: print(x, end=" ")
+print()
+q.rotate(1)
+print(q)
+q.rotate(-1)
+q[1] = 7
+print(q)
+q.clear()
+print(q, q.is_empty(), q.first(), "empty" if not q else "has items")
+
+c = Counter("mississippi".chars())
+print(c, c["s"], c["z"], c.most_common(2), c.total(), len(c))
+c.add("z", 10)
+print(c.most_common()[0], "z" in c, c["zz"])
+
+h = Heap([5, 1, 4, 2, 3])
+h.push(0)
+out: list[int] = []
+while h: out.append(h.pop())
+print(out, h.peek())
+
+pq = PriorityQueue()
+pq.push("write", 2.0)
+pq.push("urgent", 0.5)
+pq.push("read", 2.0)
+pq.push("sleep", 9.0)
+print(pq.peek(), len(pq), pq.pop(), pq.pop_entry(), pq.pop(), pq.pop(), pq.is_empty())
+
+groups = DefaultDict(() => [])
+for w in ["apple", "avocado", "banana", "blueberry", "cherry"]: groups[w[0]].append(w)
+print(groups.to_dict(), "a" in groups, groups.get("x"), len(groups))
+tally: DefaultDict[str, int] = DefaultDict(() => 0)
+for ch in "abca": tally[ch] += 1
+print(tally)

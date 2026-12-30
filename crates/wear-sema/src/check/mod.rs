@@ -1,0 +1,1028 @@
+//! The type checker.
+//!
+//! Function bodies are checked once per *instance* (function + concrete parameter types), starting
+//! from the top-level code. An instance is checked when it is first called, so return types are
+//! known where they are needed. When an int literal turns out to be a float after its type was
+//! already used, everything the function body has caused is undone and the body is checked again
+//! with that literal marked (`Promos`); the set of marks only grows, so this ends.
+
+mod calls;
+mod classes;
+mod exprs;
+mod infer;
+mod iter;
+mod lambdas;
+mod ops;
+mod patterns;
+mod stmts;
+
+pub use infer::{Op, Why};
+
+use crate::decls::*;
+use crate::modules::{Loaded, ModId};
+use crate::scan::{self, Name, Writes};
+use crate::tir::*;
+use crate::ty::*;
+use crate::Target;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use wear_syntax::ast;
+use wear_syntax::diag::Diag;
+use wear_syntax::source::Span;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VarKind {
+    Param,
+    /// Created by a plain assignment; belongs to the whole function.
+    Plain,
+    /// `var`, loop variables, patterns, `except ... as`.
+    Block,
+    Const,
+    /// Made by the compiler.
+    Temp,
+}
+
+#[derive(Clone, Debug)]
+pub struct VarInfo<'a> {
+    pub name: Name,
+    pub ty: Ty,
+    pub span: Span,
+    pub kind: VarKind,
+    /// Nested function that declares it; `None` for the instance itself.
+    pub owner: Option<LamId>,
+    /// The variable holds the closure of this local function.
+    pub def: Option<&'a ast::FuncDef>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Binding {
+    Var(VarId),
+    Fn(FnId),
+}
+
+/// How the body being checked returns.
+#[derive(Clone, Debug)]
+pub struct Ret {
+    pub ty: Ty,
+    /// The type is not annotated.
+    pub inferred: bool,
+    pub first: Option<Span>,
+}
+
+#[derive(Clone)]
+pub struct Frame {
+    pub scopes: Vec<HashMap<Name, Binding>>,
+    /// Names that plain assignments of this function create.
+    pub plain: Rc<HashMap<Name, Span>>,
+    pub globals: HashSet<Name>,
+    pub lambda: Option<LamId>,
+    pub ret: Ret,
+}
+
+/// Where names are looked up. Saved with lambdas that are checked later.
+#[derive(Clone)]
+pub struct Env {
+    pub module: ModId,
+    pub is_std: bool,
+    pub generics: Vec<(Name, Ty)>,
+    pub self_ty: Option<Ty>,
+    pub owner: Option<DeclId>,
+    pub frames: Vec<Frame>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Root {
+    Var(VarId),
+    Glob(GlobId),
+}
+
+/// `x`, `self.head`, `a.b.c`: something whose type can be narrowed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Path {
+    pub root: Root,
+    pub fields: Vec<u32>,
+}
+
+/// What is known at one point of the program.
+#[derive(Clone, Default)]
+pub struct Flow {
+    /// The point cannot be reached.
+    pub dead: bool,
+    assigned: Vec<u64>,
+    globs: Vec<GlobId>,
+    /// Fields of `self` assigned so far in `__init__`.
+    fields: Vec<u32>,
+    narrow: Vec<(Path, Ty)>,
+}
+
+impl Flow {
+    pub fn set_var(&mut self, v: VarId) {
+        let i = v.ix() / 64;
+        if self.assigned.len() <= i {
+            self.assigned.resize(i + 1, 0);
+        }
+        self.assigned[i] |= 1 << (v.ix() % 64);
+    }
+    pub fn has_var(&self, v: VarId) -> bool {
+        self.dead || self.assigned.get(v.ix() / 64).is_some_and(|w| w >> (v.ix() % 64) & 1 == 1)
+    }
+    pub fn join(self, o: Flow) -> Flow {
+        if self.dead {
+            return o;
+        }
+        if o.dead {
+            return self;
+        }
+        Flow {
+            dead: false,
+            assigned: self.assigned.iter().zip(&o.assigned).map(|(a, b)| a & b).collect(),
+            globs: self.globs.into_iter().filter(|g| o.globs.contains(g)).collect(),
+            fields: self.fields.into_iter().filter(|g| o.fields.contains(g)).collect(),
+            narrow: self.narrow.into_iter().filter(|n| o.narrow.contains(n)).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Promos {
+    /// Int literals that must be floats.
+    pub lits: HashSet<Span>,
+    /// The inferred return type must be optional because of a `return none`.
+    pub ret_opt: bool,
+}
+
+/// State while the body of `__init__` is checked.
+pub struct InitCx {
+    pub class: Ty,
+    /// Uses of `self` as a whole, with the fields that had no value at that point.
+    pub escapes: Vec<(Span, Vec<u32>)>,
+    /// Fields read before they were assigned.
+    pub early: Vec<(Span, u32)>,
+    /// `self` was used for something else than its fields.
+    pub leaks: bool,
+    /// Structs are built from separate variables, one per field.
+    pub struct_fields: Option<Vec<VarId>>,
+}
+
+pub struct Ctx<'a> {
+    pub inst: InstId,
+    pub env: Env,
+    pub vars: Vec<VarInfo<'a>>,
+    pub flow: Flow,
+    pub loops: Vec<Vec<Flow>>,
+    pub promos: Promos,
+    pub want_ret_opt: bool,
+    pub diags: Vec<Diag>,
+    pub writes: Rc<Writes>,
+    pub init: Option<InitCx>,
+    /// Variables of the enclosing `except` blocks, for a bare `raise`.
+    pub caught: Vec<VarId>,
+    pub in_finally: bool,
+    /// Dead code comes from a type test that is decided for this instance: no warning.
+    pub quiet: bool,
+    /// Inside a statement that is never reached and not compiled.
+    pub skipping: bool,
+    /// The next expression is the result of this function, whose return type is not known yet.
+    pub result: Option<Name>,
+    first_var: usize,
+    first_lam: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstKey {
+    /// `None` for constructors; then `init` is the `__init__` they call.
+    pub func: Option<FnId>,
+    pub init: Option<InstId>,
+    pub self_ty: Option<Ty>,
+    pub generics: Vec<Ty>,
+    pub params: Vec<Ty>,
+}
+
+#[derive(Clone, Debug)]
+pub enum InstKind {
+    Fn(FnId),
+    /// Allocates an object, fills in the defaults and calls `__init__`.
+    Ctor { class: Ty, init: Option<InstId> },
+    Module(ModId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstState {
+    Queued,
+    Checking,
+    Done,
+}
+
+pub struct Body<'a> {
+    pub vars: Vec<VarInfo<'a>>,
+    pub params: Vec<VarId>,
+    pub stmts: TBlock,
+}
+
+pub struct Inst<'a> {
+    pub kind: InstKind,
+    pub key: Option<InstKey>,
+    pub name: String,
+    pub generics: Vec<(Name, Ty)>,
+    pub self_ty: Option<Ty>,
+    /// Parameter types, `self` included.
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub ret_inferred: bool,
+    pub state: InstState,
+    pub body: Option<Body<'a>>,
+    pub diags: Vec<Diag>,
+    /// First call.
+    pub at: Span,
+    pub parent: Option<InstId>,
+    /// Diagnostics need to say for which types the function was compiled.
+    pub generic: bool,
+    pub never_returns: bool,
+    pub leaks_self: bool,
+}
+
+#[derive(Clone)]
+pub enum LamSrc<'a> {
+    Lambda { params: &'a [ast::Param], body: &'a ast::LambdaBody },
+    Def(&'a ast::FuncDef),
+    /// A function or type name used as a value.
+    Name(&'a ast::Expr),
+    /// `obj.method` used as a value; the object is in the variable.
+    Method(VarId, Name),
+}
+
+pub enum LamState {
+    /// Waits until its parameter types are known.
+    Pending,
+    Checking,
+    Done(TBlock),
+}
+
+pub struct Lam<'a> {
+    pub src: LamSrc<'a>,
+    /// Position of the enclosing function in the context stack.
+    pub ctx: usize,
+    pub params: Vec<Ty>,
+    pub param_vars: Vec<VarId>,
+    pub ret: Ty,
+    pub state: LamState,
+    /// Where to continue when the parameter types become known. Kept for undoing.
+    pub env: Option<Rc<(Env, Flow)>>,
+    pub diags: Vec<Diag>,
+    pub span: Span,
+    pub name: String,
+}
+
+/// Field types of one class or struct instance such as `Stack[int]`.
+pub struct Nom {
+    pub args: Vec<Ty>,
+    /// Inherited fields first.
+    pub fields: Vec<(Name, Ty)>,
+    pub base: Option<Ty>,
+}
+
+/// A virtual call that was checked: every subclass created anywhere must get an instance.
+#[derive(Clone)]
+pub struct VirtReq {
+    pub class: Ty,
+    pub method: Name,
+    pub inst: InstId,
+}
+
+pub struct GlobState {
+    pub ty: Ty,
+    /// Value to use instead of the variable, for constants with a literal value.
+    pub literal: Option<TExpr>,
+}
+
+pub struct Snapshot {
+    trail: usize,
+    insts: usize,
+    queue: usize,
+    lambdas: usize,
+    lam_log: usize,
+    pending: Vec<LamId>,
+    constructed: usize,
+    virt: usize,
+    needs: usize,
+    op_log: usize,
+    nom_log: usize,
+    restarts: usize,
+    fns: usize,
+    /// Variables of every suspended function: closures checked meanwhile add to them.
+    vars: Vec<usize>,
+}
+
+pub struct Checker<'a> {
+    pub d: Decls<'a>,
+    pub loaded: &'a Loaded,
+    pub target: Target,
+    pub t: Types,
+    pub insts: Vec<Inst<'a>>,
+    pub keys: HashMap<InstKey, InstId>,
+    queue: Vec<InstId>,
+    pub lambdas: Vec<Lam<'a>>,
+    lam_log: Vec<LamId>,
+    pending: Vec<LamId>,
+    ctxs: Vec<Ctx<'a>>,
+    cur: usize,
+    noms: Vec<Vec<Nom>>,
+    nom_log: Vec<DeclId>,
+    /// Classes of which objects are created.
+    pub constructed: Vec<Ty>,
+    pub virt: Vec<VirtReq>,
+    needs: Vec<(Op, Ty, Span)>,
+    /// Type-directed operations that are possible, with the method that implements them (if any).
+    pub ops: HashMap<(Op, Ty), Option<InstId>>,
+    /// Operations that some part of the type cannot do; every use is reported.
+    failed_ops: HashSet<(Op, Ty)>,
+    op_log: Vec<(Op, Ty)>,
+    promo_cache: HashMap<InstKey, Promos>,
+    pub global_promos: HashSet<Span>,
+    pub globals: Vec<GlobState>,
+    /// Diagnostics that do not belong to an instance.
+    pub diags: Vec<Diag>,
+    stack_base: usize,
+    stack_limit: usize,
+    /// Module initialisation instances in run order.
+    pub module_insts: Vec<InstId>,
+    /// `__uncaught` of the prelude.
+    pub uncaught: Option<InstId>,
+    /// Locals made by a plain assignment that hide a global.
+    shadows: Vec<(GlobId, Span)>,
+    /// Variables that never get a value: declared in dead code, or by a call that always raises.
+    /// Nobody has to know their types.
+    pub valueless: HashSet<Span>,
+    /// Globals that functions read.
+    read_in_fns: HashSet<GlobId>,
+}
+
+/// Address of a local variable: a cheap way to see how deep the recursion is.
+#[inline(never)]
+fn stack_here() -> usize {
+    let x = 0u8;
+    std::hint::black_box(&x) as *const u8 as usize
+}
+
+impl<'a> Checker<'a> {
+    pub fn new(loaded: &'a Loaded, d: Decls<'a>, target: Target, stack_size: usize) -> Self {
+        let mut t = Types::new();
+        t.decl_names = d.types.iter().map(|x| x.name.clone()).collect();
+        let noms = d.types.iter().map(|_| vec![]).collect();
+        Checker {
+            d,
+            loaded,
+            target,
+            t,
+            insts: vec![],
+            keys: HashMap::new(),
+            queue: vec![],
+            lambdas: vec![],
+            lam_log: vec![],
+            pending: vec![],
+            ctxs: vec![],
+            cur: 0,
+            noms,
+            nom_log: vec![],
+            constructed: vec![],
+            virt: vec![],
+            needs: vec![],
+            ops: HashMap::new(),
+            failed_ops: HashSet::new(),
+            op_log: vec![],
+            promo_cache: HashMap::new(),
+            global_promos: HashSet::new(),
+            globals: vec![],
+            diags: vec![],
+            stack_base: stack_here(),
+            stack_limit: stack_size / 4 * 3,
+            module_insts: vec![],
+            uncaught: None,
+            shadows: vec![],
+            valueless: HashSet::new(),
+            read_in_fns: HashSet::new(),
+        }
+    }
+
+    // ------------------------------------------------------------- basics
+
+    pub fn cx(&mut self) -> &mut Ctx<'a> {
+        &mut self.ctxs[self.cur]
+    }
+    pub fn cxr(&self) -> &Ctx<'a> {
+        &self.ctxs[self.cur]
+    }
+    pub fn flow(&mut self) -> &mut Flow {
+        &mut self.ctxs[self.cur].flow
+    }
+    pub fn frame(&mut self) -> &mut Frame {
+        self.cx().env.frames.last_mut().expect("a frame")
+    }
+
+    pub fn diag(&mut self, d: Diag) {
+        match self.ctxs.get_mut(self.cur) {
+            Some(c) => c.diags.push(d),
+            None => self.diags.push(d),
+        }
+    }
+
+    pub fn err(&mut self, span: Span, en: impl Into<String>, id: impl Into<String>) {
+        self.diag(Diag::error(span, en, id));
+    }
+
+    pub fn show(&self, t: Ty) -> String {
+        self.t.show(t)
+    }
+
+    pub fn stack_low(&self) -> bool {
+        self.stack_base.abs_diff(stack_here()) > self.stack_limit
+    }
+
+    pub fn new_var(&mut self, name: &str, ty: Ty, span: Span, kind: VarKind) -> VarId {
+        let owner = self.cx().env.frames.last().and_then(|f| f.lambda);
+        let c = self.cx();
+        c.vars.push(VarInfo { name: name.into(), ty, span, kind, owner, def: None });
+        VarId(c.vars.len() as u32 - 1)
+    }
+
+    /// Declares a variable in the innermost block.
+    pub fn declare(&mut self, name: &Name, ty: Ty, span: Span, kind: VarKind) -> VarId {
+        let v = self.new_var(name, ty, span, kind);
+        if self.cxr().skipping {
+            self.valueless.insert(span);
+        }
+        self.frame().scopes.last_mut().expect("scope").insert(name.clone(), Binding::Var(v));
+        v
+    }
+
+    /// New temporary with a value: the `Let` statement and a reference to it.
+    pub fn temp(&mut self, name: &str, value: TExpr) -> (TStmt, TExpr) {
+        let (ty, span) = (value.ty, value.span);
+        let v = self.new_var(name, ty, span, VarKind::Temp);
+        self.flow().set_var(v);
+        (TStmt { kind: TS::Let(v, Some(value)), span }, TExpr::new(TK::Var(v), ty, span))
+    }
+
+    pub fn var_ty(&self, v: VarId) -> Ty {
+        self.cxr().vars[v.ix()].ty
+    }
+
+    // ----------------------------------------------------- undo and restart
+
+    pub(super) fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            trail: self.t.mark(),
+            insts: self.insts.len(),
+            queue: self.queue.len(),
+            lambdas: self.lambdas.len(),
+            lam_log: self.lam_log.len(),
+            pending: self.pending.clone(),
+            constructed: self.constructed.len(),
+            virt: self.virt.len(),
+            needs: self.needs.len(),
+            op_log: self.op_log.len(),
+            nom_log: self.nom_log.len(),
+            restarts: self.t.restarts.len(),
+            fns: self.d.fns.len(),
+            vars: self.ctxs.iter().map(|c| c.vars.len()).collect(),
+        }
+    }
+
+    pub(super) fn rollback(&mut self, s: &Snapshot) {
+        self.t.rollback(s.trail);
+        for i in self.insts.drain(s.insts..) {
+            if let Some(k) = i.key {
+                self.keys.remove(&k);
+            }
+        }
+        self.queue.truncate(s.queue);
+        for l in self.lam_log.drain(s.lam_log..) {
+            // Lambdas of functions further out go back to waiting.
+            if l.ix() < s.lambdas {
+                let l = &mut self.lambdas[l.ix()];
+                l.state = LamState::Pending;
+                l.diags.clear();
+            }
+        }
+        self.lambdas.truncate(s.lambdas);
+        self.pending = s.pending.clone();
+        self.constructed.truncate(s.constructed);
+        self.virt.truncate(s.virt);
+        self.needs.truncate(s.needs);
+        for k in self.op_log.drain(s.op_log..) {
+            self.ops.remove(&k);
+            self.failed_ops.remove(&k);
+        }
+        for d in self.nom_log.drain(s.nom_log..) {
+            self.noms[d.0 as usize].pop();
+        }
+        self.t.restarts.truncate(s.restarts);
+        self.d.fns.truncate(s.fns);
+        for (c, n) in self.ctxs.iter_mut().zip(&s.vars) {
+            c.vars.truncate(*n);
+        }
+    }
+
+    // ----------------------------------------------------------- instances
+
+    pub fn new_inst(&mut self, inst: Inst<'a>) -> InstId {
+        let id = InstId(self.insts.len() as u32);
+        if let Some(k) = &inst.key {
+            self.keys.insert(k.clone(), id);
+        }
+        self.insts.push(inst);
+        id
+    }
+
+    /// Checks the body of an instance, again and again until no int literal has to become a float.
+    fn check_inst(&mut self, id: InstId) {
+        let key = self.insts[id.ix()].key.clone();
+        let mut promos = key.as_ref().and_then(|k| self.promo_cache.get(k)).cloned().unwrap_or_default();
+        self.insts[id.ix()].state = InstState::Checking;
+        let snap = self.snapshot();
+        let ret = self.insts[id.ix()].ret;
+        loop {
+            if promos.ret_opt {
+                let v = self.t.fresh();
+                self.insts[id.ix()].ret = self.t.optional(v);
+            } else {
+                self.insts[id.ix()].ret = ret;
+            }
+            let env = self.inst_env(id);
+            let cur = self.cur;
+            self.ctxs.push(Ctx {
+                inst: id,
+                env,
+                vars: vec![],
+                flow: Flow::default(),
+                loops: vec![],
+                promos: promos.clone(),
+                want_ret_opt: false,
+                diags: vec![],
+                writes: Rc::default(),
+                init: None,
+                caught: vec![],
+                in_finally: false,
+                quiet: false,
+                skipping: false,
+                result: None,
+                first_var: self.t.vars.len(),
+                first_lam: self.lambdas.len(),
+            });
+            self.cur = self.ctxs.len() - 1;
+            let (params, stmts) = self.inst_body(id);
+            self.finish_lambdas();
+            self.default_literals(id);
+            let Some(ctx) = self.ctxs.pop() else { return };
+            self.cur = cur;
+            let before = promos.lits.len();
+            for o in &self.t.restarts[snap.restarts..] {
+                if o.owner == Owner::Inst(id.0) {
+                    promos.lits.insert(o.span);
+                }
+            }
+            if promos.lits.len() > before || (ctx.want_ret_opt && !promos.ret_opt) {
+                promos.ret_opt |= ctx.want_ret_opt;
+                self.rollback(&snap);
+                continue;
+            }
+            if let Some(k) = key {
+                if !promos.lits.is_empty() || promos.ret_opt {
+                    self.promo_cache.insert(k, promos);
+                }
+            }
+            let inst = &mut self.insts[id.ix()];
+            inst.body = Some(Body { vars: ctx.vars, params, stmts });
+            inst.diags = ctx.diags;
+            inst.state = InstState::Done;
+            break;
+        }
+    }
+
+    fn inst_env(&mut self, id: InstId) -> Env {
+        let inst = &self.insts[id.ix()];
+        let (module, is_std, owner, nested) = match &inst.kind {
+            InstKind::Fn(f) => {
+                let d = self.d.func(*f);
+                let owner = match d.owner {
+                    FnOwner::Type(t) => Some(t),
+                    _ => None,
+                };
+                (d.module, d.is_std, owner, d.nested.clone())
+            }
+            InstKind::Ctor { class, .. } => match self.t.get(*class) {
+                TyK::Nom(d, _) => (self.d.ty(d).module, self.is_std_mod(self.d.ty(d).module), Some(d), None),
+                _ => (crate::modules::PRELUDE, true, None, None),
+            },
+            InstKind::Module(m) => (*m, self.is_std_mod(*m), None, None),
+        };
+        let mut scope = HashMap::new();
+        if let Some(n) = &nested {
+            for (name, f) in &n.funcs {
+                scope.insert(name.clone(), Binding::Fn(*f));
+            }
+        }
+        let inst = &self.insts[id.ix()];
+        Env {
+            module,
+            is_std,
+            generics: inst.generics.clone(),
+            self_ty: inst.self_ty,
+            owner,
+            frames: vec![Frame {
+                scopes: vec![scope],
+                plain: Rc::default(),
+                globals: HashSet::new(),
+                lambda: None,
+                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None },
+            }],
+        }
+    }
+
+    pub fn is_std_mod(&self, m: ModId) -> bool {
+        self.loaded.mods[m.0 as usize].is_std
+    }
+
+    fn inst_body(&mut self, id: InstId) -> (Vec<VarId>, TBlock) {
+        match self.insts[id.ix()].kind.clone() {
+            InstKind::Fn(f) => self.fn_body(id, f),
+            InstKind::Module(m) => {
+                let body: &'a ast::Block = &self.loaded.mods[m.0 as usize].ast.body;
+                self.cx().writes = Rc::new(scan::writes(body));
+                (vec![], self.block(body))
+            }
+            InstKind::Ctor { class, init } => self.ctor_body(class, init),
+        }
+    }
+
+    fn fn_body(&mut self, id: InstId, f: FnId) -> (Vec<VarId>, TBlock) {
+        let decl = self.d.func(f);
+        let def: &'a ast::FuncDef = decl.def;
+        let is_init = &*def.name.name == "__init__" && decl.has_self();
+        let types = self.insts[id.ix()].params.clone();
+        let names: Vec<Name> = def.params.iter().map(|p| p.name.name.clone()).collect();
+        self.cx().writes = Rc::new(scan::writes(&def.body));
+        self.frame().plain = Rc::new(scan::plain_locals(&def.body, &names, false));
+        let is_struct_init = is_init && !self.is_class(types[0]);
+        let mut params = vec![];
+        for (i, (p, ty)) in def.params.iter().zip(types).enumerate() {
+            let v = self.declare(&p.name.name, ty, p.name.span, VarKind::Param);
+            // The `self` of a struct is put together from its fields at the end.
+            if i > 0 || !is_struct_init {
+                self.flow().set_var(v);
+                params.push(v);
+            }
+        }
+        let mut start = vec![];
+        if is_init {
+            let class = self.insts[id.ix()].params[0];
+            let mut struct_fields = None;
+            if is_struct_init {
+                let mut vars = vec![];
+                for (i, (name, t)) in self.fields(class).into_iter().enumerate() {
+                    let v = self.new_var(&name, t, def.name.span, VarKind::Temp);
+                    self.flow().set_var(v);
+                    let value = self.field_default(class, i as u32).unwrap_or(TExpr::new(TK::Zero, t, def.name.span));
+                    start.push(TStmt { kind: TS::Let(v, Some(value)), span: def.name.span });
+                    vars.push(v);
+                }
+                struct_fields = Some(vars);
+            }
+            self.cx().init = Some(InitCx { class, escapes: vec![], early: vec![], leaks: false, struct_fields });
+        }
+        let mut body = self.block(&def.body);
+        body.splice(0..0, start);
+        let falls = !self.cxr().flow.dead;
+        if is_init {
+            if falls {
+                self.init_exit(def.name.span);
+                if is_struct_init {
+                    let value = self.struct_self(def.name.span);
+                    body.push(TStmt { kind: TS::Return(value), span: def.name.span });
+                }
+            }
+            let init = self.cx().init.take();
+            if let Some(i) = init {
+                self.insts[id.ix()].leaks_self = i.leaks;
+                self.check_init_uses(&i);
+            }
+            return (params, body);
+        }
+        let ret = self.cxr().env.frames[0].ret.clone();
+        if falls {
+            if self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+                self.diag(
+                    Diag::error(
+                        def.name.span,
+                        format!("`{}` returns nothing here, but a method that overrides it returns a value", def.name.name),
+                        format!("`{}` tidak mengembalikan nilai di sini, padahal metode penggantinya mengembalikan nilai", def.name.name),
+                    )
+                    .help(
+                        "end it with `raise NotImplementedError()` or return a value",
+                        "akhiri dengan `raise NotImplementedError()` atau kembalikan sebuah nilai",
+                    ),
+                );
+            } else {
+                self.fall_off(&mut body, &def.name.name, def.name.span, &ret);
+            }
+        } else if !scan_has_return(&def.body) {
+            self.insts[id.ix()].never_returns = true;
+        }
+        (params, body)
+    }
+
+    /// The end of a body can be reached: fine without a result or with an optional one.
+    pub fn fall_off(&mut self, body: &mut TBlock, name: &str, at: Span, ret: &Ret) {
+        let rt = self.concrete(ret.ty);
+        match self.t.get(rt) {
+            TyK::Unit | TyK::Error => {}
+            TyK::Optional(_) => {
+                body.push(TStmt { kind: TS::Return(Some(TExpr::new(TK::None, rt, at))), span: at });
+            }
+            _ => {
+                let shown = self.show(rt);
+                let mut d = Diag::error(
+                    at,
+                    format!("not every path of `{name}` returns a value (expected `{shown}`)"),
+                    format!("tidak semua jalur `{name}` mengembalikan nilai (seharusnya `{shown}`)"),
+                )
+                .help(
+                    "add a `return` at the end, or `return none` to make the result optional",
+                    "tambahkan `return` di akhir, atau `return none` agar hasilnya opsional",
+                );
+                if let Some(s) = ret.first {
+                    d = d.note(s, "a value is returned here", "nilai dikembalikan di sini");
+                }
+                self.diag(d);
+            }
+        }
+    }
+
+    /// Queues an instance, or checks it now when callers may depend on what its body fixes.
+    pub fn schedule(&mut self, id: InstId, later: bool) {
+        if later {
+            self.queue.push(id);
+        } else if self.stack_low() {
+            let inst = &self.insts[id.ix()];
+            let (name, at) = (inst.name.clone(), inst.at);
+            self.err(
+                at,
+                format!("the calls are nested too deeply to compile `{name}`"),
+                format!("pemanggilan bersarang terlalu dalam untuk mengompilasi `{name}`"),
+            );
+            self.insts[id.ix()].state = InstState::Done;
+        } else {
+            self.check_inst(id);
+        }
+    }
+
+    // ------------------------------------------------------------- driver
+
+    /// Checks the whole program. False when a literal that initialises a global or a field must be
+    /// a float: then everything has to be done again with `global_promos`.
+    pub fn run(&mut self) -> bool {
+        for i in 0..self.d.globals.len() {
+            let (ty, module) = (self.d.globals[i].ty, self.d.globals[i].module);
+            let ty = match ty {
+                Some(te) => self.lower_type_in(te, module, &[]),
+                None => self.t.fresh(),
+            };
+            self.globals.push(GlobState { ty, literal: None });
+        }
+        for i in 0..self.d.globals.len() {
+            self.literal_const(GlobId(i as u32));
+        }
+        self.check_overrides();
+        for m in 0..self.loaded.mods.len() {
+            let m = ModId(m as u32);
+            let id = self.new_inst(Inst {
+                kind: InstKind::Module(m),
+                key: None,
+                name: self.loaded.mods[m.0 as usize].name.clone(),
+                generics: vec![],
+                self_ty: None,
+                params: vec![],
+                ret: UNIT,
+                ret_inferred: false,
+                state: InstState::Queued,
+                body: None,
+                diags: vec![],
+                at: Span::default(),
+                parent: None,
+                generic: false,
+                never_returns: false,
+                leaks_self: false,
+            });
+            self.module_insts.push(id);
+            self.check_inst(id);
+        }
+        if let Some(f) = self.prelude_fn("__uncaught") {
+            let error = self.error_type();
+            self.uncaught = Some(self.instantiate(f, None, vec![], vec![error], Span::default()));
+        }
+        self.drain(false);
+        self.check_unused();
+        self.drain(false);
+        self.report_open();
+        self.drain(true);
+        self.check_value_cycles();
+        !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
+    }
+
+    /// Checks everything that was put off, until nothing is left. `last`: no type can be fixed by
+    /// other code any more.
+    pub fn drain(&mut self, last: bool) {
+        let mut at = 0;
+        loop {
+            while at < self.queue.len() {
+                let id = self.queue[at];
+                at += 1;
+                if self.insts[id.ix()].state == InstState::Queued {
+                    self.check_inst(id);
+                }
+            }
+            let (open, ready): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut self.needs).into_iter().partition(|n| self.t.has_vars(n.1));
+            self.needs = open;
+            if ready.is_empty() {
+                if !last || self.needs.is_empty() {
+                    break;
+                }
+                self.close_types();
+                continue;
+            }
+            for (op, ty, span) in ready {
+                self.need(op, ty, span);
+            }
+        }
+        self.queue.clear();
+        if last {
+            self.close_types();
+        }
+    }
+
+    /// Whatever is still unknown was never used (elements of a list that stays empty): any type
+    /// will do.
+    fn close_types(&mut self) {
+        for v in 0..self.t.vars.len() {
+            if self.t.vars[v].bound.is_none() {
+                self.t.bind(v as u32, INT);
+            }
+        }
+    }
+
+    /// Reports variables whose type nothing has fixed.
+    fn report_open(&mut self) {
+        let mut found: Vec<(Option<usize>, Span, Name, Ty)> = vec![];
+        for (i, inst) in self.insts.iter().enumerate() {
+            let Some(b) = &inst.body else { continue };
+            if self.is_std_inst(inst) {
+                continue;
+            }
+            for v in &b.vars {
+                if !matches!(v.kind, VarKind::Temp | VarKind::Param) && self.t.has_vars(v.ty) && !self.t.has_error(v.ty) {
+                    found.push((Some(i), v.span, v.name.clone(), v.ty));
+                }
+            }
+        }
+        for (g, s) in self.d.globals.iter().zip(&self.globals) {
+            if self.t.has_vars(s.ty) && !self.t.has_error(s.ty) {
+                found.push((None, g.span, g.name.clone(), s.ty));
+            }
+        }
+        let mut lits = vec![];
+        for (inst, span, name, ty) in found {
+            if self.valueless.contains(&span) {
+                continue;
+            }
+            let mut vars = vec![];
+            self.t.free_vars(ty, &mut vars);
+            if vars.iter().all(|v| !self.t.vars[*v as usize].origins.is_empty()) {
+                lits.push(ty);
+                continue;
+            }
+            let shown = self.show(ty);
+            let example = match self.t.get(ty) {
+                TyK::List(_) => format!("{name}: list[int] = []"),
+                TyK::Dict(..) => format!("{name}: dict[str, int] = {{}}"),
+                TyK::Set(_) => format!("{name}: set[int] = set()"),
+                TyK::Optional(_) => format!("{name}: int? = none"),
+                _ => format!("{name}: int"),
+            };
+            let d = Diag::error(
+                span,
+                format!("the type of `{name}` is not known (`{shown}`)"),
+                format!("tipe `{name}` tidak diketahui (`{shown}`)"),
+            )
+            .help(format!("add an annotation, for example `{example}`"), format!("beri anotasi, misalnya `{example}`"));
+            match inst {
+                Some(i) => self.insts[i].diags.push(d),
+                None => self.diags.push(d),
+            }
+        }
+        for t in lits {
+            self.settle(t);
+        }
+    }
+
+    /// All diagnostics, each with the calls that led to it.
+    pub fn report(&mut self) -> Vec<Diag> {
+        let mut out = std::mem::take(&mut self.diags);
+        for (g, span) in std::mem::take(&mut self.shadows) {
+            if self.read_in_fns.contains(&g) {
+                let decl = &self.d.globals[g.ix()];
+                let name = &decl.name;
+                out.push(
+                    Diag::warning(
+                        span,
+                        format!("`{name}` is a new local variable here; the global `{name}` does not change"),
+                        format!("`{name}` di sini adalah variabel lokal baru; `{name}` yang global tidak berubah"),
+                    )
+                    .note(decl.span, "the global variable", "variabel globalnya")
+                    .help(
+                        format!("write `global {name}` to change the global, or `var {name} = ...` if a new variable is meant"),
+                        format!("tulis `global {name}` untuk mengubah yang global, atau `var {name} = ...` jika memang variabel baru"),
+                    ),
+                );
+            }
+        }
+        for i in 0..self.insts.len() {
+            for d in std::mem::take(&mut self.insts[i].diags) {
+                let d = self.explain(d, InstId(i as u32));
+                out.push(d);
+            }
+        }
+        let mut seen = HashSet::new();
+        // A program for the wrong target misses every function of a module: one message is enough.
+        let mut missing = HashSet::new();
+        out.retain(|d| {
+            let module = d.notes.first().filter(|n| self.is_std_span(n.0) && d.msg.en.contains("has no implementation for"));
+            module.is_none_or(|n| missing.insert(n.0.file)) && seen.insert((d.span, d.msg.en.clone()))
+        });
+        out
+    }
+
+    fn is_std_inst(&self, i: &Inst) -> bool {
+        match i.kind {
+            InstKind::Fn(f) => self.d.func(f).is_std,
+            InstKind::Module(m) => self.is_std_mod(m),
+            InstKind::Ctor { .. } => true,
+        }
+    }
+
+    fn is_std_span(&self, s: Span) -> bool {
+        self.loaded.mods.iter().any(|m| m.is_std && m.ast.file == s.file)
+    }
+
+    fn explain(&self, mut d: Diag, id: InstId) -> Diag {
+        let mut at = Some(id);
+        if self.is_std_span(d.span) {
+            // The user's mistake shows up inside the library: point at the user's call.
+            while let Some(i) = at {
+                let inst = &self.insts[i.ix()];
+                if inst.parent.is_some() && !self.is_std_span(inst.at) {
+                    let (en, id) = (d.msg.en.clone(), d.msg.id.clone());
+                    let inner = d.span;
+                    d.span = inst.at;
+                    let optional = inst.params.iter().find(|t| matches!(self.t.kind_ref(**t), TyK::Optional(_)));
+                    if let (Some(t), true) = (optional, en.contains("?`")) {
+                        let shown = self.show(*t);
+                        d.msg.en = format!("`{}` does not work: this value may be none (`{shown}`)", inst.name);
+                        d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)", inst.name);
+                        d = d.help(
+                            "test it with `if x is not none` first, or use `x ?? default` or `x!`",
+                            "periksa dulu dengan `if x is not none`, atau pakai `x ?? nilai_lain` atau `x!`",
+                        );
+                    } else {
+                        d.msg.en = format!("`{}` does not work here: {en}", inst.name);
+                        d.msg.id = format!("`{}` tidak bisa dipakai di sini: {id}", inst.name);
+                        d = d.note(inner, "inside the library", "di dalam pustaka");
+                    }
+                    at = inst.parent;
+                    break;
+                }
+                at = inst.parent;
+            }
+        }
+        let mut shown = 0;
+        while let Some(i) = at {
+            let inst = &self.insts[i.ix()];
+            if inst.generic && inst.parent.is_some() && shown < 4 {
+                let name = &inst.name;
+                d = d.note(
+                    inst.at,
+                    format!("while compiling `{name}`, called here"),
+                    format!("saat mengompilasi `{name}`, dipanggil di sini"),
+                );
+                shown += 1;
+            }
+            at = inst.parent;
+        }
+        d
+    }
+}
+
+/// `return` occurs in the body.
+fn scan_has_return(b: &ast::Block) -> bool {
+    b.iter().any(|s| matches!(s.kind, ast::StmtKind::Return(_)) || scan::child_blocks(s).into_iter().any(scan_has_return))
+}

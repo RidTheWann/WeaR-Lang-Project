@@ -1,0 +1,791 @@
+//! Loops: what can be iterated and how, `for`, comprehensions, unpacking.
+//!
+//! Built-in forms never create an intermediate list. A source is either a counting loop or a
+//! `Walk` made of small pieces, so that `enumerate`, `zip` and the others can be combined freely.
+
+use super::exprs::*;
+use super::*;
+use wear_ir::{BinOp, Builtin};
+use wear_syntax::ast::{CompClause, Expr, ExprKind};
+
+pub enum Src {
+    /// `for var in start..end by step`; `elem` is the value the program sees.
+    Range { var: VarId, start: TExpr, end: TExpr, step: i64, elem: TExpr },
+    /// `while cond { elem; ...; step }`. `index` counts from 0 if some variable does.
+    Walk { cond: TExpr, elem: TExpr, step: TBlock, index: Option<TExpr> },
+}
+
+pub struct IterSrc {
+    pub setup: TBlock,
+    pub src: Src,
+    /// Number of elements, if it is known in advance and cheap to tell.
+    pub len: Option<TExpr>,
+}
+
+fn st(kind: TS, span: Span) -> TStmt {
+    TStmt { kind, span }
+}
+
+fn plus(a: TExpr, n: i64) -> TExpr {
+    let span = a.span;
+    match a.kind {
+        TK::Int(v) => int_lit(v + n as i128, span),
+        _ if n == 0 => a,
+        _ if n < 0 => binary(BinOp::Sub, a, int_lit(-(n as i128), span)),
+        _ => binary(BinOp::Add, a, int_lit(n as i128, span)),
+    }
+}
+
+impl<'a> Checker<'a> {
+    // -------------------------------------------------------------- sources
+
+    /// The iteration an expression after `in` stands for.
+    pub fn iter_expr(&mut self, e: &'a Expr) -> Option<IterSrc> {
+        let span = e.span;
+        if let ExprKind::Call { callee, args } = &e.kind {
+            if let ExprKind::Attr { obj, name, optional: false } = &callee.kind {
+                if args.is_empty() && matches!(&*name.name, "items" | "keys" | "values") && self.static_entry(obj).is_none() {
+                    let o = self.value(obj, None);
+                    if let TyK::Dict(k, v) = self.kind(o.ty) {
+                        return Some(self.dict_walk(o, k, v, &name.name, span));
+                    }
+                    let x = self.method_call_typed(o, &name.name, vec![], span);
+                    return self.iter_value(x);
+                }
+            }
+            if let ExprKind::Name(n) = &callee.kind {
+                if let Res::Entry(en) = self.resolve(n) {
+                    if en.var.is_none() {
+                        if let Some(r) = self.iter_call(&en, args, span) {
+                            return r;
+                        }
+                    }
+                }
+            }
+        }
+        let x = self.value(e, None);
+        self.iter_value(x)
+    }
+
+    /// `range`, `enumerate`, `zip` and `reversed`; `None` when the call is something else.
+    fn iter_call(&mut self, en: &Entry, args: &'a [ast::Arg], span: Span) -> Option<Option<IterSrc>> {
+        let plain = args.iter().all(|a| a.name.is_none());
+        if en.builtin == Some(Bi::Range) && en.funcs.is_empty() && en.ty.is_none() {
+            if !plain || args.is_empty() || args.len() > 3 {
+                return None;
+            }
+            let bounds = args.iter().map(|a| self.expr_to(&a.value, INT, &super::infer::Why::Value)).collect();
+            return Some(Some(self.range_iter(bounds, span)));
+        }
+        let f = *en.funcs.first()?;
+        let decl = self.d.func(f);
+        if !decl.is_std || decl.owner != FnOwner::None || decl.module != crate::modules::PRELUDE {
+            return None;
+        }
+        match &**decl.name() {
+            "enumerate" => {
+                let first = args.first().filter(|a| a.name.is_none())?;
+                let start = match args.len() {
+                    1 => None,
+                    2 if args[1].name.as_ref().is_none_or(|n| &*n.name == "start") => Some(&args[1].value),
+                    _ => return None,
+                };
+                Some(self.enumerate(&first.value, start, span))
+            }
+            "zip" if plain && !args.is_empty() => {
+                let mut parts = vec![];
+                for a in args {
+                    match self.iter_expr(&a.value) {
+                        Some(i) => parts.push(self.to_walk(i, span)),
+                        None => return Some(None),
+                    }
+                }
+                let (mut setup, mut step, mut elems, mut cond) = (vec![], vec![], vec![], None);
+                for p in parts {
+                    let Src::Walk { cond: c, elem, step: s, .. } = p.src else { continue };
+                    setup.extend(p.setup);
+                    step.extend(s);
+                    elems.push(elem);
+                    cond = Some(match cond {
+                        Some(x) => and(x, c),
+                        None => c,
+                    });
+                }
+                let ty = self.t.tuple(elems.iter().map(|e| e.ty).collect());
+                let elem = TExpr::new(TK::TupleLit(elems), ty, span);
+                let cond = cond.unwrap_or(boolean(false, span));
+                Some(Some(IterSrc { setup, src: Src::Walk { cond, elem, step, index: None }, len: None }))
+            }
+            "reversed" if plain && args.len() == 1 => Some(self.reversed(&args[0].value, span)),
+            _ => None,
+        }
+    }
+
+    pub fn range_iter(&mut self, mut bounds: Vec<TExpr>, span: Span) -> IterSrc {
+        let step = if bounds.len() == 3 { bounds.pop() } else { None };
+        let end = bounds.pop().unwrap_or(int_lit(0, span));
+        let start = bounds.pop().unwrap_or(int_lit(0, span));
+        let var = self.new_var("i", INT, span, VarKind::Temp);
+        self.flow().set_var(var);
+        let elem = TExpr::new(TK::Var(var), INT, span);
+        let step = match step.map(|s| (s.kind.clone(), s)) {
+            None => 1,
+            Some((TK::Int(0), s)) => {
+                self.err(s.span, "the step of `range` cannot be 0", "langkah `range` tidak boleh 0");
+                1
+            }
+            Some((TK::Int(v), _)) if v.abs() < 1 << 62 => v as i64,
+            Some((_, s)) => return self.range_dynamic(start, end, s, span),
+        };
+        let mut setup = vec![];
+        let mut end = end;
+        let mut len = None;
+        if step == 1 && matches!(start.kind, TK::Int(0)) {
+            let (ss, r) = self.hoist(end, "n");
+            setup = ss;
+            end = r.clone();
+            len = Some(r);
+        }
+        IterSrc { setup, src: Src::Range { var, start, end, step, elem }, len }
+    }
+
+    /// The step is only known at run time: count the iterations first.
+    fn range_dynamic(&mut self, start: TExpr, end: TExpr, step: TExpr, span: Span) -> IterSrc {
+        let mut setup = vec![];
+        let (a, start) = self.hoist(start, "start");
+        let (b, end) = self.hoist(end, "end");
+        let (c, step) = self.hoist(step, "step");
+        setup.extend(a.into_iter().chain(b).chain(c));
+        let zero = int_lit(0, span);
+        let msg = str_lit("range() step must not be zero", span);
+        let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+        setup.push(st(TS::If(binary(BinOp::Eq, step.clone(), zero.clone()), vec![bad], vec![]), span));
+        let count = |far: TExpr, near: TExpr, by: TExpr| {
+            let steps = binary(BinOp::FloorDiv, plus(binary(BinOp::Sub, far.clone(), near.clone()), -1), by);
+            let some = binary(BinOp::Gt, far, near);
+            TExpr::new(TK::Cond(some.boxed(), plus(steps, 1).boxed(), int_lit(0, span).boxed()), INT, span)
+        };
+        let up = count(end.clone(), start.clone(), step.clone());
+        let minus = TExpr::new(TK::Unary(wear_ir::UnOp::Neg, step.clone().boxed()), INT, span);
+        let down = count(start.clone(), end, minus);
+        let positive = binary(BinOp::Gt, step.clone(), zero.clone());
+        let n = TExpr::new(TK::Cond(positive.boxed(), up.boxed(), down.boxed()), INT, span);
+        let var = self.new_var("k", INT, span, VarKind::Temp);
+        self.flow().set_var(var);
+        let k = TExpr::new(TK::Var(var), INT, span);
+        let elem = binary(BinOp::Add, start, binary(BinOp::Mul, k, step));
+        IterSrc { setup, src: Src::Range { var, start: zero, end: n, step: 1, elem }, len: None }
+    }
+
+    /// Turns a counting loop into the general form.
+    fn to_walk(&mut self, i: IterSrc, span: Span) -> IterSrc {
+        let Src::Range { var, start, end, step, elem } = i.src else { return i };
+        let mut setup = i.setup;
+        let from_zero = step == 1 && matches!(start.kind, TK::Int(0));
+        setup.push(st(TS::Let(var, Some(start)), span));
+        let (ss, end) = self.hoist(end, "end");
+        setup.extend(ss);
+        let v = TExpr::new(TK::Var(var), INT, span);
+        let cond = binary(if step > 0 { BinOp::Lt } else { BinOp::Gt }, v.clone(), end);
+        let next = st(TS::OpAssign(v.clone(), BinOp::Add, int_lit(step as i128, span)), span);
+        let index = from_zero.then_some(v);
+        IterSrc { setup, src: Src::Walk { cond, elem, step: vec![next], index }, len: i.len }
+    }
+
+    /// `i = 0; while i < len(xs) { xs[i]; i += 1 }`. The length is read again every time because
+    /// the body may change the list.
+    fn list_walk(&mut self, x: TExpr, t: Ty, span: Span) -> IterSrc {
+        let (s1, xs) = self.temp("xs", x);
+        let (s2, i) = self.temp("i", int_lit(0, span));
+        let len = builtin(Builtin::ListLen, vec![xs.clone()], INT, span);
+        let cond = binary(BinOp::Lt, i.clone(), len.clone());
+        let elem = TExpr::new(TK::Index(xs.boxed(), i.clone().boxed(), true), t, span);
+        let next = st(TS::OpAssign(i.clone(), BinOp::Add, int_lit(1, span)), span);
+        IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step: vec![next], index: Some(i) }, len: Some(len) }
+    }
+
+    fn dict_walk(&mut self, d: TExpr, k: Ty, v: Ty, what: &str, span: Span) -> IterSrc {
+        let (s1, d) = self.temp("d", d);
+        let first = builtin(Builtin::DictNext, vec![d.clone(), int_lit(0, span)], INT, span);
+        let (s2, pos) = self.temp("pos", first);
+        let cond = binary(BinOp::Ge, pos.clone(), int_lit(0, span));
+        let key = builtin(Builtin::DictKeyAt, vec![d.clone(), pos.clone()], k, span);
+        let value = builtin(Builtin::DictValueAt, vec![d.clone(), pos.clone()], v, span);
+        let elem = match what {
+            "keys" => key,
+            "values" => value,
+            _ => {
+                let ty = self.t.tuple(vec![k, v]);
+                TExpr::new(TK::TupleLit(vec![key, value]), ty, span)
+            }
+        };
+        let len = builtin(Builtin::DictLen, vec![d.clone()], INT, span);
+        let next = builtin(Builtin::DictNext, vec![d, plus(pos.clone(), 1)], INT, span);
+        let step = vec![st(TS::Assign(pos, next), span)];
+        IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) }
+    }
+
+    /// The iteration over a value.
+    pub fn iter_value(&mut self, x: TExpr) -> Option<IterSrc> {
+        let span = x.span;
+        let ty = self.concrete(x.ty);
+        match self.t.get(ty) {
+            TyK::Error => None,
+            TyK::List(t) => Some(self.list_walk(x, t, span)),
+            TyK::Dict(k, v) => Some(self.dict_walk(x, k, v, "keys", span)),
+            TyK::Set(t) => {
+                let (s1, s) = self.temp("set", x);
+                let first = builtin(Builtin::SetNext, vec![s.clone(), int_lit(0, span)], INT, span);
+                let (s2, pos) = self.temp("pos", first);
+                let cond = binary(BinOp::Ge, pos.clone(), int_lit(0, span));
+                let elem = builtin(Builtin::SetAt, vec![s.clone(), pos.clone()], t, span);
+                let len = builtin(Builtin::SetLen, vec![s.clone()], INT, span);
+                let next = builtin(Builtin::SetNext, vec![s, plus(pos.clone(), 1)], INT, span);
+                let step = vec![st(TS::Assign(pos, next), span)];
+                Some(IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) })
+            }
+            TyK::Str => {
+                let (s1, s) = self.temp("s", x);
+                let (s2, end) = self.temp("end", builtin(Builtin::StrOffEnd, vec![s.clone()], INT, span));
+                let (s3, off) = self.temp("off", int_lit(0, span));
+                let cond = binary(BinOp::Lt, off.clone(), end);
+                let elem = builtin(Builtin::StrOffChar, vec![s.clone(), off.clone()], STR, span);
+                let next = builtin(Builtin::StrOffNext, vec![s, off.clone()], INT, span);
+                let step = vec![st(TS::Assign(off, next), span)];
+                Some(IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond, elem, step, index: None }, len: None })
+            }
+            TyK::Tuple(ts) => {
+                let mut t = ts[0];
+                for u in &ts[1..] {
+                    match self.join_types(t, *u) {
+                        Some(j) => t = j,
+                        None => {
+                            let shown = self.show(ty);
+                            self.err(
+                                span,
+                                format!("cannot iterate over `{shown}`: its elements have different types"),
+                                format!("tidak bisa mengulang `{shown}`: tipe elemennya berbeda-beda"),
+                            );
+                            return None;
+                        }
+                    }
+                }
+                let (s1, tuple) = self.temp("t", x);
+                let n = ts.len();
+                let fields: Vec<TExpr> = (0..n)
+                    .map(|i| {
+                        let f = TExpr::new(TK::TupleField(tuple.clone().boxed(), i as u32), ts[i], span);
+                        self.coerce(f, t, &Why::Element)
+                    })
+                    .collect();
+                if n > 16 {
+                    let list = self.t.list(t);
+                    let mut r = self.list_walk(TExpr::new(TK::ListLit(fields), list, span), t, span);
+                    r.setup.insert(0, s1);
+                    return Some(r);
+                }
+                let var = self.new_var("i", INT, span, VarKind::Temp);
+                self.flow().set_var(var);
+                let i = TExpr::new(TK::Var(var), INT, span);
+                let mut elem: Option<TExpr> = None;
+                for (k, f) in fields.into_iter().enumerate().rev() {
+                    elem = Some(match elem {
+                        None => f,
+                        Some(rest) => {
+                            let test = binary(BinOp::Eq, i.clone(), int_lit(k as i128, span));
+                            TExpr::new(TK::Cond(test.boxed(), f.boxed(), rest.boxed()), t, span)
+                        }
+                    });
+                }
+                let (start, end) = (int_lit(0, span), int_lit(n as i128, span));
+                let elem = elem.unwrap_or(TExpr::error(span));
+                Some(IterSrc { setup: vec![s1], src: Src::Range { var, start, end: end.clone(), step: 1, elem }, len: Some(end) })
+            }
+            k => {
+                // An object that is its own iterator may start again in `__iter__`.
+                if self.find_method(ty, "__iter__", Some(0)).is_some() {
+                    let it = self.method_call_typed(x, "__iter__", vec![], span);
+                    let t = self.concrete(it.ty);
+                    if self.t.has_error(t) {
+                        return None;
+                    }
+                    if self.find_method(t, "__next__", Some(0)).is_some() {
+                        return self.next_walk(it, span);
+                    }
+                    if !matches!(self.t.get(t), TyK::Nom(..)) {
+                        return self.iter_value(it);
+                    }
+                    let shown = self.show(t);
+                    self.err(
+                        span,
+                        format!("`__iter__` returns `{shown}`, which has no method `__next__(self)`"),
+                        format!("`__iter__` mengembalikan `{shown}`, yang tidak punya metode `__next__(self)`"),
+                    );
+                    return None;
+                }
+                if self.find_method(ty, "__next__", Some(0)).is_some() {
+                    return self.next_walk(x, span);
+                }
+                if matches!(k, TyK::Var(_)) {
+                    self.unknown_type(&x);
+                    return None;
+                }
+                let shown = self.show(ty);
+                let mut d = Diag::error(
+                    span,
+                    format!("cannot iterate over a value of type `{shown}`"),
+                    format!("nilai bertipe `{shown}` tidak bisa diulang"),
+                );
+                d = match k {
+                    TyK::Int(_) => d.help("use `range(n)` to count", "gunakan `range(n)` untuk menghitung"),
+                    TyK::Optional(_) => d.help(
+                        "the value may be none: test it first, or use `x ?? []`",
+                        "nilainya mungkin kosong: periksa dulu, atau pakai `x ?? []`",
+                    ),
+                    TyK::Nom(..) => d.help(
+                        "define `__iter__(self)`, or `__next__(self) -> T?` that returns none at the end",
+                        "definisikan `__iter__(self)`, atau `__next__(self) -> T?` yang mengembalikan none di akhir",
+                    ),
+                    _ => d,
+                };
+                self.diag(d);
+                None
+            }
+        }
+    }
+
+    /// `while (o = it.__next__()) is not none`
+    fn next_walk(&mut self, it: TExpr, span: Span) -> Option<IterSrc> {
+        let (s1, it) = self.temp("it", it);
+        let call = self.method_call_typed(it, "__next__", vec![], span);
+        let ty = self.concrete(call.ty);
+        let TyK::Optional(t) = self.t.get(ty) else {
+            if !self.t.has_error(ty) {
+                let shown = self.show(ty);
+                self.err(
+                    span,
+                    format!("`__next__` must return an optional that is none at the end, not `{shown}`"),
+                    format!("`__next__` harus mengembalikan opsional yang kosong di akhir, bukan `{shown}`"),
+                );
+            }
+            return None;
+        };
+        let (s2, o) = self.temp("next", TExpr::new(TK::None, ty, span));
+        let fetch = st(TS::Assign(o.clone(), call), span);
+        let cond = block(vec![fetch], not(is_none(o.clone())));
+        let elem = unwrap(o, t, false);
+        Some(IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step: vec![], index: None }, len: None })
+    }
+
+    fn enumerate(&mut self, e: &'a Expr, start: Option<&'a Expr>, span: Span) -> Option<IterSrc> {
+        let inner = self.iter_expr(e)?;
+        let IterSrc { mut setup, src, len } = self.to_walk(inner, span);
+        let Src::Walk { cond, elem, mut step, index } = src else { return None };
+        let first = match start {
+            Some(s) => self.expr_to(s, INT, &Why::Value),
+            None => int_lit(0, span),
+        };
+        let n = match (&first.kind, index.clone()) {
+            (TK::Int(0), Some(i)) => i,
+            _ => {
+                let (s, n) = self.temp("n", first);
+                setup.push(s);
+                step.push(st(TS::OpAssign(n.clone(), BinOp::Add, int_lit(1, span)), span));
+                n
+            }
+        };
+        let ty = self.t.tuple(vec![INT, elem.ty]);
+        let elem = TExpr::new(TK::TupleLit(vec![n, elem]), ty, span);
+        Some(IterSrc { setup, src: Src::Walk { cond, elem, step, index }, len })
+    }
+
+    fn reversed(&mut self, e: &'a Expr, span: Span) -> Option<IterSrc> {
+        let is_range = match &e.kind {
+            ExprKind::Call { callee, args } => matches!(&callee.kind, ExprKind::Name(n)
+                if args.iter().all(|a| a.name.is_none())
+                    && matches!(self.resolve(n), Res::Entry(en) if en.builtin == Some(Bi::Range) && en.var.is_none() && en.funcs.is_empty())),
+            _ => false,
+        };
+        if is_range {
+            let IterSrc { mut setup, src, .. } = self.iter_expr(e)?;
+            let Src::Range { var, start, end, step, elem } = src else { return None };
+            if let TK::Var(_) = elem.kind {
+                // Last element: start + ((end - start -+ 1) div step) * step.
+                let (s1, start) = self.hoist(start, "start");
+                let (s2, end) = self.hoist(end, "end");
+                setup.extend(s1.into_iter().chain(s2));
+                let last = if step == 1 {
+                    plus(end, -1)
+                } else {
+                    let room = plus(binary(BinOp::Sub, end, start.clone()), if step > 0 { -1 } else { 1 });
+                    let by = int_lit(step as i128, span);
+                    let steps = binary(BinOp::FloorDiv, room, by.clone());
+                    binary(BinOp::Add, start.clone(), binary(BinOp::Mul, steps, by))
+                };
+                let end = plus(start, -step);
+                return Some(IterSrc { setup, src: Src::Range { var, start: last, end, step: -step, elem }, len: None });
+            }
+        }
+        let x = self.value(e, None);
+        let ty = self.concrete(x.ty);
+        let (x, t) = match self.t.get(ty) {
+            TyK::List(t) => (x, t),
+            TyK::Error => return None,
+            _ => {
+                let r = self.prelude_call("reversed", vec![x], span);
+                return self.iter_value(r);
+            }
+        };
+        let (s1, xs) = self.temp("xs", x);
+        let len = builtin(Builtin::ListLen, vec![xs.clone()], INT, span);
+        let (s2, i) = self.temp("i", plus(len.clone(), -1));
+        let inside = and(binary(BinOp::Ge, i.clone(), int_lit(0, span)), binary(BinOp::Lt, i.clone(), len.clone()));
+        let elem = TExpr::new(TK::Index(xs.boxed(), i.clone().boxed(), true), t, span);
+        let next = st(TS::OpAssign(i, BinOp::Sub, int_lit(1, span)), span);
+        Some(IterSrc { setup: vec![s1, s2], src: Src::Walk { cond: inside, elem, step: vec![next], index: None }, len: Some(len) })
+    }
+
+    // --------------------------------------------------------------- loops
+
+    /// Forgets what the body of a loop may change: at its start nothing of that is known in the
+    /// second round.
+    pub fn enter_loop(&mut self, w: &Writes) {
+        if self.cxr().flow.narrow.is_empty() {
+            return;
+        }
+        let mut narrow = std::mem::take(&mut self.flow().narrow);
+        narrow.retain(|(p, _)| {
+            let name = match p.root {
+                Root::Var(v) => &self.cxr().vars[v.ix()].name,
+                Root::Glob(g) => &self.d.globals[g.ix()].name,
+            };
+            !w.names.contains_key(name) && (p.fields.is_empty() || !w.fields)
+        });
+        self.flow().narrow = narrow;
+        if w.fields {
+            self.after_call();
+        }
+    }
+
+    /// Runs `body` for every element, bound to `target`.
+    pub fn run_loop(&mut self, i: IterSrc, target: &'a Expr, body: &mut dyn FnMut(&mut Self) -> TBlock, span: Span) -> TBlock {
+        let mut out = i.setup;
+        self.frame().scopes.push(HashMap::new());
+        let head = self.cxr().flow.clone();
+        self.cx().loops.push(vec![]);
+        match i.src {
+            Src::Range { var, start, end, step, elem } => {
+                let mut b = vec![];
+                let mut var = var;
+                match (&target.kind, &elem.kind) {
+                    (ExprKind::Name(n), TK::Var(v)) if *v == var => {
+                        var = self.declare(n, INT, target.span, VarKind::Block);
+                        self.flow().set_var(var);
+                    }
+                    _ => self.bind_target(target, elem, &mut b),
+                }
+                b.extend(body(self));
+                out.push(st(TS::ForRange { var, start, end, step, body: b }, span));
+            }
+            Src::Walk { cond, elem, step, .. } => {
+                let mut b = vec![];
+                self.bind_target(target, elem, &mut b);
+                b.extend(body(self));
+                out.push(st(TS::Loop { cond, body: b, step }, span));
+            }
+        }
+        self.frame().scopes.pop();
+        let breaks = self.cx().loops.pop().unwrap_or_default();
+        self.cx().flow = breaks.into_iter().fold(head, |a, b| a.join(b));
+        out
+    }
+
+    /// Declares the variables of a loop or `var a, b = ...` and gives them their values.
+    pub fn bind_target(&mut self, target: &'a Expr, value: TExpr, out: &mut TBlock) {
+        let bind = |s: &mut Self, n: &Name, span: Span, value: TExpr, out: &mut TBlock| {
+            let v = s.declare(n, value.ty, span, VarKind::Block);
+            s.flow().set_var(v);
+            out.push(st(TS::Let(v, Some(value)), span));
+        };
+        self.unpack(target, value, out, &mut |s, t, value, out| match &t.kind {
+            ExprKind::Name(n) => bind(s, n, t.span, value, out),
+            _ => s.err(t.span, "only names are possible here", "di sini hanya boleh nama"),
+        });
+    }
+
+    /// Splits a value over the parts of a target and hands each part to `leaf`.
+    #[allow(clippy::type_complexity)]
+    pub fn unpack(
+        &mut self,
+        target: &'a Expr,
+        value: TExpr,
+        out: &mut TBlock,
+        leaf: &mut dyn FnMut(&mut Self, &'a Expr, TExpr, &mut TBlock),
+    ) {
+        let (ExprKind::Tuple(ts) | ExprKind::List(ts)) = &target.kind else {
+            leaf(self, target, value, out);
+            return;
+        };
+        let span = value.span;
+        let ty = self.concrete(value.ty);
+        let count_error = |s: &mut Self, found: usize| {
+            let n = ts.len();
+            s.err(
+                target.span,
+                format!("{n} names on the left, but {found} value{} on the right", if found == 1 { "" } else { "s" }),
+                format!("{n} nama di kiri, tetapi {found} nilai di kanan"),
+            );
+        };
+        let fail = |s: &mut Self, out: &mut TBlock, leaf: &mut dyn FnMut(&mut Self, &'a Expr, TExpr, &mut TBlock)| {
+            for t in ts {
+                s.unpack(t, TExpr::error(span), out, leaf);
+            }
+        };
+        match self.t.get(ty) {
+            TyK::Tuple(fields) => {
+                if fields.len() != ts.len() {
+                    count_error(self, fields.len());
+                    return fail(self, out, leaf);
+                }
+                let parts = match value.kind {
+                    TK::TupleLit(parts) => parts,
+                    _ => {
+                        let (s, r) = self.temp("t", value);
+                        out.push(s);
+                        let field = |(i, t): (usize, &Ty)| TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), *t, span);
+                        fields.iter().enumerate().map(field).collect()
+                    }
+                };
+                for (t, p) in ts.iter().zip(parts) {
+                    self.unpack(t, p, out, leaf);
+                }
+            }
+            TyK::List(t) => {
+                if let TK::ListLit(items) = &value.kind {
+                    if items.len() != ts.len() {
+                        count_error(self, items.len());
+                        return fail(self, out, leaf);
+                    }
+                }
+                let (s, r) = self.temp("xs", value);
+                out.push(s);
+                let len = builtin(Builtin::ListLen, vec![r.clone()], INT, span);
+                let n = int_lit(ts.len() as i128, span);
+                let count = TExpr::new(TK::ToStr(len.clone().boxed()), STR, span);
+                let msg = TExpr::new(TK::Concat(vec![str_lit(&format!("expected {} values to unpack, found ", ts.len()), span), count]), STR, span);
+                let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+                out.push(st(TS::If(binary(BinOp::Ne, len, n), vec![bad], vec![]), span));
+                for (i, part) in ts.iter().enumerate() {
+                    let x = TExpr::new(TK::Index(r.clone().boxed(), int_lit(i as i128, span).boxed(), true), t, span);
+                    self.unpack(part, x, out, leaf);
+                }
+            }
+            TyK::Error => fail(self, out, leaf),
+            k => {
+                if matches!(k, TyK::Var(_)) {
+                    self.unknown_type(&value);
+                } else {
+                    let shown = self.show(ty);
+                    self.err(
+                        span,
+                        format!("cannot unpack a value of type `{shown}` into {} names", ts.len()),
+                        format!("nilai bertipe `{shown}` tidak bisa dibagi ke {} nama", ts.len()),
+                    );
+                }
+                fail(self, out, leaf)
+            }
+        }
+    }
+
+    pub fn for_stmt(&mut self, target: &'a Expr, iter: &'a Expr, body: &'a ast::Block, span: Span) -> TBlock {
+        let src = self.iter_expr(iter);
+        let w = scan::writes(body);
+        self.enter_loop(&w);
+        match src {
+            Some(i) => self.run_loop(i, target, &mut |s| s.block(body), span),
+            None => {
+                // Look for more mistakes with loop variables of unknown type.
+                self.frame().scopes.push(HashMap::new());
+                self.cx().loops.push(vec![]);
+                let mut out = vec![];
+                self.bind_target(target, TExpr::error(iter.span), &mut out);
+                self.block(body);
+                self.cx().loops.pop();
+                self.frame().scopes.pop();
+                self.flow().dead = false;
+                vec![]
+            }
+        }
+    }
+
+    // ------------------------------------------------------- comprehensions
+
+    /// The nested loops of a comprehension around `inner`.
+    fn clauses(&mut self, clauses: &'a [CompClause], inner: &mut dyn FnMut(&mut Self) -> TBlock) -> TBlock {
+        let Some((first, rest)) = clauses.split_first() else { return inner(self) };
+        match first {
+            CompClause::For { target, iter } => match self.iter_expr(iter) {
+                Some(i) => self.run_loop(i, target, &mut |s| s.clauses(rest, inner), iter.span),
+                None => {
+                    self.frame().scopes.push(HashMap::new());
+                    let mut out = vec![];
+                    self.bind_target(target, TExpr::error(iter.span), &mut out);
+                    self.clauses(rest, inner);
+                    self.frame().scopes.pop();
+                    vec![]
+                }
+            },
+            CompClause::If(c) => {
+                let span = c.span;
+                let c = self.cond(c);
+                self.cx().flow = if c.known == Some(false) { c.no.clone() } else { c.yes };
+                let body = if c.known == Some(false) { vec![] } else { self.clauses(rest, inner) };
+                let after = std::mem::take(self.flow());
+                self.cx().flow = after.join(c.no);
+                if body.is_empty() {
+                    return vec![st(TS::Expr(c.expr), span)];
+                }
+                vec![st(TS::If(c.expr, body, vec![]), span)]
+            }
+        }
+    }
+
+    fn comp_writes(&mut self, parts: &[&'a Expr], clauses: &'a [CompClause]) {
+        let mut w = Writes::default();
+        parts.iter().for_each(|p| scan::writes_expr(p, &mut w));
+        for c in clauses {
+            match c {
+                CompClause::For { iter, .. } => scan::writes_expr(iter, &mut w),
+                CompClause::If(c) => scan::writes_expr(c, &mut w),
+            }
+        }
+        self.enter_loop(&w);
+    }
+
+    /// Element of a comprehension: converted to the expected type, or the one that fixes the type.
+    fn comp_elem(&mut self, e: &'a Expr, t: Ty, known: bool) -> TExpr {
+        let x = self.value(e, known.then_some(t));
+        if known {
+            return self.coerce(x, t, &Why::Element);
+        }
+        if self.t.has_error(x.ty) {
+            self.t.unify(t, ERROR);
+            return x;
+        }
+        let x = self.none_is_optional(x);
+        let ty = x.ty;
+        self.t.unify(t, ty);
+        x
+    }
+
+    fn elem_type(&mut self, want: Option<Ty>) -> (Ty, bool) {
+        match want.filter(|w| self.t.open_var(*w).is_none()) {
+            Some(w) => (w, true),
+            None => (want.unwrap_or_else(|| self.t.fresh()), false),
+        }
+    }
+
+    pub fn list_comp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
+        self.comp_writes(&[elt], clauses);
+        let (t, known) = self.elem_type(want);
+        let ty = self.t.list(t);
+        let (s, out) = self.temp("out", TExpr::new(TK::ListLit(vec![]), ty, span));
+        let target = out.clone();
+        let mut push = |s: &mut Self| {
+            let x = s.comp_elem(elt, t, known);
+            vec![st(TS::Expr(builtin(Builtin::ListPush, vec![target.clone(), x], UNIT, span)), span)]
+        };
+        let mut ss = vec![s];
+        let loops = match clauses {
+            // One loop without a filter: the size is known.
+            [CompClause::For { target, iter }] => match self.iter_expr(iter) {
+                Some(mut i) => {
+                    if let Some(n) = i.len.take() {
+                        i.setup.push(Self::reserve(&out, n, span));
+                    }
+                    self.run_loop(i, target, &mut push, iter.span)
+                }
+                None => {
+                    self.t.unify(t, ERROR);
+                    return TExpr::error(span);
+                }
+            },
+            _ => self.clauses(clauses, &mut push),
+        };
+        ss.extend(loops);
+        TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    fn reserve(out: &TExpr, n: TExpr, span: Span) -> TStmt {
+        let call = st(TS::Expr(builtin(Builtin::ListReserve, vec![out.clone(), n.clone()], UNIT, span)), span);
+        match &n.kind {
+            // Lengths are never negative; the end of a range may be.
+            TK::Int(v) if *v > 0 => call,
+            TK::Builtin(..) => call,
+            _ => st(TS::If(binary(BinOp::Gt, n, int_lit(0, span)), vec![call], vec![]), span),
+        }
+    }
+
+    /// All elements of a source as a list.
+    pub fn collect_list(&mut self, i: &mut IterSrc, span: Span) -> TExpr {
+        let IterSrc { setup, src, len } = std::mem::replace(
+            i,
+            IterSrc { setup: vec![], src: Src::Walk { cond: boolean(false, span), elem: nothing(span), step: vec![], index: None }, len: None },
+        );
+        let t = match &src {
+            Src::Range { elem, .. } | Src::Walk { elem, .. } => elem.ty,
+        };
+        let ty = self.t.list(t);
+        let mut ss = setup;
+        let (s, out) = self.temp("out", TExpr::new(TK::ListLit(vec![]), ty, span));
+        ss.push(s);
+        if let Some(n) = len {
+            ss.push(Self::reserve(&out, n, span));
+        }
+        let push = |x: TExpr| vec![st(TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), x], UNIT, span)), span)];
+        ss.push(match src {
+            Src::Range { var, start, end, step, elem } => st(TS::ForRange { var, start, end, step, body: push(elem) }, span),
+            Src::Walk { cond, elem, step, .. } => st(TS::Loop { cond, body: push(elem), step }, span),
+        });
+        TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    pub fn set_comp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
+        self.comp_writes(&[elt], clauses);
+        let (t, known) = self.elem_type(want);
+        let ty = self.t.set(t);
+        let (s, out) = self.temp("out", TExpr::new(TK::SetLit(vec![]), ty, span));
+        let target = out.clone();
+        let loops = self.clauses(clauses, &mut |s| {
+            let x = s.comp_elem(elt, t, known);
+            vec![st(TS::Expr(builtin(Builtin::SetAdd, vec![target.clone(), x], UNIT, span)), span)]
+        });
+        let mut ss = vec![s];
+        ss.extend(loops);
+        self.need(Op::Hash, t, span);
+        TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    pub fn dict_comp(&mut self, key: &'a Expr, value: &'a Expr, clauses: &'a [CompClause], want: Option<(Ty, Ty)>, span: Span) -> TExpr {
+        self.comp_writes(&[key, value], clauses);
+        let (kt, known_k) = self.elem_type(want.map(|w| w.0));
+        let (vt, known_v) = self.elem_type(want.map(|w| w.1));
+        let ty = self.t.dict(kt, vt);
+        let (s, out) = self.temp("out", TExpr::new(TK::DictLit(vec![]), ty, span));
+        let target = out.clone();
+        let loops = self.clauses(clauses, &mut |s| {
+            let k = s.comp_elem(key, kt, known_k);
+            let v = s.comp_elem(value, vt, known_v);
+            let place = TExpr::new(TK::DictIndex(target.clone().boxed(), k.boxed()), vt, span);
+            vec![st(TS::Assign(place, v), span)]
+        });
+        let mut ss = vec![s];
+        ss.extend(loops);
+        self.need(Op::Hash, kt, span);
+        TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+}
+
+fn nothing(span: Span) -> TExpr {
+    super::calls::nothing(span)
+}

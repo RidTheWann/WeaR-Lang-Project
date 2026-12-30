@@ -1,0 +1,17 @@
+# Imported by modules_import.wr
+print("geometry loaded")
+const UNIT = 2.0
+_hidden = 5
+count = 0
+class Square:
+    side: float
+    def area(self) -> float: return self.side * self.side
+def make(n: float) -> Square:
+    global count
+    count += 1
+    return Square(n * UNIT)
+def hidden() -> int: return _hidden
+enum Kind:
+    Small
+    Large(size: float)
+type Squares = list[Square]

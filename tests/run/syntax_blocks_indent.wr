@@ -1,0 +1,24 @@
+# Indentation blocks, one-line suites, nested levels, blank lines and comments between statements.
+def classify(n: int) -> str:
+    if n < 0:
+        return "negative"
+    elif n == 0: return "zero"
+    else:
+
+        # a comment at the usual column
+    # a comment at another column does not end the block
+        if n % 2 == 0:
+            return "even"
+        return "odd"
+
+for n in [-3, 0, 4, 7]: print(n, classify(n))
+
+i = 0
+while i < 3: i += 1
+print(i)
+
+if i == 3:
+    a = 1; b = 2
+    print(a + b)
+if true: pass
+print("done")

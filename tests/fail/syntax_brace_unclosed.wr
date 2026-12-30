@@ -1,0 +1,4 @@
+def f() {         # error: never closed
+    if true {
+        print("x")
+    }

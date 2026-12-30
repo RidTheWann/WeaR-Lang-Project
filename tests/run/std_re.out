@@ -1,0 +1,32 @@
+123 true
+bob=example.txt bob example 5 20 (5, 20) ['bob', 'example']
+['1', '22', '333'] ['a', 'b'] ['', 'x', '', '']
+world hello a b c bbb
+['a', 'b', 'c', 'd'] ['abc']
+2024 03 {'year': '2024', 'month': '03'} re.compile('(?P<year>\\d{4})-(?P<month>\\d\\d?)')
+true false true true
+['<a><b>'] ['<a>', '<b>'] ['aaa', 'aaa'] ['aa', 'aa'] ['aab', 'b']
+['cat', 'cat'] ['dog', 'cat', 'bird'] ['gray', 'grey']
+['h', 'll', 'w', 'rld'] ['a.b-c', 'd'] [']', 'x'] ['a', '-']
+true ['a', 'b'] true
+['hey', 'there'] ['you']
+['ABC', 'abc', 'aBc'] ['one', 'two'] false true
+[''] aaab ['']
+[none, 'b'] true
+<Match (1, 2) 'a'> a\.b\*c true
+a2b44 bba
+['é', 'à'] ['日', '本'] 1
+true (0, 0) ['']
+20001 20001
+invalid regular expression '(': missing ')' at position 1
+invalid regular expression ')': unmatched ')' at position 0
+invalid regular expression '[a': unexpected end at position 2
+invalid regular expression '*a': nothing to repeat at position 0
+invalid regular expression 'a**': multiple repeat at position 2
+invalid regular expression '(?P<1>a)': bad group name at position 6
+invalid regular expression '\q': unknown escape '\q' at position 2
+invalid regular expression 'a{3,2}': the counter ends before it starts at position 6
+invalid regular expression '(a)\2': reference to the unknown group 2 at position 5
+invalid regular expression '[z-a]': bad range in a character class at position 4
+invalid regular expression '(?x)': unknown flag 'x' at position 3
+invalid regular expression 'a\': unexpected end at position 2

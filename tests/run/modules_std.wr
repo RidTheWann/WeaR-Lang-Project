@@ -1,0 +1,8 @@
+import math
+import math as m
+from math import sqrt, pi as PI
+from math import *
+print(math.sqrt(16), m.floor(2.7), sqrt(2), f"{PI:.5f}", gcd(12, 18), hypot(3, 4))
+print(math.pi == PI, factorial(5), cos(0), clamp(12, 0, 10))
+math_ = "a name of mine"
+print(math_)

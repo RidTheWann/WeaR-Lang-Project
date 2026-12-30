@@ -1,0 +1,151 @@
+# Pseudo-random numbers: xoshiro128++, seeded with splitmix32. The same seed gives the same sequence
+# on every target, because only 32-bit steps are used. Not for cryptography.
+
+def _add32(a: u32, b: u32) -> u32: return u32(int(a) + int(b))
+
+# Low 32 bits of the product, without exceeding 2**53 on the way.
+def _mul32(a: u32, b: u32) -> u32:
+    x = int(a)
+    y = int(b)
+    high = (x & 0xFFFF) * (y >> 16) & 0xFFFF
+    return u32(x * (y & 0xFFFF) + high * 65536 & 0xFFFFFFFF)
+
+def _rotl(x: u32, k: int) -> u32: return x << u32(k) | x >> u32(32 - k)
+
+class Random:
+    _a: u32 = 1
+    _b: u32 = 0
+    _c: u32 = 0
+    _d: u32 = 0
+
+    # Without a seed every generator starts differently.
+    def __init__(self, seed: int? = none):
+        if seed is none:
+            self._reset(__entropy(), __entropy())
+        else:
+            self.seed(seed)
+
+    def seed(self, n: int):
+        low = n % 4294967296
+        self._reset(low, (n - low) div 4294967296 % 4294967296)
+
+    def _reset(self, low: int, high: int):
+        var state = u32(low)
+        # The high half only matters for seeds that do not fit in 32 bits.
+        mix = _mul32(u32(high), 0x9E3779B1)
+        words: list[u32] = []
+        for i in range(4):
+            state = _add32(state, 0x9E3779B9)
+            var z = state ^ mix
+            z = _mul32(z ^ z >> 16, 0x21F0AAAD)
+            z = _mul32(z ^ z >> 15, 0x735A2D97)
+            words.append(z ^ z >> 15)
+        self._a = words[0]
+        self._b = words[1]
+        self._c = words[2]
+        self._d = words[3] | 1
+
+    # 32 random bits.
+    def bits(self) -> u32:
+        result = _add32(_rotl(_add32(self._a, self._d), 7), self._a)
+        t = self._b << 9
+        self._c = self._c ^ self._a
+        self._d = self._d ^ self._b
+        self._b = self._b ^ self._c
+        self._a = self._a ^ self._d
+        self._c = self._c ^ t
+        self._d = _rotl(self._d, 11)
+        return result
+
+    # 0 <= x < 1, 53 random bits.
+    def random(self) -> float:
+        high = int(self.bits() >> 5)
+        low = int(self.bits() >> 6)
+        return (high * 67108864.0 + low) / 9007199254740992.0
+
+    def uniform(self, a: float, b: float) -> float:
+        return a + (b - a) * self.random()
+
+    # 0 <= x < n, without bias: numbers outside the range are drawn again.
+    def _below(self, n: int) -> int:
+        var mask = n - 1
+        mask = mask | mask >> 1
+        mask = mask | mask >> 2
+        mask = mask | mask >> 4
+        mask = mask | mask >> 8
+        mask = mask | mask >> 16
+        if n <= 4294967296:
+            while true:
+                x = int(self.bits()) & mask
+                if x < n:
+                    return x
+        mask = mask | mask >> 32
+        high = mask div 4294967296
+        while true:
+            x = (int(self.bits()) & high) * 4294967296 + int(self.bits())
+            if x < n:
+                return x
+
+    # a <= x <= b
+    def randint(self, a: int, b: int) -> int:
+        if b < a:
+            raise ValueError("randint(a, b) needs a <= b")
+        return a + self._below(b - a + 1)
+
+    def randrange(self, stop: int) -> int:
+        if stop <= 0:
+            raise ValueError("randrange() of an empty range")
+        return self._below(stop)
+    def randrange(self, start: int, stop: int, step: int = 1) -> int:
+        if step == 0:
+            raise ValueError("the step of randrange() cannot be zero")
+        n = (stop - start + step - 1) div step if step > 0 else (start - stop - step - 1) div -step
+        if n <= 0:
+            raise ValueError("randrange() of an empty range")
+        return start + self._below(n) * step
+
+    def chance(self, probability: float) -> bool:
+        return self.random() < probability
+
+    # One element of a list, or one character of a str.
+    def choice(self, xs):
+        if len(xs) == 0:
+            raise ValueError("choice() from an empty sequence")
+        return xs[self._below(len(xs))]
+
+    # In place (Fisher-Yates).
+    def shuffle(self, xs):
+        for i in range(len(xs) - 1, 0, -1):
+            xs.swap(i, self._below(i + 1))
+
+    # k different elements in random order.
+    def sample(self, xs, k: int):
+        if k < 0 or k > len(xs):
+            raise ValueError("sample() larger than the list, or negative")
+        pool = xs.copy()
+        for i in range(k):
+            pool.swap(i, i + self._below(len(pool) - i))
+        return pool.slice(0, k)
+
+    # Normal distribution (polar method).
+    def gauss(self, mean: float = 0.0, deviation: float = 1.0) -> float:
+        while true:
+            u = 2.0 * self.random() - 1.0
+            v = 2.0 * self.random() - 1.0
+            s = u * u + v * v
+            if s > 0.0 and s < 1.0:
+                return mean + deviation * u * __sqrt(-2.0 * __log(s) / s)
+
+_shared = Random()
+
+def seed(n: int): _shared.seed(n)
+def random() -> float: return _shared.random()
+def uniform(a: float, b: float) -> float: return _shared.uniform(a, b)
+def randint(a: int, b: int) -> int: return _shared.randint(a, b)
+def randrange(stop: int) -> int: return _shared.randrange(stop)
+def randrange(start: int, stop: int, step: int = 1) -> int: return _shared.randrange(start, stop, step)
+def chance(probability: float) -> bool: return _shared.chance(probability)
+def choice(xs): return _shared.choice(xs)
+def shuffle(xs): _shared.shuffle(xs)
+def sample(xs, k: int): return _shared.sample(xs, k)
+def gauss(mean: float = 0.0, deviation: float = 1.0) -> float: return _shared.gauss(mean, deviation)

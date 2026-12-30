@@ -1,0 +1,19 @@
+def t(name: str, v: int) -> int:
+    print(name, end=" ")
+    return v
+def show(a: int, b: int, c: int = 0): print("=", a, b, c)
+show(t("a", 1), t("b", 2), t("c", 3))
+show(b=t("b", 2), a=t("a", 1))
+xs = [0, 0, 0]
+xs[t("i", 1)] = t("v", 5)
+print(xs)
+xs[t("i", 1)] += t("w", 2)
+print(xs)
+print(t("x", 1) + t("y", 2) * t("z", 3))
+d = {t("k1", 1): t("v1", 2), t("k2", 3): t("v2", 4)}
+print(d)
+print([t("p", 1), t("q", 2)], (t("r", 1), t("s", 2)))
+print(t("then", 1) if t("cond", 1) > 0 else t("else", 2))
+a, b = t("first", 1), t("second", 2)
+print(a, b)
+print(t("lo", 0) < t("mid", 1) < t("hi", 2))

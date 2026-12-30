@@ -1,0 +1,23 @@
+# Program pertama dalam bahasa Indonesia. Kata kunci Inggris dan Indonesia boleh dicampur.
+#
+#     wear run examples/v2/halo.wr
+
+fungsi sapa(nama: teks, semangat = salah) -> teks {
+    kembalikan "Halo, " + nama + ("!" jika semangat lainnya ".")
+}
+
+cetak sapa("Dunia")
+cetak sapa("Nusantara", semangat=benar)
+
+ubah kota = ["Jakarta", "Bandung", "Surabaya", "Denpasar"]
+untuk i, nama dalam enumerate(kota, 1) {
+    jika panjang(nama) > 7 {
+        cetak f"{i}. {nama} (nama panjang)"
+    } lainnya {
+        cetak f"{i}. {nama}"
+    }
+}
+
+ubah faktorial = 1
+untuk n dalam rentang(1, 11) { faktorial *= n }
+cetak "10! = " + faktorial

@@ -1,0 +1,85 @@
+# Comma separated values (RFC 4180), with "quoted ""fields""" and line breaks inside quotes.
+
+# Rows of fields. Empty lines are skipped. ParseError when a quote is not closed.
+def parse(text: str, separator: str = ",") -> list[list[str]]:
+    rows: list[list[str]] = []
+    row: list[str] = []
+    var field = ""
+    var quoted = false
+    # The last character was a quote inside a quoted field: either its end or half of "".
+    var pending = false
+    # Something of the current line was seen, so that "" at the end of a line counts as a field.
+    var started = false
+    var line = 1
+    var quote_line = 0
+    for c in text:
+        if quoted and not pending:
+            if c == "\"":
+                pending = true
+            else:
+                if c == "\n":
+                    line += 1
+                field += c
+            continue
+        if pending:
+            pending = false
+            if c == "\"":
+                field += c
+                continue
+            quoted = false
+        if c == separator:
+            row.append(field)
+            field = ""
+            started = true
+        elif c == "\n":
+            if started or field != "":
+                row.append(field)
+                rows.append(row)
+            row = []
+            field = ""
+            started = false
+            line += 1
+        elif c == "\r":
+            pass
+        elif c == "\"" and field == "":
+            quoted = true
+            started = true
+            quote_line = line
+        else:
+            field += c
+    if quoted and not pending:
+        raise ParseError(f"the quote opened in line {quote_line} is not closed")
+    if started or field != "":
+        row.append(field)
+        rows.append(row)
+    return rows
+
+# The first row holds the column names. Missing fields are "", surplus ones are ignored.
+def parse_dicts(text: str, separator: str = ",") -> list[dict[str, str]]:
+    rows = parse(text, separator)
+    out: list[dict[str, str]] = []
+    if len(rows) == 0:
+        return out
+    names = rows[0]
+    for i in range(1, len(rows)):
+        entry: dict[str, str] = {}
+        for k, name in enumerate(names):
+            entry[name] = rows[i][k] if k < len(rows[i]) else ""
+        out.append(entry)
+    return out
+
+def _quote(field: str, separator: str) -> str:
+    if separator in field or "\"" in field or "\n" in field or "\r" in field:
+        return "\"" + field.replace("\"", "\"\"") + "\""
+    return field
+
+# Every row ends with a line end. The cells may have any type that str() accepts.
+def stringify(rows, separator: str = ",") -> str:
+    var out = ""
+    for row in rows:
+        cells = [_quote(str(cell), separator) for cell in row]
+        line = separator.join(cells)
+        # A row with one empty field would look like an empty line.
+        out += "\"\"" if line == "" and len(cells) == 1 else line
+        out += "\n"
+    return out

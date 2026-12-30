@@ -1,0 +1,78 @@
+# Layout of plain text.
+
+# Lines of at most `width` characters. White space, line ends included, separates words; a longer word is cut.
+def wrap(text: str, width: int = 70, indent: str = "") -> list[str]:
+    if width - len(indent) < 1:
+        raise ValueError("the width is too small")
+    room = width - len(indent)
+    lines: list[str] = []
+    var line = ""
+    for w in text.split():
+        var word = w
+        if line != "" and len(line) + 1 + len(word) <= room:
+            line += " " + word
+            continue
+        if line != "":
+            lines.append(indent + line)
+        while len(word) > room:
+            lines.append(indent + word[:room])
+            word = word[room:]
+        line = word
+    if line != "":
+        lines.append(indent + line)
+    return lines
+
+def fill(text: str, width: int = 70) -> str: return "\n".join(wrap(text, width))
+
+# Puts `prefix` before every line that is not blank.
+def indent(text: str, prefix: str) -> str:
+    return "\n".join([line if line.strip() == "" else prefix + line for line in text.split("\n")])
+
+# Removes the white space that all lines have in common at their start.
+def dedent(text: str) -> str:
+    lines = text.split("\n")
+    var common: str? = none
+    for line in lines:
+        if line.strip() == "":
+            continue
+        margin = line[:len(line) - len(line.lstrip(" \t"))]
+        if common is none:
+            common = margin
+        else:
+            var n = 0
+            while n < len(common) and n < len(margin) and common[n] == margin[n]:
+                n += 1
+            common = margin[:n]
+    cut = len(common ?? "")
+    return "\n".join(["" if line.strip() == "" else line[cut:] for line in lines])
+
+# Cuts at `width` characters and marks the cut.
+def shorten(text: str, width: int, mark: str = "...") -> str:
+    if len(text) <= width:
+        return text
+    return text[:max(width - len(mark), 0)] + mark
+
+# Aligned columns. The first row is the header. Columns of numbers (also 1,234.5) are aligned to the right.
+def table(rows: list[list[str]]) -> str:
+    if len(rows) == 0:
+        return ""
+    widths: list[int] = []
+    numeric: list[bool] = []
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            if c == len(widths):
+                widths.append(0)
+                numeric.append(true)
+            widths[c] = max(widths[c], len(cell))
+            if r > 0 and cell != "" and cell.replace(",", "").to_float() is none:
+                numeric[c] = false
+    lines: list[str] = []
+    for r, row in enumerate(rows):
+        cells: list[str] = []
+        for c, w in enumerate(widths):
+            cell = row[c] if c < len(row) else ""
+            cells.append(cell.rjust(w) if numeric[c] and r > 0 else cell.ljust(w))
+        lines.append(" | ".join(cells).rstrip())
+        if r == 0:
+            lines.append("-+-".join(["-" * w for w in widths]))
+    return "\n".join(lines)

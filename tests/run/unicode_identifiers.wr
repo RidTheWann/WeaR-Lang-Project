@@ -1,0 +1,9 @@
+naïve = 1
+größe = 2.5
+变量 = "chinese"
+_x1 = 3
+def übung(ñ: int) -> int: return ñ + 1
+print(naïve, größe, 变量, _x1, übung(1))
+class Café:
+    crème = "brûlée"
+print(Café().crème, type(Café()))

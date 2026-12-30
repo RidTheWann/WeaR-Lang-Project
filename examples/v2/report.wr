@@ -1,0 +1,45 @@
+# Reads JSON, computes totals, prints a table and writes JSON again.
+
+import json
+import text
+
+DATA = """
+{
+  "store": "Toko Maju",
+  "currency": "IDR",
+  "orders": [
+    {"id": 1, "customer": "Ana",  "items": [{"name": "Kopi", "qty": 2, "price": 45000}, {"name": "Teh", "qty": 1, "price": 18000}]},
+    {"id": 2, "customer": "Budi", "items": [{"name": "Kopi", "qty": 1, "price": 45000}]},
+    {"id": 3, "customer": "Ana",  "items": [{"name": "Gula", "qty": 5, "price": 14500}, {"name": "Teh", "qty": 3, "price": 18000}]}
+  ]
+}
+"""
+
+struct Line:
+    qty: int = 0
+    revenue: int = 0
+
+data = json.parse(DATA)
+products: dict[str, Line] = {}
+customers: dict[str, int] = {}
+
+for order in data["orders"].as_list():
+    customer = order["customer"].as_str()
+    for item in order["items"].as_list():
+        name = item["name"].as_str()
+        qty = item["qty"].as_int()
+        amount = qty * item["price"].as_int()
+        if name not in products: products[name] = Line()
+        products[name].qty += qty
+        products[name].revenue += amount
+        customers[customer] = customers.get(customer, 0) + amount
+
+print(f"{data['store'].as_str()} ({len(data['orders'])} orders)\n")
+rows = [["product", "sold", "revenue"]]
+for name, line in sorted(products.items(), key=p => -p[1].revenue):
+    rows.append([name, str(line.qty), f"{line.revenue:,}"])
+print(text.table(rows))
+
+best = max(customers.items(), key=c => c[1])
+print(f"\nBest customer: {best[0]} with {data['currency'].as_str()} {best[1]:,}")
+print(json.stringify({"total": sum(customers.values()), "average": sum(customers.values()) div len(customers)}, indent=2))

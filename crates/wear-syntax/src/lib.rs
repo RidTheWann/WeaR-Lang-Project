@@ -5,4 +5,12 @@
 
 pub mod ast;
 pub mod diag;
+pub mod dialect;
+pub mod fmt;
+pub mod lexer;
+pub mod parser;
 pub mod source;
+pub mod token;
+pub mod translate;
+
+pub use parser::{parse_module, parse_snippet, ParseOptions};

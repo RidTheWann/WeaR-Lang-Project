@@ -1,0 +1,13 @@
+#lang es
+# Spanish table: English stays active.
+funcion saludo(nombre):
+    si nombre == "":
+        retornar "nadie"
+    sino:
+        retornar "hola " + nombre
+
+para n en ["Ana", ""]:
+    imprimir(saludo(n))
+mientras falso:
+    pasar
+print(verdadero y no falso)

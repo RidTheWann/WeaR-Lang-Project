@@ -1,0 +1,5 @@
+struct S:
+    x: int = 0
+class A(S): pass  # error: `S` is not a class
+class B(int): pass   # error: unknown class `int`
+print(A(), B())

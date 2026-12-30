@@ -1,0 +1,33 @@
+a: int? = none
+b: int? = 5
+print(a, b, a is none, b is not none, a == none, b != none, a == b, b == 5)
+print(a ?? 1, b ?? 1, b! + 1, (a ?? b) ?? 9)
+def find(xs: list[str], x: str) -> int?:
+    for i, y in enumerate(xs):
+        if x == y: return i
+    return none
+i = find(["p", "q"], "q")
+if i is not none: print(i + 1)
+j = find(["p", "q"], "z")
+if j is none: print("missing")
+if i: print("truthy", i + 1)
+zero = find(["p"], "p")
+if zero: print("zero is present, so it is true", zero + 1)
+class Node:
+    value: int
+    next: Node? = none
+    def last(self) -> Node: return self.next?.last() ?? self
+n = Node(1, Node(2, Node(3)))
+print(n.next?.value, n.next?.next?.next?.value, n.last().value)
+print(n.next!.next!.value)
+name: str? = none
+print(name?.upper() ?? "NO NAME")
+name = "ana"
+print(name?.upper() ?? "NO NAME", len(name))
+xs: list[int?] = [1, none]
+xs.append(none)
+print(xs, xs.count(none), [x ?? 0 for x in xs], xs == [1, none, none])
+d = {"k": 1}
+print(d.get("k"), d.get("z"), (d.get("z") ?? 10) + 1)
+s: (int, str)? = (1, "x")
+if s: print(s[0], s[1])

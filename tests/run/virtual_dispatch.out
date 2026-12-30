@@ -1,0 +1,12 @@
+circle 3.14
+rect 6.00
+square 4.00
+shape 0.00
+13.142
+rect
+circle with radius 1.0
+rect with width 2.0
+rect with width 2.0
+other false
+10.0
+(base1) (derived1,base2)

@@ -1,0 +1,4 @@
+# `import lib_shapes` finds lib_shapes/mod.wr
+from lib_shapes.geometry import make, UNIT as unit
+print("shapes loaded")
+def double_square(n: float) -> float: return make(n).area() * unit
