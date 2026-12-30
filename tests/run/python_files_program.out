@@ -1,0 +1,20 @@
+a/b PosixPath('a/b') b    | a z.txt PosixPath('z.txt') z.txt| .
+Config(root=PosixPath('q'), name='x', files=[PosixPath('1'), PosixPath('2')]) Config(root=PosixPath('.'), name='x', files=[])
+5
+3
+log.txt true A B
+C
+
+none
+1
+ya
+3
+- c.json
+- log.txt
+- x
+{PosixPath('c.json'): 6, PosixPath('log.txt'): 7, PosixPath('x'): 1, PosixPath('x/y'): 1}
+{'c.json': 13, 'log.txt': 6} c.json
+true true
+true 1 true
+4
+0123456789é 12

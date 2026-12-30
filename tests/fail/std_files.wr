@@ -1,0 +1,10 @@
+import sys
+from pathlib import Path
+with open("a.bin", "wb") as f:
+    f.write("text")  # error: must be `list[u8]`, not
+with open("a.txt") as f:
+    n: int = f.read()  # error: `n` is `int`; cannot assign a value of type `str`
+Path("a").joinpat("b")  # error: `Path` has no field or method `joinpat`
+print("x", file=5)  # error: `int` has no
+print("x", files=sys.stderr)  # error: `print` has no parameter `files`
+eprint("x", file=sys.stderr)  # error: `eprint` has no parameter `file`

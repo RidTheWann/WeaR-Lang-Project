@@ -1,0 +1,79 @@
+import os
+import os.path
+from pathlib import Path
+from os.path import join, splitext
+
+for p in ["a/b.txt", "/a", "/", "a/", "", "a//b", "//a/b", "///x", ".bashrc", "a.tar.gz", "..x", "a/.b.c", "a.", "/a/b/"]:
+    print(repr(p), os.path.split(p), splitext(p), os.path.basename(p), os.path.dirname(p), os.path.normpath(p), os.path.isabs(p))
+print(join("a", "b"), join("a/", "b"), join("a", "/b"), join("a", "b", "c", "d", "e"), join("a", ""), join("", "x"))
+print(os.path.normpath("a/../../b/./c//d"), os.path.normpath("/../x"))
+print(os.path.commonprefix(["/usr/lib", "/usr/local"]), os.path.commonpath(["/usr/lib", "/usr/local"]), os.path.commonpath(["a/b/c", "a/b", "a/b/d"]))
+print(os.path.relpath("/a/b/c", "/a/x/y"), os.path.relpath("a/b", "a"), os.path.relpath("a", "a"))
+os.environ["WR_X"] = "wert"
+print(os.getenv("WR_X"), os.environ["WR_X"], os.environ.get("WR_NO", "d"), "WR_X" in os.environ, os.getenv("WR_NO"))
+print(os.path.expandvars("$WR_X/${WR_X}y/$WR_NO/$"), os.path.expanduser("a~"), os.path.expanduser("~/x") == os.environ["HOME"] + "/x")
+del os.environ["WR_X"]
+print("WR_X" in os.environ)
+try:
+    print(os.environ["WR_X"])
+except KeyError as e:
+    print("KeyError", e)
+print(os.sep, repr(os.linesep), os.name, os.curdir, os.pardir, os.pathsep, os.devnull)
+os.makedirs("osd/a/b", exist_ok=True)
+try:
+    os.makedirs("osd/a/b")
+except FileExistsError as e:
+    print(e)
+try:
+    os.mkdir("osd")
+except OSError as e:
+    print(e.errno, e.filename, e.strerror)
+with open("osd/f.txt", "w") as f:
+    f.write("12345")
+with open("osd/a/g.txt", "w") as f:
+    f.write("x")
+print(sorted(os.listdir("osd")), os.path.getsize("osd/f.txt"), os.path.getmtime("osd/f.txt") > 1e9)
+for root, dirs, files in os.walk("osd"):
+    print(root, sorted(dirs), sorted(files))
+for root, dirs, files in os.walk("osd", topdown=False):
+    print(root, len(dirs), len(files))
+s = os.stat("osd/f.txt")
+print(s.st_size, s.st_mode & 0o777 > 0)
+os.rename("osd/f.txt", "osd/h.txt")
+os.replace("osd/h.txt", "osd/a/g.txt")
+print(open("osd/a/g.txt").read(), os.path.exists("osd/h.txt"))
+try:
+    os.rename("osd/none", "osd/x")
+except FileNotFoundError as e:
+    print(e)
+try:
+    os.rmdir("osd")
+except OSError as e:
+    print(e)
+try:
+    os.listdir("osd/none")
+except FileNotFoundError as e:
+    print(e)
+try:
+    os.remove("osd/none")
+except FileNotFoundError as e:
+    print(e)
+try:
+    os.listdir("osd/a/g.txt")
+except NotADirectoryError as e:
+    print(e)
+os.remove("osd/a/g.txt")
+os.rmdir("osd/a/b")
+os.removedirs("osd/a")
+print(os.path.exists("osd"))
+here = os.getcwd()
+os.mkdir("cd")
+os.chdir("cd")
+print(os.getcwd() == join(here, "cd"), os.path.abspath("x") == join(here, "cd", "x"), os.path.isdir("../cd"), os.path.isfile("../cd"))
+os.chdir("..")
+os.rmdir("cd")
+print(os.fspath("abc"), os.strerror(2), os.getpid() > 0)
+Path("p.wr").write_text("print(1)  # hai")
+for e in os.scandir("."):
+    if e.name == "p.wr":
+        print(e.name, e.is_file(), e.is_dir(), e.path, e.stat().st_size > 10)
