@@ -10,3 +10,4 @@ type Optional[T] = T?
 type Iterator[T] = iter[T]
 type Iterable[T] = iter[T]
 type Generator[T, S, R] = iter[T]
+type FrozenSet[T] = frozenset[T]

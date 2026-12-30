@@ -122,6 +122,7 @@ fn pattern(p: &Pattern) -> String {
         }
         PatternKind::Tuple(ps) => format!("(tuple {})", list(ps)),
         PatternKind::List(ps) => format!("[{}]", list(ps)),
+        PatternKind::Field(n, p) => format!("{}={}", n.name, pattern(p)),
         PatternKind::Rest(n) => format!("*{}", n.as_ref().map_or("_", |n| &*n.name)),
         PatternKind::Dict(kvs) => {
             format!("(dict{})", kvs.iter().map(|(k, p)| format!(" {}:{}", e(k), pattern(p))).collect::<String>())

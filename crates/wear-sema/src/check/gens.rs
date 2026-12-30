@@ -282,17 +282,21 @@ impl<'a> Checker<'a> {
             TyK::Set(t) => ("set", true, t),
             _ => return x,
         };
+        let x = self.plain_tuple(x);
         let t = self.concrete(x.ty);
         let span = x.span;
         if let TyK::Tuple(ts) = self.t.get(t) {
-            let (s, r) = self.temp("t", x);
-            let mut xs = vec![];
-            for (i, t) in ts.iter().enumerate() {
-                let x = TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), *t, span);
-                xs.push(self.coerce(x, elem, &Why::Element));
+            // `", ".join(("a", "b"))`
+            if !self.all_fit(&ts, elem) {
+                return x;
             }
-            let all = TExpr::new(if set { TK::SetLit(xs) } else { TK::ListLit(xs) }, want, span);
-            return TExpr::new(TK::Block(vec![s], all.boxed()), want, span);
+            let items = self.tuple_items(x, &ts, elem);
+            return if set { self.prelude_call("set", vec![items], span) } else { items };
+        }
+        if let (TyK::List(e), false) = (self.t.get(t), set) {
+            // `", ".join(Method)` where `class Method(StrEnum)`
+            let plain = matches!(self.t.get(elem), TyK::Int(_) | TyK::Float(_) | TyK::Str) && self.is_plain_enum(e);
+            return if plain { self.prelude_call("__plain_items", vec![x], span) } else { x };
         }
         if self.collects(t, set) { self.prelude_call(make, vec![x], span) } else { x }
     }

@@ -980,16 +980,21 @@ impl Parser<'_> {
         let b = self.open()?;
         let mut out: Vec<Pattern> = vec![];
         while self.pair(b.0) != Some(self.pos) {
+            let start = self.pos;
             if rest && self.at(Op::Star) {
                 let seen = out.iter().any(|p| matches!(p.kind, PatternKind::Rest(_)));
                 out.push(self.rest_pattern(seen)?);
+            } else if !rest && self.tok().word().is_some() && self.ahead(1).is(Op::Eq) {
+                let name = self.plain_name("a field", "field")?;
+                self.mark(self.pos, mark::TIGHT);
+                self.bump();
+                let kind = PatternKind::Field(name, Box::new(self.inner_pattern()?));
+                out.push(Pattern { kind, span: self.span_from(start) });
             } else {
                 out.push(self.inner_pattern()?);
             }
             if self.at(Op::Eq) {
-                self.error(self.span(), "the parts of a pattern have no names", "bagian pola tidak bernama");
-                self.help("write them in order: `case Rect(w, h)`", "tulis menurut urutan: `kasus Rect(w, h)`");
-                return Err(Reported);
+                return self.expected("`,` or the end of the pattern", "`,` atau akhir pola");
             }
             if !self.more(b.0) {
                 break;
@@ -1000,7 +1005,6 @@ impl Parser<'_> {
     }
 
     fn pattern_kind(&mut self) -> P<PatternKind> {
-        let start = self.pos;
         let literal = |p: &mut Self| -> P<PatternKind> {
             let e = p.binary_literal()?;
             Ok(PatternKind::Literal(e))
@@ -1015,7 +1019,7 @@ impl Parser<'_> {
                 let mut items = self.sub_patterns(true)?;
                 let comma = self.toks[self.pos - 2].is(Op::Comma);
                 return match items.pop() {
-                    None => self.fail(self.span_from(start), "a tuple needs at least one element", "tuple memerlukan paling sedikit satu elemen"),
+                    None => Ok(PatternKind::Tuple(vec![])),
                     Some(one) if items.is_empty() && !comma && !matches!(one.kind, PatternKind::Rest(_)) => Ok(one.kind),
                     Some(last) => {
                         items.push(last);
@@ -1133,10 +1137,56 @@ impl Parser<'_> {
         Ok(StmtKind::Decl { kind, target, ty, value })
     }
 
+    /// `Grid = list[list[int]]`, `Id = int`, `Maybe = Node | None` at the top of a file: Python's old
+    /// way to write `type Grid = ...`. Also `Grid: TypeAlias = ...`.
+    fn names_type(&self) -> bool {
+        const BASIC: [&str; 5] = ["int", "float", "str", "bool", "bytes"];
+        const GENERIC: [&str; 12] =
+            ["list", "dict", "set", "tuple", "frozenset", "List", "Dict", "Set", "Tuple", "FrozenSet", "Optional", "Callable"];
+        let Some(name) = self.tok().name() else { return false };
+        if self.ctx.len() != 1 || self.in_func {
+            return false;
+        }
+        if self.ahead(1).is(Op::Colon) {
+            return self.ahead(2).name().is_some_and(|n| &**n == "TypeAlias") && self.ahead(3).is(Op::Eq);
+        }
+        if !self.ahead(1).is(Op::Eq) || !name.starts_with(char::is_uppercase) {
+            return false;
+        }
+        let ends = |i: usize| self.toks[i].is_eof() || self.toks[i].first || self.toks[i].is(Op::Semi);
+        let given = |n: &Rc<str>| self.toks.windows(2).filter(|w| w[0].first && w[1].is(Op::Eq) && w[0].name() == Some(n)).count();
+        let at = self.pos + 2;
+        let Some(head) = self.ahead(2).name().filter(|_| given(name) == 1) else { return false };
+        if BASIC.contains(&&**head) && ends(at + 1) {
+            return true;
+        }
+        let mut end = at + 1;
+        if self.toks[end].is(Op::LBracket) {
+            let Some(close) = self.pair(end) else { return false };
+            end = close + 1;
+        }
+        if self.toks[end].is(Op::Pipe) && self.toks[end + 1].kw() == Some(Kw::None) {
+            return ends(end + 2);
+        }
+        // `class Stack[T]`, `class Stack(Generic[T])`
+        let class = |w: &[Token]| {
+            matches!(w[0].kw(), Some(Kw::Class | Kw::Struct))
+                && w[1].name() == Some(head)
+                && (w[2].is(Op::LBracket) || w[3].name().is_some_and(|n| &**n == "Generic"))
+        };
+        let known = GENERIC.contains(&&**head) && given(head) == 0;
+        end > at + 1 && ends(end) && (known || self.toks.windows(4).any(class))
+    }
+
     fn type_alias(&mut self) -> P<StmtKind> {
-        self.bump_kw();
+        if self.at_kw(Kw::Type) && !self.ahead(1).is(Op::Eq) && !self.ahead(1).is(Op::Colon) {
+            self.bump_kw();
+        }
         let name = self.decl_name("a type", "tipe")?;
         let generics = self.generics()?;
+        if self.eat(Op::Colon) {
+            self.bump();
+        }
         self.expect(Op::Eq)?;
         if self.at_end() {
             return self.expected("a type after `=`", "tipe setelah `=`");
@@ -1299,6 +1349,12 @@ impl Parser<'_> {
         if t.is(Op::PlusPlus) || t.is(Op::MinusMinus) {
             return self.increment(start, true);
         }
+        if self.names_type() {
+            return self.type_alias();
+        }
+        if let Some(c) = self.named_tuple()? {
+            return Ok(StmtKind::Class(Rc::new(c)));
+        }
         let e = self.expr_list()?;
         if self.broke() {
             return Ok(StmtKind::Expr(e));
@@ -1418,8 +1474,8 @@ impl Parser<'_> {
     fn check_target(&mut self, e: &Expr, single: bool) -> P<()> {
         let (en, id) = match &e.kind {
             ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Attr { optional: false, .. } => return Ok(()),
-            ExprKind::Slice { .. } if !single => return Ok(()),
-            ExprKind::Tuple(items) | ExprKind::List(items) if !single => {
+            ExprKind::Slice { .. } => return Ok(()),
+            ExprKind::Tuple(items) | ExprKind::List(items) if !single && !items.is_empty() => {
                 for i in items {
                     match &i.kind {
                         ExprKind::Star(e) => self.check_target(e, true)?,
@@ -1429,7 +1485,6 @@ impl Parser<'_> {
                 return self.one_star(items);
             }
             ExprKind::Tuple(_) | ExprKind::List(_) => ("several values at once", "beberapa nilai sekaligus"),
-            ExprKind::Slice { .. } => ("a slice", "irisan"),
             ExprKind::Attr { .. } => ("`?.`", "`?.`"),
             ExprKind::Call { .. } => ("the result of a call", "hasil pemanggilan"),
             ExprKind::Bool(_) | ExprKind::None => ("a keyword", "kata kunci"),
@@ -1440,7 +1495,6 @@ impl Parser<'_> {
         };
         self.error(e.span, format!("cannot assign to {en}"), format!("tidak bisa memberi nilai pada {id}"));
         match &e.kind {
-            ExprKind::Slice { .. } => self.help("write `xs[a:b] = ...` with the new elements", "tulis `xs[a:b] = ...` dengan unsur-unsur barunya"),
             ExprKind::Unwrap(_) => self.help("assign without the `!`", "beri nilai tanpa `!`"),
             ExprKind::Attr { .. } => self.help("test the object with `if x is not none:` first", "periksa objeknya dulu dengan `jika x bukan kosong:`"),
             _ => {}

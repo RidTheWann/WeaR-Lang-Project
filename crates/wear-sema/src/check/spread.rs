@@ -660,7 +660,7 @@ impl<'a> Checker<'a> {
         binary(BinOp::Sub, len, int_lit(n as i128, span))
     }
 
-    /// `zip(*rows)`: a list with one list per column; a list of tuples gives a tuple of lists.
+    /// `zip(*rows)`: a list with one `tuple[T, ...]` per column; a list of pairs gives a pair of them.
     pub(super) fn zip_star(&mut self, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let rows = self.pack(Self::arg_pieces(args), None, span);
         let ty = self.concrete(rows.ty);
@@ -684,8 +684,8 @@ impl<'a> Checker<'a> {
             st(TS::Block(outs.iter().enumerate().map(part).collect()), span)
         };
         ss.extend(self.for_each(src, row, &push, span));
-        let ty = self.t.tuple(outs.iter().map(|o| o.ty).collect());
-        TExpr::new(TK::Block(ss, TExpr::new(TK::TupleLit(outs), ty, span).boxed()), ty, span)
+        let outs = outs.into_iter().map(|o| self.prelude_call("tuple", vec![o], span)).collect();
+        block(ss, self.tuple_lit(outs, span))
     }
 
     /// The text of all arguments of `print` when a list is among them.

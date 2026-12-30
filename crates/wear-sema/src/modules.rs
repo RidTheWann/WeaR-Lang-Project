@@ -160,9 +160,12 @@ impl ModuleLoader<'_> {
         if has(&["__gt__", "__le__", "__ge__"]) {
             decorate::order(&mut ast.body);
         }
+        if !is_std {
+            decorate::class_bodies(&mut ast.body);
+        }
         crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
+        if has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();

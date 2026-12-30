@@ -1,4 +1,4 @@
-//! `dataclasses.replace(x, a=1)` and `dataclasses.asdict(x)`. They work on the fields of the type of `x`.
+//! `dataclasses.replace(x, a=1)`, `asdict(x)` and `astuple(x)`. They work on the fields of the type of `x`.
 
 use super::calls::{Av, CallArg};
 use super::exprs::*;
@@ -32,6 +32,22 @@ impl<'a> Checker<'a> {
         Some(if x.is_simple() { (vec![], TExpr { ty, ..x }) } else { self.hoist(TExpr { ty, ..x }, "x") })
     }
 
+    /// The fields a data class knows as such: with a type, and not those of a base class that is no
+    /// data class. For other classes all of them.
+    pub(super) fn data_fields(&mut self, ty: Ty) -> Vec<(Name, Ty)> {
+        let all = self.fields(ty);
+        let TyK::Nom(d, _) = self.t.get(ty) else { return all };
+        if self.d.find_method(d, "__is_data").is_none() {
+            return all;
+        }
+        let line = std::iter::successors(Some(d), |d| self.d.ty(*d).base_decl).map(|d| self.d.ty(d));
+        let known: Vec<&Name> = line
+            .filter(|t| t.methods.contains_key("__is_data"))
+            .flat_map(|t| t.fields.iter().filter(|f| f.ty.is_some()).map(|f| &f.name))
+            .collect();
+        all.into_iter().filter(|f| known.contains(&&f.0)).collect()
+    }
+
     fn one_object(&mut self, name: &str, span: Span) {
         let (en, id) = if name == "replace" {
             ("; new values are written with their names, for example `x=1`", "; nilai baru ditulis dengan namanya, misalnya `x=1`")
@@ -44,18 +60,22 @@ impl<'a> Checker<'a> {
     /// `replace(x, a=1)`: a new object with the fields of `x`, except for those that are named.
     pub(super) fn data_replace(&mut self, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let Some((setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
-        let params: Vec<Name> = match self.find_method(x.ty, "__init__", None) {
-            Some((f, _)) => self.d.func(f).def.params.iter().skip(1).map(|p| p.name.name.clone()).collect(),
-            None => self.fields(x.ty).into_iter().map(|f| f.0).collect(),
+        // Parameters behind `*` are passed by name.
+        let params: Vec<(Name, Option<&'a Ident>)> = match self.find_method(x.ty, "__init__", None) {
+            Some((f, _)) => {
+                let def = self.d.func(f).def;
+                def.params.iter().skip(1).map(|p| (p.name.name.clone(), p.named.then_some(&p.name))).collect()
+            }
+            None => self.data_fields(x.ty).into_iter().map(|f| (f.0, None)).collect(),
         };
         let mut all = vec![];
-        for p in params {
+        for (p, by_name) in params {
             let given = args.iter().position(|a| a.name.is_some_and(|n| n.name == p));
             let value = match given {
                 Some(i) => args.remove(i).value,
                 None => Av::T(self.field_of(x.clone(), &Ident { name: p, span }, span, None)),
             };
-            all.push(CallArg { name: None, value });
+            all.push(CallArg { name: by_name, value });
         }
         if let Some(a) = args.first() {
             let shown = self.show(x.ty);
@@ -79,17 +99,23 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         let mut items = vec![];
+        let mixed = self.mixed_type();
         let mut common: Option<Ty> = None;
-        for (n, _) in self.fields(x.ty) {
+        for (n, _) in self.data_fields(x.ty) {
             let v = self.field_of(x.clone(), &Ident { name: n.clone(), span }, span, None);
-            let v = self.prelude_call("__data_value", vec![v], span);
+            let v = self.data_part("__data_value", v, span);
             let t = self.concrete(v.ty);
             if matches!(self.t.get(t), TyK::Error) {
                 return TExpr::error(span);
             }
             let joined = match common {
                 None => Some(t),
-                Some(c) => self.join_types(c, t).or_else(|| self.mixed_type()),
+                // `none` in JSON is a `Json`.
+                Some(c) if mixed.is_some_and(|m| self.t.zonk(c) == m) => mixed,
+                Some(c) => match self.join_types(c, t) {
+                    Some(j) if mixed.is_none_or(|m| self.t.optional(m) != self.t.zonk(j)) => Some(j),
+                    _ => mixed,
+                },
             };
             let Some(joined) = joined else {
                 let (a, b) = (self.show(common.unwrap_or(t)), self.show(t));
@@ -110,5 +136,81 @@ impl<'a> Checker<'a> {
         let items = items.into_iter().map(|(k, v)| (k, self.coerce(v, common, &Why::Element))).collect();
         let ty = self.t.dict(STR, common);
         block(setup, TExpr::new(TK::DictLit(items), ty, span))
+    }
+
+    /// `manager: Optional["User"]` in `User`: a function that is still being checked gives this part.
+    fn settle_data(&mut self, part: &TExpr, from: Ty) {
+        if self.t.open_var(part.ty).is_none() {
+            return;
+        }
+        if let Some(t) = self.mixed_type().and_then(|m| self.data_type(from, m)) {
+            self.t.unify(part.ty, t);
+        }
+    }
+
+    /// The type that `from` has in the result of `asdict`, where all dicts have mixed values.
+    fn data_type(&mut self, from: Ty, mixed: Ty) -> Option<Ty> {
+        let from = self.concrete(from);
+        Some(match self.t.get(from) {
+            TyK::List(t) => {
+                let t = self.data_type(t, mixed)?;
+                self.t.list(t)
+            }
+            TyK::Optional(t) => {
+                let t = self.data_type(t, mixed)?;
+                self.t.optional(t)
+            }
+            TyK::Dict(k, v) => {
+                let v = self.data_type(v, mixed)?;
+                self.t.dict(k, v)
+            }
+            TyK::Nom(..) if self.find_method(from, "__is_data", Some(0)).is_some() => self.t.dict(STR, mixed),
+            TyK::Nom(..) => match self.long_tuple(from) {
+                Some(t) => {
+                    let t = self.data_type(t, mixed)?;
+                    self.long_type(t)?
+                }
+                None => from,
+            },
+            _ => from,
+        })
+    }
+
+    /// The value of a field in the result; none stays none.
+    fn data_part(&mut self, with: &str, v: TExpr, span: Span) -> TExpr {
+        let ty = self.concrete(v.ty);
+        let TyK::Optional(t) = self.t.get(ty) else {
+            let part = self.prelude_call(with, vec![v], span);
+            self.settle_data(&part, ty);
+            return part;
+        };
+        let (setup, v) = self.hoist(v, "v");
+        let part = self.prelude_call(with, vec![unwrap(v.clone(), t, false)], span);
+        self.settle_data(&part, t);
+        let to = self.concrete(part.ty);
+        if matches!(self.t.get(to), TyK::Error) {
+            return part;
+        }
+        let ty = self.t.optional(to);
+        let part = self.coerce(part, ty, &Why::Value);
+        let none = TExpr::new(TK::None, ty, span);
+        block(setup, TExpr::new(TK::Cond(is_none(v).boxed(), none.boxed(), part.boxed()), ty, span))
+    }
+
+    /// `astuple(x)`: the values of the fields; data classes inside them become tuples too.
+    pub(super) fn data_tuple(&mut self, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let Some((setup, x)) = self.data_object("astuple", &mut args, span) else { return TExpr::error(span) };
+        if !args.is_empty() {
+            self.one_object("astuple", span);
+            self.check_only(&args);
+            return TExpr::error(span);
+        }
+        let mut items = vec![];
+        for (n, _) in self.data_fields(x.ty) {
+            let v = self.field_of(x.clone(), &Ident { name: n, span }, span, None);
+            items.push(self.data_part("__tuple_value", v, span));
+        }
+        let r = self.tuple_lit(items, span);
+        block(setup, r)
     }
 }
