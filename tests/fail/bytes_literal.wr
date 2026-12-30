@@ -1,0 +1,2 @@
+print(b"caf\xe9", b"café")  # error: a bytes literal holds only ASCII characters
+print(b"a" "b")  # error: bytes and text cannot be joined

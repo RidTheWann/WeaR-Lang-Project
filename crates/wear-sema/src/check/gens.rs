@@ -284,6 +284,13 @@ impl<'a> Checker<'a> {
         };
         let t = self.concrete(x.ty);
         let span = x.span;
+        if let (TyK::Tuple(ts), TyK::List(item)) = (self.t.get(t), self.t.get(want)) {
+            let (st, r) = self.temp("t", x);
+            let part = |i: usize, t: Ty| TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), t, span);
+            let items = ts.iter().enumerate().map(|(i, t)| self.coerce(part(i, *t), item, &Why::Element)).collect();
+            let list = TExpr::new(TK::ListLit(items), want, span);
+            return TExpr::new(TK::Block(vec![st], list.boxed()), want, span);
+        }
         if self.collects(t, set) { self.prelude_call(make, vec![x], span) } else { x }
     }
 

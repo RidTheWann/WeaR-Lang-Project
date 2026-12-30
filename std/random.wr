@@ -12,6 +12,10 @@ def _mul32(a: u32, b: u32) -> u32:
 
 def _rotl(x: u32, k: int) -> u32: return x << u32(k) | x >> u32(32 - k)
 
+def _seed_bits() -> int:
+    x = __entropy()
+    return x if x >= 0 else int(__time_now() * 1000.0) % 4294967296
+
 class Random:
     _a: u32 = 1
     _b: u32 = 0
@@ -21,7 +25,7 @@ class Random:
     # Without a seed every generator starts differently.
     def __init__(self, seed: int? = none):
         if seed is none:
-            self._reset(__entropy(), __entropy())
+            self._reset(_seed_bits(), _seed_bits())
         else:
             self.seed(seed)
 

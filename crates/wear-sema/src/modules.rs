@@ -70,6 +70,8 @@ pub struct Loaded {
     pub mods: Vec<Parsed>,
     /// Import statement (by position) to module.
     pub imports: HashMap<Span, ModId>,
+    /// For `import os.path` the module `os`, which Python loads too.
+    pub parents: HashMap<Span, ModId>,
     pub std_modules: Vec<String>,
     pub main: ModId,
     /// Every file could be parsed.
@@ -94,7 +96,7 @@ pub fn load(
         stack: vec![],
         entry: None,
         root: String::new(),
-        out: Loaded { mods: vec![], imports: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, implied: Default::default() },
+        out: Loaded { mods: vec![], imports: HashMap::new(), parents: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, implied: Default::default() },
     };
     l.std_module("prelude");
     let path = normalize(&l.map.file(main).path);
@@ -150,6 +152,11 @@ impl ModuleLoader<'_> {
                 }
                 if let Some(m) = self.import(import, s.span, &path, is_std) {
                     self.out.imports.insert(s.span, m);
+                    if let (Import::Module { path, alias: None }, false) = (import, is_std) {
+                        if let Some(p) = path.first().filter(|p| path.len() > 1 && std_source(&p.name).is_some()) {
+                            self.std_module(&p.name).map(|p| self.out.parents.insert(s.span, p));
+                        }
+                    }
                 }
             }
         }
