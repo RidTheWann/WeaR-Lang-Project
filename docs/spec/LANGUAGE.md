@@ -19,6 +19,7 @@ This document is normative. When an implementation and this text disagree, one o
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}` and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
+* Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte.
 * f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
@@ -87,6 +88,7 @@ ordinary functions, not keywords.
 | `float` | 64-bit IEEE float (`f64`); `f32` |
 | `bool` | `true` / `false` |
 | `str` | immutable Unicode text; length and indices count code points |
+| `bytes`, `bytearray` | bytes: immutable value, and a class that can be changed; elements are ints, slices are bytes again |
 | `list[T]`, `dict[K, V]`, `set[T]` | growable collections, reference types; dict and set keep insertion order |
 | `frozenset[T]` | set that never changes; hashable, also an element or a key |
 | `(A, B)` | tuple, immutable value. `tuple[A, B]` is the same type, `()` the empty one |
@@ -103,9 +105,24 @@ ordinary functions, not keywords.
 Aliases in annotations: `string` `teks` = `str`; `bulat` = `int`; `desimal` = `float`; `logika` = `bool`; `daftar` =
 `list`; `kamus` = `dict`; `himpunan` = `set`; `i64`, `f64`, `byte`, `void`/`none` as a return type.
 
-`Grid = list[list[int]]` at the top of a module, `Grid: TypeAlias = ...` and `type Grid = ...` give a type another name. `x: dict[K, V] = defaultdict(...)` and `= Counter(...)` keep the special dict.
-`T | None`, `None | T` and `Optional[T]` are `T?`; other unions are an error (define an enum). A type may stand in quotes: `next: "Node?"`.
-`Callable[[A, B], R]` is `fn(A, B) -> R`. A function whose parameters or result only need a conversion also fits: one with a result where `fn(A)` is expected (the result is dropped), one that takes the base class, one that returns `T` where `T?` is expected. A parameter, result or variable annotated `Any`, `Callable` or `Callable[..., R]` counts as not annotated.
+`tuple[T, ...]` is a tuple of any length whose elements have one type; `tuple(xs)` makes one, and where it is expected `(1, 2)` is one too. It has an index, slices, `+`, `*`, an
+order and a hash. `Grid = list[list[int]]` at the top of a module, `Grid: TypeAlias = ...` and `type Grid = ...` give a type another name. `x: dict[K, V] = defaultdict(...)` and `= Counter(...)` keep the special dict.
+`T | None`, `None | T` and `Optional[T]` are `T?`. A type may stand in quotes: `next: "Node?"`. `Callable[[A, B], R]` is `fn(A, B) -> R`.
+A function whose parameters or result only need a conversion also fits: one with a result where `fn(A)` is expected (the result is dropped), one that takes the base class, one that returns `T`
+where `T?` is expected.
+
+A union of classes, `Circle | Square` or `Union[Circle, Square]`, is a hidden common base class of them: it has the methods and fields that all of them have, `isinstance` and `match` tell them
+apart, and after a test for all but one it is that one. `[Circle(1), Square(2)]` has elements of such a type.
+
+Annotations of Python that WeaR has no type for are comments where the type can be found out: `Any`, `object`, `Callable`, `Callable[..., R]` and unions like `int | str` for a parameter, a
+result, a field or a variable with a value; a parameter also takes `Iterable[T]`, `Sequence[T]`, `Mapping[K, V]`, `type[C]` and the other names of `collections.abc`, whose methods are then
+looked for in the type of the argument. All uses of a field or variable must agree on one type; for several, define an enum with one variant per type.
+`T = TypeVar("T")` makes `T` a type parameter of the classes with `Generic[T]` or a base such as `Box[T]`; elsewhere it says nothing. `Literal["r", "w"]` is `str`, `Annotated[T, ...]` is `T`,
+`NewType("Id", int)` is `int`, `Self` the type that the method returns, `X: Final = 3` declares `X`.
+`@overload` headers and `if TYPE_CHECKING:` are read as Python means them, and `cast(T, x)` is `x`.
+
+A class name is a value: a function that makes an object. `{"dog": Dog, "cat": Cat}` holds functions that return the common base class, and so does `dict[str, type[Animal]]`; they all need
+constructors with the same parameters.
 
 Dict keys and set elements must be hashable: int kinds, float, bool, str, enums, and tuples/structs of
 hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects of a class without `__eq__` are hashed by identity.
@@ -135,8 +152,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
   float mix to float. Otherwise mixed element types are an error.
 * A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:
-  objects of different classes give their nearest common base class (`shapes = []` with `append(Circle(1))` and
-  `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either). For a field, an element (`d[k] = v`,
+  objects of different classes give their nearest common base class, or their union if they have none (`shapes = []` with `append(Circle(1))` and
+  `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either, `{"c": Circle, "s": Square}`). For a field, an element (`d[k] = v`,
   `xs.append(v)` on what was `[]` or `{}`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
   then (`100` prints as `100.0`). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
   (`cur = goal` / `while cur is not none: ... cur = came[cur]`; for objects also `while node:`), else it needs `x: int? = 1`. Declared
@@ -150,7 +167,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 ### 2.2 Generics
 
 `def first[T](xs: list[T]) -> T?`, `class Stack[T]:`, `struct Pair[A, B]:`, `enum Tree[T]:`. Type arguments are inferred
-from the call (`Stack[int]()` is needed only when nothing else tells). Bodies are checked per instantiation.
+from the call (`Stack[int]()` is needed only when nothing else tells). Bodies are checked per instantiation. A class without `[T]` has one type for each field:
+to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items: list[T] = []`.
 
 ## 3. Variables and scope
 
@@ -159,8 +177,10 @@ from the call (`Stack[int]()` is needed only when nothing else tells). Bodies ar
   assign it is a compile-time error ("`x` may not have a value here").
 * `var x = v` (`let`) always creates a new variable that lives until the end of the block; it may shadow, also with
   another type. `const` likewise and cannot be assigned again.
-* The variables of a `for`, a comprehension, an `except ... as` and a `case` pattern live only in that block/expression. Every
-  round of a loop has its own: `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
+* The variables of a comprehension, an `except ... as` and a `case` pattern live only in that block/expression. The variable of a `for` can be read behind the loop,
+  as in Python, if the loop is certain to have run or the variable had a value before. Otherwise every round has its own:
+  `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
+* `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
 * Assigning a value of another type to a variable is an error, unless its inferred type can grow (2.1); suggest `var` to shadow.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
   creates a local unless the function says `global x`. `x += 1` on an undeclared global is an error with that
@@ -209,6 +229,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Indexing: negative indices count from the end; out of range panics. `s[i]` is a one-character `str`. Slices
   `x[a:b:c]` on str, list and tuple as in Python (copies). `xs[a:b] = ys`, `xs[a:b] += ys`, `xs[::2] = ys` and `del xs[a:b]` change the list; `ys` is anything that can be iterated.
   Slices of a class of your own are not possible: there are no `slice` objects.
+* A tuple `(A, B)` has a fixed length, so an index and the bounds of a slice must be literal numbers: `p[0]`, `p[1:]`. When all elements have one type, `t[i]`, `t[a:b]`, `t + (x,)`,
+  `t * n`, `()` and `for x in t` also work with a length that is known only when the program runs (`tuple[T, ...]`).
+* `a @ b` is `a.__matmul__(b)`.
 * Literals `[1, 2]`, `{"a": 1}`, `{1, 2}`, `(1, "a")`, `(1,)`; comprehensions with several `for`/`if` clauses. `[*xs, 4]` and `{*xs, 1}` insert the elements of anything
   that `for` accepts, `{**d, "y": 2}` the entries of a dict (later ones win), `(1, *t)` those of a tuple.
 * `(x * x for x in xs)` is a generator (5.1): it computes an element when it is asked for one. As the only argument of a call it
@@ -220,11 +243,13 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
 * Calls: positional then `name=value` arguments; defaults are evaluated at each call.
 * `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
+  It is printed, compared, joined and returned as a tuple.
   What follows is passed by name only, also after a bare `*`. One type for all values: there is no list of different types.
 * `f(*xs)`, `f(a, *xs, b)`: the elements of a list, tuple or anything `for` accepts become positional arguments. For parameters without a star the number of
   elements is checked when the call runs (a panic); defaults fill what is missing. Built-in functions take `*xs` where they take any number of
   arguments: `print(*xs, sep=", ")`, `max(*xs)`, `zip(*rows)`. `zip(*rows)` gives `tuple[T, ...]`, or fixed tuples if the rows are fixed tuples.
-* No `**kwargs`: names of arguments are fixed when the program is compiled. A lambda, `extern` or `export` function has no `*args`.
+* `dict(a=1, b=2)` and `d.update(a=1)` make the keys from the names.
+* No `**kwargs` and no `f(**d)`: names of arguments are fixed when the program is compiled. Write the options with their default values, `def show(size=1, color="red")`. A lambda, `extern` or `export` function has no `*args`.
 * `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program are translated to the f-string machinery;
   the result is Python's. The number of values and their types are checked by the compiler. A format that is a variable is an error: use an f-string.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
@@ -235,6 +260,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
   class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments). Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
+* `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
+  In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
+  `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`, which must have the same parameters then. Other names that the program makes up are an error.
 
 ### 4.1 Evaluation order
 
@@ -258,15 +286,15 @@ when the narrowing no longer holds.
 
 ## 5. Statements
 
-`if/elif/else`, `while`, `for x in it`, `break`, `continue`, `pass`, `return`, `del d[k]` / `del xs[i]`, `assert c, "msg"` (panics
-`assertion failed: msg`, kept in release builds).
+`if/elif/else`, `while`, `for x in it`, `break`, `continue`, `pass`, `return`, `del d[k]` / `del xs[i]` / `del xs[a:b]`, `assert c, "msg"` (stops with
+`assertion failed: msg`, kept in release builds; see section 7).
 
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
 object that has a method `close`, and with Python's protocol: `__enter__(self)` gives the value for `as`; `__exit__(self, kind, error, trace)` runs at the
 end, also when the generator around it is closed (`kind is GeneratorExit`, no error object). If the block raised an error, `error` is that error, `kind` its class (`kind is ValueError`, `issubclass(kind, LookupError)`, `kind.__name__`; as a plain
 value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block. The variables
 assigned in the block may then have no value; if every `return` in `__exit__` gives `False` or nothing, they do. Several items are separated by commas and may stand in brackets; `as` also takes `(a, b)` and `self.x`.
-`@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic does not run `__exit__`.
+`@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic (section 7) does not run `__exit__`.
 `nonlocal x` is accepted for the sake of Python programs and does nothing:
 closures share the variables of the surrounding function anyway. A local function may call one that is defined after it, provided that no
 statement between the two uses a function of that block.
@@ -371,12 +399,15 @@ enum Shape:
   arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
   start with 0, false, "", empty, none; others must be assigned in `__init__` before `self` is used for anything else.
+* `__init__` may leave fields to methods that it calls, as in `self.reset()`. A method called before all fields have a value may only read those that have one.
 * Methods may be overridden; calls dispatch on the dynamic type. An override must have the same parameter types (unannotated ones
   take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so
   `Rect.area` returning an int gives a float when `Circle.area` does. `super().m(...)` calls the base version.
 * A method that every subclass has with the same number of parameters can be called on the base class without a declaration there
   (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. On an object of the base class
-  itself that panics with `NotImplementedError`.
+  itself that panics with `NotImplementedError`. The same holds for a method of the base class with nothing but `pass`, `...` or a text in it, when the subclasses return a value.
+* A class, an enum or an import inside a function belongs to the whole file. Such a class cannot use the variables of the function.
+* `f.calls = 0` next to `def f` keeps a value with the function, and `f.calls += 1` inside it changes it. Only the name in the `def` knows it.
 * `a == b` with objects of a base class calls the `__eq__` of the class they have, also that of a data class.
 * `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
 * `legs = 4` in a class body is a field of every object, and `Dog.legs` its default; a subclass may give an inherited field another default. When the program
@@ -408,7 +439,8 @@ enum Shape:
   but `class Point(namedtuple("Point", "x y")):` adds methods.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
 * Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing,
-  except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class must name the protocol as its base to be accepted where it is asked for.
+  except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class of the same file that has all methods of the protocol
+  gets it as its base if it has no other one. A parameter with a protocol as its type accepts every class with these methods.
 
 ### 6.1 Decorators
 
@@ -424,7 +456,7 @@ The names below need no import; importing them as in Python is fine.
 * `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored). Parameters must be hashable; a method also remembers its object.
 * `@contextmanager`: a function with one `yield` becomes something for `with`. The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
-* Every other `@deco` stands for `f = deco(f)`. `f` needs types for its parameters. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
+* Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
   `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `args` is a tuple of all of them, with the defaults filled in;
   `kwargs` is always empty. When `wrapper` has other parameters than `f`, it must name their types; they become the parameters of `f`. Decorators with arguments, stacked ones, local ones,
   imported ones, decorators for methods and classes with `__call__` work. `__init__`, class methods, methods of generic classes and methods that use `super()` cannot be decorated this way.
@@ -439,10 +471,11 @@ The names below need no import; importing them as in Python is fine.
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
   NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `IOError`, and `next(it)` raises `StopIteration`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
-* **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
-  assert, integer overflow in debug builds. They print `panic: text` and `  at file.wr:12`, exit with status 101 and cannot be caught.
-  An `except KeyError`, `IndexError` or `ZeroDivisionError` that waits for a panic, because no code raises the error, gets a warning; use
-  `k in d`, `d.get(k)` or a test of the length or the divisor.
+* A wrong index, a missing key, an integer division by zero and a failed `assert` raise `IndexError`, `KeyError`, `ZeroDivisionError` and `AssertionError` in code that runs inside a `try`
+  (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
+  same mistake is a panic.
+* **Panics** are programming errors that nobody catches: these four, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
+  They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
 
 ## 8. Modules
 
@@ -478,7 +511,10 @@ implementation for is a compile error at the call.
 | module | contents |
 |---|---|
 | `math` `random` `statistics` | numbers: `sqrt gcd isqrt clamp lerp ...`; seeded generators, `shuffle sample gauss`; `mean median stdev` |
-| `string` `text` `re` | character classes; `wrap dedent table`; regular expressions with groups |
+| `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...` |
+| `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
+| `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
+| `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
 | `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
@@ -487,6 +523,15 @@ implementation for is a compile error at the call.
 | `http` | a small HTTP server (native, js) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
 | `web` | elements, events, timers, `fetch`, `localStorage` (js, web) |
+
+Where these modules differ from Python:
+
+* `hashlib`, `base64`, ... take `bytes` or `bytearray`, never text: write `text.encode()`. The type of `hashlib.sha256()` is `hashlib.Hash`.
+* `Template.substitute(name=value)` works like in Python although there is no `**kwargs`; the values, also those of a dict literal, may have several types. The
+  same holds for the dict or the list of pairs of `urlencode`. A bool becomes `true`.
+* `parse_qs` and the functions that split URLs take text only. The results can be unpacked and indexed; `hostname`, `port`, `username`, `password` may be none.
+* `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows the names of HTML 4 and the common ones of HTML 5.
+* `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
 
@@ -517,8 +562,17 @@ is an error.
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip`, `map(f, xs)`, `filter(f, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
-**str** (as in Python): `upper lower strip lstrip rstrip split join replace find rfind index count startswith endswith repeat reverse
-isdigit isalpha isalnum isspace isupper islower title capitalize center ljust rjust zfill splitlines removeprefix removesuffix expandtabs(size=8) chars bytes to_int -> int? to_float -> float? is_empty contains`.
+**str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex
+count startswith endswith removeprefix removesuffix center ljust rjust zfill expandtabs translate encode format format_map isdigit isdecimal isnumeric isalpha isalnum isspace isupper islower
+istitle isascii isidentifier isprintable`, `str.maketrans`. Only here: `repeat reverse chars bytes contains is_empty to_int -> int? to_float -> float?`. `find`, `index`, `count`,
+`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from characters or code points to texts, code points or
+none. Case and character classes know the letters below U+3000; `title`, `upper` ... change one character into one (`"ß".upper()` is `"SS"`).
+
+**bytes**: `b"..."`, `bytes(n)`, `bytes([1, 2])`, `bytes(text, "utf-8")`, `text.encode(encoding="utf-8", errors="strict")`, `data.decode(encoding, errors)`, `str(data, encoding)`,
+`bytes.fromhex(text)`, `data.hex(sep, group)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that
+make sense for bytes. `bytearray` has the same and `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
+latin-1 ascii`; `errors`: `strict ignore replace backslashreplace xmlcharrefreplace`; errors are `UnicodeEncodeError` and `UnicodeDecodeError`, both `ValueError`. A `bytearray` is copied
+where `bytes` are expected; text is not converted. There is no `%` for bytes and no `memoryview`.
 
 **list**: `append` (`push`), `pop(i=-1)`, `insert remove extend clear index count sort(key=, reverse=) reverse copy contains join(sep) map filter reduce(f, init) any all
 first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `sort` is stable.

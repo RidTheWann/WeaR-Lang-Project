@@ -528,7 +528,12 @@ impl<'a> Lexer<'a> {
                     self.pos += len;
                     return self.string(lo, raw, fmt);
                 }
-                if matches!(text, "b" | "B" | "u" | "U") {
+                let bytes = matches!(text, "b" | "B" | "br" | "bR" | "Br" | "BR" | "rb" | "rB" | "Rb" | "RB");
+                if bytes {
+                    self.pos += len;
+                    return self.bytes(lo, len == 2);
+                }
+                if matches!(text, "u" | "U") {
                     self.error(
                         lo,
                         lo + len,
@@ -847,6 +852,35 @@ impl<'a> Lexer<'a> {
             parts.push(FTok::Lit(text.into()));
         }
         Tok::FStr(Rc::new(parts))
+    }
+
+    /// `self.pos` is at the opening quote, `lo` at the prefix with the `b`.
+    fn bytes(&mut self, lo: usize, raw: bool) -> Tok {
+        let quote = self.pos;
+        let Tok::Str(text) = self.string(lo, raw, false) else { return Tok::Bad };
+        let source = &self.src[quote..self.pos];
+        let bad = if raw { source.char_indices().find(|c| !c.1.is_ascii()) } else { self.beyond_bytes(source) };
+        if let Some((i, c)) = bad {
+            let (at, size) = (quote + i, c.len_utf8());
+            let d = self.error(at, at + size, "a bytes literal holds only ASCII characters", "literal bytes hanya memuat karakter ASCII");
+            *d = d.clone().help(
+                "write `\\xHH` for other bytes, or `\"...\".encode()` for text",
+                "tulis `\\xHH` untuk byte lain, atau `\"...\".encode()` untuk teks",
+            );
+            return Tok::Bad;
+        }
+        Tok::Bytes(text)
+    }
+
+    /// The first character of a bytes literal that is not one byte: not ASCII, or `\u` and `\U`.
+    fn beyond_bytes(&self, source: &str) -> Option<(usize, char)> {
+        let mut chars = source.char_indices();
+        while let Some((i, c)) = chars.next() {
+            if !c.is_ascii() || c == '\\' && matches!(chars.next(), Some((_, 'u' | 'U'))) {
+                return Some((i, c));
+            }
+        }
+        None
     }
 
     fn unclosed_string(
@@ -1295,6 +1329,7 @@ mod tests {
     fn strings() {
         assert_eq!(kinds(r#""a\tb\"" 'c"\'' r"\n" '''x'y'''"#), ["a\tb\"", "c\"'", "\\n", "x'y"].map(|s| Tok::Str(s.into())));
         assert_eq!(kinds(r#""\0\r\x7f\u00e9\u{1F600}""#), [Tok::Str("\0\r\x7f\u{e9}\u{1F600}".into())]);
+        assert_eq!(kinds(r#"b"a\xff\n" rb'\n' b '''c'''"#)[..2], ["a\u{ff}\n", "\\n"].map(|s| Tok::Bytes(s.into())));
         for bad in ["'\\u{110000}'", "'\\u{d800}'", "'\\ud800'", "'\\x4'", "'\\u12'", "'\\u{}'", "'\\u{12'", "'a", "\"\"\"a\"\"", "'\\"] {
             assert_eq!(messages(bad).len(), 1, "{bad}: {:?}", messages(bad));
         }

@@ -1,0 +1,89 @@
+# Python's `binascii`: hexadecimal, Base64 and CRC-32. Data to decode may also be a str.
+import encoding
+
+class Error(ValueError): pass
+class Incomplete(Error): pass
+
+def _text(data) -> list[u8]:
+    if data is str:
+        return data.bytes()
+    else:
+        part: bytes = data
+        return part.__data
+
+def hexlify(data: bytes, sep: str = "", bytes_per_sep: int = 1) -> bytes: return data.hex(sep, bytes_per_sep).encode()
+def b2a_hex(data: bytes, sep: str = "", bytes_per_sep: int = 1) -> bytes: return hexlify(data, sep, bytes_per_sep)
+
+def unhexlify(hexstr) -> bytes:
+    out: list[u8] = []
+    data = _text(hexstr)
+    if len(data) % 2 == 1:
+        raise Error("Odd-length string")
+    for i in range(0, len(data), 2):
+        high = __hex_digit(int(data[i]))
+        low = __hex_digit(int(data[i + 1]))
+        if high < 0 or low < 0:
+            raise Error("Non-hexadecimal digit found")
+        out.append(u8(high * 16 + low))
+    return bytes(__Octets(out))
+def a2b_hex(hexstr) -> bytes: return unhexlify(hexstr)
+
+def b2a_base64(data: bytes, newline: bool = true) -> bytes:
+    return (encoding.base64_encode(data.__data) + ("\n" if newline else "")).encode()
+
+# Other characters than those of Base64 are passed over, unless `strict_mode`.
+def a2b_base64(data, strict_mode: bool = false) -> bytes:
+    out: list[u8] = []
+    text = _text(data)
+    var bits = 0
+    var digits = 0
+    var padding = 0
+    for x in text:
+        c = int(x)
+        v = _base64_value(c)
+        full = digits % 4 + padding >= 4
+        if c == 61:
+            if strict_mode:
+                if digits == 0:
+                    raise Error("Leading padding not allowed")
+                if digits % 4 == 0 or full:
+                    raise Error("Excess padding not allowed")
+                if digits % 4 == 1:
+                    raise _one_too_many(digits)
+            if digits % 4 >= 2:
+                padding += 1
+            continue
+        if v < 0:
+            if strict_mode:
+                raise Error("Only base64 data is allowed")
+            continue
+        if strict_mode and padding > 0:
+            raise Error("Excess data after padding" if full else "Discontinuous padding not allowed")
+        padding = 0
+        digits += 1
+        bits = (bits << 6 | v) & 0xFFFFFF
+        if digits % 4 == 2:
+            out.append(u8(bits >> 4 & 255))
+        elif digits % 4 == 3:
+            out.append(u8(bits >> 2 & 255))
+        elif digits % 4 == 0:
+            out.append(u8(bits & 255))
+    if digits % 4 == 1:
+        raise _one_too_many(digits)
+    if digits % 4 != 0 and digits % 4 + padding < 4:
+        raise Error("Incorrect padding")
+    return bytes(__Octets(out))
+
+def _one_too_many(digits: int) -> Error:
+    return Error(f"Invalid base64-encoded string: number of data characters ({digits}) cannot be 1 more than a multiple of 4")
+
+def _base64_value(c: int) -> int:
+    if c >= 65 and c <= 90:
+        return c - 65
+    if c >= 97 and c <= 122:
+        return c - 71
+    if c >= 48 and c <= 57:
+        return c + 4
+    return 62 if c == 43 else (63 if c == 47 else -1)
+
+def crc32(data: bytes, value: int = 0) -> int: return encoding.crc32(data.__data, value)

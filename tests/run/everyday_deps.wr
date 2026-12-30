@@ -1,0 +1,144 @@
+"""Dependency resolver for packages with version numbers."""
+from __future__ import annotations
+from dataclasses import dataclass, field
+from functools import total_ordering
+
+
+class ResolutionError(Exception):
+    pass
+
+
+@total_ordering
+class Version:
+    def __init__(self, text: str):
+        self.parts = tuple(int(p) for p in text.split("."))
+
+    def __eq__(self, other):
+        return self.parts == other.parts
+
+    def __lt__(self, other):
+        return self.parts < other.parts
+
+    def __hash__(self):
+        return hash(self.parts)
+
+    def __str__(self):
+        return ".".join(map(str, self.parts))
+
+    def __repr__(self):
+        return f"Version('{self}')"
+
+
+@dataclass
+class Requirement:
+    name: str
+    op: str = ">="
+    version: Version = field(default_factory=lambda: Version("0"))
+
+    @classmethod
+    def parse(cls, text: str) -> Requirement:
+        for op in (">=", "==", "<"):
+            if op in text:
+                name, version = text.split(op)
+                return cls(name.strip(), op, Version(version.strip()))
+        return cls(text.strip())
+
+    def allows(self, version: Version) -> bool:
+        if self.op == ">=":
+            return version >= self.version
+        if self.op == "==":
+            return version == self.version
+        return version < self.version
+
+    def __str__(self) -> str:
+        return f"{self.name}{self.op}{self.version}"
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str
+    version: Version
+    requires: tuple[str, ...] = ()
+
+    def __str__(self):
+        return f"{self.name}-{self.version}"
+
+
+class Index:
+    def __init__(self):
+        self.packages: dict[str, list[Package]] = {}
+
+    def add(self, name: str, version: str, *requires: str) -> None:
+        self.packages.setdefault(name, []).append(Package(name, Version(version), requires))
+
+    def candidates(self, name: str) -> list[Package]:
+        if name not in self.packages:
+            raise ResolutionError(f"no package named {name}")
+        return sorted(self.packages[name], key=lambda p: p.version, reverse=True)
+
+
+def resolve(index: Index, wanted: list[str]) -> dict[str, Package]:
+    def search(pending: list[Requirement], chosen: dict[str, Package]) -> dict[str, Package] | None:
+        if not pending:
+            return chosen
+        req, *rest = pending
+        if req.name in chosen:
+            if req.allows(chosen[req.name].version):
+                return search(rest, chosen)
+            return None
+        for package in index.candidates(req.name):
+            if not req.allows(package.version):
+                continue
+            more = [Requirement.parse(r) for r in package.requires]
+            result = search(rest + more, {**chosen, package.name: package})
+            if result is not None:
+                return result
+        return None
+
+    solution = search([Requirement.parse(w) for w in wanted], {})
+    if solution is None:
+        raise ResolutionError("cannot satisfy: " + ", ".join(wanted))
+    return solution
+
+
+def install_order(solution: dict[str, Package]) -> list[str]:
+    done: list[str] = []
+
+    def visit(name: str, path: tuple[str, ...] = ()) -> None:
+        if name in done:
+            return
+        if name in path:
+            raise ResolutionError("cycle: " + " -> ".join(path + (name,)))
+        for r in solution[name].requires:
+            visit(Requirement.parse(r).name, path + (name,))
+        done.append(name)
+
+    for name in sorted(solution):
+        visit(name)
+    return done
+
+
+index = Index()
+index.add("app", "1.0", "web>=2.0", "db")
+index.add("web", "1.5")
+index.add("web", "2.0", "http<3.0")
+index.add("web", "2.1", "http>=3.0", "log==1.0")
+index.add("http", "2.9")
+index.add("http", "3.2.1", "log")
+index.add("db", "0.9", "log>=2.0")
+index.add("log", "1.0")
+index.add("log", "2.0")
+index.add("a", "1", "b")
+index.add("b", "1", "a")
+
+solution = resolve(index, ["app"])
+for name, package in sorted(solution.items()):
+    print(f"{name:5} {package}  needs {', '.join(package.requires) or 'nothing'}")
+print(install_order(solution))
+for wanted in (["log==1.0", "db"], ["nothing"], ["a"]):
+    try:
+        print(install_order(resolve(index, wanted)))
+    except ResolutionError as e:
+        print("error:", e)
+print(Version("1.10") > Version("1.9"), Version("2.0") >= Version("2.0"), {Version("1.0"), Version("1.0")})
+print(Requirement.parse("web>=2.0"))

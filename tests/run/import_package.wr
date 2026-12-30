@@ -1,0 +1,15 @@
+# `import a.b` makes `a.b` usable under its full name, as in Python; `b` alone works too.
+import os.path
+import lib_shapes
+import lib_shapes.geometry
+
+print(os.path.join("a", "b"), os.path.basename("x/y.txt"), path.dirname("x/y.txt"), os.exists("no such file"))
+s = lib_shapes.geometry.make(3)
+t: lib_shapes.geometry.Square = lib_shapes.geometry.Square(1)
+print(s.area(), t.area(), s is lib_shapes.geometry.Square, lib_shapes.double_square(1))
+lib_shapes.geometry.count = 100
+geometry.make(1)
+print(lib_shapes.geometry.count, geometry.count, lib_shapes.geometry.UNIT)
+match lib_shapes.geometry.Kind.Large(2):
+    case lib_shapes.geometry.Kind.Large(size): print("large", size)
+    case _: print("other")

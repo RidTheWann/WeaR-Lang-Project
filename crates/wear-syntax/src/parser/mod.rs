@@ -463,7 +463,7 @@ impl<'a> Parser<'a> {
         match &t.kind {
             Tok::Eof => ("the end of the file".into(), "akhir berkas".into()),
             Tok::Word { text, kw: Some(_), soft: false } => (format!("keyword `{text}`"), format!("kata kunci `{text}`")),
-            Tok::Str(_) | Tok::FStr(_) => ("a string".into(), "string".into()),
+            Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) => ("a string".into(), "string".into()),
             _ => {
                 let text = self.src.get(t.lo as usize..t.hi as usize).unwrap_or("");
                 (format!("`{text}`"), format!("`{text}`"))
@@ -860,7 +860,8 @@ impl<'a> Parser<'a> {
                 self.help("remove the `:`", "hapus `:`");
                 self.braces(at, commas, item);
             } else if t.is_eof() || t.first {
-                if t.is_eof() || t.col <= indent {
+                // A `}` belongs to a block further out.
+                if t.is_eof() || t.col <= indent || t.is(Op::RBrace) {
                     self.missing_block(at);
                 } else {
                     let col = t.col;

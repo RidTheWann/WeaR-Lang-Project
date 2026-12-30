@@ -1,24 +1,33 @@
 //! Semantic analysis: modules, names, types, monomorphization, lowering to IR.
 
+mod annotations;
 mod check;
 mod class_attrs;
 mod decls;
 mod decorate;
 mod finish;
+mod func_attrs;
 mod gen_use;
 mod enums;
 mod generators;
-mod iterables;
 mod implied;
 mod inline;
 mod lower;
 mod modules;
+mod nested;
+mod outlive;
+mod raising;
+mod reflect;
+mod regex;
 mod scan;
 mod sites;
+mod star_args;
 #[cfg(test)]
 mod tests;
 mod tir;
 mod ty;
+mod typing;
+mod unite;
 mod uses;
 mod walk;
 
@@ -63,7 +72,7 @@ pub fn compile(
     options: &Options,
 ) -> Result<Output, Vec<Diag>> {
     let mut diags = vec![];
-    let loaded = modules::load(map, main, loader, options, &mut diags);
+    let mut loaded = modules::load(map, main, loader, options, &mut diags);
     if diags.iter().any(Diag::is_error) {
         if loaded.syntax_ok {
             // A module is missing: the other imports can still be checked.
@@ -73,7 +82,23 @@ pub fn compile(
         return Err(diags);
     }
     let target = options.target;
-    let result = with_big_stack(|stack| analyze(&loaded, target, stack));
+    let mut unions = unite::Unions::new(&mut loaded);
+    let mut worst: Option<Vec<Diag>> = None;
+    let result = loop {
+        let mut apart = vec![];
+        let more = match with_big_stack(|stack| analyze(&loaded, target, stack, &mut apart)) {
+            Ok(r) => break Ok(r),
+            Err(more) => more,
+        };
+        // A common base class that solves nothing would only make the messages harder to read.
+        let count = |ds: &[Diag]| ds.iter().filter(|d| d.is_error()).count();
+        if worst.as_ref().is_none_or(|w| count(&more) < count(w)) {
+            worst = Some(more);
+        }
+        if !unions.learn(&mut loaded, &apart) {
+            break Err(worst.unwrap_or_default());
+        }
+    };
     match result {
         Ok((mut program, warnings)) => {
             inline::inline(&mut program, &|f| sites::is_std(map, f));
@@ -127,7 +152,7 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
     f(700 << 10)
 }
 
-fn analyze(loaded: &modules::Loaded, target: Target, stack: usize) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+fn analyze(loaded: &modules::Loaded, target: Target, stack: usize, apart: &mut Vec<unite::Pair>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut floats = std::collections::HashSet::new();
     let mut last: Option<check::Checker> = None;
     loop {
@@ -148,6 +173,8 @@ fn analyze(loaded: &modules::Loaded, target: Target, stack: usize) -> Result<(Pr
         }
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
+            let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
+            apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
             return Err(diags);
         }
         let program = match finish::finish(&mut c, loaded.std_modules.clone()) {

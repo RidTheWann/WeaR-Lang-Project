@@ -76,6 +76,20 @@ class NotImplementedError(RuntimeError):
 class ParseError(ValueError):
     pass
 
+class UnicodeError(ValueError):
+    pass
+
+# `start` and `end` say where in the data or the text the trouble is.
+class UnicodeDecodeError(UnicodeError):
+    start: int = 0
+    end: int = 0
+    reason: str = ""
+
+class UnicodeEncodeError(UnicodeError):
+    start: int = 0
+    end: int = 0
+    reason: str = ""
+
 class NameError(Error):
     pass
 
@@ -534,6 +548,12 @@ def __first(xs, n: int):
             break
     return out
 
+# What stops the program raises these errors where a `try` catches them.
+def __raise_key(text: str): raise KeyError(text)
+def __raise_index(text: str): raise IndexError(text)
+def __raise_zero(text: str): raise ZeroDivisionError(text)
+def __raise_assert(text: str): raise AssertionError(text)
+
 def next(it):
     if it is iter:
         for x in it:
@@ -734,6 +754,16 @@ struct __Flag:
             if known == name:
                 return bits
         raise KeyError(name)
+
+# `a.keys() & b.keys()` and `a.items() == b.items()`
+def __key_set(xs): return set(xs)
+def __item_dict(xs): return {k: v for k, v in xs}
+
+# `getattr(self, "on_" + event)`
+def __attr_of(methods, name: str):
+    if name not in methods:
+        raise AttributeError(f"the object has no attribute '{name}'")
+    return methods[name]
 
 # Values in the result of `dataclasses.asdict`
 def __data_value(x):
@@ -1040,12 +1070,75 @@ def __is_letter(c: int) -> bool:
         return c < 0xFE00 or c >= 0xFE70 and c < 0xFEFF or c >= 0xFF21 and c <= 0xFF3A or c >= 0xFF41 and c <= 0xFF5A or c >= 0xFF66 and c < 0xFFE0
     return c < 0x1D000 or c >= 0x1D400 and c < 0x1D7CE or c >= 0x20000 and c < 0xE0000
 
+# Digits 0 to 9 of every script; these are the zeros.
+def __is_decimal(c: int) -> bool:
+    if c < 0x660:
+        return c >= 48 and c <= 57
+    zeros = ("\u0660\u06F0\u07C0\u0966\u09E6\u0A66\u0AE6\u0B66\u0BE6\u0C66\u0CE6\u0D66\u0DE6\u0E50\u0ED0\u0F20\u1040\u1090\u17E0\u1810"
+        "\u1946\u19D0\u1A80\u1A90\u1B50\u1BB0\u1C40\u1C50\uA620\uA8D0\uA900\uA9D0\uA9F0\uAA50\uABF0\uFF10\U000104A0\U00010D30"
+        "\U00011066\U000110F0\U00011136\U000111D0\U000112F0\U00011450\U000114D0\U00011650\U000116C0\U00011730\U000118E0\U00011950"
+        "\U00011C50\U00011D50\U00011DA0\U00011F50\U00016A60\U00016AC0\U00016B50\U0001D7CE\U0001D7D8\U0001D7E2\U0001D7EC\U0001D7F6"
+        "\U0001E140\U0001E2F0\U0001E4F0\U0001E950\U0001FBF0")
+    for zero in zeros:
+        z = __str_ord(zero)
+        if c < z:
+            return false
+        if c <= z + 9:
+            return true
+    return false
+
+def __is_digit(c: int) -> bool:
+    if c < 0xB2:
+        return c >= 48 and c <= 57
+    if c < 0x2070:
+        return c <= 0xB3 or c == 0xB9 or c >= 0x1369 and c <= 0x1371 or c == 0x19DA or __is_decimal(c)
+    if c < 0x2800:
+        if c < 0x2100:
+            return c == 0x2070 or c >= 0x2074 and c <= 0x2079 or c >= 0x2080 and c <= 0x2089
+        if c < 0x2500:
+            return c >= 0x2460 and c <= 0x2468 or c >= 0x2474 and c <= 0x247C or c >= 0x2488 and c <= 0x2490 or c == 0x24EA or c >= 0x24F5 and c <= 0x24FD or c == 0x24FF
+        return c >= 0x2776 and c <= 0x277E or c >= 0x2780 and c <= 0x2788 or c >= 0x278A and c <= 0x2792
+    return c >= 0x1F100 and c <= 0x1F10A or __is_decimal(c)
+
+# Without the number signs of ancient scripts.
+def __is_numeric(c: int) -> bool:
+    if c < 0xBC:
+        return __is_digit(c)
+    if c < 0x2150:
+        return c <= 0xBE or c >= 0x9F4 and c <= 0x9F9 or c >= 0xBF0 and c <= 0xBF2 or __is_digit(c)
+    if c < 0x3000:
+        return c <= 0x2182 or c >= 0x2185 and c <= 0x2189 or c >= 0x2460 and c <= 0x249B or c >= 0x24EA and c <= 0x24FF or c >= 0x2776 and c <= 0x2793
+    if c < 0x3400:
+        return c == 0x3007 or c >= 0x3021 and c <= 0x3029 or c >= 0x3220 and c <= 0x3229 or c >= 0x3248 and c <= 0x324F or c >= 0x3251 and c <= 0x325F or c >= 0x3280 and c <= 0x3289 or c >= 0x32B1 and c <= 0x32BF
+    if c < 0xA000:
+        return __str_find("一二三四五六七八九十百千万億兆壱弐参肆伍陸漆捌玖拾佰仟萬亿零両两", __str_chr(c), 0) >= 0
+    return __is_digit(c)
+
+def __fold(c: int) -> str:
+    if c == 0xDF or c == 0x1E9E:
+        return "ss"
+    if c == 0x130:
+        return "i\u0307"
+    if c == 0x149:
+        return "\u02BCn"
+    if c >= 0xFB00 and c <= 0xFB06:
+        return ["ff", "fi", "fl", "ffi", "ffl", "st", "st"][c - 0xFB00]
+    return __str_chr(0x3BC if c == 0xB5 else (0x3C3 if c == 0x3C2 else (0x73 if c == 0x17F else __lower_cp(c))))
+
 def __is_space(c: int) -> bool:
     if c < 128:
         return c == 32 or c >= 9 and c <= 13 or c >= 28 and c <= 31
     if c == 0x85 or c == 0xA0:
         return true
     return c >= 0x2000 and c <= 0x200A or c == 0x2028 or c == 0x2029 or c == 0x202F or c == 0x205F or c == 0x3000 or c == 0x1680
+
+# 1 for a capital letter whose small one is the next character, -1 for such a small one: Vietnamese, Romanian, Pinyin.
+def __pair_case(c: int) -> int:
+    if c >= 0x1CD and c <= 0x1DC or c == 0x1AF or c == 0x1B0 or c >= 0x1B3 and c <= 0x1B6:
+        return 1 if c % 2 == 1 else -1
+    if c >= 0x182 and c <= 0x185 or c >= 0x1A0 and c <= 0x1A5 or c >= 0x1DE and c <= 0x1EF or c >= 0x1F8 and c <= 0x21F or c >= 0x222 and c <= 0x233 or c >= 0x246 and c <= 0x24F:
+        return 1 if c % 2 == 0 else -1
+    return 0
 
 def __upper_cp(c: int) -> int:
     if c < 128:
@@ -1062,6 +1155,8 @@ def __upper_cp(c: int) -> int:
         if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
             return c - 1 if c % 2 == 0 else c
         return c - 1 if c % 2 == 1 and c != 0x149 else c
+    if c < 0x250:
+        return c - 1 if __pair_case(c) < 0 else c
     if c >= 0x3AC and c <= 0x3CE:
         if c >= 0x3B1 and c <= 0x3CB:
             return 0x3A3 if c == 0x3C2 else c - 32
@@ -1078,6 +1173,8 @@ def __upper_cp(c: int) -> int:
         return c - 1 if c % 2 == 1 else c
     if c >= 0x561 and c <= 0x586:
         return c - 48
+    if c >= 0x2170 and c <= 0x217F:
+        return c - 16
     if c >= 0xFF41 and c <= 0xFF5A:
         return c - 32
     return c
@@ -1098,6 +1195,8 @@ def __lower_cp(c: int) -> int:
         if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
             return c + 1 if c % 2 == 1 else c
         return c + 1 if c % 2 == 0 and c != 0x138 else c
+    if c < 0x250:
+        return c + 1 if __pair_case(c) > 0 else c
     if c >= 0x386 and c <= 0x3AB:
         if c >= 0x391:
             return c + 32 if c != 0x3A2 else c
@@ -1114,6 +1213,8 @@ def __lower_cp(c: int) -> int:
         return c + 1 if c % 2 == 0 else c
     if c >= 0x531 and c <= 0x556:
         return c + 48
+    if c >= 0x2160 and c <= 0x216F:
+        return c + 16
     if c >= 0xFF21 and c <= 0xFF3A:
         return c + 32
     return c
@@ -1223,6 +1324,41 @@ extend int:
     def round(self) -> int: return self
     def __hash__(self) -> int: return __hash_int(self)
     def __format__(self, spec: str) -> str: return __format_int(self, spec)
+
+    # `byteorder` is "big" or "little". A number that needs more than `length` bytes raises OverflowError.
+    def to_bytes(self, length: int = 1, byteorder: str = "big", signed: bool = false) -> bytes:
+        big = __is_big(byteorder)
+        if length < 0:
+            raise ValueError("length argument must be non-negative")
+        if self < 0 and not signed:
+            raise OverflowError("can't convert negative int to unsigned")
+        data = __list_repeat([u8(0)], length)
+        var rest = self
+        for i in range(length):
+            data[length - 1 - i if big else i] = u8(rest & 255)
+            rest = rest div 256
+        # The sign has to be readable from the first byte.
+        top = int(data[0 if big else length - 1]) if length > 0 else 0
+        if rest != (-1 if self < 0 else 0) or signed and self != 0 and (top >= 128) != (self < 0):
+            raise OverflowError("int too big to convert")
+        return bytes(__Octets(data))
+
+    # `data` is bytes or a list of numbers from 0 to 255; the number has to fit in 64 bits.
+    @static
+    def from_bytes(data, byteorder: str = "big", signed: bool = false) -> int:
+        big = __is_big(byteorder)
+        part = __new_data(data, "", "strict")
+        if not big:
+            __list_reverse(part)
+        n = __list_len(part)
+        negative = signed and n > 0 and part[0] >= 128
+        filler = u8(255 if negative else 0)
+        var out = -1 if negative else 0
+        for i, x in enumerate(part):
+            if i < n - 8 and x != filler or i == n - 8 and (x >= 128) != negative:
+                raise OverflowError("the number does not fit in 64 bits")
+            out = out * 256 + int(x)
+        return out
     # As in Python: the bits of the absolute value.
     def bit_count(self) -> int:
         var count = 0
@@ -1721,6 +1857,8 @@ def __exponent_of(text: str) -> int:
 
 # ----------------------------------------------------------------------- str
 
+const __spaces = " \t\n\r\v\f\x1c\x1d\x1e\x1f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
 extend str:
     def __len__(self) -> int: return __str_len(self)
     def __contains__(self, part: str) -> bool: return __str_find(self, part, 0) >= 0
@@ -1757,12 +1895,21 @@ extend str:
             out += __str_chr(__lower_cp(__str_ord(ch)))
         return out
 
+    # For comparing texts without regard to case: like lower(), but `ß` is `ss`.
+    def casefold(self) -> str:
+        if __is_ascii(self):
+            return __str_lower(self)
+        var out = ""
+        for ch in self:
+            out += __fold(__str_ord(ch))
+        return out
+
     def swapcase(self) -> str:
         var out = ""
         for ch in self:
             c = __str_ord(ch)
             u = __upper_cp(c)
-            out += __str_chr(u if u != c else __lower_cp(c))
+            out += "SS" if c == 0xDF else __str_chr(u if u != c else __lower_cp(c))
         return out
 
     def capitalize(self) -> str:
@@ -1784,34 +1931,66 @@ extend str:
             inside = __is_lower_cp(c) or __lower_cp(c) != c
         return out
 
-    def strip(self) -> str: return __str_strip(self, " \t\n\r\v\f", 3)
-    def strip(self, chars: str) -> str: return __str_strip(self, chars, 3)
-    def lstrip(self) -> str: return __str_strip(self, " \t\n\r\v\f", 1)
-    def lstrip(self, chars: str) -> str: return __str_strip(self, chars, 1)
-    def rstrip(self) -> str: return __str_strip(self, " \t\n\r\v\f", 2)
-    def rstrip(self, chars: str) -> str: return __str_strip(self, chars, 2)
+    def strip(self) -> str: return __str_strip(self, __spaces, 3)
+    def strip(self, chars: str?) -> str: return __str_strip(self, chars ?? __spaces, 3)
+    def lstrip(self) -> str: return __str_strip(self, __spaces, 1)
+    def lstrip(self, chars: str?) -> str: return __str_strip(self, chars ?? __spaces, 1)
+    def rstrip(self) -> str: return __str_strip(self, __spaces, 2)
+    def rstrip(self, chars: str?) -> str: return __str_strip(self, chars ?? __spaces, 2)
 
     def split(self) -> list[str]: return __str_split_ws(self)
-    def split(self, sep: str) -> list[str]: return __str_split(self, sep)
-    # At most `limit` splits, from the left; a negative limit means all.
-    def split(self, sep: str, limit: int) -> list[str]:
+    # At most `maxsplit` splits, from the left; a negative number means all.
+    def split(self, sep: str? = none, maxsplit: int = -1) -> list[str]:
+        if sep is none:
+            return __str_split_ws(self) if maxsplit < 0 else __split_words(self, maxsplit)
+        if sep == "":
+            raise ValueError("empty separator")
         parts = __str_split(self, sep)
-        if limit < 0 or __list_len(parts) <= limit + 1:
+        if maxsplit < 0 or __list_len(parts) <= maxsplit + 1:
             return parts
-        out = __list_slice(parts, 0, limit)
-        __list_push(out, __str_join(sep, __list_slice(parts, limit, __list_len(parts))))
+        out = __list_slice(parts, 0, maxsplit)
+        __list_push(out, __str_join(sep, __list_slice(parts, maxsplit, __list_len(parts))))
         return out
-    def rsplit(self, sep: str, limit: int) -> list[str]:
+    def rsplit(self, sep: str? = none, maxsplit: int = -1) -> list[str]:
+        if sep is none:
+            if maxsplit < 0:
+                return __str_split_ws(self)
+            words = [w.reverse() for w in __split_words(self.reverse(), maxsplit)]
+            __list_reverse(words)
+            return words
+        if sep == "":
+            raise ValueError("empty separator")
         parts = __str_split(self, sep)
-        cut = __list_len(parts) - limit
-        if limit < 0 or cut <= 1:
+        cut = __list_len(parts) - maxsplit
+        if maxsplit < 0 or cut <= 1:
             return parts
         out = [__str_join(sep, __list_slice(parts, 0, cut))]
         __list_extend(out, __list_slice(parts, cut, __list_len(parts)))
         return out
 
-    # Lines without their ends; `\n`, `\r\n` and `\r` end a line.
+    # Lines without their ends, unless `keepends`.
+    def splitlines(self, keepends: bool) -> list[str]:
+        out: list[str] = []
+        n = __str_len(self)
+        var from_ = 0
+        var skip = false
+        for i, ch in enumerate(self):
+            if skip:
+                skip = false
+                continue
+            c = __str_ord(ch)
+            if c >= 10 and c <= 13 or c >= 28 and c <= 30 or c == 0x85 or c == 0x2028 or c == 0x2029:
+                skip = c == 13 and i + 1 < n and self[i + 1] == "\n"
+                after = i + (2 if skip else 1)
+                __list_push(out, __str_slice(self, from_, after if keepends else i))
+                from_ = after
+        if from_ < n:
+            __list_push(out, __str_slice(self, from_, n))
+        return out
     def splitlines(self) -> list[str]:
+        for rare in "\v\f\x1c\x1d\x1e\x85\u2028\u2029":
+            if __str_find(self, rare, 0) >= 0:
+                return self.splitlines(false)
         var text = self
         if __str_find(text, "\r", 0) >= 0:
             text = __str_replace(__str_replace(text, "\r\n", "\n"), "\r", "\n")
@@ -1821,12 +2000,16 @@ extend str:
         return out
 
     def partition(self, sep: str) -> (str, str, str):
+        if sep == "":
+            raise ValueError("empty separator")
         i = __str_find(self, sep, 0)
         if i < 0:
             return (self, "", "")
         return (__str_slice(self, 0, i), sep, __str_slice(self, i + __str_len(sep), __str_len(self)))
 
     def rpartition(self, sep: str) -> (str, str, str):
+        if sep == "":
+            raise ValueError("empty separator")
         i = self.rfind(sep)
         if i < 0:
             return ("", "", self)
@@ -1846,15 +2029,31 @@ extend str:
         n = __str_len(self)
         from_ = start if start >= 0 else (start + n if start + n > 0 else 0)
         return -1 if from_ > n else __str_find(self, sub, from_)
-    def find(self, sub: str, start: int, end: int) -> int:
-        i = self.find(sub, start)
-        stop = end if end >= 0 else max(end + __str_len(self), 0)
-        return i if i >= 0 and i + __str_len(sub) <= stop else -1
+    def find(self, sub: str, start: int?, end: int?) -> int:
+        i = self.find(sub, start ?? 0)
+        return i if i >= 0 and i + __str_len(sub) <= __end_place(end, __str_len(self)) else -1
 
     def rfind(self, sub: str) -> int: return __str_rfind(self, sub)
+    def rfind(self, sub: str, start: int?, end: int? = none) -> int:
+        lo = __start_place(start, __str_len(self))
+        hi = __end_place(end, __str_len(self))
+        if lo > hi:
+            return -1
+        i = __str_rfind(__str_slice(self, 0, hi), sub)
+        return i if i >= lo else -1
 
     def index(self, sub: str) -> int:
         i = __str_find(self, sub, 0)
+        if i < 0:
+            raise ValueError("substring not found")
+        return i
+    def index(self, sub: str, start: int?, end: int? = none) -> int:
+        i = self.find(sub, start, end)
+        if i < 0:
+            raise ValueError("substring not found")
+        return i
+    def rindex(self, sub: str, start: int? = none, end: int? = none) -> int:
+        i = self.rfind(sub, start, end)
         if i < 0:
             raise ValueError("substring not found")
         return i
@@ -1865,9 +2064,36 @@ extend str:
         if k == 0:
             return __str_len(self) + 1
         return (__str_len(self) - __str_len(__str_replace(self, sub, ""))) div k
+    def count(self, sub: str, start: int?, end: int? = none) -> int:
+        lo = __start_place(start, __str_len(self))
+        hi = __end_place(end, __str_len(self))
+        return 0 if lo > hi else __str_slice(self, lo, hi).count(sub)
 
-    def startswith(self, prefix: str) -> bool: return __str_starts_with(self, prefix)
-    def endswith(self, suffix: str) -> bool: return __str_ends_with(self, suffix)
+    # `prefix` is a str or a tuple of them.
+    def startswith(self, prefix) -> bool:
+        if prefix is str:
+            return __str_starts_with(self, prefix)
+        else:
+            for p in prefix:
+                if __str_starts_with(self, p):
+                    return true
+            return false
+    def startswith(self, prefix, start: int?, end: int? = none) -> bool:
+        lo = __start_place(start, __str_len(self))
+        hi = __end_place(end, __str_len(self))
+        return lo <= hi and __str_slice(self, lo, hi).startswith(prefix)
+    def endswith(self, suffix) -> bool:
+        if suffix is str:
+            return __str_ends_with(self, suffix)
+        else:
+            for p in suffix:
+                if __str_ends_with(self, p):
+                    return true
+            return false
+    def endswith(self, suffix, start: int?, end: int? = none) -> bool:
+        lo = __start_place(start, __str_len(self))
+        hi = __end_place(end, __str_len(self))
+        return lo <= hi and __str_slice(self, lo, hi).endswith(suffix)
     def contains(self, part: str) -> bool: return __str_find(self, part, 0) >= 0
     def is_empty(self) -> bool: return __str_len(self) == 0
     def repeat(self, n: int) -> str: return __str_repeat(self, n)
@@ -1886,23 +2112,50 @@ extend str:
             return __str_slice(self, 0, __str_len(self) - __str_len(suffix))
         return self
 
+    def isascii(self) -> bool: return __is_ascii(self)
+    def isdecimal(self) -> bool:
+        for ch in self:
+            if not __is_decimal(__str_ord(ch)):
+                return false
+        return __str_len(self) > 0
+    # Also `²` and `①`, which int() does not take.
     def isdigit(self) -> bool:
         for ch in self:
-            c = __str_ord(ch)
-            if c < 48 or c > 57:
+            if not __is_digit(__str_ord(ch)):
+                return false
+        return __str_len(self) > 0
+    # Also `½`, `Ⅷ` and `三`.
+    def isnumeric(self) -> bool:
+        for ch in self:
+            if not __is_numeric(__str_ord(ch)):
                 return false
         return __str_len(self) > 0
     def isalpha(self) -> bool:
         for ch in self:
-            if not __is_letter(__str_ord(ch)):
+            c = __str_ord(ch)
+            if not __is_letter(c) or c >= 0x900 and __is_decimal(c):
                 return false
         return __str_len(self) > 0
     def isalnum(self) -> bool:
         for ch in self:
             c = __str_ord(ch)
-            if not (c >= 48 and c <= 57) and not __is_letter(c):
+            if not __is_letter(c) and not __is_numeric(c):
                 return false
         return __str_len(self) > 0
+    # A name as Python understands it; keywords are names too.
+    def isidentifier(self) -> bool:
+        for i, ch in enumerate(self):
+            c = __str_ord(ch)
+            if c != 95 and not (__is_letter(c) and (i > 0 or c < 0x900 or not __is_decimal(c))) and (i == 0 or not __is_decimal(c)):
+                return false
+        return __str_len(self) > 0
+    # Nothing in it that repr() has to write as an escape.
+    def isprintable(self) -> bool:
+        for ch in self:
+            c = __str_ord(ch)
+            if c != 92 and __needs_escape(c):
+                return false
+        return true
     def isspace(self) -> bool:
         for ch in self:
             if not __is_space(__str_ord(ch)):
@@ -1927,6 +2180,18 @@ extend str:
             if __is_lower_cp(c):
                 cased = true
         return cased
+    # Upper case after everything that is not a letter with a case, lower case after such letters.
+    def istitle(self) -> bool:
+        var cased = false
+        var inside = false
+        for ch in self:
+            c = __str_ord(ch)
+            big = __lower_cp(c) != c
+            if big and inside or not big and not inside and __is_lower_cp(c):
+                return false
+            inside = big or __is_lower_cp(c)
+            cased = cased or inside
+        return cased
 
     def ljust(self, width: int, fill: str = " ") -> str:
         return self + __str_repeat(fill, width - __str_len(self))
@@ -1948,12 +2213,12 @@ extend str:
         return __str_repeat("0", pad) + self
 
     # Every tab goes to the next column that is a multiple of `size`.
-    def expandtabs(self, size: int = 8) -> str:
+    def expandtabs(self, tabsize: int = 8) -> str:
         out: list[str] = []
         var column = 0
         for ch in self:
             if ch == "\t":
-                n = size - column % size if size > 0 else 0
+                n = tabsize - column % tabsize if tabsize > 0 else 0
                 __list_push(out, __str_repeat(" ", n))
                 column += n
             else:
@@ -1990,8 +2255,795 @@ extend str:
                 __list_push(out, u8(0x80 | c & 63))
         return out
 
+    def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
+        return bytes(__Octets(__encode(self, encoding, errors)))
+
+    # The table for translate(): the characters of `a` become those of `b`, those of `dropped` vanish.
+    @static
+    def maketrans(a: str, b: str, dropped: str = "") -> dict[int, int?]:
+        if __str_len(a) != __str_len(b):
+            raise ValueError("the first two maketrans arguments must have equal length")
+        out: dict[int, int?] = {}
+        for i, ch in enumerate(a):
+            out[__str_ord(ch)] = __str_ord(b[i])
+        for ch in dropped:
+            out[__str_ord(ch)] = none
+        return out
+    # The keys of `table` are characters or their numbers.
+    @static
+    def maketrans(table):
+        out = {}
+        for k, v in table.items():
+            if k is str:
+                if __str_len(k) != 1:
+                    raise ValueError("string keys in translate table must be of length 1")
+                out[__str_ord(k)] = v
+            else:
+                out[k] = v
+        return out
+
+    # Replaces the characters whose numbers are keys of `table` by a text or the character with
+    # another number; none removes them.
+    def translate(self, table) -> str:
+        var out = ""
+        for ch in self:
+            c = __str_ord(ch)
+            if c in table:
+                out += __translated(table[c])
+            else:
+                out += ch
+        return out
+
+    # Fills `{name}`, `{name!r}` and `{name:format}` with the values of a dict; `{{` is a brace.
+    def format_map(self, values) -> str:
+        out: list[str] = []
+        var text = ""
+        n = __str_len(self)
+        var i = 0
+        while i < n:
+            ch = self[i]
+            i += 1
+            if (ch == "{" or ch == "}") and i < n and self[i] == ch:
+                i += 1
+            elif ch == "}":
+                raise ValueError("Single '}' encountered in format string")
+            elif ch == "{":
+                end = __field_end(self, i)
+                name, form = __field_parts(__str_slice(self, i, end))
+                __list_push(out, text)
+                text = ""
+                if name not in values:
+                    raise KeyError(repr(name))
+                value = values[name]
+                if form.startswith("!r"):
+                    __list_push(out, format(repr(value), form[3:]))
+                elif form.startswith("!s"):
+                    __list_push(out, format(str(value), form[3:]))
+                elif form.startswith("!"):
+                    raise ValueError("unknown conversion specifier in the format: " + form)
+                else:
+                    __list_push(out, format(value, form[1:]))
+                i = end + 1
+                continue
+            text += ch
+        __list_push(out, text)
+        return __str_join("", out)
+
     def to_int(self) -> int?: return __str_parse_int(self)
     def to_float(self) -> float?: return __str_parse_float(self)
+
+# Where a search in a text of n characters begins or ends; negative numbers count from the end.
+def __start_place(i: int?, n: int) -> int:
+    at = i ?? 0
+    return at if at >= 0 else (at + n if at + n > 0 else 0)
+def __end_place(i: int?, n: int) -> int:
+    at = i ?? n
+    return (n if at > n else at) if at >= 0 else (at + n if at + n > 0 else 0)
+
+# split() at white space, at most `limit` times.
+def __split_words(text: str, limit: int) -> list[str]:
+    out: list[str] = []
+    var rest = text.lstrip()
+    while rest != "":
+        if __list_len(out) == limit:
+            __list_push(out, rest)
+            break
+        word = __first_word(rest)
+        __list_push(out, word)
+        rest = __str_slice(rest, __str_len(word), __str_len(rest)).lstrip()
+    return out
+
+def __first_word(text: str) -> str:
+    var n = 0
+    for ch in text:
+        if __is_space(__str_ord(ch)):
+            break
+        n += 1
+    return __str_slice(text, 0, n)
+
+def __translated(x) -> str:
+    if x is none:
+        return ""
+    elif x is str:
+        return x
+    elif x is int:
+        return __str_chr(x)
+    else:
+        return __translated(x!)
+
+# The place of the `}` that closes a field of a format.
+def __field_end(text: str, start: int) -> int:
+    end = __str_find(text, "}", start)
+    if end < 0:
+        raise ValueError("expected '}' before end of string")
+    return end
+
+# `name`, and the rest from the `:` or `!` on.
+def __field_parts(field: str) -> (str, str):
+    for i, ch in enumerate(field):
+        if ch == ":" or ch == "!":
+            return (__str_slice(field, 0, i), __str_slice(field, i, __str_len(field)))
+        if ch == "." or ch == "[" or ch == "{":
+            raise ValueError("a field of format_map() is only a name: " + field)
+    return (field, "")
+
+# ------------------------------------------------------------------- bytes
+
+# Data that nobody else holds, for a new `bytes` or `bytearray`.
+struct __Octets:
+    data: list[u8]
+
+    # `b"..."`: every character is one byte.
+    @static
+    def literal(text: str) -> bytes: return bytes(__Octets(__latin1(text)))
+
+# Bytes that cannot be changed. An element is an int, a slice is again `bytes`.
+struct bytes:
+    __data: list[u8]
+
+    # From a length (zeros), numbers, or a text with its encoding.
+    def __init__(self, source=none, encoding: str = "", errors: str = "strict"):
+        self.__data = __new_data(source, encoding, errors)
+
+    # Where `bytes` are expected, a `bytearray` is copied.
+    @static
+    def __from__(data: bytearray) -> bytes: return bytes(__Octets(__list_copy(data.__data)))
+
+    @static
+    def fromhex(text: str) -> bytes: return bytes(__Octets(__from_hex(text)))
+
+    # The table for translate(): the bytes of `a` become those of `b`.
+    @static
+    def maketrans(a: bytes, b: bytes) -> bytes:
+        if len(a) != len(b):
+            raise ValueError("maketrans arguments must have same length")
+        table = [u8(i) for i in range(256)]
+        for i, x in enumerate(a.__data):
+            table[int(x)] = b.__data[i]
+        return bytes(__Octets(table))
+
+    def __len__(self) -> int: return __list_len(self.__data)
+    def __getitem__(self, i: int) -> int: return int(self.__data[i])
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> bytes: return bytes(__Octets(self.__data.__slice__(lo, hi, step)))
+    def __iter__(self) -> iter[int]:
+        for x in self.__data:
+            yield int(x)
+    # A number or a part.
+    def __contains__(self, x) -> bool: return __find_data(self.__data, __one_or_more(x), 0, __list_len(self.__data)) >= 0
+    def __eq__(self, o: bytes) -> bool: return self.__data == o.__data
+    def __lt__(self, o: bytes) -> bool: return self.__data < o.__data
+    def __hash__(self) -> int:
+        var h = 5381
+        for x in self.__data:
+            h = (h * 33 + int(x)) & 0xFFFFFFFF
+        return h
+    def __repr__(self) -> str: return __repr_data(self.__data)
+    def __add__(self, o: bytes) -> bytes: return bytes(__Octets(__list_concat(self.__data, o.__data)))
+    def __mul__(self, n: int) -> bytes: return bytes(__Octets(__list_repeat(self.__data, n)))
+    def __rmul__(self, n: int) -> bytes: return self * n
+    def __int__(self) -> int: return int(self.decode("ascii"))
+    def __float__(self) -> float: return float(self.decode("ascii"))
+
+    # `errors`: strict, ignore, replace or backslashreplace.
+    def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return __decode(self.__data, encoding, errors)
+
+    # A separator stands after every `group` bytes, counted from the right; from the left if `group` is negative.
+    def hex(self, sep: str = "", group: int = 1) -> str: return __hex_data(self.__data, sep, group)
+
+    def find(self, sub, start: int? = none, end: int? = none) -> int:
+        n = len(self)
+        return __find_data(self.__data, __one_or_more(sub), __start_place(start, n), __end_place(end, n))
+    def rfind(self, sub, start: int? = none, end: int? = none) -> int:
+        part = __one_or_more(sub)
+        k = __list_len(part)
+        lo = __start_place(start, len(self))
+        var i = __end_place(end, len(self)) - k
+        while i >= lo:
+            if __part_at(self.__data, part, i):
+                return i
+            i -= 1
+        return -1
+    def index(self, sub, start: int? = none, end: int? = none) -> int:
+        i = self.find(sub, start, end)
+        if i < 0:
+            raise ValueError("subsection not found")
+        return i
+    def rindex(self, sub, start: int? = none, end: int? = none) -> int:
+        i = self.rfind(sub, start, end)
+        if i < 0:
+            raise ValueError("subsection not found")
+        return i
+    def count(self, sub, start: int? = none, end: int? = none) -> int:
+        part = __one_or_more(sub)
+        k = __list_len(part)
+        hi = __end_place(end, len(self))
+        var i = __start_place(start, len(self))
+        if k == 0:
+            return max(hi - i + 1, 0)
+        var n = 0
+        while true:
+            i = __find_data(self.__data, part, i, hi)
+            if i < 0:
+                return n
+            n += 1
+            i += k
+
+    # `prefix` is bytes or a tuple of them.
+    def startswith(self, prefix, start: int? = none, end: int? = none) -> bool:
+        lo = __start_place(start, len(self))
+        hi = __end_place(end, len(self))
+        if prefix is bytes:
+            return lo + len(prefix) <= hi and __part_at(self.__data, prefix.__data, lo)
+        elif prefix is bytearray:
+            return self.startswith(bytes(prefix), start, end)
+        else:
+            for p in prefix:
+                if self.startswith(p, start, end):
+                    return true
+            return false
+    def endswith(self, suffix, start: int? = none, end: int? = none) -> bool:
+        lo = __start_place(start, len(self))
+        hi = __end_place(end, len(self))
+        if suffix is bytes:
+            return lo + len(suffix) <= hi and __part_at(self.__data, suffix.__data, hi - len(suffix))
+        elif suffix is bytearray:
+            return self.endswith(bytes(suffix), start, end)
+        else:
+            for p in suffix:
+                if self.endswith(p, start, end):
+                    return true
+            return false
+
+    def split(self, sep: bytes? = none, maxsplit: int = -1) -> list[bytes]:
+        out: list[bytes] = []
+        n = len(self)
+        if sep is none:
+            var i = 0
+            while true:
+                while i < n and __is_space_byte(self.__data[i]):
+                    i += 1
+                if i == n:
+                    return out
+                start = i
+                if __list_len(out) == maxsplit:
+                    __list_push(out, self[start:])
+                    return out
+                while i < n and not __is_space_byte(self.__data[i]):
+                    i += 1
+                __list_push(out, self[start:i])
+        if len(sep) == 0:
+            raise ValueError("empty separator")
+        var from_ = 0
+        while __list_len(out) != maxsplit:
+            i = __find_data(self.__data, sep.__data, from_, n)
+            if i < 0:
+                break
+            __list_push(out, self[from_:i])
+            from_ = i + len(sep)
+        __list_push(out, self[from_:])
+        return out
+    def rsplit(self, sep: bytes? = none, maxsplit: int = -1) -> list[bytes]:
+        parts = [bytes(reversed(p)) for p in bytes(reversed(self)).split(bytes(reversed(sep)) if sep is not none else none, maxsplit)]
+        __list_reverse(parts)
+        return parts
+    def partition(self, sep: bytes) -> (bytes, bytes, bytes):
+        if sep == b"":
+            raise ValueError("empty separator")
+        i = self.find(sep)
+        return (self[:i], sep, self[i + len(sep):]) if i >= 0 else (self, b"", b"")
+    def rpartition(self, sep: bytes) -> (bytes, bytes, bytes):
+        if sep == b"":
+            raise ValueError("empty separator")
+        i = self.rfind(sep)
+        return (self[:i], sep, self[i + len(sep):]) if i >= 0 else (b"", b"", self)
+    # Lines end with `\n`, `\r\n` or `\r`.
+    def splitlines(self, keepends: bool = false) -> list[bytes]:
+        out: list[bytes] = []
+        n = len(self)
+        var from_ = 0
+        var i = 0
+        while i < n:
+            c = self.__data[i]
+            i += 1
+            if c == 10 or c == 13:
+                end = i - 1
+                if c == 13 and i < n and self.__data[i] == 10:
+                    i += 1
+                __list_push(out, self[from_:i if keepends else end])
+                from_ = i
+        if from_ < n:
+            __list_push(out, self[from_:])
+        return out
+    def join(self, parts: list[bytes]) -> bytes:
+        out: list[u8] = []
+        for i, p in enumerate(parts):
+            if i > 0:
+                __list_extend(out, self.__data)
+            __list_extend(out, p.__data)
+        return bytes(__Octets(out))
+    def replace(self, old: bytes, new: bytes, count: int = -1) -> bytes:
+        out: list[u8] = []
+        n = len(self)
+        var i = 0
+        var done = 0
+        while done != count:
+            # An empty `old` is found between all bytes.
+            at = __find_data(self.__data, old.__data, i, n) if len(old) > 0 else (i + min(done, 1) if i + min(done, 1) <= n else -1)
+            if at < 0:
+                break
+            __list_extend(out, __list_slice(self.__data, i, at))
+            __list_extend(out, new.__data)
+            i = at + len(old)
+            done += 1
+        __list_extend(out, __list_slice(self.__data, i, n))
+        return bytes(__Octets(out))
+
+    def lstrip(self, chars: bytes? = none) -> bytes:
+        var i = 0
+        while i < len(self) and (__is_space_byte(self.__data[i]) if chars is none else self.__data[i] in chars.__data):
+            i += 1
+        return self[i:]
+    def rstrip(self, chars: bytes? = none) -> bytes:
+        var i = len(self)
+        while i > 0 and (__is_space_byte(self.__data[i - 1]) if chars is none else self.__data[i - 1] in chars.__data):
+            i -= 1
+        return self[:i]
+    def strip(self, chars: bytes? = none) -> bytes: return self.lstrip(chars).rstrip(chars)
+    def removeprefix(self, prefix: bytes) -> bytes: return self[len(prefix):] if self.startswith(prefix) else self
+    def removesuffix(self, suffix: bytes) -> bytes: return self[:len(self) - len(suffix)] if self.endswith(suffix) else self
+
+    # Without a table only the bytes of `delete` are removed.
+    def translate(self, table: bytes?, delete: bytes = b"") -> bytes:
+        if table is not none and len(table) != 256:
+            raise ValueError("translation table must be 256 characters long")
+        kept = [x for x in self.__data if x not in delete.__data]
+        return bytes(__Octets(kept if table is none else [table.__data[int(x)] for x in kept]))
+
+    # Letters are those of ASCII; the other bytes stay as they are.
+    def upper(self) -> bytes: return bytes(__Octets([x - 32 if __letter_case(x) < 0 else x for x in self.__data]))
+    def lower(self) -> bytes: return bytes(__Octets([x + 32 if __letter_case(x) > 0 else x for x in self.__data]))
+    def swapcase(self) -> bytes:
+        return bytes(__Octets([x + 32 if __letter_case(x) > 0 else (x - 32 if __letter_case(x) < 0 else x) for x in self.__data]))
+    def capitalize(self) -> bytes: return self[:1].upper() + self[1:].lower()
+    def title(self) -> bytes:
+        out: list[u8] = []
+        var inside = false
+        for x in self.__data:
+            k = __letter_case(x)
+            __list_push(out, x + 32 if inside and k > 0 else (x - 32 if not inside and k < 0 else x))
+            inside = k != 0
+        return bytes(__Octets(out))
+    def ljust(self, width: int, fill: bytes = b" ") -> bytes: return self + fill * (width - len(self))
+    def rjust(self, width: int, fill: bytes = b" ") -> bytes: return fill * (width - len(self)) + self
+    def center(self, width: int, fill: bytes = b" ") -> bytes:
+        pad = max(width - len(self), 0)
+        left = pad div 2 + (pad & width & 1)
+        return fill * left + self + fill * (pad - left)
+    def zfill(self, width: int) -> bytes:
+        sign = 1 if self.startswith((b"-", b"+")) else 0
+        return self[:sign] + b"0" * (width - len(self)) + self[sign:]
+    def expandtabs(self, tabsize: int = 8) -> bytes: return bytes(__Octets(__latin1(__latin1_text(self.__data).expandtabs(tabsize))))
+
+    def isascii(self) -> bool: return all(x < 128 for x in self.__data)
+    def isdigit(self) -> bool: return len(self) > 0 and all(x >= 48 and x <= 57 for x in self.__data)
+    def isalpha(self) -> bool: return len(self) > 0 and all(__letter_case(x) != 0 for x in self.__data)
+    def isalnum(self) -> bool: return len(self) > 0 and all(__letter_case(x) != 0 or x >= 48 and x <= 57 for x in self.__data)
+    def isspace(self) -> bool: return len(self) > 0 and all(__is_space_byte(x) for x in self.__data)
+    def isupper(self) -> bool:
+        return any(__letter_case(x) > 0 for x in self.__data) and not any(__letter_case(x) < 0 for x in self.__data)
+    def islower(self) -> bool:
+        return any(__letter_case(x) < 0 for x in self.__data) and not any(__letter_case(x) > 0 for x in self.__data)
+    def istitle(self) -> bool: return any(__letter_case(x) != 0 for x in self.__data) and self.title() == self
+
+# Bytes that can be changed.
+class bytearray:
+    __data: list[u8]
+
+    def __init__(self, source=none, encoding: str = "", errors: str = "strict"):
+        self.__data = __new_data(source, encoding, errors)
+
+    @static
+    def fromhex(text: str) -> bytearray: return bytearray(__Octets(__from_hex(text)))
+
+    # The same bytes without a copy, for the methods that only read.
+    def __view(self) -> bytes: return bytes(__Octets(self.__data))
+
+    def __len__(self) -> int: return __list_len(self.__data)
+    def __getitem__(self, i: int) -> int: return int(self.__data[i])
+    def __setitem__(self, i: int, x: int): self.__data[i] = __byte(x)
+    def __delitem__(self, i: int): __list_remove_at(self.__data, i)
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> bytearray: return bytearray(__Octets(self.__data.__slice__(lo, hi, step)))
+    def __setslice__(self, lo: int?, hi: int?, step: int?, items: bytes): self.__data.__setslice__(lo, hi, step, items.__data)
+    def __delslice__(self, lo: int?, hi: int?, step: int?): self.__data.__delslice__(lo, hi, step)
+    def __iter__(self) -> iter[int]:
+        for x in self.__data:
+            yield int(x)
+    def __contains__(self, x) -> bool: return x in self.__view()
+    def __eq__(self, o) -> bool: return self.__data == __one_or_more(o)
+    def __lt__(self, o) -> bool: return self.__data < __one_or_more(o)
+    def __repr__(self) -> str: return "bytearray(" + __repr_data(self.__data) + ")"
+    def __add__(self, o: bytes) -> bytearray: return bytearray(__Octets(__list_concat(self.__data, o.__data)))
+    def __iadd__(self, o: bytes) -> bytearray:
+        __list_extend(self.__data, o.__data)
+        return self
+    def __mul__(self, n: int) -> bytearray: return bytearray(__Octets(__list_repeat(self.__data, n)))
+    def __rmul__(self, n: int) -> bytearray: return self * n
+
+    def append(self, x: int): __list_push(self.__data, __byte(x))
+    # Bytes or any numbers from 0 to 255.
+    def extend(self, xs): __list_extend(self.__data, __new_data(xs, "", "strict"))
+    def insert(self, i: int, x: int): __list_insert(self.__data, i, __byte(x))
+    def pop(self, i: int = -1) -> int: return int(__list_remove_at(self.__data, i))
+    def remove(self, x: int):
+        i = self.__data.index(__byte(x))
+        __list_remove_at(self.__data, i)
+    def clear(self): __list_clear(self.__data)
+    def reverse(self): __list_reverse(self.__data)
+    def copy(self) -> bytearray: return bytearray(__Octets(__list_copy(self.__data)))
+
+    def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return __decode(self.__data, encoding, errors)
+    def hex(self, sep: str = "", group: int = 1) -> str: return __hex_data(self.__data, sep, group)
+    def find(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().find(sub, start, end)
+    def rfind(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().rfind(sub, start, end)
+    def index(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().index(sub, start, end)
+    def rindex(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().rindex(sub, start, end)
+    def count(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().count(sub, start, end)
+    def startswith(self, prefix, start: int? = none, end: int? = none) -> bool: return self.__view().startswith(prefix, start, end)
+    def endswith(self, suffix, start: int? = none, end: int? = none) -> bool: return self.__view().endswith(suffix, start, end)
+    def split(self, sep: bytes? = none, maxsplit: int = -1) -> list[bytearray]:
+        return [bytearray(p) for p in self.__view().split(sep, maxsplit)]
+    def replace(self, old: bytes, new: bytes, count: int = -1) -> bytearray: return bytearray(self.__view().replace(old, new, count))
+    def strip(self, chars: bytes? = none) -> bytearray: return bytearray(self.__view().strip(chars))
+    def lstrip(self, chars: bytes? = none) -> bytearray: return bytearray(self.__view().lstrip(chars))
+    def rstrip(self, chars: bytes? = none) -> bytearray: return bytearray(self.__view().rstrip(chars))
+    def upper(self) -> bytearray: return bytearray(self.__view().upper())
+    def lower(self) -> bytearray: return bytearray(self.__view().lower())
+    def swapcase(self) -> bytearray: return bytearray(self.__view().swapcase())
+    def capitalize(self) -> bytearray: return bytearray(self.__view().capitalize())
+    def title(self) -> bytearray: return bytearray(self.__view().title())
+    def ljust(self, width: int, fill: bytes = b" ") -> bytearray: return bytearray(self.__view().ljust(width, fill))
+    def rjust(self, width: int, fill: bytes = b" ") -> bytearray: return bytearray(self.__view().rjust(width, fill))
+    def center(self, width: int, fill: bytes = b" ") -> bytearray: return bytearray(self.__view().center(width, fill))
+    def zfill(self, width: int) -> bytearray: return bytearray(self.__view().zfill(width))
+    def expandtabs(self, tabsize: int = 8) -> bytearray: return bytearray(self.__view().expandtabs(tabsize))
+    def removeprefix(self, prefix: bytes) -> bytearray: return bytearray(self.__view().removeprefix(prefix))
+    def removesuffix(self, suffix: bytes) -> bytearray: return bytearray(self.__view().removesuffix(suffix))
+    def join(self, parts: list[bytes]) -> bytearray: return bytearray(self.__view().join(parts))
+    def translate(self, table: bytes?, delete: bytes = b"") -> bytearray: return bytearray(self.__view().translate(table, delete))
+    @static
+    def maketrans(a: bytes, b: bytes) -> bytes: return bytes.maketrans(a, b)
+    def partition(self, sep: bytes) -> (bytearray, bytearray, bytearray):
+        a, b, c = self.__view().partition(sep)
+        return (bytearray(a), bytearray(b), bytearray(c))
+    def rpartition(self, sep: bytes) -> (bytearray, bytearray, bytearray):
+        a, b, c = self.__view().rpartition(sep)
+        return (bytearray(a), bytearray(b), bytearray(c))
+    def rsplit(self, sep: bytes? = none, maxsplit: int = -1) -> list[bytearray]:
+        return [bytearray(p) for p in self.__view().rsplit(sep, maxsplit)]
+    def splitlines(self, keepends: bool = false) -> list[bytearray]: return [bytearray(p) for p in self.__view().splitlines(keepends)]
+    def isascii(self) -> bool: return self.__view().isascii()
+    def isdigit(self) -> bool: return self.__view().isdigit()
+    def isalpha(self) -> bool: return self.__view().isalpha()
+    def isalnum(self) -> bool: return self.__view().isalnum()
+    def isspace(self) -> bool: return self.__view().isspace()
+    def isupper(self) -> bool: return self.__view().isupper()
+    def islower(self) -> bool: return self.__view().islower()
+    def istitle(self) -> bool: return self.__view().istitle()
+
+def __is_big(byteorder: str) -> bool:
+    if byteorder != "big" and byteorder != "little":
+        raise ValueError("byteorder must be either 'little' or 'big'")
+    return byteorder == "big"
+
+def __byte(x: int) -> u8:
+    if x < 0 or x > 255:
+        raise ValueError("byte must be in range(0, 256)")
+    return u8(x)
+
+# The data of a new `bytes` or `bytearray`, never shared with a value that can change.
+def __new_data(source, encoding: str, errors: str) -> list[u8]:
+    if source is none:
+        return []
+    elif source is __Octets:
+        return source.data
+    elif source is bytes:
+        return __list_copy(source.__data)
+    elif source is bytearray:
+        return __list_copy(source.__data)
+    elif source is str:
+        if encoding == "":
+            raise TypeError("string argument without an encoding")
+        return __encode(source, encoding, errors)
+    elif source is int:
+        if source < 0:
+            raise ValueError("negative count")
+        return __list_repeat([u8(0)], source)
+    else:
+        out: list[u8] = []
+        for x in source:
+            if int(x) < 0 or int(x) > 255:
+                raise ValueError("bytes must be in range(0, 256)")
+            __list_push(out, u8(x))
+        return out
+
+# What find() and `in` look for: a number, or bytes.
+def __one_or_more(x) -> list[u8]:
+    if x is int:
+        return [__byte(x)]
+    elif x is bytearray:
+        return x.__data
+    else:
+        part: bytes = x
+        return part.__data
+
+# `part` stands at place i; there is room for it.
+def __part_at(data: list[u8], part: list[u8], i: int) -> bool:
+    for k, x in enumerate(part):
+        if __index_unchecked(data, i + k) != x:
+            return false
+    return true
+
+def __find_data(data: list[u8], part: list[u8], start: int, end: int) -> int:
+    k = __list_len(part)
+    if k == 0:
+        return start if start <= end else -1
+    first = part[0]
+    for i in range(start, end - k + 1):
+        if __index_unchecked(data, i) == first and __part_at(data, part, i):
+            return i
+    return -1
+
+def __is_space_byte(x: u8) -> bool: return x == 32 or x >= 9 and x <= 13
+# 1: upper case letter, -1: lower case letter, 0: neither.
+def __letter_case(x: u8) -> int: return 1 if x >= 65 and x <= 90 else (-1 if x >= 97 and x <= 122 else 0)
+
+def __latin1(text: str) -> list[u8]:
+    data: list[u8] = []
+    __list_reserve(data, __str_len(text))
+    for ch in text:
+        __list_push(data, u8(__str_ord(ch)))
+    return data
+
+def __latin1_text(data: list[u8]) -> str:
+    var out = ""
+    for x in data:
+        out += __str_chr(int(x))
+    return out
+
+def __repr_data(data: list[u8]) -> str:
+    quote = 34 if 39 in data and 34 not in data else 39
+    var out = "b" + __str_chr(quote)
+    for x in data:
+        c = int(x)
+        if c == quote or c == 92:
+            out += "\\" + __str_chr(c)
+        elif c >= 32 and c < 127:
+            out += __str_chr(c)
+        elif c == 10:
+            out += "\\n"
+        elif c == 13:
+            out += "\\r"
+        elif c == 9:
+            out += "\\t"
+        else:
+            out += "\\x" + __hex_fixed(c, 2)
+    return out + __str_chr(quote)
+
+def __hex_data(data: list[u8], sep: str, group: int) -> str:
+    digits = "0123456789abcdef"
+    var out = ""
+    n = __list_len(data)
+    size = abs(group)
+    for i, x in enumerate(data):
+        if i > 0 and size > 0 and sep != "" and (n - i if group > 0 else i) % size == 0:
+            out += sep
+        out += digits[int(x >> 4)]
+        out += digits[int(x & 15)]
+    return out
+
+def __hex_digit(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 87
+    return c - 55 if c >= 65 and c <= 70 else -1
+
+# Spaces may stand between the bytes.
+def __from_hex(text: str) -> list[u8]:
+    out: list[u8] = []
+    var high = -1
+    for i, ch in enumerate(text):
+        d = __hex_digit(__str_ord(ch))
+        if high < 0 and __is_space(__str_ord(ch)):
+            continue
+        if d < 0:
+            raise ValueError(f"non-hexadecimal number found in fromhex() arg at position {i}")
+        if high < 0:
+            high = d
+        else:
+            __list_push(out, u8(high * 16 + d))
+            high = -1
+    if high >= 0:
+        raise ValueError("fromhex() arg must contain an even number of hexadecimal digits")
+    return out
+
+# ----------------------------------------------------------------- encodings
+
+def __codec(name: str) -> str:
+    key = name.strip().lower().replace("_", "-").replace(" ", "-")
+    if key == "utf-8" or key == "utf8" or key == "u8":
+        return "utf-8"
+    if key == "ascii" or key == "us-ascii":
+        return "ascii"
+    if key == "latin-1" or key == "latin1" or key == "iso-8859-1" or key == "iso8859-1" or key == "l1":
+        return "latin-1"
+    if key == "utf-8-sig" or key == "utf-16" or key == "utf-16-le" or key == "utf-16-be":
+        return key
+    if key == "utf16" or key == "utf-16le" or key == "utf-16be":
+        return "utf-16" if key == "utf16" else "utf-16-" + key[6:]
+    raise LookupError("unknown encoding: " + name)
+
+def __bad_errors(name: str) -> LookupError: return LookupError("unknown error handler name '" + name + "'")
+
+def __encode(text: str, encoding: str, errors: str) -> list[u8]:
+    if encoding == "utf-8":
+        return text.bytes()
+    codec = __codec(encoding)
+    if codec == "utf-8":
+        return text.bytes()
+    out: list[u8] = []
+    if codec == "utf-8-sig":
+        out = [0xEF, 0xBB, 0xBF]
+        __list_extend(out, text.bytes())
+        return out
+    if codec.startswith("utf-16"):
+        big = codec == "utf-16-be"
+        if codec == "utf-16":
+            out = [0xFF, 0xFE]
+        for ch in text:
+            c = __str_ord(ch)
+            if c >= 0x10000:
+                __push_unit(out, 0xD800 + (c - 0x10000 >> 10), big)
+                __push_unit(out, 0xDC00 + (c - 0x10000 & 0x3FF), big)
+            else:
+                __push_unit(out, c, big)
+        return out
+    limit = 128 if codec == "ascii" else 256
+    var i = 0
+    for ch in text:
+        c = __str_ord(ch)
+        if c < limit:
+            __list_push(out, u8(c))
+        elif errors == "strict":
+            var end = i + 1
+            while end < __str_len(text) and __str_ord(text[end]) >= limit:
+                end += 1
+            what = f"character '{__escaped(c)}' in position {i}" if end == i + 1 else f"characters in position {i}-{end - 1}"
+            reason = f"ordinal not in range({limit})"
+            raise UnicodeEncodeError(f"'{codec}' codec can't encode {what}: {reason}", i, end, reason)
+        elif errors == "replace":
+            __list_push(out, u8(63))
+        elif errors == "xmlcharrefreplace":
+            __list_extend(out, __latin1(f"&#{c};"))
+        elif errors == "backslashreplace":
+            __list_extend(out, __latin1(__escaped(c)))
+        elif errors != "ignore":
+            raise __bad_errors(errors)
+        i += 1
+    return out
+
+def __push_unit(out: list[u8], unit: int, big: bool):
+    __list_push(out, u8(unit >> 8 if big else unit & 255))
+    __list_push(out, u8(unit & 255 if big else unit >> 8))
+
+def __escaped(c: int) -> str:
+    if c < 256:
+        return "\\x" + __hex_fixed(c, 2)
+    return "\\u" + __hex_fixed(c, 4) if c < 0x10000 else "\\U" + __hex_fixed(c, 8)
+
+# What stands for data[start:end], which `codec` cannot read.
+def __undecoded(data: list[u8], start: int, end: int, codec: str, reason: str, errors: str) -> str:
+    if errors == "strict":
+        what = f"byte 0x{__hex_fixed(int(data[start]), 2)} in position {start}" if end == start + 1 else f"bytes in position {start}-{end - 1}"
+        raise UnicodeDecodeError(f"'{codec}' codec can't decode {what}: {reason}", start, end, reason)
+    if errors == "replace":
+        return "\uFFFD"
+    if errors == "backslashreplace":
+        return "".join(["\\x" + __hex_fixed(int(data[i]), 2) for i in range(start, end)])
+    if errors != "ignore":
+        raise __bad_errors(errors)
+    return ""
+
+def __decode(data: list[u8], encoding: str, errors: str) -> str:
+    codec = "utf-8" if encoding == "utf-8" else __codec(encoding)
+    if codec == "latin-1":
+        return __latin1_text(data)
+    if codec.startswith("utf-16"):
+        return __decode_utf16(data, codec, errors)
+    n = __list_len(data)
+    var out = ""
+    var i = 3 if codec == "utf-8-sig" and n >= 3 and data[0] == 0xEF and data[1] == 0xBB and data[2] == 0xBF else 0
+    while i < n:
+        b = int(__index_unchecked(data, i))
+        if b < 0x80:
+            out += __str_chr(b)
+            i += 1
+            continue
+        if codec == "ascii":
+            out += __undecoded(data, i, i + 1, codec, "ordinal not in range(128)", errors)
+            i += 1
+            continue
+        # The second byte of some characters has a smaller range, so that every character has one form only.
+        more = (1 if b < 0xE0 else (2 if b < 0xF0 else 3)) if b >= 0xC2 and b <= 0xF4 else 0
+        least = 0xA0 if b == 0xE0 else (0x90 if b == 0xF0 else 0x80)
+        most = 0x9F if b == 0xED else (0x8F if b == 0xF4 else 0xBF)
+        var c = b & (0x1F if more == 1 else (0xF if more == 2 else 7))
+        var good = 0
+        while good < more and i + 1 + good < n:
+            x = int(__index_unchecked(data, i + 1 + good))
+            if x < (least if good == 0 else 0x80) or x > (most if good == 0 else 0xBF):
+                break
+            c = c << 6 | x & 63
+            good += 1
+        if more > 0 and good == more:
+            out += __str_chr(c)
+        else:
+            reason = "invalid start byte" if more == 0 else ("unexpected end of data" if i + 1 + good == n else "invalid continuation byte")
+            out += __undecoded(data, i, i + 1 + good, "utf-8", reason, errors)
+        i += 1 + good
+    return out
+
+def __decode_utf16(data: list[u8], codec: str, errors: str) -> str:
+    n = __list_len(data)
+    var big = codec == "utf-16-be"
+    var i = 0
+    if codec == "utf-16" and n >= 2 and (data[0] == 0xFF and data[1] == 0xFE or data[0] == 0xFE and data[1] == 0xFF):
+        big = data[0] == 0xFE
+        i = 2
+    name = codec if codec != "utf-16" else ("utf-16-be" if big else "utf-16-le")
+    unit = lambda at: int(data[at]) << 8 | int(data[at + 1]) if big else int(data[at + 1]) << 8 | int(data[at])
+    var out = ""
+    while i < n:
+        if i + 1 == n:
+            return out + __undecoded(data, i, n, name, "truncated data", errors)
+        c = unit(i)
+        if c < 0xD800 or c > 0xDFFF:
+            out += __str_chr(c)
+            i += 2
+        elif c >= 0xDC00:
+            out += __undecoded(data, i, i + 2, name, "illegal encoding", errors)
+            i += 2
+        elif i + 3 >= n:
+            return out + __undecoded(data, i, n, name, "unexpected end of data", errors)
+        else:
+            low = unit(i + 2)
+            if low >= 0xDC00 and low <= 0xDFFF:
+                out += __str_chr(0x10000 + (c - 0xD800 << 10) + low - 0xDC00)
+                i += 4
+            else:
+                out += __undecoded(data, i, i + 2, name, "illegal UTF-16 surrogate", errors)
+                i += 2
+    return out
 
 # ---------------------------------------------------------------------- list
 
@@ -2604,7 +3656,7 @@ extend set[T]:
     def pop(self) -> T:
         i = __set_next(self, 0)
         if i < 0:
-            __panic("pop from an empty set")
+            __stop_key("pop from an empty set")
         x = __set_at(self, i)
         __set_remove(self, x)
         return x
@@ -2656,6 +3708,11 @@ extend set[T]:
         for x in self:
             if not __set_has(o, x):
                 __set_add(out, x)
+        return out
+    def difference(self, *others: set[T]) -> set[T]:
+        out = __set_copy(self)
+        for o in others:
+            out.difference_update(o)
         return out
     def symmetric_difference(self, o: set[T]) -> set[T]:
         out = self.difference(o)

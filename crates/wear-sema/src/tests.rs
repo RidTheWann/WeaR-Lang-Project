@@ -520,20 +520,21 @@ fn warnings_do_not_stop() {
 }
 
 #[test]
-fn errors_that_are_panics_here() {
-    let try_ = |body: &str, class: &str| warnings(&format!("d = {{\"a\": 1}}\ntry:\n    print({body})\nexcept {class}:\n    print(0)"));
-    let w = try_("d[\"b\"]", "KeyError");
-    assert!(w.len() == 1 && w[0].contains("4: this `except` never runs: a missing key stops the program"), "{w:?}");
-    assert!(try_("[1][2]", "Exception")[0].contains("an index out of range stops the program"));
-    assert!(try_("1 % len(d)", "(ValueError, ZeroDivisionError)")[0].contains("by zero stop the program"));
-    assert!(try_("int(\"x\")", "ValueError").is_empty());
-    assert!(try_("int(\"x\") + d[\"b\"]", "Exception").is_empty());
-    // With calls it depends on whether any code raises the error.
-    let call = |raises: &str| {
-        warnings(&format!("def f(d: dict[str, int]) -> int:\n    {raises}\n    return d[\"b\"]\ntry: print(f({{}}))\nexcept KeyError: print(0)"))
-    };
-    assert!(call("pass").len() == 1);
-    assert!(call("if len(d) == 0: raise KeyError(\"b\")").is_empty());
+fn stops_raise_only_inside_try() {
+    // Whether the program contains the function that raises the error of a missing key, a wrong index, ...
+    let raises = |src: &str, name: &str| good(src).funcs.iter().any(|f| f.name.contains(name));
+    let f = "def f(d: dict[str, int]) -> int: return d[\"b\"]\n";
+    assert!(!raises(&format!("{f}print(f({{}}))"), "__raise_key"));
+    assert!(raises(&format!("{f}try: print(f({{}}))\nexcept KeyError: print(0)"), "__raise_key"));
+    assert!(raises(&format!("{f}try: print(f({{}}))\nfinally: print(0)"), "__raise_key"));
+    // This handler does not wait for a missing key.
+    assert!(!raises(&format!("{f}try: print(f({{}}))\nexcept ValueError: print(0)"), "__raise_key"));
+    // `f` is called outside of `try` only.
+    assert!(!raises(&format!("{f}print(f({{}}))\ntry: print(int(\"1\"))\nexcept KeyError: print(0)"), "__raise_key"));
+    let try_ = |body: &str, class: &str| format!("d = {{\"a\": 1}}\nxs = [1]\ntry:\n    print({body})\nexcept {class}:\n    print(0)");
+    assert!(raises(&try_("xs[len(d)]", "LookupError"), "__raise_index"));
+    assert!(raises(&try_("1 % len(d)", "(ValueError, ZeroDivisionError)"), "__raise_zero"));
+    assert!(warnings(&try_("d[\"b\"]", "KeyError")).is_empty());
 }
 
 #[test]

@@ -25,12 +25,14 @@ enum Infix {
     And,
     Cmp(CmpOp),
     Bin(BinOp),
+    /// `a @ b` is `a.__matmul__(b)`.
+    MatMul,
 }
 
 /// True if an operand can start with this token.
 pub(super) fn starts_operand(t: &Token) -> bool {
     match &t.kind {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bad => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Bad => true,
         Tok::Word { kw, soft, .. } => {
             *soft || matches!(kw, None | Some(Kw::True | Kw::False | Kw::None | Kw::Not | Kw::Lambda))
         }
@@ -45,7 +47,7 @@ pub(super) fn starts_operand(t: &Token) -> bool {
 /// An operand starts here and nothing in front of it could take it as its right side or arguments.
 fn starts_value(t: &Token) -> bool {
     match &t.kind {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) => true,
         Tok::Word { kw, .. } => matches!(kw, None | Some(Kw::True | Kw::False | Kw::None | Kw::Lambda)),
         _ => false,
     }
@@ -238,6 +240,7 @@ impl Parser<'_> {
                 Op::Slash => bin(level::MUL, BinOp::Div),
                 Op::SlashSlash => bin(level::MUL, BinOp::FloorDiv),
                 Op::Percent => bin(level::MUL, BinOp::Mod),
+                Op::At if !t.first => Some((level::MUL, Infix::MatMul, 1)),
                 Op::Bang if self.ahead(1).kw() == Some(Kw::In) => cmp(CmpOp::NotIn, 2),
                 _ => None,
             },
@@ -356,6 +359,11 @@ impl Parser<'_> {
                 Infix::Or => ExprKind::Or(l, r),
                 Infix::And => ExprKind::And(l, r),
                 Infix::Bin(b) => ExprKind::Binary(b, l, r),
+                Infix::MatMul => {
+                    let name = Ident { name: "__matmul__".into(), span: self.span_of(at) };
+                    let callee = Expr { span: l.span, kind: ExprKind::Attr { obj: l, name, optional: false } };
+                    ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value: *r }] }
+                }
                 Infix::Cmp(_) => return Err(Reported), // handled above
             };
             lhs = Expr { kind, span: self.span_from(start) };
@@ -528,8 +536,8 @@ impl Parser<'_> {
             if self.at(Op::StarStar) {
                 self.error(self.span(), "arguments cannot be unpacked from a dict", "argumen tidak bisa dibongkar dari dict");
                 self.help(
-                    "the names of all arguments are fixed when the program is compiled; write `name=d[\"name\"]`",
-                    "nama semua argumen sudah tetap saat program dikompilasi; tulis `nama=d[\"nama\"]`",
+                    "the names of all arguments are fixed when the program is compiled: write them out, for example `f(name=d[\"name\"], age=d[\"age\"])`",
+                    "nama semua argumen sudah tetap saat program dikompilasi: tulis satu per satu, misalnya `f(nama=d[\"nama\"], umur=d[\"umur\"])`",
                 );
                 return Err(Reported);
             }
@@ -840,7 +848,7 @@ impl Parser<'_> {
 
     /// `{` after `=>` starts a block, unless what follows can only be a dict.
     fn brace_is_dict(&self) -> bool {
-        matches!(self.ahead(1).kind, Tok::Str(_) | Tok::FStr(_) | Tok::Int(_) | Tok::Float(_)) && self.ahead(2).is(Op::Colon)
+        matches!(self.ahead(1).kind, Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Int(_) | Tok::Float(_)) && self.ahead(2).is(Op::Colon)
     }
 
     fn lambda_value(&mut self) -> P<Expr> {
@@ -891,6 +899,7 @@ impl Parser<'_> {
                 ExprKind::None // reported by the lexer
             }
             Tok::Str(_) | Tok::FStr(_) => self.strings(),
+            Tok::Bytes(_) => self.bytes(),
             Tok::Op(Op::LParen) => return self.paren(),
             Tok::Op(Op::LBracket) => self.list()?,
             Tok::Op(Op::LBrace) => self.dict_or_set()?,
@@ -1034,6 +1043,28 @@ impl Parser<'_> {
             Some(FPart::Lit(s)) => ExprKind::Str(s),
             _ => ExprKind::Str("".into()),
         }
+    }
+
+    /// `b"..."` is the call `__Octets.literal("...")`. Adjacent literals are one.
+    fn bytes(&mut self) -> ExprKind {
+        let start = self.pos;
+        let mut text = String::new();
+        while let Tok::Bytes(s) = self.tok().kind.clone() {
+            self.bump();
+            text.push_str(&s);
+            if self.broke() {
+                break;
+            }
+        }
+        if !self.broke() && matches!(self.tok().kind, Tok::Str(_) | Tok::FStr(_)) {
+            self.error(self.span(), "bytes and text cannot be joined", "bytes dan teks tidak bisa digabung");
+        }
+        let span = self.span_from(start);
+        let owner = Expr { kind: ExprKind::Name("__Octets".into()), span };
+        let name = Ident { name: "literal".into(), span };
+        let callee = Expr { kind: ExprKind::Attr { obj: Box::new(owner), name, optional: false }, span };
+        let value = Expr { kind: ExprKind::Str(text.into()), span };
+        ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value }] }
     }
 
     /// `{expr:spec}` of an f-string.

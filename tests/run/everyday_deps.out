@@ -1,0 +1,11 @@
+app   app-1.0  needs web>=2.0, db
+db    db-0.9  needs log>=2.0
+http  http-2.9  needs nothing
+log   log-2.0  needs nothing
+web   web-2.0  needs http<3.0
+['http', 'web', 'log', 'db', 'app']
+error: cannot satisfy: log==1.0, db
+error: no package named nothing
+error: cycle: a -> b -> a
+true true {Version('1.0')}
+web>=2.0

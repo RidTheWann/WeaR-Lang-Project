@@ -166,7 +166,8 @@ Bugs such as an index out of range are not errors to catch: they stop the progra
 ## 7. Memory
 
 There is no garbage collector and nothing to free. The compiler releases each value right after its last use, so there are no pauses.
-Two objects that point at each other need one `weak` direction; `wear run --debug` reports what leaks.
+Two objects that point at each other need one `weak` direction: `self.prev: weak Node? = None`, or `self.prev: "weak Node?" = None` in a file that Python runs too.
+An object that stores its own method, `self.actions = {"add": self.add}`, points at itself: make such a dict in the method that uses it. `wear run --debug` reports what leaks.
 
 ```wear
 class File:
@@ -258,7 +259,7 @@ What is different:
 | `xs[99]` and `d["x"]` raise an exception | They stop the program with file and line. Use `in`, `d.get(k)` or a test of the length. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
-| `**kwargs`, `setattr`, `eval`, `async`, several base classes | Not available: names and types are fixed before the program runs. |
+| `**kwargs`, `eval`, `async`, several base classes, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
 | Packages from PyPI | Not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
 ## 9. Everywhere

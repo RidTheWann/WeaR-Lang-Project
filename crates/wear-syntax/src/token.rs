@@ -78,7 +78,7 @@ impl Kw {
         matches!(
             self,
             Match | Case | Type | Extern | Export | Extend | Weak | Struct | Enum | Global | Fn | Div | Del
-                | Assert | Pass | Const | SelfKw | With | Nonlocal | Yield
+                | Assert | Pass | Var | Const | SelfKw | With | Nonlocal | Yield
         )
     }
 
@@ -192,6 +192,8 @@ pub enum Tok {
     Float(f64),
     Str(Rc<str>),
     FStr(Rc<Vec<FTok>>),
+    /// `b"..."`, every byte as the character with that number.
+    Bytes(Rc<str>),
     Op(Op),
     /// Something the lexer already complained about; stands for an operand.
     Bad,

@@ -41,7 +41,7 @@ fn st(kind: TS, span: Span) -> TStmt {
 impl<'a> Checker<'a> {
     // -------------------------------------------------------------- blocks
 
-    fn at_module_top(&self) -> bool {
+    pub(super) fn at_module_top(&self) -> bool {
         let c = self.cxr();
         c.env.frames.len() == 1
             && c.env.frames[0].scopes.len() == 2
@@ -254,6 +254,9 @@ impl<'a> Checker<'a> {
                     return vec![];
                 };
                 if !is_break {
+                    if l.sure {
+                        l.nexts.push(here);
+                    }
                     return vec![st(TS::Continue, span)];
                 }
                 l.breaks.push(here);
@@ -304,11 +307,18 @@ impl<'a> Checker<'a> {
                         StmtKind::Extend(_) => ("`extend` blocks are", "blok `extend` hanya"),
                         _ => ("type names are", "nama tipe hanya"),
                     };
-                    self.err(
+                    let d = Diag::error(
                         span,
                         format!("{en} only possible at the top level of a file"),
                         format!("{id} bisa ditulis di tingkat atas berkas"),
                     );
+                    self.diag(match &s.kind {
+                        StmtKind::Class(_) => d.help(
+                            "this one uses variables of the function, or its name exists already: move it out and pass the values to `__init__`",
+                            "kelas ini memakai variabel fungsi, atau namanya sudah ada: pindahkan ke luar dan berikan nilainya ke `__init__`",
+                        ),
+                        _ => d,
+                    });
                 }
                 vec![]
             }
@@ -546,6 +556,7 @@ impl<'a> Checker<'a> {
                 let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
                 match self.kind(o.ty) {
                     TyK::List(_) => return Dest::SetSlice(o, bounds),
+                    TyK::Nom(..) if self.find_method(o.ty, "__setslice__", Some(4)).is_some() => return Dest::SetSlice(o, bounds),
                     TyK::Error => {}
                     _ => {
                         let shown = self.show(o.ty);
@@ -809,8 +820,13 @@ impl<'a> Checker<'a> {
             }
             Dest::SetSlice(o, mut args) => {
                 let mut out = vec![];
-                let value = if matches!(self.kind(value.ty), TyK::List(_)) { value } else { self.prelude_call("list", vec![value], span) };
-                let value = self.coerce(value, o.ty, &Why::Value);
+                let mut value = value;
+                if matches!(self.kind(o.ty), TyK::List(_)) {
+                    if !matches!(self.kind(value.ty), TyK::List(_)) {
+                        value = self.prelude_call("list", vec![value], span);
+                    }
+                    value = self.coerce(value, o.ty, &Why::Value);
+                }
                 let value = self.hold(value, &mut out);
                 args.push(value);
                 let x = self.method_call_typed(o, "__setslice__", args, span);
@@ -918,6 +934,7 @@ impl<'a> Checker<'a> {
             if !matches!(t.kind, ExprKind::Tuple(_) | ExprKind::List(_)) {
                 let d = self.dest(t);
                 let want = self.dest_type(&d);
+                self.note_fixed(t, value);
                 let x = self.value(value, want);
                 return self.store(d, x, span);
             }
@@ -1165,8 +1182,9 @@ impl<'a> Checker<'a> {
             // `small += 1`: the type of the literal is still open.
             return Err(y);
         }
+        let more = matches!((&of, op), (TyK::List(_), Add)) && (matches!(self.kind(y.ty), TyK::Tuple(_)) || self.collects(y.ty, false));
         let method = match (of, op, self.kind(y.ty)) {
-            (TyK::List(_), Add, TyK::List(_)) => "extend",
+            (TyK::List(_), Add, k) if more || matches!(k, TyK::List(_)) => "extend",
             (TyK::Dict(..), BitOr, TyK::Dict(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
             (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",
             (TyK::Set(_), Sub, TyK::Set(_)) => "difference_update",
@@ -1216,7 +1234,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if let Res::Later(at) = self.resolve(n) {
-                self.unassigned(n, target.span, Some(at));
+                self.unassigned(n, target.span, Some(at), None);
                 self.value(value, None);
                 return vec![];
             }
@@ -1573,9 +1591,11 @@ impl<'a> Checker<'a> {
             self.cx().want_ret_opt = true;
             return vec![];
         }
+        // Before the first `return` the type is a guess from an earlier pass.
+        let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
-            Err(x) if self.widen(x.ty, ret.ty, &Why::Return(name.clone()), x.span) => vec![],
+            Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],
             Err(x) => {
                 match ret.first.filter(|_| ret.inferred) {
                     Some(first) => {
@@ -1840,9 +1860,6 @@ impl<'a> Checker<'a> {
             let end = std::mem::take(self.flow());
             after = after.join(end);
             if !fresh.is_empty() {
-                if !self.cxr().env.is_std {
-                    self.check_except(&types, &checked, h.span);
-                }
                 parts.push((types, v, b));
             }
         }
@@ -1955,7 +1972,7 @@ impl<'a> Checker<'a> {
             let o = self.value(obj, None);
             let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
             self.forget_items(None);
-            if matches!(self.kind(o.ty), TyK::List(_)) {
+            if matches!(self.kind(o.ty), TyK::List(_)) || self.find_method(o.ty, "__delslice__", Some(3)).is_some() {
                 return vec![st(TS::Expr(self.method_call_typed(o, "__delslice__", bounds, span)), span)];
             }
             let shown = self.show(o.ty);
@@ -1991,8 +2008,7 @@ impl<'a> Checker<'a> {
                 self.need(Op::Repr, kt, span);
                 let gone = builtin(Builtin::DictRemove, vec![o, key.clone()], BOOL, span);
                 let text = TExpr::new(TK::Repr(TExpr { ty: kt, ..key }.boxed()), STR, span);
-                let msg = TExpr::new(TK::Concat(vec![str_lit("key not found: ", span), text]), STR, span);
-                let panic = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+                let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Key, text.boxed()), NEVER, span)), span);
                 out.push(st(TS::If(not(gone), vec![panic], vec![]), span));
                 out
             }
@@ -2019,18 +2035,12 @@ impl<'a> Checker<'a> {
         let text = match msg {
             Some(m) => {
                 let x = self.value(m, None);
-                let x = self.to_str(x);
-                let mut parts = vec![str_lit("assertion failed: ", span)];
-                match x.kind {
-                    TK::Concat(ps) => parts.extend(ps),
-                    _ => parts.push(x),
-                }
-                TExpr::new(TK::Concat(parts), STR, span)
+                self.to_str(x)
             }
-            None => str_lit("assertion failed", span),
+            None => str_lit("", span),
         };
         self.cx().flow = c.yes;
-        let panic = st(TS::Expr(builtin(Builtin::Panic, vec![text], NEVER, span)), span);
+        let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text.boxed()), NEVER, span)), span);
         vec![st(TS::If(not(c.expr), vec![panic], vec![]), span)]
     }
 

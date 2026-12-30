@@ -1,0 +1,56 @@
+origin
+y axis 3
+x axis 4
+diagonal
+elsewhere
+one k z 3 ?
+['plain 3', 'sub1 2', 'k5', 'plain 2']
+c 3
+c
+q 4
+q 9
+Donald Quack
+Eva Hello
+R7 Beep
+Quack
+Hello
+Donald true
+Bo false
+['Donald', 'Zoe']
+Woof Dog
+Meow Cat
+none
+Woof
+Meow
+d Woof
+c Meow
+7.5
+Add(left=Num(value=1.5), right=Mul(left=Num(value=2.0), right=Num(value=3.0)))
+(1.0 + (2.0 * 3.0)) nothing
+true
+A1
+B2
+A3
+true false
+6
+['A3', 'B2', 'A1']
+4
+c 12
+s 9
+81
+3
+none
+a
+true false false false
+true
+3
+4
+12
+round or square
+round or square
+rect 3
+1 5
+[0, -1, 5]
+true true true false false 0 false
+true true true false true 0 true
+[A5(v=1), B5(v=2), A5(v=1)]

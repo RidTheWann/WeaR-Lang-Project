@@ -1,6 +1,7 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
 use super::calls::{is_pure, Av, CallArg};
+use super::ops::is_view;
 use super::spread::has_star;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind, UnOp};
@@ -79,14 +80,7 @@ pub fn is_none(e: TExpr) -> TExpr {
     let span = e.span;
     TExpr::new(TK::IsNone(e.boxed()), BOOL, span)
 }
-/// `a.b.c`
-fn dotted(e: &Expr) -> Option<String> {
-    match &e.kind {
-        ExprKind::Name(n) => Some(n.to_string()),
-        ExprKind::Attr { obj, name, optional: false } => Some(format!("{}.{}", dotted(obj)?, name.name)),
-        _ => None,
-    }
-}
+
 /// The text of an index that has the same value as long as its variables have.
 fn index_text(e: &TExpr, out: &mut Item) -> bool {
     use std::fmt::Write;
@@ -272,6 +266,11 @@ impl<'a> Checker<'a> {
                 if let (ast::BinOp::Mod, ExprKind::Str(s)) = (op, &a.kind) {
                     return self.percent(s, b, a.span, span);
                 }
+                if matches!(op, BitAnd | BitOr | BitXor | ast::BinOp::Sub) && (is_view(a) || is_view(b)) {
+                    let (x, y) = (self.value(a, None), self.value(b, None));
+                    let (x, y) = self.views(a, x, b, y, None);
+                    return self.binary(*op, x, y, span);
+                }
                 let x = self.value(a, hint);
                 if *op == ast::BinOp::Mod && self.t.get(x.ty) == TyK::Str {
                     if let TK::Str(s) = &x.kind {
@@ -357,7 +356,6 @@ impl<'a> Checker<'a> {
         (self.value(a, Some(ty)), self.value(b, Some(ty)))
     }
 
-    /// Takes a part out of the expected type, looking through optionals.
     /// What a container literal should become where a type with `__from__` is expected: the type of
     /// the parameter of `__from__`; for `Json` a container of Json values, so that they may be mixed.
     fn literal_want(&mut self, e: &Expr, want: Ty) -> Ty {
@@ -372,24 +370,25 @@ impl<'a> Checker<'a> {
             _ => want,
         });
         let Some((f, owner)) = target.and_then(|t| self.from_hook(t)) else { return want };
-        let decl = self.d.func(f);
-        if let Some(te) = decl.params().first().and_then(|p| p.ty.as_ref()) {
-            let (te, module) = (te.clone(), decl.module);
-            let env = self.owner_generics(f, owner);
-            self.lower_type_in(&te, module, &env)
-        } else if !decl.is_std || self.d.json.iter().flatten().all(|j| !matches!(self.t.get(owner), TyK::Nom(d, _) if d == *j)) {
+        let is_std = self.d.func(f).is_std;
+        if let Some(param) = self.hook_param(f, owner) {
+            param
+        } else if !is_std || matches!(self.t.get(owner), TyK::Nom(_, args) if !args.is_empty()) {
             // The elements of `frozenset` come from the argument alone.
             want
         } else if list {
             self.t.list(owner)
         } else if dict {
-            let key = self.t.fresh();
+            // `{}` says nothing about its keys.
+            let empty = matches!(&e.kind, ExprKind::Dict(items) if items.is_empty());
+            let key = if empty { STR } else { self.t.fresh() };
             self.t.dict(key, owner)
         } else {
             want
         }
     }
 
+    /// Takes a part out of the expected type, looking through optionals.
     pub fn expected<R>(&mut self, want: Ty, f: impl Fn(TyK) -> Option<R>) -> Option<R> {
         match self.t.get(want) {
             TyK::Optional(t) => f(self.t.get(t)),
@@ -456,7 +455,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && name != crate::reflect::FROM_TABLE && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -476,7 +475,9 @@ impl<'a> Checker<'a> {
             (format!("unknown name `{name}`"), format!("nama `{name}` tidak dikenal"))
         };
         let mut d = Diag::error(span, en, id);
-        if let Some(b) = scan::best_match(name, names.iter().map(|n| &**n)) {
+        if let Some(h) = python_only(name) {
+            d = d.help(h.0, h.1);
+        } else if let Some(b) = scan::best_match(name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         } else if crate::modules::std_module_names().any(|m| m == name) {
             d = d.help(format!("write `import {name}` at the top of the file"), format!("tulis `impor {name}` di awal berkas"));
@@ -487,7 +488,7 @@ impl<'a> Checker<'a> {
         TExpr::error(span)
     }
 
-    pub(super) fn unassigned(&mut self, name: &str, span: Span, at: Option<Span>) -> TExpr {
+    pub(super) fn unassigned(&mut self, name: &str, span: Span, at: Option<Span>, ty: Option<Ty>) -> TExpr {
         let mut d = Diag::error(
             span,
             format!("`{name}` may not have a value here"),
@@ -498,10 +499,22 @@ impl<'a> Checker<'a> {
                 d = d.note(at, "it is assigned here", "variabel ini diisi di sini");
             }
         }
-        d = d.help(
-            "give it a value on every path before this point",
-            "beri nilai di semua jalur sebelum titik ini",
-        );
+        let first = ty.and_then(|t| match self.t.get(t) {
+            TyK::Int(_) => Some("0"),
+            TyK::Float(_) => Some("0.0"),
+            TyK::Bool => Some("False"),
+            TyK::Str => Some("\"\""),
+            TyK::List(_) => Some("[]"),
+            TyK::Dict(..) => Some("{}"),
+            _ => None,
+        });
+        d = match first {
+            Some(v) => d.help(
+                format!("write `{name} = {v}` above the `if` or the loop that assigns it, so that it has a value on every path"),
+                format!("tulis `{name} = {v}` di atas `if` atau perulangan yang mengisinya, supaya selalu bernilai"),
+            ),
+            None => d.help("give it a value on every path before this point", "beri nilai di semua jalur sebelum titik ini"),
+        };
         self.diag(d);
         TExpr::error(span)
     }
@@ -516,7 +529,7 @@ impl<'a> Checker<'a> {
             if self.t.open_var(ty).is_some() {
                 self.t.unify(ty, ERROR);
             }
-            return self.unassigned(&name, span, Some(at));
+            return self.unassigned(&name, span, Some(at), Some(ty));
         }
         if self.t.get(ty) == TyK::NoneT {
             return TExpr::new(TK::None, NONE_T, span);
@@ -542,7 +555,8 @@ impl<'a> Checker<'a> {
         let flow = &self.cxr().flow;
         if self.at_top_level(g) && !in_funcs && !flow.dead && !flow.globs.contains(&g) {
             self.flow().globs.push(g);
-            return self.unassigned(&name, span, Some(at));
+            let ty = self.globals[g.ix()].ty;
+            return self.unassigned(&name, span, Some(at), Some(ty));
         }
         if !self.at_top_level(g) {
             self.read_in_fns.insert(g);
@@ -576,7 +590,7 @@ impl<'a> Checker<'a> {
         }
         match self.resolve(n) {
             Res::Var(v) => self.read_var(v, e.span, wide),
-            Res::Later(at) => self.unassigned(n, e.span, Some(at)),
+            Res::Later(at) => self.unassigned(n, e.span, Some(at), None),
             Res::Fn(f) => self.fn_value(e, &[f], want),
             Res::Entry(en) => {
                 if let Some(g) = en.var {
@@ -596,17 +610,26 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `self` as a whole inside `__init__`.
-    fn init_self(&mut self, span: Span) -> TExpr {
-        self.self_escapes(span);
-        let Some(i) = &self.cxr().init else { return TExpr::error(span) };
-        let class = i.class;
-        if let Some(x) = self.struct_self(span) {
-            return x;
-        }
+    /// `self.name` is a method in the `__init__` of a class.
+    pub(super) fn is_own_method(&mut self, name: &str) -> bool {
+        let Some(c) = self.cxr().init.as_ref().filter(|i| i.struct_fields.is_none()).map(|i| i.class) else { return false };
+        self.find_method(c, name, None).is_some_and(|f| !self.d.func(f.0).is_static)
+    }
+
+    pub(super) fn this_in_init(&mut self, span: Span) -> TExpr {
+        let class = self.cxr().init.as_ref().map_or(ERROR, |i| i.class);
         match self.resolve("self") {
             Res::Var(v) => TExpr::new(TK::Var(v), class, span),
             _ => TExpr::error(span),
+        }
+    }
+
+    /// `self` as a whole inside `__init__`.
+    fn init_self(&mut self, span: Span) -> TExpr {
+        self.self_escapes(span);
+        match self.struct_self(span) {
+            Some(x) => x,
+            None => self.this_in_init(span),
         }
     }
 
@@ -669,11 +692,9 @@ impl<'a> Checker<'a> {
                 Res::Entry(en) if en.var.is_none() || en.module.is_some() || en.ty.is_some() => Some(Entry { var: None, ..en }),
                 _ => None,
             },
-            ExprKind::Attr { obj, name, optional: false } => match self.static_entry(obj) {
-                Some(en) => self.d.scopes[en.module?.0 as usize].get(&name.name).cloned(),
-                // `import a.b`
-                None => self.d.lookup(self.cxr().env.module, &dotted(e)?).filter(|en| en.module.is_some()),
-            },
+            ExprKind::Attr { obj, name, optional: false } => {
+                self.static_entry(obj)?.member(&self.d, &name.name)
+            }
             _ => None,
         }
     }
@@ -884,6 +905,16 @@ impl<'a> Checker<'a> {
             if let Some(x) = self.init_field(obj, name, span) {
                 return x;
             }
+            // A property
+            if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") && self.is_own_method(&name.name) {
+                let me = self.this_in_init(obj.span);
+                if self.getter(me.ty, &name.name).is_some() {
+                    let gives = self.self_call(None, &name.name, obj.span);
+                    let r = self.field_of(me, name, span, want);
+                    self.flow().fields.extend(gives);
+                    return r;
+                }
+            }
         }
         let o = self.value(obj, None);
         if optional {
@@ -1085,6 +1116,21 @@ impl<'a> Checker<'a> {
         block(vec![let_], TExpr::new(TK::Cond(is_none(r).boxed(), none.boxed(), x.boxed()), ty, span))
     }
 
+    /// `self.head.next` as it is written, for messages.
+    fn place_text(&mut self, e: &TExpr) -> Option<String> {
+        match &e.kind {
+            TK::Var(v) => Some(self.cxr().vars[v.ix()].name.to_string()).filter(|n| !n.starts_with("__")),
+            TK::Global(g) => Some(self.d.globals[g.ix()].name.to_string()).filter(|n| !n.starts_with("__")),
+            TK::Field(o, i) => {
+                let inner = self.place_text(o)?;
+                let name = self.fields(o.ty).get(*i as usize)?.0.clone();
+                Some(format!("{inner}.{name}"))
+            }
+            TK::Unwrap(e, _) | TK::Upcast(e) | TK::Downcast(e) | TK::DowncastChecked(e) => self.place_text(e),
+            _ => None,
+        }
+    }
+
     /// The place `o.name`.
     pub fn field_of(&mut self, o: TExpr, name: &ast::Ident, span: Span, want: Option<Ty>) -> TExpr {
         let ty = self.concrete(o.ty);
@@ -1150,6 +1196,7 @@ impl<'a> Checker<'a> {
             }
             TyK::Optional(_) => {
                 let shown = self.show(ty);
+                let place = self.place_text(&o);
                 self.diag(
                     Diag::error(
                         name.span,
@@ -1157,8 +1204,20 @@ impl<'a> Checker<'a> {
                         format!("nilai ini mungkin kosong (`{shown}`), jadi `.{}` tidak bisa dipakai", name.name),
                     )
                     .help(
-                        format!("test it with `is not none` first, or write `?.{}`", name.name),
-                        format!("periksa dulu dengan `is not none`, atau tulis `?.{}`", name.name),
+                        match &place {
+                            Some(o) => format!(
+                                "test it first with `if {o} is not None:`, or write `{o}?.{n}` to get none then, or `{o}!.{n}` if it cannot be none here",
+                                n = name.name
+                            ),
+                            None => format!("store it in a variable and test it with `is not none` first, or write `?.{}`", name.name),
+                        },
+                        match &place {
+                            Some(o) => format!(
+                                "periksa dulu dengan `jika {o} bukan kosong:`, atau tulis `{o}?.{n}` agar hasilnya kosong, atau `{o}!.{n}` jika di sini tidak mungkin kosong",
+                                n = name.name
+                            ),
+                            None => format!("simpan di variabel lalu periksa dengan `is not none`, atau tulis `?.{}`", name.name),
+                        },
                     ),
                 );
                 return TExpr::error(span);
@@ -1204,7 +1263,26 @@ impl<'a> Checker<'a> {
                     format!("`{k}` has it, but not every subclass: test with `isinstance(x, {k})` first, or define it in `{shown}`"),
                     format!("`{k}` punya, tetapi tidak semua turunannya: periksa dulu dengan `isinstance(x, {k})`, atau definisikan di `{shown}`"),
                 );
+            } else if self.changed_fields.contains(&name.name) && !self.loaded.mods[self.d.ty(c).module.0 as usize].is_std {
+                let n = &name.name;
+                d = if self.find_method(ty, "__init__", None).is_some() {
+                    d.help(
+                        format!("every field gets its first value in `__init__`: write `self.{n} = 0` there, or `self.{n}: int? = None` if it has none yet"),
+                        format!("setiap atribut mendapat nilai pertamanya di `__init__`: tulis `diri.{n} = 0` di sana, atau `diri.{n}: int? = kosong` jika belum ada"),
+                    )
+                } else {
+                    d.help(
+                        format!("declare every field in the class: write `{n}: str = \"\"` below `class {shown}:`"),
+                        format!("deklarasikan setiap atribut di kelasnya: tulis `{n}: str = \"\"` di bawah `kelas {shown}:`"),
+                    )
+                };
             }
+        }
+        if let TyK::Func(..) = self.t.get(ty) {
+            d = d.help(
+                "a function value has no attributes: use a class with the attribute and a method `__call__`, or keep the value in a variable",
+                "nilai fungsi tidak punya atribut: pakai kelas dengan atribut itu dan metode `__call__`, atau simpan nilainya di variabel",
+            );
         }
         let d = self.convert_help(d, ty);
         let d = self.about_generator(d, ty);
@@ -1388,10 +1466,18 @@ impl<'a> Checker<'a> {
                             format!("isi dict berbeda tipe: `{a}` dan `{b}`"),
                         );
                         let d = match self.struct_for(kvs) {
-                            Some((fields, values)) => d.help(
-                                format!("describe it with `struct Item: {fields}` and create it with `Item({values})`; with `import json` at the top, dicts may mix types as in JSON"),
-                                format!("jelaskan dengan `struct Item: {fields}` lalu buat dengan `Item({values})`; dengan `impor json` di awal berkas, isi dict boleh campuran seperti JSON"),
-                            ),
+                            Some((fields, values)) => {
+                                let field = fields.split(':').next().unwrap_or_default();
+                                let begin = format!("describe it with `struct Item: {fields}`");
+                                // One of these for a list of such dicts is enough.
+                                if self.cxr().diags.iter().any(|d| d.help.as_ref().is_some_and(|h| h.en.starts_with(&begin))) {
+                                    return TExpr::error(span);
+                                }
+                                d.help(
+                                    format!("{begin}, create it with `Item({values})` and read `item.{field}`; with `import json` at the top, dicts may mix types as in JSON"),
+                                    format!("jelaskan dengan `struct Item: {fields}`, buat dengan `Item({values})` dan baca `item.{field}`; dengan `impor json` di awal berkas, isi dict boleh campuran seperti JSON"),
+                                )
+                            }
                             None => d.help(
                                 "all keys have one type and all values too; use a struct for different ones; with `import json` at the top, dicts may mix types as in JSON",
                                 "semua kunci satu tipe dan semua nilai satu tipe; pakai struct kalau berbeda; dengan `impor json` di awal berkas, isi dict boleh campuran seperti JSON",
@@ -1495,6 +1581,7 @@ impl<'a> Checker<'a> {
             }
             TyK::Dict(k, v) => {
                 let i = self.expr_to(index, k, &Why::Index);
+                self.need(Op::Repr, k, span);
                 TExpr::new(TK::DictIndex(o.boxed(), i.boxed()), v, span)
             }
             TyK::Str => {
@@ -1514,7 +1601,7 @@ impl<'a> Checker<'a> {
                     },
                     _ => None,
                 };
-                let Some(v) = v else {
+                let Some(v) = v.or_else(|| self.fixed_int(index).map(i128::from)) else {
                     let i = self.expr_to(index, INT, &Why::Index);
                     return self.tuple_index(o, &ts, i, span).unwrap_or_else(|| {
                         self.diag(super::tuples::need_literal_index(index.span));
@@ -1799,6 +1886,9 @@ impl<'a> Checker<'a> {
                     if builtin == Some(Bi::IsInstance) && args.len() == 2 {
                         return self.is_instance(&args[0].value, &args[1].value, span);
                     }
+                    if let (Some(Bi::HasAttr), [x, ast::Arg { value: Expr { kind: ExprKind::Str(m), .. }, .. }]) = (builtin, &args[..]) {
+                        return self.has_attr(&x.value, m, span);
+                    }
                     if self.cxr().env.is_std {
                         if let Some(k) = self.static_call(n, args) {
                             let here = self.cxr().flow.clone();
@@ -1816,6 +1906,55 @@ impl<'a> Checker<'a> {
             }
             _ => self.plain_cond(e),
         }
+    }
+
+    /// `hasattr(x, "name")`: known now, unless only some subclasses have it.
+    fn has_attr(&mut self, x: &'a Expr, m: &str, span: Span) -> Cond {
+        let v = self.expr_wide(x);
+        let ty = self.concrete(v.ty);
+        let plain = match self.t.get(ty) {
+            TyK::Optional(p) => p,
+            _ => ty,
+        };
+        if self.t.open_var(ty).is_some() && self.put_off(ty, x.span) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
+        }
+        let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
+        let mut below = vec![];
+        let mut todo = match self.t.get(plain) {
+            TyK::Nom(d, _) if !has && v.is_simple() => self.d.ty(d).children.clone(),
+            _ => vec![],
+        };
+        while let Some(d) = todo.pop() {
+            let c = self.d.ty(d);
+            if c.methods.contains_key(m) || c.fields.iter().any(|f| &*f.name == m) {
+                if c.generics.is_empty() {
+                    below.push(self.t.mk(TyK::Nom(d, Rc::from([]))));
+                }
+            } else {
+                todo.extend(&c.children);
+            }
+        }
+        let path = self.test_path(&v);
+        let no = self.cxr().flow.clone();
+        if below.is_empty() && (has || ty == plain) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(has, span), yes: here.clone(), no: here, known: Some(has) };
+        }
+        let to = match below[..] {
+            [t] => t,
+            _ => plain,
+        };
+        if let Some(p) = path {
+            self.set_narrow(p, to);
+        }
+        let yes = std::mem::take(self.flow());
+        let value = if ty == plain { v.clone() } else { unwrap(v.clone(), plain, false) };
+        let test = |t: Ty| TExpr::new(TK::IsInstance(value.clone().boxed(), t), BOOL, span);
+        let all = below.into_iter().map(test).reduce(or).unwrap_or(boolean(has, span));
+        let expr = if ty == plain { all } else { and(not(is_none(v)), all) };
+        Cond { expr: TExpr { span, ..expr }, yes, no, known: None }
     }
 
     /// Compile-time functions of the library.
@@ -1954,6 +2093,34 @@ impl<'a> Checker<'a> {
         self.type_test(x, t, false, span)
     }
 
+    /// The object at `p` is no `target`. When a base class that has no objects of its own then leaves
+    /// only one class, it is that one.
+    fn rule_out(&mut self, flow: &mut Flow, p: Path, ty: Ty, target: Ty) {
+        let ty = flow.narrow.iter().find(|n| n.0 == p).map_or(ty, |n| n.1);
+        let plain = match self.t.get(ty) {
+            TyK::Optional(p) => p,
+            _ => ty,
+        };
+        let TyK::Nom(d, _) = self.t.get(plain) else { return };
+        let Some(mut rest) = self.leaves(d) else { return };
+        let not = Path { root: p.root, fields: p.fields.iter().copied().chain([NOT]).collect() };
+        flow.narrow.push((not.clone(), target));
+        for (at, t) in &flow.narrow {
+            let TyK::Nom(t, _) = self.t.get(*t) else { continue };
+            if *at == not {
+                rest.retain(|c| !std::iter::successors(Some(*c), |c| self.d.ty(*c).base_decl).any(|c| c == t));
+            }
+        }
+        if let [one] = rest[..] {
+            if self.d.ty(one).generics.is_empty() {
+                let one = self.t.mk(TyK::Nom(one, Rc::from([])));
+                let to = if plain == ty { one } else { self.t.optional(one) };
+                flow.narrow.retain(|n| n.0 != p);
+                flow.narrow.push((p, to));
+            }
+        }
+    }
+
     /// `many`: one test of several, which may be impossible without being a mistake.
     pub(super) fn type_test(&mut self, x: TExpr, t: &'a Expr, many: bool, span: Span) -> Cond {
         let ty = self.concrete(x.ty);
@@ -2020,7 +2187,10 @@ impl<'a> Checker<'a> {
                 }
                 return fixed(self, x, false);
             }
-            let (yes, no) = narrow(self, target);
+            let (yes, mut no) = narrow(self, target);
+            if let Some(p) = path {
+                self.rule_out(&mut no, p, ty, target);
+            }
             let test = |x: TExpr| TExpr::new(TK::IsInstance(x.boxed(), target), BOOL, span);
             let expr = if !optional {
                 test(x)
@@ -2071,11 +2241,11 @@ impl<'a> Checker<'a> {
             return;
         }
         let (a, b) = (self.show(ty), self.show(target));
-        self.err(
+        self.diag(Diag::warning(
             span,
             format!("this test is never true: a `{a}` cannot be a `{b}`"),
             format!("uji ini tidak pernah benar: `{a}` tidak mungkin berupa `{b}`"),
-        );
+        ));
     }
 
     /// Reads an expression such as `int` or `Stack[int]` as a type.
@@ -2083,37 +2253,11 @@ impl<'a> Checker<'a> {
         if matches!(&e.kind, ExprKind::Name(n) if &**n == "tuple") {
             return Some(self.t.tuple(vec![]));
         }
-        let te = Self::as_type(e)?;
+        if matches!(e.kind, ExprKind::Str(_) | ExprKind::None) {
+            return None;
+        }
+        let te = crate::annotations::as_type(e)?;
         Some(self.lower_type(&te))
-    }
-
-    pub fn as_type(e: &Expr) -> Option<ast::TypeExpr> {
-        let kind = match &e.kind {
-            ExprKind::Name(n) => {
-                ast::TypeExprKind::Name { path: vec![ast::Ident { name: n.clone(), span: e.span }], args: vec![] }
-            }
-            ExprKind::Attr { obj, name, .. } => {
-                let ast::TypeExprKind::Name { mut path, args } = Self::as_type(obj)?.kind else { return None };
-                if !args.is_empty() {
-                    return None;
-                }
-                path.push(name.clone());
-                ast::TypeExprKind::Name { path, args }
-            }
-            ExprKind::Index { obj, index } => {
-                let ast::TypeExprKind::Name { path, .. } = Self::as_type(obj)?.kind else { return None };
-                let args = match &index.kind {
-                    // `Stack[(int, str)]` has one argument, a tuple.
-                    ExprKind::Tuple(xs) if xs.first().is_none_or(|x| x.span.lo == index.span.lo) => xs.iter().map(Self::as_type).collect::<Option<Vec<_>>>()?,
-                    _ => vec![Self::as_type(index)?],
-                };
-                ast::TypeExprKind::Name { path, args }
-            }
-            ExprKind::Tuple(xs) => ast::TypeExprKind::Tuple(xs.iter().map(Self::as_type).collect::<Option<Vec<_>>>()?),
-            ExprKind::Unwrap(_) => return None,
-            _ => return None,
-        };
-        Some(ast::TypeExpr { kind, span: e.span })
     }
 
     /// `a and b` / `a or b` as a value.
@@ -2396,4 +2540,27 @@ impl<'a> Checker<'a> {
         }
         self.lambda(LamSrc::Name(e), want, e.span)
     }
+}
+
+/// What to write instead of functions that need the program text or its names at run time.
+fn python_only(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "getattr" | "setattr" | "hasattr" | "delattr" => (
+            "the names of fields are fixed when the program is compiled: write `obj.name`, or keep the values in a dict: `values[name]`",
+            "nama atribut ditetapkan saat program dikompilasi: tulis `obj.nama`, atau simpan nilainya di kamus: `nilai[nama]`",
+        ),
+        "eval" | "exec" | "compile" => (
+            "the program is compiled before it runs, so text cannot become code: for a number write `float(text)`, for a choice use a dict of functions: `{\"+\": lambda a, b: a + b}`",
+            "program dikompilasi sebelum berjalan, jadi teks tidak bisa menjadi kode: untuk angka tulis `float(teks)`, untuk pilihan pakai kamus fungsi: `{\"+\": lambda a, b: a + b}`",
+        ),
+        "globals" | "locals" | "vars" | "dir" => (
+            "the names of variables are gone when the program runs: keep the values in a dict: `values = {\"a\": 1}`",
+            "nama variabel tidak ada lagi saat program berjalan: simpan nilainya di kamus: `nilai = {\"a\": 1}`",
+        ),
+        "issubclass" => (
+            "classes are not values: ask for an object with `isinstance(obj, Shape)`",
+            "kelas bukan nilai: periksa objeknya dengan `isinstance(obj, Bentuk)`",
+        ),
+        _ => return None,
+    })
 }

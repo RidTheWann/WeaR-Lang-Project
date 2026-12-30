@@ -215,6 +215,8 @@ pub struct ClassDef {
     /// `class` (reference type) or `struct` (value type, no inheritance).
     pub is_struct: bool,
     pub base: Option<TypeExpr>,
+    /// `class Drawable(Protocol)`
+    pub protocol: bool,
     pub fields: Vec<FieldDef>,
     /// `const MAX: int = 10` in the class body.
     pub consts: Vec<(Ident, Option<TypeExpr>, Expr)>,

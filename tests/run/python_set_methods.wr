@@ -1,0 +1,25 @@
+# Methods of sets and lists take everything that can be iterated; `keys()` and `items()` compare like sets.
+s = {3, 1, 2}
+s.update([4, 5]); s.update(range(3), (9,))
+print(sorted(s), sorted(s.union([10], (11,))), sorted(s.intersection([1, 2, 77])), sorted(s.difference([1], {2})))
+print(s.isdisjoint([100]), s.issubset(range(20)), s.issuperset((1, 2)), sorted(s.symmetric_difference([1, 100])))
+s.intersection_update([1, 2, 3, 50]); print(sorted(s))
+s.difference_update([1]); print(sorted(s))
+s |= {8}; s -= {2}; s &= {8, 3, 4}; s ^= {3, 5}; print(sorted(s))
+t = set("hello"); t.update("xyz"); print(sorted(t))
+d = {"a": 1, "b": 2}
+print(d.keys() & {"a", "z"}, sorted(d.keys() | {"q"}), d.keys() - {"a"}, set(d) == {"a", "b"})
+x = set(); x.add(1); x.update({2: "b"}); print(x)
+print(set().union([1], [2]))
+print(d.keys() == {"b": 5, "a": 6}.keys(), d.items() == {"b": 2, "a": 1}.items(), d.keys() == {"a", "b"}, d.items() <= {"a": 1, "b": 2, "c": 3}.items())
+print(sorted(d.keys() ^ {"a", "x"}), {"a", "y"} - d.keys(), d.keys() & ["b", "c"], sorted(d.items() | {("z", 9)}), list(d.keys()) == ["a", "b"])
+missing = {"a", "b", "c"} - d.keys()
+print(missing, d.keys() >= {"a"}, d.items() & {("a", 1), ("b", 7)})
+xs = [1]
+xs.extend((2, 3)); xs.extend({4}); xs += (5, 6); xs += range(2)
+print(xs)
+fs = [0.5]
+fs.extend((1, 2)); fs += (3,); fs += (x / 2 for x in range(2))
+print(fs)
+pair = ("a", "b"); names = ["z"]; names.extend(pair); names += pair; names += "xy"; names += {"k": 1}
+print(names)

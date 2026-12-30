@@ -1,0 +1,29 @@
+import hashlib
+
+for h in [hashlib.md5, hashlib.sha1, hashlib.sha224, hashlib.sha256, hashlib.sha384, hashlib.sha512]:
+    print(h(b"").name, h(b"").digest_size, h(b"").block_size, h(b"").hexdigest(), h(b"abc").hexdigest())
+
+# Lengths around the ends of the blocks of 64 and 128 bytes.
+data = bytes(range(256)) * 3
+for n in [0, 1, 54, 55, 56, 57, 63, 64, 65, 110, 111, 112, 113, 119, 120, 127, 128, 129, 200, 256, 700]:
+    part = data[:n]
+    print(n, hashlib.md5(part).hexdigest(), hashlib.sha1(part).hexdigest()[:12], hashlib.sha224(part).hexdigest()[:12],
+        hashlib.sha256(part).hexdigest()[-12:], hashlib.sha384(part).hexdigest()[-12:], hashlib.sha512(part).hexdigest()[-12:])
+
+h = hashlib.sha512()
+for i in range(0, 700, 37):
+    h.update(data[i:i + 37])
+    g = h.copy()
+    g.update(b"x")
+    print(h.hexdigest()[:16], g.hexdigest()[:16], len(h.digest()))
+
+m = hashlib.new("SHA256".lower(), "teks é".encode("utf-8"))
+m.update(bytearray(b"more"))
+print(m.name, m.hexdigest(), m.digest() == bytes.fromhex(m.hexdigest()), m.digest()[:4])
+print(hashlib.md5(b"The quick brown fox jumps over the lazy dog").hexdigest())
+print(hashlib.sha256(b"x", usedforsecurity=False).hexdigest()[:8], "sha512" in hashlib.algorithms_guaranteed)
+try:
+    hashlib.new("nope")
+except ValueError as e:
+    print("ValueError:", e)
+print(hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 100).hex(), hashlib.pbkdf2_hmac("sha512", b"p" * 200, b"salt", 3, 100).hex())
