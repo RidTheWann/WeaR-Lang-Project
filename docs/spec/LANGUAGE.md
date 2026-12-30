@@ -105,7 +105,7 @@ Aliases in annotations: `string` `teks` = `str`; `bulat` = `int`; `desimal` = `f
 
 `Grid = list[list[int]]` at the top of a module, `Grid: TypeAlias = ...` and `type Grid = ...` give a type another name. `x: dict[K, V] = defaultdict(...)` and `= Counter(...)` keep the special dict.
 `T | None`, `None | T` and `Optional[T]` are `T?`; other unions are an error (define an enum). A type may stand in quotes: `next: "Node?"`.
-`Callable[[A, B], R]` is `fn(A, B) -> R`. A parameter, result or variable annotated `Any`, `Callable` or `Callable[..., R]` counts as not annotated.
+`Callable[[A, B], R]` is `fn(A, B) -> R`. A function whose parameters or result only need a conversion also fits: one with a result where `fn(A)` is expected (the result is dropped), one that takes the base class, one that returns `T` where `T?` is expected. A parameter, result or variable annotated `Any`, `Callable` or `Callable[..., R]` counts as not annotated.
 
 Dict keys and set elements must be hashable: int kinds, float, bool, str, enums, and tuples/structs of
 hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects of a class without `__eq__` are hashed by identity.
