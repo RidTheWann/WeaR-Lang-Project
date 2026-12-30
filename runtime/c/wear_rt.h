@@ -136,6 +136,8 @@ WR_INLINE void *wr_alloc(size_t size) {
     return wr_alloc_any(size);
 }
 
+/* Libraries export another `wr_free` (see host.rs); the two must not have the same symbol. */
+#define wr_free wr_free_block
 WR_INLINE void wr_free(void *p, size_t size) {
 #if !defined(WR_LIBC_MALLOC)
     if (__builtin_constant_p(size) && size <= WR_SMALL_MAX) {

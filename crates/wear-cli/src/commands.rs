@@ -97,7 +97,7 @@ fn write_header(out: &Path, header: Option<String>) -> Result<Option<PathBuf>, i
     // `libgame.so` belongs to `game.h`.
     let path = out.with_extension("h");
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let path = if out.extension().is_some_and(|e| e != "c") { path.with_file_name(name.trim_start_matches("lib")) } else { path };
+    let path = if out.extension().is_some_and(|e| e != "c") { path.with_file_name(name.strip_prefix("lib").unwrap_or(&name)) } else { path };
     build::write_file(&path, header.as_bytes())?;
     Ok(Some(path))
 }

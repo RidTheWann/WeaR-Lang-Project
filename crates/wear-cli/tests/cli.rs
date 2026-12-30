@@ -210,7 +210,9 @@ fn build_makes_files_for_every_target() {
 #[test]
 fn libraries_can_be_used_from_c_and_javascript() {
     let dir = Dir::new("lib");
-    dir.write("geo.wr", "export def area(w: float, h: float) -> float: return w * h\nexport def hello(name: str) -> str: return \"hi \" + name\n");
+    dir.write("geo.wr", "export def area(w: float, h: float) -> float: return w * h\nexport def hello(name: str) -> str: return \"hi \" + name\n\
+               seen: dict[str, list[str]] = {}\nexport def note(k: str, v: str) -> int:\n    if k not in seen: seen[k] = []\n    \
+               seen[k].append(v)\n    return len(\"\".join(seen[k]))\n");
     if has("node") {
         dir.ok(&["build", "geo.wr", "--lib", "--target", "js"]);
         assert!(dir.read("geo.d.mts").contains("area"));
@@ -224,17 +226,33 @@ fn libraries_can_be_used_from_c_and_javascript() {
         let got = Command::new("node").arg("usew.mjs").current_dir(&dir.0).output().unwrap();
         assert_eq!(text(&got.stdout), "7 hi é\n", "{}", text(&got.stderr));
     }
+    dir.write("taken.wr", "export def memory() -> int: return 1\n");
+    let got = dir.run(&["build", "taken.wr", "--lib", "--target", "wasm"]);
+    assert!(text(&got.stderr).contains("'memory' cannot be the name of an exported wasm function"), "{}", text(&got.stderr));
     if cfg!(target_os = "linux") && has("cc") {
-        dir.ok(&["build", "geo.wr", "--lib"]);
-        dir.write("use.c", "#include <stdio.h>\n#include \"geo.h\"\nint main(void) { printf(\"%g\\n\", area(2, 3.5)); return 0; }\n");
-        let status = Command::new("cc")
-            .args(["use.c", "-o", "use", "-L.", "-lgeo", "-Wl,-rpath,$ORIGIN"])
-            .current_dir(&dir.0)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let got = Command::new(dir.0.join("use")).output().unwrap();
-        assert_eq!(text(&got.stdout), "7\n");
+        dir.write(
+            "use.c",
+            "#include <stdio.h>\n#include \"geo.h\"\nint main(void) {\n  const char *s = hello(\"C\");\n  \
+             printf(\"%g %s \", area(2, 3.5), s);\n  wr_free(s);\n  for (int i = 0; i < 100; i++) note(\"k\", \"some text\");\n  \
+             printf(\"%d\\n\", (int)note(\"k\", \"\"));\n  return 0;\n}\n",
+        );
+        for cc in ["gcc", "clang"].into_iter().filter(|cc| has(cc)) {
+            dir.ok(&["build", "geo.wr", "--lib", "--cc", cc]);
+            let status = Command::new(cc)
+                .args(["use.c", "-o", "use", "-L.", "-lgeo", "-Wl,-rpath,$ORIGIN"])
+                .current_dir(&dir.0)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let got = Command::new(dir.0.join("use")).output().unwrap();
+            assert_eq!(text(&got.stdout), "7 hi C 900\n", "{cc}");
+        }
+        dir.write("libx.wr", "export def log(x: float) -> float: return x\n");
+        let got = dir.run(&["build", "libx.wr", "--lib"]);
+        assert!(text(&got.stderr).contains("the C library already has a function with this name"), "{}", text(&got.stderr));
+        dir.write("libx.wr", "export def logs(x: float) -> float: return x\n");
+        dir.ok(&["build", "libx.wr", "--lib"]);
+        assert!(dir.0.join("libx.h").exists());
     }
 }
 
