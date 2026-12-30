@@ -102,7 +102,7 @@ fn entries(source: &str) -> String {
         if depth == 0 && !text.is_empty() && !text.starts_with('#') {
             hidden = false;
         }
-        let Some(header) = header(text) else { continue };
+        let Some(header) = header(text).or_else(|| if depth == 0 { variable(text) } else { None }) else { continue };
         let name = header.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
         let name = name.skip_while(|w| matches!(*w, "extern" | "js" | "c" | "def" | "class" | "struct" | "enum" | "const" | "alias" | "extend" | "static"));
         if depth > 4 || hidden || name.clone().next().is_some_and(|n| n.starts_with('_')) {
@@ -152,6 +152,17 @@ fn header(line: &str) -> Option<&str> {
     }
 }
 
+/// A variable of a module: with its type or a short value, else only the name.
+fn variable(line: &str) -> Option<&str> {
+    let (left, value) = line.split_once(" = ")?;
+    let name = left.split(':').next()?;
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let plain = value.chars().all(|c| c.is_alphanumeric() || "-._/\"".contains(c));
+    Some(if left == name && plain { line } else { left })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +175,12 @@ mod tests {
             entries(source),
             "def twice(x: int = 3) -> int\n    Doubles.\nclass Q\n    def go(self, s: str = \":\")\n        Goes.\n"
         );
+    }
+
+    #[test]
+    fn shows_variables() {
+        let source = "# About.\n\n# Not found.\nENOENT = 2\n_cache = 1\nargv: list[str] = f()\nname = \"nt\" if w else \"posix\"\nsep = \"/\"\ndef f():\n    inner = 1\nf(a = 1)\n";
+        assert_eq!(entries(source), "ENOENT = 2\n    Not found.\nargv: list[str]\nname\nsep = \"/\"\ndef f()\n");
     }
 
     #[test]
