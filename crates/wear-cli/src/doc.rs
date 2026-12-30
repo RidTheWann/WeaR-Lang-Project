@@ -171,8 +171,12 @@ mod tests {
         for t in TYPES {
             assert!(type_methods(t).is_some(), "{t}");
         }
-        for m in std_module_names().filter(|m| *m != "typing") {
-            assert!(!entries(std_source(m).unwrap()).is_empty(), "{m}");
+        // These only make an import work, a comment says so.
+        let import_only = ["abc", "collections/abc", "dataclasses", "enum", "typing", "urllib"];
+        for m in std_module_names() {
+            let source = std_source(m).unwrap();
+            assert_eq!(entries(source).is_empty(), import_only.contains(&m), "{m}");
+            assert!(!import_only.contains(&m) || !intro(source).is_empty(), "{m}");
         }
     }
 }
