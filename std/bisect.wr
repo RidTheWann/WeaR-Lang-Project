@@ -1,0 +1,31 @@
+# Search in sorted lists.
+
+# First position whose element is not smaller than x.
+def bisect_left(xs, x, lo: int = 0, hi: int = -1) -> int:
+    var a = lo
+    var b = len(xs) if hi < 0 else hi
+    while a < b:
+        mid = (a + b) >> 1
+        if xs[mid] < x:
+            a = mid + 1
+        else:
+            b = mid
+    return a
+
+# First position whose element is larger than x.
+def bisect_right(xs, x, lo: int = 0, hi: int = -1) -> int:
+    var a = lo
+    var b = len(xs) if hi < 0 else hi
+    while a < b:
+        mid = (a + b) >> 1
+        if x < xs[mid]:
+            b = mid
+        else:
+            a = mid + 1
+    return a
+
+alias bisect = bisect_right
+
+def insort_left(xs, x): xs.insert(bisect_left(xs, x), x)
+def insort_right(xs, x): xs.insert(bisect_right(xs, x), x)
+alias insort = insort_right

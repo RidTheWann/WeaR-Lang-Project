@@ -1,0 +1,59 @@
+# Averages and spread of a list of numbers.
+
+import math
+
+def _need(xs, n: int, what: str):
+    if len(xs) < n:
+        raise ValueError(f"{what} needs at least {n} value" + ("s" if n > 1 else ""))
+
+def mean(xs) -> float:
+    _need(xs, 1, "mean")
+    return fsum(xs) / len(xs)
+
+# A sum without the rounding errors of adding one by one (Neumaier).
+def fsum(xs) -> float:
+    var total = 0.0
+    var lost = 0.0
+    for v in xs:
+        x = float(v)
+        t = total + x
+        if abs(total) >= abs(x):
+            lost += (total - t) + x
+        else:
+            lost += (x - t) + total
+        total = t
+    return total + lost
+
+def median(xs) -> float:
+    _need(xs, 1, "median")
+    s = sorted(xs)
+    n = len(s)
+    return float(s[n div 2]) if n % 2 == 1 else (s[n div 2 - 1] + s[n div 2]) / 2
+
+# The most frequent value; the first one of several.
+def mode(xs):
+    _need(xs, 1, "mode")
+    counts = {xs[0]: 0}
+    for x in xs:
+        counts[x] = counts.get(x, 0) + 1
+    var best = xs[0]
+    for x, n in counts.items():
+        if n > counts[best]:
+            best = x
+    return best
+
+def _squares(xs) -> float:
+    m = mean(xs)
+    return fsum([(x - m) * (x - m) for x in xs])
+
+# Of a sample (divides by n - 1).
+def variance(xs) -> float:
+    _need(xs, 2, "variance")
+    return _squares(xs) / (len(xs) - 1)
+def stdev(xs) -> float: return math.sqrt(variance(xs))
+
+# Of a whole population (divides by n).
+def pvariance(xs) -> float:
+    _need(xs, 1, "pvariance")
+    return _squares(xs) / len(xs)
+def pstdev(xs) -> float: return math.sqrt(pvariance(xs))

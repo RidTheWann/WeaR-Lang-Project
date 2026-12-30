@@ -1,0 +1,43 @@
+# Modules with the names and the behaviour that Python programs expect
+import heapq, bisect, string, statistics, datetime
+import os
+from os.path import splitext
+from itertools import *
+from functools import reduce
+from typing import List, Dict, Optional
+from datetime import date, timedelta
+h = []
+for x in [5, 1, 4, 1, 3]: heapq.heappush(h, x)
+print([heapq.heappop(h) for _ in range(5)])
+xs = [9, 7, 8, 1]
+heapq.heapify(xs)
+print(heapq.heappushpop(xs, 0), heapq.heapreplace(xs, 100), xs[0], heapq.nsmallest(2, xs), heapq.nlargest(2, xs))
+jobs = []
+for job in [(3, "c"), (1, "z"), (2, "b"), (1, "a")]: heapq.heappush(jobs, job)
+while jobs: print(heapq.heappop(jobs), end=" ")
+print()
+print(bisect.bisect_left([1, 2, 2, 3], 2), bisect.bisect([1, 2, 2, 3], 2), bisect.bisect_left(["a", "c"], "b"))
+ys = [1, 3]
+bisect.insort(ys, 2)
+print(ys, string.digits, string.capwords("halo dunia"))
+print(statistics.mean([1, 2, 4]), statistics.median([3, 1, 2]), statistics.median([4, 1, 2, 3]), statistics.mode([1, 2, 2]))
+print(statistics.stdev([1, 2, 3, 4]), statistics.pstdev([1.5, 2.5]), statistics.mean([0.1] * 10))
+print(combinations([1, 2, 3], 2), combinations([1], 2), combinations([1, 2], 0))
+print(len(permutations("abcd")), permutations([1, 2, 3], 2), permutations([1, 2, 3]), combinations_with_replacement("ab", 2))
+print(product([1, 2], "ab"), accumulate([1, 2, 3]), accumulate([3, 1, 2], lambda a, b: max(a, b)), pairwise([1, 2, 3]), chain([1], [2]))
+print(groupby([1, 1, 2, 1], lambda x: x), takewhile(lambda x: x < 3, [1, 2, 3, 1]), dropwhile(lambda x: x < 3, [1, 2, 3, 1]))
+print(reduce(lambda a, b: a + b, [1, 2, 3]), reduce(lambda a, b: a * b, [1, 2, 3], 10), islice(range(10), 2, 8, 3))
+print(os.path.join("a", "b.txt"), os.join("a", "b"), splitext("a/b.tar.gz"), os.path.exists("nothing"), os.path.basename("x/y"))
+def sizes(names: List[str], limit: Optional[int] = None) -> Dict[str, int]:
+    return {n: len(n) for n in names if limit is None or len(n) <= limit}
+print(sizes(["a", "bcd"]), sizes(["a", "bcd"], 2))
+d = date(2024, 2, 28) + timedelta(days=2)
+print(d, d.weekday(), (date(2025, 1, 1) - d).days, d < date(2024, 3, 2), d.strftime("%d %B %Y, %a"))
+t = datetime.datetime(2024, 12, 31, 23, 59, 30)
+print(t + timedelta(minutes=1), t.isoformat(), t - datetime.datetime(2024, 12, 30), t.strftime("%y%m%d %I:%M %p %j"))
+print(datetime.datetime.strptime("5/3/2021 07:08", "%d/%m/%Y %H:%M"), date.fromisoformat("2020-02-29") - timedelta(days=366))
+print(datetime.datetime.now().year > 2020, timedelta(hours=30), timedelta(weeks=1, seconds=-1).total_seconds())
+try:
+    date(2023, 2, 29)
+except ValueError as e:
+    print("ValueError", e)

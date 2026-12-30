@@ -1,0 +1,64 @@
+# Priority queue in a plain list: the smallest element is always xs[0].
+
+def _up[T](xs: list[T], start: int):
+    var i = start
+    x = xs[i]
+    while i > 0:
+        parent = (i - 1) >> 1
+        if not (x < xs[parent]):
+            break
+        xs[i] = xs[parent]
+        i = parent
+    xs[i] = x
+
+def _down[T](xs: list[T], start: int):
+    n = len(xs)
+    var i = start
+    x = xs[i]
+    while true:
+        var child = 2 * i + 1
+        if child >= n:
+            break
+        if child + 1 < n and xs[child + 1] < xs[child]:
+            child += 1
+        if not (xs[child] < x):
+            break
+        xs[i] = xs[child]
+        i = child
+    xs[i] = x
+
+def heappush[T](heap: list[T], item: T):
+    heap.append(item)
+    _up(heap, len(heap) - 1)
+
+def heappop[T](heap: list[T]) -> T:
+    last = heap.pop()
+    if len(heap) == 0:
+        return last
+    top = heap[0]
+    heap[0] = last
+    _down(heap, 0)
+    return top
+
+def heapify[T](xs: list[T]):
+    for i in range(len(xs) div 2 - 1, -1, -1):
+        _down(xs, i)
+
+# Pushes, then pops the smallest; faster than the two calls.
+def heappushpop[T](heap: list[T], item: T) -> T:
+    if len(heap) == 0 or not (heap[0] < item):
+        return item
+    top = heap[0]
+    heap[0] = item
+    _down(heap, 0)
+    return top
+
+# Pops the smallest, then pushes.
+def heapreplace[T](heap: list[T], item: T) -> T:
+    top = heap[0]
+    heap[0] = item
+    _down(heap, 0)
+    return top
+
+def nsmallest(n: int, xs, key = none): return sorted(xs, key=key)[:max(n, 0)]
+def nlargest(n: int, xs, key = none): return sorted(xs, key=key, reverse=true)[:max(n, 0)]

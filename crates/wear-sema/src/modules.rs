@@ -15,20 +15,29 @@ pub const PRELUDE: ModId = ModId(0);
 
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
+    ("bisect", include_str!("../../../std/bisect.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
     ("csv", include_str!("../../../std/csv.wr")),
+    ("datetime", include_str!("../../../std/datetime.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
+    ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
+    ("heapq", include_str!("../../../std/heapq.wr")),
     ("http", include_str!("../../../std/http.wr")),
+    ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
     ("math", include_str!("../../../std/math.wr")),
     ("os", include_str!("../../../std/os.wr")),
+    ("os/path", include_str!("../../../std/os/path.wr")),
     ("random", include_str!("../../../std/random.wr")),
     ("re", include_str!("../../../std/re.wr")),
+    ("statistics", include_str!("../../../std/statistics.wr")),
+    ("string", include_str!("../../../std/string.wr")),
     ("sys", include_str!("../../../std/sys.wr")),
     ("testing", include_str!("../../../std/testing.wr")),
     ("text", include_str!("../../../std/text.wr")),
     ("time", include_str!("../../../std/time.wr")),
+    ("typing", include_str!("../../../std/typing.wr")),
     ("web", include_str!("../../../std/web.wr")),
 ];
 
@@ -168,6 +177,10 @@ impl ModuleLoader<'_> {
         };
         let entry = *self.entry.get_or_insert(span);
         for path in &candidates {
+            // The file `re.wr` that says `import re` means the standard module.
+            if self.stack.last() == Some(path) && std_name.as_ref().is_some_and(|n| std_module_names().any(|m| m == n)) {
+                continue;
+            }
             if let Some(i) = self.stack.iter().position(|p| p == path) {
                 let mut cycle: Vec<&str> = self.stack[i..].iter().map(|s| s.as_str()).collect();
                 cycle.push(path);
@@ -231,7 +244,7 @@ impl ModuleLoader<'_> {
 }
 
 fn std_list() -> String {
-    std_module_names().collect::<Vec<_>>().join(", ")
+    std_module_names().collect::<Vec<_>>().join(", ").replace('/', ".")
 }
 
 /// Uses `/` everywhere and resolves `.` and `..`, so that one file has one name.
