@@ -1,8 +1,44 @@
 # Names that Python programs expect; `os` has the same things and more.
 
-# The name of the program is not known: argv[0] is "".
-argv: list[str] = [""] + __args()
+import _host
+
+# argv[0] is the program itself.
+argv: list[str] = [_host.program()] + __args()
+executable = _host.program()
 maxsize = 9223372036854775807 if not __is_js_host() else 9007199254740991
+byteorder = "little"
+
+# "linux", "win32", "darwin" or "browser"
+platform = {"Windows": "win32"}.get(_host.uname(0), _host.uname(0).lower())
+
+struct _Version:
+    major: int
+    minor: int
+    micro: int
+    releaselevel: str
+    serial: int
+
+    def __tuple__(self): return (self.major, self.minor, self.micro, self.releaselevel, self.serial)
+    # The numbers, for `sys.version_info[:2]` and `sys.version_info >= (3, 8)`.
+    def _numbers(self) -> tuple[int, ...]: return tuple([self.major, self.minor, self.micro])
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> tuple[int, ...]: return self._numbers()[lo:hi:step]
+    def __eq__(self, o: tuple[int, ...]) -> bool: return self._numbers() == o
+    def __lt__(self, o: tuple[int, ...]) -> bool: return self._numbers() < o
+    def __le__(self, o: tuple[int, ...]) -> bool: return self._numbers() <= o
+    def __gt__(self, o: tuple[int, ...]) -> bool: return self._numbers() > o
+    def __ge__(self, o: tuple[int, ...]) -> bool: return self._numbers() >= o
+
+# The version of Python whose rules WeaR follows.
+version_info = _Version(3, 13, 0, "final", 0)
+version = "3.13.0 (WeaR 2)"
+
+struct _FloatInfo:
+    max: float
+    min: float
+    epsilon: float
+    dig: int
+    mant_dig: int
+float_info = _FloatInfo(1.7976931348623157e308, 2.2250738585072014e-308, 2.220446049250313e-16, 15, 53)
 
 # `exit("text")` reports an error, as in Python.
 def exit(code = 0):
@@ -10,31 +46,39 @@ def exit(code = 0):
     if code is str:
         eprint(code)
         __exit(1)
+    elif code is none:
+        __exit(0)
     else:
         __exit(code)
 
 # Recursion is limited by the stack only.
 def setrecursionlimit(limit: int): pass
+def getrecursionlimit() -> int: return 1000000
 
 class _Input:
     # The next line with its line break; "" at the end of the input.
-    def readline(self) -> str:
-        line = __read_line()
-        return "" if line is none else line + "\n"
+    def readline(self) -> str: return __read_line(true) ?? ""
     def readlines(self) -> list[str]: return [line for line in self]
     def read(self) -> str: return "".join(self.readlines())
-    def __next__(self) -> str?:
-        line = __read_line()
-        return none if line is none else line + "\n"
+    def __next__(self) -> str?: return __read_line(true)
+    def isatty(self) -> bool: return _host.is_terminal(0)
+    def fileno(self) -> int: return 0
 
 class _Output:
-    def write(self, text: str): print(text, end="")
-    def flush(self): pass
-
-class _ErrorOutput:
-    def write(self, text: str): eprint(text, end="")
-    def flush(self): pass
+    _fd: int
+    def write(self, text: str) -> int:
+        if self._fd == 1:
+            print(text, end="")
+        else:
+            eprint(text, end="")
+        return len(text)
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+    def flush(self): _host.flush()
+    def isatty(self) -> bool: return _host.is_terminal(self._fd)
+    def fileno(self) -> int: return self._fd
 
 stdin = _Input()
-stdout = _Output()
-stderr = _ErrorOutput()
+stdout = _Output(1)
+stderr = _Output(2)

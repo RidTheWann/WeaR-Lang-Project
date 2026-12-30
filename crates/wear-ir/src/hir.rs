@@ -563,18 +563,25 @@ pub enum Builtin {
     TimeMono,
     /// (f seconds); no-op in browsers
     Sleep,
-    /// () -> s?: next line of stdin without the line end, none at the end of input. Flushes stdout.
+    /// (b keep) -> s?: next line of stdin, none at the end of input. `keep`: with its line break, always `\n`,
+    /// if it has one. Flushes stdout.
     ReadLine,
     /// (s path) -> s?; none on any failure
     ReadFile,
-    /// (s path, s text, b append) -> b success
+    /// (s path, s text, i how) -> b success; how: 0 = new contents, 1 = append, 2 = the file must be new
     WriteFile,
+    /// (s path) -> list[u8]?
+    ReadBytes,
+    /// (s path, list[u8] data, i how) -> b, like `WriteFile`
+    WriteBytes,
     /// (s) -> b
     FileExists,
     RemoveFile,
     MakeDir,
     /// (s) -> list[str]?: sorted names without `.` and `..`
     ListDir,
+    /// () -> i: why the last of these file operations failed, with the numbers of Linux
+    FileError,
     /// () -> list[str], without the program name
     Args,
     /// (s) -> s?

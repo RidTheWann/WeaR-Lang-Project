@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
             wr_str_release(s);
         }
     } else if (!strcmp(mode, "parse")) {
-        for (wr_str *s; (s = wr_read_line()); wr_str_release(s)) {
+        for (wr_str *s; (s = wr_read_line(false)); wr_str_release(s)) {
             double v;
             int n = 0;
             if (wr_parse_float(s, &v)) {

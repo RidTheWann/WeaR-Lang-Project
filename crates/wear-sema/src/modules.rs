@@ -15,6 +15,7 @@ pub const PRELUDE: ModId = ModId(0);
 
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
+    ("_host", include_str!("../../../std/_host.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
@@ -48,9 +49,9 @@ const STD: &[(&str, &str)] = &[
     ("web", include_str!("../../../std/web.wr")),
 ];
 
-/// Names of the importable standard modules.
+/// Names of the importable standard modules. The ones with a `_` are only for other modules.
 pub fn std_module_names() -> impl Iterator<Item = &'static str> {
-    STD.iter().map(|m| m.0).filter(|m| *m != "prelude")
+    STD.iter().map(|m| m.0).filter(|m| *m != "prelude" && !m.starts_with('_'))
 }
 
 /// Source text of a standard module, `os/path` for `os.path`; also of the `prelude`.
@@ -227,7 +228,7 @@ impl ModuleLoader<'_> {
             }
         }
         if let Some(name) = std_name {
-            if name != "prelude" {
+            if name != "prelude" && (from_std || !name.starts_with('_')) {
                 if let Some(m) = self.std_module(&name) {
                     return Some(m);
                 }

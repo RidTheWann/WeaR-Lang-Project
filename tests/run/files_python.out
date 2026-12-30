@@ -1,0 +1,30 @@
+11 16
+'hai\n' 4
+'hai\ndü' 'nya\nakhir'
+[Errno 2] No such file or directory: 'missing.txt' 2 missing.txt No such file or directory
+[Errno 17] File exists: 'a.txt'
+HAI
+dünya
+akhir+more
+2 u.txt w true false
+'A' ['\n', '\n', 'b\n'] '' ''
+b
+ false
+true
+['A', 'b', 'c']
+0123 true
+4 café
+'utf-8' codec can't decode byte 0xe9 in position 3: unexpected end of data
+'caf�' 'caf'
+'ascii' codec can't encode character '\xe9' in position 0: ordinal not in range(128)
+invalid mode: 'q'
+not writable
+I/O operation on closed file.
+NotADirectory [Errno 20] Not a directory: 'a.txt/x'
+IsADirectory [Errno 21] Is a directory: '.'
+FileNotFoundError 2 [Errno 2] No such file or directory: 'no/x'
+[Errno 28] No space left on device: 'x' 28 No space left on device x
+only text true
+1: HAI
+2: dünya
+3: akhir+more

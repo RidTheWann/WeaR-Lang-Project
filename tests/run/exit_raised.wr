@@ -1,0 +1,7 @@
+import sys
+
+try:
+    print("mulai")
+finally:
+    print("akhir")
+raise SystemExit("gagal: berkas rusak")
