@@ -1,4 +1,4 @@
-//! `dataclasses.replace(x, a=1)` and `dataclasses.asdict(x)`. They work on the fields of the type of `x`.
+//! `dataclasses.replace(x, a=1)`, `asdict(x)` and `astuple(x)`. They work on the fields of the type of `x`.
 
 use super::calls::{Av, CallArg};
 use super::exprs::*;
@@ -110,5 +110,22 @@ impl<'a> Checker<'a> {
         let items = items.into_iter().map(|(k, v)| (k, self.coerce(v, common, &Why::Element))).collect();
         let ty = self.t.dict(STR, common);
         block(setup, TExpr::new(TK::DictLit(items), ty, span))
+    }
+
+    /// `astuple(x)`: the values of the fields; data classes inside them become tuples too.
+    pub(super) fn data_tuple(&mut self, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let Some((setup, x)) = self.data_object("astuple", &mut args, span) else { return TExpr::error(span) };
+        if !args.is_empty() {
+            self.one_object("astuple", span);
+            self.check_only(&args);
+            return TExpr::error(span);
+        }
+        let mut items = vec![];
+        for (n, _) in self.fields(x.ty) {
+            let v = self.field_of(x.clone(), &Ident { name: n, span }, span, None);
+            items.push(self.prelude_call("__tuple_value", vec![v], span));
+        }
+        let r = self.tuple_lit(items, span);
+        block(setup, r)
     }
 }

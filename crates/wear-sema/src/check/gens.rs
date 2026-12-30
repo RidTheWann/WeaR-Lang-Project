@@ -277,13 +277,23 @@ impl<'a> Checker<'a> {
 
     /// The library takes lists and sets; as in Python, anything that can be iterated will do.
     pub fn collected(&mut self, x: TExpr, want: Ty) -> TExpr {
-        let (make, set) = match self.t.get(want) {
-            TyK::List(_) => ("list", false),
-            TyK::Set(_) => ("set", true),
+        let (make, set, elem) = match self.t.get(want) {
+            TyK::List(t) => ("list", false, t),
+            TyK::Set(t) => ("set", true, t),
             _ => return x,
         };
+        let x = self.plain_tuple(x);
         let t = self.concrete(x.ty);
         let span = x.span;
+        if let TyK::Tuple(ts) = self.t.get(t) {
+            // `", ".join(("a", "b"))`
+            return if self.all_fit(&ts, elem) { self.tuple_items(x, &ts, elem) } else { x };
+        }
+        if let (TyK::List(e), false) = (self.t.get(t), set) {
+            // `", ".join(Method)` where `class Method(StrEnum)`
+            let plain = matches!(self.t.get(elem), TyK::Int(_) | TyK::Float(_) | TyK::Str) && self.is_plain_enum(e);
+            return if plain { self.prelude_call("__plain_items", vec![x], span) } else { x };
+        }
         if self.collects(t, set) { self.prelude_call(make, vec![x], span) } else { x }
     }
 

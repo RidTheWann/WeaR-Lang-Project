@@ -202,6 +202,12 @@ impl<'a> Checker<'a> {
                 TExpr::error(span)
             }
             ExprKind::Walrus { name, value } => self.walrus(name, value, want, wide, span),
+            ExprKind::Tuple(xs) if xs.is_empty() => {
+                // `()` is a tuple of unknown length that happens to be empty.
+                let Some(d) = self.d.scopes[0].get("__Tuple").and_then(|e| e.ty) else { return TExpr::error(span) };
+                let ty = self.open_type(d, want, span);
+                self.empty_tuple(ty, span)
+            }
             ExprKind::Tuple(xs) if has_star(xs) => self.star_tuple(xs, span),
             ExprKind::Tuple(xs) => {
                 let wants: Option<Vec<Ty>> =
@@ -606,7 +612,7 @@ impl<'a> Checker<'a> {
                 return self.enum_values(d, e.span);
             }
         }
-        if en.ty.is_some() || en.builtin.is_some() || en.ext.is_some() {
+        if en.ty.is_some() || en.builtin.is_some() || en.ext.is_some() || en.alias.is_some() {
             return self.lambda(LamSrc::Name(e), want, e.span);
         }
         if en.module.is_some() {
@@ -620,7 +626,7 @@ impl<'a> Checker<'a> {
     /// The name of an enum without fields stands for its values.
     fn lists_values(&self, d: DeclId) -> bool {
         let t = self.d.ty(d);
-        t.kind == TypeKind::Enum && t.variants.iter().all(|v| v.fields.is_empty())
+        (t.kind == TypeKind::Enum && t.variants.iter().all(|v| v.fields.is_empty())) || t.methods.contains_key("__values__")
     }
 
     fn fn_value(&mut self, e: &'a Expr, fs: &[FnId], want: Option<Ty>) -> TExpr {
@@ -899,9 +905,15 @@ impl<'a> Checker<'a> {
             }
             at = self.d.ty(c).base_decl;
         }
-        if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.name.name == name.name) {
+        if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.is_named(&name.name)) {
             let ty = self.open_type(d, want, e.span);
             return self.variant_value(e, ty, v, want);
+        }
+        if &*name.name == "__members__" {
+            let ty = self.open_type(d, None, e.span);
+            if let Ok(x) = self.enum_lookup(ty, "__members__", vec![], e.span) {
+                return x;
+            }
         }
         // `Dog.sound` where every dog has its own `sound`: the value a new dog gets.
         if self.d.has_field(d, &name.name) {
@@ -1464,8 +1476,8 @@ impl<'a> Checker<'a> {
                 let i = self.expr_to(index, INT, &Why::Index);
                 builtin(Builtin::StrIndex, vec![o, i], STR, span)
             }
-            TyK::Nom(..) if self.find_method(o.ty, "__tuple__", Some(0)).is_some() && self.find_method(o.ty, "__getitem__", None).is_none() => {
-                let all = self.method_call_typed(o, "__tuple__", vec![], span);
+            TyK::Nom(..) if self.is_named_tuple(o.ty) && self.find_method(o.ty, "__getitem__", None).is_none() => {
+                let all = self.plain_tuple(o);
                 self.index_place(all, index, span)
             }
             TyK::Tuple(ts) => {
@@ -1478,12 +1490,11 @@ impl<'a> Checker<'a> {
                     _ => None,
                 };
                 let Some(v) = v else {
-                    self.err(
-                        index.span,
-                        "the index of a tuple must be a literal number",
-                        "indeks tuple harus berupa angka literal",
-                    );
-                    return TExpr::error(span);
+                    let i = self.expr_to(index, INT, &Why::Index);
+                    return self.tuple_index(o, &ts, i, span).unwrap_or_else(|| {
+                        self.diag(super::tuples::need_literal_index(index.span));
+                        TExpr::error(span)
+                    });
                 };
                 let n = ts.len() as i128;
                 let i = if v < 0 { v + n } else { v };
@@ -1543,7 +1554,16 @@ impl<'a> Checker<'a> {
 
     fn slice_expr(&mut self, obj: &'a Expr, [lo, hi, step]: [Option<&'a Expr>; 3], want: Option<Ty>, span: Span) -> TExpr {
         let o = self.value(obj, want.filter(|w| matches!(self.t.get(*w), TyK::List(_))));
+        let sliced = self.find_method(o.ty, "__slice__", None).is_some();
+        let o = if sliced { o } else { self.plain_tuple(o) };
         let kind = self.kind(o.ty);
+        if let TyK::Tuple(ts) = &kind {
+            let parts = self.slice_bounds([lo, hi, step], span);
+            return self.tuple_slice(o, ts, parts, span).unwrap_or_else(|| {
+                self.diag(super::tuples::need_literal_index(span));
+                TExpr::error(span)
+            });
+        }
         let ok = matches!(kind, TyK::Str | TyK::List(_)) || (matches!(kind, TyK::Nom(..)) && self.find_method(o.ty, "__slice__", None).is_some());
         if !ok {
             if !matches!(kind, TyK::Error) {
@@ -1856,7 +1876,7 @@ impl<'a> Checker<'a> {
                     || self
                         .static_entry(obj)
                         .and_then(|en| en.ty)
-                        .is_some_and(|d| self.d.ty(d).variants.iter().any(|v| v.name.name == name.name))
+                        .is_some_and(|d| self.d.ty(d).variants.iter().any(|v| v.is_named(&name.name)))
             }
             ExprKind::Index { obj, .. } => self.names_type(obj),
             _ => false,
@@ -1906,7 +1926,7 @@ impl<'a> Checker<'a> {
                 ExprKind::Attr { name, .. } => Some(name.name.clone()),
                 _ => None,
             };
-            let v = vname.and_then(|n| self.d.ty(d).variants.iter().position(|v| v.name.name == n));
+            let v = vname.and_then(|n| self.d.ty(d).variants.iter().position(|v| v.is_named(&n)));
             if let Some(v) = v {
                 let here = std::mem::take(self.flow());
                 let test = |x: TExpr| binary(BinOp::Eq, TExpr::new(TK::EnumTag(x.boxed()), INT, span), int_lit(v as i128, span));
@@ -1963,6 +1983,7 @@ impl<'a> Checker<'a> {
         let same = match (self.t.get(plain), self.t.get(target)) {
             // `x is list` matches every list.
             (TyK::Tuple(_), TyK::Tuple(b)) if b.is_empty() => true,
+            (TyK::Nom(..), TyK::Tuple(b)) if b.is_empty() => self.long_tuple(plain).is_some(),
             _ => self.t.unify(plain, target),
         };
         if !same {
@@ -2256,7 +2277,7 @@ impl<'a> Checker<'a> {
         let mut out: Vec<(DeclId, usize)> = vec![];
         for e in self.d.scopes[m.0 as usize].values().chain(self.d.scopes[0].values()) {
             let Some(d) = e.ty else { continue };
-            if let Some(v) = self.d.ty(d).variants.iter().position(|v| &*v.name.name == name) {
+            if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.is_named(name)) {
                 if !out.contains(&(d, v)) {
                     out.push((d, v));
                 }

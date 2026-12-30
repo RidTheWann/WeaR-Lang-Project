@@ -265,7 +265,7 @@ impl<'a> Checker<'a> {
         }
         if let ast::ExprKind::Attr { obj, name, .. } = &e.kind {
             if let Some(d) = self.static_entry(obj).and_then(|en| en.ty) {
-                if let Some(v) = self.d.ty(d).variants.iter().find(|v| v.name.name == name.name) {
+                if let Some(v) = self.d.ty(d).variants.iter().find(|v| v.is_named(&name.name)) {
                     return (v.fields.len(), v.fields.len());
                 }
                 if let Some((_, fs)) = self.d.find_method(d, &name.name) {
@@ -278,7 +278,7 @@ impl<'a> Checker<'a> {
         }
         if let ast::ExprKind::Name(n) = &e.kind {
             for en in self.d.scopes[self.cxr().env.module.0 as usize].values() {
-                if let Some(v) = en.ty.and_then(|d| self.d.ty(d).variants.iter().find(|v| v.name.name == *n)) {
+                if let Some(v) = en.ty.and_then(|d| self.d.ty(d).variants.iter().find(|v| v.is_named(n))) {
                     return (v.fields.len(), v.fields.len());
                 }
             }

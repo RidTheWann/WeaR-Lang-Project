@@ -23,6 +23,7 @@ mod order;
 mod patterns;
 mod spread;
 mod stmts;
+mod tuples;
 mod typetest;
 mod unbound;
 mod widen;

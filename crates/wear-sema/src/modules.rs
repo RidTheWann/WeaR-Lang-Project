@@ -159,7 +159,7 @@ impl ModuleLoader<'_> {
             decorate::drop_open(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
+        if has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();

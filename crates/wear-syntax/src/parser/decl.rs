@@ -681,7 +681,7 @@ impl Parser<'_> {
             self.help(format!("write `{}(x: int)`", name.name), format!("tulis `{}(x: int)`", name.name));
             return Err(Reported);
         }
-        Ok(VariantDef { name, fields })
+        Ok(VariantDef { name, fields, also: vec![] })
     }
 
     // -------------------------------------------------------------- extend
