@@ -208,14 +208,17 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.find_method(ty, &name, count.checked_sub(out.len())) else { return out };
         let decl = self.d.func(f);
-        let (def, module): (&'a ast::FuncDef, _) = (decl.def, decl.module);
+        let (def, module, is_std): (&'a ast::FuncDef, _, _) = (decl.def, decl.module, decl.is_std);
         if !def.generics.is_empty() {
             return out;
         }
         let skip = usize::from(decl.has_self());
         let env = self.owner_generics(f, owner);
         for p in &def.params[skip..] {
-            out.push(p.ty.as_ref().map(|t| self.lower_type_in(t, module, &env)));
+            let ty = p.ty.as_ref().map(|t| self.lower_type_in(t, module, &env));
+            // `"".join` also takes a tuple or a text: the first call decides.
+            let any = is_std && ty.is_some_and(|t| matches!(self.t.get(t), TyK::List(_) | TyK::Set(_)));
+            out.push(ty.filter(|_| !any));
         }
         out
     }
@@ -489,7 +492,11 @@ impl<'a> Checker<'a> {
             LamSrc::Method(v, m) => {
                 let args = typed(self);
                 let o = self.read_var(*v, span, false);
-                let x = self.method_call(o, m, span, args, None, span);
+                let x = match self.t.get(o.ty) {
+                    // A function value of another type, see `try_coerce_plain`.
+                    TyK::Func(..) => self.call_value(o, m, args, span),
+                    _ => self.method_call(o, m, span, args, None, span),
+                };
                 self.lambda_result(x, ret)
             }
         };

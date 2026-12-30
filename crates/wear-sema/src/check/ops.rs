@@ -220,7 +220,7 @@ impl<'a> Checker<'a> {
         for x in [&a, &b] {
             enums |= self.is_plain_enum(x.ty) && self.find_method(x.ty, method, Some(1)).is_none();
         }
-        if enums && !matches!((&ka, &kb), (TyK::List(_), _) | (_, TyK::List(_))) {
+        if enums && (op == BinOp::Mul || !matches!((&ka, &kb), (TyK::List(_), _) | (_, TyK::List(_)))) {
             let (a, b) = (self.plain_value(a), self.plain_value(b));
             return self.binary(op, a, b, span);
         }

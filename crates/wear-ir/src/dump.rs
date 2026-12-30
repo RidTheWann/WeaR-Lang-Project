@@ -82,6 +82,7 @@ pub const BUILTINS: &[(Builtin, &str, &str, &str)] = {
         (HashFloat, "hash_float", "f", "i"),
         (HashStr, "hash_str", "s", "i"),
         (HashRef, "hash_ref", "C", "i"),
+        (RefId, "ref_id", "R", "i"),
         (HashCombine, "hash_combine", "ii", "i"),
         (Sqrt, "sqrt", "f", "f"),
         (Sin, "sin", "f", "f"),

@@ -529,6 +529,8 @@ pub enum Builtin {
     HashStr,
     /// (C) -> i: by identity
     HashRef,
+    /// (ref) -> i: another number for every object that is alive
+    RefId,
     /// (i, i) -> i
     HashCombine,
 

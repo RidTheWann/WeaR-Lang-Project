@@ -90,7 +90,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__has_method"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat"),
                 _ => false,
             };
             if is_test {
@@ -1952,6 +1952,15 @@ impl<'a> Checker<'a> {
             Bi::DataReplace => return self.data_replace("replace", args, span),
             Bi::DataDict => return self.data_dict("asdict", args, span),
             Bi::DataTuple => return self.data_tuple(args, span),
+            Bi::Clone | Bi::Parts | Bi::Refill => {
+                let mut args = args.iter().map(|a| self.av(&a.value, None)).collect::<Vec<_>>().into_iter();
+                let (Some(x), v) = (args.next(), args.next()) else { return TExpr::error(span) };
+                return match (b, v) {
+                    (Bi::Parts, Some(v)) => self.copy_parts(x, v, span),
+                    (Bi::Refill, Some(v)) => self.refill(x, v, span),
+                    _ => self.clone_object(x, span),
+                };
+            }
             _ => {}
         }
         if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
@@ -2007,7 +2016,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Clone | Bi::Parts | Bi::Refill => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.

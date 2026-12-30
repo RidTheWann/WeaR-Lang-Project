@@ -1105,6 +1105,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             HashFloat => rt!("$hashFloat", pure),
             HashStr => rt!("$hashText", pure),
             HashRef => rt!("$hashRef", pure),
+            RefId => rt!("$refId", pure),
             HashCombine => rt!("$hashCombine", pure),
 
             Sqrt | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh | Cosh | Tanh | Exp | Log | Log2 | Log10

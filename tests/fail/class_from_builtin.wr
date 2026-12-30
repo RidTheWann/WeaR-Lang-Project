@@ -1,0 +1,4 @@
+class Table(dict):  # error: a class cannot inherit from `dict`; keep a value of that type in a field
+    pass
+class Row(list[int]):  # error: a class cannot inherit from `list`
+    pass

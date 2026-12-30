@@ -66,8 +66,10 @@ extend list[T]:
   positional arguments fold over the two-argument version.
 * **Static type tests** (also available to user code in generic functions): `x is int`, `x is str`, `x is list`, `x is dict`, `x is float`, ... on a value whose static type is
   not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
-  `__has_method(x, "name")` is a compile-time bool.
-* Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`.
+  `__has_method(x, "name")` and `__is_object(x)` (a class or struct) are compile-time bools.
+* Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`,
+  `a.union(...)` with other things than one set is `__union_all(a, [...])` (also `__intersection_all`, `__difference_all`, `__update_all`), `type(x).__name__` of a generic class is `__short_name(...)`.
+* `struct __Tuple[T]` is `tuple[T, ...]`, `struct frozenset[T]` holds a set. Both have `__from__`, so that fixed tuples and sets fit where they are expected.
 * `combinations(xs, 2)` is `_combinations_2(xs)` when the module has a function of that name; likewise for 3, for `permutations` and `combinations_with_replacement`, and for
   `product(xs, repeat=2)`. So the size of the tuples is known. `f.name(...)` for a function `f` of a module is `_f_name(...)`: `chain.from_iterable`.
 * `x.__cmp__(y, equality: bool) -> float` compares with values of other types, or of the same type when there is no `__lt__`: a number below, equal to or above 0, or nan when the two
@@ -79,6 +81,7 @@ extend list[T]:
 * `with`: the parser writes it as a `try` that calls the methods `__enter` and `__exit` of the opened value; sema replaces them by `__enter__`/`__exit__` or by nothing and
   `close` (`stmts.rs`, `calls.rs::with_method`). `__error_kind`, `__maybe_error` and `__no_trace` make the arguments of `__exit__`; `@contextmanager` uses `__Thrown` and `__Context`.
 * `enums.rs` turns `class Color(Enum)` into an `enum` with the static methods `__of__` (`Color(1)`) and `__named__` (`Color["RED"]`); `__plain__` marks enums that stand for their value.
+  `class Perm(Flag)` becomes a frozen struct over `__Flag`. A type with the methods `__is_none__` and `__is_kind__(name)` (`Json`) answers `x is None`, `isinstance(x, dict)` and `case str(s)` when the program runs.
 * `b"..."` is the call `__Octets.literal("...")`, one character per byte. `bytes` keeps its data in the field `__data: list[u8]`, which the library may read but not change;
   `bytes(__Octets(xs))` takes over a list without a copy.
 * The tables of letters in `prelude.wr` and the names in `html.wr` are written by `tools/text_tables.py`. They are packed texts, unpacked at the first use, so that

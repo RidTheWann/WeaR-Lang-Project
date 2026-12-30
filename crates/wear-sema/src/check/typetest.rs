@@ -227,6 +227,31 @@ impl<'a> Checker<'a> {
         Cond { expr, yes: here.clone(), no: here, known }
     }
 
+    /// The name of the class of `x` without its type arguments, as Python has it.
+    fn name_of_type(&mut self, x: TExpr, span: Span) -> TExpr {
+        let ty = self.concrete(x.ty);
+        if let TyK::Optional(t) = self.t.get(ty) {
+            let (st, r) = self.temp("o", x);
+            let name = self.name_of_type(unwrap(r.clone(), t, false), span);
+            let parts = [is_none(r), str_lit("NoneType", span), name].map(TExpr::boxed);
+            let [test, none, name] = parts;
+            return block(vec![st], TExpr::new(TK::Cond(test, none, name), STR, span));
+        }
+        let shown = self.show(ty);
+        if let (TyK::Nom(d, args), true) = (self.t.get(ty), self.is_class(ty)) {
+            let generic = !args.is_empty() || self.d.ty(d).children.iter().any(|c| !self.d.ty(*c).generics.is_empty());
+            let full = TExpr::new(TK::TypeName(x.boxed()), STR, span);
+            return if generic { self.prelude_call("__short_name", vec![full], span) } else { full };
+        }
+        let name = match self.t.get(ty) {
+            TyK::Tuple(_) => "tuple",
+            TyK::NoneT => "NoneType",
+            _ => shown.split('[').next().unwrap_or(&shown),
+        };
+        let name = str_lit(name, span);
+        if x.is_simple() { name } else { block(vec![TStmt { kind: TS::Expr(x), span }], name) }
+    }
+
     /// `type(x).__name__`, `Dog.__name__`, `f.__name__`
     pub(super) fn type_name(&mut self, obj: &'a Expr, span: Span) -> Option<TExpr> {
         if let Some(x) = self.type_of(obj) {
@@ -239,8 +264,7 @@ impl<'a> Checker<'a> {
                 i.escapes.truncate(n);
             }
             let x = self.require_value(x);
-            self.concrete(x.ty);
-            return Some(TExpr::new(TK::TypeName(x.boxed()), STR, span));
+            return Some(self.name_of_type(x, span));
         }
         if self.names_type(obj) {
             let t = self.expr_type(obj)?;

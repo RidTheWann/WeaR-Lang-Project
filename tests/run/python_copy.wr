@@ -1,0 +1,78 @@
+import copy
+from copy import deepcopy
+from dataclasses import dataclass, field
+from collections import defaultdict, Counter, deque
+
+grid = [[0] * 3 for _ in range(2)]
+g2 = copy.deepcopy(grid); g2[0][0] = 9
+g3 = copy.copy(grid); g3[1][1] = 7; g3.append([1])
+print(grid, g2, g3)
+row = [1, 2]
+alias = [row, row, [1, 2]]
+a2 = deepcopy(alias); a2[0].append(3)
+print(alias, a2, a2[0] is a2[1], a2[1] is a2[2], a2[0] is row)
+d = {"a": [1, 2], "b": {"c": [3]}["c"]}
+e = deepcopy(d); e["a"].append(9)
+print(d, e)
+
+class Node:
+    def __init__(self, name):
+        self.name = name
+        self.next = None
+        self.items = []
+a = Node("a"); b = Node("b"); a.next = b; b.next = a; a.items.append(1)
+c = copy.deepcopy(a)
+assert c.next is not None
+print(c.name, c.next.name, c.next.next is c, c is a, c.next is b)
+c.items.append(2); print(a.items, c.items)
+c.next.next = None
+s = copy.copy(a); s.items.append(5); print(a.items, s.items, s.next is b, s is a)
+b.next = None
+
+class Shape:
+    def __init__(self, tags): self.tags = tags
+    def area(self): return 0
+class Circle(Shape):
+    def __init__(self, r, tags):
+        super().__init__(tags); self.r = r
+    def area(self): return self.r * 3
+class Big(Circle):
+    def __init__(self):
+        super().__init__(100, ["big"]); self.extra = [1]
+    def area(self): return 1000 + len(self.extra)
+shapes = [Shape(["x"]), Circle(2, ["c"]), Big()]
+t = deepcopy(shapes)
+t[1].tags.append("new")
+print([x.area() for x in t], [type(x).__name__ for x in t], shapes[1].tags, t[1].tags)
+print(type(copy.copy(shapes[2])).__name__, copy.copy(shapes[2]).tags is shapes[2].tags)
+
+@dataclass
+class Item:
+    name: str
+    parts: list[str] = field(default_factory=list)
+    best: "Item | None" = None
+i = Item("i", ["p"], Item("j"))
+j = copy.deepcopy(i); j.parts.append("q"); 
+assert j.best is not None
+j.best.name = "k"
+print(i, j, i == copy.deepcopy(i))
+k = copy.copy(i); print(k == i, k.parts is i.parts)
+
+dd = defaultdict(list); dd["x"].append(1)
+d2 = deepcopy(dd); d2["x"].append(2); d2["y"].append(3); print(dict(dd), dict(d2))
+cn = Counter("aab"); c2 = copy.copy(cn); c2["a"] += 5; print(cn["a"], c2["a"])
+q = deque([[1], [2]]); q2 = deepcopy(q); q2[0].append(8); q2.append([3]); print(list(q), list(q2))
+print(copy.deepcopy((1, [2, 3], "x")), copy.copy({1, 2}), copy.deepcopy({(1, 2): {3}}), copy.deepcopy(5), copy.copy("t"), copy.deepcopy(None))
+
+class Own:
+    def __init__(self, n, log): self.n = n; self.log = log
+    def __copy__(self): return Own(self.n + 1, self.log)
+    def __deepcopy__(self, memo):
+        new = Own(self.n * 10, copy.deepcopy(self.log, memo))
+        memo[id(self)] = new
+        return new
+o = Own(1, [0]); print(copy.copy(o).n, deepcopy(o).n, deepcopy([o, o])[1].n, deepcopy(o).log is o.log, copy.copy(o).log is o.log)
+f = deepcopy([lambda x: x + 1]); print(f[0](1))
+seen = set(); xs = [Node("p"), Node("q")]; xs.append(xs[0])
+for n in xs: seen.add(id(n))
+print(len(seen), id(xs[0]) == id(xs[2]), id(xs[0]) == id(xs[1]), id(xs) == id(xs))

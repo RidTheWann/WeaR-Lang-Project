@@ -1977,6 +1977,23 @@ impl<'a> Checker<'a> {
                 let ty = self.concrete(x.ty);
                 Some(self.find_method(ty, m, None).is_some())
             }
+            // Several variables can hold the same one: a list, a dict, a set or an object of a class.
+            ("__is_shared", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(matches!(self.t.get(ty), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || self.is_class(ty))
+            }
+            ("__is_fixed" | "__is_flat", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(if name == "__is_flat" { self.is_flat(ty) } else { self.is_lasting(ty, &mut vec![]) })
+            }
+            // An object of a class or a struct.
+            ("__is_object", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.ty(d).kind != TypeKind::Enum))
+            }
             _ => None,
         }
     }
@@ -2319,6 +2336,10 @@ impl<'a> Checker<'a> {
         if matches!(self.t.get(ty), TyK::Bool) {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
+        }
+        if self.t.get(tx) == TyK::Unit {
+            // `print(x) or y`: a call without a result gives none.
+            return if is_and { x } else { block(vec![TStmt { kind: TS::Expr(x), span }], y) };
         }
         // `shape or Shape.RED`: the result is never none.
         let inner = match (is_and, self.t.get(tx)) {

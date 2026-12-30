@@ -1,0 +1,79 @@
+# Slices of lists used by algorithms: merge sort in place, paging, rotations, chunks, matrix rows.
+from typing import Iterator, Optional
+
+def merge_sort(xs: list[int]) -> None:
+    if len(xs) < 2: return
+    mid = len(xs) // 2
+    left, right = xs[:mid], xs[mid:]
+    merge_sort(left); merge_sort(right)
+    i = j = 0
+    out = []
+    while i < len(left) and j < len(right):
+        if left[i] <= right[j]:
+            out.append(left[i]); i += 1
+        else:
+            out.append(right[j]); j += 1
+    out += left[i:]
+    out += right[j:]
+    xs[:] = out
+data = [5, 2, 9, 1, 5, 6, 0]
+alias = data
+merge_sort(data)
+print(data, alias is data)
+
+class Paged:
+    def __init__(self, items, size=3):
+        self.items = list(items)
+        self.size = size
+    def __getitem__(self, n):
+        return self.items[n * self.size:(n + 1) * self.size]
+    def __setitem__(self, n, page):
+        self.items[n * self.size:(n + 1) * self.size] = page
+    def __delitem__(self, n):
+        del self.items[n * self.size:(n + 1) * self.size]
+    def __len__(self):
+        return -(-len(self.items) // self.size)
+pages = Paged("abcdefgh")
+print(len(pages), pages[0], pages[2])
+pages[0] = ["X"]
+del pages[1]
+print(pages.items, len(pages))
+
+def chunks(xs, n) -> Iterator[list[int]]:
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+print(list(chunks(list(range(7)), 3)))
+words = ["d", "a", "c"]
+words[1:2] = ["b1", "b2"]
+words[:0] = ["start"]
+words[len(words):] = ["end"]
+print(words, words[::-2], words[-2:], words[:-1])
+words[1:-1] = sorted(words[1:-1])
+print(words)
+rows = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+for r in rows:
+    r[1:] = r[:0:-1]
+rows[0], rows[-1] = rows[-1], rows[0]
+rows[1][0:0] = [0]
+print(rows)
+del rows[1][:2], rows[0][-1]
+print(rows, [r[:1] for r in rows])
+state = {"xs": list(range(6)), "ys": []}
+state["ys"][:] = state["xs"][1::2]
+del state["xs"][1::2]
+state["xs"][1:] += [9]
+print(state)
+text = "hello world"
+print(text[:5][::-1], text[-5:], text[::3], text[20:], text[3:1] == "")
+def drop(xs: list[int], start: Optional[int] = None, stop: Optional[int] = None) -> list[int]:
+    del xs[start:stop]
+    return xs
+print(drop([1, 2, 3, 4], 1, 3), drop([1, 2, 3], stop=2), drop([1, 2]))
+bits = [0] * 8
+bits[2:5] = [1] * 3
+bits[::4] = [7, 7]
+print(bits, sum(bits[2:5]))
+try:
+    bits[::2] = [1, 2]
+except ValueError as e:
+    print("error", e)

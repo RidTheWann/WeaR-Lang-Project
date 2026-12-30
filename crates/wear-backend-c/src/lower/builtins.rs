@@ -417,6 +417,10 @@ impl<'a> Lower<'a> {
                 let vals = self.reads(args);
                 return self.combine(e.ty, format!("wr_hash_i64((int64_t)(uintptr_t){})", vals[0].op()), 0, &vals);
             }
+            RefId => {
+                let vals = self.reads(args);
+                return self.combine(e.ty, format!("(int64_t)(uintptr_t){}", vals[0].op()), 0, &vals);
+            }
             HashCombine => "wr_hash_combine",
 
             Abs if matches!(t.get(args[0].ty), Type::Int(_)) => {

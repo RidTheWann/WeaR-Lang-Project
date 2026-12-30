@@ -1,0 +1,26 @@
+from enum import Enum, Flag
+from typing import NamedTuple, TypedDict  # error: has no `TypedDict`
+
+class Named(Enum):
+    A = 1
+    def __init__(self, n):      # error: `__init__` of an enum can only give names to the parts of the value
+        print(n)
+
+class Perm(Flag):
+    READ = "r"                  # error: the members of a flag are positive whole numbers
+
+class Row(TypedDict):           # error: unknown class `TypedDict`
+    a: int
+
+class Base:
+    size: int = 1
+
+class Sub(Base):
+    size: str = "x"             # error: field `size` has another type in a base class
+
+class Pt(NamedTuple):
+    x: int
+    y: int
+
+class Pt3(Pt):                  # error: `Pt` is not a class
+    z: int
