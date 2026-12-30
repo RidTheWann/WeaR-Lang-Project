@@ -518,6 +518,12 @@ impl<'a> Checker<'a> {
             f = self.for_literal_size(f, &mut args);
         }
         let decl = self.d.func(f);
+        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "next" {
+            if let Some(a) = args.first_mut() {
+                self.one_by_one(a);
+            }
+        }
+        let decl = self.d.func(f);
         // `pow(2, -1)` is `2 ** -1`: a negative literal gives a float.
         if decl.module == crate::modules::PRELUDE && &**decl.name() == "pow" && args.len() == 2 && args.iter().all(|a| a.name.is_none()) {
             let [x, y] = [0, 1].map(|i| self.av(&args[i].value, None));
@@ -562,6 +568,38 @@ impl<'a> Checker<'a> {
         self.call_fn(f, owner, None, targs, args, want, span)
     }
 
+    /// `next(filter(f, xs))`: `map`, `filter`, `zip` and `enumerate` give lists for lists, but here they
+    /// go only as far as it is needed.
+    fn one_by_one(&mut self, a: &mut CallArg<'a>) {
+        let Av::E(Expr { kind: ExprKind::Call { callee, args }, span }) = a.value else { return };
+        let ExprKind::Name(n) = &callee.kind else { return };
+        // The arguments that are walked over; `reversed` needs the whole list.
+        let walked = match &**n {
+            "map" | "filter" => 1..args.len(),
+            "zip" => 0..args.len(),
+            "enumerate" => 0..1,
+            "reversed" => 0..0,
+            _ => return,
+        };
+        let Res::Entry(en) = self.resolve(n) else { return };
+        let ours = en.funcs.first().is_some_and(|f| self.d.func(*f).module == crate::modules::PRELUDE);
+        if !ours || args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
+            return;
+        }
+        let mut inner = vec![];
+        for (i, a) in args.iter().enumerate() {
+            let mut value = Av::E(&a.value);
+            if walked.contains(&i) && a.name.is_none() {
+                let x = self.value(&a.value, None);
+                value = Av::T(self.prelude_call("iter", vec![x], a.value.span));
+            }
+            inner.push(CallArg { name: a.name.as_ref(), value });
+        }
+        let x = self.call_fns(&en.funcs, None, &[], inner, None, *span);
+        let x = if self.is_iterator(x.ty) { x } else { self.prelude_call("iter", vec![x], *span) };
+        a.value = Av::T(x);
+    }
+
     /// `combinations(xs, 2)` is `_combinations_2(xs)`, which gives pairs: the type of a tuple contains its
     /// length. Without such a function, or if the size is not a literal, nothing changes.
     fn for_literal_size(&self, f: FnId, args: &mut Vec<CallArg<'a>>) -> FnId {
@@ -571,9 +609,6 @@ impl<'a> Checker<'a> {
             "product" => "repeat",
             _ => return f,
         };
-        if !decl.is_std {
-            return f;
-        }
         let at = args.iter().position(|a| match a.name {
             Some(n) => &*n.name == size,
             None => false,
@@ -1140,7 +1175,7 @@ impl<'a> Checker<'a> {
         if let "__enter" | "__exit" = name {
             return self.with_method(o, ty, name, args, span);
         }
-        let args = if name == "update" && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
+        let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 if !self.has_override(ty, f) {

@@ -71,15 +71,17 @@ def islice(xs, start: int, stop: int?): return islice(xs, start, stop, 1)
 def islice(xs, start: int, stop: int?, step: int):
     if start < 0 or step < 1 or (stop ?? 0) < 0:
         raise ValueError("islice() needs a start and a stop from 0 and a step from 1")
-    if stop is none or start < stop:
+    # Elements up to the start are used up even if nothing follows.
+    if stop is none or stop > 0 or start > 0:
+        end = max(start, stop) if stop is not none else -1
         var i = -1
         var next = start
         for x in xs:
             i += 1
-            if i == next:
+            if i == next and i != end:
                 yield x
                 next += step
-            if stop is not none and i + 1 >= stop:
+            if i + 1 == end:
                 break
 
 def takewhile(test, xs):
@@ -118,6 +120,12 @@ def compress(xs, selectors):
 def _add(a, b): return a + b
 
 def accumulate(iterable, func = _add):
+    if func is none:
+        yield from _totals(iterable, _add)
+    else:
+        yield from _totals(iterable, func)
+
+def _totals(iterable, func):
     rest = iter(iterable)
     for first in rest:
         var total = first
@@ -127,6 +135,12 @@ def accumulate(iterable, func = _add):
             yield total
 
 def accumulate(iterable, func = _add, *, initial):
+    if func is none:
+        yield from _totals_from(iterable, _add, initial)
+    else:
+        yield from _totals_from(iterable, func, initial)
+
+def _totals_from(iterable, func, initial):
     var total = initial
     yield total
     for x in iterable:
@@ -145,6 +159,12 @@ def _same(x): return x
 
 # Neighbouring elements with the same key, as pairs (key, [elements])
 def groupby(xs, key = _same):
+    if key is none:
+        yield from groupby(xs)
+    else:
+        yield from _groups(xs, key)
+
+def _groups(xs, key):
     rest = iter(xs)
     for first in rest:
         var last = key(first)

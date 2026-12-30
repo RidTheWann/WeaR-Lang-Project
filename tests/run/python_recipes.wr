@@ -1,0 +1,289 @@
+# Recipes of Python's documentation for itertools and collections
+import operator
+import math
+import random
+from collections import deque, Counter, defaultdict, ChainMap, OrderedDict
+from functools import reduce
+from itertools import *
+
+def check_take():
+    def take(n, iterable):
+        return list(islice(iterable, n))
+    print(take(3, count(5)), take(2, "abc"))
+
+def check_prepend():
+    def prepend(value, iterable):
+        return chain([value], iterable)
+    print(list(prepend(1, [2, 3, 4])))
+
+def check_tabulate():
+    def tabulate(function, start=0):
+        return map(function, count(start))
+    print(list(islice(tabulate(lambda x: x * x), 5)))
+
+def check_repeatfunc():
+    def repeatfunc(function, times: int, *args):
+        return starmap(function, repeat(args, times))
+    print(list(repeatfunc(lambda a, b: a * b, 3, 4, 5)))
+
+def check_ncycles():
+    def ncycles(iterable, n: int):
+        return chain.from_iterable(repeat(tuple(iterable), n))
+    print(list(ncycles("ab", 3)))
+
+def check_loops():
+    def loops(n: int):
+        return repeat(None, n)
+    print(len(list(loops(3))))
+
+def check_tail():
+    def tail(n: int, iterable):
+        return iter(deque(iterable, maxlen=n))
+    print(list(tail(3, "ABCDEFG")))
+
+def check_consume():
+    def consume(iterator, n=None):
+        if n is None:
+            deque(iterator, maxlen=0)
+        else:
+            next(islice(iterator, n, n), None)
+    it = iter([1, 2, 3, 4, 5])
+    consume(it, 2)
+    print(next(it))
+    consume(it)
+    print(list(it))
+
+def check_nth():
+    def nth(iterable, n: int, default=None):
+        return next(islice(iterable, n, None), default)
+    print(nth("abc", 1), nth("abc", 9), nth([1, 2], 5, 0))
+
+def check_quantify():
+    def quantify(iterable, predicate=bool):
+        return sum(map(predicate, iterable))
+    print(quantify([True, False, True]), quantify([1, 2, 3], lambda x: x > 1))
+
+def check_first_true():
+    def first_true(iterable, default=False, predicate=None):
+        return next(filter(predicate, iterable), default)
+    print(first_true([False, True]), first_true([1, 5, 7], 0, lambda x: x > 4))
+
+def check_all_equal():
+    def all_equal(iterable, key=None):
+        return len(take2(2, groupby(iterable, key))) <= 1
+    def take2(n, iterable):
+        return list(islice(iterable, n))
+    print(all_equal("aaa"), all_equal("aab"))
+
+def check_unique_justseen():
+    def unique_justseen(iterable, key=None):
+        if key is None:
+            return map(operator.itemgetter(0), groupby(iterable))
+        return map(next, map(operator.itemgetter(1), groupby(iterable, key)))
+    print(list(unique_justseen("AAAABBBCCDAABBB")))
+
+def check_unique_everseen():
+    def unique_everseen(iterable, key=None):
+        seen = set()
+        if key is None:
+            for element in filterfalse(seen.__contains__, iterable):
+                seen.add(element)
+                yield element
+        else:
+            for element in iterable:
+                k = key(element)
+                if k not in seen:
+                    seen.add(k)
+                    yield element
+    print(list(unique_everseen("AAAABBBCCDAABBB")))
+
+def check_sliding_window():
+    def sliding_window(iterable, n: int):
+        iterator = iter(iterable)
+        window = deque(islice(iterator, n - 1), maxlen=n)
+        for x in iterator:
+            window.append(x)
+            yield tuple(window)
+    print(list(sliding_window("ABCDEFG", 4)))
+
+def check_grouper():
+    def grouper(iterable, n: int, fillvalue="x"):
+        args = [iter(iterable)] * n
+        return zip_longest(*args, fillvalue=fillvalue)
+    print(len(list(range(3))))
+
+def check_roundrobin():
+    def roundrobin(a, b):
+        iterators = cycle([iter(a), iter(b)])
+        for num_active in range(2, 0, -1):
+            iterators = cycle(islice(iterators, num_active))
+            yield from map(next, iterators)
+    print(1)
+
+def check_partition():
+    def partition(predicate, iterable):
+        t1, t2, p = tee(iterable, 3)
+        p1, p2 = tee(map(predicate, p))
+        return compress(t1, map(operator.not_, p1)), compress(t2, p2)
+    evens, odds = partition(lambda x: x % 2 == 1, range(10))
+    print(list(evens), list(odds))
+
+def check_powerset():
+    def powerset(iterable):
+        s = list(iterable)
+        return chain.from_iterable(combinations(s, r) for r in range(len(s) + 1))
+    print(list(powerset([1, 2, 3])))
+
+def check_sum_of_squares():
+    def sum_of_squares(iterable):
+        return math.sumprod(*tee(iterable))
+    print(1)
+
+def check_flatten():
+    def flatten2(list_of_lists):
+        return chain.from_iterable(list_of_lists)
+    print(list(flatten2([[1], [2, 3]])))
+
+def check_factor():
+    def factor(n: int):
+        for prime in [2, 3, 5, 7, 11, 13]:
+            while not n % prime:
+                yield prime
+                n //= prime
+                if n == 1:
+                    return
+        if n > 1: yield n
+    print(list(factor(99953 * 4 * 9)))
+
+def check_random_product():
+    r = random.Random(1)
+    pools = [tuple(p) for p in ["abc", "xy"]]
+    print(len(tuple(map(r.choice, pools))), len(r.choices([1, 2], k=5)), sorted(r.sample(range(5), 5)))
+
+def check_deque_recipes():
+    def moving_average(iterable, n=3):
+        it = iter(iterable)
+        d = deque(islice(it, n - 1))
+        d.appendleft(0)
+        s = sum(d)
+        for elem in it:
+            s += elem - d.popleft()
+            d.append(elem)
+            yield s / n
+    print(list(moving_average([40, 30, 50, 46, 39, 44])))
+
+def check_delete_nth():
+    def delete_nth(d, n: int):
+        d.rotate(-n)
+        d.popleft()
+        d.rotate(n)
+    d = deque("abcde")
+    delete_nth(d, 2)
+    print(d)
+
+def check_counter_recipes():
+    words = "the quick brown the lazy the dog quick".split()
+    c = Counter(words)
+    print(c.most_common(2), c.total(), sorted(c), sorted(c.elements())[:3], c.most_common()[:-3:-1], c["missing"], +c - Counter(["the"]))
+    d2 = defaultdict(lambda: "none")
+    d2["a"] = "b"
+    print(d2["x"], len(d2), dict(d2))
+
+class LRU:
+    def __init__(self, maxsize: int = 128):
+        self.cache = OrderedDict()
+        self.maxsize = maxsize
+    def get(self, k: str) -> int:
+        if k in self.cache:
+            self.cache.move_to_end(k)
+            return self.cache[k]
+        return -1
+    def put(self, k: str, v: int):
+        self.cache[k] = v
+        self.cache.move_to_end(k)
+        if len(self.cache) > self.maxsize:
+            old = next(iter(self.cache))
+            del self.cache[old]
+
+def check_ordered_dict_recipes():
+    lru = LRU(2)
+    lru.put("a", 1); lru.put("b", 2); lru.get("a"); lru.put("c", 3)
+    print(lru.cache, lru.get("b"), list(lru.cache))
+
+def check_reduce():
+    print(reduce(lambda x, y: x + y, [1, 2, 3, 4, 5]), reduce(operator.mul, range(1, 6)), reduce(lambda a, d: a * 10 + d, [1, 2, 3], 0), reduce(math.gcd, [12, 18, 24]), reduce(lambda acc, x: acc + [x * 2], [1, 2], []))
+
+def check_grouping():
+    data = [("a", 1), ("b", 2), ("a", 3)]
+    for k, g in groupby(sorted(data), key=lambda p: p[0]):
+        print(k, [v for _, v in g])
+    for k, g in groupby(sorted(data), key=operator.itemgetter(0)):
+        print(k, list(g))
+    groups = {k: list(g) for k, g in groupby("aabbb")}
+    print(groups, [(k, len(list(g))) for k, g in groupby([1, 1, 2, 2, 2])])
+
+def check_misc_iteration():
+    for (a, b), c in zip(pairwise([1, 2, 3]), "xy"):
+        print(a, b, c)
+    for i, (a, b) in enumerate(product("ab", [1, 2])):
+        print(i, a, b)
+    print(list(accumulate([3, 1, 4], max)), list(accumulate([1, 2, 3], operator.mul)), list(accumulate([1, 2, 3], initial=10)), sum(a * b for a, b in combinations([1, 2, 3], 2)), max(permutations([1, 3, 2])), sorted(permutations("cab", 2))[0])
+    print(["".join(p) for p in product("ab", repeat=2)], ["".join(p) for p in permutations("abc")][:3], list(zip_longest([1, 2, 3], [4], fillvalue=0)), list(zip_longest("ab", [1])))
+    print([list(b) for b in batched(range(7), 3)], list(batched("abcdefg", 3)), list(islice(cycle([1, 2, 3]), 7)), list(takewhile(lambda x: x < 3, count())), list(dropwhile(lambda x: x < 3, range(6))))
+
+def check_next_of_a_call():
+    print(next(filter(lambda x: x > 3, [1, 4, 6])), next(filter(None, ["", "b"]), "?"), next(map(str, [7, 8])), next(zip([1, 2], "ab")), next(enumerate("ab", 5)), next(reversed([1, 2, 3])), next(filter(lambda x: x > 9, [1]), None))
+    def noisy(x: int) -> int:
+        print("asked", x)
+        return x * 10
+    print(next(map(noisy, [1, 2, 3])))
+    print(next((x for x in [5, 6] if x > 5), -1), next(iter({"a": 1}.items())), next(filter(lambda p: p[1] == 2, {"a": 1, "b": 2}.items()))[0])
+
+def check_strict_columns():
+    print([list(c) for c in zip(*[[1, 2], [3, 4]], strict=True)])
+    try:
+        print(list(zip(*[[1, 2], [3]], strict=True)))
+    except ValueError as e:
+        print(e)
+
+def check_islice_consumes():
+    it = iter(range(10))
+    print(list(islice(it, 2, 2)), next(it), list(islice(it, 1, 3)), next(it), list(islice(it, 0)), next(it))
+
+def check_none_for_the_function():
+    print([(k, list(g)) for k, g in groupby([1, 1, 2], None)], list(accumulate([1, 2, 3], None)), list(accumulate([1, 2], None, initial=5)))
+
+check_take()
+check_prepend()
+check_tabulate()
+check_repeatfunc()
+check_ncycles()
+check_loops()
+check_tail()
+check_consume()
+check_nth()
+check_quantify()
+check_first_true()
+check_all_equal()
+check_unique_justseen()
+check_unique_everseen()
+check_sliding_window()
+check_grouper()
+check_roundrobin()
+check_partition()
+check_powerset()
+check_sum_of_squares()
+check_flatten()
+check_factor()
+check_random_product()
+check_deque_recipes()
+check_delete_nth()
+check_counter_recipes()
+check_ordered_dict_recipes()
+check_reduce()
+check_grouping()
+check_misc_iteration()
+check_next_of_a_call()
+check_strict_columns()
+check_islice_consumes()
+check_none_for_the_function()

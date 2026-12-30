@@ -67,46 +67,49 @@ struct Fraction:
     # With a float the result is a float.
     def __add__(self, o):
         if o is float: return float(self) + o
-        else: return _sum(self, Fraction(o))
+        else: return _sum(self, _operand(o))
     def __radd__(self, o):
         if o is float: return o + float(self)
-        else: return _sum(Fraction(o), self)
+        else: return _sum(_operand(o), self)
     def __sub__(self, o):
         if o is float: return float(self) - o
-        else: return _sum(self, -Fraction(o))
+        else: return _sum(self, -_operand(o))
     def __rsub__(self, o):
         if o is float: return o - float(self)
-        else: return _sum(Fraction(o), -self)
+        else: return _sum(_operand(o), -self)
     def __mul__(self, o):
         if o is float: return float(self) * o
-        else: return _product(self, Fraction(o))
+        else: return _product(self, _operand(o))
     def __rmul__(self, o):
         if o is float: return o * float(self)
-        else: return _product(Fraction(o), self)
+        else: return _product(_operand(o), self)
     def __truediv__(self, o):
         if o is float: return float(self) / o
-        else: return _quotient(self, Fraction(o))
+        else: return _quotient(self, _operand(o))
     def __rtruediv__(self, o):
         if o is float: return o / float(self)
-        else: return _quotient(Fraction(o), self)
+        else: return _quotient(_operand(o), self)
     # The whole number below self / o.
     def __floordiv__(self, o):
         if o is float: return float(self) div o
-        else: return _floor_quotient(self, Fraction(o))
+        else: return _floor_quotient(self, _operand(o))
     def __rfloordiv__(self, o):
         if o is float: return o div float(self)
-        else: return _floor_quotient(Fraction(o), self)
+        else: return _floor_quotient(_operand(o), self)
     def __mod__(self, o):
         if o is float: return float(self) % o
-        else: return _remainder(self, Fraction(o))
+        else: return _remainder(self, _operand(o))
     def __rmod__(self, o):
         if o is float: return o % float(self)
-        else: return _remainder(Fraction(o), self)
+        else: return _remainder(_operand(o), self)
     # A whole exponent gives a fraction, any other exponent a float.
     def __pow__(self, o):
         if o is int: return _power(self, o)
-        else: return float(self) ** float(o)
-    def __rpow__(self, o): return float(o) ** float(self)
+        elif o is float: return float(self) ** o
+        else: return float(self) ** float(_operand(o))
+    def __rpow__(self, o):
+        if o is float: return o ** float(self)
+        else: return float(_operand(o)) ** float(self)
 
     def __neg__(self) -> Fraction: return _raw(-self.numerator, self.denominator)
     def __pos__(self) -> Fraction: return self
@@ -149,12 +152,8 @@ struct Fraction:
 
     def __lt__(self, o: Fraction) -> bool: return _compare(self, o) < 0
     def __cmp__(self, o, equality: bool) -> float:
-        if o is Fraction or o is int:
-            return float(_compare(self, Fraction(o)))
-        elif o is float:
-            return _compare_float(self, o)
-        else:
-            return -o.__cmp__(self, equality)
+        if o is float: return _compare_float(self, o)
+        else: return float(_compare(self, _operand(o)))
     def __hash__(self) -> int: return hash((self.numerator, self.denominator))
 
     def __str__(self) -> str:
@@ -163,6 +162,8 @@ struct Fraction:
     def __format__(self, spec: str) -> str: return _format(self, spec)
 
 def _raw(n: int, d: int) -> Fraction: return Fraction(n, d, true)
+# For an operand only ints and Fractions fit, not all that Fraction(x) takes.
+def _operand(x: Fraction) -> Fraction: return x
 
 # ---- whole numbers that do not overflow
 

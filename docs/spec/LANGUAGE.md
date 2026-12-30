@@ -292,7 +292,8 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   `Generator[T, None, None]` as other names of `iter[T]`. A bare `iter`, `Iterator` or `Generator` leaves the element to be
   inferred. A parameter `xs: Iterable[T]` takes everything that can be iterated, as if it had no type.
 * `iter(x)` makes an iterator over anything a `for` accepts. `next(it)` gives the next element, or raises `StopIteration` at the
-  end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error.
+  end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error,
+  but `next(filter(f, xs))`, also with `map`, `zip`, `enumerate` and `reversed`, works and goes only as far as needed.
 * `for` over an iterator goes on where it stands; a finished one gives nothing. `x in it` asks for elements until it finds `x`.
 * An error raised in the body reaches whoever asked for the element, and ends the generator.
 * A generator that is left half way frees its variables with its last reference. Its `finally` blocks and `with` files run

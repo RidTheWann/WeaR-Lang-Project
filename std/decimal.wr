@@ -100,6 +100,14 @@ var _current = Context()
 var _outer: list[Context] = []
 
 def getcontext() -> Context: return _current
+
+def _operand(x: Decimal) -> Decimal: return x
+
+# A Decimal can be compared with a float, but not with a text.
+def _comparable(x) -> Decimal:
+    if x is float: return Decimal(x)
+    else: return _operand(x)
+
 def _use(ctx: Context?) -> Context:
     c = ctx ?? _current
     if c.prec < 1:
@@ -209,7 +217,7 @@ struct Decimal:
             raise _invalid()
         return _compare(self, o) < 0
     def __cmp__(self, o, equality: bool) -> float:
-        d = Decimal(o)
+        d = _comparable(o)
         if self._special >= _QUIET or d._special >= _QUIET:
             if not equality or self._special == _SIGNALING or d._special == _SIGNALING:
                 raise _invalid()

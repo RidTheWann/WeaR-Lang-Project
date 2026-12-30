@@ -658,11 +658,19 @@ impl<'a> Checker<'a> {
     }
 
     /// `zip(*rows)`: a list with one list per column; a list of tuples gives a tuple of lists.
-    pub(super) fn zip_star(&mut self, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    pub(super) fn zip_star(&mut self, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let strict = args.iter().position(|a| a.name.is_some_and(|n| &*n.name == "strict")).map(|i| args.remove(i));
         let rows = self.pack(Self::arg_pieces(args), None, span);
         let ty = self.concrete(rows.ty);
         let TyK::List(row) = self.t.get(ty) else { return TExpr::error(span) };
-        let TyK::Tuple(ts) = self.t.get(row) else { return self.prelude_call("__columns", vec![rows], span) };
+        let TyK::Tuple(ts) = self.t.get(row) else {
+            let mut args = vec![rows];
+            if let Some(a) = strict {
+                let x = self.av(&a.value, Some(BOOL));
+                args.push(self.coerce(x, BOOL, &Why::Element));
+            }
+            return self.prelude_call("__columns", args, span);
+        };
         let (s, rows) = self.temp("rows", rows);
         let mut ss = vec![s];
         let mut outs = vec![];

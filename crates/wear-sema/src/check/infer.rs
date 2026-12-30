@@ -593,6 +593,15 @@ impl<'a> Checker<'a> {
             }
             _ => e,
         };
+        // `def __from__(n: int)` takes ints; others do not fit, as if there were no `__from__`.
+        let module = self.d.func(f).module;
+        let e = match self.d.func(f).params().first().and_then(|p| p.ty.clone()) {
+            Some(te) if self.d.func(f).def.generics.is_empty() && matches!(self.t.get(to), TyK::Nom(_, ts) if ts.is_empty()) => {
+                let want = self.lower_type_in(&te, module, &[]);
+                self.try_coerce(e, want)?
+            }
+            _ => e,
+        };
         Ok(self.call_static(f, owner, vec![e], span))
     }
 
