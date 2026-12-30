@@ -9,9 +9,10 @@
 mod advice;
 mod calls;
 mod classes;
+mod construct;
 mod data;
 mod direct;
-mod exprs;
+pub(crate) mod exprs;
 mod format;
 mod gens;
 mod infer;
@@ -131,6 +132,8 @@ pub struct Path {
 const ITEM: u32 = 1 << 31;
 const PART: u32 = 1 << 30;
 const FIXED: u32 = 1 << 29;
+/// Behind a path: the type is one that the place does not have.
+pub(super) const NOT: u32 = PART | FIXED;
 
 impl Path {
     pub fn has_item(&self) -> bool {
@@ -172,6 +175,18 @@ impl Flow {
     pub fn has_var(&self, v: VarId) -> bool {
         self.dead || self.assigned.get(v.ix() / 64).is_some_and(|w| w >> (v.ix() % 64) & 1 == 1)
     }
+    /// Everything that has a value in `o`, which was reached from here.
+    pub fn gain(&mut self, o: Flow) {
+        if o.dead {
+            // Never reached, but the generated code has to end here all the same.
+            self.assigned = vec![u64::MAX; o.assigned.len()];
+            return;
+        }
+        self.assigned.resize(self.assigned.len().max(o.assigned.len()), 0);
+        self.assigned.iter_mut().zip(&o.assigned).for_each(|(a, b)| *a |= b);
+        self.globs = o.globs;
+        self.fields = o.fields;
+    }
     pub fn join(self, o: Flow) -> Flow {
         if self.dead {
             return o;
@@ -210,13 +225,17 @@ pub struct LoopCx {
     pub span: Span,
     /// For loops with `else`: `break` sets it.
     pub flag: Option<VarId>,
+    /// The first round takes place for certain. `nexts`: what is known at every `continue`.
+    pub sure: bool,
+    pub nexts: Vec<Flow>,
 }
 
 /// State while the body of `__init__` is checked.
 pub struct InitCx {
     pub class: Ty,
     /// Uses of `self` as a whole, with the fields that had no value at that point.
-    pub escapes: Vec<(Span, Vec<u32>)>,
+    /// The name: only this method needs them.
+    pub escapes: Vec<(Span, Vec<u32>, Option<Name>)>,
     /// Fields read before they were assigned.
     pub early: Vec<(Span, u32)>,
     /// `self` was used for something else than its fields.
@@ -237,6 +256,8 @@ pub struct Ctx<'a> {
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
     pub writes: Rc<Writes>,
+    /// Names assigned once, with a number that is written in the program.
+    pub fixed: HashMap<Name, i64>,
     pub init: Option<InitCx>,
     /// Variables of the enclosing `except` blocks, for a bare `raise`.
     pub caught: Vec<VarId>,
@@ -461,6 +482,10 @@ pub struct Checker<'a> {
     /// Variables that never get a value: declared in dead code, or by a call that always raises.
     /// Nobody has to know their types.
     pub valueless: HashSet<Span>,
+    /// Globals that are assigned once, with a number that is written in the program.
+    fixed_globals: HashMap<GlobId, i64>,
+    /// Classes without a common base class that are used in the same place.
+    pub apart: Vec<(DeclId, DeclId)>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
     /// Uses of values whose type is not known yet.
@@ -544,6 +569,8 @@ impl<'a> Checker<'a> {
             changed_fields: Rc::default(),
             shadows: vec![],
             valueless: HashSet::new(),
+            fixed_globals: HashMap::new(),
+            apart: vec![],
             read_in_fns: HashSet::new(),
             put_off: vec![],
             hopeless: HashSet::new(),
@@ -735,6 +762,7 @@ impl<'a> Checker<'a> {
                 flow: Flow::default(),
                 loops: vec![],
                 next_loop: LoopCx::default(),
+                fixed: HashMap::new(),
                 promos: promos.clone(),
                 want_ret_opt: false,
                 diags: vec![],
@@ -955,7 +983,15 @@ impl<'a> Checker<'a> {
             return (params, body);
         }
         if falls {
-            if self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+            let stub = def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })));
+            if stub && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+                // `def area(self): pass` in a base class: only the methods that override it have a result.
+                let at = def.name.span;
+                let text = format!("{} returns a value only in the subclasses", self.d.func(f).name());
+                let error = self.construct_std("NotImplementedError", vec![TExpr::new(TK::Str(text.into()), STR, at)], at);
+                body.push(TStmt { kind: TS::Raise(error), span: at });
+                self.insts[id.ix()].never_returns = true;
+            } else if self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
                 self.diag(
                     Diag::error(
                         def.name.span,

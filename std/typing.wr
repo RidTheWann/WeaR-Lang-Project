@@ -11,3 +11,12 @@ type Iterator[T] = iter[T]
 type Iterable[T] = iter[T]
 type Generator[T, S, R] = iter[T]
 type FrozenSet[T] = frozenset[T]
+type Sequence[T] = list[T]
+type MutableSequence[T] = list[T]
+type Collection[T] = list[T]
+type Mapping[K, V] = dict[K, V]
+type MutableMapping[K, V] = dict[K, V]
+type AbstractSet[T] = set[T]
+type MutableSet[T] = set[T]
+
+const TYPE_CHECKING = false

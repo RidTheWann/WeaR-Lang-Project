@@ -43,6 +43,7 @@ pub enum Bi {
     IsInstance,
     /// Library: stops the program or raises the error.
     Stop(Stop),
+    HasAttr,
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
@@ -76,6 +77,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("isinstance", Bi::IsInstance),
     ("__stop_key", Bi::Stop(Stop::Key)),
     ("__stop_index", Bi::Stop(Stop::Index)),
+    (crate::reflect::HAS, Bi::HasAttr),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
     ("__astuple", Bi::DataTuple),
@@ -662,7 +664,7 @@ impl<'a> Collector<'a, '_> {
                 || self.attrs.is_assigned(&c.name.name, &f.name.name)
                 || !f.default.as_ref().is_some_and(is_literal);
             if let Some(value) = f.default.as_ref().filter(|_| class_var.is_some() || (may && self.attrs.is_shared(&c.name.name, &f.name.name))) {
-                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref() };
+                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)) };
                 shared.push((&f.name, ty, value, !self.attrs.is_assigned(&c.name.name, &f.name.name)));
                 continue;
             }
@@ -670,7 +672,7 @@ impl<'a> Collector<'a, '_> {
                 self.diags.push(dup(&f.name.name, ("field", "atribut"), f.name.span, first.span));
                 continue;
             }
-            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref(), default: f.default.as_ref(), span: f.name.span });
+            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)), default: f.default.as_ref(), span: f.name.span });
         }
         let mut consts = vec![];
         let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));
@@ -844,6 +846,38 @@ impl<'a> Collector<'a, '_> {
             for (name, span, ty) in found {
                 if !self.d.has_field(DeclId(i as u32), &name) {
                     self.d.types[i].fields.push(FieldDecl { name, ty, default: None, span });
+                }
+            }
+        }
+        // `self.reset()` in `__init__` introduces the fields that `reset` assigns.
+        for &i in &ids {
+            let d = DeclId(i as u32);
+            if self.d.types[i].kind != TypeKind::Class {
+                continue;
+            }
+            let mut seen: Vec<FnId> = vec![];
+            let mut open: Vec<(DeclId, Name)> = vec![(d, "__init__".into())];
+            while let Some((from, name)) = open.pop() {
+                let Some((owner, fs)) = self.d.find_method(from, &name).map(|(o, fs)| (o, fs.to_vec())) else { continue };
+                for f in fs {
+                    if seen.contains(&f) || self.d.fns[f.ix()].is_std {
+                        continue;
+                    }
+                    seen.push(f);
+                    let def = self.d.fns[f.ix()].def;
+                    let mut found = vec![];
+                    if &*name != "__init__" {
+                        scan::init_fields(&def.body, &mut found);
+                    }
+                    for (name, span, ty) in found {
+                        if !self.d.has_field(owner, &name) && self.d.find_method(owner, &setter_name(&name)).is_none() {
+                            self.d.types[owner.0 as usize].fields.push(FieldDecl { name, ty, default: None, span });
+                        }
+                    }
+                    let mut calls = vec![];
+                    scan::self_calls(&def.body, &mut calls);
+                    let base = self.d.ty(owner).base_decl;
+                    open.extend(calls.into_iter().filter_map(|(n, above)| Some((if above { base? } else { d }, n))));
                 }
             }
         }

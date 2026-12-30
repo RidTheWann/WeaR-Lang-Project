@@ -41,7 +41,7 @@ fn st(kind: TS, span: Span) -> TStmt {
 impl<'a> Checker<'a> {
     // -------------------------------------------------------------- blocks
 
-    fn at_module_top(&self) -> bool {
+    pub(super) fn at_module_top(&self) -> bool {
         let c = self.cxr();
         c.env.frames.len() == 1
             && c.env.frames[0].scopes.len() == 2
@@ -254,6 +254,9 @@ impl<'a> Checker<'a> {
                     return vec![];
                 };
                 if !is_break {
+                    if l.sure {
+                        l.nexts.push(here);
+                    }
                     return vec![st(TS::Continue, span)];
                 }
                 l.breaks.push(here);
@@ -304,11 +307,18 @@ impl<'a> Checker<'a> {
                         StmtKind::Extend(_) => ("`extend` blocks are", "blok `extend` hanya"),
                         _ => ("type names are", "nama tipe hanya"),
                     };
-                    self.err(
+                    let d = Diag::error(
                         span,
                         format!("{en} only possible at the top level of a file"),
                         format!("{id} bisa ditulis di tingkat atas berkas"),
                     );
+                    self.diag(match &s.kind {
+                        StmtKind::Class(_) => d.help(
+                            "this one uses variables of the function, or its name exists already: move it out and pass the values to `__init__`",
+                            "kelas ini memakai variabel fungsi, atau namanya sudah ada: pindahkan ke luar dan berikan nilainya ke `__init__`",
+                        ),
+                        _ => d,
+                    });
                 }
                 vec![]
             }
@@ -890,6 +900,7 @@ impl<'a> Checker<'a> {
             if !matches!(t.kind, ExprKind::Tuple(_) | ExprKind::List(_)) {
                 let d = self.dest(t);
                 let want = self.dest_type(&d);
+                self.note_fixed(t, value);
                 let x = self.value(value, want);
                 return self.store(d, x, span);
             }
@@ -1189,7 +1200,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if let Res::Later(at) = self.resolve(n) {
-                self.unassigned(n, target.span, Some(at));
+                self.unassigned(n, target.span, Some(at), None);
                 self.value(value, None);
                 return vec![];
             }
@@ -1546,9 +1557,11 @@ impl<'a> Checker<'a> {
             self.cx().want_ret_opt = true;
             return vec![];
         }
+        // Before the first `return` the type is a guess from an earlier pass.
+        let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
-            Err(x) if self.widen(x.ty, ret.ty, &Why::Return(name.clone()), x.span) => vec![],
+            Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],
             Err(x) => {
                 match ret.first.filter(|_| ret.inferred) {
                     Some(first) => {

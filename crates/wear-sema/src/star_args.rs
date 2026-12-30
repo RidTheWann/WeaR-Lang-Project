@@ -1,0 +1,135 @@
+//! `def f(*args)`: `args` is a tuple, as in Python. Inside the compiler the values come as a list,
+//! and most functions only go through them. Where the difference shows, `args = tuple(__args)`
+//! is put in front of the body.
+
+use crate::scan::{self, Name};
+use std::rc::Rc;
+use wear_syntax::ast::*;
+use wear_syntax::source::Span;
+
+pub fn block(b: &mut Block) {
+    for s in b {
+        match &mut s.kind {
+            StmtKind::Func(f) => function(f),
+            StmtKind::Class(c) if c.methods.iter().any(|m| has_star(m)) => Rc::make_mut(c).methods.iter_mut().for_each(function),
+            StmtKind::Enum(c) if c.methods.iter().any(|m| has_star(m)) => Rc::make_mut(c).methods.iter_mut().for_each(function),
+            _ => {}
+        }
+        crate::decorate::blocks_mut(s, &mut block);
+    }
+}
+
+fn has_star(f: &FuncDef) -> bool {
+    f.params.iter().any(|p| p.star) || f.body.iter().any(inner)
+}
+
+fn inner(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Func(f) => has_star(f),
+        _ => scan::child_blocks(s).into_iter().flatten().any(inner),
+    }
+}
+
+fn function(f: &mut Rc<FuncDef>) {
+    if !has_star(f) {
+        return;
+    }
+    let f = Rc::make_mut(f);
+    if let Some(p) = f.params.iter_mut().find(|p| p.star) {
+        let (n, span) = (p.name.name.clone(), p.name.span);
+        if shows(&f.body, &n) {
+            let hidden: Name = format!("__{n}").into();
+            let name = |n: &str| expr(ExprKind::Name(n.into()), span);
+            let value = expr(ExprKind::Call { callee: name("tuple").into(), args: vec![Arg { name: None, value: name(&hidden) }] }, span);
+            f.body.insert(0, Stmt { kind: StmtKind::Assign { targets: vec![name(&n)], value }, span });
+            p.name.name = hidden;
+        }
+    }
+    block(&mut f.body);
+}
+
+fn expr(kind: ExprKind, span: Span) -> Expr {
+    Expr { kind, span }
+}
+
+/// The program can see that `name` is a list. False also if it uses it as one.
+fn shows(b: &Block, name: &Name) -> bool {
+    let mut u = Uses { name, seen: false, list: false };
+    u.block(b);
+    u.seen && !u.list
+}
+
+struct Uses<'a> {
+    name: &'a Name,
+    seen: bool,
+    list: bool,
+}
+
+impl Uses<'_> {
+    fn is(&self, e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::Name(n) if n == self.name)
+    }
+
+    fn block(&mut self, b: &Block) {
+        for s in b {
+            match &s.kind {
+                StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| self.target(t)),
+                StmtKind::AugAssign { target, .. } | StmtKind::Del(target) => self.target(target),
+                StmtKind::For { iter, .. } if self.is(iter) => {}
+                StmtKind::Func(f) => self.block(&f.body),
+                _ => {}
+            }
+            let over = matches!(&s.kind, StmtKind::For { iter, .. } if self.is(iter));
+            if !over {
+                scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e));
+            }
+            scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+        }
+    }
+
+    fn target(&mut self, t: &Expr) {
+        self.list |= match &t.kind {
+            ExprKind::Index { obj, .. } | ExprKind::Slice { obj, .. } => self.is(obj),
+            _ => self.is(t),
+        };
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Name(n) if n == self.name => self.seen = true,
+            ExprKind::Attr { obj, name, .. } if self.is(obj) => self.list |= !matches!(&*name.name, "index" | "count"),
+            ExprKind::Index { obj, index } if self.is(obj) => self.expr(index),
+            ExprKind::Star(x) | ExprKind::Not(x) if self.is(x) => {}
+            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(f) if QUIET.contains(&&**f)) => {
+                for a in args {
+                    if !self.is(&a.value) {
+                        self.expr(&a.value);
+                    }
+                }
+            }
+            ExprKind::ListComp { elt: a, clauses } | ExprKind::SetComp { elt: a, clauses } | ExprKind::GenExp { elt: a, clauses } => {
+                self.clauses(clauses);
+                self.expr(a);
+            }
+            ExprKind::DictComp { key, value, clauses } => {
+                self.clauses(clauses);
+                self.expr(key);
+                self.expr(value);
+            }
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => self.block(b),
+            _ => scan::each_child(e, &mut |c| self.expr(c)),
+        }
+    }
+
+    fn clauses(&mut self, clauses: &[CompClause]) {
+        for c in clauses {
+            match c {
+                CompClause::For { iter, .. } if self.is(iter) => {}
+                CompClause::For { iter: e, .. } | CompClause::If(e) => self.expr(e),
+            }
+        }
+    }
+}
+
+/// Functions that only read the elements.
+const QUIET: &[&str] = &["len", "sum", "min", "max", "sorted", "list", "tuple", "set", "any", "all", "enumerate", "zip", "map", "filter", "reversed", "iter"];

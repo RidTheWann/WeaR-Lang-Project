@@ -2,10 +2,11 @@
 //!
 //! Every function is compiled for the types it is called with, and types of variables and results
 //! are found out. So an annotation that WeaR has no type for (`Any`, `int | str`, `Iterable[T]`, a
-//! `TypeVar` of the function) is only a comment, and is removed here. The others are written in
+//! `TypeVar` of the function) is only a comment, and is removed here. A union of classes stays, for
+//! `unite` gives them a common base class. The others are written in
 //! WeaR's way: `Union[int, float]` is `float`, `Row = dict[str, int]` is a `type`.
 
-use crate::decorate::{blocks_mut, rewrite};
+use crate::decorate::{blocks_mut, rewrite, OPEN};
 use crate::modules::{ModId, Parsed};
 use crate::scan::Name;
 use std::collections::{HashMap, HashSet};
@@ -54,6 +55,7 @@ pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is
     if is_std && t.names.is_empty() {
         return;
     }
+    t.find_joinable(body);
     t.definitions(body);
     t.protocols(body, mods, imports);
     t.block(body, &[], true);
@@ -86,6 +88,8 @@ struct Typing {
     open: HashSet<Name>,
     /// Protocols that a parameter accepts by their methods.
     loose: HashSet<Name>,
+    /// Classes that can get a common base class, see `unite`, and aliases of their unions.
+    joinable: HashSet<Name>,
     /// `UserId = NewType("UserId", int)` and `cast`: calls that give their last argument back.
     wrappers: HashSet<String>,
 }
@@ -129,6 +133,10 @@ fn optional(t: TypeExpr) -> TypeExpr {
 fn is(t: &TypeExpr, name: &str) -> bool {
     let same = |n: &str| n == name || matches!((n, name), ("bulat", "int") | ("desimal", "float"));
     matches!(&t.kind, TypeExprKind::Name { path, args } if args.is_empty() && path.len() == 1 && same(&path[0].name))
+}
+
+fn is_union(t: &TypeExpr) -> bool {
+    matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "Union")
 }
 
 /// The type that an expression describes, as in `Row = dict[str, int]`.
@@ -272,6 +280,10 @@ impl Typing {
         for s in out {
             if let StmtKind::TypeAlias { name, generics, ty } = s.kind {
                 match self.normal(ty, false) {
+                    Some(ty) if is_union(&ty) => {
+                        self.joinable.insert(name.name.clone());
+                        body.push(Stmt { kind: StmtKind::TypeAlias { name, generics, ty }, span: s.span });
+                    }
                     Some(ty) => body.push(Stmt { kind: StmtKind::TypeAlias { name, generics, ty }, span: s.span }),
                     None => {
                         self.open.insert(name.name);
@@ -321,7 +333,12 @@ impl Typing {
                     Some("Type") => return self.class(args, param, span),
                     Some("Text" | "AnyStr" | "LiteralString") => return Some(named("str", vec![], span)),
                     Some("Optional") if count == 1 => return Some(optional(all(args)?.remove(0))),
-                    Some("Union") if count > 0 => return self.union(args, param),
+                    Some("Union") if count > 0 => {
+                        if self.joins(&args) {
+                            return Some(named("Union", args, span));
+                        }
+                        return self.union(args, param);
+                    }
                     Some(a) if ABILITIES.contains(&a) => {
                         let of = match a {
                             _ if param => return None,
@@ -361,6 +378,32 @@ impl Typing {
             return None;
         }
         Some(named("__Class", vec![self.normal(args.remove(0), param)?], span))
+    }
+
+    /// `Num | Add`: both can get the same base class.
+    fn joins(&self, parts: &[TypeExpr]) -> bool {
+        let ok = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() && self.joinable.contains(&path[0].name));
+        parts.iter().filter(|t| !is(t, "none")).count() > 1 && parts.iter().all(|t| is(t, "none") || ok(t))
+    }
+
+    fn find_joinable(&mut self, body: &Block) {
+        let classes: HashMap<&Name, &ClassDef> =
+            body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some((&c.name.name, &**c)) } else { None }).collect();
+        let free = |c: &ClassDef| {
+            let mut c = c;
+            for _ in 0..50 {
+                match &c.base {
+                    None => return c.generics.is_empty() && !c.is_struct && !c.protocol,
+                    Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) if path.len() == 1 && args.is_empty() => match classes.get(&path[0].name) {
+                        Some(b) => c = b,
+                        None => return false,
+                    },
+                    Some(_) => return false,
+                }
+            }
+            false
+        };
+        self.joinable = classes.values().filter(|c| c.generics.is_empty() && free(c)).map(|c| c.name.name.clone()).collect();
     }
 
     fn union(&self, parts: Vec<TypeExpr>, param: bool) -> Option<TypeExpr> {
@@ -430,7 +473,11 @@ impl Typing {
                     let inner: Vec<Ident> = bound.iter().chain(&c.generics).cloned().collect();
                     self.within(&inner, |t| {
                         for f in &mut c.fields {
-                            t.annotation(&mut f.ty, false, f.default.is_none());
+                            let had = f.ty.is_some();
+                            t.annotation(&mut f.ty, false, false);
+                            if had && f.ty.is_none() {
+                                f.ty = Some(named(OPEN, vec![], f.name.span));
+                            }
                         }
                         c.consts.iter_mut().for_each(|x| t.annotation(&mut x.1, false, false));
                         t.methods(&mut c.methods, &inner);

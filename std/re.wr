@@ -661,7 +661,11 @@ class Pattern:
             return self.replace(s, replacement, count)
         else:
             return self.replace_with(s, replacement, count)
-    def findall(self, s: str) -> list[str]: return self.find_all(s)
+    # With several groups the compiler makes a list of tuples of it, if it can see the pattern.
+    def findall(self, s: str) -> list[str]:
+        if self._groups > 2:
+            raise ValueError("findall: the pattern has several groups; write [(m[1], m[2]) for m in p.finditer(s)]")
+        return self.find_all(s)
     def finditer(self, s: str) -> list[Match]: return self.matches(s)
 
     # Pieces between the matches, at most `maxsplit` splits (0: no limit). Text of groups is not included.
@@ -773,7 +777,7 @@ def split(pattern: str, s: str, maxsplit: int = 0, flags: Flags = Flags("")) -> 
     return _get(pattern, flags).split(s, maxsplit)
 
 # The names of Python's re module.
-alias findall = find_all
+def findall(pattern: str, s: str, flags: Flags = Flags("")) -> list[str]: return _get(pattern, flags).findall(s)
 alias finditer = matches
 
 # Puts a backslash before every character with a special meaning.

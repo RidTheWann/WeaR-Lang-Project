@@ -269,6 +269,33 @@ impl<'a> Checker<'a> {
                 return builtin(f, vec![a, n], ty, span);
             }
         }
+        let is_tuple = |k: &TyK| matches!(k, TyK::Tuple(_));
+        if let (BinOp::Add, TyK::Tuple(_), TyK::Tuple(_)) = (op, &ka, &kb) {
+            let (mut setup, mut parts) = self.tuple_parts(a);
+            let (more, rest) = self.tuple_parts(b);
+            setup.extend(more);
+            parts.extend(rest);
+            let ty = self.t.tuple(parts.iter().map(|p| p.ty).collect());
+            return block(setup, TExpr::new(TK::TupleLit(parts), ty, span));
+        }
+        if let (BinOp::Mul, TyK::Tuple(ts), TK::Int(n)) = (op, &ka, &b.kind) {
+            if (1..=1000).contains(n) && ts.len() as i128 * *n <= 1000 {
+                let n = *n as usize;
+                let (setup, parts) = self.tuple_fields(a);
+                let parts: Vec<TExpr> = std::iter::repeat_n(parts, n).flatten().collect();
+                let ty = self.t.tuple(parts.iter().map(|p| p.ty).collect());
+                return block(setup, TExpr::new(TK::TupleLit(parts), ty, span));
+            }
+        }
+        if let (BinOp::Mul, TyK::Tuple(_), TyK::Int(_)) = (op, &ka, &kb) {
+            let all = self.prelude_call("tuple", vec![a], span);
+            return self.binary(op, all, b, span);
+        }
+        // `(first,) + rest` where the length of `rest` is not known
+        if op == BinOp::Add && is_tuple(&ka) && self.from_hook(b.ty).is_some() {
+            let a = self.coerce(a, b.ty, &Why::Value);
+            return self.binary(op, a, b, span);
+        }
         if let (BinOp::Add, TyK::List(_), TyK::List(_)) = (op, &ka, &kb) {
             if self.t.unify(a.ty, b.ty) {
                 let ty = a.ty;
@@ -808,7 +835,7 @@ impl<'a> Checker<'a> {
                 return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
             }
         }
-        let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || self.is_class(c));
+        let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || inner.is_some_and(|t| self.is_class(t)));
         let (Some(c), true) = (common, reference) else {
             self.diag(
                 Diag::error(

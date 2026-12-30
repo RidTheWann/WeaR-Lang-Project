@@ -147,6 +147,7 @@ impl<'a> Checker<'a> {
                         _ => self.av(&v, hint),
                     };
                     let x = self.require_value(x);
+                    let x = self.plain_tuple(x);
                     match self.kind(x.ty) {
                         TyK::Tuple(_) => {
                             let (ss, fields) = self.tuple_parts(x);
@@ -199,7 +200,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The fields of a tuple, with what must run before they are read.
-    fn tuple_parts(&mut self, x: TExpr) -> (TBlock, Vec<TExpr>) {
+    pub(super) fn tuple_parts(&mut self, x: TExpr) -> (TBlock, Vec<TExpr>) {
         let span = x.span;
         let TyK::Tuple(ts) = self.kind(x.ty) else { return (vec![], vec![]) };
         if let TK::TupleLit(parts) = x.kind {
@@ -208,6 +209,14 @@ impl<'a> Checker<'a> {
         let (ss, r) = if x.is_simple() { (vec![], x) } else { self.hoist(x, "t") };
         let field = |(i, t): (usize, &Ty)| TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), *t, span);
         (ss, ts.iter().enumerate().map(field).collect())
+    }
+
+    /// The same when a field may be read twice or not at all.
+    pub(super) fn tuple_fields(&mut self, x: TExpr) -> (TBlock, Vec<TExpr>) {
+        let (mut ss, r) = if x.is_simple() { (vec![], x) } else { self.hoist(x, "t") };
+        let (more, parts) = self.tuple_parts(r);
+        ss.extend(more);
+        (ss, parts)
     }
 
     /// The list `[a, *b, c]`; `want` is the type of its elements.
@@ -330,6 +339,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let v = self.value(e, None);
+            let v = self.plain_tuple(v);
             match self.kind(v.ty) {
                 TyK::Tuple(_) => {
                     if v.is_simple() || matches!(v.kind, TK::TupleLit(_)) {
@@ -484,6 +494,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let x = self.value(e, None);
+            let x = self.plain_tuple(x);
             match self.kind(x.ty) {
                 TyK::Error => ok = false,
                 TyK::Tuple(_) => {

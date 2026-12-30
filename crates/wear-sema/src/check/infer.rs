@@ -2,6 +2,7 @@
 //! (`==`, `<`, hashing, conversion to text) a type must support.
 
 use super::*;
+use super::exprs::{block, is_none, unwrap};
 use wear_ir::{FloatKind, IntKind};
 use wear_syntax::ast::{Ident, TypeExpr, TypeExprKind};
 
@@ -287,7 +288,10 @@ impl<'a> Checker<'a> {
             }
         }
         let shown = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-        let mut d = Diag::error(te.span, format!("unknown type `{shown}`"), format!("tipe `{shown}` tidak dikenal"));
+        let mut d = match &*path[path.len() - 1].name {
+            "Union" => Diag::error(te.span, "union types do not exist", "tipe gabungan tidak ada"),
+            _ => Diag::error(te.span, format!("unknown type `{shown}`"), format!("tipe `{shown}` tidak dikenal")),
+        };
         let mut names: Vec<Name> = self
             .d
             .visible_names(m)
@@ -300,7 +304,10 @@ impl<'a> Checker<'a> {
         let help = match &*path[path.len() - 1].name {
             "Callable" => Some(("write the types of the parameters and of the result: `fn(int) -> str` or `Callable[[int], str]`", "tulis tipe parameter dan hasilnya: `fn(int) -> str` atau `Callable[[int], str]`")),
             "Any" | "object" => Some(("every value has one type here: leave the annotation out, or define an enum with one variant per type", "setiap nilai punya satu tipe di sini: hapus anotasinya, atau buat enum dengan satu varian per tipe")),
-            "Union" => Some(("define an enum with one variant per type; `T?` is a `T` or none", "buat enum dengan satu varian per tipe; `T?` berarti `T` atau kosong")),
+            "Union" => Some((
+                "give the classes a common base class and write its name: `class Shape: pass`, `class Circle(Shape): ...`",
+                "beri kelas-kelas itu kelas dasar bersama dan tulis namanya: `kelas Bentuk: lewati`, `kelas Lingkaran(Bentuk): ...`",
+            )),
             _ => None,
         };
         if let Some((en, id)) = help {
@@ -368,10 +375,29 @@ impl<'a> Checker<'a> {
 
     // --------------------------------------------------------- conversions
 
+    fn note_apart(&mut self, a: Ty, b: Ty) {
+        let class = |s: &Self, t: Ty| {
+            let t = match s.t.get(t) {
+                TyK::Optional(t) => t,
+                _ => t,
+            };
+            match s.t.get(t) {
+                TyK::Nom(d, _) => Some(d),
+                _ => None,
+            }
+        };
+        if let (Some(a), Some(b)) = (class(self, a), class(self, b)) {
+            if a != b && !self.apart.contains(&(a, b)) {
+                self.apart.push((a, b));
+            }
+        }
+    }
+
     pub(super) fn mismatch(&mut self, span: Span, from: Ty, to: Ty, why: &Why) {
         if self.t.has_error(from) || self.t.has_error(to) {
             return;
         }
+        self.note_apart(from, to);
         let (f, t) = (self.show(from), self.show(to));
         let mut d = match why {
             Why::Value => Diag::error(span, format!("expected `{t}`, found `{f}`"), format!("seharusnya `{t}`, ditemukan `{f}`")),
@@ -411,10 +437,14 @@ impl<'a> Checker<'a> {
         let related = number(&fk) && number(&tk) || matches!(fk, TyK::NoneT | TyK::Optional(_));
         d = match (&fk, &tk) {
             _ if !related && self.class_of_field(to).is_some() => {
-                let c = self.class_of_field(to).unwrap_or_default();
+                let (c, field, with) = self.class_of_field(to).unwrap_or_default();
+                let how = match with.contains('T') && with != "T" {
+                    true => format!("self.{field}: {with} = ..."),
+                    false => format!("def __init__(self, {field}: T):"),
+                };
                 d.help(
-                    format!("a field of `{c}` has one type, which its first use fixed; write `class {c}[T]:` to use `{c}` with several types"),
-                    format!("atribut `{c}` hanya punya satu tipe, yang ditentukan pemakaian pertamanya; tulis `class {c}[T]:` agar `{c}` bisa dipakai dengan beberapa tipe"),
+                    format!("a field of `{c}` has one type, which its first use fixed; to use `{c}` with several types write `class {c}[T]:` and `{how}`"),
+                    format!("atribut `{c}` hanya punya satu tipe, yang ditentukan pemakaian pertamanya; agar `{c}` bisa dipakai dengan beberapa tipe tulis `class {c}[T]:` dan `{how}`"),
                 )
             }
             (TyK::Optional(x), _) if self.t.shallow(*x) == self.t.shallow(to) => d.help(
@@ -453,14 +483,16 @@ impl<'a> Checker<'a> {
         self.diag(d);
     }
 
-    /// The class whose method is checked, if `t` is (part of) the inferred type of one of its fields.
-    fn class_of_field(&self, t: Ty) -> Option<String> {
+    /// The class whose method is checked, if `t` is (part of) the inferred type of one of its fields,
+    /// with the field and its type, in which `T` stands for `t`.
+    fn class_of_field(&mut self, t: Ty) -> Option<(String, Name, String)> {
         let root = self.t.root(t)?;
         let me = self.insts[self.cxr().inst.ix()].self_ty?;
-        let TyK::Nom(d, args) = self.t.kind_ref(me) else { return None };
+        let TyK::Nom(d, args) = self.t.get(me) else { return None };
         let fields = self.noms[d.0 as usize].iter().flat_map(|n| &n.fields);
-        let found = args.is_empty() && fields.into_iter().any(|f| self.t.mentions(f.1, root));
-        found.then(|| self.d.ty(*d).name.to_string())
+        let (name, ty) = fields.into_iter().find(|f| args.is_empty() && self.t.mentions(f.1, root))?.clone();
+        let (part, whole) = (self.show(t), self.show(ty));
+        Some((self.d.ty(d).name.to_string(), name, whole.replacen(&part, "T", 1)))
     }
 
     /// Lossless conversion between int kinds.
@@ -669,7 +701,23 @@ impl<'a> Checker<'a> {
                     }
                     return Err(e);
                 }
-                if self.t.unify(*a, *b) { Ok(e) } else { Err(e) }
+                if self.t.unify(*a, *b) {
+                    return Ok(e);
+                }
+                let (a, b) = (*a, *b);
+                if !matches!((self.t.get(a), self.t.get(b)), (TyK::Int(_), TyK::Int(_) | TyK::Float(_))) {
+                    return Err(e);
+                }
+                // An `int?` as a `float?`
+                let (st, r) = self.temp("o", e);
+                match self.try_coerce(unwrap(r.clone(), a, false), b) {
+                    Ok(x) => {
+                        let none = TExpr::new(TK::None, to, span).boxed();
+                        let some = TExpr::new(TK::Some(x.boxed()), to, span).boxed();
+                        Ok(block(vec![st], TExpr::new(TK::Cond(is_none(r).boxed(), none, some), to, span)))
+                    }
+                    Err(_) => Err(TExpr { kind: TK::Error, ty: self.t.optional(a), span }),
+                }
             }
             (TyK::Var(_), TyK::Optional(_)) if !self.t.open_lit(sfrom) => {
                 if self.t.unify(e.ty, to) { Ok(e) } else { Err(e) }
@@ -855,6 +903,7 @@ impl<'a> Checker<'a> {
                     }
                     at = self.base_type(c);
                 }
+                self.note_apart(sa, sb);
                 None
             }
             (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_class(*r) && self.is_class(*q) => {
@@ -872,6 +921,15 @@ impl<'a> Checker<'a> {
                     out.push(self.join_types(*p, *q)?);
                 }
                 Some(self.t.tuple(out))
+            }
+            // `[(1,), (1, 2)]` holds tuples of any length.
+            (TyK::Tuple(x), TyK::Tuple(y)) => {
+                let mut all = x[0];
+                for t in x[1..].iter().chain(y.iter()) {
+                    all = self.join_types(all, *t)?;
+                }
+                let any = self.d.scopes[0].get("__Tuple").and_then(|e| e.ty)?;
+                Some(self.t.mk(TyK::Nom(any, vec![all].into())))
             }
             _ => self.t.unify(a, b).then_some(a),
         }
@@ -1019,8 +1077,8 @@ impl<'a> Checker<'a> {
                         TyK::Nom(..) => d.help("define `__lt__(self, other) -> bool`", "definisikan `__lt__(self, other) -> bool`"),
                         TyK::Set(_) => d.help("use `a.issubset(b)`", "pakai `a.issubset(b)`"),
                         TyK::Optional(_) => d.help(
-                            "test for `none` first, or use `x ?? default`",
-                            "uji `none` (`kosong`) dulu, atau pakai `x ?? bawaan`",
+                            "test for `none` first, or use `x ?? default` or `x!`",
+                            "uji `none` (`kosong`) dulu, atau pakai `x ?? bawaan` atau `x!`",
                         ),
                         _ => d,
                     }
