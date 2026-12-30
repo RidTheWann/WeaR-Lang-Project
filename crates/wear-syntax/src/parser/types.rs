@@ -130,11 +130,39 @@ impl Parser<'_> {
             self.bump();
         }
         let mut args = vec![];
+        if &*path[path.len() - 1].name == "Callable" && self.here(Op::LBracket) {
+            return self.callable(path, start);
+        }
         if self.here(Op::LBracket) && !self.ahead(1).is(Op::RBracket) {
             self.mark(self.pos, mark::POSTFIX);
             args = self.ty_list("`,` or ", "`,` atau ")?;
         }
         Ok(TypeExpr { kind: TypeExprKind::Name { path, args }, span: self.span_from(start) })
+    }
+
+    /// Python's `Callable[[A, B], R]` is `fn(A, B) -> R`. `Callable[..., R]` says nothing about the
+    /// parameters: only decorators can have it.
+    fn callable(&mut self, path: Vec<Ident>, start: usize) -> P<TypeExpr> {
+        self.mark(self.pos, mark::POSTFIX);
+        let b = self.open()?;
+        let params = if self.at(Op::LBracket) {
+            Some(self.ty_list("`,` or ", "`,` atau ")?)
+        } else if self.eat(Op::Ellipsis) {
+            None
+        } else {
+            return self.expected("the parameter types in brackets: `Callable[[int], str]`", "tipe parameter dalam kurung siku: `Callable[[int], str]`");
+        };
+        if !self.more(b.0) {
+            return self.expected("`,` and the result type", "`,` dan tipe hasil");
+        }
+        let ret = self.ty()?;
+        self.more(b.0);
+        self.close(b, "", "")?;
+        let kind = match params {
+            Some(params) => TypeExprKind::Func { params, ret: Some(Box::new(ret)) },
+            None => TypeExprKind::Name { path, args: vec![] },
+        };
+        Ok(TypeExpr { kind, span: self.span_from(start) })
     }
 
     /// `"Node"`: Python quotes names that are defined later. The quotes change nothing here.

@@ -481,7 +481,7 @@ pub fn builtin_flags(b: Builtin) -> u8 {
         StrLen | StrConcat | StrEq | StrCmp | StrSlice | StrFind | StrRFind | StrReplace | StrSplitWs | StrUpper
         | StrLower | StrStrip | StrStartsWith | StrEndsWith | StrRepeat | StrOffEnd | StrOffNext | StrOffChar
         | StrParseInt | StrParseFloat | IntToStr | FloatToStr | FloatToFixed | BoolToStr | RefEq | ClassName | HashInt
-        | HashFloat | HashStr | HashCombine | Sqrt | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh | Cosh
+        | HashFloat | HashStr | HashRef | HashCombine | Sqrt | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh | Cosh
         | Tanh | Exp | Log | Log2 | Log10 | Pow | Floor | Ceil | Trunc | RoundEven | Abs | Args => 0,
         StrIndex | StrSplit | StrOrd | StrChr => P,
         StrJoin | ListLen | ListSlice | ListConcat | ListRepeat | ListCopy | DictLen | DictGet | DictHas | DictCopy

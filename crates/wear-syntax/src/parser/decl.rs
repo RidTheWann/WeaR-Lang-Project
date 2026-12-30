@@ -423,12 +423,12 @@ impl Parser<'_> {
     #[allow(clippy::type_complexity)]
     fn class_header(&mut self, is_struct: bool, what: (&str, &str)) -> P<(Ident, Vec<Ident>, Option<TypeExpr>)> {
         let name = self.decl_name(what.0, what.1)?;
-        let generics = self.generics()?;
-        let mut base = None;
+        let mut generics = self.generics()?;
+        let mut base: Option<TypeExpr> = None;
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
             let b = self.open()?;
-            if self.pair(b.0) != Some(self.pos) {
+            while self.pair(b.0) != Some(self.pos) {
                 if self.tok().word().is_some() && self.ahead(1).is(Op::Colon) {
                     self.error(self.span(), "fields are defined in the body", "field didefinisikan di dalam tubuhnya");
                     let field = self.word_text(self.pos);
@@ -439,17 +439,57 @@ impl Parser<'_> {
                     self.pos = self.pair(b.0).map_or(self.pos, |c| c + 1);
                     return Err(Reported);
                 }
+                if self.tok().word().is_some_and(|w| &**w == "metaclass") && self.ahead(1).is(Op::Eq) {
+                    // `metaclass=ABCMeta` says nothing that `@abstractmethod` does not say.
+                    self.bump();
+                    self.bump();
+                    self.ty()?;
+                    if !self.more(b.0) {
+                        break;
+                    }
+                    continue;
+                }
                 let ty = self.ty()?;
+                if let TypeExprKind::Name { path, args } = &ty.kind {
+                    // Python's way to say what needs no word here.
+                    let vars = args.iter().map(|a| match &a.kind {
+                        TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() => Some(path[0].clone()),
+                        _ => None,
+                    });
+                    let skip = match &*path[path.len() - 1].name {
+                        "object" | "ABC" => args.is_empty(),
+                        "Generic" | "Protocol" => match vars.collect::<Option<Vec<_>>>() {
+                            Some(v) => {
+                                generics.extend(v);
+                                true
+                            }
+                            None => false,
+                        },
+                        _ => false,
+                    };
+                    if skip {
+                        if !self.more(b.0) {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 if is_struct {
                     self.error(ty.span, "a struct cannot inherit", "struct tidak bisa mewarisi");
                     self.help("use `class` for inheritance, or put the other struct into a field", "pakai `class` (`kelas`) untuk pewarisan, atau simpan struct lain sebagai field");
                 }
-                if self.at(Op::Comma) && self.pair(b.0) != Some(self.pos + 1) {
-                    self.error(self.span(), "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
+                if base.is_some() {
+                    self.error(ty.span, "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
+                    self.help(
+                        "keep an object of the other class in a field and call its methods",
+                        "simpan objek kelas lainnya di sebuah atribut dan panggil metodenya",
+                    );
                     return Err(Reported);
                 }
-                self.more(b.0);
                 base = Some(ty);
+                if !self.more(b.0) {
+                    break;
+                }
             }
             self.close(b, "", "")?;
         } else if self.tok().word().is_some_and(|w| matches!(&**w, "extends" | "implements")) && !self.broke() {

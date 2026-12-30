@@ -1,6 +1,6 @@
 //! Loading of source files: imports, search paths, cycles, the embedded standard library.
 
-use crate::{Loader, Options};
+use crate::{decorate, Loader, Options};
 use std::collections::HashMap;
 use wear_syntax::ast::{Import, Module, StmtKind};
 use wear_syntax::diag::Diag;
@@ -15,9 +15,11 @@ pub const PRELUDE: ModId = ModId(0);
 
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
+    ("abc", include_str!("../../../std/abc.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
     ("csv", include_str!("../../../std/csv.wr")),
+    ("dataclasses", include_str!("../../../std/dataclasses.wr")),
     ("datetime", include_str!("../../../std/datetime.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
@@ -125,7 +127,7 @@ impl ModuleLoader<'_> {
         let options = ParseOptions {
             dialect: if is_std { None } else { self.options.dialect.clone() },
         };
-        let (ast, diags) = parse_module(self.map, file, &options);
+        let (mut ast, diags) = parse_module(self.map, file, &options);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
         self.diags.extend(diags);
         for s in &ast.body {
@@ -139,6 +141,9 @@ impl ModuleLoader<'_> {
             }
         }
         self.stack.pop();
+        if !is_std && self.map.file(file).text.contains('@') {
+            decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
+        }
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
         self.out.mods.push(Parsed { ast, name, is_std });

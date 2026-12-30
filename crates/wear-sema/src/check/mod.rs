@@ -17,6 +17,7 @@ mod ops;
 mod patterns;
 mod spread;
 mod stmts;
+mod typetest;
 
 pub use infer::{Op, Why};
 
@@ -60,6 +61,8 @@ pub struct VarInfo<'a> {
 pub enum Binding {
     Var(VarId),
     Fn(FnId),
+    /// The table of a function with `@cache`.
+    Glob(GlobId),
 }
 
 /// How the body being checked returns.
@@ -320,6 +323,7 @@ pub struct Snapshot {
     nom_log: usize,
     restarts: usize,
     fns: usize,
+    globals: usize,
     /// Variables of every suspended function: closures checked meanwhile add to them.
     vars: Vec<usize>,
 }
@@ -366,6 +370,8 @@ pub struct Checker<'a> {
     pub valueless: HashSet<Span>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
+    /// The class that the next call of a class method names.
+    cls: Option<Ty>,
 }
 
 /// Address of a local variable: a cheap way to see how deep the recursion is.
@@ -412,6 +418,7 @@ impl<'a> Checker<'a> {
             shadows: vec![],
             valueless: HashSet::new(),
             read_in_fns: HashSet::new(),
+            cls: None,
         }
     }
 
@@ -495,6 +502,7 @@ impl<'a> Checker<'a> {
             nom_log: self.nom_log.len(),
             restarts: self.t.restarts.len(),
             fns: self.d.fns.len(),
+            globals: self.globals.len(),
             vars: self.ctxs.iter().map(|c| c.vars.len()).collect(),
         }
     }
@@ -529,6 +537,8 @@ impl<'a> Checker<'a> {
         }
         self.t.restarts.truncate(s.restarts);
         self.d.fns.truncate(s.fns);
+        self.d.globals.truncate(s.globals);
+        self.globals.truncate(s.globals);
         for (c, n) in self.ctxs.iter_mut().zip(&s.vars) {
             c.vars.truncate(*n);
         }
@@ -559,6 +569,7 @@ impl<'a> Checker<'a> {
             } else {
                 self.insts[id.ix()].ret = ret;
             }
+            self.share_cached_ret(id);
             let env = self.inst_env(id);
             let cur = self.cur;
             self.ctxs.push(Ctx {
@@ -607,6 +618,20 @@ impl<'a> Checker<'a> {
             inst.diags = ctx.diags;
             inst.state = InstState::Done;
             break;
+        }
+    }
+
+    /// `f.raw` and the function with `@cache` that calls it have one result type, which recursive
+    /// calls inside `f.raw` need to know.
+    fn share_cached_ret(&mut self, id: InstId) {
+        let inst = &self.insts[id.ix()];
+        let Some(p) = inst.parent.map(|p| &self.insts[p.ix()]) else { return };
+        if let (InstKind::Fn(raw), InstKind::Fn(f)) = (&inst.kind, &p.kind) {
+            let own = self.d.func(*raw).name().strip_prefix(&**self.d.func(*f).name()).is_some_and(|r| r == ".raw" || r.starts_with('@'));
+            if own && self.d.func(*f).marks.cache {
+                let (a, b) = (inst.ret, p.ret);
+                self.t.unify(a, b);
+            }
         }
     }
 
@@ -683,6 +708,23 @@ impl<'a> Checker<'a> {
                 self.flow().set_var(v);
                 params.push(v);
             }
+        }
+        if self.d.func(f).marks.cache {
+            let g = GlobId(self.globals.len() as u32);
+            let (module, name): (_, Name) = (self.d.func(f).module, format!("{}.cache", def.name.name).into());
+            self.d.globals.push(GlobDecl {
+                module,
+                name: name.clone(),
+                span: def.name.span,
+                is_const: false,
+                ty: None,
+                value: None,
+                assigned_in_funcs: true,
+            });
+            let (k, v) = (self.t.fresh(), self.t.fresh());
+            let ty = self.t.dict(k, v);
+            self.globals.push(GlobState { ty, literal: None });
+            self.frame().scopes[0].insert(name, Binding::Glob(g));
         }
         let mut start = vec![];
         if is_init {

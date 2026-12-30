@@ -4,7 +4,7 @@
 use crate::modules::{Loaded, ModId, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_ir::IntKind;
 use wear_syntax::ast::*;
@@ -157,6 +157,17 @@ impl FnDecl<'_> {
     pub fn name(&self) -> &Name {
         &self.def.name.name
     }
+    /// The name a method is found under.
+    pub fn key(&self) -> Name {
+        match &**self.name() {
+            _ if self.owner == FnOwner::None => self.name().clone(),
+            // Python's name for `__div__`
+            "__truediv__" => "__div__".into(),
+            "__rtruediv__" => "__rdiv__".into(),
+            n if self.marks.setter => setter_name(n).into(),
+            _ => self.name().clone(),
+        }
+    }
     /// Smallest and largest number of arguments.
     pub fn arity(&self) -> (usize, usize) {
         let ps = self.params();
@@ -242,6 +253,8 @@ pub struct Decls<'a> {
     pub globals: Vec<GlobDecl<'a>>,
     pub scopes: Vec<HashMap<Name, Entry>>,
     pub error_class: Option<DeclId>,
+    /// Names of the first parameter of class methods: `cls`.
+    pub cls_names: HashSet<Name>,
 }
 
 pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
@@ -258,6 +271,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             globals: vec![],
             scopes: vec![],
             error_class: None,
+            cls_names: HashSet::new(),
         },
     };
     for m in 0..l.mods.len() {
@@ -432,6 +446,7 @@ impl<'a> Collector<'a, '_> {
                             let e = e.clone();
                             scope.entry(alias.as_ref().unwrap_or(name).name.clone()).or_default().merge(&e);
                         }
+                        None if self.l.mods[m.0 as usize].is_std && crate::decorate::PYTHON_NAMES.contains(&&*name.name) => {}
                         None => {
                             let module = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
                             let mut d = Diag::error(
@@ -561,6 +576,7 @@ impl<'a> Collector<'a, '_> {
                 ));
             }
         }
+        self.d.cls_names.extend(def.cls.iter().map(|c| c.name.clone()));
         let id = FnId(self.d.fns.len() as u32);
         self.d.fns.push(FnDecl { module, owner, def, is_static, marks, is_std, nested: None });
         id
@@ -569,20 +585,14 @@ impl<'a> Collector<'a, '_> {
     fn methods(&mut self, id: DeclId, is_std: bool, methods: &'a [Rc<FuncDef>]) {
         let module = self.d.types[id.0 as usize].module;
         for f in methods {
-            // `__truediv__` is Python's name for `__div__`.
-            let name: Name = match &*f.name.name {
-                "__truediv__" => "__div__".into(),
-                "__rtruediv__" => "__rdiv__".into(),
-                n if has_mark(f, "setter") => setter_name(n).into(),
-                _ => f.name.name.clone(),
-            };
+            let fid = self.func(module, is_std, FnOwner::Type(id), f);
+            let name = self.d.fns[fid.ix()].key();
             let old = self.d.types[id.0 as usize].methods.get(&name).and_then(|v| v.first().copied());
             if let (Some(old), false) = (old, is_std) {
                 let first = self.d.fns[old.ix()].def.name.span;
-                self.diags.push(dup(&name, ("method", "metode"), f.name.span, first));
+                self.diags.push(dup(&f.name.name, ("method", "metode"), f.name.span, first));
                 continue;
             }
-            let fid = self.func(module, is_std, FnOwner::Type(id), f);
             let t = &mut self.d.types[id.0 as usize];
             t.methods.entry(name).or_default().push(fid);
             t.method_list.push(fid);
@@ -718,7 +728,19 @@ impl<'a> Collector<'a, '_> {
             };
             match (problem, found) {
                 (Some((en, id)), _) => {
-                    self.diags.push(Diag::error(base.span, en, id));
+                    let mut d = Diag::error(base.span, en, id);
+                    if found.is_none() {
+                        let own = &self.d.types[i].name;
+                        d = match &*path[path.len() - 1].name {
+                            "Enum" | "IntEnum" | "StrEnum" => d.help(format!("write `enum {own}:` with one variant per line"), format!("tulis `enum {own}:` dengan satu varian per baris")),
+                            "NamedTuple" | "TypedDict" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
+                            n => match scan::best_match(n, self.d.visible_names(m).iter().map(|n| &**n)) {
+                                Some(b) => d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?")),
+                                None => d,
+                            },
+                        };
+                    }
+                    self.diags.push(d);
                     self.d.types[i].base = None;
                 }
                 (None, Some(b)) => {

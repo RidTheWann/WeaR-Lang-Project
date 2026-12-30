@@ -584,7 +584,7 @@ fn globals_in_expr(e: &Expr, out: &mut Vec<Ident>) {
 }
 
 /// Fields introduced by `self.name = ...` in `__init__`, in order.
-pub fn init_fields<'a>(b: &'a Block, out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
+pub fn init_fields<'a>(b: &'a [Stmt], out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
     fn target<'a>(t: &'a Expr, ty: Option<&'a TypeExpr>, out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
         match &t.kind {
             ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") => {
