@@ -1,0 +1,78 @@
+['forge.example', 'multi line']
+DEFAULT 3
+forge.example 9
+multi line 7
+true false false true
+hg 50022 yes /srv/hg 100% <Section: forge.example>
+50022 50023 5.0 false
+50022 true 2.5 none none here fb 5
+F 3 true none
+'first\nsecond\nthird\n\nafter a blank' '' value with = sign : colon x ; not a comment
+user port ratio forwardx11 path percent serveraliveinterval compression base 
+user = hg
+port = 50022
+ratio = 2.5
+forwardx11 = no
+path = /srv/hg
+percent = 100%
+serveraliveinterval = 45
+compression = yes
+base = /srv
+[('serveraliveinterval', '45'), ('compression', 'yes'), ('base', '/srv'), ('text', 'first\nsecond\nthird\n\nafter a blank'), ('empty', ''), ('key with spaces', 'value with = sign : colon'), ('last', 'x ; not a comment')]
+['user', 'port', 'ratio', 'forwardx11', 'path', 'percent', 'serveraliveinterval', 'compression', 'base'] {'serveraliveinterval': '45', 'compression': 'yes', 'base': '/srv'}
+true false %(base)s/%(user)s /v/hg
+/home/hg true false true false
+[DEFAULT]
+serveraliveinterval = 45
+compression = yes
+base = /home
+
+[forge.example]
+user = hg
+port = 50022
+forwardx11 = no
+path = %(base)s/%(user)s
+percent = 100%%
+
+[new]
+key = 1
+other = two
+	lines
+
+[filled]
+b = 2
+
+[added]
+x = y
+
+205 serveraliveinterval=45
+true ['two', 'lines']
+['forge.example', 'new', 'filled', 'added', 'n1', 'n2'] w
+KeyError 'missing'
+KeyError 'missing'
+NoSectionError: No section: 'missing'
+NoOptionError: No option 'missing' in section: 'new'
+not a number
+ValueError Not a boolean: y
+MissingSectionHeaderError: File contains no section headers.
+file: '<string>', line: 1
+'x = 1'
+DuplicateSectionError: While reading from '<string>' [line  3]: section 'a' already exists
+DuplicateOptionError: While reading from '<string>' [line  3]: option 'x' in section 'a' already exists
+ParsingError: Source contains parsing errors: '<string>'
+	[line  2]: 'nonsense\n'
+	[line  4]: 'again\n'
+['a', 'b']
+InterpolationMissingOptionError: Bad value substitution: option 'bad' in section 'new' contains an interpolation key 'nothing' which is not a valid option name. Raw value: '%(nothing)s'
+InterpolationDepthError: Recursion limit exceeded in value substitution: option 'loop' in section 'new' contains an interpolation key which cannot be substituted in 10 steps. Raw value: '%(loop)s'
+ValueError invalid interpolation syntax in '50%' at position 2
+set
+/h/lib/bin $5 /h /h/lib/bin
+NoOptionError: No option 'x${' in section: 'app'
+['Flag', 'Key', 'url: x'] 5% y
+[S]
+Flag
+Key = 5%
+url: x = y
+
+1 50% [] []
