@@ -1,0 +1,7 @@
+from functools import partial, cached_property
+import functools
+def f(a: int) -> int: return a
+partial()                 # error: `partial` needs a function
+functools.partial(a=1)    # error: `partial` needs a function
+@cached_property          # error: `@cached_property` belongs in front of a method
+def h(x): return x

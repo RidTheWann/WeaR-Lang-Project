@@ -377,7 +377,9 @@ impl<'a> Checker<'a> {
             // The elements of `frozenset` come from the argument alone.
             want
         } else if list {
-            self.t.list(owner)
+            // The elements of a `tuple[T, ...]` have its T, those of a `Json` are of that type again.
+            let elem = self.long_tuple(owner).unwrap_or(owner);
+            self.t.list(elem)
         } else if dict {
             // `{}` says nothing about its keys.
             let empty = matches!(&e.kind, ExprKind::Dict(items) if items.is_empty());

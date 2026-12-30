@@ -7,6 +7,7 @@
 //!
 //! * [`lift`]: anonymous generators that are called at once become ordinary functions,
 //! * [`forward`]: calls of functions that only call a generator skip those,
+//! * [`one_name`]: several loops over the same generator use one variable for it,
 //! * [`specialise`]: functions such as `any` are copied for the generator they are called with, so
 //!   that the generator is created where it is used,
 //! * [`consumers`]: finds the variables that hold such generators.
@@ -149,6 +150,94 @@ pub fn forward(p: &mut Program, gens: &[FuncId]) {
     }
     if !to.is_empty() {
         all_bodies(p, &mut Calls(to));
+    }
+}
+
+// ------------------------------------------------------------------- one variable
+
+/// Every `for x in xs` copies `xs` to a variable of its own, and `iter(xs)` is `xs` itself for a
+/// generator. Copies that are only asked for elements are replaced by the variable they come from.
+/// A single copy stays: the steps below know what to do with it.
+pub fn one_name(p: &mut Program, steppers: &HashSet<FuncId>) {
+    struct Unwrap(HashSet<FuncId>);
+    impl Visit for Unwrap {
+        fn expr(&mut self, e: &mut Expr) {
+            walk_expr(self, e);
+            if let ExprKind::Call(f, args) = &mut e.kind {
+                if self.0.contains(f) {
+                    *e = args.remove(0);
+                }
+            }
+        }
+    }
+    struct Copies<'a> {
+        steppers: &'a HashSet<FuncId>,
+        /// (copy, original)
+        found: Vec<(LocalId, LocalId)>,
+        declared: HashSet<LocalId>,
+        bad: HashSet<LocalId>,
+    }
+    impl Visit for Copies<'_> {
+        fn expr(&mut self, e: &mut Expr) {
+            match &e.kind {
+                ExprKind::Call(f, args) if self.steppers.contains(f) && matches!(args[0].kind, ExprKind::Local(_)) => {}
+                ExprKind::Local(l) => {
+                    self.bad.insert(*l);
+                }
+                ExprKind::Closure { captures, .. } => self.bad.extend(captures),
+                _ => walk_expr(self, e),
+            }
+        }
+        fn stmt(&mut self, s: &mut Stmt) {
+            if let StmtKind::Let(l, init) = &s.kind {
+                if !self.declared.insert(*l) {
+                    self.bad.insert(*l);
+                }
+                if let Some(Expr { kind: ExprKind::Local(from), .. }) = init {
+                    return self.found.push((*l, *from));
+                }
+            }
+            walk_stmt(self, s);
+        }
+    }
+    struct Without<'a>(&'a HashMap<LocalId, LocalId>);
+    impl Visit for Without<'_> {
+        fn block(&mut self, b: &mut Block) {
+            b.retain(|s| !matches!(&s.kind, StmtKind::Let(l, _) if self.0.contains_key(l)));
+            b.iter_mut().for_each(|s| self.stmt(s));
+        }
+    }
+    let itself = |f: &Func| match &f.body[..] {
+        [Stmt { kind: StmtKind::Return(Some(Expr { kind: ExprKind::Local(l), .. })), .. }] => f.params[..] == [*l] && !f.is_closure && !f.self_inout,
+        _ => false,
+    };
+    let same = p.funcs.iter().enumerate().filter(|(_, f)| itself(f)).map(|(i, _)| FuncId(i as u32)).collect();
+    all_bodies(p, &mut Unwrap(same));
+    for f in &mut p.funcs {
+        let mut c = Copies { steppers, found: vec![], declared: f.params.iter().copied().collect(), bad: HashSet::new() };
+        c.block(&mut f.body);
+        c.bad.extend((0..f.locals.len()).filter(|i| f.locals[*i].boxed).map(|i| LocalId(i as u32)));
+        // A copy that is used in another way spoils its original, and that all other copies.
+        while c.found.iter().any(|(l, from)| c.bad.contains(l) != c.bad.contains(from)) {
+            for (l, from) in &c.found {
+                if c.bad.contains(l) || c.bad.contains(from) {
+                    c.bad.extend([*l, *from]);
+                }
+            }
+        }
+        c.found.retain(|x| !c.bad.contains(&x.0));
+        let mut to = HashMap::new();
+        for (l, from) in &c.found {
+            // The copy of a copy comes after it.
+            let first = to.get(from).copied().unwrap_or(*from);
+            to.insert(*l, first);
+        }
+        let firsts: Vec<LocalId> = to.values().copied().collect();
+        to.retain(|_, first| firsts.iter().filter(|x| *x == first).count() > 1);
+        if !to.is_empty() {
+            Without(&to).block(&mut f.body);
+            Renumber((0..f.locals.len() as u32).map(LocalId).map(|l| to.get(&l).copied().unwrap_or(l)).collect()).block(&mut f.body);
+        }
     }
 }
 

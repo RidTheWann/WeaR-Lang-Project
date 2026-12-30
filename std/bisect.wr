@@ -1,31 +1,44 @@
 # Search in sorted lists.
 
-# First position whose element is not smaller than x.
-def bisect_left(xs, x, lo: int = 0, hi: int = -1) -> int:
-    var a = lo
-    var b = len(xs) if hi < 0 else hi
-    while a < b:
-        mid = (a + b) >> 1
-        if xs[mid] < x:
-            a = mid + 1
-        else:
-            b = mid
-    return a
+def _end(size: int, lo: int, hi: int?) -> int:
+    if lo < 0:
+        raise ValueError("lo must be non-negative")
+    return size if hi is none or hi == -1 else hi
 
-# First position whose element is larger than x.
-def bisect_right(xs, x, lo: int = 0, hi: int = -1) -> int:
-    var a = lo
-    var b = len(xs) if hi < 0 else hi
-    while a < b:
-        mid = (a + b) >> 1
-        if x < xs[mid]:
-            b = mid
+# First position whose element (or its key) is not smaller than x.
+def bisect_left(a, x, lo: int = 0, hi: int? = none, *, key = none) -> int:
+    var i = lo
+    var j = _end(len(a), lo, hi)
+    while i < j:
+        mid = (i + j) >> 1
+        if _of(key, a[mid]) < x:
+            i = mid + 1
         else:
-            a = mid + 1
-    return a
+            j = mid
+    return i
+
+# First position whose element (or its key) is larger than x.
+def bisect_right(a, x, lo: int = 0, hi: int? = none, *, key = none) -> int:
+    var i = lo
+    var j = _end(len(a), lo, hi)
+    while i < j:
+        mid = (i + j) >> 1
+        if x < _of(key, a[mid]):
+            j = mid
+        else:
+            i = mid + 1
+    return i
+
+def _of(key, x):
+    if key is none:
+        return x
+    else:
+        return key(x)
 
 alias bisect = bisect_right
 
-def insort_left(xs, x): xs.insert(bisect_left(xs, x), x)
-def insort_right(xs, x): xs.insert(bisect_right(xs, x), x)
+def insort_left(a, x, lo: int = 0, hi: int? = none, *, key = none):
+    a.insert(bisect_left(a, _of(key, x), lo, hi, key=key), x)
+def insort_right(a, x, lo: int = 0, hi: int? = none, *, key = none):
+    a.insert(bisect_right(a, _of(key, x), lo, hi, key=key), x)
 alias insort = insort_right

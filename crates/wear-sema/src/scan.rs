@@ -104,18 +104,20 @@ pub fn calls_name(e: &Expr, name: &str) -> bool {
     found
 }
 
+/// `name` occurs in the expression, lambdas included.
+pub fn mentions(e: &Expr, name: &str) -> bool {
+    let mut found = match &e.kind {
+        ExprKind::Name(n) => &**n == name,
+        ExprKind::Lambda { body: LambdaBody::Block(b), .. } => b.iter().any(|s| mentions_name(s, name)),
+        _ => false,
+    };
+    each_child(e, &mut |c| found = found || mentions(c, name));
+    found
+}
+
 /// `name` occurs in an expression of the statement, lambdas included.
 pub fn mentions_name(s: &Stmt, name: &str) -> bool {
-    fn expr(e: &Expr, name: &str) -> bool {
-        let mut found = match &e.kind {
-            ExprKind::Name(n) => &**n == name,
-            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => b.iter().any(|s| mentions_name(s, name)),
-            _ => false,
-        };
-        each_child(e, &mut |c| found = found || expr(c, name));
-        found
-    }
-    stmt_exprs(s).into_iter().any(|e| expr(e, name))
+    stmt_exprs(s).into_iter().any(|e| mentions(e, name))
         || child_blocks(s).into_iter().flatten().any(|s| mentions_name(s, name))
         || matches!(&s.kind, StmtKind::Func(f) if f.body.iter().any(|s| mentions_name(s, name)))
 }

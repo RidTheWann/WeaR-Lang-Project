@@ -1,6 +1,11 @@
-# Combinations of elements, as in Python. What can be endless or stop early is a generator; `list(...)`
-# collects its elements. `product`, `permutations` and `combinations` give lists, and their elements
-# are lists too.
+# Functions for iteration, as in Python. Everything here is a generator, `repeat(x, n)` and `tee` excepted;
+# `list(...)` collects the elements.
+#
+# Groups of a size that is only known when the program runs are of type `tuple[T, ...]`. The compiler
+# writes `combinations(xs, 2)` as `_combinations_2(xs)`, which gives plain pairs; likewise for 3, for
+# `permutations`, `combinations_with_replacement` and `product(xs, repeat=2)`.
+
+def chain(): return iter([0][:0])
 
 def chain(a, b):
     yield from a
@@ -21,10 +26,13 @@ def chain(*parts):
     for xs in parts:
         yield from xs
 
-# [[1], [2, 3]] -> 1, 2, 3: `chain.from_iterable` of Python
+# [[1], [2, 3]] -> 1, 2, 3
 def flatten(lists):
     for xs in lists:
         yield from xs
+
+# The compiler calls this for `chain.from_iterable(...)`.
+alias _chain_from_iterable = flatten
 
 def repeat(x):
     while true:
@@ -33,7 +41,7 @@ def repeat(x):
 def repeat[T](x: T, times: int) -> list[T]: return [x] * times
 
 def count(start = 0, step = 1):
-    var n = start
+    var n = __like(start, step)
     while true:
         yield n
         n += step
@@ -46,8 +54,10 @@ def cycle(xs):
     while len(items) > 0:
         yield from items
 
-def islice(xs, stop: int):
-    if stop > 0:
+def islice(xs, stop: int?):
+    if stop is none:
+        yield from xs
+    elif stop > 0:
         var left = stop
         for x in xs:
             yield x
@@ -61,15 +71,17 @@ def islice(xs, start: int, stop: int?): return islice(xs, start, stop, 1)
 def islice(xs, start: int, stop: int?, step: int):
     if start < 0 or step < 1 or (stop ?? 0) < 0:
         raise ValueError("islice() needs a start and a stop from 0 and a step from 1")
-    if stop is none or start < stop:
+    # Elements up to the start are used up even if nothing follows.
+    if stop is none or stop > 0 or start > 0:
+        end = max(start, stop) if stop is not none else -1
         var i = -1
         var next = start
         for x in xs:
             i += 1
-            if i == next:
+            if i == next and i != end:
                 yield x
                 next += step
-            if stop is not none and i + 1 >= stop:
+            if i + 1 == end:
                 break
 
 def takewhile(test, xs):
@@ -88,8 +100,17 @@ def dropwhile(test, xs):
 
 def filterfalse(test, xs):
     for x in xs:
-        if not test(x):
-            yield x
+        if test is none:
+            if not x:
+                yield x
+        else:
+            if not test(x):
+                yield x
+
+# f(*x) for every x
+def starmap(f, xs):
+    for x in xs:
+        yield f(*x)
 
 def compress(xs, selectors):
     for x, s in zip(xs, selectors):
@@ -98,20 +119,32 @@ def compress(xs, selectors):
 
 def _add(a, b): return a + b
 
-def accumulate(xs, f = _add):
-    rest = iter(xs)
+def accumulate(iterable, func = _add):
+    if func is none:
+        yield from _totals(iterable, _add)
+    else:
+        yield from _totals(iterable, func)
+
+def _totals(iterable, func):
+    rest = iter(iterable)
     for first in rest:
         var total = first
         yield total
         for x in rest:
-            total = f(total, x)
+            total = func(total, x)
             yield total
 
-def accumulate(xs, f, initial):
+def accumulate(iterable, func = _add, *, initial):
+    if func is none:
+        yield from _totals_from(iterable, _add, initial)
+    else:
+        yield from _totals_from(iterable, func, initial)
+
+def _totals_from(iterable, func, initial):
     var total = initial
     yield total
-    for x in xs:
-        total = f(total, x)
+    for x in iterable:
+        total = func(total, x)
         yield total
 
 def pairwise(xs):
@@ -126,6 +159,12 @@ def _same(x): return x
 
 # Neighbouring elements with the same key, as pairs (key, [elements])
 def groupby(xs, key = _same):
+    if key is none:
+        yield from groupby(xs)
+    else:
+        yield from _groups(xs, key)
+
+def _groups(xs, key):
     rest = iter(xs)
     for first in rest:
         var last = key(first)
@@ -139,76 +178,248 @@ def groupby(xs, key = _same):
             group.append(x)
         yield (last, group)
 
-def product(a, b): return [(x, y) for x in list(a) for y in list(b)]
-# Lists of `repeat` elements.
-def product(xs, *, repeat: int):
-    items = list(xs)
-    var out = [items[:0]]
-    for _ in range(repeat):
-        out = [row + [x] for row in out for x in items]
-    return out
-def product(a, b, c): return [(x, y, z) for x in list(a) for y in list(b) for z in list(c)]
+# Missing elements are none, or `fillvalue`.
+def zip_longest(a, b): return _longest(iter(a), iter(b))
+def zip_longest(a, b, c): return _longest(iter(a), iter(b), iter(c))
+def zip_longest(a, b, *, fillvalue):
+    if fillvalue is none:
+        return _longest(iter(a), iter(b))
+    else:
+        return _longest_filled(iter(a), iter(b), fillvalue)
+def zip_longest(a, b, c, *, fillvalue):
+    if fillvalue is none:
+        return _longest(iter(a), iter(b), iter(c))
+    else:
+        return _longest_filled(iter(a), iter(b), iter(c), fillvalue)
 
-# Neighbouring elements with the same key: [(key, [elements])]
-def groupby(xs, key):
-    items = list(xs)
-    out = [(key(x), [x]) for x in items[:1]]
-    for i in range(1, len(items)):
-        k = key(items[i])
-        if k == out[-1][0]:
-            out[-1][1].append(items[i])
-        else:
-            out.append((k, [items[i]]))
-    return out
+def _longest[A, B](a: iter[A], b: iter[B]):
+    while true:
+        more, x = _maybe(a)
+        also, y = _maybe(b)
+        if not more and not also:
+            return
+        yield (x, y)
 
-# Lists of r elements in the order of xs.
-def combinations(xs, r: int):
+def _longest[A, B, C](a: iter[A], b: iter[B], c: iter[C]):
+    while true:
+        one, x = _maybe(a)
+        two, y = _maybe(b)
+        three, z = _maybe(c)
+        if not one and not two and not three:
+            return
+        yield (x, y, z)
+
+def _maybe[T](xs: iter[T]) -> (bool, T?):
+    for x in xs:
+        return (true, x)
+    return (false, none)
+
+def _longest_filled(a, b, fill):
+    while true:
+        more, x = _filled(a, fill)
+        also, y = _filled(b, fill)
+        if not more and not also:
+            return
+        yield (x, y)
+
+def _longest_filled(a, b, c, fill):
+    while true:
+        one, x = _filled(a, fill)
+        two, y = _filled(b, fill)
+        three, z = _filled(c, fill)
+        if not one and not two and not three:
+            return
+        yield (x, y, z)
+
+def _filled[T](xs: iter[T], fill: T) -> (bool, T):
+    for x in xs:
+        return (true, x)
+    return (false, fill)
+
+# Tuples of n elements; the last one may be shorter.
+def batched(iterable, n: int, *, strict: bool = false):
+    if n < 1:
+        raise ValueError("n must be at least one")
+    var batch = []
+    for x in iterable:
+        batch.append(x)
+        if len(batch) == n:
+            yield __Tuple(batch)
+            batch = []
+    if len(batch) > 0:
+        if strict:
+            raise ValueError("batched(): incomplete batch")
+        yield __Tuple(batch)
+
+# n iterators over the elements of one. An element is kept until all of them have passed it.
+def tee(iterable, n: int = 2):
+    if n < 0:
+        raise ValueError("n must be >= 0")
+    xs = iter(iterable)
+    first = _block(xs)
+    return [_branch(xs, first) for i in range(n)]
+
+class _Block[T]:
+    items: list[T] = []
+    next: _Block[T]? = none
+
+def _block[T](xs: iter[T]) -> _Block[T]: return _Block()
+
+def _branch[T](xs: iter[T], first: _Block[T]):
+    var block = first
+    var at = 0
+    while true:
+        if at == len(block.items):
+            if at == 32:
+                next = block.next ?? _block(xs)
+                block.next = next
+                block = next
+                at = 0
+                continue
+            for x in xs:
+                block.items.append(x)
+                break
+            if at == len(block.items):
+                return
+        at += 1
+        yield block.items[at - 1]
+
+# --------------------------------------------------------------- selections
+
+def product(a): return zip(a)
+
+def product(a, b):
+    ys = list(b)
+    for x in list(a):
+        for y in ys:
+            yield (x, y)
+
+def product(a, b, c):
+    ys = list(b)
+    zs = list(c)
+    for x in list(a):
+        for y in ys:
+            for z in zs:
+                yield (x, y, z)
+
+def product(a, b, c, d):
+    ys = list(b)
+    zs = list(c)
+    ws = list(d)
+    for x in list(a):
+        for y in ys:
+            for z in zs:
+                for w in ws:
+                    yield (x, y, z, w)
+
+def product(*pools, repeat: int = 1):
+    if repeat < 0:
+        raise ValueError("repeat argument cannot be negative")
+    lists = [list(p) for p in pools] * repeat
+    n = len(lists)
+    for p in lists:
+        if len(p) == 0:
+            return
+    at = [0] * n
+    while true:
+        yield __Tuple([lists[i][at[i]] for i in range(n)])
+        var i = n - 1
+        while i >= 0 and at[i] == len(lists[i]) - 1:
+            at[i] = 0
+            i -= 1
+        if i < 0:
+            return
+        at[i] += 1
+
+def _product_2(xs):
     items = list(xs)
+    return product(items, items)
+def _product_3(xs):
+    items = list(xs)
+    return product(items, items, items)
+
+# r elements in the order of xs.
+def combinations(iterable, r: int):
+    if r < 0:
+        raise ValueError("r must be non-negative")
+    items = list(iterable)
     n = len(items)
-    out = [items[:0] for i in range(0)]
-    if r > n or r < 0:
-        return out
+    if r > n:
+        return
     at = list(range(r))
     while true:
-        out.append([items[i] for i in at])
+        yield __Tuple([items[i] for i in at])
         var i = r - 1
         while i >= 0 and at[i] == n - r + i:
             i -= 1
         if i < 0:
-            return out
+            return
         at[i] += 1
         for j in range(i + 1, r):
             at[j] = at[j - 1] + 1
 
-def combinations_with_replacement(xs, r: int):
+def _combinations_2(xs):
     items = list(xs)
     n = len(items)
-    out = [items[:0] for i in range(0)]
-    if r < 0 or (n == 0 and r > 0):
-        return out
+    for i in range(n):
+        for j in range(i + 1, n):
+            yield (items[i], items[j])
+
+def _combinations_3(xs):
+    items = list(xs)
+    n = len(items)
+    for i in range(n):
+        for j in range(i + 1, n):
+            for k in range(j + 1, n):
+                yield (items[i], items[j], items[k])
+
+def combinations_with_replacement(iterable, r: int):
+    if r < 0:
+        raise ValueError("r must be non-negative")
+    items = list(iterable)
+    n = len(items)
+    if n == 0 and r > 0:
+        return
     at = [0] * r
     while true:
-        out.append([items[i] for i in at])
+        yield __Tuple([items[i] for i in at])
         var i = r - 1
         while i >= 0 and at[i] == n - 1:
             i -= 1
         if i < 0:
-            return out
+            return
         next = at[i] + 1
         for j in range(i, r):
             at[j] = next
 
-def permutations(xs, r: int = -1):
+def _combinations_with_replacement_2(xs):
     items = list(xs)
     n = len(items)
-    size = n if r < 0 else r
-    out = [items[:0] for i in range(0)]
+    for i in range(n):
+        for j in range(i, n):
+            yield (items[i], items[j])
+
+def _combinations_with_replacement_3(xs):
+    items = list(xs)
+    n = len(items)
+    for i in range(n):
+        for j in range(i, n):
+            for k in range(j, n):
+                yield (items[i], items[j], items[k])
+
+# Every order of all elements, or of r of them.
+def permutations(iterable, r: int? = none):
+    items = list(iterable)
+    n = len(items)
+    size = r ?? n
+    if size < 0:
+        raise ValueError("r must be non-negative")
     if size > n:
-        return out
+        return
     at = list(range(n))
     left = list(range(n, n - size, -1))
     while true:
-        out.append([items[at[i]] for i in range(size)])
+        yield __Tuple([items[at[i]] for i in range(size)])
         var i = size - 1
         while i >= 0:
             left[i] -= 1
@@ -224,4 +435,22 @@ def permutations(xs, r: int = -1):
             left[i] = n - i
             i -= 1
         if i < 0:
-            return out
+            return
+
+def _permutations_2(xs):
+    items = list(xs)
+    n = len(items)
+    for i in range(n):
+        for j in range(n):
+            if i != j:
+                yield (items[i], items[j])
+
+def _permutations_3(xs):
+    items = list(xs)
+    n = len(items)
+    for i in range(n):
+        for j in range(n):
+            if i != j:
+                for k in range(n):
+                    if k != i and k != j:
+                        yield (items[i], items[j], items[k])

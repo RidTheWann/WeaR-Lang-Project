@@ -318,7 +318,8 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   `Generator[T, None, None]` as other names of `iter[T]`. A bare `iter`, `Iterator` or `Generator` leaves the element to be
   inferred. A parameter `xs: Iterable[T]` takes everything that can be iterated, as if it had no type.
 * `iter(x)` makes an iterator over anything a `for` accepts. `next(it)` gives the next element, or raises `StopIteration` at the
-  end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error.
+  end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error,
+  but `next(filter(f, xs))`, also with `map`, `zip`, `enumerate` and `reversed`, works and goes only as far as needed.
 * `for` over an iterator goes on where it stands; a finished one gives nothing. `x in it` asks for elements until it finds `x`.
 * An error raised in the body reaches whoever asked for the element, and ends the generator.
 * A generator that is left half way frees its variables with its last reference. Its `finally` blocks and `with` files run
@@ -330,9 +331,7 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   `enumerate` and `zip` of a generator are generators; of other things they are lists.
 * A generator is compiled to a class whose fields are the variables that live across a `yield`. In a `for` that makes it itself
   it needs no memory allocation and costs about as much as the loop written by hand.
-* `itertools`: `count cycle repeat(x) chain islice takewhile dropwhile filterfalse compress accumulate pairwise groupby flatten` are
-  generators; `product permutations combinations combinations_with_replacement repeat(x, n)` give lists.
-  `groupby` yields `(key, [elements])`.
+* The functions of `itertools` (8.4) give generators, as in Python.
 
 `match`:
 
@@ -431,6 +430,9 @@ The names below need no import; importing them as in Python is fine.
 * `@dataclass`: `repr` as `P(x=1, y=2)`, `==` by value, `field(default=, default_factory=, init=, repr=, compare=)`, `__post_init__`, and the options `order`, `frozen` (assigning
   to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`.
 * `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored). Parameters must be hashable; a method also remembers its object.
+* `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
+* `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it (`g = partial(f, 1)`) keeps their names and defaults; passed on as a value it
+  takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
 * `@contextmanager`: a function with one `yield` becomes something for `with`. The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
@@ -491,13 +493,13 @@ implementation for is a compile error at the call.
 
 | module | contents |
 |---|---|
-| `math` `random` `statistics` | numbers: `sqrt gcd isqrt clamp lerp ...`; seeded generators, `shuffle sample gauss`; `mean median stdev` |
+| `math` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
 | `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...` |
 | `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
-| `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
+| `collections` `heapq` `bisect` `itertools` `functools` | collections and iteration, see 8.10 |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
 | `sys` `platform` `errno` `subprocess` | the process, the system, other programs, see 8.5 |
@@ -635,12 +637,35 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 * `assert` in the module raises `AssertionError`. Every other panic (an index out of range, `x!` of none) ends the whole run.
 * There are no `assertWarns`, `mock`, test discovery or async tests.
 
+### 8.10 Collections and iteration
+
+* `collections`: `Counter deque defaultdict OrderedDict ChainMap` with the methods and operators of Python, and `Heap`, `PriorityQueue`. Keyword arguments become entries:
+  `Counter(a=3)`, `OrderedDict(x=1, y=2)`, `c.update(a=1)`. `Counter.get(k)` gives none for a missing key, `c[k]` gives 0. The factory of a `defaultdict` is a type or a function.
+* `heapq`: `heappush heappop heapify heappushpop heapreplace merge nlargest nsmallest`, the last three with `key=`.
+* `bisect`: `bisect_left bisect_right insort_left insort_right` with `lo`, `hi` and `key=`.
+* `itertools`: all functions of Python. They give generators, so write `list(...)` to print or keep the result. The type of a tuple contains its size: `combinations permutations combinations_with_replacement`
+  and `product(xs, repeat=n)` give pairs or triples when the size is the literal 2 or 3, otherwise, like `batched`, `tuple[T, ...]`. `product` takes up to 4 different lists, `zip_longest` up to 3; without `fillvalue` its
+  elements are optional. `groupby` yields `(key, [elements])`; `repeat(x, n)` is a list. `flatten(lists)` is `chain.from_iterable(lists)`.
+* `functools`: `reduce cmp_to_key partial cache lru_cache cached_property total_ordering wraps` (the last ones: 6.1).
+
+### 8.11 Numbers
+
+* `math`: all functions of Python, and `clamp lerp is_prime ...`. Outside the domain of a function the result is nan or an infinity, as for `/` on floats: `math.sqrt(-1.0)` is nan, `math.log(0.0)` is
+  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError`. The last digit of `erf`, `gamma` and the hyperbolic functions may differ from Python's.
+* `random`: all functions of Python except `randbytes`. A seed gives the same numbers on every target, but not those of CPython. `Random(seed)` is a generator of its own.
+* `statistics`: all functions of Python. Averages, medians and variances of ints are always floats (`mean([1, 3])` is 2.0), because a function has one result type.
+* `fractions`: `Fraction(3, 4)`, `Fraction("0.75")`, `Fraction(0.75)`. Numerator and denominator are ints of 64 bits (on JavaScript up to 2**53 - 1): a result that does not fit raises `OverflowError`. That
+  happens soon with floats: `Fraction(0.0001)` is the exact value of the float, which needs 66 bits; `Fraction("0.0001")` is 1/10000. A whole exponent gives a fraction, `f ** 0.5` and `f ** other` a float.
+* `decimal`: `Decimal("1.10")` with exact decimal digits, `getcontext().prec`, `localcontext(prec=50)`, `quantize`, all rounding modes, `sqrt exp ln log10`. Results are those of CPython, digit for digit.
+  Ints mix with Decimals, floats only in comparisons. There are no `flags` and `traps`: invalid operations, division by zero and overflow always raise, and rounding never does. `DivisionByZero` is a
+  `ZeroDivisionError`, not a `DecimalException`. `int(d)` raises `OverflowError` beyond 64 bits. `as_tuple().exponent` of NaN and Infinity is 0.
+
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input),
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
-(2+ arguments or an iterable; `key=`), `sum`, `round(x) -> int` (ties to even), `round(x, n) -> float`, `floor`/`ceil -> int`, `pow`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
-`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip`, `map(f, xs)`, `filter(f, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
+(2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
+`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
 **str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex

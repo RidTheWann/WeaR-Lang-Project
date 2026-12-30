@@ -90,6 +90,50 @@ impl<'a> Checker<'a> {
         block(setup, r)
     }
 
+    /// `dict(a=1, b=2)`, `Counter(a=3)`, `d.update(a=1)`: the arguments with names become one dict.
+    pub(super) fn named_as_dict(&mut self, args: Vec<CallArg<'a>>, span: Span) -> Vec<CallArg<'a>> {
+        let (named, mut args): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_some());
+        let mut items = vec![];
+        let mut common: Option<Ty> = None;
+        for a in named {
+            let Some(n) = a.name else { continue };
+            let v = self.av(&a.value, common);
+            let v = self.require_value(v);
+            let joined = match common {
+                None => Some(v.ty),
+                Some(c) => self.join_types(c, v.ty).or_else(|| self.mixed_type()),
+            };
+            let Some(joined) = joined else {
+                let (a, b) = (self.show(common.unwrap_or(v.ty)), self.show(v.ty));
+                self.err(
+                    v.span,
+                    format!("entries must have one type: `{a}` and `{b}` do not go together"),
+                    format!("isi dict berbeda tipe: `{a}` dan `{b}`"),
+                );
+                continue;
+            };
+            common = Some(joined);
+            items.push((str_lit(&n.name, n.span), v));
+        }
+        let common = common.unwrap_or(INT);
+        let items = items.into_iter().map(|(k, v)| (k, self.coerce(v, common, &Why::Element))).collect();
+        let ty = self.t.dict(STR, common);
+        args.push(CallArg { name: None, value: Av::T(TExpr::new(TK::DictLit(items), ty, span)) });
+        args
+    }
+
+    /// A class of the library that takes the names of arguments as keys, as `dict` does.
+    pub(super) fn takes_names(&mut self, ty: Ty) -> bool {
+        match self.t.get(ty) {
+            TyK::Dict(..) => true,
+            TyK::Nom(d, _) => {
+                let t = self.d.ty(d);
+                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict") && self.loaded.mods[t.module.0 as usize].is_std
+            }
+            _ => false,
+        }
+    }
+
     /// `asdict(x)`: names and values of the fields; data classes inside them become dicts too.
     /// In the library `__asdict(x, sample)` turns every value into the type of `sample` with its `__from__`.
     pub(super) fn data_dict(&mut self, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
