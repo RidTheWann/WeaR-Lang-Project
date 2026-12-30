@@ -483,6 +483,14 @@ print(json.dumps(person))
 In a module that imports `json` (or `Json` from it), the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
 is an error.
 
+### 8.4 Dates and times
+
+`time` has Python's functions: `time time_ns perf_counter monotonic process_time sleep localtime gmtime mktime strftime strptime asctime ctime` and
+`struct_time`. On JavaScript `time_ns()` is too large for an `int`.
+
+`datetime` has `date time datetime timedelta timezone UTC` with all operators and format codes of Python. A time zone is a fixed offset
+(`timezone(timedelta(hours=7))`, `timezone.utc`); there is no `zoneinfo`, no class derived from `tzinfo`, and no `fold`. `time.replace(tzinfo=none)` keeps the zone.
+
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input),
