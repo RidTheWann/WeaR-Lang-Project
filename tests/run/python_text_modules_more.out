@@ -24,3 +24,4 @@ KeyError 'c'
 ValueError expected ':' after conversion specifier
 '    119001'
 ''
+false 1740000 true

@@ -40,3 +40,7 @@ for text in ["{a!x}", "{", "{a", "a}b", "{}", "{:>3}", "{c}", "{a!rx}", "{a:>5}{
         print(repr(filled(text)))
     except (ValueError, KeyError) as e:
         print(type(e).__name__, e)
+
+# A long text; the character beyond U+FFFF makes JavaScript look up places in it.
+long = "héllo wörld & <b>\"x\"</b> 1+1=2? " * 30000
+print("😀".isalnum(), len(html.escape(long)), html.unescape(html.escape(long)) == long)
