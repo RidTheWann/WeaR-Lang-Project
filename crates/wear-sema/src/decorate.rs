@@ -439,7 +439,7 @@ fn open_type(t: &TypeExpr) -> bool {
     matches!(&t.kind, TypeExprKind::Name { path, .. } if is_open(path))
 }
 
-fn no_result(f: &FuncDef) -> bool {
+pub fn no_result(f: &FuncDef) -> bool {
     match &f.ret {
         Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
         None => !scan::returns_value(&f.body),
@@ -540,7 +540,7 @@ fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
 }
 
 /// Calls `f` for the expressions directly inside a statement.
-fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
+pub fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
     match &mut s.kind {
         StmtKind::Expr(e) | StmtKind::Del(e) => f(e),
         StmtKind::Decl { target, value, .. } => {
@@ -709,7 +709,7 @@ fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
-fn rewrite_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+pub fn rewrite_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     f(e);
     if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
         rewrite(Rc::make_mut(b), f);

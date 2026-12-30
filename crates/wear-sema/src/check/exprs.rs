@@ -442,7 +442,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && name != crate::reflect::FROM_TABLE && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -462,7 +462,9 @@ impl<'a> Checker<'a> {
             (format!("unknown name `{name}`"), format!("nama `{name}` tidak dikenal"))
         };
         let mut d = Diag::error(span, en, id);
-        if let Some(b) = scan::best_match(name, names.iter().map(|n| &**n)) {
+        if let Some(h) = python_only(name) {
+            d = d.help(h.0, h.1);
+        } else if let Some(b) = scan::best_match(name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         } else if crate::modules::std_module_names().any(|m| m == name) {
             d = d.help(format!("write `import {name}` at the top of the file"), format!("tulis `impor {name}` di awal berkas"));
@@ -1878,6 +1880,9 @@ impl<'a> Checker<'a> {
                     if builtin == Some(Bi::IsInstance) && args.len() == 2 {
                         return self.is_instance(&args[0].value, &args[1].value, span);
                     }
+                    if let (Some(Bi::HasAttr), [x, ast::Arg { value: Expr { kind: ExprKind::Str(m), .. }, .. }]) = (builtin, &args[..]) {
+                        return self.has_attr(&x.value, m, span);
+                    }
                     if self.cxr().env.is_std {
                         if let Some(k) = self.static_call(n, args) {
                             let here = self.cxr().flow.clone();
@@ -1895,6 +1900,55 @@ impl<'a> Checker<'a> {
             }
             _ => self.plain_cond(e),
         }
+    }
+
+    /// `hasattr(x, "name")`: known now, unless only some subclasses have it.
+    fn has_attr(&mut self, x: &'a Expr, m: &str, span: Span) -> Cond {
+        let v = self.expr_wide(x);
+        let ty = self.concrete(v.ty);
+        let plain = match self.t.get(ty) {
+            TyK::Optional(p) => p,
+            _ => ty,
+        };
+        if self.t.open_var(ty).is_some() && self.put_off(ty, x.span) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
+        }
+        let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
+        let mut below = vec![];
+        let mut todo = match self.t.get(plain) {
+            TyK::Nom(d, _) if !has && v.is_simple() => self.d.ty(d).children.clone(),
+            _ => vec![],
+        };
+        while let Some(d) = todo.pop() {
+            let c = self.d.ty(d);
+            if c.methods.contains_key(m) || c.fields.iter().any(|f| &*f.name == m) {
+                if c.generics.is_empty() {
+                    below.push(self.t.mk(TyK::Nom(d, Rc::from([]))));
+                }
+            } else {
+                todo.extend(&c.children);
+            }
+        }
+        let path = self.test_path(&v);
+        let no = self.cxr().flow.clone();
+        if below.is_empty() && (has || ty == plain) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(has, span), yes: here.clone(), no: here, known: Some(has) };
+        }
+        let to = match below[..] {
+            [t] => t,
+            _ => plain,
+        };
+        if let Some(p) = path {
+            self.set_narrow(p, to);
+        }
+        let yes = std::mem::take(self.flow());
+        let value = if ty == plain { v.clone() } else { unwrap(v.clone(), plain, false) };
+        let test = |t: Ty| TExpr::new(TK::IsInstance(value.clone().boxed(), t), BOOL, span);
+        let all = below.into_iter().map(test).reduce(or).unwrap_or(boolean(has, span));
+        let expr = if ty == plain { all } else { and(not(is_none(v)), all) };
+        Cond { expr: TExpr { span, ..expr }, yes, no, known: None }
     }
 
     /// Compile-time functions of the library.
@@ -2403,4 +2457,27 @@ impl<'a> Checker<'a> {
         }
         self.lambda(LamSrc::Name(e), want, e.span)
     }
+}
+
+/// What to write instead of functions that need the program text or its names at run time.
+fn python_only(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "getattr" | "setattr" | "hasattr" | "delattr" => (
+            "the names of fields are fixed when the program is compiled: write `obj.name`, or keep the values in a dict: `values[name]`",
+            "nama atribut ditetapkan saat program dikompilasi: tulis `obj.nama`, atau simpan nilainya di kamus: `nilai[nama]`",
+        ),
+        "eval" | "exec" | "compile" => (
+            "the program is compiled before it runs, so text cannot become code: for a number write `float(text)`, for a choice use a dict of functions: `{\"+\": lambda a, b: a + b}`",
+            "program dikompilasi sebelum berjalan, jadi teks tidak bisa menjadi kode: untuk angka tulis `float(teks)`, untuk pilihan pakai kamus fungsi: `{\"+\": lambda a, b: a + b}`",
+        ),
+        "globals" | "locals" | "vars" | "dir" => (
+            "the names of variables are gone when the program runs: keep the values in a dict: `values = {\"a\": 1}`",
+            "nama variabel tidak ada lagi saat program berjalan: simpan nilainya di kamus: `nilai = {\"a\": 1}`",
+        ),
+        "issubclass" => (
+            "classes are not values: ask for an object with `isinstance(obj, Shape)`",
+            "kelas bukan nilai: periksa objeknya dengan `isinstance(obj, Bentuk)`",
+        ),
+        _ => return None,
+    })
 }

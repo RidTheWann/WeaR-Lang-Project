@@ -145,6 +145,7 @@ impl ModuleLoader<'_> {
         if !is_std {
             crate::annotations::aliases(&mut ast.body);
             crate::outlive::module(&mut ast.body);
+            crate::nested::module(&mut ast.body);
         }
         crate::iterables::forget(&mut ast.body);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
@@ -163,6 +164,9 @@ impl ModuleLoader<'_> {
         let has = |words: &[&str]| !is_std && words.iter().any(|w| self.map.file(file).text.contains(w));
         if has(&["Any", "Callable", "Union", "|", "object"]) {
             decorate::drop_open(&mut ast.body);
+        }
+        if has(&["getattr", "setattr", "hasattr"]) {
+            crate::reflect::module(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if has(&["@", "Protocol", "Enum", "NamedTuple", "namedtuple", "__exit__", "_replace", "_asdict"]) {
