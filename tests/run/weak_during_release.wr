@@ -1,0 +1,26 @@
+# Weak references read by `__del__` while a long list of objects is being released.
+class Guard:
+    id: int
+    def __del__(self):
+        global calls, alive
+        calls += 1
+        for w in weaks:
+            o = w
+            if o is not none: alive += o.guard.id
+class Node:
+    next: Node?
+    guard: Guard
+calls = 0
+alive = 0
+weaks: list[weak Node] = []
+def build(n: int) -> Node:
+    cur: Node? = none
+    for i in range(n):
+        cur = Node(cur, Guard(i))
+        weaks.append(cur!)
+    return cur!
+def use():
+    x = build(1000)
+    print(x.guard.id)
+use()
+print(calls, alive >= 0)

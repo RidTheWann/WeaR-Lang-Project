@@ -1,0 +1,30 @@
+# Many columns and rows: completeness is still found out.
+enum A:
+    X
+    Y
+    Z
+def f(a: A, b: A, c: A, d: A) -> int:
+    match (a, b, c, d):
+        case (X, _, _, _): return 1
+        case (_, X, _, _): return 2
+        case (_, _, X, _): return 3
+        case (_, _, _, X): return 4
+        case (Y, _, _, _): return 5
+        case (_, Y, _, _): return 6
+        case (Z, Z, Y, _): return 7
+        case (_, _, _, Y): return 8
+        case (Z, Z, Z, Z): return 9
+print(f(X, Y, Z, X), f(Z, Z, Z, X), f(Z, Z, Y, Z), f(Z, Z, Z, Y), f(Z, Z, Z, Z))
+def g(a: bool, b: bool?, c: (bool, A)) -> str:
+    match a:
+        case true: return "yes"
+        case false:
+            match b:
+                case none: return "none"
+                case true: return "b"
+                case false:
+                    match c:
+                        case (true, X) | (true, Y): return "xy"
+                        case (_, Z): return "z"
+                        case (false, _): return "rest"
+print(g(true, none, (true, X)), g(false, none, (true, X)), g(false, true, (true, X)), g(false, false, (true, Y)), g(false, false, (false, Y)))

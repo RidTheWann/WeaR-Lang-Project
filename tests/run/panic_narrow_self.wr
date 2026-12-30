@@ -1,0 +1,22 @@
+# `self` of a method that changes a struct is the place that holds it, here a field of `box`.
+class Obj:
+    name: str = "obj" * 3
+struct Slot:
+    uses: int
+    item: Obj?
+    def show(self, c: Clear):
+        self.uses += 1
+        if self.item is not none:
+            print(self.uses, self.item.name)
+            t = f"{c}"
+            print(t, self.item.name)
+            print("not reached")
+class Box:
+    slot: Slot
+class Clear:
+    box: Box
+    def __str__(self) -> str:
+        self.box.slot.item = none
+        return "cleared"
+box = Box(Slot(0, Obj()))
+box.slot.show(Clear(box))

@@ -680,7 +680,7 @@ impl<'a> Checker<'a> {
                 p.fields.push(ITEM + n as u32);
                 Some(p)
             }
-            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::WeakRead(a) => self.path_of(a),
+            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) | TK::WeakRead(a) => self.path_of(a),
             _ => None,
         }
     }
@@ -702,6 +702,32 @@ impl<'a> Checker<'a> {
             TK::Block(_, v) => self.test_path(v),
             _ => self.path_of(e),
         }
+    }
+
+    /// Code that runs without a call in the program can change the place: `__del__` of an object that
+    /// goes away, `__str__` in a text, `__eq__` of a key. What a test found out about it is then tested
+    /// again where the program relies on it.
+    fn shared(&self, e: &TExpr) -> bool {
+        match &e.kind {
+            TK::Var(v) => {
+                let info = &self.cxr().vars[v.ix()];
+                self.written_in_closures(info.owner, &info.name)
+            }
+            TK::Global(g) => {
+                let g = &self.d.globals[g.ix()];
+                g.assigned_in_funcs || self.cxr().writes.in_closures.contains(&g.name)
+            }
+            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) => self.shared(a),
+            // Also a field of a struct: `self` can be the place that holds it, and the names assigned in
+            // functions do not include `v.field = x` and `v.method()`.
+            _ => true,
+        }
+    }
+
+    /// A function inside the one that owns the variable assigns it.
+    fn written_in_closures(&self, owner: Option<LamId>, name: &Name) -> bool {
+        let nested = owner.and_then(|l| self.lambdas[l.ix()].writes.as_ref());
+        nested.unwrap_or(&self.cxr().writes).in_closures.contains(name)
     }
 
     pub fn set_narrow(&mut self, p: Path, ty: Ty) {
@@ -742,7 +768,11 @@ impl<'a> Checker<'a> {
         narrow.retain(|(p, _)| {
             p.is_own()
                 && match p.root {
-                    Root::Var(v) => !writes.in_closures.contains(&self.cxr().vars[v.ix()].name),
+                    // Only functions inside the one that owns the variable can change it.
+                    Root::Var(v) => {
+                        let info = &self.cxr().vars[v.ix()];
+                        !self.written_in_closures(info.owner, &info.name)
+                    }
                     Root::Glob(g) => !self.d.globals[g.ix()].assigned_in_funcs && !writes.in_closures.contains(&self.d.globals[g.ix()].name),
                 }
         });
@@ -765,13 +795,15 @@ impl<'a> Checker<'a> {
         // The library may have moved the elements of a list, so the program looks again.
         let checked = matches!(place.kind, TK::Index(..) | TK::DictIndex(..)) || self.path_of(&place).is_some_and(|p| p.has_item());
         let mut x = self.rvalue(place);
+        let shared = self.shared(&x);
         if let TyK::Optional(t) = self.t.get(x.ty) {
             if !matches!(self.t.get(ty), TyK::Optional(_)) {
-                x = unwrap(x, t, checked);
+                x = unwrap(x, t, checked || shared);
             }
         }
         if self.is_class(ty) && self.t.zonk(x.ty) != self.t.zonk(ty) {
-            x = TExpr::new(TK::Downcast(x.boxed()), ty, span);
+            let x = x.boxed();
+            return TExpr::new(if shared { TK::DowncastChecked(x) } else { TK::Downcast(x) }, ty, span);
         }
         x
     }

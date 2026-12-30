@@ -1,0 +1,13 @@
+# `x!` checks the value also where a part of it is changed.
+struct Vec:
+    x: int
+    tags: list[str]
+    def push(self, t: str): self.tags.append(t)
+class Body:
+    at: Vec?
+def move(b: Body):
+    b.at!.x += 1
+    b.at!.push("a")
+    print(b.at)
+move(Body(Vec(1, [])))
+move(Body(none))

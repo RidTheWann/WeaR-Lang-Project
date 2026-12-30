@@ -2231,6 +2231,16 @@ WR_MATH1(log10)
 WR_MATH2(atan2)
 WR_MATH2(pow)
 
+/* The quotient was rounded to the integer `q`, which can be one too many: 1.0 div 0.1 is 9. */
+static WR_NOINLINE double wr_fdiv_exact(double a, double b, double q) {
+    if (b == 0 || a - a != 0 || (!(wr_f64_bits(b) << 12) && b - b == 0)) return q; /* powers of two are exact */
+    double m = wr_fmod(a, b), d = (a - m) / b;
+    if (m != 0 && (b < 0) != (m < 0)) d -= 1;
+    double f = wr_floor(d);
+    if (d - f > 0.5) f += 1;
+    return f == 0 ? __builtin_copysign(0.0, a / b) : f;
+}
+
 /* The rounding mode is never changed, so that this rounds halves to even; an instruction on most CPUs. */
 static double wr_round_even(double x) { return __builtin_rint(x); }
 

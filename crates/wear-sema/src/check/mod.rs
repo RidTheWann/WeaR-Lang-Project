@@ -335,6 +335,8 @@ pub struct Lam<'a> {
     pub state: LamState,
     /// Where to continue when the parameter types become known. Kept for undoing.
     pub env: Option<Rc<(Env, Flow)>>,
+    /// What the body assigns.
+    pub writes: Option<Rc<Writes>>,
     pub diags: Vec<Diag>,
     pub span: Span,
     pub name: String,
@@ -359,6 +361,8 @@ pub struct Nom {
     /// Inherited fields first.
     pub fields: Vec<(Name, Ty)>,
     pub base: Option<Ty>,
+    /// One of the types that are made without end; reported.
+    pub endless: bool,
 }
 
 /// A virtual call that was checked: every subclass created anywhere must get an instance.
@@ -413,6 +417,8 @@ pub struct Checker<'a> {
     cur: usize,
     noms: Vec<Vec<Nom>>,
     nom_log: Vec<DeclId>,
+    /// The type expression that is being looked up, and how many parts it has so far.
+    lowered: (u32, Span),
     /// Classes of which objects are created.
     pub constructed: Vec<Ty>,
     pub virt: Vec<VirtReq>,
@@ -509,6 +515,7 @@ impl<'a> Checker<'a> {
             cur: 0,
             noms,
             nom_log: vec![],
+            lowered: (0, Span::default()),
             constructed: vec![],
             virt: vec![],
             needs: vec![],
@@ -1313,7 +1320,10 @@ impl<'a> Checker<'a> {
         while let Some(i) = at {
             let inst = &self.insts[i.ix()];
             if inst.generic && inst.parent.is_some() && shown < 4 {
-                let name = &inst.name;
+                let mut name = inst.name.clone();
+                if let Some((end, _)) = name.char_indices().nth(200) {
+                    name.replace_range(end.., "...");
+                }
                 d = d.note(
                     inst.at,
                     format!("while compiling `{name}`, called here"),

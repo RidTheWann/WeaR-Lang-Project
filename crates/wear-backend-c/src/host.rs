@@ -427,11 +427,15 @@ impl Host<'_> {
         let body = if self.outlives_main() {
             format!("  wr_init_globals();\n  {main}();\n  wr_flush();\n")
         } else {
-            out.push_str("static void wr_drop_globals(void) {\n");
-            // `__del__` can still look at globals, so a variable is cleared before its value goes away.
-            for g in self.p().globals.iter().rev().filter(|g| t.is_rc(g.ty)) {
+            out.push_str("static void wr_drop_globals(void) {\n  wr_ending = true;\n");
+            // `__del__` can still look at globals, so what it cannot be part of goes last, and a variable is
+            // cleared before its value goes away.
+            let globals = self.p().globals.iter().rev().filter(|g| t.is_rc(g.ty));
+            let (first, last): (Vec<_>, Vec<_>) = globals.partition(|g| t.observable[g.ty.0 as usize]);
+            for g in first.into_iter().chain(last) {
                 let decl = t.decl(g.ty, "v");
-                let _ = writeln!(out, "  {{ {decl} = G_{0}; G_{0} = {1}; {2}(v); }}", g.symbol, self.end_value(g), t.release(g.ty));
+                let unset = if g.needs_check && !t.is_ptr(g.ty) { format!("G_{}_set = false; ", g.symbol) } else { String::new() };
+                let _ = writeln!(out, "  {{ {decl} = G_{0}; {unset}G_{0} = {1}; {2}(v); }}", g.symbol, self.end_value(g), t.release(g.ty));
             }
             for g in self.p().globals.iter().rev().filter(|g| t.is_rc(g.ty) && !g.needs_check) {
                 let _ = writeln!(out, "  {}(G_{});", t.release(g.ty), g.symbol);
@@ -655,12 +659,24 @@ impl Host<'_> {
                         ),
                     );
                 }
-                if !self.wasm() && (is_c_keyword(name) || name.starts_with("wr_")) {
-                    diags.push(Diag::error(
-                        f.span,
-                        format!("'{name}' cannot be the name of an exported C function"),
-                        format!("'{name}' tidak bisa menjadi nama fungsi C yang diekspor"),
-                    ));
+                let taken = if self.wasm() { name == "memory" } else { is_c_keyword(name) || is_c_library(name) };
+                if taken || name.starts_with("wr_") {
+                    let (en, id) = if self.wasm() {
+                        ("the module exports something else with this name", "modulnya sudah mengekspor hal lain dengan nama ini")
+                    } else if is_c_library(name) {
+                        ("the C library already has a function with this name", "pustaka C sudah punya fungsi dengan nama ini")
+                    } else {
+                        ("this name has a meaning in C or in the WeaR runtime", "nama ini punya arti di C atau di runtime WeaR")
+                    };
+                    let kind = if self.wasm() { "wasm" } else { "C" };
+                    diags.push(
+                        Diag::error(
+                            f.span,
+                            format!("'{name}' cannot be the name of an exported {kind} function"),
+                            format!("'{name}' tidak bisa menjadi nama fungsi {kind} yang diekspor"),
+                        )
+                        .help(format!("{en}: choose another one"), format!("{id}: pilih nama lain")),
+                    );
                 }
             }
         }
@@ -690,6 +706,27 @@ fn is_js_name(s: &str) -> bool {
     let mut chars = s.chars();
     chars.next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
         && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+/// Functions of the C library. One of ours with such a name would be called instead, also by the runtime.
+fn is_c_library(s: &str) -> bool {
+    const NAMES: &str = "\
+        _Exit _exit abort abs accept acos acosh aligned_alloc asctime asin asinh at_quick_exit atan atan2 atanh atexit \
+        atof atoi atol atoll bind bsearch calloc cbrt ceil clearerr clock clock_gettime close connect copysign cos cosh \
+        ctime difftime div dlopen dlsym erf erfc exit exp exp2 expm1 fabs fclose fcntl fdim fdopen feof ferror fflush \
+        fgetc fgetpos fgets floor fma fmax fmin fmod fopen fprintf fputc fputs fread free freeaddrinfo freopen frexp \
+        fscanf fseek fsetpos fstat ftell fwrite getaddrinfo getc getchar getenv getpid getrlimit gets gmtime hypot ilogb \
+        isalnum isalpha isatty isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit labs \
+        ldexp ldiv lgamma listen llabs lldiv llrint llround localtime log log10 log1p log2 logb longjmp lrint lround \
+        lseek malloc mblen mbstowcs mbtowc memchr memcmp memcpy memmove memset mkdir mktime mmap modf munmap nan \
+        nanosleep nearbyint nextafter open opendir perror poll pow printf putc putchar puts qsort quick_exit raise rand \
+        read readdir realloc recv remainder remove remquo rename rewind rint rmdir round scalbn scanf select send setbuf \
+        setjmp setrlimit setsockopt setvbuf shutdown sigaction sigaltstack sigemptyset signal sin sinh sleep snprintf \
+        socket sprintf sqrt srand sscanf stat strcat strchr strcmp strcoll strcpy strcspn strerror strftime strlen \
+        strncat strncmp strncpy strpbrk strrchr strspn strstr strtod strtof strtok strtol strtold strtoll strtoul \
+        strtoull strxfrm system tan tanh tgamma time tmpfile tmpnam tolower toupper trunc ungetc unlink usleep vfprintf \
+        vprintf vsnprintf vsprintf wcstombs wctomb write";
+    NAMES.split(' ').any(|n| n == s)
 }
 
 fn is_c_keyword(s: &str) -> bool {

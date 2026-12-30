@@ -21,6 +21,7 @@ static void wh_nonblock(wh_sock s) { u_long on = 1; ioctlsocket(s, FIONBIO, &on)
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 typedef int wh_sock;
 #define WH_NONE (-1)
@@ -37,6 +38,7 @@ enum {
     WH_CONNS = 1000,
     WH_MAX_HEAD = 64 * 1024,
     WH_MAX_BODY = 16 * 1024 * 1024,
+    WH_MAX_HELD = 256 * 1024 * 1024, /* unfinished requests of all clients together */
     WH_CHUNK = 64 * 1024,
     WH_REQUEST_SECONDS = 30, /* to send a complete request, or idle between two */
     WH_REPLY_SECONDS = 60,   /* without any progress while sending */
@@ -45,7 +47,7 @@ enum {
 typedef struct wh_conn {
     wh_sock fd;
     char *in;
-    size_t in_len, in_cap;
+    size_t in_len, in_cap, scanned; /* the head does not end before `scanned` */
     size_t head, body;     /* sizes of the current request once it is parsed */
     char *out;
     size_t out_len, out_pos;
@@ -192,6 +194,19 @@ static const char *wh_header(const char *head, size_t len, const char *name, siz
     return found;
 }
 
+/* A name that ends in a space, or a line without a name, is read differently by different servers. Behind a
+ * proxy that would let a client hide a second request in the body of the first. */
+static bool wh_headers_ok(const char *p, const char *end) {
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p)), *q = p;
+        if (!nl) return false;
+        while (q < nl && *q != ':' && (unsigned char)*q > ' ') q++;
+        if (q == p || q == nl || *q != ':') return false;
+        p = nl + 1;
+    }
+    return true;
+}
+
 static bool wh_has(const char *v, size_t n, const char *word) {
     size_t w = strlen(word);
     for (size_t i = 0; v && i + w <= n; i++) {
@@ -206,7 +221,7 @@ static void wh_refuse(wh_conn *c, const char *status) {
     char buf[160];
     int n = snprintf(buf, sizeof buf, "HTTP/1.1 %s\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", status);
     c->keep = false;
-    c->in_len = 0;
+    c->in_len = c->scanned = 0;
     c->ready = false;
     c->head = 0;
     if (!wh_out(c, buf, (size_t)n, NULL, 0)) c->deadline = 0;
@@ -220,16 +235,18 @@ static void wh_parse(wh_conn *c) {
         size_t skip = 0;
         while (skip < c->in_len && (c->in[skip] == '\r' || c->in[skip] == '\n')) skip++;
         if (skip) memmove(c->in, c->in + skip, c->in_len -= skip);
-        size_t end = 0;
-        for (size_t i = 0; i + 3 < c->in_len && !end; i++)
+        size_t end = 0, i = skip ? 0 : c->scanned;
+        for (; i + 3 < c->in_len && !end; i++)
             if (!memcmp(c->in + i, "\r\n\r\n", 4)) end = i + 4;
-        if (!end) {
+        c->scanned = end ? 0 : i;
+        if (!end || end > WH_MAX_HEAD) {
             if (c->in_len > WH_MAX_HEAD) wh_refuse(c, "431 Request Header Fields Too Large");
             return;
         }
         const char *line = memchr(c->in, '\n', end), *sp1 = memchr(c->in, ' ', end);
         const char *sp2 = sp1 ? memchr(sp1 + 1, ' ', (size_t)(c->in + end - sp1 - 1)) : NULL;
-        if (!sp2 || sp2 > line || sp1 == c->in || sp2 == sp1 + 1 || memcmp(sp2 + 1, "HTTP/1.", 7)) {
+        if (!sp2 || sp2 + 9 > line || sp1 == c->in || sp2 == sp1 + 1 || memcmp(sp2 + 1, "HTTP/1.", 7) ||
+            !wh_headers_ok(line + 1, c->in + end - 2)) {
             wh_refuse(c, "400 Bad Request");
             return;
         }
@@ -264,7 +281,9 @@ static void wh_parse(wh_conn *c) {
 static bool wh_read(wh_conn *c) {
     while (!c->ready && !c->out) {
         if (c->in_cap - c->in_len < WH_CHUNK / 4) {
-            size_t cap = c->in_cap ? c->in_cap * 2 : WH_CHUNK;
+            size_t cap = c->in_cap ? c->in_cap * 2 : WH_CHUNK, held = cap;
+            for (int i = 0; i < wh_count; i++) held += wh_conns[i].in_cap;
+            if (held > WH_MAX_HELD && cap > WH_CHUNK) { wh_refuse(c, "503 Service Unavailable"); break; }
             char *p = realloc(c->in, cap);
             if (!p) return false;
             c->in = p;
@@ -392,7 +411,13 @@ static FILE *wh_open(const wr_str *path) {
     free(w);
     return f;
 #else
-    return wr_path_ok(path) ? fopen(path->data, "rb") : NULL;
+    /* Opening a named pipe would wait for its other end. */
+    int fd = wr_path_ok(path) ? open(path->data, O_RDONLY | O_NONBLOCK | O_CLOEXEC) : -1;
+    struct stat st;
+    if (fd >= 0 && (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))) { close(fd); fd = -1; }
+    FILE *f = fd >= 0 ? fdopen(fd, "rb") : NULL;
+    if (!f && fd >= 0) close(fd);
+    return f;
 #endif
 }
 

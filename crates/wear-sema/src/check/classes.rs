@@ -29,6 +29,27 @@ impl<'a> Checker<'a> {
             }
             return Some((d, first));
         }
+        if self.t.oversized(ty) {
+            let decl = self.d.ty(d);
+            let (name, span) = (decl.name.clone(), decl.span);
+            let fields = decl.fields.iter().map(|f| (f.name.clone(), ERROR)).collect();
+            if !self.noms[d.0 as usize].iter().any(|n| n.endless) {
+                self.diag(
+                    Diag::error(
+                        span,
+                        format!("`{name}` would have to be compiled for endlessly many types"),
+                        format!("`{name}` harus dikompilasi untuk tipe yang tidak ada habisnya"),
+                    )
+                    .help(
+                        "a field or base class uses the type itself with larger and larger type arguments",
+                        "sebuah field atau kelas dasar memakai tipe ini lagi dengan argumen tipe yang makin besar",
+                    ),
+                );
+            }
+            self.noms[d.0 as usize].push(Nom { args, fields, base: None, endless: true });
+            self.nom_log.push(d);
+            return Some((d, self.noms[d.0 as usize].len() - 1));
+        }
         let module = self.d.ty(d).module;
         let env: Vec<(Name, Ty)> = self.d.ty(d).generics.iter().cloned().zip(args.iter().copied()).collect();
         let base = match (self.d.ty(d).base, self.d.ty(d).base_decl) {
@@ -57,7 +78,7 @@ impl<'a> Checker<'a> {
             };
             fields.push((name, ty));
         }
-        self.noms[d.0 as usize].push(Nom { args, fields, base });
+        self.noms[d.0 as usize].push(Nom { args, fields, base, endless: false });
         self.nom_log.push(d);
         let index = self.noms[d.0 as usize].len() - 1;
         if !defaults.is_empty() && !self.ctxs.is_empty() {
@@ -553,7 +574,7 @@ impl<'a> Checker<'a> {
             never_returns: false,
             leaks_self: false,
         });
-        if params.iter().any(|p| self.t.depth(*p) > 24) {
+        if params.iter().any(|p| self.t.oversized(*p)) {
             self.err(
                 at,
                 format!("`{}` would have to be compiled for endlessly many types", def.name.name),

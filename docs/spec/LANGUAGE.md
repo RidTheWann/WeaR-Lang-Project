@@ -194,6 +194,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
 * Calls: positional then `name=value` arguments; defaults are evaluated at each call. No `*args`.
+* Operands are evaluated from left to right. `t = v` evaluates the object and the index in `t`, then `v`, then stores.
+  `t op= v` reads the old value of `t` before `v`, also for `s = s + f()`. If `v` replaces the struct that `t` is a part of,
+  the new struct changes; `xs[-1].n += f()` changes the element that was last before the call.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
 * Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`);
   their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).
@@ -214,6 +217,9 @@ opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` pat
 also lose it at any call, unless nothing in the program assigns a field of that name outside `__init__`. `obj is Dog` narrows a local to `Dog` the same way.
 An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it, any
 element or anything through a call may have changed; reading it still tests for none at run time. A part of a tuple (`p[1]`) is narrowed like the variable.
+Code that runs without a visible call (`__del__`, `__str__` in an f-string, `__hash__` or `__eq__` of a key) can still change
+a field, a global or a variable that a nested function assigns: such a value is tested again where it is used, and that panics
+when the narrowing no longer holds.
 
 ## 5. Statements
 
@@ -231,6 +237,8 @@ list, str (characters), dict (keys), set, tuple with equal element types, `enume
 `def __next__(self) -> T?` that returns none at the end. The way of Python works too: `__next__` returns a `T` and does
 `raise StopIteration` at the end. None of the built-in forms allocates an intermediate list.
 Changing a list while iterating is allowed: the loop checks the current length before every step.
+Adding or removing entries of a dict or set in a loop over it panics before the next round, as in Python; new values
+for existing keys are fine. `zip` takes the elements from left to right, each before the next iterator runs.
 
 ### 5.1 Generators
 
@@ -329,7 +337,11 @@ enum Shape:
 * `int(x)` and `float(x)` call `__int__` and `__float__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
+  At the end of the program, globals that reach a class with `__del__` are released first, the newest first; using one of
+  them in a later `__del__` panics.
 * Struct parameters are copies; assigning to a struct parameter's field changes the copy. Methods that modify `self` need an assignable receiver.
+  When the variable or field it is stored in is assigned meanwhile, `self` is the new value. On an element of a list or dict that the
+  method itself makes longer or shorter, changes to `self` are stored when it returns, and dropped if the element was removed.
 * Enum variants are written `Shape.Circle(1.0)`, or `Circle(1.0)` when the name is not otherwise defined. Payload-free
   enums convert with `int(e)`; `e.name` is the variant name; `Shape.values()` lists the values of a plain enum.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
@@ -357,7 +369,7 @@ enum Shape:
   an error that shows the cycle. Names starting with `_` are not imported by `*`.
 * `__name__` is `"__main__"` in the main file and the name of the module elsewhere: `if __name__ == "__main__": main()`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
-  function with a generated header.
+  function with a generated header. A C function cannot have the name of a word of C or of a function of the C library, such as `log`.
 
 ### 8.1 Foreign functions
 
@@ -446,4 +458,6 @@ Built-in names are ordinary names in the outermost scope: user definitions shado
 * Release builds on native/wasm wrap on overflow; debug builds panic.
 * `__del__` and `weak` depend on deterministic release and are exact on native/wasm; on JavaScript `__del__` never runs and a weak reference stays valid.
 * For the same reason a generator that is dropped half way, without `close()` and outside of the `for` that made it, runs its `finally` blocks only on native/wasm.
+* A method that changes `self` and appends to the list that holds `self` sees its own changes through the list at once on JavaScript, on
+  native/wasm only after it returned.
 * Results of `sin`, `exp`, ... may differ in the last digit between math libraries.

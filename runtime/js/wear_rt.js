@@ -59,6 +59,13 @@ function $unset(name, at) {
   throw new $Panic(`global '${name}' used before it was initialised`, at);
 }
 
+// Puts the contents of struct `v` into `old`, if there is one already.
+function $put(old, v) {
+  if (!old) return v;
+  old.$set(v);
+  return old;
+}
+
 // Position and list length of a write that is out of range.
 let $index = 0;
 let $length = -1;
@@ -198,6 +205,19 @@ function $fmod(a, b) {
   const r = a % b;
   if (r === 0) return b < 0 || Object.is(b, -0) ? -0 : 0;
   return r < 0 === b < 0 || r !== r ? r : r + b;
+}
+
+// Floor of the exact quotient: 1.0 div 0.1 is 9 although 1 / 0.1 is 10.
+function $fdiv(a, b) {
+  const q = a / b;
+  const f = Math.floor(q);
+  if (q !== f || b === 0 || a - a !== 0) return f;
+  const m = a % b;
+  let d = (a - m) / b;
+  if (m !== 0 && b < 0 !== m < 0) d -= 1;
+  let r = Math.floor(d);
+  if (d - r > 0.5) r += 1;
+  return r === 0 ? q * 0 : r;
 }
 
 function $pow(a, b) {
@@ -659,7 +679,12 @@ class $Index {
   find(k, h) {
     const slots = this.slots, mask = slots.length - 1;
     for (let j = h & mask; slots[j] !== 0; j = (j + 1) & mask) {
-      if (slots[j] > 0 && this.hashes[j] === h && this.ops.eq(this.keys[slots[j] - 1], k)) return j;
+      const i = slots[j];
+      if (i <= 0 || this.hashes[j] !== h) continue;
+      const same = this.ops.eq(this.keys[i - 1], k);
+      // `__eq__` can have changed the table.
+      if (this.slots !== slots || slots[j] !== i) return this.find(k, h);
+      if (same) return j;
     }
     return -1;
   }

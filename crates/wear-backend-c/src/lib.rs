@@ -157,7 +157,13 @@ fn source(h: &host::Host, program: &Program, options: &COptions) -> String {
     h.globals(&mut head);
     h.prototypes(&mut head);
     h.tables(&mut head);
-    t.emit_functions(&mut head, &|f| lower::func_name(program, f));
+    let mut user_keys = bits::BitSet::default();
+    for k in program.key_ops.keys() {
+        if h.u.fx.key_effects(*k).writes || h.u.fx.key_raises(*k) {
+            user_keys.insert(k.0 as usize);
+        }
+    }
+    t.emit_functions(&mut head, &|f| lower::func_name(program, f), &user_keys);
     h.externs(&mut head);
     h.function_tables(&mut head);
     let mut tail = String::new();

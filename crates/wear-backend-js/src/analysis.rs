@@ -30,6 +30,9 @@ pub struct FuncFacts {
     pub effects: StructSet,
     /// Struct types modified inside parameter 0 of a `self_inout` method.
     pub self_effects: StructSet,
+    /// Struct types with a `self_inout` method that can be running, on a struct in a shared place, when this
+    /// function is called.
+    pub held: StructSet,
     /// `Local` expressions that read a variable for the last time.
     pub last_reads: HashSet<*const Expr>,
     /// Per local: `[x] * n` of bools that never changes its length and is not used elsewhere. It
@@ -204,7 +207,67 @@ impl Facts {
         }
     }
 
+    /// Fills in [`FuncFacts::held`].
+    fn solve_held(&mut self, p: &Program) {
+        let mut calls: Vec<BTreeSet<FuncId>> = vec![BTreeSet::new(); p.funcs.len()];
+        let mut closures = BTreeSet::new();
+        let mut calls_closure = vec![false; p.funcs.len()];
+        for (i, f) in p.funcs.iter().enumerate() {
+            walk_block(&f.body, &mut |_| {}, &mut |e| match &e.kind {
+                ExprKind::Call(g, args) => {
+                    calls[i].insert(*g);
+                    let mut at = args.first().filter(|_| p.funcs[g.0 as usize].self_inout);
+                    if at.is_some_and(|a| self.root(p, FuncId(i as u32), a) != Root::Shared) {
+                        at = None;
+                    }
+                    // The receiver and the structs around it.
+                    while let Some(place) = at {
+                        if let Type::Struct(id) = p.types.get(place.ty) {
+                            self.funcs[g.0 as usize].held.insert(*id);
+                        }
+                        at = match &place.kind {
+                            ExprKind::Field(b, _) | ExprKind::TupleField(b, _) => Some(b),
+                            _ => None,
+                        };
+                    }
+                }
+                ExprKind::CallVirtual(slot, _) => {
+                    calls[i].extend(p.classes.iter().filter_map(|c| c.vtable.get(slot.0 as usize).copied().flatten()));
+                }
+                ExprKind::CallClosure(..) | ExprKind::CallExtern(..) => calls_closure[i] = true,
+                ExprKind::Closure { func, .. } | ExprKind::FuncRef(func) => {
+                    closures.insert(*func);
+                }
+                _ => {}
+            });
+        }
+        let mut again = self.funcs.iter().any(|f| !f.held.is_empty());
+        while again {
+            again = false;
+            for i in 0..p.funcs.len() {
+                let held = self.funcs[i].held.clone();
+                if held.is_empty() {
+                    continue;
+                }
+                let more = calls_closure[i].then_some(&closures);
+                for g in calls[i].iter().chain(more.into_iter().flatten()) {
+                    let target = &mut self.funcs[g.0 as usize].held;
+                    let before = target.len();
+                    target.extend(&held);
+                    again |= target.len() != before;
+                }
+            }
+        }
+    }
+
+    /// Whether `place` can hold a struct that a method up the call stack modifies.
+    pub fn held(&self, p: &Program, func: FuncId, place: &Expr) -> bool {
+        let Type::Struct(id) = p.types.get(place.ty) else { return false };
+        self.funcs[func.0 as usize].held.contains(id) && self.root(p, func, place) == Root::Shared
+    }
+
     fn solve_effects(&mut self, p: &Program) {
+        self.solve_held(p);
         // Direct modifications.
         for (i, f) in p.funcs.iter().enumerate() {
             let mut found: Vec<(Root, StructId)> = vec![];
@@ -217,6 +280,11 @@ impl Facts {
                         if let ExprKind::Field(base, _) = &place.kind {
                             if let Type::Struct(id) = p.types.get(base.ty) {
                                 found.push((self.root(p, FuncId(i as u32), base), *id));
+                            }
+                        }
+                        if let Type::Struct(id) = p.types.get(place.ty) {
+                            if self.held(p, FuncId(i as u32), place) {
+                                found.push((Root::Shared, *id));
                             }
                         }
                         // `self = value` in a method that works on the caller's struct.

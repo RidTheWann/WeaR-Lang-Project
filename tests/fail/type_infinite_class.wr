@@ -1,0 +1,5 @@
+class A[T]:  # error: `A` would have to be compiled for endlessly many types
+    x: A[A[T]]?
+    y: T
+a: A[int]? = none
+print(a is none)

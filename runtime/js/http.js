@@ -5,7 +5,7 @@ const wear_http = {
     const http = load("node:http"), fs = load("node:fs");
     if (!http) throw new Error("http.serve needs Node 22 or a native build");
     const LIMIT = 16 * 1024 * 1024;
-    const server = http.createServer((req, res) => {
+    const server = http.createServer({ maxHeaderSize: 64 * 1024 }, (req, res) => {
       const chunks = [];
       let size = 0;
       req.on("data", (c) => {
@@ -15,15 +15,17 @@ const wear_http = {
       });
       req.on("end", () => {
         if (res.headersSent) return;
+        // Node reads and writes one byte per character here; the rest of WeaR uses UTF-8.
+        const utf8 = (s) => Buffer.from(s, "latin1").toString("utf8");
         const raw = [];
         for (let i = 0; i < req.rawHeaders.length; i += 2) raw.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
-        const out = answer(req.method, req.url, raw.join("\n"), Buffer.concat(chunks).toString("utf8"));
+        const out = answer(req.method, utf8(req.url), utf8(raw.join("\n")), Buffer.concat(chunks).toString("utf8"));
         const a = out.indexOf("\n"), b = out.indexOf("\n", a + 1), c = out.indexOf("\r\n\r\n", b);
         const status = Number(out.slice(0, a)), file = out.slice(a + 1, b);
         const headers = [];
         for (const line of out.slice(b + 1, c).split("\r\n")) {
           const colon = line.indexOf(": ");
-          if (colon > 0) headers.push(line.slice(0, colon), line.slice(colon + 2));
+          if (colon > 0) headers.push(line.slice(0, colon), Buffer.from(line.slice(colon + 2), "utf8").toString("latin1"));
         }
         let body = Buffer.from(out.slice(c + 4), "utf8");
         if (file) {
