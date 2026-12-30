@@ -24,7 +24,7 @@ def packet(kind: int, body: bytes) -> str:
 print(packet(1, b"ping"), packet(2, b"ping"), packet(3, b"x"))
 
 # Octal escapes have up to three digits.
-print(repr("\033[1mbold\033[0m"), "\101\60\7x\0".encode(), b"\101\377\08", len("\1234"), r"\033", f"\x41\102{1}\0")
+print(repr("\033[1mbold\033[0m"), "\101\60\7x\0".encode(), b"\101\377\08", len("\1234"), r"\033", repr(f"\x41\102{1}\0"))
 print([(-5).bit_length(), (0).bit_length(), (1).bit_length(), (255).bit_length(), (256).bit_length(), (-256).bit_length(), (2 ** 40).bit_length()])
 n = 1000000
 print(n.to_bytes((n.bit_length() + 7) // 8, "big"))
@@ -59,6 +59,7 @@ ba.extend(range(3))
 ba.extend(x + 65 for x in range(3))
 ba.remove(65)
 print(ba, len(same))
+print(bytearray(b"it's"), bytearray(b"it's \"x\""), bytearray(b'"'))
 def grow(ba: bytearray, step: int) -> None:
     if step == 0:
         ba.remove(200)

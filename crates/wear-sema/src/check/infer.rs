@@ -563,6 +563,9 @@ impl<'a> Checker<'a> {
         if d.help.is_some() || self.from_hook(from).is_none() || self.find_method(from, "__float__", None).is_none() {
             return d;
         }
+        if matches!(self.t.get(from), TyK::Nom(n, _) if self.is_bytes(n)) {
+            return d.help("turn bytes into text with `x.decode()`", "ubah byte menjadi teks dengan `x.decode()`");
+        }
         d.help("convert it with `int(...)`, `float(...)` or `str(...)`", "ubah dengan `int(...)`, `float(...)`, atau `str(...)`")
     }
 

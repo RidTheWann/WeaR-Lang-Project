@@ -508,8 +508,8 @@ is an error.
 **str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex
 count startswith endswith removeprefix removesuffix center ljust rjust zfill expandtabs translate encode format format_map isdigit isdecimal isnumeric isalpha isalnum isspace isupper islower
 istitle isascii isidentifier isprintable`, `str.maketrans`. Only here: `repeat reverse chars bytes contains is_empty to_int -> int? to_float -> float?`. `find`, `index`, `count`,
-`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from characters or code points to texts, code points or
-none. Case and character classes follow Unicode 15.1 (`"ß".upper()` is `"SS"`); only `isprintable` and `repr` take code points without a character for printable.
+`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from code points to texts, code points or none, as
+`str.maketrans` makes it; its values have one type. Case and character classes follow Unicode 15.1 (`"ß".upper()` is `"SS"`); only `isprintable` and `repr` take code points without a character for printable.
 The fields of `format_map` are names, without `.attribute` and `[index]`. `int("٣")` is a ParseError: numbers in text have ASCII digits.
 
 **bytes**: `b"..."`, `bytes(n)`, `bytes([1, 2])`, `bytes(text, "utf-8")`, `text.encode(encoding="utf-8", errors="strict")`, `data.decode(encoding, errors)`, `str(data, encoding)`,

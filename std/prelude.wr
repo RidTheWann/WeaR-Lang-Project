@@ -2589,7 +2589,10 @@ class bytearray:
     def __contains__(self, x) -> bool: return x in self.__view()
     def __eq__(self, o) -> bool: return self.__data == __one_or_more(o)
     def __lt__(self, o) -> bool: return self.__data < __one_or_more(o)
-    def __repr__(self) -> str: return "bytearray(" + __repr_data(self.__data) + ")"
+    def __repr__(self) -> str:
+        text = __repr_data(self.__data)
+        # Unlike bytes, `'` has a backslash also between double quotes.
+        return "bytearray(" + (text.replace("'", "\\'") if text[1] == "\"" else text) + ")"
     def __add__(self, o: bytes) -> bytearray: return bytearray(__Octets(__list_concat(self.__data, o.__data)))
     def __iadd__(self, o: bytes) -> bytearray:
         __list_extend(self.__data, o.__data)
