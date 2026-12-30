@@ -1,0 +1,67 @@
+import logging
+import os
+class ListHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+    def emit(self, record):
+        self.lines.append(self.format(record))
+class Shout(logging.Formatter):
+    def format(self, record):
+        return super().format(record).upper() + "!"
+class OnlyOdd(logging.Filter):
+    def __init__(self):
+        super().__init__()
+        self.n = 0
+    def filter(self, record):
+        self.n += 1
+        return self.n % 2 == 1
+logger = logging.getLogger("x")
+logger.setLevel(logging.DEBUG)
+h = ListHandler()
+h.setFormatter(Shout("%(levelname)s %(message)s"))
+logger.addHandler(h)
+f = OnlyOdd()
+logger.addFilter(f)
+for i in range(4):
+    logger.info("msg %d", i)
+logger.removeFilter(f)
+logger.addFilter(lambda r: "secret" not in r.getMessage())
+logger.info("a secret")
+logger.info("public")
+print(h.lines)
+if os.path.exists("out.log"):
+    os.remove("out.log")
+fh = logging.FileHandler("out.log", mode="w", encoding="utf-8")
+fh.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%Y"))
+logger.addHandler(fh)
+logger.warning("to file é")
+fh.close()
+logging.shutdown()
+import time
+with open("out.log") as g:
+    print(g.read().replace(time.strftime("%Y"), "YEAR"))
+fmt = logging.Formatter("%(asctime)s|%(message)s")
+rec = logging.LogRecord("n", 20, "p", 1, "m", None, None)
+t = fmt.format(rec)
+print(len(t), t[4], t[10], t[19], t[-2:])
+extra = logging.getLogger("extra")
+eh = ListHandler()
+eh.setFormatter(logging.Formatter("%(user)s %(ip)s %(message)s"))
+extra.addHandler(eh)
+extra.warning("hey", extra={"user": "budi", "ip": "1.2.3.4"})
+print(eh.lines)
+logging.basicConfig(filename="b.log", filemode="w", level="INFO", format="%(message)s")
+logging.info("one")
+logging.debug("two")
+logging.getLogger("q").info("three")
+logging.shutdown()
+print(open("b.log").read())
+try:
+    logging.Formatter("no fields here")
+except ValueError as e:
+    print(e)
+try:
+    logging.Formatter("%(message)s", style="x")
+except ValueError as e:
+    print(e)

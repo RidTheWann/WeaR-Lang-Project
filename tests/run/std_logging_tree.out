@@ -1,0 +1,41 @@
+a a.b root root
+30 0 WARNING
+20 false true
+abc a.b.c INFO one
+a a.b.c INFO one
+abc a.b.c WARNING two
+a a.b.c WARNING two
+root a.b.c WARNING two
+abc a.b.c WARNING three
+abc a.b.c ERROR four
+a a.b.c ERROR four
+root a.b.c ERROR four
+abc a.b.c WARNING five
+a a.b.c WARNING five
+root a.b.c WARNING five
+true true true true true
+a a Level 25 odd level
+a a Level 35 odd
+root a Level 35 odd
+a a NOTE note
+NOTE 25 Level 26 20 INFO
+Unknown level: 'info'
+Unknown level: 'Nope'
+Unknown level: ''
+<Logger a (INFO)> <RootLogger root (WARNING)>
+a false
+a.b true
+a.b.c true
+a.bc false
+ false
+x false
+INFO      |    n|020|m5
+INFO      |    n|020|m5
+INFO|n|$|m5
+%
+é and none
+a a INFO 1 x
+a a INFO {'plain': 1}
+a a INFO 12
+a a INFO 100%
+a a INFO 

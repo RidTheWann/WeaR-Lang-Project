@@ -10,6 +10,8 @@ def exit(code = 0):
     if code is str:
         eprint(code)
         __exit(1)
+    elif code is none:
+        __exit(0)
     else:
         __exit(code)
 
