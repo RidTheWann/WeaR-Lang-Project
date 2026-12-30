@@ -1,0 +1,10 @@
+[package]
+name = "wear-backend-js"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+wear-ir = { path = "../wear-ir" }
+wear-syntax = { path = "../wear-syntax" }

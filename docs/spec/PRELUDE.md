@@ -1,0 +1,57 @@
+# Contract between sema and the standard library
+
+`std/prelude.wr` is compiled into the outermost scope of every program. Together with `std/<module>.wr` it is
+embedded in `wear-sema` with `include_str!`. The library is ordinary WeaR code plus the extensions below, which are
+available only in files of the standard library.
+
+## Intrinsics
+
+`__snake_name(args)` is the IR operation `Builtin::CamelName` from `crates/wear-ir/src/hir.rs`:
+`__str_find(s, sub, 0)` = `Builtin::StrFind`, `__list_push(xs, x)` = `Builtin::ListPush`. Sema knows the signature of each one.
+`T?` results are ordinary optionals. Extra intrinsics that are not IR operations:
+
+| name | meaning |
+|---|---|
+| `__index_unchecked(xs, i)` | `Index { unchecked: true }` |
+| `__cast(x, float)` | numeric `Cast` to the named type |
+| `__raise_exit(e)` | never used by library code; reserved |
+
+## What sema does itself
+
+* Syntax-directed work: operators on numbers and bools, `str` operators through `StrConcat/StrEq/StrCmp`, `for` over the forms listed in the
+  specification, `print`, `eprint`, f-strings, `str(x)`, `repr(x)`, `type(x)`, conversions (`int(x)`, `float(x)`, `bool(x)`, `u8(x)`, ...), `range`, `isinstance`-style tests,
+  constructors, `args`, `exit`, `panic`, `assert`.
+* **Synthesised members** for tuples, structs, enums and optionals, when the user did not define them: `__eq__`, `__lt__` (tuples: lexicographic), `__hash__`, `__repr__`,
+  copying. The generated code follows the text formats in LANGUAGE.md section 9.
+* Conversion of `T` to text: `str(x)` looks for `__str__`, then `__repr__`; `repr(x)` the other way round. Numbers, bools and strings map directly to `*ToStr` builtins.
+  `repr` of a string is the prelude function `__repr_str(s)`.
+
+## What the prelude does
+
+Every method of a built-in type, special methods included, is found by ordinary method lookup in `extend` blocks:
+
+```
+extend list[T]:
+    def __len__(self) -> int: return __list_len(self)
+    def append(self, x: T): __list_push(self, x)
+    def __eq__(self, o: list[T]) -> bool: ...
+    def __repr__(self) -> str: ...
+    def map(self, f): return [f(x) for x in self]
+```
+
+* Sema lowers `a == b` on list/dict/set to `a.__eq__(b)`, `a < b` to `__lt__`, `x in xs` to `xs.__contains__(x)`, `a + b` on lists to `__add__`, `len(x)` is the prelude
+  function `def len(x) -> int: return x.__len__()`, `xs * n` is `__mul__`, set operators are `__or__ __and__ __sub__ __xor__`, slices are `__slice__(lo, hi, step)` on
+  str/list where missing parts are passed as `none` (parameters of type `int?`). `d[k]`, `xs[i]`, `s[i]` are direct IR operations. `hash(x)` calls `__hash__`.
+* `extend` on a constrained type is allowed: `extend list[str]: def join(self, sep: str) -> str`. The most specific block wins.
+* Built-in functions such as `min`, `max`, `sum`, `sorted`, `map`, `any`, `round`, `divmod`, `read_file` and all v1/Indonesian aliases are prelude functions.
+  Aliases use `alias name = existing`, a std-only declaration that also works for functions sema handles itself (`alias cetak = print`, `alias teks = str`).
+
+## Std-only language extensions
+
+* **Overloading by argument count**: several prelude functions/methods may share a name if their accepted argument counts do not overlap. `min`/`max` with more than two
+  positional arguments fold over the two-argument version.
+* **Static type tests** (also available to user code in generic functions): `x is int`, `x is str`, `x is list`, `x is dict`, `x is float`, ... on a value whose static type is
+  not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
+  `__has_method(x, "name")` is a compile-time bool.
+* `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` to stderr and exits with status 1; sema wraps `main` with it.
+* Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.

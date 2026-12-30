@@ -1,0 +1,9 @@
+[package]
+name = "wear-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+wear-syntax = { path = "../wear-syntax" }

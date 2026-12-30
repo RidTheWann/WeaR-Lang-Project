@@ -1,0 +1,10 @@
+[package]
+name = "wear-sema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+wear-syntax = { path = "../wear-syntax" }
+wear-ir = { path = "../wear-ir" }

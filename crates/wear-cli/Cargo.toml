@@ -1,0 +1,17 @@
+[package]
+name = "wear-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+wear-syntax = { path = "../wear-syntax" }
+wear-ir = { path = "../wear-ir" }
+wear-sema = { path = "../wear-sema" }
+wear-backend-c = { path = "../wear-backend-c" }
+wear-backend-js = { path = "../wear-backend-js" }
+
+[[bin]]
+name = "wear"
+path = "src/main.rs"

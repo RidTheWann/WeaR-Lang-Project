@@ -1,0 +1,9 @@
+# WeaR 2 test corpus
+
+* `run/*.wr` — must compile and run; stdout must equal `*.out`. Optional: `*.in` (stdin), `*.args` (one argument per line),
+  `*.code` (expected exit status, default 0), `*.err` (every line must appear in stderr), `*.skip` (names of targets to skip, with the reason).
+* `fail/*.wr` — must be rejected. A comment `# error: some text` on a line means that an error containing that text (English message) is reported for that line.
+* `v1/*` — WeaR 1.x programs that must keep working, same layout as `run`.
+
+`cargo test -p wear-cli` or `wear selftest tests` runs everything on every target that the machine supports: `native`, `native-debug` (ASan/UBSan
+and the leak report when available), `js`, `wasm`.
