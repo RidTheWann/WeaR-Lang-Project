@@ -566,8 +566,9 @@ impl<'a> Checker<'a> {
                 let g = &self.d.globals[g.ix()];
                 g.assigned_in_funcs || self.cxr().writes.in_closures.contains(&g.name)
             }
-            TK::Field(o, _) => self.is_class(o.ty) || self.shared(o),
             TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) => self.shared(a),
+            // Also a field of a struct: `self` can be the place that holds it, and the names assigned in
+            // functions do not include `v.field = x` and `v.method()`.
             _ => true,
         }
     }
