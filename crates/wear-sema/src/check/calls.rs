@@ -230,10 +230,8 @@ impl<'a> Checker<'a> {
                 }
             },
             ExprKind::Attr { obj, name, optional } => {
-                if let ExprKind::Call { callee: c, args: none } = &obj.kind {
-                    if matches!(&c.kind, ExprKind::Name(n) if &**n == "super") && none.is_empty() {
-                        return self.super_call(name, args, want, span);
-                    }
+                if is_super(obj) {
+                    return self.super_call(name, args, want, span);
                 }
                 if !optional {
                     if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
@@ -2066,6 +2064,11 @@ pub fn wrap(v: i128, k: IntKind) -> i128 {
     let size = 1i128 << k.bits();
     let v = v.rem_euclid(size);
     if v > k.max() { v - size } else { v }
+}
+
+/// `super()`
+pub fn is_super(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { callee, args } if args.is_empty() && matches!(&callee.kind, ExprKind::Name(n) if &**n == "super"))
 }
 
 /// No calls, no panics: nobody can tell when it is evaluated.

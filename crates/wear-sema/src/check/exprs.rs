@@ -1626,6 +1626,12 @@ impl<'a> Checker<'a> {
     /// Checks a condition and what it proves in each branch. The current flow state is used up;
     /// the caller continues with `yes` or `no`.
     pub fn cond(&mut self, e: &'a Expr) -> Cond {
+        self.cond_part(e, false)
+    }
+
+    /// `part`: `e` is the right side of `and` or `or`. A call without a result counts as false there,
+    /// as in `if x in seen or seen.add(x)`.
+    fn cond_part(&mut self, e: &'a Expr, part: bool) -> Cond {
         let span = e.span;
         match &e.kind {
             ExprKind::Bool(b) => {
@@ -1645,7 +1651,7 @@ impl<'a> Checker<'a> {
                     return x;
                 }
                 self.cx().flow = x.yes;
-                let y = self.cond(b);
+                let y = self.cond_part(b, true);
                 let known = match (x.known, y.known) {
                     (_, Some(false)) => Some(false),
                     (Some(true), k) => k,
@@ -1659,7 +1665,7 @@ impl<'a> Checker<'a> {
                     return x;
                 }
                 self.cx().flow = x.no;
-                let y = self.cond(b);
+                let y = self.cond_part(b, true);
                 let known = match (x.known, y.known) {
                     (_, Some(true)) => Some(true),
                     (Some(false), k) => k,
@@ -1714,7 +1720,13 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                self.plain_cond(e)
+                let x = self.expr_wide(e);
+                if part && self.t.get(x.ty) == TyK::Unit {
+                    let here = std::mem::take(self.flow());
+                    let expr = block(vec![TStmt { kind: TS::Expr(x), span }], boolean(false, span));
+                    return Cond { expr, yes: here.clone(), no: here, known: None };
+                }
+                self.cond_of(x)
             }
             _ => self.plain_cond(e),
         }
@@ -1736,6 +1748,10 @@ impl<'a> Checker<'a> {
 
     pub(super) fn plain_cond(&mut self, e: &'a Expr) -> Cond {
         let x = self.expr_wide(e);
+        self.cond_of(x)
+    }
+
+    fn cond_of(&mut self, x: TExpr) -> Cond {
         if let TyK::Optional(t) = self.kind(x.ty) {
             let path = self.test_path(&x);
             let no = self.cxr().flow.clone();

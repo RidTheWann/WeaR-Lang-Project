@@ -479,7 +479,9 @@ impl<'a> Collector<'a, '_> {
                                 format!("module `{module}` has no `{}`", name.name),
                                 format!("modul `{module}` tidak punya `{}`", name.name),
                             );
-                            if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
+                            if module == "functools" && &*name.name == "partial" {
+                                d = d.help("`partial(f, 1)` is `lambda x: f(1, x)`", "`partial(f, 1)` sama dengan `lambda x: f(1, x)`");
+                            } else if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
                                 d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                             }
                             self.diags.push(d);
