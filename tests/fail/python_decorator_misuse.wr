@@ -11,7 +11,7 @@ def b(x: int) -> int: return x
 def c(x: int) -> int: return x
 @property                     # error: `@property` belongs in front of a method
 def d(x: int) -> int: return x
-@functools.cached_property    # error: unknown decorator `@functools.cached_property`
+@functools.cached_property    # error: `@functools.cached_property` belongs in front of a method
 def e(x: int) -> int: return x
 @deco(1)                      # error: `deco` does not return a decorator, so it is written without arguments here
 def g(x: int) -> int: return x

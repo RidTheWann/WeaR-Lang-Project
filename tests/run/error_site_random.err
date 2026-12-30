@@ -1,2 +1,2 @@
-error: ValueError: choice() from an empty sequence
+error: IndexError: Cannot choose from an empty sequence
 error_site_random.wr:7

@@ -1,0 +1,57 @@
+Counter({'a': 5, 'b': 2, 'r': 2, 'c': 1, 'd': 1}) [('a', 5), ('b', 2)] ('d', 1) 0 11 5 ['a', 'a', 'a', 'a', 'a', 'b']
+Counter({'a': 6, 'b': 3, 'r': 2, 'c': 1, 'd': 1}) Counter({'a': 3, 'r': 2, 'b': 1, 'c': 1, 'd': 1}) Counter({'a': 2, 'b': 1}) Counter({'a': 5, 'b': 2, 'r': 2, 'z': 2, 'c': 1, 'd': 1})
+Counter({'a': 3, 'b': 1})
+true true false false true true
+Counter({'a': 4, 'b': 2, 'c': 1})
+Counter({'a': 3, 'b': 2, 'c': 1})
+Counter({'b': 2})
+Counter({'b': 2, 'z': 2})
+Counter({'n': 4, 'b': 1}) ['a', 'b'] a 2 Counter({'n': 4, 'b': 1}) false none 0 4 Counter({'n': 4, 'b': 1})
+h 1 e 1 l 2 o 1 l 2
+{'l': 2} 5 true true false
+Counter()
+Counter({1: 5, 2: 3}) (3, 1) Counter({1: 5, 2: 3})
+deque([1, 2, 3]) 4 0 deque([1, 2, 3]) 3 1 3 2
+deque([7, 8, 10, 9, 1, 2, 3])
+deque([8, 10, 9, 1, 2, 3, 7])
+deque([10, 9, 1, 2, 3, 7]) 5 1 true
+deque([7, 3, 2, 1, 9, 10]) [10, 9, 1, 2, 3, 7] deque([7, 3, 2, 1, 9, 10]) none
+deque([]) false
+deque([2, 3], maxlen=2) 2
+deque([0, 2], maxlen=2)
+deque(['a', 'b', 'c', 'd']) deque([1, 1, 1]) true true true
+[1, 2, 3] 3 6 [6, 2, 4] [1, 2] 2
+deque([3, 1, 2, 5])
+3 [1, 2, 5]
+IndexError pop from an empty deque
+IndexError pop from an empty deque
+ValueError
+IndexError deque already at its maximum size
+OrderedDict({'c': 3}) ['b', 'c', 'a'] ('a', 1) ('b', 2) OrderedDict({'c': 3})
+OrderedDict({'c': 3}) 2 true 9 none ['c']
+OrderedDict({'x': 1, 'y': 2}) true false ['x', 'y'] [1, 2] [('x', 1), ('y', 2)]
+OrderedDict({'x': 1, 'y': 2, 'q': 3}) OrderedDict({'x': 1, 'y': 2}) 1
+OrderedDict({'x': 1, 'y': 2, 'r': 4})
+OrderedDict({'y': 2, 'r': 4})
+0 defaultdict(<class 'int'>, {'a': 1, 'b': 0}) {'a': 1, 'b': 0} 2 [('a', 1), ('b', 0)] false none 7
+{'a': [1, 2], 'b': [3]} [1, 2] ['b'] true true
+{'a': {1}}
+5 {'q': 5}
+0
+{'x': 'ab'}
+{'x': 'ab', 'y': 'k', 'z': 'm'} ['x', 'y', 'z'] ['ab', 'k', 'm'] true
+0
+1 3 true false 2 none 9 {'a': 1, 'b': 3} ['a', 'b'] ChainMap({'a': 1}, {'a': 2, 'b': 3})
+ChainMap({'a': 1, 'b': 10}, {'a': 2, 'b': 3}) [{'a': 1, 'b': 10}, {'a': 2, 'b': 3}] ChainMap({'a': 2, 'b': 3}) ChainMap({'c': 5}, {'a': 1, 'b': 10}, {'a': 2, 'b': 3}) 1
+3 [('a', 1), ('b', 3)] ['a', 'b'] [1, 3] true
+KeyError "Key not found in the first mapping: 'b'"
+KeyError 'zz'
+1 ChainMap({}, {'b': 3}) {'b': 3} true
+ChainMap({}, {'b': 3}) 0
+Counter({'a': 1, 'b': 1, 'c': 1}) ['a', 'b', 'c'] ['a', 'b']
+true Counter() Counter({'a': 1})
+the ('the', 2) {'the': 2, 'cat': 1, 'dog': 1}
+Counter({3: 4}) Counter({0: 3, 1: 2}) Counter({1: 2, 2: 1})
+[1] 1
+a {'b': [1]}
+[('l', 2), ('e', 1), ('h', 1), ('o', 1)] l false

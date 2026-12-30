@@ -32,6 +32,8 @@ def heappush[T](heap: list[T], item: T):
     _up(heap, len(heap) - 1)
 
 def heappop[T](heap: list[T]) -> T:
+    if len(heap) == 0:
+        raise IndexError("index out of range")
     last = heap.pop()
     if len(heap) == 0:
         return last
@@ -55,10 +57,75 @@ def heappushpop[T](heap: list[T], item: T) -> T:
 
 # Pops the smallest, then pushes.
 def heapreplace[T](heap: list[T], item: T) -> T:
+    if len(heap) == 0:
+        raise IndexError("index out of range")
     top = heap[0]
     heap[0] = item
     _down(heap, 0)
     return top
 
-def nsmallest(n: int, xs, key = none): return sorted(xs, key=key)[:max(n, 0)]
-def nlargest(n: int, xs, key = none): return sorted(xs, key=key, reverse=true)[:max(n, 0)]
+def nsmallest(n: int, iterable, key = none): return sorted(iterable, key=key)[:max(n, 0)]
+def nlargest(n: int, iterable, key = none): return sorted(iterable, key=key, reverse=true)[:max(n, 0)]
+
+# One sorted sequence out of several, element by element.
+def merge(a, b, *, key = none, reverse: bool = false): return _merge([iter(a), iter(b)], key, reverse)
+def merge(*iterables, key = none, reverse: bool = false):
+    return _merge([iter(xs) for xs in iterables], key, reverse)
+
+struct _Head[T, K]:
+    item: T
+    key: K
+    source: int
+
+def _merge[T](sources: list[iter[T]], key, reverse: bool):
+    heads = []
+    for i, xs in enumerate(sources):
+        for x in xs:
+            heads.append(_Head(x, _of(key, x), i))
+            break
+    for i in range(len(heads) div 2 - 1, -1, -1):
+        _sink(heads, i, reverse)
+    while len(heads) > 0:
+        i = heads[0].source
+        yield heads[0].item
+        var more = false
+        for x in sources[i]:
+            heads[0] = _Head(x, _of(key, x), i)
+            more = true
+            break
+        if not more:
+            last = heads.pop()
+            if len(heads) == 0:
+                break
+            heads[0] = last
+        _sink(heads, 0, reverse)
+
+def _of(key, x):
+    if key is none:
+        return x
+    else:
+        return key(x)
+
+# Of equal elements, the one of the earlier source comes first.
+def _before(a, b, reverse: bool) -> bool:
+    if a.key < b.key:
+        return not reverse
+    if b.key < a.key:
+        return reverse
+    return a.source < b.source
+
+def _sink(heads, start: int, reverse: bool):
+    n = len(heads)
+    var i = start
+    x = heads[i]
+    while true:
+        var child = 2 * i + 1
+        if child >= n:
+            break
+        if child + 1 < n and _before(heads[child + 1], heads[child], reverse):
+            child += 1
+        if not _before(heads[child], x, reverse):
+            break
+        heads[i] = heads[child]
+        i = child
+    heads[i] = x

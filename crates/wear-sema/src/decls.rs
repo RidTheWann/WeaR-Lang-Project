@@ -484,9 +484,7 @@ impl<'a> Collector<'a, '_> {
                                 format!("module `{module}` has no `{}`", name.name),
                                 format!("modul `{module}` tidak punya `{}`", name.name),
                             );
-                            if module == "functools" && &*name.name == "partial" {
-                                d = d.help("`partial(f, 1)` is `lambda x: f(1, x)`", "`partial(f, 1)` sama dengan `lambda x: f(1, x)`");
-                            } else if module == "collections" && &*name.name == "namedtuple" {
+                            if module == "collections" && &*name.name == "namedtuple" {
                                 d = d.help(
                                     "write a class with the types of the fields: `class Point(NamedTuple):` and below it `x: int`, `y: int`",
                                     "tulis kelas dengan tipe field-nya: `class Point(NamedTuple):` lalu di bawahnya `x: int`, `y: int`",
