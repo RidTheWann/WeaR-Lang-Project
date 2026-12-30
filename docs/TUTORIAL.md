@@ -189,7 +189,8 @@ after work
 ## 8. Coming from Python
 
 Much of Python works as it is: generators, decorators such as `@cache` and `@dataclass`, `Enum`, `NamedTuple`, `*args`, unpacking, `:=`,
-properties, `with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv` from the library.
+properties, `with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`, `argparse`,
+`logging`, `unittest` from the library.
 
 ```wear
 from contextlib import contextmanager
