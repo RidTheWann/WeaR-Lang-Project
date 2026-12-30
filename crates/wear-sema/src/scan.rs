@@ -283,6 +283,10 @@ pub struct Writes {
     pub in_closures: HashSet<Name>,
     /// A field or element is assigned, or something is called.
     pub fields: bool,
+    /// Names compared with none.
+    pub none_tests: HashSet<Name>,
+    /// Names that are conditions by themselves.
+    pub conditions: HashSet<Name>,
 }
 
 pub fn writes(b: &Block) -> Writes {
@@ -305,9 +309,17 @@ fn note_write(t: &Expr, w: &mut Writes, nested: bool) {
     }
 }
 
+fn conditions(e: &Expr, w: &mut Writes) {
+    if let ExprKind::Name(n) = &e.kind {
+        w.conditions.insert(n.clone());
+    }
+}
+
 fn writes_block(b: &Block, w: &mut Writes, nested: bool) {
     for s in b {
         match &s.kind {
+            StmtKind::If { branches, .. } => branches.iter().for_each(|b| conditions(&b.0, w)),
+            StmtKind::While { cond, .. } => conditions(cond, w),
             StmtKind::Decl { target, .. } => note_write(target, w, nested),
             StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| note_write(t, w, nested)),
             StmtKind::AugAssign { target, .. } => note_write(target, w, nested),
@@ -324,6 +336,14 @@ pub fn writes_expr(e: &Expr, w: &mut Writes) {
     match &e.kind {
         ExprKind::Call { .. } => w.fields = true,
         ExprKind::Lambda { body: LambdaBody::Block(b), .. } => writes_block(b, w, true),
+        ExprKind::Compare(a, rest) => {
+            if let (ExprKind::Name(n), [(_, Expr { kind: ExprKind::None, .. })]) = (&a.kind, &rest[..]) {
+                w.none_tests.insert(n.clone());
+            }
+        }
+        ExprKind::Cond { cond, .. } => conditions(cond, w),
+        ExprKind::And(a, b) | ExprKind::Or(a, b) => [a, b].into_iter().for_each(|e| conditions(e, w)),
+        ExprKind::Not(a) => conditions(a, w),
         _ => {}
     }
     each_child(e, &mut |c| writes_expr(c, w));

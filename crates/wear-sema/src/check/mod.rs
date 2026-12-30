@@ -178,6 +178,19 @@ pub struct Promos {
     pub lits: HashSet<Span>,
     /// The inferred return type must be optional because of a `return none`.
     pub ret_opt: bool,
+    /// Loops, by position, that end a round with a variable that may be none again.
+    pub loops: HashSet<(Span, Name)>,
+}
+
+/// A loop around the current point.
+#[derive(Default)]
+pub struct LoopCx {
+    /// What is known at every `break`.
+    pub breaks: Vec<Flow>,
+    /// Variables that the body assigns and that are not none at the start of every round, as long
+    /// as this also holds at its end.
+    pub kept: Vec<(Path, Ty)>,
+    pub span: Span,
 }
 
 /// State while the body of `__init__` is checked.
@@ -198,7 +211,9 @@ pub struct Ctx<'a> {
     pub env: Env,
     pub vars: Vec<VarInfo<'a>>,
     pub flow: Flow,
-    pub loops: Vec<Vec<Flow>>,
+    pub loops: Vec<LoopCx>,
+    /// The loop that `run_loop` is about to begin.
+    pub next_loop: LoopCx,
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
@@ -668,6 +683,7 @@ impl<'a> Checker<'a> {
                 vars: vec![],
                 flow: Flow::default(),
                 loops: vec![],
+                next_loop: LoopCx::default(),
                 promos: promos.clone(),
                 want_ret_opt: false,
                 diags: vec![],
@@ -690,13 +706,14 @@ impl<'a> Checker<'a> {
             self.default_literals(id);
             let Some(ctx) = self.ctxs.pop() else { return };
             self.cur = cur;
-            let before = promos.lits.len();
+            let before = promos.lits.len() + promos.loops.len();
+            promos.loops.extend(ctx.promos.loops);
             for o in &self.t.restarts[snap.restarts..] {
                 if o.owner == Owner::Inst(id.0) {
                     promos.lits.insert(o.span);
                 }
             }
-            if promos.lits.len() > before || (ctx.want_ret_opt && !promos.ret_opt) || !matches!(next, late::Next::Done) {
+            if promos.lits.len() + promos.loops.len() > before || (ctx.want_ret_opt && !promos.ret_opt) || !matches!(next, late::Next::Done) {
                 promos.ret_opt |= ctx.want_ret_opt;
                 self.rollback(&snap);
                 if matches!(next, late::Next::Wait) {
@@ -708,7 +725,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if let Some(k) = key {
-                if !promos.lits.is_empty() || promos.ret_opt {
+                if !promos.lits.is_empty() || !promos.loops.is_empty() || promos.ret_opt {
                     self.promo_cache.insert(k, promos);
                 }
             }
@@ -795,6 +812,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut start = vec![];
+        self.none_later(def, &params, &mut start);
         if is_init {
             let class = self.insts[id.ix()].params[0];
             let mut struct_fields = None;
@@ -850,6 +868,33 @@ impl<'a> Checker<'a> {
             self.insts[id.ix()].never_returns = true;
         }
         (params, body)
+    }
+
+    /// `while node: node = node.next` where `node` is a parameter without a type: the function gets
+    /// a node, but needs a variable that can be none.
+    fn none_later(&mut self, def: &'a ast::FuncDef, params: &[VarId], out: &mut TBlock) {
+        for p in def.params.iter().filter(|p| p.ty.is_none()) {
+            let (name, at) = (&p.name.name, p.name.span);
+            let Some(v) = params.iter().copied().find(|v| self.cxr().vars[v.ix()].span == at) else { continue };
+            let ty = self.var_ty(v);
+            if !self.cxr().writes.names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
+                continue;
+            }
+            if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Error) {
+                let own = self.open(at, 0);
+                let x = self.coerce(TExpr::new(TK::Var(v), ty, at), own, &Why::Value);
+                let v = self.declare(name, own, at, VarKind::Block);
+                self.flow().set_var(v);
+                self.renarrow(&TExpr::new(TK::Var(v), own, at), ty);
+                out.push(TStmt { kind: TS::Let(v, Some(x)), span: at });
+            }
+        }
+    }
+
+    /// The function tests the variable for none somewhere.
+    pub(super) fn may_be_none(&self, name: &str, ty: Ty) -> bool {
+        let w = &self.cxr().writes;
+        w.none_tests.contains(name) || w.conditions.contains(name) && self.is_class(ty)
     }
 
     /// The end of a body can be reached: fine without a result or with an optional one.

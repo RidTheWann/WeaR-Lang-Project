@@ -129,7 +129,9 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`.
   objects of different classes give their nearest common base class (`shapes = []` with `append(Circle(1))` and
   `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either). For a field, an element (`d[k] = v`,
   `xs.append(v)` on what was `[]` or `{}`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
-  then (`100` prints as `100.0`). A plain variable needs `x: int? = 1` for that. Declared types never change.
+  then (`100` prints as `100.0`). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
+  (`cur = goal` / `while cur is not none: ... cur = came[cur]`; for objects also `while node:`), else it needs `x: int? = 1`. Declared
+  types never change.
 
 ### 2.2 Generics
 
@@ -202,7 +204,7 @@ f-string and `+` one after the other.
 ### 4.2 Narrowing
 
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
-opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned; field paths
+opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned a value that may be none; field paths
 also lose it at any call, unless nothing in the program assigns a field of that name outside `__init__`. `obj is Dog` narrows a local to `Dog` the same way.
 An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it, any
 element or anything through a call may have changed; reading it still tests for none at run time. A part of a tuple (`p[1]`) is narrowed like the variable.
