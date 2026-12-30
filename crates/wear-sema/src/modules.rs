@@ -147,6 +147,7 @@ impl ModuleLoader<'_> {
             crate::outlive::module(&mut ast.body);
             crate::nested::module(&mut ast.body);
             crate::func_attrs::module(&mut ast.body);
+            crate::regex::module(&mut ast.body);
         }
         crate::iterables::forget(&mut ast.body);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
