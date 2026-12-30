@@ -1,0 +1,13 @@
+import re
+T = re.compile(r"(\d+)|([a-z])")
+print(T.findall("a12b"))
+for n, c in T.findall("a12b"): print(n, c)
+def f(s):
+    for n, c in T.findall(s): print(n, c)
+f("a1")
+print(re.findall(r"(\w+)=(\w+)", "a=1 b=2"), dict(re.findall(r"(\w+)=(\w+)", "a=1 b=2")))
+print(re.findall(r"(\w+)=\w+", "a=1 b=2"), re.findall(r"\w+=(?:\w+)", "a=1 b=2"), re.findall(r"[(\w](\d)", "(1 b2"))
+class Lexer:
+    SPEC = re.compile(r"(?P<num>\d+)|(?P<op>[+*])|(\s+)")
+    def run(self, s): return [(n, o) for n, o, _ in self.SPEC.findall(s) if n or o]
+print(Lexer().run("1 + 23"))
