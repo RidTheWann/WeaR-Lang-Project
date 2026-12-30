@@ -46,3 +46,13 @@ for text in ["{nobody}", "{name", "a } b"]:
     except ValueError as e:
         print("ValueError:", e)
 print("".join(sorted({c for c in "hello"})), "x".join("abc"), "abc".removesuffix("bc").removeprefix("a"), "Ab".swapcase())
+print("Straße".swapcase(), ", ".join(("a", "b")), "a-b-c".split("-", 1), "a-b-c".rsplit("-", 1))
+for cut in [lambda: "ab".split(""), lambda: "ab".rsplit("", 1)]:
+    try:
+        print(cut())
+    except ValueError as e:
+        print("ValueError:", e)
+try:
+    print("ab".partition(""))
+except ValueError as e:
+    print("ValueError:", e)
