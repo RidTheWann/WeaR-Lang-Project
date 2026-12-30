@@ -427,8 +427,11 @@ impl<'a> Checker<'a> {
 
     // --------------------------------------------------------- comparisons
 
-    fn special(&self, a: &Expr, op: CmpOp, b: &Expr) -> bool {
+    fn special(&self, a: &'a Expr, op: CmpOp, b: &'a Expr) -> bool {
         let none = |e: &Expr| matches!(e.kind, ExprKind::None);
+        if self.asks_type(a, op, b) {
+            return true;
+        }
         match op {
             CmpOp::Eq | CmpOp::Ne => none(a) || none(b),
             CmpOp::Is | CmpOp::IsNot => none(a) || none(b) || self.names_type(b),

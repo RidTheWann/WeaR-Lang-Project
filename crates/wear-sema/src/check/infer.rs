@@ -213,7 +213,7 @@ impl<'a> Checker<'a> {
             let arity = match &**name {
                 "list" | "daftar" | "set" | "himpunan" => Some(1),
                 "dict" | "kamus" => Some(2),
-                "tuple" if !args.is_empty() => Some(args.len()),
+                "tuple" | "Tuple" if !args.is_empty() => Some(args.len()),
                 "Optional" if args.len() == 1 => Some(1),
                 _ => None,
             };
@@ -270,7 +270,15 @@ impl<'a> Checker<'a> {
         for b in ["int", "float", "str", "bool", "list", "dict", "set", "teks", "bulat", "desimal"] {
             names.push(b.into());
         }
-        if let Some(b) = scan::best_match(&shown, names.iter().map(|n| &**n)) {
+        let help = match &*path[path.len() - 1].name {
+            "Callable" => Some(("write the types of the parameters and of the result: `fn(int) -> str` or `Callable[[int], str]`", "tulis tipe parameter dan hasilnya: `fn(int) -> str` atau `Callable[[int], str]`")),
+            "Any" | "object" => Some(("every value has one type here: leave the annotation out, or define an enum with one variant per type", "setiap nilai punya satu tipe di sini: hapus anotasinya, atau buat enum dengan satu varian per tipe")),
+            "Union" => Some(("define an enum with one variant per type; `T?` is a `T` or none", "buat enum dengan satu varian per tipe; `T?` berarti `T` atau kosong")),
+            _ => None,
+        };
+        if let Some((en, id)) = help {
+            d = d.help(en, id);
+        } else if let Some(b) = scan::best_match(&shown, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         }
         self.diag(d);
@@ -780,7 +788,8 @@ impl<'a> Checker<'a> {
                 None => match self.d.ty(d).kind {
                     TypeKind::Class => {
                         self.class_text(op, ty, span);
-                        matches!(op, Op::Eq | Op::Str | Op::Repr)
+                        // Objects without `__eq__` are equal only to themselves.
+                        matches!(op, Op::Eq | Op::Str | Op::Repr) || (op == Op::Hash && self.find_method(ty, "__eq__", None).is_none())
                     }
                     TypeKind::Struct if op != Op::Lt => {
                         let inner = if op == Op::Str { Op::Repr } else { op };
@@ -810,8 +819,8 @@ impl<'a> Checker<'a> {
                     format!("`{s}` tidak bisa menjadi kunci dict atau elemen set"),
                 )
                 .help(
-                    "keys must be numbers, bool, str, enums, tuples or structs of these, or define `__hash__` and `__eq__`",
-                    "kunci harus berupa angka, bool, str, enum, tuple atau struct dari itu, atau punya `__hash__` dan `__eq__`",
+                    "keys must be numbers, bool, str, enums, tuples or structs of these; a class with `__eq__` also needs `__hash__`",
+                    "kunci harus berupa angka, bool, str, enum, tuple atau struct dari itu; kelas yang punya `__eq__` juga perlu `__hash__`",
                 ),
                 Op::Lt => {
                     let d = Diag::error(

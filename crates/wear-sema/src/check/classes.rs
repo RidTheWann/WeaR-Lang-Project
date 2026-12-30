@@ -341,6 +341,13 @@ impl<'a> Checker<'a> {
 
     /// Type parameters that the owner of a method brings into its scope.
     pub fn owner_generics(&mut self, f: FnId, owner: Ty) -> Vec<(Name, Ty)> {
+        let mut env = self.type_params(f, owner);
+        // `cls` stands for the class, unless the call names a subclass.
+        env.extend(self.d.func(f).def.cls.as_ref().map(|c| (c.name.clone(), owner)));
+        env
+    }
+
+    fn type_params(&mut self, f: FnId, owner: Ty) -> Vec<(Name, Ty)> {
         match self.d.func(f).owner {
             FnOwner::None => vec![],
             FnOwner::Type(d) => match self.t.get(owner) {
@@ -423,7 +430,7 @@ impl<'a> Checker<'a> {
         }
         let mut todo = self.d.ty(owner).children.clone();
         while let Some(c) = todo.pop() {
-            for g in self.d.ty(c).methods.get(d.name()).into_iter().flatten() {
+            for g in self.d.ty(c).methods.get(&d.key()).into_iter().flatten() {
                 let g = self.d.func(*g).def;
                 let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
                 if annotated || scan::returns_value(&g.body) {
@@ -471,11 +478,13 @@ impl<'a> Checker<'a> {
         env.extend(generics);
         let annotated = self.is_annotated(f);
         let method_params = &params[usize::from(has_self)..];
+        // `f.raw` and other names made by `decorate.rs` are shown as `f`.
+        let own_name = def.name.name.split(['.', '@']).next().unwrap_or_default();
         let base_name = match self_ty {
-            Some(t) if decl.owner != FnOwner::None => format!("{}.{}", self.show(t), def.name.name),
-            _ => def.name.name.to_string(),
+            Some(t) if decl.owner != FnOwner::None => format!("{}.{own_name}", self.show(t)),
+            _ => own_name.to_string(),
         };
-        let generic = !annotated && (!method_params.is_empty() || !env.is_empty());
+        let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
         let name =
             if generic { format!("{base_name}({})", self.t.show_all(method_params)) } else { base_name };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
@@ -668,15 +677,28 @@ impl<'a> Checker<'a> {
             let Some(base) = self.d.types[i].base_decl else { continue };
             for f in self.d.types[i].method_list.clone() {
                 let decl = self.d.func(f);
-                let name = decl.name().clone();
-                if matches!(&*name, "__init__" | "__del__") {
+                let name = decl.key();
+                if matches!(&*name, "__init__" | "__del__") || decl.def.cls.is_some() {
                     continue;
                 }
                 let Some((_, olds)) = self.d.find_method(base, &name) else { continue };
+                if self.d.func(olds[0]).marks.getter != decl.marks.getter {
+                    let n = &decl.def.name;
+                    let (en, id) = if decl.marks.getter {
+                        ("is a property here but a method in the base class", "adalah properti di sini tetapi metode di kelas induk")
+                    } else {
+                        ("is a method here but a property in the base class", "adalah metode di sini tetapi properti di kelas induk")
+                    };
+                    let d = Diag::error(n.span, format!("`{}` {en}", n.name), format!("`{}` {id}", n.name))
+                        .note(self.d.func(olds[0]).def.name.span, "defined here", "didefinisikan di sini");
+                    self.diags.push(d);
+                    continue;
+                }
                 if olds.iter().any(|o| self.d.func(*o).params().len() == decl.params().len() && self.d.func(*o).is_static == decl.is_static) {
                     continue;
                 }
                 let old = self.d.func(olds[0]);
+                let name = decl.name();
                 let d = Diag::error(
                     decl.def.name.span,
                     format!("`{name}` must have the same parameters as the method it overrides"),
@@ -694,7 +716,7 @@ impl<'a> Checker<'a> {
         if !matches!(self.d.func(f).owner, FnOwner::Type(_)) {
             return None;
         }
-        let name = self.d.func(f).name().clone();
+        let name = self.d.func(f).key();
         if &*name == "__init__" {
             return None;
         }
@@ -746,6 +768,24 @@ impl<'a> Checker<'a> {
         let env = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
         let (name, ty) = self.fields(class)[index as usize].clone();
         Some(self.in_module(module, env, |s| s.expr_to(e, ty, &Why::Field(name.to_string()))))
+    }
+
+    /// An abstract method (`@abstractmethod`) that objects of this class would lack.
+    pub fn missing_method(&self, class: DeclId) -> Option<FnId> {
+        let mut at = Some(class);
+        while let Some(d) = at {
+            for f in &self.d.ty(d).method_list {
+                if !self.d.func(*f).marks.is_abstract {
+                    continue;
+                }
+                let own = self.d.find_method(class, &self.d.func(*f).key());
+                if own.is_some_and(|(_, fs)| self.d.func(fs[0]).marks.is_abstract) {
+                    return Some(*f);
+                }
+            }
+            at = self.d.ty(d).base_decl;
+        }
+        None
     }
 
     pub(super) fn ctor_body(&mut self, class: Ty, init: Option<InstId>) -> (Vec<VarId>, TBlock) {

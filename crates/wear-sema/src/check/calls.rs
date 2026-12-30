@@ -331,6 +331,21 @@ impl<'a> Checker<'a> {
                 self.call_value(f, &callee_name(callee), args, span)
             }
             _ => {
+                if self.type_of(callee).is_some() {
+                    self.check_only(&args);
+                    self.diag(
+                        Diag::error(
+                            callee.span,
+                            "the type of an object cannot be called: which class it is would be known only when the program runs",
+                            "tipe sebuah objek tidak bisa dipanggil: kelasnya baru diketahui saat program berjalan",
+                        )
+                        .help(
+                            "write the name of the class, or give the class a method that creates the object",
+                            "tulis nama kelasnya, atau beri kelas itu metode yang membuat objeknya",
+                        ),
+                    );
+                    return TExpr::error(span);
+                }
                 let f = self.value(callee, None);
                 self.call_value(f, &callee_name(callee), args, span)
             }
@@ -804,7 +819,7 @@ impl<'a> Checker<'a> {
 
     /// Calls `f`, a function or (with a receiver) a method.
     #[allow(clippy::too_many_arguments)]
-    fn call_fn(
+    pub(super) fn call_fn(
         &mut self,
         f: FnId,
         owner: Option<Ty>,
@@ -814,6 +829,7 @@ impl<'a> Checker<'a> {
         want: Option<Ty>,
         span: Span,
     ) -> TExpr {
+        let class_of = self.cls.take();
         let Some(mut b) = self.bind(f, owner, targs, args, want, span) else {
             let decl = self.d.func(f);
             // The result type is still useful for finding further mistakes.
@@ -826,6 +842,10 @@ impl<'a> Checker<'a> {
             }
             return TExpr::error(span);
         };
+        if let (Some(c), Some(cls)) = (class_of, &self.d.func(f).def.cls) {
+            b.env.retain(|g| g.0 != cls.name);
+            b.env.push((cls.name.clone(), c));
+        }
         let is_std = self.d.func(f).is_std;
         let mut class = None;
         if let (Some(o), Some(r)) = (owner, recv) {
@@ -854,7 +874,7 @@ impl<'a> Checker<'a> {
         }
         let kind = match class {
             Some(c) => {
-                let name = self.d.func(f).name().clone();
+                let name = self.d.func(f).key();
                 self.virtual_call(c, &name, i);
                 TK::CallMethod(i, b.args)
             }
@@ -1014,6 +1034,13 @@ impl<'a> Checker<'a> {
         }
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
+                if !self.has_override(ty, f) {
+                    // The object is only looked at for its class.
+                    let first = if o.is_simple() { vec![] } else { vec![TStmt { kind: TS::Expr(o), span }] };
+                    self.cls = Some(ty);
+                    let r = self.call_fn(f, Some(owner), None, &[], args, want, span);
+                    return block(first, r);
+                }
                 self.check_only(&args);
                 let shown = self.show(ty);
                 self.err(
@@ -1022,6 +1049,19 @@ impl<'a> Checker<'a> {
                     format!("`{name}` bersifat statis: tulis `{shown}.{name}(...)`"),
                 );
                 return TExpr::error(span);
+            }
+            if self.d.func(f).marks.getter {
+                let read = self.call_fn(f, Some(owner), Some(o), &[], vec![], None, at);
+                let ty = self.concrete(read.ty);
+                if matches!(self.t.get(ty), TyK::Error) || matches!(self.t.get(ty), TyK::Func(..)) || self.is_callable(ty) {
+                    return self.call_value(read, name, args, span);
+                }
+                self.check_only(&args);
+                self.diag(
+                    Diag::error(at, format!("`{name}` is a property, not a method"), format!("`{name}` adalah properti, bukan metode"))
+                        .help(format!("read it without parentheses: `.{name}`"), format!("baca tanpa tanda kurung: `.{name}`")),
+                );
+                return TExpr { ty, ..TExpr::error(span) };
             }
             return self.call_fn(f, Some(owner), Some(o), &[], args, want, span);
         }
@@ -1040,6 +1080,23 @@ impl<'a> Checker<'a> {
         }
         let f = self.narrowed(place);
         self.call_value(f, name, args, span)
+    }
+
+    /// Objects of type `ty` may have another version of this static method or class method.
+    fn has_override(&self, ty: Ty, f: FnId) -> bool {
+        let TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
+        let decl = self.d.func(f);
+        let mut todo = self.d.ty(*d).children.clone();
+        if decl.def.cls.is_some() {
+            return !todo.is_empty();
+        }
+        while let Some(c) = todo.pop() {
+            if self.d.ty(c).methods.contains_key(decl.name()) {
+                return true;
+            }
+            todo.extend(self.d.ty(c).children.iter().copied());
+        }
+        false
     }
 
     /// Members that tuples, structs, enums and optionals have without defining them.
@@ -1100,7 +1157,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `self.method(...)` while a struct is being built from separate variables.
-    fn struct_init_call(&mut self, o: TExpr, name: &Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+    pub(super) fn struct_init_call(&mut self, o: TExpr, name: &Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         let ty = o.ty;
         let vars = self.cxr().init.as_ref().and_then(|i| i.struct_fields.clone()).unwrap_or_default();
         let (st, r) = self.temp("self", o);
@@ -1135,6 +1192,7 @@ impl<'a> Checker<'a> {
             let type_name = self.d.ty(d).name.clone();
             if decl.is_static {
                 let mut owner = self.open_type(d, None);
+                self.cls = Some(owner);
                 while let (FnOwner::Type(t), TyK::Nom(at, _)) = (self.d.func(f).owner, self.t.get(owner)) {
                     match self.base_type(owner) {
                         Some(b) if at != t => owner = b,
@@ -1341,6 +1399,23 @@ impl<'a> Checker<'a> {
         }
         // Even if the arguments are wrong the type is known.
         let failed = TExpr { ty, ..TExpr::error(span) };
+        if let Some(f) = self.missing_method(d) {
+            let (class, method) = (self.d.ty(d).name.clone(), self.d.func(f).def.name.clone());
+            self.check_only(&args);
+            self.diag(
+                Diag::error(
+                    at,
+                    format!("`{class}` is abstract: it has no `{}`", method.name),
+                    format!("`{class}` abstrak: tidak punya `{}`", method.name),
+                )
+                .note(method.span, "the abstract method", "metode abstraknya")
+                .help(
+                    format!("define `{}` in the class, or create an object of a subclass that does", method.name),
+                    format!("definisikan `{}` di kelas itu, atau buat objek dari kelas turunan yang memilikinya", method.name),
+                ),
+            );
+            return failed;
+        }
         match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return failed };
@@ -1492,6 +1567,23 @@ impl<'a> Checker<'a> {
     fn call_builtin(&mut self, b: Bi, name: &str, mut args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         if matches!(b, Bi::Print | Bi::Eprint) {
             return self.print(name, args, b == Bi::Eprint, span);
+        }
+        if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
+            // `int("ff", 16)`
+            if args[0].name.is_none() && args[1].name.is_none_or(|n| &*n.name == "base") {
+                let base = args.pop().map_or(TExpr::error(span), |a| self.av(&a.value, Some(INT)));
+                let text = self.av(&args[0].value, Some(STR));
+                if self.kind(text.ty) != TyK::Str && self.kind(text.ty) != TyK::Error {
+                    let shown = self.show(text.ty);
+                    self.err(
+                        text.span,
+                        format!("`{name}` with a base converts text, not a value of type `{shown}`"),
+                        format!("`{name}` dengan basis mengubah teks, bukan nilai bertipe `{shown}`"),
+                    );
+                    return TExpr { ty: INT, ..TExpr::error(span) };
+                }
+                return self.prelude_call("__int_base", vec![text, base], span);
+            }
         }
         let (params, sig): (&[(&str, bool)], String) = match b {
             Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], format!("{name}(x)")),

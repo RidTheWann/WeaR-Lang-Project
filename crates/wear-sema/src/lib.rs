@@ -2,6 +2,7 @@
 
 mod check;
 mod decls;
+mod decorate;
 mod finish;
 mod lower;
 mod modules;

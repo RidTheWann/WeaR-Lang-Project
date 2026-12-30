@@ -1,5 +1,6 @@
 //! Statements: assignments, control flow, returns, errors; and the checks of code nobody calls.
 
+use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::*;
 use wear_ir::Builtin;
@@ -16,8 +17,19 @@ pub(super) enum Dest {
     /// The variable so far only held `none` (a parameter nobody passed): it gets a new type.
     Rebind(Name, Span),
     SetItem(TExpr, TExpr),
+    /// `obj.name` where `name` is a property with a setter.
+    Setter(TExpr, Setter),
     /// Already reported.
     Bad,
+}
+
+pub(super) struct Setter {
+    /// The name the method is found under.
+    key: Ident,
+    /// Type of the parameter, if it is annotated.
+    ty: Option<Ty>,
+    /// In `__init__`: the fields of `self` it assigns.
+    init: Option<Vec<u32>>,
 }
 
 fn st(kind: TS, span: Span) -> TStmt {
@@ -104,7 +116,7 @@ impl<'a> Checker<'a> {
                 for (n, b) in s {
                     match b {
                         Binding::Fn(id) => funcs.insert(n.clone(), *id),
-                        Binding::Var(_) => funcs.remove(n),
+                        Binding::Var(_) | Binding::Glob(_) => funcs.remove(n),
                     };
                 }
             }
@@ -510,6 +522,11 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        if on_self && self.cxr().init.is_some() {
+            if let Some(d) = self.init_setter(name, obj.span) {
+                return d;
+            }
+        }
         let o = self.value(obj, None);
         if matches!(o.kind, TK::Error) {
             return Dest::Bad;
@@ -525,6 +542,49 @@ impl<'a> Checker<'a> {
                 .help("store the struct in a variable first", "simpan dulu struct-nya di sebuah variabel"),
             );
             return Dest::Bad;
+        }
+        if let Some((f, owner)) = self.getter(o.ty, &name.name) {
+            let key = Ident { name: setter_name(&name.name).into(), span: name.span };
+            if self.find_method(o.ty, &key.name, Some(1)).is_some() {
+                let ty = self.setter_type(o.ty, &key.name);
+                return Dest::Setter(o, Setter { key, ty, init: None });
+            }
+            let at = self.d.func(f).def.name.span;
+            let shown = self.show(owner);
+            self.diag(
+                Diag::error(
+                    span,
+                    format!("the property `{}` of `{shown}` cannot be assigned: it has no setter", name.name),
+                    format!("properti `{}` milik `{shown}` tidak bisa diisi: tidak punya setter", name.name),
+                )
+                .note(at, "the property", "propertinya")
+                .help(
+                    format!("add `@{0}.setter` and `def {0}(self, value):` to the class", name.name),
+                    format!("tambahkan `@{0}.setter` dan `def {0}(self, value):` di kelasnya", name.name),
+                ),
+            );
+            return Dest::Bad;
+        }
+        if let TyK::Nom(d, _) = self.kind(o.ty) {
+            if self.d.ty(d).frozen && self.field(o.ty, &name.name).is_some() {
+                let shown = self.show(o.ty);
+                self.diag(
+                    Diag::error(
+                        span,
+                        format!("`{shown}` is frozen: its fields cannot be changed"),
+                        format!("`{shown}` bersifat beku (`frozen`): atributnya tidak bisa diubah"),
+                    )
+                    .help("create a new object with the new value", "buat objek baru dengan nilai yang baru"),
+                );
+                return Dest::Bad;
+            }
+        }
+        if let Some((i, ty)) = self.field(o.ty, &name.name) {
+            if self.t.open_var(ty).is_some() && !self.infer_fields(o.ty, span) {
+                // This assignment tells the type.
+                let place = TExpr::new(TK::Field(o.boxed(), i), ty, span);
+                return Dest::Place { place, name: name.name.to_string(), init: None };
+            }
         }
         let place = self.field_of(o, name, span, None);
         match &place.kind {
@@ -545,6 +605,40 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Annotated type of the parameter of a setter.
+    fn setter_type(&mut self, ty: Ty, key: &str) -> Option<Ty> {
+        let (f, owner) = self.find_method(ty, key, Some(1))?;
+        let decl = self.d.func(f);
+        let (te, module) = (decl.def.params.get(1)?.ty.as_ref()?, decl.module);
+        let env = self.owner_generics(f, owner);
+        Some(self.lower_type_in(te, module, &env))
+    }
+
+    /// `self.size = n` in `__init__`: what the setter assigns has a value afterwards.
+    fn init_setter(&mut self, name: &Ident, at: Span) -> Option<Dest> {
+        let i = self.cxr().init.as_ref()?;
+        let (class, of_struct) = (i.class, i.struct_fields.is_some());
+        let key = Ident { name: setter_name(&name.name).into(), span: name.span };
+        let (f, _) = self.find_method(class, &key.name, Some(1))?;
+        let mut names = vec![];
+        for s in self.d.func(f).def.body.iter().filter(|s| scan::child_blocks(s).is_empty()) {
+            scan::init_fields(std::slice::from_ref(s), &mut names);
+        }
+        let fields: Vec<u32> = names.iter().filter_map(|n| self.field(class, &n.0)).map(|f| f.0).collect();
+        let ty = self.setter_type(class, &key.name);
+        let o = if of_struct {
+            self.struct_self(at)?
+        } else {
+            let old = self.cxr().flow.fields.clone();
+            self.flow().fields.extend(&fields);
+            self.self_escapes(at);
+            self.flow().fields = old;
+            let Res::Var(v) = self.resolve("self") else { return None };
+            TExpr::new(TK::Var(v), class, at)
+        };
+        Some(Dest::Setter(o, Setter { key, ty, init: Some(fields) }))
+    }
+
     /// Storage that can be changed in place (constants are found by lowering).
     pub fn is_place(&self, e: &TExpr) -> bool {
         match &e.kind {
@@ -559,6 +653,7 @@ impl<'a> Checker<'a> {
     pub(super) fn dest_type(&self, d: &Dest) -> Option<Ty> {
         match d {
             Dest::Place { place, .. } if self.t.open_var(place.ty).is_none() => Some(place.ty),
+            Dest::Setter(_, s) => s.ty,
             _ => None,
         }
     }
@@ -604,6 +699,16 @@ impl<'a> Checker<'a> {
             }
             Dest::SetItem(o, i) => {
                 let x = self.method_call_typed(o, "__setitem__", vec![i, value], span);
+                if matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), span)] }
+            }
+            Dest::Setter(o, s) => {
+                let args = vec![CallArg { name: None, value: Av::T(value) }];
+                let of_struct = s.init.is_some() && !self.is_class(o.ty);
+                let x = match of_struct {
+                    true => self.struct_init_call(o, &s.key, args, None, span),
+                    false => self.method_call(o, &s.key.name, s.key.span, args, None, span),
+                };
+                self.flow().fields.extend(s.init.into_iter().flatten());
                 if matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), span)] }
             }
             Dest::Place { place, name, init } => {
@@ -924,6 +1029,17 @@ impl<'a> Checker<'a> {
                 let y = self.value(value, None);
                 let r = self.binary(op, old, y, span);
                 out.extend(self.store(Dest::SetItem(o, i), r, span));
+                out
+            }
+            Dest::Setter(o, s) => {
+                let of_struct = !self.is_class(o.ty);
+                let (first, o) = if of_struct { (vec![], o) } else { self.hoist(o, "o") };
+                out.extend(first);
+                let name = Ident { name: s.key.name[..s.key.name.len() - 1].into(), span: s.key.span };
+                let old = self.field_of(o.clone(), &name, target.span, None);
+                let y = self.value(value, None);
+                let r = self.binary(op, old, y, span);
+                out.extend(self.store(Dest::Setter(o, s), r, span));
                 out
             }
             Dest::Place { place, name, init } => {
@@ -1683,6 +1799,7 @@ impl<'a> Checker<'a> {
         if let FnOwner::Extend(e) = owner {
             type_names(self.d.extends[e.ix()].ty, &mut known);
         }
+        known.extend(def.cls.iter().map(|c| c.name.clone()));
         for (name, span) in scan::unbound_names(&def.params, &def.body) {
             let fine = known.contains(&name)
                 || self.d.lookup(module, &name).is_some()

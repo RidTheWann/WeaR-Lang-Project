@@ -524,6 +524,8 @@ pub enum Builtin {
     HashInt,
     HashFloat,
     HashStr,
+    /// (C) -> i: by identity
+    HashRef,
     /// (i, i) -> i
     HashCombine,
 

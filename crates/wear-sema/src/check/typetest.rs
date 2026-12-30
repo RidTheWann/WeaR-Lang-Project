@@ -1,0 +1,183 @@
+//! Questions about types that Python answers when the program runs: `isinstance(x, (A, B))`,
+//! `type(x) == A`, `type(x) in (int, float)`, `A.__name__`.
+
+use super::exprs::*;
+use super::*;
+use wear_ir::Builtin;
+use wear_syntax::ast::{Arg, CmpOp, Expr, ExprKind};
+
+impl<'a> Checker<'a> {
+    /// The `x` of `type(x)` or `x.__class__`.
+    pub(super) fn type_of(&self, e: &'a Expr) -> Option<&'a Expr> {
+        match &e.kind {
+            ExprKind::Call { callee, args } => match (&callee.kind, &args[..]) {
+                (ExprKind::Name(n), [Arg { name: None, value }]) => {
+                    matches!(self.resolve(n), Res::Entry(en) if en.builtin == Some(Bi::Type)).then_some(value)
+                }
+                _ => None,
+            },
+            ExprKind::Attr { obj, name, optional: false } if &*name.name == "__class__" => Some(obj),
+            _ => None,
+        }
+    }
+
+    /// A comparison that asks for the type of a value.
+    pub(super) fn asks_type(&self, a: &'a Expr, op: CmpOp, b: &'a Expr) -> bool {
+        let types = |e: &'a Expr| self.names_type(e) || self.type_of(e).is_some();
+        match op {
+            CmpOp::Eq | CmpOp::Ne | CmpOp::Is | CmpOp::IsNot => {
+                (self.type_of(a).is_some() && types(b)) || (self.type_of(b).is_some() && types(a))
+            }
+            CmpOp::In | CmpOp::NotIn => match &b.kind {
+                ExprKind::Tuple(ts) | ExprKind::List(ts) | ExprKind::Set(ts) => {
+                    self.type_of(a).is_some() && !ts.is_empty() && ts.iter().all(|t| self.names_type(t))
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    pub(super) fn type_question(&mut self, a: &'a Expr, op: CmpOp, b: &'a Expr, span: Span) -> Cond {
+        match (self.type_of(a), self.type_of(b), &b.kind) {
+            (Some(x), Some(y), _) => self.same_class(x, y, span),
+            (Some(x), None, ExprKind::Tuple(ts) | ExprKind::List(ts) | ExprKind::Set(ts)) if matches!(op, CmpOp::In | CmpOp::NotIn) => {
+                self.one_of(x, ts, true, span)
+            }
+            (Some(x), ..) => self.one_of(x, std::slice::from_ref(b), true, span),
+            (None, Some(y), _) => self.one_of(y, std::slice::from_ref(a), true, span),
+            _ => self.plain_cond(a),
+        }
+    }
+
+    /// `isinstance(x, T)` and `isinstance(x, (A, B))`
+    pub(super) fn is_instance(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
+        match &t.kind {
+            ExprKind::Tuple(ts) if !ts.is_empty() => self.one_of(x, ts, false, span),
+            _ => self.one_of(x, std::slice::from_ref(t), false, span),
+        }
+    }
+
+    /// `x` has one of the types. `exact`: objects of subclasses do not count.
+    fn one_of(&mut self, x: &'a Expr, types: &'a [Expr], exact: bool, span: Span) -> Cond {
+        let x = self.expr_wide(x);
+        let (first, x) = match types.len() {
+            1 if !exact => (vec![], x),
+            _ if x.is_simple() || self.test_path(&x).is_some() => (vec![], x),
+            _ => self.hoist(x, "x"),
+        };
+        let mut out: Option<Cond> = None;
+        for t in types {
+            if let Some(c) = &mut out {
+                if c.known == Some(true) {
+                    break;
+                }
+                self.cx().flow = std::mem::take(&mut c.no);
+            }
+            let next = self.exact_or_sub(x.clone(), t, exact, types.len() > 1, span);
+            out = Some(match out {
+                None => next,
+                Some(c) => {
+                    let known = match (c.known, next.known) {
+                        (_, Some(true)) => Some(true),
+                        (Some(false), k) => k,
+                        _ => None,
+                    };
+                    let expr = match (c.known, next.known) {
+                        (Some(false), _) => next.expr,
+                        (_, Some(false)) => c.expr,
+                        _ => TExpr { span, ..or(c.expr, next.expr) },
+                    };
+                    Cond { expr, yes: c.yes.join(next.yes), no: next.no, known }
+                }
+            });
+        }
+        let Some(mut c) = out else { return Cond { expr: TExpr::error(span), yes: Flow::default(), no: Flow::default(), known: None } };
+        c.expr = block(first, c.expr);
+        c
+    }
+
+    fn exact_or_sub(&mut self, x: TExpr, t: &'a Expr, exact: bool, many: bool, span: Span) -> Cond {
+        let ty = self.concrete(x.ty);
+        let plain = match self.t.get(ty) {
+            TyK::Optional(p) => p,
+            _ => ty,
+        };
+        let target = match self.names_type(t) {
+            true => self.expr_type(t),
+            false => None,
+        };
+        // In Python a bool is an int as well.
+        if let (false, true, Some(INT)) = (exact, plain == BOOL && ty == plain, target) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(true, span), yes: here.clone(), no: here, known: Some(true) };
+        }
+        let c = self.type_test(x.clone(), t, many, span);
+        let (Some(target), true) = (target, exact) else { return c };
+        let TyK::Nom(d, _) = self.t.get(target) else { return c };
+        if !self.is_class(target) || self.d.ty(d).children.is_empty() || c.known == Some(false) || !self.is_class(plain) {
+            return c;
+        }
+        // An object of a subclass is not one of exactly this class.
+        let value = if ty == plain { x } else { unwrap(x, plain, false) };
+        let name = TExpr::new(TK::TypeName(value.boxed()), STR, span);
+        let shown = self.show(target);
+        let same = builtin(Builtin::StrEq, vec![name, str_lit(&shown, span)], BOOL, span);
+        let Cond { expr, yes, no, known } = c;
+        // Here the flow without the test holds: the object may be of a subclass.
+        let expr = if known == Some(true) { same } else { and(expr, same) };
+        let no = no.join(yes.clone());
+        Cond { expr, yes, no, known: None }
+    }
+
+    /// `type(a) == type(b)`
+    fn same_class(&mut self, a: &'a Expr, b: &'a Expr, span: Span) -> Cond {
+        let (x, y) = (self.value(a, None), self.value(b, None));
+        let (s, t) = (self.concrete(x.ty), self.concrete(y.ty));
+        let here = std::mem::take(self.flow());
+        let open = |c: &Self, ty: Ty| match c.t.get(ty) {
+            TyK::Nom(d, _) => c.is_class(ty) && !c.d.ty(d).children.is_empty(),
+            TyK::Error => true,
+            _ => false,
+        };
+        let (expr, known) = if open(self, s) || open(self, t) {
+            let names = [x, y].map(|v| TExpr::new(TK::TypeName(v.boxed()), STR, span)).into();
+            (builtin(Builtin::StrEq, names, BOOL, span), None)
+        } else {
+            let same = self.t.zonk(s) == self.t.zonk(t);
+            let effects = [x, y].into_iter().filter(|v| !v.is_simple()).map(|v| TStmt { kind: TS::Expr(v), span });
+            (block(effects.collect(), boolean(same, span)), Some(same))
+        };
+        Cond { expr, yes: here.clone(), no: here, known }
+    }
+
+    /// `type(x).__name__`, `Dog.__name__`, `f.__name__`
+    pub(super) fn type_name(&mut self, obj: &'a Expr, span: Span) -> Option<TExpr> {
+        if let Some(x) = self.type_of(obj) {
+            let x = self.value(x, None);
+            let x = self.require_value(x);
+            self.concrete(x.ty);
+            return Some(TExpr::new(TK::TypeName(x.boxed()), STR, span));
+        }
+        if self.names_type(obj) {
+            let t = self.expr_type(obj)?;
+            let shown = self.show(t);
+            // `Stack[int]` is the class `Stack`.
+            return Some(str_lit(shown.split('[').next().unwrap_or(&shown), span));
+        }
+        let func = match &obj.kind {
+            ExprKind::Name(n) => match self.resolve(n) {
+                Res::Fn(f) => Some(f),
+                Res::Var(v) => {
+                    let def = self.cxr().vars[v.ix()].def?;
+                    return Some(str_lit(&def.name.name, span));
+                }
+                Res::Entry(en) if en.var.is_none() => en.funcs.first().copied(),
+                _ => None,
+            },
+            _ => self.static_entry(obj).and_then(|en| en.funcs.first().copied()),
+        };
+        let name = self.d.func(func?).name().clone();
+        Some(str_lit(name.split(['.', '@']).next().unwrap_or(&name), span))
+    }
+}

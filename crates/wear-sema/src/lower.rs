@@ -1300,7 +1300,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         if self.c.d.ty(d).children.is_empty() {
             return direct(args);
         }
-        let name = self.c.d.func(func).name().clone();
+        let name = self.c.d.func(func).key();
         let params = inst.params[1..].to_vec();
         // The slot belongs to the topmost class that has this method for these types.
         let mut top = (class, i);
@@ -1655,6 +1655,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                 if self.is_plain_enum(a.ty) {
                     let tag = ex(ExprKind::EnumTag(Box::new(a)), INT_T, span);
                     return bi(Builtin::HashInt, vec![tag], INT_T, span);
+                }
+                if self.is_class(a.ty) {
+                    return bi(Builtin::HashRef, vec![a], INT_T, span);
                 }
                 let f = self.synth(Syn::Hash, t);
                 ex(ExprKind::Call(f, vec![a]), INT_T, span)

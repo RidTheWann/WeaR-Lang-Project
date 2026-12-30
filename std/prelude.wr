@@ -52,6 +52,51 @@ alias Exception = Error
 alias OSError = IOError
 alias FileNotFoundError = IOError
 
+# int(text, base)
+def __int_base(text: str, base: int) -> int:
+    if base != 0 and (base < 2 or base > 36):
+        raise ValueError("int() base must be >= 2 and <= 36, or 0")
+    s = text.strip().lower()
+    var i = 0
+    n = __str_len(s)
+    negative = n > 0 and s[0] == "-"
+    if n > 0 and (s[0] == "-" or s[0] == "+"):
+        i = 1
+    var radix = base
+    prefix = __str_slice(s, i, i + 2)
+    if prefix == "0x" and (base == 16 or base == 0):
+        radix = 16
+        i += 2
+    elif prefix == "0o" and (base == 8 or base == 0):
+        radix = 8
+        i += 2
+    elif prefix == "0b" and (base == 2 or base == 0):
+        radix = 2
+        i += 2
+    elif base == 0:
+        radix = 10
+    if i > 2 and i < n and s[i] == "_":
+        i += 1
+    var ok = i < n
+    var gap = true
+    var value = 0
+    while i < n and ok:
+        c = __str_ord(s[i])
+        i += 1
+        if c == 95:
+            # One `_` between two digits.
+            ok = not gap and i < n
+            gap = true
+            continue
+        gap = false
+        digit = c - 48 if c >= 48 and c <= 57 else (c - 87 if c >= 97 and c <= 122 else 99)
+        ok = digit < radix
+        if ok:
+            value = value * radix + (-digit if negative else digit)
+    if not ok:
+        raise ParseError(f"invalid integer for base {base}: {repr(text)}")
+    return value
+
 def __uncaught(e: Error):
     if e.message == "":
         eprint("error: " + __class_name(e))
@@ -1381,6 +1426,20 @@ extend str:
         if __str_starts_with(self, "-") or __str_starts_with(self, "+"):
             return self[0] + __str_repeat("0", pad) + __str_slice(self, 1, __str_len(self))
         return __str_repeat("0", pad) + self
+
+    # Every tab goes to the next column that is a multiple of `size`.
+    def expandtabs(self, size: int = 8) -> str:
+        out: list[str] = []
+        var column = 0
+        for ch in self:
+            if ch == "\t":
+                n = size - column % size if size > 0 else 0
+                __list_push(out, __str_repeat(" ", n))
+                column += n
+            else:
+                __list_push(out, ch)
+                column = 0 if ch == "\n" or ch == "\r" else column + 1
+        return __str_join("", out)
 
     def chars(self) -> list[str]:
         out: list[str] = []

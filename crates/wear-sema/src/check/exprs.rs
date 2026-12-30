@@ -353,11 +353,18 @@ impl<'a> Checker<'a> {
                 match s.get(name) {
                     Some(Binding::Var(v)) => return Res::Var(*v),
                     Some(Binding::Fn(f)) => return Res::Fn(*f),
+                    Some(Binding::Glob(g)) => return Res::Entry(Entry { var: Some(*g), ..Entry::default() }),
                     None => {}
                 }
             }
             if let Some(span) = f.plain.get(name) {
                 return Res::Later(*span);
+            }
+        }
+        if self.d.cls_names.contains(name) {
+            let class = env.generics.iter().rev().find(|g| &*g.0 == name).map(|g| self.t.kind_ref(g.1));
+            if let Some(TyK::Nom(d, _)) = class {
+                return Res::Entry(Entry { ty: Some(*d), ..Entry::default() });
             }
         }
         match self.d.lookup(env.module, name) {
@@ -574,7 +581,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The path whose value a test looks at; `(m := find(x)) is none` tells something about `m`.
-    fn test_path(&self, e: &TExpr) -> Option<Path> {
+    pub(super) fn test_path(&self, e: &TExpr) -> Option<Path> {
         match &e.kind {
             TK::Block(_, v) => self.test_path(v),
             _ => self.path_of(e),
@@ -639,6 +646,17 @@ impl<'a> Checker<'a> {
     fn attr_expr(&mut self, e: &'a Expr, obj: &'a Expr, name: &'a ast::Ident, optional: bool, want: Option<Ty>, wide: bool) -> TExpr {
         let span = e.span;
         if !optional {
+            if matches!(&*name.name, "__name__" | "__qualname__") {
+                if let Some(x) = self.type_name(obj, span) {
+                    return x;
+                }
+            }
+            if let Some(x) = self.type_of(e) {
+                let x = self.value(x, None);
+                let x = self.require_value(x);
+                self.concrete(x.ty);
+                return TExpr::new(TK::TypeName(x.boxed()), STR, span);
+            }
             if let Some(en) = self.static_entry(obj) {
                 if let Some(m) = en.module {
                     return self.module_member(e, m, name, want, wide);
@@ -705,6 +723,15 @@ impl<'a> Checker<'a> {
             if self.d.func(f).is_static {
                 return self.lambda(LamSrc::Name(e), want, e.span);
             }
+            let n = &self.d.ty(d).name;
+            let diag = Diag::error(
+                name.span,
+                format!("`{}` needs an object of type `{n}`", name.name),
+                format!("`{}` memerlukan objek bertipe `{n}`", name.name),
+            )
+            .help(format!("for example `x => x.{}`", name.name), format!("misalnya `x => x.{}`", name.name));
+            self.diag(diag);
+            return TExpr::error(e.span);
         }
         let type_name = self.d.ty(d).name.clone();
         let mut options: Vec<Name> = self.d.ty(d).variants.iter().map(|v| v.name.name.clone()).collect();
@@ -853,6 +880,9 @@ impl<'a> Checker<'a> {
                 if self.d.ty(d).kind == TypeKind::Enum && &*name.name == "name" {
                     return self.variant_name(o, d, span);
                 }
+                if let Some((f, owner)) = self.getter(ty, &name.name) {
+                    return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+                }
             }
             TyK::Optional(_) => {
                 let shown = self.show(ty);
@@ -888,6 +918,11 @@ impl<'a> Checker<'a> {
         }
         self.diag(d);
         TExpr::error(span)
+    }
+
+    /// The method behind a `@property`.
+    pub fn getter(&mut self, ty: Ty, name: &str) -> Option<(FnId, Ty)> {
+        self.find_method(ty, name, Some(0)).filter(|f| self.d.func(f.0).marks.getter)
     }
 
     /// Reports a value whose type nothing has fixed so far.
@@ -937,7 +972,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Tries to learn the types of unannotated fields from an annotated `__init__`.
-    fn infer_fields(&mut self, ty: Ty, at: Span) -> bool {
+    pub(super) fn infer_fields(&mut self, ty: Ty, at: Span) -> bool {
         let Some((f, owner)) = self.find_method(ty, "__init__", None) else { return false };
         if !self.is_annotated(f) {
             return false;
@@ -1362,7 +1397,14 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Compare(a, rest) if rest.len() == 1 => {
                 let (op, b) = &rest[0];
-                let negated = matches!(op, CmpOp::Ne | CmpOp::IsNot);
+                let negated = matches!(op, CmpOp::Ne | CmpOp::IsNot | CmpOp::NotIn);
+                if self.asks_type(a, *op, b) {
+                    let c = self.type_question(a, *op, b, span);
+                    return match negated {
+                        true => Cond { expr: not(c.expr), yes: c.no, no: c.yes, known: c.known.map(|k| !k) },
+                        false => c,
+                    };
+                }
                 if matches!(op, CmpOp::Is | CmpOp::IsNot | CmpOp::Eq | CmpOp::Ne) {
                     let none = |e: &Expr| matches!(e.kind, ExprKind::None);
                     let test = if none(b) {
@@ -1370,7 +1412,7 @@ impl<'a> Checker<'a> {
                     } else if none(a) {
                         Some(self.none_test(b, span))
                     } else if matches!(op, CmpOp::Is | CmpOp::IsNot) && self.names_type(b) {
-                        Some(self.type_test(a, b, span))
+                        Some(self.is_type(a, b, span))
                     } else {
                         None
                     };
@@ -1391,7 +1433,7 @@ impl<'a> Checker<'a> {
                         _ => None,
                     };
                     if builtin == Some(Bi::IsInstance) && args.len() == 2 {
-                        return self.type_test(&args[0].value, &args[1].value, span);
+                        return self.is_instance(&args[0].value, &args[1].value, span);
                     }
                     if self.cxr().env.is_std {
                         if let Some(k) = self.static_call(n, args) {
@@ -1420,7 +1462,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn plain_cond(&mut self, e: &'a Expr) -> Cond {
+    pub(super) fn plain_cond(&mut self, e: &'a Expr) -> Cond {
         let x = self.expr_wide(e);
         if let TyK::Optional(t) = self.kind(x.ty) {
             let path = self.test_path(&x);
@@ -1496,8 +1538,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn type_test(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
+    /// `x is T`
+    fn is_type(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
         let x = self.expr_wide(x);
+        self.type_test(x, t, false, span)
+    }
+
+    /// `many`: one test of several, which may be impossible without being a mistake.
+    pub(super) fn type_test(&mut self, x: TExpr, t: &'a Expr, many: bool, span: Span) -> Cond {
         let ty = self.concrete(x.ty);
         let fixed = |s: &mut Self, x: TExpr, k: bool| {
             let here = std::mem::take(s.flow());
@@ -1557,7 +1605,9 @@ impl<'a> Checker<'a> {
                 return Cond { expr: not(is_none(x)), yes, no, known: None };
             }
             if self.upcast_path(target, plain).is_none() {
-                self.never_true(plain, target, span);
+                if !many {
+                    self.never_true(plain, target, span);
+                }
                 return fixed(self, x, false);
             }
             let (yes, no) = narrow(self, target);
@@ -1585,7 +1635,7 @@ impl<'a> Checker<'a> {
             let (yes, no) = narrow(self, plain);
             return Cond { expr: not(is_none(x)), yes, no, known: None };
         }
-        if !same {
+        if !same && !many {
             self.never_true(plain, target, span);
         }
         fixed(self, x, same)
