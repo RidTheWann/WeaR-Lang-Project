@@ -7,6 +7,9 @@ use super::*;
 use wear_ir::BinOp;
 use wear_syntax::ast::{CmpOp, ExprKind, Ident, MatchArm, Pattern, PatternKind};
 
+/// Rows of patterns that a search for missing or unreachable cases may copy (well under a second).
+const MATCH_WORK: u32 = 2_000_000;
+
 /// What a pattern covers, without its bindings.
 #[derive(Clone, Debug)]
 enum Pat {
@@ -59,6 +62,9 @@ impl<'a> Checker<'a> {
         let mut fall = std::mem::take(self.flow());
         let mut end = Flow { dead: true, ..Flow::default() };
         let mut complete = false;
+        // All cases of one `match` share the work, so that its cost does not grow with their square.
+        let (mut lint, mut probe) = (MATCH_WORK, MATCH_WORK);
+        let least = self.constructors(ty).map_or(0, |c| c.len());
         for arm in arms {
             self.cx().flow = fall.clone();
             self.frame().scopes.push(HashMap::new());
@@ -73,7 +79,7 @@ impl<'a> Checker<'a> {
                         self.err(n.span, format!("`{}` occurs twice in this pattern", n.name), format!("`{}` muncul dua kali di pola ini", n.name));
                     }
                 }
-                if !failed && !self.useful(&rows, std::slice::from_ref(&pat), &[ty], &mut 2000) && !self.cxr().env.is_std {
+                if !failed && !self.useful(&rows, std::slice::from_ref(&pat), &[ty], &mut lint) && !self.cxr().env.is_std {
                     self.diag(Diag::warning(
                         p.span,
                         "this case can never be reached: earlier cases cover it",
@@ -111,7 +117,8 @@ impl<'a> Checker<'a> {
                 continue;
             }
             chain.push((pre, test, body));
-            complete = !failed && self.covers_all(&rows, ty);
+            let enough = rows.len() >= least || rows.iter().any(|r| matches!(r[0], Pat::Any));
+            complete = enough && !failed && self.covers_all(&rows, ty, &mut probe);
             // From here on the subject is known to be there.
             if let (Some(p), Some(t)) = (&path, inner) {
                 if rows.iter().any(|r| matches!(r[0], Pat::Con(Con::Index(0), _))) {
@@ -120,6 +127,9 @@ impl<'a> Checker<'a> {
                     fall = std::mem::take(self.flow());
                 }
             }
+        }
+        if probe == 0 {
+            complete = complete || !failed && self.covers_all(&rows, ty, &mut { MATCH_WORK });
         }
         let reported = !complete && !failed && self.report_missing(&rows, ty, span);
         self.cx().flow = if complete || reported { end } else { end.join(fall) };
@@ -496,8 +506,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Pays for going through `rows` and copying some of them. A big enum has as many cases as
+    /// constructors, so that skipping a row must cost much less than copying one.
+    fn pay(fuel: &mut u32, rows: &[Vec<Pat>], copied: &[Vec<Pat>]) {
+        *fuel = fuel.saturating_sub((1 + rows.len() / 64 + copied.len()) as u32);
+    }
+
     /// Rows that still match after the first column turned out to be `con`.
-    fn specialise(rows: &[Vec<Pat>], con: &Con, arity: usize) -> Vec<Vec<Pat>> {
+    fn specialise(rows: &[Vec<Pat>], con: &Con, arity: usize, fuel: &mut u32) -> Vec<Vec<Pat>> {
         let mut out = vec![];
         for r in rows {
             let mut new = match &r[0] {
@@ -508,11 +524,19 @@ impl<'a> Checker<'a> {
             new.extend(r[1..].iter().cloned());
             out.push(new);
         }
+        Self::pay(fuel, rows, &out);
         out
     }
 
-    fn default_rows(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
-        rows.iter().filter(|r| matches!(r[0], Pat::Any)).map(|r| r[1..].to_vec()).collect()
+    fn default_rows(rows: &[Vec<Pat>], fuel: &mut u32) -> Vec<Vec<Pat>> {
+        let out: Vec<_> = rows.iter().filter(|r| matches!(r[0], Pat::Any)).map(|r| r[1..].to_vec()).collect();
+        Self::pay(fuel, rows, &out);
+        out
+    }
+
+    /// One of the rows matches every value that is left.
+    fn all_match(rows: &[Vec<Pat>]) -> bool {
+        rows.iter().any(|r| r.iter().all(|p| matches!(p, Pat::Any)))
     }
 
     /// Some value matches `q` and none of the rows. `fuel` bounds the work for huge patterns.
@@ -520,8 +544,10 @@ impl<'a> Checker<'a> {
         if rows.is_empty() || *fuel == 0 {
             return true;
         }
+        if Self::all_match(rows) {
+            return false;
+        }
         let Some(first) = q.first() else { return false };
-        *fuel -= 1;
         let cons = self.constructors(tys[0]);
         match first {
             Pat::Con(c, args) => {
@@ -529,7 +555,7 @@ impl<'a> Checker<'a> {
                     (Some(cs), Con::Index(i)) => cs[*i].clone(),
                     _ => vec![],
                 };
-                let rows = Self::specialise(rows, c, args.len());
+                let rows = Self::specialise(rows, c, args.len(), fuel);
                 let mut q2 = args.clone();
                 q2.extend(q[1..].iter().cloned());
                 let tys = [&fields[..], &tys[1..]].concat();
@@ -539,20 +565,20 @@ impl<'a> Checker<'a> {
                 let mentions = rows.iter().any(|r| matches!(r[0], Pat::Con(..)));
                 if let (Some(cs), true) = (cons, mentions) {
                     return cs.into_iter().enumerate().any(|(i, fields)| {
-                        let rows = Self::specialise(rows, &Con::Index(i), fields.len());
+                        let rows = Self::specialise(rows, &Con::Index(i), fields.len(), fuel);
                         let mut q2 = vec![Pat::Any; fields.len()];
                         q2.extend(q[1..].iter().cloned());
                         let tys = [&fields[..], &tys[1..]].concat();
                         self.useful(&rows, &q2, &tys, fuel)
                     });
                 }
-                self.useful(&Self::default_rows(rows), &q[1..], &tys[1..], fuel)
+                self.useful(&Self::default_rows(rows, fuel), &q[1..], &tys[1..], fuel)
             }
         }
     }
 
     /// The rows certainly match every value. `false` if finding out takes too long.
-    fn covers_all(&mut self, rows: &[Vec<Pat>], ty: Ty) -> bool {
+    fn covers_all(&mut self, rows: &[Vec<Pat>], ty: Ty, fuel: &mut u32) -> bool {
         if !rows.iter().any(|r| matches!(r[0], Pat::Any)) {
             // Most often there are just not enough cases yet.
             let seen: HashSet<usize> =
@@ -561,8 +587,7 @@ impl<'a> Checker<'a> {
                 return false;
             }
         }
-        let mut fuel = 20_000;
-        self.missing(rows, &[ty], &mut fuel).is_empty() && fuel > 0
+        self.missing(rows, &[ty], fuel).is_empty() && *fuel > 0
     }
 
     /// Examples of values that no row matches, one text per column.
@@ -570,20 +595,19 @@ impl<'a> Checker<'a> {
         if rows.is_empty() {
             return vec![vec!["_".into(); tys.len()]];
         }
-        if tys.is_empty() || *fuel == 0 {
+        if *fuel == 0 || Self::all_match(rows) {
             return vec![];
         }
-        *fuel -= 1;
         let mentions = rows.iter().any(|r| matches!(r[0], Pat::Con(..)));
         let cons = if mentions { self.constructors(tys[0]) } else { None };
         let Some(cons) = cons else {
-            let mut out = self.missing(&Self::default_rows(rows), &tys[1..], fuel);
+            let mut out = self.missing(&Self::default_rows(rows, fuel), &tys[1..], fuel);
             out.iter_mut().for_each(|w| w.insert(0, "_".into()));
             return out;
         };
         let mut out = vec![];
         for (i, fields) in cons.into_iter().enumerate() {
-            let rows = Self::specialise(rows, &Con::Index(i), fields.len());
+            let rows = Self::specialise(rows, &Con::Index(i), fields.len(), fuel);
             let inner = [&fields[..], &tys[1..]].concat();
             for mut w in self.missing(&rows, &inner, fuel) {
                 let rest = w.split_off(fields.len());
@@ -621,7 +645,7 @@ impl<'a> Checker<'a> {
         if !required {
             return false;
         }
-        let cases: Vec<String> = self.missing(rows, &[ty], &mut 20_000).into_iter().map(|w| format!("`{}`", w[0])).collect();
+        let cases: Vec<String> = self.missing(rows, &[ty], &mut { MATCH_WORK }).into_iter().map(|w| format!("`{}`", w[0])).collect();
         if cases.is_empty() {
             self.diag(
                 Diag::error(
