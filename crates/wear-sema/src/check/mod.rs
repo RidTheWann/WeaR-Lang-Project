@@ -977,7 +977,15 @@ impl<'a> Checker<'a> {
             return (params, body);
         }
         if falls {
-            if self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+            let stub = def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })));
+            if stub && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+                // `def area(self): pass` in a base class: only the methods that override it have a result.
+                let at = def.name.span;
+                let text = format!("{} returns a value only in the subclasses", self.d.func(f).name());
+                let error = self.construct_std("NotImplementedError", vec![TExpr::new(TK::Str(text.into()), STR, at)], at);
+                body.push(TStmt { kind: TS::Raise(error), span: at });
+                self.insts[id.ix()].never_returns = true;
+            } else if self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
                 self.diag(
                     Diag::error(
                         def.name.span,
