@@ -835,6 +835,38 @@ impl<'a> Collector<'a, '_> {
                 }
             }
         }
+        // `self.reset()` in `__init__` introduces the fields that `reset` assigns.
+        for &i in &ids {
+            let d = DeclId(i as u32);
+            if self.d.types[i].kind != TypeKind::Class {
+                continue;
+            }
+            let mut seen: Vec<FnId> = vec![];
+            let mut open: Vec<(DeclId, Name)> = vec![(d, "__init__".into())];
+            while let Some((from, name)) = open.pop() {
+                let Some((owner, fs)) = self.d.find_method(from, &name).map(|(o, fs)| (o, fs.to_vec())) else { continue };
+                for f in fs {
+                    if seen.contains(&f) || self.d.fns[f.ix()].is_std {
+                        continue;
+                    }
+                    seen.push(f);
+                    let def = self.d.fns[f.ix()].def;
+                    let mut found = vec![];
+                    if &*name != "__init__" {
+                        scan::init_fields(&def.body, &mut found);
+                    }
+                    for (name, span, ty) in found {
+                        if !self.d.has_field(owner, &name) && self.d.find_method(owner, &setter_name(&name)).is_none() {
+                            self.d.types[owner.0 as usize].fields.push(FieldDecl { name, ty, default: None, span });
+                        }
+                    }
+                    let mut calls = vec![];
+                    scan::self_calls(&def.body, &mut calls);
+                    let base = self.d.ty(owner).base_decl;
+                    open.extend(calls.into_iter().filter_map(|(n, above)| Some((if above { base? } else { d }, n))));
+                }
+            }
+        }
         for &i in &ids {
             let Some(base) = self.d.types[i].base_decl else { continue };
             let all = std::mem::take(&mut self.d.types[i].fields);

@@ -274,6 +274,13 @@ impl<'a> Checker<'a> {
                 }
                 let on_self = matches!(&obj.kind, ExprKind::Name(n) if &**n == "self");
                 let struct_init = on_self && self.cxr().init.as_ref().is_some_and(|i| i.struct_fields.is_some());
+                if on_self && !struct_init && self.is_own_method(&name.name) {
+                    let me = self.this_in_init(obj.span);
+                    let gives = self.self_call(None, &name.name, obj.span);
+                    let r = self.method_call(me, &name.name, name.span, args, want, span);
+                    self.flow().fields.extend(gives);
+                    return r;
+                }
                 let o = self.value(obj, None);
                 if &*name.name == "format" && self.kind(o.ty) == TyK::Str {
                     if let TK::Str(s) = &o.kind {
@@ -1379,9 +1386,11 @@ impl<'a> Checker<'a> {
         };
         let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), base);
         if &*name.name != "__init__" {
-            if self.cxr().init.is_some() {
-                self.self_escapes(span);
-            }
+            let from = match self.t.get(base) {
+                TyK::Nom(d, _) => Some(d),
+                _ => None,
+            };
+            let gives = self.self_call(from, &name.name, span);
             let found = self.method_for(base, &name.name, &args);
             let Some((f, owner)) = found.filter(|m| !self.is_implied(m.0)) else {
                 self.check_only(&args);
@@ -1394,6 +1403,7 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             };
             let r = self.call_fn(f, Some(owner), Some(me), &[], args, want, span);
+            self.flow().fields.extend(gives);
             return Self::devirtualize(r);
         }
         if self.cxr().init.is_none() {
@@ -1414,7 +1424,12 @@ impl<'a> Checker<'a> {
                 let i = self.instantiate(f, Some(owner), b.env, params, span);
                 self.flow().fields.extend(0..count);
                 if self.insts[i.ix()].leaks_self {
-                    self.self_escapes(span);
+                    let from = match self.t.get(base) {
+                        TyK::Nom(d, _) => Some(d),
+                        _ => None,
+                    };
+                    let gives = self.self_call(from, "__init__", span);
+                    self.flow().fields.extend(gives);
                 }
                 let mut args = b.args;
                 args.insert(0, self.upcast_to(me, owner));

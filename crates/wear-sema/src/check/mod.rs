@@ -9,6 +9,7 @@
 mod advice;
 mod calls;
 mod classes;
+mod construct;
 mod data;
 mod direct;
 pub(crate) mod exprs;
@@ -228,7 +229,8 @@ pub struct LoopCx {
 pub struct InitCx {
     pub class: Ty,
     /// Uses of `self` as a whole, with the fields that had no value at that point.
-    pub escapes: Vec<(Span, Vec<u32>)>,
+    /// The name: only this method needs them.
+    pub escapes: Vec<(Span, Vec<u32>, Option<Name>)>,
     /// Fields read before they were assigned.
     pub early: Vec<(Span, u32)>,
     /// `self` was used for something else than its fields.

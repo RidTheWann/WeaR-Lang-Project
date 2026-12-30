@@ -1253,7 +1253,10 @@ impl Pass<'_> {
             let open = p.star && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty());
             (p.ty.is_none() || open) && !(*i == 0 && has_self)
         });
-        if let Some((_, p)) = untyped {
+        // Without types the first call decides them, as for a lambda in a variable.
+        let local = calls.iter().any(|(_, t)| matches!(t, Target::Func(_, _, true)));
+        let open = untyped.is_some() && !local && f.params.iter().all(|p| !p.star) && inner.is_empty();
+        if let Some((_, p)) = untyped.filter(|_| !open) {
             let p = &p.name.name;
             fail(
                 format!("`{n}` needs a type for `{p}`, because it is passed to the decorator `@{deco}`"),
@@ -1280,7 +1283,9 @@ impl Pass<'_> {
             }
         }
         let mut names: Vec<Name> = raw.params.iter().map(|p| p.name.name.clone()).collect();
-        let mut types: Vec<TypeExpr> = raw.params.iter().filter_map(|p| p.ty.clone()).collect();
+        let unknown = |at: Span| named_type("__Any", at);
+        let mut types: Vec<TypeExpr> = raw.params.iter().map(|p| p.ty.clone().unwrap_or_else(|| unknown(at))).collect();
+        let shell: Vec<Param> = raw.params.clone();
         let args = |names: &[Name], s: Span| names.iter().map(|n| name(n, s)).collect::<Vec<_>>();
         let raw_name = raw.name.name.clone();
         let mut silent = no_result(&f);
@@ -1299,6 +1304,10 @@ impl Pass<'_> {
             ];
             value = name(&run.name.name, at);
             defs.push(run);
+        }
+        if open {
+            let run = call(value, args(&names, at), at);
+            value = Expr { kind: ExprKind::Lambda { params: shell, body: LambdaBody::Expr(Box::new(run)) }, span: at };
         }
         if raw.decorators.is_empty() {
             out.push(stmt(StmtKind::Func(Rc::new(raw)), span));
@@ -1345,7 +1354,7 @@ impl Pass<'_> {
         let decorated = format!("{base}.decorated");
         let target = name(&decorated, at);
         // Recursive calls need the type before the decorator has run.
-        let ty = (!nested && method.is_none() && self.is_recursive(&n))
+        let ty = (!nested && !open && method.is_none() && self.is_recursive(&n))
             .then(|| TypeExpr { kind: TypeExprKind::Func { params: types, ret: f.ret.clone().map(Box::new) }, span: at });
         out.push(match nested {
             true => stmt(StmtKind::Assign { targets: vec![target], value }, at),
