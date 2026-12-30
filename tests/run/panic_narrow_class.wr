@@ -1,0 +1,19 @@
+# `__del__` puts an object of another class into the field between the test and its use.
+class Shape:
+    n: int = 1
+class Named(Shape):
+    name: str = "named" * 2
+class Holder:
+    shape: Shape
+holder = Holder(Named())
+class Swap:
+    n: int
+    def __del__(self): holder.shape = Shape(self.n)
+def use():
+    var s: Swap? = Swap(7)
+    if isinstance(holder.shape, Named):
+        print(holder.shape.name)
+        s = none
+        print(holder.shape.name)
+        print("not reached")
+use()

@@ -426,8 +426,10 @@ impl<'a> Cx<'a> {
             }
             if self.replaced.contains(&id) {
                 out.push_str("  $set(v) {\n");
-                for f in &fields {
-                    let _ = writeln!(out, "    this.{f} = v.{f};");
+                for (n, f) in fields.iter().zip(&s.fields) {
+                    let nested = matches!(p.types.get(f.ty), Type::Struct(id) if self.replaced.contains(id));
+                    let v = if nested { format!("{}(this.{n}, v.{n})", self.rt("$put")) } else { format!("v.{n}") };
+                    let _ = writeln!(out, "    this.{n} = {v};");
                 }
                 out.push_str("  }\n");
             }

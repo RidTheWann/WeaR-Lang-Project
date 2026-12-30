@@ -651,15 +651,24 @@ impl Types {
         }
     }
 
-    /// Nesting depth, to stop runaway instantiation such as `def f(x): f([x])`.
-    pub fn depth(&self, t: Ty) -> u32 {
-        1 + match self.kind_ref(t) {
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.depth(*a),
-            TyK::Dict(a, b) => self.depth(*a).max(self.depth(*b)),
-            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().map(|t| self.depth(*t)).max().unwrap_or(0),
-            TyK::Func(ps, r) => ps.iter().map(|t| self.depth(*t)).max().unwrap_or(0).max(self.depth(*r)),
-            _ => 0,
+    /// Whether a type is so large that only runaway instantiation such as `def f(x): f([x])` or
+    /// `def f(x): f((x, x))` can have made it. Never looks at more than a few thousand parts.
+    pub fn oversized(&self, t: Ty) -> bool {
+        fn visit(s: &Types, t: Ty, depth: u32, left: &mut u32) -> bool {
+            if depth == 0 || *left == 0 {
+                return true;
+            }
+            *left -= 1;
+            let mut any = |ts: &[Ty]| ts.iter().any(|t| visit(s, *t, depth - 1, left));
+            match s.kind_ref(t) {
+                TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => any(&[*a]),
+                TyK::Dict(a, b) => any(&[*a, *b]),
+                TyK::Tuple(ts) | TyK::Nom(_, ts) => any(ts),
+                TyK::Func(ps, r) => any(ps) || any(&[*r]),
+                _ => false,
+            }
         }
+        visit(self, t, 25, &mut 2000)
     }
 
     /// Source form of a type, for messages and display names.

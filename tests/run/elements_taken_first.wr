@@ -1,0 +1,54 @@
+# `zip` and unpacking take the elements before code runs that can change where they come from.
+words = ["a" * 3, "b" * 3, "c" * 3]
+def refill():
+    words.clear()
+    words.extend(["a" * 3, "b" * 3, "c" * 3])
+
+def cleared(i: int) -> int:
+    words.clear()
+    return i
+
+def unpack():
+    out = ["z"]
+    a = ""
+    b = ""
+    out[cleared(0)], a, b = words
+    print(out, a, b)
+unpack()
+
+class Row:
+    cells: list[str]
+    def __init__(self): self.cells = []
+    def __setitem__(self, i: int, v: str):
+        self.cells.append(v)
+        words.clear()
+def unpack_items():
+    row = Row()
+    refill()
+    row[0], row[1], (row[2]) = words
+    print(row.cells, words)
+unpack_items()
+
+class Clears:
+    n: int
+    table: dict[str, str]
+    def __init__(self, table: dict[str, str]):
+        self.n = 0
+        self.table = table
+    def __iter__(self) -> Clears: return self
+    def __next__(self) -> int?:
+        self.n += 1
+        if self.n == 2:
+            words.clear()
+            for k in self.table: self.table[k] = "new " + k
+        if self.n > 4: return none
+        return self.n
+
+refill()
+for w, i in zip(words, Clears({})): print(w, i)
+refill()
+for i, (w, k) in enumerate(zip(words, Clears({}))): print(i, w, k)
+refill()
+print([w + str(i) + v for w, i, v in zip(words, Clears({}), words)])
+table = {"p" * 2: "x" * 2, "q" * 2: "y" * 2, "r" * 2: "z" * 2}
+for (k, v), i in zip(table.items(), Clears(table)): print(k, v, i)

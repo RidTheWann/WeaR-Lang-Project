@@ -112,12 +112,16 @@ impl<'a> Checker<'a> {
 
     /// Return types may also be `none`/`void`.
     pub fn lower_ret_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
+        self.lower_ret(te, m, generics, 0)
+    }
+
+    fn lower_ret(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)], depth: u32) -> Ty {
         if let TypeExprKind::Name { path, args } = &te.kind {
             if path.len() == 1 && args.is_empty() && matches!(&*path[0].name, "none" | "void" | "None" | "kosong") {
                 return UNIT;
             }
         }
-        self.lower_type_in(te, m, generics)
+        self.lower_te(te, m, generics, depth)
     }
 
     pub fn lower_type_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
@@ -125,8 +129,15 @@ impl<'a> Checker<'a> {
     }
 
     fn lower_te(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)], depth: u32) -> Ty {
-        if depth > 40 {
-            self.err(te.span, "this type is nested too deeply or refers to itself", "tipe ini bersarang terlalu dalam atau merujuk dirinya sendiri");
+        // Aliases can double the size of a type again and again.
+        const MOST: u32 = 5000;
+        self.lowered = if depth == 0 { (1, te.span) } else { (self.lowered.0 + 1, self.lowered.1) };
+        if self.lowered.0 > MOST {
+            return ERROR;
+        }
+        if depth > 40 || self.lowered.0 == MOST {
+            self.err(self.lowered.1, "this type is nested too deeply or refers to itself", "tipe ini bersarang terlalu dalam atau merujuk dirinya sendiri");
+            self.lowered.0 = MOST;
             return ERROR;
         }
         let d = depth + 1;
@@ -138,7 +149,7 @@ impl<'a> Checker<'a> {
             TypeExprKind::Func { params, ret } => {
                 let ps = params.iter().map(|p| self.lower_te(p, m, generics, d)).collect();
                 let r = match ret {
-                    Some(r) => self.lower_ret_in(r, m, generics),
+                    Some(r) => self.lower_ret(r, m, generics, d),
                     None => UNIT,
                 };
                 self.t.func(ps, r)

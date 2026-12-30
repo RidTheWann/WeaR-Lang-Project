@@ -1,0 +1,22 @@
+# A nested function changes a field of a struct variable; it never assigns the variable itself.
+class Obj:
+    name: str = "obj" * 3
+struct Slot:
+    uses: int
+    item: Obj?
+    def clear(self): self.item = none
+class Run:
+    f: fn()
+    def __str__(self) -> str:
+        self.f()
+        return "ran"
+def use():
+    var s = Slot(1, Obj())
+    def clear(): s.clear()
+    r = Run(clear)
+    if s.item is not none:
+        print(s.item.name)
+        t = f"{r}"
+        print(t, s.item.name)
+        print("not reached")
+use()

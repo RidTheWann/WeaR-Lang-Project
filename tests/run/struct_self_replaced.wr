@@ -1,0 +1,84 @@
+# A method that modifies `self` while the variable or element it was called on is replaced or moved.
+struct S:
+    a: int
+    s: str
+    def variable(self, n: int) -> str:
+        self.a += 1
+        global g
+        g = mk(n)
+        self.a += 1
+        return self.s
+    def field(self):
+        h.p = mk(40)
+        self.a += 1
+    def element(self):
+        xs[0] = mk(60)
+        self.a += 1
+    def grow(self, k: int) -> int:
+        self.a += 1
+        for i in range(k): xs.append(mk(i))
+        self.a += 10
+        self.s += "!"
+        return k
+    def leave(self):
+        xs.pop(0)
+        self.a = 99
+    def moved(self):
+        d.pop("a")
+        d["b"] = mk(5)
+        self.a = 99
+    def replaced(self):
+        d["b"] = mk(6)
+        self.a = 99
+struct H:
+    p: S
+    def whole(self):
+        global h
+        h = H(mk(50))
+        self.p.a += 1
+def mk(n: int) -> S: return S(n, "s" + str(n))
+g = S(1, "one")
+h = H(S(2, "two"))
+xs = [S(4, "four")]
+d = {"a": S(7, "seven")}
+print(g.variable(5), g)
+h.p.field()
+print(h)
+h.whole()
+print(h)
+xs[0].element()
+print(xs)
+# `xs[-1]` is the element that was last before the call.
+xs[-1].grow(2)
+print(xs)
+xs[0].grow(1)
+print(xs)
+xs[0].leave()
+print(xs)
+d["a"].moved()
+print(d)
+d["b"].replaced()
+print(d)
+# The operand replaces the struct whose field changes.
+def reset(n: int) -> int:
+    global g
+    g = mk(n)
+    xs[0] = mk(n)
+    return 1
+g.a += reset(30)
+print(g)
+xs[0].a += reset(40)
+print(xs[0])
+def text() -> str:
+    reset(50)
+    return "+"
+g.s += text()
+print(g)
+def inner():
+    var v = S(9, "nine")
+    def again() -> int:
+        v = mk(70)
+        return 1
+    v.a += again()
+    print(v)
+inner()

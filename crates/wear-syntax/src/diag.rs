@@ -1,6 +1,7 @@
 //! Diagnostics. Every message exists in English and Indonesian.
 
 use crate::source::{SourceMap, Span};
+use std::borrow::Cow;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -103,13 +104,48 @@ fn snippet(out: &mut String, map: &SourceMap, span: Span, tint: &str, blue: &str
     let width = line.to_string().len();
     let _ = writeln!(out, "{:width$}{blue}-->{reset} {}:{line}:{col}", "", map.file(span.file).path);
     let _ = writeln!(out, "{:width$} {blue}|{reset}", "");
-    let _ = writeln!(out, "{blue}{line} |{reset} {text}");
-    // Tabs are copied so that the caret lines up with the source line.
-    let pad: String = text.chars().take(col - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
     let src = &map.file(span.file).text;
     let len = src
         .get(span.lo as usize..span.hi as usize)
         .map_or(1, |s| s.lines().next().unwrap_or("").chars().count())
         .max(1);
+    let (text, before, len) = excerpt(text, col - 1, len);
+    let _ = writeln!(out, "{blue}{line} |{reset} {text}");
+    // Tabs are copied so that the caret lines up with the source line.
+    let pad: String = text.chars().take(before).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
     let _ = writeln!(out, "{:width$} {blue}|{reset} {pad}{tint}{}{reset}", "", "^".repeat(len));
+}
+
+/// Lines of data can be very long; of those only the part around the error is shown.
+const LONGEST_LINE: usize = 200;
+
+/// The text to show for a line, and where `len` characters from column `at` (counted from 0) are in it.
+fn excerpt(text: &str, at: usize, len: usize) -> (Cow<'_, str>, usize, usize) {
+    const DOTS: &str = "...";
+    if text.chars().nth(LONGEST_LINE).is_none() {
+        return (Cow::Borrowed(text), at, len);
+    }
+    let from = at.saturating_sub(LONGEST_LINE / 4);
+    let mut chars = text.chars().skip(from);
+    let part: String = chars.by_ref().take(LONGEST_LINE).collect();
+    let (front, back) = (if from > 0 { DOTS } else { "" }, if chars.next().is_some() { DOTS } else { "" });
+    let len = len.min(LONGEST_LINE - (at - from));
+    (Cow::Owned(format!("{front}{part}{back}")), at - from + front.len(), len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_lines_are_cut_around_the_error() {
+        let line = format!("{}xy{}", "a".repeat(5000), "b".repeat(5000));
+        let (text, at, len) = excerpt(&line, 5000, 2);
+        assert!(text.len() < 220 && text.starts_with("...a") && text.ends_with("b..."));
+        assert_eq!((&text[at..at + len], len), ("xy", 2));
+        assert_eq!(excerpt(&line, 0, 9000).2, LONGEST_LINE);
+        assert!(excerpt(&line, 0, 1).0.starts_with("aaa"));
+        assert!(excerpt(&line, 10001, 1).0.ends_with("bbb"));
+        assert_eq!(excerpt("short", 1, 2), (Cow::Borrowed("short"), 1, 2));
+    }
 }

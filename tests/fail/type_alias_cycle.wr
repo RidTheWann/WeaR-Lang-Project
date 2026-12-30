@@ -1,0 +1,4 @@
+type F = fn(int) -> list[F]
+def f(x: F): pass  # error: this type is nested too deeply or refers to itself
+type L = list[L]
+def g(x: L): pass  # error: this type is nested too deeply or refers to itself

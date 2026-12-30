@@ -335,6 +335,29 @@ fn structs_change_in_place() {
     );
 }
 
+/// Twelve values of eleven kinds: two are always equal, but finding that out takes more than 11! steps.
+#[test]
+fn hard_matches_end_with_an_error() {
+    let kinds: Vec<String> = (0..11).map(|v| format!("V{v}")).collect();
+    // A tuple alone need not be covered completely, an optional one must be.
+    let mut src = format!("enum E: {}\ndef f(t: ({})?):\n    match t:\n        case none: pass\n", kinds.join(", "), ["E"; 12].join(", "));
+    for (i, j, v) in (0..12).flat_map(|i| (i + 1..12).flat_map(move |j| (0..11).map(move |v| (i, j, v)))) {
+        let parts: Vec<String> = (0..12).map(|k| if k == i || k == j { format!("V{v}") } else { "_".into() }).collect();
+        src += &format!("        case ({}): pass\n", parts.join(", "));
+    }
+    let start = std::time::Instant::now();
+    rejects(&src, &["too many combinations"]);
+    assert!(start.elapsed().as_secs() < 20);
+    good(&(src + "        case _: pass\n"));
+    assert!(start.elapsed().as_secs() < 20);
+    // Many cases alone are no reason to give up.
+    let kinds: Vec<String> = (0..3000).map(|v| format!("V{v}")).collect();
+    let mut src = format!("enum E: {}\ndef f(e: E) -> int:\n    match e:\n", kinds.join(", "));
+    kinds.iter().for_each(|v| src += &format!("        case {v}: return 1\n"));
+    good(&src);
+    rejects(&src.replace("        case V1234: return 1\n", ""), &["does not cover `V1234`"]);
+}
+
 #[test]
 fn unused_code_is_removed() {
     let p = good("import math\nimport json\nprint(1)");

@@ -111,7 +111,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Compiles to wasm, reusing the cache. Gives the binary and the glue for the loader.
 pub fn wasm_binary(unit: &Unit, mode: Mode, opts: &Opts) -> Result<(PathBuf, Option<String>), i32> {
     let dir = output_dir()?;
-    let output = build::emit_c(unit.program()?, &unit.map, CTarget::Wasm, mode, false);
+    let output = build::emit_c(unit.program()?, &unit.map, CTarget::Wasm, mode, false)?;
     let cc = build::need_cc(&Kind::Wasm, opts)?;
     let flags = build::wasm_flags(mode, opts);
     let binary = entry(&dir, &[&output.source, &flags.join("\0"), &cc.fingerprint(), VERSION], ".wasm");
@@ -152,7 +152,7 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             Ok(Runnable { file, engine: Some(engine) })
         }
         _ => {
-            let output = build::emit_c(program, &unit.map, CTarget::Native, mode, false);
+            let output = build::emit_c(program, &unit.map, CTarget::Native, mode, false)?;
             let cc = build::need_cc(kind, opts)?;
             let (before, after) = build::cc_flags(&cc, mode, opts, &program.std_modules);
             let parts = [output.source.as_str(), &before.join("\0"), &after.join("\0"), &cc.fingerprint(), VERSION];

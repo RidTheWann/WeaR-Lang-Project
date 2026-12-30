@@ -168,6 +168,7 @@ impl<'a> Checker<'a> {
             ret,
             state: LamState::Pending,
             env: Some(env),
+            writes: None,
             diags: vec![],
             span,
             name,
@@ -406,6 +407,11 @@ impl<'a> Checker<'a> {
                 found.into_iter().filter(|f| !names.contains(&f.0)).collect()
             }
             _ => HashMap::new(),
+        };
+        self.lambdas[id.ix()].writes = match &src {
+            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => Some(Rc::new(scan::writes(b))),
+            LamSrc::Def(d) => Some(Rc::new(scan::writes(&d.body))),
+            _ => None,
         };
         let inferred = self.t.open_var(ret).is_some();
         let globals = HashSet::new();

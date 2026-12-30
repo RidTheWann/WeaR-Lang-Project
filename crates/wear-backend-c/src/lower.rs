@@ -232,6 +232,23 @@ pub(crate) enum Shape {
     Value(usize),
 }
 
+/// The variable itself, perhaps as an object of a base class.
+fn is_local(e: &Expr, l: LocalId) -> bool {
+    match &e.kind {
+        ExprKind::Upcast(a) => is_local(a, l),
+        ExprKind::Local(m) => *m == l,
+        _ => false,
+    }
+}
+
+/// The container, variable or value that the place is in.
+fn shape_root(s: &Shape) -> &Shape {
+    match s {
+        Shape::Member(b, _) => shape_root(b),
+        s => s,
+    }
+}
+
 pub(crate) struct Lower<'a> {
     pub u: &'a Unit<'a>,
     pub f: &'a Func,
@@ -252,6 +269,8 @@ pub(crate) struct Lower<'a> {
     /// The current position cannot be reached.
     dead: bool,
     returning: bool,
+    /// The object a constructor is making, and its mark `Types::made`.
+    unmade: Option<(LocalId, String)>,
     line: (u32, usize),
 }
 
@@ -294,6 +313,7 @@ impl<'a> Unit<'a> {
             fresh: HashSet::new(),
             dead: false,
             returning: false,
+            unmade: None,
             line: (u32::MAX, 0),
         };
         l.run(id);
@@ -1373,10 +1393,18 @@ impl<'a> Lower<'a> {
             return self.result(e.ty, format!("{name}({})", codes.join(", ")), flags, callee.raises, &vals);
         }
         // The callee can move or free the element while it holds a pointer to it, so it works on a
-        // copy that is stored afterwards, if the element is still there.
+        // copy that is stored afterwards, if the element is still there and nobody replaced it.
         let ty = args[0].ty;
         let place = self.lvalue(&shape, &vals);
-        let copy = self.temp(ty, &format!("{}({place})", self.t().retain(ty)));
+        let before = self.temp(ty, &place);
+        let copy = self.temp(ty, &format!("{}({before})", self.t().retain(ty)));
+        if let Shape::Index { list, index, .. } = shape_root(&shape) {
+            // `xs[-1]` stays the same element when the list grows.
+            let (l, i) = (vals[*list].op(), vals[*index].op());
+            let index = *index;
+            let fixed = self.temp(TypeTable::INT, &format!("{i} < 0 ? {i} + {l}->len : {i}"));
+            vals[index].code = fixed;
+        }
         let mut codes = vec![format!("&{copy}")];
         codes.extend(vals[subs..].iter().map(|v| self.take(v)));
         let code = format!("{name}({})", codes.join(", "));
@@ -1386,7 +1414,7 @@ impl<'a> Lower<'a> {
         } else {
             Val::new(e.ty, self.temp(e.ty, &code), 0).atom()
         };
-        self.store_back(&shape, &vals, ty, &copy);
+        self.store_back(&shape, &vals, ty, &copy, &before);
         if callee.raises {
             self.check_raise();
         }
@@ -1411,26 +1439,21 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn store_back(&mut self, shape: &Shape, vals: &[Val], ty: TypeId, copy: &str) {
-        fn root<'s>(s: &'s Shape, path: &mut String) -> &'s Shape {
-            match s {
-                Shape::Member(b, name) => {
-                    let r = root(b, path);
-                    let _ = write!(path, ".{name}");
-                    r
-                }
-                s => s,
+    fn store_back(&mut self, shape: &Shape, vals: &[Val], ty: TypeId, copy: &str, before: &str) {
+        fn members(s: &Shape, path: &mut String) {
+            if let Shape::Member(b, name) = s {
+                members(b, path);
+                let _ = write!(path, ".{name}");
             }
         }
         let mut path = String::new();
+        members(shape, &mut path);
         let p = format!("t{}", self.number());
         let c = self.t().c(ty);
-        let found = match root(shape, &mut path) {
+        let found = match shape_root(shape) {
             Shape::Index { list, index, .. } => {
                 let (l, i) = (vals[*list].op(), vals[*index].op());
-                format!(
-                    "{i} < {l}->len && {i} >= -(int64_t){l}->len ? &{l}->data[{i} < 0 ? {i} + {l}->len : {i}]{path} : NULL"
-                )
+                format!("{i} < {l}->len ? &{l}->data[{i}]{path} : NULL")
             }
             Shape::Dict { dict, key, ty: dty, .. } => {
                 let slot = format!("D{}_ptr({}, {})", dty.0, vals[*dict].code, vals[*key].code);
@@ -1439,6 +1462,7 @@ impl<'a> Lower<'a> {
             _ => unreachable!("only elements of containers are copied"),
         };
         self.line(format!("{c} *{p} = {found};"));
+        self.line(format!("if ({p} && !({})) {p} = NULL;", self.t().same_bits(ty, &format!("(*{p})"), before)));
         let release = self.t().release(ty);
         if self.t().is_rc(ty) {
             let old = format!("t{}", self.number());
@@ -1867,6 +1891,13 @@ impl<'a> Lower<'a> {
         let symbol = &self.u.p.classes[c.0 as usize].symbol;
         self.line(format!("wr_obj *{name} = C_{symbol}_new();"));
         self.clear_fields(c, &name, Some(l));
+        // A constructor that can end with an error.
+        if self.f.raises && matches!(rest.last(), Some(Stmt { kind: StmtKind::Return(Some(e)), .. }) if is_local(e, l)) {
+            if let Some(made) = self.t().made(c, &name) {
+                self.line(format!("{made} = false;"));
+                self.unmade = Some((l, made));
+            }
+        }
         let uid = self.push_live(&name, ty);
         self.locals[l.0 as usize] = Some(LocalInfo { c: name, kind: Kind::Owned(uid), block: self.blocks.len() });
     }
@@ -1899,7 +1930,7 @@ impl<'a> Lower<'a> {
                 let same = args.len() > 1 && same_simple_place(place, &args[0]);
                 if same && args[1..].iter().all(|a| self.flags(a) & if private { WL } else { W } == 0) {
                     let parts: Vec<&'a Expr> = args[1..].iter().collect();
-                    return self.append_parts(place, &parts);
+                    return self.append(place, &parts);
                 }
             }
         }
@@ -2170,6 +2201,9 @@ impl<'a> Lower<'a> {
         let Some(e) = value else {
             return self.exit(Exit::Return, None);
         };
+        if let Some((_, made)) = self.unmade.as_ref().filter(|u| is_local(e, u.0)) {
+            self.line(format!("{made} = true;"));
+        }
         self.returning = true;
         let v = self.expr(e);
         let v = self.own(v);
