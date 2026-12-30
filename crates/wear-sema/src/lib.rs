@@ -18,6 +18,7 @@ mod modules;
 mod nested;
 mod outlive;
 mod reflect;
+mod regex;
 mod scan;
 mod sites;
 mod star_args;
