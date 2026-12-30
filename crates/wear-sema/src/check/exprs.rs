@@ -777,7 +777,8 @@ impl<'a> Checker<'a> {
             }
         }
         let type_name = self.d.ty(d).name.clone();
-        if let Some(f) = self.d.ty(d).fields.iter().find(|f| f.name == name.name) {
+        let mut line = std::iter::successors(Some(d), |d| self.d.ty(*d).base_decl).map(|d| self.d.ty(d));
+        if let Some(f) = line.find_map(|t| t.fields.iter().chain(&t.defaults).find(|f| f.name == name.name)) {
             let (at, n) = (f.span, &name.name);
             self.diag(
                 Diag::error(
@@ -964,6 +965,9 @@ impl<'a> Checker<'a> {
         if self.find_method(ty, &name.name, None).is_some() {
             return self.method_value(o, name, span, want);
         }
+        if let Some((f, owner)) = self.implied_method(ty, &format!("{}{}", crate::implied::GET, name.name)) {
+            return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+        }
         // Another method may fit once the elements are known.
         if self.put_off(ty, name.span) {
             return TExpr::error(span);
@@ -978,6 +982,14 @@ impl<'a> Checker<'a> {
         names.extend(self.method_names(ty));
         if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
+        } else if let TyK::Nom(c, _) = self.t.get(ty) {
+            if let Some(k) = self.d.subclass_with(c, |t| t.methods.contains_key(&name.name) || t.fields.iter().any(|f| f.name == name.name)) {
+                let k = self.d.ty(k).name.clone();
+                d = d.help(
+                    format!("`{k}` has it, but not every subclass: test with `isinstance(x, {k})` first, or define it in `{shown}`"),
+                    format!("`{k}` punya, tetapi tidak semua turunannya: periksa dulu dengan `isinstance(x, {k})`, atau definisikan di `{shown}`"),
+                );
+            }
         }
         self.diag(d);
         TExpr::error(span)

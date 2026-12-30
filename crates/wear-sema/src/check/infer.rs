@@ -806,6 +806,9 @@ impl<'a> Checker<'a> {
                 None => match self.d.ty(d).kind {
                     TypeKind::Class => {
                         self.class_text(op, ty, span);
+                        if op == Op::Eq {
+                            self.compares_identity(d, span);
+                        }
                         matches!(op, Op::Eq | Op::Str | Op::Repr)
                     }
                     TypeKind::Struct if op != Op::Lt => {
@@ -868,6 +871,20 @@ impl<'a> Checker<'a> {
             self.failed_ops.insert((op, ty));
         }
         ok
+    }
+
+    /// `shape == other` where only subclasses of `Shape` define `__eq__`.
+    fn compares_identity(&mut self, d: DeclId, span: Span) {
+        let Some(c) = self.d.subclass_with(d, |t| t.methods.contains_key("__eq__")) else { return };
+        let (name, sub) = (self.d.ty(d).name.clone(), self.d.ty(c).name.clone());
+        self.diag(
+            Diag::warning(
+                span,
+                format!("this asks whether both are the same object: `{name}` has no `__eq__`, only `{sub}` has"),
+                format!("ini menguji apakah keduanya objek yang sama: `{name}` tidak punya `__eq__`, hanya `{sub}` yang punya"),
+            )
+            .help(format!("define `__eq__` in `{name}`"), format!("definisikan `__eq__` di `{name}`")),
+        );
     }
 
     /// Text of a class instance depends on its dynamic class.

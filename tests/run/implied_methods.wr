@@ -1,0 +1,52 @@
+# What all subclasses have can be used on the base class.
+class Shape: pass
+class Circle(Shape):
+    def __init__(self, r): self.r = r; self.name = "circle"
+    def area(self): return 3 * self.r * self.r
+    def scale(self, k, times=1): self.r *= k * times
+class Square(Shape):
+    def __init__(self, s): self.s = s; self.name = "square"
+    def area(self): return self.s * self.s + 0.5
+    def scale(self, k, times=1): self.s = self.s * k * times
+class Tile(Square):
+    def __init__(self, s): super().__init__(s); self.name = "tile"
+    def area(self): return super().area() * 2
+shapes = [Circle(1), Square(2), Tile(3)]
+for s in shapes: print(s.name, float(s.area()))
+for s in shapes: s.scale(2)
+shapes[0].scale(2, 3)
+print(sum(s.area() for s in shapes), max(shapes, key=lambda s: s.area()).name)
+class Expr: pass
+class Num(Expr):
+    def __init__(self, v): self.v = v
+    def eval(self, env): return self.v
+    def show(self): return str(self.v)
+class Var(Expr):
+    def __init__(self, n): self.n = n
+    def eval(self, env): return env[self.n]
+    def show(self): return self.n
+class Bin(Expr):
+    ops = {"+": lambda a, b: a + b, "*": lambda a, b: a * b}
+    def __init__(self, op, a, b): self.op, self.a, self.b = op, a, b
+    def eval(self, env): return self.ops[self.op](self.a.eval(env), self.b.eval(env))
+    def show(self): return "(" + self.a.show() + " " + self.op + " " + self.b.show() + ")"
+e = Bin("+", Num(1), Bin("*", Var("x"), Num(3)))
+print(e.show(), "=", e.eval({"x": 5}))
+class Animal:
+    def __init__(self, name): self.name = name
+    def talk(self): return self.name + " says " + self.sound()
+class Dog(Animal):
+    def sound(self): return "woof"
+class Cat(Animal):
+    def sound(self): return "meow"
+for a in [Dog("rex"), Cat("tom")]: print(a.talk())
+class Event: pass
+class Key(Event):
+    def __init__(self, k): self.kind = "key"; self.k = k
+class Click(Event):
+    def __init__(self, x, y): self.kind = "click"; self.x, self.y = x, y
+def handle(e):
+    if e.kind == "key": return "key " + e.k if isinstance(e, Key) else ""
+    if isinstance(e, Click): return f"at {e.x} {e.y}"
+    return "?"
+print([handle(e) for e in [Key("a"), Click(1, 2)]])

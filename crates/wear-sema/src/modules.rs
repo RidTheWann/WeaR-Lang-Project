@@ -62,6 +62,8 @@ pub struct Loaded {
     pub main: ModId,
     /// Every file could be parsed.
     pub syntax_ok: bool,
+    /// Methods of base classes that only their subclasses define.
+    pub implied: std::cell::OnceCell<Vec<(crate::ty::DeclId, wear_syntax::ast::FuncDef)>>,
 }
 
 pub fn load(
@@ -80,7 +82,7 @@ pub fn load(
         stack: vec![],
         entry: None,
         root: String::new(),
-        out: Loaded { mods: vec![], imports: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true },
+        out: Loaded { mods: vec![], imports: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, implied: Default::default() },
     };
     l.std_module("prelude");
     let path = normalize(&l.map.file(main).path);

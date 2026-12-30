@@ -676,7 +676,7 @@ impl<'a> Checker<'a> {
 
     /// Calls `f`, a function or (with a receiver) a method.
     #[allow(clippy::too_many_arguments)]
-    fn call_fn(
+    pub(super) fn call_fn(
         &mut self,
         f: FnId,
         owner: Option<Ty>,
@@ -1119,7 +1119,8 @@ impl<'a> Checker<'a> {
             if self.cxr().init.is_some() {
                 self.self_escapes(span);
             }
-            let Some((f, owner)) = self.find_method(base, &name.name, Some(args.len())) else {
+            let found = self.find_method(base, &name.name, Some(args.len()));
+            let Some((f, owner)) = found.filter(|m| !self.is_implied(m.0)) else {
                 self.check_only(&args);
                 let shown = self.show(base);
                 self.err(

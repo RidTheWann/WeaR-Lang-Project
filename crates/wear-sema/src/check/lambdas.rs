@@ -215,11 +215,13 @@ impl<'a> Checker<'a> {
                 return match self.d.find_method(d, "__init__") {
                     Some((_, fs)) => of(self, fs),
                     None => {
+                        let first = d;
                         let mut at = Some(d);
                         let mut n = (0, 0);
                         while let Some(d) = at {
                             let fields = &self.d.ty(d).fields;
-                            n.0 += fields.iter().filter(|f| f.default.is_none()).count();
+                            let needed = |f: &&crate::decls::FieldDecl| f.default.is_none() && self.d.new_default(first, &f.name).is_none();
+                            n.0 += fields.iter().filter(needed).count();
                             n.1 += fields.len();
                             at = self.d.ty(d).base_decl;
                         }
