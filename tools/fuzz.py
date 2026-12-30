@@ -48,6 +48,8 @@ class Error(Exception):
 class Custom(Error): pass
 def at(xs, i): return xs[i % len(xs)]
 def clampi(x): return (x + 1000000) % 2000001 - 1000000
+# Iterators over lists have no close() in Python.
+def iter(xs): return xs if hasattr(xs, "close") else (x for x in xs)
 def traced(f):
     def w(*a):
         print("in", len(a))
