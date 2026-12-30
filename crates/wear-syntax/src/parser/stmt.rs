@@ -1007,7 +1007,7 @@ impl Parser<'_> {
         };
         let t = self.tok();
         match &t.kind {
-            Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Bad | Tok::Op(Op::Minus) => return literal(self),
+            Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Bytes(_) | Tok::Bad | Tok::Op(Op::Minus) => return literal(self),
             Tok::FStr(_) => {
                 return self.fail(self.span(), "an f-string cannot be a pattern", "f-string tidak bisa menjadi pola");
             }
