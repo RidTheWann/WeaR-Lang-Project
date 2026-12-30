@@ -1,6 +1,7 @@
 //! Declaration tables: every function, type, alias, extern and global of the program, and the
 //! scope of each module.
 
+use crate::class_attrs::ClassAttrs;
 use crate::modules::{Loaded, ModId, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
@@ -212,6 +213,8 @@ pub struct TypeDecl<'a> {
     pub children: Vec<DeclId>,
     /// `@dataclass(frozen=True)`: fields are only assigned in `__init__`.
     pub frozen: bool,
+    /// New default values for inherited fields.
+    pub defaults: Vec<(Name, &'a Expr)>,
 }
 
 pub struct AliasDecl<'a> {
@@ -261,6 +264,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
     let mut c = Collector {
         l,
         diags,
+        attrs: ClassAttrs::collect(l),
         d: Decls {
             fns: vec![],
             types: vec![],
@@ -284,6 +288,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
 struct Collector<'a, 'd> {
     l: &'a Loaded,
     diags: &'d mut Vec<Diag>,
+    attrs: ClassAttrs,
     d: Decls<'a>,
 }
 
@@ -602,7 +607,20 @@ impl<'a> Collector<'a, '_> {
     fn class(&mut self, m: ModId, is_std: bool, c: &'a ClassDef) -> DeclId {
         let id = DeclId(self.d.types.len() as u32);
         let mut fields: Vec<FieldDecl<'a>> = vec![];
+        let mut shared = vec![];
+        let has_init = c.methods.iter().any(|m| &*m.name.name == "__init__");
         for f in &c.fields {
+            let class_var = f.ty.as_ref().and_then(|t| match &t.kind {
+                TypeExprKind::Name { path, args } if &*path[path.len() - 1].name == "ClassVar" => Some(args.first()),
+                _ => None,
+            });
+            // An annotated field without `__init__` is a parameter of the constructor.
+            let may = f.ty.is_none() || has_init || self.attrs.is_assigned(&c.name.name, &f.name.name);
+            if let Some(value) = f.default.as_ref().filter(|_| class_var.is_some() || (may && self.attrs.is_shared(&c.name.name, &f.name.name))) {
+                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref() };
+                shared.push((&f.name, ty, value, !self.attrs.is_assigned(&c.name.name, &f.name.name)));
+                continue;
+            }
             if let Some(first) = fields.iter().find(|g| g.name == f.name.name) {
                 self.diags.push(dup(&f.name.name, ("field", "atribut"), f.name.span, first.span));
                 continue;
@@ -610,16 +628,17 @@ impl<'a> Collector<'a, '_> {
             fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref(), default: f.default.as_ref(), span: f.name.span });
         }
         let mut consts = vec![];
-        for (name, ty, value) in &c.consts {
+        let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));
+        for (name, ty, value, is_const) in own.chain(shared) {
             let g = GlobId(self.d.globals.len() as u32);
             self.d.globals.push(GlobDecl {
                 module: m,
                 name: format!("{}.{}", c.name.name, name.name).into(),
                 span: name.span,
-                is_const: true,
-                ty: ty.as_ref(),
+                is_const,
+                ty,
                 value: Some(value),
-                assigned_in_funcs: false,
+                assigned_in_funcs: !is_const,
             });
             consts.push((name.name.clone(), g));
         }
@@ -638,6 +657,7 @@ impl<'a> Collector<'a, '_> {
             variants: &[],
             children: vec![],
             frozen: c.decorators.iter().any(|d| d.path() == "frozen"),
+            defaults: vec![],
         });
         self.methods(id, is_std, &c.methods);
         for f in &c.methods {
@@ -679,6 +699,7 @@ impl<'a> Collector<'a, '_> {
             variants: &e.variants,
             children: vec![],
             frozen: false,
+            defaults: vec![],
         });
         self.methods(id, is_std, &e.methods);
         id
@@ -777,6 +798,13 @@ impl<'a> Collector<'a, '_> {
         }
         for &i in &ids {
             let Some(base) = self.d.types[i].base_decl else { continue };
+            // `sound = "Woof"` in a subclass gives the inherited field another default.
+            for f in std::mem::take(&mut self.d.types[i].fields) {
+                match f.default.filter(|_| self.d.has_field(base, &f.name)) {
+                    Some(value) => self.d.types[i].defaults.push((f.name, value)),
+                    None => self.d.types[i].fields.push(f),
+                }
+            }
             let clashes: Vec<(Name, Span)> = self.d.types[i]
                 .fields
                 .iter()

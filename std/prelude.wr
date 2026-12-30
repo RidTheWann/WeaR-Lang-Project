@@ -24,10 +24,13 @@ class Error:
 class ValueError(Error):
     pass
 
-class KeyError(Error):
+class LookupError(Error):
     pass
 
-class IndexError(Error):
+class KeyError(LookupError):
+    pass
+
+class IndexError(LookupError):
     pass
 
 class IOError(Error):
@@ -36,7 +39,28 @@ class IOError(Error):
 class TypeError(Error):
     pass
 
-class ZeroDivisionError(Error):
+class ArithmeticError(Error):
+    pass
+
+class ZeroDivisionError(ArithmeticError):
+    pass
+
+class OverflowError(ArithmeticError):
+    pass
+
+class PermissionError(IOError):
+    pass
+
+class TimeoutError(IOError):
+    pass
+
+class AssertionError(Error):
+    pass
+
+class AttributeError(Error):
+    pass
+
+class StopIteration(Error):
     pass
 
 class RuntimeError(Error):
@@ -2026,16 +2050,30 @@ extend set[T]:
         for x in o:
             __set_add(self, x)
 
+    def update(self, *others: set[T]):
+        for o in others:
+            self.update(o)
+
     def union(self, o: set[T]) -> set[T]:
         out = __set_copy(self)
         for x in o:
             __set_add(out, x)
+        return out
+    def union(self, *others: set[T]) -> set[T]:
+        out = __set_copy(self)
+        for o in others:
+            out.update(o)
         return out
     def intersection(self, o: set[T]) -> set[T]:
         out: set[T] = set()
         for x in self:
             if __set_has(o, x):
                 __set_add(out, x)
+        return out
+    def intersection(self, *others: set[T]) -> set[T]:
+        var out = __set_copy(self)
+        for o in others:
+            out = out.intersection(o)
         return out
     def difference(self, o: set[T]) -> set[T]:
         out: set[T] = set()

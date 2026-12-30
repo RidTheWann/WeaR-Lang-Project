@@ -535,7 +535,8 @@ impl<'a> Checker<'a> {
         let arity = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, _) = k { Some(ps.len()) } else { None }));
         let f = self.pick(fs, arity);
         let decl = self.d.func(f);
-        if self.is_annotated(f) && arity.is_none_or(|n| n == decl.def.params.len()) {
+        let exact = |ps: &[ast::Param]| ps.iter().all(|p| !p.star) && arity.is_none_or(|n| n == ps.len());
+        if self.is_annotated(f) && exact(&decl.def.params) {
             let (module, def) = (decl.module, decl.def);
             let env = decl.nested.as_ref().map(|n| n.generics.clone()).unwrap_or_default();
             let params: Vec<Ty> =
@@ -718,6 +719,26 @@ impl<'a> Checker<'a> {
             let ty = self.open_type(d, want);
             return self.variant_value(e, ty, v, want);
         }
+        // `Dog.sound` where every dog has its own `sound`: the value a new dog gets.
+        if self.d.has_field(d, &name.name) {
+            let ty = self.open_type(d, None);
+            let value = self.field(ty, &name.name).and_then(|(i, _)| self.field_default(ty, i));
+            if let Some(v) = value.filter(|v| v.is_literal()) {
+                return TExpr { span: e.span, ..v };
+            }
+            let n = &self.d.ty(d).name;
+            let diag = Diag::error(
+                name.span,
+                format!("`{}` belongs to each object of `{n}`, not to the class", name.name),
+                format!("`{}` dimiliki setiap objek `{n}`, bukan kelasnya", name.name),
+            )
+            .help(
+                "write `const` before it if the value never changes, or use a global variable",
+                "tulis `const` (`tetap`) di depannya jika nilainya tidak berubah, atau pakai variabel global",
+            );
+            self.diag(diag);
+            return TExpr::error(e.span);
+        }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {
             let f = fs[0];
             if self.d.func(f).is_static {
@@ -769,6 +790,15 @@ impl<'a> Checker<'a> {
         let class = self.cxr().init.as_ref()?.class;
         if !matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") {
             return None;
+        }
+        if let TyK::Nom(d, _) = self.t.get(class) {
+            let mut at = Some(d);
+            while let Some(c) = at {
+                if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
+                    return Some(self.read_global(g, span, false));
+                }
+                at = self.d.ty(c).base_decl;
+            }
         }
         let (i, ty) = self.field(class, &name.name)?;
         if self.unassigned_fields().contains(&i) {
@@ -900,6 +930,17 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             }
             _ => {}
+        }
+        if matches!(self.t.get(ty), TyK::Func(..)) && matches!(&*name.name, "__name__" | "__qualname__" | "__doc__") {
+            self.diag(
+                Diag::error(
+                    name.span,
+                    format!("a function value has no `{}`: it may be a lambda", name.name),
+                    format!("nilai fungsi tidak punya `{}`: bisa jadi berupa lambda", name.name),
+                )
+                .help("pass the name as another argument of type `str`", "berikan namanya sebagai argumen lain bertipe `str`"),
+            );
+            return TExpr::error(span);
         }
         // A method used as a value: `f = obj.method`.
         if self.find_method(ty, &name.name, None).is_some() {

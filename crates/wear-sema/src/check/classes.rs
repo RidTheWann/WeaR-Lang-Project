@@ -373,8 +373,12 @@ impl<'a> Checker<'a> {
             FnOwner::Type(t) => self.d.ty(t).generics.is_empty(),
             FnOwner::Extend(_) => d.is_static || self.extend_is_concrete(f),
         };
+        // `-> Callable[..., int]` of a decorator does not say enough.
+        let open = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if crate::decorate::is_open(path));
         owner_ok
             && d.def.generics.is_empty()
+            && !d.def.ret.as_ref().is_some_and(open)
+            && !crate::decorate::returns_open(&d.def.body)
             && d.params().iter().all(|p| p.ty.as_ref().is_some_and(|t| self.is_complete(t, d.module)))
     }
 
@@ -406,6 +410,9 @@ impl<'a> Checker<'a> {
         match &te.kind {
             TypeExprKind::Name { path, args } if args.is_empty() => {
                 let n = &*path[path.len() - 1].name;
+                if crate::decorate::is_open(path) {
+                    return false;
+                }
                 match self.d.lookup_path(m, path).and_then(|e| e.ty) {
                     Some(d) => self.d.ty(d).generics.is_empty(),
                     None => !matches!(n, "list" | "daftar" | "set" | "himpunan" | "dict" | "kamus"),
@@ -760,10 +767,9 @@ impl<'a> Checker<'a> {
 
     /// Default value of field `index`, checked in the scope of the class that declares it.
     pub fn field_default(&mut self, class: Ty, index: u32) -> Option<TExpr> {
-        let (owner, own) = self.field_decl(class, index)?;
+        let (e, owner) = self.default_expr(class, index)?;
         let TyK::Nom(d, args) = self.t.get(owner) else { return None };
         let decl = self.d.ty(d);
-        let e: &'a Expr = decl.fields.get(own)?.default?;
         let module = decl.module;
         let env = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
         let (name, ty) = self.fields(class)[index as usize].clone();
@@ -786,6 +792,23 @@ impl<'a> Checker<'a> {
             at = self.d.ty(d).base_decl;
         }
         None
+    }
+
+    /// The default of a field, which a subclass may have changed, and the class that gives it.
+    fn default_expr(&mut self, class: Ty, index: u32) -> Option<(&'a Expr, Ty)> {
+        let (owner, own) = self.field_decl(class, index)?;
+        let name = self.fields(class).get(index as usize)?.0.clone();
+        let mut at = class;
+        loop {
+            let TyK::Nom(d, _) = self.t.get(at) else { return None };
+            if let Some(e) = self.d.ty(d).defaults.iter().find(|f| f.0 == name) {
+                return Some((e.1, at));
+            }
+            if self.t.zonk(at) == self.t.zonk(owner) {
+                return Some((self.d.ty(d).fields.get(own)?.default?, at));
+            }
+            at = self.base_type(at)?;
+        }
     }
 
     pub(super) fn ctor_body(&mut self, class: Ty, init: Option<InstId>) -> (Vec<VarId>, TBlock) {
@@ -887,9 +910,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn has_default(&mut self, class: Ty, index: u32) -> bool {
-        let Some((owner, own)) = self.field_decl(class, index) else { return false };
-        let TyK::Nom(d, _) = self.t.get(owner) else { return false };
-        self.d.ty(d).fields.get(own).is_some_and(|f| f.default.is_some())
+        self.default_expr(class, index).is_some()
     }
 
     /// `self` is used as a whole inside `__init__`.

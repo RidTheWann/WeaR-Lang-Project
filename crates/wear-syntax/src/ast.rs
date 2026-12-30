@@ -155,9 +155,6 @@ pub struct FuncDef {
     pub decorators: Vec<Decorator>,
     /// Name of the class parameter of a `@classmethod`; it is not among `params`.
     pub cls: Option<Ident>,
-    /// `**kwargs` of a function inside another one, as decorators written for Python have it. No
-    /// call can pass names to a function value, so it is always empty and not among `params`.
-    pub kwargs: Option<Ident>,
     pub doc: Option<String>,
     pub span: Span,
 }

@@ -493,9 +493,7 @@ impl<'a> Checker<'a> {
                 let mut at = Some(d);
                 while let Some(c) = at {
                     if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
-                        let place = self.d.globals[g.ix()].span;
-                        self.const_error(&name.name, span, place);
-                        return Dest::Bad;
+                        return self.dest_global(g, &name.name, span);
                     }
                     at = self.d.ty(c).base_decl;
                 }

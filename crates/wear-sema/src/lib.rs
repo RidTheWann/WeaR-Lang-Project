@@ -1,6 +1,7 @@
 //! Semantic analysis: modules, names, types, monomorphization, lowering to IR.
 
 mod check;
+mod class_attrs;
 mod decls;
 mod decorate;
 mod finish;
