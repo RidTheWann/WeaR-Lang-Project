@@ -1,0 +1,26 @@
+# Uses before the type is known wait for it; without any hint they are reported as before.
+xs = []                 # error: the type of `xs` is not known
+if len(xs) > 0:
+    print(xs[0].name)   # error: the type of this value is not known yet
+class Box:
+    def __init__(self):
+        self.items = []
+    def first(self):
+        return self.items[0].name   # error: the type of this value is not known yet
+print(Box().first())
+def f():
+    d = {}
+    for k in ["a", "b"]:
+        if k in d:
+            d[k] -= 1   # error: `-` does not work between `str` and `int`
+        else:
+            d[k] = "x"
+    return d
+print(f())
+def g():
+    best = none
+    for w in ["a", "bb"]:
+        if best is none or w.size > best.size:   # error: `str` has no field or method `size`
+            best = w
+    return best
+print(g())

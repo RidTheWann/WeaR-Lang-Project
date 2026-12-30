@@ -59,13 +59,18 @@ impl<'a> Checker<'a> {
         let mut fall = std::mem::take(self.flow());
         let mut end = Flow { dead: true, ..Flow::default() };
         let mut complete = false;
+        // After a mistake in a pattern nobody knows what the cases cover.
+        let mut doubtful = false;
         for arm in arms {
             self.cx().flow = fall.clone();
             self.frame().scopes.push(HashMap::new());
             let mut alts: Vec<(TExpr, Binds, Pat)> = vec![];
             for p in &arm.patterns {
                 let mut binds = vec![];
+                let before = self.mistakes();
                 let (test, pat) = self.pattern(p, v.clone(), true, &mut binds);
+                let wrong = self.mistakes() > before;
+                doubtful |= wrong;
                 let mut seen: HashSet<Name> = HashSet::new();
                 for (n, _) in &binds {
                     if !seen.insert(n.name.clone()) {
@@ -73,14 +78,14 @@ impl<'a> Checker<'a> {
                         self.err(n.span, format!("`{}` occurs twice in this pattern", n.name), format!("`{}` muncul dua kali di pola ini", n.name));
                     }
                 }
-                if !failed && !self.useful(&rows, std::slice::from_ref(&pat), &[ty], &mut 2000) && !self.cxr().env.is_std {
+                if !failed && !wrong && !self.useful(&rows, std::slice::from_ref(&pat), &[ty], &mut 2000) && !self.cxr().env.is_std {
                     self.diag(Diag::warning(
                         p.span,
                         "this case can never be reached: earlier cases cover it",
                         "kasus ini tidak pernah tercapai: sudah dicakup kasus sebelumnya",
                     ));
                 }
-                if arm.guard.is_none() {
+                if arm.guard.is_none() && !wrong {
                     rows.push(vec![pat.clone()]);
                 }
                 alts.push((test, binds, pat));
@@ -121,7 +126,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let reported = !complete && !failed && self.report_missing(&rows, ty, span);
+        let reported = !complete && !failed && (doubtful || self.report_missing(&rows, ty, span));
         self.cx().flow = if complete || reported { end } else { end.join(fall) };
         let mut rest: TBlock = vec![];
         let n = chain.len();

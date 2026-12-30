@@ -1,0 +1,38 @@
+# Defaults in a class body, and other defaults in its subclasses.
+class Employee:
+    raise_by = 1.5
+    level = 1
+    title = none
+    def __init__(self, name, pay):
+        self.name = name
+        self.pay = pay
+    def apply_raise(self): self.pay = int(self.pay * self.raise_by)
+    def card(self): return f"{self.name} {self.pay} {self.level} {self.title}"
+class Developer(Employee):
+    raise_by = 2.0
+    level = 3
+    def __init__(self, name, pay, lang):
+        super().__init__(name, pay)
+        self.lang = lang
+class Lead(Developer):
+    title = "lead"
+    level = 4
+class Boss(Lead):
+    def __init__(self, name):
+        super().__init__(name, 90, "none")
+        self.level = 9
+for e in [Employee("ann", 10), Developer("bob", 20, "c"), Lead("cid", 30, "js"), Boss("dan")]:
+    e.apply_raise()
+    print(e.card())
+class Animal:
+    sound = "..."
+    legs = 4
+    def speak(self): return self.sound + "!" * self.legs
+class Dog(Animal):
+    sound = "woof"
+class Bird(Animal):
+    sound = "tweet"
+    legs = 2
+class Hen(Bird):
+    sound = "cluck"
+print([a.speak() for a in [Animal(), Dog(), Bird(), Hen()]])

@@ -46,7 +46,12 @@ impl<'a> Checker<'a> {
                 out.extend(self.stmt(s));
                 continue;
             }
-            if !warned && !self.cxr().quiet && !matches!(s.kind, StmtKind::Pass | StmtKind::Func(_)) {
+            if self.cxr().quiet {
+                // `if isinstance(x, list): return ...` was decided by the type of `x`: the rest is
+                // the other branch, which may not fit.
+                continue;
+            }
+            if !warned && !matches!(s.kind, StmtKind::Pass | StmtKind::Func(_)) {
                 self.diag(Diag::warning(s.span, "this code is never reached", "kode ini tidak pernah dijalankan"));
             }
             warned = true;
@@ -86,7 +91,15 @@ impl<'a> Checker<'a> {
         }
         let free: Vec<HashSet<Name>> = defs.iter().map(|f| scan::free_names(&f.params, &f.body)).collect();
         let names: Vec<Name> = defs.iter().map(|f| f.name.name.clone()).collect();
+        // `var n = 0` before the function.
+        let mut declared = vec![];
+        for s in b.iter() {
+            if let StmtKind::Decl { target, .. } = &s.kind {
+                scan::target_names(target, &mut declared);
+            }
+        }
         let uses_outer = |s: &Self, n: &Name| match s.resolve(n) {
+            _ if declared.iter().any(|d| d.0 == *n) => true,
             Res::Var(_) | Res::Later(_) => true,
             _ => &**n == "self" && s.cxr().env.self_ty.is_some(),
         };
@@ -125,13 +138,14 @@ impl<'a> Checker<'a> {
                 self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
             }
         }
+        let mut made = vec![];
         for (i, f) in defs.iter().enumerate() {
             if closes[i] {
                 let mut params = vec![];
                 for p in &f.params {
                     params.push(match &p.ty {
                         Some(te) => self.lower_type(te),
-                        None => self.t.fresh(),
+                        None => self.open(p.name.span, 0),
                     });
                 }
                 let ret = match &f.ret {
@@ -140,12 +154,32 @@ impl<'a> Checker<'a> {
                         let (module, generics) = (env.module, env.generics.clone());
                         self.lower_ret_in(te, module, &generics)
                     }
-                    None if scan::returns_value(&f.body) => self.t.fresh(),
+                    None if scan::returns_value(&f.body) => self.open(f.name.span, 0),
                     None => UNIT,
                 };
                 let ty = self.t.func(params, ret);
                 let v = self.declare(&names[i], ty, f.name.span, VarKind::Block);
                 self.cx().vars[v.ix()].def = Some(f);
+                made.push((v, f.name.span));
+            }
+        }
+        // `def even(i): ... odd(i + 1) ...` before `def odd(i)`: fine as long as nothing between
+        // the two uses any function of this block.
+        let writes = self.cxr().writes.clone();
+        let mut open: Vec<VarId> = vec![];
+        for s in b {
+            match &s.kind {
+                StmtKind::Func(f) => {
+                    let Some((v, _)) = made.iter().find(|m| m.1 == f.name.span) else { continue };
+                    if !writes.names.contains_key(&f.name.name) {
+                        open.iter().for_each(|o| self.cx().vars[o.ix()].friends.push(*v));
+                    }
+                    open.push(*v);
+                }
+                StmtKind::Assign { .. } | StmtKind::AugAssign { .. } | StmtKind::Expr(_)
+                    if !names.iter().any(|n| scan::mentions_name(s, n)) => {}
+                StmtKind::Pass => {}
+                _ => open.clear(),
             }
         }
     }
@@ -166,6 +200,9 @@ impl<'a> Checker<'a> {
             StmtKind::Return(e) => self.return_stmt(e.as_ref(), span),
             StmtKind::Break | StmtKind::Continue => {
                 let is_break = matches!(s.kind, StmtKind::Break);
+                if !is_break {
+                    self.next_round_of_loop();
+                }
                 let here = self.cxr().flow.clone();
                 self.flow().dead = true;
                 let Some(l) = self.cx().loops.last_mut() else {
@@ -178,7 +215,7 @@ impl<'a> Checker<'a> {
                     return vec![];
                 };
                 if is_break {
-                    l.push(here);
+                    l.breaks.push(here);
                 }
                 vec![st(if is_break { TS::Break } else { TS::Continue }, span)]
             }
@@ -197,7 +234,12 @@ impl<'a> Checker<'a> {
                 };
                 let ty = self.var_ty(v);
                 self.flow().set_var(v);
+                let before = self.cxr().flow.clone();
+                for w in self.cxr().vars[v.ix()].friends.clone() {
+                    self.flow().set_var(w);
+                }
                 let x = self.lambda(LamSrc::Def(f), Some(ty), f.name.span);
+                self.cx().flow = before;
                 self.t.unify(ty, x.ty);
                 vec![st(TS::Let(v, Some(x)), span)]
             }
@@ -334,7 +376,7 @@ impl<'a> Checker<'a> {
                     );
                     return Dest::Bad;
                 }
-                let ty = self.t.fresh();
+                let ty = self.open(span, 0);
                 let v = self.create_plain(name, ty, span);
                 own(TExpr::new(TK::Var(v), ty, span))
             }
@@ -598,8 +640,15 @@ impl<'a> Checker<'a> {
                 vec![]
             }
             Dest::SetItem(o, i) => {
-                let x = self.method_call_typed(o, "__setitem__", vec![i, value], span);
-                if matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), span)] }
+                let mut out = vec![];
+                let at = TExpr::new(TK::Index(o.boxed(), i.boxed(), false), value.ty, span);
+                let (at, value) = self.value_first(at, value, &mut out);
+                let TK::Index(o, i, _) = at.kind else { return out };
+                let x = self.method_call_typed(*o, "__setitem__", vec![*i, value], span);
+                if !matches!(x.kind, TK::Error) {
+                    out.push(st(TS::Expr(x), span));
+                }
+                out
             }
             Dest::Place { place, name, init } => {
                 let from = self.t.shallow(value.ty);
@@ -631,18 +680,30 @@ impl<'a> Checker<'a> {
                 if matches!(x.kind, TK::Error) {
                     return vec![];
                 }
-                vec![st(TS::Assign(place, x), span)]
+                self.assignment(place, x, span)
             }
         }
     }
 
     /// After an assignment: what was known about the place is void, but the type of the new value
     /// tells whether it is none.
-    fn renarrow(&mut self, place: &TExpr, from: Ty) {
+    pub(super) fn renarrow(&mut self, place: &TExpr, from: Ty) {
+        if matches!(place.kind, TK::Index(..) | TK::DictIndex(..)) {
+            // Another index may mean the same element.
+            self.forget_items(None);
+            if !matches!(self.t.get(place.ty), TyK::Optional(_)) {
+                return;
+            }
+        }
         let Some(p) = self.path_of(place) else { return };
         if let Some(last) = p.fields.last() {
             // The same field may be reachable under another name.
             self.flow().narrow.retain(|n| !n.0.fields.contains(last));
+        }
+        // `n = n.left` before the type of `left` is known: `start_loop` still hopes.
+        let hope = self.t.loose && self.t.has_error(from) && self.cxr().flow.narrow.iter().any(|n| n.0 == p);
+        if hope {
+            return;
         }
         self.forget(&p);
         if let TyK::Optional(t) = self.t.get(place.ty) {
@@ -745,7 +806,7 @@ impl<'a> Checker<'a> {
             let declared = ty.map(|t| self.lower_type(t));
             if let Res::Later(_) = self.resolve(name) {
                 if self.frame().plain.contains_key(name) {
-                    let t = declared.unwrap_or_else(|| self.t.fresh());
+                    let t = declared.unwrap_or_else(|| self.open(target.span, 0));
                     self.create_plain(name, t, target.span);
                 }
             }
@@ -821,13 +882,13 @@ impl<'a> Checker<'a> {
     /// `var name: declared = value` in the current block.
     fn declare_with(&mut self, name: &Name, at: Span, declared: Option<Ty>, value: Option<TExpr>, kind: VarKind, span: Span) -> TBlock {
         let Some(value) = value else {
-            let ty = declared.unwrap_or_else(|| self.t.fresh());
+            let ty = declared.unwrap_or_else(|| self.open(at, 0));
             let v = self.declare(name, ty, at, kind);
             return vec![st(TS::Let(v, None), span)];
         };
         let value = self.require_value(value);
         if self.t.get(value.ty) == TyK::Never {
-            let ty = declared.unwrap_or_else(|| self.t.fresh());
+            let ty = declared.unwrap_or_else(|| self.open(at, 0));
             let v = self.declare(name, ty, at, kind);
             self.valueless.insert(at);
             return vec![st(TS::Let(v, None), span), st(TS::Expr(value), span)];
@@ -846,7 +907,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The place with everything in it evaluated, so that it can be used twice.
-    fn fix_place(&mut self, place: TExpr, out: &mut TBlock) -> TExpr {
+    pub(super) fn fix_place(&mut self, place: TExpr, out: &mut TBlock) -> TExpr {
         let TExpr { kind, ty, span } = place;
         let mut hold = |s: &mut Self, x: TExpr, name: &str| {
             let (ss, r) = s.hoist(x, name);
@@ -959,6 +1020,10 @@ impl<'a> Checker<'a> {
                         self.value(value, want)
                     }
                 };
+                if let TK::Var(_) | TK::Global(_) = place.kind {
+                    let root = self.path_of(&place).map(|p| p.root);
+                    self.forget_items(root);
+                }
                 let ty = self.concrete(read.ty);
                 let plain = std::mem::discriminant(&read.kind) == std::mem::discriminant(&place.kind);
                 // The old value in the calculation: the variable itself, or a stand-in that is
@@ -967,20 +1032,14 @@ impl<'a> Checker<'a> {
                 let old = if local { read } else { TExpr::new(TK::Var(self.new_var("old", ty, span, VarKind::Temp)), ty, target.span) };
                 let TK::Var(old_var) = old.kind else { return vec![] };
                 let is_old = |e: &TExpr| matches!(e.kind, TK::Var(v) if v == old_var);
-                let direct = plain && (local || !has_calls(&y));
+                let direct = plain && (local || self.acts(&y) == super::order::Acts::No);
                 let r = self.binary(op, old, y, span);
                 let same = self.t.zonk(r.ty) == self.t.zonk(place.ty);
                 let r = match r.kind {
                     TK::Concat(mut parts) if plain && same && parts.first().is_some_and(is_old) => {
                         parts.remove(0);
-                        let mut tail = TExpr::new(TK::Concat(parts), STR, span);
-                        if !direct {
-                            let (s, r) = self.temp("s", tail);
-                            out.push(s);
-                            tail = r;
-                        }
-                        out.push(st(TS::StrAppend(place, tail), span));
-                        return out;
+                        let tail = TExpr::new(TK::Concat(parts), STR, span);
+                        return vec![st(TS::StrAppend(place, tail), span)];
                     }
                     // `g **= 2` reads the old value twice.
                     TK::Binary(m, a, b)
@@ -997,6 +1056,7 @@ impl<'a> Checker<'a> {
                 if matches!(r.kind, TK::Error) {
                     return vec![];
                 }
+                let path = self.path_of(&place);
                 let place = self.fix_place(place, &mut out);
                 if !local {
                     let ty = self.concrete(place.ty);
@@ -1005,7 +1065,12 @@ impl<'a> Checker<'a> {
                     let now = if plain { now } else { self.narrow_to(now, old_ty) };
                     out.push(st(TS::Let(old_var, Some(now)), span));
                 }
+                let fixed = self.path_of(&place);
                 out.extend(self.store(Dest::Place { place, name, init }, r, span));
+                let known = fixed.and_then(|p| self.cxr().flow.narrow.iter().find(|n| n.0 == p).map(|n| n.1));
+                if let (Some(p), Some(ty)) = (path, known) {
+                    self.set_narrow(p, ty);
+                }
                 out
             }
         }
@@ -1062,12 +1127,13 @@ impl<'a> Checker<'a> {
     fn while_stmt(&mut self, cond: &'a Expr, body: &'a Block, span: Span) -> TBlock {
         let mut w = scan::writes(body);
         scan::writes_expr(cond, &mut w);
-        self.enter_loop(&w);
+        let own = self.start_loop(&w, span);
         let c = self.cond(cond);
         self.cx().flow = c.yes;
-        self.cx().loops.push(vec![]);
+        self.cx().loops.push(own);
         let body = self.block(body);
-        let breaks = self.cx().loops.pop().unwrap_or_default();
+        self.next_round_of_loop();
+        let breaks = self.cx().loops.pop().unwrap_or_default().breaks;
         self.cx().flow = breaks.into_iter().fold(c.no, |a, b| a.join(b));
         vec![st(TS::Loop { cond: c.expr, body, step: vec![] }, span)]
     }
@@ -1180,6 +1246,7 @@ impl<'a> Checker<'a> {
         }
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
+            Err(x) if self.widen(x.ty, ret.ty, &Why::Return(name.clone()), x.span) => vec![],
             Err(x) => {
                 match ret.first.filter(|_| ret.inferred) {
                     Some(first) => {
@@ -1239,7 +1306,7 @@ impl<'a> Checker<'a> {
         let class = self.static_entry(e).and_then(|en| en.ty);
         let x = match class {
             Some(d) if self.d.ty(d).kind == TypeKind::Class => {
-                let ty = self.open_type(d, None);
+                let ty = self.open_type(d, None, e.span);
                 self.construct_type(ty, e.span)
             }
             _ => self.value(e, None),
@@ -1353,6 +1420,9 @@ impl<'a> Checker<'a> {
             let end = std::mem::take(self.flow());
             after = after.join(end);
             if !fresh.is_empty() {
+                if !self.cxr().env.is_std {
+                    self.check_except(&types, &checked, h.span);
+                }
                 parts.push((types, v, b));
             }
         }
@@ -1441,6 +1511,7 @@ impl<'a> Checker<'a> {
             return vec![];
         };
         let o = self.value(obj, None);
+        self.forget_items(None);
         match self.kind(o.ty) {
             TyK::Error => vec![],
             TyK::List(t) => {
@@ -1502,6 +1573,11 @@ impl<'a> Checker<'a> {
 
     // ----------------------------------------------------- code nobody calls
 
+    pub(super) fn is_implied(&self, f: FnId) -> bool {
+        let d = self.d.func(f);
+        matches!(d.owner, FnOwner::Type(t) if self.d.ty(t).implied.get(d.name()) == Some(&f))
+    }
+
     /// Functions whose parameters all have types are checked even if nothing calls them; in the
     /// others only the names are looked up.
     pub(super) fn check_unused(&mut self) {
@@ -1514,7 +1590,7 @@ impl<'a> Checker<'a> {
         for i in 0..self.d.fns.len() {
             let f = FnId(i as u32);
             let decl = self.d.func(f);
-            if decl.is_std || decl.nested.is_some() {
+            if decl.is_std || decl.nested.is_some() || self.is_implied(f) {
                 continue;
             }
             let (def, module, owner): (&'a ast::FuncDef, _, _) = (decl.def, decl.module, decl.owner);
@@ -1590,6 +1666,7 @@ impl<'a> Checker<'a> {
         }
         for (name, span) in scan::unbound_names(&def.params, &def.body) {
             let fine = known.contains(&name)
+                || &*name == "__name__"
                 || self.d.lookup(module, &name).is_some()
                 || is_basic_type(&name)
                 || &*name == "super"
@@ -1620,21 +1697,4 @@ fn type_names(te: &ast::TypeExpr, out: &mut HashSet<Name>) {
             ret.iter().for_each(|t| type_names(t, out));
         }
     }
-}
-
-/// Something in `e` may change storage that is not local.
-fn has_calls(e: &TExpr) -> bool {
-    let mut found = match &e.kind {
-        TK::Call(..) | TK::CallMethod(..) | TK::CallClosure(..) | TK::CallExtern(..) | TK::ToStr(_) | TK::Repr(_) | TK::Cmp(..) => {
-            !matches!(&e.kind, TK::ToStr(a) if matches!(a.ty, INT | FLOAT | BOOL | STR))
-        }
-        TK::Builtin(b, _) => matches!(
-            b,
-            Builtin::ListPop | Builtin::ListRemoveAt | Builtin::DictRemove | Builtin::SetAdd | Builtin::SetRemove | Builtin::ReadLine
-        ),
-        TK::Block(ss, _) => !ss.is_empty(),
-        _ => false,
-    };
-    walk_expr(e, &mut |x| found |= has_calls(x), &mut |_| {});
-    found
 }

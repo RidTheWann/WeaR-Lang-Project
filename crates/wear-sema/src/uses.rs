@@ -330,11 +330,50 @@ impl<'t> Walk<'t, '_> {
         self.frames.iter().rposition(|f| f.lam == owner).unwrap_or(self.frames.len() - 1)
     }
 
+    /// A local function that calls one defined after it makes that closure itself when it needs
+    /// it, from what both use: two closures that hold each other would never be freed.
+    fn later_function(&mut self, l: LamId) {
+        let mut seen = HashSet::from([l]);
+        let mut todo = vec![l];
+        let mut found = vec![];
+        while let Some(l) = todo.pop() {
+            let Some(b) = self.lams.get(&l) else { continue };
+            let mut inner = vec![];
+            visit(
+                b,
+                &mut |e| match e.kind {
+                    TK::Lambda(m) => inner.push(m),
+                    TK::Var(w) => match self.out.vars[w.ix()].closure {
+                        Some(m) if !self.out.vars[w.ix()].explicit => inner.push(m),
+                        _ if !found.contains(&w) => found.push(w),
+                        _ => {}
+                    },
+                    _ => {}
+                },
+                &mut |_| {},
+            );
+            todo.extend(inner.into_iter().filter(|m| seen.insert(*m)));
+        }
+        for w in found {
+            if self.vars[w.ix()].owner.is_some_and(|o| seen.contains(&o)) {
+                continue;
+            }
+            self.used(w);
+            let own = self.out.vars[w.ix()].closure;
+            if own.is_some() && self.frames.iter().any(|f| f.lam == own) {
+                self.out.alias.extend(own);
+            }
+        }
+    }
+
     /// The variable is used at the current point.
     fn used(&mut self, v: VarId) {
         self.seq += 1;
         let home = self.frame_of(v);
         let last = self.frames.len() - 1;
+        if let (true, false, Some(l)) = (home < last, self.out.vars[v.ix()].explicit, self.out.vars[v.ix()].closure) {
+            return self.later_function(l);
+        }
         if home < last {
             // The function a variable holds knows itself.
             let own = self.out.vars[v.ix()].closure.and_then(|l| self.frames.iter().rposition(|f| f.lam == Some(l)));

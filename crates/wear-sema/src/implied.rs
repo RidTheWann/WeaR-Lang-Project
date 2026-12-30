@@ -1,0 +1,163 @@
+//! `class Shape: pass` with subclasses that all have `area()` and `name`: `shape.area()` and
+//! `shape.name` work, as if `Shape` had an abstract method for each. Nothing is made of these
+//! methods unless a program uses them; those with a name that starts with `GET` read a field.
+
+use crate::decls::*;
+use crate::modules::{Loaded, ModId};
+use crate::scan::{self, Name};
+use crate::ty::DeclId;
+use std::collections::HashMap;
+use wear_syntax::ast::*;
+use wear_syntax::source::Span;
+
+pub const GET: &str = "get ";
+
+/// What a class has under some name.
+#[derive(Clone, Copy)]
+enum Member<'a> {
+    Field,
+    Method(ModId, &'a FuncDef),
+}
+
+pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
+    let mut out = vec![];
+    let mut done = HashMap::new();
+    for i in 0..d.types.len() as u32 {
+        implied(d, l, DeclId(i), &mut done, &mut out);
+    }
+    out
+}
+
+/// Members of `c` itself and those that all its subclasses have.
+fn implied<'a>(
+    d: &Decls<'a>,
+    l: &Loaded,
+    c: DeclId,
+    done: &mut HashMap<u32, HashMap<Name, Member<'a>>>,
+    out: &mut Vec<(DeclId, FuncDef)>,
+) -> HashMap<Name, Member<'a>> {
+    if let Some(m) = done.get(&c.0) {
+        return m.clone();
+    }
+    let t = d.ty(c);
+    let mut own = HashMap::new();
+    if t.kind != TypeKind::Class || !t.generics.is_empty() {
+        return own;
+    }
+    for f in &t.fields {
+        own.insert(f.name.clone(), Member::Field);
+    }
+    for (n, fs) in &t.methods {
+        let f = d.func(fs[0]);
+        if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && !n.starts_with("__") {
+            own.insert(n.clone(), Member::Method(f.module, f.def));
+        }
+    }
+    let below: Vec<_> = t.children.iter().map(|k| implied(d, l, *k, done, out)).collect();
+    if let (Some((first, rest)), false) = (below.split_first(), l.mods[t.module.0 as usize].is_std) {
+        let mut names: Vec<&Name> = first.keys().filter(|n| rest.iter().all(|k| k.contains_key(*n))).collect();
+        names.sort();
+        for n in names {
+            if d.has_field(c, n) || d.find_method(c, n).is_some() {
+                continue;
+            }
+            let all: Vec<Member> = below.iter().map(|k| k[n]).collect();
+            let Some(def) = common(n, t, &all) else { continue };
+            if let Member::Field = all[0] {
+                // The subclasses that declare the field read it.
+                for k in t.children.iter().filter(|k| d.ty(**k).fields.iter().any(|f| f.name == *n)) {
+                    let me = expr(ExprKind::Name("self".into()), d.ty(*k).span);
+                    let name = Ident { name: n.clone(), span: d.ty(*k).span };
+                    let get = expr(ExprKind::Attr { obj: me.into(), name, optional: false }, d.ty(*k).span);
+                    out.push((*k, getter(n, d.ty(*k).span, StmtKind::Return(Some(get)))));
+                }
+            }
+            out.push((c, def));
+            own.insert(n.clone(), all[0]);
+        }
+    }
+    done.insert(c.0, own.clone());
+    own
+}
+
+fn expr(kind: ExprKind, span: Span) -> Expr {
+    Expr { kind, span }
+}
+
+fn getter(name: &str, span: Span, body: StmtKind) -> FuncDef {
+    FuncDef {
+        name: Ident { name: format!("{GET}{name}").into(), span },
+        generics: vec![],
+        params: vec![Param { name: Ident { name: "self".into(), span }, ty: None, default: None }],
+        ret: None,
+        body: vec![Stmt { kind: body, span }],
+        export: false,
+        decorators: vec![],
+        doc: None,
+        span,
+    }
+}
+
+/// The abstract method that stands for all of these.
+fn common(name: &Name, class: &TypeDecl, all: &[Member]) -> Option<FuncDef> {
+    let span = class.span;
+    let message = expr(ExprKind::Str(format!("`{}` has no `{name}`", class.name).into()), span);
+    let error = expr(ExprKind::Name("NotImplementedError".into()), span);
+    let error = ExprKind::Call { callee: error.into(), args: vec![Arg { name: None, value: message }] };
+    let body = StmtKind::Raise(Some(expr(error, span)));
+    let mut defs = vec![];
+    for m in all {
+        match m {
+            Member::Field if all.iter().all(|m| matches!(m, Member::Field)) => return Some(getter(name, span, body)),
+            Member::Field => return None,
+            Member::Method(m, f) => defs.push((*m, *f)),
+        }
+    }
+    let first = defs[0].1;
+    if defs.iter().any(|f| f.1.params.len() != first.params.len()) {
+        return None;
+    }
+    // A type or a default that all of them have belongs to the common method, too.
+    let same = |of: &dyn Fn(&FuncDef) -> Option<&TypeExpr>| {
+        let shown = |f: &(ModId, &FuncDef)| of(f.1).filter(|_| f.0 == class.module).map(crate::check::show_te);
+        let a = shown(&defs[0])?;
+        defs.iter().all(|f| shown(f).as_ref() == Some(&a)).then(|| of(first).cloned()).flatten()
+    };
+    let mut params = vec![];
+    for (i, p) in first.params.iter().enumerate() {
+        let default = p.default.clone();
+        if defs.iter().any(|f| !same_literal(&f.1.params[i].default, &default)) {
+            return None;
+        }
+        params.push(Param { name: p.name.clone(), ty: same(&|f| f.params[i].ty.as_ref()), default });
+    }
+    let mut def = getter(name, span, body);
+    def.name.name = name.clone();
+    def.params = params;
+    def.ret = same(&|f| f.ret.as_ref());
+    // Without a result nothing may be returned anywhere.
+    if def.ret.is_none() && defs.iter().any(|f| scan::returns_value(&f.1.body) != scan::returns_value(&first.body)) {
+        return None;
+    }
+    Some(def)
+}
+
+fn same_literal(a: &Option<Expr>, b: &Option<Expr>) -> bool {
+    match (a.as_ref().map(|e| &e.kind), b.as_ref().map(|e| &e.kind)) {
+        (None, None) | (Some(ExprKind::None), Some(ExprKind::None)) => true,
+        (Some(ExprKind::Int(a)), Some(ExprKind::Int(b))) => a == b,
+        (Some(ExprKind::Str(a)), Some(ExprKind::Str(b))) => a == b,
+        (Some(ExprKind::Bool(a)), Some(ExprKind::Bool(b))) => a == b,
+        _ => false,
+    }
+}
+
+/// Registers what `find` has found.
+pub fn declare<'a>(d: &mut Decls<'a>, found: &'a [(DeclId, FuncDef)]) {
+    for (c, def) in found {
+        let f = FnId(d.fns.len() as u32);
+        let module = d.ty(*c).module;
+        d.fns.push(FnDecl { module, owner: FnOwner::Type(*c), def, is_static: false, is_std: false, nested: None });
+        d.types[c.0 as usize].implied.insert(def.name.name.clone(), f);
+    }
+}

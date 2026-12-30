@@ -275,7 +275,7 @@ impl<'a> Checker<'a> {
                 let fields: Vec<TExpr> = (0..n)
                     .map(|i| {
                         let f = TExpr::new(TK::TupleField(tuple.clone().boxed(), i as u32), ts[i], span);
-                        self.coerce(f, t, &Why::Element)
+                        self.coerce(f, t, &Why::Part)
                     })
                     .collect();
                 if n > 16 {
@@ -459,11 +459,50 @@ impl<'a> Checker<'a> {
                 Root::Var(v) => &self.cxr().vars[v.ix()].name,
                 Root::Glob(g) => &self.d.globals[g.ix()].name,
             };
-            !w.names.contains_key(name) && (p.fields.is_empty() || !w.fields)
+            !w.names.contains_key(name) && (p.is_own() || !w.fields)
         });
         self.flow().narrow = narrow;
         if w.fields {
             self.after_call();
+        }
+    }
+
+    /// The same for a loop whose rounds may keep some of it: `while n.left is not none: n = n.left`
+    /// never makes `n` none. If the end of a round shows something else, the function is checked
+    /// again without it.
+    pub fn start_loop(&mut self, w: &Writes, span: Span) -> LoopCx {
+        let c = self.cxr();
+        let kept: Vec<(Path, Ty)> = c
+            .flow
+            .narrow
+            .iter()
+            .filter(|(p, _)| {
+                let Root::Var(v) = p.root else { return false };
+                let name = &c.vars[v.ix()].name;
+                p.fields.is_empty()
+                    && w.names.contains_key(name)
+                    && !c.writes.in_closures.contains(name)
+                    && !c.promos.loops.contains(&(span, name.clone()))
+            })
+            .cloned()
+            .collect();
+        self.enter_loop(w);
+        self.flow().narrow.extend(kept.iter().cloned());
+        LoopCx { breaks: vec![], kept, span }
+    }
+
+    /// The innermost loop goes on with its next round here.
+    pub fn next_round_of_loop(&mut self) {
+        let c = self.cxr();
+        let Some(l) = c.loops.last().filter(|l| !c.flow.dead && !l.kept.is_empty()) else { return };
+        let (span, kept, now) = (l.span, l.kept.clone(), c.flow.narrow.clone());
+        for (p, ty) in kept {
+            let Root::Var(v) = p.root else { continue };
+            let ty = self.t.zonk(ty);
+            if !now.iter().any(|(q, t)| *q == p && self.t.zonk(*t) == ty) {
+                let name = self.cxr().vars[v.ix()].name.clone();
+                self.cx().promos.loops.insert((span, name));
+            }
         }
     }
 
@@ -472,7 +511,8 @@ impl<'a> Checker<'a> {
         let mut out = i.setup;
         self.frame().scopes.push(HashMap::new());
         let head = self.cxr().flow.clone();
-        self.cx().loops.push(vec![]);
+        let own = std::mem::take(&mut self.cx().next_loop);
+        self.cx().loops.push(own);
         match i.src {
             Src::Range { var, start, end, step, elem } => {
                 let mut b = vec![];
@@ -494,8 +534,9 @@ impl<'a> Checker<'a> {
                 out.push(st(TS::Loop { cond, body: b, step }, span));
             }
         }
+        self.next_round_of_loop();
         self.frame().scopes.pop();
-        let breaks = self.cx().loops.pop().unwrap_or_default();
+        let breaks = self.cx().loops.pop().unwrap_or_default().breaks;
         self.cx().flow = breaks.into_iter().fold(head, |a, b| a.join(b));
         out
     }
@@ -586,11 +627,19 @@ impl<'a> Checker<'a> {
                     self.unknown_type(&value);
                 } else {
                     let shown = self.show(ty);
-                    self.err(
+                    let d = Diag::error(
                         span,
                         format!("cannot unpack a value of type `{shown}` into {} names", ts.len()),
                         format!("nilai bertipe `{shown}` tidak bisa dibagi ke {} nama", ts.len()),
                     );
+                    self.diag(if matches!(k, TyK::Optional(_)) {
+                        d.help(
+                            "the value may be none: test it with `if x is not none`, or use `x!`",
+                            "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x!`",
+                        )
+                    } else {
+                        d
+                    });
                 }
                 fail(self, out, leaf)
             }
@@ -600,13 +649,14 @@ impl<'a> Checker<'a> {
     pub fn for_stmt(&mut self, target: &'a Expr, iter: &'a Expr, body: &'a ast::Block, span: Span) -> TBlock {
         let src = self.iter_expr(iter);
         let w = scan::writes(body);
-        self.enter_loop(&w);
+        self.cx().next_loop = self.start_loop(&w, span);
         match src {
             Some(i) => self.run_loop(i, target, &mut |s| s.block(body), span),
             None => {
                 // Look for more mistakes with loop variables of unknown type.
                 self.frame().scopes.push(HashMap::new());
-                self.cx().loops.push(vec![]);
+                let own = std::mem::take(&mut self.cx().next_loop);
+                self.cx().loops.push(own);
                 let mut out = vec![];
                 self.bind_target(target, TExpr::error(iter.span), &mut out);
                 self.block(body);
@@ -666,7 +716,7 @@ impl<'a> Checker<'a> {
     fn comp_elem(&mut self, e: &'a Expr, t: Ty, known: bool) -> TExpr {
         let x = self.value(e, known.then_some(t));
         if known {
-            return self.coerce(x, t, &Why::Element);
+            return self.coerce(x, t, &Why::Part);
         }
         if self.t.has_error(x.ty) {
             self.t.unify(t, ERROR);
@@ -678,16 +728,16 @@ impl<'a> Checker<'a> {
         x
     }
 
-    fn elem_type(&mut self, want: Option<Ty>) -> (Ty, bool) {
+    fn elem_type(&mut self, want: Option<Ty>, at: Span) -> (Ty, bool) {
         match want.filter(|w| self.t.open_var(*w).is_none()) {
             Some(w) => (w, true),
-            None => (want.unwrap_or_else(|| self.t.fresh()), false),
+            None => (want.unwrap_or_else(|| self.open(at, 0)), false),
         }
     }
 
     pub fn list_comp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
         self.comp_writes(&[elt], clauses);
-        let (t, known) = self.elem_type(want);
+        let (t, known) = self.elem_type(want, elt.span);
         let ty = self.t.list(t);
         let (s, out) = self.temp("out", TExpr::new(TK::ListLit(vec![]), ty, span));
         let target = out.clone();
@@ -752,7 +802,7 @@ impl<'a> Checker<'a> {
 
     pub fn set_comp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
         self.comp_writes(&[elt], clauses);
-        let (t, known) = self.elem_type(want);
+        let (t, known) = self.elem_type(want, elt.span);
         let ty = self.t.set(t);
         let (s, out) = self.temp("out", TExpr::new(TK::SetLit(vec![]), ty, span));
         let target = out.clone();
@@ -768,8 +818,8 @@ impl<'a> Checker<'a> {
 
     pub fn dict_comp(&mut self, key: &'a Expr, value: &'a Expr, clauses: &'a [CompClause], want: Option<(Ty, Ty)>, span: Span) -> TExpr {
         self.comp_writes(&[key, value], clauses);
-        let (kt, known_k) = self.elem_type(want.map(|w| w.0));
-        let (vt, known_v) = self.elem_type(want.map(|w| w.1));
+        let (kt, known_k) = self.elem_type(want.map(|w| w.0), key.span);
+        let (vt, known_v) = self.elem_type(want.map(|w| w.1), value.span);
         let ty = self.t.dict(kt, vt);
         let (s, out) = self.temp("out", TExpr::new(TK::DictLit(vec![]), ty, span));
         let target = out.clone();

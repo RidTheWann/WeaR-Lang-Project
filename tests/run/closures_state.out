@@ -1,0 +1,13 @@
+7
+1
+compute 4
+compute 5
+16 16 25
+[10, 11, 12]
+['hi a', 'hi b']
+12 xy
+32 hey!!!
+double 42
+negate -21
+150 none 120 [('deposit', 50), ('withdraw', 30)]
+[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]

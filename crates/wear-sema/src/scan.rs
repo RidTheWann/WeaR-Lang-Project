@@ -98,6 +98,22 @@ pub fn calls_name(e: &Expr, name: &str) -> bool {
     found
 }
 
+/// `name` occurs in an expression of the statement, lambdas included.
+pub fn mentions_name(s: &Stmt, name: &str) -> bool {
+    fn expr(e: &Expr, name: &str) -> bool {
+        let mut found = match &e.kind {
+            ExprKind::Name(n) => &**n == name,
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => b.iter().any(|s| mentions_name(s, name)),
+            _ => false,
+        };
+        each_child(e, &mut |c| found = found || expr(c, name));
+        found
+    }
+    stmt_exprs(s).into_iter().any(|e| expr(e, name))
+        || child_blocks(s).into_iter().flatten().any(|s| mentions_name(s, name))
+        || matches!(&s.kind, StmtKind::Func(f) if f.body.iter().any(|s| mentions_name(s, name)))
+}
+
 /// Direct child blocks of a statement (not those of nested functions).
 pub fn child_blocks(s: &Stmt) -> Vec<&Block> {
     match &s.kind {
@@ -267,6 +283,10 @@ pub struct Writes {
     pub in_closures: HashSet<Name>,
     /// A field or element is assigned, or something is called.
     pub fields: bool,
+    /// Names compared with none.
+    pub none_tests: HashSet<Name>,
+    /// Names that are conditions by themselves.
+    pub conditions: HashSet<Name>,
 }
 
 pub fn writes(b: &Block) -> Writes {
@@ -289,9 +309,17 @@ fn note_write(t: &Expr, w: &mut Writes, nested: bool) {
     }
 }
 
+fn conditions(e: &Expr, w: &mut Writes) {
+    if let ExprKind::Name(n) = &e.kind {
+        w.conditions.insert(n.clone());
+    }
+}
+
 fn writes_block(b: &Block, w: &mut Writes, nested: bool) {
     for s in b {
         match &s.kind {
+            StmtKind::If { branches, .. } => branches.iter().for_each(|b| conditions(&b.0, w)),
+            StmtKind::While { cond, .. } => conditions(cond, w),
             StmtKind::Decl { target, .. } => note_write(target, w, nested),
             StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| note_write(t, w, nested)),
             StmtKind::AugAssign { target, .. } => note_write(target, w, nested),
@@ -308,9 +336,57 @@ pub fn writes_expr(e: &Expr, w: &mut Writes) {
     match &e.kind {
         ExprKind::Call { .. } => w.fields = true,
         ExprKind::Lambda { body: LambdaBody::Block(b), .. } => writes_block(b, w, true),
+        ExprKind::Compare(a, rest) => {
+            if let (ExprKind::Name(n), [(_, Expr { kind: ExprKind::None, .. })]) = (&a.kind, &rest[..]) {
+                w.none_tests.insert(n.clone());
+            }
+        }
+        ExprKind::Cond { cond, .. } => conditions(cond, w),
+        ExprKind::And(a, b) | ExprKind::Or(a, b) => [a, b].into_iter().for_each(|e| conditions(e, w)),
+        ExprKind::Not(a) => conditions(a, w),
         _ => {}
     }
     each_child(e, &mut |c| writes_expr(c, w));
+}
+
+/// Names of the fields that this code may change. What `__init__` gives to its own `self` is not
+/// among them: that is the first value.
+pub fn changed_fields(b: &Block, init: bool, out: &mut HashSet<Name>) {
+    fn target(t: &Expr, init: bool, out: &mut HashSet<Name>) {
+        match &t.kind {
+            ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| target(t, init, out)),
+            ExprKind::Attr { obj, name, .. } => {
+                let own = init && matches!(&obj.kind, ExprKind::Name(n) if &**n == "self");
+                if !own && !out.contains(&name.name) {
+                    out.insert(name.name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    fn expr(e: &Expr, init: bool, out: &mut HashSet<Name>) {
+        match &e.kind {
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => changed_fields(b, false, out),
+            // `obj.__init__()` gives everything a new value.
+            ExprKind::Attr { name, .. } if !init && &*name.name == "__init__" => {
+                out.insert(name.name.clone());
+            }
+            _ => {}
+        }
+        each_child(e, &mut |c| expr(c, init, out));
+    }
+    for s in b {
+        match &s.kind {
+            StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| target(t, init, out)),
+            StmtKind::Decl { target: t, .. } | StmtKind::AugAssign { target: t, .. } | StmtKind::For { target: t, .. } => {
+                target(t, init, out)
+            }
+            StmtKind::Func(f) => changed_fields(&f.body, false, out),
+            _ => {}
+        }
+        stmt_exprs(s).into_iter().for_each(|e| expr(e, init, out));
+        child_blocks(s).into_iter().for_each(|b| changed_fields(b, init, out));
+    }
 }
 
 /// Names assigned inside the lambdas of top-level code; those assign the module's variables.

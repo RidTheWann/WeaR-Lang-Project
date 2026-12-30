@@ -639,9 +639,8 @@ fn is_harmless(t: &TypeTable, e: &Expr) -> bool {
         ExprKind::Unary(_, a) => matches!(t.get(a.ty), Type::Float(_)) && is_harmless(t, a),
         ExprKind::Binary(_, a, b) => matches!(t.get(a.ty), Type::Float(_)) && is_harmless(t, a) && is_harmless(t, b),
         ExprKind::ListLit(xs) | ExprKind::TupleLit(xs) | ExprKind::StructLit(_, xs) | ExprKind::EnumLit(_, _, xs) => all(xs),
-        // Entries would call the hash functions of their keys.
+        ExprKind::DictLit(kvs) => kvs.is_empty(),
         ExprKind::SetLit(xs) => xs.is_empty(),
-        ExprKind::DictLit(xs) => xs.is_empty(),
         _ => false,
     }
 }

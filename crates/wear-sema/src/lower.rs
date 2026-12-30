@@ -571,6 +571,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         if own.is_some() && own == lam {
             return ex(ExprKind::CurrentClosure, ty, span);
         }
+        if let Some(l) = own {
+            // Defined after the function that uses it.
+            return self.closure(l, ty, span);
+        }
         let name = self.src.vars[v.ix()].name.clone();
         self.bug(span, &format!("variable `{name}` has no place"));
         ex(ExprKind::Int(0), ty, span)
@@ -895,7 +899,11 @@ impl<'c, 'a> Lower<'c, 'a> {
                     ExprKind::Block(ss, v) if is_simple(&v) => return self.scoped(ss, span, out),
                     kind => Expr { kind, ..x },
                 };
-                let ends = matches!(x.kind, ExprKind::Builtin(Builtin::Panic | Builtin::Exit, _));
+                let last = match &x.kind {
+                    ExprKind::Block(_, v) => &v.kind,
+                    k => k,
+                };
+                let ends = matches!(last, ExprKind::Builtin(Builtin::Panic | Builtin::Exit, _));
                 let never = self.c.t.get(e.ty) == TyK::Never && !ends;
                 self.peeled(x, span, out, StmtKind::Expr);
                 if never {
@@ -1084,8 +1092,16 @@ impl<'c, 'a> Lower<'c, 'a> {
                 ExprKind::CallExtern(self.external(*x), args)
             }
             TK::Builtin(b, args) => {
-                let args = self.exprs(args);
-                return self.builtin(*b, args, ty, span);
+                let mut args = self.exprs(args);
+                let (Builtin::Exit, Some(close)) = (b, self.c.close_files) else {
+                    return self.builtin(*b, args, ty, span);
+                };
+                // `exit` does not release the variables, so open files are closed first.
+                let mut ss = vec![];
+                args = args.into_iter().map(|a| self.hold(a, "code", &mut ss)).collect();
+                let close = ex(ExprKind::Call(self.func(close), vec![]), UNIT_T, span);
+                ss.push(st(StmtKind::Expr(close), span));
+                return self.with(ss, bi(Builtin::Exit, args, ty, span));
             }
             TK::New => {
                 let Type::Class(c) = *self.types.get(ty) else {

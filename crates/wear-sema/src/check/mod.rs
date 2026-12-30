@@ -6,6 +6,7 @@
 //! already used, everything the function body has caused is undone and the body is checked again
 //! with that literal marked (`Promos`); the set of marks only grows, so this ends.
 
+mod advice;
 mod calls;
 mod classes;
 mod exprs;
@@ -13,9 +14,14 @@ mod format;
 mod infer;
 mod iter;
 mod lambdas;
+mod late;
 mod ops;
+mod order;
 mod patterns;
 mod stmts;
+mod widen;
+
+pub(crate) use calls::show_te;
 
 pub use infer::{Op, Why};
 
@@ -53,6 +59,8 @@ pub struct VarInfo<'a> {
     pub owner: Option<LamId>,
     /// The variable holds the closure of this local function.
     pub def: Option<&'a ast::FuncDef>,
+    /// Local functions defined after this one that it may call.
+    pub friends: Vec<VarId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -97,11 +105,34 @@ pub enum Root {
     Glob(GlobId),
 }
 
-/// `x`, `self.head`, `a.b.c`: something whose type can be narrowed.
+/// `x`, `self.head`, `a.b.c`, `board[r][c]`: something whose type can be narrowed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Path {
     pub root: Root,
+    /// Numbers of fields; `ITEM` + n is an element, with the index `Checker::items[n]`, `PART` + n
+    /// a part of a tuple, and `FIXED` + n a field that nothing changes after `__init__`.
     pub fields: Vec<u32>,
+}
+
+const ITEM: u32 = 1 << 31;
+const PART: u32 = 1 << 30;
+const FIXED: u32 = 1 << 29;
+
+impl Path {
+    pub fn has_item(&self) -> bool {
+        self.fields.iter().any(|f| *f >= ITEM)
+    }
+
+    /// Nothing but the variable itself can change it.
+    pub fn is_own(&self) -> bool {
+        self.fields.iter().all(|f| *f & (PART | FIXED) != 0 && *f < ITEM)
+    }
+}
+
+/// The index of an element: a literal, a variable, or a sum of these.
+struct Item {
+    text: String,
+    uses: Vec<Root>,
 }
 
 /// What is known at one point of the program.
@@ -150,6 +181,19 @@ pub struct Promos {
     pub lits: HashSet<Span>,
     /// The inferred return type must be optional because of a `return none`.
     pub ret_opt: bool,
+    /// Loops, by position, that end a round with a variable that may be none again.
+    pub loops: HashSet<(Span, Name)>,
+}
+
+/// A loop around the current point.
+#[derive(Default)]
+pub struct LoopCx {
+    /// What is known at every `break`.
+    pub breaks: Vec<Flow>,
+    /// Variables that the body assigns and that are not none at the start of every round, as long
+    /// as this also holds at its end.
+    pub kept: Vec<(Path, Ty)>,
+    pub span: Span,
 }
 
 /// State while the body of `__init__` is checked.
@@ -170,7 +214,9 @@ pub struct Ctx<'a> {
     pub env: Env,
     pub vars: Vec<VarInfo<'a>>,
     pub flow: Flow,
-    pub loops: Vec<Vec<Flow>>,
+    pub loops: Vec<LoopCx>,
+    /// The loop that `run_loop` is about to begin.
+    pub next_loop: LoopCx,
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
@@ -183,9 +229,13 @@ pub struct Ctx<'a> {
     pub quiet: bool,
     /// Inside a statement that is never reached and not compiled.
     pub skipping: bool,
+    /// Only the text of the expression at this place matters: `a if c else b` may mix types.
+    pub as_text: Option<Span>,
     /// The next expression is the result of this function, whose return type is not known yet.
     pub result: Option<Name>,
     first_var: usize,
+    /// Places that create types from this one on belong to this check.
+    first_site: usize,
     first_lam: usize,
 }
 
@@ -235,6 +285,8 @@ pub struct Inst<'a> {
     pub diags: Vec<Diag>,
     /// First call.
     pub at: Span,
+    /// The same number in every round of checking (`late.rs`).
+    pub trace: u64,
     pub parent: Option<InstId>,
     /// Diagnostics need to say for which types the function was compiled.
     pub generic: bool,
@@ -272,6 +324,8 @@ pub struct Lam<'a> {
     pub diags: Vec<Diag>,
     pub span: Span,
     pub name: String,
+    /// Smallest and largest number of arguments of a named function, until a call decides.
+    pub arity: Option<(usize, usize)>,
 }
 
 /// Field types of one class or struct instance such as `Stack[int]`.
@@ -310,6 +364,10 @@ pub struct Snapshot {
     nom_log: usize,
     restarts: usize,
     fns: usize,
+    put_off: usize,
+    sites: usize,
+    /// Number of type variables.
+    vars_total: usize,
     /// Variables of every suspended function: closures checked meanwhile add to them.
     vars: Vec<usize>,
 }
@@ -349,6 +407,18 @@ pub struct Checker<'a> {
     pub module_insts: Vec<InstId>,
     /// `__uncaught` of the prelude.
     pub uncaught: Option<InstId>,
+    /// `__close_files` of the prelude, in programs that open files.
+    pub close_files: Option<InstId>,
+    /// Types of places that had to become wider, for the next pass.
+    pub widened: HashMap<late::Site, late::Learned>,
+    /// The types of some global or field were too narrow.
+    pub start_again: bool,
+    pass: u32,
+    items: std::cell::RefCell<Vec<Item>>,
+    /// See `scan::changed_fields`.
+    changed_fields: Rc<HashSet<Name>>,
+    /// Every `except` for an error that only the program itself can raise.
+    excepts: Vec<(Span, u8, Ty)>,
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
     /// Variables that never get a value: declared in dead code, or by a call that always raises.
@@ -356,6 +426,22 @@ pub struct Checker<'a> {
     pub valueless: HashSet<Span>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
+    /// Uses of values whose type is not known yet.
+    put_off: Vec<late::Open>,
+    /// Uses that are errors: their type never becomes known.
+    hopeless: HashSet<(u64, Span)>,
+    /// Places that created an unknown type, with the type.
+    sites: Vec<(late::Site, Ty, std::ops::Range<u32>)>,
+    /// Types that earlier rounds have found out for such places. Never undone.
+    hints: HashMap<late::Site, late::Learned>,
+    /// Number of arguments that function names used as values are called with.
+    arities: HashMap<(u64, Span), usize>,
+    /// What the functions that are done do besides returning a value.
+    inst_acts: HashMap<InstId, order::Acts>,
+    /// Functions to be checked again when all others are done.
+    waiting: Vec<InstId>,
+    /// Nothing is left that could tell more types.
+    closing: bool,
 }
 
 /// Address of a local variable: a cheap way to see how deep the recursion is.
@@ -366,6 +452,16 @@ fn stack_here() -> usize {
 }
 
 impl<'a> Checker<'a> {
+    /// Takes over what an earlier pass has found out about types that were too narrow.
+    pub fn resume(&mut self, mut last: Checker<'a>) {
+        last.t.restart();
+        self.t = last.t;
+        self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
+        self.widened = last.widened;
+        self.pass = last.pass + 1;
+        self.changed_fields = last.changed_fields;
+    }
+
     pub fn new(loaded: &'a Loaded, d: Decls<'a>, target: Target, stack_size: usize) -> Self {
         let mut t = Types::new();
         t.decl_names = d.types.iter().map(|x| x.name.clone()).collect();
@@ -399,9 +495,24 @@ impl<'a> Checker<'a> {
             stack_limit: stack_size / 4 * 3,
             module_insts: vec![],
             uncaught: None,
+            close_files: None,
+            excepts: vec![],
+            widened: HashMap::new(),
+            start_again: false,
+            pass: 0,
+            items: Default::default(),
+            changed_fields: Rc::default(),
             shadows: vec![],
             valueless: HashSet::new(),
             read_in_fns: HashSet::new(),
+            put_off: vec![],
+            hopeless: HashSet::new(),
+            sites: vec![],
+            hints: HashMap::new(),
+            arities: HashMap::new(),
+            inst_acts: HashMap::new(),
+            waiting: vec![],
+            closing: false,
         }
     }
 
@@ -427,6 +538,11 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Number of errors found in this function so far.
+    fn mistakes(&self) -> usize {
+        self.cxr().diags.iter().filter(|d| d.is_error()).count()
+    }
+
     pub fn err(&mut self, span: Span, en: impl Into<String>, id: impl Into<String>) {
         self.diag(Diag::error(span, en, id));
     }
@@ -442,7 +558,7 @@ impl<'a> Checker<'a> {
     pub fn new_var(&mut self, name: &str, ty: Ty, span: Span, kind: VarKind) -> VarId {
         let owner = self.cx().env.frames.last().and_then(|f| f.lambda);
         let c = self.cx();
-        c.vars.push(VarInfo { name: name.into(), ty, span, kind, owner, def: None });
+        c.vars.push(VarInfo { name: name.into(), ty, span, kind, owner, def: None, friends: vec![] });
         VarId(c.vars.len() as u32 - 1)
     }
 
@@ -485,6 +601,9 @@ impl<'a> Checker<'a> {
             nom_log: self.nom_log.len(),
             restarts: self.t.restarts.len(),
             fns: self.d.fns.len(),
+            put_off: self.put_off.len(),
+            sites: self.sites.len(),
+            vars_total: self.t.vars.len(),
             vars: self.ctxs.iter().map(|c| c.vars.len()).collect(),
         }
     }
@@ -519,6 +638,10 @@ impl<'a> Checker<'a> {
         }
         self.t.restarts.truncate(s.restarts);
         self.d.fns.truncate(s.fns);
+        self.inst_acts.retain(|i, _| i.ix() < s.insts);
+        self.put_off.truncate(s.put_off);
+        self.t.loose = !self.put_off.is_empty();
+        self.sites.truncate(s.sites);
         for (c, n) in self.ctxs.iter_mut().zip(&s.vars) {
             c.vars.truncate(*n);
         }
@@ -526,8 +649,14 @@ impl<'a> Checker<'a> {
 
     // ----------------------------------------------------------- instances
 
-    pub fn new_inst(&mut self, inst: Inst<'a>) -> InstId {
+    pub fn new_inst(&mut self, mut inst: Inst<'a>) -> InstId {
         let id = InstId(self.insts.len() as u32);
+        let (name, def) = match &inst.kind {
+            InstKind::Fn(f) => (inst.name.clone(), self.d.func(*f).def.name.span),
+            InstKind::Ctor { .. } => (format!("new {}({})", inst.name, self.t.show_all(&inst.params)), Span::default()),
+            InstKind::Module(m) => (format!("module {}", m.0), Span::default()),
+        };
+        inst.trace = self.trace_of(&name, def, inst.at);
         if let Some(k) = &inst.key {
             self.keys.insert(k.clone(), id);
         }
@@ -535,16 +664,18 @@ impl<'a> Checker<'a> {
         id
     }
 
-    /// Checks the body of an instance, again and again until no int literal has to become a float.
+    /// Checks the body of an instance, again and again until no int literal has to become a float
+    /// and no use waits for a type that becomes known later.
     fn check_inst(&mut self, id: InstId) {
         let key = self.insts[id.ix()].key.clone();
         let mut promos = key.as_ref().and_then(|k| self.promo_cache.get(k)).cloned().unwrap_or_default();
         self.insts[id.ix()].state = InstState::Checking;
         let snap = self.snapshot();
         let ret = self.insts[id.ix()].ret;
+        let mut rounds = late::Rounds::default();
         loop {
             if promos.ret_opt {
-                let v = self.t.fresh();
+                let v = self.open_at((self.insts[id.ix()].trace, self.insts[id.ix()].at, u32::MAX));
                 self.insts[id.ix()].ret = self.t.optional(v);
             } else {
                 self.insts[id.ix()].ret = ret;
@@ -557,6 +688,7 @@ impl<'a> Checker<'a> {
                 vars: vec![],
                 flow: Flow::default(),
                 loops: vec![],
+                next_loop: LoopCx::default(),
                 promos: promos.clone(),
                 want_ret_opt: false,
                 diags: vec![],
@@ -566,29 +698,40 @@ impl<'a> Checker<'a> {
                 in_finally: false,
                 quiet: false,
                 skipping: false,
+                as_text: None,
                 result: None,
                 first_var: self.t.vars.len(),
+                first_site: snap.sites,
                 first_lam: self.lambdas.len(),
             });
             self.cur = self.ctxs.len() - 1;
+            self.apply_early(&snap, &rounds);
             let (params, stmts) = self.inst_body(id);
             self.finish_lambdas();
+            let next = self.next_round(id, &snap, &mut rounds);
             self.default_literals(id);
             let Some(ctx) = self.ctxs.pop() else { return };
             self.cur = cur;
-            let before = promos.lits.len();
+            let before = promos.lits.len() + promos.loops.len();
+            promos.loops.extend(ctx.promos.loops);
             for o in &self.t.restarts[snap.restarts..] {
                 if o.owner == Owner::Inst(id.0) {
                     promos.lits.insert(o.span);
                 }
             }
-            if promos.lits.len() > before || (ctx.want_ret_opt && !promos.ret_opt) {
+            if promos.lits.len() + promos.loops.len() > before || (ctx.want_ret_opt && !promos.ret_opt) || !matches!(next, late::Next::Done) {
                 promos.ret_opt |= ctx.want_ret_opt;
                 self.rollback(&snap);
+                if matches!(next, late::Next::Wait) {
+                    self.insts[id.ix()].ret = ret;
+                    self.insts[id.ix()].state = InstState::Queued;
+                    self.waiting.push(id);
+                    return;
+                }
                 continue;
             }
             if let Some(k) = key {
-                if !promos.lits.is_empty() || promos.ret_opt {
+                if !promos.lits.is_empty() || !promos.loops.is_empty() || promos.ret_opt {
                     self.promo_cache.insert(k, promos);
                 }
             }
@@ -675,6 +818,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut start = vec![];
+        self.none_later(def, &params, &mut start);
         if is_init {
             let class = self.insts[id.ix()].params[0];
             let mut struct_fields = None;
@@ -732,6 +876,33 @@ impl<'a> Checker<'a> {
         (params, body)
     }
 
+    /// `while node: node = node.next` where `node` is a parameter without a type: the function gets
+    /// a node, but needs a variable that can be none.
+    fn none_later(&mut self, def: &'a ast::FuncDef, params: &[VarId], out: &mut TBlock) {
+        for p in def.params.iter().filter(|p| p.ty.is_none()) {
+            let (name, at) = (&p.name.name, p.name.span);
+            let Some(v) = params.iter().copied().find(|v| self.cxr().vars[v.ix()].span == at) else { continue };
+            let ty = self.var_ty(v);
+            if !self.cxr().writes.names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
+                continue;
+            }
+            if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Error) {
+                let own = self.open(at, 0);
+                let x = self.coerce(TExpr::new(TK::Var(v), ty, at), own, &Why::Value);
+                let v = self.declare(name, own, at, VarKind::Block);
+                self.flow().set_var(v);
+                self.renarrow(&TExpr::new(TK::Var(v), own, at), ty);
+                out.push(TStmt { kind: TS::Let(v, Some(x)), span: at });
+            }
+        }
+    }
+
+    /// The function tests the variable for none somewhere.
+    pub(super) fn may_be_none(&self, name: &str, ty: Ty) -> bool {
+        let w = &self.cxr().writes;
+        w.none_tests.contains(name) || w.conditions.contains(name) && self.is_class(ty)
+    }
+
     /// The end of a body can be reached: fine without a result or with an optional one.
     pub fn fall_off(&mut self, body: &mut TBlock, name: &str, at: Span, ret: &Ret) {
         let rt = self.concrete(ret.ty);
@@ -782,11 +953,20 @@ impl<'a> Checker<'a> {
     /// Checks the whole program. False when a literal that initialises a global or a field must be
     /// a float: then everything has to be done again with `global_promos`.
     pub fn run(&mut self) -> bool {
+        if self.pass == 0 {
+            let mut out = HashSet::new();
+            for f in self.d.fns.iter().filter(|f| f.nested.is_none()) {
+                let init = f.owner != FnOwner::None && &**f.name() == "__init__";
+                scan::changed_fields(&f.def.body, init, &mut out);
+            }
+            self.loaded.mods.iter().for_each(|m| scan::changed_fields(&m.ast.body, false, &mut out));
+            self.changed_fields = Rc::new(out);
+        }
         for i in 0..self.d.globals.len() {
             let (ty, module) = (self.d.globals[i].ty, self.d.globals[i].module);
             let ty = match ty {
                 Some(te) => self.lower_type_in(te, module, &[]),
-                None => self.t.fresh(),
+                None => self.open(self.d.globals[i].span, 0),
             };
             self.globals.push(GlobState { ty, literal: None });
         }
@@ -809,6 +989,7 @@ impl<'a> Checker<'a> {
                 body: None,
                 diags: vec![],
                 at: Span::default(),
+                trace: 0,
                 parent: None,
                 generic: false,
                 never_returns: false,
@@ -824,10 +1005,22 @@ impl<'a> Checker<'a> {
         self.drain(false);
         self.check_unused();
         self.drain(false);
+        self.closing = true;
+        self.drain(false);
+        if let (true, Some(f)) = (self.opens_files(), self.prelude_fn("__close_files")) {
+            self.close_files = Some(self.instantiate(f, None, vec![], vec![], Span::default()));
+        }
         self.report_open();
         self.drain(true);
+        self.report_excepts();
         self.check_value_cycles();
-        !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
+        !self.start_again && !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
+    }
+
+    fn opens_files(&self) -> bool {
+        let file = self.d.scopes[0].get("File").and_then(|e| e.ty);
+        let is_file = |t: Ty| matches!(self.t.kind_ref(t), TyK::Nom(d, _) if Some(*d) == file);
+        self.insts.iter().any(|i| matches!(i.kind, InstKind::Ctor { class, .. } if is_file(class)))
     }
 
     /// Checks everything that was put off, until nothing is left. `last`: no type can be fixed by
@@ -845,6 +1038,16 @@ impl<'a> Checker<'a> {
             let (open, ready): (Vec<_>, Vec<_>) =
                 std::mem::take(&mut self.needs).into_iter().partition(|n| self.t.has_vars(n.1));
             self.needs = open;
+            let waiting = std::mem::take(&mut self.waiting);
+            if !waiting.is_empty() {
+                // The others may have told some types meanwhile.
+                let before = waiting.len();
+                waiting.into_iter().for_each(|i| self.check_inst(i));
+                if self.waiting.len() < before {
+                    self.needs.extend(ready);
+                    continue;
+                }
+            }
             if ready.is_empty() {
                 if !last || self.needs.is_empty() {
                     break;
@@ -892,6 +1095,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut lits = vec![];
+        let named = if found.is_empty() { vec![] } else { self.named_vars(0) };
         for (inst, span, name, ty) in found {
             if self.valueless.contains(&span) {
                 continue;
@@ -900,6 +1104,15 @@ impl<'a> Checker<'a> {
             self.t.free_vars(ty, &mut vars);
             if vars.iter().all(|v| !self.t.vars[*v as usize].origins.is_empty()) {
                 lits.push(ty);
+                continue;
+            }
+            // `sort([])`: any type will do.
+            vars.retain(|v| self.t.vars[*v as usize].bound.is_none());
+            if vars.iter().all(|v| !named.contains(v)) {
+                for v in vars {
+                    let v = self.t.mk(TyK::Var(v));
+                    self.t.unify(v, INT);
+                }
                 continue;
             }
             let shown = self.show(ty);
@@ -994,6 +1207,9 @@ impl<'a> Checker<'a> {
                             "test it with `if x is not none` first, or use `x ?? default` or `x!`",
                             "periksa dulu dengan `if x is not none`, atau pakai `x ?? nilai_lain` atau `x!`",
                         );
+                    } else if en.starts_with("`none` has no") {
+                        d.msg.en = format!("`{}` does not work: this value is always none", inst.name);
+                        d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini selalu kosong", inst.name);
                     } else {
                         d.msg.en = format!("`{}` does not work here: {en}", inst.name);
                         d.msg.id = format!("`{}` tidak bisa dipakai di sini: {id}", inst.name);

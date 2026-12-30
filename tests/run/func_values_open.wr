@@ -1,0 +1,68 @@
+# Functions as values whose parameter types nobody wrote down.
+from functools import reduce
+from itertools import accumulate
+xs = [3, 1, 2]
+print(reduce(max, xs), reduce(min, xs), reduce(lambda a, b: a * b, xs))
+print(list(accumulate(xs, max)))
+print(sorted(["b", "A", "c"], key=str.lower), list(map(str.upper, ["x", "y"])))
+print(str.join("-", ["1", "2"]), str.split("a b"), list(map(str.strip, [" p ", "q "])))
+prices = {"tea": 3, "pie": 7, "nut": 1}
+print(max(prices, key=prices.get), min(prices, key=prices.get))
+print(sorted(prices, key=prices.get), sorted(prices, key=prices.get, reverse=true))
+def compose(f, g):
+    return lambda x: f(g(x))
+print(compose(lambda x: x + 1, lambda x: x * 2)(5))
+print(compose(str, len)("four") + "!")
+ops = {"+": lambda a, b: a + b, "-": lambda a, b: a - b}
+print(ops["+"](1, 2), ops["-"](1, 2))
+r = ops["+"](4, 5)
+print(r * 2)
+f = lambda x: x + 1
+print(f(2))
+halves = [lambda x: x / 2, lambda x: x * 0.5]
+for h in halves:
+    print(h(3.0))
+def twice(f, x):
+    return f(f(x))
+print(twice(lambda s: s + "!", "hey"), twice(lambda n: n * n, 3))
+def apply(f, x):
+    return f(x)
+def greet(name: str, hi: str = "hi") -> str:
+    return hi + " " + name
+def show(x, end="."):
+    return str(x) + end
+print(apply(greet, "Bob"), apply(show, 5), apply(show, "s"))
+def pick(best, a, b):
+    return best(a, b)
+print(pick(max, 3, 9), pick(min, "b", "a"), pick(greet, "Ann", "yo"))
+class Animal:
+    def __init__(self, name):
+        self.name = name
+    def speak(self):
+        return self.name + " makes a noise"
+    def louder(self, n):
+        return self.speak() + "!" * n
+class Dog(Animal):
+    def __init__(self, name, age):
+        Animal.__init__(self, name)
+        self.age = age
+    def speak(self):
+        return Animal.speak(self) + ": woof"
+dogs = [Dog("rex", 3), Dog("max", 2)]
+print(list(map(Dog.speak, dogs)))
+print(Animal.louder(dogs[0], 2), Animal.speak(dogs[1]))
+say = dogs[0].louder
+print(say(1))
+handlers = {}
+def on(event, fn):
+    if event not in handlers:
+        handlers[event] = []
+    handlers[event].append(fn)
+def fire(event, arg):
+    for h in handlers.get(event, []):
+        h(arg)
+on("start", lambda s: print("one", s))
+on("start", lambda s: print("two", s.upper()))
+fire("start", "go")
+fire("stop", "no")
+print(sorted(dogs, key=lambda d: d.age)[0].name, max(dogs, key=lambda d: d.age).name)
