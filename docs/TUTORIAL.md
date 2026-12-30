@@ -186,7 +186,66 @@ closed a.txt
 after work
 ```
 
-## 8. Everywhere
+## 8. Coming from Python
+
+Much of Python works as it is: generators, decorators such as `@cache` and `@dataclass`, `*args`, unpacking, `:=`, properties,
+`with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv` from the library.
+
+```wear
+from dataclasses import dataclass
+from functools import cache
+from itertools import islice
+
+@dataclass
+class Task:
+    title: str
+    done: bool = False
+
+def countdown(n):
+    while n > 0:
+        yield n
+        n -= 1
+
+def naturals():
+    n = 0
+    while True:
+        yield n
+        n += 1
+
+@cache
+def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+def join(*parts, sep="-"): return sep.join(parts)
+
+tasks = [Task("write"), Task("test", True)]
+print([t.title for t in tasks if not t.done])
+print(list(countdown(3)), sum(x * x for x in islice(naturals(), 5)))
+print(fib(80), join("a", "b", "c"), join(*["x", "y"], sep="+"))
+first, *rest = sorted({"b": 2, "a": 1}.items())
+print(first, rest, "%s=%05.1f" % ("pi", 3.14159))
+if (n := len(rest)) == 1: print("one more:", n)
+```
+```output
+['write']
+[3, 2, 1] 30
+23416728348467685 a-b-c x+y
+('a', 1) [('b', 2)] pi=003.1
+one more: 1
+```
+
+What is different:
+
+| In Python | In WeaR |
+|---|---|
+| Anything can be `None` | Only `T?` can be none, and it must be checked. `node.left!` says "I know it is there" and stops the program if it is not. |
+| A list holds anything | All elements have one type. Use a class hierarchy, an `enum` or `json.Json` for mixed data. |
+| `xs[99]` and `d["x"]` raise an exception | They stop the program with file and line. Use `in`, `d.get(k)` or a test of the length. |
+| Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
+| `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
+| `**kwargs`, `setattr`, `eval`, `async`, several base classes | Not available: names and types are fixed before the program runs. |
+| Packages from PyPI | Not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
+
+## 9. Everywhere
 
 | Command | Result |
 |---|---|
