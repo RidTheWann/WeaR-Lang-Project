@@ -504,10 +504,13 @@ def is_prime(n: int) -> bool:
 # ------------------------------------------------------------------- lists
 
 def prod(iterable):
-    var r = 1
-    for x in iterable:
-        r = r * x
-    return r
+    rest = iter(iterable)
+    for first in rest:
+        var r = 1 * first
+        for x in rest:
+            r = r * x
+        return r
+    return 1
 def prod(iterable, *, start):
     if iterable is iter:
         for x in iterable:
