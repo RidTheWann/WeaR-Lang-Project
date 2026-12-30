@@ -1,0 +1,15 @@
+test_one (__main__.TestA.test_one) ... ok
+test_two (__main__.TestA.test_two) ... FAIL
+test_one (__main__.TestB.test_one) ... ERROR
+======================================================================
+ERROR: test_one (__main__.TestB.test_one)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: bad
+======================================================================
+FAIL: test_two (__main__.TestA.test_two)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 2
+----------------------------------------------------------------------
+FAILED (failures=1, errors=1)

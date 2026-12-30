@@ -1,0 +1,37 @@
+import logging
+import unittest
+
+log = logging.getLogger("app")
+
+def work(n):
+    if n < 0:
+        log.warning("negative: %d", n)
+    else:
+        log.info("fine")
+
+class TestLogs(unittest.TestCase):
+    def test_a(self):
+        with self.assertLogs("app", level="INFO") as cm:
+            work(-1)
+            work(1)
+        self.assertEqual(cm.output, ["WARNING:app:negative: -1", "INFO:app:fine"])
+        self.assertEqual(cm.records[0].levelno, logging.WARNING)
+        with self.assertLogs(level="WARNING"):
+            work(-5)
+        with self.assertNoLogs(log, level=logging.ERROR):
+            work(-1)
+
+    def test_b(self):
+        with self.assertLogs(log, level="ERROR"):
+            work(-1)
+
+    def test_c(self):
+        with self.assertNoLogs():
+            work(-1)
+
+    def test_d(self):
+        with self.assertLogs():
+            raise ValueError("inside")
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,13 @@
+import unittest
+
+KINDS = [1]
+
+class TestA(unittest.TestCase):
+    def test_a(self):
+        x = self.assertRaises(ValueError)  # error: this use of `assertRaises` is not possible
+        with self.assertRaises(KINDS[0]):  # error: the error type must be known here
+            pass
+        with self.assertRaisesRegex(ValueError):  # error: this use of `assertRaisesRegex` is not possible
+            pass
+
+unittest.main()
