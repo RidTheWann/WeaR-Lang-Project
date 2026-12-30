@@ -5,6 +5,7 @@ native = Español
 [keywords]
 def = función funcion
 return = devolver retornar
+yield = producir ceder
 if = si
 elif = sino_si
 else = sino

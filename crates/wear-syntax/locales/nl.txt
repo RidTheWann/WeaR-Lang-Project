@@ -5,6 +5,7 @@ native = Nederlands
 [keywords]
 def = functie
 return = geef_terug retourneer
+yield = lever_op lever
 if = als
 elif = anders_als
 else = anders

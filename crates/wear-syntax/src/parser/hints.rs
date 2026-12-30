@@ -19,7 +19,6 @@ const HABITS: &[(&str, &str, &str)] = &[
     ("void", "write `def name(...):`; a result type follows as `-> int`", "tulis `fungsi nama(...):`; tipe hasil ditulis `-> int`"),
     ("async", "functions are not declared `async`", "fungsi tidak dideklarasikan `async`"),
     ("await", "calls do not need `await`", "pemanggilan tidak memerlukan `await`"),
-    ("yield", "collect the values in a list and return it, or define a class with `__next__`", "kumpulkan nilainya dalam list lalu kembalikan, atau buat kelas dengan `__next__`"),
     ("public", "everything is public; remove the word", "semuanya publik; hapus kata ini"),
     ("private", "start the name with `_` instead", "awali namanya dengan `_` sebagai gantinya"),
     ("protected", "start the name with `_` instead", "awali namanya dengan `_` sebagai gantinya"),
@@ -185,7 +184,7 @@ impl Parser<'_> {
     /// The token before the current one is `await` or a similar prefix operator of other languages.
     pub(super) fn habit_operator(&mut self) -> bool {
         let Some(i) = self.pos.checked_sub(1) else { return false };
-        let operator = self.toks[i].name().is_some_and(|w| matches!(&**w, "await" | "yield" | "async"));
+        let operator = self.toks[i].name().is_some_and(|w| matches!(&**w, "await" | "async"));
         operator && !self.tok().first && self.report_habit(i)
     }
 
