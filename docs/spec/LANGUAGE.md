@@ -188,7 +188,8 @@ After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/
 opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned; field paths
 also lose it at any call. `obj is Dog` narrows a local to `Dog` the same way.
 Code that runs without a visible call (`__del__`, `__str__` in an f-string, `__hash__` or `__eq__` of a key) can still change
-a field or global: its value is tested again where it is used, and that panics when the narrowing no longer holds.
+a field, a global or a variable that a nested function assigns: such a value is tested again where it is used, and that panics
+when the narrowing no longer holds.
 
 ## 5. Statements
 
