@@ -1,0 +1,21 @@
+# Word counting: string slicing, hashing and dict updates.
+def words(n: int) -> list[str]:
+    out: list[str] = []
+    var x = 42
+    for i in range(n):
+        x = (x * 1103515245 + 12345) % 2147483648
+        out.append("w" + str(x % 50000))
+    return out
+
+list_of_words = words(1_000_000)
+var best = ""
+var top = 0
+for r in range(10):
+    counts: dict[str, int] = {}
+    for w in list_of_words:
+        counts[w] = counts.get(w, 0) + 1
+    for k, v in counts.items():
+        if v > top or v == top and k < best:
+            best = k
+            top = v
+print(best, top)

@@ -1,0 +1,199 @@
+# Learn WeaR
+
+WeaR is a statically typed language that reads like Python, compiles to native programs, and also runs in the browser.
+Keywords can be English, Indonesian or a mix; more languages can be enabled per file.
+
+Every example on this page is run by `tools/test_docs.py` and compared with the "output" block below it.
+
+## 1. First program
+
+Save as `hello.wr`, then `wear run hello.wr`.
+
+```wear
+name = "Ada"
+print("Hello, " + name + "!")
+print(f"{name} has {len(name)} letters, pi is about {3.14159:.2f}")
+```
+```output
+Hello, Ada!
+Ada has 3 letters, pi is about 3.14
+```
+
+## 2. Values, control flow, functions
+
+Types are inferred and checked before the program runs. `/` always gives a float, `div` is integer division, `//` starts a comment.
+
+```wear
+def fizzbuzz(n: int) -> str:
+    if n % 15 == 0: return "FizzBuzz"
+    if n % 3 == 0: return "Fizz"
+    if n % 5 == 0: return "Buzz"
+    return str(n)
+
+print(", ".join([fizzbuzz(i) for i in range(1, 16)]))
+print(7 / 2, 7 div 2, -7 % 3)
+
+var total = 0
+for i, x in enumerate([10, 20, 30]):
+    total += i * x
+print(total)
+```
+```output
+1, 2, Fizz, 4, Buzz, Fizz, 7, 8, Fizz, Buzz, 11, Fizz, 13, 14, FizzBuzz
+3.5 3 2
+80
+```
+
+Braces work too, so `if (x > 0) { ... }` is as good as an indented block.
+
+## 3. Generic without ceremony
+
+A function whose parameters have no types is compiled once for each combination of types it is called with.
+
+```wear
+def largest(items):
+    var best = items[0]
+    for x in items:
+        if x > best: best = x
+    return best
+
+print(largest([3, 9, 4]), largest([2.5, 1.5]), largest(["pear", "fig"]))
+
+class Stack[T]:
+    items: list[T] = []
+    def push(self, x: T): self.items.append(x)
+    def pop(self) -> T?: return self.items.pop() if self.items else none
+
+s = Stack[int]()
+s.push(1)
+s.push(2)
+print(s.pop(), s.pop(), s.pop())
+```
+```output
+9 2.5 pear
+2 1 none
+```
+
+## 4. No null errors
+
+`T?` is a value or `none`. The compiler insists on a check before you use it.
+
+```wear
+ages = {"Ada": 36}
+
+def describe(name: str) -> str:
+    age = ages.get(name)
+    if age is none:
+        return f"{name}: unknown"
+    return f"{name}: {age + 1} next year"
+
+print(describe("Ada"))
+print(describe("Bob"))
+print(ages.get("Bob") ?? 0)
+```
+```output
+Ada: 37 next year
+Bob: unknown
+0
+```
+
+## 5. Structs, classes, enums
+
+A `struct` is a value stored inline, a `class` is a shared object with inheritance, an `enum` can carry data.
+
+```wear
+struct Vec2:
+    x: float = 0
+    y: float = 0
+    def __add__(self, o: Vec2): return Vec2(self.x + o.x, self.y + o.y)
+
+enum Expr:
+    Num(value: float)
+    Add(left: Expr, right: Expr)
+    Mul(left: Expr, right: Expr)
+
+def eval(e: Expr) -> float:
+    match e:
+        case Num(v): return v
+        case Add(a, b): return eval(a) + eval(b)
+        case Mul(a, b): return eval(a) * eval(b)
+
+class Animal:
+    name: str
+    def sound(self) -> str: return "..."
+
+class Dog(Animal):
+    def sound(self): return "woof"
+
+print(Vec2(1, 2) + Vec2(0.5, 0.5))
+print(eval(Add(Num(2), Mul(Num(3), Num(4)))))
+for a in [Animal("Fish"), Dog("Rex")]:
+    print(a.name, a.sound())
+```
+```output
+Vec2(x=1.5, y=2.5)
+14.0
+Fish ...
+Rex woof
+```
+
+Leave out a case in `match` and the compiler tells you which one.
+
+## 6. Errors
+
+```wear
+def parse_age(text: str) -> int:
+    n = int(text)
+    if n < 0: raise ValueError("age cannot be negative")
+    return n
+
+for text in ["42", "-1", "abc"]:
+    try:
+        print(parse_age(text))
+    except ParseError:
+        print("not a number")
+    except ValueError as e:
+        print("bad value:", e.message)
+```
+```output
+42
+bad value: age cannot be negative
+not a number
+```
+
+Bugs such as an index out of range are not errors to catch: they stop the program with the file and line.
+
+## 7. Memory
+
+There is no garbage collector and nothing to free. The compiler releases each value right after its last use, so there are no pauses.
+Two objects that point at each other need one `weak` direction; `wear run --debug` reports what leaks.
+
+```wear
+class File:
+    name: str
+    def __del__(self): print("closed", self.name)
+
+def work():
+    f = File("a.txt")
+    print("using", f.name)
+
+work()
+print("after work")
+```
+```output
+using a.txt
+closed a.txt
+after work
+```
+
+## 8. Everywhere
+
+| Command | Result |
+|---|---|
+| `wear run app.wr` | compile and run |
+| `wear build app.wr` | native program |
+| `wear build app.wr --target web` | one HTML file |
+| `wear build app.wr --target js` | JavaScript module for Node, Deno, Bun, browsers |
+| `wear build app.wr --target wasm` | WebAssembly |
+
+Games: `examples/v2/games/breakout.wr`. Web pages: `examples/v2/web/todo.wr`. Full rules: [language specification](spec/LANGUAGE.md).

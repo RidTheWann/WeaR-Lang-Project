@@ -1,0 +1,271 @@
+# Belajar WeaR
+
+WeaR adalah bahasa pemrograman bertipe statis yang ditulis semudah Python, dikompilasi menjadi program native, dan bisa
+juga dijalankan di browser. Kata kuncinya boleh bahasa Indonesia, bahasa Inggris, atau campuran keduanya.
+
+Semua contoh di halaman ini dijalankan otomatis oleh `tools/test_docs.py`, dan hasilnya dicocokkan dengan blok "hasil".
+
+## 1. Program pertama
+
+Simpan sebagai `halo.wr`, lalu jalankan `wear run halo.wr`.
+
+```wear
+nama = "Budi"
+cetak "Halo, " + nama + "!"
+print(f"Nama itu punya {len(nama)} huruf.")
+```
+```hasil
+Halo, Budi!
+Nama itu punya 4 huruf.
+```
+
+`cetak` dan `print` adalah hal yang sama. `f"..."` menyisipkan nilai ke dalam teks.
+
+## 2. Variabel dan tipe
+
+Tipe tidak perlu ditulis, tetapi selalu ada dan diperiksa sebelum program berjalan.
+
+```wear
+umur = 17              # int
+tinggi = 1.72          # float
+aktif = benar          # bool
+kota: str = "Bandung"  # tipe boleh ditulis
+umur += 1
+cetak umur, tinggi, aktif, kota
+cetak 7 / 2, 7 div 2, 7 % 2, 2 ** 10
+```
+```hasil
+18 1.72 true Bandung
+3.5 3 1 1024
+```
+
+`/` selalu menghasilkan pecahan; `div` adalah pembagian bulat. `//` adalah komentar.
+
+## 3. Percabangan dan perulangan
+
+Blok ditulis dengan indentasi seperti Python, atau dengan kurung kurawal.
+
+```wear
+nilai = 85
+jika nilai >= 90:
+    cetak "A"
+tapi_jika nilai >= 80:
+    cetak "B"
+lainnya:
+    cetak "C"
+
+untuk i dalam range(3):
+    cetak "putaran", i
+
+var n = 3
+selama (n > 0) {
+    n -= 1
+}
+cetak "n sekarang", n
+```
+```hasil
+B
+putaran 0
+putaran 1
+putaran 2
+n sekarang 0
+```
+
+## 4. Fungsi
+
+Parameter tanpa tipe membuat fungsi bisa dipakai untuk banyak tipe. Setiap kombinasi tipe dikompilasi sendiri, jadi tidak
+ada biaya saat program berjalan.
+
+```wear
+fungsi tambah(a, b):
+    kembalikan a + b
+
+fungsi luas(panjang: float, lebar: float = 1) -> float:
+    kembalikan panjang * lebar
+
+cetak tambah(2, 3)
+cetak tambah("ab", "cd")
+cetak luas(4, lebar=2.5)
+
+kuadrat = x => x * x
+cetak [kuadrat(i) untuk i dalam range(5)]
+```
+```hasil
+5
+abcd
+10.0
+[0, 1, 4, 9, 16]
+```
+
+## 5. List, dict, dan set
+
+```wear
+buah = ["apel", "jeruk", "mangga"]
+buah.append("pisang")
+cetak buah[0], buah[-1], len(buah)
+cetak buah[1:3]
+
+stok = {"apel": 3, "jeruk": 0}
+stok["mangga"] = 7
+untuk nama, jumlah_stok dalam stok.items():
+    jika jumlah_stok > 0:
+        cetak f"{nama}: {jumlah_stok}"
+cetak stok.get("durian", 0)
+
+unik = {3, 1, 3, 2}
+cetak len(unik), 2 dalam unik
+cetak sorted([5, 2, 9], reverse=benar)
+```
+```hasil
+apel pisang 4
+['jeruk', 'mangga']
+apel: 3
+mangga: 7
+0
+3 true
+[9, 5, 2]
+```
+
+## 6. Nilai yang mungkin tidak ada
+
+Tipe dengan tanda tanya, misalnya `str?`, bisa berisi `kosong`. Compiler memaksa kamu memeriksanya dulu, sehingga
+kesalahan "null" tidak mungkin terjadi saat program berjalan.
+
+```wear
+fungsi cari(data: dict[str, int], kunci: str) -> int?:
+    kembalikan data.get(kunci)
+
+umur = {"Budi": 17}
+hasil = cari(umur, "Budi")
+jika hasil bukan kosong:
+    cetak "tahun depan", hasil + 1
+cetak cari(umur, "Siti") ?? -1
+```
+```hasil
+tahun depan 18
+-1
+```
+
+## 7. Struktur, kelas, dan pilihan
+
+`struktur` adalah nilai (disalin saat ditugaskan, sangat cepat). `kelas` adalah objek yang dipakai bersama dan bisa diwarisi.
+
+```wear
+struktur Titik:
+    x: float = 0
+    y: float = 0
+    fungsi __add__(diri, lain: Titik):
+        kembalikan Titik(diri.x + lain.x, diri.y + lain.y)
+
+kelas Hewan:
+    nama: str
+    fungsi suara(diri) -> str: kembalikan "..."
+    fungsi sapa(diri): cetak f"{diri.nama}: {diri.suara()}"
+
+kelas Kucing(Hewan):
+    fungsi suara(diri): kembalikan "meong"
+
+cetak Titik(1, 2) + Titik(3, 4)
+untuk h dalam [Hewan("Ikan"), Kucing("Oyen")]:
+    h.sapa()
+
+pilihan Bentuk:
+    Lingkaran(r: float)
+    Persegi(sisi: float)
+
+fungsi luas(b: Bentuk) -> float:
+    cocokkan b:
+        kasus Lingkaran(r): kembalikan 3.14 * r * r
+        kasus Persegi(sisi): kembalikan sisi * sisi
+
+cetak luas(Lingkaran(10)), luas(Persegi(3))
+```
+```hasil
+Titik(x=4.0, y=6.0)
+Ikan: ...
+Oyen: meong
+314.0 9.0
+```
+
+Kalau ada kasus yang terlupa di `cocokkan`, compiler akan menyebutkannya.
+
+## 8. Kesalahan
+
+```wear
+kelas SaldoKurang(Error):
+    lewati
+
+fungsi tarik(saldo: int, jumlah_uang: int) -> int:
+    jika jumlah_uang > saldo:
+        lempar SaldoKurang(f"butuh {jumlah_uang - saldo} lagi")
+    kembalikan saldo - jumlah_uang
+
+coba:
+    cetak tarik(100, 30)
+    cetak tarik(100, 150)
+tangkap SaldoKurang sebagai e:
+    cetak "gagal:", e.message
+akhirnya:
+    cetak "selesai"
+```
+```hasil
+70
+gagal: butuh 50 lagi
+selesai
+```
+
+## 9. Memori
+
+Tidak ada garbage collector dan tidak ada `free`. Compiler tahu kapan nilai terakhir kali dipakai dan melepaskannya saat itu
+juga, jadi tidak ada jeda. Yang perlu diingat hanya satu: dua objek yang saling menunjuk tidak pernah dilepas, kecuali salah satu
+arahnya `lemah`:
+
+```wear
+kelas Simpul:
+    nama: str
+    anak: list[Simpul] = []
+    induk: lemah Simpul? = kosong
+
+akar = Simpul("akar")
+daun = Simpul("daun")
+akar.anak.append(daun)
+daun.induk = akar
+cetak daun.induk?.nama
+```
+```hasil
+akar
+```
+
+Program yang dijalankan dengan `wear run --debug` melaporkan objek yang bocor.
+
+## 10. Modul
+
+```wear
+import math
+import random
+from json import parse
+
+random.seed(1)
+cetak math.sqrt(16), round(math.pi, 3)
+data = parse('{"nama": "Oyen", "umur": 3}')
+cetak data["nama"].as_str(), data["umur"].as_int() + 1
+```
+```hasil
+4.0 3.142
+Oyen 4
+```
+
+Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, lalu dipakai sebagai `alat.fungsi_ku()`.
+
+## 11. Ke mana saja
+
+| Perintah | Hasil |
+|---|---|
+| `wear run app.wr` | kompilasi lalu jalankan |
+| `wear build app.wr` | program native tanpa ketergantungan |
+| `wear build app.wr --target web` | satu berkas HTML yang bisa dibuka di browser |
+| `wear build app.wr --target js` | modul JavaScript untuk Node, Deno, Bun, browser |
+| `wear build app.wr --target wasm` | WebAssembly |
+
+Untuk game lihat `examples/v2/games/ular.wr`, untuk halaman web lihat `examples/v2/web/todo.wr`. Aturan lengkap bahasa ada di
+[spesifikasi](spec/LANGUAGE.md).
