@@ -826,11 +826,11 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let o = self.place(o, pre, post);
                 ex(ExprKind::Field(Box::new(o), *i), ty, span)
             }
-            TK::Unwrap(o, _) if !matches!(self.types.get(ty), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)) => {
+            TK::Unwrap(o, checked) if !matches!(self.types.get(ty), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)) => {
                 let o = self.place(o, pre, post);
                 let v = self.new_local("part", ty);
                 let part = ex(ExprKind::Local(v), ty, span);
-                let value = ex(ExprKind::Unwrap { expr: Box::new(o.clone()), checked: false }, ty, span);
+                let value = ex(ExprKind::Unwrap { expr: Box::new(o.clone()), checked: *checked }, ty, span);
                 pre.push(st(StmtKind::Let(v, Some(value)), span));
                 let opt = o.ty;
                 post.insert(0, st(StmtKind::Assign(o, ex(ExprKind::Some(Box::new(part.clone())), opt, span)), span));
@@ -881,7 +881,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let c = if matches!(e.kind, TK::Or(..)) { not(c) } else { c };
                 out.push(st(StmtKind::If(c, x, vec![]), span));
             }
-            TK::Some(a) | TK::Upcast(a) | TK::Downcast(a) | TK::Cast(a) | TK::IsNone(a) | TK::EnumTag(a) | TK::Field(a, _) => {
+            TK::Some(a)
+            | TK::Upcast(a)
+            | TK::Downcast(a)
+            | TK::DowncastChecked(a)
+            | TK::Cast(a)
+            | TK::IsNone(a)
+            | TK::EnumTag(a)
+            | TK::Field(a, _) => {
                 self.effect(a, out)
             }
             TK::Zero | TK::Error | TK::Lambda(_) | TK::Global(_) => {}
@@ -1037,6 +1044,20 @@ impl<'c, 'a> Lower<'c, 'a> {
                     return a;
                 }
                 ExprKind::Downcast(Box::new(a))
+            }
+            TK::DowncastChecked(a) => {
+                let shown = self.c.show(e.ty);
+                let a = self.expr(a);
+                let Type::Class(c) = *self.types.get(ty) else { return a };
+                if a.ty == ty {
+                    return a;
+                }
+                let mut ss = vec![];
+                let a = self.hold(a, "v", &mut ss);
+                let test = not(ex(ExprKind::IsInstance(Box::new(a.clone()), c), BOOL_T, span));
+                let bad = bi(Builtin::Panic, vec![text(&format!("value is not `{shown}` any more"), span)], UNIT_T, span);
+                ss.push(st(StmtKind::If(test, vec![st(StmtKind::Expr(bad), span)], vec![]), span));
+                return self.with(ss, ex(ExprKind::Downcast(Box::new(a)), ty, span));
             }
             TK::IsInstance(a, t) => {
                 let a = self.expr(a);

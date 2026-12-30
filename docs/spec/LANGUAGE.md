@@ -187,6 +187,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
 opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned; field paths
 also lose it at any call. `obj is Dog` narrows a local to `Dog` the same way.
+Code that runs without a visible call (`__del__`, `__str__` in an f-string, `__hash__` or `__eq__` of a key) can still change
+a field or global: its value is tested again where it is used, and that panics when the narrowing no longer holds.
 
 ## 5. Statements
 
@@ -289,7 +291,7 @@ enum Shape:
 * Top-level statements of a module run once, before the statements after the first import that reaches it. Cyclic imports are
   an error that shows the cycle. Names starting with `_` are not imported by `*`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
-  function with a generated header.
+  function with a generated header. A C function cannot have the name of a word of C or of a function of the C library, such as `log`.
 
 ### 8.1 Foreign functions
 

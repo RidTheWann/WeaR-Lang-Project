@@ -327,6 +327,20 @@ fn structs_change_in_place() {
     );
 }
 
+/// Nine values of eight kinds: two are always equal, but finding that out takes more than 8! steps.
+#[test]
+fn hard_matches_end_with_an_error() {
+    let mut src = String::from("enum E: V0, V1, V2, V3, V4, V5, V6, V7\ndef f(t: (E, E, E, E, E, E, E, E, E)):\n    match t:\n");
+    for (i, j, v) in (0..9).flat_map(|i| (i + 1..9).flat_map(move |j| (0..8).map(move |v| (i, j, v)))) {
+        let parts: Vec<String> = (0..9).map(|k| if k == i || k == j { format!("V{v}") } else { "_".into() }).collect();
+        src += &format!("        case ({}): pass\n", parts.join(", "));
+    }
+    let start = std::time::Instant::now();
+    rejects(&src, &["too many combinations"]);
+    assert!(start.elapsed().as_secs() < 20);
+    good(&(src + "        case _: pass\n"));
+}
+
 #[test]
 fn unused_code_is_removed() {
     let p = good("import math\nimport json\nprint(1)");
