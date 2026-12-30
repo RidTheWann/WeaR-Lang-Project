@@ -1,0 +1,13 @@
+import unittest
+
+class TestA(unittest.TestCase):
+    def test_a(self): pass
+    def test_b(self): self.fail("b")
+    def test_c(self): raise ValueError("c")
+
+class TestB(unittest.TestCase):
+    def test_a(self): pass
+    def test_z(self): self.skipTest("no z")
+
+if __name__ == "__main__":
+    unittest.main()
