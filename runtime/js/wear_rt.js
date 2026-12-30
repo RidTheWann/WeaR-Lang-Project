@@ -19,7 +19,7 @@ const $site = { at: 0, error: null, raised: 0 };
 function $where(at) {
   if (at === 0) return "";
   const file = $files[Math.floor(at / 1048576)] ?? "?";
-  return file.startsWith("<std>") && $site.at !== 0 ? $where($site.at) : `${file}:${at % 1048576}`;
+  return file.startsWith("<std>") && $site.at !== 0 && $site.at !== at ? $where($site.at) : `${file}:${at % 1048576}`;
 }
 
 function $raising(error, at) {

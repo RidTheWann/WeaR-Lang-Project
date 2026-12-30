@@ -431,7 +431,11 @@ impl<'c, 'a> Lower<'c, 'a> {
         let (name, ret, kind) = (inst.name.clone(), inst.ret, inst.kind.clone());
         let span = match &kind {
             InstKind::Fn(f) => self.c.d.func(*f).def.name.span,
-            InstKind::Ctor { .. } | InstKind::Module(_) => inst.at,
+            InstKind::Ctor { class, .. } => match self.c.t.get(*class) {
+                TyK::Nom(d, _) => self.c.d.ty(d).span,
+                _ => inst.at,
+            },
+            InstKind::Module(_) => inst.at,
         };
         let ret = self.ty(ret);
         let f = self.reserve(name, vec![], ret, span);
