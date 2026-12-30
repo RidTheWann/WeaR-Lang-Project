@@ -916,6 +916,10 @@ impl Expand<'_> {
         for l in inputs.iter().filter(|l| used.0.contains(l) && !kept.contains_key(l)) {
             out.push(st(StmtKind::Let(*l, None), span));
         }
+        // `__closing()` asks whether the generator is being closed.
+        let marker = p.funcs.iter().position(|f| f.name == "__closing").map(|i| FuncId(i as u32));
+        let answer = if protected.is_empty() { ExprKind::Bool(false) } else { ExprKind::Local(closing) };
+        Closing { marker, answer }.block(&mut inside);
         let finished = if protected.is_empty() {
             // Leaving at a `yield` runs nothing.
             vec![end()]
@@ -1097,6 +1101,20 @@ impl Visit for Consume<'_> {
                 let call = std::mem::replace(v, int(0, s.span));
                 *v = self.create(*l, call);
             }
+        }
+    }
+}
+
+struct Closing {
+    marker: Option<FuncId>,
+    answer: ExprKind,
+}
+
+impl Visit for Closing {
+    fn expr(&mut self, e: &mut Expr) {
+        match &e.kind {
+            ExprKind::Call(f, _) if Some(*f) == self.marker => e.kind = self.answer.clone(),
+            _ => walk_expr(self, e),
         }
     }
 }

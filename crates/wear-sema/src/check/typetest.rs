@@ -3,8 +3,21 @@
 
 use super::exprs::*;
 use super::*;
-use wear_ir::Builtin;
+use wear_ir::{Builtin, IntKind};
 use wear_syntax::ast::{Arg, CmpOp, Expr, ExprKind};
+
+/// The name of a type of JSON data.
+fn basic_kind(k: &TyK) -> Option<&'static str> {
+    Some(match k {
+        TyK::Int(IntKind::I64) => "int",
+        TyK::Float(_) => "float",
+        TyK::Bool => "bool",
+        TyK::Str => "str",
+        TyK::List(_) => "list",
+        TyK::Dict(..) => "dict",
+        _ => return None,
+    })
+}
 
 impl<'a> Checker<'a> {
     /// The `x` of `type(x)` or `x.__class__`.
@@ -107,10 +120,14 @@ impl<'a> Checker<'a> {
             true => self.expr_type(t),
             false => None,
         };
-        // In Python a bool is an int as well.
-        if let (false, true, Some(INT)) = (exact, plain == BOOL && ty == plain, target) {
+        // In Python a bool is an int as well, and members of `IntEnum` and `StrEnum` are ints and texts.
+        let also = !exact && ty == plain && target.is_some_and(|t| self.is_also(plain, t));
+        if also || (target.is_none() && self.is_member(plain, t)) {
             let here = std::mem::take(self.flow());
             return Cond { expr: boolean(true, span), yes: here.clone(), no: here, known: Some(true) };
+        }
+        if let Some(c) = target.and_then(|t| self.kind_test(&x, t, exact, span)) {
+            return c;
         }
         let c = self.type_test(x.clone(), t, many, span);
         let (Some(target), true) = (target, exact) else { return c };
@@ -128,6 +145,65 @@ impl<'a> Checker<'a> {
         let expr = if known == Some(true) { same } else { and(expr, same) };
         let no = no.join(yes.clone());
         Cond { expr, yes, no, known: None }
+    }
+
+    /// `isinstance(j, dict)` where `j` is a `Json`: only the running program knows.
+    fn kind_test(&mut self, x: &TExpr, target: Ty, exact: bool, span: Span) -> Option<Cond> {
+        let (ty, optional) = match self.t.get(x.ty) {
+            TyK::Optional(p) => (p, true),
+            _ => (x.ty, false),
+        };
+        let name = match self.t.get(target) {
+            TyK::Int(IntKind::I64) if exact => "type int",
+            k => basic_kind(&k)?,
+        };
+        if !self.has_kinds(ty) {
+            return None;
+        }
+        let expr = if optional {
+            let (st, r) = self.hoist(x.clone(), "o");
+            let test = self.is_kind(unwrap(r.clone(), ty, false), name, span);
+            block(st, and(not(is_none(r)), test))
+        } else {
+            self.is_kind(x.clone(), name, span)
+        };
+        let no = self.cxr().flow.clone();
+        if let (true, Some(p)) = (optional, self.test_path(x)) {
+            self.set_narrow(p, ty);
+        }
+        Some(Cond { expr, yes: std::mem::take(self.flow()), no, known: None })
+    }
+
+    /// The type holds values of several Python types, as `Json` does.
+    pub(super) fn has_kinds(&mut self, ty: Ty) -> bool {
+        !self.cxr().env.is_std && self.find_method(ty, "__is_kind__", Some(1)).is_some()
+    }
+
+    pub(super) fn is_kind(&mut self, x: TExpr, name: &str, span: Span) -> TExpr {
+        self.method_call_typed(x, "__is_kind__", vec![str_lit(name, span)], span)
+    }
+
+    fn is_also(&mut self, ty: Ty, target: Ty) -> bool {
+        let value = match self.t.get(target) {
+            TyK::Int(IntKind::I64) if ty == BOOL => return true,
+            TyK::Int(IntKind::I64) => true,
+            TyK::Str => false,
+            TyK::Tuple(ts) if ts.is_empty() => return self.is_named_tuple(ty),
+            _ => return false,
+        };
+        self.is_plain_enum(ty) && self.find_method(ty, "__int__", Some(0)).is_some() == value
+    }
+
+    /// `isinstance(x, Enum)`: the base classes of enums are no types here.
+    fn is_member(&mut self, ty: Ty, t: &Expr) -> bool {
+        let name = match &t.kind {
+            ExprKind::Name(n) if self.d.lookup(self.cxr().env.module, n).is_none() => n,
+            ExprKind::Attr { name, .. } => &name.name,
+            _ => return false,
+        };
+        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let flag = self.d.ty(d).methods.contains_key("__values__");
+        &**name == "Enum" && (self.d.ty(d).kind == TypeKind::Enum || flag)
     }
 
     /// `type(a) == type(b)`

@@ -602,6 +602,18 @@ impl Parser<'_> {
         };
         let at = self.pos;
         let first = part(self)?;
+        let close = self.pair(b.0).unwrap_or(0);
+        if self.at(Op::Comma) && self.pos + 2 == close && self.ahead(1).is(Op::Ellipsis) {
+            if let (ExprKind::Name(n), Some(of)) = (&obj.kind, &first) {
+                if matches!(&**n, "tuple" | "Tuple") {
+                    // `Row = tuple[int, ...]`
+                    self.pos = close;
+                    self.close(b, "", "")?;
+                    let obj = Box::new(Expr { kind: ExprKind::Name("__Tuple".into()), span: obj.span });
+                    return Ok(ExprKind::Index { obj, index: of.clone() });
+                }
+            }
+        }
         if self.at(Op::Colon) {
             self.mark(self.pos, mark::SLICE);
             self.bump();
@@ -1125,8 +1137,8 @@ impl Parser<'_> {
         let start = self.pos;
         let b = self.open()?;
         if self.pair(b.0) == Some(self.pos) {
-            self.bump();
-            return self.fail(self.span_from(start), "a tuple needs at least one element", "tuple memerlukan paling sedikit satu elemen");
+            self.close(b, "", "")?;
+            return Ok(Expr { kind: ExprKind::Tuple(vec![]), span: self.span_from(start) });
         }
         let e = self.starred(true)?;
         if self.at(Op::Eq) {

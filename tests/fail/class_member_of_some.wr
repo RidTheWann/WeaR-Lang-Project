@@ -4,7 +4,7 @@ class Shape:
 class Circle(Shape):
     kind = 1   # error: field `kind` is `str`; cannot store a value of type `int`
     def round(self): return true
-    def __eq__(self, o): return true
+    def __eq__(self, o: Circle): return true
 class Square(Shape):
     def corners(self): return 4
 shapes = [Circle(), Square()]
