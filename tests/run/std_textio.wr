@@ -1,0 +1,23 @@
+import sys
+from typing import TextIO
+
+class Upper:
+    def __init__(self):
+        self.text = ""
+    def write(self, s: str) -> None:
+        self.text += s.upper()
+
+def report(lines: list[str], out: TextIO = sys.stdout) -> None:
+    for line in lines:
+        out.write(line + "\n")
+    out.flush()
+
+def main() -> None:
+    report(["a", "b"])
+    u = Upper()
+    u.write("x")
+    print(u.text)
+
+main()
+# no value is a good end
+sys.exit(None)

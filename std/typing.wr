@@ -1,6 +1,8 @@
 # Names for type annotations in Python programs. WeaR writes `list[int]`, `dict[str, int]`, `int?`
 # and `iter[int]`. A parameter that is `Iterable[...]` takes everything that can be iterated.
 
+from sys import TextIO
+
 type List[T] = list[T]
 type Dict[K, V] = dict[K, V]
 type Set[T] = set[T]
