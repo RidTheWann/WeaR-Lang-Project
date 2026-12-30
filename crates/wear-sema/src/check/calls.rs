@@ -1166,13 +1166,22 @@ impl<'a> Checker<'a> {
     /// What `with` calls at the start and at the end of its block.
     fn with_method(&mut self, o: TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         if name == "__exit" {
+            let ended = matches!(args.first(), Some(CallArg { value: Av::E(Expr { kind: ExprKind::None, .. }), .. }));
             let mut args = args.into_iter().map(|a| match a.value {
                 Av::E(e) => self.value(e, None),
                 Av::T(x) => x,
                 _ => TExpr::error(span),
             });
-            let error = args.next().unwrap_or_else(|| TExpr::error(span));
+            let mut error = args.next().unwrap_or_else(|| TExpr::error(span));
             drop(args);
+            let mut setup = vec![];
+            if ended && self.frame().ret.gen.is_some() {
+                let closing = self.prelude_call("__closing", vec![], span);
+                let e = self.prelude_call("__closed_error", vec![closing], span);
+                let (st, e) = self.temp("error", e);
+                setup.push(st);
+                error = e;
+            }
             if self.find_method(ty, "__exit__", None).is_some_and(|(f, _)| self.d.func(f).def.params.len() == 1) {
                 return self.method_call(o, "__exit__", span, vec![], None, span);
             }
@@ -1180,7 +1189,8 @@ impl<'a> Checker<'a> {
             let error = self.prelude_call("__maybe_error", vec![error], span);
             let trace = self.prelude_call("__no_trace", vec![], span);
             let args = [kind, error, trace].map(|x| CallArg { name: None, value: Av::T(x) }).into();
-            return self.method_call(o, "__exit__", span, args, None, span);
+            let call = self.method_call(o, "__exit__", span, args, None, span);
+            return if setup.is_empty() { call } else { block(setup, call) };
         }
         if self.find_method(ty, "__exit__", None).is_some() {
             if self.find_method(ty, "__enter__", None).is_some() {

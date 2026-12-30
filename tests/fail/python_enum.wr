@@ -2,5 +2,6 @@ from enum import Enum
 class Planet(Enum):
     EARTH = 1
     MARS = 2
-    def __init__(self, n): # error: the members of an enum are values, not objects
+    def __init__(self, n): # error: `__init__` of an enum can only give names to the parts of the value
         self.n = n
+        print("made", n)

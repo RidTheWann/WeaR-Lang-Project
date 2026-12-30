@@ -298,9 +298,25 @@ fn named_tuple(c: &mut ClassDef) {
 ///     finally: y        =>          x
 ///                                   try: { yield b; __thrown.check() }
 ///                                   finally: y
-///                               return __Context(__steps(), __thrown)
+///                               return __Passing(__steps(), __thrown)
 /// ```
+///
+/// With an `except` around the `yield` it is a `__Context`, which may end the error of the block.
 fn context_manager(f: &mut FuncDef) {
+    fn yields(b: &Block) -> bool {
+        b.iter().any(|s| matches!(s.kind, StmtKind::Yield(_)) || crate::scan::child_blocks(s).into_iter().any(yields))
+    }
+    fn returns(b: &Block) -> bool {
+        b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || crate::scan::child_blocks(s).into_iter().any(returns))
+    }
+    fn swallows(b: &Block) -> bool {
+        b.iter().any(|s| match &s.kind {
+            StmtKind::Try { body, handlers, .. } if yields(body) => {
+                handlers.iter().any(|h| returns(&h.body) || !matches!(h.body.last().map(|s| &s.kind), Some(StmtKind::Raise(..)))) || swallows(body)
+            }
+            _ => crate::scan::child_blocks(s).into_iter().any(swallows),
+        })
+    }
     fn check(b: &mut Block, some: &mut bool) {
         for mut s in std::mem::take(b) {
             blocks_mut(&mut s, &mut |b| check(b, some));
@@ -322,6 +338,7 @@ fn context_manager(f: &mut FuncDef) {
     let at = f.name.span;
     let mut some = false;
     let mut body = std::mem::take(&mut f.body);
+    let class = if swallows(&body) { "__Context" } else { "__Passing" };
     check(&mut body, &mut some);
     let mut steps = method("__steps", vec![], None, body, at);
     if let (Some(s), true) = (Rc::get_mut(&mut steps), some) {
@@ -329,7 +346,7 @@ fn context_manager(f: &mut FuncDef) {
     }
     f.ret = None;
     let assign = StmtKind::Assign { targets: vec![name("__thrown", at)], value: call(name("__Thrown", at), vec![], at) };
-    let object = call(name("__Context", at), vec![call(name("__steps", at), vec![], at), name("__thrown", at)], at);
+    let object = call(name(class, at), vec![call(name("__steps", at), vec![], at), name("__thrown", at)], at);
     f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)];
 }
 
@@ -377,6 +394,7 @@ fn exit_method(f: &mut FuncDef) {
         let span = e.span;
         match &mut e.kind {
             ExprKind::Not(a) => test(a),
+            ExprKind::Cond { cond, .. } => test(cond),
             ExprKind::And(a, b) | ExprKind::Or(a, b) => {
                 test(a);
                 test(b);

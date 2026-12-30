@@ -21,6 +21,16 @@ impl<'a> Checker<'a> {
             let fs = self.d.scopes[0].get("__dict_fromkeys").map(|e| e.funcs.clone()).unwrap_or_default();
             return Some(self.call_fns(&fs, None, &[], args, want, span));
         }
+        // `set.union(*groups)`
+        if matches!(self.t.get(ty), TyK::Set(_)) && matches!(args.first(), Some(CallArg { value: Av::Rest(..), .. })) {
+            let all = match &*name.name {
+                "union" => "__union_of",
+                "intersection" => "__intersection_of",
+                _ => return None,
+            };
+            let sets = self.pack(Self::arg_pieces(std::mem::take(args)), None, span);
+            return Some(self.prelude_call(all, vec![sets], span));
+        }
         let (f, owner) = self.method_for(ty, &name.name, args)?;
         if self.d.func(f).is_static {
             return Some(self.call_fn(f, Some(owner), None, &[], std::mem::take(args), want, span));
