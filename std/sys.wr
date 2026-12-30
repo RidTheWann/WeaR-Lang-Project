@@ -35,6 +35,19 @@ class _ErrorOutput:
     def write(self, text: str): eprint(text, end="")
     def flush(self): pass
 
+# What a function takes that writes to any object with a method `write`.
+struct TextIO:
+    write: fn(str)
+    flush: fn()
+    @static
+    def __from__(v) -> TextIO:
+        if v is TextIO: return v
+        else:
+            flush = () => {
+                if __has_method(v, "flush"): v.flush()
+            }
+            return TextIO((text: str) => { v.write(text) }, flush)
+
 stdin = _Input()
 stdout = _Output()
 stderr = _ErrorOutput()
