@@ -1,0 +1,44 @@
+import argparse
+import sys
+
+def positive(text):
+    n = int(text)
+    if n <= 0:
+        raise argparse.ArgumentTypeError(f"{text} is not positive")
+    return n
+
+def cmd_add(args):
+    print("add", args.x + args.y, args.verbose)
+
+def cmd_greet(args):
+    greeting = "Hello, " + args.name
+    if args.shout:
+        greeting = greeting.upper()
+    print(greeting * args.times)
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="tool", description="A tool with commands")
+    parser.add_argument("--verbose", "-v", action="store_true")
+    sub = parser.add_subparsers(dest="command", required=True, help="what to do")
+
+    p_add = sub.add_parser("add", help="add two numbers")
+    p_add.add_argument("x", type=int)
+    p_add.add_argument("y", type=int)
+    p_add.set_defaults(func=cmd_add)
+
+    p_greet = sub.add_parser("greet", help="greet somebody", aliases=["hi"])
+    p_greet.add_argument("name")
+    p_greet.add_argument("--shout", action="store_true")
+    p_greet.add_argument("--times", type=positive, default=1)
+    p_greet.set_defaults(func=cmd_greet)
+
+    args = parser.parse_args(argv)
+    print(args.command)
+    args.func(args)
+    return parser
+
+p = main(["add", "3", "4"])
+main(["-v", "greet", "bob", "--shout", "--times", "2"])
+main(["hi", "al"])
+print(p.format_help())
+print(p.format_usage())

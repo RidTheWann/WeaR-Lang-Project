@@ -1,0 +1,70 @@
+from argparse import ArgumentParser, ArgumentTypeError, FileType, Namespace, RawDescriptionHelpFormatter
+import argparse
+import sys
+
+def positive(text):
+    value = int(text)
+    if value <= 0:
+        raise ArgumentTypeError(f"{text} is not positive")
+    return value
+
+def fail(parser, args):
+    try:
+        parser.parse_args(args)
+    except argparse.ArgumentError as e:
+        print("error:", e)
+
+def show(title, args):
+    print(title, args)
+
+p = ArgumentParser(prog="tool", description="line one\n  line two", epilog="the end",
+                   formatter_class=RawDescriptionHelpFormatter, exit_on_error=False)
+p.add_argument("source", nargs="?", default="-", help="where from")
+p.add_argument("--size", type=positive, default=10, metavar="N")
+p.add_argument("--level", type=int, choices=range(1, 4), default=2)
+p.add_argument("--const", nargs="?", const="on", default="off")
+p.add_argument("--color", action=argparse.BooleanOptionalAction, default=True, help="use colors")
+p.add_argument("--add", action="append_const", const=3, dest="nums")
+p.add_argument("--five", action="append_const", const=5, dest="nums")
+p.add_argument("--quiet", "-q", action="store_const", const=0, default=1, dest="noise")
+p.add_argument("--many", nargs="+", type=float)
+p.add_argument("--ext", action="extend", nargs="+")
+p.add_argument("--version", action="version", version="%(prog)s 1.2")
+g = p.add_mutually_exclusive_group()
+g.add_argument("--json", action="store_true")
+g.add_argument("--csv", action="store_true")
+grp = p.add_argument_group("network", "about the net")
+grp.add_argument("--host", default="localhost")
+grp.add_argument("-p", "--port", type=int, default=80, help="port number")
+p.set_defaults(extra="x", number=7)
+
+show("1", p.parse_args([]))
+show("2", p.parse_args(["file", "--size", "3", "--level=3", "--const", "--no-color", "--add", "--five", "--add", "-q"]))
+show("3", p.parse_args(["--many", "1", "2.5", "--ext", "a", "b", "--ext", "c", "--json", "-p8080", "--host", "h"]))
+show("4", p.parse_args(["--const", "maybe", "--", "-weird"]))
+fail(p, ["--size", "-5"])
+fail(p, ["--size", "x"])
+fail(p, ["--level", "9"])
+fail(p, ["--json", "--csv"])
+fail(p, ["--port"])
+fail(p, ["--port", "abc"])
+args = p.parse_args(["--ext", "z"])
+print(args.source, args.size + 1, args.level * 2, args.const, args.color, args.nums, args.noise, args.many, args.json, args.port, args.extra, args.number)
+if args.ext:
+    for e in args.ext:
+        print(e.upper())
+print(vars(args)["host"], hasattr(args, "host"), hasattr(args, "nope"), getattr(args, "port"), getattr(args, "nope", 5), "size" in args)
+args.port = 99
+print(args.port, args == p.parse_args(["--ext", "z"]))
+known, rest = p.parse_known_args(["a", "--what", "b", "--port", "1"])
+print(known.port, known.source, rest)
+p.print_usage()
+print(p.format_help())
+print(p.prog)
+
+base = ArgumentParser(add_help=False)
+base.add_argument("--common", type=int, default=1)
+child = ArgumentParser(prog="child", parents=[base])
+child.add_argument("own")
+c = child.parse_args(["x", "--common", "4"])
+print(c.common, c.own, c)

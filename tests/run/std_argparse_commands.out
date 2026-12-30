@@ -1,0 +1,21 @@
+add
+add 7 false
+greet
+HELLO, BOBHELLO, BOB
+hi
+Hello, al
+usage: tool [-h] [--verbose] {add,greet,hi} ...
+
+A tool with commands
+
+positional arguments:
+  {add,greet,hi}  what to do
+    add           add two numbers
+    greet (hi)    greet somebody
+
+options:
+  -h, --help      show this help message and exit
+  --verbose, -v
+
+usage: tool [-h] [--verbose] {add,greet,hi} ...
+
