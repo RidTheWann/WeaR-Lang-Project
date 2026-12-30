@@ -612,7 +612,7 @@ impl<'a> Checker<'a> {
         }
         let i = self.instantiate_method(f, owner, params, at);
         let (r0, r1) = (self.insts[req.inst.ix()].ret, self.insts[i.ix()].ret);
-        if self.t.has_error(r0) || self.t.has_error(r1) || self.upcast_ret(r1, r0) {
+        if self.t.has_error(r0) || self.t.has_error(r1) || self.upcast_ret(r1, r0) || self.widen_results(req.inst, i) {
             return;
         }
         let (s0, s1) = (self.show(r0), self.show(r1));
@@ -629,7 +629,7 @@ impl<'a> Checker<'a> {
     }
 
     /// An override may return the same type or a subclass.
-    fn upcast_ret(&mut self, sub: Ty, base: Ty) -> bool {
+    pub(super) fn upcast_ret(&mut self, sub: Ty, base: Ty) -> bool {
         let (sub, base) = (self.concrete(sub), self.concrete(base));
         match (self.t.get(sub), self.t.get(base)) {
             (TyK::Nom(..), TyK::Nom(..)) if self.is_class(sub) && self.is_class(base) => self.upcast_path(sub, base).is_some(),
@@ -644,9 +644,11 @@ impl<'a> Checker<'a> {
         if self.constructed.contains(&class) {
             return;
         }
+        let decl = |s: &Self, t: Ty| if let TyK::Nom(d, _) = s.t.kind_ref(t) { Some(*d) } else { None };
+        let of = decl(self, class);
         for i in 0..self.constructed.len() {
             let c = self.constructed[i];
-            if self.t.zonk(c) == class {
+            if decl(self, c) == of && self.t.zonk(c) == class {
                 return;
             }
         }

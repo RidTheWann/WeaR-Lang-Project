@@ -303,6 +303,16 @@ impl Types {
         }
     }
 
+    /// `t`, but only as a guess that anything known for sure replaces.
+    pub fn guessed(&mut self, t: Ty) -> Ty {
+        let new = self.fresh();
+        if let TyK::Var(v) = self.terms[new.0 as usize] {
+            self.bind(v, t);
+            self.make_vague(v);
+        }
+        new
+    }
+
     fn make_vague(&mut self, v: u32) {
         if !std::mem::replace(&mut self.vars[v as usize].vague, true) {
             self.trail.push(Undo::Vague(v));
@@ -414,8 +424,37 @@ impl Types {
         if self.occurs(v, t) {
             return false;
         }
+        let t = if self.loose && self.has_error(t) { self.without_errors(t) } else { t };
         self.bind(v, t);
         true
+    }
+
+    /// `(str, ERROR)` where the second type was put off: that part is still open.
+    fn without_errors(&mut self, t: Ty) -> Ty {
+        let t = self.shallow(t);
+        let all = |s: &mut Self, ts: &[Ty]| -> Rc<[Ty]> { ts.iter().map(|t| s.without_errors(*t)).collect() };
+        let k = match self.terms[t.0 as usize].clone() {
+            TyK::Error => {
+                let v = self.fresh();
+                if let TyK::Var(v) = self.terms[v.0 as usize] {
+                    self.make_vague(v);
+                }
+                return v;
+            }
+            TyK::List(a) => TyK::List(self.without_errors(a)),
+            TyK::Set(a) => TyK::Set(self.without_errors(a)),
+            TyK::Weak(a) => TyK::Weak(self.without_errors(a)),
+            TyK::Optional(a) => {
+                let a = self.without_errors(a);
+                return self.optional(a);
+            }
+            TyK::Dict(a, b) => TyK::Dict(self.without_errors(a), self.without_errors(b)),
+            TyK::Tuple(ts) => TyK::Tuple(all(self, &ts)),
+            TyK::Nom(d, ts) => TyK::Nom(d, all(self, &ts)),
+            TyK::Func(ps, r) => TyK::Func(all(self, &ps), self.without_errors(r)),
+            _ => return t,
+        };
+        self.mk(k)
     }
 
     /// Replaces bound variables everywhere. Unbound ones stay.

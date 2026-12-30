@@ -586,11 +586,19 @@ impl<'a> Checker<'a> {
                     self.unknown_type(&value);
                 } else {
                     let shown = self.show(ty);
-                    self.err(
+                    let d = Diag::error(
                         span,
                         format!("cannot unpack a value of type `{shown}` into {} names", ts.len()),
                         format!("nilai bertipe `{shown}` tidak bisa dibagi ke {} nama", ts.len()),
                     );
+                    self.diag(if matches!(k, TyK::Optional(_)) {
+                        d.help(
+                            "the value may be none: test it with `if x is not none`, or use `x!`",
+                            "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x!`",
+                        )
+                    } else {
+                        d
+                    });
                 }
                 fail(self, out, leaf)
             }

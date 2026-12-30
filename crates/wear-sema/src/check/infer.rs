@@ -336,7 +336,16 @@ impl<'a> Checker<'a> {
             Why::Index => Diag::error(span, format!("the index must be `{t}`, not `{f}`"), format!("indeks harus `{t}`, bukan `{f}`")),
         };
         let (fk, tk) = (self.t.get(from), self.t.get(to));
+        let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_) | TyK::Bool);
+        let related = number(&fk) && number(&tk) || matches!(fk, TyK::NoneT | TyK::Optional(_));
         d = match (&fk, &tk) {
+            _ if !related && self.class_of_field(to).is_some() => {
+                let c = self.class_of_field(to).unwrap_or_default();
+                d.help(
+                    format!("a field of `{c}` has one type, which its first use fixed; write `class {c}[T]:` to use `{c}` with several types"),
+                    format!("atribut `{c}` hanya punya satu tipe, yang ditentukan pemakaian pertamanya; tulis `class {c}[T]:` agar `{c}` bisa dipakai dengan beberapa tipe"),
+                )
+            }
             (TyK::Optional(x), _) if self.t.shallow(*x) == self.t.shallow(to) => d.help(
                 "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
                 "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
@@ -364,6 +373,16 @@ impl<'a> Checker<'a> {
             _ => d,
         };
         self.diag(d);
+    }
+
+    /// The class whose method is checked, if `t` is (part of) the inferred type of one of its fields.
+    fn class_of_field(&self, t: Ty) -> Option<String> {
+        let root = self.t.root(t)?;
+        let me = self.insts[self.cxr().inst.ix()].self_ty?;
+        let TyK::Nom(d, args) = self.t.kind_ref(me) else { return None };
+        let fields = self.noms[d.0 as usize].iter().flat_map(|n| &n.fields);
+        let found = args.is_empty() && fields.into_iter().any(|f| self.t.mentions(f.1, root));
+        found.then(|| self.d.ty(*d).name.to_string())
     }
 
     /// Lossless conversion between int kinds.

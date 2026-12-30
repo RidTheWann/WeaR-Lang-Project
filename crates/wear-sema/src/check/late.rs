@@ -42,7 +42,7 @@ impl Open {
 /// What an earlier round found out about a site or a variable.
 #[derive(Clone)]
 pub struct Learned {
-    known: Known,
+    pub(super) known: Known,
     /// Trace of the instances that own the literals in it.
     owners: Vec<(u32, u64)>,
 }
@@ -108,6 +108,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn open_at(&mut self, site: Site) -> Ty {
+        let from = self.t.vars.len() as u32;
         let t = match self.hints.get(&site) {
             Some(k) => {
                 let k = k.clone();
@@ -115,7 +116,7 @@ impl<'a> Checker<'a> {
             }
             None => self.t.fresh(),
         };
-        self.sites.push((site, t));
+        self.sites.push((site, t, from..self.t.vars.len() as u32));
         t
     }
 
@@ -234,7 +235,7 @@ impl<'a> Checker<'a> {
         // One site may be checked more than once; two different answers are none.
         let mut found: HashMap<Site, Option<Learned>> = HashMap::new();
         for i in s.sites..self.sites.len() {
-            let (site, ty) = self.sites[i];
+            let (site, ty, _) = self.sites[i];
             let Some(k) = self.learned(ty) else { continue };
             let same = match found.get(&site) {
                 None => true,
@@ -284,7 +285,7 @@ impl<'a> Checker<'a> {
         for (v, k) in &r.early {
             // When the caller is checked again too, it can start with this type.
             for i in 0..s.sites {
-                let (site, ty) = self.sites[i];
+                let (site, ty, _) = self.sites[i];
                 if self.t.open_var(ty) == Some(*v) && self.hints.get(&site).is_none_or(|old| self.is_better(k, old)) {
                     self.hints.insert(site, k.clone());
                 }
