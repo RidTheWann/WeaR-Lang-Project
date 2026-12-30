@@ -214,7 +214,17 @@ impl<'a> Checker<'a> {
                     let (x, y) = self.list_operands(a, b);
                     return self.binary(*op, x, y, span);
                 }
+                if let (ast::BinOp::Mod, ExprKind::Str(s)) = (op, &a.kind) {
+                    return self.percent(s, b, a.span, span);
+                }
                 let x = self.value(a, hint);
+                if *op == ast::BinOp::Mod && self.t.get(x.ty) == TyK::Str {
+                    if let TK::Str(s) = &x.kind {
+                        return self.percent(&s.clone(), b, a.span, span);
+                    }
+                    self.value(b, None);
+                    return self.unknown_format("`%`", a.span);
+                }
                 let y = self.value(b, hint);
                 self.binary(*op, x, y, span)
             }
@@ -1082,6 +1092,11 @@ impl<'a> Checker<'a> {
                         }
                         None => out.push(self.to_str(x)),
                     }
+                }
+                FPart::Computed { expr, spec } => {
+                    let x = self.value(expr, None);
+                    let spec = self.value(spec, None);
+                    out.push(self.prelude_call("__format", vec![x, spec], expr.span));
                 }
             }
         }

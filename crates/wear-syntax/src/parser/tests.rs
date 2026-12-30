@@ -16,6 +16,7 @@ fn e(x: &Expr) -> String {
                     FPart::Lit(s) => format!("{s:?}"),
                     FPart::Expr { expr, spec: None } => e(expr),
                     FPart::Expr { expr, spec: Some(s) } => format!("{}:{s}", e(expr)),
+                    FPart::Computed { expr, spec } => format!("{}:{}", e(expr), e(spec)),
                 })
                 .collect();
             format!("(f {})", parts.join(" "))

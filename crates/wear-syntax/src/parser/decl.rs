@@ -12,6 +12,21 @@ impl Parser<'_> {
         // Behind `*` or `*args`.
         let mut named = false;
         while self.pair(b.0) != Some(self.pos) {
+            if self.at(Op::StarStar) && self.nested && self.ahead(1).name().is_some() {
+                self.mark(self.pos, mark::UNARY);
+                self.bump();
+                let name = self.decl_name("a parameter", "parameter")?;
+                self.kwargs.push(name);
+                if self.at(Op::Colon) {
+                    self.bump();
+                    self.ty()?;
+                }
+                self.more(b.0);
+                if self.pair(b.0) != Some(self.pos) {
+                    return self.expected("the end of the parameters", "akhir daftar parameter");
+                }
+                break;
+            }
             if self.at(Op::StarStar) {
                 let name = self.ahead(1).word().map_or("kwargs".to_string(), |w| w.to_string());
                 self.error(
@@ -193,6 +208,8 @@ impl Parser<'_> {
         let place = self.place();
         self.scopes.insert(def, *self.scope.last().unwrap_or(&MODULE_SCOPE));
         self.scope.push(def);
+        self.nested = self.in_func;
+        let outer = self.kwargs.len();
         self.in_func = true;
         self.in_loop = false;
         self.in_handler = false;
@@ -208,6 +225,7 @@ impl Parser<'_> {
             self.help("write `def f(x): return x + 1`", "tulis `fungsi f(x): kembalikan x + 1`");
             self.sync(self.pos);
             self.restore(place);
+            self.kwargs.truncate(outer);
             return Err(Reported);
         }
         let failed = header.is_err() && !self.at(Op::Colon) && !self.at(Op::LBrace);
@@ -215,6 +233,7 @@ impl Parser<'_> {
         let nl = self.nl;
         self.restore(place);
         self.nl = nl;
+        let kwargs = self.kwargs.drain(outer..).next();
         let (name, generics, mut params, ret) = header?;
         let mut body = body?;
         let mut cls = None;
@@ -246,7 +265,7 @@ impl Parser<'_> {
                 self.error(g.span, "an exported function cannot be generic", "fungsi yang diekspor tidak boleh generik");
             }
         }
-        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, doc, span: self.span_from(at) })
+        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, kwargs, doc, span: self.span_from(at) })
     }
 
     /// Reports a `*` parameter where the number of arguments must be fixed.

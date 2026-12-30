@@ -155,6 +155,9 @@ pub struct FuncDef {
     pub decorators: Vec<Decorator>,
     /// Name of the class parameter of a `@classmethod`; it is not among `params`.
     pub cls: Option<Ident>,
+    /// `**kwargs` of a function inside another one, as decorators written for Python have it. No
+    /// call can pass names to a function value, so it is always empty and not among `params`.
+    pub kwargs: Option<Ident>,
     pub doc: Option<String>,
     pub span: Span,
 }
@@ -347,8 +350,10 @@ pub enum LambdaBody {
 #[derive(Clone, Debug)]
 pub enum FPart {
     Lit(Rc<str>),
-    /// `{expr:spec}`; `spec` is the raw text after `:`, without nested fields.
+    /// `{expr:spec}`; `spec` is the raw text after `:`.
     Expr { expr: Expr, spec: Option<Rc<str>> },
+    /// `{expr:>{width}}`: a format with fields of its own, given as an `FString`.
+    Computed { expr: Expr, spec: Expr },
 }
 
 #[derive(Clone, Debug)]

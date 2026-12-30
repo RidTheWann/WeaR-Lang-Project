@@ -199,7 +199,16 @@ pub enum Tok {
 pub enum FTok {
     Lit(Rc<str>),
     /// Tokens of `{expr}` without the braces, ended by `Eof`.
-    Expr { tokens: Vec<Token>, spec: Option<Rc<str>> },
+    Expr { tokens: Vec<Token>, spec: Spec },
+}
+
+/// What follows the `:` of an f-string value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Spec {
+    None,
+    Text(Rc<str>),
+    /// `{x:>{width}}`
+    Parts(Vec<FTok>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

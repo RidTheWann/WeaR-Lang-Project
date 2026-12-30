@@ -1,7 +1,7 @@
 //! Expressions.
 
 use super::*;
-use crate::token::FTok;
+use crate::token::{FTok, Spec};
 
 /// Binding strength of the binary operators.
 mod level {
@@ -52,6 +52,13 @@ impl Parser<'_> {
         if self.pos > 0 && self.toks[self.pos - 1].is(Op::Bang) {
             if let Some(w @ ("r" | "s" | "a")) = self.tok().word().map(|w| &**w) {
                 let call = if w == "s" { "str" } else { "repr" };
+                if let (ExprKind::Unwrap(x), true, true) = (&e.kind, w != "a", self.ahead(1).is_eof()) {
+                    // `{x!r}` is `{repr(x)}`.
+                    let callee = Box::new(Expr { kind: ExprKind::Name(call.into()), span: self.span() });
+                    let args = vec![Arg { name: None, value: (**x).clone() }];
+                    self.bump();
+                    return Ok(Expr { kind: ExprKind::Call { callee, args }, span: e.span });
+                }
                 let span = self.span_of(self.pos - 1).to(self.span());
                 self.error(
                     span,
@@ -500,6 +507,16 @@ impl Parser<'_> {
         let mut args: Vec<Arg> = vec![];
         while self.pair(b.0) != Some(self.pos) {
             let at = self.pos;
+            if self.at(Op::StarStar) && self.ahead(1).word().is_some_and(|w| self.kwargs.iter().any(|k| k.name == *w)) {
+                // Always empty: see `FuncDef::kwargs`.
+                self.mark(self.pos, mark::UNARY);
+                self.bump();
+                self.bump();
+                if !self.more(b.0) {
+                    break;
+                }
+                continue;
+            }
             if self.at(Op::StarStar) {
                 self.error(self.span(), "arguments cannot be unpacked from a dict", "argumen tidak bisa dibongkar dari dict");
                 self.help(
@@ -966,10 +983,7 @@ impl Parser<'_> {
                     for piece in pieces.iter() {
                         match piece {
                             FTok::Lit(s) => add(&mut parts, s),
-                            FTok::Expr { tokens, spec } => {
-                                let expr = self.embedded(tokens.clone());
-                                parts.push(FPart::Expr { expr, spec: spec.clone() });
-                            }
+                            FTok::Expr { tokens, spec } => parts.push(self.formatted(tokens, spec)),
                         }
                     }
                 }
@@ -988,6 +1002,24 @@ impl Parser<'_> {
         }
     }
 
+    /// `{expr:spec}` of an f-string.
+    fn formatted(&mut self, tokens: &[Token], spec: &Spec) -> FPart {
+        let expr = self.embedded(tokens.to_vec());
+        let spec = match spec {
+            Spec::None => None,
+            Spec::Text(s) => Some(s.clone()),
+            Spec::Parts(pieces) => {
+                let parts = pieces.iter().map(|p| match p {
+                    FTok::Lit(s) => FPart::Lit(s.clone()),
+                    FTok::Expr { tokens, spec } => self.formatted(tokens, spec),
+                });
+                let spec = Expr { kind: ExprKind::FString(parts.collect()), span: expr.span };
+                return FPart::Computed { expr, spec };
+            }
+        };
+        FPart::Expr { expr, spec }
+    }
+
     /// Parses the tokens of `{...}` in an f-string. Errors stay inside.
     fn embedded(&mut self, tokens: Vec<Token>) -> Expr {
         let at = Span { file: self.file, lo: tokens[0].lo, hi: tokens[0].hi };
@@ -1003,6 +1035,7 @@ impl Parser<'_> {
     /// Runs `f` on tokens that stand inside another token. Newlines do not matter there.
     pub(super) fn with_tokens<T>(&mut self, mut tokens: Vec<Token>, f: impl FnOnce(&mut Self) -> P<T>) -> P<T> {
         let pairs = match_brackets(&mut tokens, self.file, &mut self.diags);
+        func_names(&mut tokens, &pairs);
         let toks = std::mem::replace(&mut self.toks, tokens);
         let pairs = std::mem::replace(&mut self.pairs, pairs);
         let pos = std::mem::replace(&mut self.pos, 0);

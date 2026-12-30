@@ -9,6 +9,7 @@
 mod calls;
 mod classes;
 mod exprs;
+mod format;
 mod infer;
 mod iter;
 mod lambdas;
