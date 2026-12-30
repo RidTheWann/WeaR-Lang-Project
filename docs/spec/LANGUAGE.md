@@ -412,10 +412,13 @@ The names below need no import; importing them as in Python is fine.
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
   object, `raise` alone passes the caught error on. `raise A from b` is accepted; the cause is not kept.
-* `Exception` is another name of `Error`; `OSError` and `FileNotFoundError` are other names of `IOError`.
-* Built-in subclasses: `ValueError LookupError KeyError(LookupError) IndexError(LookupError) IOError PermissionError(IOError) TimeoutError(IOError) TypeError
+* `Exception` is another name of `Error`, `IOError` of `OSError`.
+* Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
-  NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `IOError`, and `next(it)` raises `StopIteration`.
+  NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
+* The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
+  (0 and `""` when there are none; `errno` has the numbers of Linux everywhere, see the module `errno`). Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
+  PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
   assert, integer overflow in debug builds. They print `panic: text` and `  at file.wr:12`, exit with status 101 and cannot be caught.
@@ -460,7 +463,9 @@ implementation for is a compile error at the call.
 | `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
 | `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
-| `os` `os.path` `sys` `time` `datetime` | files and folders, `argv`, `exit`, clocks, dates |
+| `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
+| `sys` `platform` `errno` `subprocess` | the process, the system, other programs, see 8.5 |
+| `time` `datetime` | clocks, dates |
 | `testing` `typing` | assertions and test suites; names that Python programs import, without effect |
 | `http` | a small HTTP server (native, js) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
@@ -482,6 +487,34 @@ print(json.dumps(person))
 
 In a module that imports `json` (or `Json` from it), the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
 is an error.
+
+### 8.4 Files and folders
+
+These modules work on every target; on JavaScript and WebAssembly through Node. A browser has no files: there every function that needs them raises
+`OSError: [Errno 95] Not supported here, this needs a native program or Node`, while `exists`, `is_file` and the like say false. Everything that only works with the text of a path works
+in a browser too. Every function takes a `str` or a `Path`, results have `/` between the names, also on Windows, and `listdir`, `glob`, `iterdir` and `walk` give sorted names.
+
+* **`pathlib`**: `PurePath` and `Path` with `/`, `name stem suffix suffixes parent parents parts anchor`, `joinpath with_name with_stem with_suffix relative_to is_relative_to match full_match as_uri`;
+  `Path` also has `exists is_file is_dir is_symlink stat samefile absolute resolve expanduser cwd home`, `open read_text write_text read_bytes write_bytes`,
+  `touch mkdir rmdir unlink rename replace chmod symlink_to readlink`, `iterdir glob rglob walk`. `repr` says `PosixPath('a')`, as in Python.
+* **`os`**: `listdir scandir walk mkdir makedirs rmdir removedirs remove rename replace stat access chmod utime symlink readlink getcwd chdir`, `environ getenv putenv`, `system getpid cpu_count`.
+  WeaR's own `read write append args env` are there as well. The result of `stat` has the fields, without an index.
+* **`os.path`**: `join split splitext basename dirname normpath abspath realpath relpath commonprefix commonpath expanduser expandvars isabs`, `exists isfile isdir islink getsize getmtime samefile`,
+  and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`.
+* **`shutil`**: `copy copy2 copyfile copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
+* **`glob`** and **`fnmatch`**: `glob(pattern, root_dir, recursive, include_hidden)`, `iglob`, `escape`; `fnmatch fnmatchcase filter`. `fnmatch.translate` does not exist.
+* **`tempfile`**: `TemporaryDirectory` and `NamedTemporaryFile` for `with`, `mkdtemp gettempdir`. `NamedTemporaryFile()` is a file of text unless its mode has a `b`; Python's default is `"w+b"`.
+
+### 8.5 The process and other programs
+
+* **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read readline readlines`, `for line in sys.stdin`; `\r\n` is read as `\n`),
+  `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `exit` ends the program at once: no `finally` block runs and
+  nothing can catch it. `raise SystemExit(status)` is an ordinary error, which `except Exception` catches too; when nobody catches it the program ends with that status.
+* **`platform`**: `system machine node release version python_version`. **`errno`**: the constants.
+* **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list of arguments goes to the program as it is; a line for the
+  shell needs `shell=True`. `run` takes `input capture_output check cwd env timeout stdin stdout stderr` with `PIPE`, `DEVNULL`, `STDOUT` or an open file.
+  Differences from Python: output is always text, `text=True` changes nothing; `stdout` is `""`, not `None`, when it was not captured; there is no `Popen`. On Windows a program that is a
+  `.bat` file needs `shell=True`. In a browser `run` raises `OSError`.
 
 ## 9. Built-in functions and methods
 
@@ -508,8 +541,13 @@ Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python
 
 Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d x X b o c f e g % s`, as in Python.
 
-**Files**: `open(path, mode="r")` with mode `r`, `w`, `a` or `x` gives a `File`: `read() readline() readlines() write(text) writelines(lines) flush() close()`, `for line in f`.
-Files are UTF-8 text. A file that is never closed is closed with its last reference, and by `exit`.
+**Files**: `open(path, mode="r", encoding="utf-8", errors="strict", newline=None)` with mode `r`, `w`, `a` or `x`, each also with `+`, gives a `File`: `read(size) readline() readlines()
+write(text) writelines(lines) seek(pos) tell() truncate() flush() close()`, `for line in f`, and the fields `name mode closed encoding`. Encodings are `utf-8`, `utf-8-sig`, `ascii` and `latin-1`, `errors` is
+`strict`, `ignore` or `replace`. Text that cannot be decoded raises `UnicodeDecodeError`. `\r\n` is read as `\n`; `\n` is written as it is, also on Windows, unless `newline="\r\n"`.
+With a `b` in the mode (`"rb"`, `"wb"`, ...) the result is a `BinaryFile`, which reads and writes `list[u8]`. The type of the file depends on the `b`, so the mode must then be written out in the call.
+Reading loads the whole file when it is opened. A file that is never closed is closed with its last reference, and by `exit`; on JavaScript `write` goes to the disk at once.
+
+`print(..., sep=" ", end="\n", file=f, flush=False)`: `file` is `sys.stderr`, an open file or anything with a method `write(text)`.
 
 v1 names: `cetak panjang sama char_at baca_file tulis_file is_quote is_newline quote_char newline_char`.
 Indonesian aliases: `masukan`=`input`, `teks`=`str`, `bulat`=`int`, `desimal`=`float`, `rentang`=`range`, `mutlak`=`abs`, `jumlah`=`sum`, `terkecil`=`min`, `terbesar`=`max`, `urutkan`=`sorted`, `bulatkan`=`round`, `keluar`=`exit`.
