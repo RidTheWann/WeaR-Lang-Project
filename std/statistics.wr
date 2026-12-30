@@ -6,9 +6,17 @@ def _need(xs, n: int, what: str):
     if len(xs) < n:
         raise ValueError(f"{what} needs at least {n} value" + ("s" if n > 1 else ""))
 
+# A generator can be walked through only once.
+def _all(xs):
+    if xs is list:
+        return xs
+    else:
+        return list(xs)
+
 def mean(xs) -> float:
-    _need(xs, 1, "mean")
-    return fsum(xs) / len(xs)
+    s = _all(xs)
+    _need(s, 1, "mean")
+    return fsum(s) / len(s)
 
 # A sum without the rounding errors of adding one by one (Neumaier).
 def fsum(xs) -> float:
@@ -25,18 +33,19 @@ def fsum(xs) -> float:
     return total + lost
 
 def median(xs) -> float:
-    _need(xs, 1, "median")
     s = sorted(xs)
+    _need(s, 1, "median")
     n = len(s)
     return float(s[n div 2]) if n % 2 == 1 else (s[n div 2 - 1] + s[n div 2]) / 2
 
 # The most frequent value; the first one of several.
 def mode(xs):
-    _need(xs, 1, "mode")
-    counts = {xs[0]: 0}
-    for x in xs:
+    s = _all(xs)
+    _need(s, 1, "mode")
+    counts = {s[0]: 0}
+    for x in s:
         counts[x] = counts.get(x, 0) + 1
-    var best = xs[0]
+    var best = s[0]
     for x, n in counts.items():
         if n > counts[best]:
             best = x
@@ -48,12 +57,14 @@ def _squares(xs) -> float:
 
 # Of a sample (divides by n - 1).
 def variance(xs) -> float:
-    _need(xs, 2, "variance")
-    return _squares(xs) / (len(xs) - 1)
+    s = _all(xs)
+    _need(s, 2, "variance")
+    return _squares(s) / (len(s) - 1)
 def stdev(xs) -> float: return math.sqrt(variance(xs))
 
 # Of a whole population (divides by n).
 def pvariance(xs) -> float:
-    _need(xs, 1, "pvariance")
-    return _squares(xs) / len(xs)
+    s = _all(xs)
+    _need(s, 1, "pvariance")
+    return _squares(s) / len(s)
 def pstdev(xs) -> float: return math.sqrt(pvariance(xs))

@@ -1,0 +1,73 @@
+# The variables of a generator go when Python releases them: at the end of their block, and all of
+# them when the generator itself goes
+class Noisy:
+    name: str
+    def __init__(self, name: str): self.name = name
+    def __del__(self): print("del", self.name)
+
+def watched():
+    for i in range(2):
+        a = Noisy(f"a{i}")
+        yield i
+        print("used", a.name)
+    b = Noisy("b")
+    yield 9
+    print("end", b.name)
+for i in watched(): print("got", i)
+print("--")
+for i in watched():
+    if i == 1: break
+print("-- broke")
+w = watched()
+next(w)
+w = watched()
+print("-- dropped")
+def gen_param(x: Noisy):
+    yield x.name
+    yield x.name + "2"
+print(list(gen_param(Noisy("param"))))
+def handing_on(name):
+    x = Noisy(name)
+    yield x
+    yield Noisy(name + "2")
+    print("on")
+for x in handing_on("h"): print("have", x.name)
+def nested():
+    outer = Noisy("outer")
+    for x in handing_on("n"):
+        yield x.name
+    print("nested end")
+for s in nested():
+    print(s)
+    if s == "n2": break
+g = nested()
+print(next(g))
+hold = [g]
+g = nested()
+print("first is held")
+hold.clear()
+print("first is gone")
+def cleanup():
+    try:
+        x = Noisy("in try")
+        yield 1
+        yield 2
+    finally:
+        print("finally")
+c = cleanup()
+print(next(c))
+c = cleanup()
+print("closed by assignment")
+kept = [cleanup(), cleanup()]
+print(next(kept[1]))
+kept.pop()
+print("popped")
+def failing():
+    try:
+        yield 1
+    finally:
+        raise ValueError("late")
+f = failing()
+print(next(f))
+f = failing()
+print("the error went to stderr")

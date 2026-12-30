@@ -495,6 +495,13 @@ impl<'a> Checker<'a> {
         }
         let f = self.pick_for(fs, &args);
         let decl = self.d.func(f);
+        // `list(x for x in xs)` is a list comprehension.
+        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "list" {
+            if let [CallArg { name: None, value: Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) }] = &args[..] {
+                let want = want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }));
+                return self.list_comp(elt, clauses, want, *span);
+            }
+        }
         // `max(a, b, c)` is `max(max(a, b), c)`.
         if decl.is_std && owner.is_none() && matches!(&**decl.name(), "min" | "max") {
             let named = args.iter().filter(|a| a.name.is_some()).cloned().collect::<Vec<_>>();
@@ -770,11 +777,18 @@ impl<'a> Checker<'a> {
             let r = self.lower_ret_in(te, module, &full);
             self.hint(r, w);
         }
+        // The functions of heapq change the list they are given; a copy would be of no use.
+        let collects = is_std && self.loaded.mods[module.0 as usize].name != "heapq";
         let mut order = vec![];
         let mut failed = false;
         for (i, a) in args.iter().enumerate() {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
-            let x = self.av(&a.value, types[p]);
+            let x = match a.value {
+                Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) if types[p].is_none() && self.takes_all(f, owner) => {
+                    self.list_comp(elt, clauses, None, *span)
+                }
+                _ => self.av(&a.value, types[p]),
+            };
             let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
             let x = match &params[p].default {
                 Some(d) => {
@@ -783,7 +797,10 @@ impl<'a> Checker<'a> {
                 None => x,
             };
             let x = match types[p] {
-                Some(t) => self.coerce(x, t, &why),
+                Some(t) => {
+                    let x = if collects { self.collected(x, t) } else { x };
+                    self.coerce(x, t, &why)
+                }
                 None => {
                     let x = self.require_value(x);
                     if self.t.get(x.ty) == TyK::Never {
@@ -851,6 +868,14 @@ impl<'a> Checker<'a> {
             b.env.push((cls.name.clone(), c));
         }
         let is_std = self.d.func(f).is_std;
+        if is_std && owner.is_none() && &**self.d.func(f).name() == "next" && !self.is_iterator(b.params[0]) {
+            let shown = self.show(b.params[0]);
+            self.diag(
+                Diag::error(span, format!("`{shown}` is not an iterator"), format!("`{shown}` bukan iterator"))
+                    .help("make one and keep it: `it = iter(xs)`, then `next(it)`", "buat dulu dan simpan: `it = iter(xs)`, lalu `next(it)`"),
+            );
+            return TExpr::error(span);
+        }
         let mut class = None;
         if let (Some(o), Some(r)) = (owner, recv) {
             let mut r = r;
@@ -897,7 +922,7 @@ impl<'a> Checker<'a> {
         let d = depth + 1;
         match self.t.kind_ref(t) {
             TyK::Func(..) | TyK::Nom(..) => true,
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.may_run_code(*a, d),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.may_run_code(*a, d),
             TyK::Dict(a, b) => self.may_run_code(*a, d) || self.may_run_code(*b, d),
             TyK::Tuple(ts) => ts.iter().any(|t| self.may_run_code(*t, d)),
             _ => false,

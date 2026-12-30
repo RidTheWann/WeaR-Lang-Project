@@ -34,7 +34,7 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             k.iter().for_each(&mut *f);
             f(v);
         }),
-        ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } => {
+        ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } | ExprKind::GenExp { elt, clauses } => {
             clause_children(clauses, f);
             f(elt);
         }
@@ -139,7 +139,7 @@ pub fn child_blocks(s: &Stmt) -> Vec<&Block> {
 /// Expressions that belong directly to a statement.
 pub fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
     match &s.kind {
-        StmtKind::Expr(e) | StmtKind::Del(e) => vec![e],
+        StmtKind::Expr(e) | StmtKind::Del(e) | StmtKind::YieldFrom(e) => vec![e],
         StmtKind::Decl { target, value, .. } => {
             let mut v = vec![target];
             v.extend(value);
@@ -153,7 +153,7 @@ pub fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
         StmtKind::Match { subject, arms } => {
             std::iter::once(subject).chain(arms.iter().filter_map(|a| a.guard.as_ref())).collect()
         }
-        StmtKind::Return(e) => e.iter().collect(),
+        StmtKind::Return(e) | StmtKind::Yield(e) => e.iter().collect(),
         StmtKind::Raise(e, cause) => e.iter().chain(cause.iter()).collect(),
         StmtKind::Assert { cond, msg } => std::iter::once(cond).chain(msg.iter()).collect(),
         _ => vec![],
@@ -167,22 +167,65 @@ pub fn returns_value(b: &Block) -> bool {
     })
 }
 
+/// `yield` occurs in the body (nested functions excluded): the function is a generator.
+pub fn yields(b: &Block) -> bool {
+    first_yield(b).is_some()
+}
+
+pub fn first_yield(b: &Block) -> Option<Span> {
+    b.iter().find_map(|s| match s.kind {
+        StmtKind::Yield(_) | StmtKind::YieldFrom(_) => Some(s.span),
+        _ => child_blocks(s).into_iter().find_map(first_yield),
+    })
+}
+
+/// The body can end an iteration the way Python does: with `raise StopIteration`, or with a `next`
+/// that raises it.
+pub fn stops(b: &Block) -> bool {
+    fn expr(e: &Expr) -> bool {
+        let mut found = match &e.kind {
+            ExprKind::Name(n) => &**n == "StopIteration",
+            ExprKind::Call { callee, args } => args.len() == 1 && matches!(&callee.kind, ExprKind::Name(n) if &**n == "next"),
+            _ => false,
+        };
+        each_child(e, &mut |x| found |= expr(x));
+        found
+    }
+    b.iter().any(|s| stmt_exprs(s).into_iter().any(expr) || child_blocks(s).into_iter().any(stops))
+}
+
 /// `return none` occurs next to other `return <value>`: the result is optional.
 pub fn returns_none(b: &Block) -> bool {
-    fn count(b: &Block, n: &mut (u32, u32)) {
+    mixed_none(b, &|s| match s {
+        StmtKind::Return(Some(e)) => Some(matches!(e.kind, ExprKind::None)),
+        _ => None,
+    })
+}
+
+/// The same for the elements of a generator.
+pub fn yields_none(b: &Block) -> bool {
+    mixed_none(b, &|s| match s {
+        StmtKind::Yield(Some(e)) => Some(matches!(e.kind, ExprKind::None)),
+        StmtKind::Yield(None) => Some(true),
+        StmtKind::YieldFrom(_) => Some(false),
+        _ => None,
+    })
+}
+
+/// `is_none` finds both statements with `none` and statements with something else.
+fn mixed_none(b: &Block, is_none: &dyn Fn(&StmtKind) -> Option<bool>) -> bool {
+    fn count(b: &Block, is_none: &dyn Fn(&StmtKind) -> Option<bool>, n: &mut (u32, u32)) {
         for s in b {
-            if let StmtKind::Return(Some(e)) = &s.kind {
-                if matches!(e.kind, ExprKind::None) {
-                    n.0 += 1
-                } else {
-                    n.1 += 1
-                }
+            match is_none(&s.kind) {
+                Some(true) => n.0 += 1,
+                Some(false) => n.1 += 1,
+                None => {}
             }
-            child_blocks(s).into_iter().for_each(|b| count(b, n));
+            child_blocks(s).into_iter().for_each(|b| count(b, is_none, n));
         }
     }
     let mut n = (0, 0);
-    count(b, &mut n);
+    count(b, is_none, &mut n);
     n.0 > 0 && n.1 > 0
 }
 
@@ -473,6 +516,13 @@ pub fn free_in_lambda(params: &[Param], body: &LambdaBody) -> HashSet<Name> {
     w.free
 }
 
+/// The same for a comprehension.
+pub fn free_in_comp(elt: &Expr, clauses: &[CompClause]) -> HashSet<Name> {
+    let mut w = Free::default();
+    w.clauses(clauses, &[elt]);
+    w.free
+}
+
 /// Names in a function body that nothing inside it defines, with the place of the first use.
 pub fn unbound_names(params: &[Param], body: &Block) -> Vec<(Name, Span)> {
     let mut w = Free { own_plain: true, ..Free::default() };
@@ -585,6 +635,21 @@ impl Free {
         }
     }
 
+    fn clauses(&mut self, clauses: &[CompClause], parts: &[&Expr]) {
+        self.scopes.push(HashSet::new());
+        for c in clauses {
+            match c {
+                CompClause::For { target, iter } => {
+                    self.expr(iter);
+                    self.declare(target);
+                }
+                CompClause::If(c) => self.expr(c),
+            }
+        }
+        parts.iter().for_each(|p| self.expr(p));
+        self.scopes.pop();
+    }
+
     fn declare(&mut self, target: &Expr) {
         let mut names = vec![];
         target_names(target, &mut names);
@@ -606,26 +671,15 @@ impl Free {
             }
             ExprKind::ListComp { clauses, .. }
             | ExprKind::SetComp { clauses, .. }
+            | ExprKind::GenExp { clauses, .. }
             | ExprKind::DictComp { clauses, .. } => {
-                self.scopes.push(HashSet::new());
-                for c in clauses {
-                    match c {
-                        CompClause::For { target, iter } => {
-                            self.expr(iter);
-                            self.declare(target);
-                        }
-                        CompClause::If(c) => self.expr(c),
-                    }
-                }
                 match &e.kind {
-                    ExprKind::ListComp { elt, .. } | ExprKind::SetComp { elt, .. } => self.expr(elt),
-                    ExprKind::DictComp { key, value, .. } => {
-                        self.expr(key);
-                        self.expr(value);
+                    ExprKind::DictComp { key, value, .. } => self.clauses(clauses, &[key, value]),
+                    ExprKind::ListComp { elt, .. } | ExprKind::SetComp { elt, .. } | ExprKind::GenExp { elt, .. } => {
+                        self.clauses(clauses, &[elt])
                     }
                     _ => {}
                 }
-                self.scopes.pop();
             }
             _ => {
                 let mut kids = vec![];

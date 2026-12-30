@@ -1,52 +1,143 @@
-# Combinations of elements, as in Python. The results are lists; pass a limit to the endless ones.
+# Combinations of elements, as in Python. What can be endless or stop early is a generator; `list(...)`
+# collects its elements. `product`, `permutations` and `combinations` give lists, and their elements
+# are lists too.
 
-def chain(a, b): return list(a) + list(b)
-def chain(a, b, c): return list(a) + list(b) + list(c)
-def chain(*parts): return [x for part in parts for x in part]
+def chain(a, b):
+    yield from a
+    yield from b
 
-# [[1], [2, 3]] -> [1, 2, 3]
-def flatten[T](lists: list[list[T]]) -> list[T]:
-    return [x for xs in lists for x in xs]
+def chain(a, b, c):
+    yield from a
+    yield from b
+    yield from c
+
+def chain(a, b, c, d):
+    yield from a
+    yield from b
+    yield from c
+    yield from d
+
+def chain(*parts):
+    for xs in parts:
+        yield from xs
+
+# [[1], [2, 3]] -> 1, 2, 3: `chain.from_iterable` of Python
+def flatten(lists):
+    for xs in lists:
+        yield from xs
+
+def repeat(x):
+    while true:
+        yield x
 
 def repeat[T](x: T, times: int) -> list[T]: return [x] * times
 
-def count(start: int = 0, step: int = 1, limit: int = 0) -> list[int]:
-    return [start + i * step for i in range(limit)]
+def count(start = 0, step = 1):
+    var n = start
+    while true:
+        yield n
+        n += step
 
-def cycle(xs, limit: int):
-    items = list(xs)
-    return [items[i % len(items)] for i in range(limit if len(items) > 0 else 0)]
+def cycle(xs):
+    items = []
+    for x in xs:
+        items.append(x)
+        yield x
+    while len(items) > 0:
+        yield from items
 
-def islice(xs, stop: int): return list(xs)[:stop]
-def islice(xs, start: int, stop: int): return list(xs)[start:stop]
-def islice(xs, start: int, stop: int, step: int): return list(xs)[start:stop:step]
+def islice(xs, stop: int):
+    if stop > 0:
+        var left = stop
+        for x in xs:
+            yield x
+            left -= 1
+            # The next element must not even be asked for.
+            if left == 0:
+                break
+
+def islice(xs, start: int, stop: int?): return islice(xs, start, stop, 1)
+
+def islice(xs, start: int, stop: int?, step: int):
+    if start < 0 or step < 1 or (stop ?? 0) < 0:
+        raise ValueError("islice() needs a start and a stop from 0 and a step from 1")
+    if stop is none or start < stop:
+        var i = -1
+        var next = start
+        for x in xs:
+            i += 1
+            if i == next:
+                yield x
+                next += step
+            if stop is not none and i + 1 >= stop:
+                break
 
 def takewhile(test, xs):
-    items = list(xs)
-    var n = 0
-    while n < len(items) and test(items[n]):
-        n += 1
-    return items[:n]
+    for x in xs:
+        if not test(x):
+            break
+        yield x
 
 def dropwhile(test, xs):
-    items = list(xs)
-    var n = 0
-    while n < len(items) and test(items[n]):
-        n += 1
-    return items[n:]
+    var dropping = true
+    for x in xs:
+        if dropping and test(x):
+            continue
+        dropping = false
+        yield x
+
+def filterfalse(test, xs):
+    for x in xs:
+        if not test(x):
+            yield x
+
+def compress(xs, selectors):
+    for x, s in zip(xs, selectors):
+        if s:
+            yield x
 
 def _add(a, b): return a + b
 
 def accumulate(xs, f = _add):
-    items = list(xs)
-    out = items[:0]
-    for i, x in enumerate(items):
-        out.append(x if i == 0 else f(out[i - 1], x))
-    return out
+    rest = iter(xs)
+    for first in rest:
+        var total = first
+        yield total
+        for x in rest:
+            total = f(total, x)
+            yield total
+
+def accumulate(xs, f, initial):
+    var total = initial
+    yield total
+    for x in xs:
+        total = f(total, x)
+        yield total
 
 def pairwise(xs):
-    items = list(xs)
-    return [(items[i], items[i + 1]) for i in range(len(items) - 1)]
+    rest = iter(xs)
+    for first in rest:
+        var last = first
+        for x in rest:
+            yield (last, x)
+            last = x
+
+def _same(x): return x
+
+# Neighbouring elements with the same key, as pairs (key, [elements])
+def groupby(xs, key = _same):
+    rest = iter(xs)
+    for first in rest:
+        var last = key(first)
+        var group = [first]
+        for x in rest:
+            k = key(x)
+            if k != last:
+                yield (last, group)
+                last = k
+                group = []
+            group.append(x)
+        yield (last, group)
 
 def product(a, b): return [(x, y) for x in list(a) for y in list(b)]
 def product(a, b, c): return [(x, y, z) for x in list(a) for y in list(b) for z in list(c)]

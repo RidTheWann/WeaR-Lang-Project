@@ -46,6 +46,17 @@ extend list[T]:
 * Built-in functions such as `min`, `max`, `sum`, `sorted`, `map`, `any`, `round`, `divmod`, `read_file` and all v1/Indonesian aliases are prelude functions.
   Aliases use `alias name = existing`, a std-only declaration that also works for functions sema handles itself (`alias cetak = print`, `alias teks = str`).
 
+## Generators
+
+* The class `iter[T]` is the type of every generator. Sema finds it by name; its first field `__state` belongs to the compiler
+  (`crates/wear-sema/src/generators.rs`): 0 at the start, n while the function waits at its n-th `yield`, -1 while it runs and after the end, and -1 - n
+  asks it to leave from there and run its `finally` blocks. For every generator function there is a hidden class derived from `iter[T]`.
+* `for` over an `iter[T]` runs the step function of the object, not `__next__`. It returns `T?`, or an optional one-element tuple if `T` is itself optional, so
+  that a yielded none differs from the end. `__next__` cannot tell the two apart; use `for` in the library.
+* Names used by sema: `__first(xs, n)` (unpacking of things without an index), `__found_in(xs, x)` (`in` without `__contains__`), `iter`, `next`, `StopIteration`.
+* A parameter of a library function written `list[T]` or `set[T]` also accepts any other iterable: sema collects it first.
+* `x is iter` is a static type test like `x is list`. `map`, `filter`, `enumerate` and `zip` use it to choose between a generator and a list.
+
 ## Std-only language extensions
 
 * **Overloading by argument count**: several prelude functions/methods may share a name if their accepted argument counts do not overlap. `min`/`max` with more than two

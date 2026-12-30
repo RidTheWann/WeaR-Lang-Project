@@ -267,7 +267,9 @@ fn ranges_are_counted_loops() {
     has("n = 5\nfor i in range(n, 0, -1): print(i)", &["for i in n..0 by -1"]);
     lacks("t = 0\nfor i, x in enumerate([1, 2]): t += i * x\nprint(t)", &["enumerate", "(int, int)"]);
     lacks("t = 0\nfor a, b in zip([1, 2], [3, 4]): t += a * b\nprint(t)", &["zip", "(int, int)"]);
-    has("print(sum(x * x for x in range(9)))", &["for x in 0..9 by 1"]);
+    // A generator that never leaves the function: neither a list nor an object.
+    has("print(sum(x * x for x in range(9)))", &["self.i < 9", "let it: generator generator = generator generator(0, 0)"]);
+    lacks("print(sum(x * x for x in range(9)))", &["list_push", "new generator"]);
 }
 
 #[test]

@@ -162,6 +162,11 @@ impl<'a> Checker<'a> {
                     });
                 }
                 let ret = match &f.ret {
+                    _ if scan::yields(&f.body) => {
+                        let env = &self.cxr().env;
+                        let (module, generics) = (env.module, env.generics.clone());
+                        self.generator_ret(f, module, &generics)
+                    }
                     Some(te) => {
                         let env = &self.cxr().env;
                         let (module, generics) = (env.module, env.generics.clone());
@@ -211,6 +216,8 @@ impl<'a> Checker<'a> {
             StmtKind::For { target, iter, body, orelse } => self.for_stmt(target, iter, body, orelse.as_ref(), span),
             StmtKind::Match { subject, arms } => self.match_stmt(subject, arms, span),
             StmtKind::Return(e) => self.return_stmt(e.as_ref(), span),
+            StmtKind::Yield(e) => self.yield_stmt(e.as_ref(), span),
+            StmtKind::YieldFrom(e) => self.yield_from(e, span),
             StmtKind::Break | StmtKind::Continue => {
                 let is_break = matches!(s.kind, StmtKind::Break);
                 if !is_break {
@@ -1144,6 +1151,8 @@ impl<'a> Checker<'a> {
                     self.forget_items(root);
                 }
                 let ty = self.concrete(read.ty);
+                // `xs += generator()`
+                let y = if matches!((op, self.t.get(ty)), (ast::BinOp::Add, TyK::List(_))) { self.collected(y, ty) } else { y };
                 let plain = std::mem::discriminant(&read.kind) == std::mem::discriminant(&place.kind);
                 // The old value in the calculation: the variable itself, or a stand-in that is
                 // filled in only when the change cannot be made in place.
@@ -1294,13 +1303,7 @@ impl<'a> Checker<'a> {
             self.err(span, "`return` works only inside functions", "`return` hanya bisa dipakai di dalam fungsi");
             return vec![];
         }
-        let name = match self.cxr().env.frames.last().and_then(|f| f.lambda) {
-            Some(l) => self.lambdas[l.ix()].name.clone(),
-            None => match &self.insts[self.cxr().inst.ix()].kind {
-                InstKind::Fn(f) => self.d.func(*f).name().to_string(),
-                _ => String::new(),
-            },
-        };
+        let name = self.function_name();
         if own && self.cxr().init.is_some() {
             if let Some(e) = e {
                 self.expr(e, None);
@@ -1312,6 +1315,9 @@ impl<'a> Checker<'a> {
             return vec![st(TS::Return(value), span)];
         }
         let ret = self.frame().ret.clone();
+        if ret.gen.is_some() {
+            return self.generator_return(e, span);
+        }
         let rt = self.t.shallow(ret.ty);
         let done = |s: &mut Self| s.flow().dead = true;
         let Some(e) = e else {

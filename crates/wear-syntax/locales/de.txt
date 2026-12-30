@@ -5,6 +5,7 @@ native = Deutsch
 [keywords]
 def = funktion
 return = zurückgeben zurueckgeben gib_zurück gib_zurueck
+yield = liefern liefere
 if = wenn
 elif = sonst_wenn sonstwenn
 else = sonst

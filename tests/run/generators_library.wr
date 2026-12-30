@@ -1,0 +1,49 @@
+# Generators as arguments of the library; Python prints the same except for true, false and 2.0
+from collections import Counter, deque, defaultdict
+from functools import reduce
+import heapq
+import itertools
+import math
+import statistics
+
+def nums(n):
+    for i in range(n):
+        yield i * 7 % 5
+def words():
+    yield "b"
+    yield "a"
+    yield "b"
+
+print(sorted(Counter(words()).items()), Counter(w.upper() for w in words())["B"])
+d = deque(nums(4))
+d.append(9)
+print(list(d), list(deque(x + 1 for x in nums(3))))
+print(reduce(lambda a, b: a * 2 + b, nums(5)), reduce(lambda a, b: a + b, (x for x in nums(5)), 100))
+print(max(nums(5), key=lambda x: -x), min(nums(5), key=lambda x: -x), max(words()), min(w * 2 for w in words()))
+print(sorted(nums(5), reverse=True), sorted(words(), key=lambda w: w == "b"), list(reversed(list(nums(4)))))
+print(dict((w, len(w)) for w in words()), dict(zip(words(), nums(3))), set(nums(9)) == {0, 1, 2, 3, 4})
+print(sum(nums(5), 10), sum(x / 2 for x in nums(4)), statistics.mean(nums(5)), statistics.median(nums(4)), statistics.pvariance(nums(5)), statistics.mode(words()), math.prod(x + 1 for x in nums(4)))
+xs = [3]
+xs.extend(nums(3))
+xs += nums(2)
+print(xs, heapq.nlargest(2, nums(5)), "-".join(words()), "-".join(str(x) for x in nums(3)))
+groups = defaultdict(list)
+for w in words():
+    groups[w].append(len(groups))
+print(groups["a"], groups["b"])
+s = {1}
+s.update(nums(4))
+s |= set(nums(2))
+print(sorted(s), s.union(x + 10 for x in nums(1)) == {0, 1, 2, 4, 10})
+print([a + b for a, b in zip(words(), words())], [i for i, w in enumerate(words(), 1) if w == "b"])
+print(list(itertools.chain(words(), words())), len(list(itertools.permutations(nums(3), 2))), list(itertools.product(nums(2), words()))[:2])
+print(3 in nums(9), 9 in nums(9), 9 not in nums(9), "a" in words(), all(nums(3)), any(nums(3)))
+it = nums(100)
+print(list(itertools.islice(it, 3)), next(it), sum(itertools.islice(it, 2)))
+a, b, c = words()
+print(a, b, c)
+first, second = (x * x for x in range(2, 4))
+print(first, second)
+q = [1, 2, 3, 4]
+print(q, bool(q), str(q), list(filter(lambda x: x > 1, nums(5))), list(map(str, nums(3))))
+print(statistics.stdev(x + 1 for x in nums(5)), math.prod(nums(0)), math.prod(x / 2 + 1 for x in nums(3)))

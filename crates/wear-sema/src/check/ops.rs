@@ -743,6 +743,11 @@ impl<'a> Checker<'a> {
                     let r = self.coerce(r, BOOL, &Why::Value);
                     return block(st, r);
                 }
+                if ["__iter__", "__next__"].iter().any(|m| self.find_method(c.ty, m, Some(0)).is_some()) {
+                    let (st, x) = self.hoist(x, "x");
+                    let r = self.prelude_call("__found_in", vec![c, x], span);
+                    return block(st, r);
+                }
                 if matches!(k, TyK::Var(_)) {
                     self.unknown_type(&c);
                     return TExpr::error(span);

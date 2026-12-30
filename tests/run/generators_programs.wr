@@ -1,0 +1,113 @@
+# Generators the way Python programs use them; Python prints the same
+from typing import Iterator
+import os
+total = 0
+def counting(n):
+    global total
+    for i in range(n):
+        total += 1
+        yield i
+print(sum(counting(4)), total)
+def chunks(xs: list[int], n: int) -> Iterator[list[int]]:
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+print(list(chunks([1, 2, 3, 4, 5], 2)))
+def outer(limit):
+    seen = []
+    def inner(start):
+        for i in range(start, limit):
+            seen.append(i)
+            yield i * i
+    for x in inner(1):
+        yield x
+    yield len(seen)
+    k = 0
+    def count_up():
+        nonlocal k
+        while k < 3:
+            k += 1
+            yield k
+    yield from count_up()
+    yield k
+print(list(outer(4)))
+class Box:
+    def __init__(self, items):
+        self.items = items
+        self.reads = 0
+    @staticmethod
+    def upto(n):
+        for i in range(n):
+            yield i
+    def each(self, step=1, skip=0):
+        for x in self.items[skip::step]:
+            self.reads += 1
+            yield x
+    def both(self):
+        yield from self.each()
+        yield from self.each(step=2)
+b = Box([1, 2, 3])
+print(list(b.each(2)), list(b.each(skip=1)), list(b.both()), b.reads, list(Box.upto(2)))
+make = lambda n: (x * n for x in range(3))
+print(list(make(2)), list(make(3)))
+gens = [make(i) for i in range(3)]
+print([next(g) for g in gens], [next(g) for g in gens], [list(g) for g in gens])
+table = {"a": counting(2), "b": counting(3)}
+for k in table:
+    print(k, list(table[k]))
+def lines(path):
+    with open(path) as f:
+        for line in f:
+            yield line.rstrip("\n")
+with open("wear_generators_test.txt", "w") as f:
+    f.write("one\ntwo\nthree\n")
+for line in lines("wear_generators_test.txt"):
+    if line == "two":
+        break
+    print(line)
+print([len(l) for l in lines("wear_generators_test.txt")])
+os.remove("wear_generators_test.txt")
+def perms(xs):
+    if len(xs) <= 1:
+        yield xs
+        return
+    for i in range(len(xs)):
+        for rest in perms(xs[:i] + xs[i + 1:]):
+            yield [xs[i]] + rest
+print(len(list(perms([1, 2, 3, 4]))), next(perms([3, 1, 2])), max(perms([1, 3, 2])))
+def tokens(s):
+    i = 0
+    while i < len(s):
+        c = s[i]
+        if c == " ":
+            i += 1
+            continue
+        if c.isdigit():
+            j = i
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            yield ("num", s[i:j])
+            i = j
+        else:
+            yield ("op", c)
+            i += 1
+print(list(tokens("12 + 3*(45-6)")))
+for (kind, text), n in zip(tokens("1+2"), counting(9)):
+    print(kind, text, n, end="; ")
+print()
+def primes():
+    found: list[int] = []
+    n = 2
+    while True:
+        if all(n % p for p in found):
+            found.append(n)
+            yield n
+        n += 1
+def take(n, it):
+    for _, x in zip(range(n), it):
+        yield x
+print(list(take(10, primes())), sum(take(50, primes())))
+p = primes()
+for x in p:
+    if x > 10:
+        break
+print(next(p), next(p))
