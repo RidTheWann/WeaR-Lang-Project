@@ -572,6 +572,12 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return Err(e) };
         let span = e.span;
+        // In the library `__from_tuple__` tells a tuple from a list.
+        let of_tuple = match (self.t.get(e.ty), self.t.get(to)) {
+            (TyK::Tuple(_), TyK::Nom(d, _)) => self.d.ty(d).methods.get("__from_tuple__").and_then(|m| m.first().copied()),
+            _ => None,
+        };
+        let f = of_tuple.unwrap_or(f);
         let long = match self.t.get(to) {
             TyK::Nom(d, ts) if self.d.scopes[0].get("__Tuple").and_then(|e| e.ty) == Some(d) => ts.first().copied(),
             _ => None,
@@ -581,7 +587,7 @@ impl<'a> Checker<'a> {
             TyK::NoneT => TExpr::new(TK::None, self.t.optional(INT), span),
             TyK::Nom(..) if self.t.zonk(e.ty) == self.t.zonk(to) => return Err(e),
             // A tuple may mix types, generic code cannot walk through it: it becomes a list.
-            TyK::Tuple(ts) if self.d.func(f).params().first().is_some_and(|p| p.ty.is_none()) => {
+            TyK::Tuple(ts) if of_tuple.is_some() || self.d.func(f).params().first().is_some_and(|p| p.ty.is_none()) => {
                 let (st, r) = self.temp("t", e);
                 let mut items = vec![];
                 for (i, t) in ts.iter().enumerate() {
