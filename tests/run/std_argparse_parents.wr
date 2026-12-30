@@ -1,0 +1,47 @@
+import argparse
+# parents, groups, defaults as text, abbreviations, files of arguments
+base = argparse.ArgumentParser(add_help=False)
+base.add_argument("--user", default="root")
+base.add_argument("--port", type=int, default="8080", help="port (default: %(default)s)")
+base.add_argument("--ratio", type=float, default="0.5")
+g = base.add_argument_group("extra", "more options")
+g.add_argument("--extra", metavar="E")
+p = argparse.ArgumentParser(prog="p", parents=[base], conflict_handler="resolve", allow_abbrev=False, epilog="The end of %(prog)s.",
+    formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+p.add_argument("--user", default="admin", help="who")
+p.add_argument("--flag", action=argparse.BooleanOptionalAction, default=True, help="a flag")
+p.add_argument("--level", choices=[1, 2, 3], type=int, default=2, help="level")
+p.add_argument("--color", choices=["red", "grün"], help="colour")
+p.add_argument("--size", nargs="?", const=5, type=int, default=1, help="size")
+p.add_argument("--version", action="version", version="%(prog)s 1.0")
+print(p.format_help())
+print(p.parse_args([]))
+print(p.parse_args(["--user", "x", "--port", "1", "--no-flag", "--size", "--color", "grün", "--extra="]))
+print(p.parse_known_args(["--us", "x", "y", "--level=3"]))
+q = argparse.ArgumentParser(prog="q", fromfile_prefix_chars="@", exit_on_error=False)
+q.add_argument("--a")
+q.add_argument("--bb-cc")
+q.add_argument("--bb-dd")
+q.add_argument("rest", nargs=argparse.REMAINDER)
+with open("args.txt", "w") as f:
+    f.write("--a\nfrom file\n--bb-cc=1\n")
+for argv in [["@args.txt"], ["--bb-c", "5", "x", "--a", "1"], ["--bb", "1"], ["@nofile"], ["-a", "x"], ["--a=b=c", "--", "x"], ["--a"], ["x", "--unknown"]]:
+    try:
+        print(argv, q.parse_args(argv))
+    except argparse.ArgumentError as e:
+        print(argv, "E", e)
+r = argparse.ArgumentParser(prog="r", exit_on_error=False)
+r.add_argument("-v", "--verbose", action="count", default=0)
+r.add_argument("-q", dest="quiet", action="store_const", const=7)
+r.add_argument("-I", action="append", dest="include", default=[])
+r.add_argument("-D", action="append", nargs=2, metavar=("K", "V"))
+r.add_argument("-e", action="extend", nargs="+", type=int)
+r.add_argument("-n", type=int)
+r.add_argument("--pi", type=float)
+for argv in [["-vvv", "-q"], ["-vqv", "-Ia", "-I", "b", "-I=c"], ["-D", "a", "b", "-D", "c", "d"], ["-e", "1", "2", "-e", "3"], ["-n", "-5"], ["-n-5"], ["--pi", "-1e5"], ["--pi=-.5"], ["-vn3"],
+             ["-D", "a"], ["-e"], ["-e", "x"], ["-n", "1.5"], ["-n", ""], ["--pi", "x"], ["-n", " 7 "], ["-n", "1_000"], ["--pi", "nan"], ["--pi", "inf"], ["-x"], ["-vx"], ["--verb"], ["--verbose=3"]]:
+    try:
+        print(argv, r.parse_args(argv))
+    except argparse.ArgumentError as e:
+        print(argv, "E", e)
+print(r.format_usage())

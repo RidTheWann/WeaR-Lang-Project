@@ -1,0 +1,58 @@
+usage: p [-h] [--port PORT] [--ratio RATIO] [--extra E] [--user USER]
+         [--flag | --no-flag] [--level {1,2,3}] [--color {red,grün}]
+         [--size [SIZE]] [--version]
+
+options:
+  -h, --help          show this help message and exit
+  --port PORT         port (default: 8080)
+  --ratio RATIO
+  --user USER         who (default: admin)
+  --flag, --no-flag   a flag (default: true)
+  --level {1,2,3}     level (default: 2)
+  --color {red,grün}  colour (default: none)
+  --size [SIZE]       size (default: 1)
+  --version           show program's version number and exit
+
+extra:
+  more options
+
+  --extra E
+
+The end of p.
+
+Namespace(port=8080, ratio=0.5, extra=none, user='admin', flag=true, level=2, color=none, size=1)
+Namespace(port=1, ratio=0.5, extra='', user='x', flag=false, level=2, color='grün', size=5)
+(Namespace(port=8080, ratio=0.5, extra=none, user='admin', flag=true, level=3, color=none, size=1), ['--us', 'x', 'y'])
+['@args.txt'] Namespace(a='from file', bb_cc='1', bb_dd=none, rest=[])
+['--bb-c', '5', 'x', '--a', '1'] Namespace(a=none, bb_cc='5', bb_dd=none, rest=['x', '--a', '1'])
+['--bb', '1'] E ambiguous option: --bb could match --bb-cc, --bb-dd
+['@nofile'] E [Errno 2] No such file or directory: 'nofile'
+['-a', 'x'] E unrecognized arguments: -a
+['--a=b=c', '--', 'x'] Namespace(a='b=c', bb_cc=none, bb_dd=none, rest=['--', 'x'])
+['--a'] E argument --a: expected one argument
+['x', '--unknown'] Namespace(a=none, bb_cc=none, bb_dd=none, rest=['x', '--unknown'])
+['-vvv', '-q'] Namespace(verbose=3, quiet=7, include=[], D=none, e=none, n=none, pi=none)
+['-vqv', '-Ia', '-I', 'b', '-I=c'] Namespace(verbose=2, quiet=7, include=['a', 'b', 'c'], D=none, e=none, n=none, pi=none)
+['-D', 'a', 'b', '-D', 'c', 'd'] Namespace(verbose=0, quiet=none, include=[], D=[['a', 'b'], ['c', 'd']], e=none, n=none, pi=none)
+['-e', '1', '2', '-e', '3'] Namespace(verbose=0, quiet=none, include=[], D=none, e=[1, 2, 3], n=none, pi=none)
+['-n', '-5'] Namespace(verbose=0, quiet=none, include=[], D=none, e=none, n=-5, pi=none)
+['-n-5'] Namespace(verbose=0, quiet=none, include=[], D=none, e=none, n=-5, pi=none)
+['--pi', '-1e5'] E argument --pi: expected one argument
+['--pi=-.5'] Namespace(verbose=0, quiet=none, include=[], D=none, e=none, n=none, pi=-0.5)
+['-vn3'] Namespace(verbose=1, quiet=none, include=[], D=none, e=none, n=3, pi=none)
+['-D', 'a'] E argument -D: expected 2 arguments
+['-e'] E argument -e: expected at least one argument
+['-e', 'x'] E argument -e: invalid int value: 'x'
+['-n', '1.5'] E argument -n: invalid int value: '1.5'
+['-n', ''] E argument -n: invalid int value: ''
+['--pi', 'x'] E argument --pi: invalid float value: 'x'
+['-n', ' 7 '] Namespace(verbose=0, quiet=none, include=[], D=none, e=none, n=7, pi=none)
+['-n', '1_000'] Namespace(verbose=0, quiet=none, include=[], D=none, e=none, n=1000, pi=none)
+['--pi', 'nan'] Namespace(verbose=0, quiet=none, include=[], D=none, e=none, n=none, pi=nan)
+['--pi', 'inf'] Namespace(verbose=0, quiet=none, include=[], D=none, e=none, n=none, pi=inf)
+['-x'] E unrecognized arguments: -x
+['-vx'] E unrecognized arguments: -x
+['--verb'] Namespace(verbose=1, quiet=none, include=[], D=none, e=none, n=none, pi=none)
+['--verbose=3'] E argument -v/--verbose: ignored explicit argument '3'
+usage: r [-h] [-v] [-q] [-I INCLUDE] [-D K V] [-e E [E ...]] [-n N] [--pi PI]
+

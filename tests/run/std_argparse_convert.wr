@@ -1,0 +1,39 @@
+import argparse
+class Range:
+    def __init__(self, lo, hi):
+        self.lo = lo
+        self.hi = hi
+    def __repr__(self): return f"{self.lo}..{self.hi}"
+def parse_range(s: str) -> Range:
+    lo, _, hi = s.partition("-")
+    return Range(int(lo), int(hi))
+def add_common(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--verbose", "-v", action="count", default=0)
+    p.add_argument("--config", default="c.ini")
+parser = argparse.ArgumentParser("prog", exit_on_error=False)
+add_common(parser)
+parser.add_argument("--range", type=parse_range, default=Range(0, 9))
+parser.add_argument("--hex", type=lambda s: int(s, 16), default=0)
+parser.add_argument("--list", type=lambda s: s.split(","), default=["z"])
+parser.add_argument("--upper", type=str.upper)
+parser.add_argument("--b", type=bool, default=False)
+parser.add_argument("--scale", type=float, nargs=3)
+args = parser.parse_args(["-vv", "--range", "3-7", "--hex", "ff", "--list", "a,b", "--upper", "abc", "--b", "x", "--scale", "1", "2", "3"])
+print(args.verbose, args.config, args.range, args.hex, args.list, args.upper, args.b, args.scale)
+args = parser.parse_args([])
+print(args.verbose, args.config, args.range, args.hex, args.list, args.upper, args.b, args.scale)
+for a in [["--range", "x"], ["--hex", "zz"]]:
+    try:
+        parser.parse_args(a)
+    except argparse.ArgumentError as e:
+        print(e, "|", e.argument_name)
+d = vars(args)
+print(sorted(d), d["config"], "verbose" in d, "nope" in args, "hex" in args)
+print(getattr(args, "config"), getattr(args, "nope", "dflt"), hasattr(args, "x"))
+args.config = "changed"
+print(args.config)
+parser.set_defaults(config="new", extra=5)
+args = parser.parse_args([])
+print(args.config, args.extra)
+ns = argparse.Namespace(a=1, zz="x")
+print(ns, ns.a, ns.zz)
