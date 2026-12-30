@@ -668,6 +668,7 @@ fn messages() {
         "if a:\n    b\n  c" => ["3: this line does not line up"],
         "a\n  b\nc" => ["2: unexpected indentation"],
         "if a:\nb" => ["2: expected an indented block"],
+        "if a {\n  if b:\n    c\n  else:\n    }" => ["5: expected an indented block"],
         "x++; ++y" => ["1: WeaR has no `++`", "1: WeaR has no `++`"],
         "if a: b\nelseif c: d\nelsif e: f" => ["2: `elseif` is not a keyword", "3: `elsif` is not a keyword"],
         "whlie a:\n  break" => ["1: unknown keyword `whlie`, did you mean `while`?"],
