@@ -9,3 +9,9 @@ a-b xyz
 7 3
 1 [2, 3] (0, 1, 2, 3) [1, 2, 3, 0, 1]
 ValueError('inner')
+page
+book of page
+7 'a'       7 255 5
+lookup x
+arith o
+io t

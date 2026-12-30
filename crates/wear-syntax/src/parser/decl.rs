@@ -407,7 +407,15 @@ impl Parser<'_> {
             }
             p.field(&mut fields, &mut consts)
         })?;
-        let (name, generics, base) = header?;
+        let (name, generics, base, is_protocol) = header?;
+        if is_protocol {
+            // `def draw(self) -> str: ...` says what other classes must have.
+            let is_empty = |m: &FuncDef| m.decorators.is_empty() && m.body.iter().all(|s| matches!(s.kind, StmtKind::Pass));
+            for m in methods.iter_mut().filter(|m| is_empty(m)) {
+                let span = m.name.span;
+                Rc::make_mut(m).decorators.push(Decorator { expr: Expr { kind: ExprKind::Name("abstractmethod".into()), span }, span });
+            }
+        }
         let mut names: Vec<&Ident> = vec![];
         let mut twice = vec![];
         for n in fields.iter().map(|f: &FieldDef| &f.name).chain(consts.iter().map(|(n, _, _)| n)) {
@@ -423,11 +431,13 @@ impl Parser<'_> {
         Ok(ClassDef { name, generics, is_struct, base, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
+    /// Name, type parameters, base class, and whether it is a `Protocol`.
     #[allow(clippy::type_complexity)]
-    fn class_header(&mut self, is_struct: bool, what: (&str, &str)) -> P<(Ident, Vec<Ident>, Option<TypeExpr>)> {
+    fn class_header(&mut self, is_struct: bool, what: (&str, &str)) -> P<(Ident, Vec<Ident>, Option<TypeExpr>, bool)> {
         let name = self.decl_name(what.0, what.1)?;
         let mut generics = self.generics()?;
         let mut base: Option<TypeExpr> = None;
+        let mut is_protocol = false;
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
             let b = self.open()?;
@@ -459,7 +469,9 @@ impl Parser<'_> {
                         TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() => Some(path[0].clone()),
                         _ => None,
                     });
-                    let skip = match &*path[path.len() - 1].name {
+                    let last = &*path[path.len() - 1].name;
+                    is_protocol |= last == "Protocol";
+                    let skip = match last {
                         "object" | "ABC" => args.is_empty(),
                         "Generic" | "Protocol" => match vars.collect::<Option<Vec<_>>>() {
                             Some(v) => {
@@ -502,7 +514,7 @@ impl Parser<'_> {
             self.help(format!("write `class {}({parent})`", name.name), format!("tulis `kelas {}({parent})`", name.name));
             return Err(Reported);
         }
-        Ok((name, generics, base))
+        Ok((name, generics, base, is_protocol))
     }
 
     /// `x: int = 0`, `x = 0` or `const X = 0` in a class body.
