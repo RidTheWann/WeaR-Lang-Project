@@ -723,7 +723,6 @@ impl<'c, 'a> Fx<'c, 'a> {
     // --------------------------------------------------------------- loops
 
     fn loop_stmt(&mut self, cond: &Expr, body: &[Stmt], step: &[Stmt]) {
-        self.cx.names.open_scope();
         let hard = self.is_hard(cond);
         // `i < n` holds in the body until `i` is assigned.
         let bound = match &cond.kind {
@@ -779,6 +778,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.ranges[l.0 as usize] = r;
             }
         }
+        // Not earlier: what the condition declares stands in front of the loop.
+        self.cx.names.open_scope();
         let needs_label = !step_fits && has_continue(body);
         let label = needs_label.then(|| self.cx.names.local("body"));
         self.line(&match (hard || infinite, step_text.is_empty()) {
