@@ -1062,10 +1062,13 @@ impl<'a> Checker<'a> {
                 FPart::Expr { expr, spec } => {
                     let x = self.value(expr, None);
                     match spec {
-                        Some(spec) => {
-                            let spec = TExpr::new(TK::Str(spec.clone()), STR, expr.span);
-                            out.push(self.prelude_call("__format", vec![x, spec], expr.span));
-                        }
+                        Some(spec) => out.push(match self.format_direct(x, spec) {
+                            Ok(text) => text,
+                            Err(x) => {
+                                let spec = TExpr::new(TK::Str(spec.clone()), STR, expr.span);
+                                self.prelude_call("__format", vec![x, spec], expr.span)
+                            }
+                        }),
                         None => out.push(self.to_str(x)),
                     }
                 }

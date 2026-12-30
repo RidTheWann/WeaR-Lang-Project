@@ -12,7 +12,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
         let name = e.file_name();
         if path.is_dir() {
             // `fail` holds programs with errors on purpose.
-            if !["target", "fail", ".git", "node_modules"].iter().any(|s| name == *s) {
+            let hidden = name.to_string_lossy().starts_with('.');
+            if !hidden && !["target", "fail", "node_modules"].iter().any(|s| name == *s) {
                 collect(&path, out);
             }
         } else if path.extension().is_some_and(|x| x == "wr") {

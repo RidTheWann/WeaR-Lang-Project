@@ -216,6 +216,7 @@ _Noreturn static WR_NOINLINE void wr_panic(const char *msg, wr_loc loc) {
     wr_flush();
     wr_write(2, "panic: ", 7);
     wr_write(2, msg, (wr_len)strlen(msg));
+    if (loc && wr_site && memcmp(wr_files[loc >> 20], "<std>", 5) == 0) loc = wr_site;
     if (loc) {
         char num[WR_INT_BUF];
         const char *file = wr_files[loc >> 20];
@@ -878,6 +879,21 @@ static wr_str *wr_str_make_n(const char *bytes, int64_t len, int64_t cps) {
 
 static wr_str *wr_str_new(const char *bytes, wr_len len) {
     return wr_str_make_n(bytes, len, wr_utf8_count(bytes, len));
+}
+
+static wr_str *wr_site_of(const void *error) {
+    wr_loc loc = wr_raised.at;
+    if (!loc || error != wr_raised.error) return wr_str_new("", 0);
+    const char *file = wr_files[loc >> 20];
+    wr_len n = (wr_len)strlen(file);
+    wr_str *s = wr_str_reserve(n + 1 + WR_INT_BUF, 0, n + 1 + WR_INT_BUF);
+    memcpy(s->data, file, (size_t)n);
+    s->data[n++] = ':';
+    n += wr_fmt_u64(s->data + n, loc & 0xFFFFF);
+    s->data[n] = 0;
+    s->len = n;
+    s->cps = wr_utf8_count(s->data, n);
+    return s;
 }
 
 /* Replaces invalid sequences; `bad`, `bad_bytes`, `cps` come from wr_utf8_scan. */

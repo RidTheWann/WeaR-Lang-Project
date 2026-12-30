@@ -140,7 +140,7 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             Ok(Runnable { file, engine: Some(engine) })
         }
         Kind::Wasm => {
-            let engine = need_engine()?;
+            let engine = need_engine()?.for_wasm();
             let (binary, glue) = wasm_binary(unit, mode, opts)?;
             let name = binary.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let module = wasm::module(glue.as_deref(), &wasm::Source::Neighbour(name), program, false);

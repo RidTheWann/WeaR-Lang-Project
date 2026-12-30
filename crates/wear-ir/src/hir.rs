@@ -581,4 +581,12 @@ pub enum Builtin {
     Exit,
     /// (s message): panic
     Panic,
+    /// (i position): the program is at `file << 20 | line`. A panic at a position inside the library
+    /// shows this one instead.
+    SiteSet,
+    /// (C error, i position): the error is about to be raised there; 0 = at the last `SiteSet`.
+    /// Negative: keeps the position if this error was the last one given to `SiteRaise`.
+    SiteRaise,
+    /// (C error) -> s: "path:line" if this error was the last one given to `SiteRaise`, otherwise ""
+    SiteOf,
 }

@@ -1,0 +1,35 @@
+# Appending single characters, also from codes.
+def rot13(text: str) -> str:
+    out = ""
+    for ch in text:
+        c = ord(ch)
+        if 97 <= c <= 122: out += chr((c - 97 + 13) % 26 + 97)
+        elif 65 <= c <= 90: out += chr((c - 65 + 13) % 26 + 65)
+        else: out += ch
+    return out
+print(rot13("Hello, Dunia! é 日本 😀"), rot13(rot13("Hello, Dunia! é 日本 😀")))
+s = ""
+for c in [72, 233, 0x65E5, 0x1F600, 33]: s += chr(c)
+print(s, len(s), s.index("!"))
+t = s
+s += chr(33)
+print(t, s, len(t), len(s))
+class Box:
+    text: str = "<"
+b = Box()
+for i in range(5): b.text += chr(65 + i)
+b.text += chr(0x20AC) + chr(62)
+print(b.text, len(b.text))
+xs = ["", "x"]
+for i in range(300): xs[i % 2] += chr(i)
+print(len(xs[0]), len(xs[1]), ord(xs[0][-1]), ord(xs[1][-1]), xs[1][:1])
+d = {"k": ""}
+for i in range(3): d["k"] += chr(i + 48)
+print(d)
+def next_code(state: list[int]) -> int:
+    state[0] += 1
+    return state[0]
+state = [96]
+u = ""
+for _ in range(4): u += chr(next_code(state))
+print(u, state)

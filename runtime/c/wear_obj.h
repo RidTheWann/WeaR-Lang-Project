@@ -315,6 +315,17 @@ WR_INLINE wr_str *wr_str_plus(wr_str *s, const wr_str *t) { /* takes s; t may be
     wr_str_append(&s, t);
     return s;
 }
+static WR_NOINLINE wr_str *wr_str_plus_wide(wr_str *s, int64_t cp, wr_loc loc) {
+    wr_str *t = wr_str_chr(cp, loc);
+    s = wr_str_plus(s, t);
+    wr_str_release(t);
+    return s;
+}
+WR_INLINE wr_str *wr_str_plus_chr(wr_str *s, int64_t cp, wr_loc loc) { /* takes s */
+    if (WR_UNLIKELY((uint64_t)cp >= 128)) return wr_str_plus_wide(s, cp, loc);
+    char c = (char)cp;
+    return wr_str_plus_part(s, &c, 1, 1);
+}
 /* *place += t, where computing t may have replaced *place: `old` (taken) is the text from before. While
  * it was held nobody could change it, so if it is still there the append can happen in place. */
 static void wr_str_append_to(wr_str **place, wr_str *old, const wr_str *t) {

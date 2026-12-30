@@ -118,6 +118,9 @@ pub const BUILTINS: &[(Builtin, &str, &str, &str)] = {
         (Entropy, "entropy", "", "i"),
         (Exit, "exit", "i", "!"),
         (Panic, "panic", "s", "!"),
+        (SiteSet, "site_set", "i", "-"),
+        (SiteRaise, "site_raise", "Ci", "-"),
+        (SiteOf, "site_of", "C", "s"),
     ]
 };
 
@@ -471,6 +474,6 @@ mod tests {
             assert_eq!(b.0 as usize, i, "{:?}", b.0);
         }
         assert_eq!(builtin_info(Builtin::Panic).1, "panic");
-        assert_eq!(BUILTINS.len(), Builtin::Panic as usize + 1);
+        assert_eq!(BUILTINS.len(), Builtin::SiteOf as usize + 1);
     }
 }

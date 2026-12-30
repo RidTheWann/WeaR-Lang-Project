@@ -13,10 +13,29 @@
 
 // ------------------------------------------------------------------ panics
 
+// Where the program last called a library function that can fail, and the error that was raised last.
+const $site = { at: 0, error: null, raised: 0 };
+
+function $where(at) {
+  if (at === 0) return "";
+  const file = $files[Math.floor(at / 1048576)] ?? "?";
+  return file.startsWith("<std>") && $site.at !== 0 ? $where($site.at) : `${file}:${at % 1048576}`;
+}
+
+function $raising(error, at) {
+  if (at < 0 && $site.error === error) return;
+  $site.error = error;
+  $site.raised = at === 0 ? $site.at : Math.abs(at);
+}
+
+function $raisedAt(error) {
+  return $site.error === error ? $where($site.raised) : "";
+}
+
 // A bug in the WeaR program. No generated `catch` accepts it.
 class $Panic extends Error {
   constructor(text, at) {
-    const where = at ? `${$files[Math.floor(at / 1048576)] ?? "?"}:${at % 1048576}` : "";
+    const where = $where(at);
     super(where ? `${text}\n  at ${where}` : text);
     this.text = text;
     this.where = where;

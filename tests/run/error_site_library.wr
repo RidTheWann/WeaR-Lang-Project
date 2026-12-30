@@ -1,0 +1,12 @@
+def pick(xs: list[int]) -> int:
+    print("pick")
+    return xs.index(1)
+def deep(xs: list[int]):
+    n = pick(xs)
+    print(n)
+    return max(xs[5:],
+        key=lambda v: v)
+try:
+    deep([1])
+finally:
+    print("finally", "abc".index("b"))

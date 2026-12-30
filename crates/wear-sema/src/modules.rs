@@ -46,6 +46,11 @@ pub fn std_module_names() -> impl Iterator<Item = &'static str> {
     STD.iter().map(|m| m.0).filter(|m| *m != "prelude")
 }
 
+/// Source text of a standard module, `os/path` for `os.path`; also of the `prelude`.
+pub fn std_source(name: &str) -> Option<&'static str> {
+    STD.iter().find(|m| m.0 == name).map(|m| m.1)
+}
+
 pub struct Parsed {
     pub ast: Module,
     /// Last component of the module path, used in generated names.

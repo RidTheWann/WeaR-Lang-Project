@@ -234,10 +234,11 @@ fn library_is_complete() {
     assert_eq!(names, known, "every file in std must be in the table of modules");
     for n in &known {
         for t in [Target::Native, Target::Js, Target::Wasm] {
-            let (p, ms) = run("t.wr", &format!("import {n}\n"), &Files(vec![]), t);
+            let (p, ms) = run("t.wr", &format!("import {}\n", n.replace('/', ".")), &Files(vec![]), t);
             let texts: Vec<&String> = ms.iter().map(|m| &m.text).collect();
             let p = p.unwrap_or_else(|| panic!("{n} ({t:?}): {texts:?}"));
-            assert_eq!(p.std_modules, [n.clone()]);
+            // It may import others.
+            assert!(p.std_modules.contains(n), "{n}: {:?}", p.std_modules);
         }
     }
 }

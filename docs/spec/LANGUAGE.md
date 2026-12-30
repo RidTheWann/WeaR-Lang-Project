@@ -267,7 +267,7 @@ enum Shape:
 * `Exception` is another name of `Error`; `OSError` and `FileNotFoundError` are other names of `IOError`.
 * Built-in subclasses: `ValueError KeyError IndexError IOError TypeError ZeroDivisionError RuntimeError NotImplementedError ParseError(ValueError)`. User code raises them;
   the library raises `ValueError`, `ParseError` and `IOError`.
-* An error that nobody catches prints `error: ValueError: text` to stderr and exits with status 1.
+* An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
   assert, integer overflow in debug builds. They print `panic: text` and `  at file.wr:12`, exit with status 101 and cannot be caught.
 
@@ -296,6 +296,22 @@ extern def beep(freq: float):                          # both worlds
 
 Allowed types: numbers, bool, str, `ptr` (c), `jsval` (js), and function values with such types (js). Using a function on a target it has no
 implementation for is a compile error at the call.
+
+### 8.2 Standard modules
+
+`wear doc math` shows the functions of a module. Where a module has the name of a Python module, its functions behave like Python's.
+
+| module | contents |
+|---|---|
+| `math` `random` `statistics` | numbers: `sqrt gcd isqrt clamp lerp ...`; seeded generators, `shuffle sample gauss`; `mean median stdev` |
+| `string` `text` `re` | character classes; `wrap dedent table`; regular expressions with groups |
+| `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
+| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV, base64, hex, URL encoding, `sha256`, `crc32` |
+| `os` `os.path` `sys` `time` `datetime` | files and folders, `argv`, `exit`, clocks, dates |
+| `testing` `typing` | assertions and test suites; names that Python programs import, without effect |
+| `http` | a small HTTP server (native, js) |
+| `game` | window, drawing, keys, mouse, sound (native, web) |
+| `web` | elements, events, timers, `fetch`, `localStorage` (js, web) |
 
 ## 9. Built-in functions and methods
 
@@ -332,6 +348,7 @@ Built-in names are ordinary names in the outermost scope: user definitions shado
 ## 10. Differences between targets
 
 * On JavaScript `int` is exact only between -(2^53-1) and 2^53-1. A result outside that range panics with `integer overflow: use the wasm or native target for 64-bit integers`; it is never silently wrong.
+  `(a * b + c) % m` with intermediate values outside that range is still exact when the compiler can see the whole expression; a product stored in a variable first panics.
 * Release builds on native/wasm wrap on overflow; debug builds panic.
 * `__del__` and `weak` depend on deterministic release and are exact on native/wasm; on JavaScript `__del__` never runs and a weak reference stays valid.
 * Results of `sin`, `exp`, ... may differ in the last digit between math libraries.

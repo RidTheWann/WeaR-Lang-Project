@@ -82,7 +82,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             ExprKind::Cast(a) => self.cast(a, e),
             ExprKind::IsInstance(a, c) => {
                 let a = self.expr(a);
-                let class = self.cx.classes[c.0 as usize].clone();
+                let class = self.cx.class(*c);
                 Js::binary(&a, "instanceof", &Js::atom(class, Kind::Const), prec::REL)
             }
             ExprKind::IsNone(a) => {
@@ -124,7 +124,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.cx.call_extern(*id, &args)
             }
             ExprKind::Builtin(b, args) => self.builtin(*b, args, e),
-            ExprKind::New(c) => Js::call(format!("new {}()", self.cx.classes[c.0 as usize]), Kind::Pure),
+            ExprKind::New(c) => Js::call(format!("new {}()", self.cx.class(*c)), Kind::Pure),
             ExprKind::StructLit(s, args) => {
                 let args = self.store_all(args, Dest::Part);
                 let name = self.cx.structs[s.0 as usize].clone();
@@ -1124,6 +1124,12 @@ impl<'c, 'a> Fx<'c, 'a> {
             Env => rt!("$env", Kind::Effect),
             Entropy => rt!("$entropy", Kind::Effect),
             Exit => rt!("$exit", Kind::Effect),
+            SiteSet => {
+                let site = self.cx.rt("$site");
+                call(format!("{site}.at = {list}"), Kind::Effect)
+            }
+            SiteRaise => rt!("$raising", Kind::Effect),
+            SiteOf => rt!("$raisedAt", Kind::Effect),
             Panic => {
                 let f = self.cx.rt("$panic");
                 call(format!("{f}({list}, {at})"), Kind::Effect)
