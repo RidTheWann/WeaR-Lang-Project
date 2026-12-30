@@ -246,12 +246,10 @@ impl Parser<'_> {
         }
         let failed = header.is_err() && !self.at(Op::Colon) && !self.at(Op::LBrace);
         // `throw(1)` calls the parameter `throw`.
-        let params = header.iter().flat_map(|h| &h.2).map(|p| p.name.name.clone());
-        let callable: Vec<_> = params.filter(|n| self.defs.insert(n.clone())).collect();
+        let outside = self.params.len();
+        self.params.extend(header.iter().flat_map(|h| &h.2).map(|p| p.name.name.clone()));
         let body = if failed { Err(Reported) } else { self.block(def) };
-        for n in &callable {
-            self.defs.remove(n);
-        }
+        self.params.truncate(outside);
         let nl = self.nl;
         self.restore(place);
         self.nl = nl;

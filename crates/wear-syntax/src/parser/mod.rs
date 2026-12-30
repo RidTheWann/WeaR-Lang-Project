@@ -285,6 +285,8 @@ pub(crate) struct Parser<'a> {
     dedent: (usize, u32),
     /// Names of all functions defined in the file.
     defs: HashSet<Rc<str>>,
+    /// Parameters of the functions around the current statement.
+    params: Vec<Rc<str>>,
     layout: Layout,
     scope: Vec<usize>,
     scopes: HashMap<usize, usize>,
@@ -327,6 +329,7 @@ impl<'a> Parser<'a> {
             brace_end: usize::MAX,
             dedent: (usize::MAX, 0),
             defs,
+            params: vec![],
             layout: Layout { marks: vec![0; n], parent: vec![NONE; n], anchor: vec![NONE; n] },
             scope: vec![MODULE_SCOPE],
             scopes: HashMap::new(),
