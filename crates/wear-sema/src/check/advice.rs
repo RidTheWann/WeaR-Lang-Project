@@ -115,11 +115,11 @@ impl<'a> Checker<'a> {
     }
 
     /// `{"name": "A", "age": 3}` describes one thing with different properties: that is a struct.
-    pub(super) fn struct_for(&mut self, kvs: &'a [(ast::Expr, ast::Expr)]) -> Option<(String, String)> {
+    pub(super) fn struct_for(&mut self, kvs: &'a [(Option<ast::Expr>, ast::Expr)]) -> Option<(String, String)> {
         let mut fields = vec![];
         let mut values = vec![];
         for (k, v) in kvs {
-            let ExprKind::Str(name) = &k.kind else { return None };
+            let ExprKind::Str(name) = &k.as_ref()?.kind else { return None };
             let word = name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
                 && name.chars().all(|c| c.is_alphanumeric() || c == '_');
             let n = self.cxr().diags.len();

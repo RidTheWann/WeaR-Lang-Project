@@ -1,0 +1,61 @@
+# Stars in calls, parameters, literals and assignments, as in Python.
+def total(*args: int) -> int:
+    t = 0
+    for a in args:
+        t += a
+    return t
+
+def show(name, *rest, sep="-"):
+    print(name, len(rest), sep.join([str(r) for r in rest]))
+
+print(total(), total(1), total(1, 2, 3))
+xs = [4, 5, 6]
+print(total(*xs), total(1, *xs, 2), total(*xs, *xs))
+show("a")
+show("a", 1, 2)
+show("b", *xs, sep="+")
+show("c", *"xyz", "w")
+print(*xs)
+print(*xs, sep=", ")
+print("x", *xs, "y", sep="|", end="!\n")
+print(*[])
+print(max(*xs), min(*xs), max(1, *xs), min(3, *xs, 9))
+m = [[1, 2, 3], [4, 5, 6]]
+print([list(r) for r in zip(*m)])
+for r in zip(*m):
+    print(sum(r))
+def three(a, b, c):
+    return a * 100 + b * 10 + c
+print(three(*xs), three(1, *[2, 3]), three(*(7, 8), 9))
+def opt(a, b=20, c=30):
+    return a + b + c
+for ys in [[1], [1, 2], [1, 2, 3]]:
+    print(opt(*ys))
+print(opt(*xs[:1], c=5))
+print([*xs, 7], [0, *xs], [*xs, *xs], [*range(3), 9], [*"ab"], [*{1: 2}])
+print(sorted({*xs, 1}), (1, *(2, 3)), [*(1.5, 2.25), 2.5])
+d = {"x": 1}
+print({**d, "y": 2}, {"x": 5, **d}, {**d, "x": 3, "z": 4})
+first, *rest = xs
+print(first, rest)
+a, *mid, b = [1, 2, 3, 4]
+print(a, mid, b)
+*init, last = "hello"
+print(init, last)
+p, *q = (1, 2, 3)
+print(p, q)
+p, *q = [1]
+print(p, q)
+x, y = [10, 20]
+print(x, y)
+x, y = y, x
+print(x, y)
+ls = [1, 2]
+ls[1], ls[0] = ls
+print(ls)
+for h, *t in [[1, 2, 3], [4]]:
+    print(h, t)
+(a, *bb), c = (1, 2, 3), 4
+print(a, bb, c)
+head, *_ = [1, 2, 3]
+print(head)

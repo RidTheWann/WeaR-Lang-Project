@@ -1,0 +1,223 @@
+# Decorators written in the program.
+import functools
+from functools import wraps
+from typing import Callable, Any
+
+log = []
+
+
+def trace(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        log.append(f"call {func.__name__}")
+        result = func(*args, **kwargs)
+        log.append("done")
+        return result
+
+    return wrapper
+
+
+@trace
+def add(a: int, b: int = 10) -> int:
+    return a + b
+
+
+@trace
+def hello(name: str) -> None:
+    print("hello", name)
+
+
+print(add(1, 2), add(5), add(b=1, a=2))
+hello("bob")
+print(log)
+
+
+def repeat(times):
+    def deco(func):
+        def wrapper(*args, **kwargs):
+            out = []
+            for _ in range(times):
+                out.append(func(*args, **kwargs))
+            return out
+
+        return wrapper
+
+    return deco
+
+
+@repeat(3)
+def greet(name: str) -> str:
+    return "hi " + name
+
+
+@repeat(times=2)
+def two(n: int) -> int:
+    return n * 2
+
+
+print(greet("ann"), two(4))
+
+
+def twice(f):
+    return lambda x: f(f(x))
+
+
+@twice
+def inc(x: int) -> int:
+    return x + 1
+
+
+print(inc(5))
+
+
+def bold(f):
+    @functools.wraps(f)
+    def w(*a):
+        return "<b>" + f(*a) + "</b>"
+
+    return w
+
+
+def italic(f):
+    def w(*a):
+        return "<i>" + f(*a) + "</i>"
+
+    return w
+
+
+@bold
+@italic
+def text(s: str) -> str:
+    return s
+
+
+print(text("x"))
+
+
+def register(f):
+    print("registering", f.__name__)
+    return f
+
+
+@register
+def task(n: int) -> int:
+    return n - 1
+
+
+print(task(3))
+
+
+class CountCalls:
+    def __init__(self, func: Callable[[int], int]):
+        self.func = func
+        self.calls = 0
+
+    def __call__(self, n: int) -> int:
+        self.calls += 1
+        return self.func(n)
+
+
+@CountCalls
+def square(n: int) -> int:
+    return n * n
+
+
+print(square(3), square(4), square.calls)
+
+
+def checked(low: int, high: int = 100) -> Callable[..., Any]:
+    def deco(func: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(func)
+        def wrapper(n: int) -> int:
+            if n < low or n > high:
+                raise ValueError(f"{func.__name__}: {n} not in {low}..{high}")
+            return func(n)
+
+        return wrapper
+
+    return deco
+
+
+@checked(1, high=9)
+def digit(n: int) -> int:
+    return n
+
+
+print(digit(5))
+try:
+    digit(10)
+except ValueError as e:
+    print(e)
+
+
+class Account:
+    def __init__(self, balance: int):
+        self.balance = balance
+
+    @trace
+    def deposit(self, n: int) -> int:
+        self.balance += n
+        return self.balance
+
+    @staticmethod
+    @trace
+    def rate(year: int) -> float:
+        return year / 100
+
+
+log.clear()
+acc = Account(5)
+print(acc.deposit(10), acc.deposit(1), Account.rate(2020))
+print(log)
+
+
+def outer(k: int):
+    def scale(f):
+        def w(x: int) -> int:
+            return f(x) * k
+
+        return w
+
+    @scale
+    def base(x: int) -> int:
+        return x + k
+
+    return base(3)
+
+
+print(outer(4))
+
+
+def memo(f):
+    cache = {}
+
+    def w(n):
+        if n not in cache:
+            cache[n] = f(n)
+        return cache[n]
+
+    return w
+
+
+@memo
+def fib(n: int) -> int:
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+
+print(fib(60))
+
+
+def show_args(func):
+    def wrapper(*args, **kwargs):
+        print("args:", args, len(args), kwargs)
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
+@show_args
+def pair(a: int, b: str) -> str:
+    return b * a
+
+
+print(pair(2, "z"))

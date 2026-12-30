@@ -14,6 +14,11 @@ def join(a: str, b: str) -> str:
     return a + b if a.endswith("/") else a + "/" + b
 def join(a: str, b: str, c: str) -> str: return join(join(a, b), c)
 def join(a: str, b: str, c: str, d: str) -> str: return join(join(join(a, b), c), d)
+def join(a: str, *rest: str) -> str:
+    var path = a
+    for part in rest:
+        path = join(path, part)
+    return path
 
 # "a/b.txt" -> "b.txt"
 def basename(path: str) -> str: return path[_last_slash(path) + 1:]

@@ -1,0 +1,4 @@
+match [1]:
+    case [a, *b, *c]: print(a)          # error: a pattern can have only one `*`
+    case {"a": 1, **rest}: print(rest)  # error: the rest of a dict cannot be taken by a pattern
+    case _: pass

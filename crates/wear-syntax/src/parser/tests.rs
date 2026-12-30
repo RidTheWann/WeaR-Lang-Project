@@ -16,6 +16,7 @@ fn e(x: &Expr) -> String {
                     FPart::Lit(s) => format!("{s:?}"),
                     FPart::Expr { expr, spec: None } => e(expr),
                     FPart::Expr { expr, spec: Some(s) } => format!("{}:{s}", e(expr)),
+                    FPart::Computed { expr, spec } => format!("{}:{}", e(expr), e(spec)),
                 })
                 .collect();
             format!("(f {})", parts.join(" "))
@@ -27,11 +28,17 @@ fn e(x: &Expr) -> String {
         ExprKind::Tuple(xs) => format!("(tuple {})", list(xs)),
         ExprKind::Set(xs) => format!("(set {})", list(xs)),
         ExprKind::Dict(xs) => {
-            format!("(dict{})", xs.iter().map(|(k, v)| format!(" {}:{}", e(k), e(v))).collect::<String>())
+            let item = |(k, v): &(Option<Expr>, Expr)| match k {
+                Some(k) => format!(" {}:{}", e(k), e(v)),
+                None => format!(" **{}", e(v)),
+            };
+            format!("(dict{})", xs.iter().map(item).collect::<String>())
         }
         ExprKind::ListComp { elt, clauses } => format!("(listcomp {}{})", e(elt), comp(clauses)),
         ExprKind::SetComp { elt, clauses } => format!("(setcomp {}{})", e(elt), comp(clauses)),
         ExprKind::DictComp { key, value, clauses } => format!("(dictcomp {}:{}{})", e(key), e(value), comp(clauses)),
+        ExprKind::Star(x) => format!("*{}", e(x)),
+        ExprKind::Walrus { name, value } => format!("(:= {} {})", name.name, e(value)),
         ExprKind::Unary(op, x) => format!("({op:?} {})", e(x)),
         ExprKind::Binary(op, a, b) => format!("({op:?} {} {})", e(a), e(b)),
         ExprKind::Compare(a, rest) => {
@@ -82,7 +89,9 @@ fn comp(clauses: &[CompClause]) -> String {
 fn param(p: &Param) -> String {
     let ty = p.ty.as_ref().map_or(String::new(), |t| format!(":{}", ty(t)));
     let default = p.default.as_ref().map_or(String::new(), |d| format!("={}", e(d)));
-    format!("{}{ty}{default}", p.name.name)
+    let star = if p.star { "*" } else { "" };
+    let named = if p.named { "~" } else { "" };
+    format!("{star}{named}{}{ty}{default}", p.name.name)
 }
 
 fn ty(t: &TypeExpr) -> String {
@@ -111,6 +120,13 @@ fn pattern(p: &Pattern) -> String {
             format!("{}{}", path.join("."), args.as_ref().map_or(String::new(), |a| format!("({})", list(a))))
         }
         PatternKind::Tuple(ps) => format!("(tuple {})", list(ps)),
+        PatternKind::List(ps) => format!("[{}]", list(ps)),
+        PatternKind::Rest(n) => format!("*{}", n.as_ref().map_or("_", |n| &*n.name)),
+        PatternKind::Dict(kvs) => {
+            format!("(dict{})", kvs.iter().map(|(k, p)| format!(" {}:{}", e(k), pattern(p))).collect::<String>())
+        }
+        PatternKind::Or(ps) => format!("(or {})", list(ps)),
+        PatternKind::As(p, n) => format!("(as {} {})", pattern(p), n.name),
     }
 }
 
@@ -122,10 +138,11 @@ fn func(f: &FuncDef) -> String {
     let generics: Vec<&str> = f.generics.iter().map(|g| &*g.name).collect();
     let generics = if generics.is_empty() { String::new() } else { format!("[{}]", generics.join(",")) };
     let ret = f.ret.as_ref().map_or(String::new(), |r| format!("->{}", ty(r)));
-    let deco: String = f.decorators.iter().map(|d| format!("@{} ", d.name)).collect();
+    let deco: String = f.decorators.iter().map(|d| format!("@{} ", e(&d.expr))).collect();
     let export = if f.export { "export " } else { "" };
     let doc = f.doc.as_ref().map_or(String::new(), |d| format!(" doc={d:?}"));
-    let params = f.params.iter().map(param).collect::<Vec<_>>().join(" ");
+    let cls = f.cls.as_ref().map(|c| format!("<{}>", c.name));
+    let params = cls.into_iter().chain(f.params.iter().map(param)).collect::<Vec<_>>().join(" ");
     format!("({deco}{export}def {}{generics} ({params}){ret}{doc} {})", f.name.name, block(&f.body))
 }
 
@@ -135,6 +152,7 @@ fn methods(m: &[Rc<FuncDef>]) -> String {
 
 fn s(st: &Stmt) -> String {
     let opt = |x: &Option<Expr>| x.as_ref().map_or(String::new(), |x| format!(" {}", e(x)));
+    let other = |b: &Option<Block>| b.as_ref().map_or(String::new(), |b| format!(" else {}", block(b)));
     match &st.kind {
         StmtKind::Expr(x) => e(x),
         StmtKind::Decl { kind, target, ty: t, value } => {
@@ -147,10 +165,12 @@ fn s(st: &Stmt) -> String {
         StmtKind::AugAssign { op, target, value } => format!("({op:?}= {} {})", e(target), e(value)),
         StmtKind::If { branches, orelse } => {
             let b: String = branches.iter().map(|(c, b)| format!(" {} {}", e(c), block(b))).collect();
-            format!("(if{b}{})", orelse.as_ref().map_or(String::new(), |b| format!(" else {}", block(b))))
+            format!("(if{b}{})", other(orelse))
         }
-        StmtKind::While { cond, body } => format!("(while {} {})", e(cond), block(body)),
-        StmtKind::For { target, iter, body } => format!("(for {} {} {})", e(target), e(iter), block(body)),
+        StmtKind::While { cond, body, orelse } => format!("(while {} {}{})", e(cond), block(body), other(orelse)),
+        StmtKind::For { target, iter, body, orelse } => {
+            format!("(for {} {} {}{})", e(target), e(iter), block(body), other(orelse))
+        }
         StmtKind::Match { subject, arms } => {
             let arms: String = arms
                 .iter()
@@ -165,8 +185,10 @@ fn s(st: &Stmt) -> String {
         StmtKind::Break => "break".into(),
         StmtKind::Continue => "continue".into(),
         StmtKind::Pass => "pass".into(),
-        StmtKind::Raise(x) => format!("(raise{})", opt(x)),
-        StmtKind::Try { body, handlers, finally } => {
+        StmtKind::Raise(x, from) => {
+            format!("(raise{}{})", opt(x), from.as_ref().map_or(String::new(), |f| format!(" from {}", e(f))))
+        }
+        StmtKind::Try { body, handlers, orelse, finally } => {
             let h: String = handlers
                 .iter()
                 .map(|h| {
@@ -175,7 +197,7 @@ fn s(st: &Stmt) -> String {
                     format!(" (except {types}{name} {})", block(&h.body))
                 })
                 .collect();
-            format!("(try {}{h}{})", block(body), finally.as_ref().map_or(String::new(), |f| format!(" finally {}", block(f))))
+            format!("(try {}{h}{}{})", block(body), other(orelse), finally.as_ref().map_or(String::new(), |f| format!(" finally {}", block(f))))
         }
         StmtKind::Del(x) => format!("(del {})", e(x)),
         StmtKind::Assert { cond, msg } => format!("(assert {}{})", e(cond), opt(msg)),
@@ -195,14 +217,14 @@ fn s(st: &Stmt) -> String {
         StmtKind::Func(f) => func(f),
         StmtKind::Class(c) => {
             let field = |f: &FieldDef| {
-                param(&Param { name: f.name.clone(), ty: f.ty.clone(), default: f.default.clone() })
+                param(&Param { name: f.name.clone(), ty: f.ty.clone(), default: f.default.clone(), star: false, named: false })
             };
             let fields: String = c.fields.iter().map(|f| format!(" {}", field(f))).collect();
             let consts: String = c
                 .consts
                 .iter()
                 .map(|(n, t, v)| {
-                    let p = Param { name: n.clone(), ty: t.clone(), default: Some(v.clone()) };
+                    let p = Param { name: n.clone(), ty: t.clone(), default: Some(v.clone()), star: false, named: false };
                     format!(" const {}", param(&p))
                 })
                 .collect();

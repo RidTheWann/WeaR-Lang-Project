@@ -9,6 +9,7 @@
 mod advice;
 mod calls;
 mod classes;
+mod direct;
 mod exprs;
 mod format;
 mod infer;
@@ -18,7 +19,10 @@ mod late;
 mod ops;
 mod order;
 mod patterns;
+mod spread;
 mod stmts;
+mod typetest;
+mod unbound;
 mod widen;
 
 pub(crate) use calls::show_te;
@@ -67,6 +71,8 @@ pub struct VarInfo<'a> {
 pub enum Binding {
     Var(VarId),
     Fn(FnId),
+    /// The table of a function with `@cache`.
+    Glob(GlobId),
 }
 
 /// How the body being checked returns.
@@ -194,6 +200,8 @@ pub struct LoopCx {
     /// as this also holds at its end.
     pub kept: Vec<(Path, Ty)>,
     pub span: Span,
+    /// For loops with `else`: `break` sets it.
+    pub flag: Option<VarId>,
 }
 
 /// State while the body of `__init__` is checked.
@@ -368,6 +376,7 @@ pub struct Snapshot {
     sites: usize,
     /// Number of type variables.
     vars_total: usize,
+    globals: usize,
     /// Variables of every suspended function: closures checked meanwhile add to them.
     vars: Vec<usize>,
 }
@@ -442,6 +451,8 @@ pub struct Checker<'a> {
     waiting: Vec<InstId>,
     /// Nothing is left that could tell more types.
     closing: bool,
+    /// The class that the next call of a class method names.
+    cls: Option<Ty>,
 }
 
 /// Address of a local variable: a cheap way to see how deep the recursion is.
@@ -513,6 +524,7 @@ impl<'a> Checker<'a> {
             inst_acts: HashMap::new(),
             waiting: vec![],
             closing: false,
+            cls: None,
         }
     }
 
@@ -604,6 +616,7 @@ impl<'a> Checker<'a> {
             put_off: self.put_off.len(),
             sites: self.sites.len(),
             vars_total: self.t.vars.len(),
+            globals: self.globals.len(),
             vars: self.ctxs.iter().map(|c| c.vars.len()).collect(),
         }
     }
@@ -642,6 +655,8 @@ impl<'a> Checker<'a> {
         self.put_off.truncate(s.put_off);
         self.t.loose = !self.put_off.is_empty();
         self.sites.truncate(s.sites);
+        self.d.globals.truncate(s.globals);
+        self.globals.truncate(s.globals);
         for (c, n) in self.ctxs.iter_mut().zip(&s.vars) {
             c.vars.truncate(*n);
         }
@@ -680,6 +695,7 @@ impl<'a> Checker<'a> {
             } else {
                 self.insts[id.ix()].ret = ret;
             }
+            self.share_cached_ret(id);
             let env = self.inst_env(id);
             let cur = self.cur;
             self.ctxs.push(Ctx {
@@ -740,6 +756,20 @@ impl<'a> Checker<'a> {
             inst.diags = ctx.diags;
             inst.state = InstState::Done;
             break;
+        }
+    }
+
+    /// `f.raw` and the function with `@cache` that calls it have one result type, which recursive
+    /// calls inside `f.raw` need to know.
+    fn share_cached_ret(&mut self, id: InstId) {
+        let inst = &self.insts[id.ix()];
+        let Some(p) = inst.parent.map(|p| &self.insts[p.ix()]) else { return };
+        if let (InstKind::Fn(raw), InstKind::Fn(f)) = (&inst.kind, &p.kind) {
+            let own = self.d.func(*raw).name().strip_prefix(&**self.d.func(*f).name()).is_some_and(|r| r == ".raw" || r.starts_with('@'));
+            if own && self.d.func(*f).marks.cache {
+                let (a, b) = (inst.ret, p.ret);
+                self.t.unify(a, b);
+            }
         }
     }
 
@@ -815,6 +845,39 @@ impl<'a> Checker<'a> {
             if i > 0 || !is_struct_init {
                 self.flow().set_var(v);
                 params.push(v);
+            }
+        }
+        if self.d.func(f).marks.cache {
+            let g = GlobId(self.globals.len() as u32);
+            let (module, name): (_, Name) = (self.d.func(f).module, format!("{}.cache", def.name.name).into());
+            self.d.globals.push(GlobDecl {
+                module,
+                name: name.clone(),
+                span: def.name.span,
+                is_const: false,
+                ty: None,
+                value: None,
+                assigned_in_funcs: true,
+            });
+            let (k, v) = (self.t.fresh(), self.t.fresh());
+            let ty = self.t.dict(k, v);
+            self.globals.push(GlobState { ty, literal: None });
+            self.frame().scopes[0].insert(name, Binding::Glob(g));
+            for (v, p) in params.clone().into_iter().zip(def.params.iter()) {
+                let ty = self.cxr().vars[v.ix()].ty;
+                if !matches!(self.kind(ty), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) {
+                    self.need(Op::Hash, ty, p.name.span);
+                    continue;
+                }
+                let (n, shown) = (&def.name.name, self.show(ty));
+                self.diag(
+                    Diag::error(
+                        p.name.span,
+                        format!("the results of `{n}` cannot be remembered: `{}` is `{shown}`, which can change", p.name.name),
+                        format!("hasil `{n}` tidak bisa diingat: `{}` bertipe `{shown}`, yang bisa berubah", p.name.name),
+                    )
+                    .help("pass a tuple, a number or a text", "berikan tuple, angka, atau teks"),
+                );
             }
         }
         let mut start = vec![];

@@ -1,0 +1,15 @@
+xs = [1, 2, 3]
+def h(a, *b, c=1): return a
+print(h())             # error: `h` is missing the argument `a`
+print(h(*[1], b=3))    # error: `b` collects values that are passed by position
+m = {**xs}             # error: `**` needs a dict, not `list[int]`
+t = (1, 2, 3)
+p, q = t               # error: 2 names on the left, but 3 values on the right
+p, q, *r, s, u = t     # error: at least 4 values are needed on the right, but there are 3
+print(*xs + 1)         # error: `+` does not work between `list[int]` and `int`
+def z(*a: int): pass
+z("a", 1)              # error: elements must have one type: expected `int`, found `str`
+e = [*5]               # error: cannot iterate over a value of type `int`
+k = {*xs, "a"}         # error: elements must have one type: `int` and `str` do not go together
+def pair(a, b): return a
+print(pair(*xs, c=1))  # error: `pair` has no parameter `c`

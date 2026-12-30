@@ -17,6 +17,8 @@ pub const GET: &str = "get ";
 enum Member<'a> {
     Field,
     Method(ModId, &'a FuncDef),
+    /// `@property`
+    Getter(ModId, &'a FuncDef),
 }
 
 pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
@@ -49,8 +51,9 @@ fn implied<'a>(
     }
     for (n, fs) in &t.methods {
         let f = d.func(fs[0]);
-        if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && !n.starts_with("__") {
-            own.insert(n.clone(), Member::Method(f.module, f.def));
+        if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && !n.starts_with("__") && !f.marks.setter {
+            let member = if f.marks.getter { Member::Getter } else { Member::Method };
+            own.insert(n.clone(), member(f.module, f.def));
         }
     }
     let below: Vec<_> = t.children.iter().map(|k| implied(d, l, *k, done, out)).collect();
@@ -88,11 +91,12 @@ fn getter(name: &str, span: Span, body: StmtKind) -> FuncDef {
     FuncDef {
         name: Ident { name: format!("{GET}{name}").into(), span },
         generics: vec![],
-        params: vec![Param { name: Ident { name: "self".into(), span }, ty: None, default: None }],
+        params: vec![Param { name: Ident { name: "self".into(), span }, ty: None, default: None, star: false, named: false }],
         ret: None,
         body: vec![Stmt { kind: body, span }],
         export: false,
         decorators: vec![],
+        cls: None,
         doc: None,
         span,
     }
@@ -104,13 +108,15 @@ fn common(name: &Name, class: &TypeDecl, all: &[Member]) -> Option<FuncDef> {
     let message = expr(ExprKind::Str(format!("`{}` has no `{name}`", class.name).into()), span);
     let error = expr(ExprKind::Name("NotImplementedError".into()), span);
     let error = ExprKind::Call { callee: error.into(), args: vec![Arg { name: None, value: message }] };
-    let body = StmtKind::Raise(Some(expr(error, span)));
+    let body = StmtKind::Raise(Some(expr(error, span)), None);
     let mut defs = vec![];
     for m in all {
         match m {
             Member::Field if all.iter().all(|m| matches!(m, Member::Field)) => return Some(getter(name, span, body)),
             Member::Field => return None,
-            Member::Method(m, f) => defs.push((*m, *f)),
+            Member::Method(m, f) if !matches!(all[0], Member::Getter(..)) => defs.push((*m, *f)),
+            Member::Getter(m, f) if matches!(all[0], Member::Getter(..)) => defs.push((*m, *f)),
+            _ => return None,
         }
     }
     let first = defs[0].1;
@@ -129,10 +135,17 @@ fn common(name: &Name, class: &TypeDecl, all: &[Member]) -> Option<FuncDef> {
         if defs.iter().any(|f| !same_literal(&f.1.params[i].default, &default)) {
             return None;
         }
-        params.push(Param { name: p.name.clone(), ty: same(&|f| f.params[i].ty.as_ref()), default });
+        let differs = |q: &Param| q.star != p.star || q.named != p.named || (p.named && q.name.name != p.name.name);
+        if defs.iter().any(|f| differs(&f.1.params[i])) {
+            return None;
+        }
+        params.push(Param { name: p.name.clone(), ty: same(&|f| f.params[i].ty.as_ref()), default, star: p.star, named: p.named });
     }
     let mut def = getter(name, span, body);
     def.name.name = name.clone();
+    if let Member::Getter(..) = all[0] {
+        def.decorators = first.decorators.clone();
+    }
     def.params = params;
     def.ret = same(&|f| f.ret.as_ref());
     // Without a result nothing may be returned anywhere.
@@ -157,7 +170,8 @@ pub fn declare<'a>(d: &mut Decls<'a>, found: &'a [(DeclId, FuncDef)]) {
     for (c, def) in found {
         let f = FnId(d.fns.len() as u32);
         let module = d.ty(*c).module;
-        d.fns.push(FnDecl { module, owner: FnOwner::Type(*c), def, is_static: false, is_std: false, nested: None });
+        let marks = Marks { getter: has_mark(def, "property"), ..Marks::default() };
+        d.fns.push(FnDecl { module, owner: FnOwner::Type(*c), def, is_static: false, is_std: false, nested: None, marks });
         d.types[c.0 as usize].implied.insert(def.name.name.clone(), f);
     }
 }

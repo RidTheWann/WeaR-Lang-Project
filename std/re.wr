@@ -594,12 +594,12 @@ class Pattern:
                 return m
         return none
 
-    # At the start of the text.
-    def match(self, s: str) -> Match?: return self._match_at(s, _codes(s), 0, false)
+    # At the start of the text, or at `pos`.
+    def match(self, s: str, pos: int = 0) -> Match?: return none if pos > len(s) else self._match_at(s, _codes(s), pos, false)
     # The whole text.
     def fullmatch(self, s: str) -> Match?: return self._match_at(s, _codes(s), 0, true)
-    # First match anywhere.
-    def search(self, s: str) -> Match?: return self._search(s, _codes(s), 0)
+    # First match anywhere, or from `pos` on.
+    def search(self, s: str, pos: int = 0) -> Match?: return self._search(s, _codes(s), pos)
     def test(self, s: str) -> bool: return self.search(s) is not none
 
     # All matches that do not overlap, from left to right.
@@ -706,7 +706,7 @@ def _expand(m: Match, template: str) -> str:
 # too: `re.compile("a.b", "is")` and `re.compile("a.b", re.IGNORECASE | re.DOTALL)` are the same.
 struct Flags:
     letters: str
-    @staticmethod
+    @static
     def __from__(letters: str) -> Flags: return Flags(letters)
     def __or__(self, o: Flags) -> Flags: return Flags(self.letters + o.letters)
 

@@ -1,4 +1,6 @@
 d: dict[list[int], int] = {}  # error: cannot be a dict key or set element
 s = {[1], [2]}                # error: cannot be a dict key or set element
-class P: pass
+class P:
+    n: int = 0
+    def __eq__(self, o: P) -> bool: return self.n == o.n
 e = {P(): 1}                  # error: cannot be a dict key or set element

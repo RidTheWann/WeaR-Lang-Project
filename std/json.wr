@@ -12,7 +12,7 @@ enum Json:
 
     # Numbers, bool, str, none, lists, tuples, sets and dicts of these, and objects that have a method
     # `to_json(self) -> Json`. Called where another type is given for a Json.
-    @staticmethod
+    @static
     def __from__(value) -> Json: return to_json(value)
 
     # j["name"] and j[0]. A missing name raises KeyError, an index out of range or the wrong kind ValueError.

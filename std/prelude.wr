@@ -24,10 +24,13 @@ class Error:
 class ValueError(Error):
     pass
 
-class KeyError(Error):
+class LookupError(Error):
     pass
 
-class IndexError(Error):
+class KeyError(LookupError):
+    pass
+
+class IndexError(LookupError):
     pass
 
 class IOError(Error):
@@ -36,7 +39,28 @@ class IOError(Error):
 class TypeError(Error):
     pass
 
-class ZeroDivisionError(Error):
+class ArithmeticError(Error):
+    pass
+
+class ZeroDivisionError(ArithmeticError):
+    pass
+
+class OverflowError(ArithmeticError):
+    pass
+
+class PermissionError(IOError):
+    pass
+
+class TimeoutError(IOError):
+    pass
+
+class AssertionError(Error):
+    pass
+
+class AttributeError(Error):
+    pass
+
+class StopIteration(Error):
     pass
 
 class RuntimeError(Error):
@@ -48,9 +72,69 @@ class NotImplementedError(RuntimeError):
 class ParseError(ValueError):
     pass
 
+class NameError(Error):
+    pass
+
+class SyntaxError(Error):
+    pass
+
 alias Exception = Error
 alias OSError = IOError
 alias FileNotFoundError = IOError
+
+# int(text, base)
+def __int_base(text: str, base: int) -> int:
+    if base != 0 and (base < 2 or base > 36):
+        raise ValueError("int() base must be >= 2 and <= 36, or 0")
+    s = text.strip().lower()
+    var i = 0
+    n = __str_len(s)
+    negative = n > 0 and s[0] == "-"
+    if n > 0 and (s[0] == "-" or s[0] == "+"):
+        i = 1
+    var radix = base
+    prefix = __str_slice(s, i, i + 2)
+    if prefix == "0x" and (base == 16 or base == 0):
+        radix = 16
+        i += 2
+    elif prefix == "0o" and (base == 8 or base == 0):
+        radix = 8
+        i += 2
+    elif prefix == "0b" and (base == 2 or base == 0):
+        radix = 2
+        i += 2
+    elif base == 0:
+        radix = 10
+    if i > 2 and i < n and s[i] == "_":
+        i += 1
+    var ok = i < n
+    var gap = true
+    # Counted downwards, because the smallest integer has no positive counterpart.
+    limit = 9223372036854775807 if not __is_js_host() else 9007199254740990
+    var value = 0
+    while i < n and ok:
+        c = __str_ord(s[i])
+        i += 1
+        if c == 95:
+            # One `_` between two digits.
+            ok = not gap and i < n
+            gap = true
+            continue
+        gap = false
+        digit = c - 48 if c >= 48 and c <= 57 else (c - 87 if c >= 97 and c <= 122 else 99)
+        ok = digit < radix
+        if ok:
+            room = limit - digit
+            ok = -value <= room div radix + (1 if room % radix == radix - 1 else 0)
+        if ok:
+            value = value * radix - digit
+    if ok and not negative:
+        ok = value >= -limit
+        if ok:
+            value = -value
+    if not ok:
+        raise ParseError(f"invalid integer for base {base}: {repr(text)}")
+    return value
 
 def __uncaught(e: Error):
     if e.message == "":
@@ -265,6 +349,12 @@ def zip(a, b):
     xs = list(a)
     ys = list(b)
     return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
+
+# `zip(*rows)`: the length of the rows is not known to the compiler, so the columns are lists.
+def __columns(rows):
+    lists = [list(r) for r in rows]
+    n = min([len(r) for r in lists]) if len(lists) > 0 else 0
+    return [[r[i] for r in lists] for i in range(n)]
 
 def zip(a, b, c):
     xs = list(a)
@@ -1416,6 +1506,20 @@ extend str:
             return self[0] + __str_repeat("0", pad) + __str_slice(self, 1, __str_len(self))
         return __str_repeat("0", pad) + self
 
+    # Every tab goes to the next column that is a multiple of `size`.
+    def expandtabs(self, size: int = 8) -> str:
+        out: list[str] = []
+        var column = 0
+        for ch in self:
+            if ch == "\t":
+                n = size - column % size if size > 0 else 0
+                __list_push(out, __str_repeat(" ", n))
+                column += n
+            else:
+                __list_push(out, ch)
+                column = 0 if ch == "\n" or ch == "\r" else column + 1
+        return __str_join("", out)
+
     def chars(self) -> list[str]:
         out: list[str] = []
         __list_reserve(out, __str_len(self))
@@ -1964,6 +2068,15 @@ extend dict[K, V]:
     def remove(self, k: K) -> bool: return __dict_remove(self, k)
     def is_empty(self) -> bool: return __dict_len(self) == 0
 
+def __dict_fromkeys(keys, value):
+    out = {}
+    for k in keys:
+        out[k] = value
+    return out
+def __dict_fromkeys(keys):
+    nothing: bool? = none
+    return __dict_fromkeys(keys, nothing)
+
 # ----------------------------------------------------------------------- set
 
 extend set[T]:
@@ -2011,16 +2124,30 @@ extend set[T]:
         for x in o:
             __set_add(self, x)
 
+    def update(self, *others: set[T]):
+        for o in others:
+            self.update(o)
+
     def union(self, o: set[T]) -> set[T]:
         out = __set_copy(self)
         for x in o:
             __set_add(out, x)
+        return out
+    def union(self, *others: set[T]) -> set[T]:
+        out = __set_copy(self)
+        for o in others:
+            out.update(o)
         return out
     def intersection(self, o: set[T]) -> set[T]:
         out: set[T] = set()
         for x in self:
             if __set_has(o, x):
                 __set_add(out, x)
+        return out
+    def intersection(self, *others: set[T]) -> set[T]:
+        var out = __set_copy(self)
+        for o in others:
+            out = out.intersection(o)
         return out
     def difference(self, o: set[T]) -> set[T]:
         out: set[T] = set()

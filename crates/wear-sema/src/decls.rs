@@ -1,10 +1,11 @@
 //! Declaration tables: every function, type, alias, extern and global of the program, and the
 //! scope of each module.
 
+use crate::class_attrs::ClassAttrs;
 use crate::modules::{Loaded, ModId, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_ir::IntKind;
 use wear_syntax::ast::*;
@@ -111,10 +112,34 @@ pub struct FnDecl<'a> {
     pub def: &'a FuncDef,
     /// Method without `self`.
     pub is_static: bool,
+    pub marks: Marks,
     pub is_std: bool,
     /// For functions defined inside other functions: visible sibling functions and type parameters
     /// of the enclosing instance.
     pub nested: Option<Rc<NestedEnv>>,
+}
+
+/// What the decorators of a function say. `decorate.rs` reduces them to these.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Marks {
+    /// `@property`: read like a field.
+    pub getter: bool,
+    /// `@name.setter`: runs when `name` is assigned. Kept under the name of [`setter_name`].
+    pub setter: bool,
+    /// `@abstractmethod`: every class of which objects are created must override it.
+    pub is_abstract: bool,
+    /// `@cache`: remembers its results.
+    pub cache: bool,
+}
+
+/// Where the setter of a property is found among the methods; no name in a program looks like it.
+pub fn setter_name(name: &str) -> String {
+    format!("{name}=")
+}
+
+/// The function has the decorator `mark` (after `decorate.rs` has simplified them).
+pub fn has_mark(def: &FuncDef, mark: &str) -> bool {
+    def.decorators.iter().any(|d| matches!(&d.expr.kind, ExprKind::Name(n) if &**n == mark))
 }
 
 pub struct NestedEnv {
@@ -133,10 +158,26 @@ impl FnDecl<'_> {
     pub fn name(&self) -> &Name {
         &self.def.name.name
     }
+    /// The name a method is found under.
+    pub fn key(&self) -> Name {
+        match &**self.name() {
+            _ if self.owner == FnOwner::None => self.name().clone(),
+            // Python's name for `__div__`
+            "__truediv__" => "__div__".into(),
+            "__rtruediv__" => "__rdiv__".into(),
+            n if self.marks.setter => setter_name(n).into(),
+            _ => self.name().clone(),
+        }
+    }
     /// Smallest and largest number of arguments.
     pub fn arity(&self) -> (usize, usize) {
         let ps = self.params();
-        (ps.iter().filter(|p| p.default.is_none()).count(), ps.len())
+        let need = ps.iter().filter(|p| p.default.is_none() && !p.star).count();
+        (need, if self.star() { usize::MAX } else { ps.len() })
+    }
+    /// Has a parameter `*args`.
+    pub fn star(&self) -> bool {
+        self.def.params.iter().any(|p| p.star)
     }
 }
 
@@ -174,6 +215,8 @@ pub struct TypeDecl<'a> {
     pub variants: &'a [VariantDef],
     /// Direct subclasses.
     pub children: Vec<DeclId>,
+    /// `@dataclass(frozen=True)`: fields are only assigned in `__init__`.
+    pub frozen: bool,
 }
 
 pub struct AliasDecl<'a> {
@@ -218,12 +261,15 @@ pub struct Decls<'a> {
     /// For every module the type `Json`, if the module imports `json`: the type of literals that
     /// mix types.
     pub json: Vec<Option<DeclId>>,
+    /// Names of the first parameter of class methods: `cls`.
+    pub cls_names: HashSet<Name>,
 }
 
 pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
     let mut c = Collector {
         l,
         diags,
+        attrs: ClassAttrs::collect(l),
         d: Decls {
             fns: vec![],
             types: vec![],
@@ -235,6 +281,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             scopes: vec![],
             error_class: None,
             json: vec![],
+            cls_names: HashSet::new(),
         },
     };
     for m in 0..l.mods.len() {
@@ -254,6 +301,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
 struct Collector<'a, 'd> {
     l: &'a Loaded,
     diags: &'d mut Vec<Diag>,
+    attrs: ClassAttrs,
     d: Decls<'a>,
 }
 
@@ -416,6 +464,7 @@ impl<'a> Collector<'a, '_> {
                             let e = e.clone();
                             scope.entry(alias.as_ref().unwrap_or(name).name.clone()).or_default().merge(&e);
                         }
+                        None if self.l.mods[m.0 as usize].is_std && crate::decorate::PYTHON_NAMES.contains(&&*name.name) => {}
                         None => {
                             let module = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
                             let mut d = Diag::error(
@@ -511,16 +560,14 @@ impl<'a> Collector<'a, '_> {
     }
 
     fn func(&mut self, module: ModId, is_std: bool, owner: FnOwner, def: &'a FuncDef) -> FnId {
-        let mut is_static = false;
-        for d in &def.decorators {
-            match &*d.name {
-                "static" | "staticmethod" | "statis" if owner != FnOwner::None => is_static = true,
-                _ => self.diags.push(
-                    Diag::error(d.span, format!("unknown decorator `@{}`", d.name), format!("dekorator `@{}` tidak dikenal", d.name))
-                        .help("only `@static` on methods is supported", "hanya `@static` pada metode yang didukung"),
-                ),
-            }
-        }
+        // `cls` is not among the parameters: calls name the class.
+        let mut is_static = has_mark(def, "static") || def.cls.is_some();
+        let marks = Marks {
+            getter: has_mark(def, "property"),
+            setter: has_mark(def, "setter"),
+            is_abstract: has_mark(def, "abstract"),
+            cache: has_mark(def, "cache"),
+        };
         if owner != FnOwner::None && !is_static && def.params.first().is_none_or(|p| &*p.name.name != "self") {
             self.diags.push(
                 Diag::error(
@@ -539,7 +586,7 @@ impl<'a> Collector<'a, '_> {
             }
         }
         if let Some(i) = def.params.iter().position(|p| p.default.is_some()) {
-            if let Some(p) = def.params[i..].iter().find(|p| p.default.is_none()) {
+            if let Some(p) = def.params[i..].iter().find(|p| p.default.is_none() && !p.star && !p.named) {
                 self.diags.push(Diag::error(
                     p.name.span,
                     format!("parameter `{}` without a default follows one that has a default", p.name.name),
@@ -547,27 +594,23 @@ impl<'a> Collector<'a, '_> {
                 ));
             }
         }
+        self.d.cls_names.extend(def.cls.iter().map(|c| c.name.clone()));
         let id = FnId(self.d.fns.len() as u32);
-        self.d.fns.push(FnDecl { module, owner, def, is_static, is_std, nested: None });
+        self.d.fns.push(FnDecl { module, owner, def, is_static, marks, is_std, nested: None });
         id
     }
 
     fn methods(&mut self, id: DeclId, is_std: bool, methods: &'a [Rc<FuncDef>]) {
         let module = self.d.types[id.0 as usize].module;
         for f in methods {
-            // `__truediv__` is Python's name for `__div__`.
-            let name: Name = match &*f.name.name {
-                "__truediv__" => "__div__".into(),
-                "__rtruediv__" => "__rdiv__".into(),
-                _ => f.name.name.clone(),
-            };
+            let fid = self.func(module, is_std, FnOwner::Type(id), f);
+            let name = self.d.fns[fid.ix()].key();
             let old = self.d.types[id.0 as usize].methods.get(&name).and_then(|v| v.first().copied());
             if let (Some(old), false) = (old, is_std) {
                 let first = self.d.fns[old.ix()].def.name.span;
-                self.diags.push(dup(&name, ("method", "metode"), f.name.span, first));
+                self.diags.push(dup(&f.name.name, ("method", "metode"), f.name.span, first));
                 continue;
             }
-            let fid = self.func(module, is_std, FnOwner::Type(id), f);
             let t = &mut self.d.types[id.0 as usize];
             t.methods.entry(name).or_default().push(fid);
             t.method_list.push(fid);
@@ -577,7 +620,20 @@ impl<'a> Collector<'a, '_> {
     fn class(&mut self, m: ModId, is_std: bool, c: &'a ClassDef) -> DeclId {
         let id = DeclId(self.d.types.len() as u32);
         let mut fields: Vec<FieldDecl<'a>> = vec![];
+        let mut shared = vec![];
+        let has_init = c.methods.iter().any(|m| &*m.name.name == "__init__");
         for f in &c.fields {
+            let class_var = f.ty.as_ref().and_then(|t| match &t.kind {
+                TypeExprKind::Name { path, args } if &*path[path.len() - 1].name == "ClassVar" => Some(args.first()),
+                _ => None,
+            });
+            // An annotated field without `__init__` is a parameter of the constructor.
+            let may = f.ty.is_none() || has_init || self.attrs.is_assigned(&c.name.name, &f.name.name);
+            if let Some(value) = f.default.as_ref().filter(|_| class_var.is_some() || (may && self.attrs.is_shared(&c.name.name, &f.name.name))) {
+                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref() };
+                shared.push((&f.name, ty, value, !self.attrs.is_assigned(&c.name.name, &f.name.name)));
+                continue;
+            }
             if let Some(first) = fields.iter().find(|g| g.name == f.name.name) {
                 self.diags.push(dup(&f.name.name, ("field", "atribut"), f.name.span, first.span));
                 continue;
@@ -585,16 +641,17 @@ impl<'a> Collector<'a, '_> {
             fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref(), default: f.default.as_ref(), span: f.name.span });
         }
         let mut consts = vec![];
-        for (name, ty, value) in &c.consts {
+        let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));
+        for (name, ty, value, is_const) in own.chain(shared) {
             let g = GlobId(self.d.globals.len() as u32);
             self.d.globals.push(GlobDecl {
                 module: m,
                 name: format!("{}.{}", c.name.name, name.name).into(),
                 span: name.span,
-                is_const: true,
-                ty: ty.as_ref(),
+                is_const,
+                ty,
                 value: Some(value),
-                assigned_in_funcs: false,
+                assigned_in_funcs: !is_const,
             });
             consts.push((name.name.clone(), g));
         }
@@ -614,6 +671,7 @@ impl<'a> Collector<'a, '_> {
             method_list: vec![],
             variants: &[],
             children: vec![],
+            frozen: c.decorators.iter().any(|d| d.path() == "frozen"),
         });
         self.methods(id, is_std, &c.methods);
         for f in &c.methods {
@@ -656,6 +714,7 @@ impl<'a> Collector<'a, '_> {
             method_list: vec![],
             variants: &e.variants,
             children: vec![],
+            frozen: false,
         });
         self.methods(id, is_std, &e.methods);
         id
@@ -705,7 +764,19 @@ impl<'a> Collector<'a, '_> {
             };
             match (problem, found) {
                 (Some((en, id)), _) => {
-                    self.diags.push(Diag::error(base.span, en, id));
+                    let mut d = Diag::error(base.span, en, id);
+                    if found.is_none() {
+                        let own = &self.d.types[i].name;
+                        d = match &*path[path.len() - 1].name {
+                            "Enum" | "IntEnum" | "StrEnum" => d.help(format!("write `enum {own}:` with one variant per line"), format!("tulis `enum {own}:` dengan satu varian per baris")),
+                            "NamedTuple" | "TypedDict" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
+                            n => match scan::best_match(n, self.d.visible_names(m).iter().map(|n| &**n)) {
+                                Some(b) => d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?")),
+                                None => d,
+                            },
+                        };
+                    }
+                    self.diags.push(d);
                     self.d.types[i].base = None;
                 }
                 (None, Some(b)) => {
@@ -721,6 +792,18 @@ impl<'a> Collector<'a, '_> {
             let mut found = vec![];
             for f in inits {
                 scan::init_fields(&self.d.fns[f.ix()].def.body, &mut found);
+            }
+            // `self.size = n` runs the setter of a property, whose assignments count instead.
+            let mut at = 0;
+            while at < found.len() {
+                let setter = self.d.find_method(DeclId(i as u32), &setter_name(&found[at].0)).map(|(_, fs)| fs[0]);
+                match setter {
+                    Some(f) => {
+                        found.remove(at);
+                        scan::init_fields(&self.d.fns[f.ix()].def.body, &mut found);
+                    }
+                    None => at += 1,
+                }
             }
             for (name, span, ty) in found {
                 if !self.d.has_field(DeclId(i as u32), &name) {

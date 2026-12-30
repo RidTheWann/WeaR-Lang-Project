@@ -3,7 +3,7 @@
 use crate::diag::Diag;
 use crate::dialect::Words;
 use crate::source::{FileId, Span};
-use crate::token::{Comment, FTok, Kw, Op, Tok, Token, OPS};
+use crate::token::{Comment, FTok, Kw, Op, Spec, Tok, Token, OPS};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -612,6 +612,22 @@ impl<'a> Lexer<'a> {
             *d = d.clone().help("use straight quotes: \"text\"", "pakai kutip lurus: \"teks\"");
             return Tok::Bad;
         }
+        if c == '`' {
+            // A template literal of JavaScript; it may contain line breaks.
+            if let Some(i) = self.rest().find('`') {
+                for (k, _) in self.rest()[..i].match_indices('\n') {
+                    self.newline(self.pos + k + 1);
+                }
+                self.pos += i + 1;
+            }
+            let hi = self.pos;
+            let d = self.error(lo, hi, "text does not stand between backticks", "teks tidak ditulis di antara tanda petik terbalik");
+            *d = d.clone().help(
+                "write an f-string: `f\"Hello {name}\"`; over several lines `f\"\"\"...\"\"\"`",
+                "tulis f-string: `f\"Halo {nama}\"`; untuk beberapa baris `f\"\"\"...\"\"\"`",
+            );
+            return Tok::Bad;
+        }
         let shown = if c.is_control() { format!("U+{:04X}", c as u32) } else { c.to_string() };
         self.error(lo, hi, format!("unexpected character `{shown}`"), format!("karakter `{shown}` tidak dikenal"));
         Tok::Bad
@@ -1064,37 +1080,38 @@ impl<'a> Lexer<'a> {
             joined: false,
             space: false,
         });
-        let mut spec = None;
+        let mut parts = vec![];
         if self.src[close..].starts_with(':') {
-            let text = &self.src[self.pos..self.end];
-            let len = text.find(['}', '{', '\n']).unwrap_or(text.len());
-            let stop = text[len..].chars().next();
-            let at = self.pos;
-            self.pos += len;
-            match stop {
-                Some('}') => {
-                    spec = (len > 0).then(|| text[..len].into());
-                    self.pos += 1;
+            loop {
+                let text = &self.src[self.pos..self.end];
+                let len = text.find(['}', '{', '\n']).unwrap_or(text.len());
+                let stop = text[len..].chars().next();
+                let at = self.pos;
+                self.pos += len;
+                if len > 0 {
+                    parts.push(FTok::Lit(text[..len].into()));
                 }
-                Some('{') => {
-                    let d = self.error(
-                        self.pos,
-                        self.pos + 1,
-                        "a format cannot contain `{...}`",
-                        "format tidak boleh berisi `{...}`",
-                    );
-                    *d = d.clone().help(
-                        "use `format(value, spec)` for a computed format",
-                        "pakai `format(nilai, spek)` untuk format yang dihitung",
-                    );
-                    return None;
-                }
-                _ => {
-                    self.error(open, at, "this `{` in the f-string is never closed", "`{` di dalam f-string ini tidak pernah ditutup");
-                    return None;
+                match stop {
+                    Some('}') => {
+                        self.pos += 1;
+                        break;
+                    }
+                    Some('{') => {
+                        self.pos += 1;
+                        parts.push(self.interpolation(self.pos - 1, triple)?.1);
+                    }
+                    _ => {
+                        self.error(open, at, "this `{` in the f-string is never closed", "`{` di dalam f-string ini tidak pernah ditutup");
+                        return None;
+                    }
                 }
             }
         }
+        let spec = match &parts[..] {
+            [] => Spec::None,
+            [FTok::Lit(s)] => Spec::Text(s.clone()),
+            _ => Spec::Parts(parts),
+        };
         Some((shown.or(Some(String::new())), FTok::Expr { tokens, spec }))
     }
 }

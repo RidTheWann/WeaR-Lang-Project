@@ -44,21 +44,25 @@ pub enum StmtKind {
     /// Declaration. `target` is a `Name` or (without `ty`) a `Tuple` of names. `Bare` declarations
     /// may also annotate a field: `self.items: list[int] = []` has an `Attr` target.
     Decl { kind: DeclKind, target: Expr, ty: Option<TypeExpr>, value: Option<Expr> },
-    /// `a = b = value` has two targets. Targets: Name, Attr, Index, Slice, Tuple/List of targets.
+    /// `a = b = value` has two targets. Targets: Name, Attr, Index, Slice, Tuple/List of targets, of
+    /// which one may be a `Star`.
     Assign { targets: Vec<Expr>, value: Expr },
     AugAssign { op: BinOp, target: Expr, value: Expr },
     If { branches: Vec<(Expr, Block)>, orelse: Option<Block> },
-    While { cond: Expr, body: Block },
+    /// `orelse` runs when the loop ends without `break`.
+    While { cond: Expr, body: Block, orelse: Option<Block> },
     /// `target` is a Name or a Tuple of names (possibly nested).
-    For { target: Expr, iter: Expr, body: Block },
+    For { target: Expr, iter: Expr, body: Block, orelse: Option<Block> },
     Match { subject: Expr, arms: Vec<MatchArm> },
     Return(Option<Expr>),
     Break,
     Continue,
     Pass,
-    /// `raise` alone (inside `except`) re-raises the current error.
-    Raise(Option<Expr>),
-    Try { body: Block, handlers: Vec<Handler>, finally: Option<Block> },
+    /// `raise` alone (inside `except`) re-raises the current error. The second value is the cause in
+    /// `raise e from cause`.
+    Raise(Option<Expr>, Option<Expr>),
+    /// `orelse` runs when `body` raised nothing; its own errors do not reach the handlers.
+    Try { body: Block, handlers: Vec<Handler>, orelse: Option<Block>, finally: Option<Block> },
     /// `del d[k]`, `del xs[i]`
     Del(Expr),
     Assert { cond: Expr, msg: Option<Expr> },
@@ -112,6 +116,16 @@ pub enum PatternKind {
     /// `Circle(r)`, `Shape.Circle(r)`, `Shape.Empty`, or a class name `Dog(d)` for type tests.
     Variant { path: Vec<Ident>, args: Option<Vec<Pattern>> },
     Tuple(Vec<Pattern>),
+    /// `[a, b, *rest]`; at most one `Rest`.
+    List(Vec<Pattern>),
+    /// `*rest` or `*_` inside a list or tuple pattern.
+    Rest(Option<Ident>),
+    /// `{"kind": "circle", "r": r}`: these keys exist and their values match.
+    Dict(Vec<(Expr, Pattern)>),
+    /// `1 | 2` inside another pattern; alternatives of a whole arm are in `MatchArm::patterns`.
+    Or(Vec<Pattern>),
+    /// `[x, y] as pair`
+    As(Box<Pattern>, Ident),
 }
 
 #[derive(Clone, Debug)]
@@ -137,8 +151,10 @@ pub struct FuncDef {
     pub body: Block,
     /// `export def ...`
     pub export: bool,
-    /// `@static` and friends.
-    pub decorators: Vec<Ident>,
+    /// `@static` and friends, outermost first.
+    pub decorators: Vec<Decorator>,
+    /// Name of the class parameter of a `@classmethod`; it is not among `params`.
+    pub cls: Option<Ident>,
     pub doc: Option<String>,
     pub span: Span,
 }
@@ -146,8 +162,43 @@ pub struct FuncDef {
 #[derive(Clone, Debug)]
 pub struct Param {
     pub name: Ident,
+    /// `*args: int` has the type `list[int]`, `*args` the type `list`.
     pub ty: Option<TypeExpr>,
     pub default: Option<Expr>,
+    /// `*args`: takes all further positional arguments.
+    pub star: bool,
+    /// Follows `*` or `*args`: can only be given by name.
+    pub named: bool,
+}
+
+/// `@name`, `@module.name`, `@name(args)`
+#[derive(Clone, Debug)]
+pub struct Decorator {
+    pub expr: Expr,
+    pub span: Span,
+}
+
+impl Decorator {
+    /// The dotted name, without the arguments.
+    pub fn path(&self) -> String {
+        fn dotted(e: &Expr) -> String {
+            match &e.kind {
+                ExprKind::Name(n) => n.to_string(),
+                ExprKind::Attr { obj, name, .. } => format!("{}.{}", dotted(obj), name.name),
+                ExprKind::Call { callee, .. } => dotted(callee),
+                _ => String::new(),
+            }
+        }
+        dotted(&self.expr)
+    }
+
+    /// The arguments; none for a bare name.
+    pub fn args(&self) -> &[Arg] {
+        match &self.expr.kind {
+            ExprKind::Call { args, .. } => args,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +212,7 @@ pub struct ClassDef {
     /// `const MAX: int = 10` in the class body.
     pub consts: Vec<(Ident, Option<TypeExpr>, Expr)>,
     pub methods: Vec<Rc<FuncDef>>,
+    pub decorators: Vec<Decorator>,
     pub doc: Option<String>,
     pub span: Span,
 }
@@ -254,7 +306,12 @@ pub enum ExprKind {
     List(Vec<Expr>),
     Tuple(Vec<Expr>),
     Set(Vec<Expr>),
-    Dict(Vec<(Expr, Expr)>),
+    /// An entry without a key is `**value`.
+    Dict(Vec<(Option<Expr>, Expr)>),
+    /// `*xs` in a call, a list, set or tuple literal, or an assignment target.
+    Star(Box<Expr>),
+    /// `name := value`
+    Walrus { name: Ident, value: Box<Expr> },
     ListComp { elt: Box<Expr>, clauses: Vec<CompClause> },
     SetComp { elt: Box<Expr>, clauses: Vec<CompClause> },
     DictComp { key: Box<Expr>, value: Box<Expr>, clauses: Vec<CompClause> },
@@ -290,8 +347,10 @@ pub enum LambdaBody {
 #[derive(Clone, Debug)]
 pub enum FPart {
     Lit(Rc<str>),
-    /// `{expr:spec}`; `spec` is the raw text after `:`, without nested fields.
+    /// `{expr:spec}`; `spec` is the raw text after `:`.
     Expr { expr: Expr, spec: Option<Rc<str>> },
+    /// `{expr:>{width}}`: a format with fields of its own, given as an `FString`.
+    Computed { expr: Expr, spec: Expr },
 }
 
 #[derive(Clone, Debug)]

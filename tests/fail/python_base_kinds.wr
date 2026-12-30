@@ -1,0 +1,5 @@
+class P(NamedTuple):    # error: unknown class `NamedTuple`
+    x: int
+class Color(Enum):      # error: unknown class `Enum`
+    RED = 1
+class Q(Missing): pass  # error: unknown class `Missing`

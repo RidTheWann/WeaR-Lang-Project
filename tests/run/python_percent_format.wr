@@ -1,0 +1,61 @@
+# `"%d" % n` and `"{}".format(x)`.
+name = "Ana"
+n = 7
+x = 3.14159
+print("%s has %d (%.2f)" % (name, n, x))
+print("%05d|%5d|%-5d|%+d|% d" % (n, n, n, n, n))
+print("%05d" % -42, "%5s|" % name, "%-6s|" % name, "%.2s" % name, "%8.3f|" % x, "%-8.3f|" % x)
+print("%x %X %o %#x %#o" % (255, 255, 8, 255, 8))
+print("%e %E %g %G" % (12345.678, 0.00012, 1e10, 0.00001))
+print("%d%%" % 50)
+print("%d %i %u" % (3.9, -3.9, True))
+print("%c%c" % (65, "b"))
+print("%r and %s" % ("it", "it"))
+print("%(a)s-%(b)03d-%(a)r" % {"a": "k", "b": 5})
+d = {"one": 1, "two": 2}
+print("%(two)d %(one)d" % d)
+print("%*d|%-*d|%.*f" % (6, n, 6, n, 3, x))
+print("%s" % [1, 2, 3], "%s" % (1.5,), "%s" % name)
+t = ("p", 2)
+print("%s=%d" % t)
+xs = [1, 2, 3]
+print("%d,%d,%d" % tuple(xs))
+print("%f %F" % (1, 2))
+print("%5.1f%%" % 12.345)
+print("%08.3f|%+.1e" % (-x, x))
+print("%s %s" % (True, 1e100))
+
+print("{} {:>5} {name}".format(n, "ab", name="Zed"))
+print("{0} {1} {0}".format("a", "b"))
+print("{:.3f} {:e} {:,}".format(x, x, 1234567))
+print("{0!r} {0!s} {1!r:>6}".format("q", "w"))
+print("{{}} {}".format(1))
+print("{:*^20}".format("mid"))
+print("{:>{w}.{p}f}|".format(x, w=10, p=2))
+print("{:{}}|{:{}}|".format("a", 4, "b", 5))
+print("{} {}".format(*["x", "y", "z"]))
+print("{0[1]} {0[0]} {d[one]}".format([10, 20], d=d))
+print("{:08.2f} {:+d} {:x} {:#b} {:%}".format(x, 5, 255, 5, 0.25))
+class P:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+print("{0.x},{p.y}".format(P(1, 2), p=P(3, 4)))
+FMT = "x"
+w = 12
+for v in [1.5, 22.75]:
+    print(f"{v:>{w}.{1}f}|{v!r:<{w}}|{name!r}")
+    print(f"{v:{w}}", f"{'a' + 'b':{'<'}{w}}|")
+print("%s" % None is None)
+def call(function, a: int, b: int) -> int:
+    func = function
+    return func(a, b)
+def add(a: int, b: int) -> int: return a + b
+print(call(add, 3, 4))
+func = 5
+print(func + 1)
+def hits():
+    global n
+    n += 1
+    return n
+print("%d %d %d" % (n, hits(), n), "{} {} {}".format(n, hits(), n))
