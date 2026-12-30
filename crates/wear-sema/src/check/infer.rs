@@ -674,8 +674,9 @@ impl<'a> Checker<'a> {
                     Err(_) => Err(TExpr { kind: TK::Error, ty: self.t.optional(a), span }),
                 }
             }
-            (TyK::Var(_), TyK::Optional(_)) if !self.t.open_lit(sfrom) => {
-                if self.t.unify(e.ty, to) { Ok(e) } else { Err(e) }
+            // `self.head.next = node` says that `node` is one, not that it may be none.
+            (TyK::Var(_), TyK::Optional(b)) if !self.t.open_lit(sfrom) => {
+                if self.t.unify(e.ty, *b) { Ok(TExpr::new(TK::Some(e.boxed()), to, span)) } else { Err(e) }
             }
             (_, TyK::Optional(b)) => {
                 let b = *b;

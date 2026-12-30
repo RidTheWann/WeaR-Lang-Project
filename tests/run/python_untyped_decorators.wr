@@ -1,0 +1,86 @@
+import functools
+def debug(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        print("calling", func.__name__)
+        r = func(*args, **kwargs)
+        print("result", r)
+        return r
+    return wrapper
+@debug
+def add(a, b):
+    return a + b
+@debug
+def greet(name, greeting="Hello"):
+    print(f"{greeting}, {name}")
+print(add(2, 3))
+greet("Anna")
+greet("Bob", greeting="Hi")
+
+def memoize(func):
+    cache = {}
+    def wrapper(n):
+        if n not in cache:
+            cache[n] = func(n)
+        return cache[n]
+    return wrapper
+@memoize
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+print(fib(50))
+
+def memoize2(func):
+    cache = {}
+    def wrapper(*args):
+        if args not in cache:
+            cache[args] = func(*args)
+        return cache[args]
+    return wrapper
+@memoize2
+def grid(r, c):
+    if r == 1 or c == 1:
+        return 1
+    return grid(r - 1, c) + grid(r, c - 1)
+print(grid(10, 10))
+
+HANDLERS = {}
+def register(func):
+    HANDLERS[func.__name__] = func
+    return func
+@register
+def hello(name): return "hello " + name
+@register
+def bye(name): return "bye " + name
+for n, f in HANDLERS.items(): print(n, f("x"))
+print(hello("direct"))
+
+def logged(func):
+    def wrapper(self, *args):
+        print("->", func.__name__, args)
+        return func(self, *args)
+    return wrapper
+class Acc:
+    def __init__(self): self.total = 0
+    @logged
+    def add(self, x):
+        self.total += x
+        return self.total
+a = Acc(); a.add(3); print(a.add(4))
+
+import time
+from functools import wraps
+def timer(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        value = func(*args, **kwargs)
+        took = time.perf_counter() - start
+        print(f"{func.__name__!r} took {'ok' if took < 5 else 'long'}")
+        return value
+    return wrapper
+@timer
+def work(n):
+    return sum(i * i for i in range(n))
+print(work(1000))
