@@ -203,7 +203,10 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Walrus { name, value } => self.walrus(name, value, want, wide, span),
             ExprKind::Tuple(xs) if has_star(xs) => self.star_tuple(xs, span),
-            ExprKind::Tuple(xs) if xs.is_empty() => self.tuple_of(vec![], span),
+            ExprKind::Tuple(xs) if xs.is_empty() => {
+                let t = self.open(span, 9);
+                self.empty_tuple(t, span)
+            }
             ExprKind::Tuple(xs) => {
                 let wants: Option<Vec<Ty>> =
                     want.and_then(|w| self.expected(w, |k| if let TyK::Tuple(ts) = k { Some(ts.to_vec()) } else { None }));
@@ -1610,11 +1613,10 @@ impl<'a> Checker<'a> {
         Ok(block(setup, TExpr::new(TK::ListLit(parts), ty, span)))
     }
 
-    /// A `tuple[T, ...]` with these elements.
-    fn tuple_of(&mut self, parts: Vec<TExpr>, span: Span) -> TExpr {
-        let t = parts.first().map(|p| p.ty).unwrap_or_else(|| self.open(span, 9));
+    /// `()` as a `tuple[T, ...]`
+    fn empty_tuple(&mut self, t: Ty, span: Span) -> TExpr {
         let ty = self.t.list(t);
-        self.prelude_call("tuple", vec![TExpr::new(TK::ListLit(parts), ty, span)], span)
+        self.prelude_call("tuple", vec![TExpr::new(TK::ListLit(vec![]), ty, span)], span)
     }
 
     /// `t[1:]`: which elements that are is known now if the bounds are.
@@ -1640,7 +1642,8 @@ impl<'a> Checker<'a> {
             };
             let (setup, parts) = self.tuple_fields(o);
             if chosen.is_empty() {
-                let empty = self.tuple_of(vec![], span);
+                let one = ts[1..].iter().try_fold(ts[0], |all, t| self.join_types(all, *t)).unwrap_or_else(|| self.open(span, 9));
+                let empty = self.empty_tuple(one, span);
                 return block(setup, empty);
             }
             let parts: Vec<TExpr> = chosen.into_iter().map(|i| parts[i as usize].clone()).collect();
@@ -2063,6 +2066,34 @@ impl<'a> Checker<'a> {
         self.type_test(x, t, false, span)
     }
 
+    /// The object at `p` is no `target`. When a base class that has no objects of its own then leaves
+    /// only one class, it is that one.
+    fn rule_out(&mut self, flow: &mut Flow, p: Path, ty: Ty, target: Ty) {
+        let ty = flow.narrow.iter().find(|n| n.0 == p).map_or(ty, |n| n.1);
+        let plain = match self.t.get(ty) {
+            TyK::Optional(p) => p,
+            _ => ty,
+        };
+        let TyK::Nom(d, _) = self.t.get(plain) else { return };
+        let Some(mut rest) = self.leaves(d) else { return };
+        let not = Path { root: p.root, fields: p.fields.iter().copied().chain([NOT]).collect() };
+        flow.narrow.push((not.clone(), target));
+        for (at, t) in &flow.narrow {
+            let TyK::Nom(t, _) = self.t.get(*t) else { continue };
+            if *at == not {
+                rest.retain(|c| !std::iter::successors(Some(*c), |c| self.d.ty(*c).base_decl).any(|c| c == t));
+            }
+        }
+        if let [one] = rest[..] {
+            if self.d.ty(one).generics.is_empty() {
+                let one = self.t.mk(TyK::Nom(one, Rc::from([])));
+                let to = if plain == ty { one } else { self.t.optional(one) };
+                flow.narrow.retain(|n| n.0 != p);
+                flow.narrow.push((p, to));
+            }
+        }
+    }
+
     /// `many`: one test of several, which may be impossible without being a mistake.
     pub(super) fn type_test(&mut self, x: TExpr, t: &'a Expr, many: bool, span: Span) -> Cond {
         let ty = self.concrete(x.ty);
@@ -2129,7 +2160,10 @@ impl<'a> Checker<'a> {
                 }
                 return fixed(self, x, false);
             }
-            let (yes, no) = narrow(self, target);
+            let (yes, mut no) = narrow(self, target);
+            if let Some(p) = path {
+                self.rule_out(&mut no, p, ty, target);
+            }
             let test = |x: TExpr| TExpr::new(TK::IsInstance(x.boxed(), target), BOOL, span);
             let expr = if !optional {
                 test(x)

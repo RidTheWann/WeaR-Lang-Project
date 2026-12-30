@@ -6,6 +6,7 @@ mod class_attrs;
 mod decls;
 mod decorate;
 mod finish;
+mod func_attrs;
 mod gen_use;
 mod enums;
 mod generators;

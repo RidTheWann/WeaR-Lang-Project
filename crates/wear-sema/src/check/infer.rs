@@ -2,6 +2,7 @@
 //! (`==`, `<`, hashing, conversion to text) a type must support.
 
 use super::*;
+use super::exprs::{block, is_none, unwrap};
 use wear_ir::{FloatKind, IntKind};
 use wear_syntax::ast::{Ident, TypeExpr, TypeExprKind};
 
@@ -649,7 +650,23 @@ impl<'a> Checker<'a> {
                     }
                     return Err(e);
                 }
-                if self.t.unify(*a, *b) { Ok(e) } else { Err(e) }
+                if self.t.unify(*a, *b) {
+                    return Ok(e);
+                }
+                let (a, b) = (*a, *b);
+                if !matches!((self.t.get(a), self.t.get(b)), (TyK::Int(_), TyK::Int(_) | TyK::Float(_))) {
+                    return Err(e);
+                }
+                // An `int?` as a `float?`
+                let (st, r) = self.temp("o", e);
+                match self.try_coerce(unwrap(r.clone(), a, false), b) {
+                    Ok(x) => {
+                        let none = TExpr::new(TK::None, to, span).boxed();
+                        let some = TExpr::new(TK::Some(x.boxed()), to, span).boxed();
+                        Ok(block(vec![st], TExpr::new(TK::Cond(is_none(r).boxed(), none, some), to, span)))
+                    }
+                    Err(_) => Err(TExpr { kind: TK::Error, ty: self.t.optional(a), span }),
+                }
             }
             (TyK::Var(_), TyK::Optional(_)) if !self.t.open_lit(sfrom) => {
                 if self.t.unify(e.ty, to) { Ok(e) } else { Err(e) }
@@ -992,8 +1009,8 @@ impl<'a> Checker<'a> {
                         TyK::Nom(..) => d.help("define `__lt__(self, other) -> bool`", "definisikan `__lt__(self, other) -> bool`"),
                         TyK::Set(_) => d.help("use `a.issubset(b)`", "pakai `a.issubset(b)`"),
                         TyK::Optional(_) => d.help(
-                            "test for `none` first, or use `x ?? default`",
-                            "uji `none` (`kosong`) dulu, atau pakai `x ?? bawaan`",
+                            "test for `none` first, or use `x ?? default` or `x!`",
+                            "uji `none` (`kosong`) dulu, atau pakai `x ?? bawaan` atau `x!`",
                         ),
                         _ => d,
                     }

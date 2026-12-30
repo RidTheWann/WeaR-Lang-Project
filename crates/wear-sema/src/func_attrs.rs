@@ -1,0 +1,160 @@
+//! Names that are written like arguments or fields, but belong to a dict or a function.
+//!
+//! `counter.count = 0` below `def counter()`: a function keeps a value.
+//!
+//! It becomes a variable next to the function. Python shows it through every name of the function,
+//! here only the name in its `def` counts.
+
+use crate::decorate::{ident, rewrite};
+use crate::scan::{self, Name};
+use std::collections::HashMap;
+use std::rc::Rc;
+use wear_syntax::ast::*;
+
+type Attrs = HashMap<(Name, Name), Name>;
+
+pub fn module(body: &mut Block) {
+    block(body, true);
+    let update = body.iter().any(|s| match &s.kind {
+        StmtKind::Class(c) => c.methods.iter().any(|m| &*m.name.name == "update"),
+        _ => false,
+    });
+    let mut f = |e: &mut Expr| named(e, !update);
+    rewrite(body, &mut f);
+    methods(body, &mut |m| rewrite(&mut m.body, &mut f));
+}
+
+/// `dict(a=1)` is `{"a": 1}`, and `d.update(a=1)` is `d.update({"a": 1})`.
+fn named(e: &mut Expr, update: bool) {
+    let span = e.span;
+    let ExprKind::Call { callee, args } = &mut e.kind else { return };
+    let call = match &callee.kind {
+        ExprKind::Name(n) if &**n == "dict" => false,
+        ExprKind::Attr { name, .. } if update && &*name.name == "update" => true,
+        _ => return,
+    };
+    if !args.iter().any(|a| a.name.is_some()) || args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
+        return;
+    }
+    let items = std::mem::take(args).into_iter().map(|a| match a.name {
+        Some(n) => (Some(Expr { kind: ExprKind::Str(n.name), span: n.span }), a.value),
+        None if call => (None, a.value),
+        None => (None, crate::decorate::call(crate::decorate::name("dict", span), vec![a.value], span)),
+    });
+    let dict = ExprKind::Dict(items.collect());
+    match call {
+        true => args.push(Arg { name: None, value: Expr { kind: dict, span } }),
+        false => e.kind = dict,
+    }
+}
+
+fn block(b: &mut Block, top: bool) {
+    let mut attrs = Attrs::new();
+    for s in b.iter() {
+        let StmtKind::Assign { targets, .. } = &s.kind else { continue };
+        for t in targets {
+            let ExprKind::Attr { obj, name, .. } = &t.kind else { continue };
+            let ExprKind::Name(f) = &obj.kind else { continue };
+            if b.iter().any(|s| matches!(&s.kind, StmtKind::Func(g) if g.name.name == *f)) {
+                attrs.insert((f.clone(), name.name.clone()), format!("__{f}_{}", name.name).into());
+            }
+        }
+    }
+    if !attrs.is_empty() {
+        let mut read = |e: &mut Expr| plain(e, &attrs);
+        rewrite(b, &mut read);
+        methods(b, &mut |m| rewrite(&mut m.body, &mut read));
+        if top {
+            functions(b, &mut |f| globals(f, &attrs));
+        } else {
+            first(b, &attrs);
+        }
+    }
+    for s in b {
+        inside(s);
+    }
+}
+
+/// `wrapper` uses the variable, so `wrapper.calls = 0` has to come before its `def`.
+fn first(b: &mut Block, attrs: &Attrs) {
+    fn fixed(e: &Expr) -> bool {
+        let mut yes = !matches!(e.kind, ExprKind::Name(_) | ExprKind::Call { .. } | ExprKind::Lambda { .. });
+        scan::each_child(e, &mut |c| yes = yes && fixed(c));
+        yes
+    }
+    let is_start = |s: &Stmt| match &s.kind {
+        StmtKind::Assign { targets, value } => matches!(&targets[..], [Expr { kind: ExprKind::Name(n), .. }] if attrs.values().any(|v| v == n)) && fixed(value),
+        _ => false,
+    };
+    let (starts, rest): (Vec<_>, Vec<_>) = std::mem::take(b).into_iter().partition(is_start);
+    b.extend(starts);
+    b.extend(rest);
+}
+
+fn inside(s: &mut Stmt) {
+    let has = |f: &FuncDef| f.body.iter().any(|s| matches!(s.kind, StmtKind::Func(_)));
+    let func = |f: &mut Rc<FuncDef>| {
+        if has(f) {
+            block(&mut Rc::make_mut(f).body, false);
+        }
+    };
+    match &mut s.kind {
+        StmtKind::Func(f) => func(f),
+        StmtKind::Class(c) if c.methods.iter().any(|m| has(m)) => Rc::make_mut(c).methods.iter_mut().for_each(func),
+        _ => crate::decorate::blocks_mut(s, &mut |b| b.iter_mut().for_each(inside)),
+    }
+}
+
+/// `f.x` is the variable `__f_x`.
+fn plain(e: &mut Expr, attrs: &Attrs) {
+    let ExprKind::Attr { obj, name, .. } = &e.kind else { return };
+    let ExprKind::Name(f) = &obj.kind else { return };
+    if let Some(v) = attrs.get(&(f.clone(), name.name.clone())) {
+        e.kind = ExprKind::Name(v.clone());
+    }
+}
+
+/// Calls `f` for every function of the module.
+fn functions(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
+    methods(b, f);
+    for s in b {
+        match &mut s.kind {
+            StmtKind::Func(g) => f(Rc::make_mut(g)),
+            _ => crate::decorate::blocks_mut(s, &mut |b| functions(b, f)),
+        }
+    }
+}
+
+fn methods(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
+    for s in b {
+        if let StmtKind::Class(c) = &mut s.kind {
+            Rc::make_mut(c).methods.iter_mut().for_each(|m| f(Rc::make_mut(m)));
+        }
+    }
+}
+
+/// A function that changes one of the variables says so.
+fn globals(f: &mut FuncDef, attrs: &Attrs) {
+    let mut names: Vec<Ident> = vec![];
+    changed(&f.body, &mut |t| {
+        if let ExprKind::Name(n) = &t.kind {
+            if attrs.values().any(|v| v == n) && names.iter().all(|m| m.name != *n) {
+                names.push(ident(n.clone(), t.span));
+            }
+        }
+    });
+    if let Some(span) = names.first().map(|n| n.span) {
+        f.body.insert(0, Stmt { kind: StmtKind::Global(names), span });
+    }
+}
+
+/// The targets of all assignments.
+fn changed(b: &Block, f: &mut dyn FnMut(&Expr)) {
+    for s in b {
+        match &s.kind {
+            StmtKind::Assign { targets, .. } => targets.iter().for_each(&mut *f),
+            StmtKind::AugAssign { target, .. } => f(target),
+            _ => scan::child_blocks(s).into_iter().for_each(|b| changed(b, f)),
+        }
+    }
+}

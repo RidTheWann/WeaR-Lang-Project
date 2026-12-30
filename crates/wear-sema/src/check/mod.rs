@@ -129,6 +129,8 @@ pub struct Path {
 const ITEM: u32 = 1 << 31;
 const PART: u32 = 1 << 30;
 const FIXED: u32 = 1 << 29;
+/// Behind a path: the type is one that the place does not have.
+pub(super) const NOT: u32 = PART | FIXED;
 
 impl Path {
     pub fn has_item(&self) -> bool {
