@@ -67,6 +67,8 @@ pub fn parse_expr_str(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UseKind {
     Kw(Kw),
+    /// `bukan` between two operands, short for `adalah bukan`.
+    IsNot,
     /// Expression or type name, looked up in the scope that starts at the given token.
     Name(usize),
 }
@@ -100,8 +102,6 @@ pub(crate) mod mark {
     pub const BLOCK_CLOSE: u16 = 16;
     /// `:` in a slice.
     pub const SLICE: u16 = 32;
-    /// `bukan` between two operands, short for `adalah bukan`.
-    pub const IS_NOT: u16 = 64;
 }
 
 /// Statement that belongs to no block.
@@ -279,6 +279,8 @@ pub(crate) struct Parser<'a> {
     kwargs: Vec<Ident>,
     in_loop: bool,
     in_handler: bool,
+    /// Number of `with` statements so far: the names of their variables stay the same in a translation.
+    withs: usize,
     /// Position behind the `}` of the statement block that was closed last.
     brace_end: usize,
     /// Token that ended the last indented block, and the column of that block.
@@ -324,6 +326,7 @@ impl<'a> Parser<'a> {
             kwargs: vec![],
             in_loop: false,
             in_handler: false,
+            withs: 0,
             brace_end: usize::MAX,
             dedent: (usize::MAX, 0),
             defs,

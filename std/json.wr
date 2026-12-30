@@ -543,6 +543,12 @@ def to_json(value) -> Json:
         return Json.Object(fields)
     elif __has_method(value, "to_json"):
         return value.to_json()
+    elif __has_method(value, "items") and __has_method(value, "keys"):
+        # defaultdict, Counter
+        entries: dict[str, Json] = {}
+        for k, v in value.items():
+            entries[str(k)] = to_json(v)
+        return Json.Object(entries)
     elif value is set:
         return Json.List([to_json(x) for x in value])
     elif value is list:

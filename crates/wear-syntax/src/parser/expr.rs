@@ -271,10 +271,16 @@ impl Parser<'_> {
     fn bump_infix(&mut self, n: usize) {
         let i = self.pos;
         if n == 1 && self.at_kw(Kw::Not) {
-            self.mark(i, mark::IS_NOT);
-        }
-        for _ in 0..n {
-            self.bump_kw();
+            // "is not" in one word
+            self.bump();
+            if self.track {
+                let t = &self.toks[i];
+                self.uses.push(Use { lo: t.lo, hi: t.hi, kind: UseKind::IsNot });
+            }
+        } else {
+            for _ in 0..n {
+                self.bump_kw();
+            }
         }
         let span = self.span_from(i);
         let (wrong, right) = match self.toks[i].op() {
