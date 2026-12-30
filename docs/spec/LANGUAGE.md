@@ -67,10 +67,11 @@ Indonesian are always active, and may be mixed. A first line `#lang es` (or `# b
 | extern / export / extend / type / weak / fn | same words | `luar` / `ekspor` / `perluas` / `tipe` / `lemah` / `fn` |
 | div | `div` | `div` |
 | with / nonlocal | `with` / `nonlocal` | `dengan` / `nonlocal` |
+| yield / yield from | `yield` / `yield from` | `hasilkan` / `hasilkan dari` |
 
 Between two operands `bukan` means `is not`: `jika x bukan kosong:`. `else if` and `lainnya jika` equal `elif`. These are **soft** keywords, ordinary identifiers anywhere the
 keyword reading does not fit: `match case type extern export extend weak struct enum global nonlocal with dengan fn div del assert
-pass const ubah tetap pilihan struktur tipe luar ekspor perluas lemah hapus pastikan lewati kembali dalam dari
+yield hasilkan pass const ubah tetap pilihan struktur tipe luar ekspor perluas lemah hapus pastikan lewati kembali dalam dari
 sebagai adalah jikalau lanjut` and `self`/`diri` outside methods. After `.` every word is a plain name.
 
 Library names may also have localized aliases (`cetak` = `print`, `panjang` = `len`, ...; section 9). Those are
@@ -87,6 +88,7 @@ ordinary functions, not keywords.
 | `str` | immutable Unicode text; length and indices count code points |
 | `list[T]`, `dict[K, V]`, `set[T]` | growable collections, reference types; dict and set keep insertion order |
 | `(A, B)` | tuple, immutable value |
+| `iter[T]` | generator or other iterator over elements `T`, reference type (5.1) |
 | `T?` | optional: a `T` or `none`. `T??` is `T?` |
 | `fn(A, B) -> R` | function value; `fn(A)` returns nothing |
 | `class` | reference type, single inheritance, identity |
@@ -173,6 +175,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Indexing: negative indices count from the end; out of range panics. `s[i]` is a one-character `str`. Slices
   `x[a:b:c]` on str and list as in Python (copies). `xs[a:b] = ys` is not supported.
 * Literals `[1, 2]`, `{"a": 1}`, `{1, 2}`, `(1, "a")`, `(1,)`; comprehensions with several `for`/`if` clauses.
+* `(x * x for x in xs)` is a generator (5.1): it computes an element when it is asked for one. As the only argument of a call it
+  needs no parentheses of its own: `sum(x * x for x in xs)`. Where a `list[T]` is expected it builds the list.
 * Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Parameter types come from the
   context; without context the lambda is an error unless annotated: `(x: int) => x + 1`.
 * Calls: positional then `name=value` arguments; defaults are evaluated at each call. No `*args`.
@@ -196,9 +200,46 @@ closures share the variables of the surrounding function anyway.
 
 `for` iterates over: `range(end)`, `range(start, end)`, `range(start, end, step)` (compiled to a counting loop),
 list, str (characters), dict (keys), set, tuple with equal element types, `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
-`d.items()`, `d.keys()`, `d.values()` and any object with `__iter__`; an iterator is an object with
-`def __next__(self) -> T?` that returns none at the end. None of the built-in forms allocates an intermediate list.
+`d.items()`, `d.keys()`, `d.values()` generators, and any object with `__iter__`; an iterator is an object with
+`def __next__(self) -> T?` that returns none at the end. The way of Python works too: `__next__` returns a `T` and does
+`raise StopIteration` at the end. None of the built-in forms allocates an intermediate list.
 Changing a list while iterating is allowed: the loop checks the current length before every step.
+
+### 5.1 Generators
+
+A function or method whose body contains `yield` is a generator: calling it only makes an `iter[T]`; the body runs when a
+`for`, `next` or a function that takes elements asks for one, up to the next `yield`.
+
+```
+def fib():                              def walk(t: Tree?) -> iter[int]:
+    a, b = 0, 1                             if t is not none:
+    while true:                                 yield from walk(t.left)
+        yield a                                 yield t.value
+        a, b = b, a + b                         yield from walk(t.right)
+```
+
+* `yield x` hands out one element, `yield from it` all elements of anything a `for` can walk over. Both are statements: a
+  generator cannot be sent values. `return` ends it and takes no value. All elements have one type, which is inferred, or
+  given as `-> iter[T]`; the first `yield` counts, with int and float as in 2.1. A recursive generator needs the annotation.
+* `from typing import Iterator, Iterable, Generator` (also `collections.abc`) gives `Iterator[T]`, `Generator[T]` and
+  `Generator[T, None, None]` as other names of `iter[T]`. A bare `iter`, `Iterator` or `Generator` leaves the element to be
+  inferred. A parameter `xs: Iterable[T]` takes everything that can be iterated, as if it had no type.
+* `iter(x)` makes an iterator over anything a `for` accepts. `next(it)` gives the next element, or raises `StopIteration` at the
+  end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error.
+* `for` over an iterator goes on where it stands; a finished one gives nothing. `x in it` asks for elements until it finds `x`.
+* An error raised in the body reaches whoever asked for the element, and ends the generator.
+* A generator that is left half way frees its variables with its last reference. Its `finally` blocks and `with` files run
+  when the loop that made it ends (`for x in gen()`, also in `yield from`), on `it.close()`, and otherwise with its
+  last reference; the last case not on JavaScript (section 10). An error raised there cannot reach anybody and
+  is written to stderr, except by `close()` and the end of a loop, which raise it. `yield` inside `finally` is an error.
+* Functions of the library that take a list or an iterable also take a generator and do not store its elements if the task does not
+  need it: `sum min max any all in` run in constant memory, `any all in next` stop as soon as the answer is known. `map`, `filter`,
+  `enumerate` and `zip` of a generator are generators; of other things they are lists.
+* A generator is compiled to a class whose fields are the variables that live across a `yield`. In a `for` that makes it itself
+  it needs no memory allocation and costs about as much as the loop written by hand.
+* `itertools`: `count cycle repeat(x) chain islice takewhile dropwhile filterfalse compress accumulate pairwise groupby flatten` are
+  generators; `product permutations combinations combinations_with_replacement repeat(x, n)` give lists.
+  `groupby` yields `(key, [elements])`.
 
 `match`:
 
@@ -265,8 +306,8 @@ enum Shape:
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/finally` as in Python; `except A, B as e` and `except (A, B) as e`.
 * `Exception` is another name of `Error`; `OSError` and `FileNotFoundError` are other names of `IOError`.
-* Built-in subclasses: `ValueError KeyError IndexError IOError TypeError ZeroDivisionError RuntimeError NotImplementedError ParseError(ValueError)`. User code raises them;
-  the library raises `ValueError`, `ParseError` and `IOError`.
+* Built-in subclasses: `ValueError KeyError IndexError IOError TypeError ZeroDivisionError RuntimeError NotImplementedError StopIteration ParseError(ValueError)`. User code raises them;
+  the library raises `ValueError`, `ParseError`, `IOError`, and `next(it)` raises `StopIteration`.
 * An error that nobody catches prints `error: ValueError: text` to stderr and exits with status 1.
 * **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
   assert, integer overflow in debug builds. They print `panic: text` and `  at file.wr:12`, exit with status 101 and cannot be caught.
@@ -301,8 +342,8 @@ implementation for is a compile error at the call.
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input),
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
-(2+ arguments or a list; `key=`), `sum`, `round(x) -> int` (ties to even), `round(x, n) -> float`, `floor`/`ceil -> int`, `pow`, `divmod`, `sorted(list, key=, reverse=)`,
-`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip` (outside `for`: lists), `map(f, xs)`, `filter(f, xs)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
+(2+ arguments or an iterable; `key=`), `sum`, `round(x) -> int` (ties to even), `round(x, n) -> float`, `floor`/`ceil -> int`, `pow`, `divmod`, `sorted(iterable, key=, reverse=)`,
+`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip`, `map(f, xs)`, `filter(f, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `next(it, default)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
 **str** (as in Python): `upper lower strip lstrip rstrip split join replace find rfind index count startswith endswith repeat reverse
@@ -334,4 +375,5 @@ Built-in names are ordinary names in the outermost scope: user definitions shado
 * On JavaScript `int` is exact only between -(2^53-1) and 2^53-1. A result outside that range panics with `integer overflow: use the wasm or native target for 64-bit integers`; it is never silently wrong.
 * Release builds on native/wasm wrap on overflow; debug builds panic.
 * `__del__` and `weak` depend on deterministic release and are exact on native/wasm; on JavaScript `__del__` never runs and a weak reference stays valid.
+* For the same reason a generator that is dropped half way, without `close()` and outside of the `for` that made it, runs its `finally` blocks only on native/wasm.
 * Results of `sin`, `exp`, ... may differ in the last digit between math libraries.
