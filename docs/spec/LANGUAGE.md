@@ -460,8 +460,9 @@ implementation for is a compile error at the call.
 | `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
 | `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
-| `os` `os.path` `sys` `time` `datetime` | files and folders, `argv`, `exit`, clocks, dates |
-| `testing` `typing` | assertions and test suites; names that Python programs import, without effect |
+| `os` `os.path` `sys` `time` `datetime` `calendar` | files and folders, `argv`, `exit`, clocks, dates, months as text |
+| `argparse` `configparser` `logging` `pprint` | command lines, INI files, log messages, large values in lines |
+| `testing` `unittest` `typing` | assertions and test suites; names that Python programs import, without effect |
 | `http` | a small HTTP server (native, js) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
 | `web` | elements, events, timers, `fetch`, `localStorage` (js, web) |
@@ -480,7 +481,7 @@ person = {"name": "Budi", "age": 20, "tags": ["a", "b"]}     # dict[str, Json]
 print(json.dumps(person))
 ```
 
-In a module that imports `json` (or `Json` from it), the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
+In a module that imports `json` (or `Json` from it), `logging`, `pprint` or `unittest`, the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
 is an error.
 
 ### 8.4 Dates and times
@@ -490,6 +491,71 @@ is an error.
 
 `datetime` has `date time datetime timedelta timezone UTC` with all operators and format codes of Python. A time zone is a fixed offset
 (`timezone(timedelta(hours=7))`, `timezone.utc`); there is no `zoneinfo`, no class derived from `tzinfo`, and no `fold`. `time.replace(tzinfo=none)` keeps the zone.
+
+`calendar` has `isleap leapdays weekday monthrange monthcalendar timegm`, the names of days and months, `month prmonth calendar prcal` and the classes
+`Calendar` and `TextCalendar`. Days of the week are plain numbers; there is no `HTMLCalendar`.
+
+### 8.5 Command lines
+
+`argparse` works as in Python, with the same help, messages and exit status 2. The result has fields with fixed types:
+
+```
+import argparse
+parser = argparse.ArgumentParser(description="Copies a file.")
+parser.add_argument("source")                                      # str
+parser.add_argument("-n", "--times", type=int, default=1)          # int
+parser.add_argument("--out")                                       # str?: none if it is not given
+parser.add_argument("--tag", action="append")                      # list[str]?
+args = parser.parse_args()
+print(args.source.upper(), args.times + 1)
+```
+
+The compiler reads the calls of `add_argument` for this, so the names must be literals. Parsers may be stored in variables and fields and given to
+functions; those that can meet, also a parser and its subcommands, share one class for their results. A field that only some subcommands have is
+an error when it is read after another command, as in Python; `hasattr`, `getattr`, `vars` and `in` tell what is there. The type of the result is
+`argparse.Namespace` in annotations. Left out: classes derived from `Action`, `parse_args(namespace=...)`, `get_default`. The help uses `COLUMNS` or 80 columns.
+
+### 8.6 Settings, log messages, large values
+
+`configparser` has `ConfigParser` and `RawConfigParser` with `read read_string read_dict read_file sections options items get getint getfloat getboolean
+has_section has_option set add_section remove_section remove_option write`, `config["section"]["key"]`, `fallback=`, both interpolations and Python's errors.
+An option without a value reads as an empty text.
+
+`logging` has `basicConfig getLogger debug info warning error critical exception log disable`, `Logger Handler StreamHandler FileHandler NullHandler
+Formatter Filter LogRecord` and the levels. Handlers, formatters and filters can be derived. The arguments of a message may have different types.
+`exception(...)` and `exc_info=true` belong inside `except`; the traceback names only the line that raised the error, and `%(funcName)s` is `?`.
+There is no `logging.config` or `logging.handlers`.
+
+`pprint` has `pprint pp pformat saferepr PrettyPrinter` with `width indent depth compact sort_dicts underscore_numbers`.
+
+### 8.7 `unittest`
+
+```
+import unittest
+
+class TestAccount(unittest.TestCase):
+    def setUp(self):
+        self.account = Account(10)
+
+    def test_withdraw(self):
+        self.assertEqual(self.account.withdraw(3), 7)
+        with self.assertRaises(ValueError) as cm:
+            self.account.withdraw(100)
+        self.assertIn("only 7", str(cm.exception))
+
+if __name__ == "__main__":
+    unittest.main()
+```
+
+Output, exit status and the options `-v -q -f -k` and names of tests are those of Python; a traceback has only the line of the test or of the `raise`.
+The compiler finds the test classes of the module that calls `unittest.main()`. Differences:
+
+* Each test has a new object, and `setUp` is its constructor: only there it gets fields, and as in `__init__` every field needs a value before
+  `self.method()` is called. What `setUpClass` stores in `cls` can be read by all tests.
+* `assertRaises` and `subTest` are used with `with` and the names of the errors, or as `assertRaises(ValueError, f, 1)`.
+* A comparison that can never be true, like `assertIsInstance("a", int)`, is a compile error, as elsewhere.
+* `assert` in the module raises `AssertionError`. Every other panic (an index out of range, `x!` of none) ends the whole run.
+* There are no `assertWarns`, `mock`, test discovery or async tests.
 
 ## 9. Built-in functions and methods
 
