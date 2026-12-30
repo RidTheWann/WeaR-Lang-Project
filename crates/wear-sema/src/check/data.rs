@@ -71,17 +71,26 @@ impl<'a> Checker<'a> {
     }
 
     /// `asdict(x)`: names and values of the fields; data classes inside them become dicts too.
+    /// In the library `__asdict(x, sample)` turns every value into the type of `sample` with its `__from__`.
     pub(super) fn data_dict(&mut self, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let Some((setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
-        if !args.is_empty() {
-            self.one_object(name, span);
-            self.check_only(&args);
-            return TExpr::error(span);
-        }
+        let wanted = match &args[..] {
+            [sample] if self.cxr().env.is_std => Some(self.av(&sample.value, None).ty),
+            [] => None,
+            _ => {
+                self.one_object(name, span);
+                self.check_only(&args);
+                return TExpr::error(span);
+            }
+        };
         let mut items = vec![];
-        let mut common: Option<Ty> = None;
+        let mut common: Option<Ty> = wanted;
         for (n, _) in self.fields(x.ty) {
             let v = self.field_of(x.clone(), &Ident { name: n.clone(), span }, span, None);
+            if wanted.is_some() {
+                items.push((str_lit(&n, span), v));
+                continue;
+            }
             let v = self.prelude_call("__data_value", vec![v], span);
             let t = self.concrete(v.ty);
             if matches!(self.t.get(t), TyK::Error) {
