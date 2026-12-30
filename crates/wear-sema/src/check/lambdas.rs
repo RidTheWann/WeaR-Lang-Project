@@ -423,7 +423,7 @@ impl<'a> Checker<'a> {
         };
         // An annotated element type is never open.
         let inferred = inferred || gen.is_some_and(|t| self.t.open_var(t).is_some());
-        let ret_info = Ret { ty: ret, inferred, first: None, gen };
+        let ret_info = Ret { ty: ret, inferred, first: None, ended: None, gen };
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
         self.cx().env.frames.push(frame);
         let mut vars = vec![];

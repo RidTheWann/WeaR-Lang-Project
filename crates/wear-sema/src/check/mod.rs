@@ -86,6 +86,8 @@ pub struct Ret {
     pub inferred: bool,
     /// First `return` with a value, or first `yield`.
     pub first: Option<Span>,
+    /// A `with` whose `__exit__` may end the error of a block that never reaches its end.
+    pub ended: Option<Span>,
     /// Element type, if the body is that of a generator.
     pub gen: Option<Ty>,
 }
@@ -839,7 +841,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, gen },
+                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, ended: None, gen },
             }],
         }
     }
@@ -1021,6 +1023,13 @@ impl<'a> Checker<'a> {
                 );
                 if let Some(s) = ret.first {
                     d = d.note(s, "a value is returned here", "nilai dikembalikan di sini");
+                }
+                if let Some(s) = ret.ended {
+                    d = d.note(
+                        s,
+                        "`__exit__` of this object may end an error of the block; then the code behind `with` goes on",
+                        "`__exit__` objek ini bisa menghentikan galat di dalam blok; lalu kode setelah `with` berjalan terus",
+                    );
                 }
                 self.diag(d);
             }

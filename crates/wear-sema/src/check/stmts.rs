@@ -1672,6 +1672,9 @@ impl<'a> Checker<'a> {
             return self.try_blocks(body, vec![], None, Some(w.close), span);
         }
         let answer = if self.may_swallow(ty) { w.maybe } else { w.never };
+        if self.may_swallow(ty) && matches!(body.last().map(|s| &s.kind), Some(StmtKind::Return(_) | StmtKind::Raise(..))) {
+            self.frame().ret.ended = Some(span);
+        }
         self.try_blocks(body, vec![(&handlers[0], answer)], None, Some(w.exit), span)
     }
 
@@ -1737,6 +1740,17 @@ impl<'a> Checker<'a> {
                             format!("`{shown}` bukan kelas galat, jadi tidak pernah bisa ditangkap"),
                         )
                         .help("error classes are derived from `Error`", "kelas galat diturunkan dari `Error`"),
+                    );
+                    continue;
+                }
+                if !self.cxr().env.is_std && &*self.show(t) == "GeneratorExit" {
+                    self.diag(
+                        Diag::error(
+                            te.span,
+                            "a generator that is left half way runs only its `finally` blocks",
+                            "generator yang ditinggalkan di tengah jalan hanya menjalankan blok `finally`-nya",
+                        )
+                        .help("write `finally` instead of this `except`", "tulis `finally` sebagai ganti `except` ini"),
                     );
                     continue;
                 }
