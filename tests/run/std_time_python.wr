@@ -30,3 +30,4 @@ print(time.perf_counter() - a >= 0.009, time.monotonic() - b >= 0.009, time.proc
 print(time.time() > 1.7e9, time.perf_counter_ns() > 0, time.monotonic_ns() > 0)
 year, month, day, *rest = time.gmtime(0)
 print(year, month, day, rest)
+print(time.mktime((2024, 1, 1, 12, 0, 0, 0, 0, 1)) - time.mktime((2024, 1, 1, 12, 0, 0, 0, 0, 0)))
