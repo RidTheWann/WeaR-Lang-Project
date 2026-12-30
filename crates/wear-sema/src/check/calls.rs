@@ -1586,6 +1586,9 @@ impl<'a> Checker<'a> {
         let mut run = false;
         let mut values: Vec<Option<TExpr>> = vec![];
         for a in args.iter().filter(|a| a.name.is_none()) {
+            if let Av::E(e) = &a.value {
+                self.cx().as_text = Some(e.span);
+            }
             let x = self.av(&a.value, None);
             values.push(Some(self.require_value(x)));
         }

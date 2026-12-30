@@ -1,0 +1,24 @@
+# Different types in a text, `or` with a parameter that is none here.
+def show(x):
+    print(x if x is not none else "-", x or "empty")
+    return f"[{x if x is not none else 'none'}]"
+print(show(5), show(none), show("a"), show(2.5))
+for n in [1, 2, 3]:
+    print(n if n % 2 else "even", f"{n if n > 2 else 'small'}", n / 2 if n > 1 else 0, end=";")
+print()
+print("a" if false else 1 if false else 2.5)
+def pick(k): return "neg" if k < 0 else "zero" if k == 0 else "pos"
+for k in [-1, 0, 7]: print(pick(k), k if k > 0 else "no" if k < 0 else 0.5)
+class Parser:
+    def __init__(self, toks, env=none, names=none):
+        self.toks = toks
+        self.env = env or {}
+        self.names = names or ["x"]
+    def look(self, k): return self.env.get(k, 0)
+print(Parser([1]).look("a"), Parser([1], {"a": 3}).look("a"), Parser([1], none, ["q"]).names, Parser([2]).names)
+def first(xs=none):
+    xs = xs or [1, 2]
+    return xs[0]
+print(first(), first([9]))
+def both(a=none): return a and a + 1
+print(both(), both(2))
