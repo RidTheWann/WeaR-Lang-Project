@@ -1,0 +1,89 @@
+# `match` with lists, dicts, `|` and `as`.
+def d(xs: list[int]) -> str:
+    match xs:
+        case []:
+            return "empty"
+        case [x]:
+            return f"one {x}"
+        case [1, 2, *rest]:
+            return f"starts 1 2, {rest}"
+        case [a, b]:
+            return f"two {a} {b}"
+        case [first, *_, 9]:
+            return f"ends 9 from {first}"
+        case [_, *mid, _]:
+            return f"mid {mid}"
+for xs in [[], [5], [1, 2], [1, 2, 3, 4], [7, 8], [4, 5, 9], [4, 5, 6, 7]]:
+    print(d(xs))
+def cmd(line: str) -> str:
+    match line.split():
+        case ["go", "north" | "south"]:
+            return "go ok"
+        case ["go", d]:
+            return "cannot go " + d
+        case ["take", *things] if len(things) > 0:
+            return "take " + ",".join(things)
+        case ["quit" | "exit"]:
+            return "bye"
+        case []:
+            return "nothing"
+        case [verb, *_]:
+            return "unknown " + verb
+for s in ["go north", "go up", "take a b", "take", "quit", "exit", "", "x y z"]:
+    print(cmd(s))
+def t(p):
+    match p:
+        case (0, 0):
+            return "origin"
+        case (0, *r):
+            return f"y {r}"
+        case [x, y]:
+            return f"{x} {y}"
+print(t((0, 0)), t((0, 3)), t((2, 3)))
+def pairs(xs: list[tuple[int, int]]):
+    match xs:
+        case [(a, b), *rest]:
+            return a + b + len(rest)
+        case _:
+            return 0
+print(pairs([(1, 2), (3, 4)]), pairs([]))
+def dd(m: dict[str, int]) -> str:
+    match m:
+        case {"x": 0}:
+            return "zero"
+        case {"x": x, "y": y}:
+            return f"{x},{y}"
+        case {"x": x}:
+            return f"only {x}"
+        case {}:
+            return "other"
+print(dd({"x": 0}), dd({"x": 1, "y": 2}), dd({"x": 5}), dd({"q": 5}))
+nested = [[1, 2], [3]]
+match nested:
+    case [[a, b], [c]]:
+        print(a, b, c)
+    case _:
+        print("no")
+def cmd2(line: str) -> str:
+    match line.split():
+        case ["go", ("north" | "south") as d]:
+            return "go " + d
+        case ["n" | "s" as d] | ["walk", d]:
+            return "walk " + d
+        case [_, _] as pair:
+            return str(len(pair))
+        case _ as other:
+            return "other " + str(len(other))
+for s in ["go north", "go up", "n", "walk home", "a b c"]:
+    print(cmd2(s))
+def num(x: int) -> str:
+    match x:
+        case 1 | 2 | 3 as n:
+            return f"small {n}"
+        case (4 | 5):
+            return "mid"
+        case n if n < 0:
+            return "neg"
+        case _:
+            return "big"
+print([num(i) for i in [1, 3, 5, -1, 9]])

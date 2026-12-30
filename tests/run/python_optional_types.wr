@@ -1,0 +1,26 @@
+# `int | None`, types in quotes, `from __future__`.
+from __future__ import annotations
+from typing import Optional
+class Node:
+    def __init__(self, v: int, next: "Node | None" = None):
+        self.v = v
+        self.next = next
+def last(n: Node | None) -> int:
+    if n is None:
+        return -1
+    c: Node = n
+    while c.next is not None:
+        c = c.next
+    return c.v
+print(last(Node(1, Node(2, None))), last(None))
+def f(x: int | None = None, y: None | str = None) -> str | None:
+    if x is None and y is None:
+        return None
+    return f"{x} {y}"
+print(f(), f(1), f(1, "a"), f(y="b"))
+def g(xs: "list[int]") -> "dict[str, int | None]":
+    return {"a": xs[0], "b": None}
+print(g([1])["a"])
+def h(x: Optional[int]) -> Optional[str]:
+    return None if x is None else str(x)
+print(h(None), h(3))

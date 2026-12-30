@@ -1,0 +1,10 @@
+from abc import ABC, abstractmethod
+class Shape(ABC):
+    @abstractmethod
+    def area(self) -> float: ...
+    @abstractmethod
+    def name(self) -> str: ...
+class Square(Shape):
+    def area(self) -> float: return 1.0
+s = Shape()   # error: `Shape` is abstract: it has no `area`
+q = Square()  # error: `Square` is abstract: it has no `name`

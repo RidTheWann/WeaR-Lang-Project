@@ -26,6 +26,10 @@ impl<'a> Checker<'a> {
                     self.find_method(ty, name, None).map_or(0, |(f, _)| self.d.func(f).arity().0)
                 }
             },
+            LamSrc::Unbound(ty, name) => match &hint {
+                Some((ps, _)) => ps.len(),
+                None => 1 + self.find_method(*ty, name, None).map_or(0, |(f, _)| self.d.func(f).arity().0),
+            },
         };
         let hint = hint.filter(|h| h.0.len() == count);
         let mut params = vec![];
@@ -59,8 +63,13 @@ impl<'a> Checker<'a> {
             LamSrc::Lambda { .. } => "lambda".to_string(),
             LamSrc::Def(d) => d.name.name.to_string(),
             LamSrc::Name(e) => super::calls::callee_name(e),
-            LamSrc::Method(_, n) => n.to_string(),
+            LamSrc::Method(_, n) | LamSrc::Unbound(_, n) => n.to_string(),
         };
+        if let (LamSrc::Unbound(ty, _), Some(p)) = (&src, params.first()) {
+            if self.t.open_var(*p).is_some() {
+                self.t.unify(*p, *ty);
+            }
+        }
         // `self` inside `__init__`: the closure may use the whole object later.
         if self.cxr().init.is_some() && self.mentions_self(&src) {
             if self.cxr().init.as_ref().is_some_and(|i| i.struct_fields.is_some()) {
@@ -296,7 +305,7 @@ impl<'a> Checker<'a> {
                 LamSrc::Def(d) => d.params[i].name.span,
                 _ => span,
             };
-            let kind = if matches!(src, LamSrc::Name(_) | LamSrc::Method(..)) { VarKind::Temp } else { VarKind::Param };
+            let kind = if matches!(src, LamSrc::Name(_) | LamSrc::Method(..) | LamSrc::Unbound(..)) { VarKind::Temp } else { VarKind::Param };
             let v = self.declare(&names[i], *t, at, kind);
             self.flow().set_var(v);
             vars.push(v);
@@ -331,6 +340,19 @@ impl<'a> Checker<'a> {
                 let args = typed(self);
                 let o = self.read_var(*v, span, false);
                 let x = self.method_call(o, m, span, args, None, span);
+                self.lambda_result(x, ret)
+            }
+            LamSrc::Unbound(ty, m) => {
+                let mut args = typed(self);
+                let rest = args.split_off(1.min(args.len()));
+                let x = match args.pop().map(|a| a.value) {
+                    Some(Av::T(o)) => {
+                        let o = self.coerce(o, *ty, &Why::Value);
+                        let x = self.method_call(o, m, span, rest, None, span);
+                        Self::devirtualize(x)
+                    }
+                    _ => TExpr::error(span),
+                };
                 self.lambda_result(x, ret)
             }
         };

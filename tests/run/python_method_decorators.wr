@@ -1,0 +1,99 @@
+# Decorators for methods and with other parameters.
+from functools import wraps
+calls = []
+def logged(func):
+    @wraps(func)
+    def wrapper(self, *args, **kwargs):
+        calls.append((func.__name__, self.name, len(args)))
+        return func(self, *args, **kwargs)
+    return wrapper
+def needs(level: int):
+    def deco(func):
+        @wraps(func)
+        def wrapper(self, *args, **kwargs):
+            if self.level < level:
+                raise PermissionError(f"{self.name} may not {func.__name__}")
+            return func(self, *args, **kwargs)
+        return wrapper
+    return deco
+class User:
+    def __init__(self, name: str, level: int):
+        self.name = name
+        self.level = level
+        self.files: list[str] = []
+    @logged
+    def add(self, f: str) -> int:
+        self.files.append(f)
+        return len(self.files)
+    @logged
+    @needs(2)
+    def remove(self, f: str) -> bool:
+        self.files.remove(f)
+        return True
+    @property
+    @logged
+    def size(self) -> int:
+        return len(self.files)
+    @staticmethod
+    def make(name: str) -> "User":
+        return User(name, 1)
+class Admin(User):
+    def __init__(self, name: str):
+        super().__init__(name, 5)
+u = User.make("ann")
+print(u.add("a"), u.add("b"), u.size)
+try:
+    u.remove("a")
+except PermissionError as e:
+    print("error:", e)
+a = Admin("root")
+a.add("x")
+print(a.remove("x"), a.files, a.size)
+print(calls)
+
+
+# The function a decorator returns may take other parameters.
+def inject(f):
+    def w(x: int) -> int:
+        return f(10, x)
+
+    return w
+
+
+@inject
+def add(k: int, x: int) -> int:
+    return k * x
+
+
+def fixed(n: int):
+    def deco(f):
+        def w() -> int:
+            return f(n)
+
+        return w
+
+    return deco
+
+
+@fixed(4)
+def sq(n: int) -> int:
+    return n * n
+
+
+def times(f):
+    def w(self, x: int):
+        return f(self, x, 2)
+
+    return w
+
+
+class C:
+    def __init__(self, k: int):
+        self.k = k
+
+    @times
+    def m(self, x: int, y: int) -> int:
+        return x * y + self.k
+
+
+print(add(3), sq(), C(1).m(4))

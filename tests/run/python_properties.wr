@@ -1,0 +1,166 @@
+# `@property`, setters, `@classmethod`, `@staticmethod`.
+class Shape:
+    count: int = 0
+
+    def __init__(self, name: str):
+        self._name = name
+        self._size = 1
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def size(self):
+        return self._size
+
+    @size.setter
+    def size(self, value: int):
+        if value < 0:
+            raise ValueError("negative")
+        self._size = value
+
+    @property
+    def area(self) -> float:
+        return 0.0
+
+    @staticmethod
+    def unit():
+        return "cm"
+
+    @classmethod
+    def make(cls, name: str) -> "Shape":
+        s = cls(name)
+        s.size = 7
+        return s
+
+    @classmethod
+    def both(cls):
+        return [cls.make("a"), cls.make("b")]
+
+    def describe(self) -> str:
+        return f"{self.name} {self.area:.1f} {self.unit()} {self.size}"
+
+
+class Square(Shape):
+    def __init__(self, side: float):
+        super().__init__("square")
+        self.side = side
+
+    @property
+    def area(self) -> float:
+        return self.side * self.side
+
+
+class Plain(Shape):
+    @property
+    def name(self) -> str:
+        return "plain " + self._name
+
+    @property
+    def size(self):
+        return self._size * 100
+
+    @size.setter
+    def size(self, value: int):
+        self._size = value + 1
+
+
+s = Shape("x")
+s.size = 4
+s.size += 3
+print(s.name, s.size, s.area, s.describe())
+q = Square(2.5)
+print(q.describe(), q.area + 1, Square.unit(), q.unit())
+try:
+    s.size = -1
+except ValueError as e:
+    print("error:", e)
+p = Plain.make("y")
+print(p.name, p.size, type(p).__name__)
+shapes: list[Shape] = [s, q, p, Plain("z")]
+for x in shapes:
+    x.size = 5
+    x.size *= 2
+    print(x.describe(), x.name, x.area)
+print(len(Shape.both()), [x.name for x in Plain.both()], [x.name for x in Shape.both()])
+print(sum(x.area for x in shapes), max(shapes, key=lambda x: x.area).name)
+
+
+class Temperature:
+    def __init__(self, celsius: float = 0.0):
+        self.celsius = celsius
+
+    @property
+    def celsius(self):
+        return self._celsius
+
+    @celsius.setter
+    def celsius(self, value):
+        if value < -273.15:
+            raise ValueError("below absolute zero")
+        self._celsius = value
+
+    @property
+    def fahrenheit(self):
+        return self.celsius * 9 / 5 + 32
+
+    @fahrenheit.setter
+    def fahrenheit(self, f):
+        self.celsius = (f - 32) * 5 / 9
+
+
+t = Temperature(25.0)
+print(t.celsius, t.fahrenheit)
+t.fahrenheit = 212.0
+print(t.celsius, t.fahrenheit)
+t.celsius += 1.5
+print(t.celsius)
+try:
+    Temperature(-300.0)
+except ValueError as e:
+    print(e)
+try:
+    t.fahrenheit = -1000.0
+except ValueError as e:
+    print(e)
+
+
+class Node:
+    def __init__(self, value: int):
+        self.value = value
+        self._next: "Node | None" = None
+
+    @property
+    def next(self) -> "Node | None":
+        return self._next
+
+    @next.setter
+    def next(self, n: "Node | None"):
+        self._next = n
+
+
+a = Node(1)
+a.next = Node(2)
+b = a.next
+if b is not None:
+    b.next = Node(3)
+    print(b.value, b.next is not None)
+
+
+class Counter:
+    def __init__(self):
+        self.reads = 0
+
+    @property
+    def value(self):
+        self.reads += 1
+        return self.reads * 10
+
+    @property
+    def items(self):
+        return [self.value, self.value]
+
+
+c = Counter()
+print(c.value, c.value, c.items, c.items[1], c.reads)

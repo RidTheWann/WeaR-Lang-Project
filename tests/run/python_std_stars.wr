@@ -1,0 +1,30 @@
+# Library functions that take any number of arguments.
+import math
+import os
+from functools import reduce
+from itertools import chain
+
+
+def total(*ns: int) -> int:
+    return sum(ns)
+
+
+def show(first, *rest, sep="-"):
+    return sep.join([str(first)] + [str(r) for r in rest])
+
+
+rows = [[1, 2, 3], [4, 5, 6]]
+print(list(chain([1], [2, 3], [4], [5])), list(chain(*rows)), list(chain([1], range(3))))
+print(math.gcd(12, 18), math.gcd(12, 18, 27), math.gcd(*[8, 12]), math.gcd(), math.lcm(2, 3, 4), math.lcm(4, 6), math.hypot(3, 4), math.hypot(1.0, 2.0, 2.0))
+print(reduce(math.gcd, [24, 36, 60]))
+print(os.path.join("a", "b", "c", "d", "e.txt"), os.path.join("a", "b"), os.path.join(*["x", "y"]))
+print(sorted(set().union(*[{1, 2}, {2, 3}, {9}])), sorted({1, 2, 3, 4}.intersection({2, 3, 4}, {3, 4, 5})))
+s = {1}
+s.update({2}, {3, 4})
+print(sorted(s), sorted(s.union({7}, {8})), sorted(s.union()))
+print(total(), total(1), total(*rows[0], *rows[1]), show(1), show(1, 2, 3), show("a", "b", sep="+"))
+print([sum(c) for c in zip(*rows)], [c[0] for c in zip(*rows)])
+print([list(r) for r in zip(*rows[::-1])])
+print(max(*rows[0]), min(*[4, 2]), *rows[1])
+print(*[], sep="x")
+print(*"abc", *range(2), sep=",", end="!\n")
