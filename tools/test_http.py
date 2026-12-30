@@ -3,7 +3,7 @@
 
     python3 tools/test_http.py [--targets native,debug,js]
 """
-import argparse, http.client, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.parse
+import argparse, errno, http.client, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEAR = os.environ.get("WEAR", str(ROOT / "target/release/wear"))
@@ -76,7 +76,10 @@ def raw(port, data, parts=1):
             out = b""
             while part := s.recv(65536): out += part
             return out
-        except ConnectionError: return b""
+        except OSError as e:
+            # ENOTCONN: the server had closed the connection before `shutdown`.
+            if isinstance(e, ConnectionError) or e.errno == errno.ENOTCONN: return b""
+            raise
 
 def hostile(port, target, d):
     """Broken and malicious requests. Whatever happens, the server must go on."""
