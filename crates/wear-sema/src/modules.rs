@@ -50,6 +50,7 @@ const STD: &[(&str, &str)] = &[
     ("textwrap", include_str!("../../../std/textwrap.wr")),
     ("time", include_str!("../../../std/time.wr")),
     ("typing", include_str!("../../../std/typing.wr")),
+    ("unittest", include_str!("../../../std/unittest.wr")),
     ("web", include_str!("../../../std/web.wr")),
 ];
 
@@ -167,6 +168,11 @@ impl ModuleLoader<'_> {
             let main = self.stack.first().unwrap_or(&path);
             let program = main.rsplit('/').next().unwrap_or(main).to_string();
             crate::argparse::run(&mut ast, &mut self.out.imports, &program, self.diags);
+        }
+        if has(&["unittest"]) && imports_std(&self.out, &ast.body, "unittest") {
+            let is_main = self.stack.is_empty();
+            let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
+            crate::unittest::pass(&mut ast, &mut self.out.imports, if is_main { "__main__" } else { &name }, self.diags);
         }
         if has(&["logging"]) && imports_std(&self.out, &ast.body, "logging") {
             crate::logging::run(&mut ast.body);

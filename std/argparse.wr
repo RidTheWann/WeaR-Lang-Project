@@ -701,7 +701,7 @@ class ArgumentParser[N](_Container[N]):
         a.kind = "parsers"
         a.nargs = PARSER
         a.required = required
-        a.help = "show program's version number and exit" if help is none and kind == "version" else help
+        a.help = help
         a.choices = []
         a.metavar = none if metavar is none else [metavar!]
         var section: _Section? = none

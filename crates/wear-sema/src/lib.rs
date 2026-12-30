@@ -22,6 +22,7 @@ mod sites;
 mod tests;
 mod tir;
 mod ty;
+mod unittest;
 mod uses;
 mod walk;
 

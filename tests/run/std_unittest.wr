@@ -1,0 +1,195 @@
+import re
+import unittest
+
+class Account:
+    def __init__(self, owner, balance=0):
+        self.owner = owner
+        self.balance = balance
+
+    def withdraw(self, amount):
+        if amount > self.balance:
+            raise ValueError(f"only {self.balance} left")
+        self.balance -= amount
+        return self.balance
+
+class TooMuch(Exception):
+    def __init__(self, amount):
+        super().__init__(f"too much: {amount}")
+        self.amount = amount
+
+def check(n):
+    if n > 10:
+        raise TooMuch(n)
+    return n
+
+log = []
+
+class TestAccount(unittest.TestCase):
+    def setUp(self):
+        self.account = Account("ann", 10)
+        self.seen = []
+        self.addCleanup(log.append, "cleanup")
+
+    def tearDown(self):
+        log.append("down " + str(self.account.balance))
+
+    def test_withdraw(self):
+        """Money goes away."""
+        self.assertEqual(self.account.withdraw(3), 7)
+        self.assertEqual(self.account.balance, 7)
+
+    def test_too_much(self):
+        with self.assertRaises(ValueError) as cm:
+            self.account.withdraw(11)
+        self.assertEqual(str(cm.exception), "only 10 left")
+        with self.assertRaises(TooMuch) as cm:
+            check(11)
+        self.assertEqual(cm.exception.amount, 11)
+        self.assertRaises(TooMuch, check, 12)
+        self.assertRaises(ValueError, lambda: self.account.withdraw(100))
+        with self.assertRaisesRegex(ValueError, r"only \d+"):
+            self.account.withdraw(11)
+        self.assertRaisesRegex(ValueError, "left$", self.account.withdraw, 11)
+        with self.assertRaises((TooMuch, ValueError)):
+            check(20)
+
+    def test_wrong(self):
+        self.assertEqual(self.account.withdraw(1), 8, "after one")
+
+    def test_error(self):
+        self.account.withdraw(50)
+
+    def test_not_raised(self):
+        with self.assertRaises(ValueError):
+            self.account.withdraw(1)
+
+class TestAsserts(unittest.TestCase):
+    maxDiff = None
+
+    def test_all(self):
+        self.assertTrue(1 < 2)
+        self.assertFalse([])
+        self.assertEqual([1, 2], [1, 2])
+        self.assertEqual({"a": 1}, {"a": 1})
+        self.assertEqual((1, "a"), (1, "a"))
+        self.assertNotEqual("a", "b")
+        self.assertIn(2, [1, 2])
+        self.assertNotIn("x", "abc")
+        self.assertIsNone(None)
+        self.assertIsNotNone({"a": 1}.get("a"))
+        self.assertIsInstance(5, int)
+        self.assertIsInstance("a", (int, str))
+        self.assertNotIsInstance("a", int)
+        self.assertLess(1, 2)
+        self.assertLessEqual(2, 2)
+        self.assertGreater(2.5, 2)
+        self.assertGreaterEqual("b", "a")
+        self.assertAlmostEqual(0.1 + 0.2, 0.3)
+        self.assertAlmostEqual(1.0, 1.04, places=1)
+        self.assertAlmostEqual(10.0, 11.0, delta=2)
+        self.assertNotAlmostEqual(1.0, 1.1)
+        self.assertCountEqual([1, 2, 2], [2, 1, 2])
+        self.assertListEqual([1], [1])
+        self.assertDictEqual({"a": [1]}, {"a": [1]})
+        self.assertSetEqual({1, 2}, {2, 1})
+        self.assertTupleEqual((1, 2), (1, 2))
+        self.assertSequenceEqual([1, 2], [1, 2])
+        self.assertMultiLineEqual("a\nb", "a\nb")
+        self.assertRegex("hello 42", r"\d+")
+        self.assertNotRegex("hello", r"\d+")
+        a = Account("x")
+        b = a
+        self.assertIs(a, b)
+        self.assertIsNot(a, Account("x"))
+        assert a.balance == 0, "plain assert"
+
+    def test_plain_assert(self):
+        a = Account("x", 3)
+        assert a.balance == 0, "not empty"
+
+    def test_sub(self):
+        for i in range(4):
+            with self.subTest(i=i):
+                self.assertEqual(i % 2, 0)
+        for word in ["a", "bb"]:
+            with self.subTest("length", word=word):
+                with self.subTest(n=1):
+                    self.assertEqual(len(word), 1)
+
+@unittest.skip("whole class")
+class TestSkipped(unittest.TestCase):
+    def test_a(self):
+        self.fail("never")
+
+class TestSkips(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.limit = 5
+        cls.names = ["a"]
+        log.append("class up")
+
+    @classmethod
+    def tearDownClass(cls):
+        log.append("class down " + str(cls.limit) + " " + str(cls.names))
+
+    def test_shared(self):
+        self.assertEqual(self.limit, 5)
+        self.names.append("b")
+
+    @unittest.skipIf(1 > 0, "always")
+    def test_if(self):
+        self.fail()
+
+    @unittest.skipUnless(1 > 0, "never")
+    def test_unless(self):
+        self.assertEqual(TestSkips.limit, 5)
+
+    def test_inside(self):
+        self.skipTest("inside")
+
+    @unittest.expectedFailure
+    def test_expected(self):
+        self.assertEqual(1, 2)
+
+    @unittest.expectedFailure
+    def test_unexpected(self):
+        self.assertEqual(2, 2)
+
+class TestChild(TestAccount):
+    def setUp(self):
+        super().setUp()
+        self.account.balance = 11
+
+    def test_withdraw(self):
+        self.assertEqual(self.account.withdraw(1), 10)
+
+class Out:
+    def __init__(self):
+        self.parts = []
+
+    def write(self, text):
+        self.parts.append(text)
+
+    def flush(self):
+        pass
+
+def show(out):
+    text = re.sub(r"in \d+\.\d+s", "in TIME", "".join(out.parts))
+    print("\n".join([line for line in text.split("\n") if not line.startswith("    ") and not line.startswith("  File")]))
+
+if __name__ == "__main__":
+    for level in [2, 1, 0]:
+        out = Out()
+        program = unittest.main(testRunner=unittest.TextTestRunner(stream=out, verbosity=level), exit=False, argv=["prog"])
+        show(out)
+        r = program.result
+        print(r.testsRun, len(r.failures), len(r.errors), len(r.skipped), r.wasSuccessful())
+        print(log)
+        log.clear()
+    suite = unittest.TestLoader().loadTestsFromTestCase(TestSkips)
+    suite.addTest(TestAccount("test_withdraw"))
+    print(suite.countTestCases())
+    out = Out()
+    result = unittest.TextTestRunner(stream=out).run(suite)
+    show(out)
+    print(result.testsRun, result.wasSuccessful())
