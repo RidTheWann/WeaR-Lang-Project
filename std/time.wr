@@ -269,7 +269,12 @@ def localtime(seconds: float? = none) -> struct_time:
 def mktime(t: struct_time) -> float:
     months = t.tm_mon - 1
     days = days_from_civil(t.tm_year + months div 12, months % 12 + 1, 1) + t.tm_mday - 1
-    return float(_from_local(days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec))
+    at = _from_local(days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
+    # `tm_isdst` decides about an hour that comes twice.
+    if t.tm_isdst >= 0 and _is_summer(float(at)) != (t.tm_isdst > 0):
+        step = timezone - altzone if daylight == 1 else 3600
+        return float(at - step if t.tm_isdst > 0 else at + step)
+    return float(at)
 
 # `seconds` counts like UTC, but on a clock of the local zone. In the hour that occurs twice the first one is meant.
 def _from_local(seconds: int) -> int:
@@ -289,10 +294,13 @@ def strftime(format: str, t: struct_time? = none) -> str:
     return _format(format, x, 0, x.tm_zone if x.tm_zone != "" else "UTC", offset=x.tm_gmtoff, plain=true)
 def strptime(text: str, format: str = "%a %b %d %H:%M:%S %Y") -> struct_time: return _parse(text, format).time
 
-timezone = -_zone_offset(1704067200.0)
-altzone = -max(_zone_offset(1704067200.0), _zone_offset(1719792000.0))
-daylight = int(_zone_offset(1704067200.0) != _zone_offset(1719792000.0))
-tzname = (_zone_name(1704067200.0), _zone_name(1719792000.0))
+# In the south summer is in January.
+_january = _zone_offset(1704067200.0)
+_july = _zone_offset(1719792000.0)
+timezone = -min(_january, _july)
+altzone = -max(_january, _july)
+daylight = int(_january != _july)
+tzname = (_zone_name(1704067200.0), _zone_name(1719792000.0)) if _january <= _july else (_zone_name(1719792000.0), _zone_name(1704067200.0))
 
 # +0700, +07:00 or +07:00:30
 def _offset_text(offset: int, colon: str) -> str:
