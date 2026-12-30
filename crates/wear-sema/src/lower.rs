@@ -168,6 +168,17 @@ fn runs_code(e: &TExpr) -> bool {
     found
 }
 
+/// Variables that get a new value inside the expression.
+fn assigned_in(e: &TExpr) -> Vec<VarId> {
+    let mut out = vec![];
+    uses::visit_expr(e, &mut |_| {}, &mut |s| {
+        if let TS::Assign(TExpr { kind: TK::Var(v), .. }, _) = &s.kind {
+            out.push(*v);
+        }
+    });
+    out
+}
+
 impl<'c, 'a> Lower<'c, 'a> {
     pub fn new(c: &'c mut Checker<'a>) -> Self {
         // Instances whose types turned out to be the same are one function.
@@ -690,7 +701,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             TS::Let(v, x) => self.let_stmt(*v, x.as_ref(), span, out),
             TS::Assign(p, x) => {
                 // The value comes first: `xs[pos] = step()` uses the `pos` that `step` leaves.
-                if runs_code(x) && self.can_move(p) {
+                if runs_code(x) && self.can_move(p, &assigned_in(x)) {
                     let value = self.expr(x);
                     let ty = value.ty;
                     let v = self.new_local("v", ty);
@@ -861,24 +872,24 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     /// Whether code that runs before the assignment can change which place this is, or whether
-    /// finding the place runs code itself.
-    fn can_move(&self, place: &TExpr) -> bool {
+    /// finding the place runs code itself. `changed`: variables that the value assigns with `:=`.
+    fn can_move(&self, place: &TExpr, changed: &[VarId]) -> bool {
         match &place.kind {
-            TK::Field(o, _) if uses::is_struct(self.c, o.ty) => self.can_move(o),
-            TK::Field(o, _) => self.can_change(o),
-            TK::Unwrap(o, _) => self.can_move(o),
-            TK::Index(o, i, _) | TK::DictIndex(o, i) => self.can_change(o) || self.can_change(i),
+            TK::Field(o, _) if uses::is_struct(self.c, o.ty) => self.can_move(o, changed),
+            TK::Field(o, _) => self.can_change(o, changed),
+            TK::Unwrap(o, _) => self.can_move(o, changed),
+            TK::Index(o, i, _) | TK::DictIndex(o, i) => self.can_change(o, changed) || self.can_change(i, changed),
             _ => false,
         }
     }
 
-    fn can_change(&self, e: &TExpr) -> bool {
+    fn can_change(&self, e: &TExpr, changed: &[VarId]) -> bool {
         match &e.kind {
-            TK::Var(v) => self.src.uses.vars[v.ix()].inner_assign,
+            TK::Var(v) => self.src.uses.vars[v.ix()].inner_assign || changed.contains(v),
             TK::Global(_) | TK::Field(..) | TK::Index(..) | TK::DictIndex(..) => true,
             _ => {
                 let mut found = runs_code(e);
-                walk_expr(e, &mut |x| found |= self.can_change(x), &mut |_| {});
+                walk_expr(e, &mut |x| found |= self.can_change(x, changed), &mut |_| {});
                 found
             }
         }
