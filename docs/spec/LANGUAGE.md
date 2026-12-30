@@ -431,6 +431,7 @@ The names below need no import; importing them as in Python is fine.
 * Top-level statements of a module run once, before the statements after the first import that reaches it. Cyclic imports are
   an error that shows the cycle. Names starting with `_` are not imported by `*`. `from __future__ import ...` does nothing.
 * `__name__` is `"__main__"` in the main file and the name of the module elsewhere: `if __name__ == "__main__": main()`.
+* `__doc__` is the text at the top of the file, or `none`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
   function with a generated header. A C function cannot have the name of a word of C or of a function of the C library, such as `log`.
 
@@ -522,7 +523,7 @@ has_section has_option set add_section remove_section remove_option write`, `con
 An option without a value reads as an empty text.
 
 `logging` has `basicConfig getLogger debug info warning error critical exception log disable`, `Logger Handler StreamHandler FileHandler NullHandler
-Formatter Filter LogRecord` and the levels. Handlers, formatters and filters can be derived. The arguments of a message may have different types.
+Formatter Filter LogRecord` and the levels; `getattr(logging, name)` takes only names of levels. Handlers, formatters and filters can be derived. The arguments of a message may have different types.
 `exception(...)` and `exc_info=true` belong inside `except`; the traceback names only the line that raised the error, and `%(funcName)s` is `?`.
 There is no `logging.config` or `logging.handlers`.
 

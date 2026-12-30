@@ -86,3 +86,14 @@ def divide(a, b):
         return None
 
 print(divide(1, 0), divide(3, 2))
+
+# The level from a setting
+name = "info"
+level = getattr(logging, name.upper(), None)
+if not isinstance(level, int):
+    raise ValueError("Invalid log level: %s" % name)
+print(level, getattr(logging, "nothing", None), getattr(logging, "DEBUG"), getattr(logging, "x", 5))
+try:
+    getattr(logging, name + "x")
+except AttributeError as e:
+    print(e)
