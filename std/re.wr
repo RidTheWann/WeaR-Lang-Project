@@ -44,7 +44,7 @@ enum _Node:
     Ahead(wanted: bool, body: _Node)
 
 def _is_word(c: int) -> bool:
-    return c == 95 or c >= 48 and c <= 57 or __is_letter(c)
+    return c == 95 or __is_letter(c) or __is_numeric(c)
 
 def _in_kind(kind: str, c: int) -> bool:
     match kind:

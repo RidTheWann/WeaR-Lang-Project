@@ -1,0 +1,42 @@
+# Corners of base64, binascii, html, string and format_map
+import base64
+import binascii
+import hashlib
+import html
+import string
+from string import Template
+
+print(base64.b64decode("-_-_", altchars="-_"), base64.b64decode(b"-_-_", b"-_"), base64.b64encode(b"\xfb\xff\xbf", altchars=b".,"), base64.urlsafe_b64decode("-_-_"))
+def failing(step: int) -> str:
+    match step:
+        case 0: return str(base64.b64decode("é"))
+        case 1: return str(base64.b32decode("MZXW6é=="))
+        case 2: return str(base64.b16decode("ä0"))
+        case 3: return str(base64.b16decode("0G"))
+        case 4: return str(base64.b16decode("ab"))
+        case 5: return str(binascii.unhexlify("éé"))
+        case 6: return str(binascii.a2b_base64("ü"))
+        case 7: return str(base64.b16decode("abc", casefold=True))
+        case _: return hashlib.pbkdf2_hmac("sha256", b"p", b"s", 0).hex()
+for step in range(9):
+    try:
+        print(failing(step))
+    except ValueError as e:
+        print(step, "ValueError:", e)
+print(base64.b16decode("ab0F", True), base64.b16decode("AB0F"), base64.b16decode(""))
+
+print(html.unescape("&ngE;&fjlig;&NotEqualTilde; &langle;&rangle; &varepsilon;&varphi; &hbar;&ell;&aleph; &ZeroWidthSpace;&NonBreakingSpace; &leq;&geq;&approx;&rightarrow; &CounterClockwiseContourIntegral;").encode())
+print(html.unescape("&notit; &notin; &notinva; &ampx &amp;lt; &ltimes; &lt &LT; &Lt; &copyx; &copy2 &sup23; &para &parallel; &eacute&egrave;x &nosuch; &; & &apos &apos;"))
+
+print(string.capwords("  hello   big WORLD "), string.capwords("a-b c-dE", "-"), string.capwords("", "x"), string.capwords("x  y", sep=" "), repr(string.capwords("\tone\ntwo")))
+print(Template("$mapping and $name").substitute(mapping="m", name="n"), Template("$mapping $x").safe_substitute(mapping=1))
+
+values = {"name": "Zoë", "kind": "x", "wide": "8", "": "?"}
+print("{name!a} {name!r:>7}|{kind:>{wide}}|{name:{kind}<{wide}}|{{{kind}}}".format_map(values))
+def filled(text: str) -> str:
+    return text.format_map({"a": 1, "b": 25})
+for text in ["{a!x}", "{", "{a", "a}b", "{}", "{:>3}", "{c}", "{a!rx}", "{a:>5}{b:x}{a:03}", ""]:
+    try:
+        print(repr(filled(text)))
+    except (ValueError, KeyError) as e:
+        print(type(e).__name__, e)
