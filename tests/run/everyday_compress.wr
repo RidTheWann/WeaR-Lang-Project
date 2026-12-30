@@ -1,0 +1,109 @@
+"""Run-length encoding and a few other string compressions."""
+from itertools import groupby
+import re
+
+
+def rle_encode(data):
+    encoding = ""
+    prev_char = ""
+    count = 1
+    if not data:
+        return ""
+    for char in data:
+        if char != prev_char:
+            if prev_char:
+                encoding += str(count) + prev_char
+            count = 1
+            prev_char = char
+        else:
+            count += 1
+    else:
+        encoding += str(count) + prev_char
+    return encoding
+
+
+def rle_decode(data):
+    decode = ""
+    count = ""
+    for char in data:
+        if char.isdigit():
+            count += char
+        else:
+            decode += char * int(count)
+            count = ""
+    return decode
+
+
+def rle_groupby(text):
+    return "".join(f"{len(list(g))}{k}" for k, g in groupby(text))
+
+
+def rle_regex_decode(text):
+    return re.sub(r"(\d+)(\D)", lambda m: m.group(2) * int(m.group(1)), text)
+
+
+def lzw_compress(text):
+    dict_size = 256
+    dictionary = {chr(i): i for i in range(dict_size)}
+    w = ""
+    result = []
+    for c in text:
+        wc = w + c
+        if wc in dictionary:
+            w = wc
+        else:
+            result.append(dictionary[w])
+            dictionary[wc] = dict_size
+            dict_size += 1
+            w = c
+    if w:
+        result.append(dictionary[w])
+    return result
+
+
+def lzw_decompress(compressed):
+    dict_size = 256
+    dictionary = {i: chr(i) for i in range(dict_size)}
+    compressed = list(compressed)
+    w = chr(compressed.pop(0))
+    result = [w]
+    for k in compressed:
+        if k in dictionary:
+            entry = dictionary[k]
+        elif k == dict_size:
+            entry = w + w[0]
+        else:
+            raise ValueError("Bad compressed k: %s" % k)
+        result.append(entry)
+        dictionary[dict_size] = w + entry[0]
+        dict_size += 1
+        w = entry
+    return "".join(result)
+
+
+def bwt(s):
+    s = s + "$"
+    table = sorted(s[i:] + s[:i] for i in range(len(s)))
+    return "".join(row[-1] for row in table)
+
+
+def inverse_bwt(r):
+    table = [""] * len(r)
+    for _ in range(len(r)):
+        table = sorted(r[i] + table[i] for i in range(len(r)))
+    return [row for row in table if row.endswith("$")][0].rstrip("$")
+
+
+samples = ["WWWWWWWWWWWWBWWWWWWWWWWWWBBB", "aaabbbccd", "abc", ""]
+for s in samples:
+    e = rle_encode(s)
+    print(repr(s), "->", repr(e), rle_decode(e) == s, rle_groupby(s) == e)
+print(rle_regex_decode("3a2b10c"))
+
+text = "TOBEORNOTTOBEORTOBEORNOT"
+codes = lzw_compress(text)
+print(codes)
+print(lzw_decompress(codes) == text, f"{len(codes) / len(text):.0%}")
+print(lzw_decompress(lzw_compress("aaaaaaaaaa")))
+transformed = bwt("banana")
+print(transformed, inverse_bwt(transformed), rle_encode(bwt("banana_bandana")))

@@ -1,0 +1,99 @@
+class Num:
+    def __init__(self, value): self.value = value
+class BinOp:
+    def __init__(self, left, op, right):
+        self.left = left
+        self.op = op
+        self.right = right
+class Neg:
+    def __init__(self, expr): self.expr = expr
+class NodeVisitor(object):
+    def visit(self, node):
+        method_name = 'visit_' + type(node).__name__
+        visitor = getattr(self, method_name, self.generic_visit)
+        return visitor(node)
+    def generic_visit(self, node):
+        raise Exception('No visit_{} method'.format(type(node).__name__))
+class Interpreter(NodeVisitor):
+    def visit_BinOp(self, node):
+        if node.op == "+":
+            return self.visit(node.left) + self.visit(node.right)
+        return self.visit(node.left) * self.visit(node.right)
+    def visit_Num(self, node):
+        return node.value
+tree = BinOp(Num(2), "+", BinOp(Num(3), "*", Num(4)))
+i = Interpreter()
+print(i.visit(tree))
+try:
+    print(i.visit(BinOp(Num(1), "+", Neg(Num(1)))))
+except Exception as e:
+    print("error:", e)
+
+class Print:
+    def __init__(self, text): self.text = text
+class Loop:
+    def __init__(self, n, body):
+        self.n = n
+        self.body = body
+class Skip: pass
+class Runner:
+    def __init__(self): self.out = []
+    def run(self, nodes):
+        for node in nodes:
+            method = getattr(self, f"exec_{type(node).__name__.lower()}", None)
+            if method is None:
+                print("nothing for", type(node).__name__)
+            else:
+                method(node)
+    def exec_print(self, node): self.out.append(node.text)
+    def exec_loop(self, node):
+        for _ in range(node.n): self.run(node.body)
+r = Runner()
+r.run([Print("a"), Loop(2, [Print("b"), Loop(2, [Print("c")])]), Skip()])
+print(r.out)
+
+class Shell:
+    def __init__(self): self.log = []
+    def do_add(self, x):
+        self.log.append(x)
+        return "added " + x
+    def do_show(self, x): return x + str(self.log)
+    def handle(self, line):
+        cmd, _, rest = line.partition(" ")
+        if not hasattr(self, "do_" + cmd):
+            return "unknown " + cmd
+        return getattr(self, "do_" + cmd)(rest)
+    def handle2(self, cmd, arg):
+        handler = getattr(self, "do_" + cmd, None)
+        if handler:
+            return handler(arg)
+        return "?"
+s = Shell()
+for l in ["add milk", "add eggs", "show me", "quit"]: print(s.handle(l))
+print(s.handle2("add", "x"), s.handle2("nope", "x"))
+class T(Shell):
+    def go(self, c):
+        try:
+            return getattr(self, "do_" + c)("1")
+        except AttributeError as e:
+            return "AttributeError"
+print(T().go("show"), T().go("zz"))
+
+class P:
+    def __init__(self): self.x = 1
+class Q(P):
+    def __init__(self):
+        super().__init__()
+        self.y = 2
+    def area(self): return 5
+p = P()
+setattr(p, "x", 5)
+print(getattr(p, "x"), hasattr(p, "x"), hasattr(p, "zz"), getattr(p, "zz", 0))
+for q in [P(), Q()]:
+    print(hasattr(q, "y"), getattr(q, "y", -1))
+    if hasattr(q, "area"): print(q.area())
+def size(o):
+    if hasattr(o, "area"):
+        return o.area()
+    return 0
+print(size(p), size(Q()))

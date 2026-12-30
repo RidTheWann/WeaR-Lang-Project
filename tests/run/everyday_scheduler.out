@@ -1,0 +1,15 @@
+cancelled: true false
+Task(priority=0, order=2, name='fire alarm', duration=1)
+5 tasks
+[000] running fire alarm (priority 0)
+      everybody out!
+[001] running write report (priority 3)
+[006] running coffee (priority 3)
+[007] running lunch (priority 4)
+[010] time limit reached, 2 left
+still busy
+[010] running nap (priority 1)
+[011] running answer mail (priority 5)
+idle
+['fire alarm', 'write report', 'coffee', 'lunch', 'nap', 'answer mail']
+true false true b

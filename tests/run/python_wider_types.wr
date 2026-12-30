@@ -1,0 +1,31 @@
+class Account:
+    def __init__(self, owner, balance=0):
+        self.owner = owner
+        self.balance = balance
+        self.log = []
+    def deposit(self, n):
+        self.balance += n
+        self.log.append(("in", n))
+        return self.balance
+    def interest(self, rate): self.balance = self.balance * (1 + rate)
+    def __str__(self): return "%s: %.2f" % (self.owner, self.balance)
+a = Account("Ann"); a.deposit(100); a.interest(0.05); print(a)
+b = Account("Bob", 50.5); b.deposit(1); print(b, len(b.log))
+
+def first(xs):
+    return xs[0] if xs else None
+a2 = first([1, 2])
+b2 = first([1.5])
+if a2 is not None and b2 is not None:
+    print(a2 < b2, a2 == b2)
+print(a2 == b2, a2 != 1.0, a2 == 1.0)
+
+best = None
+def score(x):
+    if x > 2: return None
+    return x
+best = 0.5
+best = None
+r = score(1)
+best = r
+print(best is None)

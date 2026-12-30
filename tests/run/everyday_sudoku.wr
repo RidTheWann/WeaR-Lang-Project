@@ -1,0 +1,87 @@
+puzzle = [
+    [5, 3, 0, 0, 7, 0, 0, 0, 0],
+    [6, 0, 0, 1, 9, 5, 0, 0, 0],
+    [0, 9, 8, 0, 0, 0, 0, 6, 0],
+    [8, 0, 0, 0, 6, 0, 0, 0, 3],
+    [4, 0, 0, 8, 0, 3, 0, 0, 1],
+    [7, 0, 0, 0, 2, 0, 0, 0, 6],
+    [0, 6, 0, 0, 0, 0, 2, 8, 0],
+    [0, 0, 0, 4, 1, 9, 0, 0, 5],
+    [0, 0, 0, 0, 8, 0, 0, 7, 9],
+]
+
+
+def print_board(board):
+    for i, row in enumerate(board):
+        if i % 3 == 0 and i != 0:
+            print("- - - + - - - + - - -")
+        for j, value in enumerate(row):
+            if j % 3 == 0 and j != 0:
+                print("|", end=" ")
+            if j == 8:
+                print(value if value else ".")
+            else:
+                print(str(value) if value != 0 else ".", end=" ")
+
+
+def find_empty(board):
+    for r in range(9):
+        for c in range(9):
+            if board[r][c] == 0:
+                return r, c
+    return None
+
+
+def candidates(board, row, col):
+    used = set(board[row])
+    used |= {board[r][col] for r in range(9)}
+    box_r, box_c = 3 * (row // 3), 3 * (col // 3)
+    for r in range(box_r, box_r + 3):
+        used.update(board[r][box_c:box_c + 3])
+    return [n for n in range(1, 10) if n not in used]
+
+
+steps = 0
+
+
+def solve(board):
+    global steps
+    steps += 1
+    empty = find_empty(board)
+    if not empty:
+        return True
+    row, col = empty
+    for number in candidates(board, row, col):
+        board[row][col] = number
+        if solve(board):
+            return True
+        board[row][col] = 0
+    return False
+
+
+def is_valid_solution(board):
+    full = set(range(1, 10))
+    rows_ok = all(set(row) == full for row in board)
+    cols_ok = all({board[r][c] for r in range(9)} == full for c in range(9))
+    boxes_ok = all(
+        {board[r + i][c + j] for i in range(3) for j in range(3)} == full
+        for r in (0, 3, 6)
+        for c in (0, 3, 6)
+    )
+    return rows_ok and cols_ok and boxes_ok
+
+
+print("Puzzle:")
+print_board(puzzle)
+print("empty cells:", sum(row.count(0) for row in puzzle))
+if solve(puzzle):
+    print("\nSolved:")
+    print_board(puzzle)
+    print("valid:", is_valid_solution(puzzle), "steps:", steps)
+else:
+    print("No solution exists")
+
+as_text = "".join(str(n) for row in puzzle for n in row)
+print(as_text)
+back = [[int(ch) for ch in as_text[i:i + 9]] for i in range(0, 81, 9)]
+print(back == puzzle)
