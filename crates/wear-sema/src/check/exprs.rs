@@ -1676,6 +1676,16 @@ impl<'a> Checker<'a> {
                 false
             }
         };
+        if first.known == Some(false) {
+            // `seen or set()` in the instance for a missing argument, whose type is that of none.
+            self.cx().flow = start.clone();
+            self.cx().diags.truncate(errors);
+            let x = self.expr(a, None);
+            if self.t.get(x.ty) == TyK::NoneT {
+                return if is_and { x } else { self.expr(b, want) };
+            }
+            self.cx().diags.truncate(errors);
+        }
         if first.known.is_some() || is_bool(self, a) || is_bool(self, b) {
             self.cx().flow = start;
             self.cx().diags.truncate(errors);

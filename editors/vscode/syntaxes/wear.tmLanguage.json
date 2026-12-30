@@ -39,7 +39,15 @@
       "patterns": [
         {
           "name": "comment.line.wear",
-          "match": "(#|//).*$"
+          "match": "#.*$"
+        },
+        {
+          "name": "comment.line.wear",
+          "match": "(^\\s*|[,{;:]\\s*)//.*$"
+        },
+        {
+          "name": "comment.line.wear",
+          "match": "//\\s*[\\p{L}\\p{N}_.]+\\s+(?!(and|or|if|else|in|not|is|for|div|dan|atau|jika|lainnya|dalam|bukan|adalah|untuk)\\b)[\\p{L}\\p{N}].*$"
         },
         {
           "name": "comment.block.wear",

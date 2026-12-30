@@ -10,9 +10,10 @@ This document is normative. When an implementation and this text disagree, one o
 ## 1. Source text
 
 * UTF-8. A leading byte order mark is ignored. Line ends: `\n` or `\r\n`.
-* Comments: `#` or `//` to the end of the line, `/* ... */` (may span lines, does not nest).
-  `//` is always a comment, never a division. When a `//` comment follows code on the same line and
-  its text is only a number (`x = 7 // 2`), the lexer warns: use `div`.
+* Comments: `#` to the end of the line, `/* ... */` (may span lines, does not nest).
+* `//` is floor division, the same as `div`. In a file whose first `//` starts a line, follows something that is not an operand, or is followed
+  by prose (`x = 1 // two words`), it starts a comment everywhere, as in WeaR 1; the compiler warns there about comments that look like the rest of
+  a calculation.
 * Identifiers: a letter (any script) or `_`, then letters, digits, `_`.
 * Numbers: `42`, `1_000_000`, `0xFF`, `0b1010`, `0o17`, `3.14`, `1e9`, `2.5e-3`, `.5`. `1.` is not a number.
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
@@ -65,7 +66,7 @@ Indonesian are always active, and may be mixed. A first line `#lang es` (or `# b
 | is | `is` | `adalah` |
 | del / assert / global | `del` / `assert` / `global` | `hapus` / `pastikan` / `global` |
 | extern / export / extend / type / weak / fn | same words | `luar` / `ekspor` / `perluas` / `tipe` / `lemah` / `fn` |
-| div | `div` | `div` |
+| div | `div`, `//` | `div`, `//` |
 | with / nonlocal | `with` / `nonlocal` | `dengan` / `nonlocal` |
 
 Between two operands `bukan` means `is not`: `jika x bukan kosong:`. `else if` and `lainnya jika` equal `elif`. These are **soft** keywords, ordinary identifiers anywhere the
@@ -150,10 +151,10 @@ from the call (`Stack[int]()` is needed only when nothing else tells). Bodies ar
 ## 4. Expressions
 
 Precedence, lowest first: `=>`/`lambda`; `a if c else b`; `??`; `or`; `and`; `not`; comparisons (`== != < <= > >= in, not in, is,
-is not`, chainable); `|`; `^`; `&`; `<< >>`; `+ -`; `* / div %`; unary `- + ~`; `**` (right associative, binds tighter than unary
+is not`, chainable); `|`; `^`; `&`; `<< >>`; `+ -`; `* / // div %`; unary `- + ~`; `**` (right associative, binds tighter than unary
 minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 
-* `/` always gives a float (`7 / 2 == 3.5`). `div` floors (`-7 div 2 == -4`), `%` has the sign of the divisor.
+* `/` always gives a float (`7 / 2 == 3.5`). `//` and `div` floor (`-7 // 2 == -4`), `%` has the sign of the divisor.
   `div` and `%` by zero panic for ints; float division by zero follows IEEE.
 * `**`: int to a non-negative int power is int (a negative literal exponent makes it float; a negative runtime exponent
   panics); anything with a float is float.
@@ -307,8 +308,8 @@ implementation for is a compile error at the call.
 |---|---|
 | `math` `random` `statistics` | numbers: `sqrt gcd isqrt clamp lerp ...`; seeded generators, `shuffle sample gauss`; `mean median stdev` |
 | `string` `text` `re` | character classes; `wrap dedent table`; regular expressions with groups |
-| `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
-| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV, base64, hex, URL encoding, `sha256`, `crc32` |
+| `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
+| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `sys` `time` `datetime` | files and folders, `argv`, `exit`, clocks, dates |
 | `testing` `typing` | assertions and test suites; names that Python programs import, without effect |
 | `http` | a small HTTP server (native, js) |

@@ -239,6 +239,8 @@ def set(xs):
 def dict(pairs):
     if pairs is dict:
         return __dict_copy(pairs)
+    elif __has_method(pairs, "items"):
+        return {k: v for k, v in pairs.items()}
     else:
         return {k: v for k, v in pairs}
 
@@ -398,7 +400,8 @@ def __close_files():
         if file is not none:
             file.close()
 
-def open(path: str, mode: str = "r", encoding: str = "utf-8") -> File:
+# `newline` is accepted for Python programs; line ends are never changed.
+def open(path: str, mode: str = "r", encoding: str = "utf-8", newline: str? = none) -> File:
     kind = mode.replace("t", "")
     if kind == "x":
         if __file_exists(path):
@@ -1928,6 +1931,16 @@ extend dict[K, V]:
             return self[k]
         self[k] = default
         return default
+    # The entry that was added last.
+    def popitem(self) -> (K, V):
+        var last: K? = none
+        for k in self:
+            last = k
+        if last is none:
+            raise KeyError("the dict is empty")
+        v = self[last]
+        __dict_remove(self, last)
+        return (last, v)
 
     def update(self, o: dict[K, V]):
         for k, v in o.items():

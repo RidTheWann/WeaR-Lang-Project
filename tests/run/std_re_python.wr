@@ -1,0 +1,26 @@
+import re
+
+text = "Order #12: 3 apples, 10 Pears; order #7: 1 kiwi"
+print(re.sub(r"\d+", lambda m: str(int(m.group()) * 2), text))
+print(re.sub(r"\d", "#", text, count=2))
+print(re.findall(r"order", text, re.IGNORECASE), re.findall("order", text))
+p = re.compile(r"(?P<n>\d+) (?P<what>[a-z]+)", re.I | re.M)
+for m in p.finditer(text):
+    print(m.group("n"), m.group("what"), m.group(1), m.groups(), m.groupdict(), m.start(), m.span())
+print(p.sub(r"\g<what>=\1", text))
+print(re.split(r"[,;:]\s*", text), re.split(r"[,;:]\s*", text, maxsplit=1))
+m = re.match(r"(\w+) #(\d+)", text)
+if m:
+    print(m.group(0), m.group(2), m[1])
+print(re.match(r"x", text), bool(re.search("Pears$", text)), re.fullmatch(r"\w+", "abc") is not None)
+def shout(m):
+    return m.group(0).upper()
+print(re.sub(r"[a-z]+", shout, "ab 1 cd", count=1))
+line = re.compile(r"^(\w+)\s*=\s*(.*)$", re.MULTILINE)
+print([m.groups() for m in line.finditer("a = 1\nbb=two words\n# c")])
+print(re.find_all("[a-z]+", "10 Pears", "i"), re.find_all("(?i)[a-z]+", "10 Pears"), re.find_all("[a-c]+", "xABCd", "i"), re.find_all("[^a]+", "xABCd", "i"), re.find_all("pears", "10 Pears", "i"))
+print(re.find_all(r"\d+ [a-z]+", "10 Pears", "i"), re.find_all(r"(\d+) (?P<what>[a-z]+)", "10 Pears", "im"))
+p = re.compile(r"(?P<n>\d+) (?P<what>[a-z]+)", re.I | re.M)
+print(p.find_all("10 Pears"))
+print(re.find_all(r"[a-z]+", "10 Pears", re.I), re.find_all(r"[a-z]+", "10 Pears", re.I | re.M))
+print(re.sub(r"(a)\1", "-", "aA Aa ab", flags=re.I), re.find_all("(?:$)*b", "ab"))

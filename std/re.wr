@@ -21,7 +21,8 @@ enum _Op:
     LineStart
     LineEnd
     Word(wanted: bool)
-    Back(group: int)
+    # `fold`: upper and lower case are the same.
+    Back(group: int, fold: bool)
     Look(wanted: bool, out: int)
     Done
 
@@ -30,6 +31,8 @@ struct _Set:
     ranges: list[(int, int)]
     # d w s D W S
     kinds: list[str]
+    # Upper and lower case are the same.
+    fold: bool
 
 enum _Node:
     Empty
@@ -60,6 +63,13 @@ def _in_ranges(s: _Set, c: int) -> bool:
         if _in_kind(kind, c):
             return true
     return false
+
+def _in_set(s: _Set, c: int) -> bool:
+    if _in_ranges(s, c) or s.fold and (_in_ranges(s, __lower_cp(c)) or _in_ranges(s, __upper_cp(c))):
+        return not s.negated
+    return s.negated
+
+def _same_letter(a: int, b: int) -> bool: return a == b or __lower_cp(a) == __lower_cp(b)
 
 const _no_limit = -1
 # Bounds the size of the compiled program: a{1000}{1000} is refused.
@@ -170,8 +180,10 @@ class _Parser:
             case Item(op):
                 match op:
                     case Start | End | LineStart | LineEnd | Word(_):
-                        self.at = start
-                        raise self.fail("nothing to repeat")
+                        # `(?:$)*` is fine, `$*` is not.
+                        if self.text[start] != 40:
+                            self.at = start
+                            raise self.fail("nothing to repeat")
                     case _: pass
             case _: pass
         return _Node.Repeat(body, least, most, greedy)
@@ -208,7 +220,7 @@ class _Parser:
         if self.ignore_case:
             other = __upper_cp(c) if __upper_cp(c) != c else __lower_cp(c)
             if other != c:
-                return self.set(_Set(false, [(c, c), (other, other)], []))
+                return self.set(_Set(false, [(c, c), (other, other)], [], false))
         return _Node.Item(_Op.Char(c))
 
     def set(self, s: _Set) -> _Node:
@@ -226,7 +238,7 @@ class _Parser:
             name = self.name(")")
             if name not in self.names:
                 raise self.fail(f"unknown group name '{name}'")
-            return _Node.Item(_Op.Back(self.names[name]))
+            return _Node.Item(_Op.Back(self.names[name], self.ignore_case))
         index = self.groups
         if self.accept("?P<"):
             name = self.name(">")
@@ -262,7 +274,7 @@ class _Parser:
         c = self.next()
         ch = chr(c)
         if ch in "dwsDWS":
-            return self.set(_Set(false, [], [ch]))
+            return self.set(_Set(false, [], [ch], false))
         match ch:
             case "b": return _Node.Item(_Op.Word(true))
             case "B": return _Node.Item(_Op.Word(false))
@@ -275,7 +287,7 @@ class _Parser:
                 n = n * 10 + self.next() - 48
             if n >= self.groups:
                 raise self.fail(f"reference to the unknown group {n}")
-            return _Node.Item(_Op.Back(n))
+            return _Node.Item(_Op.Back(n, self.ignore_case))
         return self.char(self.escaped_char(c))
 
     # Code point of the escape \c.
@@ -332,7 +344,7 @@ class _Parser:
                     raise self.fail("bad range in a character class")
             ranges.append((lo, hi))
         self.at += 1
-        return self.set(_Set(negated, ranges, kinds))
+        return self.set(_Set(negated, ranges, kinds, self.ignore_case))
 
 class _Compiler:
     code: list[_Op] = []
@@ -420,9 +432,10 @@ class Match:
         return g
 
     def group(self) -> str: return self._text[self._spans[0]:self._spans[1]]
-    # Text of a group by number or name, none if it took no part.
-    def group(self, g) -> str?:
-        i = self._number(g)
+    # Text of a group by number or name. A group that took no part gives "", so that the text can be used
+    # at once; `groups()` and `groupdict()` have none there.
+    def group(self, g) -> str: return self._part(self._number(g)) ?? ""
+    def _part(self, i: int) -> str?:
         if self._spans[2 * i] < 0:
             return none
         return self._text[self._spans[2 * i]:self._spans[2 * i + 1]]
@@ -434,12 +447,12 @@ class Match:
             return i
         else:
             return self._index(g)
-    # Groups that took no part give "".
-    def __getitem__(self, g) -> str: return self.group(g) ?? ""
+    def __getitem__(self, g) -> str: return self.group(g)
 
     # Groups 1, 2, ...
-    def groups(self) -> list[str?]: return [self.group(i) for i in range(1, len(self._spans) div 2)]
+    def groups(self) -> list[str?]: return [self._part(i) for i in range(1, len(self._spans) div 2)]
     def group_dict(self) -> dict[str, str]: return {name: self[i] for name, i in self._names.items()}
+    def groupdict(self) -> dict[str, str?]: return {name: self._part(i) for name, i in self._names.items()}
     def start(self, g: int = 0) -> int: return self._spans[2 * self._index(g)]
     def end(self, g: int = 0) -> int: return self._spans[2 * self._index(g) + 1]
     def span(self) -> (int, int): return (self._spans[0], self._spans[1])
@@ -479,7 +492,7 @@ class Pattern:
                 case Set(index):
                     if at < n:
                         s = self._sets[index]
-                        ok = _in_ranges(s, text[at]) != s.negated
+                        ok = _in_set(s, text[at])
                     else:
                         ok = false
                     at += 1
@@ -524,14 +537,14 @@ class Pattern:
                     after = at < n and _is_word(text[at])
                     ok = (before != after) == wanted
                     pc += 1
-                case Back(group):
+                case Back(group, fold):
                     lo = registers[2 * group]
                     hi = registers[2 * group + 1]
                     if lo < 0 or hi < 0 or at + hi - lo > n:
                         ok = false
                     else:
                         for i in range(hi - lo):
-                            if text[lo + i] != text[at + i]:
+                            if text[lo + i] != text[at + i] and not (fold and _same_letter(text[lo + i], text[at + i])):
                                 ok = false
                                 break
                         at += hi - lo
@@ -629,11 +642,22 @@ class Pattern:
         out += s[at:]
         return out
 
-    # Pieces between the matches. Text of groups is not included.
-    def split(self, s: str) -> list[str]:
+    # The names of Python. `replacement` may be a function here.
+    def sub(self, replacement, s: str, count: int = 0) -> str:
+        if replacement is str:
+            return self.replace(s, replacement, count)
+        else:
+            return self.replace_with(s, replacement, count)
+    def findall(self, s: str) -> list[str]: return self.find_all(s)
+    def finditer(self, s: str) -> list[Match]: return self.matches(s)
+
+    # Pieces between the matches, at most `maxsplit` splits (0: no limit). Text of groups is not included.
+    def split(self, s: str, maxsplit: int = 0) -> list[str]:
         out: list[str] = []
         var at = 0
         for m in self.matches(s):
+            if maxsplit > 0 and len(out) == maxsplit:
+                break
             out.append(s[at:m.start()])
             at = m.end()
         out.append(s[at:])
@@ -678,9 +702,23 @@ def _expand(m: Match, template: str) -> str:
             raise ValueError(f"bad escape '\\{d}' in the replacement")
     return out
 
-# `flags`: any of i (ignore case), m (^ and $ match at every line), s (. matches line ends).
-def compile(pattern: str, flags: str = "") -> Pattern:
-    parser = _Parser(pattern, flags)
+# A str with any of i (ignore case), m (^ and $ match at every line) and s (. matches line ends) will do
+# too: `re.compile("a.b", "is")` and `re.compile("a.b", re.IGNORECASE | re.DOTALL)` are the same.
+struct Flags:
+    letters: str
+    @staticmethod
+    def __from__(letters: str) -> Flags: return Flags(letters)
+    def __or__(self, o: Flags) -> Flags: return Flags(self.letters + o.letters)
+
+const IGNORECASE = Flags("i")
+const MULTILINE = Flags("m")
+const DOTALL = Flags("s")
+const I = IGNORECASE
+const M = MULTILINE
+const S = DOTALL
+
+def compile(pattern: str, flags: Flags = Flags("")) -> Pattern:
+    parser = _Parser(pattern, flags.letters)
     node = parser.whole()
     compiler = _Compiler(2 * parser.groups)
     compiler.node(node)
@@ -694,8 +732,8 @@ def compile(pattern: str, flags: str = "") -> Pattern:
 # Compiled patterns are kept, so these are fine in loops.
 _cache: dict[str, Pattern] = {}
 
-def _get(pattern: str, flags: str) -> Pattern:
-    key = flags + "/" + pattern
+def _get(pattern: str, flags: Flags) -> Pattern:
+    key = flags.letters + "/" + pattern
     known = _cache.get(key)
     if known is not none:
         return known
@@ -705,20 +743,25 @@ def _get(pattern: str, flags: str) -> Pattern:
     _cache[key] = p
     return p
 
-def match(pattern: str, s: str, flags: str = "") -> Match?: return _get(pattern, flags).match(s)
-def fullmatch(pattern: str, s: str, flags: str = "") -> Match?: return _get(pattern, flags).fullmatch(s)
-def search(pattern: str, s: str, flags: str = "") -> Match?: return _get(pattern, flags).search(s)
-def test(pattern: str, s: str, flags: str = "") -> bool: return _get(pattern, flags).test(s)
-def matches(pattern: str, s: str, flags: str = "") -> list[Match]: return _get(pattern, flags).matches(s)
-def find_all(pattern: str, s: str, flags: str = "") -> list[str]: return _get(pattern, flags).find_all(s)
-def replace(pattern: str, replacement: str, s: str, flags: str = "") -> str:
+def match(pattern: str, s: str, flags: Flags = Flags("")) -> Match?: return _get(pattern, flags).match(s)
+def fullmatch(pattern: str, s: str, flags: Flags = Flags("")) -> Match?: return _get(pattern, flags).fullmatch(s)
+def search(pattern: str, s: str, flags: Flags = Flags("")) -> Match?: return _get(pattern, flags).search(s)
+def test(pattern: str, s: str, flags: Flags = Flags("")) -> bool: return _get(pattern, flags).test(s)
+def matches(pattern: str, s: str, flags: Flags = Flags("")) -> list[Match]: return _get(pattern, flags).matches(s)
+def find_all(pattern: str, s: str, flags: Flags = Flags("")) -> list[str]: return _get(pattern, flags).find_all(s)
+def replace(pattern: str, replacement: str, s: str, flags: Flags = Flags("")) -> str:
     return _get(pattern, flags).replace(s, replacement)
-def split(pattern: str, s: str, flags: str = "") -> list[str]: return _get(pattern, flags).split(s)
+# Like `replace` with the order of parameters of Python; `replacement` may be a function that gets the Match.
+# A count of 0 replaces all matches.
+def sub(pattern: str, replacement, s: str, count: int = 0, flags: Flags = Flags("")) -> str:
+    return _get(pattern, flags).sub(replacement, s, count)
+# At most `maxsplit` splits; 0: no limit.
+def split(pattern: str, s: str, maxsplit: int = 0, flags: Flags = Flags("")) -> list[str]:
+    return _get(pattern, flags).split(s, maxsplit)
 
 # The names of Python's re module.
 alias findall = find_all
 alias finditer = matches
-alias sub = replace
 
 # Puts a backslash before every character with a special meaning.
 def escape(text: str) -> str:

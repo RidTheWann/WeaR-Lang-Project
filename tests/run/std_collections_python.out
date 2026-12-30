@@ -1,0 +1,26 @@
+deque([2, 3, 4], maxlen=3) 3 true 2 4
+deque([9, 2, 3], maxlen=3)
+deque([4, 3, 8, 7, 1, 2]) 1 0 [4, 3, 8, 7, 1, 2]
+deque([2, 1, 7, 8, 3, 4]) false
+2 4
+Counter({'i': 4, 's': 4, 'p': 2, 'm': 1}) [('i', 4), ('s', 4)] 0 11
+[('i', 5), ('m', 2), ('p', 1), ('s', 1)] ['a', 'a', 'b']
+Counter({'a': 2, 'b': 2, 'c': 1}) Counter({'a': 1})
+3 1 
+false false
+10
+evict 2
+-1 [(1, 10), (3, 30)]
+{'a': ['apel', 'anggur'], 'j': ['jeruk', 'jambu']} ['a', 'j'] none 2
+{'a': {'x': 1, 'y': 2}}
+('y', 2) {'x': 1}
+['name', 'age', 'note']
+['Ana', '20', 'says "hi", ok']
+['Budi', '21.5', '']
+['Cici', '', 'x']
+Ana says "hi", ok
+Budi 
+Cici x
+id;v
+1;"a;b"
+2;2.5

@@ -174,6 +174,7 @@ impl Parser<'_> {
                 }
                 Op::Star => bin(level::MUL, BinOp::Mul),
                 Op::Slash => bin(level::MUL, BinOp::Div),
+                Op::SlashSlash => bin(level::MUL, BinOp::FloorDiv),
                 Op::Percent => bin(level::MUL, BinOp::Mod),
                 Op::Bang if self.ahead(1).kw() == Some(Kw::In) => cmp(CmpOp::NotIn, 2),
                 _ => None,
