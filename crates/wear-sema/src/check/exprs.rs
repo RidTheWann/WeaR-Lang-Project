@@ -574,6 +574,14 @@ impl<'a> Checker<'a> {
                 let name = if m == self.loaded.main { "__main__" } else { &self.loaded.mods[m.0 as usize].name };
                 str_lit(name, e.span)
             }
+            // The text at the top of the file.
+            Res::None if &**n == "__doc__" => {
+                let body = &self.loaded.mods[self.cxr().env.module.0 as usize].ast.body;
+                match body.iter().min_by_key(|s| s.span.lo).map(|s| &s.kind) {
+                    Some(ast::StmtKind::Expr(Expr { kind: ExprKind::Str(text), .. })) => str_lit(text, e.span),
+                    _ => TExpr::new(TK::None, self.t.optional(STR), e.span),
+                }
+            }
             Res::None => match self.variant_by_name(n, want, e.span) {
                 Some((ty, v)) => self.variant_value(e, ty, v, want),
                 None => self.unknown_name(n, e.span, false),
