@@ -287,7 +287,8 @@ enum Shape:
 * Enum variants are written `Shape.Circle(1.0)`, or `Circle(1.0)` when the name is not otherwise defined. Payload-free
   enums convert with `int(e)`; `e.name` is the variant name; `Shape.values()` lists the values of a plain enum.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
-* Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing.
+* Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing,
+  except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class must name the protocol as its base to be accepted where it is asked for.
 
 ### 6.1 Decorators
 

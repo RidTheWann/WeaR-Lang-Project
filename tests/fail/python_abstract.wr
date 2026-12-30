@@ -8,3 +8,11 @@ class Square(Shape):
     def area(self) -> float: return 1.0
 s = Shape()   # error: `Shape` is abstract: it has no `area`
 q = Square()  # error: `Square` is abstract: it has no `name`
+class Named(Protocol):
+    def title(self) -> str: ...
+class Page:
+    def title(self): return "page"
+class Empty(Named): pass
+def show(x: Named): print(x.title())
+show(Page())  # error: argument `x` of `show` must be `Named`, not `Page`
+Empty()       # error: `Empty` is abstract: it has no `title`

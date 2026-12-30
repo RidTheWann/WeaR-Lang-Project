@@ -1,6 +1,7 @@
 # Corner cases that the language specification mentions.
 from dataclasses import dataclass
 from functools import total_ordering
+from typing import Protocol
 d = {"a": 1}
 match d:
     case {"b": x}: print("b")
@@ -42,3 +43,20 @@ try:
     raise ValueError("inner") from KeyError("k")
 except ValueError as e:
     print(repr(e))
+class Named(Protocol):
+    def title(self) -> str: ...
+class Page(Named):
+    def title(self): return "page"
+class Book(Page):
+    def title(self): return "book of " + super().title()
+def show(x: Named): print(x.title())
+show(Page())
+show(Book())
+x = 7
+print(f"{x!r} {'a'!r} {x:>{x}}", int("ff", 16), int("0b101", 0))
+try: raise IndexError("x")
+except LookupError as e: print("lookup", e)
+try: raise OverflowError("o")
+except ArithmeticError as e: print("arith", e)
+try: raise TimeoutError("t")
+except IOError as e: print("io", e)
