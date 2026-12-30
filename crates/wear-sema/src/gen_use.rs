@@ -11,7 +11,7 @@
 //!   that the generator is created where it is used,
 //! * [`consumers`]: finds the variables that hold such generators.
 
-use crate::lower::ex;
+use crate::lower::{ex, st};
 use crate::walk::{walk_expr, walk_stmt, Visit};
 use std::collections::{HashMap, HashSet};
 use wear_ir::*;
@@ -215,12 +215,18 @@ fn runs_through(p: &mut Program, f: FuncId, i: usize, steppers: &HashSet<FuncId>
     u.block(&mut body);
     let once = u.mentions == 1 && !u.in_loop && u.size <= SMALL;
     let direct = once && u.var.is_some_and(|v| only_steps(&mut body, v, steppers));
+    let direct = direct || steps_param(&mut body, &u, steppers);
     p.funcs[f.0 as usize].body = body;
     match u.passed {
         _ if direct => true,
         Some((g, i)) if once => runs_through(p, g, i, steppers, depth + 1),
         _ => false,
     }
+}
+
+/// The parameter itself is the variable, as in anonymous generators.
+fn steps_param(b: &mut Block, u: &ParamUse, steppers: &HashSet<FuncId>) -> bool {
+    u.mentions > 0 && u.size <= SMALL && only_steps(b, u.param, steppers)
 }
 
 /// The variable is only asked for elements.
@@ -258,7 +264,7 @@ pub fn specialise(p: &mut Program, gens: &mut Vec<FuncId>, steppers: &HashSet<Fu
     // A recursive function could be copied for ever longer chains of generators.
     let mut depth: HashMap<FuncId, u32> = HashMap::new();
     let mut at = 0;
-    // The copies are looked through as well.
+    // The copies are looked through as well, and a changed function once more: `any(g(h()))`.
     while at < p.funcs.len() {
         let mut body = std::mem::take(&mut p.funcs[at].body);
         let mut found = vec![];
@@ -271,7 +277,7 @@ pub fn specialise(p: &mut Program, gens: &mut Vec<FuncId>, steppers: &HashSet<Fu
             if f.0 as usize == at || deep > 4 || !*fit.entry((f, i)).or_insert_with(|| runs_through(p, f, i, steppers, 0)) {
                 continue;
             }
-            let copy = *copies.entry(key).or_insert_with(|| copy_for(p, f, i, g));
+            let copy = *copies.entry(key).or_insert_with(|| copy_for(p, f, i, g, steppers));
             if known.contains(&f) && known.insert(copy) {
                 gens.push(copy);
             }
@@ -282,7 +288,7 @@ pub fn specialise(p: &mut Program, gens: &mut Vec<FuncId>, steppers: &HashSet<Fu
             Replace { gens: &known, copies: &use_copy }.block(&mut body);
         }
         p.funcs[at].body = body;
-        at += 1;
+        at += usize::from(use_copy.is_empty());
     }
 }
 
@@ -335,7 +341,7 @@ impl Visit for Replace<'_> {
 }
 
 /// A copy of `f` whose parameter `i` is replaced by those of the generator `g`.
-fn copy_for(p: &mut Program, f: FuncId, i: usize, g: FuncId) -> FuncId {
+fn copy_for(p: &mut Program, f: FuncId, i: usize, g: FuncId, steppers: &HashSet<FuncId>) -> FuncId {
     let made = &p.funcs[g.0 as usize];
     let given: Vec<Local> = made.params.iter().map(|l| made.locals[l.0 as usize].clone()).collect();
     let (ty, k) = (made.ret, given.len());
@@ -373,7 +379,14 @@ fn copy_for(p: &mut Program, f: FuncId, i: usize, g: FuncId) -> FuncId {
         }
     }
     let args = given.iter().enumerate().map(|(j, l)| (LocalId((i + j) as u32), l.ty)).collect();
-    Make { param: last, g, ty, args }.block(&mut copy.body);
+    let mut make = Make { param: last, g, ty, args };
+    if only_steps(&mut copy.body, last, steppers) {
+        let mut new = ex(ExprKind::Local(last), ty, copy.span);
+        make.expr(&mut new);
+        copy.body.insert(0, st(StmtKind::Let(last, Some(new)), copy.span));
+    } else {
+        make.block(&mut copy.body);
+    }
     copy.params = (0..(n + k - 1) as u32).map(LocalId).collect();
     copy.locals = locals;
     p.funcs.push(copy);
