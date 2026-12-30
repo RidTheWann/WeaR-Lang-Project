@@ -699,7 +699,7 @@ fn drop_in(block: &mut Block, open: &[Name]) {
 }
 
 /// Rewrites every expression of a block, outer ones first, functions inside it included.
-fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+pub fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     for s in block {
         if let StmtKind::Func(d) = &mut s.kind {
             rewrite(&mut Rc::make_mut(d).body, f);

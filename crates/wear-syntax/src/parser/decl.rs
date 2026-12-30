@@ -505,9 +505,11 @@ impl Parser<'_> {
                 }
                 if base.is_some() {
                     self.error(ty.span, "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
+                    let other = last(&ty).unwrap_or_else(|| "Other".into());
+                    let field = other.to_lowercase();
                     self.help(
-                        "keep an object of the other class in a field and call its methods",
-                        "simpan objek kelas lainnya di sebuah atribut dan panggil metodenya",
+                        format!("keep the other one in a field: write `self.{field} = {other}()` in `__init__` and call `self.{field}.method()`"),
+                        format!("simpan yang lain di sebuah atribut: tulis `self.{field} = {other}()` di `__init__` dan panggil `self.{field}.metode()`"),
                     );
                     return Err(Reported);
                 }

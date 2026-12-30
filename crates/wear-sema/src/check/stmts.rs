@@ -1530,9 +1530,11 @@ impl<'a> Checker<'a> {
             self.cx().want_ret_opt = true;
             return vec![];
         }
+        // Before the first `return` the type is a guess from an earlier pass.
+        let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
-            Err(x) if self.widen(x.ty, ret.ty, &Why::Return(name.clone()), x.span) => vec![],
+            Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],
             Err(x) => {
                 match ret.first.filter(|_| ret.inferred) {
                     Some(first) => {

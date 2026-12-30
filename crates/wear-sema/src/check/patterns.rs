@@ -656,7 +656,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The classes of all objects that a `d` can be, if `d` itself has none: it is abstract, or stands for `A | B`.
-    fn leaves(&self, d: DeclId) -> Option<Vec<DeclId>> {
+    pub(super) fn leaves(&self, d: DeclId) -> Option<Vec<DeclId>> {
         let none = |d: DeclId| self.d.ty(d).name.contains('|') || self.missing_method(d).is_some();
         if !none(d) || !self.d.ty(d).generics.is_empty() {
             return None;
