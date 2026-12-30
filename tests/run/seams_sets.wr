@@ -1,0 +1,44 @@
+# Sets and operator helpers in everyday code.
+from operator import itemgetter, attrgetter, methodcaller, mul
+from functools import reduce
+from itertools import groupby, chain
+from collections import defaultdict
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Emp:
+    name: str
+    team: str
+    skills: frozenset[str]
+    pay: int
+
+def emp(line):
+    name, team, skills, pay = line.split("|")
+    return Emp(name, team, frozenset(skills.split()), int(pay))
+
+staff = [emp(x) for x in ["ann|dev|py c|50", "bob|ops|sh py|40", "cat|dev|c rust|65", "dan|ops|sh|38"]]
+need = {"py", "c"}
+print([e.name for e in staff if e.skills >= need], [e.name for e in staff if e.skills & need], [e.name for e in staff if need.isdisjoint(e.skills)])
+everything = set().union(*(e.skills for e in staff))
+print(sorted(everything), sorted(everything - need), sorted(everything ^ {"py", "go"}), need <= everything, need < need, need == {"c", "py"})
+print(sorted(staff, key=attrgetter("pay"))[-1].name, [e.name for e in sorted(staff, key=attrgetter("team", "name"), reverse=True)])
+teams = {t: [e.name for e in g] for t, g in groupby(sorted(staff, key=attrgetter("team")), key=attrgetter("team"))}
+print(teams)
+rows = [("x", 3, "c"), ("y", 1, "a"), ("x", 2, "b")]
+print(sorted(rows, key=itemgetter(0, 1)), max(rows, key=itemgetter(1)), list(map(itemgetter(2), rows)))
+print([methodcaller("upper")(w) for w in ["a", "b"]], list(map(methodcaller("split", ","), ["1,2", "3"])), reduce(mul, range(1, 6)))
+first, second = itemgetter(0, 2)(rows[0])
+print(first, second, itemgetter(1)([5, 6]), itemgetter("k")({"k": 9}))
+index = defaultdict(set)
+for e in staff:
+    for s in e.skills:
+        index[s].add(e.name)
+print({k: sorted(v) for k, v in sorted(index.items())})
+print(sorted(index["py"] | index["sh"]), index["py"] & index["c"], index["none"] == set(), len(index))
+a, b = {1, 2, 3}, frozenset([2, 3, 4])
+print(a & b, sorted(a | b), a - b, a.issubset(range(5)), a.issuperset([1]), {1} < a <= a, a != b)
+a |= {9}; a -= {1}; a &= {2, 9, 7}; a ^= {2, 5}
+print(sorted(a), a.pop() in {5, 9}, len(a))
+seen = set()
+dups = {x for x in [1, 2, 1, 3, 2] if x in seen or seen.add(x)}
+print(dups, sorted(chain({3}, [1], (2,))), {frozenset({1, 2}): "pair"}[frozenset({2, 1})])

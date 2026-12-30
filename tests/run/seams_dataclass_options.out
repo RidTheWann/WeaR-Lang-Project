@@ -1,0 +1,8 @@
+[1, 2, 3, 5, 8, 9] 3 true false
+Node(key=5, left=Node(key=2, left=Node(key=1, left=none, right=none), right=Node(key=3, left=none, right=none)), right=Node(key=8, left=none, right=Node(key=9, left=none, right=none)))
+Options(verbose=false, level=3, names=()) Options(verbose=true, level=1, names=('a', 'b'))
+Event(name='x', prio=2, tags=set()) {'q'}
+false true 2 Token(text='x')
+one true
+[('double', 20, ['none']), ('inc', 11, ['i', 'plus'])]
+/home/ann/docs/a.txt true /home/ann 1 Path(parts=())

@@ -1,0 +1,37 @@
+# Everything from another module, by name and through the module.
+import lib_seams.kinds
+import lib_seams.kinds as k
+from lib_seams.kinds import Color, Level, Perm, Point, Size, Span, Item, section, by_level, DEFAULTS
+from dataclasses import replace, dataclass, asdict
+
+print(Color.RED, k.Color.GREEN.nice, Color("g"), k.Color["RED"] is Color.CRIMSON, Color.default())
+print([c.name for c in k.Color], len(Color), Color.CRIMSON.name, k.Level.HIGH + 1, Level(1))
+p = Point(1, 2)
+q = k.Point(y=1, x=0)
+print(p, q, p > q, p == (1, 2), k.Size(3), Size(3, 4).h, p._replace(x=9), Point._fields)
+print(5 in Span(1), 15 in Span(1, 20), DEFAULTS[Color.RED].length(), k.DEFAULTS[k.Color.GREEN])
+items = [Item(Level.HIGH, "b"), k.Item(k.Level.LOW, "z", where=Span(3)), Item(Level.HIGH, "a", perms=Perm.ALL)]
+print([i.name for i in by_level(items)], max(items).name, items[0] == items[2])
+print(items[1])
+for i in items:
+    print(i.name, Perm.WRITE in i.perms, k.Perm.ALL & i.perms, i.where.length() if i.where else None)
+print(replace(items[0], color=Color.GREEN).color.nice)
+with section("a") as n, k.section("b") as m:
+    print(n, m, k.LOG)
+print(k.LOG, lib_seams.kinds.Level.LOW < Level.HIGH)
+def paint(c: lib_seams.kinds.Color = k.Color.GREEN) -> str:
+    match c:
+        case Color.RED: return "red!"
+        case k.Color.GREEN: return "green!"
+print(paint(), paint(Color.CRIMSON))
+def area(s: Size) -> int:
+    match s:
+        case Size(w, 1): return w
+        case Size(w=w, h=h): return w * h
+print(area(Size(4)), area(k.Size(4, 5)))
+
+@dataclass
+class Special(k.Item):
+    extra: tuple[k.Span, ...] = ()
+s = Special(Level.LOW, "s", extra=(Span(1), Span(2)))
+print(s, s.extra[1].start, sum(e.length() for e in s.extra))

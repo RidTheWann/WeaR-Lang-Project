@@ -1,0 +1,13 @@
+Bird(name='robin', legs=2, songs=['tweet'], price=Money(cents=100, currency='EUR'))
+wren on 2 sings tweet/trill
+false
+true
+{'name': 'wren', 'legs': 2, 'songs': ['tweet', 'trill'], 'price': {'cents': 100, 'currency': 'EUR'}} ('robin', 2, ['tweet'], (100, 'EUR'))
+{"name": "robin", "legs": 2, "songs": ["tweet"], "price": {"cents": 100, "currency": "EUR"}}
+five [Money(cents=3, currency='EUR'), Money(cents=3, currency='USD'), Money(cents=9, currency='EUR')] 2.25 EUR
+true false true 5.00 USD
+negative: -5
+again negative: -1
+Page(items=['a', 'bb'], number=1, total=2) Page(items=[1, 2], number=1, total=2) 3
+['1.9', '1.9.3', '1.10'] true true
+['cat', 'robin', 'wren'] ['Animal', 'Bird']

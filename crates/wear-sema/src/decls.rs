@@ -800,12 +800,22 @@ impl<'a> Collector<'a, '_> {
                         let own = &self.d.types[i].name;
                         d = match &*path[path.len() - 1].name {
                             "Enum" | "IntEnum" | "StrEnum" => d.help(format!("write `enum {own}:` with one variant per line"), format!("tulis `enum {own}:` dengan satu varian per baris")),
-                            "NamedTuple" | "TypedDict" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
+                            "NamedTuple" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
+                            "TypedDict" => d.help(
+                                format!("make `{own}` a data class and write `x.name` instead of `x[\"name\"]`"),
+                                format!("jadikan `{own}` data class dan tulis `x.nama`, bukan `x[\"nama\"]`"),
+                            ),
                             n => match scan::best_match(n, self.d.visible_names(m).iter().map(|n| &**n)) {
                                 Some(b) => d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?")),
                                 None => d,
                             },
                         };
+                    }
+                    if found.is_some_and(|b| self.d.types[b.0 as usize].consts.iter().any(|c| &*c.0 == "_fields")) {
+                        d = d.help(
+                            "a NamedTuple is a plain value; to add fields or methods, make both a `@dataclass(frozen=True)`",
+                            "NamedTuple adalah nilai biasa; untuk menambah field atau metode, jadikan keduanya `@dataclass(frozen=True)`",
+                        );
                     }
                     self.diags.push(d);
                     self.d.types[i].base = None;

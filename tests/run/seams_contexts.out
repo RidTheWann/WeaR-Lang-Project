@@ -1,0 +1,11 @@
+{'a': 1, 'c': 8}
+begin tx; commit tx; end tx; begin bad; rollback bad: no b; end bad; lock; begin inner; commit inner; end inner; unlock
+root
+  a
+    b
+  c
+true 5
+false 1 []
+restored after no element
+index 1
+90 ['n1', '/n1', 'n2', '/n2', 'n30', 'found', '/found', '/n30']

@@ -1,0 +1,118 @@
+# with in generators, closures, class attributes and recursion; values that own memory.
+from contextlib import contextmanager
+from collections import deque
+
+class Tracker:
+    events: list[str] = []
+    depth = 0
+    def __init__(self, name, keep=False):
+        self.name = name
+        self.keep = keep
+        self.data = {name: [name] * 2}
+    def __enter__(self):
+        Tracker.depth += 1
+        Tracker.events.append(f"in:{self.name}")
+        return self.data
+    def __exit__(self, kind, exc, tb):
+        Tracker.depth -= 1
+        Tracker.events.append(f"out:{self.name}" + (f":{exc}" if exc else ""))
+        return self.keep
+
+def flush():
+    out = " ".join(Tracker.events)
+    Tracker.events.clear()
+    return out
+
+def lines(names):
+    for n in names:
+        with Tracker(n) as d:
+            for v in d[n]:
+                yield v.upper()
+g = lines(["a", "b"])
+print(next(g), next(g), next(g), Tracker.depth, flush())
+g.close()
+print(Tracker.depth, flush())
+print([x for x in lines("xy")], flush())
+
+def nest(n):
+    if n == 0:
+        raise ValueError("bottom")
+    with Tracker(str(n), keep=n == 2) as d:
+        nest(n - 1)
+        return "never"
+    return f"survived {n}"
+print(nest(3), flush())
+
+def make(name):
+    count = 0
+    @contextmanager
+    def scope(extra: list[str]):
+        nonlocal count
+        count += 1
+        before = len(extra)
+        yield f"{name}{count}"
+        del extra[before:]
+    return scope, lambda: count
+scope, calls = make("s")
+buf = ["keep"]
+with scope(buf) as a:
+    buf += ["x", "y"]
+    with scope(buf) as b:
+        buf.append("z")
+        print(a, b, buf)
+    print(buf)
+print(buf, calls())
+
+def loop():
+    out = []
+    for i in range(5):
+        with Tracker(str(i)) as d:
+            if i == 1: continue
+            if i == 3: break
+            out.append(d)
+    return out
+print(loop(), flush(), Tracker.depth)
+def early(xs):
+    with Tracker("e") as d:
+        for x in xs:
+            if x > 2:
+                return x, d["e"]
+        d["e"].append("none")
+        return -1, d["e"]
+    return 0, []
+print(early([1, 5]), early([1]), flush())
+try:
+    with Tracker("p") as p, Tracker("q") as q:
+        p["p"] += q["q"]
+        print(p)
+        raise KeyError
+except KeyError as e:
+    print("KeyError", flush())
+with Tracker("o"): pass
+with (Tracker("m") as m, Tracker("n") as n):
+    print(m | n)
+print(flush())
+
+class Watch:
+    def __enter__(self): return self
+    def __exit__(self, kind, exc, tb):
+        if kind is GeneratorExit:
+            print("closed early")
+        elif exc is not None:
+            print("left with", kind.__name__, exc)
+        else:
+            print("left")
+def watched(n):
+    with Watch():
+        for i in range(n):
+            if i == 2:
+                raise ValueError("two")
+            yield 10 // (2 - i)
+w = watched(2)
+print(next(w))
+w.close()
+print(list(watched(2)))
+try:
+    print(sum(watched(3)))
+except ValueError as e:
+    print("caught", e)

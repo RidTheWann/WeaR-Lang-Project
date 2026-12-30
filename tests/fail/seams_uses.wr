@@ -1,0 +1,35 @@
+from typing import NamedTuple, Protocol
+
+class Pt(NamedTuple):
+    x: int
+    y: int
+
+class Handler(Protocol):
+    def handle(self, e: int) -> str: ...
+
+class Plain:
+    def handle(self, e: int) -> str:
+        return "p"
+
+def use(h: Handler) -> str:
+    return h.handle(1)
+use(Plain())                    # error: must be `Handler`, not `Plain`
+
+class Quiet:
+    def __enter__(self): return 1
+    def __exit__(self, kind, exc, tb): return True
+def f() -> int:                 # error: not every path of `f` returns a value
+    with Quiet():
+        return 1
+
+try:
+    pass
+except GeneratorExit:           # error: a generator that is left half way runs only its `finally` blocks
+    pass
+
+def g(p: Pt) -> int:
+    match p:
+        case Pt(1, 2, 3): return 1  # error: `Pt` has 2 fields, but the pattern has 3
+        case Pt(q=1): return 2      # error: `Pt` has no field `q`
+        case str(): return 3        # error: `str` cannot match a value of type `Pt`
+        case _: return 4

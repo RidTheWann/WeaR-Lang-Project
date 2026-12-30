@@ -481,6 +481,15 @@ impl Parser<'_> {
         Some(names.into_iter().map(part).unzip())
     }
 
+    fn no_field_names(&mut self, span: Span) -> Reported {
+        self.error(span, "the names of the fields must stand here", "nama field-fieldnya harus tertulis di sini");
+        self.help(
+            "write `namedtuple(\"Point\", [\"x\", \"y\"])`, or `class Point(NamedTuple):` with the fields below",
+            "tulis `namedtuple(\"Point\", [\"x\", \"y\"])`, atau `class Point(NamedTuple):` dengan field di bawahnya",
+        );
+        Reported
+    }
+
     /// `Point = namedtuple("Point", "x y")` is a class.
     pub(super) fn named_tuple(&mut self) -> P<Option<ClassDef>> {
         let start = self.pos;
@@ -488,13 +497,11 @@ impl Parser<'_> {
         if self.tok().name().is_none() || !self.ahead(1).is(Op::Eq) || self.ahead(call).name().is_none_or(|n| &**n != "namedtuple") {
             return Ok(None);
         }
-        let place = self.place();
         let name = self.decl_name("a class", "kelas")?;
         self.bump();
         let e = self.expr()?;
         let Some((generics, fields)) = self.named_fields(&e).filter(|_| self.at_end()) else {
-            self.restore(place);
-            return Ok(None);
+            return Err(self.no_field_names(e.span));
         };
         let base = named_base(e.span);
         Ok(Some(ClassDef {
@@ -524,14 +531,7 @@ impl Parser<'_> {
             let call = if self.tok().name().is_some_and(|n| &**n == "collections") { 2 } else { 0 };
             if self.ahead(call).name().is_some_and(|n| &**n == "namedtuple") && self.ahead(call + 1).is(Op::LParen) {
                 let e = self.expr()?;
-                let Some((types, parts)) = self.named_fields(&e) else {
-                    self.error(e.span, "the names of the fields must stand here", "nama field-fieldnya harus tertulis di sini");
-                    self.help(
-                        "write `namedtuple(\"Point\", [\"x\", \"y\"])`, or `class Point(NamedTuple):` with the fields below",
-                        "tulis `namedtuple(\"Point\", [\"x\", \"y\"])`, atau `class Point(NamedTuple):` dengan field di bawahnya",
-                    );
-                    return Err(Reported);
-                };
+                let Some((types, parts)) = self.named_fields(&e) else { return Err(self.no_field_names(e.span)) };
                 generics.extend(types);
                 fields = parts;
                 base = Some(named_base(e.span));
