@@ -10,6 +10,75 @@ const punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 const whitespace = " \t\n\r\x0b\x0c"
 const printable = digits + ascii_letters + punctuation + whitespace
 
-# Every word with a capital first letter.
-def capwords(text: str) -> str:
-    return " ".join([w.capitalize() for w in text.split()])
+# Every word with a capital first letter. Without `sep` also the blanks between the words become one.
+def capwords(s: str, sep: str? = none) -> str:
+    words = s.split() if sep is none else s.split(sep)
+    return (sep ?? " ").join([w.capitalize() for w in words])
+
+# "$name", "${name}" and "$$" in a text. The values come in a dict.
+class Template:
+    template: str
+    def __init__(self, template: str): self.template = template
+    def substitute(self, mapping) -> str: return self.__fill(mapping, false)
+    # What has no value stays.
+    def safe_substitute(self, mapping) -> str: return self.__fill(mapping, true)
+    def is_valid(self) -> bool:
+        for name, _ in self.__parts():
+            if name is none: return false
+        return true
+    def get_identifiers(self) -> list[str]:
+        out: list[str] = []
+        for name, _ in self.__parts():
+            if name is not none and name != "" and name not in out: out.append(name)
+        return out
+
+    def __fill(self, mapping, safe: bool) -> str:
+        var out = ""
+        for name, text in self.__parts():
+            if name is none:
+                if not safe: raise ValueError("Invalid placeholder in string: " + self.__place())
+                out += text
+            elif name == "": out += text
+            elif name in mapping: out += str(mapping[name])
+            elif safe: out += text
+            else: raise KeyError(repr(name))
+        return out
+
+    # Where the first wrong "$" is.
+    def __place(self) -> str:
+        var at = 0
+        for name, text in self.__parts():
+            if name is none: break
+            at += 2 if name == "" and text == "$" else len(text)
+        before = self.template[:at]
+        return f"line {before.count(chr(10)) + 1}, col {at - before.rfind(chr(10))}"
+
+    # Name and text of each piece; the name is "" for plain text and none after a wrong "$".
+    def __parts(self) -> list[(str?, str)]:
+        t = self.template
+        n = len(t)
+        out: list[(str?, str)] = []
+        var i = 0
+        var start = 0
+        while i < n:
+            if t[i] != "$":
+                i += 1
+                continue
+            if i > start: out.append(("", t[start:i]))
+            curly = t[i + 1:i + 2] == "{"
+            first = i + 2 if curly else i + 1
+            var end = first
+            while end < n and (t[end] == "_" or t[end] in ascii_letters or end > first and t[end] in digits): end += 1
+            if t[i + 1:i + 2] == "$":
+                out.append(("", "$"))
+                i += 2
+            elif end > first and (not curly or t[end:end + 1] == "}"):
+                stop = end + 1 if curly else end
+                out.append((t[first:end], t[i:stop]))
+                i = stop
+            else:
+                out.append((none, "$"))
+                i += 1
+            start = i
+        if start < n: out.append(("", t[start:]))
+        return out
