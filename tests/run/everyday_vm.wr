@@ -14,19 +14,6 @@ class VirtualMachine:
         self.ip = 0
         self.output = []
         self.trace = trace
-        self.instructions = {
-            "PUSH": self.op_push,
-            "POP": self.op_pop,
-            "DUP": self.op_dup,
-            "SWAP": self.op_swap,
-            "PRINT": self.op_print,
-            "JMP": self.op_jmp,
-            "JZ": self.op_jz,
-            "LOAD": self.op_load,
-            "STORE": self.op_store,
-            "CALL": self.op_call,
-            "RET": self.op_ret,
-        }
         self.binary = {
             "ADD": lambda a, b: a + b,
             "SUB": lambda a, b: a - b,
@@ -78,6 +65,19 @@ class VirtualMachine:
         self.ip = self.call_stack.pop()
 
     def run(self, max_steps=10000):
+        instructions = {
+            "PUSH": self.op_push,
+            "POP": self.op_pop,
+            "DUP": self.op_dup,
+            "SWAP": self.op_swap,
+            "PRINT": self.op_print,
+            "JMP": self.op_jmp,
+            "JZ": self.op_jz,
+            "LOAD": self.op_load,
+            "STORE": self.op_store,
+            "CALL": self.op_call,
+            "RET": self.op_ret,
+        }
         steps = 0
         while self.ip < len(self.code):
             steps += 1
@@ -92,8 +92,8 @@ class VirtualMachine:
             if op in self.binary:
                 b, a = self.pop(), self.pop()
                 self.stack.append(self.binary[op](a, b))
-            elif op in self.instructions:
-                self.instructions[op](arg)
+            elif op in instructions:
+                instructions[op](arg)
             else:
                 raise VMError(f"unknown instruction {op}")
         return " ".join(self.output)

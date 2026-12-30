@@ -41,7 +41,7 @@ class Node:
     def __init__(self, key="", value=0):
         self.key = key
         self.value = value
-        self.prev = None
+        self.prev: "weak Node?" = None
         self.next = None
 
 

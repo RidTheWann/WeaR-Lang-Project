@@ -638,6 +638,7 @@ fn soft_keywords_are_names() {
         "var = 1; let = var; var += let; f(var, let=var)" => "(= var 1); (= let var); (Add= var let); (call f var let=var)",
         "def diff(x, var): return x.diff(var)" => "(def diff (x var) {(return (call (. x diff) var))})",
         "def catch(throw): throw(1)" => "(def catch (throw) {(call throw 1)})",
+        "def f(throw): throw(1)\nthrow(1)" => "(def f (throw) {(call throw 1)}); (raise 1)",
         "alias = 1; c = 2; js = 3" => "(= alias 1); (= c 2); (= js 3)",
         "return_ = 1" => "(= return_ 1)",
         "match.x; type.y" => "(. match x); (. type y)",
