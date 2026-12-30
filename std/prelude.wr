@@ -2023,7 +2023,8 @@ extend list[T]:
             raise ValueError("min() of an empty list")
         var best = self[0]
         if key is none:
-            for x in self:
+            for i in range(1, n):
+                x = self[i]
                 if x < best:
                     best = x
         else:
@@ -2041,7 +2042,8 @@ extend list[T]:
             raise ValueError("max() of an empty list")
         var best = self[0]
         if key is none:
-            for x in self:
+            for i in range(1, n):
+                x = self[i]
                 if best < x:
                     best = x
         else:
@@ -2295,6 +2297,16 @@ extend set[T]:
     def update(self, o: set[T]):
         for x in o:
             __set_add(self, x)
+    def intersection_update(self, o: set[T]):
+        for x in self.difference(o):
+            __set_remove(self, x)
+    def difference_update(self, o: set[T]):
+        for x in self.intersection(o):
+            __set_remove(self, x)
+    def symmetric_difference_update(self, o: set[T]):
+        both = self.intersection(o)
+        self.update(o)
+        self.difference_update(both)
 
     def update(self, *others: set[T]):
         for o in others:
