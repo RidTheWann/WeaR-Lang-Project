@@ -12,3 +12,5 @@ a.b|through the root
 root|the root itself
 lazy|cannot divide 1 by 0: division by zero
 none 1.5
+20 none 10 5
+module 'logging' has no attribute 'infox'

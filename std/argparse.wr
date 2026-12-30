@@ -20,22 +20,23 @@ class Namespace:
     def __add_name(self, name: str):
         if name not in self.__order:
             self.__order.append(name)
-    # Defined by the compiler: the value of a field as `repr` shows it.
-    def __show(self, name: str) -> str: return ""
+    # Defined by the compiler: the value of a field as `repr` shows it, or `str` if `plain`.
+    def __show(self, name: str, plain: bool) -> str: return ""
     # vars(args)
-    def __dict(self) -> dict[str, _Shown]: return {name: _Shown(self.__show(name)) for name in self.__order}
+    def __dict(self) -> dict[str, _Shown]: return {name: _Shown(self.__show(name, false), self.__show(name, true)) for name in self.__order}
     def __repr__(self) -> str:
-        return "Namespace(" + ", ".join([f"{name}={self.__show(name)}" for name in self.__order]) + ")"
+        return "Namespace(" + ", ".join([f"{name}={self.__show(name, false)}" for name in self.__order]) + ")"
     def __eq__(self, o: Namespace) -> bool:
-        return sorted(self.__order) == sorted(o.__order) and all([self.__show(n) == o.__show(n) for n in self.__order])
+        return sorted(self.__order) == sorted(o.__order) and all([self.__show(n, false) == o.__show(n, false) for n in self.__order])
 
 # A value of `vars(args)`: only its text is known.
 struct _Shown:
     text: str
+    plain: str
     def __repr__(self) -> str: return self.text
-    def __str__(self) -> str:
-        quoted = len(self.text) > 1 and self.text[0] in "'\"" and "\\" not in self.text
-        return self.text[1:-1] if quoted else self.text
+    def __str__(self) -> str: return self.plain
+
+def _text(value, plain: bool) -> str: return str(value) if plain else repr(value)
 
 class ArgumentTypeError(Error):
     pass

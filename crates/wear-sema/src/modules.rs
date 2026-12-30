@@ -164,7 +164,8 @@ impl ModuleLoader<'_> {
         if has(&["Any", "Callable"]) {
             decorate::drop_open(&mut ast.body);
         }
-        if has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse") {
+        let argparse = has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse");
+        if argparse {
             let main = self.stack.first().unwrap_or(&path);
             let program = main.rsplit('/').next().unwrap_or(main).to_string();
             crate::argparse::run(&mut ast, &mut self.out.imports, &program, self.diags);
@@ -175,10 +176,10 @@ impl ModuleLoader<'_> {
             crate::unittest::pass(&mut ast, &mut self.out.imports, if is_main { "__main__" } else { &name }, self.diags);
         }
         if has(&["logging"]) && imports_std(&self.out, &ast.body, "logging") {
-            crate::logging::run(&mut ast.body);
+            crate::logging::run(&mut ast, &self.out.imports);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
+        if argparse || has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();

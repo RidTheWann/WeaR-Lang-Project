@@ -144,11 +144,9 @@ pub fn pass(ast: &mut Module, imports: &mut HashMap<Span, ModId>, module: &str, 
         made.push(p.suite(n, c));
     }
     p.suites(&mut body, &modules);
-    // The variables of `setUpClass` come first.
-    let (vars, rest): (Vec<_>, Vec<_>) = made.into_iter().partition(|s| matches!(s.kind, StmtKind::Decl { .. }));
-    body.extend(rest);
-    ast.body = vars;
-    ast.body.extend(body);
+    // Not at the end, where `sys.exit(...)` may stand.
+    ast.body = made;
+    ast.body.append(&mut body);
     imported::add(ast, imports, "unittest", LIB, id, at);
 }
 

@@ -23,6 +23,14 @@ def addLevelName(level: int, levelName: str):
     _names[level] = levelName
     _levels[levelName] = level
 def getLevelNamesMapping() -> dict[str, int]: return dict(_levels)
+# `getattr(logging, "INFO")`
+def _level_named(name: str) -> int:
+    level = _level_named(name, none)
+    if level is none: raise AttributeError(f"module 'logging' has no attribute {repr(name)}")
+    return level
+def _level_named(name: str, default):
+    if name in ["CRITICAL", "FATAL", "ERROR", "WARN", "WARNING", "INFO", "DEBUG", "NOTSET"]: return _levels.get(name, 0)
+    return default
 # The name of a number, or the number of a name.
 def getLevelName(level):
     if level is str: return _Level.__from__(level).value

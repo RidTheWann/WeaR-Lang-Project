@@ -858,10 +858,9 @@ impl Pass<'_> {
                 }
             }
             if x.guarded() {
-                let marked = |f: Rc<FuncDef>, mark: &str| {
-                    let mut f = Rc::unwrap_or_clone(f);
-                    f.decorators.push(Decorator { expr: name(mark, at), span: at });
-                    Rc::new(f)
+                let marked = |mut f: Rc<FuncDef>, mark: Expr| {
+                    Rc::make_mut(&mut f).decorators.push(Decorator { expr: mark, span: at });
+                    f
                 };
                 let value = || field(me(), &slot, at);
                 let missing = expr(ExprKind::Compare(Box::new(value()), vec![(CmpOp::Is, expr(ExprKind::None, at))]), at);
@@ -870,20 +869,20 @@ impl Pass<'_> {
                     stmt(StmtKind::If { branches: vec![(missing, vec![stmt(StmtKind::Raise(Some(error), None), at)])], orelse: None }, at),
                     stmt(StmtKind::Return(Some(expr(ExprKind::Index { obj: Box::new(value()), index: Box::new(expr(ExprKind::Int(0), at)) }, at))), at),
                 ];
-                methods.push(marked(method(n, vec![param("self", None, at)], None, get, at), "property"));
+                methods.push(marked(method(n, vec![param("self", None, at)], None, get, at), name("property", at)));
                 let one = expr(ExprKind::Tuple(vec![name("v", at)]), at);
                 let set = vec![stmt(StmtKind::Assign { targets: vec![value()], value: one }, at)];
-                methods.push(marked(method(n, vec![param("self", None, at), param("v", None, at)], None, set, at), "setter"));
+                methods.push(marked(method(n, vec![param("self", None, at), param("v", None, at)], None, set, at), field(name(n, at), "setter", at)));
             }
             let is = expr(ExprKind::Compare(Box::new(name("name", at)), vec![(CmpOp::Eq, text(n.clone(), at))]), at);
-            let value = call(name("repr", at), vec![field(me(), n, at)], at);
+            let value = call(library("_text", at), vec![field(me(), n, at), name("plain", at)], at);
             shown.push(stmt(StmtKind::If { branches: vec![(is, vec![stmt(StmtKind::Return(Some(value)), at)])], orelse: None }, at));
         }
         shown.push(stmt(StmtKind::Return(Some(text("", at))), at));
         start.push(stmt(StmtKind::Pass, at));
         methods.push(method("__init__", vec![param("self", None, at)], None, start, at));
-        let wanted = param("name", Some(named_type("str", at)), at);
-        methods.push(method("__show", vec![param("self", None, at), wanted], Some("str"), shown, at));
+        let given = |n: &str, ty: &str| param(n, Some(named_type(ty, at)), at);
+        methods.push(method("__show", vec![param("self", None, at), given("name", "str"), given("plain", "bool")], Some("str"), shown, at));
         ClassDef {
             name: ident(f.class.clone(), at),
             generics: vec![],
@@ -1196,10 +1195,9 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
     }
     let mut body = std::mem::take(&mut ast.body);
     pass.block(&mut body);
-    for f in &pass.families {
-        body.push(stmt(StmtKind::Class(Rc::new(pass.class(f))), f.at));
-    }
-    ast.body = body;
+    // Not at the end, where `sys.exit(main())` may stand.
+    ast.body = pass.families.iter().map(|f| stmt(StmtKind::Class(Rc::new(pass.class(f))), f.at)).collect();
+    ast.body.append(&mut body);
     imported::add(ast, imports, "argparse", LIB, module, at);
 }
 
