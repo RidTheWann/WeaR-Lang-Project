@@ -1,0 +1,158 @@
+# Breakout — bricks, particles and power through the `game` module.
+#
+#   wear run examples/v2/games/breakout.wr                 native window
+#   wear build examples/v2/games/breakout.wr --target web  one HTML file
+#
+# Mouse, or left/right and space.
+import game
+import math
+import random
+
+const W = 800
+const H = 600
+const PADDLE_Y = H - 40
+const COLORS = [0xE74C3C, 0xE67E22, 0xF1C40F, 0x2ECC71, 0x3498DB, 0x9B59B6]
+
+struct Brick:
+    x: float
+    y: float
+    color: int
+    alive: bool = true
+
+struct Spark:
+    x: float
+    y: float
+    vx: float
+    vy: float
+    life: float
+    color: int
+
+    def step(self, dt: float):
+        self.vy += 500 * dt
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.life -= dt
+
+enum State:
+    Ready
+    Playing
+    Over(won: bool)
+
+class Game:
+    state: State
+    bricks: list[Brick]
+    sparks: list[Spark]
+    ball: game.Vec2
+    velocity: game.Vec2
+    paddle: float
+    lives: int
+    score: int
+    last_mouse: float
+
+    def __init__(self):
+        self.sparks = []
+        self.last_mouse = -1
+        self.restart()
+
+    def restart(self):
+        self.bricks = [Brick(35 + col * 73, 70 + row * 26, COLORS[row]) for row in range(6) for col in range(10)]
+        self.lives = 3
+        self.score = 0
+        self.paddle = W / 2
+        self.serve()
+
+    def serve(self):
+        self.state = State.Ready
+        self.velocity = game.Vec2(0, 0)
+
+    def burst(self, x: float, y: float, color: int):
+        for i in range(14):
+            angle = random.uniform(0, 2 * math.pi)
+            speed = random.uniform(40, 260)
+            self.sparks.append(Spark(x, y, math.cos(angle) * speed, math.sin(angle) * speed, random.uniform(0.3, 0.8), color))
+
+    def move_paddle(self, dt: float):
+        if game.mouse_x() != self.last_mouse:
+            self.last_mouse = game.mouse_x()
+            self.paddle = self.last_mouse
+        if game.key_down("left") or game.key_down("a"): self.paddle -= 600 * dt
+        if game.key_down("right") or game.key_down("d"): self.paddle += 600 * dt
+        self.paddle = min(max(self.paddle, 60), W - 60)
+
+    def move_ball(self, dt: float):
+        self.ball += self.velocity * dt
+        if self.ball.x < 8 or self.ball.x > W - 8:
+            self.velocity.x = abs(self.velocity.x) if self.ball.x < 8 else -abs(self.velocity.x)
+            game.beep(220, 0.04)
+        if self.ball.y < 8:
+            self.velocity.y = abs(self.velocity.y)
+            game.beep(220, 0.04)
+        if self.velocity.y > 0 and game.overlap(self.ball.x - 8, self.ball.y - 8, 16, 16, self.paddle - 60, PADDLE_Y, 120, 14):
+            # The hit position steers the ball.
+            angle = (self.ball.x - self.paddle) / 60 * 1.05
+            speed = min(self.velocity.length() * 1.02, 720)
+            self.velocity = game.Vec2(math.sin(angle) * speed, -math.cos(angle) * speed)
+            game.beep(330, 0.05)
+        for i in range(len(self.bricks)):
+            b = self.bricks[i]
+            if b.alive and game.overlap(self.ball.x - 8, self.ball.y - 8, 16, 16, b.x, b.y, 70, 23):
+                self.bricks[i].alive = false
+                self.score += 10
+                self.burst(b.x + 35, b.y + 11, b.color)
+                game.beep(520 + b.y * 2, 0.06)
+                if self.ball.x < b.x or self.ball.x > b.x + 70: self.velocity.x = -self.velocity.x
+                else: self.velocity.y = -self.velocity.y
+                break
+        if not any([b.alive for b in self.bricks]):
+            self.state = State.Over(true)
+        elif self.ball.y > H + 10:
+            self.lives -= 1
+            game.beep(90, 0.4, 0.3, "saw")
+            if self.lives == 0: self.state = State.Over(false)
+            else: self.serve()
+
+    def update(self, dt: float):
+        self.move_paddle(dt)
+        go = game.key_pressed("space") or game.mouse_pressed()
+        match self.state:
+            case Ready:
+                self.ball = game.Vec2(self.paddle, PADDLE_Y - 9)
+                if go:
+                    self.velocity = game.Vec2(random.uniform(-160, 160), -380)
+                    self.state = State.Playing
+            case Playing:
+                self.move_ball(dt)
+            case Over(_):
+                if go: self.restart()
+        for i in range(len(self.sparks)):
+            self.sparks[i].step(dt)
+        self.sparks = [s for s in self.sparks if s.life > 0]
+
+    def draw(self):
+        game.clear(0x12141C)
+        for b in self.bricks:
+            if b.alive:
+                game.rect(b.x, b.y, 70, 23, b.color)
+                game.rect(b.x, b.y, 70, 4, game.mix(b.color, game.WHITE, 0.35))
+        for s in self.sparks:
+            game.rect(s.x - 2, s.y - 2, 4, 4, game.fade(s.color, s.life * 1.6))
+        game.rect(self.paddle - 60, PADDLE_Y, 120, 14, 0xD8DEE9)
+        game.circle(self.ball.x, self.ball.y, 8, game.WHITE)
+        game.text(f"Score {self.score}", 20, 18, 24)
+        for i in range(self.lives):
+            game.circle(W - 28 - i * 26, 30, 8, game.RED)
+        match self.state:
+            case Ready: game.text_center("click or press space", W / 2, H / 2 + 40, 24, 0x9AA5B5)
+            case Playing: pass
+            case Over(won):
+                game.text_center("YOU WIN!" if won else "GAME OVER", W / 2, H / 2 + 10, 56)
+                game.text_center("click or press space to play again", W / 2, H / 2 + 80, 22, 0x9AA5B5)
+
+game.window("Breakout", W, H)
+play = Game()
+
+def frame(dt: float):
+    play.update(dt)
+    play.draw()
+
+game.run(frame)

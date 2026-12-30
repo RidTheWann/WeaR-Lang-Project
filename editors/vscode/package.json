@@ -1,0 +1,55 @@
+{
+  "name": "wear-lang",
+  "displayName": "WeaR Lang",
+  "description": "WeaR language support: highlighting, diagnostics, completion, formatting and run commands.",
+  "version": "2.0.0",
+  "publisher": "wear-lang",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/RidTheWann/WeaR-Lang-Project" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages", "Formatters", "Linters"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:wear"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "wear",
+        "aliases": ["WeaR", "wear"],
+        "extensions": [".wr"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "wear", "scopeName": "source.wear", "path": "./syntaxes/wear.tmLanguage.json" }
+    ],
+    "commands": [
+      { "command": "wear.run", "title": "WeaR: Run File", "icon": "$(play)" },
+      { "command": "wear.buildWeb", "title": "WeaR: Build Web Page" }
+    ],
+    "menus": {
+      "editor/title/run": [
+        { "command": "wear.run", "when": "resourceLangId == wear", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "WeaR",
+      "properties": {
+        "wear.path": {
+          "type": "string",
+          "default": "wear",
+          "scope": "machine",
+          "description": "Path of the wear executable."
+        },
+        "wear.messageLanguage": {
+          "type": "string",
+          "enum": ["auto", "en", "id"],
+          "default": "auto",
+          "description": "Language of error messages."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[wear]": { "editor.insertSpaces": true, "editor.tabSize": 4 }
+    }
+  }
+}

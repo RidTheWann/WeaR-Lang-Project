@@ -1,0 +1,26 @@
+# Matrix product with nested lists: double indexing in the innermost loop.
+def matrix(n: int, seed: float) -> list[list[float]]:
+    tmp = seed / n / n
+    return [[tmp * (i - j) * (i + j) for j in range(n)] for i in range(n)]
+
+def mul(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
+    n = len(a)
+    m = len(b[0])
+    p = len(b)
+    c = [[b[i][j] for i in range(p)] for j in range(m)]
+    out: list[list[float]] = []
+    for i in range(n):
+        row = [0.0] * m
+        ai = a[i]
+        for j in range(m):
+            cj = c[j]
+            var s = 0.0
+            for k in range(p):
+                s += ai[k] * cj[k]
+            row[j] = s
+        out.append(row)
+    return out
+
+const N = 1000
+c = mul(matrix(N, 1), matrix(N, 2))
+print(f"{c[N div 2][N div 2]:.6f}")
