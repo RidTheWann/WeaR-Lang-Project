@@ -14,3 +14,4 @@ print(half ** "2")                        # error: must be `Fraction`, not `str`
 print(half == "1/2")                      # error: must be `Fraction`, not `str`
 print(one + half)                         # error: must be `Fraction`, not `Decimal`
 print(half < one)                         # error: must be `Fraction`, not `Decimal`
+print(zip([1], [2], [3], [4], [5], [6]))  # error: `zip` takes 5 arguments, found 6
