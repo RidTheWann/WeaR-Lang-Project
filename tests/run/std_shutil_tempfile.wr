@@ -1,0 +1,78 @@
+import os, shutil, tempfile
+from pathlib import Path
+
+if os.path.isdir("sh"):
+    shutil.rmtree("sh")
+os.makedirs("sh/a/b")
+Path("sh/a/x.txt").write_text("isi")
+Path("sh/a/b/y.py").write_text("print()")
+Path("sh/a/b/z.txt").write_text("zzz")
+def bad(f):
+    try:
+        f()
+        print("ok")
+    except OSError as e:
+        print(type(e).__name__, e)
+print(shutil.copyfile("sh/a/x.txt", "sh/c.txt"), open("sh/c.txt").read())
+print(shutil.copy("sh/a/x.txt", "sh/a/b"), shutil.copy2(Path("sh/a/x.txt"), Path("sh/d.txt")))
+print(abs(os.path.getmtime("sh/d.txt") - os.path.getmtime("sh/a/x.txt")) < 0.01)
+bad(lambda: shutil.copyfile("sh/c.txt", "sh/c.txt"))
+bad(lambda: shutil.copyfile("sh/none", "sh/q"))
+bad(lambda: shutil.copyfile("sh/c.txt", "sh/a"))
+bad(lambda: shutil.copyfile("sh/a", "sh/q"))
+bad(lambda: shutil.copyfile("sh/c.txt", "sh/no/q"))
+print(shutil.copytree("sh/a", "sh/t"), sorted(str(p) for p in Path("sh/t").rglob("*")))
+print(shutil.copytree("sh/a", "sh/u", ignore=shutil.ignore_patterns("*.py", "x*")), sorted(str(p) for p in Path("sh/u").rglob("*")))
+bad(lambda: shutil.copytree("sh/a", "sh/t"))
+shutil.copytree("sh/a", "sh/t", dirs_exist_ok=True)
+print(shutil.move("sh/c.txt", "sh/e.txt"), os.path.exists("sh/c.txt"), shutil.move("sh/e.txt", "sh/u"), shutil.move("sh/u", "sh/v"), shutil.move("sh/v", "sh/t"))
+bad(lambda: shutil.move("sh/t", "sh/t/b/k"))
+bad(lambda: shutil.move("sh/nope", "sh/w"))
+Path("sh/v").write_text("v")
+bad(lambda: shutil.move("sh/v", "sh/t"))
+bad(lambda: shutil.rmtree("sh/nope"))
+shutil.rmtree("sh/nope", ignore_errors=True)
+bad(lambda: shutil.rmtree("sh/v"))
+os.symlink("t", "sh/ln")
+try:
+    shutil.rmtree("sh/ln")
+except OSError:
+    print("a link")
+os.unlink("sh/ln")
+s = shutil.which("sh")
+print(s is not None and s.endswith("/sh"), shutil.which("no-such-program-x"), shutil.which("sh/v"))
+print(shutil.get_terminal_size(), shutil.get_terminal_size((100, 50)).columns, shutil.get_terminal_size().lines)
+cols, rows = shutil.get_terminal_size(fallback=(90, 30))
+print(cols, rows)
+shutil.rmtree("sh")
+print(os.path.exists("sh"))
+
+with tempfile.TemporaryDirectory() as tmp:
+    print(os.path.isdir(tmp), os.path.isabs(tmp), os.path.basename(tmp).startswith("tmp"), len(os.path.basename(tmp)))
+    p = os.path.join(tmp, "f.txt")
+    with open(p, "w") as f:
+        f.write("sementara")
+    print(open(p).read())
+print(os.path.exists(tmp))
+with tempfile.TemporaryDirectory(prefix="ab-", suffix=".d", dir=".") as tmp:
+    print(os.path.basename(tmp)[:3], tmp[-2:], os.path.dirname(tmp) == os.getcwd() or tmp[:2])
+d = tempfile.mkdtemp()
+print(os.path.isdir(d), os.path.dirname(d) == tempfile.gettempdir(), os.stat(d).st_mode & 0o777)
+os.rmdir(d)
+with tempfile.NamedTemporaryFile(mode="w+", suffix=".txt") as f:
+    n = f.name
+    f.write("satu\ndua\n")
+    f.flush()
+    print(open(n).read())
+    f.seek(0)
+    print(f.read().split(), n.endswith(".txt"))
+print(os.path.exists(n))
+f = tempfile.NamedTemporaryFile("w", delete=False)
+f.write("tetap")
+f.close()
+print(open(f.name).read(), os.path.exists(f.name))
+os.unlink(f.name)
+td = tempfile.TemporaryDirectory()
+print(os.path.isdir(td.name))
+td.cleanup()
+print(os.path.isdir(td.name))

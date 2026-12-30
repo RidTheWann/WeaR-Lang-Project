@@ -39,6 +39,7 @@ const STD: &[(&str, &str)] = &[
     ("operator", include_str!("../../../std/operator.wr")),
     ("os", include_str!("../../../std/os.wr")),
     ("os/path", include_str!("../../../std/os/path.wr")),
+    ("pathlib", include_str!("../../../std/pathlib.wr")),
     ("platform", include_str!("../../../std/platform.wr")),
     ("random", include_str!("../../../std/random.wr")),
     ("re", include_str!("../../../std/re.wr")),

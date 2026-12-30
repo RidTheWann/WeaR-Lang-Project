@@ -1,0 +1,88 @@
+import json, os, subprocess, sys, tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+@dataclass
+class Config:
+    root: Path = Path(".")
+    name: str = "x"
+    files: list[Path] = field(default_factory=list)
+
+def find(folder: Path, name: str) -> Optional[Path]:
+    for p in folder.iterdir():
+        if p.name == name:
+            return p
+    return None
+
+def show(p: Path = Path("a/b")) -> str:
+    return f"{p} {p!r} {p.name:<5}| {p.parent}"
+
+def count(stream):
+    n = 0
+    for line in stream:
+        n += len(line.split())
+    return n
+
+class Log:
+    def __init__(self, path):
+        self.path = path
+        self.file = open(path, "a", encoding="utf-8")
+    def add(self, *words):
+        self.file.write(" ".join(words) + "\n")
+    def close(self):
+        self.file.close()
+
+class Out:
+    def __init__(self): self.out = sys.stdout
+    def say(self, x): self.out.write(str(x) + "\n")
+
+print(show(), show(Path("z.txt")))
+c = Config(Path("q"), files=[Path("1"), Path("2")])
+print(c, Config())
+Out().say(5)
+here = Path.cwd()
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "x" / "y").mkdir(parents=True, exist_ok=True)
+    log = Log(root / "log.txt")
+    log.add("a", "b")
+    log.add("c")
+    log.close()
+    with open(root / "log.txt") as f:
+        print(count(f))
+    found = find(root, "log.txt")
+    if found:
+        print(found.name, found.suffix in {".txt", ".md"}, found.read_text().upper())
+    print(find(root, "nope"))
+    p = root / "c.json"
+    p.write_text(json.dumps({"k": [1, 2]}))
+    print(json.loads(p.read_text())["k"][0])
+    env = os.environ.copy()
+    env["WX_Q"] = "ya"
+    print(subprocess.run("echo $WX_Q", shell=True, env=env, capture_output=True, text=True).stdout.strip())
+    print(subprocess.run("ls | wc -l", shell=True, cwd=tmp, capture_output=True, text=True).stdout.strip())
+    out = subprocess.check_output(["ls", str(root)], text=True)
+    for line in out.splitlines():
+        print("-", line)
+    index: dict[Path, int] = {}
+    for q in sorted(root.rglob("*")):
+        index[q.relative_to(root)] = len(q.name)
+    print(index)
+    sizes = {q.name: q.stat().st_size for q in sorted(root.iterdir()) if q.is_file()}
+    print(sizes, max(sizes, key=sizes.get))
+    os.chdir(root)
+    print(Path.cwd().name == root.resolve().name, Path("log.txt").absolute().is_file())
+    os.chdir(here)
+print("PATH" in os.environ, len([k for k, v in os.environ.items() if k == "PATH"]), dict(os.environ)["PATH"] == os.environ["PATH"])
+print(count(sys.stdin))
+def copy(src: str, dst: str, size=3):
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        while True:
+            part = a.read(size)
+            if not part:
+                break
+            b.write(part)
+Path("a.txt").write_text("0123456789é")
+copy("a.txt", "b.txt")
+print(Path("b.txt").read_text(), Path("b.txt").stat().st_size)
