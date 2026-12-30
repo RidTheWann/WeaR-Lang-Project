@@ -109,8 +109,9 @@ WR_INLINE void *wr_need(const void *p, wr_loc loc) {
 }
 
 /* Checked access to a global variable that has no natural zero value. */
+static bool wr_ending; /* the globals are being released */
 WR_INLINE void *wr_need_global(const void *p, const char *msg, wr_loc loc) {
-    if (WR_UNLIKELY(!p)) wr_panic(msg, loc);
+    if (WR_UNLIKELY(!p)) wr_panic(wr_ending ? "__del__ uses a global that was released at the end of the program" : msg, loc);
     return (void *)(uintptr_t)p;
 }
 

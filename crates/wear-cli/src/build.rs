@@ -1,7 +1,7 @@
 //! From a compiled program to files: C, native code, wasm, JavaScript, web pages.
 
 use crate::args::{Mode, Opts};
-use crate::front::{EXIT_COMPILE_ERROR, EXIT_INTERNAL, EXIT_USAGE};
+use crate::front::{self, EXIT_COMPILE_ERROR, EXIT_INTERNAL, EXIT_USAGE};
 use crate::support::{self, Os};
 use crate::toolchain::{self, Cc};
 use crate::ui::{self, tr};
@@ -58,13 +58,19 @@ impl Kind {
 
 // ------------------------------------------------------------ source output
 
-pub fn emit_c(program: &Program, map: &SourceMap, target: CTarget, mode: Mode, lib: bool) -> COutput {
+/// Reports what only this target rejects, such as an exported function that takes a list.
+pub fn emit_c(program: &Program, map: &SourceMap, target: CTarget, mode: Mode, lib: bool) -> Result<COutput, i32> {
     let options = COptions { target, debug: mode == Mode::Debug, lib };
+    let problems = wear_backend_c::check(program, map, &options);
+    if !problems.is_empty() {
+        ui::err(&front::render_all(map, &problems, ui::stderr_color()));
+        return Err(EXIT_COMPILE_ERROR);
+    }
     let mut output = wear_backend_c::emit(program, map, &options);
     if target == CTarget::Native {
         output.source = support::append_c(output.source, &program.std_modules);
     }
-    output
+    Ok(output)
 }
 
 pub fn emit_js(program: &Program, map: &SourceMap, lib: bool) -> JsOutput {

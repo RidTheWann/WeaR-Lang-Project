@@ -2,7 +2,7 @@
 
 use super::exprs::*;
 use super::*;
-use wear_ir::Builtin;
+use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{Block, DeclKind, Expr, ExprKind, Handler, Ident, Stmt, StmtKind};
 
 /// Where an assignment stores its value.
@@ -90,7 +90,24 @@ impl<'a> Checker<'a> {
             Res::Var(_) | Res::Later(_) => true,
             _ => &**n == "self" && s.cxr().env.self_ty.is_some(),
         };
-        let mut closes: Vec<bool> = free.iter().map(|f| f.iter().any(|n| !names.contains(n) && uses_outer(self, n))).collect();
+        // Variables of this very block that are declared with `var` or `const` above the function.
+        let mut above: HashSet<Name> = HashSet::new();
+        let mut declared = vec![];
+        for s in b {
+            match &s.kind {
+                StmtKind::Decl { target, .. } => {
+                    let mut found = vec![];
+                    scan::target_names(target, &mut found);
+                    above.extend(found.into_iter().map(|n| n.0));
+                }
+                StmtKind::Func(_) => declared.push(above.clone()),
+                _ => {}
+            }
+        }
+        let outer = |f: &HashSet<Name>, above: &HashSet<Name>| {
+            f.iter().any(|n| !names.contains(n) && (above.contains(n) || uses_outer(self, n)))
+        };
+        let mut closes: Vec<bool> = free.iter().zip(&declared).map(|(f, above)| outer(f, above)).collect();
         loop {
             let spread = |i: usize| free[i].iter().any(|n| names.iter().zip(&closes).any(|(m, c)| m == n && *c));
             let Some(i) = (0..defs.len()).find(|&i| !closes[i] && spread(i)) else { break };
@@ -863,11 +880,32 @@ impl<'a> Checker<'a> {
                 let d = hold(self, *d, "d");
                 TK::DictIndex(d.boxed(), hold(self, *k, "k").boxed())
             }
-            TK::Field(o, i) => TK::Field(self.fix_place(*o, out).boxed(), i),
-            TK::Unwrap(o, c) => TK::Unwrap(self.fix_place(*o, out).boxed(), c),
+            TK::Field(o, i) => TK::Field(self.fix_owner(*o, out).boxed(), i),
+            TK::Unwrap(o, c) => TK::Unwrap(self.fix_owner(*o, out).boxed(), c),
             k => k,
         };
         TExpr { kind, ty, span }
+    }
+
+    /// [`Self::fix_place`] for the struct that a field belongs to. `xs[-1].n += f()` changes the element that
+    /// was the last one before the call, also when the call makes the list longer.
+    fn fix_owner(&mut self, owner: TExpr, out: &mut TBlock) -> TExpr {
+        let mut owner = self.fix_place(owner, out);
+        let TK::Index(xs, i, _) = &mut owner.kind else { return owner };
+        if i.ty != INT || matches!(i.kind, TK::Int(n) if n >= 0) {
+            return owner;
+        }
+        let span = i.span;
+        if i.is_literal() {
+            let (s, r) = self.temp("i", (**i).clone());
+            out.push(s);
+            **i = r;
+        }
+        let len = builtin(Builtin::ListLen, vec![(**xs).clone()], INT, span);
+        let sum = binary(BinOp::Add, (**i).clone(), len.clone());
+        let inside = and(binary(BinOp::Lt, (**i).clone(), int_lit(0, span)), binary(BinOp::Ge, sum, int_lit(0, span)));
+        out.push(st(TS::If(inside, vec![st(TS::OpAssign((**i).clone(), BinOp::Add, len), span)], vec![]), span));
+        owner
     }
 
     fn aug_assign(&mut self, op: ast::BinOp, target: &'a Expr, value: &'a Expr, span: Span) -> TBlock {
@@ -967,13 +1005,15 @@ impl<'a> Checker<'a> {
                 let old = if local { read } else { TExpr::new(TK::Var(self.new_var("old", ty, span, VarKind::Temp)), ty, target.span) };
                 let TK::Var(old_var) = old.kind else { return vec![] };
                 let is_old = |e: &TExpr| matches!(e.kind, TK::Var(v) if v == old_var);
-                let direct = plain && (local || !has_calls(&y));
+                let calls = has_calls(&y);
+                let direct = plain && (local || !calls);
                 let r = self.binary(op, old, y, span);
                 let same = self.t.zonk(r.ty) == self.t.zonk(place.ty);
                 let r = match r.kind {
                     TK::Concat(mut parts) if plain && same && parts.first().is_some_and(is_old) => {
                         // Appends to the text from before the parts were computed, as `place + parts` does.
                         parts.remove(0);
+                        let place = if calls { self.fix_place(place, &mut out) } else { place };
                         out.push(st(TS::StrAppend(place, TExpr::new(TK::Concat(parts), STR, span)), span));
                         return out;
                     }

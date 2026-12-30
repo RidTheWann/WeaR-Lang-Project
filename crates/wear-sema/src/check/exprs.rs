@@ -574,7 +574,12 @@ impl<'a> Checker<'a> {
         narrow.retain(|(p, _)| {
             p.fields.is_empty()
                 && match p.root {
-                    Root::Var(v) => !writes.in_closures.contains(&self.cxr().vars[v.ix()].name),
+                    // Only functions inside the one that owns the variable can change it.
+                    Root::Var(v) => {
+                        let info = &self.cxr().vars[v.ix()];
+                        let nested = info.owner.and_then(|l| self.lambdas[l.ix()].writes.clone());
+                        !nested.as_ref().unwrap_or(&writes).in_closures.contains(&info.name)
+                    }
                     Root::Glob(g) => !self.d.globals[g.ix()].assigned_in_funcs && !writes.in_closures.contains(&self.d.globals[g.ix()].name),
                 }
         });
