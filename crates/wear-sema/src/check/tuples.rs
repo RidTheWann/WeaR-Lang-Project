@@ -56,6 +56,8 @@ impl<'a> Checker<'a> {
         let same = |c: &mut Self, t: Ty| match (c.t.get(t), c.t.get(elem)) {
             (TyK::Int(_), TyK::Int(_) | TyK::Float(_)) | (TyK::Float(_), TyK::Float(_)) => true,
             (TyK::Nom(..), TyK::Str | TyK::Int(_)) => c.is_plain_enum(t),
+            (TyK::Int(_) | TyK::Float(_), _) if c.t.open_lit(elem) => true,
+            (_, TyK::Int(_) | TyK::Float(_)) if c.t.open_lit(t) => true,
             (a, b) => a == b || c.t.has_vars(elem),
         };
         !ts.is_empty() && ts.iter().all(|t| same(self, *t))

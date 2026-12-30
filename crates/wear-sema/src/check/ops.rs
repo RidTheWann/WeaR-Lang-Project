@@ -329,12 +329,11 @@ impl<'a> Checker<'a> {
         let module = decl.module;
         let env = self.owner_generics(f, owner);
         let want = self.lower_type_in(&te, module, &env);
-        let mark = self.t.mark();
-        let (n, m) = (self.cxr().diags.len(), self.cxr().vars.len());
+        // `__from__` of the parameter may call functions that nobody has called before.
+        let (start, n) = (self.snapshot(), self.cxr().diags.len());
         let ok = self.try_coerce(arg.clone(), want).is_ok();
-        self.t.rollback(mark);
+        self.rollback(&start);
         self.cx().diags.truncate(n);
-        self.cx().vars.truncate(m);
         ok
     }
 

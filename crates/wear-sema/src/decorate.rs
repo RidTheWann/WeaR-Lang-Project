@@ -265,6 +265,10 @@ pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span:
     })
 }
 
+fn is_type(t: &TypeExpr, n: &str) -> bool {
+    matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == n)
+}
+
 /// `class Point(NamedTuple)` is a frozen `struct` that can also be used like a tuple.
 fn named_tuple(c: &mut ClassDef) {
     let at = c.name.span;
@@ -273,11 +277,13 @@ fn named_tuple(c: &mut ClassDef) {
     let yes = |n: &str| Arg { name: Some(ident(n, at)), value: Expr { kind: ExprKind::Bool(true), span: at } };
     let options = ExprKind::Call { callee: Box::new(name("dataclass", at)), args: vec![yes("frozen"), yes("order")] };
     c.decorators.push(Decorator { expr: Expr { kind: options, span: at }, span: at });
-    let parts = c.fields.iter().map(|f| attr("self", &f.name, at)).collect();
+    // `SCALE = 10` without a type belongs to the class.
+    let fields: Vec<Ident> = c.fields.iter().filter(|f| f.ty.as_ref().is_some_and(|t| !is_type(t, "ClassVar"))).map(|f| f.name.clone()).collect();
+    let parts = fields.iter().map(|f| attr("self", f, at)).collect();
     let all = Expr { kind: ExprKind::Tuple(parts), span: at };
     c.methods.push(method("__tuple__", vec![param("self", None, at)], None, vec![stmt(StmtKind::Return(Some(all)), at)], at));
     // `Point._make(row)`: `x, y = row` and `return Point(x, y)`.
-    let names: Vec<Expr> = c.fields.iter().map(|f| name(&f.name.name, at)).collect();
+    let names: Vec<Expr> = fields.iter().map(|f| name(&f.name, at)).collect();
     if !names.is_empty() {
         let parts = Expr { kind: ExprKind::Tuple(names.clone()), span: at };
         let take = StmtKind::Assign { targets: vec![parts], value: name("__row", at) };
@@ -288,7 +294,7 @@ fn named_tuple(c: &mut ClassDef) {
         }
         c.methods.push(make);
     }
-    let names = c.fields.iter().map(|f| Expr { kind: ExprKind::Str(f.name.name.clone()), span: at }).collect();
+    let names = fields.iter().map(|f| Expr { kind: ExprKind::Str(f.name.clone()), span: at }).collect();
     let names = Expr { kind: ExprKind::Tuple(names), span: at };
     c.fields.push(FieldDef { name: ident("_fields", at), ty: Some(named_type("ClassVar", at)), default: Some(names) });
 }
@@ -659,6 +665,50 @@ pub fn rewrite_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         rewrite(Rc::make_mut(b), f);
     }
     parts_mut(e, &mut |x| rewrite_expr(x, f));
+}
+
+/// Names of a class body are known in the rest of it: `SIZE = LIMIT * 2` and `def f(self, n=LIMIT)`
+/// become `Dog.LIMIT`. `__slots__` says nothing new here.
+pub fn class_bodies(b: &mut Block) {
+    for s in b {
+        let StmtKind::Class(c) = &mut s.kind else { continue };
+        if c.fields.iter().any(|f| &*f.name.name == "__slots__") {
+            Rc::make_mut(c).fields.retain(|f| &*f.name.name != "__slots__");
+        }
+        let mut known: Vec<Ident> = c.fields.iter().filter(|f| f.default.is_some()).map(|f| f.name.clone()).collect();
+        known.extend(c.consts.iter().map(|c| c.0.clone()));
+        let mentions = |e: &Expr| {
+            let mut found = false;
+            rewrite_expr(&mut e.clone(), &mut |e| found |= matches!(&e.kind, ExprKind::Name(n) if known.iter().any(|k| k.name == *n)));
+            found
+        };
+        let values = c.fields.iter().filter_map(|f| f.default.as_ref()).chain(c.consts.iter().map(|c| &c.2));
+        let defaults = c.methods.iter().flat_map(|m| m.params.iter().filter_map(|p| p.default.as_ref()));
+        if known.is_empty() || !values.chain(defaults).any(mentions) {
+            continue;
+        }
+        let c = Rc::make_mut(c);
+        let class = c.name.clone();
+        let mut fix = |e: &mut Expr| {
+            rewrite_expr(e, &mut |e| {
+                let ExprKind::Name(n) = &e.kind else { return };
+                if known.iter().any(|k| k.name == *n && k.span.lo < e.span.lo) {
+                    e.kind = ExprKind::Attr {
+                        obj: Box::new(name(&class.name, e.span)),
+                        name: Ident { name: n.clone(), span: e.span },
+                        optional: false,
+                    };
+                }
+            })
+        };
+        c.fields.iter_mut().filter_map(|f| f.default.as_mut()).for_each(&mut fix);
+        c.consts.iter_mut().for_each(|c| fix(&mut c.2));
+        for m in &mut c.methods {
+            if m.params.iter().any(|p| p.default.is_some()) {
+                Rc::make_mut(m).params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(&mut fix);
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------- finding decorators
@@ -1734,7 +1784,6 @@ impl Pass<'_> {
         let mut all = self.inherited(c.base.as_ref());
         let inherits = !all.is_empty();
         let mut named = on("kw_only");
-        let is_type = |t: &TypeExpr, n: &str| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == n);
         for f in &mut c.fields {
             let Some(ty) = f.ty.clone() else { continue };
             named |= is_type(&ty, "KW_ONLY");
@@ -1768,7 +1817,9 @@ impl Pass<'_> {
         if let Some(PostInit::Inline(b)) = &post {
             self.posts.insert(c.name.name.clone(), b.clone());
         }
-        if !has(c, "__init__") && (post.is_some() || all.iter().any(|f| !f.init || f.named)) {
+        // What a base class that is no data class has is not a parameter.
+        let plain_base = c.base.is_some() && !inherits && !all.is_empty();
+        if !has(c, "__init__") && (post.is_some() || plain_base || all.iter().any(|f| !f.init || f.named)) {
             let mut params = vec![me()];
             let mut body = vec![];
             let (last, first): (Vec<_>, Vec<_>) = all.iter().filter(|f| f.init).partition(|f| f.named);

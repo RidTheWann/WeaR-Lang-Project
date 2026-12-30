@@ -79,6 +79,14 @@ pub fn is_none(e: TExpr) -> TExpr {
     let span = e.span;
     TExpr::new(TK::IsNone(e.boxed()), BOOL, span)
 }
+/// `a.b.c`
+fn dotted(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(n.to_string()),
+        ExprKind::Attr { obj, name, optional: false } => Some(format!("{}.{}", dotted(obj)?, name.name)),
+        _ => None,
+    }
+}
 /// The text of an index that has the same value as long as its variables have.
 fn index_text(e: &TExpr, out: &mut Item) -> bool {
     use std::fmt::Write;
@@ -369,7 +377,8 @@ impl<'a> Checker<'a> {
             let (te, module) = (te.clone(), decl.module);
             let env = self.owner_generics(f, owner);
             self.lower_type_in(&te, module, &env)
-        } else if !decl.is_std {
+        } else if !decl.is_std || self.d.json.iter().flatten().all(|j| !matches!(self.t.get(owner), TyK::Nom(d, _) if d == *j)) {
+            // The elements of `frozenset` come from the argument alone.
             want
         } else if list {
             self.t.list(owner)
@@ -660,10 +669,11 @@ impl<'a> Checker<'a> {
                 Res::Entry(en) if en.var.is_none() || en.module.is_some() || en.ty.is_some() => Some(Entry { var: None, ..en }),
                 _ => None,
             },
-            ExprKind::Attr { obj, name, optional: false } => {
-                let m = self.static_entry(obj)?.module?;
-                self.d.scopes[m.0 as usize].get(&name.name).cloned()
-            }
+            ExprKind::Attr { obj, name, optional: false } => match self.static_entry(obj) {
+                Some(en) => self.d.scopes[en.module?.0 as usize].get(&name.name).cloned(),
+                // `import a.b`
+                None => self.d.lookup(self.cxr().env.module, &dotted(e)?).filter(|en| en.module.is_some()),
+            },
             _ => None,
         }
     }
@@ -798,6 +808,21 @@ impl<'a> Checker<'a> {
         self.flow().narrow = narrow;
     }
 
+    /// It makes no difference how many objects there are with such a value.
+    fn never_changes(&mut self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Str => true,
+            TyK::Optional(t) => self.never_changes(t),
+            TyK::Tuple(ts) => ts.iter().all(|t| self.never_changes(*t)),
+            TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Enum => self.d.ty(d).variants.iter().all(|v| v.fields.is_empty()),
+            TyK::Nom(d, _) => match self.long_tuple(ty) {
+                Some(t) => self.never_changes(t),
+                None => self.d.ty(d).frozen && self.fields(ty).into_iter().all(|f| self.never_changes(f.1)),
+            },
+            _ => false,
+        }
+    }
+
     /// Applies the narrowed type of a place that is read.
     pub fn narrowed(&mut self, place: TExpr) -> TExpr {
         if self.cxr().flow.narrow.is_empty() {
@@ -919,7 +944,7 @@ impl<'a> Checker<'a> {
         if self.d.has_field(d, &name.name) {
             let ty = self.open_type(d, None, e.span);
             let value = self.field(ty, &name.name).and_then(|(i, _)| self.field_default(ty, i));
-            if let Some(v) = value.filter(|v| v.is_literal()) {
+            if let Some(v) = value.filter(|v| v.is_literal() || self.never_changes(v.ty)) {
                 return TExpr { span: e.span, ..v };
             }
         }
@@ -1643,6 +1668,12 @@ impl<'a> Checker<'a> {
             TyK::List(_) => zero_len(x, Builtin::ListLen),
             TyK::Dict(..) => zero_len(x, Builtin::DictLen),
             TyK::Set(_) => zero_len(x, Builtin::SetLen),
+            // The null of JSON data is not true either.
+            TyK::Optional(t) if self.find_method(t, "__is_none__", Some(0)).is_some() => {
+                let (st, r) = self.hoist(x, "o");
+                let inside = self.truthy(unwrap(r.clone(), t, false));
+                block(st, and(not(is_none(r)), inside))
+            }
             TyK::Optional(_) => not(is_none(x)),
             TyK::Tuple(ts) => block(vec![TStmt { kind: TS::Expr(x), span }], boolean(!ts.is_empty(), span)),
             // `not seen.add(x)`: the result is none.
@@ -2134,6 +2165,18 @@ impl<'a> Checker<'a> {
         if matches!(self.t.get(ty), TyK::Bool) {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
+        }
+        // `shape or Shape.RED`: the result is never none.
+        let inner = match (is_and, self.t.get(tx)) {
+            (false, TyK::Optional(t)) if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Unit) => Some(t),
+            _ => None,
+        };
+        if let Some((t, common)) = inner.and_then(|t| Some((t, self.join_types(t, y.ty)?))) {
+            let y = self.coerce(y, common, &Why::Value);
+            let (st, r) = self.temp("v", x);
+            let v = self.coerce(unwrap(r.clone(), t, false), common, &Why::Value);
+            let test = self.truthy(r);
+            return block(vec![st], TExpr::new(TK::Cond(test.boxed(), v.boxed(), y.boxed()), common, span));
         }
         let common = self.join_types(x.ty, y.ty);
         if as_text && common.is_none() {

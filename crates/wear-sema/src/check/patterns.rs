@@ -564,6 +564,8 @@ impl<'a> Checker<'a> {
         let fields = self.fields(ty);
         let mut test = boolean(true, span);
         let mut pats = vec![Pat::Any; fields.len()];
+        let own = self.data_fields(ty);
+        let order: Vec<usize> = (0..fields.len()).filter(|i| own.contains(&fields[*i])).collect();
         for (at, q) in ps.iter().enumerate() {
             let (i, q) = match &q.kind {
                 PatternKind::Field(n, q) => {
@@ -577,12 +579,12 @@ impl<'a> Checker<'a> {
                     };
                     (i, &**q)
                 }
-                _ => (at, q),
+                _ if at >= order.len() => {
+                    self.wrong_parts(name, order.len(), ps.len(), span);
+                    return None;
+                }
+                _ => (order[at], q),
             };
-            if i >= fields.len() {
-                self.wrong_parts(name, fields.len(), ps.len(), span);
-                return None;
-            }
             let field = TExpr::new(TK::Field(v.clone().boxed(), i as u32), fields[i].1, q.span);
             let (x, pat) = self.pattern(q, field, false, binds);
             test = and(test, x);
