@@ -1780,30 +1780,10 @@ alias keluar = exit
 
 # --------------------------------------------------------------- code points
 
-# Letters, by block. Exact for Latin, Greek, Cyrillic, Hebrew, Arabic and CJK in common use; other
-# scripts above U+0900 count as letters except punctuation and symbol blocks.
 def __is_letter(c: int) -> bool:
     if c < 128:
         return (c >= 97 and c <= 122) or (c >= 65 and c <= 90)
-    if c < 0x2C2:
-        return c >= 0xC0 and c != 0xD7 and c != 0xF7 or c == 0xAA or c == 0xB5 or c == 0xBA
-    if c < 0x370:
-        return c >= 0x2C6 and c <= 0x2D1 or c >= 0x2E0 and c <= 0x2E4 or c == 0x2EC or c == 0x2EE
-    if c < 0x590:
-        return c != 0x375 and c != 0x37E and c != 0x384 and c != 0x385 and c != 0x387 and not (c >= 0x482 and c <= 0x489)
-    if c < 0x900:
-        return c >= 0x5D0 and c <= 0x5F2 or c >= 0x620 and c <= 0x64A or c >= 0x671 and c <= 0x6D3
-    if c < 0x2000:
-        return true
-    if c < 0x3005:
-        return c >= 0x2C00 and c < 0x2E00 or c >= 0x2C60 and c < 0x2C80 or c == 0x2071 or c == 0x207F
-    if c < 0xD800:
-        return c != 0x3007 and not (c >= 0x3008 and c <= 0x3030) and c != 0x30FB and not (c >= 0x3200 and c < 0x3400) and not (c >= 0x4DC0 and c < 0x4E00)
-    if c < 0xF900:
-        return false
-    if c < 0x10000:
-        return c < 0xFE00 or c >= 0xFE70 and c < 0xFEFF or c >= 0xFF21 and c <= 0xFF3A or c >= 0xFF41 and c <= 0xFF5A or c >= 0xFF66 and c < 0xFFE0
-    return c < 0x1D000 or c >= 0x1D400 and c < 0x1D7CE or c >= 0x20000 and c < 0xE0000
+    return __inside(__cp_letters, c)
 
 # Digits 0 to 9 of every script; these are the zeros.
 def __is_decimal(c: int) -> bool:
@@ -1822,43 +1802,10 @@ def __is_decimal(c: int) -> bool:
             return true
     return false
 
-def __is_digit(c: int) -> bool:
-    if c < 0xB2:
-        return c >= 48 and c <= 57
-    if c < 0x2070:
-        return c <= 0xB3 or c == 0xB9 or c >= 0x1369 and c <= 0x1371 or c == 0x19DA or __is_decimal(c)
-    if c < 0x2800:
-        if c < 0x2100:
-            return c == 0x2070 or c >= 0x2074 and c <= 0x2079 or c >= 0x2080 and c <= 0x2089
-        if c < 0x2500:
-            return c >= 0x2460 and c <= 0x2468 or c >= 0x2474 and c <= 0x247C or c >= 0x2488 and c <= 0x2490 or c == 0x24EA or c >= 0x24F5 and c <= 0x24FD or c == 0x24FF
-        return c >= 0x2776 and c <= 0x277E or c >= 0x2780 and c <= 0x2788 or c >= 0x278A and c <= 0x2792
-    return c >= 0x1F100 and c <= 0x1F10A or __is_decimal(c)
+def __is_digit(c: int) -> bool: return c <= 57 if c >= 48 and c < 128 else __inside(__cp_digits, c)
+def __is_numeric(c: int) -> bool: return c <= 57 if c >= 48 and c < 128 else __inside(__cp_numbers, c)
 
-# Without the number signs of ancient scripts.
-def __is_numeric(c: int) -> bool:
-    if c < 0xBC:
-        return __is_digit(c)
-    if c < 0x2150:
-        return c <= 0xBE or c >= 0x9F4 and c <= 0x9F9 or c >= 0xBF0 and c <= 0xBF2 or __is_digit(c)
-    if c < 0x3000:
-        return c <= 0x2182 or c >= 0x2185 and c <= 0x2189 or c >= 0x2460 and c <= 0x249B or c >= 0x24EA and c <= 0x24FF or c >= 0x2776 and c <= 0x2793
-    if c < 0x3400:
-        return c == 0x3007 or c >= 0x3021 and c <= 0x3029 or c >= 0x3220 and c <= 0x3229 or c >= 0x3248 and c <= 0x324F or c >= 0x3251 and c <= 0x325F or c >= 0x3280 and c <= 0x3289 or c >= 0x32B1 and c <= 0x32BF
-    if c < 0xA000:
-        return __str_find("一二三四五六七八九十百千万億兆壱弐参肆伍陸漆捌玖拾佰仟萬亿零両两", __str_chr(c), 0) >= 0
-    return __is_digit(c)
-
-def __fold(c: int) -> str:
-    if c == 0xDF or c == 0x1E9E:
-        return "ss"
-    if c == 0x130:
-        return "i\u0307"
-    if c == 0x149:
-        return "\u02BCn"
-    if c >= 0xFB00 and c <= 0xFB06:
-        return ["ff", "fi", "fl", "ffi", "ffl", "st", "st"][c - 0xFB00]
-    return __str_chr(0x3BC if c == 0xB5 else (0x3C3 if c == 0x3C2 else (0x73 if c == 0x17F else __lower_cp(c))))
+def __starts_name(c: int) -> bool: return __is_letter(c) != (c > 127 and __inside(__cp_not_first, c)) or c == 95
 
 def __is_space(c: int) -> bool:
     if c < 128:
@@ -1867,98 +1814,239 @@ def __is_space(c: int) -> bool:
         return true
     return c >= 0x2000 and c <= 0x200A or c == 0x2028 or c == 0x2029 or c == 0x202F or c == 0x205F or c == 0x3000 or c == 0x1680
 
-# 1 for a capital letter whose small one is the next character, -1 for such a small one: Vietnamese, Romanian, Pinyin.
-def __pair_case(c: int) -> int:
-    if c >= 0x1CD and c <= 0x1DC or c == 0x1AF or c == 0x1B0 or c >= 0x1B3 and c <= 0x1B6:
-        return 1 if c % 2 == 1 else -1
-    if c >= 0x182 and c <= 0x185 or c >= 0x1A0 and c <= 0x1A5 or c >= 0x1DE and c <= 0x1EF or c >= 0x1F8 and c <= 0x21F or c >= 0x222 and c <= 0x233 or c >= 0x246 and c <= 0x24F:
-        return 1 if c % 2 == 0 else -1
-    return 0
-
+# The other case if it is one character; the same character if there is none.
 def __upper_cp(c: int) -> int:
     if c < 128:
         return c - 32 if c >= 97 and c <= 122 else c
-    if c < 0x100:
-        if c >= 0xE0 and c != 0xF7:
-            return 0x178 if c == 0xFF else c - 32
-        return 0x39C if c == 0xB5 else c
-    if c < 0x180:
-        if c == 0x131:
-            return 0x49
-        if c == 0x17F:
-            return 0x53
-        if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
-            return c - 1 if c % 2 == 0 else c
-        return c - 1 if c % 2 == 1 and c != 0x149 else c
-    if c < 0x250:
-        return c - 1 if __pair_case(c) < 0 else c
-    if c >= 0x3AC and c <= 0x3CE:
-        if c >= 0x3B1 and c <= 0x3CB:
-            return 0x3A3 if c == 0x3C2 else c - 32
-        if c == 0x3AC:
-            return 0x386
-        if c <= 0x3AF:
-            return c - 37
-        if c == 0x3CC:
-            return 0x38C
-        return c - 63 if c >= 0x3CD else c
-    if c >= 0x430 and c <= 0x45F:
-        return c - 32 if c < 0x450 else c - 80
-    if c >= 0x460 and c <= 0x481 or c >= 0x48A and c <= 0x4BF or c >= 0x4D0 and c <= 0x52F or c >= 0x1E00 and c <= 0x1E95 or c >= 0x1EA0 and c <= 0x1EFF:
-        return c - 1 if c % 2 == 1 else c
-    if c >= 0x561 and c <= 0x586:
-        return c - 48
-    if c >= 0x2170 and c <= 0x217F:
-        return c - 16
-    if c >= 0xFF41 and c <= 0xFF5A:
-        return c - 32
-    return c
-
-# Letters like `ß` are lower case without a single upper case letter.
-def __is_lower_cp(c: int) -> bool: return __upper_cp(c) != c or c == 0xDF or c == 0x138 or c == 0x149
-
+    return __other_case(__cp_to_upper, c)
 def __lower_cp(c: int) -> int:
     if c < 128:
         return c + 32 if c >= 65 and c <= 90 else c
-    if c < 0x100:
-        return c + 32 if c >= 0xC0 and c <= 0xDE and c != 0xD7 else c
-    if c < 0x180:
-        if c == 0x130:
-            return 0x69
-        if c == 0x178:
-            return 0xFF
-        if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
-            return c + 1 if c % 2 == 1 else c
-        return c + 1 if c % 2 == 0 and c != 0x138 else c
-    if c < 0x250:
-        return c + 1 if __pair_case(c) > 0 else c
-    if c >= 0x386 and c <= 0x3AB:
-        if c >= 0x391:
-            return c + 32 if c != 0x3A2 else c
-        if c == 0x386:
-            return 0x3AC
-        if c >= 0x388 and c <= 0x38A:
-            return c + 37
-        if c == 0x38C:
-            return 0x3CC
-        return c + 63 if c >= 0x38E and c <= 0x38F else c
-    if c >= 0x400 and c <= 0x42F:
-        return c + 80 if c < 0x410 else c + 32
-    if c >= 0x460 and c <= 0x481 or c >= 0x48A and c <= 0x4BF or c >= 0x4D0 and c <= 0x52F or c >= 0x1E00 and c <= 0x1E95 or c >= 0x1EA0 and c <= 0x1EFF:
-        return c + 1 if c % 2 == 0 else c
-    if c >= 0x531 and c <= 0x556:
-        return c + 48
-    if c >= 0x2160 and c <= 0x216F:
-        return c + 16
-    if c >= 0xFF21 and c <= 0xFF3A:
-        return c + 32
-    return c
+    return __other_case(__cp_to_lower, c)
+
+# As texts, because `ß` becomes `SS`, or `Ss` at the start of a word.
+def __upper_text(c: int) -> str:
+    return __texts(__cp_long_upper).get(c) ?? __str_chr(__upper_cp(c))
+def __title_text(c: int) -> str:
+    return __texts(__cp_titles).get(c) ?? __upper_text(c)
+# Of the character at place i: a sigma at the end of a word has a form of its own.
+def __lower_text(text: str, i: int, c: int) -> str:
+    if c == 0x3A3 and __ends_word(text, i):
+        return "\u03C2"
+    return "i\u0307" if c == 0x130 else __str_chr(__lower_cp(c))
+
+def __ends_word(text: str, i: int) -> bool:
+    n = __str_len(text)
+    var a = i - 1
+    while a >= 0 and __is_mark(__str_ord(text[a])):
+        a -= 1
+    var b = i + 1
+    while b < n and __is_mark(__str_ord(text[b])):
+        b += 1
+    return a >= 0 and __case(__str_ord(text[a])) != 0 and (b >= n or __case(__str_ord(text[b])) == 0)
+# Accents, and signs that do not divide a word.
+def __is_mark(c: int) -> bool:
+    return c >= 0x300 and c < 0x370 or c in (0x27, 0x2E, 0x3A, 0x5E, 0x60, 0xA8, 0xAD, 0xAF, 0xB4, 0xB7, 0xB8, 0x2019)
+
+# 1: upper case, -1: lower case, 2: a digraph like `ǅ` whose first half only is upper case, 0: no letter with a case.
+def __case(c: int) -> int:
+    if c < 128:
+        return 1 if c >= 65 and c <= 90 else (-1 if c >= 97 and c <= 122 else 0)
+    has_upper = __upper_cp(c) != c or c in __texts(__cp_long_upper)
+    if __lower_cp(c) != c:
+        return 2 if has_upper else 1
+    if has_upper or __inside(__cp_small, c):
+        return -1
+    return 1 if __inside(__cp_capital, c) else 0
+
+# For comparing without regard to case.
+def __fold(c: int) -> str:
+    # Cherokee folds to the capital letters, which are the older ones.
+    if c >= 0x13A0 and c <= 0x13FD:
+        return __str_chr(c if c < 0x13F8 else c - 8)
+    if c >= 0xAB70 and c <= 0xABBF:
+        return __str_chr(c - 0x97D0)
+    if c == 0x131 or c == 0x1E9E:
+        return "ss" if c == 0x1E9E else "\u0131"
+    if c == 0x130:
+        return "i\u0307"
+    var out = ""
+    for ch in __upper_text(c):
+        out += __str_chr(__lower_cp(__str_ord(ch)))
+    return out
 
 def __is_ascii(s: str) -> bool:
     for c in s:
         if __str_ord(c) > 127:
             return false
     return true
+
+def __unpack(text: str) -> list[int]:
+    out: list[int] = []
+    var n = 0
+    var shift = 0
+    for ch in text:
+        c = __str_ord(ch)
+        if c < 80:
+            __list_push(out, n | c - 48 << shift)
+            n = 0
+            shift = 0
+        else:
+            n = n | c - 93 << shift
+            shift += 5
+    return out
+
+# Tables that are unpacked when they are needed for the first time.
+struct __Numbers:
+    text: str
+    data: list[int]
+struct __Texts:
+    text: str
+    data: dict[int, str]
+
+# Where the characters of a kind begin and end, by turns.
+def __ranges(table: __Numbers) -> list[int]:
+    out = table.data
+    if __list_len(out) == 0:
+        __list_extend(out, __unpack(table.text))
+        var at = 0
+        for i, n in enumerate(out):
+            at += n
+            out[i] = at
+    return out
+
+# (first, last, 2 if only every second one belongs to it, what to add), one after the other.
+def __runs(table: __Numbers) -> list[int]:
+    out = table.data
+    if __list_len(out) > 0:
+        return out
+    raw = __unpack(table.text)
+    var at = 0
+    for i in range(0, __list_len(raw), 3):
+        at += raw[i]
+        size = raw[i + 1]
+        diff = raw[i + 2]
+        for x in [at, at + (size >> 1), 1 + (size & 1), -(diff >> 1) - 1 if diff % 2 == 1 else diff >> 1]:
+            __list_push(out, x)
+    return out
+
+def __texts(table: __Texts) -> dict[int, str]:
+    out = table.data
+    if len(out) > 0:
+        return out
+    raw = __unpack(table.text)
+    var at = 0
+    var i = 0
+    while i < __list_len(raw):
+        at += raw[i]
+        end = i + 2 + raw[i + 1]
+        out[at] = __str_join("", [__str_chr(x) for x in __list_slice(raw, i + 2, end)])
+        i = end
+    return out
+
+def __inside(table: __Numbers, c: int) -> bool:
+    bounds = __ranges(table)
+    var lo = 0
+    var hi = __list_len(bounds)
+    while lo < hi:
+        mid = lo + hi >> 1
+        if bounds[mid] <= c:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo & 1 == 1
+
+def __other_case(table: __Numbers, c: int) -> int:
+    runs = __runs(table)
+    var lo = 0
+    var hi = __list_len(runs) >> 2
+    while lo < hi:
+        mid = lo + hi >> 1
+        if runs[4 * mid] <= c:
+            lo = mid + 1
+        else:
+            hi = mid
+    i = 4 * lo - 4
+    return c + runs[i + 3] if i >= 0 and c <= runs[i + 1] and (c - runs[i]) % runs[i + 2] == 0 else c
+
+# ---------------------------------------------------------- tables of Unicode
+# Unicode 15.1.0. Written by tools/text_tables.py, which explains the format.
+# What isalpha() accepts.
+const __cp_letters = __Numbers(
+    "^2J6Jl11:1415G1O1g>4<>57111^451224116113111D1p21h48c51c1216f1d2K44j1h1`121`311?272:321@11NMv2;1H^192415F419131GI7;5H16Ag1w1s131B17:?@48222F1"
+    "7113431@1=213>2:186422F17121212O411C3@9131F17121531B1?2G1;8222F17121531N213?1A116331432111232333<F1q18131G1@31J32122N148131G1:1531O212?2A913"
+    "1f121@15383H65B3H191127w1m112<7w1211151H111:12912511E4]11|181a1K5p3h1D1@6443132734=<1Ac111512h11j:142711142f1142^1142711142?1v1142`2b1@@s226"
+    "3iC2A1J5h2687B=C>B>=13?q1`1141`2v2752_1115c2:On1N25;i14Js1G9r1o21z2l1A8s1N=2:i1Ja1f13:a1297h123f141612315]6]2s8262c126281111111O2r1171133173"
+    "4264=5317q31=1@=b31412:1135611111141;245541q12xp2b76432<c111512u171@G9717171717171717m21r>2g15524s2631w2145h11{2A]1m1@]@]k6]2jqE`2k12j83@:2D"
+    "l1@O2c2n192d32]2521115H@13141GMq1>o1{163112;L:GIM7l1L1@51::51f1G318DG313o11132252111H32;73<6262697171h11>6p3Maz:<G4n1ae8k;2g3c17<5511:1=1511"
+    "12121i3^1h;B]22s1e1<q351d4a1J6J;v236262623`1<1J1C121?2>_1x3b<M3n1l1]1=D186c1:N2a148m1{4Ba14a14e18q1<;1?17121;1?1712`2t99F:8H61g119b26211i112"
+    "312G:G9O^2C12:F:Jc2u162]21?4131Mg1M3M`181LKs1:F:C=Bk3f2t1p1=p1=a1y:g162k2M:18Fg1Bk1EKG<r1v1221=j1]1IJa1M1218`131<m1>4E111`1B1IC2|1711141?1:7"
+    "l1c18222F17121531B1<5{4r1B4D3Nm1D211u5l1f14a1m1D1x1h1=1d2Kb17v5i1q3]2O82128121H?111{282d1@111L1:e171E1;k1C1Bf2d891b1A1n1Nm37121c1E1I6121]1>1"
+    "d:C?11=1_1y31l2wLc7a6io2^3?m^1A6vz3dBvj8vA7OAl2ANBm1@4OE5CmE]2]4h251_2=]2211Lu|58sc1g19dt8417121`9?1M321>48i<ae2h35=397:cx5r21d2122122241<11"
+    "171^21428171L141511371q:2I1I1O1I1O1I1O1I1O1I18qv1O66b8{1o4j1:7@1^:NBi1a?LqG714121?1b6x1a271qb141K1211211:14111161411111131211211111111112112"
+    "4171414111:1A53151Aag4]tf1]1w^46{62_q5>nf7?kC_j2{@_l1hw45]`4", [])
+# isdigit()
+const __cp_digits = __Numbers(
+    "m1:u3251cj1:c4:c6:y<:s3:s3:s3:s3:s3:s3:s3:s3:s3:]3:s3:c2:s8:c2:lF9k`1:c1:i9:]4;b5:6:s5:s2:c4:6:s]11366:sN9;9;9v21:911sC91919jqO:cE:c1:c6:F:s"
+    "2:s<:suD:ci1:si14iG:c99f?9;:]4:y1:m4:s8:s::s3:s;:c3:c3:c=:c3:sG:s7:c2:c=:cuB:s2:c4:q`Ko1]g2:c=:s?:s_1:cz1;bt2:", [])
+# isnumeric()
+const __cp_numbers = __Numbers(
+    "m1:u325123^j1:c4:c6:y<:s3:46i3:s3:s3:26k3=p3:87d3:e377Cj3:]3:s3:c2Di8:c2:lFDnK3l7:6:F:i9:]4;b5:6:s5:s2:c4:6:s]11366:c6p125sFy1k2FsCNfh11fH1I"
+    "9>3t:4g4:N81?]1:d1?b:1z31cM1_I1or41213111J1u11k117111E1B2N181a11_31u31L1z71^21_111111p>11361q34sH1r@171]i11`42<311|M1j11j21ba11hg11d?1la11dG"
+    "1F1tJ1uq11bM1^a2141y31zc11wD1t;1a1151h11z31fv3:y5:]:6w4:c1:c6:F:s2:s<:nhC17141v11N111f11oe1:j?j1<v1A2r:Ka14M181c45g6:kM8I7d19h25F6]522@2k1]2"
+    "9q12N3h25e38H8f17g:6m1:c9O{4:g14m37c4N]4:y1:m4:7Dx7:s::s3:s;:c3:c3<a=Cz2:sGM`7:c2:c=:c3Eh^1l3nlA:s2:c4:17{HGf^ID<Di3Ir_1o1]g2:c=:s?:jN9]4:tH"
+    "x11314i2j11?_N=`t2:d]11_31z31{11e]21u2181?1j:1B1K1s`61dm11_i41nw91_nb11", [])
+# Where the first character of a name differs from isalpha().
+const __cp_not_first = __Numbers(
+    "wK1ur21|31w^23q<2na21E1n1`124cb31t>1I9>3hrM:khE6s<2q3111111111111111|82]=r1i>181c45g^8l3", [])
+# What can stand in a name, but not first.
+const __cp_in_names = __Numbers(
+    "m1:z31eBm3G1x75f8j111121211e2;m1O61b372622142:G1NKx2;?:^1991H4191315h13y18g1H1^1s131B17:22:A3u1117222391:22:>123u1115422331D<31;3u11181313D2"
+    "2::613u1117222373:22:B1x15331491>:@5t1117131472;22:A3u1117131472;22:31<4t1217131491:22:A3c214611186:22z1118<81:t211:;71:{126:;1111142n1D125;"
+    "1a191a3D1:<443132734=<1?|E399]M4L3M2N2]2]1912:^131;l41s3<4<::]4;y15v1:1M2;6:F>1@n15l1A;:A9<3N=2:i1>m1D8:6:s331E416123c6]2i@2n12C1x3=413<{|23"
+    "j41]3]1gA6f32]31afM:b214:]12m22m813141G541p22o1B::6B=;L8I=i14l1>?:;1::l1><1822:^13o1113225211f1552i78122:avC1^G@@@32H3]6:b11b11u12zB1_71r45b"
+    "9:tg131254e1341b52zA48:n;2m23c2;n14w33r1?O;22:4j1;71j1:63a1>1:52i11<3m1>841<o2<6121z4<5:64t1217222391:22735]6B9:41n2D<:r6729K2o2A?:n2=8:p2?4"
+    ":o7?b5:c2612241112<:t372731L:e1714819;k1@r<818@:u1F1>w36311217118:m1512158:f:49211m1735=:cd516?gm=:s2:c15x17I:rO11t174n21;2hbC2^p4k12G{@5368"
+    "827N4q43fi1o1]@t14o181>1F51?mg171A271215a31]579:a;1z1>o?>sN7j375:sq4:ce^Hm7", [])
+# Lower case without a capital letter.
+const __cp_small = __Numbers(
+    "g51?1z31q21=1>2>131_31B6K1211123211121521122171211236511182J72N5r41^41`;1d11px21`]3v3131@1n1y6211n>1=1@=j313231K141412284dv212127c31tjN2o42{"
+    "19E161I1`1111L333rI`1171>s]G1231g119|_p1JJ71BJJJ411171;JJJJJJJJJJJJJJJJJLLI16JI16JI16JI16JI1611qv1:1D66b8{1", [])
+# Upper case without a small letter.
+const __cp_capital = __Numbers(
+    "oN3jf7141332321356131322211:251wri3JJJJJJ11221222418JJJ2142817K214151137KJJJJJJJJJJJNI^1I^1I^1I^1I^11bh6J6J6J", [])
+# Letters with another case.
+const __cp_to_upper = __Numbers(
+    "^3o1|1q20kk1h1i1|1H<|170o72z21m10l>2917M1Av21l19150tB10c<35150140160130_640110c:40a839170150130145150140120m36011032011032011032M1?0z42^11C0"
+    "11032014j21g1^11I0132{`E3015A190{^E10u^E10y^E10`=10x<22v<30p<20r<10{qo240v<10sqo220z<20moo210eqo220^=10b=10eqo210k|D10_qo230b=20w|D10f=30h=8"
+    "0k{D30p=20cqo210p=40qoo210p=10f412n=20j460r=;0gno210ano2d50e5i15160144a8n10h214f24]1|1A0z11@|190|312z330x310n340z210h310?2j11G0h510|410>10d7"
+    "20|5301301r1{1|1]1N|4A^21g1f31t1I1=0M2z51m4g2|2lx2q2]y5j14]y5xG:?ea20xc<10vc<10dc<12`c<20bc<10tb<10f_<10aya2n70e]b240ik7A0m`b2p3f91w40r36z51"
+    "|2>@@:@@>@@>@@:@A=@?>@@2q426i542e622]822]722y7q12@>0f_>B2@@2@50>f;0t1_1NOD01iJo1p1]x1{2|2n10140r_E10l_E291;01301;b61h351701=g2|b>d10|b>60|b>"
+    "qeNv21]2r11_5I1@v31d2515A1=0155130]33b11NM1C51901651O01zJ0|v1M{4|yh2n{Do1|1dd1k2l2m5c2l2|5Dj2<Lj2@<j282j2bu1a3|3]]3{1|1]jE{1|1_sN_2`2", [])
+const __cp_to_lower = __Numbers(
+    "^2o1]2|3i1]2H<]2e1z22m10j<2927M2Av22k10n719280a=15240y<10222w<20230{410q<10s<10220w<10{<20c=10_=10240c=10g=20i=19260q=10220q=30220q=10222o=2"
+    "5240s=1024028041022041022041^12C^12C0415240^610l31j22e10`82^12H0s_E10220b:10m_E30220b<10g410k41A2g95260290e770i224g240]422{33]1]2B@]2i10@9j1"
+    "2L0t330220=10234`83N]5@{1]2m2^22g1f32s10N1I2?z52^3g2]3lx2g2]c>d10]c>60]c>pF{4]zh2m2:@]b2q2|x5j14|x5`:f92{40zx>2z52e3>?@:?@>?@>?@:?A=??>?]1>?"
+    "@>?@>?@2?22p420A<6h540A<2?22d6>2?22|620=<2|722x720Ag90vr>40zh@10ha@70u1k1N]1`102pIo1q1gw1{2]3]30220j|D10hk710j{D39260t^E10v|D10z^E10x^E20230"
+    "292z`E2b62h352702kgNv22]2r12_5I2@v32d25240d]b21A2=0220loo23526b12D0dqo210zqo210rqo210^qo210dqo220`no210poo210fno210]w11M2@0|210bqo210l`b2152"
+    "902652O02ivEo1]2|c1k2m2m5c2m2]6Dk2<Lk2@<k282k2it1a3]4]^3{1]2]jE{1]2]sN_2a2", [])
+# Letters whose capital form has several characters.
+const __cp_long_upper = __Texts(
+    "|62p2p2g32yEk2d52g2iH]=3vLeH^H]13bMeH^Ht>2rf1og1le62e2nI12q2eH12t2gH12v2gH12^2{Es52bMpH23bMpH]H23bMpH^H23bMpH_Jg12eu7vL12fu7vL12gu7vL12hu7vL"
+    "12iu7vL12ju7vL12ku7vL12lu7vL12eu7vL12fu7vL12gu7vL12hu7vL12iu7vL12ju7vL12ku7vL12lu7vL12ev7vL12fv7vL12gv7vL12hv7vL12iv7vL12jv7vL12kv7vL12lv7vL"
+    "12ev7vL12fv7vL12gv7vL12hv7vL12iv7vL12jv7vL12kv7vL12lv7vL12ex7vL12fx7vL12gx7vL12hx7vL12ix7vL12jx7vL12kx7vL12lx7vL12ex7vL12fx7vL12gx7vL12hx7vL"
+    "12ix7vL12jx7vL12kx7vL12lx7vL32wz7vL12nLvL12cLvL22nL_J13nL_JvL52nLvL62g{7vL12tLvL12fLvL22tL_J13tL_JvL52tLvL63vLeH]H13vLeH^H32vL_J13vLeH_J;3bM"
+    "eH]H13bMeH^H12^MpH22bM_J13bMeH_J;2w|7vL12fMvL12lLvL22fM_J13fM_JvL52fMvLaus12c2c212c2f212c2i213c2c2f213c2c2i212p2q212p2q2=2ag1cg112ag1rf112ag"
+    "1xf112kg1cg112ag1zf1", {})
+# Letters that look different at the start of a word than in upper().
+const __cp_titles = __Texts(
+    "|62p2p3b71b>11b>11b>11e>11e>11e>11h>11h>11h>b11o?11o?11o?qL2rf1_i1fw21mc411nc411oc411pc411qc411rc411sc411tc411uc411vc411wc411xc411yc411zc411"
+    "{c411|c411]d411^d411_d411`d411ad411bd411cd411dd411ed411fd411gd411hd411id411jd411kd411ld411md411nd411od411pd411qd411rd411sd411td411ud411vd411"
+    "wd431zd411{d411|d4^q31ey711fy711gy711hy711iy711jy711ky711ly711ey711fy711gy711hy711iy711jy711ky711ly711uy711vy711wy711xy711yy711zy711{y711|y7"
+    "11uy711vy711wy711xy711yy711zy711{y711|y711ez711fz711gz711hz711iz711jz711kz711lz711ez711fz711gz711hz711iz711jz711kz711lz732wz7bJ11yz712cLbJ33"
+    "nL_JbJ51yz762g{7bJ11i{712fLbJ33tL_JbJ51i{7c12w|7bJ11y|712lLbJ33fM_JbJ51y|7aus12c2c312c2f312c2i313c2c3f313c2c3i312p2q312p2q3=2ag1sh112ag1bh11"
+    "2ag1hh112kg1sh112ag1jh1", {})
+# -------------------------------------------------------- end of the tables
 
 # --------------------------------------------------------------------- repr
 
@@ -1970,10 +2058,12 @@ def __needs_escape(c: int) -> bool:
     if c <= 0xA0 or c == 0xAD:
         return true
     if c < 0x2000:
-        return c == 0x61C or c == 0x1680 or c == 0x180E
+        return c >= 0x600 and c <= 0x605 or c in (0x61C, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x1680, 0x180E)
     if c <= 0x206F:
         return c <= 0x200F or c >= 0x2028 and c <= 0x202F or c >= 0x205F
-    return c == 0x3000 or c >= 0xD800 and c < 0xF900 or c == 0xFEFF or c >= 0xFFF0 and c <= 0xFFFB or c == 0xFFFE or c == 0xFFFF or c >= 0xE0000
+    if c < 0x10000:
+        return c == 0x3000 or c >= 0xD800 and c < 0xF900 or c == 0xFEFF or c >= 0xFFF0 and c <= 0xFFFB or c == 0xFFFE or c == 0xFFFF
+    return c == 0x110BD or c == 0x110CD or c >= 0x13430 and c <= 0x1343F or c >= 0x1BCA0 and c <= 0x1BCA3 or c >= 0x1D173 and c <= 0x1D17A or c >= 0xE0000
 
 def __repr_str(s: str) -> str:
     var plain = true
@@ -2104,6 +2194,14 @@ extend int:
         while rest != 0:
             count += rest % 2
             rest = rest div 2
+        return count
+    # How many bits the absolute value needs.
+    def bit_length(self) -> int:
+        var count = 0
+        var rest = self
+        while rest != 0:
+            count += 1
+            rest = rest + 1 >> 1 if rest < 0 else rest >> 1
         return count
 
 extend i8:
@@ -2622,16 +2720,15 @@ extend str:
             return __str_upper(self)
         var out = ""
         for ch in self:
-            c = __str_ord(ch)
-            out += "SS" if c == 0xDF else __str_chr(__upper_cp(c))
+            out += __upper_text(__str_ord(ch))
         return out
 
     def lower(self) -> str:
         if __is_ascii(self):
             return __str_lower(self)
         var out = ""
-        for ch in self:
-            out += __str_chr(__lower_cp(__str_ord(ch)))
+        for i, ch in enumerate(self):
+            out += __lower_text(self, i, __str_ord(ch))
         return out
 
     # For comparing texts without regard to case: like lower(), but `ß` is `ss`.
@@ -2645,29 +2742,26 @@ extend str:
 
     def swapcase(self) -> str:
         var out = ""
-        for ch in self:
+        for i, ch in enumerate(self):
             c = __str_ord(ch)
-            u = __upper_cp(c)
-            out += "SS" if c == 0xDF else __str_chr(u if u != c else __lower_cp(c))
+            k = __case(c)
+            out += __upper_text(c) if k == -1 else (__lower_text(self, i, c) if k == 1 else ch)
         return out
 
     def capitalize(self) -> str:
-        if __str_len(self) == 0:
-            return ""
-        first = self[0].upper()
-        # `ß` becomes `Ss`.
-        return first[0] + first[1:].lower() + __str_slice(self, 1, __str_len(self)).lower()
+        var out = ""
+        for i, ch in enumerate(self):
+            c = __str_ord(ch)
+            out += __title_text(c) if i == 0 else __lower_text(self, i, c)
+        return out
 
     def title(self) -> str:
         var out = ""
         var inside = false
-        for ch in self:
+        for i, ch in enumerate(self):
             c = __str_ord(ch)
-            if c == 0xDF and not inside:
-                out += "Ss"
-            else:
-                out += __str_chr(__lower_cp(c) if inside else __upper_cp(c))
-            inside = __is_lower_cp(c) or __lower_cp(c) != c
+            out += __lower_text(self, i, c) if inside else __title_text(c)
+            inside = __case(c) != 0
         return out
 
     def strip(self) -> str: return __str_strip(self, __spaces, 3)
@@ -2699,6 +2793,11 @@ extend str:
             return words
         if sep == "":
             raise ValueError("empty separator")
+        # From the right a separator like "aa" is found at other places.
+        if __str_len(sep) > 1:
+            pieces = [w.reverse() for w in self.reverse().split(sep.reverse(), maxsplit)]
+            __list_reverse(pieces)
+            return pieces
         parts = __str_split(self, sep)
         cut = __list_len(parts) - maxsplit
         if maxsplit < 0 or cut <= 1:
@@ -2871,8 +2970,7 @@ extend str:
         return __str_len(self) > 0
     def isalpha(self) -> bool:
         for ch in self:
-            c = __str_ord(ch)
-            if not __is_letter(c) or c >= 0x900 and __is_decimal(c):
+            if not __is_letter(__str_ord(ch)):
                 return false
         return __str_len(self) > 0
     def isalnum(self) -> bool:
@@ -2885,7 +2983,7 @@ extend str:
     def isidentifier(self) -> bool:
         for i, ch in enumerate(self):
             c = __str_ord(ch)
-            if c != 95 and not (__is_letter(c) and (i > 0 or c < 0x900 or not __is_decimal(c))) and (i == 0 or not __is_decimal(c)):
+            if not __starts_name(c) and (i == 0 or not __inside(__cp_in_names, c)):
                 return false
         return __str_len(self) > 0
     # Nothing in it that repr() has to write as an escape.
@@ -2904,45 +3002,40 @@ extend str:
     def isupper(self) -> bool:
         var cased = false
         for ch in self:
-            c = __str_ord(ch)
-            if __is_lower_cp(c):
+            k = __case(__str_ord(ch))
+            if k == -1 or k == 2:
                 return false
-            if __lower_cp(c) != c:
-                cased = true
+            cased = cased or k == 1
         return cased
     def islower(self) -> bool:
         var cased = false
         for ch in self:
-            c = __str_ord(ch)
-            if __lower_cp(c) != c:
+            k = __case(__str_ord(ch))
+            if k > 0:
                 return false
-            if __is_lower_cp(c):
-                cased = true
+            cased = cased or k == -1
         return cased
     # Upper case after everything that is not a letter with a case, lower case after such letters.
     def istitle(self) -> bool:
         var cased = false
         var inside = false
         for ch in self:
-            c = __str_ord(ch)
-            big = __lower_cp(c) != c
-            if big and inside or not big and not inside and __is_lower_cp(c):
+            k = __case(__str_ord(ch))
+            if k > 0 and inside or k == -1 and not inside:
                 return false
-            inside = big or __is_lower_cp(c)
+            inside = k != 0
             cased = cased or inside
         return cased
 
     def ljust(self, width: int, fill: str = " ") -> str:
-        return self + __str_repeat(fill, width - __str_len(self))
+        return self + __str_repeat(__one_char(fill), width - __str_len(self))
     def rjust(self, width: int, fill: str = " ") -> str:
-        return __str_repeat(fill, width - __str_len(self)) + self
+        return __str_repeat(__one_char(fill), width - __str_len(self)) + self
     def center(self, width: int, fill: str = " ") -> str:
-        pad = width - __str_len(self)
-        if pad <= 0:
-            return self
+        pad = max(width - __str_len(self), 0)
         # Python puts the odd space on the left when the width is odd.
         left = pad div 2 + (pad & width & 1)
-        return __str_repeat(fill, left) + self + __str_repeat(fill, pad - left)
+        return __str_repeat(__one_char(fill), left) + self + __str_repeat(fill, pad - left)
     def zfill(self, width: int) -> str:
         pad = width - __str_len(self)
         if pad <= 0:
@@ -3037,31 +3130,30 @@ extend str:
     def format_map(self, values) -> str:
         out: list[str] = []
         var text = ""
-        n = __str_len(self)
         var i = 0
-        while i < n:
-            ch = self[i]
-            i += 1
-            if (ch == "{" or ch == "}") and i < n and self[i] == ch:
+        for k, ch in enumerate(self):
+            if k < i:
+                continue
+            i = k + 1
+            if (ch == "{" or ch == "}") and i < __str_len(self) and self[i] == ch:
                 i += 1
             elif ch == "}":
                 raise ValueError("Single '}' encountered in format string")
             elif ch == "{":
                 end = __field_end(self, i)
-                name, form = __field_parts(__str_slice(self, i, end))
+                name, how, spec = __field_parts(__str_slice(self, i, end))
                 __list_push(out, text)
                 text = ""
                 if name not in values:
                     raise KeyError(repr(name))
                 value = values[name]
-                if form.startswith("!r"):
-                    __list_push(out, format(repr(value), form[3:]))
-                elif form.startswith("!s"):
-                    __list_push(out, format(str(value), form[3:]))
-                elif form.startswith("!"):
-                    raise ValueError("unknown conversion specifier in the format: " + form)
-                else:
-                    __list_push(out, format(value, form[1:]))
+                form = spec.format_map(values) if "{" in spec else spec
+                match how:
+                    case "": __list_push(out, format(value, form))
+                    case "s": __list_push(out, format(str(value), form))
+                    case "r": __list_push(out, format(repr(value), form))
+                    case "a": __list_push(out, format(__only_ascii(repr(value)), form))
+                    case _: raise ValueError("Unknown conversion specifier " + how)
                 i = end + 1
                 continue
             text += ch
@@ -3081,24 +3173,27 @@ def __end_place(i: int?, n: int) -> int:
 
 # split() at white space, at most `limit` times.
 def __split_words(text: str, limit: int) -> list[str]:
-    out: list[str] = []
-    var rest = text.lstrip()
-    while rest != "":
-        if __list_len(out) == limit:
-            __list_push(out, rest)
-            break
-        word = __first_word(rest)
-        __list_push(out, word)
-        rest = __str_slice(rest, __str_len(word), __str_len(rest)).lstrip()
-    return out
-
-def __first_word(text: str) -> str:
-    var n = 0
-    for ch in text:
+    var words = 0
+    var inside = false
+    for i, ch in enumerate(text):
         if __is_space(__str_ord(ch)):
-            break
-        n += 1
-    return __str_slice(text, 0, n)
+            inside = false
+        elif not inside:
+            if words == limit:
+                out = __str_split_ws(__str_slice(text, 0, i))
+                __list_push(out, __str_slice(text, i, __str_len(text)))
+                return out
+            words += 1
+            inside = true
+    return __str_split_ws(text)
+
+def __one_char(fill: str) -> str:
+    if __str_len(fill) != 1:
+        raise TypeError("The fill character must be exactly one character long")
+    return fill
+
+def __only_ascii(text: str) -> str:
+    return __str_join("", [ch if __str_ord(ch) < 128 else __escaped(__str_ord(ch)) for ch in text])
 
 def __translated(x) -> str:
     if x is none:
@@ -3110,21 +3205,32 @@ def __translated(x) -> str:
     else:
         return __translated(x!)
 
-# The place of the `}` that closes a field of a format.
+# The place of the `}` that closes a field of a format; its format may contain fields too.
 def __field_end(text: str, start: int) -> int:
-    end = __str_find(text, "}", start)
-    if end < 0:
-        raise ValueError("expected '}' before end of string")
-    return end
+    if start == __str_len(text):
+        raise ValueError("Single '{' encountered in format string")
+    var depth = 1
+    for i in range(start, __str_len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise ValueError("expected '}' before end of string")
 
-# `name`, and the rest from the `:` or `!` on.
-def __field_parts(field: str) -> (str, str):
-    for i, ch in enumerate(field):
-        if ch == ":" or ch == "!":
-            return (__str_slice(field, 0, i), __str_slice(field, i, __str_len(field)))
+# name, conversion and format of `name!r:>5`
+def __field_parts(field: str) -> (str, str, str):
+    head, _, spec = field.partition(":")
+    name, mark, how = head.partition("!")
+    if name == "":
+        raise ValueError("Format string contains positional fields")
+    if mark != "" and __str_len(how) != 1:
+        raise ValueError("expected ':' after conversion specifier" if how != "" else "unmatched '{' in format spec")
+    for ch in name:
         if ch == "." or ch == "[" or ch == "{":
-            raise ValueError("a field of format_map() is only a name: " + field)
-    return (field, "")
+            raise ValueError("a field of format_map() is only a name: " + name)
+    return (name, how, spec)
 
 # ------------------------------------------------------------------- bytes
 
@@ -3186,8 +3292,8 @@ struct bytes:
     # `errors`: strict, ignore, replace or backslashreplace.
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return __decode(self.__data, encoding, errors)
 
-    # A separator stands after every `group` bytes, counted from the right; from the left if `group` is negative.
-    def hex(self, sep: str = "", group: int = 1) -> str: return __hex_data(self.__data, sep, group)
+    # A separator stands after every `bytes_per_sep` bytes, counted from the right; from the left if that is negative.
+    def hex(self, sep=none, bytes_per_sep: int = 1) -> str: return __hex_data(self.__data, __separator(sep), bytes_per_sep)
 
     def find(self, sub, start: int? = none, end: int? = none) -> int:
         n = len(self)
@@ -3372,12 +3478,12 @@ struct bytes:
             __list_push(out, x + 32 if inside and k > 0 else (x - 32 if not inside and k < 0 else x))
             inside = k != 0
         return bytes(__Octets(out))
-    def ljust(self, width: int, fill: bytes = b" ") -> bytes: return self + fill * (width - len(self))
-    def rjust(self, width: int, fill: bytes = b" ") -> bytes: return fill * (width - len(self)) + self
+    def ljust(self, width: int, fill: bytes = b" ") -> bytes: return self + __one_byte("ljust", fill) * (width - len(self))
+    def rjust(self, width: int, fill: bytes = b" ") -> bytes: return __one_byte("rjust", fill) * (width - len(self)) + self
     def center(self, width: int, fill: bytes = b" ") -> bytes:
         pad = max(width - len(self), 0)
         left = pad div 2 + (pad & width & 1)
-        return fill * left + self + fill * (pad - left)
+        return __one_byte("center", fill) * left + self + fill * (pad - left)
     def zfill(self, width: int) -> bytes:
         sign = 1 if self.startswith((b"-", b"+")) else 0
         return self[:sign] + b"0" * (width - len(self)) + self[sign:]
@@ -3412,7 +3518,7 @@ class bytearray:
     def __setitem__(self, i: int, x: int): self.__data[i] = __byte(x)
     def __delitem__(self, i: int): __list_remove_at(self.__data, i)
     def __slice__(self, lo: int?, hi: int?, step: int?) -> bytearray: return bytearray(__Octets(self.__data.__slice__(lo, hi, step)))
-    def __setslice__(self, lo: int?, hi: int?, step: int?, items: bytes): self.__data.__setslice__(lo, hi, step, items.__data)
+    def __setslice__(self, lo: int?, hi: int?, step: int?, items): self.__data.__setslice__(lo, hi, step, __more_data(items))
     def __delslice__(self, lo: int?, hi: int?, step: int?): self.__data.__delslice__(lo, hi, step)
     def __iter__(self) -> iter[int]:
         for x in self.__data:
@@ -3420,28 +3526,38 @@ class bytearray:
     def __contains__(self, x) -> bool: return x in self.__view()
     def __eq__(self, o) -> bool: return self.__data == __one_or_more(o)
     def __lt__(self, o) -> bool: return self.__data < __one_or_more(o)
-    def __repr__(self) -> str: return "bytearray(" + __repr_data(self.__data) + ")"
+    def __repr__(self) -> str:
+        text = __repr_data(self.__data)
+        # Unlike bytes, `'` has a backslash also between double quotes.
+        return "bytearray(" + (text.replace("'", "\\'") if text[1] == "\"" else text) + ")"
     def __add__(self, o: bytes) -> bytearray: return bytearray(__Octets(__list_concat(self.__data, o.__data)))
     def __iadd__(self, o: bytes) -> bytearray:
         __list_extend(self.__data, o.__data)
         return self
     def __mul__(self, n: int) -> bytearray: return bytearray(__Octets(__list_repeat(self.__data, n)))
     def __rmul__(self, n: int) -> bytearray: return self * n
+    def __imul__(self, n: int) -> bytearray:
+        once = __list_copy(self.__data)
+        __list_clear(self.__data)
+        __list_extend(self.__data, __list_repeat(once, n))
+        return self
 
     def append(self, x: int): __list_push(self.__data, __byte(x))
     # Bytes or any numbers from 0 to 255.
-    def extend(self, xs): __list_extend(self.__data, __new_data(xs, "", "strict"))
+    def extend(self, xs): __list_extend(self.__data, __more_data(xs))
     def insert(self, i: int, x: int): __list_insert(self.__data, i, __byte(x))
     def pop(self, i: int = -1) -> int: return int(__list_remove_at(self.__data, i))
     def remove(self, x: int):
-        i = self.__data.index(__byte(x))
+        i = __find_data(self.__data, [__byte(x)], 0, len(self))
+        if i < 0:
+            raise ValueError("value not found in bytearray")
         __list_remove_at(self.__data, i)
     def clear(self): __list_clear(self.__data)
     def reverse(self): __list_reverse(self.__data)
     def copy(self) -> bytearray: return bytearray(__Octets(__list_copy(self.__data)))
 
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return __decode(self.__data, encoding, errors)
-    def hex(self, sep: str = "", group: int = 1) -> str: return __hex_data(self.__data, sep, group)
+    def hex(self, sep=none, bytes_per_sep: int = 1) -> str: return __hex_data(self.__data, __separator(sep), bytes_per_sep)
     def find(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().find(sub, start, end)
     def rfind(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().rfind(sub, start, end)
     def index(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().index(sub, start, end)
@@ -3520,10 +3636,32 @@ def __new_data(source, encoding: str, errors: str) -> list[u8]:
     else:
         out: list[u8] = []
         for x in source:
-            if int(x) < 0 or int(x) > 255:
+            n = __whole(x)
+            if n < 0 or n > 255:
                 raise ValueError("bytes must be in range(0, 256)")
-            __list_push(out, u8(x))
+            __list_push(out, u8(n))
         return out
+
+# A float is a mistake that the compiler reports, unlike with int().
+def __whole(x) -> int:
+    if x is bool:
+        return int(x)
+    else:
+        return x
+
+# What is put into a `bytearray` that exists already.
+def __more_data(source) -> list[u8]:
+    if source is str:
+        raise TypeError("expected iterable of integers; got: 'str'")
+    elif source is int:
+        raise TypeError("expected bytes or numbers in a list, not one number")
+    else:
+        return __new_data(source, "", "strict")
+
+def __one_byte(method: str, fill: bytes) -> bytes:
+    if len(fill) != 1:
+        raise TypeError(method + "() argument 2 must be a byte string of length 1, not bytes")
+    return fill
 
 # What find() and `in` look for: a number, or bytes.
 def __one_or_more(x) -> list[u8]:
@@ -3599,6 +3737,19 @@ def __hex_data(data: list[u8], sep: str, group: int) -> str:
         out += digits[int(x >> 4)]
         out += digits[int(x & 15)]
     return out
+
+def __separator(sep) -> str:
+    if sep is none:
+        return ""
+    elif sep is bytes:
+        return __separator(__latin1_text(sep.__data))
+    else:
+        text: str = sep
+        if __str_len(text) != 1:
+            raise ValueError("sep must be length 1.")
+        if not __is_ascii(text):
+            raise ValueError("sep must be ASCII.")
+        return text
 
 def __hex_digit(c: int) -> int:
     if c >= 48 and c <= 57:

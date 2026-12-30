@@ -1,0 +1,10 @@
+print(bytes([1.5]))  # error: `bytes.__init__(list[float], str, str)` does not work here
+print(b"abc".hex(3))  # error: does not work here
+data = b"abc"
+match data:
+    case "abc":  # error: this pattern is a `str`, but the value is a `bytes`
+        pass
+    case b"abc":
+        pass
+    case _:
+        pass

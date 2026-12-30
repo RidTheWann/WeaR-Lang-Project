@@ -19,7 +19,7 @@ const $site = { at: 0, error: null, raised: 0 };
 function $where(at) {
   if (at === 0) return "";
   const file = $files[Math.floor(at / 1048576)] ?? "?";
-  return file.startsWith("<std>") && $site.at !== 0 ? $where($site.at) : `${file}:${at % 1048576}`;
+  return file.startsWith("<std>") && $site.at !== 0 && $site.at !== at ? $where($site.at) : `${file}:${at % 1048576}`;
 }
 
 function $raising(error, at) {
@@ -315,7 +315,10 @@ function $offsets(s) {
   if (s.length < 2) return null;
   if (s === $lastText) return $lastOffsets;
   let table = s.length < 64 ? undefined : $tables.get(s);
-  if (table === undefined) {
+  if (table !== undefined) {
+    // The key becomes this very object: comparing it with an equal text would read both every time.
+    $tables.delete(s), $tables.set(s, table);
+  } else {
     table = null;
     if ($pairs.test(s)) {
       table = [];

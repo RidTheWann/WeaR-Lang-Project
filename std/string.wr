@@ -72,11 +72,11 @@ class Template:
         self.template = template
 
     # The values come from a dict or as `name=value`.
-    def substitute(self, mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
-        return self._fill(mapping, __named, false)
+    def substitute(self, __mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
+        return self._fill(__mapping, __named, false)
     # Placeholders without a value stay as they are.
-    def safe_substitute(self, mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
-        return self._fill(mapping, __named, true)
+    def safe_substitute(self, __mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
+        return self._fill(__mapping, __named, true)
 
     def _fill(self, mapping: _Value, named: dict[str, _Value], safe: bool) -> str:
         values: dict[str, str] = {}
