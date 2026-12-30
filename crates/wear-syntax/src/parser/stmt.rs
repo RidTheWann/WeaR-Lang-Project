@@ -1352,6 +1352,9 @@ impl Parser<'_> {
         if self.names_type() {
             return self.type_alias();
         }
+        if let Some(c) = self.named_tuple()? {
+            return Ok(StmtKind::Class(Rc::new(c)));
+        }
         let e = self.expr_list()?;
         if self.broke() {
             return Ok(StmtKind::Expr(e));

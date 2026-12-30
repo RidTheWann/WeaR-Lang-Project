@@ -2,6 +2,19 @@
 
 use super::*;
 
+struct Header {
+    name: Ident,
+    generics: Vec<Ident>,
+    base: Option<TypeExpr>,
+    is_protocol: bool,
+    /// Fields that the header itself names.
+    fields: Vec<FieldDef>,
+}
+
+fn named_base(span: Span) -> TypeExpr {
+    TypeExpr { kind: TypeExprKind::Name { path: vec![Ident { name: "NamedTuple".into(), span }], args: vec![] }, span }
+}
+
 impl Parser<'_> {
     // ---------------------------------------------------------- functions
 
@@ -407,7 +420,8 @@ impl Parser<'_> {
             }
             p.field(&mut fields, &mut consts)
         })?;
-        let (name, generics, base, is_protocol) = header?;
+        let Header { name, generics, base, is_protocol, fields: parts } = header?;
+        fields.splice(0..0, parts);
         if is_protocol {
             // `def draw(self) -> str: ...` says what other classes must have.
             let is_empty = |m: &FuncDef| m.decorators.is_empty() && m.body.iter().all(|s| matches!(s.kind, StmtKind::Pass));
@@ -431,16 +445,98 @@ impl Parser<'_> {
         Ok(ClassDef { name, generics, is_struct, base, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
-    /// Name, type parameters, base class, and whether it is a `Protocol`.
-    #[allow(clippy::type_complexity)]
-    fn class_header(&mut self, is_struct: bool, what: (&str, &str)) -> P<(Ident, Vec<Ident>, Option<TypeExpr>, bool)> {
+    /// `namedtuple("Point", "x y")` or `namedtuple("Point", ["x", "y"], defaults=[0])`. The types of the
+    /// fields are type parameters.
+    fn named_fields(&self, e: &Expr) -> Option<(Vec<Ident>, Vec<FieldDef>)> {
+        let ExprKind::Call { callee, args } = &e.kind else { return None };
+        let (ExprKind::Name(f) | ExprKind::Attr { name: Ident { name: f, .. }, .. }) = &callee.kind else { return None };
+        if &**f != "namedtuple" || !matches!(args.first()?.value.kind, ExprKind::Str(_)) {
+            return None;
+        }
+        let (mut names, mut defaults) = (None, vec![]);
+        for a in &args[1..] {
+            match (a.name.as_ref().map(|n| &*n.name), &a.value.kind) {
+                (None | Some("field_names"), ExprKind::Str(s)) => {
+                    let words = s.split([',', ' ']).filter(|w| !w.is_empty());
+                    names = Some(words.map(|w| Ident { name: w.into(), span: a.value.span }).collect::<Vec<_>>());
+                }
+                (None | Some("field_names"), ExprKind::List(xs) | ExprKind::Tuple(xs)) => {
+                    let word = |x: &Expr| match &x.kind {
+                        ExprKind::Str(s) => Some(Ident { name: s.clone(), span: x.span }),
+                        _ => None,
+                    };
+                    names = Some(xs.iter().map(word).collect::<Option<Vec<_>>>()?);
+                }
+                (Some("defaults"), ExprKind::List(xs) | ExprKind::Tuple(xs)) => defaults = xs.clone(),
+                _ => return None,
+            }
+        }
+        let names = names.filter(|n| n.len() >= defaults.len())?;
+        let mut defaults = std::iter::repeat_n(None, names.len() - defaults.len()).chain(defaults.into_iter().map(Some));
+        let part = |name: Ident| {
+            let ty = Ident { name: format!("T_{}", name.name).into(), span: name.span };
+            let kind = TypeExprKind::Name { path: vec![ty.clone()], args: vec![] };
+            (ty, FieldDef { ty: Some(TypeExpr { kind, span: name.span }), name, default: defaults.next().flatten() })
+        };
+        Some(names.into_iter().map(part).unzip())
+    }
+
+    /// `Point = namedtuple("Point", "x y")` is a class.
+    pub(super) fn named_tuple(&mut self) -> P<Option<ClassDef>> {
+        let start = self.pos;
+        let call = if self.ahead(2).name().is_some_and(|n| &**n == "collections") { 4 } else { 2 };
+        if self.tok().name().is_none() || !self.ahead(1).is(Op::Eq) || self.ahead(call).name().is_none_or(|n| &**n != "namedtuple") {
+            return Ok(None);
+        }
+        let place = self.place();
+        let name = self.decl_name("a class", "kelas")?;
+        self.bump();
+        let e = self.expr()?;
+        let Some((generics, fields)) = self.named_fields(&e).filter(|_| self.at_end()) else {
+            self.restore(place);
+            return Ok(None);
+        };
+        let base = named_base(e.span);
+        Ok(Some(ClassDef {
+            name,
+            generics,
+            is_struct: false,
+            base: Some(base),
+            fields,
+            consts: vec![],
+            methods: vec![],
+            decorators: vec![],
+            doc: None,
+            span: self.span_from(start),
+        }))
+    }
+
+    fn class_header(&mut self, is_struct: bool, what: (&str, &str)) -> P<Header> {
         let name = self.decl_name(what.0, what.1)?;
         let mut generics = self.generics()?;
         let mut base: Option<TypeExpr> = None;
         let mut is_protocol = false;
+        let mut fields = vec![];
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
             let b = self.open()?;
+            // `class Point(namedtuple("Point", "x y")):`
+            let call = if self.tok().name().is_some_and(|n| &**n == "collections") { 2 } else { 0 };
+            if self.ahead(call).name().is_some_and(|n| &**n == "namedtuple") && self.ahead(call + 1).is(Op::LParen) {
+                let e = self.expr()?;
+                let Some((types, parts)) = self.named_fields(&e) else {
+                    self.error(e.span, "the names of the fields must stand here", "nama field-fieldnya harus tertulis di sini");
+                    self.help(
+                        "write `namedtuple(\"Point\", [\"x\", \"y\"])`, or `class Point(NamedTuple):` with the fields below",
+                        "tulis `namedtuple(\"Point\", [\"x\", \"y\"])`, atau `class Point(NamedTuple):` dengan field di bawahnya",
+                    );
+                    return Err(Reported);
+                };
+                generics.extend(types);
+                fields = parts;
+                base = Some(named_base(e.span));
+                self.more(b.0);
+            }
             while self.pair(b.0) != Some(self.pos) {
                 if self.tok().word().is_some() && self.ahead(1).is(Op::Colon) {
                     self.error(self.span(), "fields are defined in the body", "field didefinisikan di dalam tubuhnya");
@@ -524,7 +620,7 @@ impl Parser<'_> {
             self.help(format!("write `class {}({parent})`", name.name), format!("tulis `kelas {}({parent})`", name.name));
             return Err(Reported);
         }
-        Ok((name, generics, base, is_protocol))
+        Ok(Header { name, generics, base, is_protocol, fields })
     }
 
     /// `x: int = 0`, `x = 0` or `const X = 0` in a class body.

@@ -883,6 +883,10 @@ impl<'a> Checker<'a> {
     fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
         let mut out = vec![];
         if let [t] = targets {
+            if is_ignored(t) {
+                let x = self.value(value, None);
+                return self.assign_part(t, x, span);
+            }
             if !matches!(t.kind, ExprKind::Tuple(_) | ExprKind::List(_)) {
                 let d = self.dest(t);
                 let want = self.dest_type(&d);
@@ -891,10 +895,7 @@ impl<'a> Checker<'a> {
             }
             let x = self.value(value, None);
             let x = self.fix_parts(x, &mut out);
-            self.unpack(t, x, &mut out, &mut |s, t, x, out| {
-                let d = s.dest(t);
-                out.extend(s.store(d, x, span));
-            });
+            self.unpack(t, x, &mut out, &mut |s, t, x, out| out.extend(s.assign_part(t, x, span)));
             return out;
         }
         let x = self.value(value, None);
@@ -907,12 +908,21 @@ impl<'a> Checker<'a> {
             r
         };
         for t in targets {
-            self.unpack(t, x.clone(), &mut out, &mut |s, t, x, out| {
-                let d = s.dest(t);
-                out.extend(s.store(d, x, span));
-            });
+            self.unpack(t, x.clone(), &mut out, &mut |s, t, x, out| out.extend(s.assign_part(t, x, span)));
         }
         out
+    }
+
+    fn assign_part(&mut self, t: &'a Expr, x: TExpr, span: Span) -> TBlock {
+        let d = self.dest(t);
+        if let (true, Some(have)) = (is_ignored(t), self.dest_type(&d)) {
+            // `_, a = f()`: every `_` may have another type.
+            let (have, new) = (self.concrete(have), self.concrete(x.ty));
+            if !matches!(self.t.get(have), TyK::Var(_)) && self.t.zonk(have) != self.t.zonk(new) {
+                return self.declare_with(&"_".into(), t.span, None, Some(x), VarKind::Block, span);
+            }
+        }
+        self.store(d, x, span)
     }
 
     /// Evaluates all parts of a tuple on the right side before anything on the left changes.
@@ -2124,6 +2134,10 @@ fn type_names(te: &ast::TypeExpr, out: &mut HashSet<Name>) {
             ret.iter().for_each(|t| type_names(t, out));
         }
     }
+}
+
+fn is_ignored(target: &Expr) -> bool {
+    matches!(&target.kind, ExprKind::Name(n) if &**n == "_")
 }
 
 /// The parts of the `try` that the parser makes of `with`, see `with_stmt` there.

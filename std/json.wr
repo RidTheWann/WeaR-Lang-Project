@@ -94,6 +94,17 @@ enum Json:
             case List(_): return "list"
             case Object(_): return "object"
 
+    # `isinstance(j, dict)`; a bool is an int too, but not for `type(j) is int`.
+    def __is_kind__(self, name: str) -> bool:
+        match self:
+            case Null: return false
+            case Bool(_): return name == "bool" or name == "int"
+            case Int(_): return name == "int" or name == "type int"
+            case Object(_): return name == "dict"
+            case Str(_): return name == "str"
+            case _: return self.kind() == name
+    # `j is none`
+    def __is_none__(self) -> bool: return self.is_null()
     def is_null(self) -> bool:
         match self:
             case Null: return true

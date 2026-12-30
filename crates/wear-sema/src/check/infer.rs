@@ -546,7 +546,12 @@ impl<'a> Checker<'a> {
     /// The type of a list or dict literal's elements when they have nothing else in common.
     pub fn mixed_type(&mut self) -> Option<Ty> {
         let module = self.cxr().env.module;
-        let json = self.d.json.get(module.0 as usize).copied().flatten()?;
+        // `asdict` goes through the prelude for the data classes inside.
+        let known = match module {
+            crate::modules::PRELUDE => self.d.json.iter().copied().flatten().next(),
+            m => self.d.json.get(m.0 as usize).copied().flatten(),
+        };
+        let json = known?;
         Some(self.t.mk(TyK::Nom(json, Rc::from([]))))
     }
 

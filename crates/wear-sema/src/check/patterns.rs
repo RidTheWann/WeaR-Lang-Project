@@ -262,6 +262,53 @@ impl<'a> Checker<'a> {
         (TExpr { ty: BOOL, ..TExpr::error(p.span) }, Pat::Any)
     }
 
+    /// Patterns for the plain data in a `Json`: `case {"id": n}`, `case [a, b]`, `case str(s)`, `case 1`.
+    fn kind_pattern(&mut self, p: &'a Pattern, v: &TExpr, ty: Ty, binds: &mut Binds) -> Option<(TExpr, Pat)> {
+        let span = p.span;
+        if !self.has_kinds(ty) {
+            return None;
+        }
+        let method = |s: &mut Self, name: &str| s.method_call_typed(v.clone(), name, vec![], span);
+        let (test, more) = match &p.kind {
+            PatternKind::Literal(e) if matches!(e.kind, ExprKind::None) => (method(self, "__is_none__"), None),
+            PatternKind::Literal(e) => {
+                let x = self.value(e, None);
+                let x = self.coerce(x, ty, &Why::Value);
+                (self.cmp_typed(CmpOp::Eq, v.clone(), x, span), None)
+            }
+            PatternKind::Dict(_) => (self.is_kind(v.clone(), "dict", span), Some((p, "as_dict"))),
+            PatternKind::List(_) | PatternKind::Tuple(_) => (self.is_kind(v.clone(), "list", span), Some((p, "as_list"))),
+            PatternKind::Variant { path, args } if path.len() == 1 => {
+                let name = &*path[0].name;
+                let get = match name {
+                    "str" => "as_str",
+                    "int" => "__int__",
+                    "float" => "as_float",
+                    "bool" => "as_bool",
+                    "list" => "as_list",
+                    "dict" => "as_dict",
+                    _ => return None,
+                };
+                let part = match args.as_deref() {
+                    None | Some([]) => None,
+                    Some([q]) => Some((q, get)),
+                    _ => return None,
+                };
+                (self.is_kind(v.clone(), name, span), part)
+            }
+            _ => return None,
+        };
+        let test = match more {
+            Some((q, get)) => {
+                let x = method(self, get);
+                let (inner, _) = self.pattern(q, x, false, binds);
+                and(test, inner)
+            }
+            None => test,
+        };
+        Some((TExpr { span, ..test }, Pat::Con(Con::Literal(format!("{span:?}")), vec![])))
+    }
+
     /// The test whether `v` matches, and what it covers. `v` can be evaluated any number of times.
     fn pattern(&mut self, p: &'a Pattern, v: TExpr, top: bool, binds: &mut Binds) -> (TExpr, Pat) {
         let span = p.span;
@@ -284,6 +331,9 @@ impl<'a> Checker<'a> {
                 let (test, pat) = self.pattern(p, unwrap(v.clone(), t, false), false, binds);
                 return (and(TExpr { span, ..not(is_none(v)) }, test), Pat::Con(Con::Index(1), vec![pat]));
             }
+        }
+        if let Some(r) = self.kind_pattern(p, &v, ty, binds) {
+            return r;
         }
         match &p.kind {
             PatternKind::Wildcard => (yes, Pat::Any),
@@ -919,7 +969,8 @@ impl<'a> Checker<'a> {
     fn report_missing(&mut self, rows: &[Vec<Pat>], ty: Ty, span: Span) -> bool {
         let required = match self.t.get(ty) {
             TyK::Bool | TyK::Optional(_) => true,
-            TyK::Nom(d, _) => self.d.ty(d).kind == TypeKind::Enum,
+            // `case dict():` and `case 1:` of a `Json` are no variants.
+            TyK::Nom(d, _) => self.d.ty(d).kind == TypeKind::Enum && !rows.iter().any(|r| matches!(r[0], Pat::Con(Con::Literal(_), _))),
             _ => false,
         };
         if !required {

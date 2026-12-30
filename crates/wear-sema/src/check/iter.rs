@@ -711,13 +711,23 @@ impl<'a> Checker<'a> {
                         fields.iter().enumerate().map(field).collect()
                     }
                 };
+                let mut names: Vec<&'a Expr> = ts.iter().collect();
                 if let Some(s) = star {
                     let last = parts.split_off(parts.len() - after);
-                    let rest = parts.split_off(s).into_iter().map(|p| Piece::One(Av::T(p))).collect();
-                    parts.push(self.pack(rest, None, target.span));
+                    let rest = parts.split_off(s);
+                    let ignored = matches!(&ts[s].kind, ExprKind::Star(n) if matches!(&n.kind, ExprKind::Name(n) if &**n == "_"));
+                    let types: Vec<Ty> = rest.iter().map(|x| x.ty).collect();
+                    if ignored && types.len() > 1 && self.part_type(&types).is_none() {
+                        // `a, *_ = t`: nobody asks for these, so their types may differ.
+                        out.extend(rest.into_iter().filter(|x| !x.is_simple()).map(|x| st(TS::Expr(x), span)));
+                        names.remove(s);
+                    } else {
+                        let rest = rest.into_iter().map(|p| Piece::One(Av::T(p))).collect();
+                        parts.push(self.pack(rest, None, target.span));
+                    }
                     parts.extend(last);
                 }
-                for (t, p) in ts.iter().zip(parts) {
+                for (t, p) in names.into_iter().zip(parts) {
                     self.unpack(t, p, out, leaf);
                 }
             }

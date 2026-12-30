@@ -60,6 +60,8 @@ struct DataField {
     compare: bool,
     /// `field(init=False)`
     init: bool,
+    /// `kw_only`: the constructor takes it only by name.
+    named: bool,
 }
 
 enum PostInit {
@@ -100,6 +102,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "ClassVar",
     "contextmanager",
     "suppress",
+    "KW_ONLY",
     "itemgetter",
     "attrgetter",
     "methodcaller",
@@ -115,6 +118,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "IntFlag",
     "lru_cache",
     "NamedTuple",
+    "namedtuple",
     "override",
     "Protocol",
     "runtime_checkable",
@@ -1696,6 +1700,9 @@ impl Pass<'_> {
                         repr: true,
                         compare: true,
                         init: true,
+                        named: c.methods.iter().any(|m| {
+                            &*m.name.name == "__init__" && m.params.iter().any(|p| p.named && p.name.name == f.name.name)
+                        }),
                     };
                     return fields.map(open).collect();
                 }
@@ -1726,12 +1733,15 @@ impl Pass<'_> {
         let on = |n: &str| on.get(n).copied().unwrap_or(false);
         let mut all = self.inherited(c.base.as_ref());
         let inherits = !all.is_empty();
+        let mut named = on("kw_only");
+        let is_type = |t: &TypeExpr, n: &str| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == n);
         for f in &mut c.fields {
             let Some(ty) = f.ty.clone() else { continue };
-            if matches!(&ty.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == "ClassVar") {
+            named |= is_type(&ty, "KW_ONLY");
+            if is_type(&ty, "ClassVar") || is_type(&ty, "KW_ONLY") {
                 continue;
             }
-            let mut field = DataField { name: f.name.clone(), ty: Some(ty), default: None, repr: true, compare: true, init: true };
+            let mut field = DataField { name: f.name.clone(), ty: Some(ty), default: None, repr: true, compare: true, init: true, named };
             if let Some(e) = f.default.take() {
                 f.default = self.field_call(e, &mut field);
             }
@@ -1741,6 +1751,7 @@ impl Pass<'_> {
                 None => all.push(field),
             }
         }
+        c.fields.retain(|f| f.ty.as_ref().is_none_or(|t| !is_type(t, "KW_ONLY")));
         let has = |c: &ClassDef, n: &str| c.methods.iter().any(|m| &*m.name.name == n);
         let this = match c.generics.is_empty() {
             true => named_type(&c.name.name, at),
@@ -1757,11 +1768,12 @@ impl Pass<'_> {
         if let Some(PostInit::Inline(b)) = &post {
             self.posts.insert(c.name.name.clone(), b.clone());
         }
-        if !has(c, "__init__") && (post.is_some() || all.iter().any(|f| !f.init)) {
+        if !has(c, "__init__") && (post.is_some() || all.iter().any(|f| !f.init || f.named)) {
             let mut params = vec![me()];
             let mut body = vec![];
-            for f in all.iter().filter(|f| f.init) {
-                params.push(Param { default: f.default.clone(), ..param(f.name.name.clone(), f.ty.clone(), at) });
+            let (last, first): (Vec<_>, Vec<_>) = all.iter().filter(|f| f.init).partition(|f| f.named);
+            for f in first.into_iter().chain(last) {
+                params.push(Param { default: f.default.clone(), named: f.named, ..param(f.name.name.clone(), f.ty.clone(), at) });
                 body.push(stmt(StmtKind::Assign { targets: vec![attr("self", &f.name, at)], value: name(&f.name.name, at) }, at));
             }
             match post {
@@ -1919,7 +1931,8 @@ impl Pass<'_> {
                 ("repr", ExprKind::Bool(b)) => f.repr = *b,
                 ("compare", ExprKind::Bool(b)) => f.compare = *b,
                 ("init", ExprKind::Bool(b)) => f.init = *b,
-                ("hash" | "kw_only", ExprKind::Bool(_)) | ("metadata", _) => {}
+                ("kw_only", ExprKind::Bool(b)) => f.named = *b,
+                ("hash", ExprKind::Bool(_)) | ("metadata", _) => {}
                 _ => self.error(
                     a.value.span,
                     "`field` takes `default`, `default_factory`, `init`, `repr` and `compare`",

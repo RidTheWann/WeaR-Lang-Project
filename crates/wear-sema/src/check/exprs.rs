@@ -1645,10 +1645,8 @@ impl<'a> Checker<'a> {
             TyK::Set(_) => zero_len(x, Builtin::SetLen),
             TyK::Optional(_) => not(is_none(x)),
             TyK::Tuple(ts) => block(vec![TStmt { kind: TS::Expr(x), span }], boolean(!ts.is_empty(), span)),
-            TyK::Unit => {
-                self.require_value(x);
-                TExpr::error(span)
-            }
+            // `not seen.add(x)`: the result is none.
+            TyK::Unit => block(vec![TStmt { kind: TS::Expr(x), span }], boolean(false, span)),
             TyK::Var(_) => {
                 self.unknown_type(&x);
                 TExpr::error(span)
@@ -1828,6 +1826,17 @@ impl<'a> Checker<'a> {
     fn none_test(&mut self, x: &'a Expr, span: Span) -> Cond {
         let x = self.expr_wide(x);
         let ty = self.concrete(x.ty);
+        // The null of JSON data is none too. The library asks only whether there is a value.
+        let (plain, optional) = match self.t.get(ty) {
+            TyK::Optional(t) => (t, true),
+            _ => (ty, false),
+        };
+        let own = !self.cxr().env.is_std && self.find_method(plain, "__is_none__", Some(0)).is_some();
+        if own && !optional {
+            let expr = self.method_call_typed(x, "__is_none__", vec![], span);
+            let here = std::mem::take(self.flow());
+            return Cond { expr, yes: here.clone(), no: here, known: None };
+        }
         match self.t.get(ty) {
             TyK::Optional(t) => {
                 let path = self.test_path(&x);
@@ -1838,8 +1847,15 @@ impl<'a> Checker<'a> {
                     self.set_narrow(p, t);
                     no = std::mem::replace(&mut self.cx().flow, yes);
                 }
+                let expr = if own {
+                    let (st, r) = self.hoist(x, "o");
+                    let null = self.method_call_typed(unwrap(r.clone(), t, false), "__is_none__", vec![], span);
+                    block(st, or(is_none(r), null))
+                } else {
+                    TExpr { span, ..is_none(x) }
+                };
                 let yes = std::mem::take(self.flow());
-                Cond { expr: TExpr { span, ..is_none(x) }, yes, no, known: None }
+                Cond { expr, yes, no, known: None }
             }
             k => {
                 if matches!(k, TyK::Var(_)) {
@@ -1990,6 +2006,11 @@ impl<'a> Checker<'a> {
             self.t.rollback(mark);
         }
         if optional && same {
+            // Behind `if x is none: return` the answer is known, and only one branch is compiled.
+            let known = path.as_ref().and_then(|p| self.cxr().flow.narrow.iter().find(|n| n.0 == *p)).map(|n| n.1);
+            if known.is_some_and(|t| !matches!(self.t.get(t), TyK::Optional(_))) {
+                return fixed(self, x, true);
+            }
             let (yes, no) = narrow(self, plain);
             return Cond { expr: not(is_none(x)), yes, no, known: None };
         }
