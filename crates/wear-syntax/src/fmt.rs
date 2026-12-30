@@ -405,6 +405,27 @@ mod tests {
     }
 
     #[test]
+    fn python_syntax() {
+        formats! {
+            "def f(a,* args:int,sep = ', '):pass" => "def f(a, *args: int, sep=', '): pass\n",
+            "def f(a,*,b:int=1): pass" => "def f(a, *, b: int = 1): pass\n",
+            "f(* xs,a, * ys,sep='')" => "f(*xs, a, *ys, sep='')\n",
+            "x=[* a,4,*b*2]" => "x = [*a, 4, *b * 2]\n",
+            "x={** d,'y':2,** e}" => "x = {**d, 'y': 2, **e}\n",
+            "a,* b,c=xs" => "a, *b, c = xs\n",
+            "* a,b=xs" => "*a, b = xs\n",
+            "if (n:=f( x ))>1: pass" => "if (n := f(x)) > 1: pass\n",
+            "x:int|None=None" => "x: int | None = None\n",
+            "s='%d'%n" => "s = '%d' % n\n",
+            "match x:\n  case [a,* _]: b\n  case {'k':v}: c" => "match x:\n    case [a, *_]: b\n    case {'k': v}: c\n",
+            "for x in y:\n  a\nelse :\n  b" => "for x in y:\n    a\nelse:\n    b\n",
+            "@ lru_cache( maxsize = None )\ndef f(): pass" => "@lru_cache(maxsize=None)\ndef f(): pass\n",
+            "raise A( 1 )from  e" => "raise A(1) from e\n",
+            "f(lambda x:x,key = str.lower)" => "f(lambda x: x, key=str.lower)\n",
+        }
+    }
+
+    #[test]
     fn indentation() {
         formats! {
             "if a:\n  b\n  if c:\n   d\nelse:\n\te" => "if a:\n    b\n    if c:\n        d\nelse:\n    e\n",
