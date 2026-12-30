@@ -102,3 +102,5 @@ dist = {a: 0, b: 5}
 dist[c] = 7
 dist[a] += 1
 print(dist[a], dist[b], dist.get(c), {(a, 1): "x"}[(a, 1)], [n.v for n in dist])
+# `a` and `b` refer to each other. WeaR has no garbage collector: the program takes them apart.
+a.next = []
