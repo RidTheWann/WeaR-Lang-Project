@@ -89,7 +89,7 @@ def files(folder: str, req: Request) -> Response:
     var path = req.path
     if path.endswith("/"): path += "index.html"
     for part in path.split("/"):
-        if part.startswith(".") or "\\" in part or ":" in part or "\0" in part: return not_found()
+        if part.startswith(".") or "\\" in part or ":" in part or "\0" in part or "\n" in part: return not_found()
     return file(folder + path)
 
 # Makes text safe inside HTML, attribute values included.
@@ -139,11 +139,13 @@ def decode(s: str, plus: bool = false) -> str:
     if need > 0: out += "\uFFFD"
     return out
 
-# "a=1&b=two+words" as a dict; the last value of a repeated name wins.
+# "a=1&b=two+words" as a dict; the last value of a repeated name wins. Names after the first 1000 are
+# ignored: a request must not be able to fill a dict with millions of names that were chosen to collide.
 def parse_query(s: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for pair in s.split("&"):
         if pair == "": continue
+        if len(out) >= 1000: break
         eq = pair.find("=")
         if eq < 0: out[decode(pair, true)] = ""
         else: out[decode(pair[:eq], true)] = decode(pair[eq + 1:], true)
@@ -159,18 +161,36 @@ def _request(method: str, target: str, raw_headers: str, body: str) -> Request:
         if colon > 0: headers[line[:colon].strip().lower()] = line[colon + 1:].strip()
     return Request(method, path if path.startswith("/") else "/" + path, query, headers, body)
 
+# A line break in a header would let request data add headers of its own; Node refuses other control
+# characters too.
+def _clean(s: str, name: bool) -> str:
+    var out = ""
+    for ch in s:
+        c = ord(ch)
+        bad = c < 32 and c != 9 or c == 127 or name and (c <= 32 or c > 127 or ch in "()<>@,;:\\\"/[]?={}")
+        out += ("-" if name else " ") if bad else ch
+    return out
+
 def _headers(r: Response) -> str:
     var out = ""
     for name, value in r.headers.items():
-        # A line break in a value would let request data add headers of its own.
-        out += f"{name}: {value}".replace("\r", " ").replace("\n", " ") + "\r\n"
+        # The server itself says how long the answer is and what happens to the connection.
+        if name == "" or name.lower() in ["content-length", "transfer-encoding", "connection"]: continue
+        out += _clean(name, true) + ": " + _clean(value, false) + "\r\n"
     return out
 
 def _answer(req: Request, handler: fn(Request) -> Response) -> Response:
     try:
-        return handler(req)
+        r = handler(req)
+        if r.status < 200 or r.status > 999: raise ValueError(f"{r.status} is not a status for an answer")
+        # These have no body; the client would take one for the start of the next answer.
+        if r.status == 204 or r.status == 304:
+            r.body = ""
+            r.file = none
+        return r
     except Error as e:
-        eprint(f"http: {req.method} {req.path}: {e.message}")
+        # The path is quoted, because it can contain line breaks and terminal codes.
+        eprint(f"http: {repr(req.method)[1:-1]} {repr(req.path)[1:-1]}: {e.message}")
         return Response("Internal server error", 500)
 
 def _status_line(status: int) -> str: return f"{status} {_REASONS.get(status, 'Status')}"

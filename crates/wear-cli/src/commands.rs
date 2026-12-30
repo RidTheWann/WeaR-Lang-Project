@@ -39,13 +39,13 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
     match &kind {
         Kind::Native | Kind::System(_) => {
             let cc = build::need_cc(&kind, opts)?;
-            let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib);
+            let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib)?;
             let (before, after) = build::cc_flags(&cc, mode, opts, &program.std_modules);
             build::compile_c(&cc, &output.source, &before, &after, &out)?;
             made.extend(write_header(&out, output.header)?);
         }
         Kind::C => {
-            let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib);
+            let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib)?;
             build::write_file(&out, output.source.as_bytes())?;
             made.extend(write_header(&out, output.header)?);
         }
@@ -58,7 +58,7 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
         }
         Kind::Wasm => {
             let cc = build::need_cc(&kind, opts)?;
-            let output = build::emit_c(program, &unit.map, CTarget::Wasm, mode, opts.lib);
+            let output = build::emit_c(program, &unit.map, CTarget::Wasm, mode, opts.lib)?;
             let binary = out.with_extension("wasm");
             build::compile_c(&cc, &output.source, &build::wasm_flags(mode, opts), &[], &binary)?;
             let name = binary.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -333,7 +333,7 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
         "c" => {
             let target = if kind == Kind::Wasm { CTarget::Wasm } else { CTarget::Native };
             let mode = opts.mode.unwrap_or(Mode::Release);
-            ui::out(&build::emit_c(program, &unit.map, target, mode, opts.lib).source);
+            ui::out(&build::emit_c(program, &unit.map, target, mode, opts.lib)?.source);
         }
         _ => ui::out(&program.dump()),
     }

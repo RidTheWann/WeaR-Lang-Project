@@ -268,6 +268,8 @@ pub struct Lam<'a> {
     pub state: LamState,
     /// Where to continue when the parameter types become known. Kept for undoing.
     pub env: Option<Rc<(Env, Flow)>>,
+    /// What the body assigns.
+    pub writes: Option<Rc<Writes>>,
     pub diags: Vec<Diag>,
     pub span: Span,
     pub name: String,

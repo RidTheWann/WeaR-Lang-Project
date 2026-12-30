@@ -1327,10 +1327,26 @@ impl<'c, 'a> Fx<'c, 'a> {
             self.fix(&mut target);
             let old = self.keep(target.read());
             let v = self.expr(value);
-            return format!("{} = {} + {}", target.text(), old.text, v.at(prec::MUL));
+            return self.append_after(place, target, old, v);
         }
         let v = self.expr(value);
+        if v.kind == Kind::Effect && target.index.is_some() {
+            let old = self.keep(target.read());
+            return self.append_after(place, target, old, v);
+        }
         format!("{} += {}", target.text(), v.arg())
+    }
+
+    /// The operand may have changed the list or dict, so the element is looked up again. The front end has put
+    /// the list and the index in variables then.
+    fn append_after(&mut self, place: &Expr, mut target: Target, old: Js, v: Js) -> String {
+        let simple = |e: &Expr| matches!(e.kind, ExprKind::Local(_) | ExprKind::Int(_) | ExprKind::Str(_));
+        let mut v = v;
+        if matches!(&place.kind, ExprKind::Index { list: a, index: b, .. } | ExprKind::DictIndex(a, b) if simple(a) && simple(b)) {
+            v = self.keep(v);
+            target = self.target(place, false);
+        }
+        format!("{} = {} + {}", target.text(), old.text, v.at(prec::MUL))
     }
 }
 

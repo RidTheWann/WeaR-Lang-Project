@@ -427,11 +427,15 @@ impl Host<'_> {
         let body = if self.outlives_main() {
             format!("  wr_init_globals();\n  {main}();\n  wr_flush();\n")
         } else {
-            out.push_str("static void wr_drop_globals(void) {\n");
-            // `__del__` can still look at globals, so a variable is cleared before its value goes away.
-            for g in self.p().globals.iter().rev().filter(|g| t.is_rc(g.ty)) {
+            out.push_str("static void wr_drop_globals(void) {\n  wr_ending = true;\n");
+            // `__del__` can still look at globals, so what it cannot be part of goes last, and a variable is
+            // cleared before its value goes away.
+            let globals = self.p().globals.iter().rev().filter(|g| t.is_rc(g.ty));
+            let (first, last): (Vec<_>, Vec<_>) = globals.partition(|g| t.observable[g.ty.0 as usize]);
+            for g in first.into_iter().chain(last) {
                 let decl = t.decl(g.ty, "v");
-                let _ = writeln!(out, "  {{ {decl} = G_{0}; G_{0} = {1}; {2}(v); }}", g.symbol, self.end_value(g), t.release(g.ty));
+                let unset = if g.needs_check && !t.is_ptr(g.ty) { format!("G_{}_set = false; ", g.symbol) } else { String::new() };
+                let _ = writeln!(out, "  {{ {decl} = G_{0}; {unset}G_{0} = {1}; {2}(v); }}", g.symbol, self.end_value(g), t.release(g.ty));
             }
             for g in self.p().globals.iter().rev().filter(|g| t.is_rc(g.ty) && !g.needs_check) {
                 let _ = writeln!(out, "  {}(G_{});", t.release(g.ty), g.symbol);
