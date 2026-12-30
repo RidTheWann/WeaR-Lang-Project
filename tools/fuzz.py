@@ -280,13 +280,14 @@ class Gen:
                 if os_:
                     n = r.choice(os_)
                     inner = {**env, n: env[n][1]}
-                    return [f"if {n} is not none:", self.block(inner, 2, {**ctx, "fixed": ctx["fixed"] | {n}})]
-            # closure that shares a variable
+                    return [f"if {n} is not none:", self.block(inner, 2, {**ctx, "fixed": ctx["fixed"] | {n}, "tested": ctx.get("tested", frozenset()) | {n}})]
+            # closure that shares a variable; it sees the variable itself, not what a test found out about it
             ns = [n for n, t in env.items() if t == INT and n not in ctx["fixed"]]
             if ns:
                 n, f, p = r.choice(ns), self.name("g"), self.name("p")
                 q = self.name("c")
-                return [f"CLOSURE {f} {p} {q} {n} {self.expr(INT, {**env, p: INT}, 2)}", self.show(f"{f}({r.randint(0, 9)}), {f}(2)"), self.show(n)]
+                seen = {m: t for m, t in env.items() if m not in ctx.get("tested", ())}
+                return [f"CLOSURE {f} {p} {q} {n} {self.expr(INT, {**seen, p: INT}, 2)}", self.show(f"{f}({r.randint(0, 9)}), {f}(2)"), self.show(n)]
             return []
         finally:
             self.depth -= 1
@@ -419,7 +420,7 @@ def to_python(src):
             l = re.sub(r"^( *)var (\w+)(: .*?)? = ", r"\1\2 = ", l) if not re.match(r" *var \w+: ", l) else re.sub(r"^( *)var (\w+): .*? = ", r"\1\2 = ", l, count=1)
             if l.startswith("def "): l = untyped(l)
         l = re.sub(r"\bSHOW\(", "show(", l)
-        l = re.sub(r"\bITEMS\((.*)\):$", r"list((\1).items()):", l)
+        l = re.sub(r"\bITEMS\((.*)\):$", r"(\1).items():", l)
         l = l.replace("DIV", "//")
         l = re.sub(r"\btrue\b", "True", l); l = re.sub(r"\bfalse\b", "False", l); l = re.sub(r"\bnone\b", "None", l)
         out.append(l)
