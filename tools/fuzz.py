@@ -303,7 +303,14 @@ class Gen:
         n, x, t = self.name("w"), self.name("x"), r.choice([INT, STR])
         head = f"for {x} in {self.expr(L(t), env)}:"
         inner = {**env, x: t}
-        k = r.randrange(6)
+        k = r.randrange(7)
+        if k == 6:
+            # Two names for one list, dict or set.
+            olds = [(o, u) for o, u in env.items() if isinstance(u, tuple) and u[0] in ("list", "dict", "set")]
+            if olds:
+                o, env[n] = r.choice(olds)
+                return [f"{n} = {o}"]
+            k = 0
         if k == 0:
             env[n] = D(t, INT)
             return [f"{n} = {{}}", head, [f"if {x} in {n}:", [f"{n}[{x}] += 1"], "else:", [f"{n}[{x}] = 1"]]]
@@ -340,8 +347,10 @@ class Gen:
         k = t[0]
         if k == "list":
             u = t[1]
-            q = r.randrange(6)
+            q = r.randrange(8)
             grow = f"if len({n}) < 30:"
+            if q == 6 and n not in ctx["fixed"]: return [grow, [f"{n} += {self.expr(t, env, 2)}[:9]"]]
+            if q == 7 and n not in ctx["fixed"]: return [grow, [f"{n} += [{self.expr(u, env, 2)}]"]]
             if q == 0: return [grow, [f"{n}.append({self.expr(u, env, 2)})"]]
             if q == 1: return [f"if len({n}) > 0:", [f"{n}[{self.expr(INT, env, 1)} % len({n})] = {self.expr(u, env, 2)}"]]
             if q == 2: return [f"if len({n}) > 0:", [f"{n}.pop()"]]
