@@ -11,7 +11,7 @@
 |---|---|
 | `crates/wear-syntax` | source map, diagnostics (English + Indonesian), dialect tables, lexer, AST, parser, dialect translation |
 | `crates/wear-ir` | types, typed IR (`hir.rs` documents all semantics backends rely on), dump, verifier |
-| `crates/wear-sema` | modules, names, type inference, monomorphization, desugaring to IR |
+| `crates/wear-sema` | modules, names, type inference, monomorphization, generators (as state machines), desugaring to IR |
 | `std/prelude.wr`, `std/*.wr` | library written in WeaR, embedded into the compiler |
 | `crates/wear-backend-c` + `runtime/c` | C generator, reference counting, C runtime for native and wasm |
 | `crates/wear-backend-js` + `runtime/js` | JavaScript generator and runtime, wasm loader |
