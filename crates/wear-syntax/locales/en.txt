@@ -5,7 +5,7 @@
 # The first word is the preferred one (used when a file is translated into this language). A word
 # with `?` is soft: an ordinary identifier wherever the keyword reading does not fit. Words for
 # match, case, type, extern, export, extend, weak, struct, enum, global, nonlocal, with, yield, fn, div,
-# del, assert, pass, const and self are soft in every language. A new language needs one such file and a line in
+# del, assert, pass, var, const and self are soft in every language. A new language needs one such file and a line in
 # src/dialect.rs.
 code = en
 name = English
@@ -40,9 +40,9 @@ import = import
 from = from
 as = as
 try = try
-except = except catch
+except = except catch?
 finally = finally
-raise = raise throw
+raise = raise throw?
 match = match
 case = case
 lambda = lambda

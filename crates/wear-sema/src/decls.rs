@@ -486,11 +486,6 @@ impl<'a> Collector<'a, '_> {
                             );
                             if module == "functools" && &*name.name == "partial" {
                                 d = d.help("`partial(f, 1)` is `lambda x: f(1, x)`", "`partial(f, 1)` sama dengan `lambda x: f(1, x)`");
-                            } else if module == "collections" && &*name.name == "namedtuple" {
-                                d = d.help(
-                                    "write a class with the types of the fields: `class Point(NamedTuple):` and below it `x: int`, `y: int`",
-                                    "tulis kelas dengan tipe field-nya: `class Point(NamedTuple):` lalu di bawahnya `x: int`, `y: int`",
-                                );
                             } else if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
                                 d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                             }
@@ -655,7 +650,7 @@ impl<'a> Collector<'a, '_> {
                 || self.attrs.is_assigned(&c.name.name, &f.name.name)
                 || !f.default.as_ref().is_some_and(is_literal);
             if let Some(value) = f.default.as_ref().filter(|_| class_var.is_some() || (may && self.attrs.is_shared(&c.name.name, &f.name.name))) {
-                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref() };
+                let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)) };
                 shared.push((&f.name, ty, value, !self.attrs.is_assigned(&c.name.name, &f.name.name)));
                 continue;
             }
@@ -663,7 +658,7 @@ impl<'a> Collector<'a, '_> {
                 self.diags.push(dup(&f.name.name, ("field", "atribut"), f.name.span, first.span));
                 continue;
             }
-            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref(), default: f.default.as_ref(), span: f.name.span });
+            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)), default: f.default.as_ref(), span: f.name.span });
         }
         let mut consts = vec![];
         let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));

@@ -19,12 +19,12 @@ impl Parser<'_> {
         let count = parts.len();
         parts.retain(|t| !is_none(t));
         if parts.len() != 1 {
-            self.error(span, "union types do not exist", "tipe gabungan tidak ada");
-            self.help(
-                "define an enum with one variant per type: `enum Value: Number(int), Text(str)`; only `T | None` is possible, it means `T?`",
-                "buat enum dengan satu varian per tipe: `enum Nilai: Angka(int), Teks(str)`; hanya `T | None` yang bisa, artinya `T?`",
-            );
-            return Err(Reported);
+            // Written like Python's older `Union[A, B]`.
+            if count > parts.len() {
+                parts.push(TypeExpr { kind: TypeExprKind::Name { path: vec![Ident { name: "none".into(), span }], args: vec![] }, span });
+            }
+            let path = vec![Ident { name: "Union".into(), span }];
+            return Ok(TypeExpr { kind: TypeExprKind::Name { path, args: parts }, span });
         }
         let one = parts.remove(0);
         if count == 1 || matches!(one.kind, TypeExprKind::Optional(_)) {

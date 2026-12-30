@@ -11,7 +11,7 @@ mod calls;
 mod classes;
 mod data;
 mod direct;
-mod exprs;
+pub(crate) mod exprs;
 mod format;
 mod gens;
 mod infer;
@@ -169,6 +169,18 @@ impl Flow {
     pub fn has_var(&self, v: VarId) -> bool {
         self.dead || self.assigned.get(v.ix() / 64).is_some_and(|w| w >> (v.ix() % 64) & 1 == 1)
     }
+    /// Everything that has a value in `o`, which was reached from here.
+    pub fn gain(&mut self, o: Flow) {
+        if o.dead {
+            // Never reached, but the generated code has to end here all the same.
+            self.assigned = vec![u64::MAX; o.assigned.len()];
+            return;
+        }
+        self.assigned.resize(self.assigned.len().max(o.assigned.len()), 0);
+        self.assigned.iter_mut().zip(&o.assigned).for_each(|(a, b)| *a |= b);
+        self.globs = o.globs;
+        self.fields = o.fields;
+    }
     pub fn join(self, o: Flow) -> Flow {
         if self.dead {
             return o;
@@ -207,6 +219,9 @@ pub struct LoopCx {
     pub span: Span,
     /// For loops with `else`: `break` sets it.
     pub flag: Option<VarId>,
+    /// The first round takes place for certain. `nexts`: what is known at every `continue`.
+    pub sure: bool,
+    pub nexts: Vec<Flow>,
 }
 
 /// State while the body of `__init__` is checked.
@@ -234,6 +249,8 @@ pub struct Ctx<'a> {
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
     pub writes: Rc<Writes>,
+    /// Names assigned once, with a number that is written in the program.
+    pub fixed: HashMap<Name, i64>,
     pub init: Option<InitCx>,
     /// Variables of the enclosing `except` blocks, for a bare `raise`.
     pub caught: Vec<VarId>,
@@ -457,6 +474,10 @@ pub struct Checker<'a> {
     /// Variables that never get a value: declared in dead code, or by a call that always raises.
     /// Nobody has to know their types.
     pub valueless: HashSet<Span>,
+    /// Globals that are assigned once, with a number that is written in the program.
+    fixed_globals: HashMap<GlobId, i64>,
+    /// Classes without a common base class that are used in the same place.
+    pub apart: Vec<(DeclId, DeclId)>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
     /// Uses of values whose type is not known yet.
@@ -540,6 +561,8 @@ impl<'a> Checker<'a> {
             changed_fields: Rc::default(),
             shadows: vec![],
             valueless: HashSet::new(),
+            fixed_globals: HashMap::new(),
+            apart: vec![],
             read_in_fns: HashSet::new(),
             put_off: vec![],
             hopeless: HashSet::new(),
@@ -731,6 +754,7 @@ impl<'a> Checker<'a> {
                 flow: Flow::default(),
                 loops: vec![],
                 next_loop: LoopCx::default(),
+                fixed: HashMap::new(),
                 promos: promos.clone(),
                 want_ret_opt: false,
                 diags: vec![],

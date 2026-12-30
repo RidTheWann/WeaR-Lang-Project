@@ -63,6 +63,8 @@ pub struct Parsed {
     /// Last component of the module path, used in generated names.
     pub name: String,
     pub is_std: bool,
+    /// It may contain `A | B`.
+    pub unions: bool,
 }
 
 pub struct Loaded {
@@ -140,6 +142,10 @@ impl ModuleLoader<'_> {
             dialect: if is_std { None } else { self.options.dialect.clone() },
         };
         let (mut ast, diags) = parse_module(self.map, file, &options);
+        if !is_std {
+            crate::annotations::aliases(&mut ast.body);
+            crate::outlive::module(&mut ast.body);
+        }
         crate::iterables::forget(&mut ast.body);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
         self.diags.extend(diags);
@@ -155,16 +161,20 @@ impl ModuleLoader<'_> {
         }
         self.stack.pop();
         let has = |words: &[&str]| !is_std && words.iter().any(|w| self.map.file(file).text.contains(w));
-        if has(&["Any", "Callable"]) {
+        if has(&["Any", "Callable", "Union", "|", "object"]) {
             decorate::drop_open(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol", "Enum", "NamedTuple", "__exit__"]) {
+        if has(&["@", "Protocol", "Enum", "NamedTuple", "namedtuple", "__exit__", "_replace", "_asdict"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
+        if !is_std {
+            crate::star_args::block(&mut ast.body);
+        }
+        let unions = has(&["Union", "|"]);
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
-        self.out.mods.push(Parsed { ast, name, is_std });
+        self.out.mods.push(Parsed { ast, name, is_std, unions });
         let id = ModId(self.out.mods.len() as u32 - 1);
         self.done.insert(path, id);
         id

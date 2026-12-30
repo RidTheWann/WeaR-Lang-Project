@@ -130,6 +130,8 @@ pub enum PatternKind {
     Or(Vec<Pattern>),
     /// `[x, y] as pair`
     As(Box<Pattern>, Ident),
+    /// `r=0` in `Circle(r=0)`
+    Named(Ident, Box<Pattern>),
 }
 
 #[derive(Clone, Debug)]

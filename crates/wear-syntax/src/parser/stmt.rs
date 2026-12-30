@@ -108,6 +108,7 @@ impl Parser<'_> {
             }
             Kw::Const | Kw::Var => word || (call && self.pair(self.pos + 1).is_some_and(|c| self.toks[c + 1].is(Op::Eq))),
             Kw::From => word && self.import_follows(self.pos + 1),
+            Kw::Raise if alone => self.in_handler && !defined,
             Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !(call && defined),
             Kw::Try => same_line && (next.is(Op::Colon) || next.is(Op::LBrace)),
             _ => false,
@@ -983,13 +984,14 @@ impl Parser<'_> {
             if rest && self.at(Op::Star) {
                 let seen = out.iter().any(|p| matches!(p.kind, PatternKind::Rest(_)));
                 out.push(self.rest_pattern(seen)?);
+            } else if !rest && self.ahead(1).is(Op::Eq) && self.tok().word().is_some() {
+                let at = self.pos;
+                let name = Ident { name: self.word_text(at).as_str().into(), span: self.span() };
+                self.pos += 2;
+                let p = self.inner_pattern()?;
+                out.push(Pattern { kind: PatternKind::Named(name, p.into()), span: self.span_from(at) });
             } else {
                 out.push(self.inner_pattern()?);
-            }
-            if self.at(Op::Eq) {
-                self.error(self.span(), "the parts of a pattern have no names", "bagian pola tidak bernama");
-                self.help("write them in order: `case Rect(w, h)`", "tulis menurut urutan: `kasus Rect(w, h)`");
-                return Err(Reported);
             }
             if !self.more(b.0) {
                 break;

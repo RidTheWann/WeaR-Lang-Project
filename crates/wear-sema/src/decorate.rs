@@ -106,6 +106,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "IntEnum",
     "lru_cache",
     "NamedTuple",
+    "namedtuple",
     "override",
     "Protocol",
     "runtime_checkable",
@@ -246,6 +247,58 @@ pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span:
     })
 }
 
+/// The type of a field that is written `Any`: its uses tell.
+const OPEN: &str = "__Any";
+
+pub fn is_any(t: &TypeExpr) -> bool {
+    matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == OPEN)
+}
+
+/// `namedtuple("Point", ["x", "y"])`, `namedtuple("Point", "x y", defaults=[0])`
+fn tuple_class(n: &Ident, args: &[Arg]) -> Option<ClassDef> {
+    let text = |e: &Expr| match &e.kind {
+        ExprKind::Str(s) => Some(s.to_string()),
+        _ => None,
+    };
+    let (mut names, mut defaults) = (None, vec![]);
+    for (i, a) in args.iter().enumerate() {
+        match (i, a.name.as_ref().map(|n| &*n.name)) {
+            (0, None) => {}
+            (1, None) | (_, Some("field_names")) => {
+                names = match &a.value.kind {
+                    ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().map(text).collect::<Option<Vec<_>>>(),
+                    _ => text(&a.value).map(|s| s.split([' ', ',']).filter(|p| !p.is_empty()).map(str::to_string).collect()),
+                };
+            }
+            (_, Some("defaults")) => {
+                let (ExprKind::List(xs) | ExprKind::Tuple(xs)) = &a.value.kind else { return None };
+                defaults = xs.clone();
+            }
+            _ => return None,
+        }
+    }
+    let names = names.filter(|n| !n.is_empty() && defaults.len() <= n.len())?;
+    let first = names.len() - defaults.len();
+    let at = n.span;
+    let field = |(i, f): (usize, &String)| FieldDef {
+        name: ident(&**f, at),
+        ty: Some(named_type(OPEN, at)),
+        default: i.checked_sub(first).map(|k| defaults[k].clone()),
+    };
+    Some(ClassDef {
+        name: n.clone(),
+        generics: vec![],
+        is_struct: false,
+        base: None,
+        fields: names.iter().enumerate().map(field).collect(),
+        consts: vec![],
+        methods: vec![],
+        decorators: vec![],
+        doc: None,
+        span: at,
+    })
+}
+
 /// `class Point(NamedTuple)` is a frozen `struct` that can also be used like a tuple.
 fn named_tuple(c: &mut ClassDef) {
     let at = c.name.span;
@@ -256,6 +309,10 @@ fn named_tuple(c: &mut ClassDef) {
     c.decorators.push(Decorator { expr: Expr { kind: options, span: at }, span: at });
     let parts = c.fields.iter().map(|f| attr("self", &f.name, at)).collect();
     let all = Expr { kind: ExprKind::Tuple(parts), span: at };
+    let names = c.fields.iter().map(|f| Expr { kind: ExprKind::Str(f.name.name.clone()), span: at }).collect();
+    c.consts.push((ident("_fields", at), None, Expr { kind: ExprKind::Tuple(names), span: at }));
+    let len = Expr { kind: ExprKind::Int(c.fields.len() as u64), span: at };
+    c.methods.push(method("__len__", vec![param("self", None, at)], None, vec![stmt(StmtKind::Return(Some(len)), at)], at));
     c.methods.push(method("__tuple__", vec![param("self", None, at)], None, vec![stmt(StmtKind::Return(Some(all)), at)], at));
 }
 
@@ -373,9 +430,9 @@ fn exit_method(f: &mut FuncDef) {
     });
 }
 
-/// `Callable`, `Any`: says nothing about the type.
+/// `Callable`, `Any`, `object`: says nothing about the type.
 pub fn is_open(path: &[Ident]) -> bool {
-    matches!(&*path[path.len() - 1].name, "Callable" | "Any")
+    matches!(&*path[path.len() - 1].name, "Callable" | "Any" | "object")
 }
 
 fn open_type(t: &TypeExpr) -> bool {
@@ -520,7 +577,7 @@ fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
 }
 
 /// Calls `f` for the blocks of a statement, not those of functions and classes.
-fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
+pub fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
     match &mut s.kind {
         StmtKind::If { branches, orelse } => {
             branches.iter_mut().for_each(|b| f(&mut b.1));
@@ -540,7 +597,8 @@ fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
     }
 }
 
-/// `x: Any` and `-> Callable` say nothing: like no annotation.
+/// `x: Any` and `-> Callable` say nothing: like no annotation. The same goes for `x: int | str`, because a
+/// function is compiled for every type it is called with.
 pub fn drop_open(block: &mut Block) {
     let own = |s: &Stmt| match &s.kind {
         StmtKind::Class(c) => c.name.name.clone(),
@@ -548,38 +606,95 @@ pub fn drop_open(block: &mut Block) {
         StmtKind::TypeAlias { name, .. } => name.name.clone(),
         _ => "".into(),
     };
-    if !block.iter().any(|s| matches!(&*own(s), "Any" | "Callable")) {
-        drop_in(block);
+    if block.iter().any(|s| matches!(&*own(s), "Any" | "Callable" | "Union" | "object")) {
+        return;
     }
-}
-
-fn drop_in(block: &mut Block) {
-    fn drop(ty: &mut Option<TypeExpr>) {
-        ty.take_if(|t| open_type(t));
-        // `*args: Any`, `list[Any]`, `dict[str, Any]`: the contents are found out as well.
-        if let Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) = ty {
-            let known = matches!(&*path[path.len() - 1].name, "list" | "dict" | "set" | "List" | "Dict" | "Set");
-            if known && args.iter().any(open_type) {
-                args.clear();
+    // `Number = Union[int, float]`
+    let mut names: Vec<Name> = vec![];
+    for s in block.iter() {
+        if let StmtKind::TypeAlias { name, ty, .. } = &s.kind {
+            if reduce(&mut ty.clone(), &names) {
+                names.push(name.name.clone());
             }
         }
     }
-    fn func(f: &mut Rc<FuncDef>) {
+    block.retain(|s| !matches!(&s.kind, StmtKind::TypeAlias { name, ty, .. } if names.contains(&name.name) && open_type(ty)));
+    drop_in(block, &names);
+}
+
+/// A union of types that only code without a declared type can work with. Those of classes get a common base class.
+fn open_union(args: &[TypeExpr]) -> bool {
+    let plain = |t: &TypeExpr| match &t.kind {
+        TypeExprKind::Name { path, .. } => {
+            crate::check::exprs::is_basic_type(&path[0].name) || matches!(&*path[0].name, "List" | "Dict" | "Set" | "Tuple" | "__Tuple" | "Callable" | "Any")
+        }
+        _ => true,
+    };
+    let none = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "none");
+    args.iter().filter(|t| !none(t)).count() > 1 && args.iter().any(|t| !none(t) && plain(t))
+}
+
+/// Takes out what says nothing: `list[Any]` becomes `list`. True when nothing is left of the type.
+fn reduce(t: &mut TypeExpr, open: &[Name]) -> bool {
+    match &mut t.kind {
+        TypeExprKind::Name { path, args } => {
+            let last = &*path[path.len() - 1].name;
+            if last == "Union" {
+                // `Union[int, None]`
+                let none = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "none");
+                let rest: Vec<TypeExpr> = args.iter().filter(|t| !none(t)).cloned().collect();
+                if let [one] = &rest[..] {
+                    *t = if args.len() > 1 { TypeExpr { kind: TypeExprKind::Optional(one.clone().into()), span: t.span } } else { one.clone() };
+                    return reduce(t, open);
+                }
+            }
+            if is_open(path) || open.contains(&path[0].name) || (last == "Union" && open_union(args)) {
+                return true;
+            }
+            let any = args.iter_mut().fold(false, |any, a| reduce(a, open) || any);
+            if any && matches!(last, "list" | "dict" | "set" | "List" | "Dict" | "Set") {
+                args.clear();
+                return false;
+            }
+            any
+        }
+        TypeExprKind::Optional(t) | TypeExprKind::Weak(t) => reduce(t, open),
+        TypeExprKind::Tuple(ts) => ts.iter_mut().fold(false, |any, a| reduce(a, open) || any),
+        TypeExprKind::Func { params, ret } => {
+            let any = params.iter_mut().fold(false, |any, a| reduce(a, open) || any);
+            ret.as_mut().is_some_and(|r| reduce(r, open)) || any
+        }
+    }
+}
+
+fn drop_in(block: &mut Block, open: &[Name]) {
+    let drop = |ty: &mut Option<TypeExpr>| {
+        ty.take_if(|t| reduce(t, open));
+    };
+    let func = |f: &mut Rc<FuncDef>| {
         let f = Rc::make_mut(f);
         f.params.iter_mut().for_each(|p| drop(&mut p.ty));
         drop(&mut f.ret);
-        drop_in(&mut f.body);
-    }
+        drop_in(&mut f.body, open);
+    };
     for s in block {
         match &mut s.kind {
             StmtKind::Func(f) => func(f),
-            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(func),
+            StmtKind::Class(c) => {
+                let c = Rc::make_mut(c);
+                c.methods.iter_mut().for_each(func);
+                for t in c.fields.iter_mut().filter_map(|f| f.ty.as_mut()) {
+                    if reduce(t, open) {
+                        *t = named_type(OPEN, t.span);
+                    }
+                }
+            }
             StmtKind::Enum(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
             StmtKind::Extend(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
             StmtKind::Decl { ty, value: Some(_), .. } => drop(ty),
             _ => {}
         }
-        blocks_mut(s, &mut drop_in);
+        blocks_mut(s, &mut |b| drop_in(b, open));
     }
 }
 
@@ -615,6 +730,22 @@ impl Pass<'_> {
             self.scopes.push(own.collect());
         }
         for mut s in std::mem::take(b) {
+            if let StmtKind::Assign { targets, value: Expr { kind: ExprKind::Call { callee, args }, .. } } = &s.kind {
+                if let ([Expr { kind: ExprKind::Name(n), span }], Some("namedtuple")) = (&targets[..], self.library_name(callee).as_deref()) {
+                    match tuple_class(&ident(n.clone(), *span), args) {
+                        Some(mut c) => {
+                            named_tuple(&mut c);
+                            s.kind = StmtKind::Class(Rc::new(c));
+                        }
+                        None => self.error(
+                            s.span,
+                            "the names of the fields must be written here as texts",
+                            "nama field harus ditulis di sini sebagai teks",
+                            ("for example `Point = namedtuple(\"Point\", [\"x\", \"y\"])`", "misalnya `Titik = namedtuple(\"Titik\", [\"x\", \"y\"])`"),
+                        ),
+                    }
+                }
+            }
             // Blocks of `x => { ... }`.
             exprs_mut(&mut s, &mut |e| self.expr(e));
             blocks_mut(&mut s, &mut |b| self.block(b, false));
@@ -681,16 +812,17 @@ impl Pass<'_> {
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
             self.block(Rc::make_mut(b), false);
         }
-        if let ExprKind::Call { callee, .. } = &mut e.kind {
+        if let ExprKind::Call { callee, args } = &mut e.kind {
             // `replace(x, a=1)` from `dataclasses` needs the fields of the type.
-            let std = match &callee.kind {
-                ExprKind::Name(n) => match self.own.get(n) {
-                    Some(What::Std(real)) => Some(real.clone()),
-                    _ => None,
-                },
-                ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "dataclasses") => Some(name.name.clone()),
-                _ => None,
-            };
+            let std = self.library_name(callee);
+            if let ExprKind::Attr { obj, name: m, .. } = &callee.kind {
+                // `p._replace(x=1)` of a `NamedTuple`
+                if let "_replace" | "_asdict" = &*m.name {
+                    let me = Arg { name: None, value: (**obj).clone() };
+                    **callee = name(&format!("_{}", m.name), m.span);
+                    args.insert(0, me);
+                }
+            }
             match std.as_deref() {
                 Some("replace") => callee.kind = ExprKind::Name("__replace".into()),
                 Some("asdict") => callee.kind = ExprKind::Name("__asdict".into()),
@@ -698,6 +830,20 @@ impl Pass<'_> {
             }
         }
         parts_mut(e, &mut |x| self.expr(x));
+    }
+
+    /// The name in Python's library of `field`, `dataclasses.field`.
+    fn library_name(&self, e: &Expr) -> Option<Name> {
+        match &e.kind {
+            ExprKind::Name(n) => match self.own.get(n) {
+                Some(What::Std(real)) => Some(real.clone()),
+                _ => None,
+            },
+            ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(n) if matches!(&**n, "dataclasses" | "collections")) => {
+                Some(name.name.clone())
+            }
+            _ => None,
+        }
     }
 
     fn methods(&mut self, methods: &mut Vec<Rc<FuncDef>>, info: &ClassInfo, more: &mut Block) {
@@ -1665,7 +1811,7 @@ impl Pass<'_> {
             if matches!(&ty.kind, TypeExprKind::Name { path, .. } if &*path[path.len() - 1].name == "ClassVar") {
                 continue;
             }
-            let mut field = DataField { name: f.name.clone(), ty: Some(ty), default: None, repr: true, compare: true, init: true };
+            let mut field = DataField { name: f.name.clone(), ty: Some(ty).filter(|t| !is_any(t)), default: None, repr: true, compare: true, init: true };
             if let Some(e) = f.default.take() {
                 f.default = self.field_call(e, &mut field);
             }
