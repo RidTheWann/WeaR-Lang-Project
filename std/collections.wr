@@ -425,7 +425,7 @@ class OrderedDict[K, V]:
     def keys(self) -> list[K]: return self.items_.keys()
     def values(self) -> list[V]: return self.items_.values()
     def items(self) -> list[(K, V)]: return self.items_.items()
-    def __repr__(self) -> str: return "OrderedDict(" + repr(self.items_) + ")"
+    def __repr__(self) -> str: return "OrderedDict(" + repr(self.items_) + ")" if len(self.items_) > 0 else "OrderedDict()"
 
 # The names of Python's collections module.
 alias deque = Deque
