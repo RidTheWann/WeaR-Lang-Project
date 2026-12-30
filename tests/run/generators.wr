@@ -1,0 +1,101 @@
+# Generators where Python programs use them; Python prints the same
+from functools import reduce
+
+def count_to(n):
+    for i in range(1, n + 1):
+        yield i
+
+def words():
+    yield "b"
+    yield "a"
+    yield "c"
+
+def pairs():
+    yield ("x", 1)
+    yield ("y", 2)
+
+print(sum(count_to(4)), max(count_to(4)), min(count_to(4)))
+print(int(any(x > 3 for x in count_to(4))))
+print(sorted(words()), sorted(count_to(4), reverse=True))
+print(list(count_to(3)), sorted(set(count_to(3))), dict(pairs()))
+for i, w in enumerate(words()):
+    print(i, w)
+for a, b in zip(count_to(9), words()):
+    print(a, b)
+print([x for x in map(lambda x: x * 2, count_to(3))])
+print([x for x in filter(lambda x: x % 2 == 1, count_to(5))])
+print("-".join(words()))
+print(",".join(w.upper() for w in words()))
+print(reduce(lambda a, b: a * b, count_to(5)))
+print(reduce(lambda a, b: a + b, count_to(5), 100))
+print([y for x in count_to(3) for y in count_to(x)])
+print({x: x * x for x in count_to(3)})
+print(int(3 in count_to(4)), int(9 in count_to(4)))
+xs = [0]
+xs.extend(count_to(3))
+xs.extend([7])
+print(xs)
+xs += count_to(2)
+print(xs)
+print(len(list(count_to(10))))
+print(list(reversed(list(count_to(3)))))
+gens = [count_to(2), count_to(3)]
+for g in gens:
+    print(next(g))
+for g in gens:
+    print(list(g))
+class Box:
+    def __init__(self, g):
+        self.g = g
+    def pull(self):
+        return next(self.g, -1)
+b = Box(count_to(2))
+print(b.pull(), b.pull(), b.pull(), b.pull())
+def chained(a, b):
+    yield from a
+    yield from b
+print(list(chained(count_to(2), [9, 8])))
+print(list(chained("ab", words())))
+a, b2, c = count_to(3)
+print(a, b2, c)
+print(sum(x * x for x in count_to(3)))
+s = {1, 2}
+s.update(count_to(4))
+print(sorted(s), sorted({1}.union(count_to(2))))
+def perms(xs):
+    if len(xs) <= 1:
+        yield xs
+    else:
+        for i in range(len(xs)):
+            rest = xs[:i] + xs[i+1:]
+            for p in perms(rest):
+                yield [xs[i]] + p
+for p in perms([1, 2, 3]): print(p)
+def primes():
+    found: list[int] = []
+    n = 2
+    while True:
+        for p in found:
+            if n % p == 0:
+                break
+        ok = all(n % p != 0 for p in found)
+        if ok:
+            found.append(n)
+            yield n
+        n += 1
+for p in primes():
+    if p > 30:
+        break
+    print(p, end=" ")
+print()
+it = iter([1, 2, 3])
+print(next(it))
+for x in it:
+    print("rest", x)
+print(next(it, 0))
+its = iter("ab")
+print(next(its), next(its), next(its, "?"))
+it2 = iter({"k": 1})
+print(next(it2))
+it3 = iter(range(5, 8))
+print(list(it3))

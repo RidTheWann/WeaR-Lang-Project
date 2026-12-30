@@ -40,6 +40,11 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `next` works on it: a generator or an object with `__next__`.
+    pub fn is_iterator(&mut self, t: Ty) -> bool {
+        self.t.has_error(t) || self.find_method(t, "__next__", Some(0)).is_some()
+    }
+
     /// Return type of a function with `yield`.
     pub fn generator_ret(&mut self, def: &FuncDef, module: ModId, generics: &[(Name, Ty)]) -> Ty {
         let Some(te) = &def.ret else { return self.open_iter(&def.body) };
@@ -238,7 +243,7 @@ impl<'a> Checker<'a> {
             Some(o) => d.is_std && !matches!(self.t.kind_ref(o), TyK::Nom(..)),
             None => {
                 d.module == crate::modules::PRELUDE
-                    && matches!(&**d.name(), "sum" | "min" | "max" | "sorted" | "reversed" | "list" | "set" | "dict")
+                    && matches!(&**d.name(), "sorted" | "reversed")
             }
         }
     }

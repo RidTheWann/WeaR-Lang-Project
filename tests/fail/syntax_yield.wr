@@ -1,0 +1,7 @@
+def a():
+    x = yield 1  # error: `yield` is a statement here, it has no value
+    print(x)
+def b(): print((yield 2))  # error: `yield` is a statement here, it has no value
+yield 3  # error: `yield` outside a function
+class C:
+    items = [1]

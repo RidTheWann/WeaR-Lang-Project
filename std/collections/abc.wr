@@ -1,0 +1,5 @@
+# Names for type annotations in Python programs, see the module `typing`.
+
+type Iterator[T] = iter[T]
+type Iterable[T] = iter[T]
+type Generator[T, S, R] = iter[T]

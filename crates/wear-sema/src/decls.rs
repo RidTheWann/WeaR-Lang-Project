@@ -234,9 +234,11 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
     };
     for m in 0..l.mods.len() {
         c.module(ModId(m as u32));
+        if m == PRELUDE.0 as usize {
+            let class = |name: &str| c.d.scopes[m].get(name).and_then(|e| e.ty);
+            (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
+        }
     }
-    let class = |name: &str| c.d.scopes[PRELUDE.0 as usize].get(name).and_then(|e| e.ty);
-    (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
     c.d
 }
 
@@ -672,6 +674,10 @@ impl<'a> Collector<'a, '_> {
                 Some(b) if self.d.types[b.0 as usize].kind != TypeKind::Class => Some((
                     format!("`{name}` is not a class; only classes can be inherited from"),
                     format!("`{name}` bukan kelas; hanya kelas yang bisa diwarisi"),
+                )),
+                Some(b) if Some(b) == self.d.iter_class => Some((
+                    format!("a class cannot inherit from `{name}`; write a generator or a method `__next__`"),
+                    format!("kelas tidak bisa mewarisi `{name}`; tulis generator atau metode `__next__`"),
                 )),
                 Some(_) if self.d.types[i].kind != TypeKind::Class => Some((
                     "a struct cannot inherit; use a class".to_string(),

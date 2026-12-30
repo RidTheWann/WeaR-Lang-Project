@@ -388,6 +388,13 @@ impl<'a> Checker<'a> {
     ) -> TExpr {
         let f = self.pick(fs, Some(args.len()));
         let decl = self.d.func(f);
+        // `list(x for x in xs)` is a list comprehension.
+        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "list" {
+            if let [CallArg { name: None, value: Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) }] = &args[..] {
+                let want = want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }));
+                return self.list_comp(elt, clauses, want, *span);
+            }
+        }
         // `max(a, b, c)` is `max(max(a, b), c)`.
         if decl.is_std && owner.is_none() && matches!(&**decl.name(), "min" | "max") {
             let named = args.iter().filter(|a| a.name.is_some()).cloned().collect::<Vec<_>>();
@@ -703,6 +710,14 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         };
         let is_std = self.d.func(f).is_std;
+        if is_std && owner.is_none() && &**self.d.func(f).name() == "next" && !self.is_iterator(b.params[0]) {
+            let shown = self.show(b.params[0]);
+            self.diag(
+                Diag::error(span, format!("`{shown}` is not an iterator"), format!("`{shown}` bukan iterator"))
+                    .help("make one and keep it: `it = iter(xs)`, then `next(it)`", "buat dulu dan simpan: `it = iter(xs)`, lalu `next(it)`"),
+            );
+            return TExpr::error(span);
+        }
         let mut class = None;
         if let (Some(o), Some(r)) = (owner, recv) {
             let mut r = r;

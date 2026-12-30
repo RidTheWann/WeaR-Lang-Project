@@ -25,6 +25,7 @@
 //! ```
 
 use crate::finish::natural;
+use crate::gen_use::{self, Consumer, Renumber};
 use crate::lower::{ex, st};
 use crate::walk::{walk_expr, walk_stmt, Visit};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -39,13 +40,57 @@ const BOOL: TypeId = TypeTable::BOOL;
 /// runs and after its end it is -1; `-1 - n` asks the function to leave from `yield` n on.
 const STATE: u32 = 0;
 
+/// What the other passes and functions need to know about a generator function.
+struct Info {
+    class: TypeId,
+    step: FuncId,
+    /// Lets the function leave from where it stopped, if it has `finally` blocks to run.
+    close: Option<FuncId>,
+    /// For generators that never leave the function that creates them.
+    value: Option<Value>,
+}
+
+/// The state as a struct instead of an object.
+struct Value {
+    id: StructId,
+    ty: TypeId,
+    step: FuncId,
+    close: Option<FuncId>,
+    /// What the fields are at the start.
+    start: Vec<Start>,
+}
+
+#[derive(Clone)]
+enum Start {
+    /// The parameter with this number.
+    Input(usize),
+    Value(Expr),
+}
+
+struct Expand<'p> {
+    p: &'p mut Program,
+    slots: HashMap<ClassId, SlotId>,
+    infos: HashMap<FuncId, Info>,
+    /// Functions that are taken apart already, or just now.
+    begun: HashSet<FuncId>,
+    /// Per function: variables with generators that stay there.
+    uses: Vec<Vec<Consumer>>,
+    /// Some function uses this generator in that way.
+    local: HashSet<FuncId>,
+}
+
 /// Takes all generator functions of the program apart. `steppers` are the functions that lowering
 /// calls for the next element, one for every `iter[T]`; they become virtual methods.
-pub fn expand(p: &mut Program, generators: Vec<FuncId>, steppers: Vec<(ClassId, FuncId)>, defaults: &mut Vec<FuncId>) {
+pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(ClassId, FuncId)>, defaults: &mut Vec<FuncId>) {
     if steppers.is_empty() && generators.is_empty() {
         return;
     }
+    let steps: HashSet<FuncId> = steppers.iter().map(|s| s.1).collect();
     cells(p, &generators);
+    gen_use::lift(p, &generators);
+    gen_use::forward(p, &generators);
+    gen_use::specialise(p, &mut generators, &steps);
+
     let mut slots: HashMap<ClassId, SlotId> = HashMap::new();
     let mut calls: HashMap<FuncId, SlotId> = HashMap::new();
     for (class, f) in steppers {
@@ -57,15 +102,60 @@ pub fn expand(p: &mut Program, generators: Vec<FuncId>, steppers: Vec<(ClassId, 
         slots.insert(class, slot);
         calls.insert(f, slot);
     }
-    for f in generators {
-        generator(p, f, &slots);
+
+    let all: HashSet<FuncId> = generators.iter().copied().collect();
+    let mut uses: Vec<Vec<Consumer>> = p.funcs.iter_mut().map(|f| gen_use::consumers(f, &all, &steps)).collect();
+    // Generators that have something to do when they are left half way.
+    let mut guarded: HashSet<FuncId> = HashSet::new();
+    loop {
+        let before = guarded.len();
+        for g in &generators {
+            let i = g.0 as usize;
+            let vars = uses[i].iter().filter(|c| guarded.contains(&c.gen)).map(|c| c.var).collect();
+            if guarded_yields(&p.funcs[i].body, false, &vars) {
+                guarded.insert(*g);
+            }
+        }
+        if guarded.len() == before {
+            break;
+        }
     }
-    let mut bodies: Vec<Block> = p.funcs.iter_mut().map(|f| std::mem::take(&mut f.body)).collect();
-    let mut v = Virtual { calls };
-    bodies.iter_mut().for_each(|b| v.block(b));
-    for (f, b) in p.funcs.iter_mut().zip(bodies) {
-        f.body = b;
+    for found in &mut uses {
+        // The statements behind it go into a `try`.
+        found.retain(|c| !(c.in_expr && guarded.contains(&c.gen)));
     }
+    let local = uses.iter().flatten().map(|c| c.gen).collect();
+    let mut x = Expand { p, slots, infos: HashMap::new(), begun: HashSet::new(), uses, local };
+    for g in &generators {
+        x.declare(*g, guarded.contains(g));
+    }
+    for g in &generators {
+        x.generator(*g);
+    }
+    for f in (0..x.uses.len() as u32).map(FuncId).filter(|f| !all.contains(f)) {
+        x.consume(f);
+    }
+    gen_use::all_bodies(p, &mut Virtual { calls });
+}
+
+/// Some `yield` of the block can be left with a `finally` block to run. `risky` are variables with
+/// generators for which that is so as well.
+fn guarded_yields(b: &Block, mut inside: bool, risky: &HashSet<LocalId>) -> bool {
+    b.iter().any(|s| match &s.kind {
+        StmtKind::Return(Some(_)) => inside,
+        StmtKind::Let(l, _) => {
+            inside |= risky.contains(l);
+            false
+        }
+        StmtKind::If(_, a, b) => guarded_yields(a, inside, risky) || guarded_yields(b, inside, risky),
+        StmtKind::Loop { body, .. } | StmtKind::ForRange { body, .. } => guarded_yields(body, inside, risky),
+        StmtKind::Block(b) => guarded_yields(b, inside, risky),
+        StmtKind::Try { body, catches, finally } => {
+            let inside = inside || finally.is_some();
+            guarded_yields(body, inside, risky) || catches.iter().any(|c| guarded_yields(&c.body, inside, risky))
+        }
+        _ => false,
+    })
 }
 
 struct Virtual {
@@ -633,198 +723,386 @@ fn assigns(b: &mut Block, var: LocalId) -> bool {
     v.1
 }
 
-/// Writes a function as a class with a step function.
-fn generator(p: &mut Program, f: FuncId, slots: &HashMap<ClassId, SlotId>) {
-    let g = &mut p.funcs[f.0 as usize];
-    let (name, span, iter_ty) = (g.name.clone(), g.span, g.ret);
-    let (params, captures) = (g.params.clone(), g.captures.clone());
-    let mut body = std::mem::take(&mut g.body);
-    let mut locals = g.locals.clone();
-    let Type::Class(base) = *p.types.get(iter_ty) else { return };
-    let inputs: Vec<LocalId> = params.iter().chain(&captures).copied().collect();
+impl Expand<'_> {
+    /// Reserves the class and the functions of a generator, so that others can refer to them.
+    fn declare(&mut self, f: FuncId, guarded: bool) {
+        let p = &mut *self.p;
+        let g = &p.funcs[f.0 as usize];
+        let (name, span) = (g.name.clone(), g.span);
+        let Type::Class(base) = *p.types.get(g.ret) else { return };
+        // Without a slot nobody ever asks for an element.
+        let Some(slot) = self.slots.get(&base).copied() else { return };
+        let id = ClassId(p.classes.len() as u32);
+        let class = p.types.intern(Type::Class(id));
+        let vtable = vec![None; p.slots.len()];
+        let fields = p.classes[base.0 as usize].fields.clone();
+        p.classes.push(Class { name: format!("generator {name}"), symbol: String::new(), base: Some(base), fields, vtable, del: None });
+        let ret = p.slots[slot.0 as usize].ret;
+        let step = stepper(p, &name, class, ret, false, span);
+        p.classes[id.0 as usize].vtable[slot.0 as usize] = Some(step);
+        let close = guarded.then(|| closer(p, step, class, ret, false, &name, span));
+        p.classes[id.0 as usize].del = close;
+        self.infos.insert(f, Info { class, step, close, value: None });
+    }
 
-    // The closure itself, for local functions that call themselves.
-    let me = {
-        let mut m = OwnClosure { to: LocalId(locals.len() as u32), ty: None };
-        m.block(&mut body);
-        m.ty.map(|ty| {
-            locals.push(Local { name: "this function".into(), ty, boxed: false, mutated: false });
-            m.to
-        })
-    };
-    counting_loops(&mut body, &mut locals);
-
-    let n = locals.len();
-    let mut live = Live { across: Set::new(n), loops: vec![], after_error: Set::new(n) };
-    let start = live.block(&body, Set::new(n));
-    let mut keep = live.across;
-    // Whatever exists before the first element is asked for has to be kept until then.
-    inputs.iter().chain(&me).filter(|l| start.has(**l)).for_each(|l| keep.add(*l));
-    let mut watched = HashSet::new();
-    for (i, l) in locals.iter().enumerate() {
-        if has_del(p, l.ty, &mut HashSet::new()) {
-            watched.insert(LocalId(i as u32));
+    /// Calls the step functions of generators that stay in the function directly.
+    fn consume(&mut self, f: FuncId) {
+        let found = std::mem::take(&mut self.uses[f.0 as usize]);
+        let mut vars: HashMap<LocalId, Use> = HashMap::new();
+        for c in found {
+            let Some(info) = self.infos.get(&c.gen) else { continue };
+            // Objects with `__del__` inside have to go at the end of the loop, not of the function.
+            let keeps = |v: &Value| self.begun.contains(&f) && has_del(self.p, v.ty, &mut HashSet::new());
+            let u = match info.value.as_ref().filter(|v| !keeps(v)) {
+                Some(v) => Use { ty: v.ty, step: v.step, close: v.close, start: Some((v.id, v.start.clone())) },
+                None => Use { ty: info.class, step: info.step, close: info.close, start: None },
+            };
+            self.p.funcs[f.0 as usize].locals[c.var.0 as usize].ty = u.ty;
+            vars.insert(c.var, u);
         }
-    }
-    if !watched.is_empty() {
-        in_scope(&body, &watched, &mut vec![], &mut keep);
-    }
-
-    // The class. Its fields start with those of `iter[T]`.
-    let class = ClassId(p.classes.len() as u32);
-    let mut fields = p.classes[base.0 as usize].fields.clone();
-    let mut kept: HashMap<LocalId, Kept> = HashMap::new();
-    let mut optional: HashMap<TypeId, TypeId> = HashMap::new();
-    for (i, l) in locals.iter().enumerate() {
-        let id = LocalId(i as u32);
-        if !keep.has(id) {
-            continue;
+        if vars.is_empty() {
+            return;
         }
-        let input = inputs.contains(&id) || me == Some(id);
-        let direct = input
-            || cheap_zero(p, l.ty, span).is_some()
-            || matches!(p.types.get(l.ty), Type::Struct(_) | Type::Optional(_) | Type::Tuple(_));
-        let ty = if direct { l.ty } else { p.types.intern(Type::Optional(l.ty)) };
-        if !direct {
-            optional.insert(l.ty, ty);
+        let g = &mut self.p.funcs[f.0 as usize];
+        let mut body = std::mem::take(&mut g.body);
+        Consume { vars, locals: &mut g.locals }.block(&mut body);
+        g.body = body;
+    }
+
+    /// Writes a function as a class with a step function.
+    fn generator(&mut self, f: FuncId) {
+        if !self.begun.insert(f) {
+            return;
         }
-        kept.insert(id, Kept { field: fields.len() as u32, wrapped: !direct });
-        fields.push(Field { name: l.name.clone(), ty });
-    }
-    watched.retain(|l| kept.get(l).is_some_and(|k| k.wrapped));
-    let vtable = vec![None; p.slots.len()];
-    p.classes.push(Class { name: format!("generator {name}"), symbol: String::new(), base: Some(base), fields, vtable, del: None });
-    let this_ty = p.types.intern(Type::Class(class));
-
-    // The function creates an object of it. Its own variables are the parameters, the captured
-    // ones and the object.
-    let mut own: Vec<Local> = inputs.iter().map(|l| locals[l.0 as usize].clone()).collect();
-    let place = |l: LocalId| inputs.iter().position(|x| *x == l).map(|i| LocalId(i as u32));
-    let this = local(LocalId(own.len() as u32), this_ty, span);
-    own.push(Local { name: "g".into(), ty: this_ty, boxed: false, mutated: false });
-    let field = |i: u32, ty: TypeId| ex(ExprKind::Field(Box::new(this.clone()), i), ty, span);
-    let mut make = vec![
-        st(StmtKind::Let(LocalId(own.len() as u32 - 1), Some(ex(ExprKind::New(class), this_ty, span))), span),
-        st(StmtKind::Assign(field(STATE, INT), int(0, span)), span),
-    ];
-    for l in inputs.iter().chain(&me) {
-        if let Some(k) = kept.get(l) {
-            let ty = locals[l.0 as usize].ty;
-            let value = place(*l).map_or(ExprKind::CurrentClosure, ExprKind::Local);
-            make.push(st(StmtKind::Assign(field(k.field, ty), ex(value, ty, span)), span));
+        // Those it runs through come first, so that their state can be a part of its own.
+        for c in self.uses[f.0 as usize].clone() {
+            self.generator(c.gen);
         }
+        self.consume(f);
+        self.split(f);
     }
-    make.push(st(StmtKind::Return(Some(ex(ExprKind::Upcast(Box::new(this.clone())), iter_ty, span))), span));
-    let g = &mut p.funcs[f.0 as usize];
-    g.captures = g.captures.iter().filter_map(|l| place(*l)).collect();
-    (g.body, g.locals) = (make, own);
 
-    let Some(slot) = slots.get(&base).copied() else {
-        // Nobody ever asks for an element.
-        return;
-    };
-    let step = p.slots[slot.0 as usize].ret;
+    fn split(&mut self, f: FuncId) {
+        let p = &mut *self.p;
+        let g = &mut p.funcs[f.0 as usize];
+        let (name, span, iter_ty) = (g.name.clone(), g.span, g.ret);
+        let inputs: Vec<LocalId> = g.params.iter().chain(&g.captures).copied().collect();
+        let mut body = std::mem::take(&mut g.body);
+        let mut locals = g.locals.clone();
+        let Type::Class(base) = *p.types.get(iter_ty) else { return };
 
-    // The step function.
-    let mut new = |name: &str, ty: TypeId| {
-        locals.push(Local { name: name.into(), ty, boxed: false, mutated: false });
-        LocalId(locals.len() as u32 - 1)
-    };
-    let this = new("self", this_ty);
-    let at = new("at", INT);
-    let closing = new("closing", BOOL);
-    let pausing = new("pausing", BOOL);
-    let mut g = Gen {
-        p,
-        locals,
-        kept,
-        watched,
-        step,
-        this,
-        this_ty,
-        at,
-        closing,
-        pausing,
-        next: 1,
-        guarded: false,
-        protected: vec![],
-    };
-    let mut inside = g.block(body, &mut true);
-    let Gen { locals, kept, protected, .. } = g;
+        // The closure itself, for local functions that call themselves.
+        let me = {
+            let mut m = OwnClosure { to: LocalId(locals.len() as u32), ty: None };
+            m.block(&mut body);
+            m.ty.map(|ty| {
+                locals.push(Local { name: "this function".into(), ty, boxed: false, mutated: false });
+                m.to
+            })
+        };
+        counting_loops(&mut body, &mut locals);
 
-    let state = ex(ExprKind::Field(Box::new(local(this, this_ty, span)), STATE), INT, span);
-    let here = || local(at, INT, span);
-    let end = || st(StmtKind::Return(Some(ex(ExprKind::None, step, span))), span);
-    let mut out = vec![st(StmtKind::Let(at, Some(state.clone())), span), st(StmtKind::Assign(state, int(-1, span)), span)];
-    // Parameters whose value is never used are ordinary variables here.
-    let mut used = Mentions::default();
-    used.block(&mut inside);
-    for l in inputs.iter().filter(|l| used.0.contains(l) && !kept.contains_key(l)) {
-        out.push(st(StmtKind::Let(*l, None), span));
-    }
-    let finished = if protected.is_empty() {
-        // Leaving at a `yield` runs nothing.
-        vec![end()]
-    } else {
-        out.push(st(StmtKind::Let(closing, Some(ex(ExprKind::Bool(false), BOOL, span))), span));
-        out.push(st(StmtKind::Let(pausing, Some(ex(ExprKind::Bool(false), BOOL, span))), span));
-        let real = ex(ExprKind::Binary(BinOp::Sub, Box::new(int(-1, span)), Box::new(here())), INT, span);
-        // The numbers in question, as ranges.
-        let mut inside: Option<Expr> = None;
-        let mut ranges: Vec<(u32, u32)> = vec![];
-        for k in &protected {
-            match ranges.last_mut() {
-                Some(r) if r.1 + 1 == *k => r.1 = *k,
-                _ => ranges.push((*k, *k)),
+        let n = locals.len();
+        let mut live = Live { across: Set::new(n), loops: vec![], after_error: Set::new(n) };
+        let start = live.block(&body, Set::new(n));
+        let mut keep = live.across;
+        // Whatever exists before the first element is asked for has to be kept until then.
+        inputs.iter().chain(&me).filter(|l| start.has(**l)).for_each(|l| keep.add(*l));
+        let mut watched = HashSet::new();
+        for (i, l) in locals.iter().enumerate() {
+            if has_del(p, l.ty, &mut HashSet::new()) {
+                watched.insert(LocalId(i as u32));
             }
         }
-        for (a, b) in ranges {
-            let r = and(cmp(BinOp::Ge, here(), int(a.into(), span)), cmp(BinOp::Le, here(), int(b.into(), span)));
-            inside = Some(match inside {
-                Some(x) => or(x, r),
-                None => r,
-            });
+        if !watched.is_empty() {
+            in_scope(&body, &watched, &mut vec![], &mut keep);
         }
-        vec![
-            st(StmtKind::Assign(here(), real), span),
-            when(not(inside.unwrap_or(ex(ExprKind::Bool(false), BOOL, span))), vec![end()], span),
-            st(StmtKind::Assign(local(closing, BOOL, span), ex(ExprKind::Bool(true), BOOL, span)), span),
-        ]
-    };
-    out.push(when(cmp(BinOp::Lt, here(), int(0, span)), finished, span));
-    out.append(&mut inside);
-    out.push(end());
-    let mut names = Fields { kept: &kept, locals, this, this_ty, step, optional };
-    names.block(&mut out);
-    let mut locals = names.locals;
-    // The parameter comes first.
-    let me_local = locals.remove(this.0 as usize);
-    locals.insert(0, me_local);
-    Renumber { this }.block(&mut out);
-    let id = FuncId(p.funcs.len() as u32);
+
+        // The fields. The first ones are those of `iter[T]`.
+        let mut fields = p.classes[base.0 as usize].fields.clone();
+        let mut first = vec![Start::Value(int(0, span))];
+        let mut kept: HashMap<LocalId, Kept> = HashMap::new();
+        let mut optional: HashMap<TypeId, TypeId> = HashMap::new();
+        for (i, l) in locals.iter().enumerate() {
+            let id = LocalId(i as u32);
+            if !keep.has(id) {
+                continue;
+            }
+            let input = inputs.iter().position(|l| *l == id);
+            let zero = cheap_zero(p, l.ty, span);
+            let direct = input.is_some()
+                || me == Some(id)
+                || zero.is_some()
+                || matches!(p.types.get(l.ty), Type::Struct(_) | Type::Optional(_) | Type::Tuple(_));
+            let ty = if direct { l.ty } else { p.types.intern(Type::Optional(l.ty)) };
+            if !direct {
+                optional.insert(l.ty, ty);
+            }
+            let none = || (!direct).then(|| ex(ExprKind::None, ty, span));
+            first.extend(input.map(Start::Input).or_else(|| zero.or_else(none).map(Start::Value)));
+            kept.insert(id, Kept { field: fields.len() as u32, wrapped: !direct });
+            fields.push(Field { name: l.name.clone(), ty });
+        }
+        watched.retain(|l| kept.get(l).is_some_and(|k| k.wrapped));
+
+        // The function creates an object. Its own variables are the parameters, the captured ones
+        // and the object.
+        let Some(info) = self.infos.get(&f) else {
+            // Nobody ever asks for an element.
+            let made = ex(ExprKind::New(base), iter_ty, span);
+            p.funcs[f.0 as usize].body = vec![st(StmtKind::Return(Some(made)), span)];
+            return;
+        };
+        let (class, step_fn) = (info.class, info.step);
+        let id = class_of(p, class);
+        p.classes[id.0 as usize].fields = fields.clone();
+        let mut own: Vec<Local> = inputs.iter().map(|l| locals[l.0 as usize].clone()).collect();
+        let place = |l: LocalId| inputs.iter().position(|x| *x == l).map(|i| LocalId(i as u32));
+        let object = LocalId(own.len() as u32);
+        let this = local(object, class, span);
+        own.push(Local { name: "g".into(), ty: class, boxed: false, mutated: false });
+        let field = |i: u32, ty: TypeId| ex(ExprKind::Field(Box::new(this.clone()), i), ty, span);
+        let mut make = vec![
+            st(StmtKind::Let(object, Some(ex(ExprKind::New(id), class, span))), span),
+            st(StmtKind::Assign(field(STATE, INT), int(0, span)), span),
+        ];
+        for l in inputs.iter().chain(&me) {
+            if let Some(k) = kept.get(l) {
+                let ty = locals[l.0 as usize].ty;
+                let value = place(*l).map_or(ExprKind::CurrentClosure, ExprKind::Local);
+                make.push(st(StmtKind::Assign(field(k.field, ty), ex(value, ty, span)), span));
+            }
+        }
+        make.push(st(StmtKind::Return(Some(ex(ExprKind::Upcast(Box::new(this.clone())), iter_ty, span))), span));
+        let g = &mut p.funcs[f.0 as usize];
+        g.captures = g.captures.iter().filter_map(|l| place(*l)).collect();
+        (g.body, g.locals) = (make, own);
+
+        // The step function.
+        let step = p.funcs[step_fn.0 as usize].ret;
+        let mut new = |name: &str, ty: TypeId| {
+            locals.push(Local { name: name.into(), ty, boxed: false, mutated: false });
+            LocalId(locals.len() as u32 - 1)
+        };
+        let this = new("self", class);
+        let at = new("at", INT);
+        let closing = new("closing", BOOL);
+        let pausing = new("pausing", BOOL);
+        let mut g = Gen {
+            p,
+            locals,
+            kept,
+            watched,
+            step,
+            this,
+            this_ty: class,
+            at,
+            closing,
+            pausing,
+            next: 1,
+            guarded: false,
+            protected: vec![],
+        };
+        let mut inside = g.block(body, &mut true);
+        let Gen { locals, kept, protected, .. } = g;
+
+        let state = ex(ExprKind::Field(Box::new(local(this, class, span)), STATE), INT, span);
+        let here = || local(at, INT, span);
+        let end = || st(StmtKind::Return(Some(ex(ExprKind::None, step, span))), span);
+        let mut out = vec![st(StmtKind::Let(at, Some(state.clone())), span), st(StmtKind::Assign(state, int(-1, span)), span)];
+        // Parameters whose value is never used are ordinary variables here.
+        let mut used = Mentions::default();
+        used.block(&mut inside);
+        for l in inputs.iter().filter(|l| used.0.contains(l) && !kept.contains_key(l)) {
+            out.push(st(StmtKind::Let(*l, None), span));
+        }
+        let finished = if protected.is_empty() {
+            // Leaving at a `yield` runs nothing.
+            vec![end()]
+        } else {
+            out.push(st(StmtKind::Let(closing, Some(ex(ExprKind::Bool(false), BOOL, span))), span));
+            out.push(st(StmtKind::Let(pausing, Some(ex(ExprKind::Bool(false), BOOL, span))), span));
+            let real = ex(ExprKind::Binary(BinOp::Sub, Box::new(int(-1, span)), Box::new(here())), INT, span);
+            // The numbers in question, as ranges.
+            let mut ranges: Vec<(u32, u32)> = vec![];
+            for k in &protected {
+                match ranges.last_mut() {
+                    Some(r) if r.1 + 1 == *k => r.1 = *k,
+                    _ => ranges.push((*k, *k)),
+                }
+            }
+            let within = |(a, b): (u32, u32)| {
+                and(cmp(BinOp::Ge, here(), int(a.into(), span)), cmp(BinOp::Le, here(), int(b.into(), span)))
+            };
+            let inside = ranges.into_iter().map(within).reduce(or).unwrap_or(ex(ExprKind::Bool(false), BOOL, span));
+            vec![
+                st(StmtKind::Assign(here(), real), span),
+                when(not(inside), vec![end()], span),
+                st(StmtKind::Assign(local(closing, BOOL, span), ex(ExprKind::Bool(true), BOOL, span)), span),
+            ]
+        };
+        out.push(when(cmp(BinOp::Lt, here(), int(0, span)), finished, span));
+        out.append(&mut inside);
+        out.push(end());
+        let mut names = Fields { kept: &kept, locals, this, this_ty: class, step, optional };
+        names.block(&mut out);
+        let mut locals = names.locals;
+        // The parameter comes first.
+        let me_local = locals.remove(this.0 as usize);
+        locals.insert(0, me_local);
+        let to = |i: u32| LocalId(if i == this.0 { 0 } else { i + u32::from(i < this.0) });
+        Renumber((0..locals.len() as u32).map(to).collect()).block(&mut out);
+
+        // The same for a state that is no object. All fields need a value at the start for that.
+        let used = self.local.contains(&f) && first.len() == fields.len() && me.is_none();
+        let value = used.then(|| {
+            let id = StructId(p.structs.len() as u32);
+            p.structs.push(Struct { name: format!("generator {name}"), symbol: String::new(), fields });
+            let ty = p.types.intern(Type::Struct(id));
+            let f = stepper(p, &name, ty, step, true, span);
+            let mut body = out.clone();
+            Retype { ty }.block(&mut body);
+            let g = &mut p.funcs[f.0 as usize];
+            (g.body, g.locals) = (body, locals.clone());
+            g.locals[0].ty = ty;
+            let close = (!protected.is_empty()).then(|| closer(p, f, ty, step, true, &name, span));
+            Value { id, ty, step: f, close, start: first }
+        });
+        let g = &mut p.funcs[step_fn.0 as usize];
+        (g.body, g.locals) = (out, locals);
+        if let Some(info) = self.infos.get_mut(&f) {
+            info.value = value;
+        }
+    }
+}
+
+fn class_of(p: &Program, t: TypeId) -> ClassId {
+    match p.types.get(t) {
+        Type::Class(c) => *c,
+        t => unreachable!("{t:?} is no class"),
+    }
+}
+
+/// A step function without its body.
+fn stepper(p: &mut Program, name: &str, this: TypeId, ret: TypeId, inout: bool, span: Span) -> FuncId {
     p.funcs.push(Func {
         name: format!("{name} next"),
         symbol: String::new(),
         params: vec![LocalId(0)],
         captures: vec![],
-        ret: step,
-        locals,
-        body: out,
+        ret,
+        locals: vec![Local { name: "self".into(), ty: this, boxed: false, mutated: false }],
+        body: vec![],
         raises: false,
-        self_inout: false,
+        self_inout: inout,
         is_closure: false,
         export: None,
         span,
     });
-    p.classes[class.0 as usize].vtable[slot.0 as usize] = Some(id);
-    if !protected.is_empty() {
-        let del = closer(p, id, this_ty, step, &name, span);
-        p.classes[class.0 as usize].del = Some(del);
+    FuncId(p.funcs.len() as u32 - 1)
+}
+
+/// The first parameter has another type.
+struct Retype {
+    ty: TypeId,
+}
+
+impl Visit for Retype {
+    fn expr(&mut self, e: &mut Expr) {
+        walk_expr(self, e);
+        if matches!(e.kind, ExprKind::Local(LocalId(0))) {
+            e.ty = self.ty;
+        }
+    }
+}
+
+/// How a function uses the generator in one of its variables.
+struct Use {
+    ty: TypeId,
+    step: FuncId,
+    close: Option<FuncId>,
+    /// The struct and its first values; an object otherwise.
+    start: Option<(StructId, Vec<Start>)>,
+}
+
+struct Consume<'a> {
+    vars: HashMap<LocalId, Use>,
+    locals: &'a mut Vec<Local>,
+}
+
+impl Consume<'_> {
+    /// The value for the variable, made from the call that would create the object.
+    fn create(&mut self, u: LocalId, call: Expr) -> Expr {
+        let (ty, span) = (self.vars[&u].ty, call.span);
+        let Some((id, start)) = self.vars[&u].start.clone() else {
+            return ex(ExprKind::Downcast(Box::new(call)), ty, span);
+        };
+        let ExprKind::Call(_, args) = call.kind else { unreachable!("a generator is created by a call") };
+        let mut ss = vec![];
+        let all = (0..args.len()).all(|i| start.iter().any(|s| matches!(s, Start::Input(j) if *j == i)));
+        let mut args: Vec<Option<Expr>> = if all {
+            args.into_iter().map(Some).collect()
+        } else {
+            // An argument that is not needed may still do something.
+            let mut keep = |a: Expr| {
+                self.locals.push(Local { name: "arg".into(), ty: a.ty, boxed: false, mutated: false });
+                let l = LocalId(self.locals.len() as u32 - 1);
+                let ty = a.ty;
+                ss.push(st(StmtKind::Let(l, Some(a)), span));
+                Some(local(l, ty, span))
+            };
+            args.into_iter().map(&mut keep).collect()
+        };
+        let fields = start
+            .into_iter()
+            .map(|s| match s {
+                Start::Input(i) => args[i].take().expect("each parameter has one field"),
+                Start::Value(v) => v,
+            })
+            .collect();
+        let made = ex(ExprKind::StructLit(id, fields), ty, span);
+        if ss.is_empty() { made } else { ex(ExprKind::Block(ss, Box::new(made)), ty, span) }
+    }
+}
+
+impl Visit for Consume<'_> {
+    fn expr(&mut self, e: &mut Expr) {
+        walk_expr(self, e);
+        if let ExprKind::Call(f, args) = &mut e.kind {
+            if let Some(Expr { kind: ExprKind::Local(l), ty, .. }) = args.first_mut() {
+                if let Some(u) = self.vars.get(l) {
+                    (*f, *ty) = (u.step, u.ty);
+                }
+            }
+        }
+    }
+
+    fn block(&mut self, b: &mut Block) {
+        b.iter_mut().for_each(|s| self.stmt(s));
+        // The generator ends with the block, also on targets where objects do not notice that.
+        for i in (0..b.len()).rev() {
+            let StmtKind::Let(l, _) = b[i].kind else { continue };
+            let Some((u, close)) = self.vars.get(&l).and_then(|u| Some((u, u.close?))) else { continue };
+            let span = b[i].span;
+            let call = ex(ExprKind::Call(close, vec![local(l, u.ty, span)]), TypeTable::UNIT, span);
+            let body = b.split_off(i + 1);
+            b.push(st(StmtKind::Try { body, catches: vec![], finally: Some(vec![st(StmtKind::Expr(call), span)]) }, span));
+        }
+    }
+
+    fn stmt(&mut self, s: &mut Stmt) {
+        walk_stmt(self, s);
+        if let StmtKind::Let(l, Some(v)) = &mut s.kind {
+            if self.vars.contains_key(l) {
+                let call = std::mem::replace(v, int(0, s.span));
+                *v = self.create(*l, call);
+            }
+        }
     }
 }
 
 /// `__del__` of a generator with `finally` blocks: lets the function leave from where it stopped.
-fn closer(p: &mut Program, step: FuncId, this_ty: TypeId, step_ty: TypeId, name: &str, span: Span) -> FuncId {
+fn closer(p: &mut Program, step: FuncId, this_ty: TypeId, step_ty: TypeId, inout: bool, name: &str, span: Span) -> FuncId {
     let error_ty = p.types.intern(Type::Class(p.error_class));
     let this = local(LocalId(0), this_ty, span);
     let state = ex(ExprKind::Field(Box::new(this.clone()), STATE), INT, span);
@@ -851,7 +1129,7 @@ fn closer(p: &mut Program, step: FuncId, this_ty: TypeId, step_ty: TypeId, name:
         locals: vec![local("self", this_ty), local("e", error_ty)],
         body,
         raises: false,
-        self_inout: false,
+        self_inout: inout,
         is_closure: false,
         export: None,
         span,
@@ -919,10 +1197,11 @@ fn counting_loops(b: &mut Block, locals: &mut Vec<Local>) {
         let cond = cmp(if step > 0 { BinOp::Lt } else { BinOp::Gt }, i(), end.clone());
         let mut next = vec![st(StmtKind::OpAssign(i(), BinOp::Add, int(step.into(), span)), span)];
         if step.abs() != 1 {
-            // The counter must not leave the range of `int`.
-            let (op, last) = if step > 0 { (BinOp::Gt, i64::MAX - step) } else { (BinOp::Lt, i64::MIN - step) };
+            // Counting past the end could leave the range of `int`.
+            let op = if step > 0 { BinOp::Ge } else { BinOp::Le };
+            let last = ex(ExprKind::Binary(BinOp::Sub, Box::new(end.clone()), Box::new(int(step.into(), span))), INT, span);
             let stop = vec![st(StmtKind::Assign(i(), end), span)];
-            next = vec![st(StmtKind::If(cmp(op, i(), int(last.into(), span)), stop, next), span)];
+            next = vec![st(StmtKind::If(cmp(op, i(), last), stop, next), span)];
         }
         out.push(st(StmtKind::Loop { cond, body, step: next }, span));
         s.kind = StmtKind::Block(out);
@@ -1320,41 +1599,6 @@ impl Visit for Fields<'_> {
             }
             StmtKind::Return(v @ None) => *v = Some(ex(ExprKind::None, self.step, span)),
             _ => walk_stmt(self, s),
-        }
-    }
-}
-
-/// The parameter becomes variable 0; those in front of it move up.
-struct Renumber {
-    this: LocalId,
-}
-
-impl Renumber {
-    fn id(&self, l: &mut LocalId) {
-        if *l == self.this {
-            *l = LocalId(0);
-        } else if *l < self.this {
-            l.0 += 1;
-        }
-    }
-}
-
-impl Visit for Renumber {
-    fn expr(&mut self, e: &mut Expr) {
-        walk_expr(self, e);
-        match &mut e.kind {
-            ExprKind::Local(l) => self.id(l),
-            ExprKind::Closure { captures, .. } => captures.iter_mut().for_each(|l| self.id(l)),
-            _ => {}
-        }
-    }
-    fn stmt(&mut self, s: &mut Stmt) {
-        walk_stmt(self, s);
-        match &mut s.kind {
-            StmtKind::Let(l, _) => self.id(l),
-            StmtKind::ForRange { var, .. } => self.id(var),
-            StmtKind::Try { catches, .. } => catches.iter_mut().filter_map(|c| c.var.as_mut()).for_each(|l| self.id(l)),
-            _ => {}
         }
     }
 }

@@ -3,7 +3,9 @@
 mod check;
 mod decls;
 mod finish;
+mod gen_use;
 mod generators;
+mod iterables;
 mod lower;
 mod modules;
 mod scan;

@@ -245,10 +245,18 @@ impl<'a> Checker<'a> {
             }
         }
         if let Some(e) = &entry {
-            let ts: Vec<Ty> = args.iter().map(|a| self.lower_te(a, m, generics, depth)).collect();
+            // Only `Generator[int, None, None]` names what is sent in and returned: nothing.
+            let nothing = |a: &TypeExpr| matches!(&a.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
+            let is_gen = &**name == "Generator";
+            let mut lower = |a: &TypeExpr| if is_gen && nothing(a) { NONE_T } else { self.lower_te(a, m, generics, depth) };
+            let mut ts: Vec<Ty> = args.iter().map(&mut lower).collect();
             if let Some(a) = e.alias {
                 let al = &self.d.aliases[a.ix()];
                 let (params, body, module) = (al.generics.clone(), al.ty, al.module);
+                // `Generator[int]` is `Generator[int, None, None]`.
+                if is_gen && (ts.len(), params.len()) == (1, 3) {
+                    ts.resize(params.len(), NONE_T);
+                }
                 let Some(ts) = self.type_args(te, name, ts, params.len()) else { return ERROR };
                 let env: Vec<(Name, Ty)> = params.into_iter().zip(ts).collect();
                 return self.lower_te(body, module, &env, depth);

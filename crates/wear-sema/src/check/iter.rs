@@ -364,18 +364,30 @@ impl<'a> Checker<'a> {
 
     /// `while (o = it.__next__()) is not none`
     fn next_walk(&mut self, it: TExpr, span: Span) -> Option<IterSrc> {
+        let def = self.find_method(it.ty, "__next__", Some(0)).map(|(f, _)| self.d.func(f).def);
+        let stops = def.is_some_and(|d| scan::stops(&d.body));
         let (s1, it) = self.temp("it", it);
         let call = self.method_call_typed(it, "__next__", vec![], span);
         let ty = self.concrete(call.ty);
         let TyK::Optional(t) = self.t.get(ty) else {
-            if !self.t.has_error(ty) {
-                let shown = self.show(ty);
-                self.err(
+            if self.t.has_error(ty) {
+                return None;
+            }
+            if stops && ty != UNIT {
+                return Some(self.stop_walk(s1, call, ty, span));
+            }
+            let shown = self.show(ty);
+            self.diag(
+                Diag::error(
                     span,
                     format!("`__next__` must return an optional that is none at the end, not `{shown}`"),
                     format!("`__next__` harus mengembalikan opsional yang kosong di akhir, bukan `{shown}`"),
-                );
-            }
+                )
+                .help(
+                    format!("write `-> {shown}?` and `return none` at the end, or `raise StopIteration` there"),
+                    format!("tulis `-> {shown}?` dan `return none` di akhir, atau `raise StopIteration` di sana"),
+                ),
+            );
             return None;
         };
         let (s2, o) = self.temp("next", TExpr::new(TK::None, ty, span));
@@ -383,6 +395,25 @@ impl<'a> Checker<'a> {
         let cond = block(vec![fetch], not(is_none(o.clone())));
         let elem = unwrap(o, t, false);
         Some(IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step: vec![], index: None }, len: None })
+    }
+
+    /// The same for a `__next__` that raises StopIteration at the end:
+    /// `more = true; try: o = it.__next__() except StopIteration: more = false`
+    fn stop_walk(&mut self, first: TStmt, call: TExpr, ty: Ty, span: Span) -> IterSrc {
+        let (s2, more) = self.temp("more", boolean(true, span));
+        let o = self.new_var("next", ty, span, VarKind::Temp);
+        self.flow().set_var(o);
+        let elem = TExpr::new(TK::Var(o), ty, span);
+        let end = match self.d.scopes[0].get("StopIteration").and_then(|e| e.ty) {
+            Some(d) => self.t.mk(TyK::Nom(d, Rc::from([]))),
+            None => ERROR,
+        };
+        let stop = vec![st(TS::Assign(more.clone(), boolean(false, span)), span)];
+        let catches = vec![TCatch { class: end, var: None, body: stop }];
+        let fetch = st(TS::Try { body: vec![st(TS::Assign(elem.clone(), call), span)], catches, finally: None }, span);
+        let cond = block(vec![fetch], more);
+        let setup = vec![first, s2, st(TS::Let(o, None), span)];
+        IterSrc { setup, src: Src::Walk { cond, elem, step: vec![], index: None }, len: None }
     }
 
     fn enumerate(&mut self, e: &'a Expr, start: Option<&'a Expr>, span: Span) -> Option<IterSrc> {
