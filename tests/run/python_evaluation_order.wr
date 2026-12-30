@@ -89,3 +89,27 @@ print(e)
 names = ["x"]
 names[say("i", 0)] = say("v", "a") + say("w", "b")
 print(names)
+def walrus():
+    xs = [0, 0, 0, 0]
+    i = 0
+    xs[i] = (i := 3)
+    print(xs, i)
+    xs[i] = (i := 1) + 5
+    print(xs, i)
+    ys = xs
+    ys[0] = len(ys := [7, 8])
+    print(xs, ys)
+    d = {}
+    for w in ["a", "b", "a"]:
+        d[w] = d.get(w, 0) + 1
+    print(d)
+    k = "a"
+    d[k] = len(k := "bb")
+    print(d)
+walrus()
+class V:
+    def __init__(self, x: int): self.x = x
+vs = [V(1), V(2)]
+j = 0
+vs[j].x = (j := 1) + 40
+print([v.x for v in vs])
