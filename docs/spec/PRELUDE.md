@@ -16,6 +16,9 @@ available only in files of the standard library.
 | `__cast(x, float)` | numeric `Cast` to the named type |
 | `__raise_exit(e)` | never used by library code; reserved |
 
+After a file operation failed (`__write_file`, `__read_bytes`, `__list_dir`, ...), `__file_error()` is its error number, with the numbers of Linux on every system. `__os_error(code, path)` makes the
+right subclass of `OSError` from it. `__write_file(path, text, how)`: `how` is 0 for new contents, 1 to append, 2 if the file must not exist yet.
+
 ## What sema does itself
 
 * Syntax-directed work: operators on numbers and bools, `str` operators through `StrConcat/StrEq/StrCmp`, `for` over the forms listed in the
@@ -77,7 +80,10 @@ extend list[T]:
 * The static method `__from__(x)` of a type converts values where that type is expected. If the type of `x` is written, only such values are converted.
 * `__entropy()` gives 32 random bits of the system's secure source, or -1 if there is none.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
-* In programs that create a `File`, sema calls `__close_files()` before every `__exit(code)`.
+* A function or method of the library with a parameter `mode` may have a partner `__<name>_bytes`: sema calls that one when the mode is a literal with a `b` (`open` and `__open_bytes`, `calls.rs::for_bytes`).
+* `std/_host.wr` declares what the system offers, for `os`, `shutil`, `subprocess` and others; its C code is `runtime/c/_host_native.c`, its JavaScript `runtime/js/_host.js`. Modules whose name starts with
+  `_` can be imported only by the library. A parameter `path` without a type takes a `str` or a `Path`: `__path(path)` is its text.
+* In programs that create a `File` or `BinaryFile`, sema calls `__close_files()` before every `__exit(code)`.
 * Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.
   The frequent forms (`.2f`, `5`, `<10`, `05d`, ...) are translated at compile time instead (`check/format.rs`), into `__float_to_fixed` and the `__pad_*` functions.
 

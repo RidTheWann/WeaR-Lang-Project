@@ -1,0 +1,17 @@
+# The system the program runs on. In a browser: "Browser" and "wasm32".
+
+import _host
+import sys
+
+def system() -> str: return _host.uname(0)
+def node() -> str: return _host.uname(1)
+def release() -> str: return _host.uname(2)
+def version() -> str: return _host.uname(3)
+def machine() -> str: return _host.uname(4)
+def processor() -> str: return _host.uname(4)
+
+def platform() -> str: return "-".join([x for x in [system(), release(), machine()] if x != ""])
+
+# The version of Python whose rules WeaR follows.
+def python_version() -> str: return f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+def python_implementation() -> str: return "WeaR"

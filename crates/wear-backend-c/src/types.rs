@@ -750,6 +750,9 @@ impl<'p> Types<'p> {
                 if *self.get(*e) == Type::Str {
                     let _ = writeln!(out, "WR_LIST_STR_FNS(L{n})");
                 }
+                if *self.get(*e) == Type::Int(IntKind::U8) {
+                    let _ = writeln!(out, "WR_LIST_BYTE_FNS(L{n})");
+                }
             }
             Type::Dict(k, v) => {
                 self.emit_key(out, *k, func_name);

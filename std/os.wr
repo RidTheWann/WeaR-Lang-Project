@@ -1,52 +1,259 @@
-# Files, environment and paths. In browsers files live in memory and are gone with the page.
+# Files, folders, the environment and the process. A path is a str or a pathlib.Path. In a browser there are no
+# files: the functions raise OSError, `exists` and its relatives say false.
 
+import _host
 import os.path
-from os.path import join, basename, dirname, ext, stem, normalize
+from os.path import join, split, isdir, basename, dirname, ext, stem, normalize, exists, sep, altsep, extsep, curdir, pardir, pathsep, devnull, defpath
+
+name = "nt" if _host.windows else "posix"
+linesep = "\r\n" if _host.windows else "\n"
+
+F_OK = 0
+X_OK = 1
+W_OK = 2
+R_OK = 4
+
+type error = OSError
+
+def fspath(path) -> str: return __path(path)
+def strerror(code: int) -> str: return __errno_text(code)
 
 # Program arguments without the program name.
 def args() -> list[str]: return __args()
 def exit(code: int = 0):
     __close_files()
     __exit(code)
+def _exit(code: int): __exit(code)
+
+def getpid() -> int: return _host.pid()
+def cpu_count() -> int: return _host.cpus()
+
+# ---- environment
+
 def env(name: str) -> str?: return __env(name)
 def env(name: str, default: str) -> str: return __env(name) ?? default
+def getenv(name: str) -> str?: return __env(name)
+def getenv(name: str, default: str) -> str: return __env(name) ?? default
+def putenv(name: str, value: str):
+    if not _host.setenv(name, value):
+        _host.fail("")
+def unsetenv(name: str):
+    if not _host.unsetenv(name):
+        _host.fail("")
 
-def read(path: str) -> str:
-    text = __read_file(path)
-    if text is none:
-        raise IOError("cannot read file '" + path + "'")
+# The environment as something like a dict[str, str]; changes reach the programs that this one starts.
+class _Environ:
+    def _all(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for entry in _host.environ().split("\0"):
+            i = entry.find("=", 1)
+            if i > 0:
+                out[entry[:i]] = entry[i + 1:]
+        return out
+
+    def __getitem__(self, name: str) -> str:
+        value = __env(name)
+        if value is none:
+            raise KeyError(repr(name))
+        return value
+    def __setitem__(self, name: str, value: str): putenv(name, value)
+    def __delitem__(self, name: str):
+        if __env(name) is none:
+            raise KeyError(repr(name))
+        unsetenv(name)
+    def __contains__(self, name: str) -> bool: return __env(name) is not none
+    def __len__(self) -> int: return len(self._all())
+    def __iter__(self): return iter(self.keys())
+    def get(self, name: str) -> str?: return __env(name)
+    def get(self, name: str, default: str) -> str: return __env(name) ?? default
+    def setdefault(self, name: str, value: str) -> str:
+        if __env(name) is none:
+            putenv(name, value)
+        return self[name]
+    def pop(self, name: str) -> str:
+        value = self[name]
+        unsetenv(name)
+        return value
+    def pop(self, name: str, default):
+        value = __env(name)
+        if value is none:
+            return default
+        unsetenv(name)
+        return value
+    def keys(self) -> list[str]: return list(self._all().keys())
+    def values(self) -> list[str]: return list(self._all().values())
+    def items(self) -> list[(str, str)]: return list(self._all().items())
+    def update(self, other: dict[str, str]):
+        for k, v in other.items():
+            putenv(k, v)
+    def copy(self) -> dict[str, str]: return self._all()
+    def __repr__(self) -> str: return "environ(" + repr(self._all()) + ")"
+
+environ = _Environ()
+
+# ---- whole files
+
+def read(path) -> str: return read_file(path)
+def write(path, text: str): write_file(path, text)
+def append(path, text: str): append_file(path, text)
+
+# ---- files and folders
+
+def getcwd() -> str:
+    text = _host.cwd()
+    if text == "":
+        _host.fail("")
     return text
+def chdir(path):
+    if not _host.chdir(__path(path)):
+        _host.fail(__path(path))
 
-def write(path: str, text: str):
-    if not __write_file(path, text, false):
-        raise IOError("cannot write file '" + path + "'")
+def remove(path):
+    if not __remove_file(__path(path)):
+        raise __os_error(__file_error(), __path(path))
+alias unlink = remove
 
-def append(path: str, text: str):
-    if not __write_file(path, text, true):
-        raise IOError("cannot write file '" + path + "'")
+def rename(src, dst):
+    if not _host.rename(__path(src), __path(dst), false):
+        _host.fail(__path(src), __path(dst))
+# Also replaces a file that is there, on every system.
+def replace(src, dst):
+    if not _host.rename(__path(src), __path(dst), true):
+        _host.fail(__path(src), __path(dst))
 
-def exists(path: str) -> bool: return __file_exists(path)
-
-def remove(path: str):
-    if not __remove_file(path):
-        raise IOError("cannot remove file '" + path + "'")
-
-# Also succeeds when the directory is already there.
-def mkdir(path: str):
-    if not __make_dir(path):
-        raise IOError("cannot create directory '" + path + "'")
+def mkdir(path, mode: int = 0o777):
+    if not _host.mkdir(__path(path), mode):
+        _host.fail(__path(path))
 
 # Creates the missing parents too.
-def makedirs(path: str):
-    var made = ""
-    for i, part in enumerate(path.split("/")):
-        made = part if i == 0 else made + "/" + part
-        if part != "" and part != "." and part != "..":
-            mkdir(made)
+def makedirs(path, mode: int = 0o777, exist_ok: bool = false):
+    whole = __path(path)
+    head, tail = split(whole)
+    if tail == "":
+        head, tail = split(head)
+    if head != "" and tail != "" and not exists(head):
+        makedirs(head, 0o777, true)
+        if tail == ".":
+            return
+    if not _host.mkdir(whole, mode):
+        if not exist_ok or not isdir(whole):
+            _host.fail(whole)
+
+def rmdir(path):
+    if not _host.rmdir(__path(path)):
+        _host.fail(__path(path))
+# Then the parents, as long as they are empty.
+def removedirs(path):
+    rmdir(path)
+    var head = dirname(__path(path))
+    while head != "" and _host.rmdir(head):
+        head = dirname(head)
 
 # Sorted names, without "." and "..".
-def listdir(path: str = ".") -> list[str]:
-    names = __list_dir(path)
+def listdir(path = ".") -> list[str]:
+    names = __list_dir(__path(path))
     if names is none:
-        raise IOError("cannot list directory '" + path + "'")
+        raise __os_error(__file_error(), __path(path))
     return names
+
+class DirEntry:
+    name: str
+    path: str
+    def is_dir(self, follow_symlinks: bool = true) -> bool: return _host.kind(self.path, follow_symlinks) == 2
+    def is_file(self, follow_symlinks: bool = true) -> bool: return _host.kind(self.path, follow_symlinks) == 1
+    def is_symlink(self) -> bool: return _host.kind(self.path, false) == 3
+    def stat(self, follow_symlinks: bool = true) -> stat_result: return _stat(self.path, follow_symlinks)
+    def __fspath__(self) -> str: return self.path
+    def __repr__(self) -> str: return f"<DirEntry {repr(self.name)}>"
+
+def scandir(path = ".") -> iter[DirEntry]:
+    folder = __path(path)
+    return iter([DirEntry(n, join(folder, n)) for n in listdir(folder)])
+
+# (folder, names of folders, names of files) for `top` and everything below. Folders that are removed from the
+# second list are left out, if `topdown`.
+def walk(top, topdown: bool = true, onerror = none, followlinks: bool = false) -> iter[(str, list[str], list[str])]:
+    return _walk(__path(top), topdown, followlinks)
+def _walk(top: str, topdown: bool, followlinks: bool) -> iter[(str, list[str], list[str])]:
+    names = __list_dir(top)
+    if names is none:
+        return
+    dirs: list[str] = []
+    files: list[str] = []
+    for n in names:
+        if _host.kind(join(top, n), true) == 2:
+            dirs.append(n)
+        else:
+            files.append(n)
+    if topdown:
+        yield (top, dirs, files)
+    for n in dirs:
+        folder = join(top, n)
+        if followlinks or _host.kind(folder, false) != 3:
+            yield from _walk(folder, topdown, followlinks)
+    if not topdown:
+        yield (top, dirs, files)
+
+struct stat_result:
+    st_mode: int
+    st_ino: int
+    st_dev: int
+    st_nlink: int
+    st_uid: int
+    st_gid: int
+    st_size: int
+    st_atime: float
+    st_mtime: float
+    st_ctime: float
+
+def _stat(path: str, follow: bool) -> stat_result:
+    text = _host.stat(path, follow)
+    if text == "":
+        _host.fail(path)
+    p = text.split(" ")
+    return stat_result(int(p[0]), _id(p[1]), _id(p[2]), int(p[3]), int(p[4]), int(p[5]), int(p[6]), float(p[7]), float(p[8]), float(p[9]))
+# JavaScript has no numbers for the largest ones.
+def _id(text: str) -> int: return int(text) if not __is_js_host() else int(text[-15:])
+
+def stat(path, follow_symlinks: bool = true) -> stat_result: return _stat(__path(path), follow_symlinks)
+def lstat(path) -> stat_result: return _stat(__path(path), false)
+
+def access(path, mode: int) -> bool: return _host.access(__path(path), mode)
+def chmod(path, mode: int):
+    if not _host.chmod(__path(path), mode):
+        _host.fail(__path(path))
+# `times`: last access and last change in seconds since 1970.
+def utime(path, times: (float, float)):
+    if not _host.utime(__path(path), times[0], times[1]):
+        _host.fail(__path(path))
+def symlink(src, dst, target_is_directory: bool = false):
+    if not _host.symlink(__path(src), __path(dst), target_is_directory):
+        _host.fail(__path(src), __path(dst))
+def readlink(path) -> str:
+    text = _host.readlink(__path(path))
+    if text == "":
+        _host.fail(__path(path))
+    return text
+
+# ---- terminal and other programs
+
+struct terminal_size:
+    columns: int
+    lines: int
+    def __tuple__(self): return (self.columns, self.lines)
+    def __repr__(self) -> str: return f"os.terminal_size(columns={self.columns}, lines={self.lines})"
+
+def get_terminal_size() -> terminal_size:
+    n = _host.terminal()
+    if n == 0:
+        raise OSError(25, "Inappropriate ioctl for device")
+    return terminal_size(n >> 16, n & 0xFFFF)
+
+# Runs a line in the shell. The result is the exit status times 256, or the number of a signal, as on Unix.
+def system(command: str) -> int:
+    _host.flush()
+    line = ["cmd", "/c", command] if _host.windows else ["/bin/sh", "-c", command]
+    r = _host.run("\0".join(line), "", "", "", _host.SHELL, 0)
+    if r >= _host.NOT_STARTED:
+        raise __os_error(r & 0xFFFF, line[0])
+    return -r if r < 0 else (r if _host.windows else r * 256)

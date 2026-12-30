@@ -1,0 +1,35 @@
+sh/c.txt isi
+sh/a/b/x.txt sh/d.txt
+true
+SameFileError 'sh/c.txt' and 'sh/c.txt' are the same file
+FileNotFoundError [Errno 2] No such file or directory: 'sh/none'
+IsADirectoryError [Errno 21] Is a directory: 'sh/a'
+IsADirectoryError [Errno 21] Is a directory: 'sh/a'
+FileNotFoundError [Errno 2] No such file or directory: 'sh/no/q'
+sh/t ['sh/t/b', 'sh/t/b/x.txt', 'sh/t/b/y.py', 'sh/t/b/z.txt', 'sh/t/x.txt']
+sh/u ['sh/u/b', 'sh/u/b/z.txt']
+FileExistsError [Errno 17] File exists: 'sh/t'
+sh/e.txt false sh/u/e.txt sh/v sh/t/v
+Error Cannot move a directory 'sh/t' into itself 'sh/t/b/k'.
+FileNotFoundError [Errno 2] No such file or directory: 'sh/nope'
+Error Destination path 'sh/t/v' already exists
+FileNotFoundError [Errno 2] No such file or directory: 'sh/nope'
+NotADirectoryError [Errno 20] Not a directory: 'sh/v'
+a link
+true none none
+os.terminal_size(columns=80, lines=24) 100 24
+90 30
+false
+true true true 11
+sementara
+false
+ab- .d true
+true true 448
+satu
+dua
+
+['satu', 'dua'] true
+false
+tetap true
+true
+false

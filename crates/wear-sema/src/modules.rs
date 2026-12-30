@@ -15,6 +15,7 @@ pub const PRELUDE: ModId = ModId(0);
 
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
+    ("_host", include_str!("../../../std/_host.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
     ("base64", include_str!("../../../std/base64.wr")),
     ("binascii", include_str!("../../../std/binascii.wr")),
@@ -27,8 +28,11 @@ const STD: &[(&str, &str)] = &[
     ("datetime", include_str!("../../../std/datetime.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
     ("enum", include_str!("../../../std/enum.wr")),
+    ("errno", include_str!("../../../std/errno.wr")),
+    ("fnmatch", include_str!("../../../std/fnmatch.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
+    ("glob", include_str!("../../../std/glob.wr")),
     ("hashlib", include_str!("../../../std/hashlib.wr")),
     ("heapq", include_str!("../../../std/heapq.wr")),
     ("html", include_str!("../../../std/html.wr")),
@@ -39,12 +43,17 @@ const STD: &[(&str, &str)] = &[
     ("operator", include_str!("../../../std/operator.wr")),
     ("os", include_str!("../../../std/os.wr")),
     ("os/path", include_str!("../../../std/os/path.wr")),
+    ("pathlib", include_str!("../../../std/pathlib.wr")),
+    ("platform", include_str!("../../../std/platform.wr")),
     ("random", include_str!("../../../std/random.wr")),
     ("re", include_str!("../../../std/re.wr")),
     ("secrets", include_str!("../../../std/secrets.wr")),
+    ("shutil", include_str!("../../../std/shutil.wr")),
     ("statistics", include_str!("../../../std/statistics.wr")),
     ("string", include_str!("../../../std/string.wr")),
+    ("subprocess", include_str!("../../../std/subprocess.wr")),
     ("sys", include_str!("../../../std/sys.wr")),
+    ("tempfile", include_str!("../../../std/tempfile.wr")),
     ("testing", include_str!("../../../std/testing.wr")),
     ("text", include_str!("../../../std/text.wr")),
     ("textwrap", include_str!("../../../std/textwrap.wr")),
@@ -57,9 +66,9 @@ const STD: &[(&str, &str)] = &[
     ("zlib", include_str!("../../../std/zlib.wr")),
 ];
 
-/// Names of the importable standard modules.
+/// Names of the importable standard modules. The ones with a `_` are only for other modules.
 pub fn std_module_names() -> impl Iterator<Item = &'static str> {
-    STD.iter().map(|m| m.0).filter(|m| *m != "prelude")
+    STD.iter().map(|m| m.0).filter(|m| *m != "prelude" && !m.starts_with('_'))
 }
 
 /// Source text of a standard module, `os/path` for `os.path`; also of the `prelude`.
@@ -263,7 +272,7 @@ impl ModuleLoader<'_> {
             }
         }
         if let Some(name) = std_name {
-            if name != "prelude" {
+            if name != "prelude" && (from_std || !name.starts_with('_')) {
                 if let Some(m) = self.std_module(&name) {
                     return Some(m);
                 }

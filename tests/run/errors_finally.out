@@ -12,7 +12,7 @@ caught a
 outer finally
 got second
 log disk
-again IOError disk
+again OSError disk
 1
 unwind 1
 unwind 2

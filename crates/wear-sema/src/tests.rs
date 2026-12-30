@@ -231,7 +231,13 @@ fn library_is_complete() {
     names.retain(|n| n != "prelude");
     known.retain(|n| n != "prelude");
     known.sort();
+    // The modules with a `_` are for the library itself: in the table, but not for programs.
+    let (hidden, names): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| n.starts_with('_'));
     assert_eq!(names, known, "every file in std must be in the table of modules");
+    for n in &hidden {
+        assert!(crate::modules::std_source(n).is_some(), "{n} must be in the table of modules");
+        rejects(&format!("import {n}"), &[&format!("module `{n}` not found")]);
+    }
     for n in &known {
         for t in [Target::Native, Target::Js, Target::Wasm] {
             let (p, ms) = run("t.wr", &format!("import {}\n", n.replace('/', ".")), &Files(vec![]), t);

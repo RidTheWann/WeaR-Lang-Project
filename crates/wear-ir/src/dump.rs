@@ -8,7 +8,7 @@ use std::fmt::Write;
 /// result type. The codes:
 ///
 /// `s i f b` = str, int, float, bool; `n` any int kind or bool; `x` any float kind; `L` list[T];
-/// `Z` list[str]; `D` dict[K, V]; `S` set[T]; `T K V` elements of those; `R` any reference;
+/// `Z` list[str]; `B` list[u8]; `D` dict[K, V]; `S` set[T]; `T K V` elements of those; `R` any reference;
 /// `C` class instance; `W` weak reference to `C`; `*` repeats the previous code one or more times;
 /// `?` makes the previous code optional; results also `-` (nothing) and `!` (does not return).
 pub const BUILTINS: &[(Builtin, &str, &str, &str)] = {
@@ -107,13 +107,16 @@ pub const BUILTINS: &[(Builtin, &str, &str, &str)] = {
         (TimeNow, "time_now", "", "f"),
         (TimeMono, "time_mono", "", "f"),
         (Sleep, "sleep", "f", "-"),
-        (ReadLine, "read_line", "", "s?"),
+        (ReadLine, "read_line", "b", "s?"),
         (ReadFile, "read_file", "s", "s?"),
-        (WriteFile, "write_file", "ssb", "b"),
+        (WriteFile, "write_file", "ssi", "b"),
+        (ReadBytes, "read_bytes", "s", "B?"),
+        (WriteBytes, "write_bytes", "sBi", "b"),
         (FileExists, "file_exists", "s", "b"),
         (RemoveFile, "remove_file", "s", "b"),
         (MakeDir, "make_dir", "s", "b"),
         (ListDir, "list_dir", "s", "Z?"),
+        (FileError, "file_error", "", "i"),
         (Args, "args", "", "Z"),
         (Env, "env", "s", "s?"),
         (Entropy, "entropy", "", "i"),

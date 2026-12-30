@@ -31,6 +31,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -2378,7 +2379,7 @@ static bool wr_in_done;
 static int64_t wr_sys_read(char *buf, int64_t size);
 
 /* The line end is \n or \r\n. */
-static wr_str *wr_read_line(void) {
+static wr_str *wr_read_line(bool keep) {
     wr_str *line = NULL;
     wr_flush();
     for (;;) {
@@ -2397,22 +2398,31 @@ static wr_str *wr_read_line(void) {
         const char *nl = wr_memchr(p, '\n', (size_t)n);
         int64_t part = nl ? nl - p : n;
         wr_in_at += nl ? part + 1 : part;
-        if (nl && !line) { /* usual case: the whole line is in the buffer */
+        if (nl && !line && !(keep && part && p[part - 1] == '\r')) { /* usual case: the whole line is in the buffer */
             if (part && p[part - 1] == '\r') part--;
-            return wr_str_from_bytes(p, (wr_len)part);
+            return wr_str_from_bytes(p, (wr_len)(part + keep));
         }
         if (!line) line = wr_str_reserve(0, 0, part);
         if (line->len + part > line->cap) wr_str_grow(&line, line->len + part);
         memcpy(line->data + line->len, p, (size_t)part);
         line->len += (wr_len)part;
         line->data[line->len] = 0;
-        if (nl) break;
+        if (!nl) continue;
+        if (line->len && line->data[line->len - 1] == '\r') line->len--;
+        if (keep) {
+            if (line->len == line->cap) wr_str_grow(&line, (int64_t)line->len + 1);
+            line->data[line->len++] = '\n';
+        }
+        line->data[line->len] = 0;
+        break;
     }
-    if (line->len && line->data[line->len - 1] == '\r' && !wr_in_done) line->data[--line->len] = 0;
     return wr_str_adopt(line);
 }
 
 #endif
+
+static int wr_file_errno;
+static int64_t wr_file_error(void) { return wr_file_errno; }
 
 /* ================================================================================ platforms */
 
@@ -2422,10 +2432,11 @@ static wr_str *wr_read_line(void) {
  * or -1, and keep the bytes until wr_host_take copies them to `dst`. */
 WR_HOST(wr_host_write) void wr_host_write(int fd, const char *bytes, int len);
 WR_HOST(wr_host_is_terminal) int wr_host_is_terminal(int fd);
-WR_HOST(wr_host_read_line) int wr_host_read_line(void);
+WR_HOST(wr_host_read_line) int wr_host_read_line(int keep);
 WR_HOST(wr_host_take) void wr_host_take(char *dst);
 WR_HOST(wr_host_read_file) int wr_host_read_file(const char *path, int len);
-WR_HOST(wr_host_write_file) int wr_host_write_file(const char *path, int path_len, const char *text, int len, int append);
+WR_HOST(wr_host_write_file) int wr_host_write_file(const char *path, int path_len, const char *text, int len, int how);
+WR_HOST(wr_host_file_error) int wr_host_file_error(void);
 WR_HOST(wr_host_file_exists) int wr_host_file_exists(const char *path, int len);
 WR_HOST(wr_host_remove_file) int wr_host_remove_file(const char *path, int len);
 WR_HOST(wr_host_make_dir) int wr_host_make_dir(const char *path, int len);
@@ -2450,12 +2461,16 @@ static bool wr_sys_write(int fd, const char *bytes, wr_len len) {
 static bool wr_sys_is_terminal(int fd) { return wr_host_is_terminal(fd); }
 _Noreturn static void wr_sys_exit(int code) { wr_host_exit(code); }
 
-static wr_str *wr_host_text(int len) {
+static wr_str *wr_host_bytes(int len) {
     if (len < 0) return NULL;
-    if (!len) return wr_empty;
     wr_str *s = wr_str_reserve(len, len, len);
     wr_host_take(s->data);
-    return wr_str_adopt(s);
+    return s;
+}
+static wr_str *wr_host_text(int len) {
+    if (!len) return wr_empty;
+    wr_str *s = wr_host_bytes(len);
+    return s ? wr_str_adopt(s) : NULL;
 }
 
 static void wr_rt_init(int argc, char **argv) { (void)argc; (void)argv; }
@@ -2468,18 +2483,29 @@ _Noreturn static void wr_exit(int64_t code) {
     wr_sys_exit((int)code);
 }
 
-static wr_str *wr_read_line(void) {
+static wr_str *wr_read_line(bool keep) {
     wr_flush();
-    return wr_host_text(wr_host_read_line());
+    return wr_host_text(wr_host_read_line(keep));
 }
-static wr_str *wr_read_file(const wr_str *path) { return wr_host_text(wr_host_read_file(path->data, path->len)); }
-static bool wr_write_file(const wr_str *path, const wr_str *text, bool append) {
-    return wr_host_write_file(path->data, path->len, text->data, text->len, append);
+/* The loader keeps the reason. */
+static bool wr_asked(int ok) {
+    if (!ok) wr_file_errno = wr_host_file_error();
+    return ok;
+}
+static wr_str *wr_load_file(const wr_str *path) {
+    int len = wr_host_read_file(path->data, path->len);
+    return wr_asked(len >= 0) ? wr_host_bytes(len) : NULL;
+}
+static bool wr_store_file(const wr_str *path, const char *data, wr_len len, int64_t how) {
+    return wr_asked(wr_host_write_file(path->data, path->len, data, len, (int)how));
 }
 static bool wr_file_exists(const wr_str *path) { return wr_host_file_exists(path->data, path->len); }
-static bool wr_remove_file(const wr_str *path) { return wr_host_remove_file(path->data, path->len); }
-static bool wr_make_dir(const wr_str *path) { return wr_host_make_dir(path->data, path->len); }
-static wr_str *wr_list_dir_joined(const wr_str *path) { return wr_host_text(wr_host_list_dir(path->data, path->len)); }
+static bool wr_remove_file(const wr_str *path) { return wr_asked(wr_host_remove_file(path->data, path->len)); }
+static bool wr_make_dir(const wr_str *path) { return wr_asked(wr_host_make_dir(path->data, path->len)); }
+static wr_str *wr_list_dir_joined(const wr_str *path) {
+    int len = wr_host_list_dir(path->data, path->len);
+    return wr_asked(len >= 0) ? wr_host_text(len) : NULL;
+}
 static int64_t wr_arg_count(void) { return wr_host_arg_count(); }
 static wr_str *wr_arg_at(int64_t i) {
     wr_str *s = wr_host_text(wr_host_arg((int)i));
@@ -2552,7 +2578,11 @@ static wr_str *wr_names_finish(wr_names *l) {
 }
 
 /* A path with a NUL inside would silently name another file. */
-WR_INLINE bool wr_path_ok(const wr_str *path) { return strlen(path->data) == (size_t)path->len; }
+WR_INLINE bool wr_path_ok(const wr_str *path) {
+    if (strlen(path->data) == (size_t)path->len) return true;
+    errno = EINVAL;
+    return false;
+}
 
 _Noreturn static void wr_sys_exit(int code) {
 #if defined(__SANITIZE_ADDRESS__)
@@ -2589,7 +2619,10 @@ static bool wr_sys_is_terminal(int fd) { return wr_is_console(wr_handle(fd)); }
 
 /* UTF-16 text for the W functions, NULL when that is impossible; release with free. */
 static wchar_t *wr_wide(const wr_str *s) {
-    if (!wr_path_ok(s) || s->len > 1 << 20) return NULL;
+    if (!wr_path_ok(s) || s->len > 1 << 20) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
     wchar_t *w = (wchar_t *)malloc(((size_t)s->len + 1) * sizeof(wchar_t));
     if (!w) return NULL;
     int n = s->len ? MultiByteToWideChar(CP_UTF8, 0, s->data, (int)s->len, w, (int)s->len) : 0;
@@ -2603,6 +2636,28 @@ static char *wr_narrow(const wchar_t *w) {
     if (!s) wr_oom();
     if (n <= 0 || !WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL)) *s = 0;
     return s;
+}
+
+/* Notes why a file operation failed. Every system uses the numbers of Linux. */
+static bool wr_file_failed(void) {
+    switch (GetLastError()) {
+        case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_NAME: case ERROR_BAD_NETPATH:
+        case ERROR_BAD_PATHNAME: case ERROR_INVALID_DRIVE: wr_file_errno = 2; break;
+        case ERROR_ACCESS_DENIED: case ERROR_SHARING_VIOLATION: case ERROR_LOCK_VIOLATION: case ERROR_WRITE_PROTECT:
+            wr_file_errno = 13; break;
+        case ERROR_FILE_EXISTS: case ERROR_ALREADY_EXISTS: wr_file_errno = 17; break;
+        case ERROR_NOT_SAME_DEVICE: wr_file_errno = 18; break;
+        case ERROR_DIRECTORY: wr_file_errno = 20; break;
+        case ERROR_TOO_MANY_OPEN_FILES: wr_file_errno = 24; break;
+        case ERROR_NOT_ENOUGH_MEMORY: case ERROR_OUTOFMEMORY: wr_file_errno = 12; break;
+        case ERROR_DISK_FULL: case ERROR_HANDLE_DISK_FULL: wr_file_errno = 28; break;
+        case ERROR_BROKEN_PIPE: case ERROR_NO_DATA: wr_file_errno = 32; break;
+        case ERROR_FILENAME_EXCED_RANGE: wr_file_errno = 36; break;
+        case ERROR_DIR_NOT_EMPTY: wr_file_errno = 39; break;
+        case ERROR_PRIVILEGE_NOT_HELD: wr_file_errno = 1; break;
+        default: wr_file_errno = 22;
+    }
+    return false;
 }
 
 static bool wr_sys_write(int fd, const char *bytes, wr_len len) {
@@ -2721,13 +2776,13 @@ static void wr_sleep(double seconds) {
     Sleep((DWORD)(seconds * 1000 + 0.5));
 }
 
-static wr_str *wr_read_file(const wr_str *path) {
+static wr_str *wr_load_file(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    if (!w) return NULL;
+    if (!w) return wr_file_failed(), NULL;
     HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     free(w);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (h == INVALID_HANDLE_VALUE) return wr_file_failed(), NULL;
     LARGE_INTEGER size;
     if (!GetFileSizeEx(h, &size)) size.QuadPart = 0;
     wr_str *s = wr_str_reserve(0, 0, size.QuadPart + 1);
@@ -2737,6 +2792,7 @@ static wr_str *wr_read_file(const wr_str *path) {
         int64_t room = s->cap - s->len;
         if (!ReadFile(h, s->data + s->len, room > 1 << 30 ? 1u << 30 : (DWORD)room, &n, NULL)) {
             if (GetLastError() == ERROR_BROKEN_PIPE) break;
+            wr_file_failed();
             CloseHandle(h);
             wr_str_free(s);
             return NULL;
@@ -2746,18 +2802,17 @@ static wr_str *wr_read_file(const wr_str *path) {
     }
     CloseHandle(h);
     s->data[s->len] = 0;
-    return wr_str_adopt(s);
+    return s;
 }
 
-static bool wr_write_file(const wr_str *path, const wr_str *text, bool append) {
+static bool wr_store_file(const wr_str *path, const char *p, wr_len len, int64_t how) {
     wchar_t *w = wr_wide(path);
-    if (!w) return false;
-    HANDLE h = CreateFileW(w, append ? FILE_APPEND_DATA : GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                           append ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (!w) return wr_file_failed();
+    HANDLE h = CreateFileW(w, how == 1 ? FILE_APPEND_DATA : GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                           how == 1 ? OPEN_ALWAYS : how == 2 ? CREATE_NEW : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     free(w);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    const char *p = text->data;
-    int64_t left = text->len;
+    if (h == INVALID_HANDLE_VALUE) return wr_file_failed();
+    int64_t left = len;
     bool ok = true;
     while (left && ok) {
         DWORD n = 0;
@@ -2765,6 +2820,7 @@ static bool wr_write_file(const wr_str *path, const wr_str *text, bool append) {
         p += n;
         left -= n;
     }
+    if (!ok) wr_file_failed();
     return CloseHandle(h) && ok;
 }
 
@@ -2776,7 +2832,7 @@ static bool wr_file_exists(const wr_str *path) {
 }
 static bool wr_remove_file(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    bool ok = w && DeleteFileW(w);
+    bool ok = (w && DeleteFileW(w)) || wr_file_failed();
     free(w);
     return ok;
 }
@@ -2787,7 +2843,7 @@ static bool wr_is_dir(const wchar_t *w) {
 /* Also creates missing parents. */
 static bool wr_make_dir(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    if (!w) return false;
+    if (!w) return wr_file_failed();
     if (!CreateDirectoryW(w, NULL) && GetLastError() == ERROR_PATH_NOT_FOUND) {
         for (wchar_t *p = w; *p; p++) {
             if (p == w || (*p != L'/' && *p != L'\\')) continue;
@@ -2798,6 +2854,7 @@ static bool wr_make_dir(const wr_str *path) {
         }
         CreateDirectoryW(w, NULL);
     }
+    wr_file_failed();
     bool ok = wr_is_dir(w);
     free(w);
     return ok;
@@ -2811,12 +2868,13 @@ static wr_str *wr_list_dir_joined(const wr_str *path) {
     wr_str_release(pattern);
     if (!w || !path->len) {
         free(w);
+        wr_file_errno = 2;
         return NULL;
     }
     WIN32_FIND_DATAW data;
     HANDLE h = FindFirstFileW(w, &data);
     free(w);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (h == INVALID_HANDLE_VALUE) return wr_file_failed(), NULL;
     wr_names l = {0};
     bool ok = true;
     do {
@@ -2845,6 +2903,23 @@ static bool wr_sys_is_terminal(int fd) {
     bool r = isatty(fd);
     errno = e;
     return r;
+}
+
+/* Notes why a file operation failed. Every system uses the numbers of Linux. */
+static bool wr_file_failed(void) {
+    int e = errno;
+#if !defined(__linux__)
+    switch (e) {
+        case EAGAIN: e = 11; break;
+        case ENAMETOOLONG: e = 36; break;
+        case ENOTEMPTY: e = 39; break;
+        case ELOOP: e = 40; break;
+        case ENOTSUP: e = 95; break;
+        case ETIMEDOUT: e = 110; break;
+    }
+#endif
+    wr_file_errno = e;
+    return false;
 }
 
 /* Also runs inside the signal handler, so it uses nothing but system calls. */
@@ -2975,10 +3050,10 @@ static void wr_sleep(double seconds) {
     while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
 }
 
-static wr_str *wr_read_file(const wr_str *path) {
-    if (!wr_path_ok(path)) return NULL;
+static wr_str *wr_load_file(const wr_str *path) {
+    if (!wr_path_ok(path)) return wr_file_failed(), NULL;
     int fd = open(path->data, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return NULL;
+    if (fd < 0) return wr_file_failed(), NULL;
     struct stat st;
     /* The size is only a hint: it is 0 for pipes and files in /proc, and may change. */
     int64_t size = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? (int64_t)st.st_size : 0;
@@ -2989,6 +3064,7 @@ static wr_str *wr_read_file(const wr_str *path) {
         ssize_t n = read(fd, s->data + s->len, room > 1 << 30 ? 1u << 30 : (size_t)room);
         if (n < 0) {
             if (errno == EINTR) continue;
+            wr_file_failed();
             close(fd);
             wr_str_free(s);
             return NULL;
@@ -2998,26 +3074,29 @@ static wr_str *wr_read_file(const wr_str *path) {
     }
     close(fd);
     s->data[s->len] = 0;
-    return wr_str_adopt(s);
+    return s;
 }
 
-static bool wr_write_file(const wr_str *path, const wr_str *text, bool append) {
-    if (!wr_path_ok(path)) return false;
-    int fd = open(path->data, O_WRONLY | O_CREAT | O_CLOEXEC | (append ? O_APPEND : O_TRUNC), 0666);
-    if (fd < 0) return false;
-    bool ok = wr_sys_write(fd, text->data, text->len);
-    return close(fd) == 0 && ok;
+static bool wr_store_file(const wr_str *path, const char *data, wr_len len, int64_t how) {
+    if (!wr_path_ok(path)) return wr_file_failed();
+    int flags = O_WRONLY | O_CREAT | O_CLOEXEC | (how == 1 ? O_APPEND : how == 2 ? O_EXCL : O_TRUNC);
+    int fd = open(path->data, flags, 0666);
+    if (fd < 0) return wr_file_failed();
+    bool ok = wr_sys_write(fd, data, len) || wr_file_failed();
+    return (close(fd) == 0 || wr_file_failed()) && ok;
 }
 
 static bool wr_file_exists(const wr_str *path) {
     struct stat st;
     return wr_path_ok(path) && stat(path->data, &st) == 0;
 }
-static bool wr_remove_file(const wr_str *path) { return wr_path_ok(path) && unlink(path->data) == 0; }
+static bool wr_remove_file(const wr_str *path) {
+    return (wr_path_ok(path) && unlink(path->data) == 0) || wr_file_failed();
+}
 
 /* Also creates missing parents. */
 static bool wr_make_dir(const wr_str *path) {
-    if (!wr_path_ok(path)) return false;
+    if (!wr_path_ok(path)) return wr_file_failed();
     if (mkdir(path->data, 0777) != 0 && errno == ENOENT && path->len) {
         wr_str *t = wr_str_reserve(path->len, path->cps, path->len);
         memcpy(t->data, path->data, (size_t)path->len);
@@ -3030,13 +3109,14 @@ static bool wr_make_dir(const wr_str *path) {
         mkdir(t->data, 0777);
         wr_str_free(t);
     }
+    wr_file_failed();
     struct stat st;
     return stat(path->data, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 static wr_str *wr_list_dir_joined(const wr_str *path) {
     DIR *d = wr_path_ok(path) ? opendir(path->data) : NULL;
-    if (!d) return NULL;
+    if (!d) return wr_file_failed(), NULL;
     wr_names l = {0};
     bool ok = true;
     for (struct dirent *e; ok && (e = readdir(d));) ok = wr_names_add(&l, e->d_name);
@@ -3058,3 +3138,11 @@ static int64_t wr_entropy(void) {
 
 #endif
 #endif
+
+static wr_str *wr_read_file(const wr_str *path) {
+    wr_str *s = wr_load_file(path);
+    return s ? wr_str_adopt(s) : NULL;
+}
+static bool wr_write_file(const wr_str *path, const wr_str *text, int64_t how) {
+    return wr_store_file(path, text->data, text->len, how);
+}

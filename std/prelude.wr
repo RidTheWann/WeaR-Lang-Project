@@ -33,8 +33,24 @@ class KeyError(LookupError):
 class IndexError(LookupError):
     pass
 
-class IOError(Error):
-    pass
+# An error of the operating system. `errno` has the numbers of Linux everywhere, 0 without one.
+class OSError(Error):
+    errno: int = 0
+    strerror: str = ""
+    filename: str = ""
+
+    def __init__(self, message: str = ""):
+        self.message = message
+
+    def __init__(self, errno: int, strerror: str, filename: str = "", winerror: int = 0, filename2: str = ""):
+        self.errno = errno
+        self.strerror = strerror
+        self.filename = filename
+        self.message = "[Errno " + __int_to_str(errno) + "] " + strerror
+        if filename != "":
+            self.message += ": " + __repr_str(filename)
+        if filename2 != "":
+            self.message += " -> " + __repr_str(filename2)
 
 class TypeError(Error):
     pass
@@ -48,10 +64,28 @@ class ZeroDivisionError(ArithmeticError):
 class OverflowError(ArithmeticError):
     pass
 
-class PermissionError(IOError):
+class FileNotFoundError(OSError):
     pass
 
-class TimeoutError(IOError):
+class FileExistsError(OSError):
+    pass
+
+class IsADirectoryError(OSError):
+    pass
+
+class NotADirectoryError(OSError):
+    pass
+
+class PermissionError(OSError):
+    pass
+
+class TimeoutError(OSError):
+    pass
+
+class ConnectionError(OSError):
+    pass
+
+class BrokenPipeError(ConnectionError):
     pass
 
 class AssertionError(Error):
@@ -97,8 +131,52 @@ class SyntaxError(Error):
     pass
 
 alias Exception = Error
-alias OSError = IOError
-alias FileNotFoundError = IOError
+alias IOError = OSError
+alias EnvironmentError = OSError
+
+def __errno_text(code: int) -> str:
+    match code:
+        case 1: return "Operation not permitted"
+        case 2: return "No such file or directory"
+        case 3: return "No such process"
+        case 5: return "Input/output error"
+        case 7: return "Argument list too long"
+        case 8: return "Exec format error"
+        case 9: return "Bad file descriptor"
+        case 11: return "Resource temporarily unavailable"
+        case 12: return "Cannot allocate memory"
+        case 13: return "Permission denied"
+        case 16: return "Device or resource busy"
+        case 17: return "File exists"
+        case 18: return "Invalid cross-device link"
+        case 20: return "Not a directory"
+        case 21: return "Is a directory"
+        case 22: return "Invalid argument"
+        case 24: return "Too many open files"
+        case 26: return "Text file busy"
+        case 27: return "File too large"
+        case 28: return "No space left on device"
+        case 30: return "Read-only file system"
+        case 32: return "Broken pipe"
+        case 36: return "File name too long"
+        case 39: return "Directory not empty"
+        case 40: return "Too many levels of symbolic links"
+        case 95: return "Operation not supported"
+        case 110: return "Connection timed out"
+        case _: return "Unknown error " + __int_to_str(code)
+
+# The error for a failed call of the system. A browser has neither files nor programs: 95.
+def __os_error(code: int, path: str = "", path2: str = "") -> OSError:
+    text = __errno_text(code) if code != 95 else "Not supported here, this needs a native program or Node"
+    match code:
+        case 2: return FileNotFoundError(code, text, path, 0, path2)
+        case 17: return FileExistsError(code, text, path, 0, path2)
+        case 20: return NotADirectoryError(code, text, path, 0, path2)
+        case 21: return IsADirectoryError(code, text, path, 0, path2)
+        case 1 | 13: return PermissionError(code, text, path, 0, path2)
+        case 32: return BrokenPipeError(code, text, path, 0, path2)
+        case 110: return TimeoutError(code, text, path, 0, path2)
+        case _: return OSError(code, text, path, 0, path2)
 
 # int(text, base)
 def __int_base(text: str, base: int) -> int:
@@ -154,7 +232,25 @@ def __int_base(text: str, base: int) -> int:
         raise ParseError(f"invalid integer for base {base}: {repr(text)}")
     return value
 
+# `raise SystemExit(2)` ends the program with this status if nobody catches it. `exit` ends it at once, without this error.
+class SystemExit(Error):
+    code: int
+    def __init__(self, code = 0):
+        if code is str:
+            self.message = code
+            self.code = 1
+        elif code is none:
+            self.message = ""
+            self.code = 0
+        else:
+            self.message = str(code)
+            self.code = code
+
 def __uncaught(e: Error):
+    if isinstance(e, SystemExit):
+        if e.code == 1 and e.message != "1":
+            eprint(e.message)
+        __exit(e.code)
     if e.message == "":
         eprint("error: " + __class_name(e))
     else:
@@ -179,7 +275,7 @@ def abs(x):
 def input(prompt: str = "") -> str:
     if prompt != "":
         print(prompt, end="")
-    return __read_line() ?? ""
+    return __read_line(false) ?? ""
 
 def ord(c: str) -> int:
     return __str_ord(c)
@@ -849,85 +945,271 @@ class __Passing[T](__Steps[T]):
 
 # ------------------------------------------------------------------- files
 
-def read_file(path: str) -> str:
-    text = __read_file(path)
+# A path is a str or an object with `__fspath__`, such as pathlib.Path.
+def __path(path) -> str:
+    if path is str:
+        return path
+    else:
+        return path.__fspath__()
+
+def read_file(path) -> str:
+    name = __path(path)
+    text = __read_file(name)
     if text is none:
-        raise IOError("cannot read file '" + path + "'")
+        raise __os_error(__file_error(), name)
     return text
 
-def write_file(path: str, text: str):
-    if not __write_file(path, text, false):
-        raise IOError("cannot write file '" + path + "'")
+def __write_all(name: str, text: str, how: int):
+    if not __write_file(name, text, how):
+        raise __os_error(__file_error(), name)
 
-def append_file(path: str, text: str):
-    if not __write_file(path, text, true):
-        raise IOError("cannot write file '" + path + "'")
+def write_file(path, text: str): __write_all(__path(path), text, 0)
+def append_file(path, text: str): __write_all(__path(path), text, 1)
+def file_exists(path) -> bool: return __file_exists(__path(path))
 
-def file_exists(path: str) -> bool:
-    return __file_exists(path)
+# Creates or empties the file as `mode` says. The result is the mode without `b`, `t` and `+`.
+def __prepare(name: str, mode: str) -> str:
+    kind = __str_replace(__str_replace(mode, "b", ""), "t", "")
+    plain = __str_replace(kind, "+", "")
+    if __str_len(plain) != 1 or __str_find("rwax", plain, 0) < 0 or __str_len(kind) > 2:
+        raise ValueError("invalid mode: '" + mode + "'")
+    # `r+` must not create the file.
+    there = plain != "r" or __file_exists(name)
+    if kind != "r" and not (there and __write_file(name, "", 0 if plain == "w" else (2 if plain == "x" else 1))):
+        raise __os_error(__file_error() if there else 2, name)
+    return plain
 
-# A text file. Reading loads the whole file when it is opened. Written text is on the disk at the
-# latest when the file is closed: by `close()`, at the end of `with`, or with its last reference.
+def __may_read(mode: str) -> bool: return __str_find(mode, "r", 0) >= 0 or __str_find(mode, "+", 0) >= 0
+def __may_write(mode: str) -> bool: return __str_find(mode, "r", 0) < 0 or __str_find(mode, "+", 0) >= 0
+
+class UnsupportedOperation(OSError):
+    pass
+
+def __check_file(closed: bool, allowed: bool, what: str):
+    if closed:
+        raise ValueError("I/O operation on closed file.")
+    if not allowed:
+        raise UnsupportedOperation("not " + what)
+
+# Bytes of the text in UTF-8.
+def __utf8_len(text: str) -> int:
+    if not __is_js_host():
+        return __str_off_end(text)
+    n = 0
+    for ch in text:
+        c = __str_ord(ch)
+        n += 1 if c < 0x80 else (2 if c < 0x800 else (3 if c < 0x10000 else 4))
+    return n
+
+# The character at a byte position, at most the end.
+def __utf8_at(text: str, offset: int) -> int:
+    n = __str_len(text)
+    if __utf8_len(text) == n:
+        return offset if offset < n else n
+    left = offset
+    i = 0
+    for ch in text:
+        if left <= 0:
+            break
+        left -= __utf8_len(ch)
+        i += 1
+    return i
+
+def __encoding(name: str) -> str:
+    match name.lower().replace("_", "-"):
+        case "utf-8" | "utf8" | "u8": return "utf-8"
+        case "utf-8-sig": return "utf-8-sig"
+        case "ascii" | "us-ascii": return "ascii"
+        case "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1": return "latin-1"
+        case _: raise LookupError("unknown encoding: " + name + "; files can be utf-8, utf-8-sig, ascii and latin-1")
+
+# Why bytes are no UTF-8, or no ASCII.
+def __undecodable(data: list[u8], encoding: str) -> UnicodeDecodeError:
+    n = __list_len(data)
+    var i = 0
+    var why = "invalid start byte"
+    while i < n:
+        b = int(data[i])
+        if b < 0x80:
+            i += 1
+            continue
+        if encoding == "ascii":
+            why = "ordinal not in range(128)"
+            break
+        size = 2 if b >= 0xC2 and b < 0xE0 else (3 if b >= 0xE0 and b < 0xF0 else (4 if b >= 0xF0 and b < 0xF5 else 0))
+        if size == 0:
+            break
+        var k = 1
+        while k < size and i + k < n:
+            c = int(data[i + k])
+            low = 0xA0 if k == 1 and b == 0xE0 else (0x90 if k == 1 and b == 0xF0 else 0x80)
+            high = 0x9F if k == 1 and b == 0xED else (0x8F if k == 1 and b == 0xF4 else 0xBF)
+            if c < low or c > high:
+                break
+            k += 1
+        if k < size:
+            why = "unexpected end of data" if i + k == n else "invalid continuation byte"
+            break
+        i += size
+    return UnicodeDecodeError(f"'{encoding}' codec can't decode byte 0x{int(data[i]) if i < n else 0:02x} in position {i}: {why}")
+
+# A file of text. Reading loads the whole file when it is opened. Written text is on the disk at the latest when the
+# file is closed: by `close()`, at the end of `with`, or with its last reference.
 class File:
     name: str
     mode: str
-    closed: bool
-    __text: str     # read: the contents; write: what is not on the disk yet
-    __at: int
-    __id: int
+    closed: bool = false
+    # The contents are in memory: for reading, for both, and after `seek` in a file that is written.
+    __held: bool
+    __at: int = 0        # position in what is held
+    # Held contents: the first `__same` characters are the same on the disk, where there are `__there`.
+    __changed: bool = false
+    __same: int = 0
+    __there: int = 0
+    __sent: int          # bytes on the disk while nothing is held; -1 = not known
+    __id: int = 0
+    encoding: str
+    errors: str
+    newlines: str?
+    __text: str     # what is held, or what is not on the disk yet
 
-    def __init__(self, name: str, mode: str):
-        global __file_count
+    def __init__(self, name: str, mode: str = "r", encoding: str = "utf-8", errors: str = "strict", newline: str? = none):
+        self.encoding = __encoding(encoding)
+        kind = __prepare(name, mode)
         self.name = name
         self.mode = mode
-        self.closed = false
-        self.__at = 0
-        self.__id = 0
-        self.__text = read_file(name) if mode == "r" else ""
-        if mode != "r":
-            if not __write_file(name, "", mode == "a"):
-                raise IOError("cannot write file '" + name + "'")
-            # JavaScript has no moment at which a forgotten file could be closed.
-            if not __is_js_host():
-                __file_count += 1
-                self.__id = __file_count
-                __open_files[self.__id] = __OpenFile(self)
+        self.__held = kind == "r" or __may_read(mode)
+        self.__sent = 0 if kind != "a" else -1
+        self.errors = errors
+        self.newlines = newline
+        self.__text = ""
+        if self.__held:
+            self.__load()
+        elif self.encoding == "utf-8-sig" and self.__sent == 0:
+            self.__store("", 0)
+        self.__id = __keep_file(self.writable(), self, none)
 
-    def __check(self, reads: bool):
-        if self.closed:
-            raise ValueError("the file '" + self.name + "' is closed")
-        if reads != (self.mode == "r"):
-            raise IOError("the file '" + self.name + "' is not open for " + ("reading" if reads else "writing"))
+    def readable(self) -> bool: return __may_read(self.mode)
+    def writable(self) -> bool: return __may_write(self.mode)
+    def seekable(self) -> bool: return true
+    def isatty(self) -> bool: return false
 
-    def read(self) -> str:
-        self.__check(true)
-        rest = self.__text if self.__at == 0 else self.__text[self.__at:]
-        self.__at = __str_len(self.__text)
-        return rest
+    def __load(self):
+        if self.encoding == "latin-1":
+            data = __read_bytes(self.name)
+            if data is none:
+                raise __os_error(__file_error(), self.name)
+            self.__text = __str_join("", [__str_chr(int(b)) for b in data])
+        else:
+            self.__text = read_file(self.name)
+            damaged = __str_find(self.__text, "\ufffd", 0) >= 0
+            if self.errors != "replace" and (damaged or self.encoding == "ascii" and __utf8_len(self.__text) != __str_len(self.__text)):
+                # The replacement character may also be in the file itself.
+                data = __read_bytes(self.name)
+                if data is not none and (self.encoding == "ascii" or data != self.__text.bytes()):
+                    if self.errors == "ignore":
+                        self.__text = __str_replace(self.__text, "\ufffd", "")
+                    else:
+                        raise __undecodable(data, self.encoding)
+            if self.encoding == "utf-8-sig" and __str_starts_with(self.__text, "\ufeff"):
+                self.__text = __str_slice(self.__text, 1, __str_len(self.__text))
+        self.__there = __str_len(self.__text)
+        if self.newlines is none and __str_find(self.__text, "\r", 0) >= 0:
+            self.__text = __str_replace(__str_replace(self.__text, "\r\n", "\n"), "\r", "\n")
+            self.__there = -1
+        self.__same = __str_len(self.__text)
+
+    def __store(self, text: str, how: int):
+        out = text
+        end = self.newlines
+        if end is not none and end != "" and end != "\n":
+            out = __str_replace(out, "\n", end)
+        if self.encoding == "latin-1" or self.encoding == "ascii":
+            limit = 256 if self.encoding == "latin-1" else 128
+            data: list[u8] = []
+            for i, ch in enumerate(out):
+                c = __str_ord(ch)
+                if c >= limit:
+                    if self.errors == "ignore":
+                        continue
+                    if self.errors == "strict":
+                        raise UnicodeEncodeError(f"'{self.encoding}' codec can't encode character '\\{f"x{c:02x}" if c < 256 else (f"u{c:04x}" if c < 65536 else f"U{c:08x}")}' in position {i}: ordinal not in range({limit})")
+                    c = 63
+                __list_push(data, u8(c))
+            if not __write_bytes(self.name, data, how):
+                raise __os_error(__file_error(), self.name)
+            return
+        if self.encoding == "utf-8-sig" and how != 1:
+            out = "\ufeff" + out
+        __write_all(self.name, out, how)
+
+    def __hold(self):
+        if not self.__held:
+            self.flush()
+            self.__load()
+            self.__held = true
+            self.__at = __str_len(self.__text)
+
+    def read(self, size: int = -1) -> str:
+        __check_file(self.closed, __may_read(self.mode), "readable")
+        n = __str_len(self.__text)
+        start = self.__at
+        end = n if size < 0 or size > n - start else start + size
+        self.__at = end
+        return self.__text if start == 0 and end == n else __str_slice(self.__text, start, end)
 
     # The next line with its line break; "" at the end of the file.
-    def readline(self) -> str:
-        self.__check(true)
+    def readline(self, size: int = -1) -> str:
+        __check_file(self.closed, __may_read(self.mode), "readable")
         start = self.__at
         n = __str_len(self.__text)
         if start >= n:
             return ""
         i = __str_find(self.__text, "\n", start)
-        self.__at = n if i < 0 else i + 1
-        return self.__text[start:self.__at]
+        var end = n if i < 0 else i + 1
+        if size >= 0 and end - start > size:
+            end = start + size
+        self.__at = end
+        return __str_slice(self.__text, start, end)
 
-    def readlines(self) -> list[str]:
-        return [line for line in self]
+    def readlines(self, hint: int = -1) -> list[str]:
+        out: list[str] = []
+        var total = 0
+        for line in self:
+            __list_push(out, line)
+            total += __str_len(line)
+            if hint > 0 and total >= hint:
+                break
+        return out
 
     def __next__(self) -> str?:
         line = self.readline()
         return none if line == "" else line
 
     def write(self, text: str) -> int:
-        self.__check(false)
-        self.__text += text
-        if self.__id == 0 or __str_len(self.__text) > 65536:
-            self.flush()
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        if self.__held:
+            n = __str_len(self.__text)
+            if __str_starts_with(self.mode, "a"):
+                self.__at = n
+            start = self.__at
+            self.__changed = true
+            if start < self.__same:
+                self.__same = start
+            if start == n:
+                self.__text += text
+            else:
+                rest = __str_slice(self.__text, start, n)
+                # As many bytes as the new text has are replaced.
+                size = __str_len(text) if self.encoding == "latin-1" else __utf8_at(rest, __utf8_len(text))
+                self.__text = __str_slice(self.__text, 0, start) + text + __str_slice(rest, size, n - start)
+            self.__at = start + __str_len(text)
+            if self.__id == 0:
+                self.flush()
+        else:
+            self.__text += text
+            if self.__id == 0 or __str_len(self.__text) > 65536:
+                self.flush()
         return __str_len(text)
 
     def writelines(self, lines):
@@ -935,18 +1217,253 @@ class File:
             self.write(line)
 
     def flush(self):
-        if self.mode != "r" and self.__text != "":
+        __check_file(self.closed, true, "")
+        n = __str_len(self.__text)
+        if not self.writable():
+            return
+        if self.__held:
+            if not self.__changed:
+                return
+            self.__changed = false
+            if self.__same == self.__there:
+                self.__store(__str_slice(self.__text, self.__same, n), 1)
+            else:
+                self.__store(self.__text, 0)
+            self.__same = n
+            self.__there = n
+        elif n > 0:
             text = self.__text
             self.__text = ""
-            if not __write_file(self.name, text, true):
-                raise IOError("cannot write file '" + self.name + "'")
+            if self.__sent >= 0:
+                self.__sent += __utf8_len(text)
+            self.__store(text, 1)
+
+    # Positions count bytes, as in Python.
+    def tell(self) -> int:
+        __check_file(self.closed, true, "")
+        if self.__held:
+            return __utf8_len(__str_slice(self.__text, 0, self.__at))
+        if self.__sent < 0:
+            self.flush()
+            data = __read_bytes(self.name)
+            self.__sent = 0 if data is none else __list_len(data)
+        return self.__sent + __utf8_len(self.__text)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        __check_file(self.closed, true, "")
+        if whence == 1 and offset != 0:
+            raise UnsupportedOperation("can't do nonzero cur-relative seeks")
+        if whence == 2 and offset != 0:
+            raise UnsupportedOperation("can't do nonzero end-relative seeks")
+        if offset < 0:
+            raise ValueError(f"negative seek position {offset}")
+        if whence == 1:
+            return self.tell()
+        self.__hold()
+        self.__at = __str_len(self.__text) if whence == 2 else __utf8_at(self.__text, offset)
+        return self.tell()
+
+    # Cuts the file off, here or after `size` bytes.
+    def truncate(self, size: int = -1) -> int:
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        self.__hold()
+        end = self.__at if size < 0 else __utf8_at(self.__text, size)
+        self.__text = __str_slice(self.__text, 0, end)
+        self.__changed = true
+        if self.__same > end:
+            self.__same = end
+        if self.__at > end:
+            self.__at = end
+        self.flush()
+        return __utf8_len(self.__text)
 
     def close(self):
         if not self.closed:
-            self.closed = true
             if self.__id != 0:
                 __open_files.remove(self.__id)
+            try:
+                self.flush()
+            finally:
+                self.closed = true
+
+    def __del__(self):
+        try:
+            self.close()
+        except Error as e:
+            eprint("error: " + e.message)
+
+# `open(path, "rb")` and the other modes with a `b`. The data are `bytes`; a `bytearray` can be written, too.
+class BinaryFile:
+    name: str
+    mode: str
+    closed: bool = false
+    # The contents are in memory: for reading, for both, and after `seek` in a file that is written.
+    __held: bool
+    __at: int = 0        # position in what is held
+    # Held contents: the first `__same` bytes are the same on the disk, where there are `__there`.
+    __changed: bool = false
+    __same: int = 0
+    __there: int = 0
+    __sent: int          # bytes on the disk while nothing is held; -1 = not known
+    __id: int = 0
+    __data: list[u8]
+
+    def __init__(self, name: str, mode: str):
+        kind = __prepare(name, mode)
+        self.name = name
+        self.mode = mode
+        self.__held = kind == "r" or __may_read(mode)
+        self.__sent = 0 if kind != "a" else -1
+        self.__data = []
+        if self.__held:
+            self.__load()
+        self.__id = __keep_file(self.writable(), none, self)
+
+    def readable(self) -> bool: return __may_read(self.mode)
+    def writable(self) -> bool: return __may_write(self.mode)
+    def seekable(self) -> bool: return true
+    def isatty(self) -> bool: return false
+
+    def __load(self):
+        data = __read_bytes(self.name)
+        if data is none:
+            raise __os_error(__file_error(), self.name)
+        self.__data = data
+        self.__same = __list_len(data)
+        self.__there = self.__same
+
+    def __store(self, data: list[u8], how: int):
+        if not __write_bytes(self.name, data, how):
+            raise __os_error(__file_error(), self.name)
+
+    def __hold(self):
+        if not self.__held:
             self.flush()
+            self.__load()
+            self.__held = true
+            self.__at = __list_len(self.__data)
+
+    def read(self, size: int = -1) -> bytes:
+        __check_file(self.closed, __may_read(self.mode), "readable")
+        n = __list_len(self.__data)
+        start = self.__at
+        end = n if size < 0 or size > n - start else start + size
+        self.__at = end if end > start else start
+        return bytes(__Octets(__list_slice(self.__data, start, end) if end > start else []))
+
+    def readline(self) -> bytes:
+        __check_file(self.closed, __may_read(self.mode), "readable")
+        n = __list_len(self.__data)
+        var end = self.__at
+        while end < n:
+            end += 1
+            if __index_unchecked(self.__data, end - 1) == 10:
+                break
+        return self.read(end - self.__at)
+
+    def readlines(self) -> list[bytes]: return [line for line in self]
+
+    def __next__(self) -> bytes?:
+        line = self.readline()
+        return none if len(line) == 0 else line
+
+    def write(self, content: bytes) -> int:
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        data = content.__data
+        size = __list_len(data)
+        if self.__held:
+            n = __list_len(self.__data)
+            if __str_starts_with(self.mode, "a"):
+                self.__at = n
+            start = self.__at
+            self.__changed = true
+            if start < self.__same:
+                self.__same = start
+            while __list_len(self.__data) < start:
+                __list_push(self.__data, u8(0))
+            if start >= n:
+                __list_extend(self.__data, data)
+            else:
+                for i in range(size):
+                    if start + i < n:
+                        self.__data[start + i] = data[i]
+                    else:
+                        __list_push(self.__data, data[i])
+            self.__at = start + size
+            if self.__id == 0:
+                self.flush()
+        else:
+            __list_extend(self.__data, data)
+            if self.__id == 0 or __list_len(self.__data) > 65536:
+                self.flush()
+        return size
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        __check_file(self.closed, true, "")
+        n = __list_len(self.__data)
+        if not self.writable():
+            return
+        if self.__held:
+            if not self.__changed:
+                return
+            self.__changed = false
+            if self.__same == self.__there:
+                self.__store(__list_slice(self.__data, self.__same, n), 1)
+            else:
+                self.__store(self.__data, 0)
+            self.__same = n
+            self.__there = n
+        elif n > 0:
+            data = self.__data
+            self.__data = []
+            if self.__sent >= 0:
+                self.__sent += n
+            self.__store(data, 1)
+
+    def tell(self) -> int:
+        __check_file(self.closed, true, "")
+        if self.__held:
+            return self.__at
+        if self.__sent < 0:
+            self.flush()
+            data = __read_bytes(self.name)
+            self.__sent = 0 if data is none else __list_len(data)
+        return self.__sent + __list_len(self.__data)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        __check_file(self.closed, true, "")
+        self.__hold()
+        at = offset + (0 if whence == 0 else (self.__at if whence == 1 else __list_len(self.__data)))
+        if at < 0:
+            raise OSError(22, "Invalid argument")
+        self.__at = at
+        return at
+
+    def truncate(self, size: int = -1) -> int:
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        self.__hold()
+        end = self.__at if size < 0 else size
+        while __list_len(self.__data) < end:
+            __list_push(self.__data, u8(0))
+        self.__data = __list_slice(self.__data, 0, end)
+        self.__changed = true
+        if self.__same > end:
+            self.__same = end
+        self.flush()
+        return end
+
+    def close(self):
+        if not self.closed:
+            if self.__id != 0:
+                __open_files.remove(self.__id)
+            try:
+                self.flush()
+            finally:
+                self.closed = true
 
     def __del__(self):
         try:
@@ -955,33 +1472,39 @@ class File:
             eprint("error: " + e.message)
 
 class __OpenFile:
-    file: weak File?
+    text: weak File?
+    data: weak BinaryFile?
 
+# Files that are written, so that `exit` can close them: it does not release the variables of the program.
+# JavaScript has no moment at which a forgotten file could be closed: there `write` goes to the disk at once.
 __open_files: dict[int, __OpenFile] = {}
 __file_count = 0
 
-# `exit` does not release the variables of the program.
+def __keep_file(written: bool, text: File?, data: BinaryFile?) -> int:
+    global __file_count
+    if not written or __is_js_host():
+        return 0
+    __file_count += 1
+    __open_files[__file_count] = __OpenFile(text, data)
+    return __file_count
+
 def __close_files():
     for f in __open_files.values():
-        file = f.file
-        if file is not none:
-            try:
-                file.close()
-            except Error as e:
-                eprint("error: " + e.message)
+        try:
+            if f.text is not none:
+                f.text.close()
+            if f.data is not none:
+                f.data.close()
+        except Error as e:
+            eprint("error: " + e.message)
 
-# `newline` is accepted for Python programs; line ends are never changed.
-def open(path: str, mode: str = "r", encoding: str = "utf-8", newline: str? = none) -> File:
-    kind = mode.replace("t", "")
-    if kind == "x":
-        if __file_exists(path):
-            raise IOError("the file '" + path + "' exists already")
-        kind = "w"
-    if kind != "r" and kind != "w" and kind != "a":
-        raise ValueError("cannot open a file with mode '" + mode + "'; use 'r', 'w', 'a' or 'x'")
-    if encoding.lower().replace("-", "").replace("_", "") not in ("utf8", "ascii", "utf8sig"):
-        raise ValueError("files are UTF-8 text, not '" + encoding + "'")
-    return File(path, kind)
+# `buffering` is accepted for Python programs. The compiler calls `__open_bytes` when the mode has a `b`.
+def open(file, mode: str = "r", buffering: int = -1, encoding: str? = none, errors: str? = none, newline: str? = none) -> File:
+    if __str_find(mode, "b", 0) >= 0:
+        raise ValueError("the mode of a file of bytes must be written out in the call: open(path, \"" + mode + "\")")
+    return File(__path(file), mode, encoding ?? "utf-8", errors ?? "strict", newline)
+
+def __open_bytes(file, mode: str, buffering: int = -1) -> BinaryFile: return BinaryFile(__path(file), mode)
 
 # ----------------------------------------------------- names from WeaR 1.x
 
@@ -1006,7 +1529,7 @@ def baca_file(path: str) -> str:
     return text
 
 def tulis_file(path: str, text: str):
-    if not __write_file(path, text, false):
+    if not __write_file(path, text, 0):
         eprint("Error: Cannot write to file '" + path + "'")
 
 def is_quote(s: str) -> bool:
@@ -1864,6 +2387,8 @@ extend str:
     def __hash__(self) -> int: return __hash_str(self)
     def __str__(self) -> str: return self
     def __repr__(self) -> str: return __repr_str(self)
+    # Text that Python would give as bytes: the output of a program in `subprocess`.
+    def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return self
     def __mul__(self, n: int) -> str: return __str_repeat(self, n)
     def __rmul__(self, n: int) -> str: return __str_repeat(self, n)
     def __format__(self, spec: str) -> str: return __format_text(self, __parse_spec(spec))

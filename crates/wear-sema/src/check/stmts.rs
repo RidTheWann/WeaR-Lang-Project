@@ -34,6 +34,11 @@ pub(super) struct Setter {
     init: Option<Vec<u32>>,
 }
 
+/// The value that `with x as y` gives to `y`, as the parser writes it.
+fn is_with(value: &Expr) -> bool {
+    matches!(&value.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "__enter"))
+}
+
 fn st(kind: TS, span: Span) -> TStmt {
     TStmt { kind, span }
 }
@@ -896,6 +901,13 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Classes of which the first is no subclass of the second. `with open(a) as f` after `with open(b, "rb") as f`
+    /// makes another variable then.
+    fn unrelated(&mut self, new: Ty, have: Ty) -> bool {
+        let (new, have) = (self.concrete(new), self.concrete(have));
+        matches!((self.t.get(new), self.t.get(have)), (TyK::Nom(a, _), TyK::Nom(b, _)) if a != b) && !self.is_subtype(new, have)
+    }
+
     fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
         let mut out = vec![];
         if let [t] = targets {
@@ -908,6 +920,11 @@ impl<'a> Checker<'a> {
                 let want = self.dest_type(&d);
                 self.note_fixed(t, value);
                 let x = self.value(value, want);
+                if let (Some(have), ExprKind::Name(n), true) = (want, &t.kind, is_with(value)) {
+                    if self.unrelated(x.ty, have) {
+                        return self.declare_with(n, t.span, None, Some(x), VarKind::Block, span);
+                    }
+                }
                 return self.store(d, x, span);
             }
             let x = self.value(value, None);
@@ -1004,7 +1021,9 @@ impl<'a> Checker<'a> {
                 }
             }
             let d = self.dest_name(name, target.span);
-            if let (Some(t), Some(have), Some(te)) = (declared, self.dest_type(&d), ty) {
+            // The type of a global that gets its first value inside of a block is still open here.
+            let have = if let Dest::Place { place, .. } = &d { Some(place.ty) } else { self.dest_type(&d) };
+            if let (Some(t), Some(have), Some(te)) = (declared, have, ty) {
                 self.same_type(have, t, te.span);
             }
             let Some(value) = value else { return vec![] };
