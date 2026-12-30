@@ -1,0 +1,15 @@
+14
+error: No visit_Neg method
+nothing for Skip
+['a', 'b', 'c', 'c', 'b', 'c', 'c']
+added milk
+added eggs
+me['milk', 'eggs']
+unknown quit
+added x ?
+1[] AttributeError
+5 true false 0
+false -1
+true 2
+5
+0 5

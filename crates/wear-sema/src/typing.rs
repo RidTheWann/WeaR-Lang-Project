@@ -90,6 +90,8 @@ struct Typing {
     loose: HashSet<Name>,
     /// Classes that can get a common base class, see `unite`, and aliases of their unions.
     joinable: HashSet<Name>,
+    /// `Number = Union[int, float]`
+    numbers: HashSet<Name>,
     /// `UserId = NewType("UserId", int)` and `cast`: calls that give their last argument back.
     wrappers: HashSet<String>,
 }
@@ -279,6 +281,9 @@ impl Typing {
         }
         for s in out {
             if let StmtKind::TypeAlias { name, generics, ty } = s.kind {
+                if self.is_number(&ty) {
+                    self.numbers.insert(name.name.clone());
+                }
                 match self.normal(ty, false) {
                     Some(ty) if is_union(&ty) => {
                         self.joinable.insert(name.name.clone());
@@ -380,6 +385,18 @@ impl Typing {
         Some(named("__Class", vec![self.normal(args.remove(0), param)?], span))
     }
 
+    /// `int | float`, perhaps with `None`
+    fn is_number(&self, t: &TypeExpr) -> bool {
+        match &t.kind {
+            TypeExprKind::Name { path, .. } if path.len() == 1 && self.numbers.contains(&path[0].name) => true,
+            TypeExprKind::Name { path, args } if self.names.get(&joined(path)) == Some(&"Union") => {
+                let has = |n: &str| args.iter().any(|a| is(a, n));
+                has("int") && has("float") && args.iter().all(|a| is(a, "int") || is(a, "float") || is(a, "none"))
+            }
+            _ => false,
+        }
+    }
+
     /// `Num | Add`: both can get the same base class.
     fn joins(&self, parts: &[TypeExpr]) -> bool {
         let ok = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() && self.joinable.contains(&path[0].name));
@@ -446,6 +463,10 @@ impl Typing {
                 }
             }
         }
+        // `x: int | float`: the value stays what it is.
+        if !needed && self.is_number(&t) {
+            return;
+        }
         *ty = match self.normal(t.clone(), param) {
             None if needed => Some(t),
             n => n,
@@ -474,7 +495,10 @@ impl Typing {
                     self.within(&inner, |t| {
                         for f in &mut c.fields {
                             let had = f.ty.is_some();
-                            t.annotation(&mut f.ty, false, false);
+                            t.annotation(&mut f.ty, false, true);
+                            if f.ty.as_ref().is_some_and(|x| t.normal(x.clone(), false).is_none()) {
+                                f.ty = None;
+                            }
                             if had && f.ty.is_none() {
                                 f.ty = Some(named(OPEN, vec![], f.name.span));
                             }

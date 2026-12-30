@@ -1,0 +1,59 @@
+from dataclasses import dataclass
+from typing import NamedTuple
+@dataclass
+class Point:
+    x: int
+    y: int
+class P3(NamedTuple):
+    a: int
+    b: str
+class Plain:
+    def __init__(self, n): self.n = n
+class Sub(Plain):
+    def __init__(self, n, k):
+        super().__init__(n)
+        self.k = k
+def where(p):
+    match p:
+        case Point(0, 0): return "origin"
+        case Point(x=0, y=yy): return f"y axis {yy}"
+        case Point(xx, 0): return f"x axis {xx}"
+        case Point(a, b) if a == b: return "diagonal"
+        case Point(): return "elsewhere"
+for p in [Point(0, 0), Point(0, 3), Point(4, 0), Point(5, 5), Point(1, 2)]: print(where(p))
+def w2(q):
+    match q:
+        case P3(1, s): return "one " + s
+        case P3(a=n, b="z"): return f"z {n}"
+        case _: return "?"
+print(w2(P3(1, "k")), w2(P3(3, "z")), w2(P3(3, "y")))
+def w3(o):
+    match o:
+        case Sub(n=1, k=kk): return f"sub1 {kk}"
+        case Sub(k=5): return "k5"
+        case Plain(n=n): return f"plain {n}"
+xs = [Plain(3)]
+xs.append(Sub(1, 2)); xs.append(Sub(2, 5)); xs.append(Sub(2, 6))
+print([w3(x) for x in xs])
+
+from abc import ABC, abstractmethod
+class Shape(ABC):
+    @abstractmethod
+    def area(self): ...
+class C(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return self.r * 3
+class Q(Shape):
+    def __init__(self, s): self.s = s
+    def area(self): return self.s * self.s
+class R(Q): pass
+def name(s: Shape) -> str:
+    match s:
+        case C(): return "c"
+        case Q(): return "q"
+def n2(s):
+    match s:
+        case C(): print("c")
+for x in [C(1), Q(2), R(3)]:
+    print(name(x), x.area())
+    n2(x)
