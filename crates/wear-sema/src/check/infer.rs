@@ -245,16 +245,17 @@ impl<'a> Checker<'a> {
             }
         }
         if let Some(e) = &entry {
-            // Only `Generator[int, None, None]` names what is sent in and returned: nothing.
+            // `Generator[int, None, None]` also names what is sent in and what is returned: nothing. It is
+            // the only alias of the library with three parameters.
+            let is_gen = e.alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
             let nothing = |a: &TypeExpr| matches!(&a.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
-            let is_gen = &**name == "Generator";
             let mut lower = |a: &TypeExpr| if is_gen && nothing(a) { NONE_T } else { self.lower_te(a, m, generics, depth) };
             let mut ts: Vec<Ty> = args.iter().map(&mut lower).collect();
             if let Some(a) = e.alias {
                 let al = &self.d.aliases[a.ix()];
                 let (params, body, module) = (al.generics.clone(), al.ty, al.module);
                 // `Generator[int]` is `Generator[int, None, None]`.
-                if is_gen && (ts.len(), params.len()) == (1, 3) {
+                if is_gen && ts.len() == 1 {
                     ts.resize(params.len(), NONE_T);
                 }
                 let Some(ts) = self.type_args(te, name, ts, params.len()) else { return ERROR };

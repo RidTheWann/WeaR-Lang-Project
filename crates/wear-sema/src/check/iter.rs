@@ -354,6 +354,10 @@ impl<'a> Checker<'a> {
                         "define `__iter__(self)`, or `__next__(self) -> T?` that returns none at the end",
                         "definisikan `__iter__(self)`, atau `__next__(self) -> T?` yang mengembalikan none di akhir",
                     ),
+                    TyK::Func(ps, r) if ps.is_empty() && self.iter_elem(r).is_some() => d.help(
+                        "call it: only `f()` makes the generator of `f`",
+                        "panggil fungsinya: hanya `f()` yang membuat generator dari `f`",
+                    ),
                     _ => d,
                 };
                 self.diag(d);
