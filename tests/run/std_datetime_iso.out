@@ -1,0 +1,123 @@
+'' t V Invalid isoformat string: ''
+'' dt V Invalid isoformat string: ''
+'' d V Invalid isoformat string: ''
+'T' t V Invalid isoformat string: 'T'
+'T' dt V Invalid isoformat string: 'T'
+'T' d V Invalid isoformat string: 'T'
+'T10' t datetime.time(10, 0)
+'T10' dt V Invalid isoformat string: 'T10'
+'T10' d V Invalid isoformat string: 'T10'
+'T10:11' t datetime.time(10, 11)
+'T10:11' dt V Invalid isoformat string: 'T10:11'
+'T10:11' d V Invalid isoformat string: 'T10:11'
+'10:11:12.1' t datetime.time(10, 11, 12, 100000)
+'10:11:12.1' dt V Invalid isoformat string: '10:11:12.1'
+'10:11:12.1' d V Invalid isoformat string: '10:11:12.1'
+'10:11:12.123' t datetime.time(10, 11, 12, 123000)
+'10:11:12.123' dt V Invalid isoformat string: '10:11:12.123'
+'10:11:12.123' d V Invalid isoformat string: '10:11:12.123'
+'10:11:12,123456' t datetime.time(10, 11, 12, 123456)
+'10:11:12,123456' dt V Invalid isoformat string: '10:11:12,123456'
+'10:11:12,123456' d V Invalid isoformat string: '10:11:12,123456'
+'10:11:12.1234567' t datetime.time(10, 11, 12, 123456)
+'10:11:12.1234567' dt V Invalid isoformat string: '10:11:12.1234567'
+'10:11:12.1234567' d V Invalid isoformat string: '10:11:12.1234567'
+'10:11:12.' t V Invalid isoformat string: '10:11:12.'
+'10:11:12.' dt V Invalid isoformat string: '10:11:12.'
+'10:11:12.' d V Invalid isoformat string: '10:11:12.'
+'24:00' t V hour must be in 0..23
+'24:00' dt V Invalid isoformat string: '24:00'
+'24:00' d V Invalid isoformat string: '24:00'
+'24:00:00.000001' t V hour must be in 0..23
+'24:00:00.000001' dt V Invalid isoformat string: '24:00:00.000001'
+'24:00:00.000001' d V Invalid isoformat string: '24:00:00.000001'
+'10:60' t V minute must be in 0..59
+'10:60' dt V Invalid isoformat string: '10:60'
+'10:60' d V Invalid isoformat string: '10:60'
+'1:2' t V Invalid isoformat string: '1:2'
+'1:2' dt V Invalid isoformat string: '1:2'
+'1:2' d V Invalid isoformat string: '1:2'
+'10:11Z' t datetime.time(10, 11, tzinfo=datetime.timezone.utc)
+'10:11Z' dt V Invalid isoformat string: '10:11Z'
+'10:11Z' d V Invalid isoformat string: '10:11Z'
+'10:11z' t V Invalid isoformat string: '10:11z'
+'10:11z' dt V Invalid isoformat string: '10:11z'
+'10:11z' d V Invalid isoformat string: '10:11z'
+'10:11+07' t datetime.time(10, 11, tzinfo=datetime.timezone(datetime.timedelta(seconds=25200)))
+'10:11+07' dt V Invalid isoformat string: '10:11+07'
+'10:11+07' d V Invalid isoformat string: '10:11+07'
+'10:11+0730' t datetime.time(10, 11, tzinfo=datetime.timezone(datetime.timedelta(seconds=27000)))
+'10:11+0730' dt V Invalid isoformat string: '10:11+0730'
+'10:11+0730' d V Invalid isoformat string: '10:11+0730'
+'10:11-07:30:15' t datetime.time(10, 11, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=59385)))
+'10:11-07:30:15' dt V Invalid isoformat string: '10:11-07:30:15'
+'10:11-07:30:15' d V Invalid isoformat string: '10:11-07:30:15'
+'10:11+24:00' t V offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not datetime.timedelta(days=1).
+'10:11+24:00' dt V Invalid isoformat string: '10:11+24:00'
+'10:11+24:00' d V Invalid isoformat string: '10:11+24:00'
+'10:11-00:00' t datetime.time(10, 11, tzinfo=datetime.timezone.utc)
+'10:11-00:00' dt V Invalid isoformat string: '10:11-00:00'
+'10:11-00:00' d V Invalid isoformat string: '10:11-00:00'
+'101112' t datetime.time(10, 11, 12)
+'101112' dt V Invalid isoformat string: '101112'
+'101112' d V Invalid isoformat string: '101112'
+'1011' t datetime.time(10, 11)
+'1011' dt V Invalid isoformat string: '1011'
+'1011' d V Invalid isoformat string: '1011'
+'10:1112' t V Invalid isoformat string: '10:1112'
+'10:1112' dt V Invalid isoformat string: '10:1112'
+'10:1112' d V Invalid isoformat string: '10:1112'
+'2024-02-29T24:00' t V Invalid isoformat string: '2024-02-29T24:00'
+'2024-02-29T24:00' dt V hour must be in 0..23
+'2024-02-29T24:00' d V Invalid isoformat string: '2024-02-29T24:00'
+'2024-12-31T24:00:00' t V Invalid isoformat string: '2024-12-31T24:00:00'
+'2024-12-31T24:00:00' dt V hour must be in 0..23
+'2024-12-31T24:00:00' d V Invalid isoformat string: '2024-12-31T24:00:00'
+'2024-02-30' t V Invalid isoformat string: '2024-02-30'
+'2024-02-30' dt V day is out of range for month
+'2024-02-30' d V day is out of range for month
+'20240229T10' t V Invalid isoformat string: '20240229T10'
+'20240229T10' dt datetime.datetime(2024, 2, 29, 10, 0)
+'20240229T10' d V Invalid isoformat string: '20240229T10'
+'2024-02-29 10' t V Invalid isoformat string: '2024-02-29 10'
+'2024-02-29 10' dt datetime.datetime(2024, 2, 29, 10, 0)
+'2024-02-29 10' d V Invalid isoformat string: '2024-02-29 10'
+'2024-02-29x10' t V Invalid isoformat string: '2024-02-29x10'
+'2024-02-29x10' dt datetime.datetime(2024, 2, 29, 10, 0)
+'2024-02-29x10' d V Invalid isoformat string: '2024-02-29x10'
+'2024-060' t V Invalid isoformat string: '2024-060'
+'2024-060' dt V Invalid isoformat string: '2024-060'
+'2024-060' d V Invalid isoformat string: '2024-060'
+'2024W091' t V Invalid isoformat string: '2024W091'
+'2024W091' dt datetime.datetime(2024, 2, 26, 0, 0)
+'2024W091' d datetime.date(2024, 2, 26)
+'2024-W09' t V Invalid isoformat string: '2024-W09'
+'2024-W09' dt datetime.datetime(2024, 2, 26, 0, 0)
+'2024-W09' d datetime.date(2024, 2, 26)
+'2024-W09-1T10:11Z' t V Invalid isoformat string: '2024-W09-1T10:11Z'
+'2024-W09-1T10:11Z' dt datetime.datetime(2024, 2, 26, 10, 11, tzinfo=datetime.timezone.utc)
+'2024-W09-1T10:11Z' d V Invalid isoformat string: '2024-W09-1T10:11Z'
+' 2024-01-01' t V Invalid isoformat string: ' 2024-01-01'
+' 2024-01-01' dt V Invalid isoformat string: ' 2024-01-01'
+' 2024-01-01' d V Invalid isoformat string: ' 2024-01-01'
+'2024-01-01 ' t V Invalid isoformat string: '2024-01-01 '
+'2024-01-01 ' dt V Invalid isoformat string: '2024-01-01 '
+'2024-01-01 ' d V Invalid isoformat string: '2024-01-01 '
+'2024-01-01T' t V Invalid isoformat string: '2024-01-01T'
+'2024-01-01T' dt V Invalid isoformat string: '2024-01-01T'
+'2024-01-01T' d V Invalid isoformat string: '2024-01-01T'
+'２０２４-01-01' t V Invalid isoformat string: '２０２４-01-01'
+'２０２４-01-01' dt V Invalid isoformat string: '２０２４-01-01'
+'２０２４-01-01' d V Invalid isoformat string: '２０２４-01-01'
+'2024-1-1' t V Invalid isoformat string: '2024-1-1'
+'2024-1-1' dt V Invalid isoformat string: '2024-1-1'
+'2024-1-1' d V Invalid isoformat string: '2024-1-1'
+'0000-01-01' t V Invalid isoformat string: '0000-01-01'
+'0000-01-01' dt V year 0 is out of range
+'0000-01-01' d V year 0 is out of range
+'10:11:12.123456Z' t datetime.time(10, 11, 12, 123456, tzinfo=datetime.timezone.utc)
+'10:11:12.123456Z' dt V Invalid isoformat string: '10:11:12.123456Z'
+'10:11:12.123456Z' d V Invalid isoformat string: '10:11:12.123456Z'
+'2024-02-29T10:11:12.123456789+01:02:03.456789' t V Invalid isoformat string: '2024-02-29T10:11:12.123456789+01:02:03.456789'
+'2024-02-29T10:11:12.123456789+01:02:03.456789' dt datetime.datetime(2024, 2, 29, 10, 11, 12, 123456, tzinfo=datetime.timezone(datetime.timedelta(seconds=3723, microseconds=456789)))
+'2024-02-29T10:11:12.123456789+01:02:03.456789' d V Invalid isoformat string: '2024-02-29T10:11:12.123456789+01:02:03.456789'

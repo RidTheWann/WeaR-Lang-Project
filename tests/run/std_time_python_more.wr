@@ -1,0 +1,49 @@
+import time
+from time import struct_time
+def attempt(name, f):
+    try:
+        print(name, "->", f())
+    except ValueError as e:
+        print(name, "ValueError", e)
+    except OverflowError as e:
+        print(name, "OverflowError", e)
+    except TypeError as e:
+        print(name, "TypeError", e)
+t = time.gmtime(0)
+print(t)
+print(t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, t.tm_wday, t.tm_yday, t.tm_isdst, t.tm_zone, t.tm_gmtoff)
+print(t[0], t[-1], t[1:3], len(t))
+y, m, d, *rest = t
+print(y, m, d, rest)
+print(tuple(t) == (1970, 1, 1, 0, 0, 0, 3, 1, 0))
+for s in [0.0, 1700000000.0, 951782400.0, -1.0, -86400.0 * 366, 253402300799.0, 1709164800.75]:
+    g = time.gmtime(s)
+    print(s, time.asctime(g), time.strftime("%Y-%m-%dT%H:%M:%S %a %j %U %W %p %I %y %%", g), int(time.mktime(time.localtime(s))))
+print(time.strftime("%Y", (2024, 5, 6, 7, 8, 9, 0, 127, -1)))
+print(time.strftime("%A %B %j %c", (2024, 5, 6, 7, 8, 9, 0, 127, 0)))
+attempt("s1", lambda: time.strftime("%Y", (2024, 13, 6, 7, 8, 9, 0, 127, -1)))
+attempt("s2", lambda: time.strftime("%Y", (2024, 1, 32, 7, 8, 9, 0, 127, -1)))
+attempt("s3", lambda: time.strftime("%Y", (2024, 1, 3, 24, 8, 9, 0, 127, -1)))
+attempt("s4", lambda: time.strftime("%Y", (2024, 1, 3, 23, 8, 9, 0, 367, -1)))
+attempt("s5", lambda: time.strftime("%H", (2024, 0, 0, 23, 8, 9, 0, 0, -1)))
+p = time.strptime("2024-02-29 10:11:12", "%Y-%m-%d %H:%M:%S")
+print(p, p.tm_yday)
+print(time.strptime("30 Nov 00", "%d %b %y"))
+print(time.strptime("Thu Feb 29 10:11:12 2024"))
+print(time.strptime("10:11", "%H:%M"))
+attempt("p1", lambda: time.strptime("30 Nov", "%d %b %y"))
+attempt("p2", lambda: time.strptime("2023 02 29", "%Y %m %d"))
+attempt("p3", lambda: time.strptime("61", "%S"))
+attempt("p4", lambda: time.strptime("62", "%S"))
+a = time.perf_counter()
+time.sleep(0.02)
+b = time.perf_counter()
+print(0.015 < b - a < 1.5)
+a = time.monotonic(); time.sleep(0); print(time.monotonic() >= a)
+print(time.process_time() >= 0, time.time() > 1.7e9, time.perf_counter_ns() > 0, time.monotonic_ns() > 0)
+try:
+    time.sleep(-1)
+except ValueError as e:
+    print(e)
+print(time.localtime().tm_year >= 2024, time.gmtime().tm_year >= 2024, len(time.ctime()), len(time.asctime()))
+print(struct_time((1, 2, 3, 4, 5, 6, 7, 8, 9)))
