@@ -53,5 +53,9 @@ extend list[T]:
 * **Static type tests** (also available to user code in generic functions): `x is int`, `x is str`, `x is list`, `x is dict`, `x is float`, ... on a value whose static type is
   not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
   `__has_method(x, "name")` is a compile-time bool.
+* Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`.
+* Overloads are chosen by the number of arguments, functions and methods alike. An overload with `*args` comes last: it takes what no other one fits.
+* Names that mean something only in a decorator, base class or annotation (`dataclass`, `ABC`, `cache`, `ClassVar`, ...) are not declared anywhere: `decorate.rs` knows them
+  (`PYTHON_NAMES`), and importing them from a library module gives no error. `std/abc.wr` and `std/dataclasses.wr` exist only for the import.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` to stderr and exits with status 1; sema wraps `main` with it.
 * Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.

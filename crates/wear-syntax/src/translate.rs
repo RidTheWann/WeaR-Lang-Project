@@ -305,6 +305,16 @@ mod tests {
     }
 
     #[test]
+    fn python_syntax() {
+        let en = "@cache\ndef f(a, *args, sep=none): return [*args, sep]\nfor x in xs:\n    if (n := x) is not none: break\nelse:\n    print(*xs)\n\
+                  try: f({**d})\nexcept (A, B) as e: raise C from none\nelse: pass\nmatch x:\n    case [a, *_] | {'k': a}: x = \"%d\" % a";
+        let id = "@cache\nfungsi f(a, *args, sep=kosong): kembalikan [*args, sep]\nuntuk x dalam xs:\n    jika (n := x) bukan kosong: berhenti\nlainnya:\n    cetak(*xs)\n\
+                  coba: f({**d})\ntangkap (A, B) sebagai e: lempar C dari kosong\nlainnya: lewati\ncocokkan x:\n    kasus [a, *_] | {'k': a}: x = \"%d\" % a";
+        assert_eq!(to(en, "id"), id);
+        assert_eq!(to(id, "en"), en);
+    }
+
+    #[test]
     fn user_names_stay() {
         // `panjang` is a variable in this function, and a library name in the other one.
         let src = "fungsi f(panjang) { kembalikan panjang }\nfungsi g(x) { kembalikan panjang(x) }";

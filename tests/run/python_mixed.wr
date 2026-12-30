@@ -1,0 +1,44 @@
+# Corner cases that the language specification mentions.
+from dataclasses import dataclass
+from functools import total_ordering
+d = {"a": 1}
+match d:
+    case {"b": x}: print("b")
+    case {}: print("empty matches all")
+match [1, 2]:
+    case (a, b): print("tuple pattern", a, b)
+def f(a, b=2, *, c=3): return a + b + c
+xs = [1, 2]
+print(f(*xs), f(*[1]), f(1, c=1))
+w = 6
+print(f"{3:>{w}}|{'x'!r}|{2.5:{w}.2f}")
+@total_ordering
+class V:
+    def __init__(self, n: int): self.n = n
+    def __eq__(self, o): return self.n == o.n
+    def __lt__(self, o): return self.n < o.n
+print(V(1) >= V(0), V(1) <= V(1))
+class Shape:
+    kinds: list[str] = []
+    @classmethod
+    def create(cls, name: str):
+        cls.kinds.append(name)
+        return cls()
+    def who(self): return type(self).__name__
+class Sq(Shape): pass
+print(Sq.create("a").who(), Shape.create("b").who(), Shape.kinds)
+@dataclass(frozen=True, order=True)
+class K:
+    a: int
+    b: str = "x"
+print({K(1): 1}[K(1)], sorted([K(2), K(1, "z"), K(1, "a")]))
+def g(*xs: str, sep: str = "-") -> str: return sep.join(xs)
+print(g("a", "b"), g(*"xyz", sep=""))
+print(max(*[3, 1], 7), list(zip(*[(1, 2), (3, 4)]))[0][1])
+t = (1, 2, 3)
+a, *b = t
+print(a, b, (0, *t), [*t, *range(2)])
+try:
+    raise ValueError("inner") from KeyError("k")
+except ValueError as e:
+    print(repr(e))

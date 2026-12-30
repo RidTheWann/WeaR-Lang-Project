@@ -1,6 +1,6 @@
 //! Statements: assignments, control flow, returns, errors; and the checks of code nobody calls.
 
-use super::calls::{Av, CallArg};
+use super::calls::{is_pure, Av, CallArg};
 use super::exprs::*;
 use super::*;
 use wear_ir::Builtin;
@@ -696,10 +696,17 @@ impl<'a> Checker<'a> {
                 vec![]
             }
             Dest::SetItem(o, i) => {
+                let mut out = vec![];
+                let value = self.value_first(value, &mut out);
                 let x = self.method_call_typed(o, "__setitem__", vec![i, value], span);
-                if matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), span)] }
+                if !matches!(x.kind, TK::Error) {
+                    out.push(st(TS::Expr(x), span));
+                }
+                out
             }
             Dest::Setter(o, s) => {
+                let mut out = vec![];
+                let value = self.value_first(value, &mut out);
                 let args = vec![CallArg { name: None, value: Av::T(value) }];
                 let of_struct = s.init.is_some() && !self.is_class(o.ty);
                 let x = match of_struct {
@@ -707,7 +714,10 @@ impl<'a> Checker<'a> {
                     false => self.method_call(o, &s.key.name, s.key.span, args, None, span),
                 };
                 self.flow().fields.extend(s.init.into_iter().flatten());
-                if matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), span)] }
+                if !matches!(x.kind, TK::Error) {
+                    out.push(st(TS::Expr(x), span));
+                }
+                out
             }
             Dest::Place { place, name, init } => {
                 let from = self.t.shallow(value.ty);
@@ -742,6 +752,16 @@ impl<'a> Checker<'a> {
                 vec![st(TS::Assign(place, x), span)]
             }
         }
+    }
+
+    /// The assigned value is evaluated before the object and the index it is stored in.
+    fn value_first(&mut self, value: TExpr, out: &mut TBlock) -> TExpr {
+        if is_pure(&value) || matches!(value.kind, TK::Lambda(_) | TK::Error) {
+            return value;
+        }
+        let (s, r) = self.temp("v", value);
+        out.push(s);
+        r
     }
 
     /// After an assignment: what was known about the place is void, but the type of the new value
