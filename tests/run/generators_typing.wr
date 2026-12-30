@@ -1,0 +1,25 @@
+# Imported names of generator types, with and without arguments; Python prints the same
+from typing import Iterator, Generator, Iterable
+from collections.abc import Generator as Gen
+def a() -> Iterator:
+    yield 1
+def b() -> Generator:
+    yield "x"
+def c() -> Iterable:
+    yield 0.5
+def d(xs: Iterable) -> Gen[int]:
+    for x in xs:
+        yield len(x)
+def e(xs: Iterable[str]) -> Gen[int, None, None]:
+    yield from (len(x) for x in xs)
+def f(it: Iterator[int]) -> int:
+    return sum(it)
+class K:
+    it: Iterator[int]
+    def __init__(self, it: Iterator[int]):
+        self.it = it
+    def take(self) -> int:
+        return next(self.it)
+print(list(a()), list(b()), list(c()), list(d(["ab", "c"])), list(e({"q"})), f(iter([1, 2])))
+k = K(iter(range(5)))
+print(k.take(), k.take(), sum(k.it))

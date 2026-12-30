@@ -297,7 +297,7 @@ fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             }
         }
         ExprKind::Star(a) | ExprKind::Walrus { value: a, .. } | ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) => f(a),
-        ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } => {
+        ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } | ExprKind::GenExp { elt, clauses } => {
             clauses.iter_mut().for_each(|c| clause(c, f));
             f(elt);
         }
@@ -367,7 +367,8 @@ fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
             f(subject);
             arms.iter_mut().filter_map(|a| a.guard.as_mut()).for_each(f);
         }
-        StmtKind::Return(e) => e.iter_mut().for_each(f),
+        StmtKind::Return(e) | StmtKind::Yield(e) => e.iter_mut().for_each(f),
+        StmtKind::YieldFrom(e) => f(e),
         StmtKind::Raise(e, cause) => e.iter_mut().chain(cause).for_each(f),
         StmtKind::Assert { cond, msg } => {
             f(cond);

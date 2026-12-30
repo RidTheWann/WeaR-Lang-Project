@@ -1,0 +1,1 @@
+js: __del__ never runs and weak references stay valid

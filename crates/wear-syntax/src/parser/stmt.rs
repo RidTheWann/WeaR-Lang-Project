@@ -100,6 +100,12 @@ impl Parser<'_> {
             Kw::Pass | Kw::Break | Kw::Continue => alone && !defined,
             Kw::Del | Kw::Assert => operand && !(call && defined),
             Kw::Return => alone || (operand && !(call && defined)),
+            // `yield[i] = x` assigns an element of a list with that name.
+            Kw::Yield => {
+                (alone && !defined)
+                    || (same_line && next.kw() == Some(Kw::From))
+                    || (operand && !(call && (defined || !self.in_func)) && !self.element_assigned(self.pos + 1))
+            }
             Kw::Const | Kw::Var => word || (call && self.pair(self.pos + 1).is_some_and(|c| self.toks[c + 1].is(Op::Eq))),
             Kw::From => word && self.import_follows(self.pos + 1),
             Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !(call && defined),
@@ -107,6 +113,12 @@ impl Parser<'_> {
             _ => false,
         };
         fits.then_some(kw)
+    }
+
+    /// The brackets at `i` are followed by an assignment operator.
+    fn element_assigned(&self, i: usize) -> bool {
+        let close = self.toks[i].is(Op::LBracket).then(|| self.pair(i)).flatten();
+        close.is_some_and(|c| self.toks[c + 1].op().is_some_and(|o| o == Op::Eq || assign_op(o).is_some()))
     }
 
     /// `a.b import`
@@ -173,6 +185,21 @@ impl Parser<'_> {
                     self.error(self.span_of(at), "`return` outside a function", "`return` (`kembalikan`) di luar fungsi");
                 }
                 StmtKind::Return(if self.at_end() { None } else { Some(self.expr_list()?) })
+            }
+            Kw::Yield => {
+                self.bump_kw();
+                if !self.in_func {
+                    self.error(self.span_of(at), "`yield` outside a function", "`yield` (`hasilkan`) di luar fungsi");
+                }
+                // `hasilkan dari` alone sends out a variable called `dari`.
+                let next = self.ahead(1);
+                let source = !next.first && starts_operand(next) && !next.is(Op::Minus) && !next.is(Op::Plus);
+                if self.here_kw(Kw::From) && (source || self.tok().hard_kw().is_some()) {
+                    self.bump_kw();
+                    StmtKind::YieldFrom(self.expr()?)
+                } else {
+                    StmtKind::Yield(if self.at_end() { None } else { Some(self.expr_list()?) })
+                }
             }
             Kw::Break | Kw::Continue => {
                 self.bump_kw();

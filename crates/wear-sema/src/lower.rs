@@ -3,7 +3,7 @@
 
 use crate::check::{Checker, InstKey, InstKind, LamState, Op, VarInfo};
 use crate::decls::{ExtId, GlobId, TypeKind};
-use crate::scan::Name;
+use crate::scan::{self, Name};
 use crate::tir::*;
 use crate::ty::*;
 use crate::uses::{self, LamBodies, Uses};
@@ -69,6 +69,9 @@ pub struct Lower<'c, 'a> {
     /// Texts of classes are written last, when all subclasses are known.
     pub class_texts: Vec<(Syn, Ty, FuncId)>,
     pub diags: Vec<Diag>,
+    /// Functions with `yield`, and the functions that stand for the next step of an `iter[T]`.
+    pub generators: Vec<FuncId>,
+    pub steppers: Vec<(ClassId, FuncId)>,
     /// Checker type of every IR type, for functions written by the compiler.
     ty_of: HashMap<TypeId, Ty>,
     ids: HashMap<Ty, TypeId>,
@@ -211,6 +214,8 @@ impl<'c, 'a> Lower<'c, 'a> {
             synth: HashMap::new(),
             class_texts: vec![],
             diags: vec![],
+            generators: vec![],
+            steppers: vec![],
             ty_of: HashMap::new(),
             ids: HashMap::new(),
             class_ids: HashMap::new(),
@@ -271,6 +276,14 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             TyK::Optional(a) => {
                 let a = self.ty(a);
+                self.types.intern(Type::Optional(a))
+            }
+            TyK::Step(a) => {
+                // An element that may be none itself is told apart by a tuple around it.
+                let mut a = self.ty(a);
+                if matches!(self.types.get(a), Type::Optional(_)) {
+                    a = self.types.intern(Type::Tuple(vec![a]));
+                }
                 self.types.intern(Type::Optional(a))
             }
             TyK::Func(ps, r) => {
@@ -423,6 +436,11 @@ impl<'c, 'a> Lower<'c, 'a> {
         let ret = self.ty(ret);
         let f = self.reserve(name, vec![], ret, span);
         self.func_ids.insert(i, f);
+        if let InstKind::Fn(d) = kind {
+            if scan::yields(&self.c.d.func(d).def.body) {
+                self.generators.push(f);
+            }
+        }
         self.funcs[f.0 as usize].self_inout = self.changes.contains(&i);
         if let InstKind::Ctor { class, .. } = kind {
             let t = self.ty(class);
@@ -451,6 +469,18 @@ impl<'c, 'a> Lower<'c, 'a> {
         };
         let uses = uses::analyse(self.c, &body.vars, &body.params, &body.stmts, &self.lams, &self.changes);
         if self.funcs[f.0 as usize].self_inout || self.changes.contains(&i) {
+            if self.generators.contains(&f) {
+                let at = self.funcs[f.0 as usize].span;
+                self.diags.push(
+                    Diag::error(
+                        at,
+                        "a generator cannot change `self` of a struct: it works on a copy",
+                        "generator tidak bisa mengubah `self` milik struct: ia bekerja pada salinannya",
+                    )
+                    .help("use a `class` instead of a `struct`", "pakai `class` (`kelas`), bukan `struct`"),
+                );
+                return;
+            }
             if let Some(v) = body.params.first() {
                 let u = &uses.vars[v.ix()];
                 if u.boxed || u.inner_assign {
@@ -770,6 +800,18 @@ impl<'c, 'a> Lower<'c, 'a> {
             TS::Return(Some(e)) => {
                 let e = self.expr(e);
                 self.peeled(e, span, out, |e| StmtKind::Return(Some(e)));
+            }
+            // Until `generators` takes the function apart, a value that is returned is one that is
+            // sent out, and a plain `return` ends the generator.
+            TS::Yield(e) => {
+                let step = self.c.t.mk(TyK::Step(e.ty));
+                let step = self.ty(step);
+                let e = self.expr(e);
+                let Type::Optional(inner) = *self.types.get(step) else { return self.bug(span, "a step without an element") };
+                self.peeled(e, span, out, |e| {
+                    let e = if e.ty == inner { e } else { ex(ExprKind::TupleLit(vec![e]), inner, span) };
+                    StmtKind::Return(Some(ex(ExprKind::Some(Box::new(e)), step, span)))
+                });
             }
             TS::Raise(e) => {
                 let e = self.expr(e);
@@ -1202,6 +1244,30 @@ impl<'c, 'a> Lower<'c, 'a> {
                     }
                 }
             }
+            TK::GenStep(a) => {
+                let a = self.expr(a);
+                let Type::Class(c) = *self.types.get(a.ty) else { return a };
+                let f = match self.steppers.iter().find(|s| s.0 == c) {
+                    Some(s) => s.1,
+                    None => {
+                        let f = self.reserve("next element".into(), vec![("it".into(), a.ty)], ty, Span::default());
+                        self.funcs[f.0 as usize].body =
+                            vec![st(StmtKind::Return(Some(ex(ExprKind::None, ty, Span::default()))), Span::default())];
+                        self.steppers.push((c, f));
+                        f
+                    }
+                };
+                ExprKind::Call(f, vec![a])
+            }
+            TK::StepValue(a) => {
+                let a = self.expr(a);
+                let Type::Optional(inner) = *self.types.get(a.ty) else { return a };
+                let x = ex(ExprKind::Unwrap { expr: Box::new(a), checked: false }, inner, span);
+                if inner == ty {
+                    return x;
+                }
+                ExprKind::TupleField(Box::new(x), 0)
+            }
             TK::TypeName(a) => {
                 let shown = self.c.show(a.ty);
                 let x = self.expr(a);
@@ -1288,9 +1354,13 @@ impl<'c, 'a> Lower<'c, 'a> {
             None => {
                 let lam = &self.c.lambdas[l.ix()];
                 let (name, ret, params, at) = (lam.name.clone(), lam.ret, lam.param_vars.clone(), lam.span);
+                let yields = lam.yields();
                 let ret = self.ty(ret);
                 let f = self.reserve(name, vec![], ret, at);
                 self.funcs[f.0 as usize].is_closure = true;
+                if yields {
+                    self.generators.push(f);
+                }
                 self.src.lam_funcs.insert(l, f);
                 match self.lams.get(&l).cloned() {
                     Some(b) => self.function(f, Some(l), &params, &b),

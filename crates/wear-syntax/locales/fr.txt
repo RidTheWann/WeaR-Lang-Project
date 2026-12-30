@@ -5,6 +5,7 @@ native = Français
 [keywords]
 def = fonction
 return = retourner renvoyer
+yield = produire céder ceder
 if = si
 elif = sinon_si sinonsi
 else = sinon

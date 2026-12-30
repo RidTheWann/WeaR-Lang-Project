@@ -248,10 +248,19 @@ impl<'a> Checker<'a> {
             }
         }
         if let Some(e) = &entry {
-            let ts: Vec<Ty> = args.iter().map(|a| self.lower_te(a, m, generics, depth)).collect();
+            // `Generator[int, None, None]` also names what is sent in and what is returned: nothing. It is
+            // the only alias of the library with three parameters.
+            let is_gen = e.alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
+            let nothing = |a: &TypeExpr| matches!(&a.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
+            let mut lower = |a: &TypeExpr| if is_gen && nothing(a) { NONE_T } else { self.lower_te(a, m, generics, depth) };
+            let mut ts: Vec<Ty> = args.iter().map(&mut lower).collect();
             if let Some(a) = e.alias {
                 let al = &self.d.aliases[a.ix()];
                 let (params, body, module) = (al.generics.clone(), al.ty, al.module);
+                // `Generator[int]` is `Generator[int, None, None]`.
+                if is_gen && ts.len() == 1 {
+                    ts.resize(params.len(), NONE_T);
+                }
                 let Some(ts) = self.type_args(te, name, ts, params.len()) else { return ERROR };
                 let env: Vec<(Name, Ty)> = params.into_iter().zip(ts).collect();
                 return self.lower_te(body, module, &env, depth);
@@ -365,6 +374,9 @@ impl<'a> Checker<'a> {
             (TyK::Int(_), TyK::Int(k)) => {
                 let n = k.name();
                 d.help(format!("convert it explicitly: `{n}(x)`"), format!("ubah secara eksplisit: `{n}(x)`"))
+            }
+            (TyK::Nom(..), TyK::List(_)) if self.iter_elem(from).is_some() => {
+                d.help("`list(g)` collects all elements of a generator", "`list(g)` mengumpulkan semua elemen generator")
             }
             (TyK::Str, TyK::Int(_)) => d.help("convert it with `int(x)`", "ubah dengan `int(x)`"),
             (TyK::Str, TyK::Float(_)) => d.help("convert it with `float(x)`", "ubah dengan `float(x)`"),
@@ -902,7 +914,7 @@ impl<'a> Checker<'a> {
                     _ => false,
                 },
             },
-            TyK::Error | TyK::Never | TyK::Var(_) => true,
+            TyK::Error | TyK::Never | TyK::Var(_) | TyK::Step(_) => true,
         };
         if !ok {
             let s = self.show(ty);

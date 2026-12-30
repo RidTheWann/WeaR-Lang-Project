@@ -4,8 +4,8 @@
 #
 # The first word is the preferred one (used when a file is translated into this language). A word
 # with `?` is soft: an ordinary identifier wherever the keyword reading does not fit. Words for
-# match, case, type, extern, export, extend, weak, struct, enum, global, nonlocal, with, fn, div, del,
-# assert, pass, const and self are soft in every language. A new language needs one such file and a line in
+# match, case, type, extern, export, extend, weak, struct, enum, global, nonlocal, with, yield, fn, div,
+# del, assert, pass, const and self are soft in every language. A new language needs one such file and a line in
 # src/dialect.rs.
 code = en
 name = English
@@ -14,6 +14,7 @@ native = English
 [keywords]
 def = def function func
 return = return
+yield = yield
 if = if
 elif = elif
 else = else

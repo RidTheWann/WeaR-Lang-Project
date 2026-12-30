@@ -5,6 +5,7 @@ native = Basa Jawa
 [keywords]
 def = fungsi
 return = balekake balekna
+yield = ngasilake ngasilna
 if = yen nek
 elif = yen_ora_yen liyane_yen
 else = liyane yen_ora

@@ -55,6 +55,10 @@ pub enum StmtKind {
     For { target: Expr, iter: Expr, body: Block, orelse: Option<Block> },
     Match { subject: Expr, arms: Vec<MatchArm> },
     Return(Option<Expr>),
+    /// `yield e`; alone it stands for `yield none`. Makes the function a generator.
+    Yield(Option<Expr>),
+    /// `yield from e`
+    YieldFrom(Expr),
     Break,
     Continue,
     Pass,
@@ -315,6 +319,8 @@ pub enum ExprKind {
     ListComp { elt: Box<Expr>, clauses: Vec<CompClause> },
     SetComp { elt: Box<Expr>, clauses: Vec<CompClause> },
     DictComp { key: Box<Expr>, value: Box<Expr>, clauses: Vec<CompClause> },
+    /// `(e for x in xs)`, also as an argument without own parentheses: a generator.
+    GenExp { elt: Box<Expr>, clauses: Vec<CompClause> },
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     /// `a < b <= c` → first = a, rest = [(Lt, b), (Le, c)]. Always at least one entry.

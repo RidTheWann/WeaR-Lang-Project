@@ -12,11 +12,16 @@ the types of variables, parameters and results have to be inferred.
 
 The generator only produces code with one defined meaning: divisors are never zero, indices are taken
 modulo the length, and integers are kept below 2^31 so that no target overflows.
+
+Generator functions print while they run, so the order in which elements are asked for is compared
+too, and so are the `finally` blocks of generators that are left half way. A generator that is only
+dropped, not closed, does not run them on JavaScript: such programs carry the line `# drops`.
 """
 import argparse, concurrent.futures, os, pathlib, random, re, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEAR = os.environ.get("WEAR", str(ROOT / "target/release/wear"))
+TIMEOUT = int(os.environ.get("FUZZ_TIMEOUT", "30"))   # seconds for one build and run
 
 PRELUDE = '''
 import copy, dataclasses, math, sys
@@ -32,7 +37,7 @@ def _text(v, nested=False):
     if isinstance(v, dict): return "{" + ", ".join(_text(k, True) + ": " + _text(x, True) for k, x in v.items()) + "}"
     if dataclasses.is_dataclass(v):
         return type(v).__name__ + "(" + ", ".join(f.name + "=" + _text(getattr(v, f.name), True) for f in dataclasses.fields(v)) + ")"
-    return repr(v)
+    return "<Node>" if type(v).__name__ == "Node" else repr(v)
 def show(*a): print(*[_text(x) for x in a])
 def tostr(v): return _text(v)
 def struct(c): return dataclasses.dataclass(c)
@@ -57,6 +62,8 @@ def L(t): return ("list", t)
 def D(k, v): return ("dict", k, v)
 def T(*t): return ("tuple",) + t
 def O(t): return ("opt", t)
+def G(t): return ("gen", t)
+ELEMENTS = [INT, STR, FLOAT, L(INT), T(INT, STR), O(INT)]
 S = ("struct", "P")      # struct P { a: int, b: str, c: list[int] }
 C = ("class", "Node")    # class Node { v: int, items: list[str], next: Node? }
 
@@ -67,6 +74,7 @@ def tname(t):
     if k == "dict": return f"dict[{tname(t[1])}, {tname(t[2])}]"
     if k == "tuple": return "(" + ", ".join(map(tname, t[1:])) + ")"
     if k == "opt": return tname(t[1]) + "?"
+    if k == "gen": return f"iter[{tname(t[1])}]"
     return t[1]
 
 class Gen:
@@ -74,6 +82,7 @@ class Gen:
         self.r = random.Random(seed)
         self.n = 0
         self.funcs = []           # (name, params, ret, raises)
+        self.gens = []            # (name, params, element, raises)
         self.out = []
         self.depth = 0
 
@@ -95,9 +104,57 @@ class Gen:
     # in both languages; structs read from variables are wrapped in cp() because Python shares them.
     def vars(self, env, t): return [n for n, x in env.items() if x == t]
 
+    def element(self):
+        """An element type. Without a function around it, a generator of `none` has no known type."""
+        known = any(g[2] == O(INT) and not g[3] for g in self.gens)
+        return self.r.choice(ELEMENTS if known else ELEMENTS[:-1])
+
+    def created(self, t, env, d, raises=False):
+        """A new generator with elements of type t."""
+        r = self.r
+        gs = [g for g in self.gens if g[2] == t and g[3] == raises]
+        if gs and (raises or t == O(INT) or r.random() < 0.75):
+            g = r.choice(gs)
+            return f"{g[0]}(" + ", ".join(self.expr(p, env, min(d - 1, 1)) for p in g[1]) + ")"
+        if raises: return None
+        w = r.choice([INT, STR])
+        src = self.created(w, env, d - 1) if d > 1 and r.random() < 0.4 else self.expr(L(w), env, d - 1)
+        if w == t and r.random() < 0.3: return f"iter({src})"
+        x = self.name("x")
+        # Python looks other variables up when it runs, and loop variables of WeaR are new ones each time.
+        inner = {x: w}
+        cond = f" if {self.expr(BOOL, inner, 1)}" if r.random() < 0.4 else ""
+        return f"({self.expr(t, inner, d - 1)} for {x} in {src}{cond})"
+
+    def pulled(self, t, env, d):
+        """An expression of type t that uses a generator, or None."""
+        r = self.r
+        def source(u):
+            vs = self.vars(env, G(u))
+            return r.choice(vs) if vs and r.random() < 0.5 else self.created(u, env, d - 1)
+        if isinstance(t, tuple) and t[0] == "list" and t[1] in ELEMENTS[:-1]:
+            u = t[1]
+            if u == T(INT, STR) and r.random() < 0.5:
+                return r.choice([f"list(enumerate({source(STR)}))", f"list(zip({source(INT)}, {source(STR)}))"])
+            return r.choice([f"list({source(u)})", f"[x for x in {source(u)}]"] + ([f"sorted({source(u)})"] if u in (INT, STR) else []))
+        if t in (O(INT), O(STR)): return f"next({source(t[1])}, none)"
+        if t in ELEMENTS and t != O(INT) and r.random() < 0.6: return f"next({source(t)}, {self.literal(t)})"
+        if t == INT:
+            return r.choice([f"sum({source(INT)}) % 1000", f"clampi(sum(len(x) for x in {source(STR)}))"])
+        if t == STR: return f"{self.literal(STR)}.join({source(STR)})"
+        if t == BOOL:
+            x = self.name("x")
+            test = self.expr(BOOL, {**env, x: INT}, 1)
+            return r.choice([f"({self.expr(INT, env, 1)} in {source(INT)})", f"{r.choice(['any', 'all'])}({test} for {x} in {source(INT)})"])
+        return None
+
     def expr(self, t, env, d=3):
         r = self.r
+        if isinstance(t, tuple) and t[0] == "gen": return self.created(t[1], env, d)
         vs = self.vars(env, t)
+        if d > 1 and self.gens and r.random() < 0.08:
+            e = self.pulled(t, env, d)
+            if e: return e
         if vs and r.random() < (0.45 if d > 0 else 0.8):
             v = r.choice(vs)
             return f"cp({v})" if t == S else v
@@ -215,6 +272,11 @@ class Gen:
         self.depth += 1
         try:
             deep = self.depth > 4
+            if ctx.get("yield") and r.random() < 0.3:
+                t = ctx["yield"]
+                if r.random() < 0.25: return [f"yield from {self.expr(r.choice([L(t), G(t)]), env, 2)}"]
+                return [f"yield {self.expr(t, env, 2)}"]
+            if self.gens and r.random() < 0.12: return self.generators(env, ctx, deep)
             k = r.random()
             if k < 0.24 or not env:
                 t = self.type()
@@ -224,10 +286,14 @@ class Gen:
                 return [f"var {n}: {tname(t)} = {e}"]
             if k < 0.36:
                 n = r.choice(list(env)); t = env[n]
+                if t[0] == "gen": return [self.show(f"next({n}, {self.literal(t[1])})")]
                 return [self.show(n)] if t != C else [self.show(f"{n}.v, {n}.items")]
             if k < 0.46:
                 n = r.choice(list(env))
                 if n in ctx["fixed"]: return []
+                if env[n][0] == "gen":
+                    if self.drops: return [f"{n} = {self.expr(env[n], env)}"]
+                    return [f"{n}.close()", f"{n} = {self.expr(env[n], env)}"]
                 return [f"{n} = {self.expr(env[n], env)}"]
             if k < 0.60: return self.mutate(env, ctx)
             if k < 0.63 and not deep: return self.idiom(env)
@@ -273,11 +339,12 @@ class Gen:
                 out = ["try:", body]
                 if r.random() < 0.6: out += [f"except Custom as {e}:", [self.show(f'"custom", {e}.message')]]
                 out += [f"except Error as {e}:", [self.show(f'"error", {e}.message')] + self.block(env, 1, ctx)]
-                if r.random() < 0.4: out += ["finally:", [self.show('"finally"')] + self.block(env, 1, {**ctx, "loop": False, "ret": None})]
+                if r.random() < 0.4: out += ["finally:", [self.show('"finally"')] + self.block(env, 1, {**ctx, "loop": False, "ret": None, "yield": None})]
                 return out
             if k < 0.91 and ctx["loop"]:
                 return [f"if {self.expr(BOOL, env, 1)}:", [r.choice(["break", "continue"])]]
             if k < 0.94 and ctx["ret"] is not None:
+                if ctx["ret"] == "stop": return [f"if {self.expr(BOOL, env, 1)}:", ["return"]]
                 return [f"if {self.expr(BOOL, env, 1)}:", [f"return {self.expr(ctx['ret'], env, 2)}"]]
             if k < 0.97:
                 os_ = [n for n, t in env.items() if t in (O(INT), O(STR))]
@@ -326,6 +393,39 @@ class Gen:
         env[n] = L(T(u, t))
         flip = r.choice(["", ", reverse=true"])
         return [f"{n} = []", head, [f"{n}.append(({self.expr(u, inner, 1)}, {x}))"], self.show(f"sorted({n}, key=lambda p: (p[1], p[0]){flip})")]
+    def generators(self, env, ctx, deep):
+        """Statements that make generators, ask them for elements and leave them half way."""
+        r = self.r
+        k = r.randrange(5)
+        # Variables of inner blocks end earlier than in Python.
+        if k == 0 and ctx.get("top") and self.depth == 1:
+            t, n = self.element(), self.name("g")
+            e = self.expr(G(t), env)
+            env[n] = G(t)
+            return [f"var {n}: {tname(G(t))} = {e}"]
+        held = [n for n, t in env.items() if t[0] == "gen"]
+        if k == 1 and held:
+            n = r.choice(held)
+            return r.choice([[f"{n}.close()"], [self.show(f"next({n}, {self.literal(env[n][1])})")], [self.show(f"list({n})")]])
+        if deep: return []
+        x = self.name("i")
+        inner = {**ctx, "loop": True, "fixed": ctx["fixed"] | {x}}
+        raising = self.created(r.choice([g[2] for g in self.gens]), env, 2, True) if k == 2 else None
+        if raising:
+            e = self.name("e")
+            loop = [f"for {x} in {raising}:", [self.show(x)] + self.block(env, 1, inner)]
+            return ["try:", loop, f"except Error as {e}:", [self.show(f'"error", {e}.message')]]
+        t = self.element()
+        if k == 3 and held:
+            n = r.choice(held)
+            t, src = env[n][1], n
+        elif k == 4:
+            y = self.name("i")
+            inner["fixed"] |= {y}
+            pair = f"{self.expr(G(INT), env, 2)}, {self.expr(r.choice([G(STR), L(STR)]), env, 2)}"
+            return [f"for {x}, {y} in zip({pair}):", [self.show(f"{x}, {y}")] + self.block({**env, x: INT, y: STR}, 1, inner)]
+        else: src = self.expr(G(t), env)
+        return [f"for {x} in {src}:", [self.show(x)] + self.block({**env, x: t}, r.randint(1, 2), inner)]
 
     def mutate(self, env, ctx):
         r = self.r
@@ -357,9 +457,30 @@ class Gen:
                              [f"{n}.bump({self.expr(INT, env, 1)})"], [f"{n}.c.append({self.expr(INT, env, 1)})"] if not ctx["loop"] else [f"{n}.c = {self.expr(L(INT), env, 1)}"]])
         return r.choice([[f"{n}.v = {self.expr(INT, env, 2)}"], [f"{n}.items = {self.expr(L(STR), env, 1)}"], [f"{n} = Node({self.expr(INT, env, 1)}, {n}.items, {n})", f"if {n}.next is not none:", [self.show(f"{n}.next.v")]] if not ctx["loop"] and n not in ctx["fixed"] else [f"{n}.v = 1"]])
 
+    def generator(self):
+        r = self.r
+        name = self.name("y")
+        params = [self.type(1) for _ in range(r.randint(0, 2))]
+        t = r.choice(ELEMENTS + [INT, STR])
+        raises = r.random() < 0.25
+        names = [self.name("a") for _ in params]
+        env = dict(zip(names, params))
+        ctx = {"loop": False, "ret": "stop", "fixed": frozenset(), "yield": t}
+        self.depth = 1
+        body = self.block(env, r.randint(2, 5), ctx)
+        if r.random() < 0.4:
+            body = ["try:", body, "finally:", [self.show(f'"end of {name}"')]]
+        if raises: body += [f"if {self.expr(BOOL, env, 1)}:", [f"raise {r.choice(['Error', 'Custom'])}({self.expr(STR, env, 1)})"]]
+        body.append(f"yield {self.expr(t, env, 2)}")
+        if r.random() < 0.3: body += self.block(env, 1, ctx)
+        sig = ", ".join(f"{n}: {tname(t)}" for n, t in zip(names, params))
+        self.gens.append((name, params, t, raises))
+        return f"def {name}({sig}) -> {tname(G(t))}:", body
+
     def program(self):
         r = self.r
         prog = []
+        self.drops = r.random() < 0.3
         for _ in range(r.randint(1, 5)):
             name = self.name("f")
             params = [self.type(1) for _ in range(r.randint(0, 3))]
@@ -375,11 +496,14 @@ class Gen:
             sig = ", ".join(f"{n}: {tname(t)}" for n, t in zip(names, params))
             prog.append((f"def {name}({sig}) -> {tname(ret)}:", body))
             self.funcs.append((name, params, ret, raises))
+            if r.random() < 0.5: prog.append(self.generator())
         self.depth = 0
-        ctx = {"loop": False, "ret": None, "fixed": frozenset(), "known": frozenset()}
-        env, main = {}, []
+        ctx = {"loop": False, "ret": None, "fixed": frozenset(), "known": frozenset(), "top": True}
+        env, main = {}, ["# drops"] if self.drops else []
         for _ in range(r.randint(5, 16)): main += self.stmt(env, ctx)
-        for n, t in env.items(): main.append(self.show(n) if t != C else self.show(f"{n}.v, {n}.items"))
+        for n, t in env.items():
+            if t[0] == "gen": main += [f"{n}.close()"]
+            else: main.append(self.show(n) if t != C else self.show(f"{n}.v, {n}.items"))
         return prog, main
 
 def lines(block, ind=0):
@@ -469,7 +593,7 @@ def to_python(src):
 
 def run(cmd, cwd=None):
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=30, cwd=cwd)
+        r = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT, cwd=cwd)
         return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         return -99, "", "timeout"
@@ -484,6 +608,7 @@ def check(prog, main, targets, d, infer):
     code, want, err = run([sys.executable, str(py)])
     if code != 0: return "skip", err.strip().splitlines()[-1] if err.strip() else "?", None
     for t in targets:
+        if t == "js" and "# drops" in src: continue
         c, got, e = run([WEAR, "run", str(wr), *flags(t)])
         if c != 0 or got != want or "leak:" in e:
             return t, f"status {c}\n{first_diff(want, got)}\n{e[-1500:]}", wr.read_text(encoding="utf-8")

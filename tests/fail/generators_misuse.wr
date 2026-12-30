@@ -1,0 +1,39 @@
+def a() -> list[int]:  # error: `a` contains `yield`, so it returns a generator, not `list[int]`
+    yield 1
+def b():
+    yield 1
+    return 5  # error: a generator hands its values out with `yield`; `return` only ends it
+def c():
+    yield 1
+    yield "x"  # error: `c` yields `str` here, but its elements are `int`
+def d():
+    try:
+        pass
+    finally:
+        yield 1  # error: `yield` cannot be used inside `finally`
+def e() -> iter[str]:
+    yield 1  # error: `e` yields `int` here, but its elements are `str`
+class F:
+    def __init__(self):
+        yield 1  # error: `__init__` cannot be a generator
+def g():
+    yield 1
+    yield from ["a"]  # error: `g` yields `str` here, but its elements are `int`
+class H(iter[int]): pass  # error: a class cannot inherit from `iter`
+def ok():
+    yield 1
+print(list(b()), list(c()), list(d()), list(e()), list(g()), F(), a())
+print(next([1, 2]))  # error: `list[int]` is not an iterator
+print(next(5))  # error: `int` is not an iterator
+print(len(ok()))  # error: `iter[int]` has no field or method `__len__`
+print(ok()[0])  # error: `iter[int]` cannot be indexed
+xs: list[int] = ok()  # error: `xs` is `list[int]`; cannot assign a value of type `iter[int]`
+def h(ys: list[int]): print(ys)
+h(ok())  # error: argument `ys` of `h` must be `list[int]`, not `iter[int]`
+for x, y in ok(): pass  # error: cannot unpack a value of type `int` into 2 names
+class I:
+    def __iter__(self): return self
+    def __next__(self): return 1
+for x in I(): pass  # error: `__next__` must return an optional that is none at the end, not `int`
+import heapq
+heapq.heapify(ok())  # error: argument `xs` of `heapify` must be `list[?]`, not `iter[int]`

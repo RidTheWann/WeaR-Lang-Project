@@ -478,7 +478,7 @@
       "patterns": [
         {
           "name": "keyword.control.flow.wear",
-          "match": "(?<![\\w.])(?:kembalikan|tapi_jika|continue|berhenti|cocokkan|akhirnya|finally|jikalau|lainnya|kembali|tangkap|return|except|selama|lanjut|lewati|lempar|while|break|match|catch|raise|throw|untuk|dalam|kasus|elif|else|pass|case|jika|coba|for|try|if|in|with|dengan|nonlocal)(?!\\w)"
+          "match": "(?<![\\w.])(?:kembalikan|tapi_jika|continue|berhenti|cocokkan|akhirnya|finally|jikalau|lainnya|kembali|tangkap|return|except|selama|lanjut|lewati|lempar|while|break|match|catch|raise|throw|untuk|dalam|kasus|yield|hasilkan|elif|else|pass|case|jika|coba|for|try|if|in|with|dengan|nonlocal)(?!\\w)"
         },
         {
           "name": "keyword.control.import.wear",
@@ -518,7 +518,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.wear",
-          "match": "(?<![\\w.])(?:append_file|file_exists|write_file|tulis_file|enumerate|read_file|baca_file|reversed|terkecil|terbesar|bulatkan|masukan|panjang|rentang|urutkan|char_at|eprint|filter|sorted|jumlah|mutlak|keluar|print|cetak|input|float|range|round|panic|repr|bool|type|hash|open|exit|args|list|dict|sama|len|str|int|zip|map|sum|min|max|abs|any|all|ord|chr|set)(?!\\w)"
+          "match": "(?<![\\w.])(?:append_file|file_exists|write_file|tulis_file|enumerate|read_file|baca_file|reversed|terkecil|terbesar|bulatkan|masukan|panjang|rentang|urutkan|char_at|eprint|filter|sorted|jumlah|mutlak|keluar|print|cetak|input|float|range|round|panic|repr|bool|type|hash|open|exit|args|list|dict|sama|len|str|int|iter|next|zip|map|sum|min|max|abs|any|all|ord|chr|set)(?!\\w)"
         },
         {
           "name": "entity.name.function.call.wear",

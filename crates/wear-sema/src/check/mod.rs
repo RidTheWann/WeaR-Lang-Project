@@ -12,6 +12,7 @@ mod classes;
 mod direct;
 mod exprs;
 mod format;
+mod gens;
 mod infer;
 mod iter;
 mod lambdas;
@@ -81,7 +82,10 @@ pub struct Ret {
     pub ty: Ty,
     /// The type is not annotated.
     pub inferred: bool,
+    /// First `return` with a value, or first `yield`.
     pub first: Option<Span>,
+    /// Element type, if the body is that of a generator.
+    pub gen: Option<Ty>,
 }
 
 #[derive(Clone)]
@@ -310,6 +314,8 @@ pub enum LamSrc<'a> {
     Name(&'a ast::Expr),
     /// `obj.method` used as a value; the object is in the variable.
     Method(VarId, Name),
+    /// Generator expression.
+    Gen { elt: &'a ast::Expr, clauses: &'a [ast::CompClause], head: Rc<gens::GenHead> },
 }
 
 pub enum LamState {
@@ -334,6 +340,17 @@ pub struct Lam<'a> {
     pub name: String,
     /// Smallest and largest number of arguments of a named function, until a call decides.
     pub arity: Option<(usize, usize)>,
+}
+
+impl Lam<'_> {
+    pub fn yields(&self) -> bool {
+        match &self.src {
+            LamSrc::Lambda { body: ast::LambdaBody::Block(b), .. } => scan::yields(b),
+            LamSrc::Def(d) => scan::yields(&d.body),
+            LamSrc::Gen { .. } => true,
+            _ => false,
+        }
+    }
 }
 
 /// Field types of one class or struct instance such as `Stack[int]`.
@@ -691,7 +708,8 @@ impl<'a> Checker<'a> {
         loop {
             if promos.ret_opt {
                 let v = self.open_at((self.insts[id.ix()].trace, self.insts[id.ix()].at, u32::MAX));
-                self.insts[id.ix()].ret = self.t.optional(v);
+                let v = self.t.optional(v);
+                self.insts[id.ix()].ret = if self.iter_elem(ret).is_some() { self.iter_type(v) } else { v };
             } else {
                 self.insts[id.ix()].ret = ret;
             }
@@ -797,6 +815,10 @@ impl<'a> Checker<'a> {
             }
         }
         let inst = &self.insts[id.ix()];
+        let gen = match inst.kind {
+            InstKind::Fn(f) => self.yield_type(&self.d.func(f).def.body, inst.ret),
+            _ => None,
+        };
         Env {
             module,
             is_std,
@@ -808,7 +830,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None },
+                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, gen },
             }],
         }
     }
@@ -917,6 +939,9 @@ impl<'a> Checker<'a> {
             return (params, body);
         }
         let ret = self.cxr().env.frames[0].ret.clone();
+        if ret.gen.is_some() {
+            return (params, body);
+        }
         if falls {
             if self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
                 self.diag(

@@ -263,6 +263,8 @@ pub struct Decls<'a> {
     pub json: Vec<Option<DeclId>>,
     /// Names of the first parameter of class methods: `cls`.
     pub cls_names: HashSet<Name>,
+    /// `iter` of the prelude, the type of generators.
+    pub iter_class: Option<DeclId>,
 }
 
 pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
@@ -282,12 +284,16 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             error_class: None,
             json: vec![],
             cls_names: HashSet::new(),
+            iter_class: None,
         },
     };
     for m in 0..l.mods.len() {
         c.module(ModId(m as u32));
+        if m == PRELUDE.0 as usize {
+            let class = |name: &str| c.d.scopes[m].get(name).and_then(|e| e.ty);
+            (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
+        }
     }
-    c.d.error_class = c.d.scopes[PRELUDE.0 as usize].get("Error").and_then(|e| e.ty);
     let mut d = c.d;
     let module = l.mods.iter().position(|m| m.is_std && m.name == "json").map(|m| ModId(m as u32));
     let json = module.and_then(|m| d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
@@ -502,7 +508,8 @@ impl<'a> Collector<'a, '_> {
     ) {
         match &s.kind {
             StmtKind::Func(f) => {
-                let overload = is_std && own.get(&f.name.name).is_some_and(|e| !e.funcs.is_empty());
+                // `iter` is a type and a function.
+                let overload = is_std && own.get(&f.name.name).is_some_and(|e| !e.funcs.is_empty() || e.ty.is_some());
                 if !overload && !self.claim(spans, &f.name, ("function", "fungsi")) {
                     return;
                 }
@@ -745,6 +752,10 @@ impl<'a> Collector<'a, '_> {
                 Some(b) if self.d.types[b.0 as usize].kind != TypeKind::Class => Some((
                     format!("`{name}` is not a class; only classes can be inherited from"),
                     format!("`{name}` bukan kelas; hanya kelas yang bisa diwarisi"),
+                )),
+                Some(b) if Some(b) == self.d.iter_class => Some((
+                    format!("a class cannot inherit from `{name}`; write a generator or a method `__next__`"),
+                    format!("kelas tidak bisa mewarisi `{name}`; tulis generator atau metode `__next__`"),
                 )),
                 Some(_) if self.d.types[i].kind != TypeKind::Class => Some((
                     "a struct cannot inherit; use a class".to_string(),

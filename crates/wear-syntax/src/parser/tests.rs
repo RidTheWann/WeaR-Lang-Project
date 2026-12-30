@@ -39,6 +39,7 @@ fn e(x: &Expr) -> String {
         ExprKind::DictComp { key, value, clauses } => format!("(dictcomp {}:{}{})", e(key), e(value), comp(clauses)),
         ExprKind::Star(x) => format!("*{}", e(x)),
         ExprKind::Walrus { name, value } => format!("(:= {} {})", name.name, e(value)),
+        ExprKind::GenExp { elt, clauses } => format!("(genexp {}{})", e(elt), comp(clauses)),
         ExprKind::Unary(op, x) => format!("({op:?} {})", e(x)),
         ExprKind::Binary(op, a, b) => format!("({op:?} {} {})", e(a), e(b)),
         ExprKind::Compare(a, rest) => {
@@ -182,6 +183,8 @@ fn s(st: &Stmt) -> String {
             format!("(match {}{arms})", e(subject))
         }
         StmtKind::Return(x) => format!("(return{})", opt(x)),
+        StmtKind::Yield(x) => format!("(yield{})", opt(x)),
+        StmtKind::YieldFrom(x) => format!("(yieldfrom {})", e(x)),
         StmtKind::Break => "break".into(),
         StmtKind::Continue => "continue".into(),
         StmtKind::Pass => "pass".into(),
@@ -403,7 +406,7 @@ fn postfix_and_lambdas() {
         "[x * 2 for x in xs if x if y for y in x]" => "(listcomp (Mul x 2) for x in xs if x if y for y in x)",
         "{x for x in xs}; {k: v for k, v in d.items()}" =>
             "(setcomp x for x in xs); (dictcomp k:v for (tuple k v) in (call (. d items)))",
-        "sum(x for x in xs)" => "(call sum (listcomp x for x in xs))",
+        "sum(x for x in xs)" => "(call sum (genexp x for x in xs))",
         "e.type.match.class" => "(. (. (. e type) match) class)",
     }
 }
@@ -634,6 +637,22 @@ fn soft_keywords_are_names() {
         "alias = 1; c = 2; js = 3" => "(= alias 1); (= c 2); (= js 3)",
         "return_ = 1" => "(= return_ 1)",
         "match.x; type.y" => "(. match x); (. type y)",
+        "yield = 1; hasilkan = yield + 1; yield.x; f(yield=2)" => "(= yield 1); (= hasilkan (Add yield 1)); (. yield x); (call f yield=2)",
+        "def f():\n  yield[0] = 1; hasilkan[i] += 2" => "(def f () {(= (index yield 0) 1); (Add= (index hasilkan i) 2)})",
+        "fungsi hasilkan(x) { hasilkan(x) }\nhasilkan(3)" => "(def hasilkan (x) {(call hasilkan x)}); (call hasilkan 3)",
+    }
+}
+
+#[test]
+fn generators() {
+    same! {
+        "def f():\n  yield\n  yield 1\n  yield a, b\n  yield (a)\n  yield [1]\n  yield -x; yield not y" =>
+            "(def f () {(yield); (yield 1); (yield (tuple a b)); (yield a); (yield [1]); (yield (Neg x)); (yield (not y))})",
+        "fungsi f(xs) { hasilkan dari xs; hasilkan dari; hasilkan 1 }" => "(def f (xs) {(yieldfrom xs); (yield dari); (yield 1)})",
+        "def f(): yield from g(1)" => "(def f () {(yieldfrom (call g 1))})",
+        "g = (x + 1 for x in xs if x)" => "(= g (genexp (Add x 1) for x in xs if x))",
+        "f(1, x for x in xs)" => "(call f 1 (genexp x for x in xs))",
+        "#lang de\nfunktion f():\n  liefern von xs" => "(def f () {(yieldfrom xs)})",
     }
 }
 
@@ -705,7 +724,7 @@ fn messages() {
         "if a: { b }\nif a: {\n  b\n}" => ["1: a block starts with `:` or with `{`", "2: a block starts with `:` or with `{`"],
         "x = 'it's'\ny = = 1" => ["1: this quotation mark ends the string", "2: expected an expression"],
         "x = await f(await y)" => ["1: WeaR has no `await`"],
-        "f(await y)\nx = yield 5" => ["1: WeaR has no `await`", "2: `yield` does not exist"],
+        "f(await y)\nx = yield 5" => ["1: WeaR has no `await`", "2: `yield` is a statement here"],
         "f(x -> x); g(|x| x)" => ["1: functions inside an expression are written with `=>`", "1: functions inside an expression are written with `=>`"],
         "a not b\nif x not none: y" => ["1: `not` cannot stand between two values", "2: `not` cannot stand between two values"],
         "print x y" => ["1: expected the end of the statement, found `y`"],
