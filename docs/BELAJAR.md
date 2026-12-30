@@ -259,7 +259,46 @@ Oyen 4
 
 Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, lalu dipakai sebagai `alat.fungsi_ku()`.
 
-## 11. Ke mana saja
+## 11. Bagi yang sudah kenal Python
+
+Banyak hal dari Python bisa langsung dipakai: generator (`hasilkan`), `*args`, `:=`, `dengan`, dekorator seperti `@cache` dan `@dataclass`,
+serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json` dan `csv`.
+
+```wear
+impor math
+dari itertools impor islice
+
+fungsi bilangan():
+    n = 0
+    selama benar:
+        hasilkan n
+        n += 1
+
+fungsi gabung(*bagian, pemisah="-"): kembalikan pemisah.join(bagian)
+
+cetak list(islice(bilangan(), 5)), jumlah(x * x untuk x dalam range(4))
+cetak gabung("a", "b", "c"), gabung(*["x", "y"], pemisah="+")
+pertama, *sisa = [3, 1, 2]
+cetak pertama, sisa, "%s=%05.1f" % ("pi", math.pi)
+```
+```hasil
+[0, 1, 2, 3, 4] 14
+a-b-c x+y
+3 [1, 2] pi=003.1
+```
+
+Yang berbeda:
+
+| Di Python | Di WeaR |
+|---|---|
+| Apa saja bisa `None` | Hanya `T?` yang bisa kosong, dan harus diperiksa dulu. `simpul.kiri!` berarti "pasti ada"; kalau ternyata kosong, program berhenti. |
+| Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
+| `xs[99]` dan `d["x"]` melempar exception | Program berhenti dan menunjukkan berkas serta barisnya. Pakai `dalam`, `d.get(k)`, atau periksa panjangnya. |
+| Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
+| `**kwargs`, `setattr`, `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. |
+| Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
+
+## 12. Ke mana saja
 
 | Perintah | Hasil |
 |---|---|
