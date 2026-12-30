@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Robustness of the front end: damaged programs must be rejected with a message, not with a crash.
 
-    python3 tools/fuzz_check.py [--seed N] [--count N] [--keep DIR]
+    python3 tools/fuzz_check.py [--seed N] [--count N] [--keep DIR] [--build]
 
 Takes the programs below tests/ and examples/, deletes, doubles, swaps and replaces tokens, cuts files off and
 changes indentation, and runs `wear check` and `wear fmt --check` on the result. Only the statuses 0 and 1 are
 allowed, within a few seconds. `wear check` runs on many files at once; if that fails they are tried one by one.
+With --build, programs that are still correct are translated, and clang and node check the generated code.
 """
 import argparse, concurrent.futures, os, pathlib, random, re, sys, tempfile
 
@@ -43,8 +44,21 @@ def damage(r, text, other):
 def bad(code): return code not in (0, 1)
 
 
+def translate(f):
+    """Finds programs that `check` accepts and the back ends cannot translate. Nothing is run."""
+    if run([WEAR, "check", str(f)])[0] != 0: return
+    c, js = f.with_suffix(".c"), f.with_suffix(".mjs")
+    for command, out, verify in ((["build", "--target", "c"], c, ["clang", "-std=gnu11", "-w", "-fsyntax-only", str(c)]),
+                                 (["build", "--target", "js"], js, ["node", "--check", str(js)])):
+        code, _, err = run([WEAR, *command, str(f), "-o", str(out)])
+        if bad(code): yield command, code, err
+        elif code == 0:
+            code, _, err = run(verify)
+            if code != 0: yield [*command, "+", verify[0]], code, "internal compiler error: bad code\n" + err[:600]
+
+
 def batch(args):
-    seed, size, sources = args
+    seed, size, sources, build = args
     r = random.Random(seed)
     found = []
     with tempfile.TemporaryDirectory() as d:
@@ -60,6 +74,9 @@ def batch(args):
             for f, path in files:
                 code, _, err = run([WEAR, *command, str(f)])
                 if bad(code): found.append((command, path, code, err[-600:], f.read_bytes()))
+        if build:
+            for f, path in files:
+                found += [(command, path, code, err[-600:], f.read_bytes()) for command, code, err in translate(f)]
     return seed, found
 
 
@@ -68,6 +85,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--count", type=int, default=100, help="number of batches with 40 programs each")
     ap.add_argument("--keep")
+    ap.add_argument("--build", action="store_true", help="translate the programs that pass `wear check`")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     a = ap.parse_args()
     sources = [(str(p.relative_to(ROOT)), p.read_text(encoding="utf-8", errors="replace"))
@@ -75,7 +93,7 @@ def main():
     sources = [s for s in sources if len(s[1]) < 60000]
     seen = {}
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
-        for seed, found in ex.map(batch, [(s, 40, sources) for s in range(a.seed, a.seed + a.count)]):
+        for seed, found in ex.map(batch, [(s, 40, sources, a.build) for s in range(a.seed, a.seed + a.count)]):
             for n, (command, path, code, err, data) in enumerate(found):
                 kind = (command[0], code, (re.findall(r"internal compiler error: .*|panicked at .*|overflowed its stack", err) or ["?"])[0])
                 seen[kind] = seen.get(kind, 0) + 1

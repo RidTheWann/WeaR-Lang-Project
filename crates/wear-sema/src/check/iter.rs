@@ -22,6 +22,15 @@ pub struct IterSrc {
     pub len: Option<TExpr>,
 }
 
+/// The condition of a walk calls `__next__`.
+fn runs_code(cond: &TExpr) -> bool {
+    match &cond.kind {
+        TK::And(a, b) => runs_code(a) || runs_code(b),
+        TK::Block(..) => true,
+        _ => false,
+    }
+}
+
 fn st(kind: TS, span: Span) -> TStmt {
     TStmt { kind, span }
 }
@@ -101,9 +110,19 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let (mut setup, mut step, mut elems, mut cond) = (vec![], vec![], vec![], None);
-                for p in parts {
-                    let Src::Walk { cond: c, elem, step: s, .. } = p.src else { continue };
+                let last_call = parts.iter().rposition(|p| matches!(&p.src, Src::Walk { cond, .. } if runs_code(cond)));
+                for (k, p) in parts.into_iter().enumerate() {
+                    let Src::Walk { cond: mut c, mut elem, step: s, .. } = p.src else { continue };
                     setup.extend(p.setup);
+                    // A later `__next__` can change what this part walks over: take the element first.
+                    if last_call.is_some_and(|l| k < l) && !matches!(elem.kind, TK::Var(_)) {
+                        let v = self.new_var("elem", elem.ty, span, VarKind::Temp);
+                        self.flow().set_var(v);
+                        setup.push(st(TS::Let(v, None), span));
+                        let slot = TExpr::new(TK::Var(v), elem.ty, span);
+                        let take = st(TS::Assign(slot.clone(), std::mem::replace(&mut elem, slot)), span);
+                        c = and(c, block(vec![take], boolean(true, span)));
+                    }
                     step.extend(s);
                     elems.push(elem);
                     cond = Some(match cond {
@@ -221,8 +240,18 @@ impl<'a> Checker<'a> {
         };
         let len = builtin(Builtin::DictLen, vec![d.clone()], INT, span);
         let next = builtin(Builtin::DictNext, vec![d, plus(pos.clone(), 1)], INT, span);
-        let step = vec![st(TS::Assign(pos, next), span)];
-        IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) }
+        let (s3, same) = self.same_size(&len, "dict", span);
+        let step = vec![same, st(TS::Assign(pos, next), span)];
+        IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) }
+    }
+
+    /// Entries can move when a dict or set grows: Python's check that the body of the loop did not
+    /// add or remove any.
+    fn same_size(&mut self, len: &TExpr, what: &str, span: Span) -> (TStmt, TStmt) {
+        let (s, n) = self.temp("size", len.clone());
+        let msg = str_lit(&format!("{what} changed size during iteration"), span);
+        let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+        (s, st(TS::If(binary(BinOp::Ne, len.clone(), n), vec![bad], vec![]), span))
     }
 
     /// The iteration over a value.
@@ -241,8 +270,9 @@ impl<'a> Checker<'a> {
                 let elem = builtin(Builtin::SetAt, vec![s.clone(), pos.clone()], t, span);
                 let len = builtin(Builtin::SetLen, vec![s.clone()], INT, span);
                 let next = builtin(Builtin::SetNext, vec![s, plus(pos.clone(), 1)], INT, span);
-                let step = vec![st(TS::Assign(pos, next), span)];
-                Some(IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) })
+                let (s3, same) = self.same_size(&len, "set", span);
+                let step = vec![same, st(TS::Assign(pos, next), span)];
+                Some(IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) })
             }
             TyK::Str => {
                 let (s1, s) = self.temp("s", x);
@@ -575,8 +605,15 @@ impl<'a> Checker<'a> {
                 let msg = TExpr::new(TK::Concat(vec![str_lit(&format!("expected {} values to unpack, found ", ts.len()), span), count]), STR, span);
                 let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
                 out.push(st(TS::If(binary(BinOp::Ne, len, n), vec![bad], vec![]), span));
-                for (i, part) in ts.iter().enumerate() {
+                // All elements first: storing one of them can run code that changes the list.
+                let mut parts = vec![];
+                for i in 0..ts.len() {
                     let x = TExpr::new(TK::Index(r.clone().boxed(), int_lit(i as i128, span).boxed(), true), t, span);
+                    let (s, x) = self.temp("v", x);
+                    out.push(s);
+                    parts.push(x);
+                }
+                for (part, x) in ts.iter().zip(parts) {
                     self.unpack(part, x, out, leaf);
                 }
             }

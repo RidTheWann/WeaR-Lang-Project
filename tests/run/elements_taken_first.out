@@ -1,0 +1,10 @@
+['aaa'] bbb ccc
+['aaa', 'bbb', 'ccc'] []
+aaa 1
+bbb 2
+0 aaa 1
+1 bbb 2
+['aaa1aaa']
+pp xx 1
+qq yy 2
+rr new rr 3

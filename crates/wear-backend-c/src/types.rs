@@ -167,6 +167,17 @@ impl<'p> Types<'p> {
         c
     }
 
+    /// The mark of object `o` that its constructor came to the end: `__del__` relies on all fields. Only
+    /// classes with `__del__` have it.
+    pub fn made(&self, mut c: ClassId, o: &str) -> Option<String> {
+        let class = |c: ClassId| &self.p.classes[c.0 as usize];
+        class(c).del?;
+        while let Some(b) = class(c).base.filter(|b| class(*b).del.is_some()) {
+            c = b;
+        }
+        Some(format!("((struct C_{} *){o})->made", class(c).symbol))
+    }
+
     /// What a value of each type owns directly.
     fn all_components(&self) -> Vec<Vec<TypeId>> {
         let p = self.p;
@@ -581,6 +592,9 @@ impl<'p> Types<'p> {
             for (name, ty) in named(&class.fields[own..], own) {
                 let _ = write!(out, " {};", self.decl(ty, &name));
             }
+            if class.del.is_some() && class.base.is_none_or(|b| p.classes[b.0 as usize].del.is_none()) {
+                out.push_str(" bool made;");
+            }
             let _ = writeln!(out, " }}; /* {} */", comment(&class.name));
         }
         for e in p.enums.iter().filter(|e| !e.is_plain()) {
@@ -847,6 +861,10 @@ impl<'p> Types<'p> {
         if self.weak[c.0 as usize] {
             out.push_str(" ((wr_wobj *)o)->weak = NULL;");
         }
+        let made = self.made(c, "o");
+        if let Some(made) = &made {
+            let _ = write!(out, " {made} = true;");
+        }
         out.push_str(" return o; }\n");
         // Destructor.
         let own_type = self.p.types.find(&Type::Class(c));
@@ -861,7 +879,8 @@ impl<'p> Types<'p> {
             out.push_str("  wr_weak_clear(o);\n");
         }
         let _ = writeln!(out, "  WR_DROP_ENTER({deep}, p, C_{s}_drop)");
-        if let Some(del) = class.del {
+        if let (Some(del), Some(made)) = (class.del, made) {
+            let _ = writeln!(out, "  if ({made}) {{");
             // The object is alive again while __del__ runs, and stays so if it stored `self`.
             let raises = self.p.funcs[del.0 as usize].raises;
             out.push_str("  o->rc = 1;\n");
@@ -876,6 +895,7 @@ impl<'p> Types<'p> {
             if self.weak[c.0 as usize] {
                 out.push_str("  wr_weak_clear(o);\n");
             }
+            out.push_str("  }\n");
         }
         for (i, f) in class.fields.iter().enumerate().filter(|(_, f)| self.is_rc(f.ty)) {
             let _ = writeln!(out, "  {}({});", self.release(f.ty), field(i));
