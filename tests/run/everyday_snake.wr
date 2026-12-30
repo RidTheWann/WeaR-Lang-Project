@@ -1,0 +1,83 @@
+"""The logic of a snake game, driven by a list of key presses."""
+from collections import deque, namedtuple
+import random
+
+Point = namedtuple("Point", ["x", "y"])
+
+DIRECTIONS = {
+    "up": Point(0, -1),
+    "down": Point(0, 1),
+    "left": Point(-1, 0),
+    "right": Point(1, 0),
+}
+OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
+
+
+class SnakeGame:
+    def __init__(self, width=12, height=6, food=None):
+        self.width = width
+        self.height = height
+        self.snake = deque([Point(3, 2), Point(2, 2), Point(1, 2)])
+        self.direction = "right"
+        self.food_positions = list(food or [])
+        self.food = self.next_food()
+        self.score = 0
+        self.alive = True
+
+    def next_food(self):
+        if self.food_positions:
+            return self.food_positions.pop(0)
+        while True:
+            p = Point(random.randrange(self.width), random.randrange(self.height))
+            if p not in self.snake:
+                return p
+
+    def turn(self, direction):
+        if direction != OPPOSITE[self.direction]:
+            self.direction = direction
+
+    def step(self):
+        delta = DIRECTIONS[self.direction]
+        head = self.snake[0]
+        new_head = Point(head.x + delta.x, head.y + delta.y)
+        if not (0 <= new_head.x < self.width and 0 <= new_head.y < self.height):
+            self.alive = False
+            return "hit the wall"
+        if new_head in self.snake:
+            self.alive = False
+            return "bit itself"
+        self.snake.appendleft(new_head)
+        if new_head == self.food:
+            self.score += 10
+            self.food = self.next_food()
+        else:
+            self.snake.pop()
+        return None
+
+    def render(self):
+        rows = [["."] * self.width for _ in range(self.height)]
+        rows[self.food.y][self.food.x] = "*"
+        for i, (x, y) in enumerate(self.snake):
+            rows[y][x] = "@" if i == 0 else "o"
+        return "\n".join("".join(row) for row in rows)
+
+
+game = SnakeGame(food=[Point(5, 2), Point(5, 4), Point(3, 4), Point(9, 0)])
+print(game.render())
+keys = ["", "", "down", "", "left", "right", "", "up", "", "right", "", ""]
+reason = None
+for tick, key in enumerate(keys, start=1):
+    if key:
+        game.turn(key)
+    reason = game.step()
+    print(f"tick {tick}: head at {game.snake[0]}, score {game.score}, length {len(game.snake)}")
+    if reason:
+        break
+print(game.render())
+while game.alive:
+    reason = game.step()
+print("Game over:", reason, "score:", game.score)
+p = Point(x=1, y=2)
+print(p, p._replace(x=5), p == (1, 2), p[0], p._fields)
+x, y = p
+print(x + y, p._asdict())

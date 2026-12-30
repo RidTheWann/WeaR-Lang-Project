@@ -1,0 +1,119 @@
+from collections import OrderedDict
+
+
+class LRUCache:
+    """Least recently used cache on top of an OrderedDict."""
+
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self.cache = OrderedDict()
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, key):
+        if key not in self.cache:
+            self.misses += 1
+            return -1
+        self.cache.move_to_end(key)
+        self.hits += 1
+        return self.cache[key]
+
+    def put(self, key, value):
+        if key in self.cache:
+            self.cache.move_to_end(key)
+        self.cache[key] = value
+        if len(self.cache) > self.capacity:
+            oldest, _ = self.cache.popitem(last=False)
+            print("evict", oldest)
+
+    def __len__(self):
+        return len(self.cache)
+
+    def __contains__(self, key):
+        return key in self.cache
+
+    def __repr__(self):
+        items = ", ".join(f"{k}: {v}" for k, v in self.cache.items())
+        return "LRUCache(" + items + ")"
+
+
+class Node:
+    def __init__(self, key="", value=0):
+        self.key = key
+        self.value = value
+        self.prev = None
+        self.next = None
+
+
+class LinkedLRUCache:
+    """The same cache with a dictionary and a doubly linked list."""
+
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.map = {}
+        self.head = Node()
+        self.tail = Node()
+        self.head.next = self.tail
+        self.tail.prev = self.head
+
+    def _remove(self, node):
+        before, after = node.prev, node.next
+        if before is not None:
+            before.next = after
+        if after is not None:
+            after.prev = before
+
+    def _add_to_front(self, node):
+        node.next = self.head.next
+        node.prev = self.head
+        if self.head.next is not None:
+            self.head.next.prev = node
+        self.head.next = node
+
+    def get(self, key):
+        node = self.map.get(key)
+        if node is None:
+            return None
+        self._remove(node)
+        self._add_to_front(node)
+        return node.value
+
+    def put(self, key, value):
+        if key in self.map:
+            self._remove(self.map[key])
+        node = Node(key, value)
+        self.map[key] = node
+        self._add_to_front(node)
+        if len(self.map) > self.capacity:
+            last = self.tail.prev
+            if last is not None:
+                self._remove(last)
+                del self.map[last.key]
+
+    def keys(self):
+        result = []
+        node = self.head.next
+        while node is not None and node is not self.tail:
+            result.append(node.key)
+            node = node.next
+        return result
+
+
+cache = LRUCache(2)
+cache.put(1, 1)
+cache.put(2, 2)
+print(cache.get(1))
+cache.put(3, 3)
+print(cache.get(2))
+cache.put(4, 4)
+print(cache.get(1), cache.get(3), cache.get(4))
+print(cache, len(cache), 3 in cache, 1 in cache)
+print("hits:", cache.hits, "misses:", cache.misses)
+
+linked = LinkedLRUCache(3)
+for word in "one two three one four five one".split():
+    if linked.get(word) is None:
+        linked.put(word, len(word))
+        print("miss", word, linked.keys())
+    else:
+        print("hit ", word, linked.keys())

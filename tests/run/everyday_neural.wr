@@ -1,0 +1,77 @@
+"""A simple neural network that learns XOR, without numpy."""
+import math
+import random
+
+
+def sigmoid(x):
+    return 1 / (1 + math.exp(-x))
+
+
+def sigmoid_derivative(y):
+    return y * (1 - y)
+
+
+class Layer:
+    def __init__(self, inputs, neurons):
+        self.weights = [[random.uniform(-1, 1) for _ in range(inputs)] for _ in range(neurons)]
+        self.biases = [random.uniform(-1, 1) for _ in range(neurons)]
+        self.outputs = []
+        self.inputs = []
+        self.deltas = []
+
+    def forward(self, inputs):
+        self.inputs = inputs
+        self.outputs = []
+        for weights, bias in zip(self.weights, self.biases):
+            total = bias
+            for w, x in zip(weights, inputs):
+                total += w * x
+            self.outputs.append(sigmoid(total))
+        return self.outputs
+
+    def update(self, rate):
+        for i, delta in enumerate(self.deltas):
+            for j, x in enumerate(self.inputs):
+                self.weights[i][j] += rate * delta * x
+            self.biases[i] += rate * delta
+
+
+class NeuralNetwork:
+    def __init__(self, *sizes):
+        self.layers = [Layer(a, b) for a, b in zip(sizes, sizes[1:])]
+
+    def predict(self, inputs):
+        for layer in self.layers:
+            inputs = layer.forward(inputs)
+        return inputs
+
+    def train(self, inputs, targets, rate=0.5):
+        outputs = self.predict(inputs)
+        last = self.layers[-1]
+        last.deltas = [(t - o) * sigmoid_derivative(o) for t, o in zip(targets, outputs)]
+        for index in range(len(self.layers) - 2, -1, -1):
+            layer, following = self.layers[index], self.layers[index + 1]
+            layer.deltas = []
+            for i, output in enumerate(layer.outputs):
+                error = sum(w[i] * d for w, d in zip(following.weights, following.deltas))
+                layer.deltas.append(error * sigmoid_derivative(output))
+        for layer in self.layers:
+            layer.update(rate)
+        return sum((t - o) ** 2 for t, o in zip(targets, outputs))
+
+
+random.seed(3)
+network = NeuralNetwork(2, 4, 1)
+data = [([0.0, 0.0], [0]), ([0.0, 1.0], [1]), ([1.0, 0.0], [1]), ([1.0, 1.0], [0])]
+first_error = last_error = 0.0
+for epoch in range(10000):
+    error = sum(network.train(x, t, rate=1.0) for x, t in data)
+    if epoch == 0:
+        first_error = error
+last_error = error
+print("learned:", last_error < 0.05 < first_error)
+for inputs, target in data:
+    output = network.predict(inputs)[0]
+    print(inputs, "->", round(output), "expected", target[0])
+print("weights:", [len(layer.weights) * len(layer.weights[0]) for layer in network.layers])
+print(f"{sigmoid(0)} {sigmoid(2):.4f} {sigmoid(-2):.4f}")

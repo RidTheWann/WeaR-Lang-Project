@@ -1,0 +1,7 @@
+learned: true
+[0.0, 0.0] -> 0 expected 0
+[0.0, 1.0] -> 1 expected 1
+[1.0, 0.0] -> 1 expected 1
+[1.0, 1.0] -> 0 expected 0
+weights: [8, 4]
+0.5 0.8808 0.1192
