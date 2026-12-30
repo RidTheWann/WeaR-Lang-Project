@@ -1,0 +1,6 @@
+test_equal_is_not_same (__main__.TestSame.test_equal_is_not_same) ... expected failure
+test_messages (__main__.TestSame.test_messages) ... ok
+test_not_same (__main__.TestSame.test_not_same) ... expected failure
+test_objects (__main__.TestSame.test_objects) ... ok
+test_values (__main__.TestSame.test_values) ... ok
+OK (expected failures=2)
