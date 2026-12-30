@@ -1,0 +1,5 @@
+import argparse
+
+parser = argparse.ArgumentParser(argument_default="x")  # error: `argument_default` can only be `argparse.SUPPRESS`
+parser.add_argument("--a")
+print(parser.parse_args().a)

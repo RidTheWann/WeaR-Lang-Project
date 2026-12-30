@@ -515,7 +515,9 @@ print(args.source.upper(), args.times + 1)
 The compiler reads the calls of `add_argument` for this, so the names must be literals. Parsers may be stored in variables and fields and given to
 functions; those that can meet, also a parser and its subcommands, share one class for their results. A field that only some subcommands have is
 an error when it is read after another command, as in Python; `hasattr`, `getattr`, `vars` and `in` tell what is there. The type of the result is
-`argparse.Namespace` in annotations. Left out: classes derived from `Action`, `parse_args(namespace=...)`, `get_default`. The help uses `COLUMNS` or 80 columns.
+`argparse.Namespace` in annotations. `argparse.Namespace(source="a", times=2)` makes one by hand, for example for a test.
+If some functions of `set_defaults(func=...)` return a value and others do not, `args.func(args)` gives an optional. Left out: classes derived from `Action`,
+`parse_args(namespace=...)`, `get_default`, and `argument_default` with another value than `SUPPRESS`. The help uses `COLUMNS` or 80 columns.
 
 ### 8.6 Settings, log messages, large values
 

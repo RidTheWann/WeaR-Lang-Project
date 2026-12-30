@@ -76,6 +76,8 @@ enum Base {
     /// The type of this expression.
     Like(Expr),
     Func(TypeExpr),
+    /// Like this function, but some that stand in its place return nothing.
+    Mixed(Expr),
     Unknown,
 }
 
@@ -148,6 +150,8 @@ struct Reader<'a> {
     parts: Vec<Span>,
     /// `add_argument`, `add_subparsers` and `set_defaults` with the parser they are called on.
     calls: Vec<(&'a Expr, Option<Node>)>,
+    /// `argparse.Namespace(a=1)`
+    spaces: Vec<&'a Expr>,
 }
 
 impl<'a> Reader<'a> {
@@ -294,6 +298,9 @@ impl<'a> Reader<'a> {
                 self.join(Some(n), v);
             }
             ExprKind::Call { callee, args } => {
+                if self.lib.real(callee) == Some("Namespace") && args.iter().all(|a| a.name.is_some()) {
+                    self.spaces.push(e);
+                }
                 let made = self.node(e);
                 let mut known = vec![];
                 if let Some(Node::Made(s)) = made {
@@ -387,6 +394,10 @@ struct Pass<'a> {
     partial: HashSet<Span>,
     /// Functions of `set_defaults(func=...)`: their first parameter is the result of the parser.
     handlers: HashMap<Name, usize>,
+    /// Fields for such functions of which some return a value and some do not.
+    mixed: HashSet<(usize, Name)>,
+    /// Functions among them that return nothing.
+    silent: HashSet<Name>,
     /// The file that the program starts with.
     program: String,
 }
@@ -804,10 +815,46 @@ impl Pass<'_> {
             let at = a.value.span;
             let mut value = a.value.clone();
             self.handler_lambda(&mut value, family);
+            if self.mixed.contains(&(family, n.name.clone())) {
+                value = self.with_result(value, family);
+            }
             let set = self.setter(family, &n.name, true, |_, v| v, at);
             out = method_call(out, "__preset", vec![text(n.name.clone(), n.span), value, set], at);
         }
         Some(out)
+    }
+
+    /// `(ns) => { f(ns); return none }` for a function that returns nothing, `(ns) => f(ns)` for the others.
+    fn with_result(&self, f: Expr, family: usize) -> Expr {
+        let at = f.span;
+        let empty = matches!(&f.kind, ExprKind::Name(n) | ExprKind::Attr { name: Ident { name: n, .. }, .. } if self.silent.contains(n));
+        let made = call(f, vec![name("ns", at)], at);
+        let body = if empty {
+            LambdaBody::Block(Rc::new(vec![stmt(StmtKind::Expr(made), at), stmt(StmtKind::Return(Some(expr(ExprKind::None, at))), at)]))
+        } else {
+            // The type of the result becomes `R?`.
+            let cond = Box::new(expr(ExprKind::Bool(true), at));
+            LambdaBody::Expr(Box::new(expr(ExprKind::Cond { cond, then: Box::new(made), other: Box::new(expr(ExprKind::None, at)) }, at)))
+        };
+        lambda(vec![param("ns", Some(named_type(&self.families[family].class, at)), at)], body, at)
+    }
+
+    /// `argparse.Namespace(a=1, b="x")`
+    fn rewrite_space(&mut self, e: &Expr, family: usize) -> Option<Expr> {
+        let ExprKind::Call { args, .. } = &e.kind else { return None };
+        let at = e.span;
+        let class = &self.families[family].class;
+        let names = args.iter().filter_map(|a| a.name.as_ref()).map(|n| text(n.name.clone(), n.span)).collect();
+        let mut fill: Vec<Stmt> = args
+            .iter()
+            .filter_map(|a| {
+                let n = a.name.as_ref()?;
+                Some(stmt(StmtKind::Assign { targets: vec![field(name("ns", n.span), &n.name, n.span)], value: a.value.clone() }, a.value.span))
+            })
+            .collect();
+        fill.push(stmt(StmtKind::Pass, at));
+        let fill = lambda(vec![param("ns", Some(named_type(class, at)), at)], LambdaBody::Block(Rc::new(fill)), at);
+        Some(call(library("_filled", at), vec![call(name(class, at), vec![], at), expr(ExprKind::List(names), at), fill], at))
     }
 
     /// `func=lambda args: ...` takes the result of the parser.
@@ -850,10 +897,12 @@ impl Pass<'_> {
                     let (how, value) = match &x.base {
                         Base::Convert(_) => ("_of", converter(&x.base, at)),
                         Base::Like(e) => ("_like", lambda(vec![], LambdaBody::Expr(Box::new(e.clone())), at)),
+                        Base::Mixed(e) => ("_like", lambda(vec![], LambdaBody::Expr(Box::new(e.clone())), at)),
                         _ => continue,
                     };
                     let more = if x.guarded() { "_kept" } else { "" };
-                    let value = call(library(&format!("{how}{more}{}", ["", "_list", "_lists"][x.depth.min(2)]), at), vec![value], at);
+                    let end = if matches!(x.base, Base::Mixed(_)) { "_mixed" } else { ["", "_list", "_lists"][x.depth.min(2)] };
+                    let value = call(library(&format!("{how}{more}{end}"), at), vec![value], at);
                     start.push(stmt(StmtKind::Assign { targets: vec![field(me(), &slot, at)], value }, at));
                 }
             }
@@ -1020,10 +1069,6 @@ impl Pass<'_> {
                                 return;
                             }
                         }
-                        ("setattr", [a, b, c]) => {
-                            // An expression cannot assign; the statement is replaced in `run`.
-                            let _ = (a, b, c);
-                        }
                         _ => {}
                     }
                 }
@@ -1033,11 +1078,21 @@ impl Pass<'_> {
                     _ => "".into(),
                 };
                 let new = match &*what {
+                    _ if self.lib.real(callee) == Some("Namespace") => self.rewrite_space(e, family),
                     "add_argument" => self.rewrite_argument(e, family),
                     "add_subparsers" => self.rewrite_subparsers(e, family),
                     "set_defaults" => self.rewrite_defaults(e, family),
                     "add_parser" => None,
                     _ => {
+                        if let Some(d) = get(args, "argument_default").filter(|d| !is_none(d) && self.lib.real(d) != Some("SUPPRESS")) {
+                            let at = d.span;
+                            self.error(
+                                at,
+                                "`argument_default` can only be `argparse.SUPPRESS`",
+                                "`argument_default` hanya bisa `argparse.SUPPRESS`",
+                                ("give `default=` to each argument", "beri `default=` pada setiap argumen"),
+                            );
+                        }
                         let class = &self.families[family].class;
                         let mut made = e.clone();
                         if let ExprKind::Call { callee, .. } = &mut made.kind {
@@ -1075,6 +1130,7 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
         made: vec![],
         parts: vec![],
         calls: vec![],
+        spaces: vec![],
     };
     for s in &ast.body {
         match &s.kind {
@@ -1089,7 +1145,7 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
         }
     }
     reader.block(&ast.body, None);
-    let Reader { family, same, funcs, classes, made, parts, calls, .. } = reader;
+    let Reader { family, same, funcs, classes, made, parts, calls, spaces, .. } = reader;
 
     // One class for every group of parsers that can meet.
     let taken: HashSet<Name> = classes.keys().cloned().chain(lib.names.keys().cloned()).collect();
@@ -1129,10 +1185,26 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
     }
 
     // The fields, from the calls in the order of the program.
-    let mut pass = Pass { lib: Imported::default(), diags, families, owner, partial, handlers: HashMap::new(), program: program.to_string() };
+    if let (Some(first), true) = (spaces.first(), families.is_empty()) {
+        let class = if taken.contains("Namespace") { "Namespace.1" } else { "Namespace" };
+        families.push(Family { class: class.into(), at: first.span, fields: vec![] });
+    }
+    let mut pass = Pass {
+        lib: Imported::default(),
+        diags,
+        families,
+        owner,
+        partial,
+        handlers: HashMap::new(),
+        mixed: HashSet::new(),
+        silent: HashSet::new(),
+        program: program.to_string(),
+    };
     pass.lib.modules.clone_from(&lib.modules);
     pass.lib.names.clone_from(&lib.names);
     let before = pass.diags.len();
+    // The functions given to each field: whether they return something, and the first one that does.
+    let mut returning: HashMap<(usize, Name), (bool, Option<Expr>)> = HashMap::new();
     for span in lost {
         pass.error(
             span,
@@ -1169,6 +1241,13 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
                         ExprKind::Name(f) | ExprKind::Attr { name: Ident { name: f, .. }, .. } => match funcs.get(f).map(|f| &f[..]) {
                             Some([def]) => {
                                 pass.handlers.insert(f.clone(), i);
+                                let slot = returning.entry((i, n.name.clone())).or_default();
+                                if returns_nothing(def) {
+                                    pass.silent.insert(f.clone());
+                                    slot.0 = true;
+                                } else if slot.1.is_none() {
+                                    slot.1 = Some(value.clone());
+                                }
                                 handler_type(def, &class, a.value.span).map_or(Base::Like(value), Base::Func)
                             }
                             _ => Base::Like(value),
@@ -1190,6 +1269,27 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
             }
         }
     }
+    for ((i, n), found) in returning {
+        let (true, Some(value)) = found else { continue };
+        if let Some(f) = pass.families[i].fields.iter_mut().find(|f| f.dest == n && matches!(f.base, Base::Func(_) | Base::Like(_))) {
+            f.base = Base::Mixed(value);
+            pass.mixed.insert((i, n));
+        }
+    }
+    for e in &spaces {
+        let ExprKind::Call { args, .. } = &e.kind else { continue };
+        let has = |f: &Family, a: &Arg| f.fields.iter().any(|x| a.name.as_ref().is_some_and(|n| n.name == x.dest));
+        let i = pass.families.iter().position(|f| args.iter().all(|a| has(f, a))).unwrap_or(0);
+        pass.owner.insert(e.span, i);
+        for a in args.iter().filter(|a| !has(&pass.families[i], a)).collect::<Vec<_>>() {
+            let Some(n) = &a.name else { continue };
+            let base = match literal(&a.value) {
+                Base::Unknown if !is_none(&a.value) => Base::Like(a.value.clone()),
+                b => b,
+            };
+            pass.add(i, Field { dest: n.name.clone(), base, depth: 0, optional: is_none(&a.value), partial: true, span: a.value.span });
+        }
+    }
     if pass.diags.len() > before {
         return;
     }
@@ -1199,6 +1299,13 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
     ast.body = pass.families.iter().map(|f| stmt(StmtKind::Class(Rc::new(pass.class(f))), f.at)).collect();
     ast.body.append(&mut body);
     imported::add(ast, imports, "argparse", LIB, module, at);
+}
+
+fn returns_nothing(f: &FuncDef) -> bool {
+    match &f.ret {
+        Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
+        None => !scan::returns_value(&f.body) && !scan::yields(&f.body),
+    }
 }
 
 /// `fn(Namespace) -> R` if the definition tells what R is.
@@ -1212,6 +1319,6 @@ fn handler_type(f: &FuncDef, class: &Name, span: Span) -> Option<TypeExpr> {
         None if scan::returns_value(&f.body) => return None,
         None => None,
     };
-    let ret = ret.filter(|t| !matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")));
+    let ret = ret.filter(|_| !returns_nothing(f));
     Some(TypeExpr { kind: TypeExprKind::Func { params: vec![named_type(class, span)], ret }, span })
 }

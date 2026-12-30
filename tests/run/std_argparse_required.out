@@ -1,0 +1,63 @@
+usage: calc [-h] [--verbose] CMD ...
+
+options:
+  -h, --help       show this help message and exit
+  --verbose
+
+commands:
+  the commands
+
+  CMD              what to do
+    add (plus, a)  adds
+    greet          greets somebody
+
+usage: calc add [-h] x [y]
+
+Adds two.
+
+positional arguments:
+  x
+  y
+
+options:
+  -h, --help  show this help message and exit
+
+usage: calc greet [-h] [--loud] name
+
+add
+add 1 2 3 false
+add
+add 5 10 15 true
+greet
+greet Budi true false
+plus
+add 1 10 11 false
+a
+add 3 10 13 false
+error the following arguments are required: CMD
+error argument CMD: invalid choice: 'mul' (choose from 'add', 'plus', 'a', 'greet')
+error the following arguments are required: x
+error argument x: invalid int value: 'x'
+error unrecognized arguments: --verbose
+error unrecognized arguments: 3
+[] E the following arguments are required: a
+['1'] E the following arguments are required: a
+['1', '2'] Namespace(a=['1', '2'], b=none, c=[], f=none, one=false)
+['1', '2', '3'] Namespace(a=['1', '2'], b='3', c=[], f=none, one=false)
+['1', '2', '3', '4', '5'] Namespace(a=['1', '2'], b='3', c=['4', '5'], f=none, one=false)
+['1', '2', '-f', '3', '4', '5'] Namespace(a=['1', '2'], b=none, c=[], f=['3', '4', '5'], one=false)
+['1', '2', '-f', '3', '--', '4', '5'] Namespace(a=['1', '2'], b='4', c=['5'], f=['3'], one=false)
+['-f', '1', '2', '--', '4', '5'] Namespace(a=['4', '5'], b=none, c=[], f=['1', '2'], one=false)
+['-1', '1', '2'] Namespace(a=['1', '2'], b=none, c=[], f=none, one=true)
+['-f', '-1', '1', '2'] Namespace(a=['1', '2'], b=none, c=[], f=[], one=true)
+['1', '-1', '2'] E the following arguments are required: a
+['1', '2', '-1', '3', '4'] Namespace(a=['1', '2'], b='3', c=['4'], f=none, one=true)
+['1', '2', '--on'] Namespace(a=['1', '2'], b=none, c=[], f=none, one=true)
+['1', '2', '-2'] E unrecognized arguments: -2
+['--', '-1', '-2'] Namespace(a=['-1', '-2'], b=none, c=[], f=none, one=false)
+['1', '2', '--', '--', 'x'] Namespace(a=['1', '2'], b='--', c=['x'], f=none, one=false)
+['-f', '--', '1', '2'] Namespace(a=['1', '2'], b=none, c=[], f=[], one=false)
+['1', '2', '-'] Namespace(a=['1', '2'], b='-', c=[], f=none, one=false)
+['1', '2', '-f=3'] Namespace(a=['1', '2'], b=none, c=[], f=['3'], one=false)
+['1', '2', '-f3', '4'] Namespace(a=['1', '2'], b='4', c=[], f=['3'], one=false)
+['', ''] Namespace(a=['', ''], b=none, c=[], f=none, one=false)

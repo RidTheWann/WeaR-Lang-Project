@@ -1,0 +1,67 @@
+import argparse
+# subcommands with functions, the way of the docs
+def cmd_add(args):
+    print("add", args.x, args.y, args.x + args.y, args.verbose)
+    return 1
+def cmd_greet(args):
+    print("greet", args.name, args.loud, args.verbose)
+    return 0
+parser = argparse.ArgumentParser(prog="calc", exit_on_error=False)
+parser.add_argument("--verbose", action="store_true")
+sub = parser.add_subparsers(dest="command", required=True, help="what to do", title="commands", description="the commands", metavar="CMD")
+a = sub.add_parser("add", exit_on_error=False, help="adds", aliases=["plus", "a"], description="Adds two.")
+a.add_argument("x", type=int)
+a.add_argument("y", type=int, nargs="?", default=10)
+a.set_defaults(func=cmd_add)
+g = sub.add_parser("greet", exit_on_error=False, help="greets somebody")
+g.add_argument("name")
+g.add_argument("--loud", "-l", action="store_true")
+g.set_defaults(func=cmd_greet)
+print(parser.format_help())
+print(a.format_help())
+print(g.format_usage())
+for argv in [["add", "1", "2"], ["--verbose", "add", "5"], ["greet", "Budi", "-l"], ["plus", "1"], ["a", "3"]]:
+    args = parser.parse_args(argv)
+    print(args.command)
+    args.func(args)
+for argv in [[], ["mul"], ["add"], ["add", "x"], ["greet", "--verbose", "x"], ["add", "1", "2", "3"]]:
+    try:
+        args = parser.parse_args(argv)
+        print("ok", args.command)
+    except argparse.ArgumentError as e:
+        print("error", e)
+# how the words are shared out
+def g():
+    p = argparse.ArgumentParser(prog="p", exit_on_error=False)
+    p.add_argument("a", nargs=2)
+    p.add_argument("b", nargs="?")
+    p.add_argument("c", nargs="*")
+    p.add_argument("-f", nargs="*")
+    p.add_argument("-1", "--one", action="store_true", dest="one")
+    return p
+def t(argv: list[str]):
+    try:
+        print(argv, g().parse_args(argv))
+    except argparse.ArgumentError as e:
+        print(argv, "E", e)
+t([])
+t(["1"])
+t(["1", "2"])
+t(["1", "2", "3"])
+t(["1", "2", "3", "4", "5"])
+t(["1", "2", "-f", "3", "4", "5"])
+t(["1", "2", "-f", "3", "--", "4", "5"])
+t(["-f", "1", "2", "--", "4", "5"])
+t(["-1", "1", "2"])
+t(["-f", "-1", "1", "2"])
+t(["1", "-1", "2"])
+t(["1", "2", "-1", "3", "4"])
+t(["1", "2", "--on"])
+t(["1", "2", "-2"])
+t(["--", "-1", "-2"])
+t(["1", "2", "--", "--", "x"])
+t(["-f", "--", "1", "2"])
+t(["1", "2", "-"])
+t(["1", "2", "-f=3"])
+t(["1", "2", "-f3", "4"])
+t(["", ""])
