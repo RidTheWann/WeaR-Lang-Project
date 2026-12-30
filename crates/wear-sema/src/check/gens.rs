@@ -40,6 +40,17 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Help for things that only a list can do.
+    pub fn about_generator(&self, d: Diag, t: Ty) -> Diag {
+        if self.iter_elem(t).is_none() {
+            return d;
+        }
+        d.help(
+            "a generator only gives one element after the other: `next(g)` takes the next one, `list(g)` collects them all",
+            "generator hanya memberi elemen satu per satu: `next(g)` mengambil yang berikutnya, `list(g)` mengumpulkan semuanya",
+        )
+    }
+
     /// `next` works on it: a generator or an object with `__next__`.
     pub fn is_iterator(&mut self, t: Ty) -> bool {
         self.t.has_error(t) || self.find_method(t, "__next__", Some(0)).is_some()

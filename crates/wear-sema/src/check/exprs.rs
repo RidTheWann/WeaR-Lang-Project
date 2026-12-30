@@ -865,6 +865,7 @@ impl<'a> Checker<'a> {
         if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         }
+        let d = self.about_generator(d, ty);
         self.diag(d);
         TExpr::error(span)
     }
@@ -1166,7 +1167,9 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 let shown = self.show(o.ty);
-                self.err(o.span, format!("`{shown}` cannot be indexed"), format!("`{shown}` tidak bisa diindeks"));
+                let d = Diag::error(o.span, format!("`{shown}` cannot be indexed"), format!("`{shown}` tidak bisa diindeks"));
+                let d = self.about_generator(d, o.ty);
+                self.diag(d);
                 TExpr::error(span)
             }
         }
@@ -1188,7 +1191,9 @@ impl<'a> Checker<'a> {
         if !ok {
             if !matches!(kind, TyK::Error) {
                 let shown = self.show(o.ty);
-                self.err(o.span, format!("`{shown}` cannot be sliced"), format!("`{shown}` tidak bisa diiris"));
+                let d = Diag::error(o.span, format!("`{shown}` cannot be sliced"), format!("`{shown}` tidak bisa diiris"));
+                let d = self.about_generator(d, o.ty);
+                self.diag(d);
             }
             return TExpr::error(span);
         }
