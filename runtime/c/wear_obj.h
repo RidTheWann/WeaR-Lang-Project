@@ -229,7 +229,7 @@ WR_INT_FNS(u16, uint16_t, uint16_t, 0, 0, 16)
 WR_INT_FNS(u32, uint32_t, uint32_t, 0, 0, 32)
 WR_INT_FNS(u64, uint64_t, uint64_t, 0, 0, 64)
 
-/* Same result as Python's float // and %. */
+/* Same result as Python's float // and %, except that infinity div 2 is infinity. */
 WR_INLINE double wr_fmod_floor(double a, double b) {
     double m = wr_fmod(a, b);
     if (m != 0) {
@@ -238,7 +238,11 @@ WR_INLINE double wr_fmod_floor(double a, double b) {
     }
     return b == b && a == a && m == m ? __builtin_copysign(0.0, b) : m;
 }
-WR_INLINE double wr_fdiv_floor(double a, double b) { return wr_floor(a / b); }
+static double wr_fdiv_exact(double a, double b, double q);
+WR_INLINE double wr_fdiv_floor(double a, double b) {
+    double q = a / b, f = wr_floor(q);
+    return WR_LIKELY(q != f) ? f : wr_fdiv_exact(a, b, f);
+}
 
 /* Float to int: truncates, saturates, NaN gives 0. LO and HI are the first doubles outside the range. */
 #define WR_F2I(N, T, LO, HI, MIN, MAX) \
@@ -531,6 +535,8 @@ WR_INLINE uint32_t wr_hash_key_str(const wr_str *s) {
 }
 #define wr_hash_key_int(k) wr_mix((uint64_t)(k))
 #define wr_key_eq(a, b) ((a) == (b))
+/* NaN is found again, as a key that is the same object is in Python. */
+#define wr_key_eq_float(a, b) ((a) == (b) || ((a) != (a) && (b) != (b)))
 
 static WR_NOINLINE wr_len wr_table_room(wr_len want, uint32_t *shift) {
     uint32_t bits = 5;

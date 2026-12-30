@@ -1,0 +1,56 @@
+# A value that is still in use while the place it came from is replaced.
+class N:
+    v: int
+    tag: str
+def last() -> int:
+    cur: N? = none
+    for i in range(3):
+        var b = N(i, "x" * (i + 1))
+        change = () => { b = N(50, "q") }   # puts `b` in a box that dies with the loop body
+        cur = b
+    junk = [N(7, "junkjunk"), N(8, "zz")]
+    if cur is not none:
+        print(cur.tag, len(junk))
+        return cur.v
+    return -1
+print(last())
+struct S:
+    items: list[int]
+    name: str
+xs = [S([1, 2, 3], "ab" * 3)]
+def replace_field():
+    a = xs[0]
+    xs[0].items = [9, 9]
+    junk = [4, 5, 6]
+    print(a.items, junk)
+    xs[0].name = "new" + str(len(junk))
+    print(a.name)
+def append_field():
+    a = xs[0]
+    xs[0].name += "!!!"
+    print(a.name, xs[0].name)
+def replace_all() -> int:
+    xs[0].items = [7, 7, 7]
+    xs[0].name += "@"
+    return 1
+def show(s: S, n: int):
+    print(s.items, s.name, n)
+def argument():
+    show(xs[0], replace_all())
+    t = (xs[0], replace_all())
+    print(t[0].items, t[0].name)
+replace_field()
+append_field()
+argument()
+# Releasing a long chain of closures needs no deep recursion.
+def chain(n: int) -> fn(int) -> int:
+    f: fn(int) -> int = x => x
+    for i in range(n):
+        var g = f
+        f = x => g(x) + 1
+    return f
+h = chain(10)
+print(h(1))
+h = chain(300000)
+h = x => x
+print(h(3))

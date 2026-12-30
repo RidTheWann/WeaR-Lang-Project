@@ -149,6 +149,20 @@ fn compile_errors_are_status_1() {
 }
 
 #[test]
+fn exported_types_are_checked_for_every_c_target() {
+    let dir = Dir::new("export");
+    dir.write("lib.wr", "export def total(xs: list[int]) -> int: return sum(xs)\n");
+    for options in [&["--lib"][..], &["--target", "wasm"], &["--lib", "--target", "wasm"]] {
+        for (lang, word) in [("en", "error: "), ("id", "galat: ")] {
+            let got = dir.run(&[&["build", "lib.wr", "--msg", lang], options].concat());
+            let shown = text(&got.stderr);
+            assert_eq!(got.status.code(), Some(1), "{options:?}: {shown}");
+            assert!(shown.starts_with(word) && shown.contains("lib.wr:1:") && shown.contains("total"), "{options:?}: {shown}");
+        }
+    }
+}
+
+#[test]
 fn messages_follow_the_language_settings() {
     let dir = Dir::new("lang");
     dir.write("en.wr", "print(missing_name)\n");

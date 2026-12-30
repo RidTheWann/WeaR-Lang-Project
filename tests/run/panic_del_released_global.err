@@ -1,0 +1,1 @@
+panic: __del__ uses a global that was released at the end of the program

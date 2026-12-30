@@ -51,12 +51,13 @@ impl<'c, 'a> Fx<'c, 'a> {
         let f = &cx.p.funcs[id.0 as usize];
         let n = f.locals.len();
         let facts = cx.func_facts[id.0 as usize].clone();
+        let ranges = f.locals.iter().map(|l| cx.type_range(l.ty)).collect();
         let mut fx = Fx {
             cx,
             f,
             id,
             locals: vec![None; n],
-            ranges: vec![ANY_INT; n],
+            ranges,
             owned: vec![true; n],
             aliased: vec![false; n],
             facts,
@@ -69,6 +70,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             self_name: None,
         };
         fx.find_aliases();
+        for l in &f.captures {
+            fx.ranges[l.0 as usize] = fx.known_range(*l, fx.ranges[l.0 as usize]);
+        }
         fx
     }
 
@@ -1024,12 +1028,12 @@ impl<'c, 'a> Fx<'c, 'a> {
                 }
                 let v = self.own(value, Dest::Local(*l));
                 let name = self.expr(place).text;
-                format!("{name} = {}", v.arg())
+                self.store(place, name, &v)
             }
             ExprKind::Global(g) => {
                 let value = if stmt { self.enter_block(value) } else { value };
                 let v = self.own(value, Dest::Store);
-                format!("{} = {}", self.cx.globals[g.0 as usize], v.arg())
+                self.store(place, self.cx.globals[g.0 as usize].clone(), &v)
             }
             ExprKind::DictIndex(d, k) => {
                 let mut done = self.seq(&[d]);
@@ -1056,7 +1060,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     };
                 }
                 if *unchecked {
-                    return format!("{}[{}] = {}", done[0].object(), done[1].arg(), v.arg());
+                    return self.store(place, format!("{}[{}]", done[0].object(), done[1].arg()), &v);
                 }
                 // The bounds are checked after the value was evaluated.
                 let mut list = done.remove(0);
@@ -1081,10 +1085,10 @@ impl<'c, 'a> Fx<'c, 'a> {
                     self.line(&format!("  {length} = {xs}.length;"));
                     self.line(&format!("  throw {at};"));
                     self.line("}");
-                    return format!("{xs}[{i}] = {}", v.arg());
+                    return self.store(place, format!("{xs}[{i}]"), &v);
                 }
                 let i = self.checked_index(&list, &index, &at);
-                format!("{}[{i}] = {}", list.object(), v.arg())
+                self.store(place, format!("{}[{i}]", list.object()), &v)
             }
             // Fields and tuple elements.
             _ => {
@@ -1099,15 +1103,37 @@ impl<'c, 'a> Fx<'c, 'a> {
                     let base = self.steady(base);
                     let v = self.own(value, dest);
                     let v = self.keep(v);
-                    return format!("{} = {}", self.member(&base, place).text, v.arg());
+                    let target = self.member(&base, place);
+                    return self.store(place, target.text, &v);
                 }
                 done.push(self.expr(base));
                 self.before(value, &mut done);
                 let v = self.own(value, dest);
                 let target = self.member(&done[0], place);
-                format!("{} = {}", target.text, v.arg())
+                self.store(place, target.text, &v)
             }
         }
+    }
+
+    /// `$set` for the struct and for those inside it that a method can be working on.
+    fn use_set_within(&mut self, ty: TypeId) {
+        self.cx.use_set(ty);
+        let Type::Struct(id) = self.ty(ty) else { return };
+        for f in &self.cx.p.structs[id.0 as usize].fields {
+            if matches!(self.ty(f.ty), Type::Struct(inner) if self.facts.held.contains(inner)) {
+                self.use_set_within(f.ty);
+            }
+        }
+    }
+
+    /// `target = v`. While a method that modifies `self` runs, the struct it was called on is replaced by
+    /// giving the object new contents: `self` stays the variable or element, as in native code.
+    fn store(&mut self, place: &Expr, target: String, v: &Js) -> String {
+        if self.cx.facts.held(self.cx.p, self.id, place) {
+            self.use_set_within(place.ty);
+            return format!("{target} = {}({target}, {})", self.cx.rt("$put"), v.arg());
+        }
+        format!("{target} = {}", v.arg())
     }
 
     /// Whether the evaluation of `later` can put another object where the struct `place` is stored.
@@ -1267,17 +1293,23 @@ impl<'c, 'a> Fx<'c, 'a> {
 
     fn op_assign(&mut self, place: &Expr, op: BinOp, value: &Expr, span: Span, stmt: bool) -> String {
         let at = self.at(span);
-        let hoists = self.hoists(value);
-        let mut target = self.target(place, hoists);
         let range = self.place_range(place);
         let mut kept = None;
-        if hoists {
-            // The old value is read before the operand is evaluated.
-            self.fix(&mut target);
-            let old = self.keep(target.read());
+        let (mut target, mut v);
+        if let Some((moved, old, operand)) = self.moved_target(place, value) {
+            (target, v) = (moved, operand);
             kept = Some(Js { range, ..old });
+        } else {
+            let hoists = self.hoists(value);
+            target = self.target(place, hoists);
+            if hoists {
+                // The old value is read before the operand is evaluated.
+                self.fix(&mut target);
+                let old = self.keep(target.read());
+                kept = Some(Js { range, ..old });
+            }
+            v = self.expr(value);
         }
-        let mut v = self.expr(value);
         let old = |t: &Target| kept.clone().unwrap_or_else(|| Js { range, ..t.read() });
         let current = old(&target);
         if self.ty(place.ty) == &Type::Int(IntKind::I64) {
@@ -1320,7 +1352,25 @@ impl<'c, 'a> Fx<'c, 'a> {
         format!("{} = {}", target.text(), result.arg())
     }
 
+    /// The operand of `place.field op= value` can put another struct at `place`: that one is changed then.
+    /// Returns the field after the operand, its value before, and the operand.
+    fn moved_target(&mut self, place: &Expr, value: &Expr) -> Option<(Target, Js, Js)> {
+        let (ExprKind::Field(b, _) | ExprKind::TupleField(b, _)) = &place.kind else { return None };
+        if !self.may_move(b, [value]) {
+            return None;
+        }
+        let base = self.steady(b);
+        let member = self.member(&base, place);
+        let old = self.keep(member.clone());
+        let v = self.expr(value);
+        let v = self.keep(v);
+        Some((Target { object: member.text, index: None, read: None }, old, v))
+    }
+
     fn str_append(&mut self, place: &Expr, value: &Expr) -> String {
+        if let Some((target, old, v)) = self.moved_target(place, value) {
+            return format!("{} = {} + {}", target.text(), old.text, v.at(prec::MUL));
+        }
         let hoists = self.hoists(value);
         let mut target = self.target(place, hoists);
         if hoists {

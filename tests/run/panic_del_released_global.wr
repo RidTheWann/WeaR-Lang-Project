@@ -1,0 +1,10 @@
+# `conf` is being released itself when `__del__` wants to read it.
+class Obj:
+    name: str
+    def __del__(self): print("conf", conf.name)
+struct Conf:
+    name: str
+    o: Obj?
+def mk(s: str) -> str: return s + "!"
+conf: Conf = Conf(mk("conf"), Obj("a"))
+print("end")

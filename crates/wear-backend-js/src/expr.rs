@@ -613,7 +613,14 @@ impl<'c, 'a> Fx<'c, 'a> {
             Type::Int(kind) => self.int_arith(op, *kind, (a, b), exact, plain, at),
             Type::Float(kind) => {
                 let js = match op {
-                    BinOp::FloorDiv => Js::call(format!("Math.floor({})", plain.text), plain.kind),
+                    // Exact for powers of two; the remainder helps with the others.
+                    BinOp::FloorDiv if b.text.parse().is_ok_and(|b: f64| b.is_normal() && b.to_bits() << 12 == 0) => {
+                        Js::call(format!("Math.floor({})", plain.text), plain.kind)
+                    }
+                    BinOp::FloorDiv => {
+                        let div = self.cx.rt("$fdiv");
+                        Js::call(format!("{div}({}, {})", a.arg(), b.arg()), plain.kind)
+                    }
                     BinOp::Mod => {
                         let mod_ = self.cx.rt("$fmod");
                         Js::call(format!("{mod_}({}, {})", a.arg(), b.arg()), plain.kind)
