@@ -44,18 +44,22 @@ impl<'a> Checker<'a> {
     /// `replace(x, a=1)`: a new object with the fields of `x`, except for those that are named.
     pub(super) fn data_replace(&mut self, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let Some((setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
-        let params: Vec<Name> = match self.find_method(x.ty, "__init__", None) {
-            Some((f, _)) => self.d.func(f).def.params.iter().skip(1).map(|p| p.name.name.clone()).collect(),
-            None => self.fields(x.ty).into_iter().map(|f| f.0).collect(),
+        // Parameters behind `*` are passed by name.
+        let params: Vec<(Name, Option<&'a Ident>)> = match self.find_method(x.ty, "__init__", None) {
+            Some((f, _)) => {
+                let def = self.d.func(f).def;
+                def.params.iter().skip(1).map(|p| (p.name.name.clone(), p.named.then_some(&p.name))).collect()
+            }
+            None => self.fields(x.ty).into_iter().map(|f| (f.0, None)).collect(),
         };
         let mut all = vec![];
-        for p in params {
+        for (p, by_name) in params {
             let given = args.iter().position(|a| a.name.is_some_and(|n| n.name == p));
             let value = match given {
                 Some(i) => args.remove(i).value,
                 None => Av::T(self.field_of(x.clone(), &Ident { name: p, span }, span, None)),
             };
-            all.push(CallArg { name: None, value });
+            all.push(CallArg { name: by_name, value });
         }
         if let Some(a) = args.first() {
             let shown = self.show(x.ty);
@@ -79,17 +83,23 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         let mut items = vec![];
+        let mixed = self.mixed_type();
         let mut common: Option<Ty> = None;
         for (n, _) in self.fields(x.ty) {
             let v = self.field_of(x.clone(), &Ident { name: n.clone(), span }, span, None);
-            let v = self.prelude_call("__data_value", vec![v], span);
+            let v = self.data_part("__data_value", v, span);
             let t = self.concrete(v.ty);
             if matches!(self.t.get(t), TyK::Error) {
                 return TExpr::error(span);
             }
             let joined = match common {
                 None => Some(t),
-                Some(c) => self.join_types(c, t).or_else(|| self.mixed_type()),
+                // `none` in JSON is a `Json`.
+                Some(c) if mixed.is_some_and(|m| self.t.zonk(c) == m) => mixed,
+                Some(c) => match self.join_types(c, t) {
+                    Some(j) if mixed.is_none_or(|m| self.t.optional(m) != self.t.zonk(j)) => Some(j),
+                    _ => mixed,
+                },
             };
             let Some(joined) = joined else {
                 let (a, b) = (self.show(common.unwrap_or(t)), self.show(t));
@@ -112,6 +122,22 @@ impl<'a> Checker<'a> {
         block(setup, TExpr::new(TK::DictLit(items), ty, span))
     }
 
+    /// The value of a field in the result; none stays none.
+    fn data_part(&mut self, with: &str, v: TExpr, span: Span) -> TExpr {
+        let ty = self.concrete(v.ty);
+        let TyK::Optional(t) = self.t.get(ty) else { return self.prelude_call(with, vec![v], span) };
+        let (setup, v) = self.hoist(v, "v");
+        let part = self.prelude_call(with, vec![unwrap(v.clone(), t, false)], span);
+        let to = self.concrete(part.ty);
+        if matches!(self.t.get(to), TyK::Error) {
+            return part;
+        }
+        let ty = self.t.optional(to);
+        let part = self.coerce(part, ty, &Why::Value);
+        let none = TExpr::new(TK::None, ty, span);
+        block(setup, TExpr::new(TK::Cond(is_none(v).boxed(), none.boxed(), part.boxed()), ty, span))
+    }
+
     /// `astuple(x)`: the values of the fields; data classes inside them become tuples too.
     pub(super) fn data_tuple(&mut self, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let Some((setup, x)) = self.data_object("astuple", &mut args, span) else { return TExpr::error(span) };
@@ -123,7 +149,7 @@ impl<'a> Checker<'a> {
         let mut items = vec![];
         for (n, _) in self.fields(x.ty) {
             let v = self.field_of(x.clone(), &Ident { name: n, span }, span, None);
-            items.push(self.prelude_call("__tuple_value", vec![v], span));
+            items.push(self.data_part("__tuple_value", v, span));
         }
         let r = self.tuple_lit(items, span);
         block(setup, r)

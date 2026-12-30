@@ -720,6 +720,8 @@ def __data_value(x):
         return [__data_value(v) for v in x]
     elif x is dict:
         return {k: __data_value(v) for k, v in x.items()}
+    elif x is tuple:
+        return __Tuple([__data_value(v) for v in x])
     else:
         return x
 

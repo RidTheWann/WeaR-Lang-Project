@@ -36,7 +36,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type that all parts of a tuple fit.
-    fn part_type(&mut self, ts: &[Ty]) -> Option<Ty> {
+    pub(super) fn part_type(&mut self, ts: &[Ty]) -> Option<Ty> {
         let mut parts = ts.iter().copied();
         let first = parts.next()?;
         parts.try_fold(first, |t, u| self.join_types(t, u))
