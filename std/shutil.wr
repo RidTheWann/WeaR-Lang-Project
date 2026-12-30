@@ -1,0 +1,166 @@
+# Copies, moves and removes files and whole folders. The results are paths as str.
+
+import _host
+import os
+
+class Error(OSError): pass
+class SameFileError(Error): pass
+
+def _same(a: str, b: str) -> bool: return os.path.exists(b) and os.path.exists(a) and os.path.samefile(a, b)
+
+# Only the contents; `dst` is the name of the new file.
+def copyfile(src, dst) -> str:
+    a = __path(src)
+    b = __path(dst)
+    if _same(a, b):
+        raise SameFileError(f"{repr(a)} and {repr(b)} are the same file")
+    if not _host.copy(a, b):
+        # The system does not say which of the two it means.
+        raise __os_error(_host.failure(), a if not os.path.isfile(a) else b)
+    return b
+
+def copymode(src, dst): os.chmod(dst, os.stat(src).st_mode & 0o7777)
+
+def copystat(src, dst):
+    s = os.stat(src)
+    os.utime(dst, (s.st_atime, s.st_mtime))
+    os.chmod(dst, s.st_mode & 0o7777)
+
+def _into(src, dst) -> str:
+    b = __path(dst)
+    return os.path.join(b, os.path.basename(src)) if os.path.isdir(b) else b
+
+# Contents and permissions; `dst` may be a folder.
+def copy(src, dst) -> str:
+    b = copyfile(src, _into(src, dst))
+    copymode(src, b)
+    return b
+
+# Also the time of the last change.
+def copy2(src, dst) -> str:
+    b = copyfile(src, _into(src, dst))
+    copystat(src, b)
+    return b
+
+# For `copytree`: leaves names out that fit one of the patterns.
+def ignore_patterns(*patterns: str) -> fn(str, list[str]) -> list[str]:
+    return (folder: str, names: list[str]) => [n for n in names if _fits(n, patterns)]
+def _fits(name: str, patterns: list[str]) -> bool:
+    for p in patterns:
+        if _fnmatch.fnmatch(name, p):
+            return true
+    return false
+import fnmatch as _fnmatch
+
+# `ignore(folder, names)` gives the names to leave out.
+def copytree(src, dst, symlinks: bool = false, ignore = none, dirs_exist_ok: bool = false) -> str:
+    if ignore is none:
+        return _copytree(__path(src), __path(dst), symlinks, (folder: str, names: list[str]) => _nothing(), dirs_exist_ok)
+    else:
+        return _copytree(__path(src), __path(dst), symlinks, (folder: str, names: list[str]) => list(ignore(folder, names)), dirs_exist_ok)
+
+def _nothing() -> list[str]: return []
+
+def _copytree(src: str, dst: str, symlinks: bool, ignore: fn(str, list[str]) -> list[str], there: bool) -> str:
+    names = os.listdir(src)
+    left_out = ignore(src, names)
+    os.makedirs(dst, 0o777, there)
+    for n in names:
+        if n in left_out:
+            continue
+        a = os.path.join(src, n)
+        b = os.path.join(dst, n)
+        if symlinks and os.path.islink(a):
+            os.symlink(os.readlink(a), b)
+        elif os.path.isdir(a):
+            _copytree(a, b, symlinks, ignore, there)
+        else:
+            copy2(a, b)
+    copystat(src, dst)
+    return dst
+
+# Removes a folder with everything in it. Links are removed, not followed.
+def rmtree(path, ignore_errors: bool = false):
+    p = __path(path)
+    if ignore_errors:
+        try:
+            _remove(p, true)
+        except OSError:
+            pass
+        return
+    if os.path.islink(p):
+        raise OSError("Cannot call rmtree on a symbolic link")
+    _remove(p, false)
+
+def _remove(folder: str, quiet: bool):
+    names = __list_dir(folder)
+    if names is none:
+        if quiet:
+            return
+        raise __os_error(__file_error(), folder)
+    for n in names:
+        full = os.path.join(folder, n)
+        if _host.kind(full, false) == 2:
+            _remove(full, quiet)
+        elif not __remove_file(full) and not quiet:
+            raise __os_error(__file_error(), full)
+    if not _host.rmdir(folder) and not quiet:
+        _host.fail(folder)
+
+# `dst` may be a folder, which gets `src` as a member, or the new name.
+def move(src, dst) -> str:
+    a = __path(src)
+    var b = __path(dst)
+    if os.path.isdir(b):
+        if _same(a, b):
+            os.rename(a, b)
+            return b
+        b = os.path.join(b, os.path.basename(a.rstrip("/")))
+        if os.path.exists(b):
+            raise Error(f"Destination path '{b}' already exists")
+    if _host.rename(a, b, false):
+        return b
+    # Another disk, or the target is there.
+    why = _host.failure()
+    if os.path.islink(a):
+        os.symlink(os.readlink(a), b)
+        os.unlink(a)
+    elif os.path.isdir(a):
+        if (os.path.realpath(b) + "/").startswith(os.path.realpath(a) + "/"):
+            raise Error(f"Cannot move a directory '{a}' into itself '{b}'.")
+        copytree(a, b, true)
+        rmtree(a)
+    elif os.path.isfile(a):
+        copy2(a, b)
+        os.unlink(a)
+    else:
+        raise __os_error(why, a)
+    return b
+
+# The file that runs when `cmd` is typed, or none.
+def which(cmd, mode: int = 1, path: str? = none) -> str?:
+    folder, name = os.path.split(cmd)
+    folders = [folder] if folder != "" else (path ?? os.getenv("PATH", os.defpath)).split(os.pathsep)
+    var names = [name]
+    if _host.windows:
+        ends = [e for e in os.getenv("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e != ""]
+        fits = any([name.upper().endswith(e.upper()) for e in ends])
+        names = ([name] if fits else []) + [name + e for e in ends]
+        if folder == "":
+            folders.insert(0, ".")
+    if folder == "" and folders == [""]:
+        return none
+    for d in folders:
+        for n in names:
+            full = os.path.join(d, n)
+            if os.access(full, mode) and not os.path.isdir(full):
+                return full
+    return none
+
+# Columns and lines, from COLUMNS and LINES, the terminal, or `fallback`.
+def get_terminal_size(fallback: (int, int) = (80, 24)) -> os.terminal_size:
+    n = _host.terminal()
+    columns = _number("COLUMNS")
+    lines = _number("LINES")
+    return os.terminal_size(columns if columns > 0 else (n >> 16 if n > 0 else fallback[0]), lines if lines > 0 else (n & 0xFFFF if n > 0 else fallback[1]))
+def _number(name: str) -> int: return os.getenv(name, "").to_int() ?? 0
