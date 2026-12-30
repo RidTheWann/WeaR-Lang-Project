@@ -38,6 +38,9 @@ pub enum TyK {
     Nom(DeclId, Rc<[Ty]>),
     /// Storage type of `weak C`; reading it gives `C?`.
     Weak(Ty),
+    /// What a generator hands over per call: its next element, or the information that there is
+    /// none. Never the type of a value of the program.
+    Step(Ty),
     Ptr,
     JsVal,
 }
@@ -165,7 +168,7 @@ impl Types {
     /// `T?`, flattening nested optionals.
     pub fn optional(&mut self, t: Ty) -> Ty {
         match self.get(t) {
-            TyK::Optional(_) | TyK::Error | TyK::Never | TyK::Weak(_) => self.shallow(t),
+            TyK::Optional(_) | TyK::Error | TyK::Never | TyK::Weak(_) | TyK::Step(_) => self.shallow(t),
             TyK::NoneT => {
                 let v = self.fresh();
                 self.mk(TyK::Optional(v))
@@ -254,7 +257,7 @@ impl Types {
     fn occurs(&self, v: u32, t: Ty) -> bool {
         match self.kind_ref(t) {
             TyK::Var(w) => *w == v,
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.occurs(v, *a),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.occurs(v, *a),
             TyK::Dict(a, b) => self.occurs(v, *a) || self.occurs(v, *b),
             TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.occurs(v, *t)),
             TyK::Func(ps, r) => ps.iter().any(|t| self.occurs(v, *t)) || self.occurs(v, *r),
@@ -311,7 +314,8 @@ impl Types {
             (TyK::List(x), TyK::List(y))
             | (TyK::Set(x), TyK::Set(y))
             | (TyK::Optional(x), TyK::Optional(y))
-            | (TyK::Weak(x), TyK::Weak(y)) => self.unify(*x, *y),
+            | (TyK::Weak(x), TyK::Weak(y))
+            | (TyK::Step(x), TyK::Step(y)) => self.unify(*x, *y),
             (TyK::Dict(k1, v1), TyK::Dict(k2, v2)) => self.unify(*k1, *k2) && self.unify(*v1, *v2),
             (TyK::Tuple(x), TyK::Tuple(y)) => self.unify_all(x, y),
             (TyK::Nom(d1, x), TyK::Nom(d2, y)) => d1 == d2 && self.unify_all(x, y),
@@ -355,6 +359,10 @@ impl Types {
                 let a = self.zonk(a);
                 self.mk(TyK::Weak(a))
             }
+            TyK::Step(a) => {
+                let a = self.zonk(a);
+                self.mk(TyK::Step(a))
+            }
             TyK::Optional(a) => {
                 let a = self.zonk(a);
                 self.optional(a)
@@ -387,7 +395,7 @@ impl Types {
     pub fn has_vars(&self, t: Ty) -> bool {
         match self.kind_ref(t) {
             TyK::Var(_) => true,
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.has_vars(*a),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.has_vars(*a),
             TyK::Dict(a, b) => self.has_vars(*a) || self.has_vars(*b),
             TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.has_vars(*t)),
             TyK::Func(ps, r) => ps.iter().any(|t| self.has_vars(*t)) || self.has_vars(*r),
@@ -398,7 +406,7 @@ impl Types {
     pub fn has_error(&self, t: Ty) -> bool {
         match self.kind_ref(t) {
             TyK::Error => true,
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.has_error(*a),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.has_error(*a),
             TyK::Dict(a, b) => self.has_error(*a) || self.has_error(*b),
             TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.has_error(*t)),
             TyK::Func(ps, r) => ps.iter().any(|t| self.has_error(*t)) || self.has_error(*r),
@@ -414,7 +422,7 @@ impl Types {
                     out.push(*v)
                 }
             }
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.free_vars(*a, out),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.free_vars(*a, out),
             TyK::Dict(a, b) => {
                 self.free_vars(*a, out);
                 self.free_vars(*b, out);
@@ -431,7 +439,7 @@ impl Types {
     /// Nesting depth, to stop runaway instantiation such as `def f(x): f([x])`.
     pub fn depth(&self, t: Ty) -> u32 {
         1 + match self.kind_ref(t) {
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.depth(*a),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.depth(*a),
             TyK::Dict(a, b) => self.depth(*a).max(self.depth(*b)),
             TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().map(|t| self.depth(*t)).max().unwrap_or(0),
             TyK::Func(ps, r) => ps.iter().map(|t| self.depth(*t)).max().unwrap_or(0).max(self.depth(*r)),
@@ -472,6 +480,7 @@ impl Types {
             TyK::Nom(d, ts) if ts.is_empty() => self.decl_names[d.0 as usize].to_string(),
             TyK::Nom(d, ts) => format!("{}[{}]", self.decl_names[d.0 as usize], self.show_all(ts)),
             TyK::Weak(a) => format!("weak {}", self.show(*a)),
+            TyK::Step(a) => format!("step of {}", self.show(*a)),
             TyK::Ptr => "ptr".into(),
             TyK::JsVal => "jsval".into(),
         }

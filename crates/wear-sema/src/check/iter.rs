@@ -8,6 +8,7 @@ use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{CompClause, Expr, ExprKind};
 
+#[derive(Clone)]
 pub enum Src {
     /// `for var in start..end by step`; `elem` is the value the program sees.
     Range { var: VarId, start: TExpr, end: TExpr, step: i64, elem: TExpr },
@@ -178,7 +179,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Turns a counting loop into the general form.
-    fn to_walk(&mut self, i: IterSrc, span: Span) -> IterSrc {
+    pub fn to_walk(&mut self, i: IterSrc, span: Span) -> IterSrc {
         let Src::Range { var, start, end, step, elem } = i.src else { return i };
         let mut setup = i.setup;
         let from_zero = step == 1 && matches!(start.kind, TK::Int(0));
@@ -301,6 +302,10 @@ impl<'a> Checker<'a> {
                 let elem = elem.unwrap_or(TExpr::error(span));
                 Some(IterSrc { setup: vec![s1], src: Src::Range { var, start, end: end.clone(), step: 1, elem }, len: Some(end) })
             }
+            TyK::Nom(..) if self.iter_elem(ty).is_some() => {
+                let elem = self.iter_elem(ty)?;
+                Some(self.gen_walk(x, elem, span))
+            }
             k => {
                 // An object that is its own iterator may start again in `__iter__`.
                 if self.find_method(ty, "__iter__", Some(0)).is_some() {
@@ -308,6 +313,9 @@ impl<'a> Checker<'a> {
                     let t = self.concrete(it.ty);
                     if self.t.has_error(t) {
                         return None;
+                    }
+                    if self.iter_elem(t).is_some() {
+                        return self.iter_value(it);
                     }
                     if self.find_method(t, "__next__", Some(0)).is_some() {
                         return self.next_walk(it, span);
@@ -469,6 +477,8 @@ impl<'a> Checker<'a> {
 
     /// Runs `body` for every element, bound to `target`.
     pub fn run_loop(&mut self, i: IterSrc, target: &'a Expr, body: &mut dyn FnMut(&mut Self) -> TBlock, span: Span) -> TBlock {
+        // An object that is iterated ends with the loop, also in the middle of a function.
+        let walks = matches!(i.src, Src::Walk { .. });
         let mut out = i.setup;
         self.frame().scopes.push(HashMap::new());
         let head = self.cxr().flow.clone();
@@ -497,7 +507,7 @@ impl<'a> Checker<'a> {
         self.frame().scopes.pop();
         let breaks = self.cx().loops.pop().unwrap_or_default();
         self.cx().flow = breaks.into_iter().fold(head, |a, b| a.join(b));
-        out
+        if walks { vec![st(TS::Block(out), span)] } else { out }
     }
 
     /// Declares the variables of a loop or `var a, b = ...` and gives them their values.
@@ -582,6 +592,12 @@ impl<'a> Checker<'a> {
             }
             TyK::Error => fail(self, out, leaf),
             k => {
+                if self.collects(ty, false) && !matches!(value.kind, TK::Error) {
+                    // An endless generator must not run on: one element too many is enough to know.
+                    let n = int_lit(ts.len() as i128 + 1, span);
+                    let value = self.prelude_call("__first", vec![value, n], span);
+                    return self.unpack(target, value, out, leaf);
+                }
                 if matches!(k, TyK::Var(_)) {
                     self.unknown_type(&value);
                 } else {
@@ -621,7 +637,7 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------- comprehensions
 
     /// The nested loops of a comprehension around `inner`.
-    fn clauses(&mut self, clauses: &'a [CompClause], inner: &mut dyn FnMut(&mut Self) -> TBlock) -> TBlock {
+    pub fn clauses(&mut self, clauses: &'a [CompClause], inner: &mut dyn FnMut(&mut Self) -> TBlock) -> TBlock {
         let Some((first, rest)) = clauses.split_first() else { return inner(self) };
         match first {
             CompClause::For { target, iter } => match self.iter_expr(iter) {
@@ -650,7 +666,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn comp_writes(&mut self, parts: &[&'a Expr], clauses: &'a [CompClause]) {
+    pub fn comp_writes(&mut self, parts: &[&'a Expr], clauses: &'a [CompClause]) {
         let mut w = Writes::default();
         parts.iter().for_each(|p| scan::writes_expr(p, &mut w));
         for c in clauses {

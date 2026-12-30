@@ -631,9 +631,17 @@ impl<'a> Checker<'a> {
         let mut failed = false;
         for (i, a) in args.iter().enumerate() {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
-            let x = self.av(&a.value, types[p]);
+            let x = match a.value {
+                Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) if types[p].is_none() && self.takes_all(f, owner) => {
+                    self.list_comp(elt, clauses, None, *span)
+                }
+                _ => self.av(&a.value, types[p]),
+            };
             let x = match types[p] {
-                Some(t) => self.coerce(x, t, &Why::Arg { func: name.clone(), param: params[p].name.name.clone() }),
+                Some(t) => {
+                    let x = if is_std { self.collected(x, t) } else { x };
+                    self.coerce(x, t, &Why::Arg { func: name.clone(), param: params[p].name.name.clone() })
+                }
                 None => {
                     let x = self.require_value(x);
                     if self.t.get(x.ty) == TyK::Never {
@@ -739,7 +747,7 @@ impl<'a> Checker<'a> {
         let d = depth + 1;
         match self.t.kind_ref(t) {
             TyK::Func(..) | TyK::Nom(..) => true,
-            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.may_run_code(*a, d),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.may_run_code(*a, d),
             TyK::Dict(a, b) => self.may_run_code(*a, d) || self.may_run_code(*b, d),
             TyK::Tuple(ts) => ts.iter().any(|t| self.may_run_code(*t, d)),
             _ => false,

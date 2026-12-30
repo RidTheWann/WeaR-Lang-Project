@@ -190,7 +190,7 @@ impl<'a> Checker<'a> {
     /// Runs `f` with names looked up at the top level of a module.
     pub fn in_module<R>(&mut self, module: ModId, generics: Vec<(Name, Ty)>, f: impl FnOnce(&mut Self) -> R) -> R {
         let is_std = self.is_std_mod(module);
-        let ret = Ret { ty: UNIT, inferred: false, first: None };
+        let ret = Ret { ty: UNIT, inferred: false, first: None, gen: None };
         let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
         let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
@@ -418,7 +418,7 @@ impl<'a> Checker<'a> {
     pub fn is_abstract(&self, f: FnId) -> bool {
         let d = self.d.func(f);
         let FnOwner::Type(owner) = d.owner else { return false };
-        if d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) {
+        if d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) || scan::yields(&d.def.body) {
             return false;
         }
         let mut todo = self.d.ty(owner).children.clone();
@@ -426,7 +426,7 @@ impl<'a> Checker<'a> {
             for g in self.d.ty(c).methods.get(d.name()).into_iter().flatten() {
                 let g = self.d.func(*g).def;
                 let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
-                if annotated || scan::returns_value(&g.body) {
+                if annotated || scan::returns_value(&g.body) || scan::yields(&g.body) {
                     return true;
                 }
             }
@@ -479,9 +479,12 @@ impl<'a> Checker<'a> {
         let name =
             if generic { format!("{base_name}({})", self.t.show_all(method_params)) } else { base_name };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
-        let returns = scan::returns_value(&def.body);
+        let yields = scan::yields(&def.body) && !is_struct_init;
+        let returns = yields || scan::returns_value(&def.body);
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
+        } else if yields {
+            (self.generator_ret(def, module, &env), def.ret.is_none())
         } else {
             match &def.ret {
                 Some(te) => (self.lower_ret_in(te, module, &env), false),

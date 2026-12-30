@@ -48,6 +48,9 @@ class NotImplementedError(RuntimeError):
 class ParseError(ValueError):
     pass
 
+class StopIteration(Error):
+    pass
+
 alias Exception = Error
 alias OSError = IOError
 alias FileNotFoundError = IOError
@@ -274,6 +277,69 @@ def __with_prefix(n, prefix: str, base: int) -> str:
         if n < 0:
             return "-" + prefix + __neg_to_base(int(n), base)
         return prefix + __to_base(int(n), base)
+
+# -------------------------------------------------------------- generators
+
+# The type of every generator. The compiler derives a hidden class for each function with `yield`
+# and fills in how the next element is made; `for x in g` asks for it directly.
+class iter[T]:
+    # The `yield` where the function waits, 0 before it starts, -1 while it runs and after its end.
+    __state: int = 0
+
+    def __iter__(self) -> iter[T]:
+        return self
+
+    def __next__(self) -> T?:
+        for x in self:
+            return x
+        return none
+
+    # Runs the `finally` blocks around the `yield` where the function waits, and ends it.
+    def close(self):
+        if self.__state > 0:
+            self.__state = -1 - self.__state
+            for _ in self:
+                break
+        self.__state = -1
+
+    def __str__(self) -> str:
+        return "<generator>"
+
+def iter(xs):
+    if xs is iter:
+        return xs
+    else:
+        return __iter(xs)
+
+def __iter(xs):
+    for x in xs:
+        yield x
+
+# `x in xs` for objects that can only be iterated.
+def __found_in(xs, x) -> bool:
+    for y in xs:
+        if y == x:
+            return true
+    return false
+
+# At most n elements.
+def __first(xs, n: int):
+    out = []
+    for x in xs:
+        out.append(x)
+        if len(out) == n:
+            break
+    return out
+
+def next(it):
+    for x in it:
+        return x
+    raise StopIteration("the iterator has no more elements")
+
+def next(it, default):
+    for x in it:
+        return x
+    return default
 
 # ------------------------------------------------------------------- files
 

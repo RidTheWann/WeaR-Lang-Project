@@ -26,6 +26,7 @@ impl<'a> Checker<'a> {
                     self.find_method(ty, name, None).map_or(0, |(f, _)| self.d.func(f).arity().0)
                 }
             },
+            LamSrc::Gen { .. } => 0,
         };
         let hint = hint.filter(|h| h.0.len() == count);
         let mut params = vec![];
@@ -43,6 +44,18 @@ impl<'a> Checker<'a> {
         }
         let ret = match (&src, &hint) {
             (LamSrc::Def(_), Some((_, r))) => *r,
+            (LamSrc::Def(d), None) if scan::yields(&d.body) => {
+                let env = &self.cxr().env;
+                let (module, generics) = (env.module, env.generics.clone());
+                self.generator_ret(d, module, &generics)
+            }
+            (LamSrc::Lambda { body: LambdaBody::Block(b), .. }, _) if scan::yields(b) => {
+                let it = self.open_iter(b);
+                if let Some((_, r)) = &hint {
+                    self.t.unify(*r, it);
+                }
+                it
+            }
             (LamSrc::Def(d), None) => match &d.ret {
                 Some(te) => {
                     let env = &self.cxr().env;
@@ -55,8 +68,27 @@ impl<'a> Checker<'a> {
             (_, Some((_, r))) => *r,
             _ => self.t.fresh(),
         };
+        let r = self.closure(src, params, ret, span);
+        if let TK::Lambda(id) = r.kind {
+            self.check_ready(id);
+        }
+        r
+    }
+
+    /// Checks the closure now if its parameter types are known, else later.
+    pub fn check_ready(&mut self, id: LamId) {
+        if self.is_ready(id) {
+            self.check_lambda(id);
+        } else {
+            self.pending.push(id);
+        }
+    }
+
+    /// The closure itself, not checked yet.
+    pub fn closure(&mut self, src: LamSrc<'a>, params: Vec<Ty>, ret: Ty, span: Span) -> TExpr {
         let name = match &src {
             LamSrc::Lambda { .. } => "lambda".to_string(),
+            LamSrc::Gen { .. } => "generator".to_string(),
             LamSrc::Def(d) => d.name.name.to_string(),
             LamSrc::Name(e) => super::calls::callee_name(e),
             LamSrc::Method(_, n) => n.to_string(),
@@ -102,11 +134,6 @@ impl<'a> Checker<'a> {
             span,
             name,
         });
-        if self.is_ready(id) {
-            self.check_lambda(id);
-        } else {
-            self.pending.push(id);
-        }
         TExpr::new(TK::Lambda(id), ty, span)
     }
 
@@ -114,6 +141,7 @@ impl<'a> Checker<'a> {
         match src {
             LamSrc::Lambda { params, body } => scan::free_in_lambda(params, body).contains("self"),
             LamSrc::Def(d) => scan::free_names(&d.params, &d.body).contains("self"),
+            LamSrc::Gen { elt, clauses, .. } => scan::free_in_comp(elt, clauses).contains("self"),
             _ => false,
         }
     }
@@ -280,8 +308,16 @@ impl<'a> Checker<'a> {
         };
         let inferred = self.t.open_var(ret).is_some();
         let globals = HashSet::new();
-        let frame =
-            Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: Ret { ty: ret, inferred, first: None } };
+        let gen = match &src {
+            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => self.yield_type(b, ret),
+            LamSrc::Def(d) => self.yield_type(&d.body, ret),
+            LamSrc::Gen { .. } => self.iter_elem(ret),
+            _ => None,
+        };
+        // An annotated element type is never open.
+        let inferred = inferred || gen.is_some_and(|t| self.t.open_var(t).is_some());
+        let ret_info = Ret { ty: ret, inferred, first: None, gen };
+        let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
         self.cx().env.frames.push(frame);
         let mut vars = vec![];
         for (i, t) in params.iter().enumerate() {
@@ -290,8 +326,11 @@ impl<'a> Checker<'a> {
                 LamSrc::Def(d) => d.params[i].name.span,
                 _ => span,
             };
-            let kind = if matches!(src, LamSrc::Name(_) | LamSrc::Method(..)) { VarKind::Temp } else { VarKind::Param };
-            let v = self.declare(&names[i], *t, at, kind);
+            let v = match &src {
+                LamSrc::Gen { head, .. } => Self::gen_head_vars(head)[i],
+                LamSrc::Name(_) | LamSrc::Method(..) => self.declare(&names[i], *t, at, VarKind::Temp),
+                _ => self.declare(&names[i], *t, at, VarKind::Param),
+            };
             self.flow().set_var(v);
             vars.push(v);
         }
@@ -315,6 +354,7 @@ impl<'a> Checker<'a> {
                 self.block_result(&mut ss, &name, d.name.span, scan::returns_value(&d.body));
                 ss
             }
+            LamSrc::Gen { elt, clauses, head } => self.gen_exp_body(elt, clauses, head, gen.unwrap_or(ERROR)),
             LamSrc::Name(e) => {
                 let args = typed(self);
                 let want = (self.t.open_var(ret).is_none() && ret != UNIT).then_some(ret);
@@ -381,6 +421,9 @@ impl<'a> Checker<'a> {
 
     fn block_result(&mut self, body: &mut TBlock, name: &str, at: Span, returns: bool) {
         let ret = self.frame().ret.clone();
+        if ret.gen.is_some() {
+            return;
+        }
         if !returns && self.t.open_var(ret.ty).is_some() {
             self.t.unify(ret.ty, UNIT);
         }

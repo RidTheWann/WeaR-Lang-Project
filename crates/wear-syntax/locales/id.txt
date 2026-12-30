@@ -5,6 +5,7 @@ native = Bahasa Indonesia
 [keywords]
 def = fungsi
 return = kembalikan kembali?
+yield = hasilkan
 if = jika
 elif = tapi_jika jikalau?
 else = lainnya

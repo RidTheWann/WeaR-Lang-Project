@@ -117,7 +117,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
     for ((s, c), f) in &vtable {
         classes[c.0 as usize].vtable[*s] = Some(*f);
     }
-    let defaults: Vec<FuncId> = l.slots.iter().map(|s| s.first).collect();
+    let mut defaults: Vec<FuncId> = l.slots.iter().map(|s| s.first).collect();
     let mut p = Program {
         types: std::mem::take(&mut l.types),
         classes,
@@ -140,6 +140,8 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         .map(|f| st(StmtKind::Expr(call(*f, vec![])), Span::default()))
         .collect();
     p.funcs[main.0 as usize].body = start;
+    let (generators, steppers) = (std::mem::take(&mut l.generators), std::mem::take(&mut l.steppers));
+    crate::generators::expand(&mut p, generators, steppers, &mut defaults);
     direct_calls(&mut p, &defaults);
     raising(&mut p);
     if p.funcs[main.0 as usize].raises {
@@ -720,7 +722,7 @@ fn local_globals(p: &mut Program) {
 }
 
 /// Value a variable has before its first assignment, for cheap types.
-fn natural(t: &TypeTable, ty: TypeId, span: Span) -> Option<Expr> {
+pub fn natural(t: &TypeTable, ty: TypeId, span: Span) -> Option<Expr> {
     let kind = match t.get(ty) {
         Type::Int(_) => ExprKind::Int(0),
         Type::Float(_) => ExprKind::Float(0.0),

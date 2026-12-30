@@ -189,6 +189,13 @@ impl<'a> Checker<'a> {
                 let want = want.and_then(|w| self.expected(w, |k| if let TyK::Dict(a, b) = k { Some((a, b)) } else { None }));
                 self.dict_comp(key, value, clauses, want, span)
             }
+            ExprKind::GenExp { elt, clauses } => {
+                // Where a list is expected, it is built at once.
+                match want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None })) {
+                    Some(t) => self.list_comp(elt, clauses, Some(t), span),
+                    None => self.gen_exp(elt, clauses, span),
+                }
+            }
             ExprKind::Unary(op, a) => self.unary(*op, a, want, span),
             ExprKind::Binary(op, a, b) => {
                 use ast::BinOp::{BitAnd, BitOr, BitXor, Shl, Shr};

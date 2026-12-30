@@ -42,6 +42,15 @@ pub(super) fn starts_operand(t: &Token) -> bool {
     }
 }
 
+/// An operand starts here and nothing in front of it could take it as its right side or arguments.
+fn starts_value(t: &Token) -> bool {
+    match &t.kind {
+        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) => true,
+        Tok::Word { kw, .. } => matches!(kw, None | Some(Kw::True | Kw::False | Kw::None | Kw::Lambda)),
+        _ => false,
+    }
+}
+
 impl Parser<'_> {
     /// A complete expression that must fill all tokens (inside an f-string).
     pub(super) fn whole_expr(&mut self) -> P<Expr> {
@@ -476,9 +485,8 @@ impl Parser<'_> {
             } else {
                 let mut value = self.expr()?;
                 if self.at_kw(Kw::For) {
-                    // `sum(x * x for x in xs)` builds the list first; the result is the same.
                     let clauses = self.clauses()?;
-                    let kind = ExprKind::ListComp { elt: Box::new(value), clauses };
+                    let kind = ExprKind::GenExp { elt: Box::new(value), clauses };
                     value = Expr { kind, span: self.span_from(at) };
                 }
                 if self.at(Op::Eq) {
@@ -820,6 +828,14 @@ impl Parser<'_> {
                 self.help("write `a if condition else b`", "tulis `a jika syarat lainnya b`");
                 return Err(Reported);
             }
+            Some(Kw::Yield) if !self.ahead(1).first && (self.ahead(1).kw() == Some(Kw::From) || starts_value(self.ahead(1))) => {
+                self.error(span, format!("`{text}` is a statement here, it has no value"), format!("`{text}` adalah pernyataan, tidak punya nilai"));
+                self.help(
+                    "a generator only sends values out; write `yield x` on a line of its own",
+                    "generator hanya mengirim nilai keluar; tulis `hasilkan x` pada barisnya sendiri",
+                );
+                return Err(Reported);
+            }
             Some(_) if !soft => return self.expected("an expression", "ekspresi"),
             _ => {}
         }
@@ -832,7 +848,7 @@ impl Parser<'_> {
                     self.bump();
                     return self.primary();
                 }
-                "await" | "yield" => {
+                "await" => {
                     self.error(span, format!("WeaR has no `{text}`"), format!("WeaR tidak mengenal `{text}`"));
                     return Err(Reported);
                 }
@@ -937,9 +953,9 @@ impl Parser<'_> {
             self.assign_in_condition()?;
         }
         if self.at_kw(Kw::For) {
-            self.error(self.span(), "generator expressions do not exist", "ekspresi generator tidak ada");
-            self.help("write a list: `[x for x in xs]`", "tulis sebagai list: `[x untuk x dalam xs]`");
-            return Err(Reported);
+            let clauses = self.clauses()?;
+            self.close(b, "", "")?;
+            return Ok(Expr { kind: ExprKind::GenExp { elt: Box::new(e), clauses }, span: self.span_from(start) });
         }
         if self.at(Op::Comma) {
             let mut items = vec![e];

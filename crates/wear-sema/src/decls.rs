@@ -211,6 +211,8 @@ pub struct Decls<'a> {
     pub globals: Vec<GlobDecl<'a>>,
     pub scopes: Vec<HashMap<Name, Entry>>,
     pub error_class: Option<DeclId>,
+    /// `iter` of the prelude, the type of generators.
+    pub iter_class: Option<DeclId>,
 }
 
 pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
@@ -227,12 +229,14 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             globals: vec![],
             scopes: vec![],
             error_class: None,
+            iter_class: None,
         },
     };
     for m in 0..l.mods.len() {
         c.module(ModId(m as u32));
     }
-    c.d.error_class = c.d.scopes[PRELUDE.0 as usize].get("Error").and_then(|e| e.ty);
+    let class = |name: &str| c.d.scopes[PRELUDE.0 as usize].get(name).and_then(|e| e.ty);
+    (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
     c.d
 }
 
@@ -438,7 +442,8 @@ impl<'a> Collector<'a, '_> {
     ) {
         match &s.kind {
             StmtKind::Func(f) => {
-                let overload = is_std && own.get(&f.name.name).is_some_and(|e| !e.funcs.is_empty());
+                // `iter` is a type and a function.
+                let overload = is_std && own.get(&f.name.name).is_some_and(|e| !e.funcs.is_empty() || e.ty.is_some());
                 if !overload && !self.claim(spans, &f.name, ("function", "fungsi")) {
                     return;
                 }

@@ -42,6 +42,7 @@ pub enum TS {
     Break,
     Continue,
     Return(Option<TExpr>),
+    Yield(TExpr),
     Raise(TExpr),
     Try { body: TBlock, catches: Vec<TCatch>, finally: Option<TBlock> },
     Block(TBlock),
@@ -141,6 +142,10 @@ pub enum TK {
     WeakMake(Box<TExpr>),
     /// Name of the static or dynamic type, `type(x)`.
     TypeName(Box<TExpr>),
+    /// Runs a generator up to its next `yield`; the type is `TyK::Step`.
+    GenStep(Box<TExpr>),
+    /// The element in a step that has one.
+    StepValue(Box<TExpr>),
 }
 
 impl TExpr {
@@ -210,7 +215,9 @@ pub fn walk_expr<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnM
         | TK::Hash(a)
         | TK::WeakRead(a)
         | TK::WeakMake(a)
-        | TK::TypeName(a) => f(a),
+        | TK::TypeName(a)
+        | TK::GenStep(a)
+        | TK::StepValue(a) => f(a),
         TK::Binary(_, a, b)
         | TK::And(a, b)
         | TK::Or(a, b)
@@ -277,6 +284,7 @@ pub fn walk_stmt<'t>(s: &'t TStmt, f: &mut dyn FnMut(&'t TExpr), b: &mut dyn FnM
         }
         TS::Break | TS::Continue => {}
         TS::Return(e) => e.iter().for_each(f),
+        TS::Yield(e) => f(e),
         TS::Try { body, catches, finally } => {
             b(body);
             catches.iter().for_each(|c| b(&c.body));

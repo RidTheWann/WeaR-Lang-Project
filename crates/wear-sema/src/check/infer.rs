@@ -346,6 +346,9 @@ impl<'a> Checker<'a> {
                 let n = k.name();
                 d.help(format!("convert it explicitly: `{n}(x)`"), format!("ubah secara eksplisit: `{n}(x)`"))
             }
+            (TyK::Nom(..), TyK::List(_)) if self.iter_elem(from).is_some() => {
+                d.help("`list(g)` collects all elements of a generator", "`list(g)` mengumpulkan semua elemen generator")
+            }
             (TyK::Str, TyK::Int(_)) => d.help("convert it with `int(x)`", "ubah dengan `int(x)`"),
             (TyK::Str, TyK::Float(_)) => d.help("convert it with `float(x)`", "ubah dengan `float(x)`"),
             (_, TyK::Str) => d.help("convert it with `str(x)`", "ubah dengan `str(x)`"),
@@ -799,7 +802,7 @@ impl<'a> Checker<'a> {
                     _ => false,
                 },
             },
-            TyK::Error | TyK::Never | TyK::Var(_) => true,
+            TyK::Error | TyK::Never | TyK::Var(_) | TyK::Step(_) => true,
         };
         if !ok {
             let s = self.show(ty);

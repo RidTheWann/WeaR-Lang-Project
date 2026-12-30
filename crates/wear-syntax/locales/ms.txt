@@ -5,6 +5,7 @@ native = Bahasa Melayu
 [keywords]
 def = fungsi
 return = pulangkan kembalikan
+yield = hasilkan
 if = jika kalau
 elif = jika_tidak_jika atau_jika
 else = jika_tidak selainnya
