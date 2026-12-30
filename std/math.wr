@@ -179,33 +179,36 @@ def is_prime(n: int) -> bool:
 # ------------------------------------------------------------------- lists
 
 def prod(xs):
-    var r = xs[0]
-    for i in range(1, len(xs)):
-        r = r * xs[i]
+    var r = 1
+    for x in xs:
+        r = r * x
     return r
 
 def mean(xs) -> float:
-    if len(xs) == 0:
-        raise ValueError("mean() of an empty list")
     var total = 0.0
+    var n = 0
     for x in xs:
         total += float(x)
-    return total / len(xs)
+        n += 1
+    if n == 0:
+        raise ValueError("mean() of an empty list")
+    return total / n
 
 def median(xs) -> float:
-    n = len(xs)
+    s = sorted(xs)
+    n = len(s)
     if n == 0:
         raise ValueError("median() of an empty list")
-    s = sorted(xs)
     if n % 2 == 1:
         return float(s[n div 2])
     return (float(s[n div 2 - 1]) + float(s[n div 2])) / 2.0
 
 # Population standard deviation.
 def stdev(xs) -> float:
-    m = mean(xs)
+    s = [float(x) for x in xs]
+    m = mean(s)
     var total = 0.0
-    for x in xs:
-        d = float(x) - m
+    for x in s:
+        d = x - m
         total += d * d
-    return __sqrt(total / len(xs))
+    return __sqrt(total / len(s))
