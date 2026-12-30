@@ -1829,11 +1829,12 @@ impl<'a> Checker<'a> {
         let x = self.expr(a, want);
         let tx = self.concrete(x.ty);
         if matches!(self.t.get(tx), TyK::Bool | TyK::Error | TyK::NoneT) {
+            let unknown = matches!(self.t.get(tx), TyK::Error);
             self.cx().flow = start;
             self.cx().diags.truncate(errors);
             let c = self.cond(e);
             self.cx().flow = c.yes.join(c.no);
-            return c.expr;
+            return if unknown { TExpr::error(span) } else { c.expr };
         }
         let before = std::mem::take(self.flow());
         self.cx().flow = if is_and { first.yes } else { first.no };
@@ -1841,12 +1842,16 @@ impl<'a> Checker<'a> {
         let after = std::mem::take(self.flow());
         self.cx().flow = after.join(before);
         let ty = self.concrete(y.ty);
+        if self.t.has_error(y.ty) {
+            // Reported already, or not known in this round: a bool would fix the wrong type.
+            return TExpr::error(span);
+        }
         if matches!(self.t.get(ty), TyK::Bool) {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         }
         let common = self.join_types(x.ty, y.ty);
-        if as_text && common.is_none() && !self.t.has_error(y.ty) {
+        if as_text && common.is_none() {
             // `print(count or "none")`
             let (st, r) = self.temp("v", x);
             let test = self.truthy(r.clone());
@@ -1854,7 +1859,7 @@ impl<'a> Checker<'a> {
             let (then, other) = if is_and { (y, r) } else { (r, y) };
             return block(vec![st], TExpr::new(TK::Cond(test.boxed(), then.boxed(), other.boxed()), STR, span));
         }
-        let (Some(common), false) = (common, self.t.has_error(y.ty)) else {
+        let Some(common) = common else {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         };

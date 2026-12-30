@@ -1,0 +1,19 @@
+class I:
+    def __init__(self):
+        self.d = {}
+        self.best = none
+    def add(self, n, p):
+        old = self.d.get(n)
+        if old: self.d[n] = (old[0] + 1, p or old[1], old[2] and p)
+        else: self.d[n] = (1, p, p)
+        self.best = self.best or n
+i = I()
+i.add("a", 1.5)
+i.add("a", 0.0)
+i.add("b", 2.5)
+print(i.d, i.best)
+names = {}
+for w in "x y x".split():
+    seen = names.get(w)
+    names[w] = seen or len(names) + 1
+print(names)
