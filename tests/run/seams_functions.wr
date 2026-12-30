@@ -1,0 +1,92 @@
+# Functions as values: results that nobody needs, calls as statements, methods given to map.
+from dataclasses import dataclass, field
+from itertools import product
+from typing import Callable, Optional
+
+handlers: dict[str, list[Callable[[str], None]]] = {}
+
+def on(event: str):
+    def add(fn: Callable[[str], None]) -> Callable[[str], None]:
+        handlers.setdefault(event, []).append(fn)
+        return fn
+    return add
+
+@on("save")
+def saved(text: str) -> None:
+    print("saved", text)
+
+@on("save")
+def count(text: str) -> int:
+    print("count", len(text))
+    return len(text)
+
+for h in handlers["save"]:
+    h("abc")
+
+class Shape:
+    def name(self) -> str:
+        return "shape"
+
+class Square(Shape):
+    def __init__(self, n: int):
+        self.n = n
+    def name(self) -> str:
+        return f"square {self.n}"
+
+def make(n: int) -> Square:
+    return Square(n)
+
+def show(s: Shape) -> str:
+    return "<" + s.name() + ">"
+
+def run(f: Callable[[int], Shape], g: Callable[[Square], Optional[str]]) -> Optional[str]:
+    print(f(1).name())
+    return g(Square(2))
+
+m = make
+print(run(make, show), run(m, lambda s: None))
+
+@dataclass
+class Button:
+    label: str
+    clicks: list[Callable[[], None]] = field(default_factory=list)
+    def click(self) -> None:
+        for c in self.clicks:
+            c()
+
+total = [0]
+def add_one() -> int:
+    total[0] += 1
+    return total[0]
+b = Button("ok")
+b.clicks.append(add_one)
+b.clicks += [add_one, lambda: print("clicked", total)]
+b.click()
+
+def twice(fn: Callable[[], int]) -> Callable[[], None]:
+    def both() -> None:
+        fn()
+        fn()
+    return both
+twice(add_one)()
+print(total)
+
+# Expressions as statements.
+print("yes") if total[0] == 4 else print("no")
+b.click() if not total else None
+print("a") or print("b")
+print("c") and print("never")
+total[0] > 3 and print("many")
+[print(i, c) for i, c in enumerate("xy") if c != "x"]
+[total.append(n) for n in range(3)]
+print(total)
+
+# map with functions that return nothing, and methods that take any values.
+print(list(map(print, [1, 2])))
+xs = [0]
+for _ in map(xs.extend, [(1, 2), (3, 4)]):
+    pass
+print(xs, [*map("".join, product("ab", "cd"))], list(map("-".join, ["ab", "cd"])), list(map("+".join, [["x", "y"]])))
+seen: set[int] = set()
+list(map(seen.add, xs))
+print(seen == set(xs), (lambda v: print(v) or v)(7))

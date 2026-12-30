@@ -756,6 +756,36 @@ pub fn class_bodies(b: &mut Block) {
     }
 }
 
+/// `object.__setattr__(self, "low", 1)`, which sets a field of a frozen object, becomes
+/// `object(self).low = 1`; the checker knows this form.
+pub fn set_attributes(b: &mut Block) {
+    for s in b {
+        blocks_mut(s, &mut |b| set_attributes(b));
+        match &mut s.kind {
+            StmtKind::Func(f) => set_attributes(&mut Rc::make_mut(f).body),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| set_attributes(&mut Rc::make_mut(m).body)),
+            StmtKind::Expr(Expr { kind: ExprKind::Call { callee, args }, span }) => {
+                let ExprKind::Attr { obj, name: method, .. } = &callee.kind else { continue };
+                let on = match (&obj.kind, &args[..]) {
+                    _ if &*method.name != "__setattr__" => continue,
+                    (ExprKind::Name(o), [x, _, _]) if &**o == "object" => x.value.clone(),
+                    (ExprKind::Call { callee, args }, [_, _]) if args.is_empty() && matches!(&callee.kind, ExprKind::Name(n) if &**n == "super") => {
+                        name("self", obj.span)
+                    }
+                    _ => continue,
+                };
+                let [.., key, value] = &args[..] else { continue };
+                let ExprKind::Str(key_text) = &key.value.kind else { continue };
+                let obj = Box::new(call(name("object", obj.span), vec![on], obj.span));
+                let field = Ident { name: key_text.clone(), span: key.value.span };
+                let target = Expr { kind: ExprKind::Attr { obj, name: field, optional: false }, span: *span };
+                s.kind = StmtKind::Assign { targets: vec![target], value: value.value.clone() };
+            }
+            _ => {}
+        }
+    }
+}
+
 // ------------------------------------------------------- finding decorators
 
 impl Pass<'_> {

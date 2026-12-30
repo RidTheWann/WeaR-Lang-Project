@@ -1,0 +1,139 @@
+# Copies of values, as in Python. `copy(x)` is a new object with the same parts, `deepcopy(x)` copies the parts
+# as well. What is shared or refers to itself in the original is so in the copy.
+# A class can say it itself with `__copy__(self)` and `__deepcopy__(self, memo)`.
+
+def copy[T](x: T) -> T:
+    if __is_fixed(x):
+        return x
+    elif x is list:
+        return x.copy()
+    elif x is dict:
+        return x.copy()
+    elif x is set:
+        return x.copy()
+    else:
+        return __parts(x, _Shallow())
+
+def deepcopy[T](x: T, memo: _Memo? = none) -> T:
+    if __is_fixed(x):
+        return x
+    elif memo is not none:
+        return _deep(x, memo)
+    elif __is_flat(x):
+        return x.copy()
+    else:
+        all = _Memo()
+        new = _deep(x, all)
+        all.end()
+        return new
+
+# `__parts(x, v)` in the compiler goes through the parts of a value with `v.copy` and `v.object`.
+class _Shallow:
+    def copy[T](self, x: T) -> T: return x
+    # The class of x is T, not one below it.
+    def object[T](self, x: T) -> T:
+        if __has_method(x, "__copy__"):
+            return x.__copy__()
+        else:
+            return __clone(x)
+
+_count = 0
+
+# What one call of `deepcopy` has copied so far.
+class _Memo:
+    _number: int
+    _ends: list[fn()] = []
+
+    def __init__(self):
+        global _count
+        _count += 1
+        self._number = _count
+
+    def copy[T](self, x: T) -> T: return _deep(x, self)
+
+    def object[T](self, x: T) -> T:
+        known = self._known(x)
+        k = id(x)
+        if k in known:
+            return known[k][1]
+        elif __has_method(x, "__deepcopy__"):
+            new = x.__deepcopy__(self)
+            known[k] = (x, new)
+            return new
+        else:
+            new = __clone(x)
+            known[k] = (x, new)
+            __refill(new, self)
+            return new
+
+    # Original and copy of the objects of one type. The originals stay alive, so that no id is used twice.
+    def _known[T](self, x: T) -> dict[int, (T, T)]:
+        all = _copies(x)
+        n = self._number
+        if n not in all:
+            all[n] = {}
+            self._ends.append(lambda: _forget(all, n))
+        return all[n]
+
+    # `memo[id(self)] = new` in a `__deepcopy__`
+    def __setitem__(self, k: int, new):
+        self._known(new)[k] = (new, new)
+
+    def end(self):
+        for f in self._ends:
+            f()
+        self._ends.clear()
+
+def _forget(all, n: int):
+    all.remove(n)
+
+# There is one dict per type.
+@cache
+def _copies[T](x: T) -> dict[int, dict[int, (T, T)]]: return __cache
+
+def _deep[T](x: T, memo: _Memo) -> T:
+    if __is_fixed(x):
+        return x
+    elif x is list:
+        known = memo._known(x)
+        k = id(x)
+        if k in known:
+            return known[k][1]
+        elif __is_flat(x):
+            new = x.copy()
+            known[k] = (x, new)
+            return new
+        else:
+            new: T = []
+            known[k] = (x, new)
+            for y in x:
+                new.append(_deep(y, memo))
+            return new
+    elif x is dict:
+        known = memo._known(x)
+        k = id(x)
+        if k in known:
+            return known[k][1]
+        elif __is_flat(x):
+            new = x.copy()
+            known[k] = (x, new)
+            return new
+        else:
+            new: T = {}
+            known[k] = (x, new)
+            for a, b in x.items():
+                new[_deep(a, memo)] = _deep(b, memo)
+            return new
+    elif x is set:
+        known = memo._known(x)
+        k = id(x)
+        if k in known:
+            return known[k][1]
+        else:
+            new: T = set()
+            known[k] = (x, new)
+            for y in x:
+                new.add(_deep(y, memo))
+            return new
+    else:
+        return __parts(x, memo)

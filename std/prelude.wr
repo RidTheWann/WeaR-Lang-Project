@@ -789,6 +789,13 @@ def __columns(rows, strict: bool = false):
     n = min([len(r) for r in lists]) if len(lists) > 0 else 0
     return [__Tuple([r[i] for r in lists]) for i in range(n)]
 
+# Another number for every list, dict, set and object that is alive. Equal numbers and texts have the same one.
+def id(x) -> int:
+    if __is_shared(x):
+        return __ref_id(x)
+    else:
+        return hash(x)
+
 def hex(n) -> str:
     return __with_prefix(n, "0x", 16)
 
@@ -1103,6 +1110,9 @@ def __tuple_value(x):
         return {k: __tuple_value(v) for k, v in x.items()}
     else:
         return x
+
+# `Stack` of `Stack[int]`
+def __short_name(name: str) -> str: return name.partition("[")[0]
 
 # -------------------------------------------------------------------- with
 

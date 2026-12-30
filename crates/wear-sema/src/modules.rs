@@ -26,6 +26,7 @@ const STD: &[(&str, &str)] = &[
     ("collections/abc", include_str!("../../../std/collections/abc.wr")),
     ("configparser", include_str!("../../../std/configparser.wr")),
     ("contextlib", include_str!("../../../std/contextlib.wr")),
+    ("copy", include_str!("../../../std/copy.wr")),
     ("csv", include_str!("../../../std/csv.wr")),
     ("dataclasses", include_str!("../../../std/dataclasses.wr")),
     ("datetime", include_str!("../../../std/datetime.wr")),
@@ -202,6 +203,9 @@ impl ModuleLoader<'_> {
         }
         if !is_std {
             decorate::class_bodies(&mut ast.body);
+        }
+        if has(&["__setattr__"]) {
+            decorate::set_attributes(&mut ast.body);
         }
         crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
         let argparse = has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse");

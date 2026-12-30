@@ -48,6 +48,10 @@ pub enum Bi {
     DataReplace,
     DataDict,
     DataTuple,
+    /// Library: `__clone`, `__parts` and `__refill` of the module `copy`.
+    Clone,
+    Parts,
+    Refill,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -81,6 +85,9 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
     ("__astuple", Bi::DataTuple),
+    ("__clone", Bi::Clone),
+    ("__parts", Bi::Parts),
+    ("__refill", Bi::Refill),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -801,6 +808,10 @@ impl<'a> Collector<'a, '_> {
             let found = self.d.lookup_path(m, path).and_then(|e| e.ty);
             let name = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
             let problem = match found {
+                None if matches!(&*name, "dict" | "kamus" | "list" | "daftar" | "set" | "himpunan" | "str" | "teks" | "int" | "bulat" | "float" | "desimal" | "bool" | "tuple") => Some((
+                    format!("a class cannot inherit from `{name}`; keep a value of that type in a field"),
+                    format!("kelas tidak bisa mewarisi `{name}`; simpan nilai bertipe itu dalam field"),
+                )),
                 None => Some((format!("unknown class `{name}`"), format!("kelas `{name}` tidak dikenal"))),
                 Some(b) if self.d.types[b.0 as usize].kind != TypeKind::Class => Some((
                     format!("`{name}` is not a class; only classes can be inherited from"),
@@ -833,12 +844,22 @@ impl<'a> Collector<'a, '_> {
                         let own = &self.d.types[i].name;
                         d = match &*path[path.len() - 1].name {
                             "Enum" | "IntEnum" | "StrEnum" => d.help(format!("write `enum {own}:` with one variant per line"), format!("tulis `enum {own}:` dengan satu varian per baris")),
-                            "NamedTuple" | "TypedDict" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
+                            "NamedTuple" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
+                            "TypedDict" => d.help(
+                                format!("make `{own}` a data class and write `x.name` instead of `x[\"name\"]`"),
+                                format!("jadikan `{own}` data class dan tulis `x.nama`, bukan `x[\"nama\"]`"),
+                            ),
                             n => match scan::best_match(n, self.d.visible_names(m).iter().map(|n| &**n)) {
-                                Some(b) => d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?")),
-                                None => d,
+                                Some(b) if b != n => d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?")),
+                                _ => d,
                             },
                         };
+                    }
+                    if found.is_some_and(|b| self.d.types[b.0 as usize].consts.iter().any(|c| &*c.0 == "_fields")) {
+                        d = d.help(
+                            "a NamedTuple is a plain value; to add fields or methods, make both a `@dataclass(frozen=True)`",
+                            "NamedTuple adalah nilai biasa; untuk menambah field atau metode, jadikan keduanya `@dataclass(frozen=True)`",
+                        );
                     }
                     self.diags.push(d);
                     self.d.types[i].base = None;

@@ -960,7 +960,8 @@ impl<'a> Checker<'a> {
 
     /// Element of a comprehension: converted to the expected type, or the one that fixes the type.
     fn comp_elem(&mut self, e: &'a Expr, t: Ty, known: bool) -> TExpr {
-        let x = self.value(e, known.then_some(t));
+        let x = self.expr(e, known.then_some(t));
+        let x = self.or_none(x);
         if known {
             return self.coerce(x, t, &Why::Part);
         }
@@ -972,6 +973,15 @@ impl<'a> Checker<'a> {
         let ty = x.ty;
         self.t.unify(t, ty);
         x
+    }
+
+    /// `map(print, xs)`: for the library a call without a result gives none.
+    pub(super) fn or_none(&mut self, x: TExpr) -> TExpr {
+        if !self.cxr().env.is_std || self.t.get(x.ty) != TyK::Unit {
+            return self.require_value(x);
+        }
+        let (span, ty) = (x.span, self.t.optional(BOOL));
+        block(vec![st(TS::Expr(x), span)], TExpr::new(TK::None, ty, span))
     }
 
     fn elem_type(&mut self, want: Option<Ty>, at: Span) -> (Ty, bool) {

@@ -1,0 +1,84 @@
+# Tokens and a small interpreter with enums that carry tuples and functions around them.
+from enum import Enum, Flag, IntFlag, auto
+
+class Op(Enum):
+    ADD = ("+", 1)
+    SUB = ("-", 1)
+    MUL = ("*", 2)
+    DIV = ("/", 2)
+
+    def __init__(self, symbol, prec):
+        self.symbol = symbol
+        self.prec = prec
+
+    def apply(self, a, b):
+        if self is Op.ADD: return a + b
+        if self is Op.SUB: return a - b
+        if self is Op.MUL: return a * b
+        return a / b
+
+BY_SYMBOL = {op.symbol: op for op in Op}
+
+def tokens(text: str):
+    num = ""
+    for ch in text:
+        if ch.isdigit() or ch == ".":
+            num += ch
+            continue
+        if num:
+            yield num
+            num = ""
+        if ch.strip():
+            yield ch
+    if num:
+        yield num
+
+def evaluate(text: str) -> float:
+    values: list[float] = []
+    ops: list[Op] = []
+    def reduce_top():
+        b = values.pop()
+        a = values.pop()
+        values.append(ops.pop().apply(a, b))
+    for t in tokens(text):
+        if t in BY_SYMBOL:
+            op = BY_SYMBOL[t]
+            while ops and ops[-1].prec >= op.prec:
+                reduce_top()
+            ops.append(op)
+        else:
+            values.append(float(t))
+    while ops:
+        reduce_top()
+    return values[0]
+
+for text in ["1 + 2 * 3", "10 / 4 - 1", "2*3*4 - 5 - 6", "7"]:
+    print(text, "=", evaluate(text))
+print(Op.ADD, repr(Op.MUL), Op.DIV.value, Op(("-", 1)).name, Op.MUL.symbol)
+
+class Style(Flag):
+    NONE = 0
+    BOLD = auto()
+    ITALIC = auto()
+    UNDER = auto()
+    LOUD = BOLD | UNDER
+
+def render(text: str, style: Style = Style.NONE) -> str:
+    if style & Style.BOLD: text = f"*{text}*"
+    if Style.ITALIC in style: text = f"/{text}/"
+    if style & Style.UNDER: text = f"_{text}_"
+    return text
+print(render("a"), render("b", Style.BOLD), render("c", Style.LOUD), render("d", ~Style.ITALIC))
+print(Style.LOUD, Style.BOLD | Style.ITALIC, bool(Style.NONE), Style.NONE, [s.name for s in Style])
+table = {Style.BOLD: "b", Style.BOLD | Style.ITALIC: "bi"}
+s = Style.BOLD
+s |= Style.ITALIC
+print(table[s], s == Style(3), s ^ Style.BOLD, len(table))
+
+class Mode(IntFlag):
+    X = 1
+    W = 2
+    R = 4
+def text(m: Mode) -> str:
+    return "".join(f.name.lower() if f in m else "-" for f in reversed(Mode))
+print([text(Mode(n)) for n in (7, 5, 0)], Mode.R | Mode.W, int(Mode.R | Mode.X), Mode.R + 1, Mode.R == 4)

@@ -10,6 +10,7 @@ mod advice;
 mod calls;
 mod classes;
 mod construct;
+mod copying;
 mod data;
 mod direct;
 pub(crate) mod exprs;
@@ -924,9 +925,14 @@ impl<'a> Checker<'a> {
             let (k, v) = (self.t.fresh(), self.t.fresh());
             let ty = self.t.dict(k, v);
             self.globals.push(GlobState { ty, literal: None });
-            self.frame().scopes[0].insert(name, Binding::Glob(g));
+            // The library fills it itself (`std/copy.wr`).
+            let own = self.d.func(f).is_std;
+            self.frame().scopes[0].insert(if own { "__cache".into() } else { name }, Binding::Glob(g));
             for (v, p) in params.clone().into_iter().zip(def.params.iter()) {
                 let ty = self.cxr().vars[v.ix()].ty;
+                if own {
+                    continue;
+                }
                 if !matches!(self.kind(ty), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) {
                     self.need(Op::Hash, ty, p.name.span);
                     continue;

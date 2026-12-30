@@ -107,14 +107,19 @@ fn int(n: i64, span: Span) -> Expr {
 }
 
 /// Names and values of the members in the order of the class.
-fn members(fields: Vec<FieldDef>, kind: Kind) -> Vec<(Ident, Expr)> {
+fn members(class: &str, fields: Vec<FieldDef>, kind: Kind) -> Vec<(Ident, Expr)> {
     let mut members: Vec<(Ident, Expr)> = vec![];
     let mut last = 0;
     for f in fields {
         let Some(mut v) = f.default else { continue };
         // `RW = R | W`: the members before it stand for their values.
         rewrite_expr(&mut v, &mut |e| {
-            if let ExprKind::Name(n) = &e.kind {
+            let n = match &e.kind {
+                ExprKind::Name(n) => Some(n),
+                ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(c) if **c == *class) => Some(&name.name),
+                _ => None,
+            };
+            if let Some(n) = n {
                 if let Some(m) = members.iter().find(|m| m.0.name == *n) {
                     e.kind = m.1.kind.clone();
                 }
@@ -249,7 +254,7 @@ pub fn convert(c: ClassDef, kind: Kind, more: Vec<Rc<FuncDef>>, diags: &mut Vec<
         }
     }
     own_class(&mut methods, &class.name);
-    let all = members(fields, kind);
+    let all = members(&class.name, fields, kind);
     if kind.is_flag {
         return StmtKind::Class(Rc::new(flags(class, all, methods, kind, doc, span, diags)));
     }

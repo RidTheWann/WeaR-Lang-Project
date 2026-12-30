@@ -447,6 +447,13 @@ impl<'a> Checker<'a> {
                     format!("atribut `{c}` hanya punya satu tipe, yang ditentukan pemakaian pertamanya; agar `{c}` bisa dipakai dengan beberapa tipe tulis `class {c}[T]:` dan `{how}`"),
                 )
             }
+            (TyK::Nom(a, _), TyK::Nom(b, _)) if self.follows(*a, *b) => {
+                let (a, b) = (self.d.ty(*a).name.to_string(), self.d.ty(*b).name.to_string());
+                d.help(
+                    format!("having the same methods is not enough: write `class {a}({b}):`"),
+                    format!("punya metode yang sama belum cukup: tulis `class {a}({b}):`"),
+                )
+            }
             (TyK::Optional(x), _) if self.t.shallow(*x) == self.t.shallow(to) => d.help(
                 "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
                 "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
@@ -485,6 +492,13 @@ impl<'a> Checker<'a> {
             _ => d,
         };
         self.diag(d);
+    }
+
+    /// Class `a` has all methods that the abstract class or protocol `b` asks for.
+    fn follows(&self, a: DeclId, b: DeclId) -> bool {
+        let (a, b) = (self.d.ty(a), self.d.ty(b));
+        let mut asked = b.methods.iter().filter(|(_, fs)| fs.iter().any(|f| self.d.func(*f).marks.is_abstract)).peekable();
+        a.kind == TypeKind::Class && asked.peek().is_some() && asked.all(|(name, _)| a.methods.contains_key(name))
     }
 
     fn is_bytes(&self, d: DeclId) -> bool {
@@ -781,15 +795,6 @@ impl<'a> Checker<'a> {
                 Some(false) => Ok(e),
                 None => Err(e),
             },
-            // A function that returns a `Dog` is one that returns an `Animal`.
-            (TyK::Func(a, r), TyK::Func(b, q)) if a.len() == b.len() && self.is_class(*r) && self.is_class(*q) => {
-                let (a, b, r, q) = (a.clone(), b.clone(), *r, *q);
-                let up = self.upcast_path(r, q);
-                if up.is_none() || !a.iter().zip(b.iter()).all(|(x, y)| self.t.unify(*x, *y)) {
-                    return Err(e);
-                }
-                Ok(if up == Some(true) { TExpr::new(TK::Upcast(e.boxed()), to, span) } else { e })
-            }
             (TyK::Tuple(a), TyK::Tuple(b)) if a.len() == b.len() => {
                 let (a, b) = (a.clone(), b.clone());
                 if let TK::TupleLit(items) = e.kind {
@@ -819,9 +824,49 @@ impl<'a> Checker<'a> {
                 let lit = TExpr::new(TK::TupleLit(out), to, span);
                 Ok(TExpr::new(TK::Block(vec![st], lit.boxed()), to, span))
             }
+            (TyK::Func(ps, r), TyK::Func(qs, q)) => {
+                let mark = self.t.mark();
+                if self.t.unify(e.ty, to) {
+                    return Ok(e);
+                }
+                self.t.rollback(mark);
+                // A function that returns a `Dog` is one that returns an `Animal`.
+                if ps.len() == qs.len() && self.is_class(*r) && self.is_class(*q) {
+                    let up = self.upcast_path(*r, *q);
+                    if up.is_some() && ps.iter().zip(qs.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
+                        return Ok(if up == Some(true) { TExpr::new(TK::Upcast(e.boxed()), to, span) } else { e });
+                    }
+                    self.t.rollback(mark);
+                }
+                let fits = ps.len() == qs.len()
+                    && (*q == UNIT || self.stands_for(*r, *q))
+                    && qs.iter().zip(ps.iter()).all(|(q, p)| self.stands_for(*q, *p));
+                if !fits {
+                    return Err(e);
+                }
+                // A closure around it converts the arguments and the result.
+                let (st, f) = self.temp("f", e);
+                let TK::Var(v) = f.kind else { return Err(f) };
+                let f = self.lambda(LamSrc::Method(v, "__call__".into()), Some(to), span);
+                Ok(TExpr::new(TK::Block(vec![st], f.boxed()), to, span))
+            }
             _ => {
                 if self.t.unify(e.ty, to) { Ok(e) } else { Err(e) }
             }
+        }
+    }
+
+    /// Every value of type `a` can be used as a `b`.
+    fn stands_for(&mut self, a: Ty, b: Ty) -> bool {
+        let (a, b) = (self.t.zonk(a), self.t.zonk(b));
+        match (self.t.get(a), self.t.get(b)) {
+            _ if a == b => true,
+            (TyK::Unit | TyK::Var(_), _) | (_, TyK::Unit | TyK::Var(_)) => false,
+            (TyK::Optional(a), TyK::Optional(b)) => self.stands_for(a, b),
+            (_, TyK::Optional(b)) => self.stands_for(a, b),
+            (TyK::Int(a), TyK::Int(b)) => Self::int_fits(a, b),
+            (TyK::Int(_), TyK::Float(_)) => true,
+            _ => self.is_class(a) && self.is_class(b) && self.upcast_path(a, b).is_some(),
         }
     }
 
