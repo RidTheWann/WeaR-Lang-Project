@@ -625,6 +625,8 @@ impl Parser<'_> {
         };
         let mut body = self.block(start)?;
         let whole = self.span_from(start);
+        self.withs += 1;
+        let number = self.withs;
         for (n, (target, value)) in items.into_iter().enumerate().rev() {
             if let Some(types) = self.suppressed(&value) {
                 let handlers = vec![Handler { types, name: None, body: vec![], span: value.span }];
@@ -632,7 +634,7 @@ impl Parser<'_> {
                 continue;
             }
             let span = value.span;
-            let name = |what: &str| Rc::<str>::from(format!("__{what}{start}_{n}"));
+            let name = |what: &str| Rc::<str>::from(format!("__{what}{number}_{n}"));
             let var = |what: &str| Expr { kind: ExprKind::Name(name(what)), span };
             let st = |kind: StmtKind| Stmt { kind, span };
             let call = |obj: Expr, method: &str, args: Vec<Expr>| {
@@ -1144,6 +1146,11 @@ impl Parser<'_> {
         const BASIC: [&str; 5] = ["int", "float", "str", "bool", "bytes"];
         const GENERIC: [&str; 12] =
             ["list", "dict", "set", "tuple", "frozenset", "List", "Dict", "Set", "Tuple", "FrozenSet", "Optional", "Callable"];
+        // `Baris = kamus[teks, bulat]`
+        let english = |n: &Rc<str>| {
+            let id = || dialect::find("id").and_then(|d| d.library_canonical(n));
+            self.words.library(n).cloned().or_else(|| id().map(Rc::from)).unwrap_or_else(|| n.clone())
+        };
         let Some(name) = self.tok().name() else { return false };
         if self.ctx.len() != 1 || self.in_func {
             return false;
@@ -1158,7 +1165,8 @@ impl Parser<'_> {
         let given = |n: &Rc<str>| self.toks.windows(2).filter(|w| w[0].first && w[1].is(Op::Eq) && w[0].name() == Some(n)).count();
         let at = self.pos + 2;
         let Some(head) = self.ahead(2).name().filter(|_| given(name) == 1) else { return false };
-        if BASIC.contains(&&**head) && ends(at + 1) {
+        let word = english(head);
+        if BASIC.contains(&&*word) && ends(at + 1) {
             return true;
         }
         let mut end = at + 1;
@@ -1175,7 +1183,7 @@ impl Parser<'_> {
                 && w[1].name() == Some(head)
                 && (w[2].is(Op::LBracket) || w[3].name().is_some_and(|n| &**n == "Generic"))
         };
-        let known = GENERIC.contains(&&**head) && given(head) == 0;
+        let known = GENERIC.contains(&&*word) && given(head) == 0;
         end > at + 1 && ends(end) && (known || self.toks.windows(4).any(class))
     }
 

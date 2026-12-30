@@ -8,7 +8,7 @@ use crate::ast::Module;
 use crate::diag::Diag;
 use crate::dialect::{self, Dialect};
 use crate::lexer;
-use crate::parser::{mark, parse_source, ParseOptions, Parsed, UseKind};
+use crate::parser::{parse_source, ParseOptions, Parsed, UseKind};
 use crate::source::{FileId, Span};
 use crate::token::Kw;
 
@@ -115,20 +115,17 @@ fn edits(
         }
         last = hi;
         let word = &text[lo..hi];
-        let token = source.tokens.binary_search_by_key(&u.lo, |t| t.lo);
-        if token.is_ok_and(|t| source.layout.marks[t] & mark::IS_NOT != 0) && to.code != "id" {
-            let name = |kw: Kw| to.keyword(kw).unwrap_or(kw.canonical());
-            out.push(Edit { lo, hi, text: format!("{} {}", name(Kw::Is), name(Kw::Not)) });
-            continue;
-        }
+        let name = |kw: Kw| to.keyword(kw).unwrap_or(kw.canonical());
         let new = match u.kind {
+            UseKind::IsNot if to.code == "id" => "bukan".to_string(),
+            UseKind::IsNot => format!("{} {}", name(Kw::Is), name(Kw::Not)),
             UseKind::Kw(kw) => {
                 // `True`, `function`, ... are fine as they are when the language stays the same.
                 let keeps = to.keywords.iter().any(|(k, ws)| *k == kw && ws.iter().any(|w| w.text == word));
                 if keeps {
                     continue;
                 }
-                to.keyword(kw).unwrap_or(kw.canonical()).to_string()
+                name(kw).to_string()
             }
             UseKind::Name(scope) => {
                 if source.is_bound(scope, word) {
@@ -257,16 +254,22 @@ pub(crate) fn strip(m: &Module) -> String {
     neutral
 }
 
-/// An identifier of the file that the target language reserves.
+/// An identifier of the file that the target language reserves, or else one that is also the word for
+/// a keyword the file uses: `stop = 1` next to `break`, which is `stop` in Dutch.
 fn clashes(p: &Parsed, to: &Dialect) -> Option<(Span, String)> {
-    p.tokens.iter().find_map(|t| {
-        let name = t.name()?;
-        if t.kw().is_some() {
-            return None;
-        }
-        let reserved = to.keywords.iter().any(|(_, ws)| ws.iter().any(|w| w.text == **name && !w.soft));
-        reserved.then(|| (Span { file: FileId(0), lo: t.lo, hi: t.hi }, name.to_string()))
-    })
+    let find = |soft: bool| {
+        p.tokens.iter().find_map(|t| {
+            let name = t.name()?;
+            if t.kw().is_some() {
+                return None;
+            }
+            let reserved = to.keywords.iter().any(|(k, ws)| {
+                ws.iter().any(|w| w.text == **name && w.soft == soft) && (!soft || p.tokens.iter().any(|t| t.kw() == Some(*k)))
+            });
+            reserved.then(|| (Span { file: FileId(0), lo: t.lo, hi: t.hi }, name.to_string()))
+        })
+    };
+    find(false).or_else(|| find(true))
 }
 
 #[cfg(test)]
@@ -330,6 +333,8 @@ mod tests {
         assert_eq!(to("#!/usr/bin/env wear\nif a: b", "es"), "#!/usr/bin/env wear\n#lang es\nsi a: b");
         assert_eq!(to("#!/usr/bin/env wear\n#lang es\nsi a: b", "en"), "#!/usr/bin/env wear\nif a: b");
         assert_eq!(translate("si a: b", Some("es"), "en").expect("a program"), "if a: b");
+        assert_eq!(to("f\"{a if a is not none else 'none'}\"", "id"), "f\"{a jika a bukan kosong lainnya 'none'}\"");
+        assert_eq!(to("f\"{a jika a bukan kosong lainnya 'none'}\"", "en"), "f\"{a if a is not none else 'none'}\"");
         // "is not" is one word in Indonesian.
         let id = "jika a bukan kosong dan bukan b: c";
         let en = "if a is not none and not b: c";
@@ -345,5 +350,6 @@ mod tests {
         assert_eq!(fails("x", "xx"), "there is no dialect `xx`");
         assert_eq!(fails("if a", "es"), "expected `:` or `{` after the `if` line");
         assert_eq!(fails("mientras = 1", "es"), "`mientras` is a keyword in the dialect `es`");
+        assert_eq!(fails("def f(stop):\n  if stop > 0:\n    for x in y:\n      break", "nl"), "`stop` is a keyword in the dialect `nl`");
     }
 }

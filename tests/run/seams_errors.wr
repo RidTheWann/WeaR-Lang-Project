@@ -1,0 +1,75 @@
+# With blocks and errors that try can catch, bytes in named tuples, enum tables of classes.
+from contextlib import contextmanager
+from collections import namedtuple, defaultdict
+from dataclasses import dataclass
+from enum import Enum, Flag, auto
+import json
+
+class Animal:
+    def __init__(self, name: str):
+        self.name = name
+    def sound(self) -> str:
+        return "?"
+class Dog(Animal):
+    def sound(self) -> str:
+        return "woof"
+class Cat(Animal):
+    def sound(self) -> str:
+        return "meow"
+
+class Kind(Enum):
+    DOG = "dog"
+    CAT = "cat"
+
+TABLE = {Kind.DOG: Dog, Kind.CAT: Cat}
+pets = [TABLE[Kind(k)](n) for k, n in (("dog", "Rex"), ("cat", "Tom"))]
+print([f"{type(p).__name__}:{p.name}:{p.sound()}" for p in pets])
+
+log = []
+@contextmanager
+def step(name: str, *, ignore: bool = False):
+    log.append("+" + name)
+    try:
+        yield len(log)
+    except (KeyError, IndexError) as e:
+        log.append(f"!{type(e).__name__}")
+        if not ignore:
+            raise
+    finally:
+        log.append("-" + name)
+
+prices = {"tea": 3}
+def lookup(names: list[str]) -> int:
+    total = 0
+    for n in names:
+        with step(n, ignore=True):
+            total += prices[n]
+    return total
+print(lookup(["tea", "milk", "tea"]), log)
+try:
+    with step("outer") as a, step("inner") as b:
+        print(a < b)
+        print([1, 2][5])
+except IndexError as e:
+    print("index", e, log[-4:])
+
+Packet = namedtuple("Packet", "head body")
+p = Packet(b"\x01\x02", bytearray(b"abc"))
+p.body.append(33)
+head, body = p
+print(p.head, body.decode(), len(p), head == b"\x01\x02", p._replace(head=b"z").head)
+
+class Opt(Flag):
+    A = auto()
+    B = auto()
+    AB = A | B
+@dataclass
+class Conf:
+    opts: Opt = Opt.A
+    extra: dict[str, int] | None = None
+c = Conf(Opt.A | Opt.B)
+print(c.opts == Opt.AB, Opt.B in c.opts, c.extra is None, c)
+by = defaultdict(list)
+for w in ["apple", "bob", "avocado"]:
+    by[w[0]].append(w)
+print(json.dumps(by, sort_keys=True), json.dumps({"k": Kind.DOG.value, "o": c.opts.value, "p": [1, None]}))

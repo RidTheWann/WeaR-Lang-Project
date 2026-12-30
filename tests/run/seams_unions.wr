@@ -1,0 +1,81 @@
+# Unions of data classes, generics from typing, enums and named tuples together.
+from __future__ import annotations
+from dataclasses import dataclass, field, replace, asdict
+from enum import Enum, IntEnum, auto
+from typing import Generic, NamedTuple, TypeVar, Union, Optional, Callable, Literal
+
+T = TypeVar("T")
+
+class Side(Enum):
+    BUY = "buy"
+    SELL = "sell"
+    @property
+    def other(self) -> "Side":
+        return Side.SELL if self is Side.BUY else Side.BUY
+
+class Money(NamedTuple):
+    amount: int
+    currency: str = "EUR"
+    def __str__(self) -> str:
+        return f"{self.amount / 100:.2f} {self.currency}"
+
+@dataclass(frozen=True)
+class Limit:
+    side: Side
+    price: Money
+    qty: int = 1
+
+@dataclass(frozen=True)
+class Market:
+    side: Side
+    qty: int = 1
+
+Order = Union[Limit, Market]
+
+@dataclass
+class Box(Generic[T]):
+    items: list[T] = field(default_factory=list)
+    seen: set[int] = field(default_factory=set)
+    def put(self, x: T) -> "Box[T]":
+        self.items.append(x)
+        self.seen.add(len(self.items))
+        return self
+    def first(self, test: Callable[[T], bool]) -> Optional[T]:
+        return next((x for x in self.items if test(x)), None)
+
+def describe(o: Order) -> str:
+    match o:
+        case Limit(side=Side.BUY, price=p):
+            return f"buy at {p}"
+        case Limit(side, Money(a, cur), q):
+            return f"{side.value} {q} at {a} {cur}"
+        case Market(side):
+            return f"{side.name.lower()} now"
+    return "?"
+
+orders: list[Order] = [Limit(Side.BUY, Money(150)), Limit(Side.SELL, Money(99, "USD"), 3), Market(Side.SELL)]
+for o in orders:
+    print(describe(o), o.side.other, o.qty)
+box: Box[Order] = Box()
+for o in orders:
+    box.put(o)
+hit = box.first(lambda o: isinstance(o, Market))
+print(hit, len(box.items), box.seen)
+lim = box.first(lambda o: isinstance(o, Limit) and o.price.currency == "USD")
+if lim is not None and isinstance(lim, Limit):
+    print(replace(lim, qty=9), lim.price.currency)
+
+@dataclass
+class Point:
+    x: int
+    y: int
+
+class Level(IntEnum):
+    LOW = auto()
+    HIGH = auto()
+
+def mode(m: Literal["r", "w"], level: Level = Level.LOW) -> tuple[str, int]:
+    return m * level, level + 1
+print(mode("r"), mode("w", Level.HIGH), mode(level=Level.HIGH, m="r")[1] == Level.HIGH + 1)
+makers = {"a": Limit, "b": Limit}
+print(makers["a"](Side.BUY, Money(5), 2))
