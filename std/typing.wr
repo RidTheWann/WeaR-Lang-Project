@@ -16,3 +16,5 @@ type Mapping[K, V] = dict[K, V]
 type MutableMapping[K, V] = dict[K, V]
 type AbstractSet[T] = set[T]
 type MutableSet[T] = set[T]
+
+const TYPE_CHECKING = false

@@ -69,6 +69,68 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Types of the elements of two lists, two dicts, ...
+    fn parts_of_both(&self, a: Ty, b: Ty) -> Option<Vec<(Ty, Ty)>> {
+        Some(match (self.t.get(a), self.t.get(b)) {
+            (TyK::List(a), TyK::List(b)) | (TyK::Set(a), TyK::Set(b)) => vec![(a, b)],
+            (TyK::Dict(k, v), TyK::Dict(l, w)) => vec![(k, l), (v, w)],
+            (TyK::Tuple(a), TyK::Tuple(b)) if a.len() == b.len() => a.iter().copied().zip(b.iter().copied()).collect(),
+            _ => return None,
+        })
+    }
+
+    /// The common type of two containers whose elements are objects, too.
+    fn join_deep(&mut self, a: Ty, b: Ty) -> Option<Ty> {
+        let one = |s: &mut Self, a: Ty, b: Ty| match s.is_class(a) && s.is_class(b) || s.parts_of_both(a, b).is_some() {
+            true => s.join_deep(a, b),
+            false => (s.t.zonk(a) == s.t.zonk(b)).then_some(a),
+        };
+        Some(match (self.t.get(a), self.t.get(b)) {
+            (TyK::List(a), TyK::List(b)) => {
+                let t = one(self, a, b)?;
+                self.t.list(t)
+            }
+            (TyK::Set(a), TyK::Set(b)) => {
+                let t = one(self, a, b)?;
+                self.t.set(t)
+            }
+            (TyK::Dict(k, a), TyK::Dict(l, b)) => {
+                let (k, t) = (one(self, k, l)?, one(self, a, b)?);
+                self.t.dict(k, t)
+            }
+            _ => self.join_types(a, b)?,
+        })
+    }
+
+    /// `Loop([Print("a")])` and `Loop([Print("b"), Skip()])`: both lists are lists of `Node`. A list
+    /// of circles is not a list of shapes, so the places that create them have to agree.
+    fn widen_parts(&mut self, parts: &[(Ty, Ty)], span: Span) -> bool {
+        let mut done = false;
+        for &(a, b) in parts {
+            if self.t.zonk(a) == self.t.zonk(b) {
+                continue;
+            }
+            if let Some(inner) = self.parts_of_both(a, b) {
+                if !self.widen_parts(&inner, span) {
+                    return false;
+                }
+                done = true;
+                continue;
+            }
+            if !self.is_class_result(a) || !self.is_class_result(b) {
+                return false;
+            }
+            let Some(all) = self.join_types(a, b) else { return false };
+            for (from, to) in [(a, b), (b, a)] {
+                if self.t.zonk(to) != self.t.zonk(all) && !self.widen(from, to, &Why::Element, span) {
+                    return false;
+                }
+            }
+            done = true;
+        }
+        done
+    }
+
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
     /// place without a declared type and can be one that both fit.
     pub(super) fn widen(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
@@ -91,6 +153,10 @@ impl<'a> Checker<'a> {
             (TyK::Int(_) | TyK::Float(_), TyK::Int(_) | TyK::Float(_)) if !any => return false,
             _ => {}
         }
+        let pairs = self.parts_of_both(from, to);
+        if pairs.as_ref().is_some_and(|p| self.widen_parts(p, span)) {
+            return true;
+        }
         let Some(root) = self.t.root(to) else { return false };
         let old = match self.t.lit_var(to) {
             Some(v) => {
@@ -100,7 +166,7 @@ impl<'a> Checker<'a> {
             None => self.t.shallow(to),
         };
         let Some(first) = self.first_site(root) else { return false };
-        let Some(new) = self.join_types(old, from) else { return false };
+        let Some(new) = self.join_deep(old, from) else { return false };
         if self.t.shallow(new) == self.t.shallow(old) || self.is_hopeless(span) || self.pass > MAX_PASSES {
             return false;
         }

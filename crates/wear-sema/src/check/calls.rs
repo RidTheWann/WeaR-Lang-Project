@@ -89,7 +89,7 @@ impl<'a> Checker<'a> {
     pub fn call(&mut self, e: &'a Expr, callee: &'a Expr, args: &'a [ast::Arg], want: Option<Ty>) -> TExpr {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
-                Res::Entry(en) => en.builtin == Some(Bi::IsInstance) && args.len() == 2,
+                Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2,
                 Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__has_method"),
                 _ => false,
             };
@@ -728,6 +728,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `def __init__(self, body): self.body = body`: when the field holds objects of a base class, so
+    /// does a list that is written as the argument.
+    fn stored_param(&mut self, def: &'a ast::FuncDef, owner: Ty, p: &'a ast::Param) -> Option<Ty> {
+        if &*def.name.name != "__init__" || p.star {
+            return None;
+        }
+        let field = def.body.iter().find_map(|s| match &s.kind {
+            ast::StmtKind::Assign { targets, value: Expr { kind: ExprKind::Name(v), .. } } if *v == p.name.name => targets.iter().find_map(|t| match &t.kind {
+                ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(o) if &**o == "self") => Some(&name.name),
+                _ => None,
+            }),
+            _ => None,
+        })?;
+        let ty = self.field(owner, field)?.1;
+        let inner = match self.t.get(ty) {
+            TyK::List(t) | TyK::Set(t) | TyK::Dict(_, t) => t,
+            _ => return None,
+        };
+        self.is_class(inner).then_some(ty)
+    }
+
     /// Checks the arguments of a call against the parameters of `f`.
     fn bind(
         &mut self,
@@ -796,7 +817,10 @@ impl<'a> Checker<'a> {
                 Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) if types[p].is_none() && self.takes_all(f, owner) => {
                     self.list_comp(elt, clauses, None, *span)
                 }
-                _ => self.av(&a.value, types[p]),
+                _ => {
+                    let want = types[p].or_else(|| self.stored_param(def, owner?, &params[p]));
+                    self.av(&a.value, want)
+                }
             };
             let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
             let x = match &params[p].default {
@@ -1757,7 +1781,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::HasAttr => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.

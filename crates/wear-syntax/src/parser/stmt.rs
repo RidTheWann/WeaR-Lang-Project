@@ -1468,6 +1468,10 @@ impl Parser<'_> {
         let Some(close) = self.pair(self.pos + 1) else { return false };
         let after = &self.toks[close + 1];
         let chained = after.is(Op::Dot) || after.is(Op::QDot);
+        // `print(x) if ok else None` calls it, as in Python.
+        if !after.first && after.kw() == Some(Kw::If) {
+            return false;
+        }
         !(after.is_eof() || (after.first && !chained) || after.is(Op::Semi) || after.is(Op::RBrace))
     }
 

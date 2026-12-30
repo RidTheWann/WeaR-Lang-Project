@@ -307,11 +307,18 @@ impl<'a> Checker<'a> {
                         StmtKind::Extend(_) => ("`extend` blocks are", "blok `extend` hanya"),
                         _ => ("type names are", "nama tipe hanya"),
                     };
-                    self.err(
+                    let d = Diag::error(
                         span,
                         format!("{en} only possible at the top level of a file"),
                         format!("{id} bisa ditulis di tingkat atas berkas"),
                     );
+                    self.diag(match &s.kind {
+                        StmtKind::Class(_) => d.help(
+                            "this one uses variables of the function, or its name exists already: move it out and pass the values to `__init__`",
+                            "kelas ini memakai variabel fungsi, atau namanya sudah ada: pindahkan ke luar dan berikan nilainya ke `__init__`",
+                        ),
+                        _ => d,
+                    });
                 }
                 vec![]
             }

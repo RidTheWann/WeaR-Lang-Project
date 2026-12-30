@@ -584,6 +584,12 @@ struct __Tuple[T]:
 
 def tuple(xs): return __Tuple(list(xs))
 
+# `getattr(self, "on_" + event)`
+def __attr_of(methods, name: str):
+    if name not in methods:
+        raise AttributeError(f"the object has no attribute '{name}'")
+    return methods[name]
+
 # Values in the result of `dataclasses.asdict`
 def __data_value(x):
     if __has_method(x, "__is_data"):

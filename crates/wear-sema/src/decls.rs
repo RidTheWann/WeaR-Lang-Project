@@ -40,6 +40,7 @@ pub enum Bi {
     Exit,
     Panic,
     IsInstance,
+    HasAttr,
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
@@ -70,6 +71,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("exit", Bi::Exit),
     ("panic", Bi::Panic),
     ("isinstance", Bi::IsInstance),
+    (crate::reflect::HAS, Bi::HasAttr),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
 ];
