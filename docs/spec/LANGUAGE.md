@@ -145,7 +145,8 @@ from the call (`Stack[int]()` is needed only when nothing else tells). Bodies ar
   assign it is a compile-time error ("`x` may not have a value here").
 * `var x = v` (`let`) always creates a new variable that lives until the end of the block; it may shadow, also with
   another type. `const` likewise and cannot be assigned again.
-* The variables of a `for`, a comprehension, an `except ... as` and a `case` pattern live only in that block/expression.
+* The variables of a `for`, a comprehension, an `except ... as` and a `case` pattern live only in that block/expression. Every
+  round of a loop has its own: `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
 * Assigning a value of another type to a variable is an error, unless its inferred type can grow (2.1); suggest `var` to shadow.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
   creates a local unless the function says `global x`. `x += 1` on an undeclared global is an error with that
@@ -199,7 +200,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 
 Left to right, as in Python: operands, arguments, elements. In `place = value` the value comes first, then the parts of the place from
 left to right, then the assignment; with several targets the values come first, too. `place += value` reads the old value before
-it evaluates `value`. `print` makes the texts after all arguments have been evaluated (`print(xs, xs.pop())` shows the shorter list), an
+it evaluates `value`. `xs += ys` on lists, `|=` on dicts and `|= &= -= ^=` on sets change the object itself, so other names for it see the change.
+`print` makes the texts after all arguments have been evaluated (`print(xs, xs.pop())` shows the shorter list), an
 f-string and `+` one after the other.
 
 ### 4.2 Narrowing
@@ -283,7 +285,8 @@ enum Shape:
 * `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
-  reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` uses `a = a + b`.
+  reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
+  else `a = a + b`.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
 * Struct parameters are copies; assigning to a struct parameter's field changes the copy. Methods that modify `self` need an assignable receiver.
 * Enum variants are written `Shape.Circle(1.0)`, or `Circle(1.0)` when the name is not otherwise defined. Payload-free
@@ -345,7 +348,8 @@ isdigit isalpha isalnum isspace isupper islower title capitalize center ljust rj
 first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `sort` is stable.
 
 **dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V?` `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`.
-**set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update clear copy contains is_empty`, operators `| & - ^`.
+**set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
+symmetric_difference_update clear copy contains is_empty`, operators `| & - ^`.
 **numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`.
 
 Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python prints them (`1.0`, `0.1`, `1e+16`), `none`, containers as in Python with strings quoted by
