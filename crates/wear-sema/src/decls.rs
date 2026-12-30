@@ -165,6 +165,7 @@ impl FnDecl<'_> {
             // Python's name for `__div__`
             "__truediv__" => "__div__".into(),
             "__rtruediv__" => "__rdiv__".into(),
+            "__itruediv__" => "__idiv__".into(),
             n if self.marks.setter => setter_name(n).into(),
             _ => self.name().clone(),
         }
