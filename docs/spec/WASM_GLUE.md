@@ -106,10 +106,10 @@ Functions of `wear_rt.c` in `env`, all provided by the loader:
 
 * `wr_host_write(fd, p, n)`, `wr_host_is_terminal(fd)`, `wr_host_exit(code)`, `wr_host_time_now()`, `wr_host_time_mono()` (seconds),
   `wr_host_sleep(seconds)`, `wr_host_entropy()`, and the mathematical functions `wr_host_sin` ... `wr_host_pow`.
-* `wr_host_read_line()`, `wr_host_read_file(p, n)`, `wr_host_list_dir(p, n)` (names separated by NUL), `wr_host_arg(i)` and `wr_host_env(p, n)` return the length of a
+* `wr_host_read_line(keep)` (`keep`: with the line break), `wr_host_read_file(p, n)`, `wr_host_list_dir(p, n)` (names separated by NUL), `wr_host_arg(i)` and `wr_host_env(p, n)` return the length of a
   text in bytes, or -1 when there is none. The loader keeps the bytes until `wr_host_take(dst)` copies them to a buffer of that size.
-* `wr_host_arg_count()`; `wr_host_write_file(p, n, text, len, append)`, `wr_host_file_exists`, `wr_host_remove_file` and `wr_host_make_dir` (each `(p, n)`) return 0 or 1. In
-  browsers there are no files: these fail like a missing file.
+* `wr_host_arg_count()`; `wr_host_write_file(p, n, text, len, how)` (`how`: 0 new contents, 1 append, 2 the file must be new), `wr_host_file_exists`, `wr_host_remove_file` and `wr_host_make_dir` (each `(p, n)`) return 0 or 1. After
+  one of these or `wr_host_read_file` or `wr_host_list_dir` failed, `wr_host_file_error()` is the error number (of Linux). In browsers there are no files: these fail with 95 ("not supported").
 
 The runtime exports `wr_rt_flush()`. Standard output is buffered in wasm, so the loader calls it before every `extern js` function and after every call
 from JavaScript. Output goes to `options.write`, else to `globalThis.__wear_write(fd, text)`, else to the process or the browser console.

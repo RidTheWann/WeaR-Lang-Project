@@ -700,8 +700,14 @@ impl<'a> Checker<'a> {
             return self.coerce(r, BOOL, &Why::Value);
         }
         if let TyK::Nom(..) = ka {
-            let method = if equality { "__eq__" } else { "__lt__" };
-            if matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::Lt) && self.t.zonk(a.ty) != self.t.zonk(b.ty) {
+            let method = match op {
+                _ if equality => "__eq__",
+                CmpOp::Lt => "__lt__",
+                CmpOp::Le => "__le__",
+                CmpOp::Gt => "__gt__",
+                _ => "__ge__",
+            };
+            if self.t.zonk(a.ty) != self.t.zonk(b.ty) {
                 if let Some((f, owner)) = self.find_method(a.ty, method, Some(1)) {
                     let same = match &self.d.func(f).params()[0].ty {
                         Some(te) => {

@@ -1393,7 +1393,7 @@ fn input_and_files() {
     let line = main.local("line", maybe);
     let some = e(E::Unwrap { expr: bx(line.clone()), checked: false }, STR);
     let n = main.set("n", int(0));
-    let read = || call(F::ReadLine, vec![], maybe);
+    let read = || call(F::ReadLine, vec![boolean(false)], maybe);
     main.add(s(S::Loop {
         cond: boolean(true),
         body: vec![
@@ -1410,12 +1410,15 @@ fn input_and_files() {
     main.add(show(call(F::StrJoin, vec![text("|"), args], STR)));
     let dir = std::env::temp_dir().join(format!("wear-js-dir-{}", std::process::id()));
     let path = |n: &str| text(dir.join(n).to_str().unwrap());
-    let write = |t: &str, append| call(F::WriteFile, vec![path("a.txt"), text(t), boolean(append)], BOOL);
+    let write = |t: &str, how| call(F::WriteFile, vec![path("a.txt"), text(t), int(how)], BOOL);
     let list = |v: Expr| call(F::StrJoin, vec![text(","), e(E::Unwrap { expr: bx(v), checked: true }, names)], STR);
-    main.add(show(write("x", false)));
+    main.add(show(write("x", 0)));
+    main.add(show(call(F::FileError, vec![], INT)));
     main.add(show(call(F::MakeDir, vec![path("")], BOOL)));
-    main.add(show(write("one\u{e9}", false)));
-    main.add(show(write("\ntwo", true)));
+    main.add(show(write("one\u{e9}", 0)));
+    main.add(show(write("\ntwo", 1)));
+    main.add(show(write("three", 2)));
+    main.add(show(call(F::FileError, vec![], INT)));
     main.add(show(e(E::Unwrap { expr: bx(call(F::ReadFile, vec![path("a.txt")], maybe)), checked: true }, STR)));
     main.add(show(list(call(F::ListDir, vec![path("")], maybe_names))));
     main.add(show(call(F::RemoveFile, vec![path("a.txt")], BOOL)));
@@ -1427,7 +1430,7 @@ fn input_and_files() {
     let input = format!("one\r\n\n{long}\n\u{1f600}!\nlast");
     let ran = node_with(&p.finish(main).compile(false).code, &input);
     let _ = std::fs::remove_dir_all(&dir);
-    let want = "<one>\n<>\n<\u{1f600}!>\n<last>\n200009\ntrue\none|two \u{1f600}\nfalse\ntrue\ntrue\ntrue\none\u{e9}\ntwo\na.txt\ntrue\nfalse\ntrue\n";
+    let want = "<one>\n<>\n<\u{1f600}!>\n<last>\n200009\ntrue\none|two \u{1f600}\nfalse\n2\ntrue\ntrue\ntrue\nfalse\n17\none\u{e9}\ntwo\na.txt\ntrue\nfalse\ntrue\n";
     assert_eq!((ran.out.as_str(), ran.err.as_str(), ran.code), (want, "", 3));
 }
 

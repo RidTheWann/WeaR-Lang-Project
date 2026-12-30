@@ -1,0 +1,38 @@
+*.txt a.txt true true
+*.txt a.tx false false
+a?c abc true true
+[a-c]x bx true true
+[!a-c]x bx false false
+[!a-c]x dx true true
+*a*b* xxaxxbxx true true
+[ [ true true
+a[b a[b true true
+[]] ] true true
+[!]] x true true
+** a/b true true
+*  true true
+?  false false
+  true true
+[a-] - true true
+a*b*c abbbcbc true true
+*.TXT a.txt false false
+['a.py', 'c.py']
+gl/*.txt ['gl/a.txt', 'gl/b.txt'] ['gl/a.txt', 'gl/b.txt']
+gl/* ['gl/a.txt', 'gl/b.txt', 'gl/w', 'gl/x'] ['gl/a.txt', 'gl/b.txt', 'gl/w', 'gl/x']
+gl/**/*.txt ['gl/w/[k].txt', 'gl/x/c.txt'] ['gl/a.txt', 'gl/b.txt', 'gl/w/[k].txt', 'gl/x/c.txt', 'gl/x/y/d.txt']
+gl/** ['gl/a.txt', 'gl/b.txt', 'gl/w', 'gl/x'] ['gl/', 'gl/a.txt', 'gl/b.txt', 'gl/w', 'gl/w/[k].txt', 'gl/x', 'gl/x/c.txt', 'gl/x/y', 'gl/x/y/d.txt', 'gl/x/y/z', 'gl/x/y/z/e.py']
+gl/*/ ['gl/w/', 'gl/x/'] ['gl/w/', 'gl/x/']
+gl/.* ['gl/.h.txt', 'gl/.hid'] ['gl/.h.txt', 'gl/.hid']
+gl/x/c.txt ['gl/x/c.txt'] ['gl/x/c.txt']
+gl/nope [] []
+gl/x/*/../*.txt ['gl/x/y/../c.txt'] ['gl/x/y/../c.txt']
+gl/?/*.txt ['gl/w/[k].txt', 'gl/x/c.txt'] ['gl/w/[k].txt', 'gl/x/c.txt']
+gl/**/ ['gl/w/', 'gl/x/'] ['gl/', 'gl/w/', 'gl/x/', 'gl/x/y/', 'gl/x/y/z/']
+gl/**/y/* ['gl/x/y/d.txt', 'gl/x/y/z'] ['gl/x/y/d.txt', 'gl/x/y/z']
+gl/[ab].txt ['gl/a.txt', 'gl/b.txt'] ['gl/a.txt', 'gl/b.txt']
+gl/w/ ['gl/w/'] ['gl/w/']
+gl/*/c.txt ['gl/x/c.txt'] ['gl/x/c.txt']
+['a.txt', 'b.txt'] ['a.txt', 'b.txt', 'w', 'w/[k].txt', 'x', 'x/c.txt', 'x/y', 'x/y/d.txt', 'x/y/z', 'x/y/z/e.py'] ['.h.txt', '.hid', 'a.txt', 'b.txt', 'w', 'x']
+['gl/w/[k].txt'] a[*][[]b][?] true false
+2
+['a.txt', 'b.txt', 'w', 'w/[k].txt', 'x', 'x/c.txt', 'x/y', 'x/y/d.txt', 'x/y/z', 'x/y/z/e.py'] ['a.txt', 'b.txt', 'w/[k].txt', 'x/c.txt', 'x/y/d.txt'] ['a.txt', 'b.txt', 'w', 'x'] []

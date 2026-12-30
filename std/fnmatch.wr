@@ -1,0 +1,58 @@
+# Shell patterns: `*` is any text, `?` one character, `[abc]` and `[a-z]` one of these, `[!abc]` any other.
+
+from os.path import normcase
+
+# On Windows capital letters do not matter.
+def fnmatch(name, pat: str) -> bool: return fnmatchcase(normcase(name), normcase(pat))
+
+def fnmatchcase(name, pat: str) -> bool:
+    text = __path(name)
+    var i = 0
+    var k = 0
+    var star = -1
+    var mark = 0
+    while i < len(text):
+        if k < len(pat) and pat[k] == "*":
+            star = k
+            mark = i
+            k += 1
+            continue
+        size = _fits(text[i], pat, k) if k < len(pat) else 0
+        if size > 0:
+            i += 1
+            k += size
+        elif star >= 0:
+            k = star + 1
+            mark += 1
+            i = mark
+        else:
+            return false
+    while k < len(pat) and pat[k] == "*":
+        k += 1
+    return k == len(pat)
+
+# Length of the part of the pattern at `k` if it stands for `c`, else 0.
+def _fits(c: str, pat: str, k: int) -> int:
+    p = pat[k]
+    if p == "?":
+        return 1
+    if p == "[":
+        var end = k + 1
+        if pat[end:end + 1] == "!":
+            end += 1
+        end = pat.find("]", end + 1)
+        if end >= 0:
+            negated = pat[k + 1] == "!"
+            var i = k + 2 if negated else k + 1
+            var found = false
+            while i < end:
+                if i + 2 < end and pat[i + 1] == "-":
+                    found = found or pat[i] <= c and c <= pat[i + 2]
+                    i += 3
+                else:
+                    found = found or pat[i] == c
+                    i += 1
+            return end + 1 - k if found != negated else 0
+    return 1 if p == c else 0
+
+def filter(names, pat: str) -> list[str]: return [n for n in names if fnmatch(n, pat)]

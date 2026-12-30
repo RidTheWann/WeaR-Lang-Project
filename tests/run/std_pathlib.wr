@@ -1,0 +1,32 @@
+from pathlib import Path, PurePath
+import os
+
+for t in ["a/b/c.tar.gz", "/", "/a", "a", ".", "", "..", "../x", "a//b/./c/", "//a/b", "///a", ".bashrc", "a.", "x/.y.z", "a/..", "/a/b/", "..."]:
+    p = Path(t)
+    print(repr(p), str(p), repr(p.name), repr(p.stem), repr(p.suffix), p.suffixes, p.parent, p.parts, repr(p.root), p.is_absolute(), [str(q) for q in p.parents])
+p = Path("/usr") / "lib" / "x.py"
+print(p, "/etc" / Path("a"), Path("a") / "/b", Path("a", "b", "c"), Path("a").joinpath("b", "c"), Path("a") / Path("b"), Path(p) == p, PurePath("a/b") == PurePath("a//b"))
+print(p.with_name("y.txt"), p.with_suffix(".txt"), p.with_suffix(""), p.with_stem("zz"), Path("a").with_suffix(".x"))
+print(p.relative_to("/usr"), p.relative_to("/"), p.is_relative_to("/usr"), p.is_relative_to("/us"), Path("a/b").relative_to("a/b"), p.relative_to("/usr/share/x", walk_up=True))
+print(p.match("*.py"), p.match("lib/*"), p.match("/usr/*"), p.match("usr/*/x.py"), p.full_match("/usr/**/*.py"), p.full_match("**/x"), p.as_posix(), os.fspath(p))
+def bad(f):
+    try:
+        print(f())
+    except ValueError as e:
+        print("ValueError:", e)
+    except NotImplementedError as e:
+        print("NotImplementedError:", e)
+bad(lambda: Path("a").relative_to("b"))
+bad(lambda: Path("a").with_name("x/y"))
+bad(lambda: Path("a").with_name(""))
+bad(lambda: Path(".").with_name("x"))
+bad(lambda: Path("a").with_suffix("x"))
+bad(lambda: Path("a").with_suffix("."))
+bad(lambda: Path("/").with_suffix(".x"))
+bad(lambda: Path("a").relative_to("../b", walk_up=True))
+bad(lambda: Path("a").relative_to("/b", walk_up=True))
+bad(lambda: len(list(Path("a").glob(""))))
+bad(lambda: len(list(Path("a").glob("/x"))))
+print(sorted([Path("b"), Path("a/c"), Path("a"), Path("a-b"), Path("a/b")]), hash(Path("a/b")) == hash(Path("a//b")), Path("a") in {Path("a"): 1}, len({Path("x"), Path("./x")}))
+print(Path("/a b/ü%").as_uri(), Path("a") < Path("b"), Path("b") > Path("a"), Path("a") != Path("b"))
+print(p.parents[0], p.parents[1], len(p.parents), p.parts[1], p.parts[-1], p.parts[:2])

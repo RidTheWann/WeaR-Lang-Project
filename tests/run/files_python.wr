@@ -1,0 +1,90 @@
+import os
+
+with open("a.txt", "w") as f:
+    f.write("hai\n")
+    print(f.write("dünya\nakhir"), f.tell())
+with open("a.txt") as f:
+    print(repr(f.readline()), f.tell())
+    f.seek(0)
+    print(repr(f.read(6)), repr(f.read()))
+try:
+    open("missing.txt")
+except FileNotFoundError as e:
+    print(e, e.errno, e.filename, e.strerror)
+try:
+    open("a.txt", "x")
+except FileExistsError as e:
+    print(e)
+with open("a.txt", "r+") as f:
+    f.seek(0, 2)
+    f.write("+more")
+    f.seek(0)
+    f.write("HAI")
+print(open("a.txt").read())
+with open("u.txt", "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(["ä\n", "b\n"])
+    f.seek(0)
+    f.write("A\n")
+    print(f.tell(), f.name, f.mode, f.writable(), f.readable())
+with open("u.txt") as f:
+    print(repr(f.read(1)), f.readlines(), repr(f.read()), repr(f.readline()))
+    f.seek(3)
+    print(next(f, "end"), f.closed)
+print(f.closed)
+with open("u.txt", "a+") as f:
+    f.write("c\n")
+    f.seek(0)
+    print(f.read().split())
+with open("u.txt", "w+") as f:
+    f.write("0123456789")
+    f.seek(4)
+    f.truncate()
+    f.seek(0)
+    print(f.read(), f.read(3) == "")
+with open("lat.txt", "w", encoding="latin-1") as f:
+    f.write("caf\xe9")
+print(os.path.getsize("lat.txt"), open("lat.txt", encoding="latin-1").read())
+try:
+    open("lat.txt", encoding="utf-8").read()
+except UnicodeDecodeError as e:
+    print(e)
+except ValueError as e:
+    print("ValueError", e)
+print(repr(open("lat.txt", encoding="utf-8", errors="replace").read()), repr(open("lat.txt", errors="ignore").read()))
+try:
+    with open("lat.txt", "w", encoding="ascii") as f:
+        f.write("\xe9")
+except UnicodeEncodeError as e:
+    print(e)
+try:
+    open("a.txt", "q")
+except ValueError as e:
+    print(e)
+try:
+    open("a.txt").write("x")
+except OSError as e:
+    print(e)
+try:
+    f.read()
+except ValueError as e:
+    print(e)
+for path in ["a.txt/x", ".", "no/x"]:
+    try:
+        open(path, "w")
+    except NotADirectoryError as e:
+        print("NotADirectory", e)
+    except IsADirectoryError as e:
+        print("IsADirectory", e)
+    except OSError as e:
+        print(type(e).__name__, e.errno, e)
+try:
+    raise OSError(28, "No space left on device", "x")
+except FileNotFoundError as e:
+    print("found", e)
+except OSError as e:
+    print(e, e.errno, e.strerror, e.filename)
+print(OSError("only text"), isinstance(ConnectionError("x"), OSError))
+with open("a.txt") as f, open("b.txt", "w") as g:
+    for n, line in enumerate(f, 1):
+        g.write(f"{n}: {line}")
+print(open("b.txt").read())
