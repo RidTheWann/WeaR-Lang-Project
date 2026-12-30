@@ -141,6 +141,9 @@ impl ModuleLoader<'_> {
             }
         }
         self.stack.pop();
+        if !is_std && ["Any", "Callable"].iter().any(|t| self.map.file(file).text.contains(t)) {
+            decorate::drop_open(&mut ast.body);
+        }
         if !is_std && self.map.file(file).text.contains('@') {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
@@ -233,6 +236,8 @@ impl ModuleLoader<'_> {
                     format!("`{shown}` is only a folder; write `import {shown}.{part} as {part}`"),
                     format!("`{shown}` hanya folder; tulis `impor {shown}.{part} sebagai {part}`"),
                 );
+            } else if name == "enum" {
+                d = d.help("enums need no import: write `enum Color: Red, Green, Blue`", "enum tidak perlu diimpor: tulis `enum Warna: Merah, Hijau, Biru`");
             } else if let Some(best) = crate::scan::best_match(&name, std_module_names()) {
                 d = d.help(format!("did you mean `{best}`?"), format!("maksud Anda `{best}`?"));
             }

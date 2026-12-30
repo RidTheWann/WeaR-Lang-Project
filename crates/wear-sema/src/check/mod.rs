@@ -18,6 +18,7 @@ mod patterns;
 mod spread;
 mod stmts;
 mod typetest;
+mod unbound;
 
 pub use infer::{Op, Why};
 
@@ -263,6 +264,8 @@ pub enum LamSrc<'a> {
     Name(&'a ast::Expr),
     /// `obj.method` used as a value; the object is in the variable.
     Method(VarId, Name),
+    /// `Type.method` used as a value: the object is the first argument.
+    Unbound(Ty, Name),
 }
 
 pub enum LamState {

@@ -398,6 +398,49 @@ fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
     }
 }
 
+/// `x: Any` and `-> Callable` say nothing: like no annotation.
+pub fn drop_open(block: &mut Block) {
+    let own = |s: &Stmt| match &s.kind {
+        StmtKind::Class(c) => c.name.name.clone(),
+        StmtKind::Enum(e) => e.name.name.clone(),
+        StmtKind::TypeAlias { name, .. } => name.name.clone(),
+        _ => "".into(),
+    };
+    if !block.iter().any(|s| matches!(&*own(s), "Any" | "Callable")) {
+        drop_in(block);
+    }
+}
+
+fn drop_in(block: &mut Block) {
+    fn drop(ty: &mut Option<TypeExpr>) {
+        ty.take_if(|t| open_type(t));
+        // `*args: Any`, `list[Any]`, `dict[str, Any]`: the contents are found out as well.
+        if let Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) = ty {
+            let known = matches!(&*path[path.len() - 1].name, "list" | "dict" | "set" | "List" | "Dict" | "Set");
+            if known && args.iter().any(open_type) {
+                args.clear();
+            }
+        }
+    }
+    fn func(f: &mut Rc<FuncDef>) {
+        let f = Rc::make_mut(f);
+        f.params.iter_mut().for_each(|p| drop(&mut p.ty));
+        drop(&mut f.ret);
+        drop_in(&mut f.body);
+    }
+    for s in block {
+        match &mut s.kind {
+            StmtKind::Func(f) => func(f),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(func),
+            StmtKind::Enum(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
+            StmtKind::Extend(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
+            StmtKind::Decl { ty, value: Some(_), .. } => drop(ty),
+            _ => {}
+        }
+        blocks_mut(s, &mut drop_in);
+    }
+}
+
 /// Rewrites every expression of a block, outer ones first, functions inside it included.
 fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     for s in block {
@@ -948,7 +991,7 @@ impl Pass<'_> {
                     let (deco, p, count, own) = (d.path(), &p.name.name, ps.len(), types.len());
                     self.error(
                         d.span,
-                        format!("the function that `@{deco}` returns has not the same parameters as `{n}` ({count} instead of {own}), so `{p}` needs a type"),
+                        format!("the function that `@{deco}` returns does not have the same parameters as `{n}` ({count} instead of {own}), so `{p}` needs a type"),
                         format!("parameter fungsi yang dikembalikan `@{deco}` tidak sama dengan `{n}` ({count}, bukan {own}), jadi `{p}` memerlukan tipe"),
                         ("write it in the decorator, for example `def wrapper(x: int):`", "tulis di dekoratornya, misalnya `def wrapper(x: int):`"),
                     );
@@ -1063,7 +1106,7 @@ impl Pass<'_> {
                 let func = ident("f.0", at);
                 let mut found = false;
                 for s in returned(&mut copy.body) {
-                    if s.params.len() == 1 && !s.params[0].star && is_decorator(s) {
+                    if s.params.len() == 1 && !s.params[0].star && is_decorator(s, &def.params) {
                         found = true;
                         wrapper = specialise(s, &sig).or(wrapper);
                     }
@@ -1108,13 +1151,16 @@ impl Pass<'_> {
     }
 }
 
-/// `def deco(f): ...` returns a function, or `f` itself.
-fn is_decorator(f: &FuncDef) -> bool {
+/// `def deco(f): ...` returns a function, or `f` itself. `outer`: parameters of the function
+/// around it; what calls one of them is what a decorator returns.
+fn is_decorator(f: &FuncDef, outer: &[Param]) -> bool {
+    let is_outer = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if outer.iter().any(|p| p.name.name == *n));
     returns_function(&f.body)
         || f.body.iter().any(|s| match &s.kind {
             StmtKind::Return(Some(e)) => match &e.kind {
                 ExprKind::Name(n) => *n == f.params[0].name.name,
-                ExprKind::Lambda { .. } | ExprKind::Call { .. } => true,
+                ExprKind::Lambda { .. } => true,
+                ExprKind::Call { callee, .. } => !is_outer(callee),
                 _ => false,
             },
             _ => false,

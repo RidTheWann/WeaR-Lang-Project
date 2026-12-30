@@ -1,0 +1,73 @@
+# Attributes of the class and of its objects.
+class Dog:
+    count = 0
+    names: list[str] = []
+    LIMIT = 10
+    RATE: float = 1.5
+
+    def __init__(self, name: str):
+        self.name = name
+        self.id = Dog.count + self.LIMIT
+        Dog.count += 1
+        Dog.names.append(name)
+
+    @classmethod
+    def how_many(cls) -> int:
+        return cls.count
+
+    @classmethod
+    def reset(cls):
+        cls.count = 0
+
+    def show(self) -> str:
+        return f"{self.name} {self.id} of {self.count} {Dog.LIMIT * 2} {self.RATE}"
+
+
+a = Dog("a")
+b = Dog("b")
+print(Dog.count, a.count, a.show(), b.show(), Dog.names, Dog.how_many())
+Dog.reset()
+print(Dog.count, b.count, b.how_many())
+
+
+class Animal:
+    sound = "..."
+    legs = 4
+
+    def speak(self) -> str:
+        return f"{type(self).__name__}: {self.sound} on {self.legs}"
+
+
+class Cat(Animal):
+    sound = "Meow"
+
+
+class Bird(Animal):
+    sound = "Tweet"
+    legs = 2
+
+    def __init__(self, song: str):
+        self.song = song
+
+
+class Parrot(Bird):
+    legs = 1
+
+
+for x in [Animal(), Cat(), Bird("la"), Parrot("lo")]:
+    print(x.speak())
+print(Cat.sound, Animal.sound, Parrot.legs, Parrot.sound)
+
+
+class Config:
+    debug = False
+    level: int = 1
+
+    @staticmethod
+    def describe() -> str:
+        return f"{Config.debug} {Config.level}"
+
+
+Config.debug = True
+Config.level += 4
+print(Config.describe(), Config.debug)

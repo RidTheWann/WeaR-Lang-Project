@@ -174,7 +174,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn call_args(&mut self, span: Span, callee: &'a Expr, args: Vec<CallArg<'a>>, want: Option<Ty>) -> TExpr {
+    pub fn call_args(&mut self, span: Span, callee: &'a Expr, mut args: Vec<CallArg<'a>>, want: Option<Ty>) -> TExpr {
         match &callee.kind {
             ExprKind::Name(n) => match self.resolve(n) {
                 Res::Var(v) => {
@@ -235,6 +235,9 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if !optional {
+                    if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
+                        return x;
+                    }
                     if let Some(en) = self.static_entry(obj) {
                         if let Some(m) = en.module {
                             return match self.d.scopes[m.0 as usize].get(&name.name).cloned() {
@@ -463,7 +466,7 @@ impl<'a> Checker<'a> {
 
     // ------------------------------------------------------ plain functions
 
-    fn call_fns(
+    pub(super) fn call_fns(
         &mut self,
         fs: &[FnId],
         owner: Option<Ty>,
@@ -1181,7 +1184,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `Type.name(...)`: variants, static methods, `values()` of an enum.
-    fn type_call(&mut self, callee: &'a Expr, d: DeclId, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+    fn type_call(&mut self, callee: &'a Expr, d: DeclId, name: &'a Ident, mut args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.name.name == name.name) {
             let ty = self.open_type(d, want);
             return self.construct_variant(ty, v, args, span);
@@ -1200,6 +1203,18 @@ impl<'a> Checker<'a> {
                     }
                 }
                 return self.call_fn(f, Some(owner), None, &[], args, want, span);
+            }
+            // `Base.__init__(self, x)` is `super().__init__(x)`.
+            let on_self = matches!(args.first(), Some(CallArg { name: None, value: Av::E(e) }) if matches!(&e.kind, ExprKind::Name(n) if &**n == "self"));
+            let base = self.cxr().env.owner.and_then(|o| self.d.ty(o).base_decl);
+            if &*name.name == "__init__" && on_self && base == Some(d) {
+                return self.super_call(name, args.split_off(1), want, span);
+            }
+            if &*name.name != "__init__" {
+                let ty = self.open_type(d, None);
+                if let Some(x) = self.unbound_call(ty, name, &mut args, want, span) {
+                    return x;
+                }
             }
             self.check_only(&args);
             self.diag(
@@ -1320,7 +1335,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Calls the method itself, even if a subclass overrides it.
-    fn devirtualize(e: TExpr) -> TExpr {
+    pub(super) fn devirtualize(e: TExpr) -> TExpr {
         let kind = match e.kind {
             TK::CallMethod(i, args) => TK::Call(i, args),
             TK::Block(ss, v) => TK::Block(ss, Self::devirtualize(*v).boxed()),

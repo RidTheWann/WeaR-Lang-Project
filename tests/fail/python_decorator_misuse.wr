@@ -1,0 +1,26 @@
+import functools
+def deco(f):
+    def w(x):
+        return f(x)
+    return w
+@deco
+def a(x): return x            # error: `a` needs a type for `x`, because it is passed to the decorator `@deco`
+@nope                         # error: unknown decorator `@nope`
+def b(x: int) -> int: return x
+@staticmethod                 # error: `@staticmethod` belongs in front of a method
+def c(x: int) -> int: return x
+@property                     # error: `@property` belongs in front of a method
+def d(x: int) -> int: return x
+@functools.cached_property    # error: unknown decorator `@functools.cached_property`
+def e(x: int) -> int: return x
+@deco(1)                      # error: `deco` does not return a decorator, so it is written without arguments here
+def g(x: int) -> int: return x
+@deco                         # error: the function that `@deco` returns does not have the same parameters as `h` (1 instead of 2), so `x` needs a type
+def h(x: int, y: int) -> int: return x
+class A:
+    @deco
+    def m(self, x): return x  # error: `m` needs a type for `x`, because it is passed to the decorator `@deco`
+    @deco                     # error: `@deco` cannot be used for this method
+    def __init__(self): pass
+    @classmethod
+    def n(): pass             # error: the class method `n` needs `cls` as its first parameter

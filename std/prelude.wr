@@ -103,6 +103,8 @@ def __int_base(text: str, base: int) -> int:
         i += 1
     var ok = i < n
     var gap = true
+    # Counted downwards, because the smallest integer has no positive counterpart.
+    limit = 9223372036854775807 if not __is_js_host() else 9007199254740990
     var value = 0
     while i < n and ok:
         c = __str_ord(s[i])
@@ -116,7 +118,14 @@ def __int_base(text: str, base: int) -> int:
         digit = c - 48 if c >= 48 and c <= 57 else (c - 87 if c >= 97 and c <= 122 else 99)
         ok = digit < radix
         if ok:
-            value = value * radix + (-digit if negative else digit)
+            room = limit - digit
+            ok = -value <= room div radix + (1 if room % radix == radix - 1 else 0)
+        if ok:
+            value = value * radix - digit
+    if ok and not negative:
+        ok = value >= -limit
+        if ok:
+            value = -value
     if not ok:
         raise ParseError(f"invalid integer for base {base}: {repr(text)}")
     return value
@@ -2002,6 +2011,15 @@ extend dict[K, V]:
     def contains(self, k: K) -> bool: return __dict_has(self, k)
     def remove(self, k: K) -> bool: return __dict_remove(self, k)
     def is_empty(self) -> bool: return __dict_len(self) == 0
+
+def __dict_fromkeys(keys, value):
+    out = {}
+    for k in keys:
+        out[k] = value
+    return out
+def __dict_fromkeys(keys):
+    nothing: bool? = none
+    return __dict_fromkeys(keys, nothing)
 
 # ----------------------------------------------------------------------- set
 

@@ -669,6 +669,9 @@ impl<'a> Checker<'a> {
             if let Some(x) = self.init_field(obj, name, span) {
                 return x;
             }
+            if let Some(x) = self.unbound_value(obj, name, want, span) {
+                return x;
+            }
         }
         let o = self.value(obj, None);
         if optional {
@@ -743,6 +746,10 @@ impl<'a> Checker<'a> {
             let f = fs[0];
             if self.d.func(f).is_static {
                 return self.lambda(LamSrc::Name(e), want, e.span);
+            }
+            if !self.d.func(f).marks.getter && &*name.name != "__init__" {
+                let ty = self.open_type(d, None);
+                return self.lambda(LamSrc::Unbound(ty, name.name.clone()), want, e.span);
             }
             let n = &self.d.ty(d).name;
             let diag = Diag::error(
