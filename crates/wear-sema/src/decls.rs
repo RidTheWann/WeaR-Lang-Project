@@ -305,7 +305,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
     let json = module.and_then(|m| d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
     let sees = |s: &HashMap<Name, Entry>| s.values().any(|e| (e.module.is_some() && e.module == module) || e.ty == json);
     // These are for such values, too.
-    let shows = |m: &Parsed| !m.is_std && ["pprint"].iter().any(|n| imports_std(l, &m.ast.body, n));
+    let shows = |m: &Parsed| !m.is_std && ["pprint", "logging"].iter().any(|n| imports_std(l, &m.ast.body, n));
     d.json = d.scopes.iter().zip(&l.mods).map(|(s, m)| json.filter(|_| sees(s) || shows(m))).collect();
     let found = l.implied.get_or_init(|| crate::implied::find(&d, l));
     crate::implied::declare(&mut d, found);

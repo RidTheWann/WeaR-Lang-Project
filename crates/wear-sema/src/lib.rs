@@ -14,6 +14,7 @@ mod iterables;
 mod implied;
 mod inline;
 mod lower;
+mod logging;
 mod modules;
 mod scan;
 mod sites;
