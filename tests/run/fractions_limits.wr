@@ -1,0 +1,29 @@
+# A fraction that does not fit into 64-bit integers raises OverflowError, it is never silently wrong.
+from fractions import Fraction
+
+def show(f):
+    try:
+        print(f())
+    except OverflowError:
+        print("OverflowError")
+
+big = Fraction(9007199254740991)
+show(lambda: Fraction(1, 5) ** 300)
+show(lambda: big * big)
+show(lambda: big * 9007199254740991)
+show(lambda: big ** 2 - big)
+show(lambda: Fraction(1, 9007199254740991) + Fraction(1, 9007199254740989))
+show(lambda: Fraction("0.123456789012345678901234567890"))
+show(lambda: Fraction("1e30"))
+show(lambda: Fraction("1/99999999999999999999"))
+show(lambda: Fraction(1e300))
+show(lambda: Fraction(1e-300))
+show(lambda: round(Fraction(1, 3), 40))
+# Only the result has to fit, not what is needed on the way.
+show(lambda: Fraction(9007199254740991, 9007199254740989) - Fraction(9007199254740990, 9007199254740989))
+show(lambda: Fraction(9007199254740991, 7) / Fraction(9007199254740991, 5))
+show(lambda: Fraction(9007199254740991, 7) // Fraction(9007199254740989, 5))
+show(lambda: Fraction(9007199254740991, 2) % Fraction(3, 7))
+show(lambda: Fraction(9007199254740991, 9007199254740989) > Fraction(9007199254740990, 9007199254740988))
+show(lambda: Fraction(9007199254740991, 9007199254740989) == Fraction(9007199254740990, 9007199254740988))
+show(lambda: Fraction(1, 3) < 1e300 and Fraction(1, 3) > -1e300 and Fraction(1, 3) > 1e-300)

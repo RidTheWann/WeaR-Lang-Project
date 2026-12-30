@@ -25,6 +25,7 @@ const STD: &[(&str, &str)] = &[
     ("datetime", include_str!("../../../std/datetime.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
     ("enum", include_str!("../../../std/enum.wr")),
+    ("fractions", include_str!("../../../std/fractions.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
     ("heapq", include_str!("../../../std/heapq.wr")),
