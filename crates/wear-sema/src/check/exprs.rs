@@ -1086,6 +1086,21 @@ impl<'a> Checker<'a> {
         block(vec![let_], TExpr::new(TK::Cond(is_none(r).boxed(), none.boxed(), x.boxed()), ty, span))
     }
 
+    /// `self.head.next` as it is written, for messages.
+    fn place_text(&mut self, e: &TExpr) -> Option<String> {
+        match &e.kind {
+            TK::Var(v) => Some(self.cxr().vars[v.ix()].name.to_string()).filter(|n| !n.starts_with("__")),
+            TK::Global(g) => Some(self.d.globals[g.ix()].name.to_string()).filter(|n| !n.starts_with("__")),
+            TK::Field(o, i) => {
+                let inner = self.place_text(o)?;
+                let name = self.fields(o.ty).get(*i as usize)?.0.clone();
+                Some(format!("{inner}.{name}"))
+            }
+            TK::Unwrap(e, _) | TK::Upcast(e) | TK::Downcast(e) | TK::DowncastChecked(e) => self.place_text(e),
+            _ => None,
+        }
+    }
+
     /// The place `o.name`.
     pub fn field_of(&mut self, o: TExpr, name: &ast::Ident, span: Span, want: Option<Ty>) -> TExpr {
         let ty = self.concrete(o.ty);
@@ -1151,6 +1166,7 @@ impl<'a> Checker<'a> {
             }
             TyK::Optional(_) => {
                 let shown = self.show(ty);
+                let place = self.place_text(&o);
                 self.diag(
                     Diag::error(
                         name.span,
@@ -1158,8 +1174,20 @@ impl<'a> Checker<'a> {
                         format!("nilai ini mungkin kosong (`{shown}`), jadi `.{}` tidak bisa dipakai", name.name),
                     )
                     .help(
-                        format!("test it with `is not none` first, or write `?.{}`", name.name),
-                        format!("periksa dulu dengan `is not none`, atau tulis `?.{}`", name.name),
+                        match &place {
+                            Some(o) => format!(
+                                "test it first with `if {o} is not None:`, or write `{o}?.{n}` to get none then, or `{o}!.{n}` if it cannot be none here",
+                                n = name.name
+                            ),
+                            None => format!("store it in a variable and test it with `is not none` first, or write `?.{}`", name.name),
+                        },
+                        match &place {
+                            Some(o) => format!(
+                                "periksa dulu dengan `jika {o} bukan kosong:`, atau tulis `{o}?.{n}` agar hasilnya kosong, atau `{o}!.{n}` jika di sini tidak mungkin kosong",
+                                n = name.name
+                            ),
+                            None => format!("simpan di variabel lalu periksa dengan `is not none`, atau tulis `?.{}`", name.name),
+                        },
                     ),
                 );
                 return TExpr::error(span);
@@ -1219,6 +1247,12 @@ impl<'a> Checker<'a> {
                     )
                 };
             }
+        }
+        if let TyK::Func(..) = self.t.get(ty) {
+            d = d.help(
+                "a function value has no attributes: use a class with the attribute and a method `__call__`, or keep the value in a variable",
+                "nilai fungsi tidak punya atribut: pakai kelas dengan atribut itu dan metode `__call__`, atau simpan nilainya di variabel",
+            );
         }
         let d = self.convert_help(d, ty);
         let d = self.about_generator(d, ty);
@@ -1402,10 +1436,18 @@ impl<'a> Checker<'a> {
                             format!("isi dict berbeda tipe: `{a}` dan `{b}`"),
                         );
                         let d = match self.struct_for(kvs) {
-                            Some((fields, values)) => d.help(
-                                format!("describe it with `struct Item: {fields}` and create it with `Item({values})`; with `import json` at the top, dicts may mix types as in JSON"),
-                                format!("jelaskan dengan `struct Item: {fields}` lalu buat dengan `Item({values})`; dengan `impor json` di awal berkas, isi dict boleh campuran seperti JSON"),
-                            ),
+                            Some((fields, values)) => {
+                                let field = fields.split(':').next().unwrap_or_default();
+                                let begin = format!("describe it with `struct Item: {fields}`");
+                                // One of these for a list of such dicts is enough.
+                                if self.cxr().diags.iter().any(|d| d.help.as_ref().is_some_and(|h| h.en.starts_with(&begin))) {
+                                    return TExpr::error(span);
+                                }
+                                d.help(
+                                    format!("{begin}, create it with `Item({values})` and read `item.{field}`; with `import json` at the top, dicts may mix types as in JSON"),
+                                    format!("jelaskan dengan `struct Item: {fields}`, buat dengan `Item({values})` dan baca `item.{field}`; dengan `impor json` di awal berkas, isi dict boleh campuran seperti JSON"),
+                                )
+                            }
                             None => d.help(
                                 "all keys have one type and all values too; use a struct for different ones; with `import json` at the top, dicts may mix types as in JSON",
                                 "semua kunci satu tipe dan semua nilai satu tipe; pakai struct kalau berbeda; dengan `impor json` di awal berkas, isi dict boleh campuran seperti JSON",

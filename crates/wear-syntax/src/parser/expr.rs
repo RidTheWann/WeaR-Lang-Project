@@ -25,6 +25,8 @@ enum Infix {
     And,
     Cmp(CmpOp),
     Bin(BinOp),
+    /// `a @ b` is `a.__matmul__(b)`.
+    MatMul,
 }
 
 /// True if an operand can start with this token.
@@ -238,6 +240,7 @@ impl Parser<'_> {
                 Op::Slash => bin(level::MUL, BinOp::Div),
                 Op::SlashSlash => bin(level::MUL, BinOp::FloorDiv),
                 Op::Percent => bin(level::MUL, BinOp::Mod),
+                Op::At if !t.first => Some((level::MUL, Infix::MatMul, 1)),
                 Op::Bang if self.ahead(1).kw() == Some(Kw::In) => cmp(CmpOp::NotIn, 2),
                 _ => None,
             },
@@ -356,6 +359,11 @@ impl Parser<'_> {
                 Infix::Or => ExprKind::Or(l, r),
                 Infix::And => ExprKind::And(l, r),
                 Infix::Bin(b) => ExprKind::Binary(b, l, r),
+                Infix::MatMul => {
+                    let name = Ident { name: "__matmul__".into(), span: self.span_of(at) };
+                    let callee = Expr { span: l.span, kind: ExprKind::Attr { obj: l, name, optional: false } };
+                    ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value: *r }] }
+                }
                 Infix::Cmp(_) => return Err(Reported), // handled above
             };
             lhs = Expr { kind, span: self.span_from(start) };
@@ -528,8 +536,8 @@ impl Parser<'_> {
             if self.at(Op::StarStar) {
                 self.error(self.span(), "arguments cannot be unpacked from a dict", "argumen tidak bisa dibongkar dari dict");
                 self.help(
-                    "the names of all arguments are fixed when the program is compiled; write `name=d[\"name\"]`",
-                    "nama semua argumen sudah tetap saat program dikompilasi; tulis `nama=d[\"nama\"]`",
+                    "the names of all arguments are fixed when the program is compiled: write them out, for example `f(name=d[\"name\"], age=d[\"age\"])`",
+                    "nama semua argumen sudah tetap saat program dikompilasi: tulis satu per satu, misalnya `f(nama=d[\"nama\"], umur=d[\"umur\"])`",
                 );
                 return Err(Reported);
             }
