@@ -358,6 +358,10 @@ impl<'a> Checker<'a> {
                     _ => d.help(format!("only a `{t}?` can be none"), format!("hanya `{t}?` yang boleh kosong")),
                 }
             }
+            (TyK::Nom(..), TyK::Int(_) | TyK::Float(_)) => {
+                d.help = None;
+                self.convert_help(d, from)
+            }
             _ => d,
         };
         self.diag(d);
@@ -482,7 +486,56 @@ impl<'a> Checker<'a> {
         self.try_coerce_known(e, to)
     }
 
+    /// The type of a list or dict literal's elements when they have nothing else in common.
+    pub fn mixed_type(&mut self) -> Option<Ty> {
+        let module = self.cxr().env.module;
+        let json = self.d.json.get(module.0 as usize).copied().flatten()?;
+        Some(self.t.mk(TyK::Nom(json, Rc::from([]))))
+    }
+
+    /// `Json` does not turn into a plain type on its own.
+    pub fn convert_help(&mut self, d: Diag, from: Ty) -> Diag {
+        if d.help.is_some() || self.from_hook(from).is_none() || self.find_method(from, "__float__", None).is_none() {
+            return d;
+        }
+        d.help("convert it with `int(...)`, `float(...)` or `str(...)`", "ubah dengan `int(...)`, `float(...)`, atau `str(...)`")
+    }
+
+    /// The static method `__from__` of a type, which makes it accept values of other types.
+    pub fn from_hook(&mut self, to: Ty) -> Option<(FnId, Ty)> {
+        let TyK::Nom(d, _) = self.t.get(to) else { return None };
+        let f = *self.d.ty(d).methods.get("__from__")?.first()?;
+        self.d.func(f).is_static.then_some((f, to))
+    }
+
     fn try_coerce_known(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
+        let e = match self.try_coerce_plain(e, to) {
+            Err(e) if !matches!(e.kind, TK::Error) => e,
+            done => return done,
+        };
+        let Some((f, owner)) = self.from_hook(to) else { return Err(e) };
+        let span = e.span;
+        let e = match self.t.get(e.ty) {
+            // `none` alone has no type yet.
+            TyK::NoneT => TExpr::new(TK::None, self.t.optional(INT), span),
+            TyK::Nom(..) if self.t.zonk(e.ty) == self.t.zonk(to) => return Err(e),
+            // A tuple may mix types, generic code cannot walk through it: it becomes a list.
+            TyK::Tuple(ts) if self.d.func(f).params().first().is_some_and(|p| p.ty.is_none()) => {
+                let (st, r) = self.temp("t", e);
+                let mut items = vec![];
+                for (i, t) in ts.iter().enumerate() {
+                    let x = TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), *t, span);
+                    items.push(self.coerce(x, to, &Why::Element));
+                }
+                let ty = self.t.list(to);
+                TExpr::new(TK::Block(vec![st], TExpr::new(TK::ListLit(items), ty, span).boxed()), ty, span)
+            }
+            _ => e,
+        };
+        Ok(self.call_static(f, owner, vec![e], span))
+    }
+
+    fn try_coerce_plain(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
         let span = e.span;
         let sto = self.t.shallow(to);
         let sfrom = self.t.shallow(e.ty);
@@ -615,6 +668,18 @@ impl<'a> Checker<'a> {
 
     /// Common type of two values that meet in a list literal, a conditional expression, ...
     pub fn join_types(&mut self, a: Ty, b: Ty) -> Option<Ty> {
+        let mark = self.t.mark();
+        if let Some(t) = self.join_plain(a, b) {
+            return Some(t);
+        }
+        if self.from_hook(a).is_none() && self.from_hook(b).is_none() {
+            return None;
+        }
+        self.t.rollback(mark);
+        Some(if self.from_hook(a).is_some() { a } else { b })
+    }
+
+    fn join_plain(&mut self, a: Ty, b: Ty) -> Option<Ty> {
         let (sa, sb) = (self.t.shallow(a), self.t.shallow(b));
         if sa == sb {
             return Some(a);

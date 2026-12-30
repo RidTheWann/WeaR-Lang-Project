@@ -1,0 +1,2 @@
+print({"name": "Budi", "age": 20})  # error: entries must have one type: `str` and `int` do not go together
+print([1, "two"])  # error: elements must have one type: `int` and `str` do not go together

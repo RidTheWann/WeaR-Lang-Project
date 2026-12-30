@@ -1,0 +1,56 @@
+import json
+from json import Json
+
+data: Json = {"name": "Budi", "age": 20, "score": 8.5, "ok": True, "tags": ["a", "b"], "sub": {"x": None}, "mix": [1, "dua", 3.5, [True]]}
+print(data)
+print(data["name"], data["age"], data["mix"][1])
+print(json.dumps({"a": 1, "b": "x"}))
+print(json.dumps({"a": 1, "b": "x"}, indent=2))
+print(json.dumps([1, "x", None]))
+print(json.dumps("te\"ks"), json.dumps(None), json.dumps(3), json.dumps(True))
+for t in data["tags"]:
+    print("tag", t)
+for k in data:
+    print(k, end=" ")
+print()
+for k, v in data.items():
+    print(k, "=", v)
+total = 0.0
+for item in json.loads('[{"price": 1.5, "qty": 2}, {"price": 3, "qty": 1}]'):
+    total += float(item["price"]) * int(item["qty"])
+print(total)
+if data["name"] == "Budi" and data["age"] >= 18 and data["age"] == 20.0:
+    print("adult")
+if "a" in data["tags"] and "name" in data and "nope" not in data:
+    print("in")
+data["age"] = 21
+data["new"] = [1, 2]
+data["tags"].append("c")
+data["tags"][0] = "z"
+print(json.dumps(data))
+print(data.get("zzz") is None, data.get("zzz", 5), data.get("name", "?"))
+if not data["sub"]["x"]:
+    print("null is false")
+m: Json = 5
+n: Json? = None
+print(m, n is None)
+rows: Json = [{"id": i, "nama": f"n{i}"} for i in range(3)]
+print(rows)
+opt: int? = None
+print(json.dumps({"o": opt, "t": (1, "x"), "s": {3}}))
+class P:
+    def __init__(self, x: int):
+        self.x = x
+    def to_json(self) -> Json:
+        return {"x": self.x, "kind": "p"}
+print(json.dumps([P(1), P(2)]), json.dumps({"p": P(3), "n": 1}))
+print(sorted(json.loads("[3,1,2]")), len(data), len(data["name"]), str(data["name"]).upper())
+for bad in [lambda: data["zz"], lambda: data["name"]["x"], lambda: data["tags"][7], lambda: data["age"][0]]:
+    try: print(bad())
+    except KeyError as e: print("KeyError:", e)
+    except ValueError as e: print("ValueError:", e)
+try: print(int(data["name"]))
+except ParseError as e: print(e)
+try: print(float(data["tags"]))
+except ValueError as e: print(e)
+print(Json.Int(1) == 1.0, json.loads("[1, 2]") == [1, 2.0], data["name"] != "Budi", json.loads("2") < 10, int(json.loads("2.9")), float(json.loads("\"1.5\"")))

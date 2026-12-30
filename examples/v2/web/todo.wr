@@ -15,16 +15,13 @@ def load():
     saved = web.load("tasks")
     if saved is none: return
     try:
-        for item in json.parse(saved).as_list():
-            tasks.append(Task(item["title"].as_str(), item["done"].as_bool()))
+        for item in json.loads(saved):
+            tasks.append(Task(str(item["title"]), bool(item["done"])))
     except Error as e:
         web.log(f"ignoring damaged data: {e.message}")
 
 def save():
-    var parts: list[str] = []
-    for t in tasks:
-        parts.append(f'{{"title": {json.quote(t.title)}, "done": {t.done}}}')
-    web.save("tasks", "[" + ", ".join(parts) + "]")
+    web.save("tasks", json.dumps([{"title": t.title, "done": t.done} for t in tasks]))
 
 web.set_title("Tasks")
 page = web.create("main").style("max-width", "32rem").style("margin", "3rem auto").style("font", "1rem system-ui, sans-serif").style("padding", "0 1rem")

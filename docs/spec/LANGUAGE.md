@@ -254,6 +254,8 @@ enum Shape:
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
   __iter__ __next__ __call__ __bool__ __neg__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` uses `a = a + b`.
+* `int(x)` and `float(x)` call `__int__` and `__float__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
+  expected: they are converted with it.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
 * Struct parameters are copies; assigning to a struct parameter's field changes the copy. Methods that modify `self` need an assignable receiver.
 * Enum variants are written `Shape.Circle(1.0)`, or `Circle(1.0)` when the name is not otherwise defined. Payload-free
@@ -312,6 +314,23 @@ implementation for is a compile error at the call.
 | `http` | a small HTTP server (native, js) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
 | `web` | elements, events, timers, `fetch`, `localStorage` (js, web) |
+
+### 8.3 JSON
+
+`json.loads(text)` gives a `Json`: `j["name"]`, `j[0]`, `j.get(name, default)`, `for x in j`, `x in j`, `len(j)`, assignment to a field, comparison with
+plain values. Arithmetic needs a plain type: `int(j["age"]) + 1`, also `float(...)`, `str(...)`, `bool(...)`; `as_int()`, `as_str()`, `as_list()` ... check the
+kind strictly. A missing name raises KeyError, the wrong kind ValueError.
+
+Where a `Json` is expected every value is accepted: numbers, bool, str, none, lists, tuples, sets, dicts, and objects with `to_json(self) -> Json`.
+
+```
+import json
+person = {"name": "Budi", "age": 20, "tags": ["a", "b"]}     # dict[str, Json]
+print(json.dumps(person))
+```
+
+In a module that imports `json` (or `Json` from it), the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
+is an error.
 
 ## 9. Built-in functions and methods
 

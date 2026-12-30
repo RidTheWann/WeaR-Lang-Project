@@ -1,0 +1,11 @@
+{'name': 'Budi', 'age': 20, 'langs': ['id', 'en'], 'address': {'city': 'Bandung', 'zip': 40111}}
+Budi Bandung id
+{"name":"Budi","age":20,"langs":["id","en"],"address":{"city":"Bandung","zip":40111}}
+[{"id":0,"nama":"n0"},{"id":1,"nama":"n1"},{"id":2,"nama":"n2"},{"id":9,"nama":"x"}]
+[1, 'dua', 3.5, none] 4
+Ana 3
+Bo 1.5
+? none
+[{'name': 'Bo', 'score': 1}, {'name': 'Ana', 'score': 3}]
+4 3.0
+{'name': 'Budi', 'age': 21, 'langs': ['id', 'en']} true

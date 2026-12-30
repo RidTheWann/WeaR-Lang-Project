@@ -29,6 +29,7 @@ for bad in ["", "{", "[1,]", "{\"a\" 1}", "[1 2]", "tru", "01", "\"abc", "[1]x",
 for path in ["version", "nope"]:
     try: print(j[path].as_str())
     except ValueError as e: print(e)
+    except KeyError as e: print(e)
 try: print(j["tags"][9])
 except ValueError as e: print(e)
 deep = "[" * 100000

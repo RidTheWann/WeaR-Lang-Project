@@ -243,16 +243,18 @@ Program yang dijalankan dengan `wear run --debug` melaporkan objek yang bocor.
 ```wear
 import math
 import random
-from json import parse
+import json
 
 random.seed(1)
 cetak math.sqrt(16), round(math.pi, 3)
-data = parse('{"nama": "Oyen", "umur": 3}')
-cetak data["nama"].as_str(), data["umur"].as_int() + 1
+data = json.loads('{"nama": "Oyen", "umur": 3}')
+cetak data["nama"], int(data["umur"]) + 1
+cetak json.dumps({"nama": "Belang", "umur": 2, "warna": ["putih", "hitam"]})
 ```
 ```hasil
 4.0 3.142
 Oyen 4
+{"nama":"Belang","umur":2,"warna":["putih","hitam"]}
 ```
 
 Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, lalu dipakai sebagai `alat.fungsi_ku()`.
