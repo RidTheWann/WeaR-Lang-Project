@@ -193,7 +193,7 @@ impl<'a> Checker<'a> {
                 // Where a list is expected, it is built at once.
                 match want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None })) {
                     Some(t) => self.list_comp(elt, clauses, Some(t), span),
-                    None => self.gen_exp(elt, clauses, span),
+                    None => self.gen_exp(elt, clauses, want, span),
                 }
             }
             ExprKind::Unary(op, a) => self.unary(*op, a, want, span),

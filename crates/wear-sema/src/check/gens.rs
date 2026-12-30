@@ -193,7 +193,23 @@ impl<'a> Checker<'a> {
             self.expr(e, None);
             return vec![];
         };
-        let Some(IterSrc { mut setup, src, .. }) = self.iter_expr(e) else { return vec![] };
+        // `yield from [1, none]` in a generator of `int?`.
+        let simple = [INT, STR, BOOL].map(|t| self.t.get(t)).contains(&self.t.get(elem));
+        let plain = simple || self.t.open_var(elem).is_some() || self.t.open_lit(elem);
+        let hint = match e.kind {
+            _ if plain => None,
+            ExprKind::List(_) | ExprKind::ListComp { .. } | ExprKind::Binary(..) => Some(self.t.list(elem)),
+            ExprKind::GenExp { .. } => Some(self.iter_type(elem)),
+            _ => None,
+        };
+        let src = match hint {
+            Some(t) => {
+                let x = self.value(e, Some(t));
+                self.iter_value(x)
+            }
+            None => self.iter_expr(e),
+        };
+        let Some(IterSrc { mut setup, src, .. }) = src else { return vec![] };
         let (Src::Range { elem: x, .. } | Src::Walk { elem: x, .. }) = &src;
         let body = self.yield_value(TExpr { span: e.span, ..x.clone() }, elem, name, span);
         setup.push(match src {
@@ -273,7 +289,7 @@ impl<'a> Checker<'a> {
 
     /// `(elt for x in xs ...)`: an anonymous generator that is called at once. The first source is
     /// evaluated here, everything else when the elements are asked for.
-    pub fn gen_exp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], span: Span) -> TExpr {
+    pub fn gen_exp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
         let Some(CompClause::For { iter, .. }) = clauses.first() else { return TExpr::error(span) };
         let Some(i) = self.iter_expr(iter) else { return TExpr::error(span) };
         let IterSrc { setup, src, .. } = self.to_walk(i, iter.span);
@@ -296,10 +312,9 @@ impl<'a> Checker<'a> {
         }
         let params = args.iter().map(|a| a.ty).collect();
         let head = Rc::new(GenHead { setup: inside, cond, elem, step, vars });
-        let ret = {
-            let v = self.t.fresh();
-            self.iter_type(v)
-        };
+        let elem = want.and_then(|w| self.iter_elem(w)).filter(|t| self.t.open_var(*t).is_none());
+        let elem = elem.unwrap_or_else(|| self.t.fresh());
+        let ret = self.iter_type(elem);
         let first = self.lambdas.len() as u32;
         let f = self.closure(LamSrc::Gen { elt, clauses, head }, params, ret, span);
         for v in own {
