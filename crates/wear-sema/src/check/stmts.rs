@@ -551,6 +551,13 @@ impl<'a> Checker<'a> {
             );
             return Dest::Bad;
         }
+        // `object(self).x = 1`, see `decorate::set_attributes`
+        let (obj, thawed) = match &obj.kind {
+            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "object") && args.len() == 1 => {
+                (&args[0].value, true)
+            }
+            _ => (obj, false),
+        };
         if let Some(en) = self.static_entry(obj) {
             if let Some(m) = en.module {
                 return match self.d.scopes[m.0 as usize].get(&name.name).and_then(|e| e.var) {
@@ -636,7 +643,7 @@ impl<'a> Checker<'a> {
             return Dest::Bad;
         }
         if let TyK::Nom(d, _) = self.kind(o.ty) {
-            if self.d.ty(d).frozen && self.field(o.ty, &name.name).is_some() {
+            if self.d.ty(d).frozen && !thawed && self.field(o.ty, &name.name).is_some() {
                 let shown = self.show(o.ty);
                 self.diag(
                     Diag::error(

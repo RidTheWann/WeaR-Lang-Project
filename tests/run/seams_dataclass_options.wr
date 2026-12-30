@@ -74,3 +74,16 @@ class Path:
     def parent(self) -> "Path": return Path(self.parts[:-1])
 home = Path(("home", "ann"))
 print(home / "docs" / "a.txt", (home / "x").parent == home, home, {home: 1}[Path(("home", "ann"))], repr(home.parent.parent))
+
+numbers = iter(range(1, 100))
+@dataclass(frozen=True)
+class Range:
+    lo: int
+    hi: int
+    id: int = field(default_factory=lambda: next(numbers), compare=False)
+    def __post_init__(self):
+        if self.lo > self.hi:
+            lo, hi = self.hi, self.lo
+            object.__setattr__(self, "lo", lo)
+            super().__setattr__("hi", hi)
+print(Range(5, 2), Range(1, 2), Range(3, 3, id=0), len({Range(1, 2), Range(2, 1)}))

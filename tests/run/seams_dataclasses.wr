@@ -74,3 +74,12 @@ versions = [Version.parse(t) for t in ["1.10", "1.9.3", "1.9"]]
 print([str(v) for v in sorted(versions)], versions[0] >= versions[1], max(versions) == Version((1, 10)))
 def names(xs: Iterable[Animal]) -> list[str]: return [x.name for x in xs]
 print(names([Animal("cat"), b, c]), [type(x).__name__ for x in [Animal("cat"), b]])
+
+class Stack[T]:
+    def __init__(self, *items: T): self.items = list(items)
+    def __repr__(self): return f"{type(self).__name__}{self.items}"
+class Named[T](Stack[T]): pass
+def kinds(*xs: Optional[Stack[int]]) -> str:
+    return " ".join(type(x).__name__ for x in xs)
+print(Stack(1, 2), Named("a"), kinds(Stack(1), None, Named(2)))
+print(type(page).__name__, type((1, 2)).__name__, type(versions).__name__, type(b.price).__name__, type(None).__name__)

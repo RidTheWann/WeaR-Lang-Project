@@ -161,6 +161,9 @@ impl ModuleLoader<'_> {
         if !is_std {
             decorate::class_bodies(&mut ast.body);
         }
+        if has(&["__setattr__"]) {
+            decorate::set_attributes(&mut ast.body);
+        }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);

@@ -554,8 +554,8 @@ def to_json(value) -> Json:
         return parts
     elif __has_method(value, "__plain__"):
         return to_json(value.__plain__())
-    elif __has_method(value, "__named__") or __has_method(value, "__is_data"):
-        raise TypeError("Object of type " + type(value) + " is not JSON serializable")
+    elif __has_method(value, "__named__") or __is_object(value) and not __has_method(value, "__int__"):
+        raise TypeError("Object of type " + type(value).__name__ + " is not JSON serializable")
     else:
         return Json.Int(int(value))
 

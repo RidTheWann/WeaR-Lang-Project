@@ -63,14 +63,17 @@ extend list[T]:
   positional arguments fold over the two-argument version.
 * **Static type tests** (also available to user code in generic functions): `x is int`, `x is str`, `x is list`, `x is dict`, `x is float`, ... on a value whose static type is
   not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
-  `__has_method(x, "name")` is a compile-time bool.
-* Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`.
+  `__has_method(x, "name")` and `__is_object(x)` (a class or struct) are compile-time bools.
+* Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`,
+  `a.union(...)` with other things than one set is `__union_all(a, [...])` (also `__intersection_all`, `__difference_all`, `__update_all`), `type(x).__name__` of a generic class is `__short_name(...)`.
+* `struct __Tuple[T]` is `tuple[T, ...]`, `struct frozenset[T]` holds a set. Both have `__from__`, so that fixed tuples and sets fit where they are expected.
 * Overloads are chosen by the number of arguments, functions and methods alike; those that lack a parameter named in the call are left out. An overload with `*args` comes last: it takes what no other one fits.
 * Names that mean something only in a decorator, base class or annotation (`dataclass`, `ABC`, `cache`, `ClassVar`, ...) are not declared anywhere: `decorate.rs` knows them
   (`PYTHON_NAMES`), and importing them from a library module gives no error. `std/abc.wr`, `std/dataclasses.wr` and `std/enum.wr` exist only for the import.
 * `with`: the parser writes it as a `try` that calls the methods `__enter` and `__exit` of the opened value; sema replaces them by `__enter__`/`__exit__` or by nothing and
   `close` (`stmts.rs`, `calls.rs::with_method`). `__error_kind`, `__maybe_error` and `__no_trace` make the arguments of `__exit__`; `@contextmanager` uses `__Thrown` and `__Context`.
 * `enums.rs` turns `class Color(Enum)` into an `enum` with the static methods `__of__` (`Color(1)`) and `__named__` (`Color["RED"]`); `__plain__` marks enums that stand for their value.
+  `class Perm(Flag)` becomes a frozen struct over `__Flag`. A type with the methods `__is_none__` and `__is_kind__(name)` (`Json`) answers `x is None`, `isinstance(x, dict)` and `case str(s)` when the program runs.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
 * In programs that create a `File`, sema calls `__close_files()` before every `__exit(code)`.
 * Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.

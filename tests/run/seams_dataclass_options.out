@@ -6,3 +6,4 @@ false true 2 Token(text='x')
 one true
 [('double', 20, ['none']), ('inc', 11, ['i', 'plus'])]
 /home/ann/docs/a.txt true /home/ann 1 Path(parts=())
+Range(lo=2, hi=5, id=1) Range(lo=1, hi=2, id=2) Range(lo=3, hi=3, id=0) 1

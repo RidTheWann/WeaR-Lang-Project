@@ -763,6 +763,9 @@ def __tuple_value(x):
     else:
         return x
 
+# `Stack` of `Stack[int]`
+def __short_name(name: str) -> str: return name.partition("[")[0]
+
 # -------------------------------------------------------------------- with
 
 # The arguments of `__exit__`: class, error and traceback, all none if the block ended normally.

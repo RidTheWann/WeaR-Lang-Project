@@ -1828,6 +1828,12 @@ impl<'a> Checker<'a> {
                 let ty = self.concrete(x.ty);
                 Some(self.find_method(ty, m, None).is_some())
             }
+            // An object of a class or a struct.
+            ("__is_object", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.ty(d).kind != TypeKind::Enum))
+            }
             _ => None,
         }
     }
