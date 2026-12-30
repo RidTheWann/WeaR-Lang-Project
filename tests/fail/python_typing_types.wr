@@ -1,7 +1,3 @@
 from typing import Union, Any, Callable, TypedDict  # error: module `typing` has no `TypedDict`
-def a(x: Union[int, str]): return x
-def d(x: object): return x
 def e(x: "Foo"): return x            # error: unknown type `Foo`
-class F:
-    x: Any                           # error: unknown type `Any`
-    f: Callable                      # error: unknown type `Callable`
+xs: list[Union[int, str]] = [1, "a"] # error: elements must have one type

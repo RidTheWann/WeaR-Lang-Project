@@ -1,0 +1,86 @@
+# Programs with unions of classes, `Any`, `getattr` and other everyday Python.
+from dataclasses import dataclass
+from typing import Union, Any, Optional, NamedTuple, Sequence, Mapping
+from collections import namedtuple
+
+@dataclass
+class Num:
+    value: float
+@dataclass
+class Add:
+    left: "Expr"
+    right: "Expr"
+@dataclass
+class Mul:
+    left: "Expr"
+    right: "Expr"
+Expr = Union[Num, Add, Mul]
+
+def ev(e: Expr) -> float:
+    if isinstance(e, Num): return e.value
+    if isinstance(e, Add): return ev(e.left) + ev(e.right)
+    return ev(e.left) * ev(e.right)
+
+def show(e: Expr) -> str:
+    match e:
+        case Num(v): return f"{v:g}"
+        case Add(l, r): return f"({show(l)} + {show(r)})"
+        case Mul(left=l, right=r): return f"{show(l)} * {show(r)}"
+
+t = Mul(Add(Num(1.5), Num(2.5)), Num(3.5))
+print(ev(t), show(t))
+
+class Duck:
+    def speak(self) -> str: return "Quack"
+class Robot:
+    def speak(self) -> str: return "Beep"
+for x in [Duck(), Robot(), Duck()]:
+    print(x.speak(), end=" ")
+print()
+zoo: list[Duck | Robot] = [Robot()]
+zoo.append(Duck())
+print([z.speak() for z in zoo], len(zoo))
+
+@dataclass
+class Box:
+    item: Any
+    note: Any = None
+    tags: Optional[list[Any]] = None
+b = Box([1, 2])
+print(b.item, b.note is None)
+
+Point = namedtuple("Point", ["x", "y"])
+p = Point(3, 4)
+print(p, p.x + p[1], len(p), p._replace(x=5), Point._fields, tuple(p), p == (3, 4))
+class Emp(NamedTuple):
+    name: str
+    age: int = 3
+e = Emp("a")
+print(e, len(e), e[0], e[1:], *e, (0, *e))
+def first(xs: Sequence[int], m: Mapping[str, int]) -> Optional[int]:
+    return xs[0] + m["a"] if xs else None
+print(first([1, 2], {"a": 1}), first((5, 6), {"a": 1}))
+for i in range(3):
+    last = i
+print(i, last)
+def outer():
+    class Inner:
+        def __init__(self, v): self.v = v
+    return Inner(4).v
+print(outer())
+def counter():
+    counter.count += 1
+    return counter.count
+counter.count = 0
+counter(); print(counter())
+class V:
+    def visit(self, node):
+        return getattr(self, "visit_" + type(node).__name__, self.generic)(node)
+    def visit_Num(self, node): return f"num {node.value}"
+    def generic(self, node): return "generic"
+print(V().visit(Num(2.5)), V().visit(t))
+import re
+print(re.findall(r"(\w)=(\d)", "a=1 b=2"))
+def star(*args):
+    return args, len(args)
+print(star(1, 2), dict(a=1, b=2))

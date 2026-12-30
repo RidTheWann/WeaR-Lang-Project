@@ -1,5 +1,8 @@
-class A:
-    x: int | str                      # error: unknown type `Union`
-def f() -> list[int | none]: return []
-def g(x: int | none | str): return x  # takes every type
-print(g(1), g("a"))
+class A: pass
+class B[T]:
+    def __init__(self, x: T): self.x = x
+def f(x: A | B): return x             # takes every type
+f(A())
+f(B(1))
+def g(x: int | str): return x - 1     # error: `-` does not work between `str` and `int`
+g("a")

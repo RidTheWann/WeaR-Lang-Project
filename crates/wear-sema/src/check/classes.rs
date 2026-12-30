@@ -24,7 +24,10 @@ impl<'a> Checker<'a> {
                 for f in 0..self.noms[d.0 as usize][first].fields.len() {
                     let a = self.noms[d.0 as usize][first].fields[f].1;
                     let b = self.noms[d.0 as usize][other].fields[f].1;
-                    self.t.unify(a, b);
+                    if !self.t.unify(a, b) {
+                        self.noms[d.0 as usize][other].fields[f].1 = a;
+                        self.untied_field(d, f, a, b);
+                    }
                 }
             }
             return Some((d, first));
@@ -102,6 +105,25 @@ impl<'a> Checker<'a> {
             self.cx().diags.truncate(errors);
         }
         Some((d, index))
+    }
+
+    /// `class Box[T]` whose field `v` has nothing to do with `T`, used with several types.
+    fn untied_field(&mut self, d: DeclId, field: usize, a: Ty, b: Ty) {
+        let (a, b) = (self.show(a), self.show(b));
+        let name = self.noms[d.0 as usize][0].fields[field].0.clone();
+        let decl = self.d.ty(d);
+        let (class, span, t) = (decl.name.clone(), decl.span, decl.generics[0].clone());
+        self.diag(
+            Diag::error(
+                span,
+                format!("the field `{name}` of `{class}` is `{a}` in one place and `{b}` in another, and nothing says that this is `{t}`"),
+                format!("atribut `{name}` milik `{class}` bertipe `{a}` di satu tempat dan `{b}` di tempat lain, dan tidak ada yang menyebutnya `{t}`"),
+            )
+            .help(
+                format!("use `{t}` for the parameter of `__init__` (`{name}: {t}`) or for the field (`self.{name}: list[{t}] = []`)"),
+                format!("pakai `{t}` untuk parameter `__init__` (`{name}: {t}`) atau untuk atributnya (`self.{name}: list[{t}] = []`)"),
+            ),
+        );
     }
 
     /// Names and types of all fields, inherited ones first.
@@ -972,7 +994,7 @@ impl<'a> Checker<'a> {
         let missing = self.unassigned_fields();
         if let Some(i) = &mut self.cx().init {
             i.leaks = true;
-            i.escapes.push((span, missing));
+            i.escapes.push((span, missing, None));
         }
     }
 
@@ -1003,10 +1025,16 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_init_uses(&mut self, i: &InitCx) {
         let fields = self.fields(i.class);
-        for (span, missing) in &i.escapes {
+        for (span, missing, by) in &i.escapes {
             for f in missing {
                 let (name, ty) = &fields[*f as usize];
-                if !self.has_zero(*ty) {
+                if let (Some(m), false) = (by, self.has_zero(*ty)) {
+                    self.err(
+                        *span,
+                        format!("`{m}` reads the field `{name}`, which has no value yet"),
+                        format!("`{m}` membaca atribut `{name}`, yang belum bernilai"),
+                    );
+                } else if !self.has_zero(*ty) {
                     self.err(
                         *span,
                         format!("field `{name}` must be assigned before `self` is used here"),
