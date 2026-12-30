@@ -101,7 +101,7 @@ def new(name: str, data: bytes = b"", usedforsecurity: bool = true) -> Hash:
 # A key of `dklen` bytes from a password; many iterations make guessing slow.
 def pbkdf2_hmac(hash_name: str, password: bytes, salt: bytes, iterations: int, dklen: int? = none) -> bytes:
     if iterations < 1:
-        raise ValueError("iteration value must be great than 0.")
+        raise ValueError("iteration value must be greater than 0.")
     outer = new(hash_name)
     inner = outer.copy()
     key = password if len(password) <= outer.block_size else new(hash_name, password).digest()

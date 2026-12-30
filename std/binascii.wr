@@ -6,13 +6,15 @@ class Incomplete(Error): pass
 
 def _text(data) -> list[u8]:
     if data is str:
+        if not data.isascii():
+            raise ValueError("string argument should contain only ASCII characters")
         return data.bytes()
     else:
         part: bytes = data
         return part.__data
 
-def hexlify(data: bytes, sep: str = "", bytes_per_sep: int = 1) -> bytes: return data.hex(sep, bytes_per_sep).encode()
-def b2a_hex(data: bytes, sep: str = "", bytes_per_sep: int = 1) -> bytes: return hexlify(data, sep, bytes_per_sep)
+def hexlify(data: bytes, sep=none, bytes_per_sep: int = 1) -> bytes: return data.hex(sep, bytes_per_sep).encode()
+def b2a_hex(data: bytes, sep=none, bytes_per_sep: int = 1) -> bytes: return hexlify(data, sep, bytes_per_sep)
 
 def unhexlify(hexstr) -> bytes:
     out: list[u8] = []
