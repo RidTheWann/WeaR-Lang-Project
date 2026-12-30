@@ -154,7 +154,9 @@ impl<'a> Checker<'a> {
             ExprKind::Set(xs) => {
                 let want = want.and_then(|w| self.expected(w, |k| if let TyK::Set(t) = k { Some(t) } else { None }));
                 let (items, t) = self.elements(xs, want, span);
-                self.need(Op::Hash, t, span);
+                if want.is_none() {
+                    self.need(Op::Hash, t, span);
+                }
                 let ty = self.t.set(t);
                 TExpr::new(TK::SetLit(items), ty, span)
             }
@@ -295,7 +297,7 @@ impl<'a> Checker<'a> {
         if self.t.get(x.ty) != TyK::NoneT {
             return x;
         }
-        let v = self.t.fresh();
+        let v = self.open(x.span, 0);
         let ty = self.t.optional(v);
         TExpr { ty, ..x }
     }
@@ -435,6 +437,9 @@ impl<'a> Checker<'a> {
         }
         let ty = self.globals[g.ix()].ty;
         if self.t.open_var(ty).is_some() && !self.cxr().skipping {
+            if self.put_off(ty, span) {
+                return TExpr::error(span);
+            }
             self.diag(
                 Diag::error(
                     span,
@@ -466,6 +471,11 @@ impl<'a> Checker<'a> {
                     return self.read_global(g, e.span, wide);
                 }
                 self.entry_value(e, &en, want)
+            }
+            Res::None if &**n == "__name__" => {
+                let m = self.cxr().env.module;
+                let name = if m == self.loaded.main { "__main__" } else { &self.loaded.mods[m.0 as usize].name };
+                str_lit(name, e.span)
             }
             Res::None => match self.variant_by_name(n, want, e.span) {
                 Some((ty, v)) => self.variant_value(e, ty, v, want),
@@ -506,13 +516,18 @@ impl<'a> Checker<'a> {
 
     fn fn_value(&mut self, e: &'a Expr, fs: &[FnId], want: Option<Ty>) -> TExpr {
         let arity = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, _) = k { Some(ps.len()) } else { None }));
-        let f = self.pick(fs, arity);
+        let f = self.pick(fs, arity.or_else(|| self.known_arity(e.span)));
         let decl = self.d.func(f);
         if self.is_annotated(f) && arity.is_none_or(|n| n == decl.def.params.len()) {
-            let (module, def) = (decl.module, decl.def);
+            let (module, def, fixed) = (decl.module, decl.def, decl.arity().0 == decl.arity().1 && fs.len() == 1);
             let env = decl.nested.as_ref().map(|n| n.generics.clone()).unwrap_or_default();
             let params: Vec<Ty> =
                 def.params.iter().filter_map(|p| p.ty.as_ref()).map(|t| self.lower_type_in(t, module, &env)).collect();
+            if arity.is_none() && !fixed {
+                // Default values may fill the rest.
+                let declared = if fs.len() == 1 { params.into_iter().map(Some).collect() } else { vec![] };
+                return self.lambda_of(LamSrc::Name(e), want, declared, e.span);
+            }
             let i = self.instantiate(f, None, vec![], params.clone(), e.span);
             let ret = self.insts[i.ix()].ret;
             let ty = self.t.func(params, ret);
@@ -611,6 +626,11 @@ impl<'a> Checker<'a> {
     fn attr_expr(&mut self, e: &'a Expr, obj: &'a Expr, name: &'a ast::Ident, optional: bool, want: Option<Ty>, wide: bool) -> TExpr {
         let span = e.span;
         if !optional {
+            if let Some(t) = self.basic_type(obj) {
+                if self.find_method(t, &name.name, None).is_some() {
+                    return self.lambda(LamSrc::Name(e), want, span);
+                }
+            }
             if let Some(en) = self.static_entry(obj) {
                 if let Some(m) = en.module {
                     return self.module_member(e, m, name, want, wide);
@@ -669,16 +689,31 @@ impl<'a> Checker<'a> {
             at = self.d.ty(c).base_decl;
         }
         if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.name.name == name.name) {
-            let ty = self.open_type(d, want);
+            let ty = self.open_type(d, want, e.span);
             return self.variant_value(e, ty, v, want);
         }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {
-            let f = fs[0];
-            if self.d.func(f).is_static {
+            if !fs.is_empty() {
                 return self.lambda(LamSrc::Name(e), want, e.span);
             }
         }
         let type_name = self.d.ty(d).name.clone();
+        if let Some(f) = self.d.ty(d).fields.iter().find(|f| f.name == name.name) {
+            let (at, n) = (f.span, &name.name);
+            self.diag(
+                Diag::error(
+                    name.span,
+                    format!("`{n}` is a field: every `{type_name}` object has its own, `{type_name}` itself has none"),
+                    format!("`{n}` adalah atribut: tiap objek `{type_name}` punya sendiri, `{type_name}` tidak punya"),
+                )
+                .note(at, "the field", "atributnya")
+                .help(
+                    format!("read it from an object (`x.{n}`); for one value shared by all, write `const {n} = ...` in the class or use a global variable"),
+                    format!("baca dari sebuah objek (`x.{n}`); untuk satu nilai bersama, tulis `const {n} = ...` di kelas atau pakai variabel global"),
+                ),
+            );
+            return TExpr::error(e.span);
+        }
         let mut options: Vec<Name> = self.d.ty(d).variants.iter().map(|v| v.name.name.clone()).collect();
         options.extend(self.d.ty(d).consts.iter().map(|c| c.0.clone()));
         options.extend(self.d.ty(d).methods.keys().cloned());
@@ -695,7 +730,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type `d` with unknown type arguments, taken from the expected type if that fits.
-    pub fn open_type(&mut self, d: DeclId, want: Option<Ty>) -> Ty {
+    pub fn open_type(&mut self, d: DeclId, want: Option<Ty>, at: Span) -> Ty {
         let n = self.d.ty(d).generics.len();
         if n > 0 {
             if let Some(w) = want {
@@ -705,7 +740,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let args: Vec<Ty> = (0..n).map(|_| self.t.fresh()).collect();
+        let args: Vec<Ty> = (0..n).map(|i| self.open(at, 100 + i as u32)).collect();
         self.t.mk(TyK::Nom(d, args.into()))
     }
 
@@ -792,6 +827,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if self.t.open_var(fty).is_some() {
+                        if self.put_off(fty, span) {
+                            return TExpr::error(span);
+                        }
                         let (at, own) = match self.field_decl(ty, i) {
                             Some((c, k)) => match self.t.get(c) {
                                 TyK::Nom(d, _) => (self.d.ty(d).fields[k].span, self.show(c)),
@@ -847,6 +885,10 @@ impl<'a> Checker<'a> {
         if self.find_method(ty, &name.name, None).is_some() {
             return self.method_value(o, name, span, want);
         }
+        // Another method may fit once the elements are known.
+        if self.put_off(ty, name.span) {
+            return TExpr::error(span);
+        }
         let shown = self.show(ty);
         let mut d = Diag::error(
             name.span,
@@ -864,7 +906,7 @@ impl<'a> Checker<'a> {
 
     /// Reports a value whose type nothing has fixed so far.
     pub fn unknown_type(&mut self, x: &TExpr) {
-        if self.cxr().skipping {
+        if self.cxr().skipping || self.put_off(x.ty, x.span) {
             return;
         }
         if let TK::Call(i, _) | TK::CallMethod(i, _) = &x.kind {
@@ -945,11 +987,11 @@ impl<'a> Checker<'a> {
     }
 
     /// Elements of a literal, converted to their common type.
-    fn elements(&mut self, xs: &'a [Expr], want: Option<Ty>, _span: Span) -> (Vec<TExpr>, Ty) {
+    fn elements(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> (Vec<TExpr>, Ty) {
         if xs.is_empty() {
             let t = match want {
                 Some(w) => w,
-                None => self.t.fresh(),
+                None => self.open(span, 0),
             };
             return (vec![], t);
         }
@@ -985,7 +1027,7 @@ impl<'a> Checker<'a> {
         }
         let mut t = common.unwrap_or(ERROR);
         if self.t.get(t) == TyK::NoneT {
-            let v = self.t.fresh();
+            let v = self.open(span, 0);
             t = self.t.optional(v);
         }
         let items = items.into_iter().map(|i| self.coerce(i, t, &Why::Element)).collect();
@@ -1002,7 +1044,7 @@ impl<'a> Checker<'a> {
         let want = want.and_then(|w| self.expected(w, |k| if let TyK::Dict(a, b) = k { Some((a, b)) } else { None }));
         let (mut kt, mut vt) = match want {
             Some((k, v)) => (Some(k), Some(v)),
-            None if kvs.is_empty() => (Some(self.t.fresh()), Some(self.t.fresh())),
+            None if kvs.is_empty() => (Some(self.open(span, 0)), Some(self.open(span, 1))),
             None => (None, None),
         };
         kt = kt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
@@ -1035,21 +1077,24 @@ impl<'a> Checker<'a> {
             }
             items.push((k, v));
         }
-        let mut fix = |t: Option<Ty>| {
+        let mut fix = |t: Option<Ty>, slot: u32| {
             let t = t.unwrap_or(ERROR);
             if self.t.get(t) == TyK::NoneT {
-                let v = self.t.fresh();
+                let v = self.open(span, slot);
                 self.t.optional(v)
             } else {
                 t
             }
         };
-        let (kt, vt) = (fix(kt), fix(vt));
+        let (kt, vt) = (fix(kt, 0), fix(vt, 1));
         let items = items
             .into_iter()
             .map(|(k, v)| (self.coerce(k, kt, &Why::Element), self.coerce(v, vt, &Why::Element)))
             .collect();
-        self.need(Op::Hash, kt, span);
+        // An expected type has been checked where it was written.
+        if want.is_none() {
+            self.need(Op::Hash, kt, span);
+        }
         let ty = self.t.dict(kt, vt);
         TExpr::new(TK::DictLit(items), ty, span)
     }
@@ -1467,6 +1512,18 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type that `str` or `list[int]` in `str.lower` means; `None` for declared types.
+    pub fn basic_type(&mut self, e: &Expr) -> Option<Ty> {
+        let name = match &e.kind {
+            ExprKind::Index { obj, .. } => obj,
+            _ => e,
+        };
+        // `string` is a type and a module.
+        let is_module = self.static_entry(name).is_some_and(|en| en.module.is_some());
+        let basic = matches!(&name.kind, ExprKind::Name(n) if is_basic_type(n)) && !is_module && self.names_type(name);
+        if basic { self.expr_type(e) } else { None }
+    }
+
     fn type_test(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
         let x = self.expr_wide(x);
         let ty = self.concrete(x.ty);
@@ -1476,7 +1533,7 @@ impl<'a> Checker<'a> {
                 if x.is_simple() { boolean(k, span) } else { block(vec![TStmt { kind: TS::Expr(x), span }], boolean(k, span)) };
             Cond { expr, yes: here.clone(), no: here, known: Some(k) }
         };
-        if matches!(self.t.get(ty), TyK::Error) {
+        if matches!(self.t.get(ty), TyK::Error) || (self.t.open_var(ty).is_some() && self.put_off(ty, x.span)) {
             let mut c = fixed(self, x, false);
             c.known = None;
             return c;
@@ -1608,7 +1665,8 @@ impl<'a> Checker<'a> {
             ExprKind::Index { obj, index } => {
                 let ast::TypeExprKind::Name { path, .. } = Self::as_type(obj)?.kind else { return None };
                 let args = match &index.kind {
-                    ExprKind::Tuple(xs) => xs.iter().map(Self::as_type).collect::<Option<Vec<_>>>()?,
+                    // `Stack[(int, str)]` has one argument, a tuple.
+                    ExprKind::Tuple(xs) if xs.first().is_none_or(|x| x.span.lo == index.span.lo) => xs.iter().map(Self::as_type).collect::<Option<Vec<_>>>()?,
                     _ => vec![Self::as_type(index)?],
                 };
                 ast::TypeExprKind::Name { path, args }
@@ -1833,7 +1891,7 @@ impl<'a> Checker<'a> {
                 }
             }
         };
-        Some((self.open_type(chosen.0, want), chosen.1))
+        Some((self.open_type(chosen.0, want, span), chosen.1))
     }
 
     /// A variant without arguments: a value, or a constructor function if it has a payload.

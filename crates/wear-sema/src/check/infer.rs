@@ -220,7 +220,7 @@ impl<'a> Checker<'a> {
             if let Some(n) = arity {
                 let mut ts: Vec<Ty> = args.iter().map(|a| self.lower_te(a, m, generics, depth)).collect();
                 if ts.is_empty() {
-                    ts = (0..n).map(|_| self.t.fresh()).collect();
+                    ts = (0..n).map(|i| self.open(te.span, i as u32)).collect();
                 } else if ts.len() != n {
                     self.err(
                         te.span,
@@ -279,7 +279,7 @@ impl<'a> Checker<'a> {
 
     fn type_args(&mut self, te: &TypeExpr, name: &str, mut ts: Vec<Ty>, n: usize) -> Option<Vec<Ty>> {
         if ts.is_empty() {
-            ts = (0..n).map(|_| self.t.fresh()).collect();
+            ts = (0..n).map(|i| self.open(te.span, i as u32)).collect();
         }
         if ts.len() != n {
             self.err(
@@ -494,7 +494,7 @@ impl<'a> Checker<'a> {
             (TyK::NoneT, TyK::Optional(_)) => Ok(TExpr::new(TK::None, to, span)),
             (TyK::NoneT, TyK::Weak(_)) => Ok(TExpr::new(TK::None, to, span)),
             (TyK::NoneT, TyK::Var(_)) => {
-                let v = self.t.fresh();
+                let v = self.open(span, 0);
                 let o = self.t.optional(v);
                 if self.t.unify(sto, o) { Ok(TExpr::new(TK::None, to, span)) } else { Err(e) }
             }

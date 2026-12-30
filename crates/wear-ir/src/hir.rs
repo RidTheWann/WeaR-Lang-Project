@@ -4,7 +4,9 @@
 //!
 //! * **Evaluation order** is strictly left to right: operands, arguments, literal elements,
 //!   then the operation. For `Assign(place, value)` the sub-expressions of `place` are
-//!   evaluated first, then `value`, then the bounds check and the store.
+//!   evaluated first, then `value`, then the bounds check and the store. WeaR code runs the right
+//!   side first; where that makes a difference sema puts the value in a local before.
+//!   `OpAssign` and `StrAppend` read the old value before `value` is evaluated.
 //! * **Place expressions** are `Local`, `Global`, `Field`, `Index`, `DictIndex`, `TupleField`.
 //!   The base of a `Field` on a class is any expression (it yields a reference). The base of a
 //!   `Field` on a *struct* that is assigned through must itself be a place, so

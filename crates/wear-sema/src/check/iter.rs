@@ -678,16 +678,16 @@ impl<'a> Checker<'a> {
         x
     }
 
-    fn elem_type(&mut self, want: Option<Ty>) -> (Ty, bool) {
+    fn elem_type(&mut self, want: Option<Ty>, at: Span) -> (Ty, bool) {
         match want.filter(|w| self.t.open_var(*w).is_none()) {
             Some(w) => (w, true),
-            None => (want.unwrap_or_else(|| self.t.fresh()), false),
+            None => (want.unwrap_or_else(|| self.open(at, 0)), false),
         }
     }
 
     pub fn list_comp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
         self.comp_writes(&[elt], clauses);
-        let (t, known) = self.elem_type(want);
+        let (t, known) = self.elem_type(want, elt.span);
         let ty = self.t.list(t);
         let (s, out) = self.temp("out", TExpr::new(TK::ListLit(vec![]), ty, span));
         let target = out.clone();
@@ -752,7 +752,7 @@ impl<'a> Checker<'a> {
 
     pub fn set_comp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
         self.comp_writes(&[elt], clauses);
-        let (t, known) = self.elem_type(want);
+        let (t, known) = self.elem_type(want, elt.span);
         let ty = self.t.set(t);
         let (s, out) = self.temp("out", TExpr::new(TK::SetLit(vec![]), ty, span));
         let target = out.clone();
@@ -768,8 +768,8 @@ impl<'a> Checker<'a> {
 
     pub fn dict_comp(&mut self, key: &'a Expr, value: &'a Expr, clauses: &'a [CompClause], want: Option<(Ty, Ty)>, span: Span) -> TExpr {
         self.comp_writes(&[key, value], clauses);
-        let (kt, known_k) = self.elem_type(want.map(|w| w.0));
-        let (vt, known_v) = self.elem_type(want.map(|w| w.1));
+        let (kt, known_k) = self.elem_type(want.map(|w| w.0), key.span);
+        let (vt, known_v) = self.elem_type(want.map(|w| w.1), value.span);
         let ty = self.t.dict(kt, vt);
         let (s, out) = self.temp("out", TExpr::new(TK::DictLit(vec![]), ty, span));
         let target = out.clone();
