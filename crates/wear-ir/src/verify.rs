@@ -772,6 +772,7 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 ('K', _) => meet(&mut vars, 1, t),
                 ('V', _) => meet(&mut vars, 2, t),
                 ('R', Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Class(_) | Type::Func { .. }) => true,
+                ('R', Type::Optional(t)) => matches!(types.get(*t), Type::Class(_)),
                 ('C', Type::Class(c)) | ('W', Type::Weak(c)) => *class.get_or_insert(*c) == *c,
                 _ => false,
             }

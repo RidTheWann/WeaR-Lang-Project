@@ -791,7 +791,7 @@ impl<'a> Checker<'a> {
                 return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
             }
         }
-        let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || self.is_class(c));
+        let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || inner.is_some_and(|t| self.is_class(t)));
         let (Some(c), true) = (common, reference) else {
             self.diag(
                 Diag::error(
