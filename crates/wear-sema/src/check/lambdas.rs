@@ -5,8 +5,14 @@
 //! scope it was written in, and is checked as soon as some other code has fixed them.
 
 use super::calls::{Av, CallArg};
+use super::infer::Why;
 use super::*;
 use wear_syntax::ast::LambdaBody;
+
+/// Parameters without a default value.
+fn least_count(params: &[ast::Param]) -> usize {
+    params.iter().rposition(|p| p.default.is_none()).map_or(0, |i| i + 1)
+}
 
 impl<'a> Checker<'a> {
     /// Creates a closure. `want` is the expected type, if there is one.
@@ -19,13 +25,14 @@ impl<'a> Checker<'a> {
         let hint = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, r) = k { Some((ps.to_vec(), r)) } else { None }));
         let mut arity = None;
         let count = match (&src, &hint) {
-            (LamSrc::Lambda { params, .. }, _) => params.len(),
+            (LamSrc::Lambda { params, .. }, Some((ps, _))) => ps.len().clamp(least_count(params), params.len()),
             (LamSrc::Def(d), _) => d.params.len(),
             (_, Some((ps, _))) => ps.len(),
             _ => match self.known_arity(span) {
                 Some(n) => n,
                 None => {
                     let (least, most) = match &src {
+                        LamSrc::Lambda { params, .. } => (least_count(params), params.len()),
                         LamSrc::Method(v, name) => {
                             let ty = self.var_ty(*v);
                             self.find_method(ty, name, None).map_or((0, 0), |(f, _)| self.d.func(f).arity())
@@ -70,6 +77,21 @@ impl<'a> Checker<'a> {
             (_, Some((_, r))) => *r,
             _ => self.open(span, u32::MAX),
         };
+        // `lambda x, i=i: x + i` called with one argument: the default belongs to the closure.
+        let mut fixed = vec![];
+        self.frame().scopes.push(HashMap::new());
+        if let LamSrc::Lambda { params, .. } = &src {
+            for p in &params[count..] {
+                let Some(e) = &p.default else { continue };
+                let ty = p.ty.as_ref().map(|t| self.lower_type(t));
+                let x = self.value(e, ty);
+                let ty = ty.unwrap_or(x.ty);
+                let x = self.coerce(x, ty, &Why::Assign(p.name.name.to_string()));
+                let v = self.declare(&p.name.name, ty, p.name.span, VarKind::Block);
+                self.flow().set_var(v);
+                fixed.push(TStmt { kind: TS::Let(v, Some(x)), span });
+            }
+        }
         let name = match &src {
             LamSrc::Lambda { .. } => "lambda".to_string(),
             LamSrc::Def(d) => d.name.name.to_string(),
@@ -84,6 +106,7 @@ impl<'a> Checker<'a> {
                     "a function inside the `__init__` of a struct cannot use `self`",
                     "fungsi di dalam `__init__` milik struct tidak bisa memakai `self`",
                 );
+                self.frame().scopes.pop();
                 return TExpr::error(span);
             }
             self.self_escapes(span);
@@ -92,7 +115,7 @@ impl<'a> Checker<'a> {
         // The closure may run after the variable has changed.
         let writes = self.cxr().writes.clone();
         flow.narrow.retain(|(p, _)| {
-            p.fields.is_empty()
+            p.is_own()
                 && match p.root {
                     Root::Var(v) => {
                         let info = &self.cxr().vars[v.ix()];
@@ -104,6 +127,7 @@ impl<'a> Checker<'a> {
         });
         let ty = self.t.func(params.clone(), ret);
         let env = Rc::new((self.cxr().env.clone(), flow));
+        self.frame().scopes.pop();
         let id = LamId(self.lambdas.len() as u32);
         self.lambdas.push(Lam {
             src,
@@ -123,7 +147,8 @@ impl<'a> Checker<'a> {
         } else {
             self.pending.push(id);
         }
-        TExpr::new(TK::Lambda(id), ty, span)
+        let l = TExpr::new(TK::Lambda(id), ty, span);
+        if fixed.is_empty() { l } else { TExpr::new(TK::Block(fixed, l.boxed()), ty, span) }
     }
 
     /// Parameter types that the declaration of a named method gives, for calls with `count`
@@ -328,7 +353,7 @@ impl<'a> Checker<'a> {
         );
         let first_diag = c.diags.len();
         let names: Vec<Name> = match &src {
-            LamSrc::Lambda { params, .. } => params.iter().map(|p| p.name.name.clone()).collect(),
+            LamSrc::Lambda { params: ps, .. } => ps[..params.len()].iter().map(|p| p.name.name.clone()).collect(),
             LamSrc::Def(d) => d.params.iter().map(|p| p.name.name.clone()).collect(),
             _ => (0..params.len()).map(|i| format!("a{i}").into()).collect(),
         };

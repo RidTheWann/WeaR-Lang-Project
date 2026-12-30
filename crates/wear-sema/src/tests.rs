@@ -234,10 +234,11 @@ fn library_is_complete() {
     assert_eq!(names, known, "every file in std must be in the table of modules");
     for n in &known {
         for t in [Target::Native, Target::Js, Target::Wasm] {
-            let (p, ms) = run("t.wr", &format!("import {n}\n"), &Files(vec![]), t);
+            let (p, ms) = run("t.wr", &format!("import {}\n", n.replace('/', ".")), &Files(vec![]), t);
             let texts: Vec<&String> = ms.iter().map(|m| &m.text).collect();
             let p = p.unwrap_or_else(|| panic!("{n} ({t:?}): {texts:?}"));
-            assert_eq!(p.std_modules, [n.clone()]);
+            // Modules it imports itself come first.
+            assert_eq!(p.std_modules.last(), Some(n));
         }
     }
 }
@@ -279,7 +280,12 @@ fn text_is_joined_once() {
 
 #[test]
 fn evaluation_order_and_places() {
-    has("xs = [1]\nprint(xs, xs.pop())", &["let p.0: str = list_int_repr(xs)"]);
+    // `print` makes the texts when all arguments are there.
+    has("xs = [1]\nprint(xs, xs.pop())", &["let p.0: list[int] = xs", "print(list_int_repr(p.0)"]);
+    has("xs = [1]\nprint(xs, xs[0] + 1)", &["let p.0: str = list_int_repr(xs)"]);
+    // The right side runs first, with a temporary only where the order could be noticed.
+    has("def f(xs: list[int]) -> int: return xs.pop()\nxs = [0, 1]\nxs[len(xs)] = f(xs)", &["let v: int = f("]);
+    lacks("def f(x: int) -> int: return x * 2\nxs = [0, 1]\nxs[len(xs) - 1] = f(3)", &["let v: "]);
     // The old value must be read before the call can change it.
     has(
         "g = 1\ndef f() -> int:\n    global g\n    g = 10\n    return 1\ng += f()\nprint(g)",
@@ -332,6 +338,15 @@ fn unused_code_is_removed() {
     let p = good("import math\nimport json\nprint(1)");
     assert!(p.funcs.len() == 2, "{}", p.dump());
     assert!(p.externs.is_empty() && p.slots.is_empty());
+}
+
+#[test]
+fn exit_closes_open_files() {
+    let closes = |src: &str| dump(src).contains("fn close_files(");
+    assert!(closes("f = open(\"a\", \"w\")\nf.write(\"x\")\nexit(1)"));
+    // Also when an error nobody catches ends the program.
+    assert!(closes("print(open(\"a\").read())"));
+    assert!(!closes("if len(args()) > 3: exit(1)\nraise ValueError(\"x\")"));
 }
 
 #[test]
@@ -477,6 +492,23 @@ fn warnings_do_not_stop() {
     let w = warnings("total = 0\ndef add(n: int):\n    total = n\n    print(total)\ndef show(): print(total)\nadd(1)\nshow()");
     assert!(w.len() == 1 && w[0].contains("`total` is a new local variable here"), "{w:?}");
     assert!(warnings("x = 0.1 + 0.2\nprint(x == 0.3)").is_empty());
+}
+
+#[test]
+fn errors_that_are_panics_here() {
+    let try_ = |body: &str, class: &str| warnings(&format!("d = {{\"a\": 1}}\ntry:\n    print({body})\nexcept {class}:\n    print(0)"));
+    let w = try_("d[\"b\"]", "KeyError");
+    assert!(w.len() == 1 && w[0].contains("4: this `except` never runs: a missing key stops the program"), "{w:?}");
+    assert!(try_("[1][2]", "Exception")[0].contains("an index out of range stops the program"));
+    assert!(try_("1 % len(d)", "(ValueError, ZeroDivisionError)")[0].contains("by zero stop the program"));
+    assert!(try_("int(\"x\")", "ValueError").is_empty());
+    assert!(try_("int(\"x\") + d[\"b\"]", "Exception").is_empty());
+    // With calls it depends on whether any code raises the error.
+    let call = |raises: &str| {
+        warnings(&format!("def f(d: dict[str, int]) -> int:\n    {raises}\n    return d[\"b\"]\ntry: print(f({{}}))\nexcept KeyError: print(0)"))
+    };
+    assert!(call("pass").len() == 1);
+    assert!(call("if len(d) == 0: raise KeyError(\"b\")").is_empty());
 }
 
 #[test]

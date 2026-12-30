@@ -723,6 +723,8 @@ impl<'a> Checker<'a> {
         let ret = if inst.never_returns && !open && no_result { NEVER } else { inst.ret };
         if !is_std || b.args.iter().any(|a| self.may_run_code(a.ty, 0)) {
             self.after_call();
+        } else if owner.is_some() && !matches!(&**self.d.func(f).name(), "get" | "contains" | "index" | "count" | "keys" | "values" | "items" | "copy") {
+            self.forget_items(None);
         }
         let kind = match class {
             Some(c) => {
@@ -816,11 +818,19 @@ impl<'a> Checker<'a> {
         }
         if ps.len() != args.len() {
             let shown = self.show(ty);
-            self.err(
+            let d = Diag::error(
                 span,
                 format!("`{name}` (`{shown}`) takes {} argument{}, found {}", ps.len(), if ps.len() == 1 { "" } else { "s" }, args.len()),
                 format!("`{name}` (`{shown}`) menerima {} argumen, ditemukan {}", ps.len(), args.len()),
             );
+            self.diag(if args.len() < ps.len() {
+                d.help(
+                    "pass every argument: default values count only when a function is called by its own name",
+                    "berikan semua argumen: nilai default hanya berlaku saat fungsi dipanggil dengan namanya sendiri",
+                )
+            } else {
+                d
+            });
             self.check_only(&args);
             return TExpr::error(span);
         }

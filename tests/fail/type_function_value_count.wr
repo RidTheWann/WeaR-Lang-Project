@@ -1,0 +1,8 @@
+# A function value gets its number of arguments from the call, but only what the function allows.
+def add(a: int, b: int, c: int = 0) -> int: return a + b + c
+def use(f): return f(1)           # error: takes 2 arguments, found 1
+print(use(add))
+ops = {"+": lambda a, b: a + b}
+print(ops["+"](1, 2))
+print(ops["+"](1, 2, 3))          # error: takes 2 arguments, found 3
+print(ops["+"](1, b = 1))         # error: a function value takes its arguments by position

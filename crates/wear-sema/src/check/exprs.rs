@@ -77,6 +77,36 @@ pub fn is_none(e: TExpr) -> TExpr {
     let span = e.span;
     TExpr::new(TK::IsNone(e.boxed()), BOOL, span)
 }
+/// The text of an index that has the same value as long as its variables have.
+fn index_text(e: &TExpr, out: &mut Item) -> bool {
+    use std::fmt::Write;
+    let _ = match &e.kind {
+        TK::Int(v) => write!(out.text, "{v}"),
+        TK::Str(s) => write!(out.text, "{s:?}"),
+        TK::Var(v) => {
+            out.uses.push(Root::Var(*v));
+            write!(out.text, "v{}", v.0)
+        }
+        TK::Global(g) => {
+            out.uses.push(Root::Glob(*g));
+            write!(out.text, "g{}", g.0)
+        }
+        TK::Binary(op @ (BinOp::Add | BinOp::Sub), a, b) => {
+            out.text.push('(');
+            if !index_text(a, out) {
+                return false;
+            }
+            out.text.push(if *op == BinOp::Add { '+' } else { '-' });
+            if !index_text(b, out) {
+                return false;
+            }
+            write!(out.text, ")")
+        }
+        _ => return false,
+    };
+    true
+}
+
 pub fn unwrap(e: TExpr, ty: Ty, checked: bool) -> TExpr {
     let span = e.span;
     TExpr::new(TK::Unwrap(e.boxed(), checked), ty, span)
@@ -225,7 +255,7 @@ impl<'a> Checker<'a> {
                 let x = self.expr_wide(a);
                 match self.kind(x.ty) {
                     TyK::Optional(t) => {
-                        let known = self.path_of(&x).is_some_and(|p| self.cxr().flow.narrow.iter().any(|n| n.0 == p));
+                        let known = self.path_of(&x).is_some_and(|p| !p.has_item() && self.cxr().flow.narrow.iter().any(|n| n.0 == p));
                         let r = unwrap(x, t, !known);
                         if let Some(p) = self.path_of(&r) {
                             self.set_narrow(p, t);
@@ -240,7 +270,7 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Call { callee, args } => self.call(e, callee, args, want),
-            ExprKind::Index { obj, index } => self.index_expr(e, obj, index, want),
+            ExprKind::Index { obj, index } => self.index_expr(e, obj, index, want, wide),
             ExprKind::Slice { obj, lo, hi, step } => {
                 self.slice_expr(obj, [lo, hi, step].map(|x| x.as_deref()), want, span)
             }
@@ -563,6 +593,25 @@ impl<'a> Checker<'a> {
                 p.fields.push(*i);
                 Some(p)
             }
+            TK::TupleField(o, i) => {
+                let mut p = self.path_of(o)?;
+                p.fields.push(PART + *i);
+                Some(p)
+            }
+            TK::Index(o, i, _) | TK::DictIndex(o, i) => {
+                let mut p = self.path_of(o)?;
+                let mut item = Item { text: String::new(), uses: vec![] };
+                if !index_text(i, &mut item) {
+                    return None;
+                }
+                let mut items = self.items.borrow_mut();
+                let n = items.iter().position(|x| x.text == item.text).unwrap_or_else(|| {
+                    items.push(item);
+                    items.len() - 1
+                });
+                p.fields.push(ITEM + n as u32);
+                Some(p)
+            }
             TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::WeakRead(a) => self.path_of(a),
             _ => None,
         }
@@ -577,6 +626,23 @@ impl<'a> Checker<'a> {
     /// Forgets what was known about a place and everything reached through it.
     pub fn forget(&mut self, p: &Path) {
         self.flow().narrow.retain(|n| !(n.0.root == p.root && n.0.fields.starts_with(&p.fields)));
+        if p.fields.is_empty() {
+            self.forget_items(Some(p.root));
+        }
+    }
+
+    /// Forgets what was known about elements: all, or those whose index uses the variable.
+    pub fn forget_items(&mut self, var: Option<Root>) {
+        if !self.cxr().flow.narrow.iter().any(|n| n.0.has_item()) {
+            return;
+        }
+        let mut narrow = std::mem::take(&mut self.flow().narrow);
+        narrow.retain(|n| {
+            let items = self.items.borrow();
+            let gone = |f: &u32| *f >= ITEM && var.is_none_or(|v| items[(*f - ITEM) as usize].uses.contains(&v));
+            !n.0.fields.iter().any(gone)
+        });
+        self.flow().narrow = narrow;
     }
 
     /// A call may change every field, and the variables that closures assign.
@@ -587,7 +653,7 @@ impl<'a> Checker<'a> {
         let writes = self.cxr().writes.clone();
         let mut narrow = std::mem::take(&mut self.flow().narrow);
         narrow.retain(|(p, _)| {
-            p.fields.is_empty()
+            p.is_own()
                 && match p.root {
                     Root::Var(v) => !writes.in_closures.contains(&self.cxr().vars[v.ix()].name),
                     Root::Glob(g) => !self.d.globals[g.ix()].assigned_in_funcs && !writes.in_closures.contains(&self.d.globals[g.ix()].name),
@@ -609,10 +675,12 @@ impl<'a> Checker<'a> {
     /// Reads `place`, known to hold a `ty`.
     pub fn narrow_to(&mut self, place: TExpr, ty: Ty) -> TExpr {
         let span = place.span;
+        // The library may have moved the elements of a list, so the program looks again.
+        let checked = matches!(place.kind, TK::Index(..) | TK::DictIndex(..)) || self.path_of(&place).is_some_and(|p| p.has_item());
         let mut x = self.rvalue(place);
         if let TyK::Optional(t) = self.t.get(x.ty) {
             if !matches!(self.t.get(ty), TyK::Optional(_)) {
-                x = unwrap(x, t, false);
+                x = unwrap(x, t, checked);
             }
         }
         if self.is_class(ty) && self.t.zonk(x.ty) != self.t.zonk(ty) {
@@ -1014,8 +1082,8 @@ impl<'a> Checker<'a> {
                                     format!("semua elemen harus setipe: `{a}` dan `{b}` tidak cocok"),
                                 )
                                 .help(
-                                    "use a tuple, a struct or an enum to mix types",
-                                    "gunakan tuple, struct, atau enum untuk mencampur tipe",
+                                    "for a fixed number of values use a tuple `(a, b)` or a struct; an enum is one of several types",
+                                    "untuk jumlah nilai yang tetap pakai tuple `(a, b)` atau struct; enum adalah salah satu dari beberapa tipe",
                                 ),
                             );
                             return (vec![], ERROR);
@@ -1029,8 +1097,14 @@ impl<'a> Checker<'a> {
         if self.t.get(t) == TyK::NoneT {
             let v = self.open(span, 0);
             t = self.t.optional(v);
+        } else if known.is_none() && self.is_class(t) {
+            // Objects of other classes may be added later.
+            let v = self.open(span, 0);
+            if self.t.open_var(v).is_none() || self.t.unify(v, t) {
+                t = v;
+            }
         }
-        let items = items.into_iter().map(|i| self.coerce(i, t, &Why::Element)).collect();
+        let items = items.into_iter().map(|i| self.coerce(i, t, &Why::Part)).collect();
         (items, t)
     }
 
@@ -1066,11 +1140,22 @@ impl<'a> Checker<'a> {
                     Some(t) => *common = Some(t),
                     None => {
                         let (a, b) = (self.show(common.unwrap_or(ERROR)), self.show(x.ty));
-                        self.err(
+                        let d = Diag::error(
                             x.span,
                             format!("entries must have one type: `{a}` and `{b}` do not go together"),
                             format!("isi dict berbeda tipe: `{a}` dan `{b}`"),
                         );
+                        let d = match self.struct_for(kvs) {
+                            Some((fields, values)) => d.help(
+                                format!("describe it with `struct Item: {fields}` and create it with `Item({values})`; for data from outside there is `json.parse`"),
+                                format!("jelaskan dengan `struct Item: {fields}` lalu buat dengan `Item({values})`; untuk data dari luar ada `json.parse`"),
+                            ),
+                            None => d.help(
+                                "all keys have one type and all values too; use a struct for different ones, and `json.parse` for data from outside",
+                                "semua kunci satu tipe dan semua nilai satu tipe; pakai struct kalau berbeda, dan `json.parse` untuk data dari luar",
+                            ),
+                        };
+                        self.diag(d);
                         return TExpr::error(span);
                     }
                 }
@@ -1086,10 +1171,16 @@ impl<'a> Checker<'a> {
                 t
             }
         };
-        let (kt, vt) = (fix(kt, 0), fix(vt, 1));
+        let (kt, mut vt) = (fix(kt, 0), fix(vt, 1));
+        if !fixed_v && self.is_class(vt) {
+            let v = self.open(span, 1);
+            if self.t.open_var(v).is_none() || self.t.unify(v, vt) {
+                vt = v;
+            }
+        }
         let items = items
             .into_iter()
-            .map(|(k, v)| (self.coerce(k, kt, &Why::Element), self.coerce(v, vt, &Why::Element)))
+            .map(|(k, v)| (self.coerce(k, kt, &Why::Part), self.coerce(v, vt, &Why::Part)))
             .collect();
         // An expected type has been checked where it was written.
         if want.is_none() {
@@ -1210,13 +1301,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn index_expr(&mut self, e: &'a Expr, obj: &'a Expr, index: &'a Expr, want: Option<Ty>) -> TExpr {
+    fn index_expr(&mut self, e: &'a Expr, obj: &'a Expr, index: &'a Expr, want: Option<Ty>, wide: bool) -> TExpr {
         if self.static_entry(obj).is_some_and(|en| en.ty.is_some() || !en.funcs.is_empty()) {
             // `Stack[int]` as a value: a constructor.
             return self.lambda(LamSrc::Name(e), want, e.span);
         }
         let o = self.value(obj, None);
-        self.index_place(o, index, e.span)
+        let place = self.index_place(o, index, e.span);
+        if wide { place } else { self.narrowed(place) }
     }
 
     fn slice_expr(&mut self, obj: &'a Expr, [lo, hi, step]: [Option<&'a Expr>; 3], want: Option<Ty>, span: Span) -> TExpr {
@@ -1783,6 +1875,10 @@ impl<'a> Checker<'a> {
         }
         let known = want.filter(|w| !self.t.has_vars(*w) && self.t.get(*w) != TyK::Unit);
         let common = match known {
+            // The place that expects it may still become wider.
+            Some(w) if [x.ty, y.ty].iter().any(|t| self.t.shallow(*t) != self.t.shallow(w)) && self.is_inferred(w) => {
+                Some(self.join_types(x.ty, y.ty).unwrap_or(w))
+            }
             Some(w) => Some(w),
             None => self.join_types(x.ty, y.ty),
         };

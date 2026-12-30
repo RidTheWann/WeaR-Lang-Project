@@ -1,0 +1,108 @@
+# The type of a list, variable, field or result grows to the common base class.
+class Animal:
+    def __init__(self, name):
+        self.name = name
+    def speak(self):
+        return "..."
+class Dog(Animal):
+    def speak(self):
+        return "Woof"
+class Cat(Animal):
+    def speak(self):
+        return "Meow"
+class Kitten(Cat):
+    def speak(self):
+        return "mew"
+animals = [Dog("a")]
+animals.append(Cat("b"))
+animals.append(Kitten("c"))
+for a in animals:
+    print(a.name, a.speak())
+class Zoo:
+    def __init__(self):
+        self.cages = {}
+        self.star = none
+        self.last = Dog("z")
+    def add(self, a, cage):
+        if cage not in self.cages:
+            self.cages[cage] = []
+        self.cages[cage].append(a)
+        self.star = a
+        self.last = a
+    def show(self):
+        for c in sorted(self.cages):
+            print(c, [a.speak() for a in self.cages[c]])
+        if self.star is not none:
+            print("star", self.star.name)
+        print(self.last.speak())
+z = Zoo()
+z.add(Kitten("k"), "north")
+z.add(Dog("d"), "north")
+z.add(Cat("c"), "south")
+z.show()
+def make(kind, name):
+    if kind == "dog":
+        return Dog(name)
+    elif kind == "cat":
+        return Cat(name)
+    return Animal(name)
+for k in ["dog", "cat", "cow"]:
+    print(make(k, k + "1").speak())
+pet = Dog("p")
+print(pet.speak())
+pet = Cat("q")
+print(pet.speak())
+def loudest(xs):
+    best = none
+    for x in xs:
+        if best is none or len(x.speak()) > len(best.speak()):
+            best = x
+    return best
+b = loudest(animals)
+if b is not none:
+    print(b.name)
+
+class Shape:
+    def area(self): return 0
+class Square(Shape):
+    def __init__(self, s): self.s = s
+    def area(self): return self.s * self.s
+class Circle(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return 3 * self.r * self.r
+shapes = []
+shapes.append(Circle(2))
+shapes.append(Square(3))
+shapes.append(Circle(1))
+print([s.area() for s in shapes], sum([s.area() for s in shapes]))
+found = {"c": Circle(1)}
+found["s"] = Square(5)
+for k in found:
+    print(k, found[k].area())
+class Machine:
+    def __init__(self):
+        self.state = Square(1)
+    def step(self, big):
+        old = self.state.area()
+        self.state = Circle(old) if big else Shape()
+        return old
+m = Machine()
+print(m.step(true), m.step(false), m.step(true))
+# none after a value.
+class Session:
+    def __init__(self, user):
+        self.user = user
+    def logout(self):
+        self.user = none
+    def who(self):
+        if self.user is none:
+            return "nobody"
+        return self.user.upper()
+s = Session("ann")
+print(s.who())
+s.logout()
+print(s.who())
+seen = []
+seen.append(3)
+seen.append(none)
+print(seen, [x + 1 for x in seen if x is not none])

@@ -25,7 +25,10 @@ pub enum Why {
     Assign(String),
     Return(String),
     Field(String),
+    /// A new value for `xs[i]`.
     Element,
+    /// An element of a literal or a comprehension.
+    Part,
     Index,
 }
 
@@ -325,7 +328,7 @@ impl<'a> Checker<'a> {
                 format!("field `{name}` is `{t}`; cannot store a value of type `{f}`"),
                 format!("atribut `{name}` bertipe `{t}`; tidak bisa menyimpan nilai bertipe `{f}`"),
             ),
-            Why::Element => Diag::error(
+            Why::Element | Why::Part => Diag::error(
                 span,
                 format!("elements must have one type: expected `{t}`, found `{f}`"),
                 format!("semua elemen harus setipe: seharusnya `{t}`, ditemukan `{f}`"),
@@ -415,6 +418,10 @@ impl<'a> Checker<'a> {
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
         match self.try_coerce(e, to) {
             Ok(e) => e,
+            Err(e) if self.widen(e.ty, to, why, e.span) => {
+                let span = e.span;
+                self.try_coerce(e, to).unwrap_or(TExpr::error(span))
+            }
             Err(e) => {
                 self.mismatch(e.span, e.ty, to, why);
                 TExpr::error(e.span)

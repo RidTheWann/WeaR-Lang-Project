@@ -1,0 +1,8 @@
+def f(x: int) -> str:
+    match x:
+        case "a": return "q"    # error: this pattern is a `str`, but the value is a `int`
+        case _: return "b"
+print(f(1))
+match 3:
+    case "b": print(1)          # error: this pattern is a `str`
+    case 3: print(2)
