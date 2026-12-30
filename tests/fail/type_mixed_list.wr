@@ -1,0 +1,3 @@
+xs = [1, "two"]   # error: elements must have one type
+ys: list[int] = []
+ys.append("x")    # error: argument `x` of `append` must be `int`, not `str`

@@ -1,0 +1,730 @@
+# Regular expressions with the syntax of Python's `re` (backtracking matcher).
+#
+# Supported: . ^ $ \A \Z \b \B, \d \w \s and their negations, [classes], (groups), (?:...), (?P<name>...),
+# | , greedy and lazy * + ? {m} {m,n}, \1, (?P=name), (?=...), (?!...), flags i m s as in (?im) or as an
+# argument. `\d`, `\w` and case folding follow str.isdigit() and friends. An invalid pattern raises ValueError.
+
+enum _Op:
+    Char(c: int)
+    Any
+    AnyLine
+    Set(index: int)
+    # Tries `first`, later `second`.
+    Split(first: int, second: int)
+    Jump(to: int)
+    Save(slot: int)
+    # Remembers the position in register `slot`; `Moved` leaves the loop if nothing was consumed since.
+    Mark(slot: int)
+    Moved(slot: int, out: int)
+    Start
+    End
+    LineStart
+    LineEnd
+    Word(wanted: bool)
+    Back(group: int)
+    Look(wanted: bool, out: int)
+    Done
+
+struct _Set:
+    negated: bool
+    ranges: list[(int, int)]
+    # d w s D W S
+    kinds: list[str]
+
+enum _Node:
+    Empty
+    Item(op: _Op)
+    Group(index: int, body: _Node)
+    Sequence(parts: list[_Node])
+    Choice(options: list[_Node])
+    Repeat(body: _Node, least: int, most: int, greedy: bool)
+    Ahead(wanted: bool, body: _Node)
+
+def _is_word(c: int) -> bool:
+    return c == 95 or c >= 48 and c <= 57 or __is_letter(c)
+
+def _in_kind(kind: str, c: int) -> bool:
+    match kind:
+        case "d": return c >= 48 and c <= 57
+        case "w": return _is_word(c)
+        case "s": return __is_space(c)
+        case "D": return not (c >= 48 and c <= 57)
+        case "W": return not _is_word(c)
+        case _: return not __is_space(c)
+
+def _in_ranges(s: _Set, c: int) -> bool:
+    for lo, hi in s.ranges:
+        if c >= lo and c <= hi:
+            return true
+    for kind in s.kinds:
+        if _in_kind(kind, c):
+            return true
+    return false
+
+const _no_limit = -1
+# Bounds the size of the compiled program: a{1000}{1000} is refused.
+const _max_repeat = 1000
+const _max_code = 100000
+
+class _Parser:
+    source: str
+    text: list[int]
+    at: int = 0
+    groups: int = 1
+    names: dict[str, int] = {}
+    sets: list[_Set] = []
+    ignore_case: bool = false
+    multi_line: bool = false
+    dot_all: bool = false
+
+    def __init__(self, pattern: str, flags: str):
+        self.source = pattern
+        self.text = [ord(c) for c in pattern]
+        for f in flags:
+            self.flag(f)
+
+    def fail(self, message: str) -> ValueError:
+        return ValueError(f"invalid regular expression '{self.source}': {message} at position {self.at}")
+
+    def flag(self, f: str):
+        match f:
+            case "i": self.ignore_case = true
+            case "m": self.multi_line = true
+            case "s": self.dot_all = true
+            case _: raise self.fail(f"unknown flag '{f}'")
+
+    def peek(self) -> int: return self.text[self.at] if self.at < len(self.text) else -1
+    def next(self) -> int:
+        if self.at >= len(self.text):
+            raise self.fail("unexpected end")
+        self.at += 1
+        return self.text[self.at - 1]
+    def accept(self, s: str) -> bool:
+        if self.at + len(s) > len(self.text):
+            return false
+        for i, c in enumerate(s):
+            if self.text[self.at + i] != ord(c):
+                return false
+        self.at += len(s)
+        return true
+    def expect(self, s: str):
+        if not self.accept(s):
+            raise self.fail(f"missing '{s}'")
+
+    def whole(self) -> _Node:
+        node = self.choice()
+        if self.at < len(self.text):
+            raise self.fail("unmatched ')'")
+        return node
+
+    def choice(self) -> _Node:
+        options = [self.sequence()]
+        while self.accept("|"):
+            options.append(self.sequence())
+        return options[0] if len(options) == 1 else _Node.Choice(options)
+
+    def sequence(self) -> _Node:
+        parts: list[_Node] = []
+        while self.at < len(self.text) and self.peek() != 124 and self.peek() != 41:
+            start = self.at
+            var node = self.atom()
+            c = self.peek()
+            if c == 42 or c == 43 or c == 63 or c == 123:
+                node = self.repeat(node, start)
+            parts.append(node)
+        return parts[0] if len(parts) == 1 else _Node.Sequence(parts)
+
+    def repeat(self, body: _Node, start: int) -> _Node:
+        var least = 0
+        var most = _no_limit
+        if self.accept("*"):
+            pass
+        elif self.accept("+"):
+            least = 1
+        elif self.accept("?"):
+            most = 1
+        else:
+            before = self.at
+            self.at += 1
+            low = self.count()
+            var high = low
+            if self.accept(","):
+                high = self.count()
+            else:
+                high = low
+            if not self.accept("}") or low < 0 and high < 0:
+                # As in Python, a brace that is not a counter stands for itself.
+                self.at = before + 1
+                return _Node.Sequence([body, _Node.Item(_Op.Char(123))])
+            least = low if low > 0 else 0
+            most = high
+            if most >= 0 and most < least:
+                raise self.fail("the counter ends before it starts")
+            if least > _max_repeat or most > _max_repeat:
+                raise self.fail(f"counters are limited to {_max_repeat}")
+        greedy = not self.accept("?")
+        c = self.peek()
+        if c == 42 or c == 43 or c == 63:
+            raise self.fail("multiple repeat")
+        match body:
+            case Item(op):
+                match op:
+                    case Start | End | LineStart | LineEnd | Word(_):
+                        self.at = start
+                        raise self.fail("nothing to repeat")
+                    case _: pass
+            case _: pass
+        return _Node.Repeat(body, least, most, greedy)
+
+    # -1 when there are no digits.
+    def count(self) -> int:
+        var n = -1
+        while self.peek() >= 48 and self.peek() <= 57:
+            n = (0 if n < 0 else n) * 10 + self.next() - 48
+            if n > 1000000:
+                raise self.fail(f"counters are limited to {_max_repeat}")
+        return n
+
+    def atom(self) -> _Node:
+        c = self.next()
+        if c == 46:
+            return _Node.Item(_Op.Any if self.dot_all else _Op.AnyLine)
+        if c == 94:
+            return _Node.Item(_Op.LineStart if self.multi_line else _Op.Start)
+        if c == 36:
+            return _Node.Item(_Op.LineEnd if self.multi_line else _Op.End)
+        if c == 40:
+            return self.group()
+        if c == 91:
+            return self.char_class()
+        if c == 92:
+            return self.escape()
+        if c == 42 or c == 43 or c == 63:
+            self.at -= 1
+            raise self.fail("nothing to repeat")
+        return self.char(c)
+
+    def char(self, c: int) -> _Node:
+        if self.ignore_case:
+            other = __upper_cp(c) if __upper_cp(c) != c else __lower_cp(c)
+            if other != c:
+                return self.set(_Set(false, [(c, c), (other, other)], []))
+        return _Node.Item(_Op.Char(c))
+
+    def set(self, s: _Set) -> _Node:
+        self.sets.append(s)
+        return _Node.Item(_Op.Set(len(self.sets) - 1))
+
+    def group(self) -> _Node:
+        if self.accept("?:"):
+            return self.rest_of_group()
+        if self.accept("?="):
+            return _Node.Ahead(true, self.rest_of_group())
+        if self.accept("?!"):
+            return _Node.Ahead(false, self.rest_of_group())
+        if self.accept("?P="):
+            name = self.name(")")
+            if name not in self.names:
+                raise self.fail(f"unknown group name '{name}'")
+            return _Node.Item(_Op.Back(self.names[name]))
+        index = self.groups
+        if self.accept("?P<"):
+            name = self.name(">")
+            if name in self.names:
+                raise self.fail(f"the group name '{name}' is used twice")
+            self.names[name] = index
+        elif self.accept("?"):
+            # (?i) and friends, only at the start.
+            if self.at != 2:
+                raise self.fail("unknown extension '(?'")
+            while self.peek() != 41:
+                self.flag(chr(self.next()))
+            self.at += 1
+            return _Node.Empty
+        self.groups += 1
+        return _Node.Group(index, self.rest_of_group())
+
+    def rest_of_group(self) -> _Node:
+        node = self.choice()
+        self.expect(")")
+        return node
+
+    def name(self, end: str) -> str:
+        var out = ""
+        while self.peek() >= 0 and _is_word(self.peek()):
+            out += chr(self.next())
+        self.expect(end)
+        if out == "" or out[0].isdigit():
+            raise self.fail("bad group name")
+        return out
+
+    def escape(self) -> _Node:
+        c = self.next()
+        ch = chr(c)
+        if ch in "dwsDWS":
+            return self.set(_Set(false, [], [ch]))
+        match ch:
+            case "b": return _Node.Item(_Op.Word(true))
+            case "B": return _Node.Item(_Op.Word(false))
+            case "A": return _Node.Item(_Op.Start)
+            case "Z": return _Node.Item(_Op.End)
+            case _: pass
+        if c >= 49 and c <= 57:
+            var n = c - 48
+            if self.peek() >= 48 and self.peek() <= 57:
+                n = n * 10 + self.next() - 48
+            if n >= self.groups:
+                raise self.fail(f"reference to the unknown group {n}")
+            return _Node.Item(_Op.Back(n))
+        return self.char(self.escaped_char(c))
+
+    # Code point of the escape \c.
+    def escaped_char(self, c: int) -> int:
+        match chr(c):
+            case "n": return 10
+            case "t": return 9
+            case "r": return 13
+            case "f": return 12
+            case "v": return 11
+            case "a": return 7
+            case "0": return 0
+            case "x": return self.hex(2)
+            case "u": return self.hex(4)
+            case _: pass
+        if c < 128 and __is_letter(c):
+            raise self.fail(f"unknown escape '\\{chr(c)}'")
+        return c
+
+    def hex(self, digits: int) -> int:
+        var n = 0
+        for i in range(digits):
+            d = "0123456789abcdef".find(chr(self.next()).lower())
+            if d < 0:
+                raise self.fail("hexadecimal digit expected")
+            n = n * 16 + d
+        return n
+
+    def char_class(self) -> _Node:
+        negated = self.accept("^")
+        ranges: list[(int, int)] = []
+        kinds: list[str] = []
+        var first = true
+        while first or self.peek() != 93:
+            first = false
+            c = self.next()
+            var lo = c
+            if c == 92:
+                e = self.next()
+                if chr(e) in "dwsDWS":
+                    kinds.append(chr(e))
+                    continue
+                lo = 8 if e == 98 else self.escaped_char(e)
+            var hi = lo
+            if self.peek() == 45 and self.at + 1 < len(self.text) and self.text[self.at + 1] != 93:
+                self.at += 1
+                hi = self.next()
+                if hi == 92:
+                    e = self.next()
+                    if chr(e) in "dwsDWS":
+                        raise self.fail("bad range in a character class")
+                    hi = 8 if e == 98 else self.escaped_char(e)
+                if hi < lo:
+                    raise self.fail("bad range in a character class")
+            ranges.append((lo, hi))
+        self.at += 1
+        return self.set(_Set(negated, ranges, kinds))
+
+class _Compiler:
+    code: list[_Op] = []
+    registers: int
+
+    def __init__(self, registers: int):
+        self.registers = registers
+
+    def emit(self, op: _Op) -> int:
+        if len(self.code) >= _max_code:
+            raise ValueError("the regular expression is too large")
+        self.code.append(op)
+        return len(self.code) - 1
+
+    def node(self, n: _Node):
+        match n:
+            case Empty: pass
+            case Item(op): self.emit(op)
+            case Group(index, body):
+                self.emit(_Op.Save(2 * index))
+                self.node(body)
+                self.emit(_Op.Save(2 * index + 1))
+            case Sequence(parts):
+                for p in parts:
+                    self.node(p)
+            case Choice(options):
+                jumps: list[int] = []
+                last = len(options) - 1
+                for i, option in enumerate(options):
+                    if i == last:
+                        self.node(option)
+                    else:
+                        split = self.emit(_Op.Done)
+                        self.node(option)
+                        jumps.append(self.emit(_Op.Done))
+                        self.code[split] = _Op.Split(split + 1, len(self.code))
+                for j in jumps:
+                    self.code[j] = _Op.Jump(len(self.code))
+            case Repeat(body, least, most, greedy):
+                for i in range(least):
+                    self.node(body)
+                if most < 0:
+                    self.loop(body, greedy)
+                else:
+                    self.options(body, most - least, greedy)
+            case Ahead(wanted, body):
+                look = self.emit(_Op.Done)
+                self.node(body)
+                self.emit(_Op.Done)
+                self.code[look] = _Op.Look(wanted, len(self.code))
+
+    def split(self, inside: int, out: int, greedy: bool) -> _Op:
+        return _Op.Split(inside, out) if greedy else _Op.Split(out, inside)
+
+    def loop(self, body: _Node, greedy: bool):
+        register = self.registers
+        self.registers += 1
+        start = self.emit(_Op.Done)
+        self.emit(_Op.Mark(register))
+        self.node(body)
+        out = len(self.code) + 2
+        self.emit(_Op.Moved(register, out))
+        self.emit(_Op.Jump(start))
+        self.code[start] = self.split(start + 1, out, greedy)
+
+    # Up to n optional copies.
+    def options(self, body: _Node, n: int, greedy: bool):
+        splits: list[int] = []
+        for i in range(n):
+            splits.append(self.emit(_Op.Done))
+            self.node(body)
+        for s in splits:
+            self.code[s] = self.split(s + 1, len(self.code), greedy)
+
+# A successful match.
+class Match:
+    _text: str
+    # Start and end position of every group, -1 when it took no part.
+    _spans: list[int]
+    _names: dict[str, int]
+
+    def _index(self, g: int) -> int:
+        if g < 0 or 2 * g >= len(self._spans):
+            raise ValueError(f"no such group: {g}")
+        return g
+
+    def group(self) -> str: return self._text[self._spans[0]:self._spans[1]]
+    # Text of a group by number or name, none if it took no part.
+    def group(self, g) -> str?:
+        i = self._number(g)
+        if self._spans[2 * i] < 0:
+            return none
+        return self._text[self._spans[2 * i]:self._spans[2 * i + 1]]
+    def _number(self, g) -> int:
+        if g is str:
+            i = self._names.get(g)
+            if i is none:
+                raise ValueError(f"no such group: '{g}'")
+            return i
+        else:
+            return self._index(g)
+    # Groups that took no part give "".
+    def __getitem__(self, g) -> str: return self.group(g) ?? ""
+
+    # Groups 1, 2, ...
+    def groups(self) -> list[str?]: return [self.group(i) for i in range(1, len(self._spans) div 2)]
+    def group_dict(self) -> dict[str, str]: return {name: self[i] for name, i in self._names.items()}
+    def start(self, g: int = 0) -> int: return self._spans[2 * self._index(g)]
+    def end(self, g: int = 0) -> int: return self._spans[2 * self._index(g) + 1]
+    def span(self) -> (int, int): return (self._spans[0], self._spans[1])
+    def __repr__(self) -> str: return f"<Match {self.span()} {repr(self.group())}>"
+
+# One entry of the backtracking stack: go on at `pc` with position `at`, or (pc = -1) put the old value
+# `at` back into register `slot`.
+struct _Choice:
+    pc: int
+    at: int
+    slot: int
+
+class Pattern:
+    pattern: str
+    names: dict[str, int]
+    _code: list[_Op]
+    _sets: list[_Set]
+    _groups: int
+    _registers: int
+    # First character of every match, or -1 if not known.
+    _first: int = -1
+
+    # Tries to match at `start` and leaves the groups in `registers`. `whole`: only up to the end of the
+    # text; `longer`: an empty match does not count.
+    def _run(self, text: list[int], start_pc: int, start: int, registers: list[int], whole: bool, longer: bool) -> bool:
+        stack: list[_Choice] = []
+        n = len(text)
+        var pc = start_pc
+        var at = start
+        while true:
+            var ok = true
+            match self._code[pc]:
+                case Char(c):
+                    ok = at < n and text[at] == c
+                    at += 1
+                    pc += 1
+                case Set(index):
+                    if at < n:
+                        s = self._sets[index]
+                        ok = _in_ranges(s, text[at]) != s.negated
+                    else:
+                        ok = false
+                    at += 1
+                    pc += 1
+                case AnyLine:
+                    ok = at < n and text[at] != 10
+                    at += 1
+                    pc += 1
+                case Any:
+                    ok = at < n
+                    at += 1
+                    pc += 1
+                case Split(first, second):
+                    stack.append(_Choice(second, at, 0))
+                    pc = first
+                case Jump(to):
+                    pc = to
+                case Save(slot):
+                    stack.append(_Choice(-1, registers[slot], slot))
+                    registers[slot] = at
+                    pc += 1
+                case Mark(slot):
+                    stack.append(_Choice(-1, registers[slot], slot))
+                    registers[slot] = at
+                    pc += 1
+                case Moved(slot, out):
+                    pc = out if registers[slot] == at else pc + 1
+                case Start:
+                    ok = at == 0
+                    pc += 1
+                case End:
+                    ok = at == n or at == n - 1 and text[at] == 10
+                    pc += 1
+                case LineStart:
+                    ok = at == 0 or text[at - 1] == 10
+                    pc += 1
+                case LineEnd:
+                    ok = at == n or text[at] == 10
+                    pc += 1
+                case Word(wanted):
+                    before = at > 0 and _is_word(text[at - 1])
+                    after = at < n and _is_word(text[at])
+                    ok = (before != after) == wanted
+                    pc += 1
+                case Back(group):
+                    lo = registers[2 * group]
+                    hi = registers[2 * group + 1]
+                    if lo < 0 or hi < 0 or at + hi - lo > n:
+                        ok = false
+                    else:
+                        for i in range(hi - lo):
+                            if text[lo + i] != text[at + i]:
+                                ok = false
+                                break
+                        at += hi - lo
+                    pc += 1
+                case Look(wanted, out):
+                    saved = registers.copy()
+                    ok = self._run(text, pc + 1, at, registers, false, false) == wanted
+                    # Groups inside a positive look-ahead keep their text; undo entries restore them on failure.
+                    for i in range(len(saved)):
+                        if registers[i] != saved[i]:
+                            if ok and wanted:
+                                stack.append(_Choice(-1, saved[i], i))
+                            else:
+                                registers[i] = saved[i]
+                    pc = out
+                case Done:
+                    if (not whole or at == n) and not (longer and at == start):
+                        registers[1] = at if start_pc == 0 else registers[1]
+                        return true
+                    ok = false
+            if not ok:
+                while true:
+                    if len(stack) == 0:
+                        return false
+                    c = stack.pop()
+                    if c.pc < 0:
+                        registers[c.slot] = c.at
+                    else:
+                        pc = c.pc
+                        at = c.at
+                        break
+
+    def _match_at(self, s: str, text: list[int], start: int, whole: bool, longer: bool = false) -> Match?:
+        registers = [-1] * self._registers
+        registers[0] = start
+        if not self._run(text, 0, start, registers, whole, longer):
+            return none
+        return Match(s, registers.slice(0, 2 * self._groups), self.names)
+
+    # An empty match at `used` was already found.
+    def _search(self, s: str, text: list[int], start: int, used: int = -1) -> Match?:
+        for i in range(start, len(text) + 1):
+            if self._first >= 0 and (i == len(text) or text[i] != self._first):
+                continue
+            m = self._match_at(s, text, i, false, i == used)
+            if m is not none:
+                return m
+        return none
+
+    # At the start of the text.
+    def match(self, s: str) -> Match?: return self._match_at(s, _codes(s), 0, false)
+    # The whole text.
+    def fullmatch(self, s: str) -> Match?: return self._match_at(s, _codes(s), 0, true)
+    # First match anywhere.
+    def search(self, s: str) -> Match?: return self._search(s, _codes(s), 0)
+    def test(self, s: str) -> bool: return self.search(s) is not none
+
+    # All matches that do not overlap, from left to right.
+    def matches(self, s: str) -> list[Match]:
+        text = _codes(s)
+        out: list[Match] = []
+        var at = 0
+        var used = -1
+        while true:
+            m = self._search(s, text, at, used)
+            if m is none:
+                break
+            out.append(m)
+            at = m.end()
+            used = at if at == m.start() else -1
+        return out
+
+    # Texts of all matches; with one group in the pattern the texts of that group.
+    def find_all(self, s: str) -> list[str]:
+        g = 1 if self._groups == 2 else 0
+        return [m[g] for m in self.matches(s)]
+
+    # `replacement` may contain \1, \g<name> and \\. A count of 0 replaces all matches.
+    def replace(self, s: str, replacement: str, count: int = 0) -> str:
+        if not replacement.contains("\\"):
+            return self.replace_with(s, (m: Match) => replacement, count)
+        return self.replace_with(s, (m: Match) => _expand(m, replacement), count)
+
+    def replace_with(self, s: str, f: fn(Match) -> str, count: int = 0) -> str:
+        var out = ""
+        var at = 0
+        var done = 0
+        for m in self.matches(s):
+            if count > 0 and done == count:
+                break
+            out += s[at:m.start()]
+            out += f(m)
+            at = m.end()
+            done += 1
+        out += s[at:]
+        return out
+
+    # Pieces between the matches. Text of groups is not included.
+    def split(self, s: str) -> list[str]:
+        out: list[str] = []
+        var at = 0
+        for m in self.matches(s):
+            out.append(s[at:m.start()])
+            at = m.end()
+        out.append(s[at:])
+        return out
+
+    def __repr__(self) -> str: return "re.compile(" + repr(self.pattern) + ")"
+
+def _codes(s: str) -> list[int]: return [ord(c) for c in s]
+
+def _expand(m: Match, template: str) -> str:
+    var out = ""
+    var i = 0
+    n = len(template)
+    while i < n:
+        c = template[i]
+        if c != "\\" or i + 1 == n:
+            out += c
+            i += 1
+            continue
+        d = template[i + 1]
+        i += 2
+        if d.isdigit():
+            var number = int(d)
+            if i < n and template[i].isdigit():
+                number = number * 10 + int(template[i])
+                i += 1
+            out += m[number]
+        elif d == "g" and i < n and template[i] == "<":
+            end = template.find(">", i)
+            if end < 0:
+                raise ValueError("missing '>' in the replacement")
+            name = template[i + 1:end]
+            out += m[int(name)] if name.isdigit() else m[name]
+            i = end + 1
+        elif d == "n":
+            out += "\n"
+        elif d == "t":
+            out += "\t"
+        elif d == "\\":
+            out += "\\"
+        else:
+            raise ValueError(f"bad escape '\\{d}' in the replacement")
+    return out
+
+# `flags`: any of i (ignore case), m (^ and $ match at every line), s (. matches line ends).
+def compile(pattern: str, flags: str = "") -> Pattern:
+    parser = _Parser(pattern, flags)
+    node = parser.whole()
+    compiler = _Compiler(2 * parser.groups)
+    compiler.node(node)
+    compiler.emit(_Op.Done)
+    result = Pattern(pattern, parser.names, compiler.code, parser.sets, parser.groups, compiler.registers)
+    match compiler.code[0]:
+        case Char(c): result._first = c
+        case _: pass
+    return result
+
+# Compiled patterns are kept, so these are fine in loops.
+_cache: dict[str, Pattern] = {}
+
+def _get(pattern: str, flags: str) -> Pattern:
+    key = flags + "/" + pattern
+    known = _cache.get(key)
+    if known is not none:
+        return known
+    p = compile(pattern, flags)
+    if len(_cache) >= 200:
+        _cache.clear()
+    _cache[key] = p
+    return p
+
+def match(pattern: str, s: str, flags: str = "") -> Match?: return _get(pattern, flags).match(s)
+def fullmatch(pattern: str, s: str, flags: str = "") -> Match?: return _get(pattern, flags).fullmatch(s)
+def search(pattern: str, s: str, flags: str = "") -> Match?: return _get(pattern, flags).search(s)
+def test(pattern: str, s: str, flags: str = "") -> bool: return _get(pattern, flags).test(s)
+def matches(pattern: str, s: str, flags: str = "") -> list[Match]: return _get(pattern, flags).matches(s)
+def find_all(pattern: str, s: str, flags: str = "") -> list[str]: return _get(pattern, flags).find_all(s)
+def replace(pattern: str, replacement: str, s: str, flags: str = "") -> str:
+    return _get(pattern, flags).replace(s, replacement)
+def split(pattern: str, s: str, flags: str = "") -> list[str]: return _get(pattern, flags).split(s)
+
+# The names of Python's re module.
+alias findall = find_all
+alias finditer = matches
+alias sub = replace
+
+# Puts a backslash before every character with a special meaning.
+def escape(text: str) -> str:
+    var out = ""
+    for c in text:
+        if c in "\\.^$*+?{}[]()|#&~- \t\n\r\v\f":
+            out += "\\"
+        out += c
+    return out

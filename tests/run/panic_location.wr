@@ -1,0 +1,6 @@
+def deep(xs: list[int], i: int) -> int:
+    return xs[i]
+
+print("start")
+print(deep([1], 0))
+print(deep([1], 7))

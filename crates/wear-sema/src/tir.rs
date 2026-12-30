@@ -1,0 +1,287 @@
+//! Checked but not yet final code: like the IR, but types may still contain inference variables,
+//! calls name function instances, and type-directed operations (`==`, `str()`, ...) are not
+//! expanded. `lower.rs` turns it into the IR once every type is known.
+
+use crate::decls::{ExtId, GlobId};
+use crate::ty::Ty;
+use std::rc::Rc;
+use wear_ir::{BinOp, Builtin, UnOp};
+use wear_syntax::source::Span;
+
+macro_rules! id {
+    ($($name:ident),*) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(pub u32);
+        impl $name {
+            pub fn ix(self) -> usize { self.0 as usize }
+        }
+    )*};
+}
+id!(InstId, VarId, LamId);
+
+pub type TBlock = Vec<TStmt>;
+
+#[derive(Clone, Debug)]
+pub struct TStmt {
+    pub kind: TS,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum TS {
+    /// Explicit declaration (`var`, loop variables, temporaries). Variables made by plain
+    /// assignment have no `Let`; lowering places it.
+    Let(VarId, Option<TExpr>),
+    Assign(TExpr, TExpr),
+    OpAssign(TExpr, BinOp, TExpr),
+    StrAppend(TExpr, TExpr),
+    Expr(TExpr),
+    If(TExpr, TBlock, TBlock),
+    Loop { cond: TExpr, body: TBlock, step: TBlock },
+    ForRange { var: VarId, start: TExpr, end: TExpr, step: i64, body: TBlock },
+    Break,
+    Continue,
+    Return(Option<TExpr>),
+    Raise(TExpr),
+    Try { body: TBlock, catches: Vec<TCatch>, finally: Option<TBlock> },
+    Block(TBlock),
+}
+
+#[derive(Clone, Debug)]
+pub struct TCatch {
+    pub class: Ty,
+    pub var: Option<VarId>,
+    pub body: TBlock,
+}
+
+#[derive(Clone, Debug)]
+pub struct TExpr {
+    pub kind: TK,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+/// Comparison that is not a plain machine comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[derive(Clone, Debug)]
+pub enum TK {
+    /// Stands for an expression with an error.
+    Error,
+    Int(i128),
+    Float(f64),
+    Bool(bool),
+    Str(Rc<str>),
+    None,
+    /// Natural zero value (0, "", [], none ...). `Let` and `Assign` with it do nothing when the
+    /// type has none; the rules for `__init__` guarantee that the place is assigned before it is read.
+    Zero,
+    Some(Box<TExpr>),
+    Var(VarId),
+    Global(GlobId),
+    /// A plain function used as a value.
+    Func(InstId),
+    /// Closure creation; the lambda may still wait for its parameter types.
+    Lambda(LamId),
+    Unary(UnOp, Box<TExpr>),
+    /// Both operands have the same primitive type.
+    Binary(BinOp, Box<TExpr>, Box<TExpr>),
+    And(Box<TExpr>, Box<TExpr>),
+    Or(Box<TExpr>, Box<TExpr>),
+    Cond(Box<TExpr>, Box<TExpr>, Box<TExpr>),
+    Block(TBlock, Box<TExpr>),
+    /// Numeric conversion to the type of the node; nothing happens when the types are equal.
+    Cast(Box<TExpr>),
+    Upcast(Box<TExpr>),
+    Downcast(Box<TExpr>),
+    IsInstance(Box<TExpr>, Ty),
+    IsNone(Box<TExpr>),
+    Unwrap(Box<TExpr>, bool),
+    /// Direct call.
+    Call(InstId, Vec<TExpr>),
+    /// Method call on a class instance; virtual when some subclass overrides the method.
+    CallMethod(InstId, Vec<TExpr>),
+    CallClosure(Box<TExpr>, Vec<TExpr>),
+    CallExtern(ExtId, Vec<TExpr>),
+    Builtin(Builtin, Vec<TExpr>),
+    /// New instance; fields unassigned.
+    New,
+    StructLit(Vec<TExpr>),
+    EnumLit(u32, Vec<TExpr>),
+    TupleLit(Vec<TExpr>),
+    ListLit(Vec<TExpr>),
+    SetLit(Vec<TExpr>),
+    DictLit(Vec<(TExpr, TExpr)>),
+    Field(Box<TExpr>, u32),
+    TupleField(Box<TExpr>, u32),
+    EnumTag(Box<TExpr>),
+    EnumField(Box<TExpr>, u32, u32),
+    Index(Box<TExpr>, Box<TExpr>, bool),
+    DictIndex(Box<TExpr>, Box<TExpr>),
+    // ---- expanded by lowering, depending on the final types
+    ToStr(Box<TExpr>),
+    Repr(Box<TExpr>),
+    Hash(Box<TExpr>),
+    Cmp(Cmp, Box<TExpr>, Box<TExpr>),
+    /// `+` on strings; flattened later.
+    Concat(Vec<TExpr>),
+    /// Value of a `print` call: no value.
+    Print(Vec<TExpr>, bool),
+    /// Value of `weak C` storage as `C?`.
+    WeakRead(Box<TExpr>),
+    /// `C?` to `weak C` storage.
+    WeakMake(Box<TExpr>),
+    /// Name of the static or dynamic type, `type(x)`.
+    TypeName(Box<TExpr>),
+}
+
+impl TExpr {
+    pub fn new(kind: TK, ty: Ty, span: Span) -> Self {
+        TExpr { kind, ty, span }
+    }
+    pub fn error(span: Span) -> Self {
+        TExpr { kind: TK::Error, ty: crate::ty::ERROR, span }
+    }
+    pub fn boxed(self) -> Box<TExpr> {
+        Box::new(self)
+    }
+
+    /// An int literal or arithmetic on int literals.
+    pub fn is_literal_int(&self) -> bool {
+        match &self.kind {
+            TK::Int(_) => true,
+            TK::Unary(_, a) => a.is_literal_int(),
+            TK::Binary(op, a, b) => !op.is_comparison() && a.is_literal_int() && b.is_literal_int(),
+            _ => false,
+        }
+    }
+
+    /// Can be evaluated twice, or not at all, without anybody noticing.
+    pub fn is_simple(&self) -> bool {
+        match &self.kind {
+            TK::Int(_) | TK::Float(_) | TK::Bool(_) | TK::Str(_) | TK::None | TK::Var(_) | TK::Func(_) => true,
+            TK::Upcast(a) | TK::Downcast(a) | TK::Unwrap(a, false) | TK::Cast(a) => a.is_simple(),
+            _ => false,
+        }
+    }
+
+    pub fn is_literal(&self) -> bool {
+        matches!(self.kind, TK::Int(_) | TK::Float(_) | TK::Bool(_) | TK::Str(_) | TK::None)
+    }
+}
+
+/// Calls `f` on all direct child expressions and statements of an expression.
+pub fn walk_expr<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnMut(&'t TStmt)) {
+    match &e.kind {
+        TK::Error
+        | TK::Int(_)
+        | TK::Float(_)
+        | TK::Bool(_)
+        | TK::Str(_)
+        | TK::None
+        | TK::Zero
+        | TK::Var(_)
+        | TK::Global(_)
+        | TK::Func(_)
+        | TK::Lambda(_)
+        | TK::New => {}
+        TK::Some(a)
+        | TK::Unary(_, a)
+        | TK::Cast(a)
+        | TK::Upcast(a)
+        | TK::Downcast(a)
+        | TK::IsInstance(a, _)
+        | TK::IsNone(a)
+        | TK::Unwrap(a, _)
+        | TK::Field(a, _)
+        | TK::TupleField(a, _)
+        | TK::EnumTag(a)
+        | TK::EnumField(a, _, _)
+        | TK::ToStr(a)
+        | TK::Repr(a)
+        | TK::Hash(a)
+        | TK::WeakRead(a)
+        | TK::WeakMake(a)
+        | TK::TypeName(a) => f(a),
+        TK::Binary(_, a, b)
+        | TK::And(a, b)
+        | TK::Or(a, b)
+        | TK::Index(a, b, _)
+        | TK::DictIndex(a, b)
+        | TK::Cmp(_, a, b) => {
+            f(a);
+            f(b);
+        }
+        TK::Cond(a, b, c) => {
+            f(a);
+            f(b);
+            f(c);
+        }
+        TK::Block(ss, v) => {
+            ss.iter().for_each(g);
+            f(v);
+        }
+        TK::Call(_, xs)
+        | TK::CallMethod(_, xs)
+        | TK::CallExtern(_, xs)
+        | TK::Builtin(_, xs)
+        | TK::StructLit(xs)
+        | TK::EnumLit(_, xs)
+        | TK::TupleLit(xs)
+        | TK::ListLit(xs)
+        | TK::SetLit(xs)
+        | TK::Concat(xs)
+        | TK::Print(xs, _) => xs.iter().for_each(f),
+        TK::CallClosure(c, xs) => {
+            f(c);
+            xs.iter().for_each(f);
+        }
+        TK::DictLit(kvs) => kvs.iter().for_each(|(k, v)| {
+            f(k);
+            f(v);
+        }),
+    }
+}
+
+/// Direct child expressions and blocks of a statement.
+pub fn walk_stmt<'t>(s: &'t TStmt, f: &mut dyn FnMut(&'t TExpr), b: &mut dyn FnMut(&'t TBlock)) {
+    match &s.kind {
+        TS::Let(_, v) => v.iter().for_each(f),
+        TS::Assign(p, v) | TS::OpAssign(p, _, v) | TS::StrAppend(p, v) => {
+            f(p);
+            f(v);
+        }
+        TS::Expr(e) | TS::Raise(e) => f(e),
+        TS::If(c, x, y) => {
+            f(c);
+            b(x);
+            b(y);
+        }
+        TS::Loop { cond, body, step } => {
+            f(cond);
+            b(body);
+            b(step);
+        }
+        TS::ForRange { start, end, body, .. } => {
+            f(start);
+            f(end);
+            b(body);
+        }
+        TS::Break | TS::Continue => {}
+        TS::Return(e) => e.iter().for_each(f),
+        TS::Try { body, catches, finally } => {
+            b(body);
+            catches.iter().for_each(|c| b(&c.body));
+            finally.iter().for_each(b);
+        }
+        TS::Block(x) => b(x),
+    }
+}

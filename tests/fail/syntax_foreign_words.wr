@@ -1,0 +1,2 @@
+switch x:         # error: `switch` does not exist in WeaR
+    pass

@@ -1,0 +1,12 @@
+['fig', 'nut', 'oat', 'pear', 'kiwi', 'date', 'plum', 'lime', 'apple', 'cherry']
+['cherry', 'apple', 'pear', 'kiwi', 'date', 'plum', 'lime', 'fig', 'nut', 'oat']
+['apple', 'cherry', 'date', 'fig', 'kiwi', 'lime', 'nut', 'oat', 'pear', 'plum']
+['plum', 'pear', 'oat', 'nut', 'lime', 'kiwi', 'fig', 'date', 'cherry', 'apple']
+200
+true (0, 'i022') (6, 'i196')
+true 6 0
+true [0, 1, 2, 3, 4]
+[-7.5, -1.0, 0.0, 2.25, 3.5]
+[(1, 'a'), (1, 'z'), (2, 'a'), (2, 'b')]
+[[1], [1, 9], [2, 1]] [1, 2, 3] ['e', 'h', 'l', 'l', 'o']
+[(2, 'a'), (2, 'b'), (1, 'a'), (1, 'z')]

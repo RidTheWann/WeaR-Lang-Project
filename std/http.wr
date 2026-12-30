@@ -179,9 +179,9 @@ def _status_line(status: int) -> str: return f"{status} {_REASONS.get(status, 'S
 def serve(port: int, handler: fn(Request) -> Response, host: str = "127.0.0.1"):
     if __is_js_host():
         _serve(host, port, (method, target, headers, body) => {
-            r = _answer(_request(method, target, headers, body), handler)
-            path = r.file ?? ""
-            return f"{r.status}\n{path}\n{_headers(r)}\r\n{r.body}"
+            answer = _answer(_request(method, target, headers, body), handler)
+            file_path = answer.file ?? ""
+            return f"{answer.status}\n{file_path}\n{_headers(answer)}\r\n{answer.body}"
         })
     else:
         if not _listen(host, port): raise IOError(f"http: cannot listen on {host}:{port}")

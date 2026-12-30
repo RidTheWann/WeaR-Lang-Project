@@ -19,9 +19,41 @@
 #ifndef WEAR_RT_H
 #define WEAR_RT_H
 
+/* Must come before the first system header, also when compiling with -std=c11. */
+#if !defined(WR_WASM)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS 1
+#endif
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+
+#if defined(WR_WASM)
+#undef WR_LIBC_MALLOC /* there is none */
+#endif
+
+/* A program uses only a part of the runtime. */
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+
+#if defined(WR_WASM)
+/* No libc: defined in wear_rt.c (clang also emits calls to them on its own). */
+void *memcpy(void *restrict dst, const void *restrict src, size_t n);
+void *memmove(void *dst, const void *src, size_t n);
+void *memset(void *dst, int c, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
+size_t strlen(const char *s);
+#else
+#include <string.h>
+#endif
 
 #define WR_LIKELY(x) __builtin_expect(!!(x), 1)
 #define WR_UNLIKELY(x) __builtin_expect(!!(x), 0)
@@ -32,8 +64,8 @@
  * prove that writing list elements does not change a list's length. */
 #if defined(_WIN64)
 typedef intptr_t wr_len; /* same type as int64_t there: correct, only less optimizable */
-#elif defined(WR_WASM)
-typedef long wr_len;
+#elif defined(WR_WASM) || defined(__APPLE__)
+typedef long wr_len; /* int64_t is `long long` there */
 #else
 typedef long long wr_len; /* int64_t is `long` on LP64 systems */
 #endif
@@ -56,10 +88,68 @@ _Noreturn static void wr_panic_index(int64_t index, int64_t len, wr_loc loc);
 #define WR_RETAIN_RC(rc) do { if (WR_LIKELY(!((rc) & WR_IMMORTAL))) (rc)++; } while (0)
 
 /* Allocation. wr_alloc never fails (panics "out of memory") and does not clear. The size passed to
- * wr_free/wr_realloc must be the size that was allocated. */
-static void *wr_alloc(size_t size);
-static void wr_free(void *p, size_t size);
+ * wr_free/wr_realloc must be the size that was allocated. wr_free(NULL, n) does nothing and
+ * wr_realloc(NULL, 0, n) allocates. Blocks are aligned to 8 bytes.
+ *
+ * Small sizes come from one free list per size class; when the size is a constant the whole
+ * operation is a few instructions in the caller. */
+#define WR_SMALL_MAX 1024
+#define WR_CLASS_COUNT 40
+
+/* Free blocks are read and written through a type that may alias every object, because the compiler
+ * must not move accesses to the old or new object across them. */
+typedef struct wr_free_node { struct wr_free_node *next; } __attribute__((may_alias)) wr_free_node;
+
+#if !defined(WR_LIBC_MALLOC)
+static wr_free_node *wr_free_lists[WR_CLASS_COUNT];
+#endif
+#if defined(WR_DEBUG)
+static int64_t wr_live_objects; /* allocations that were not freed yet */
+#define WR_COUNT_LIVE(n) (wr_live_objects += (n))
+#else
+#define WR_COUNT_LIVE(n) ((void)0)
+#endif
+
+static void *wr_alloc_any(size_t size);
+static void wr_free_any(void *p, size_t size);
+static void *wr_alloc_refill(unsigned cls);
 static void *wr_realloc(void *p, size_t old_size, size_t new_size);
+
+/* Classes: steps of 8 bytes up to 128, of 16 up to 256, of 32 up to 512, of 64 up to 1024. */
+WR_INLINE unsigned wr_size_class(size_t size) {
+    unsigned n = (unsigned)((size + 7) >> 3);
+    return n <= 16 ? n - (n != 0) : n <= 32 ? 16 + ((n - 17) >> 1) : n <= 64 ? 24 + ((n - 33) >> 2)
+                                                                             : 32 + ((n - 65) >> 3);
+}
+
+WR_INLINE void *wr_alloc(size_t size) {
+#if !defined(WR_LIBC_MALLOC)
+    if (__builtin_constant_p(size) && size <= WR_SMALL_MAX) {
+        unsigned cls = wr_size_class(size);
+        wr_free_node *p = wr_free_lists[cls];
+        WR_COUNT_LIVE(1);
+        if (WR_UNLIKELY(!p)) return wr_alloc_refill(cls);
+        wr_free_lists[cls] = p->next;
+        return p;
+    }
+#endif
+    return wr_alloc_any(size);
+}
+
+WR_INLINE void wr_free(void *p, size_t size) {
+#if !defined(WR_LIBC_MALLOC)
+    if (__builtin_constant_p(size) && size <= WR_SMALL_MAX) {
+        if (WR_UNLIKELY(!p)) return;
+        unsigned cls = wr_size_class(size);
+        wr_free_node *n = (wr_free_node *)p;
+        WR_COUNT_LIVE(-1);
+        n->next = wr_free_lists[cls];
+        wr_free_lists[cls] = n;
+        return;
+    }
+#endif
+    wr_free_any(p, size);
+}
 
 /* ----------------------------------------------------------------- strings */
 
@@ -87,7 +177,8 @@ WR_INLINE void wr_str_release(wr_str *s) {
 }
 
 static wr_str *wr_str_new(const char *bytes, wr_len len);          /* copies valid UTF-8 */
-static wr_str *wr_str_from_cstr(const char *s);                    /* invalid UTF-8 becomes U+FFFD */
+static wr_str *wr_str_from_cstr(const char *s);                    /* invalid UTF-8 becomes U+FFFD, NULL "" */
+static wr_str *wr_str_from_bytes(const char *bytes, wr_len len);   /* same, with a length */
 static wr_str *wr_str_concat2(const wr_str *a, const wr_str *b);
 static wr_str *wr_str_concat_n(int n, const wr_str *const *parts);
 /* *place += s. Steals *place and stores the result. Appends in place when rc == 1 (growing the
@@ -177,11 +268,13 @@ static bool wr_write_file(const wr_str *path, const wr_str *text, bool append);
 static bool wr_file_exists(const wr_str *path);
 static bool wr_remove_file(const wr_str *path);
 static bool wr_make_dir(const wr_str *path);                       /* true if it exists afterwards */
-/* Directory listing and program arguments as one '\n'-separated string ('\0'-separated bytes),
- * turned into a list by wear_obj.h. NULL on failure. */
+/* Sorted names as one string, separated by NUL characters because a file name may contain any
+ * other one. wear_obj.h turns it into a list with wr_names_next, which returns the next name
+ * (owned) or NULL when done; start with *off = 0. The listing itself is NULL on failure. */
 static wr_str *wr_list_dir_joined(const wr_str *path);
-static int64_t wr_arg_count(void);
-static wr_str *wr_arg_at(int64_t i);
+static wr_str *wr_names_next(const wr_str *joined, int64_t *off);
+static int64_t wr_arg_count(void);                                 /* without the program name */
+static wr_str *wr_arg_at(int64_t i);                               /* 0 <= i < wr_arg_count() */
 static wr_str *wr_env(const wr_str *name);                         /* NULL when unset */
 static int64_t wr_entropy(void);
 _Noreturn static void wr_exit(int64_t code);

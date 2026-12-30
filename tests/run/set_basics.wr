@@ -1,0 +1,26 @@
+s = {3, 1, 2, 3, 1}
+print(s, len(s), 1 in s, 9 in s, 9 not in s)
+s.add(5)
+s.add(3)
+print(s, s.remove(1), s.remove(1))
+s.discard(100)
+print(s)
+a = {1, 2, 3, 4}
+b = {3, 4, 5}
+print(a | b, a & b, a - b, a ^ b)
+print(a.union(b), a.intersection(b), a.difference(b), a.symmetric_difference(b))
+print({1, 2}.issubset(a), a.issuperset({1, 9}), a == {4, 3, 2, 1}, a == b, a != b)
+e: set[str] = set()
+print(e, e.is_empty(), len(e))
+e.add("x")
+e.update({"y", "x"})
+print(e)
+c = e.copy()
+c.clear()
+print(c, e)
+print(set([1, 1, 2]), set("hello"), {x % 3 for x in range(10)})
+for x in {"b", "a"}: print(x, end=" ")
+print()
+u: set[(int, int)] = {}
+u.add((0, 1))
+print((0, 1) in u, (1, 0) in u, u)

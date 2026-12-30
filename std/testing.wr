@@ -1,0 +1,62 @@
+# Unit tests.
+#
+#     import testing
+#     t = testing.Suite("math")
+#     t.test("add", () => testing.assert_eq(1 + 1, 2))
+#     t.finish()
+
+class AssertionError(Error):
+    pass
+
+def _fail(message: str, detail: str):
+    raise AssertionError(detail if message == "" else message + ": " + detail)
+
+def assert_eq(actual, expected, message: str = ""):
+    if actual != expected:
+        _fail(message, "expected " + repr(expected) + ", got " + repr(actual))
+
+def assert_ne(actual, other, message: str = ""):
+    if actual == other:
+        _fail(message, "expected something else than " + repr(actual))
+
+def assert_true(condition: bool, message: str = ""):
+    if not condition:
+        _fail(message, "expected true, got false")
+
+def assert_false(condition: bool, message: str = ""):
+    if condition:
+        _fail(message, "expected false, got true")
+
+def assert_close(actual: float, expected: float, tolerance: float = 1e-9, message: str = ""):
+    d = __abs(actual - expected)
+    if not (d <= tolerance or d <= tolerance * __abs(expected)):
+        _fail(message, "expected about " + repr(expected) + ", got " + repr(actual))
+
+# The error that `f` raises; fails if there is none.
+def assert_raises(f: fn(), message: str = "") -> Error:
+    try:
+        f()
+    except Error as e:
+        return e
+    raise AssertionError("expected an error" if message == "" else message + ": expected an error")
+
+# Runs named tests and counts the results.
+class Suite:
+    name: str = "tests"
+    passed: int = 0
+    failed: int = 0
+
+    def test(self, name: str, f: fn()):
+        try:
+            f()
+            self.passed += 1
+            print("  ok    " + name)
+        except Error as e:
+            self.failed += 1
+            print("  FAIL  " + name + " -- " + str(e))
+
+    # Prints the summary; the program ends with status 1 if a test failed.
+    def finish(self):
+        print(f"{self.name}: {self.passed} passed, {self.failed} failed")
+        if self.failed > 0:
+            __exit(1)

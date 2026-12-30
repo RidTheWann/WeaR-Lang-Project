@@ -1,0 +1,19 @@
+# `and`/`or` give an operand when both sides have the same type, else a bool.
+print("" or "default", "x" or "default", "a" and "b", "" and "b")
+print(0 or 7, 3 and 4, 0 and 4, [] or [1])
+print(1 > 0 and 2 > 1, true or false, not 0, not "", not [1])
+name = ""
+print(name and 5 > 3)
+if [] or {}: print("no")
+else: print("both empty")
+def loud(v: bool) -> bool:
+    print("loud", v)
+    return v
+print(loud(false) and loud(true))
+print(loud(true) or loud(false))
+if 0.0: print("zero is true?")
+if -1: print("minus one is true")
+n = 3
+while n: n -= 1
+print(n)
+print(1 if "" else 2, "yes" if 5 else "no")

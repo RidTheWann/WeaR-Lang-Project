@@ -1,0 +1,5 @@
+[1, 2, 5, 8, 9]
+3 Obj(fields={'a': Arr(items=[Num(n=1.0), Arr(items=[])]), 'b': Null})
+yes x 2
+['zero', 'minus one', 'neg', 'few', 'many']
+true

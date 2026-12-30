@@ -1,0 +1,2 @@
+try: print("x")
+except int as e: print(e)     # error: `int` is not an error class

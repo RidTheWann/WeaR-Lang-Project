@@ -1,0 +1,14 @@
+double single
+triple "quotes" inside
+two
+lines
+it's
+a	b\c"d'e
+line1
+line2
+Aé😀🚀é
+raw \n stays \d+
+joined by being adjacent
+ab
+1 7 8 12 11 13
+tab|	|

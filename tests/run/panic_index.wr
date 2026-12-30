@@ -1,0 +1,8 @@
+xs = [1, 2, 3]
+print(xs[-3])
+try:
+    print(xs[3])
+except Error:
+    print("panics cannot be caught")
+finally:
+    print("and finally does not run")

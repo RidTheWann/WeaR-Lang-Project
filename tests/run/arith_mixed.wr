@@ -1,0 +1,29 @@
+# Mixed arithmetic converts ints to float; literals become float when a float follows.
+n = 3
+x = 1.5
+print(n + x, n * x, x - n, n / 2, n * 2.0)
+total = 0
+for v in [0.5, 1.5]:
+    total += v
+print(total)
+xs = [1, 2]
+xs.append(2.5)
+print(xs)
+print([1, 2.5, 3])
+y = 1 if n > 5 else 0.5
+print(y)
+z = 1 if n < 5 else 0.5
+print(z)
+class Meter:
+    value = 0
+    def add(self, x: float): self.value += x
+m = Meter()
+m.add(0.25)
+print(m.value)
+average = (n + 4) / 2
+print(average, type(average), type(n), type(total))
+def half(x: float) -> float: return x / 2
+print(half(3), half(n))
+w: float = 5
+w -= 1
+print(w)

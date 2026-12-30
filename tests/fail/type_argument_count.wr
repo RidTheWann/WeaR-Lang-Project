@@ -1,0 +1,5 @@
+def f(a: int, b: int = 2): print(a, b)
+f()               # error: `f` is missing the argument `a`
+f(1, 2, 3)        # error: `f` takes 1 to 2 arguments, found 3
+f(1, c=3)         # error: `f` has no parameter `c`
+f(1, a=2)         # error: argument `a` of `f` is given twice

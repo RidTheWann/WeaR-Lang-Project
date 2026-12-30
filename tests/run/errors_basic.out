@@ -1,0 +1,9 @@
+42
+error: not a number: x | not a number: x | ValueError('not a number: x')
+error: negative | negative | ValueError('negative')
+ParseError caught ParseError
+Error just text
+7
+4 more needed 4
+['ParseError', 'key or index k', 'key or index i', 'other', 'none']
+outer got inner

@@ -1,0 +1,15 @@
+import os
+path = "wear_test_files.tmp"
+if file_exists(path): os.remove(path)
+print(file_exists(path))
+write_file(path, "line 1\nzwei ü\n")
+append_file(path, "drei\n")
+text = read_file(path)
+print(text.splitlines(), len(text))
+print(os.exists(path), path in os.listdir("."))
+os.remove(path)
+print(file_exists(path))
+try: read_file("no/such/file.txt")
+except IOError as e: print("IOError:", e)
+try: write_file("no/such/dir/x.txt", "x")
+except IOError as e: print("IOError:", e)

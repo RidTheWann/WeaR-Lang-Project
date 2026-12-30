@@ -1,0 +1,2 @@
+import "a.wr"
+print("b")

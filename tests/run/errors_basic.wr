@@ -1,0 +1,52 @@
+def parse_age(s: str) -> int:
+    n = s.to_int()
+    if n is none: raise ValueError(f"not a number: {s}")
+    if n < 0: raise ValueError("negative")
+    return n
+for s in ["42", "x", "-1"]:
+    try:
+        print(parse_age(s))
+    except ValueError as e:
+        print("error:", e, "|", e.message, "|", repr(e))
+try:
+    int("12a")
+except ParseError as e:
+    print("ParseError caught", type(e))
+try:
+    raise "just text"
+except Error as e:
+    print(type(e), e)
+class InsufficientFunds(Error):
+    missing: int = 0
+    def __init__(self, missing: int):
+        super().__init__(f"{missing} more needed")
+        self.missing = missing
+def pay(have: int, cost: int) -> int:
+    if cost > have: raise InsufficientFunds(cost - have)
+    return have - cost
+try:
+    print(pay(10, 3))
+    print(pay(1, 5))
+    print("not reached")
+except InsufficientFunds as e:
+    print(e, e.missing)
+# The first matching handler wins; subclasses match their base.
+def which(n: int) -> str:
+    try:
+        if n == 0: raise ParseError("p")
+        if n == 1: raise KeyError("k")
+        if n == 2: raise IndexError("i")
+        if n == 3: raise RuntimeError("r")
+        return "none"
+    except ParseError: return "ParseError"
+    except KeyError, IndexError as e: return "key or index " + str(e)
+    except (TypeError, IOError): return "type or io"
+    except: return "other"
+print([which(i) for i in range(5)])
+try:
+    try:
+        raise ValueError("inner")
+    except KeyError:
+        print("wrong handler")
+except ValueError as e:
+    print("outer got", e)

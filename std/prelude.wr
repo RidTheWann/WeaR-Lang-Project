@@ -1,0 +1,1992 @@
+# WeaR prelude: compiled into the outermost scope of every program.
+#
+# Conventions (see docs/spec/PRELUDE.md):
+#   * `__snake_name(...)` is the IR operation `Builtin::CamelName`.
+#   * A parameter with the default `none` and no type (`key=none`) makes the test `key is none`
+#     a compile-time decision: true when the argument is missing. The branch that is not
+#     taken is not checked.
+#   * `x is int`, `x is list`, `__has_method(x, "m")` are compile-time decisions as well.
+#   * Overloads differ in the number of arguments they accept.
+#   * `__index_unchecked` is only used on lists that no user code can shorten meanwhile.
+#   * Nothing here builds text in quadratic time: `out += piece` is amortized O(len(piece)).
+
+# ------------------------------------------------------------------ errors
+
+class Error:
+    message: str = ""
+
+    def __str__(self) -> str:
+        return self.message
+
+    def __repr__(self) -> str:
+        return __class_name(self) + "(" + __repr_str(self.message) + ")"
+
+class ValueError(Error):
+    pass
+
+class KeyError(Error):
+    pass
+
+class IndexError(Error):
+    pass
+
+class IOError(Error):
+    pass
+
+class TypeError(Error):
+    pass
+
+class ZeroDivisionError(Error):
+    pass
+
+class RuntimeError(Error):
+    pass
+
+class NotImplementedError(RuntimeError):
+    pass
+
+class ParseError(ValueError):
+    pass
+
+alias Exception = Error
+alias OSError = IOError
+alias FileNotFoundError = IOError
+
+def __uncaught(e: Error):
+    if e.message == "":
+        eprint("error: " + __class_name(e))
+    else:
+        eprint("error: " + __class_name(e) + ": " + e.message)
+    __exit(1)
+
+# ------------------------------------------------------- general functions
+
+def len(x) -> int:
+    return x.__len__()
+
+def hash(x) -> int:
+    return x.__hash__()
+
+def abs(x):
+    return x.abs()
+
+def input(prompt: str = "") -> str:
+    if prompt != "":
+        print(prompt, end="")
+    return __read_line() ?? ""
+
+def ord(c: str) -> int:
+    return __str_ord(c)
+
+def chr(code: int) -> str:
+    return __str_chr(code)
+
+# `min`/`max` with more than two positional arguments are folded by the compiler.
+def min(a, b=none, key=none):
+    if b is none:
+        if a is list:
+            return a.min(key=key)
+        else:
+            return list(a).min(key=key)
+    elif key is none:
+        return b if b < a else a
+    else:
+        return b if key(b) < key(a) else a
+
+def max(a, b=none, key=none):
+    if b is none:
+        if a is list:
+            return a.max(key=key)
+        else:
+            return list(a).max(key=key)
+    elif key is none:
+        return b if a < b else a
+    else:
+        return b if key(a) < key(b) else a
+
+def sum(xs):
+    if xs is list:
+        return xs.sum()
+    else:
+        return list(xs).sum()
+
+def sum(xs, start):
+    var total = start
+    for x in xs:
+        total = total + x
+    return total
+
+def any(xs) -> bool:
+    for x in xs:
+        if x:
+            return true
+    return false
+
+def all(xs) -> bool:
+    for x in xs:
+        if not x:
+            return false
+    return true
+
+def pow(base, exponent):
+    return base ** exponent
+
+# base ** exponent % modulus without large intermediate numbers.
+def pow(base: int, exponent: int, modulus: int) -> int:
+    if exponent < 0:
+        raise ValueError("pow() with a modulus needs a non-negative exponent")
+    if modulus <= 0:
+        raise ValueError("pow() needs a positive modulus")
+    var result = 1 % modulus
+    var b = base % modulus
+    var e = exponent
+    while e > 0:
+        if e % 2 == 1:
+            result = __mul_mod(result, b, modulus)
+        e = e div 2
+        if e > 0:
+            b = __mul_mod(b, b, modulus)
+    return result
+
+# a * b % m for 0 <= a, b < m. The direct product stays below 2**53 (exact on every target)
+# for small m; otherwise the product is built by doubling.
+def __mul_mod(a: int, b: int, m: int) -> int:
+    if m <= 94906265:
+        return a * b % m
+    var result = 0
+    var x = a
+    var y = b
+    while y > 0:
+        if y % 2 == 1:
+            result = result - (m - x) if result >= m - x else result + x
+        x = x - (m - x) if x >= m - x else x + x
+        y = y div 2
+    return result
+
+def divmod(a, b):
+    return (a div b, a % b)
+
+def floor(x) -> int:
+    return x.floor()
+
+def ceil(x) -> int:
+    return x.ceil()
+
+def round(x) -> int:
+    return x.round()
+
+def round(x, digits: int) -> float:
+    return __round_to(float(x), digits)
+
+def __round_to(x: float, digits: int) -> float:
+    # Not finite, or a zero that must keep its sign.
+    if x - x != 0.0 or x == 0.0:
+        return x
+    if digits < 0:
+        if digits < -308:
+            return 0.0
+        p = __pow(10.0, __cast(-digits, float))
+        return __round_even(x / p) * p
+    if digits <= 15:
+        # Fast path: when the scaled value is not near a tie, dividing the rounded integer by the exact
+        # power of ten is correctly rounded.
+        p = __pow10[digits]
+        y = __abs(x) * p
+        if y < 1000000000000.0:
+            f = y - __floor(y)
+            if f < 0.499 or f > 0.501:
+                r = __floor(y + 0.5) / p
+                return -r if x < 0.0 else r
+    if digits > 330:
+        return x
+    return __str_parse_float(__float_to_fixed(x, digits)) ?? x
+
+const __pow10 = [1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0, 100000000.0,
+    1000000000.0, 10000000000.0, 100000000000.0, 1000000000000.0, 10000000000000.0, 100000000000000.0,
+    1000000000000000.0]
+
+def sorted(xs, key=none, reverse: bool = false):
+    out = list(xs)
+    out.sort(key=key, reverse=reverse)
+    return out
+
+def reversed(xs):
+    out = list(xs)
+    __list_reverse(out)
+    return out
+
+def map(f, xs):
+    return [f(x) for x in xs]
+
+def filter(f, xs):
+    return [x for x in xs if f(x)]
+
+def list(xs):
+    if xs is list:
+        return __list_copy(xs)
+    else:
+        return [x for x in xs]
+
+def set(xs):
+    if xs is set:
+        return __set_copy(xs)
+    else:
+        return {x for x in xs}
+
+def dict(pairs):
+    if pairs is dict:
+        return __dict_copy(pairs)
+    else:
+        return {k: v for k, v in pairs}
+
+def enumerate(xs, start: int = 0):
+    var i = start - 1
+    out = []
+    for x in xs:
+        i += 1
+        out.append((i, x))
+    return out
+
+def zip(a, b):
+    xs = list(a)
+    ys = list(b)
+    return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
+
+def zip(a, b, c):
+    xs = list(a)
+    ys = list(b)
+    zs = list(c)
+    return [(xs[i], ys[i], zs[i]) for i in range(min(min(len(xs), len(ys)), len(zs)))]
+
+def hex(n) -> str:
+    return __with_prefix(n, "0x", 16)
+
+def bin(n) -> str:
+    return __with_prefix(n, "0b", 2)
+
+def oct(n) -> str:
+    return __with_prefix(n, "0o", 8)
+
+def __with_prefix(n, prefix: str, base: int) -> str:
+    if n is u64:
+        return prefix + __to_base(n, u64(base))
+    else:
+        if n < 0:
+            return "-" + prefix + __neg_to_base(int(n), base)
+        return prefix + __to_base(int(n), base)
+
+# ------------------------------------------------------------------- files
+
+def read_file(path: str) -> str:
+    text = __read_file(path)
+    if text is none:
+        raise IOError("cannot read file '" + path + "'")
+    return text
+
+def write_file(path: str, text: str):
+    if not __write_file(path, text, false):
+        raise IOError("cannot write file '" + path + "'")
+
+def append_file(path: str, text: str):
+    if not __write_file(path, text, true):
+        raise IOError("cannot write file '" + path + "'")
+
+def file_exists(path: str) -> bool:
+    return __file_exists(path)
+
+# A text file. Reading loads the whole file when it is opened. Written text is on the disk at the
+# latest when the file is closed: by `close()`, at the end of `with`, or with its last reference.
+class File:
+    name: str
+    mode: str
+    closed: bool
+    __text: str     # read: the contents; write: what is not on the disk yet
+    __at: int
+    __id: int
+
+    def __init__(self, name: str, mode: str):
+        global __file_count
+        self.name = name
+        self.mode = mode
+        self.closed = false
+        self.__at = 0
+        self.__id = 0
+        self.__text = read_file(name) if mode == "r" else ""
+        if mode != "r":
+            if not __write_file(name, "", mode == "a"):
+                raise IOError("cannot write file '" + name + "'")
+            # JavaScript has no moment at which a forgotten file could be closed.
+            if not __is_js_host():
+                __file_count += 1
+                self.__id = __file_count
+                __open_files[self.__id] = __OpenFile(self)
+
+    def __check(self, reads: bool):
+        if self.closed:
+            raise ValueError("the file '" + self.name + "' is closed")
+        if reads != (self.mode == "r"):
+            raise IOError("the file '" + self.name + "' is not open for " + ("reading" if reads else "writing"))
+
+    def read(self) -> str:
+        self.__check(true)
+        rest = self.__text if self.__at == 0 else self.__text[self.__at:]
+        self.__at = __str_len(self.__text)
+        return rest
+
+    # The next line with its line break; "" at the end of the file.
+    def readline(self) -> str:
+        self.__check(true)
+        start = self.__at
+        n = __str_len(self.__text)
+        if start >= n:
+            return ""
+        i = __str_find(self.__text, "\n", start)
+        self.__at = n if i < 0 else i + 1
+        return self.__text[start:self.__at]
+
+    def readlines(self) -> list[str]:
+        return [line for line in self]
+
+    def __next__(self) -> str?:
+        line = self.readline()
+        return none if line == "" else line
+
+    def write(self, text: str) -> int:
+        self.__check(false)
+        self.__text += text
+        if self.__id == 0 or __str_len(self.__text) > 65536:
+            self.flush()
+        return __str_len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        if self.mode != "r" and self.__text != "":
+            text = self.__text
+            self.__text = ""
+            if not __write_file(self.name, text, true):
+                raise IOError("cannot write file '" + self.name + "'")
+
+    def close(self):
+        if not self.closed:
+            self.closed = true
+            if self.__id != 0:
+                __open_files.remove(self.__id)
+            self.flush()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Error as e:
+            eprint("error: " + e.message)
+
+class __OpenFile:
+    file: weak File?
+
+__open_files: dict[int, __OpenFile] = {}
+__file_count = 0
+
+# `exit` does not release the variables of the program.
+def __close_files():
+    for f in __open_files.values():
+        file = f.file
+        if file is not none:
+            file.close()
+
+def open(path: str, mode: str = "r", encoding: str = "utf-8") -> File:
+    kind = mode.replace("t", "")
+    if kind == "x":
+        if __file_exists(path):
+            raise IOError("the file '" + path + "' exists already")
+        kind = "w"
+    if kind != "r" and kind != "w" and kind != "a":
+        raise ValueError("cannot open a file with mode '" + mode + "'; use 'r', 'w', 'a' or 'x'")
+    if encoding.lower().replace("-", "").replace("_", "") not in ("utf8", "ascii", "utf8sig"):
+        raise ValueError("files are UTF-8 text, not '" + encoding + "'")
+    return File(path, kind)
+
+# ----------------------------------------------------- names from WeaR 1.x
+
+alias cetak = print
+alias panjang = len
+
+def sama(a, b) -> bool:
+    return a == b
+
+# Out of range gives "", as in WeaR 1.x.
+def char_at(s: str, i: int) -> str:
+    if i < 0 or i >= __str_len(s):
+        return ""
+    return s[i]
+
+# WeaR 1.x reported a missing file on stderr and went on with an empty text.
+def baca_file(path: str) -> str:
+    text = __read_file(path)
+    if text is none:
+        eprint("Error: Cannot open file '" + path + "'")
+        return ""
+    return text
+
+def tulis_file(path: str, text: str):
+    if not __write_file(path, text, false):
+        eprint("Error: Cannot write to file '" + path + "'")
+
+def is_quote(s: str) -> bool:
+    return __str_starts_with(s, "\"")
+
+def is_newline(s: str) -> bool:
+    return __str_starts_with(s, "\n") or __str_starts_with(s, "\r")
+
+def quote_char() -> str:
+    return "\""
+
+def newline_char() -> str:
+    return "\n"
+
+# ------------------------------------------------------ Indonesian aliases
+
+alias masukan = input
+alias teks = str
+alias bulat = int
+alias desimal = float
+alias logika = bool
+alias daftar = list
+alias kamus = dict
+alias himpunan = set
+alias rentang = range
+alias mutlak = abs
+alias jumlah = sum
+alias terkecil = min
+alias terbesar = max
+alias urutkan = sorted
+alias bulatkan = round
+alias keluar = exit
+
+# --------------------------------------------------------------- code points
+
+# Letters, by block. Exact for Latin, Greek, Cyrillic, Hebrew, Arabic and CJK in common use; other
+# scripts above U+0900 count as letters except punctuation and symbol blocks.
+def __is_letter(c: int) -> bool:
+    if c < 128:
+        return (c >= 97 and c <= 122) or (c >= 65 and c <= 90)
+    if c < 0x2C2:
+        return c >= 0xC0 and c != 0xD7 and c != 0xF7 or c == 0xAA or c == 0xB5 or c == 0xBA
+    if c < 0x370:
+        return c >= 0x2C6 and c <= 0x2D1 or c >= 0x2E0 and c <= 0x2E4 or c == 0x2EC or c == 0x2EE
+    if c < 0x590:
+        return c != 0x375 and c != 0x37E and c != 0x384 and c != 0x385 and c != 0x387 and not (c >= 0x482 and c <= 0x489)
+    if c < 0x900:
+        return c >= 0x5D0 and c <= 0x5F2 or c >= 0x620 and c <= 0x64A or c >= 0x671 and c <= 0x6D3
+    if c < 0x2000:
+        return true
+    if c < 0x3005:
+        return c >= 0x2C00 and c < 0x2E00 or c >= 0x2C60 and c < 0x2C80 or c == 0x2071 or c == 0x207F
+    if c < 0xD800:
+        return c != 0x3007 and not (c >= 0x3008 and c <= 0x3030) and c != 0x30FB and not (c >= 0x3200 and c < 0x3400) and not (c >= 0x4DC0 and c < 0x4E00)
+    if c < 0xF900:
+        return false
+    if c < 0x10000:
+        return c < 0xFE00 or c >= 0xFE70 and c < 0xFEFF or c >= 0xFF21 and c <= 0xFF3A or c >= 0xFF41 and c <= 0xFF5A or c >= 0xFF66 and c < 0xFFE0
+    return c < 0x1D000 or c >= 0x1D400 and c < 0x1D7CE or c >= 0x20000 and c < 0xE0000
+
+def __is_space(c: int) -> bool:
+    if c < 128:
+        return c == 32 or c >= 9 and c <= 13 or c >= 28 and c <= 31
+    if c == 0x85 or c == 0xA0:
+        return true
+    return c >= 0x2000 and c <= 0x200A or c == 0x2028 or c == 0x2029 or c == 0x202F or c == 0x205F or c == 0x3000 or c == 0x1680
+
+def __upper_cp(c: int) -> int:
+    if c < 128:
+        return c - 32 if c >= 97 and c <= 122 else c
+    if c < 0x100:
+        if c >= 0xE0 and c != 0xF7:
+            return 0x178 if c == 0xFF else c - 32
+        return 0x39C if c == 0xB5 else c
+    if c < 0x180:
+        if c == 0x131:
+            return 0x49
+        if c == 0x17F:
+            return 0x53
+        if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
+            return c - 1 if c % 2 == 0 else c
+        return c - 1 if c % 2 == 1 and c != 0x149 else c
+    if c >= 0x3AC and c <= 0x3CE:
+        if c >= 0x3B1 and c <= 0x3CB:
+            return 0x3A3 if c == 0x3C2 else c - 32
+        if c == 0x3AC:
+            return 0x386
+        if c <= 0x3AF:
+            return c - 37
+        if c == 0x3CC:
+            return 0x38C
+        return c - 63 if c >= 0x3CD else c
+    if c >= 0x430 and c <= 0x45F:
+        return c - 32 if c < 0x450 else c - 80
+    if c >= 0x460 and c <= 0x481 or c >= 0x48A and c <= 0x4BF or c >= 0x4D0 and c <= 0x52F or c >= 0x1E00 and c <= 0x1E95 or c >= 0x1EA0 and c <= 0x1EFF:
+        return c - 1 if c % 2 == 1 else c
+    if c >= 0x561 and c <= 0x586:
+        return c - 48
+    if c >= 0xFF41 and c <= 0xFF5A:
+        return c - 32
+    return c
+
+# Letters like `ß` are lower case without a single upper case letter.
+def __is_lower_cp(c: int) -> bool: return __upper_cp(c) != c or c == 0xDF or c == 0x138 or c == 0x149
+
+def __lower_cp(c: int) -> int:
+    if c < 128:
+        return c + 32 if c >= 65 and c <= 90 else c
+    if c < 0x100:
+        return c + 32 if c >= 0xC0 and c <= 0xDE and c != 0xD7 else c
+    if c < 0x180:
+        if c == 0x130:
+            return 0x69
+        if c == 0x178:
+            return 0xFF
+        if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
+            return c + 1 if c % 2 == 1 else c
+        return c + 1 if c % 2 == 0 and c != 0x138 else c
+    if c >= 0x386 and c <= 0x3AB:
+        if c >= 0x391:
+            return c + 32 if c != 0x3A2 else c
+        if c == 0x386:
+            return 0x3AC
+        if c >= 0x388 and c <= 0x38A:
+            return c + 37
+        if c == 0x38C:
+            return 0x3CC
+        return c + 63 if c >= 0x38E and c <= 0x38F else c
+    if c >= 0x400 and c <= 0x42F:
+        return c + 80 if c < 0x410 else c + 32
+    if c >= 0x460 and c <= 0x481 or c >= 0x48A and c <= 0x4BF or c >= 0x4D0 and c <= 0x52F or c >= 0x1E00 and c <= 0x1E95 or c >= 0x1EA0 and c <= 0x1EFF:
+        return c + 1 if c % 2 == 0 else c
+    if c >= 0x531 and c <= 0x556:
+        return c + 48
+    if c >= 0xFF21 and c <= 0xFF3A:
+        return c + 32
+    return c
+
+def __is_ascii(s: str) -> bool:
+    for c in s:
+        if __str_ord(c) > 127:
+            return false
+    return true
+
+# --------------------------------------------------------------------- repr
+
+# Characters that Python's repr() does not show as they are (control, format, private use and
+# separators other than the space).
+def __needs_escape(c: int) -> bool:
+    if c < 127:
+        return c < 32 or c == 92
+    if c <= 0xA0 or c == 0xAD:
+        return true
+    if c < 0x2000:
+        return c == 0x61C or c == 0x1680 or c == 0x180E
+    if c <= 0x206F:
+        return c <= 0x200F or c >= 0x2028 and c <= 0x202F or c >= 0x205F
+    return c == 0x3000 or c >= 0xD800 and c < 0xF900 or c == 0xFEFF or c >= 0xFFF0 and c <= 0xFFFB or c == 0xFFFE or c == 0xFFFF or c >= 0xE0000
+
+def __repr_str(s: str) -> str:
+    var plain = true
+    var single = false
+    var double = false
+    for ch in s:
+        c = __str_ord(ch)
+        if c == 39:
+            single = true
+        elif c == 34:
+            double = true
+        elif __needs_escape(c):
+            plain = false
+    quote = "\"" if single and not double else "'"
+    if plain and not (single and double):
+        return quote + s + quote
+    var out = quote
+    for ch in s:
+        c = __str_ord(ch)
+        if not __needs_escape(c):
+            if c == 39 and quote == "'":
+                out += "\\'"
+            else:
+                out += ch
+        elif c == 92:
+            out += "\\\\"
+        elif c == 10:
+            out += "\\n"
+        elif c == 13:
+            out += "\\r"
+        elif c == 9:
+            out += "\\t"
+        elif c < 0x100:
+            out += "\\x" + __hex_fixed(c, 2)
+        elif c < 0x10000:
+            out += "\\u" + __hex_fixed(c, 4)
+        else:
+            out += "\\U" + __hex_fixed(c, 8)
+    out += quote
+    return out
+
+def __hex_fixed(n: int, digits: int) -> str:
+    s = __to_base(n, 16)
+    return __str_repeat("0", digits - __str_len(s)) + s
+
+# ------------------------------------------------------------------ numbers
+
+# Digits of a non-negative number of any int type.
+def __to_base[N](n: N, base: N) -> str:
+    var power: N = 1
+    while n div power >= base:
+        power *= base
+    var rest = n
+    var out = ""
+    while true:
+        out += "0123456789abcdef"[int(rest div power)]
+        if power == 1:
+            return out
+        rest = rest % power
+        power = power div base
+
+# Digits of -n for a negative n, the smallest int included.
+def __neg_to_base(n: int, base: int) -> str:
+    last = -(n % -base)
+    rest = n div -base
+    digit = "0123456789abcdef"[last]
+    return digit if rest == 0 else __to_base(rest, base) + digit
+
+def __bit_count(n: u64) -> int:
+    var rest = n
+    var count = 0
+    while rest != 0:
+        count += int(rest & 1)
+        rest = rest >> 1
+    return count
+
+extend int:
+    def abs(self) -> int: return -self if self < 0 else self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: int, hi: int) -> int: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return self
+    def ceil(self) -> int: return self
+    def round(self) -> int: return self
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_int(self, spec)
+    # As in Python: the bits of the absolute value.
+    def bit_count(self) -> int:
+        var count = 0
+        var rest = self
+        if rest < 0:
+            count = -(rest % -2)
+            rest = rest div -2
+        while rest != 0:
+            count += rest % 2
+            rest = rest div 2
+        return count
+
+extend i8:
+    def abs(self) -> i8: return -self if self < 0 else self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: i8, hi: i8) -> i8: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return self
+    def ceil(self) -> int: return self
+    def round(self) -> int: return self
+    def bit_count(self) -> int: return int(self).bit_count()
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_int(int(self), spec)
+
+extend i16:
+    def abs(self) -> i16: return -self if self < 0 else self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: i16, hi: i16) -> i16: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return self
+    def ceil(self) -> int: return self
+    def round(self) -> int: return self
+    def bit_count(self) -> int: return int(self).bit_count()
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_int(int(self), spec)
+
+extend i32:
+    def abs(self) -> i32: return -self if self < 0 else self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: i32, hi: i32) -> i32: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return self
+    def ceil(self) -> int: return self
+    def round(self) -> int: return self
+    def bit_count(self) -> int: return int(self).bit_count()
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_int(int(self), spec)
+
+extend u8:
+    def abs(self) -> u8: return self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: u8, hi: u8) -> u8: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return self
+    def ceil(self) -> int: return self
+    def round(self) -> int: return self
+    def bit_count(self) -> int: return int(self).bit_count()
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_int(int(self), spec)
+
+extend u16:
+    def abs(self) -> u16: return self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: u16, hi: u16) -> u16: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return self
+    def ceil(self) -> int: return self
+    def round(self) -> int: return self
+    def bit_count(self) -> int: return int(self).bit_count()
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_int(int(self), spec)
+
+extend u32:
+    def abs(self) -> u32: return self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: u32, hi: u32) -> u32: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return self
+    def ceil(self) -> int: return self
+    def round(self) -> int: return self
+    def bit_count(self) -> int: return int(self).bit_count()
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_int(int(self), spec)
+
+extend u64:
+    def abs(self) -> u64: return self
+    def to_str(self) -> str: return __int_to_str(self)
+    def clamp(self, lo: u64, hi: u64) -> u64: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return int(self)
+    def ceil(self) -> int: return int(self)
+    def round(self) -> int: return int(self)
+    def bit_count(self) -> int: return __bit_count(self)
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str: return __format_u64(self, spec)
+
+extend bool:
+    def to_str(self) -> str: return __bool_to_str(self)
+    def __hash__(self) -> int: return __hash_int(self)
+    def __format__(self, spec: str) -> str:
+        s = __parse_spec(spec)
+        if s.kind == "" or s.kind == "s":
+            return __format_text(__bool_to_str(self), s)
+        return __format_int(1 if self else 0, spec)
+
+extend float:
+    def abs(self) -> float: return __abs(self)
+    def to_str(self) -> str: return __float_to_str(self)
+    def clamp(self, lo: float, hi: float) -> float: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return int(__floor(self))
+    def ceil(self) -> int: return int(__ceil(self))
+    def round(self) -> int: return int(__round_even(self))
+    def is_integer(self) -> bool: return __floor(self) == self and self - self == 0.0
+    def __hash__(self) -> int: return __hash_float(self)
+    def __format__(self, spec: str) -> str: return __format_float(self, spec, false)
+
+extend f32:
+    def abs(self) -> f32: return -self if self < 0 else self
+    def to_str(self) -> str: return __float_to_str(self)
+    def clamp(self, lo: f32, hi: f32) -> f32: return lo if self < lo else (hi if self > hi else self)
+    def floor(self) -> int: return int(__floor(float(self)))
+    def ceil(self) -> int: return int(__ceil(float(self)))
+    def round(self) -> int: return int(__round_even(float(self)))
+    def is_integer(self) -> bool: return float(self).is_integer()
+    def __hash__(self) -> int: return __hash_float(float(self))
+    def __format__(self, spec: str) -> str: return __format_float(float(self), spec, true)
+
+# --------------------------------------------------------------- formatting
+
+# [[fill]align][sign][#][0][width][,|_][.precision][type]
+struct __Spec:
+    fill: str = " "
+    align: str = ""
+    sign: str = "-"
+    alt: bool = false
+    width: int = 0
+    group: str = ""
+    precision: int = -1
+    kind: str = ""
+
+def format(x, spec: str = "") -> str:
+    return __format(x, spec)
+
+# f"{x:spec}". A class may define `__format__(self, spec: str) -> str` itself.
+def __format(x, spec: str) -> str:
+    if __has_method(x, "__format__"):
+        return x.__format__(spec)
+    else:
+        return __format_text(str(x), __parse_spec(spec))
+
+def __bad_spec(spec: str) -> ValueError:
+    return ValueError("invalid format specifier '" + spec + "'")
+
+def __bad_kind(kind: str, type_name: str) -> ValueError:
+    return ValueError("unknown format code '" + kind + "' for a value of type " + type_name)
+
+def __parse_spec(spec: str) -> __Spec:
+    var s = __Spec()
+    n = __str_len(spec)
+    var i = 0
+    var zero = true
+    if n >= 2 and __is_align(spec[1]):
+        s.fill = spec[0]
+        s.align = spec[1]
+        i = 2
+        zero = false
+    elif n >= 1 and __is_align(spec[0]):
+        s.align = spec[0]
+        i = 1
+    if i < n and (spec[i] == "+" or spec[i] == "-" or spec[i] == " "):
+        s.sign = spec[i]
+        i += 1
+    if i < n and spec[i] == "#":
+        s.alt = true
+        i += 1
+    if zero and i < n and spec[i] == "0":
+        s.fill = "0"
+        if s.align == "":
+            s.align = "0"
+        i += 1
+    width_start = i
+    while i < n and __digit(spec[i]) >= 0:
+        s.width = s.width * 10 + __digit(spec[i])
+        i += 1
+    if i - width_start > 9:
+        raise ValueError("too many digits in format specifier '" + spec + "'")
+    if i < n and (spec[i] == "," or spec[i] == "_"):
+        s.group = spec[i]
+        i += 1
+    if i < n and spec[i] == ".":
+        i += 1
+        first = i
+        s.precision = 0
+        while i < n and __digit(spec[i]) >= 0:
+            s.precision = s.precision * 10 + __digit(spec[i])
+            i += 1
+        if i == first:
+            raise ValueError("format specifier '" + spec + "' is missing the precision")
+        if i - first > 9:
+            raise ValueError("too many digits in format specifier '" + spec + "'")
+    if i < n:
+        s.kind = spec[i]
+        i += 1
+    if i < n:
+        raise __bad_spec(spec)
+    return s
+
+def __is_align(c: str) -> bool:
+    return c == "<" or c == ">" or c == "^" or c == "="
+
+def __digit(c: str) -> int:
+    d = __str_ord(c) - 48
+    return d if d >= 0 and d <= 9 else -1
+
+def __format_text(text: str, s: __Spec) -> str:
+    if s.kind != "" and s.kind != "s":
+        raise __bad_kind(s.kind, "str")
+    if s.align == "=":
+        raise ValueError("'=' alignment is only for numbers")
+    if s.sign != "-" or s.alt or s.group != "":
+        raise ValueError("sign, '#' and ',' are only for numbers in a format specifier")
+    var body = text
+    if s.precision >= 0 and s.precision < __str_len(text):
+        body = __str_slice(text, 0, s.precision)
+    pad = s.width - __str_len(body)
+    if pad <= 0:
+        return body
+    if s.align == ">":
+        return __str_repeat(s.fill, pad) + body
+    if s.align == "^":
+        return __str_repeat(s.fill, pad div 2) + body + __str_repeat(s.fill, pad - pad div 2)
+    return body + __str_repeat(s.fill, pad)
+
+# sign, prefix ("0x"), integer digits and the rest (fraction, exponent, "%") of a number.
+def __format_number(negative: bool, prefix: str, digits: str, rest: str, s: __Spec) -> str:
+    var sign = ""
+    if negative:
+        sign = "-"
+    elif s.sign != "-":
+        sign = s.sign
+    inner = s.align == "=" or s.align == "0"
+    fixed = __str_len(sign) + __str_len(prefix) + __str_len(rest)
+    var body = digits
+    if s.group != "":
+        size = 3 if prefix == "" and (s.kind == "" or s.kind not in "xXbo") else 4
+        # Zero padding takes part in the grouping: f"{1234:010,}" is 00,001,234.
+        body = __group_digits(digits, s.group, size, s.width - fixed if inner and s.fill == "0" else 0)
+    pad = s.width - fixed - __str_len(body)
+    if pad <= 0:
+        return sign + prefix + body + rest
+    if inner:
+        return sign + prefix + __str_repeat(s.fill, pad) + body + rest
+    if s.align == "<":
+        return sign + prefix + body + rest + __str_repeat(s.fill, pad)
+    left = pad div 2 if s.align == "^" else pad
+    return __str_repeat(s.fill, left) + sign + prefix + body + rest + __str_repeat(s.fill, pad - left)
+
+def __group_digits(digits: str, sep: str, size: int, min_width: int) -> str:
+    var text = digits
+    var n = __str_len(text)
+    if n == 0:
+        return text
+    var padded = n
+    while padded + (padded - 1) div size < min_width:
+        padded += 1
+    if padded > n:
+        text = __str_repeat("0", padded - n) + text
+        n = padded
+    var i = n % size
+    var out = __str_slice(text, 0, i)
+    while i < n:
+        if i > 0:
+            out += sep
+        out += __str_slice(text, i, i + size)
+        i += size
+    return out
+
+def __format_int(n: int, spec: str) -> str:
+    s = __parse_spec(spec)
+    if s.kind != "" and s.kind in "eEfFgG%":
+        return __format_float_spec(__cast(n, float), s, false)
+    if s.precision >= 0:
+        raise ValueError("precision is not allowed for whole numbers in a format specifier")
+    if s.kind == "" or s.kind == "d":
+        t = __int_to_str(n)
+        return __format_number(n < 0, "", __str_slice(t, 1, 30) if n < 0 else t, "", s)
+    if s.kind == "c":
+        return __format_char(n, s)
+    base = __base_of(s)
+    digits = __neg_to_base(n, base) if n < 0 else __to_base(n, base)
+    return __format_based(n < 0, digits, s)
+
+def __format_u64(n: u64, spec: str) -> str:
+    s = __parse_spec(spec)
+    if s.kind != "" and s.kind in "eEfFgG%":
+        return __format_float_spec(__cast(n, float), s, false)
+    if s.precision >= 0:
+        raise ValueError("precision is not allowed for whole numbers in a format specifier")
+    if s.kind == "" or s.kind == "d":
+        return __format_number(false, "", __int_to_str(n), "", s)
+    if s.kind == "c":
+        return __format_char(int(n), s)
+    return __format_based(false, __to_base(n, u64(__base_of(s))), s)
+
+def __base_of(s: __Spec) -> int:
+    if s.kind == "x" or s.kind == "X":
+        return 16
+    if s.kind == "b":
+        return 2
+    if s.kind == "o":
+        return 8
+    raise __bad_kind(s.kind, "int")
+
+def __format_char(n: int, s: __Spec) -> str:
+    if n < 0 or n > 0x10FFFF or n >= 0xD800 and n < 0xE000:
+        raise ValueError("format code 'c' needs a valid code point")
+    if s.sign != "-" or s.group != "":
+        raise ValueError("sign and ',' are not allowed with format code 'c'")
+    return __format_number(false, "", __str_chr(n), "", s)
+
+def __format_based(negative: bool, digits: str, s: __Spec) -> str:
+    if s.group == ",":
+        raise ValueError("',' is not allowed with format code '" + s.kind + "'")
+    prefix = "0" + s.kind if s.alt else ""
+    return __format_number(negative, prefix, __str_upper(digits) if s.kind == "X" else digits, "", s)
+
+def __format_float(x: float, spec: str, narrow: bool) -> str:
+    # f"{x:.2f}" is by far the most frequent form.
+    if __str_len(spec) == 3 and spec[2] == "f" and spec[0] == ".":
+        d = __digit(spec[1])
+        if d >= 0:
+            return __float_to_fixed(x, d)
+    return __format_float_spec(x, __parse_spec(spec), narrow)
+
+# `narrow`: x came from an f32, its shortest digits are the ones of an f32.
+def __format_float_spec(x: float, s: __Spec, narrow: bool) -> str:
+    lower = __str_lower(s.kind)
+    if s.kind != "" and s.kind not in "eEfFgG%":
+        raise __bad_kind(s.kind, "float")
+    negative = x < 0.0 or x == 0.0 and __atan2(x, -1.0) < 0.0
+    a = __abs(x)
+    suffix = "%" if lower == "%" else ""
+    var body = ""
+    if a != a:
+        body = "nan"
+    elif a - a != 0.0:
+        body = "inf"
+    elif lower == "" and s.precision < 0:
+        body = __float_to_str(__cast(a, f32)) if narrow else __float_to_str(a)
+    elif lower == "f" or lower == "%":
+        precision = 6 if s.precision < 0 else s.precision
+        body = __float_to_fixed(a * 100.0 if lower == "%" else a, precision)
+        if s.alt and precision == 0:
+            body += "."
+    elif lower == "e":
+        d, e = __float_digits(a, (6 if s.precision < 0 else s.precision) + 1)
+        body = __exponent_form(d, e, s.alt)
+    else:
+        body = __general_form(a, s)
+    if s.kind == "E" or s.kind == "F" or s.kind == "G":
+        body = __str_upper(body)
+    # Only the digits before the point are grouped.
+    var i = 0
+    n = __str_len(body)
+    while i < n and __digit(body[i]) >= 0:
+        i += 1
+    if i == 0:
+        return __format_number(negative, "", body, suffix, __without_group(s))
+    return __format_number(negative, "", __str_slice(body, 0, i), __str_slice(body, i, n) + suffix, s)
+
+def __without_group(s: __Spec) -> __Spec:
+    var out = s
+    out.group = ""
+    return out
+
+def __general_form(a: float, s: __Spec) -> str:
+    precision = 6 if s.precision < 0 else (1 if s.precision == 0 else s.precision)
+    d, e = __float_digits(a, precision)
+    var digits = d if s.alt else __str_strip(d, "0", 2)
+    if digits == "":
+        digits = "0"
+    # Without a type letter there is always a digit after the point, so the switch comes one place earlier.
+    limit = precision - 1 if s.kind == "" else precision
+    if e < -4 or e >= limit:
+        return __exponent_form(digits, e, s.alt)
+    if e < 0:
+        return "0." + __str_repeat("0", -e - 1) + digits
+    n = __str_len(digits)
+    if n > e + 1:
+        return __str_slice(digits, 0, e + 1) + "." + __str_slice(digits, e + 1, n)
+    whole = digits + __str_repeat("0", e + 1 - n)
+    if s.kind == "":
+        return whole + ".0"
+    return whole + "." if s.alt else whole
+
+def __exponent_form(digits: str, e: int, alt: bool) -> str:
+    var out = __str_slice(digits, 0, 1)
+    n = __str_len(digits)
+    if n > 1:
+        out += "." + __str_slice(digits, 1, n)
+    elif alt:
+        out += "."
+    out += "e-" if e < 0 else "e+"
+    m = __int_to_str(-e if e < 0 else e)
+    if __str_len(m) < 2:
+        out += "0"
+    return out + m
+
+# The first `count` significant digits of a finite a >= 0 (exact value, ties to even) and the decimal
+# exponent of the first one.
+def __float_digits(a: float, count: int) -> (str, int):
+    if a == 0.0:
+        return (__str_repeat("0", count), 0)
+    # The shortest digits may round up to the next power of ten, never down: e is right or one too big.
+    var e = __exponent_of(__float_to_str(a))
+    if count - 1 - e < 0:
+        # Fewer digits than there are before the point: round the exact decimal expansion here.
+        # Below 2**53 a float has at most 52 binary, so 52 decimal places.
+        text = __float_to_fixed(a, 52 if a < 9007199254740992.0 else 0)
+        point = __str_find(text, ".", 0)
+        whole = text if point < 0 else __str_slice(text, 0, point)
+        fraction = "" if point < 0 else __str_slice(text, point + 1, __str_len(text))
+        e = __str_len(whole) - 1
+        if e >= count:
+            keep = __str_slice(whole, 0, count)
+            dropped = __str_strip(__str_slice(whole, count, e + 1) + fraction, "0", 2)
+            c = __str_cmp(dropped, "5")
+            if c < 0 or c == 0 and (__str_ord(keep[-1]) - 48) % 2 == 0:
+                return (keep, e)
+            up = __increment_digits(keep)
+            if __str_len(up) > count:
+                return (__str_slice(up, 0, count), e + 1)
+            return (up, e)
+    while true:
+        text = __str_strip(__str_replace(__float_to_fixed(a, count - 1 - e), ".", ""), "0", 1)
+        n = __str_len(text)
+        if n == count:
+            # 9.9999999999999995e-08 is written 1e-07, so e was one too big: with one more place the
+            # digits do not fill up to a power of ten.
+            if text[0] == "1" and __str_len(__str_strip(text, "0", 2)) == 1:
+                finer = __str_strip(__str_replace(__float_to_fixed(a, count - e), ".", ""), "0", 1)
+                if __str_len(finer) == count:
+                    return (finer, e - 1)
+            return (text, e)
+        if n > count:
+            # Rounded up to a power of ten.
+            return (__str_slice(text, 0, count), e + 1)
+        e -= 1
+
+# `s.replace("", new)`: before every character and at the end, at most `count` times unless negative.
+def __str_interleave(s: str, new: str, count: int) -> str:
+    var left = count
+    var out = ""
+    for ch in s:
+        if left != 0:
+            out += new
+            left -= 1
+        out += ch
+    return out + new if left != 0 else out
+
+def __increment_digits(digits: str) -> str:
+    head = __str_strip(digits, "9", 2)
+    n = __str_len(head)
+    zeros = __str_repeat("0", __str_len(digits) - n)
+    if n == 0:
+        return "1" + zeros
+    return __str_slice(head, 0, n - 1) + __str_chr(__str_ord(head[n - 1]) + 1) + zeros
+
+# Decimal exponent of a number written by __float_to_str.
+def __exponent_of(text: str) -> int:
+    e = __str_find(text, "e", 0)
+    if e >= 0:
+        return __str_parse_int(__str_slice(text, e + 1, __str_len(text))) ?? 0
+    point = __str_find(text, ".", 0)
+    if text[0] != "0":
+        return point - 1
+    var i = point + 1
+    while text[i] == "0":
+        i += 1
+    return point - i
+
+# ----------------------------------------------------------------------- str
+
+extend str:
+    def __len__(self) -> int: return __str_len(self)
+    def __contains__(self, part: str) -> bool: return __str_find(self, part, 0) >= 0
+    def __eq__(self, o: str) -> bool: return __str_eq(self, o)
+    def __lt__(self, o: str) -> bool: return __str_cmp(self, o) < 0
+    def __hash__(self) -> int: return __hash_str(self)
+    def __str__(self) -> str: return self
+    def __repr__(self) -> str: return __repr_str(self)
+    def __mul__(self, n: int) -> str: return __str_repeat(self, n)
+    def __rmul__(self, n: int) -> str: return __str_repeat(self, n)
+    def __format__(self, spec: str) -> str: return __format_text(self, __parse_spec(spec))
+
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> str:
+        n = __str_len(self)
+        by = step ?? 1
+        if by == 1:
+            return __str_slice(self, lo ?? 0, hi ?? n)
+        return __str_join("", __list_step(self.chars(), lo, hi, by))
+
+    def upper(self) -> str:
+        if __is_ascii(self):
+            return __str_upper(self)
+        var out = ""
+        for ch in self:
+            c = __str_ord(ch)
+            out += "SS" if c == 0xDF else __str_chr(__upper_cp(c))
+        return out
+
+    def lower(self) -> str:
+        if __is_ascii(self):
+            return __str_lower(self)
+        var out = ""
+        for ch in self:
+            out += __str_chr(__lower_cp(__str_ord(ch)))
+        return out
+
+    def swapcase(self) -> str:
+        var out = ""
+        for ch in self:
+            c = __str_ord(ch)
+            u = __upper_cp(c)
+            out += __str_chr(u if u != c else __lower_cp(c))
+        return out
+
+    def capitalize(self) -> str:
+        if __str_len(self) == 0:
+            return ""
+        first = self[0].upper()
+        # `ß` becomes `Ss`.
+        return first[0] + first[1:].lower() + __str_slice(self, 1, __str_len(self)).lower()
+
+    def title(self) -> str:
+        var out = ""
+        var inside = false
+        for ch in self:
+            c = __str_ord(ch)
+            if c == 0xDF and not inside:
+                out += "Ss"
+            else:
+                out += __str_chr(__lower_cp(c) if inside else __upper_cp(c))
+            inside = __is_lower_cp(c) or __lower_cp(c) != c
+        return out
+
+    def strip(self) -> str: return __str_strip(self, " \t\n\r\v\f", 3)
+    def strip(self, chars: str) -> str: return __str_strip(self, chars, 3)
+    def lstrip(self) -> str: return __str_strip(self, " \t\n\r\v\f", 1)
+    def lstrip(self, chars: str) -> str: return __str_strip(self, chars, 1)
+    def rstrip(self) -> str: return __str_strip(self, " \t\n\r\v\f", 2)
+    def rstrip(self, chars: str) -> str: return __str_strip(self, chars, 2)
+
+    def split(self) -> list[str]: return __str_split_ws(self)
+    def split(self, sep: str) -> list[str]: return __str_split(self, sep)
+    # At most `limit` splits, from the left; a negative limit means all.
+    def split(self, sep: str, limit: int) -> list[str]:
+        parts = __str_split(self, sep)
+        if limit < 0 or __list_len(parts) <= limit + 1:
+            return parts
+        out = __list_slice(parts, 0, limit)
+        __list_push(out, __str_join(sep, __list_slice(parts, limit, __list_len(parts))))
+        return out
+    def rsplit(self, sep: str, limit: int) -> list[str]:
+        parts = __str_split(self, sep)
+        cut = __list_len(parts) - limit
+        if limit < 0 or cut <= 1:
+            return parts
+        out = [__str_join(sep, __list_slice(parts, 0, cut))]
+        __list_extend(out, __list_slice(parts, cut, __list_len(parts)))
+        return out
+
+    # Lines without their ends; `\n`, `\r\n` and `\r` end a line.
+    def splitlines(self) -> list[str]:
+        var text = self
+        if __str_find(text, "\r", 0) >= 0:
+            text = __str_replace(__str_replace(text, "\r\n", "\n"), "\r", "\n")
+        out = __str_split(text, "\n")
+        if out[-1] == "":
+            __list_pop(out)
+        return out
+
+    def partition(self, sep: str) -> (str, str, str):
+        i = __str_find(self, sep, 0)
+        if i < 0:
+            return (self, "", "")
+        return (__str_slice(self, 0, i), sep, __str_slice(self, i + __str_len(sep), __str_len(self)))
+
+    def rpartition(self, sep: str) -> (str, str, str):
+        i = self.rfind(sep)
+        if i < 0:
+            return ("", "", self)
+        return (__str_slice(self, 0, i), sep, __str_slice(self, i + __str_len(sep), __str_len(self)))
+
+    def join(self, parts: list[str]) -> str: return __str_join(self, parts)
+
+    def replace(self, old: str, new: str) -> str:
+        return __str_interleave(self, new, -1) if __str_len(old) == 0 else __str_replace(self, old, new)
+    def replace(self, old: str, new: str, count: int) -> str:
+        if __str_len(old) == 0:
+            return __str_interleave(self, new, count)
+        return self.replace(old, new) if count < 0 else __str_join(new, self.split(old, count))
+
+    def find(self, sub: str) -> int: return __str_find(self, sub, 0)
+    def find(self, sub: str, start: int) -> int:
+        n = __str_len(self)
+        from_ = start if start >= 0 else (start + n if start + n > 0 else 0)
+        return -1 if from_ > n else __str_find(self, sub, from_)
+    def find(self, sub: str, start: int, end: int) -> int:
+        i = self.find(sub, start)
+        stop = end if end >= 0 else max(end + __str_len(self), 0)
+        return i if i >= 0 and i + __str_len(sub) <= stop else -1
+
+    def rfind(self, sub: str) -> int: return __str_rfind(self, sub)
+
+    def index(self, sub: str) -> int:
+        i = __str_find(self, sub, 0)
+        if i < 0:
+            raise ValueError("substring not found")
+        return i
+
+    # Non-overlapping occurrences.
+    def count(self, sub: str) -> int:
+        k = __str_len(sub)
+        if k == 0:
+            return __str_len(self) + 1
+        return (__str_len(self) - __str_len(__str_replace(self, sub, ""))) div k
+
+    def startswith(self, prefix: str) -> bool: return __str_starts_with(self, prefix)
+    def endswith(self, suffix: str) -> bool: return __str_ends_with(self, suffix)
+    def contains(self, part: str) -> bool: return __str_find(self, part, 0) >= 0
+    def is_empty(self) -> bool: return __str_len(self) == 0
+    def repeat(self, n: int) -> str: return __str_repeat(self, n)
+
+    def reverse(self) -> str:
+        cs = self.chars()
+        __list_reverse(cs)
+        return __str_join("", cs)
+
+    def removeprefix(self, prefix: str) -> str:
+        if __str_starts_with(self, prefix):
+            return __str_slice(self, __str_len(prefix), __str_len(self))
+        return self
+    def removesuffix(self, suffix: str) -> str:
+        if __str_ends_with(self, suffix):
+            return __str_slice(self, 0, __str_len(self) - __str_len(suffix))
+        return self
+
+    def isdigit(self) -> bool:
+        for ch in self:
+            c = __str_ord(ch)
+            if c < 48 or c > 57:
+                return false
+        return __str_len(self) > 0
+    def isalpha(self) -> bool:
+        for ch in self:
+            if not __is_letter(__str_ord(ch)):
+                return false
+        return __str_len(self) > 0
+    def isalnum(self) -> bool:
+        for ch in self:
+            c = __str_ord(ch)
+            if not (c >= 48 and c <= 57) and not __is_letter(c):
+                return false
+        return __str_len(self) > 0
+    def isspace(self) -> bool:
+        for ch in self:
+            if not __is_space(__str_ord(ch)):
+                return false
+        return __str_len(self) > 0
+    # At least one cased character and no character of the other case.
+    def isupper(self) -> bool:
+        var cased = false
+        for ch in self:
+            c = __str_ord(ch)
+            if __is_lower_cp(c):
+                return false
+            if __lower_cp(c) != c:
+                cased = true
+        return cased
+    def islower(self) -> bool:
+        var cased = false
+        for ch in self:
+            c = __str_ord(ch)
+            if __lower_cp(c) != c:
+                return false
+            if __is_lower_cp(c):
+                cased = true
+        return cased
+
+    def ljust(self, width: int, fill: str = " ") -> str:
+        return self + __str_repeat(fill, width - __str_len(self))
+    def rjust(self, width: int, fill: str = " ") -> str:
+        return __str_repeat(fill, width - __str_len(self)) + self
+    def center(self, width: int, fill: str = " ") -> str:
+        pad = width - __str_len(self)
+        if pad <= 0:
+            return self
+        # Python puts the odd space on the left when the width is odd.
+        left = pad div 2 + (pad & width & 1)
+        return __str_repeat(fill, left) + self + __str_repeat(fill, pad - left)
+    def zfill(self, width: int) -> str:
+        pad = width - __str_len(self)
+        if pad <= 0:
+            return self
+        if __str_starts_with(self, "-") or __str_starts_with(self, "+"):
+            return self[0] + __str_repeat("0", pad) + __str_slice(self, 1, __str_len(self))
+        return __str_repeat("0", pad) + self
+
+    def chars(self) -> list[str]:
+        out: list[str] = []
+        __list_reserve(out, __str_len(self))
+        for ch in self:
+            __list_push(out, ch)
+        return out
+
+    # UTF-8
+    def bytes(self) -> list[u8]:
+        out: list[u8] = []
+        __list_reserve(out, __str_len(self))
+        for ch in self:
+            c = __str_ord(ch)
+            if c < 0x80:
+                __list_push(out, u8(c))
+            elif c < 0x800:
+                __list_push(out, u8(0xC0 | c >> 6))
+                __list_push(out, u8(0x80 | c & 63))
+            elif c < 0x10000:
+                __list_push(out, u8(0xE0 | c >> 12))
+                __list_push(out, u8(0x80 | c >> 6 & 63))
+                __list_push(out, u8(0x80 | c & 63))
+            else:
+                __list_push(out, u8(0xF0 | c >> 18))
+                __list_push(out, u8(0x80 | c >> 12 & 63))
+                __list_push(out, u8(0x80 | c >> 6 & 63))
+                __list_push(out, u8(0x80 | c & 63))
+        return out
+
+    def to_int(self) -> int?: return __str_parse_int(self)
+    def to_float(self) -> float?: return __str_parse_float(self)
+
+# ---------------------------------------------------------------------- list
+
+# Elements lo, lo+by, ... before hi, with Python's rules for missing and out-of-range bounds.
+def __list_step[T](xs: list[T], lo: int?, hi: int?, by: int) -> list[T]:
+    if by == 0:
+        __panic("slice step cannot be zero")
+    n = __list_len(xs)
+    first = 0 if by > 0 else -1
+    last = n if by > 0 else n - 1
+    start = __slice_bound(lo ?? (first if by > 0 else last), lo is none, n, first, last)
+    stop = __slice_bound(hi ?? (last if by > 0 else first), hi is none, n, first, last)
+    out: list[T] = []
+    var i = start
+    if by > 0:
+        while i < stop:
+            __list_push(out, __index_unchecked(xs, i))
+            if by >= n:
+                break
+            i += by
+    else:
+        while i > stop:
+            __list_push(out, __index_unchecked(xs, i))
+            if by <= -n:
+                break
+            i += by
+    return out
+
+def __slice_bound(i: int, missing: bool, n: int, first: int, last: int) -> int:
+    if missing:
+        return i
+    j = i + n if i < 0 else i
+    return first if j < first else (last if j > last else j)
+
+# Merge sort. Sorts a[lo:hi]; b must hold the same elements in the same range and is overwritten.
+# Stable, because an element of the right half goes first only if it is smaller.
+def __merge_sort[T](a: list[T], b: list[T], lo: int, hi: int):
+    if hi - lo <= 12:
+        for i in range(lo + 1, hi):
+            x = __index_unchecked(a, i)
+            var j = i
+            while j > lo and x < __index_unchecked(a, j - 1):
+                a[j] = __index_unchecked(a, j - 1)
+                j -= 1
+            if j != i:
+                a[j] = x
+        return
+    mid = lo + (hi - lo) div 2
+    __merge_sort(b, a, lo, mid)
+    __merge_sort(b, a, mid, hi)
+    if not (__index_unchecked(b, mid) < __index_unchecked(b, mid - 1)):
+        for i in range(lo, hi):
+            a[i] = __index_unchecked(b, i)
+        return
+    var i = lo
+    var j = mid
+    var k = lo
+    while i < mid and j < hi:
+        if __index_unchecked(b, j) < __index_unchecked(b, i):
+            a[k] = __index_unchecked(b, j)
+            j += 1
+        else:
+            a[k] = __index_unchecked(b, i)
+            i += 1
+        k += 1
+    while i < mid:
+        a[k] = __index_unchecked(b, i)
+        i += 1
+        k += 1
+    while j < hi:
+        a[k] = __index_unchecked(b, j)
+        j += 1
+        k += 1
+
+# The same for a list of positions, ordered by keys[position].
+def __merge_sort_by[K](a: list[int], b: list[int], keys: list[K], lo: int, hi: int):
+    if hi - lo <= 12:
+        for i in range(lo + 1, hi):
+            x = __index_unchecked(a, i)
+            var j = i
+            while j > lo and __index_unchecked(keys, x) < __index_unchecked(keys, __index_unchecked(a, j - 1)):
+                a[j] = __index_unchecked(a, j - 1)
+                j -= 1
+            a[j] = x
+        return
+    mid = lo + (hi - lo) div 2
+    __merge_sort_by(b, a, keys, lo, mid)
+    __merge_sort_by(b, a, keys, mid, hi)
+    var i = lo
+    var j = mid
+    for k in range(lo, hi):
+        if i < mid and (j >= hi or not (__index_unchecked(keys, __index_unchecked(b, j)) < __index_unchecked(keys, __index_unchecked(b, i)))):
+            a[k] = __index_unchecked(b, i)
+            i += 1
+        else:
+            a[k] = __index_unchecked(b, j)
+            j += 1
+
+def __is_sorted[T](xs: list[T]) -> bool:
+    for i in range(1, __list_len(xs)):
+        if xs[i] < xs[i - 1]:
+            return false
+    return true
+
+extend list[T]:
+    def __len__(self) -> int: return __list_len(self)
+
+    def __contains__(self, x: T) -> bool:
+        for y in self:
+            if y == x:
+                return true
+        return false
+
+    def __eq__(self, o: list[T]) -> bool:
+        n = __list_len(self)
+        if n != __list_len(o):
+            return false
+        for i in range(n):
+            if self[i] != o[i]:
+                return false
+        return true
+
+    def __lt__(self, o: list[T]) -> bool:
+        n = __list_len(self)
+        m = __list_len(o)
+        for i in range(n if n < m else m):
+            if self[i] != o[i]:
+                return self[i] < o[i]
+        return n < m
+
+    def __add__(self, o: list[T]) -> list[T]: return __list_concat(self, o)
+    def __mul__(self, n: int) -> list[T]: return __list_repeat(self, n)
+    def __rmul__(self, n: int) -> list[T]: return __list_repeat(self, n)
+
+    def __repr__(self) -> str:
+        var out = "["
+        var first = true
+        for x in self:
+            if first:
+                first = false
+            else:
+                out += ", "
+            out += repr(x)
+        out += "]"
+        return out
+
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> list[T]:
+        by = step ?? 1
+        if by == 1:
+            return __list_slice(self, lo ?? 0, hi ?? __list_len(self))
+        return __list_step(self, lo, hi, by)
+
+    def append(self, x: T): __list_push(self, x)
+    def push(self, x: T): __list_push(self, x)
+    def pop(self) -> T: return __list_pop(self)
+    def pop(self, i: int) -> T: return __list_remove_at(self, i)
+    def insert(self, i: int, x: T): __list_insert(self, i, x)
+    def extend(self, xs: list[T]): __list_extend(self, xs)
+    def clear(self): __list_clear(self)
+    def reserve(self, n: int): __list_reserve(self, n)
+    def copy(self) -> list[T]: return __list_copy(self)
+    def reverse(self): __list_reverse(self)
+    def is_empty(self) -> bool: return __list_len(self) == 0
+    def slice(self, lo: int, hi: int) -> list[T]: return __list_slice(self, lo, hi)
+    def contains(self, x: T) -> bool: return self.__contains__(x)
+
+    def swap(self, i: int, j: int):
+        x = self[i]
+        self[i] = self[j]
+        self[j] = x
+
+    def remove(self, x: T):
+        for i in range(__list_len(self)):
+            if self[i] == x:
+                __list_remove_at(self, i)
+                return
+        raise ValueError("list.remove(x): x is not in the list")
+
+    def index(self, x: T, start: int = 0) -> int:
+        n = __list_len(self)
+        for i in range(start if start >= 0 else (start + n if start + n > 0 else 0), n):
+            if self[i] == x:
+                return i
+        raise ValueError("list.index(x): x is not in the list")
+
+    def count(self, x: T) -> int:
+        var n = 0
+        for y in self:
+            if y == x:
+                n += 1
+        return n
+
+    def first(self) -> T?:
+        if __list_len(self) == 0:
+            return none
+        return self[0]
+    def last(self) -> T?:
+        if __list_len(self) == 0:
+            return none
+        return self[-1]
+
+    # Stable. `key` is called once per element. The sorted elements are written back only at the
+    # end when `<` or `key` may run user code, so such code never sees a half-sorted list.
+    def sort(self, key=none, reverse: bool = false):
+        n = __list_len(self)
+        if n < 2:
+            return
+        if key is none:
+            sample = self[0]
+            if sample is int:
+                __sort_plain(self, reverse)
+            elif sample is float:
+                __sort_plain(self, reverse)
+            elif sample is str:
+                __sort_plain(self, reverse)
+            else:
+                out = __list_copy(self)
+                __sort_plain(out, reverse)
+                __list_clear(self)
+                __list_extend(self, out)
+        else:
+            items = __list_copy(self)
+            # Equal elements keep their order in a reversed sort too: reverse before and after.
+            if reverse:
+                __list_reverse(items)
+            keys = [key(x) for x in items]
+            if __is_sorted(keys):
+                __list_clear(self)
+                __list_extend(self, items)
+            else:
+                order = [i for i in range(n)]
+                __merge_sort_by(order, __list_copy(order), keys, 0, n)
+                __list_clear(self)
+                __list_reserve(self, n)
+                for i in order:
+                    __list_push(self, __index_unchecked(items, i))
+            if reverse:
+                __list_reverse(self)
+
+    def map[U](self, f: fn(T) -> U) -> list[U]:
+        out: list[U] = []
+        __list_reserve(out, __list_len(self))
+        for x in self:
+            __list_push(out, f(x))
+        return out
+    def filter(self, f: fn(T) -> bool) -> list[T]:
+        out: list[T] = []
+        for x in self:
+            if f(x):
+                __list_push(out, x)
+        return out
+    def reduce[A](self, f: fn(A, T) -> A, init: A) -> A:
+        var acc = init
+        for x in self:
+            acc = f(acc, x)
+        return acc
+    def any(self) -> bool:
+        for x in self:
+            if x:
+                return true
+        return false
+    def any(self, f: fn(T) -> bool) -> bool:
+        for x in self:
+            if f(x):
+                return true
+        return false
+    def all(self) -> bool:
+        for x in self:
+            if not x:
+                return false
+        return true
+    def all(self, f: fn(T) -> bool) -> bool:
+        for x in self:
+            if not f(x):
+                return false
+        return true
+    def find(self, f: fn(T) -> bool) -> T?:
+        for x in self:
+            if f(x):
+                return x
+        return none
+
+    def join(self, sep: str) -> str:
+        return __str_join(sep, [str(x) for x in self])
+
+    def sum(self) -> T:
+        n = __list_len(self)
+        if n == 0:
+            raise ValueError("sum() of an empty list")
+        var total = self[0]
+        for i in range(1, n):
+            total = total + self[i]
+        return total
+
+    def min(self, key=none) -> T:
+        n = __list_len(self)
+        if n == 0:
+            raise ValueError("min() of an empty list")
+        var best = self[0]
+        if key is none:
+            for x in self:
+                if x < best:
+                    best = x
+        else:
+            var best_key = key(best)
+            for i in range(1, n):
+                k = key(self[i])
+                if k < best_key:
+                    best_key = k
+                    best = self[i]
+        return best
+
+    def max(self, key=none) -> T:
+        n = __list_len(self)
+        if n == 0:
+            raise ValueError("max() of an empty list")
+        var best = self[0]
+        if key is none:
+            for x in self:
+                if best < x:
+                    best = x
+        else:
+            var best_key = key(best)
+            for i in range(1, n):
+                k = key(self[i])
+                if best_key < k:
+                    best_key = k
+                    best = self[i]
+        return best
+
+# Sorts in place; `<` on T must not run user code that can reach `xs`.
+def __sort_plain[T](xs: list[T], reverse: bool):
+    if reverse:
+        __list_reverse(xs)
+    if not __is_sorted(xs):
+        __merge_sort(xs, __list_copy(xs), 0, __list_len(xs))
+    if reverse:
+        __list_reverse(xs)
+
+extend list[str]:
+    def join(self, sep: str) -> str: return __str_join(sep, self)
+    def sum(self) -> str: return __str_join("", self)
+
+# The sum of small ints is an int, so that it does not overflow; an empty list gives 0.
+extend list[int]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            total += x
+        return total
+
+extend list[float]:
+    def sum(self) -> float:
+        var total = 0.0
+        for x in self:
+            total += x
+        return total
+
+extend list[f32]:
+    def sum(self) -> float:
+        var total = 0.0
+        for x in self:
+            total += float(x)
+        return total
+
+extend list[bool]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            if x:
+                total += 1
+        return total
+
+extend list[i8]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            total += int(x)
+        return total
+
+extend list[i16]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            total += int(x)
+        return total
+
+extend list[i32]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            total += int(x)
+        return total
+
+extend list[u8]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            total += int(x)
+        return total
+
+extend list[u16]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            total += int(x)
+        return total
+
+extend list[u32]:
+    def sum(self) -> int:
+        var total = 0
+        for x in self:
+            total += int(x)
+        return total
+
+extend list[u64]:
+    def sum(self) -> u64:
+        var total: u64 = 0
+        for x in self:
+            total += x
+        return total
+
+# ---------------------------------------------------------------------- dict
+
+extend dict[K, V]:
+    def __len__(self) -> int: return __dict_len(self)
+    def __contains__(self, k: K) -> bool: return __dict_has(self, k)
+
+    def __eq__(self, o: dict[K, V]) -> bool:
+        if __dict_len(self) != __dict_len(o):
+            return false
+        for k, v in self.items():
+            if not __dict_has(o, k) or o[k] != v:
+                return false
+        return true
+
+    def __or__(self, o: dict[K, V]) -> dict[K, V]:
+        out = __dict_copy(self)
+        out.update(o)
+        return out
+
+    def __repr__(self) -> str:
+        var out = "{"
+        var first = true
+        for k, v in self.items():
+            if first:
+                first = false
+            else:
+                out += ", "
+            out += repr(k)
+            out += ": "
+            out += repr(v)
+        out += "}"
+        return out
+
+    def get(self, k: K) -> V?: return __dict_get(self, k)
+    def get(self, k: K, default: V) -> V:
+        return self[k] if __dict_has(self, k) else default
+
+    def keys(self) -> list[K]:
+        out: list[K] = []
+        __list_reserve(out, __dict_len(self))
+        for k in self:
+            __list_push(out, k)
+        return out
+    def values(self) -> list[V]:
+        out: list[V] = []
+        __list_reserve(out, __dict_len(self))
+        for k, v in self.items():
+            __list_push(out, v)
+        return out
+    def items(self) -> list[(K, V)]:
+        out: list[(K, V)] = []
+        __list_reserve(out, __dict_len(self))
+        for k, v in self.items():
+            __list_push(out, (k, v))
+        return out
+
+    def pop(self, k: K) -> V?:
+        if not __dict_has(self, k):
+            return none
+        v = self[k]
+        __dict_remove(self, k)
+        return v
+    def pop(self, k: K, default: V) -> V:
+        if not __dict_has(self, k):
+            return default
+        v = self[k]
+        __dict_remove(self, k)
+        return v
+
+    def setdefault(self, k: K, default: V) -> V:
+        if __dict_has(self, k):
+            return self[k]
+        self[k] = default
+        return default
+
+    def update(self, o: dict[K, V]):
+        for k, v in o.items():
+            self[k] = v
+
+    def clear(self): __dict_clear(self)
+    def copy(self) -> dict[K, V]: return __dict_copy(self)
+    def contains(self, k: K) -> bool: return __dict_has(self, k)
+    def remove(self, k: K) -> bool: return __dict_remove(self, k)
+    def is_empty(self) -> bool: return __dict_len(self) == 0
+
+# ----------------------------------------------------------------------- set
+
+extend set[T]:
+    def __len__(self) -> int: return __set_len(self)
+    def __contains__(self, x: T) -> bool: return __set_has(self, x)
+
+    def __eq__(self, o: set[T]) -> bool:
+        return __set_len(self) == __set_len(o) and self.issubset(o)
+
+    def __repr__(self) -> str:
+        if __set_len(self) == 0:
+            return "set()"
+        var out = "{"
+        var first = true
+        for x in self:
+            if first:
+                first = false
+            else:
+                out += ", "
+            out += repr(x)
+        out += "}"
+        return out
+
+    def __or__(self, o: set[T]) -> set[T]: return self.union(o)
+    def __and__(self, o: set[T]) -> set[T]: return self.intersection(o)
+    def __sub__(self, o: set[T]) -> set[T]: return self.difference(o)
+    def __xor__(self, o: set[T]) -> set[T]: return self.symmetric_difference(o)
+
+    def add(self, x: T): __set_add(self, x)
+    def remove(self, x: T) -> bool: return __set_remove(self, x)
+    def discard(self, x: T): __set_remove(self, x)
+    # Removes and returns the oldest element.
+    def pop(self) -> T:
+        i = __set_next(self, 0)
+        if i < 0:
+            __panic("pop from an empty set")
+        x = __set_at(self, i)
+        __set_remove(self, x)
+        return x
+    def clear(self): __set_clear(self)
+    def copy(self) -> set[T]: return __set_copy(self)
+    def contains(self, x: T) -> bool: return __set_has(self, x)
+    def is_empty(self) -> bool: return __set_len(self) == 0
+    def update(self, o: set[T]):
+        for x in o:
+            __set_add(self, x)
+
+    def union(self, o: set[T]) -> set[T]:
+        out = __set_copy(self)
+        for x in o:
+            __set_add(out, x)
+        return out
+    def intersection(self, o: set[T]) -> set[T]:
+        out: set[T] = set()
+        for x in self:
+            if __set_has(o, x):
+                __set_add(out, x)
+        return out
+    def difference(self, o: set[T]) -> set[T]:
+        out: set[T] = set()
+        for x in self:
+            if not __set_has(o, x):
+                __set_add(out, x)
+        return out
+    def symmetric_difference(self, o: set[T]) -> set[T]:
+        out = self.difference(o)
+        for x in o:
+            if not __set_has(self, x):
+                __set_add(out, x)
+        return out
+    def issubset(self, o: set[T]) -> bool:
+        for x in self:
+            if not __set_has(o, x):
+                return false
+        return true
+    def issuperset(self, o: set[T]) -> bool: return o.issubset(self)

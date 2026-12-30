@@ -1,0 +1,28 @@
+class Countdown:
+    start: int
+    def __iter__(self) -> CountdownIter: return CountdownIter(self.start)
+class CountdownIter:
+    n: int
+    def __next__(self) -> int?:
+        if self.n <= 0: return none
+        self.n -= 1
+        return self.n + 1
+for i in Countdown(3): print(i, end=" ")
+print([x * 2 for x in Countdown(4)], list(Countdown(2)), sum(Countdown(4)))
+class Fibonacci:
+    a = 0
+    b = 1
+    limit: int
+    def __init__(self, limit): self.limit = limit
+    def __iter__(self) -> Fibonacci: return self
+    def __next__(self) -> int?:
+        if self.a > self.limit: return none
+        v = self.a
+        self.a, self.b = self.b, self.a + self.b
+        return v
+for f in Fibonacci(50):
+    if f == 3: continue
+    if f == 34: break
+    print(f, end=" ")
+print()
+for i, x in enumerate(Countdown(2)): print(i, x)

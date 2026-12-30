@@ -1,0 +1,22 @@
+in scope a
+free a
+after scope
+free x1
+replaced
+free l2
+popped
+free l1
+cleared
+free x2
+free t
+t!
+root 1
+drop root
+drop leaf
+drop r
+true c
+free d1
+free d2
+end of more
+drop c
+end

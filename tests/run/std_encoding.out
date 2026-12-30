@@ -1,0 +1,21 @@
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+6d1cf22d7cc09b085dfc25ee1a1f3ae0265804c607bc2074ad253bcc82fd81ee
+d5e285683cd4efc0 04c26261370ee754 75220b47218278e6 7ce100971f64e700 9537c5fdf120482f 
+[] [Zg==] [Zm8=] [Zm9v] [Zm9vYg==] [Zm9vYmE=] [Zm9vYmFy] 
+6 true +fr7/P3+/w==
+Hello, 世界 [255, 239]
+3421780262 0 688229491
+486920c3bc [0, 255, 16, 171]
+a%20b%26c%2F%C3%BC~ a b&c/ü~
+[97, 226, 130, 172, 240, 159, 152, 128] a€😀
+hexadecimal text needs an even number of digits
+not a hexadecimal digit: 'z'
+Base64 text has a wrong length
+not a Base64 character: '?'
+invalid UTF-8 at byte 0
+invalid UTF-8 at byte 0
+invalid UTF-8 at byte 0
+invalid UTF-8 at byte 0
+invalid UTF-8 at byte 0

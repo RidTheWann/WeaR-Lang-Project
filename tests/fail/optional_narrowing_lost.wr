@@ -1,0 +1,7 @@
+class Box:
+    item: str? = none
+    def clear(self): self.item = none
+b = Box("x")
+if b.item is not none:
+    b.clear()
+    print(len(b.item))   # error: this value may be none (`str?`)

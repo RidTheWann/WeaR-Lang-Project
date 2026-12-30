@@ -1,0 +1,10 @@
+1 a
+b 1 Stack[str]
+0
+5
+Pair(a=1, b='x') Pair(a='x', b=1) Pair[int, str]
+Pair(a=1.0, b=2)
+[1, 2, 5, 8]
+{1: 'a', 2: 'b'}
+3
+['a', 'bb']

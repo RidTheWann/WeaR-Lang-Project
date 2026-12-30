@@ -1,0 +1,3 @@
+a = 0x            # error: is not a valid number
+b = 1__0          # error: must stand between two digits
+c = 012           # error: cannot start with 0

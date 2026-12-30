@@ -41,7 +41,8 @@ pub enum DeclKind {
 #[derive(Clone, Debug)]
 pub enum StmtKind {
     Expr(Expr),
-    /// Declaration. `target` is a `Name` or (without `ty`) a `Tuple` of names.
+    /// Declaration. `target` is a `Name` or (without `ty`) a `Tuple` of names. `Bare` declarations
+    /// may also annotate a field: `self.items: list[int] = []` has an `Attr` target.
     Decl { kind: DeclKind, target: Expr, ty: Option<TypeExpr>, value: Option<Expr> },
     /// `a = b = value` has two targets. Targets: Name, Attr, Index, Slice, Tuple/List of targets.
     Assign { targets: Vec<Expr>, value: Expr },
@@ -72,6 +73,8 @@ pub enum StmtKind {
     Extend(Rc<ExtendDef>),
     /// `type Grid = list[list[int]]`
     TypeAlias { name: Ident, generics: Vec<Ident>, ty: TypeExpr },
+    /// `alias cetak = print` — second name for a function, standard library only.
+    Alias { name: Ident, target: Ident },
 }
 
 #[derive(Clone, Debug)]
@@ -155,6 +158,8 @@ pub struct ClassDef {
     pub is_struct: bool,
     pub base: Option<TypeExpr>,
     pub fields: Vec<FieldDef>,
+    /// `const MAX: int = 10` in the class body.
+    pub consts: Vec<(Ident, Option<TypeExpr>, Expr)>,
     pub methods: Vec<Rc<FuncDef>>,
     pub doc: Option<String>,
     pub span: Span,

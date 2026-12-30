@@ -1,0 +1,24 @@
+print([1, 2.5], ["a", "b'c"], [true, none], [[1], []], [(1, 2)])
+print({"a": [1], "b": []}, {1: {2: 3}}, {(1, 2)}, ({"k": 1},))
+class Plain: pass
+class WithStr:
+    def __str__(self) -> str: return "str!"
+class WithRepr:
+    def __repr__(self) -> str: return "repr!"
+class Both:
+    def __str__(self) -> str: return "S"
+    def __repr__(self) -> str: return "R"
+print(Plain(), WithStr(), WithRepr(), Both())
+print([Plain()], [WithStr()], [WithRepr()], [Both()])
+print(repr(WithStr()), str(WithRepr()), f"{Both()}", repr(Both()), "" + str(Both()))
+struct S:
+    a: int
+    b: str
+    c: float?
+print(S(1, "x", none), [S(1, "y'", 2)], str(S(0, "", 0.5)))
+struct T_:
+    n: int
+    def __str__(self) -> str: return f"T{self.n}"
+print(T_(1), [T_(2)])
+x: str? = "opt"
+print(x, [x])

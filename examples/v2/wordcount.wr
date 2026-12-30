@@ -1,0 +1,40 @@
+# Counts the words of a file, or of a built-in text when no file is given.
+#
+#     wear run examples/v2/wordcount.wr -- README.md
+
+from collections import Counter
+
+SAMPLE = """
+It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of
+foolishness, it was the epoch of belief, it was the epoch of incredulity, it was the season of Light,
+it was the season of Darkness, it was the spring of hope, it was the winter of despair.
+"""
+
+def words(text: str) -> list[str]:
+    out: list[str] = []
+    var word = ""
+    for c in text.lower() + " ":
+        if c.isalnum() or c == "'":
+            word += c
+        elif word:
+            out.append(word)
+            word = ""
+    return out
+
+def main():
+    text = SAMPLE
+    if len(args()) > 0:
+        try:
+            text = read_file(args()[0])
+        except IOError as e:
+            eprint(e)
+            exit(1)
+    found = words(text)
+    counter = Counter(found)
+    print(f"{len(text.strip().splitlines())} lines, {len(found)} words, {len(counter)} different")
+    top = counter.most_common(5)
+    widest = max([len(word) for word, _ in top])
+    for word, n in top:
+        print(f"{word.rjust(widest)} {n:3} {'#' * n}")
+
+main()

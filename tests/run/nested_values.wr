@@ -1,0 +1,36 @@
+# generic containers of everything, deep copies, comparison, hashing of nested tuples
+struct K:
+    a: (int, str)
+    b: float
+enum E:
+    One(v: list[int])
+    Two(k: K, n: E?)
+    Zero
+x = {K((1, "a"), 0.5): [E.One([1])], K((1, "b"), 0.5): [E.Zero, E.Two(K((0, ""), 0), E.Zero)]}
+print(x[K((1, "b"), 0.5)], len(x))
+for k, v in x.items():
+    for e in v:
+        match e:
+            case One(l):
+                l.append(k.a[0])
+                print("one", l)
+            case Two(kk, n): print("two", kk.b, n)
+            case Zero: print("zero")
+print(x)
+nest: list[dict[str, set[(int, int)]]] = [{"a": {(1, 2)}}, {}]
+nest[1]["z"] = set()
+nest[1]["z"].add((3, 4))
+nest[0]["a"] |= {(5, 6)}
+print(nest, nest[0] == {"a": {(5, 6), (1, 2)}})
+t = ([1], {"k": "v"}, "s", 1.5)
+u = t
+u[0].append(2)
+print(t, len(t))
+opt: list[(int, str?)?] = [none, (1, none), (2, "x")]
+print(opt, opt[1] == (1, none), [o[1] for o in opt if o is not none])
+def idf[T](v: T) -> T: return v
+print(idf(idf([idf("a")])), idf(E.Zero) == E.Zero)
+matrix = [[i * j for j in range(3)] for i in range(3)]
+matrix[1] = matrix[2]
+matrix[1][0] = 7
+print(matrix)

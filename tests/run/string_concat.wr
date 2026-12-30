@@ -1,0 +1,15 @@
+# A str plus a number or bool converts the other side.
+print("n = " + 5, 5 + " apples", "x" + 1.5, "ok: " + true, 2.0 + "!")
+s = "a"
+s += "b"
+s += 1
+s += "c" * 3
+print(s)
+print("ab" * 3, 2 * "xy", "x" * 0, "x" * -1)
+t = ""
+for i in range(5):
+    t = t + i
+print(t)
+u = s
+u += "!"
+print(s, u)

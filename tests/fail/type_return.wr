@@ -1,0 +1,5 @@
+def f() -> int:
+    return "x"    # error: `f` returns `int`, but this value is `str`
+def g() -> str:   # error: not every path of `g` returns a value
+    if f() > 0: return "a"
+print(f(), g())

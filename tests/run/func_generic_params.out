@@ -1,0 +1,6 @@
+3 3.5 ab [1, 2]
+int:1 str:s list[float]:[1.5] dict[str, int]:{'k': 1} (int, bool):(1, true)
+9 zoo 1.5
+('x', 1) (2.0, 'y')
+18 hey!!
+fine

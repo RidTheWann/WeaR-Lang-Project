@@ -1,0 +1,2 @@
+extern js def alert(msg: str)
+alert("only in JavaScript")   # error: the extern function `alert` has no implementation

@@ -1,0 +1,23 @@
+// Brace blocks: indentation inside has no meaning.
+function classify(n) {
+  if (n < 0) { return "negative" }
+      else if (n == 0) { return "zero" }
+  else {
+  return "positive"
+      }
+}
+
+for (var x in [-1, 0, 1]) { print(classify(x)) }
+
+var i = 0
+while (i < 10) {
+    i = i + 1
+    if (i == 2) { continue }
+    if (i > 4) { break }
+    print i
+}
+
+if (i == 5)
+{
+    print "brace on its own line"
+}

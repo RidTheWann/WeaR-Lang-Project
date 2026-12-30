@@ -1,0 +1,3 @@
+class A:
+    def f(self): super().f()   # error: `super()` works only in methods of a class that inherits
+A().f()

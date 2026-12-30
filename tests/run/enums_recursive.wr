@@ -1,0 +1,43 @@
+# enums: recursive, generic, methods, nested matches, guards, tuples
+enum Tree[T]:
+    Leaf
+    Node(left: Tree[T], value: T, right: Tree[T])
+def insert[T](t: Tree[T], v: T) -> Tree[T]:
+    match t:
+        case Leaf: return Tree.Node(Tree.Leaf, v, Tree.Leaf)
+        case Node(l, x, r) if v < x: return Tree.Node(insert(l, v), x, r)
+        case Node(l, x, r) if v > x: return Tree.Node(l, x, insert(r, v))
+        case _: return t
+def walk[T](t: Tree[T]) -> list[T]:
+    match t:
+        case Leaf: return []
+        case Node(l, x, r): return walk(l) + [x] + walk(r)
+t: Tree[int] = Tree.Leaf
+for v in [5, 2, 8, 1, 9, 2]: t = insert(t, v)
+print(walk(t))
+enum Json:
+    Null
+    Num(n: float)
+    Arr(items: list[Json])
+    Obj(fields: dict[str, Json])
+    def depth(self) -> int:
+        match self:
+            case Null | Num(_): return 0
+            case Arr(items): return 1 + max([i.depth() for i in items] + [0])
+            case Obj(f): return 1 + max([i.depth() for i in f.values()] + [0])
+j = Json.Obj({"a": Json.Arr([Json.Num(1), Json.Arr([])]), "b": Json.Null})
+print(j.depth(), j)
+match (3, "x", none if false else 2):
+    case (3, "y", _): print("no")
+    case (n, "x", _) if n > 5: print("no")
+    case (3, s, k): print("yes", s, k)
+    case _: print("no")
+def classify(n: int) -> str:
+    match n:
+        case 0: return "zero"
+        case -1: return "minus one"
+        case x if x < 0: return "neg"
+        case 1 | 2 | 3: return "few"
+        case _: return "many"
+print([classify(n) for n in [0, -1, -5, 2, 10]])
+print(Tree.Node(Tree.Leaf, "a", Tree.Leaf) == Tree.Node(Tree.Leaf, "a", Tree.Leaf))

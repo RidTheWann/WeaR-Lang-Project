@@ -1,0 +1,75 @@
+# ownership stress: temporaries, early exits, swaps, self assignment
+class N:
+    v: int
+    next: N? = none
+    names: list[str] = []
+def mk(n: int) -> N:
+    head: N? = none
+    for i in range(n):
+        x = N(i, head)
+        x.names.append("n" + str(i))
+        head = x
+    return head!
+def last(n: N) -> N:
+    while n.next is not none: n = n.next!
+    return n
+a = mk(5)
+print(last(a).v, last(a).names[0], last(mk(3)).names)
+a = a.next!.next!
+print(a.v)
+a.next = a.next!.next
+print(a.next!.v)
+s = "x"
+s = s + s
+s += s
+s = s[1:] + s[0]
+print(s)
+xs = ["a", "b"]
+xs[0] = xs[1] + xs[0]
+xs[0], xs[1] = xs[1], xs[0]
+xs = xs + xs
+xs = [x + "!" for x in xs]
+print(xs)
+def pick(flag: bool, p: str, q: str) -> str: return p if flag else q
+print(pick(true, "p" + str(1), "q" + str(2)), pick(false, s, "z" * 2))
+d = {"k": ["v"]}
+v = d["k"]
+d["k"] = []
+v.append("w")
+d.clear()
+print(v, d)
+def swap(t: (str, str)) -> (str, str): return t[1], t[0]
+print(swap(swap(("a" + "1", "b" + "2"))))
+def maybe(n: int) -> str?:
+    if n == 0: return none
+    return "m" * n
+print(maybe(0) ?? "none", maybe(2) ?? "none", (maybe(3) ?? "")[0], maybe(1) == "m", maybe(0) is none)
+m = maybe(4)
+if m is not none and len(m) > 3: print(m)
+ops: list[fn() -> str] = []
+for w in ["one", "two"]:
+    cap = w + "?"
+    ops.append(() => cap + w)
+w2 = [f() for f in ops]
+print(w2)
+class Tree:
+    kids: list[Tree] = []
+    tag: str = "t"
+    def each(self, f: fn(Tree) -> none):
+        f(self)
+        for k in self.kids: k.each(f)
+t = Tree([Tree([], "a"), Tree([Tree([], "c")], "b")])
+acc: list[str] = []
+t.each(n => acc.append(n.tag))
+print(acc)
+t.kids[0] = t.kids[1]
+t.kids.pop()
+print(len(t.kids), t.kids[0].tag, t.kids[0].kids[0].tag)
+def ex(n: int) -> str:
+    keep = "k" * n
+    try:
+        if n > 2: raise ValueError(keep + "!")
+        return keep
+    except ValueError as e:
+        return e.message + keep
+print(ex(1), ex(3))

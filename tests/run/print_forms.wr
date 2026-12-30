@@ -1,0 +1,14 @@
+print(1, 2, 3)
+print("a", "b", sep="-")
+print("no newline", end="")
+print("!", end="\n\n")
+print()
+print 5
+print "x" + "y"
+cetak "z"
+print("a", 1, 2.5, true, none, [1], sep=", ", end=".\n")
+print("a" * 3, end="")
+print("", sep="")
+eprint("this goes to stderr")
+print((1 + 2) * 3)
+print(1, "two", 3.0)

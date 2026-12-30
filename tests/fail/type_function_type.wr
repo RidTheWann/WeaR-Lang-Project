@@ -1,0 +1,5 @@
+def run(f: fn(int) -> int) -> int: return f(1)
+print(run(x => "a"))      # error: returns `int`, but this value is `str`
+print(run((a, b) => a))   # error: must be `fn(int) -> int`
+def g(s: str) -> int: return 1
+print(run(g))             # error: must be `fn(int) -> int`, not `fn(str) -> int`

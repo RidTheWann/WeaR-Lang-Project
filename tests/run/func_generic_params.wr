@@ -1,0 +1,19 @@
+# Parameters without types: compiled once per combination of argument types.
+def add(a, b): return a + b
+print(add(1, 2), add(1.5, 2), add("a", "b"), add([1], [2]))
+def describe(x):
+    return type(x) + ":" + str(x)
+print(describe(1), describe("s"), describe([1.5]), describe({"k": 1}), describe((1, true)))
+def largest(xs):
+    best = xs[0]
+    for x in xs:
+        if x > best: best = x
+    return best
+print(largest([3, 9, 2]), largest(["pear", "zoo", "apple"]), largest([1.5, 0.5]))
+def swap(a, b): return b, a
+print(swap(1, "x"), swap("y", 2.0))
+def twice(f, x): return f(f(x))
+print(twice(x => x * 3, 2), twice(s => s + "!", "hey"))
+def never_called(a, b):
+    return a.no_such_method(b)
+print("fine")

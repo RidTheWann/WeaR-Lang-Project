@@ -1,0 +1,8 @@
+a/b a/b /b x a/b/c.txt
+b.txt a .gz b [] [] /
+a/c/d /x .. .
+true fallback
+['a.txt', 'b.txt', 'sub'] AAA true
+['sub']
+cannot list directory 'no_such_dir'
+cannot remove file 'no/such'

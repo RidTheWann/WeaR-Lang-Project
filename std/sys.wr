@@ -1,0 +1,40 @@
+# Names that Python programs expect; `os` has the same things and more.
+
+# The name of the program is not known: argv[0] is "".
+argv: list[str] = [""] + __args()
+maxsize = 9223372036854775807 if not __is_js_host() else 9007199254740991
+
+# `exit("text")` reports an error, as in Python.
+def exit(code = 0):
+    __close_files()
+    if code is str:
+        eprint(code)
+        __exit(1)
+    else:
+        __exit(code)
+
+# Recursion is limited by the stack only.
+def setrecursionlimit(limit: int): pass
+
+class _Input:
+    # The next line with its line break; "" at the end of the input.
+    def readline(self) -> str:
+        line = __read_line()
+        return "" if line is none else line + "\n"
+    def readlines(self) -> list[str]: return [line for line in self]
+    def read(self) -> str: return "".join(self.readlines())
+    def __next__(self) -> str?:
+        line = __read_line()
+        return none if line is none else line + "\n"
+
+class _Output:
+    def write(self, text: str): print(text, end="")
+    def flush(self): pass
+
+class _ErrorOutput:
+    def write(self, text: str): eprint(text, end="")
+    def flush(self): pass
+
+stdin = _Input()
+stdout = _Output()
+stderr = _ErrorOutput()

@@ -1,0 +1,4 @@
+print("a" - 1)    # error: `-` does not work between `str` and `int`
+print([1] + 2)    # error: `+` does not work between `list[int]` and `int`
+print(-"x")       # error: `-` does not work on `str`
+print(1 < "2")    # error: cannot compare `int` with `str`

@@ -1,0 +1,12 @@
+{3, 1, 2} 3 true false true
+{3, 1, 2, 5} true false
+{3, 2, 5}
+{1, 2, 3, 4, 5} {3, 4} {1, 2} {1, 2, 5}
+{1, 2, 3, 4, 5} {3, 4} {1, 2} {1, 2, 5}
+true false true false true
+set() true 0
+{'x', 'y'}
+set() {'x', 'y'}
+{1, 2} {'h', 'e', 'l', 'o'} {0, 1, 2}
+b a 
+true false {(0, 1)}

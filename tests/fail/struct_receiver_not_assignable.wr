@@ -1,0 +1,5 @@
+struct P:
+    x: int = 0
+    def inc(self): self.x += 1
+def make() -> P: return P(1)
+make().inc()      # error: changes only a temporary copy

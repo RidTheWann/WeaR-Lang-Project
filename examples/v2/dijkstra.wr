@@ -1,0 +1,52 @@
+# Shortest paths with Dijkstra's algorithm and a priority queue.
+
+from collections import PriorityQueue
+
+class Graph:
+    edges: dict[str, list[(str, int)]] = {}
+
+    def road(self, a: str, b: str, km: int):
+        for x, y in [(a, b), (b, a)]:
+            if x not in self.edges: self.edges[x] = []
+            self.edges[x].append((y, km))
+
+    # Length of the shortest path and the places on it, or none if there is no path.
+    def shortest(self, start: str, goal: str) -> (int, list[str])?:
+        best = {start: 0}
+        previous: dict[str, str] = {}
+        queue: PriorityQueue[str, int] = PriorityQueue()
+        queue.push(start, 0)
+        while queue:
+            place, distance = queue.pop_entry()
+            if place == goal:
+                path = [goal]
+                while path[-1] != start: path.append(previous[path[-1]])
+                path.reverse()
+                return (distance, path)
+            if distance > best[place]: continue     # an older, longer entry
+            for next, km in self.edges.get(place, []):
+                total = distance + km
+                if next not in best or total < best[next]:
+                    best[next] = total
+                    previous[next] = place
+                    queue.push(next, total)
+        return none
+
+java = Graph()
+java.road("Jakarta", "Bandung", 150)
+java.road("Jakarta", "Cirebon", 220)
+java.road("Bandung", "Cirebon", 130)
+java.road("Bandung", "Yogyakarta", 400)
+java.road("Cirebon", "Semarang", 235)
+java.road("Semarang", "Yogyakarta", 130)
+java.road("Semarang", "Surabaya", 350)
+java.road("Yogyakarta", "Surabaya", 325)
+java.road("Denpasar", "Gilimanuk", 128)
+
+for start, goal in [("Jakarta", "Surabaya"), ("Bandung", "Semarang"), ("Jakarta", "Denpasar"), ("Jakarta", "Jakarta")]:
+    route = java.shortest(start, goal)
+    if route is none:
+        print(f"{start} -> {goal}: no road")
+    else:
+        km, path = route
+        print(f"{start} -> {goal}: {km} km via {' - '.join(path)}")

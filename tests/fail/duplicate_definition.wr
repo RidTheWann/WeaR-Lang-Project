@@ -1,0 +1,6 @@
+def f(): pass
+def f(): pass     # error: defined twice
+class A: pass
+class A: pass     # error: defined twice
+f()
+print(A())

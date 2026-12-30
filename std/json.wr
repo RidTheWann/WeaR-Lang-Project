@@ -1,0 +1,439 @@
+# JSON: `parse(text) -> Json`, `stringify(value)`; `value` may be a Json or plain WeaR data.
+
+enum Json:
+    Null
+    Bool(value: bool)
+    Int(value: int)
+    Float(value: float)
+    Str(value: str)
+    List(items: list[Json])
+    Object(fields: dict[str, Json])
+
+    # j["name"] and j[0]. A missing name, an index out of range or the wrong kind raises ValueError.
+    def __getitem__(self, key) -> Json:
+        if key is str:
+            match self:
+                case Object(fields):
+                    if key in fields:
+                        return fields[key]
+                    raise ValueError("JSON object has no field '" + key + "'")
+                case _:
+                    raise ValueError("JSON " + self.kind() + " has no field '" + key + "'")
+        else:
+            match self:
+                case List(items):
+                    i = key + len(items) if key < 0 else key
+                    if i < 0 or i >= len(items):
+                        raise ValueError(f"JSON list index out of range: index {key}, length {len(items)}")
+                    return items[i]
+                case _:
+                    raise ValueError("JSON " + self.kind() + " is not a list")
+
+    # none when this is not an object or has no such field.
+    def get(self, name: str) -> Json?:
+        match self:
+            case Object(fields): return fields.get(name)
+            case _: return none
+    def has(self, name: str) -> bool: return self.get(name) is not none
+    def __contains__(self, name: str) -> bool: return self.has(name)
+
+    # Elements of a list or fields of an object; 0 for everything else.
+    def __len__(self) -> int:
+        match self:
+            case List(items): return len(items)
+            case Object(fields): return len(fields)
+            case _: return 0
+
+    # null, bool, int, float, string, list or object
+    def kind(self) -> str:
+        match self:
+            case Null: return "null"
+            case Bool(_): return "bool"
+            case Int(_): return "int"
+            case Float(_): return "float"
+            case Str(_): return "string"
+            case List(_): return "list"
+            case Object(_): return "object"
+
+    def is_null(self) -> bool:
+        match self:
+            case Null: return true
+            case _: return false
+
+    # The value, or ValueError when it is of another kind.
+    def as_bool(self) -> bool:
+        match self:
+            case Bool(v): return v
+            case _: raise self._not("a bool")
+    def as_int(self) -> int:
+        match self:
+            case Int(v): return v
+            case Float(v) if v.is_integer(): return int(v)
+            case _: raise self._not("an int")
+    def as_float(self) -> float:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case _: raise self._not("a number")
+    def as_str(self) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise self._not("a string")
+    def as_list(self) -> list[Json]:
+        match self:
+            case List(v): return v
+            case _: raise self._not("a list")
+    def as_dict(self) -> dict[str, Json]:
+        match self:
+            case Object(v): return v
+            case _: raise self._not("an object")
+
+    def _not(self, wanted: str) -> ValueError:
+        return ValueError("JSON " + self.kind() + " is not " + wanted)
+
+    # Compact JSON text.
+    def __str__(self) -> str: return _write(self, 0)
+    def __repr__(self) -> str: return _write(self, 0)
+
+# Nesting deeper than this is refused, so that hostile input cannot exhaust the stack.
+const _max_depth = 512
+
+class _Parser:
+    text: str
+    # Offset of the current character, of the next one, and the current code point (-1 at the end).
+    at: int = 0
+    next: int = 0
+    end: int = 0
+    ch: int = -1
+    depth: int = 0
+
+    def __init__(self, text: str):
+        self.text = text
+        self.end = __str_off_end(text)
+        self.advance()
+        if self.ch == 0xFEFF:
+            self.advance()
+
+    def advance(self):
+        self.at = self.next
+        if self.next >= self.end:
+            self.ch = -1
+        else:
+            self.ch = __str_ord(__str_off_char(self.text, self.next))
+            self.next = __str_off_next(self.text, self.next)
+
+    def fail(self, message: str) -> ParseError:
+        var line = 1
+        var column = 1
+        var off = 0
+        while off < self.at:
+            if __str_off_char(self.text, off) == "\n":
+                line += 1
+                column = 1
+            else:
+                column += 1
+            off = __str_off_next(self.text, off)
+        return ParseError(f"invalid JSON at line {line}, column {column}: {message}")
+
+    def unexpected(self, wanted: str) -> ParseError:
+        if self.ch < 0:
+            return self.fail("expected " + wanted + ", found the end of the text")
+        return self.fail("expected " + wanted + ", found " + repr(chr(self.ch)))
+
+    def space(self):
+        while self.ch == 32 or self.ch == 10 or self.ch == 13 or self.ch == 9:
+            self.advance()
+
+    def value(self) -> Json:
+        self.space()
+        c = self.ch
+        if c == 123:
+            return self.object()
+        if c == 91:
+            return self.array()
+        if c == 34:
+            return Json.Str(self.string())
+        if c == 45 or c >= 48 and c <= 57:
+            return self.number()
+        if c == 116:
+            return self.word("true", Json.Bool(true))
+        if c == 102:
+            return self.word("false", Json.Bool(false))
+        if c == 110:
+            return self.word("null", Json.Null)
+        raise self.unexpected("a value")
+
+    def word(self, text: str, value: Json) -> Json:
+        for c in text:
+            if self.ch != ord(c):
+                raise self.unexpected("'" + text + "'")
+            self.advance()
+        return value
+
+    def enter(self):
+        self.depth += 1
+        if self.depth > _max_depth:
+            raise self.fail("nested too deeply")
+        self.advance()
+        self.space()
+
+    def array(self) -> Json:
+        self.enter()
+        items: list[Json] = []
+        if self.ch != 93:
+            while true:
+                items.append(self.value())
+                self.space()
+                if self.ch != 44:
+                    break
+                self.advance()
+            if self.ch != 93:
+                raise self.unexpected("',' or ']'")
+        self.advance()
+        self.depth -= 1
+        return Json.List(items)
+
+    def object(self) -> Json:
+        self.enter()
+        fields: dict[str, Json] = {}
+        if self.ch != 125:
+            while true:
+                self.space()
+                if self.ch != 34:
+                    raise self.unexpected("a field name in double quotes")
+                name = self.string()
+                self.space()
+                if self.ch != 58:
+                    raise self.unexpected("':'")
+                self.advance()
+                fields[name] = self.value()
+                self.space()
+                if self.ch != 44:
+                    break
+                self.advance()
+            if self.ch != 125:
+                raise self.unexpected("',' or '}'")
+        self.advance()
+        self.depth -= 1
+        return Json.Object(fields)
+
+    def digits(self) -> str:
+        if self.ch < 48 or self.ch > 57:
+            raise self.unexpected("a digit")
+        var out = ""
+        while self.ch >= 48 and self.ch <= 57:
+            out += chr(self.ch)
+            self.advance()
+        return out
+
+    def number(self) -> Json:
+        var text = ""
+        if self.ch == 45:
+            text = "-"
+            self.advance()
+        if self.ch == 48:
+            text += "0"
+            self.advance()
+            if self.ch >= 48 and self.ch <= 57:
+                raise self.fail("a number cannot start with 0")
+        else:
+            text += self.digits()
+        var whole = true
+        if self.ch == 46:
+            whole = false
+            self.advance()
+            text += "."
+            text += self.digits()
+        if self.ch == 101 or self.ch == 69:
+            whole = false
+            text += "e"
+            self.advance()
+            if self.ch == 43 or self.ch == 45:
+                text += chr(self.ch)
+                self.advance()
+            text += self.digits()
+        if whole and text != "-0":
+            # Numbers beyond the int range become floats.
+            n = text.to_int()
+            if n is not none:
+                return Json.Int(n)
+        return Json.Float(text.to_float() ?? 0.0)
+
+    def string(self) -> str:
+        self.advance()
+        var out = ""
+        while self.ch != 34:
+            c = self.ch
+            if c == 92:
+                self.advance()
+                out += self.escape()
+            elif c < 0:
+                raise self.fail("the string is not closed")
+            elif c < 32:
+                raise self.fail("control characters must be escaped in a string")
+            else:
+                out += chr(c)
+                self.advance()
+        self.advance()
+        return out
+
+    def escape(self) -> str:
+        c = self.ch
+        if c == 117:
+            self.advance()
+            high = self.hex4()
+            if high >= 0xD800 and high < 0xDC00 and self.ch == 92:
+                self.advance()
+                if self.ch != 117:
+                    # A lone surrogate followed by another escape.
+                    return "\uFFFD" + self.escape()
+                self.advance()
+                low = self.hex4()
+                if low >= 0xDC00 and low < 0xE000:
+                    return chr(0x10000 + (high - 0xD800) * 1024 + low - 0xDC00)
+                return "\uFFFD" + (chr(low) if low < 0xD800 or low >= 0xE000 else "\uFFFD")
+            # Text cannot hold half a surrogate pair.
+            return chr(high) if high < 0xD800 or high >= 0xE000 else "\uFFFD"
+        var out = ""
+        if c == 110:
+            out = "\n"
+        elif c == 116:
+            out = "\t"
+        elif c == 114:
+            out = "\r"
+        elif c == 98:
+            out = "\b"
+        elif c == 102:
+            out = "\f"
+        elif c == 34 or c == 92 or c == 47:
+            out = chr(c)
+        else:
+            raise self.unexpected("an escape such as \\n or \\u0041")
+        self.advance()
+        return out
+
+    def hex4(self) -> int:
+        var n = 0
+        for i in range(4):
+            c = self.ch
+            var d = -1
+            if c >= 48 and c <= 57:
+                d = c - 48
+            elif c >= 97 and c <= 102:
+                d = c - 87
+            elif c >= 65 and c <= 70:
+                d = c - 55
+            if d < 0:
+                raise self.unexpected("four hexadecimal digits")
+            n = n * 16 + d
+            self.advance()
+        return n
+
+# Raises ParseError with line and column.
+def parse(text: str) -> Json:
+    p = _Parser(text)
+    v = p.value()
+    p.space()
+    if p.ch >= 0:
+        raise p.unexpected("the end of the text")
+    return v
+
+# Text with quotes and escapes.
+def quote(s: str) -> str:
+    var out = "\""
+    for ch in s:
+        c = ord(ch)
+        if c >= 32 and c != 34 and c != 92:
+            out += ch
+        elif c == 34:
+            out += "\\\""
+        elif c == 92:
+            out += "\\\\"
+        elif c == 10:
+            out += "\\n"
+        elif c == 13:
+            out += "\\r"
+        elif c == 9:
+            out += "\\t"
+        else:
+            out += f"\\u{c:04x}"
+    out += "\""
+    return out
+
+# Turns plain data into Json: numbers, bool, str, lists and dicts with str keys of these, and objects that
+# have a method `to_json(self) -> Json`.
+def to_json(value) -> Json:
+    if value is Json:
+        return value
+    elif value is str:
+        return Json.Str(value)
+    elif value is bool:
+        return Json.Bool(value)
+    elif value is float:
+        return Json.Float(value)
+    elif value is list:
+        return Json.List([to_json(x) for x in value])
+    elif value is dict:
+        fields: dict[str, Json] = {}
+        for k, v in value.items():
+            fields[k] = to_json(v)
+        return Json.Object(fields)
+    elif __has_method(value, "to_json"):
+        return value.to_json()
+    else:
+        return Json.Int(int(value))
+
+# `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
+def stringify(value, indent: int = 0) -> str:
+    return _write(to_json(value), indent)
+
+def _write(j: Json, indent: int) -> str:
+    parts: list[str] = []
+    _emit(j, indent, 0, parts)
+    return "".join(parts)
+
+def _new_line(indent: int, level: int, parts: list[str]):
+    if indent > 0:
+        parts.append("\n" + " " * (indent * level))
+
+def _emit(j: Json, indent: int, level: int, parts: list[str]):
+    match j:
+        case Null: parts.append("null")
+        case Bool(v): parts.append(str(v))
+        case Int(v): parts.append(str(v))
+        case Float(v): parts.append(str(v) if v - v == 0.0 else "null")
+        case Str(v): parts.append(quote(v))
+        case List(items):
+            if len(items) == 0:
+                parts.append("[]")
+                return
+            parts.append("[")
+            var first = true
+            for x in items:
+                if not first:
+                    parts.append(",")
+                first = false
+                _new_line(indent, level + 1, parts)
+                _emit(x, indent, level + 1, parts)
+            _new_line(indent, level, parts)
+            parts.append("]")
+        case Object(fields):
+            if len(fields) == 0:
+                parts.append("{}")
+                return
+            parts.append("{")
+            var first = true
+            for k, v in fields.items():
+                if not first:
+                    parts.append(",")
+                first = false
+                _new_line(indent, level + 1, parts)
+                parts.append(quote(k))
+                parts.append(": " if indent > 0 else ":")
+                _emit(v, indent, level + 1, parts)
+            _new_line(indent, level, parts)
+            parts.append("}")
+
+# The names of Python's json module.
+alias loads = parse
+alias dumps = stringify

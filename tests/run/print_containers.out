@@ -1,0 +1,8 @@
+[1.0, 2.5] ['a', "b'c"] [true, none] [[1], []] [(1, 2)]
+{'a': [1], 'b': []} {1: {2: 3}} {(1, 2)} ({'k': 1},)
+<Plain> str! repr! S
+[<Plain>] [str!] [repr!] [R]
+str! repr! S R S
+S(a=1, b='x', c=none) [S(a=1, b="y'", c=2.0)] S(a=0, b='', c=0.5)
+T1 [T2]
+opt ['opt']

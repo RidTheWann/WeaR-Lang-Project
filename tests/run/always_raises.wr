@@ -1,0 +1,23 @@
+# A declared result type counts even when the body can only raise.
+def todo(n: int) -> int: raise NotImplementedError("todo")
+class Shape:
+    def area(self) -> float: raise NotImplementedError("area")
+class Square(Shape):
+    side: float
+    def area(self): return self.side * self.side
+def main():
+    try:
+        x = todo(1)
+        print(x + 1)
+    except NotImplementedError as e: print("caught", e)
+    shapes: list[Shape] = [Square(3), Shape()]
+    for s in shapes:
+        try:
+            a = s.area()
+            print(a)
+        except NotImplementedError as e: print("caught", e)
+    try:
+        b = Shape().area()
+        print(b)
+    except NotImplementedError as e: print("caught", e)
+main()

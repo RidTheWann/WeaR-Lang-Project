@@ -1,0 +1,8 @@
+print("bye")
+def leave():
+    try:
+        exit(3)
+    finally:
+        pass
+leave()
+print("not reached")

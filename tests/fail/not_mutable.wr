@@ -1,0 +1,4 @@
+s = "abc"
+s[0] = "x"        # error: `str` cannot be changed
+t = (1, 2)
+t[0] = 5          # error: a tuple cannot be changed

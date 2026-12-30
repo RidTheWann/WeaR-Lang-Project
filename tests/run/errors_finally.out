@@ -1,0 +1,20 @@
+try 0 end finally after
+try 1 except finally handled
+try 2 finally returned
+body 0
+cleanup 0
+cleanup 1
+body 2
+cleanup 2
+cleanup 3
+inner finally
+caught a
+outer finally
+got second
+log disk
+again IOError disk
+1
+unwind 1
+unwind 2
+unwind 3
+bottom

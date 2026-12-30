@@ -1,0 +1,954 @@
+//! Classes, structs and enums: field types, method lookup, instances of functions, virtual
+//! methods, constructors, and the rules for `__init__`.
+
+use super::*;
+use wear_syntax::ast::{Expr, ExprKind, TypeExpr, TypeExprKind};
+
+impl<'a> Checker<'a> {
+    // -------------------------------------------------------------- fields
+
+    /// Position of the field table of a class or struct type, created on first use.
+    fn nom(&mut self, ty: Ty) -> Option<(DeclId, usize)> {
+        let TyK::Nom(d, args) = self.t.get(ty) else { return None };
+        let args = self.t.zonk_all(&args);
+        let mut found: Vec<usize> = vec![];
+        for i in 0..self.noms[d.0 as usize].len() {
+            let have = self.noms[d.0 as usize][i].args.clone();
+            if self.t.zonk_all(&have) == args {
+                found.push(i);
+            }
+        }
+        if let Some(&first) = found.first() {
+            // Two types that became equal later (`Stack()` and `Stack[int]`) share their fields.
+            for &other in &found[1..] {
+                for f in 0..self.noms[d.0 as usize][first].fields.len() {
+                    let a = self.noms[d.0 as usize][first].fields[f].1;
+                    let b = self.noms[d.0 as usize][other].fields[f].1;
+                    self.t.unify(a, b);
+                }
+            }
+            return Some((d, first));
+        }
+        let module = self.d.ty(d).module;
+        let env: Vec<(Name, Ty)> = self.d.ty(d).generics.iter().cloned().zip(args.iter().copied()).collect();
+        let base = match (self.d.ty(d).base, self.d.ty(d).base_decl) {
+            (Some(te), Some(_)) => Some(self.lower_type_in(te, module, &env)),
+            _ => None,
+        };
+        let mut fields = match base {
+            Some(b) => self.fields(b),
+            None => vec![],
+        };
+        let mut defaults: Vec<(Ty, &'a Expr)> = vec![];
+        for i in 0..self.d.ty(d).fields.len() {
+            let f = &self.d.ty(d).fields[i];
+            let (name, te, default) = (f.name.clone(), f.ty, f.default);
+            let ty = match te {
+                Some(te) => self.lower_type_in(te, module, &env),
+                None => {
+                    let v = self.t.fresh();
+                    if let Some(e) = default {
+                        defaults.push((v, e));
+                    }
+                    v
+                }
+            };
+            fields.push((name, ty));
+        }
+        self.noms[d.0 as usize].push(Nom { args, fields, base });
+        self.nom_log.push(d);
+        let index = self.noms[d.0 as usize].len() - 1;
+        if !defaults.is_empty() && !self.ctxs.is_empty() {
+            // Only the type is wanted; the constructor checks the expression again.
+            let errors = self.cxr().diags.len();
+            self.in_module(module, env, |s| {
+                for (v, e) in defaults {
+                    let x = s.expr(e, None);
+                    let t = if s.t.get(x.ty) == TyK::NoneT {
+                        let v = s.t.fresh();
+                        s.t.optional(v)
+                    } else {
+                        x.ty
+                    };
+                    if !s.t.has_error(t) && s.t.get(t) != TyK::Unit {
+                        s.share_literals(t);
+                        s.t.unify(v, t);
+                    }
+                }
+            });
+            self.cx().diags.truncate(errors);
+        }
+        Some((d, index))
+    }
+
+    /// Names and types of all fields, inherited ones first.
+    pub fn fields(&mut self, ty: Ty) -> Vec<(Name, Ty)> {
+        match self.nom(ty) {
+            Some((d, i)) => self.noms[d.0 as usize][i].fields.clone(),
+            None => vec![],
+        }
+    }
+
+    /// Structs are stored in place, so one cannot be a part of itself.
+    pub(super) fn check_value_cycles(&mut self) {
+        for i in 0..self.d.types.len() {
+            let d = DeclId(i as u32);
+            if self.d.ty(d).kind != TypeKind::Struct {
+                continue;
+            }
+            if self.d.ty(d).generics.is_empty() {
+                let ty = self.t.mk(TyK::Nom(d, vec![].into()));
+                self.nom(ty);
+            }
+            let Some(nom) = self.noms[i].first() else { continue };
+            for f in 0..self.d.ty(d).fields.len() {
+                let Some(&(_, ty)) = nom.fields.get(f) else { break };
+                if !self.stores(ty, d, &mut vec![]) {
+                    continue;
+                }
+                let (name, span) = (self.d.ty(d).name.clone(), self.d.ty(d).fields[f].span);
+                self.diag(
+                    Diag::error(
+                        span,
+                        format!("struct `{name}` cannot contain itself by value"),
+                        format!("struktur `{name}` tidak bisa memuat dirinya sendiri sebagai nilai"),
+                    )
+                    .help(
+                        format!("make `{name}` a class, or store a `list[{name}]`"),
+                        format!("jadikan `{name}` kelas, atau simpan `list[{name}]`"),
+                    ),
+                );
+                break;
+            }
+        }
+    }
+
+    fn stores(&self, ty: Ty, d: DeclId, seen: &mut Vec<DeclId>) -> bool {
+        match self.t.get(ty) {
+            TyK::Optional(t) => self.stores(t, d, seen),
+            TyK::Tuple(ts) => ts.iter().any(|t| self.stores(*t, d, seen)),
+            TyK::Nom(e, _) if self.d.ty(e).kind == TypeKind::Struct => {
+                if e == d {
+                    return true;
+                }
+                if seen.contains(&e) {
+                    return false;
+                }
+                seen.push(e);
+                let n = &self.noms[e.0 as usize];
+                n.first().is_some_and(|n| n.fields.iter().any(|f| self.stores(f.1, d, seen)))
+            }
+            _ => false,
+        }
+    }
+
+    pub fn field(&mut self, ty: Ty, name: &str) -> Option<(u32, Ty)> {
+        let (d, i) = self.nom(ty)?;
+        let fields = &self.noms[d.0 as usize][i].fields;
+        fields.iter().position(|f| &*f.0 == name).map(|k| (k as u32, fields[k].1))
+    }
+
+    /// The declaration behind field number `index`, with the class that declares it.
+    pub fn field_decl(&mut self, ty: Ty, index: u32) -> Option<(Ty, usize)> {
+        let mut at = ty;
+        loop {
+            let base = self.base_type(at);
+            let inherited = match base {
+                Some(b) => self.fields(b).len(),
+                None => 0,
+            };
+            if index as usize >= inherited {
+                return Some((at, index as usize - inherited));
+            }
+            at = base?;
+        }
+    }
+
+    pub fn base_type(&mut self, ty: Ty) -> Option<Ty> {
+        let TyK::Nom(d, _) = self.t.get(ty) else { return None };
+        self.d.ty(d).base_decl?;
+        let (d, i) = self.nom(ty)?;
+        self.noms[d.0 as usize][i].base
+    }
+
+    /// Types of all payload fields of an enum.
+    pub fn payload_types(&mut self, ty: Ty) -> Vec<Ty> {
+        let TyK::Nom(d, _) = self.t.get(ty) else { return vec![] };
+        let n = self.d.ty(d).variants.len();
+        (0..n).flat_map(|i| self.variant_fields(ty, i)).collect()
+    }
+
+    pub fn variant_fields(&mut self, ty: Ty, variant: usize) -> Vec<Ty> {
+        let TyK::Nom(d, args) = self.t.get(ty) else { return vec![] };
+        let decl = self.d.ty(d);
+        let module = decl.module;
+        let env: Vec<(Name, Ty)> = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
+        let fields: &'a [_] = &decl.variants[variant].fields;
+        fields.iter().map(|(_, te)| self.lower_type_in(te, module, &env)).collect()
+    }
+
+    /// Runs `f` with names looked up at the top level of a module.
+    pub fn in_module<R>(&mut self, module: ModId, generics: Vec<(Name, Ty)>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let is_std = self.is_std_mod(module);
+        let ret = Ret { ty: UNIT, inferred: false, first: None };
+        let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
+        let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
+        let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
+        let saved = std::mem::replace(&mut self.cx().env, env);
+        let init = self.cx().init.take();
+        let r = f(self);
+        self.cx().env = saved;
+        self.cx().init = init;
+        r
+    }
+
+    // ------------------------------------------------------- method lookup
+
+    /// Finds the method `name` for a receiver of type `ty`: own and inherited methods first, then
+    /// `extend` blocks, the most specific first. `args`: number of arguments, for overloads.
+    /// Returns the function and the type that owns it.
+    pub fn find_method(&mut self, ty: Ty, name: &str, args: Option<usize>) -> Option<(FnId, Ty)> {
+        let mut at = Some(ty);
+        while let Some(t) = at {
+            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            if let Some(fs) = self.d.ty(d).methods.get(name) {
+                return Some((self.pick(fs, args), t));
+            }
+            at = self.base_type(t);
+        }
+        let candidates = self.d.extend_methods.get(name)?.clone();
+        let mut at = Some(ty);
+        while let Some(t) = at {
+            let mut best: Vec<(u32, FnId)> = vec![];
+            for f in &candidates {
+                let FnOwner::Extend(e) = self.d.func(*f).owner else { continue };
+                let (te, m) = (self.d.extends[e.ix()].ty, self.d.extends[e.ix()].module);
+                let mut env = vec![];
+                if let Some(rank) = self.match_pattern(te, m, t, &mut env) {
+                    best.push((rank, *f));
+                }
+            }
+            if let Some(rank) = best.iter().map(|b| b.0).max() {
+                // The most specific block that has an overload with this many arguments.
+                let fits = |f: FnId| args.is_none_or(|n| (self.d.func(f).arity().0..=self.d.func(f).arity().1).contains(&n));
+                let top: Vec<FnId> = best.iter().filter(|b| b.0 == rank).map(|b| b.1).collect();
+                let f = top.iter().copied().find(|f| fits(*f)).or_else(|| {
+                    best.iter().filter(|b| fits(b.1)).max_by_key(|b| b.0).map(|b| b.1)
+                });
+                return Some((f.unwrap_or(top[0]), t));
+            }
+            at = if matches!(self.t.get(t), TyK::Nom(..)) { self.base_type(t) } else { None };
+        }
+        None
+    }
+
+    /// Chooses an overload by the number of arguments.
+    pub fn pick(&self, fs: &[FnId], args: Option<usize>) -> FnId {
+        let Some(n) = args else { return fs[0] };
+        fs.iter()
+            .copied()
+            .find(|f| {
+                let (lo, hi) = self.d.func(*f).arity();
+                lo <= n && n <= hi
+            })
+            .unwrap_or(fs[0])
+    }
+
+    /// In `extend list[T]`, `T` is a type parameter because no type has that name.
+    fn is_type_name(&self, name: &str, m: ModId) -> bool {
+        super::exprs::is_basic_type(name) || self.d.lookup(m, name).is_some_and(|e| e.ty.is_some() || e.alias.is_some())
+    }
+
+    /// Matches a type against the pattern of an `extend` block without fixing any unknown part of
+    /// it. Returns how specific the match is.
+    fn match_pattern(&mut self, te: &TypeExpr, m: ModId, ty: Ty, env: &mut Vec<(Name, Ty)>) -> Option<u32> {
+        let all = |s: &mut Self, tes: &[TypeExpr], ts: &[Ty], env: &mut Vec<(Name, Ty)>| -> Option<u32> {
+            if tes.len() != ts.len() {
+                return None;
+            }
+            let mut rank = 1;
+            for (te, t) in tes.iter().zip(ts) {
+                rank += s.match_pattern(te, m, *t, env)?;
+            }
+            Some(rank)
+        };
+        match &te.kind {
+            TypeExprKind::Name { path, args } => {
+                let name = &path[0].name;
+                if path.len() == 1 && args.is_empty() && !self.is_type_name(name, m) {
+                    if let Some(old) = env.iter().find(|e| e.0 == *name).map(|e| e.1) {
+                        return (self.t.zonk(old) == self.t.zonk(ty)).then_some(0);
+                    }
+                    env.push((name.clone(), ty));
+                    return Some(0);
+                }
+                let own = self.d.lookup_path(m, path).filter(|e| e.ty.is_some() || e.alias.is_some());
+                match self.t.get(ty) {
+                    TyK::List(a) if own.is_none() && matches!(&**name, "list" | "daftar") => {
+                        if args.is_empty() { Some(1) } else { all(self, args, &[a], env) }
+                    }
+                    TyK::Set(a) if own.is_none() && matches!(&**name, "set" | "himpunan") => {
+                        if args.is_empty() { Some(1) } else { all(self, args, &[a], env) }
+                    }
+                    TyK::Dict(k, v) if own.is_none() && matches!(&**name, "dict" | "kamus") => {
+                        if args.is_empty() { Some(1) } else { all(self, args, &[k, v], env) }
+                    }
+                    TyK::Nom(d, ts) if own.as_ref().is_some_and(|e| e.ty == Some(d)) => {
+                        if args.is_empty() { Some(1) } else { all(self, args, &ts, env) }
+                    }
+                    k => {
+                        // Leaf types. Only an undecided literal may be fixed here.
+                        let want = match (&own, &**name) {
+                            (Some(_), _) => self.lower_type_in(te, m, &[]),
+                            (None, "list" | "daftar" | "set" | "himpunan" | "dict" | "kamus" | "tuple") => return None,
+                            _ => self.lower_type_in(te, m, &[]),
+                        };
+                        let have = if self.t.open_lit(ty) {
+                            if !matches!(self.t.get(want), TyK::Int(_) | TyK::Float(_)) {
+                                return None;
+                            }
+                            self.concrete(ty)
+                        } else if matches!(k, TyK::Var(_)) {
+                            return None;
+                        } else {
+                            self.t.zonk(ty)
+                        };
+                        (self.t.zonk(want) == have).then_some(1)
+                    }
+                }
+            }
+            TypeExprKind::Optional(t) => match self.t.get(ty) {
+                TyK::Optional(a) => all(self, std::slice::from_ref(&**t), &[a], env),
+                _ => None,
+            },
+            TypeExprKind::Tuple(ts) => match self.t.get(ty) {
+                TyK::Tuple(a) => all(self, ts, &a, env),
+                _ => None,
+            },
+            TypeExprKind::Func { params, ret } => match self.t.get(ty) {
+                TyK::Func(ps, r) => {
+                    let rank = all(self, params, &ps, env)?;
+                    match ret {
+                        Some(te) => Some(rank + self.match_pattern(te, m, r, env)?),
+                        None => (self.t.get(r) == TyK::Unit).then_some(rank),
+                    }
+                }
+                _ => None,
+            },
+            TypeExprKind::Weak(_) => None,
+        }
+    }
+
+    /// Type parameters that the owner of a method brings into its scope.
+    pub fn owner_generics(&mut self, f: FnId, owner: Ty) -> Vec<(Name, Ty)> {
+        match self.d.func(f).owner {
+            FnOwner::None => vec![],
+            FnOwner::Type(d) => match self.t.get(owner) {
+                TyK::Nom(_, args) => self.d.ty(d).generics.iter().cloned().zip(args.iter().copied()).collect(),
+                _ => vec![],
+            },
+            FnOwner::Extend(e) => {
+                let (te, m) = (self.d.extends[e.ix()].ty, self.d.extends[e.ix()].module);
+                let mut env = vec![];
+                self.match_pattern(te, m, owner, &mut env);
+                env
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- instances
+
+    /// All parameters and the owner are free of type parameters and annotated.
+    pub fn is_annotated(&self, f: FnId) -> bool {
+        let d = self.d.func(f);
+        let owner_ok = match d.owner {
+            FnOwner::None => true,
+            FnOwner::Type(t) => self.d.ty(t).generics.is_empty(),
+            FnOwner::Extend(_) => d.is_static || self.extend_is_concrete(f),
+        };
+        owner_ok
+            && d.def.generics.is_empty()
+            && d.params().iter().all(|p| p.ty.as_ref().is_some_and(|t| self.is_complete(t, d.module)))
+    }
+
+    fn extend_is_concrete(&self, f: FnId) -> bool {
+        match self.d.func(f).owner {
+            FnOwner::Extend(e) => {
+                let x = &self.d.extends[e.ix()];
+                self.is_complete(x.ty, x.module) && self.names_known(x.ty, x.module)
+            }
+            _ => true,
+        }
+    }
+
+    fn names_known(&self, te: &TypeExpr, m: ModId) -> bool {
+        match &te.kind {
+            TypeExprKind::Name { path, args } => {
+                (path.len() > 1 || self.is_type_name(&path[0].name, m)) && args.iter().all(|a| self.names_known(a, m))
+            }
+            TypeExprKind::Optional(t) | TypeExprKind::Weak(t) => self.names_known(t, m),
+            TypeExprKind::Tuple(ts) => ts.iter().all(|t| self.names_known(t, m)),
+            TypeExprKind::Func { params, ret } => {
+                params.iter().all(|t| self.names_known(t, m)) && ret.as_ref().is_none_or(|t| self.names_known(t, m))
+            }
+        }
+    }
+
+    /// A bare `list` or `Stack` leaves the element type open.
+    fn is_complete(&self, te: &TypeExpr, m: ModId) -> bool {
+        match &te.kind {
+            TypeExprKind::Name { path, args } if args.is_empty() => {
+                let n = &*path[path.len() - 1].name;
+                match self.d.lookup_path(m, path).and_then(|e| e.ty) {
+                    Some(d) => self.d.ty(d).generics.is_empty(),
+                    None => !matches!(n, "list" | "daftar" | "set" | "himpunan" | "dict" | "kamus"),
+                }
+            }
+            TypeExprKind::Name { args, .. } => args.iter().all(|a| self.is_complete(a, m)),
+            TypeExprKind::Optional(t) | TypeExprKind::Weak(t) => self.is_complete(t, m),
+            TypeExprKind::Tuple(ts) => ts.iter().all(|t| self.is_complete(t, m)),
+            TypeExprKind::Func { params, ret } => {
+                params.iter().all(|t| self.is_complete(t, m)) && ret.as_ref().is_none_or(|t| self.is_complete(t, m))
+            }
+        }
+    }
+
+    /// A base method without a result that some subclass overrides with one that returns a value:
+    /// its return type is the one of the overrides.
+    pub fn is_abstract(&self, f: FnId) -> bool {
+        let d = self.d.func(f);
+        let FnOwner::Type(owner) = d.owner else { return false };
+        if d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) {
+            return false;
+        }
+        let mut todo = self.d.ty(owner).children.clone();
+        while let Some(c) = todo.pop() {
+            for g in self.d.ty(c).methods.get(d.name()).into_iter().flatten() {
+                let g = self.d.func(*g).def;
+                let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
+                if annotated || scan::returns_value(&g.body) {
+                    return true;
+                }
+            }
+            todo.extend(self.d.ty(c).children.iter().copied());
+        }
+        false
+    }
+
+    pub fn instantiate_method(&mut self, f: FnId, owner: Ty, params: Vec<Ty>, at: Span) -> InstId {
+        let env = self.owner_generics(f, owner);
+        let mut ps = vec![];
+        if self.d.func(f).has_self() {
+            ps.push(owner);
+        }
+        ps.extend(params);
+        self.instantiate(f, Some(owner), env, ps, at)
+    }
+
+    /// The instance of a function for these parameter types (`self` included), checked if it is new.
+    pub fn instantiate(
+        &mut self,
+        f: FnId,
+        self_ty: Option<Ty>,
+        generics: Vec<(Name, Ty)>,
+        params: Vec<Ty>,
+        at: Span,
+    ) -> InstId {
+        // Closures among the arguments may still be waiting for types that are known by now.
+        if !self.pending.is_empty() {
+            self.force_lambdas();
+        }
+        let self_ty = self_ty.map(|t| self.settle(t));
+        let generics: Vec<(Name, Ty)> = generics.into_iter().map(|(n, t)| (n, self.settle(t))).collect();
+        let params: Vec<Ty> = params.into_iter().map(|t| self.settle(t)).collect();
+        let key = InstKey { func: Some(f), init: None, self_ty, generics: generics.iter().map(|g| g.1).collect(), params: params.clone() };
+        if let Some(&i) = self.keys.get(&key) {
+            return i;
+        }
+        let decl = self.d.func(f);
+        let (def, module, is_std, has_self) = (decl.def, decl.module, decl.is_std, decl.has_self());
+        let mut env = decl.nested.as_ref().map(|n| n.generics.clone()).unwrap_or_default();
+        env.extend(generics);
+        let annotated = self.is_annotated(f);
+        let method_params = &params[usize::from(has_self)..];
+        let base_name = match self_ty {
+            Some(t) if decl.owner != FnOwner::None => format!("{}.{}", self.show(t), def.name.name),
+            _ => def.name.name.to_string(),
+        };
+        let generic = !annotated && (!method_params.is_empty() || !env.is_empty());
+        let name =
+            if generic { format!("{base_name}({})", self.t.show_all(method_params)) } else { base_name };
+        let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
+        let returns = scan::returns_value(&def.body);
+        let (ret, ret_inferred) = if is_struct_init {
+            (params[0], false)
+        } else {
+            match &def.ret {
+                Some(te) => (self.lower_ret_in(te, module, &env), false),
+                None if scan::returns_none(&def.body) => {
+                    let v = self.t.fresh();
+                    (self.t.optional(v), true)
+                }
+                None if returns || self.is_abstract(f) => (self.t.fresh(), true),
+                None => (UNIT, true),
+            }
+        };
+        let parent = self.ctxs.get(self.cur).map(|c| c.inst);
+        let id = self.new_inst(Inst {
+            kind: InstKind::Fn(f),
+            key: Some(key),
+            name: name.clone(),
+            generics: env,
+            self_ty,
+            params: params.clone(),
+            ret,
+            ret_inferred,
+            state: InstState::Queued,
+            body: None,
+            diags: vec![],
+            at,
+            parent,
+            generic,
+            never_returns: false,
+            leaks_self: false,
+        });
+        if params.iter().any(|p| self.t.depth(*p) > 24) {
+            self.err(
+                at,
+                format!("`{}` would have to be compiled for endlessly many types", def.name.name),
+                format!("`{}` harus dikompilasi untuk tipe yang tidak ada habisnya", def.name.name),
+            );
+            self.insts[id.ix()].state = InstState::Done;
+            self.insts[id.ix()].ret = ERROR;
+            return id;
+        }
+        // Library functions with complete signatures reveal nothing new to their callers.
+        let typed = def.params[usize::from(has_self)..].iter().all(|p| p.ty.is_some());
+        let later = is_std && typed && (def.ret.is_some() || !returns) && !self.is_abstract(f);
+        self.schedule(id, later);
+        id
+    }
+
+    // -------------------------------------------------------- virtual calls
+
+    /// Declares that `method` is called on objects whose static class is `class`.
+    pub fn virtual_call(&mut self, class: Ty, method: &str, inst: InstId) {
+        let TyK::Nom(d, _) = self.t.get(class) else { return };
+        if self.d.ty(d).children.is_empty() {
+            return;
+        }
+        let class = self.t.zonk(class);
+        if self.virt.iter().any(|v| v.inst == inst && v.class == class) {
+            return;
+        }
+        let req = VirtReq { class, method: method.into(), inst };
+        self.virt.push(req.clone());
+        // Annotated overrides tell the return type even before an object exists.
+        let ret = self.insts[inst.ix()].ret;
+        if self.t.open_var(ret).is_some() {
+            if let Some(t) = self.annotated_override(d, method) {
+                self.t.unify(ret, t);
+            }
+        }
+        for c in self.constructed.clone() {
+            self.match_virtual(&req, c);
+        }
+    }
+
+    fn annotated_override(&mut self, d: DeclId, method: &str) -> Option<Ty> {
+        let mut todo = self.d.ty(d).children.clone();
+        while let Some(c) = todo.pop() {
+            if let Some(&f) = self.d.ty(c).methods.get(method).and_then(|v| v.first()) {
+                let (module, ret) = (self.d.func(f).module, &self.d.func(f).def.ret);
+                if let (Some(te), true) = (ret, self.d.ty(c).generics.is_empty()) {
+                    return Some(self.lower_ret_in(te, module, &[]));
+                }
+            }
+            todo.extend(self.d.ty(c).children.iter().copied());
+        }
+        None
+    }
+
+    fn match_virtual(&mut self, req: &VirtReq, class: Ty) {
+        let base = self.t.zonk(req.class);
+        if !self.is_subtype(class, base) {
+            return;
+        }
+        let InstKind::Fn(base_fn) = self.insts[req.inst.ix()].kind else { return };
+        let arity = self.d.func(base_fn).params().len();
+        let Some((f, owner)) = self.find_method(class, &req.method, Some(arity)) else { return };
+        if f == base_fn {
+            return;
+        }
+        let params: Vec<Ty> = self.insts[req.inst.ix()].params[1..].to_vec();
+        if self.d.func(f).params().len() != params.len() || self.d.func(f).is_static {
+            return; // reported by check_overrides
+        }
+        let at = self.insts[req.inst.ix()].at;
+        // Annotated parameters must agree.
+        let env = self.owner_generics(f, owner);
+        let (module, def) = (self.d.func(f).module, self.d.func(f).def);
+        for (p, want) in def.params[1..].iter().zip(&params) {
+            if let Some(te) = &p.ty {
+                let t = self.lower_type_in(te, module, &env);
+                if !self.t.unify(t, *want) {
+                    let (t, w) = (self.show(t), self.show(*want));
+                    let base = self.d.func(base_fn).def.name.span;
+                    self.diag(
+                        Diag::error(
+                            p.name.span,
+                            format!("parameter `{}` is `{t}` here but `{w}` in the overridden method", p.name.name),
+                            format!("parameter `{}` bertipe `{t}` di sini tetapi `{w}` di metode yang ditimpa", p.name.name),
+                        )
+                        .note(base, "the overridden method", "metode yang ditimpa"),
+                    );
+                    return;
+                }
+            }
+        }
+        let i = self.instantiate_method(f, owner, params, at);
+        let (r0, r1) = (self.insts[req.inst.ix()].ret, self.insts[i.ix()].ret);
+        if self.t.has_error(r0) || self.t.has_error(r1) || self.upcast_ret(r1, r0) {
+            return;
+        }
+        let (s0, s1) = (self.show(r0), self.show(r1));
+        let (n0, n1) = (self.insts[req.inst.ix()].name.clone(), self.insts[i.ix()].name.clone());
+        let base = self.d.func(base_fn).def.name.span;
+        self.diag(
+            Diag::error(
+                def.name.span,
+                format!("`{n1}` returns `{s1}`, but `{n0}`, which it overrides, returns `{s0}`"),
+                format!("`{n1}` mengembalikan `{s1}`, tetapi `{n0}` yang ditimpanya mengembalikan `{s0}`"),
+            )
+            .note(base, "the overridden method", "metode yang ditimpa"),
+        );
+    }
+
+    /// An override may return the same type or a subclass.
+    fn upcast_ret(&mut self, sub: Ty, base: Ty) -> bool {
+        let (sub, base) = (self.concrete(sub), self.concrete(base));
+        match (self.t.get(sub), self.t.get(base)) {
+            (TyK::Nom(..), TyK::Nom(..)) if self.is_class(sub) && self.is_class(base) => self.upcast_path(sub, base).is_some(),
+            (TyK::Optional(a), TyK::Optional(b)) if self.is_class(a) && self.is_class(b) => self.upcast_path(a, b).is_some(),
+            _ => self.t.unify(sub, base),
+        }
+    }
+
+    /// Objects of this class exist, so its overrides can be reached.
+    pub fn mark_constructed(&mut self, class: Ty, at: Span) {
+        let class = self.settle(class);
+        if self.constructed.contains(&class) {
+            return;
+        }
+        for i in 0..self.constructed.len() {
+            let c = self.constructed[i];
+            if self.t.zonk(c) == class {
+                return;
+            }
+        }
+        self.constructed.push(class);
+        let mut i = 0;
+        while i < self.virt.len() {
+            let req = self.virt[i].clone();
+            self.match_virtual(&req, class);
+            i += 1;
+        }
+        let ops: Vec<(Op, Ty)> = self.op_log.iter().copied().filter(|o| matches!(o.0, Op::Str | Op::Repr)).collect();
+        for (op, base) in ops {
+            if base != class && self.is_class(base) && self.is_subtype(class, base) {
+                self.need(op, class, at);
+            }
+        }
+        self.need(Op::Del, class, at);
+    }
+
+    /// Static checks of overriding methods.
+    pub(super) fn check_overrides(&mut self) {
+        for i in 0..self.d.types.len() {
+            let Some(base) = self.d.types[i].base_decl else { continue };
+            for f in self.d.types[i].method_list.clone() {
+                let decl = self.d.func(f);
+                let name = decl.name().clone();
+                if matches!(&*name, "__init__" | "__del__") {
+                    continue;
+                }
+                let Some((_, olds)) = self.d.find_method(base, &name) else { continue };
+                if olds.iter().any(|o| self.d.func(*o).params().len() == decl.params().len() && self.d.func(*o).is_static == decl.is_static) {
+                    continue;
+                }
+                let old = self.d.func(olds[0]);
+                let d = Diag::error(
+                    decl.def.name.span,
+                    format!("`{name}` must have the same parameters as the method it overrides"),
+                    format!("`{name}` harus punya parameter yang sama dengan metode yang ditimpanya"),
+                )
+                .note(old.def.name.span, "the overridden method", "metode yang ditimpa");
+                self.diags.push(d);
+            }
+        }
+    }
+
+    /// Type of parameter `index` (without `self`) taken from the overridden method, for an
+    /// unannotated parameter of an overriding method.
+    pub fn inherited_param(&mut self, f: FnId, owner: Ty, index: usize) -> Option<Ty> {
+        if !matches!(self.d.func(f).owner, FnOwner::Type(_)) {
+            return None;
+        }
+        let name = self.d.func(f).name().clone();
+        if &*name == "__init__" {
+            return None;
+        }
+        let mut at = self.base_type(owner);
+        while let Some(t) = at {
+            let TyK::Nom(d, _) = self.t.get(t) else { return None };
+            if let Some(fs) = self.d.ty(d).methods.get(&name).cloned() {
+                for g in fs {
+                    let decl = self.d.func(g);
+                    if let Some(te) = decl.params().get(index).and_then(|p| p.ty.clone()) {
+                        let module = decl.module;
+                        let env = self.owner_generics(g, t);
+                        return Some(self.lower_type_in(&te, module, &env));
+                    }
+                }
+            }
+            at = self.base_type(t);
+        }
+        None
+    }
+
+    // -------------------------------------------------------- constructors
+
+    /// Fields without an own natural zero value must be assigned in `__init__`.
+    pub fn has_zero(&mut self, t: Ty) -> bool {
+        matches!(
+            self.kind(t),
+            TyK::Int(_)
+                | TyK::Float(_)
+                | TyK::Bool
+                | TyK::Str
+                | TyK::List(_)
+                | TyK::Dict(..)
+                | TyK::Set(_)
+                | TyK::Optional(_)
+                | TyK::Weak(_)
+                | TyK::NoneT
+                | TyK::Error
+        )
+    }
+
+    /// Default value of field `index`, checked in the scope of the class that declares it.
+    pub fn field_default(&mut self, class: Ty, index: u32) -> Option<TExpr> {
+        let (owner, own) = self.field_decl(class, index)?;
+        let TyK::Nom(d, args) = self.t.get(owner) else { return None };
+        let decl = self.d.ty(d);
+        let e: &'a Expr = decl.fields.get(own)?.default?;
+        let module = decl.module;
+        let env = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
+        let (name, ty) = self.fields(class)[index as usize].clone();
+        Some(self.in_module(module, env, |s| s.expr_to(e, ty, &Why::Field(name.to_string()))))
+    }
+
+    pub(super) fn ctor_body(&mut self, class: Ty, init: Option<InstId>) -> (Vec<VarId>, TBlock) {
+        let span = match self.t.get(class) {
+            TyK::Nom(d, _) => self.d.ty(d).span,
+            _ => Span::default(),
+        };
+        let stmt = |kind: TS| TStmt { kind, span };
+        let (make, this) = self.temp("self", TExpr::new(TK::New, class, span));
+        let mut out = vec![make];
+        let fields = self.fields(class);
+        let mut params = vec![];
+        let place = |i: usize, t: Ty| TExpr::new(TK::Field(this.clone().boxed(), i as u32), t, span);
+        match init {
+            None => {
+                for (i, (name, t)) in fields.iter().enumerate() {
+                    let v = self.new_var(name, *t, span, VarKind::Temp);
+                    self.flow().set_var(v);
+                    params.push(v);
+                    out.push(stmt(TS::Assign(place(i, *t), TExpr::new(TK::Var(v), *t, span))));
+                }
+            }
+            Some(init) => {
+                for (i, (_, t)) in fields.iter().enumerate() {
+                    let value = self.field_default(class, i as u32).unwrap_or(TExpr::new(TK::Zero, *t, span));
+                    out.push(stmt(TS::Assign(place(i, *t), value)));
+                }
+                let types = self.insts[init.ix()].params.clone();
+                let mut args = vec![self.upcast_to(this.clone(), types[0])];
+                for t in &types[1..] {
+                    let v = self.new_var("arg", *t, span, VarKind::Temp);
+                    params.push(v);
+                    args.push(TExpr::new(TK::Var(v), *t, span));
+                }
+                out.push(stmt(TS::Expr(TExpr::new(TK::Call(init, args), UNIT, span))));
+            }
+        }
+        out.push(stmt(TS::Return(Some(this))));
+        (params, out)
+    }
+
+    pub fn upcast_to(&mut self, e: TExpr, to: Ty) -> TExpr {
+        if self.t.zonk(e.ty) == self.t.zonk(to) {
+            return e;
+        }
+        let span = e.span;
+        TExpr::new(TK::Upcast(e.boxed()), to, span)
+    }
+
+    /// The function that creates objects of `class` with this `__init__`.
+    pub fn ctor(&mut self, class: Ty, init: Option<InstId>, at: Span) -> InstId {
+        let class = self.t.zonk(class);
+        let key = InstKey { func: None, init, self_ty: Some(class), generics: vec![], params: vec![] };
+        if let Some(&i) = self.keys.get(&key) {
+            return i;
+        }
+        let params = match init {
+            Some(i) => self.insts[i.ix()].params[1..].to_vec(),
+            None => self.fields(class).into_iter().map(|f| f.1).collect(),
+        };
+        let generics = match self.t.get(class) {
+            TyK::Nom(d, args) => self.d.ty(d).generics.iter().cloned().zip(args.iter().copied()).collect(),
+            _ => vec![],
+        };
+        let parent = self.ctxs.get(self.cur).map(|c| c.inst);
+        let id = self.new_inst(Inst {
+            kind: InstKind::Ctor { class, init },
+            key: Some(key),
+            name: self.show(class),
+            generics,
+            self_ty: Some(class),
+            params,
+            ret: class,
+            ret_inferred: false,
+            state: InstState::Queued,
+            body: None,
+            diags: vec![],
+            at,
+            parent,
+            generic: false,
+            never_returns: false,
+            leaks_self: false,
+        });
+        self.schedule(id, false);
+        id
+    }
+
+    /// Fields of the class under construction that have no value at this point.
+    pub fn unassigned_fields(&mut self) -> Vec<u32> {
+        let Some(class) = self.cxr().init.as_ref().map(|i| i.class) else { return vec![] };
+        let n = self.fields(class).len() as u32;
+        let mut out = vec![];
+        for i in 0..n {
+            if !self.cxr().flow.dead && !self.cxr().flow.fields.contains(&i) && !self.has_default(class, i) {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    pub fn has_default(&mut self, class: Ty, index: u32) -> bool {
+        let Some((owner, own)) = self.field_decl(class, index) else { return false };
+        let TyK::Nom(d, _) = self.t.get(owner) else { return false };
+        self.d.ty(d).fields.get(own).is_some_and(|f| f.default.is_some())
+    }
+
+    /// `self` is used as a whole inside `__init__`.
+    pub fn self_escapes(&mut self, span: Span) {
+        if self.cxr().init.is_none() {
+            return;
+        }
+        let missing = self.unassigned_fields();
+        if let Some(i) = &mut self.cx().init {
+            i.leaks = true;
+            i.escapes.push((span, missing));
+        }
+    }
+
+    /// The value of a struct under construction.
+    pub fn struct_self(&mut self, span: Span) -> Option<TExpr> {
+        let i = self.cxr().init.as_ref()?;
+        let (class, vars) = (i.class, i.struct_fields.clone()?);
+        let fields = vars.iter().map(|v| TExpr::new(TK::Var(*v), self.var_ty(*v), span)).collect();
+        Some(TExpr::new(TK::StructLit(fields), class, span))
+    }
+
+    /// Every field must have a value when `__init__` ends.
+    pub fn init_exit(&mut self, span: Span) {
+        let missing = self.unassigned_fields();
+        let Some(class) = self.cxr().init.as_ref().map(|i| i.class) else { return };
+        for f in missing {
+            let (name, ty) = self.fields(class)[f as usize].clone();
+            if !self.has_zero(ty) {
+                let shown = self.show(ty);
+                self.err(
+                    span,
+                    format!("field `{name}` (`{shown}`) has no value when `__init__` ends"),
+                    format!("atribut `{name}` (`{shown}`) belum bernilai saat `__init__` selesai"),
+                );
+            }
+        }
+    }
+
+    pub(super) fn check_init_uses(&mut self, i: &InitCx) {
+        let fields = self.fields(i.class);
+        for (span, missing) in &i.escapes {
+            for f in missing {
+                let (name, ty) = &fields[*f as usize];
+                if !self.has_zero(*ty) {
+                    self.err(
+                        *span,
+                        format!("field `{name}` must be assigned before `self` is used here"),
+                        format!("atribut `{name}` harus diisi sebelum `self` dipakai di sini"),
+                    );
+                }
+            }
+        }
+        for (span, f) in &i.early {
+            let (name, ty) = &fields[*f as usize];
+            if !self.has_zero(*ty) {
+                self.err(
+                    *span,
+                    format!("field `{name}` is read before it has a value"),
+                    format!("atribut `{name}` dibaca sebelum diberi nilai"),
+                );
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- constants
+
+    /// `const X = 5`: reads become the literal itself.
+    pub(super) fn literal_const(&mut self, g: GlobId) {
+        let decl = &self.d.globals[g.ix()];
+        let Some(value) = decl.value.filter(|_| decl.is_const) else { return };
+        let ty = self.globals[g.ix()].ty;
+        let (neg, inner) = match &value.kind {
+            ExprKind::Unary(ast::UnOp::Neg, e) => (true, &**e),
+            _ => (false, value),
+        };
+        let lit = match &inner.kind {
+            ExprKind::Int(v) => {
+                let v = if neg { -(*v as i128) } else { *v as i128 };
+                if v > i64::MAX as i128 || v < i64::MIN as i128 {
+                    return;
+                }
+                TExpr::new(TK::Int(v), INT, value.span)
+            }
+            ExprKind::Float(v) => TExpr::new(TK::Float(if neg { -v } else { *v }), FLOAT, value.span),
+            ExprKind::Str(s) if !neg => TExpr::new(TK::Str(s.clone()), STR, value.span),
+            ExprKind::Bool(b) if !neg => TExpr::new(TK::Bool(*b), BOOL, value.span),
+            _ => return,
+        };
+        let lit = match (self.t.get(ty), &lit.kind) {
+            (TyK::Var(_), _) => {
+                self.t.unify(ty, lit.ty);
+                lit
+            }
+            (TyK::Float(_), TK::Int(v)) => TExpr::new(TK::Float(*v as f64), ty, lit.span),
+            (TyK::Int(k), TK::Int(v)) if *v >= k.min() && *v <= k.max() => TExpr { ty, ..lit },
+            _ if self.t.shallow(ty) == lit.ty => lit,
+            _ => return, // the declaration itself reports the mismatch
+        };
+        self.globals[g.ix()].literal = Some(lit);
+    }
+}

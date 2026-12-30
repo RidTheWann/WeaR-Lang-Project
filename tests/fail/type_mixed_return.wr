@@ -1,0 +1,6 @@
+fungsi unstable(flag: int) {
+    jika (flag) {
+        kembalikan 1
+    }
+    kembalikan "not an int"   # error: `unstable` returns `str` here but `int` in another place
+}

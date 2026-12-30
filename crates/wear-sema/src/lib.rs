@@ -1,5 +1,18 @@
 //! Semantic analysis: modules, names, types, monomorphization, lowering to IR.
 
+mod check;
+mod decls;
+mod finish;
+mod lower;
+mod modules;
+mod scan;
+#[cfg(test)]
+mod tests;
+mod tir;
+mod ty;
+mod uses;
+mod walk;
+
 use wear_ir::Program;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::{FileId, SourceMap};
@@ -33,10 +46,114 @@ pub struct Output {
 /// Compiles the module `main` (already in `map`) and everything it imports.
 /// On failure returns every diagnostic found, warnings included, at least one of them an error.
 pub fn compile(
-    _map: &mut SourceMap,
-    _main: FileId,
-    _loader: &dyn Loader,
-    _options: &Options,
+    map: &mut SourceMap,
+    main: FileId,
+    loader: &dyn Loader,
+    options: &Options,
 ) -> Result<Output, Vec<Diag>> {
-    todo!()
+    let mut diags = vec![];
+    let loaded = modules::load(map, main, loader, options, &mut diags);
+    if diags.iter().any(Diag::is_error) {
+        if loaded.syntax_ok {
+            // A module is missing: the other imports can still be checked.
+            decls::collect(&loaded, &mut diags);
+        }
+        // Half-parsed code would only cause misleading follow-up errors.
+        return Err(diags);
+    }
+    let target = options.target;
+    let result = with_big_stack(|stack| analyze(&loaded, target, stack));
+    match result {
+        Ok((program, warnings)) => {
+            diags.extend(warnings);
+            Ok(Output { program, warnings: diags })
+        }
+        Err(more) => {
+            diags.extend(more);
+            Err(diags)
+        }
+    }
+}
+
+/// Function bodies are checked when they are first called, so the depth of the recursion depends
+/// on the program. Runs `f` with plenty of stack and tells it how much there is.
+#[cfg(not(target_arch = "wasm32"))]
+fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
+    /// Lets values with `Rc` cross to the helper thread and back.
+    struct Cross<T>(T);
+    // SAFETY: the calling thread sleeps until the helper thread has ended, so at no time can two
+    // threads touch the values inside.
+    unsafe impl<T> Send for Cross<T> {}
+    impl<T> Cross<T> {
+        fn open(self) -> T {
+            self.0
+        }
+    }
+    const SIZE: usize = 256 << 20;
+    const SMALL: usize = 1 << 20;
+    let mut job = Some(Cross(f));
+    let slot = Cross(&mut job);
+    std::thread::scope(|s| {
+        let spawned = std::thread::Builder::new().stack_size(SIZE).spawn_scoped(s, move || {
+            let f = slot.open().take().map(Cross::open);
+            Cross(f.map(|f| f(SIZE)))
+        });
+        match spawned.map(|h| h.join()) {
+            Ok(Ok(r)) => r.open(),
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(_) => None,
+        }
+    })
+    // No thread to be had: work with what is there.
+    .unwrap_or_else(|| (job.take().map(Cross::open).expect("not started"))(SMALL))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
+    f(700 << 10)
+}
+
+fn analyze(loaded: &modules::Loaded, target: Target, stack: usize) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+    let mut floats = std::collections::HashSet::new();
+    loop {
+        let mut diags = vec![];
+        let decls = decls::collect(loaded, &mut diags);
+        let mut c = check::Checker::new(loaded, decls, target, stack);
+        c.global_promos = floats.clone();
+        if !c.run() {
+            let before = floats.len();
+            floats.extend(c.t.restarts.iter().filter(|o| o.owner == ty::Owner::Program).map(|o| o.span));
+            if floats.len() > before {
+                continue;
+            }
+        }
+        diags.extend(c.report());
+        if diags.iter().any(Diag::is_error) {
+            return Err(diags);
+        }
+        let program = match finish::finish(&mut c, loaded.std_modules.clone()) {
+            Ok(p) => p,
+            Err(more) => {
+                diags.extend(more);
+                return Err(diags);
+            }
+        };
+        let late = c.report();
+        diags.extend(late);
+        if diags.iter().any(Diag::is_error) {
+            return Err(diags);
+        }
+        if cfg!(debug_assertions) {
+            if let Err(errors) = wear_ir::verify::verify(&program) {
+                let list = errors.join("\n  ");
+                diags.push(Diag::error(
+                    Default::default(),
+                    format!("internal compiler error: the generated code is inconsistent\n  {list}"),
+                    format!("kesalahan internal kompilator: kode yang dihasilkan tidak konsisten\n  {list}"),
+                ));
+                return Err(diags);
+            }
+        }
+        return Ok((program, diags));
+    }
 }

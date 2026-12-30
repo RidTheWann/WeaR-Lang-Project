@@ -1,0 +1,1280 @@
+//! Statements.
+
+use super::expr::starts_operand;
+use super::*;
+
+/// Operator of a compound assignment.
+pub(super) fn assign_op(op: Op) -> Option<BinOp> {
+    Some(match op {
+        Op::PlusEq => BinOp::Add,
+        Op::MinusEq => BinOp::Sub,
+        Op::StarEq => BinOp::Mul,
+        Op::SlashEq => BinOp::Div,
+        Op::PercentEq => BinOp::Mod,
+        Op::StarStarEq => BinOp::Pow,
+        Op::AmpEq => BinOp::BitAnd,
+        Op::PipeEq => BinOp::BitOr,
+        Op::CaretEq => BinOp::BitXor,
+        Op::ShlEq => BinOp::Shl,
+        Op::ShrEq => BinOp::Shr,
+        _ => return None,
+    })
+}
+
+impl Parser<'_> {
+    /// Parses one statement and appends it to `out`. A few forms produce several statements.
+    pub(super) fn stmt(&mut self, out: &mut Block) -> P<()> {
+        let s = self.pos;
+        self.check_inline_compound();
+        let kind = match self.statement_keyword() {
+            Some(kw) => match self.keyword_stmt(kw, out)? {
+                Some(kind) => kind,
+                None => return Ok(()),
+            },
+            None => self.simple()?,
+        };
+        out.push(Stmt { kind, span: self.span_from(s) });
+        Ok(())
+    }
+
+    /// `if a: if b: c` would leave open which `if` a following `else` belongs to.
+    fn check_inline_compound(&mut self) {
+        if self.ctx.last() != Some(&Ctx::Inline) || self.tok().first {
+            return;
+        }
+        let compound = self.tok().hard_kw().is_some_and(|k| {
+            matches!(k, Kw::If | Kw::While | Kw::For | Kw::Try | Kw::Def | Kw::Class)
+        });
+        if !compound {
+            return;
+        }
+        // With braces everything is clear.
+        let mut i = self.pos;
+        while !self.toks[i].is_eof() && !(self.toks[i].first && i > self.pos) {
+            let t = &self.toks[i];
+            if t.is(Op::LBrace) {
+                return;
+            }
+            if t.is(Op::Colon) {
+                break;
+            }
+            i = match self.pair(i) {
+                Some(c) if t.op().is_some_and(Op::is_opener) => c + 1,
+                _ => i + 1,
+            };
+        }
+        let word = self.word_text(self.pos);
+        self.error(
+            self.span(),
+            format!("`{word}` cannot follow `:` on the same line"),
+            format!("`{word}` tidak boleh mengikuti `:` pada baris yang sama"),
+        );
+        self.help("start a new, indented line", "mulai baris baru yang menjorok ke dalam");
+    }
+
+    /// The keyword that the current word stands for at the start of a statement. Soft keywords count
+    /// only where the statement can actually continue that way.
+    fn statement_keyword(&self) -> Option<Kw> {
+        let t = self.tok();
+        let kw = t.kw()?;
+        if t.hard_kw().is_some() {
+            return Some(kw);
+        }
+        let next = self.ahead(1);
+        let same_line = !next.first && !next.is_eof();
+        let alone = !same_line || next.is(Op::Semi) || next.is(Op::RBrace);
+        let word = same_line && next.name().is_some();
+        let operand = same_line && starts_operand(next);
+        let call = same_line && next.is(Op::LParen);
+        // `name (` is a call when the file defines a function of that name.
+        let defined = t.word().is_some_and(|w| self.defs.contains(w));
+        let fits = match kw {
+            Kw::Match => {
+                operand && (!next.op().is_some_and(|o| matches!(o, Op::LParen | Op::LBracket | Op::Minus | Op::Plus)) || self.block_follows(self.pos + 1))
+            }
+            Kw::Type => word,
+            Kw::Extern | Kw::Export => same_line && next.word().is_some(),
+            Kw::Extend | Kw::Struct | Kw::Enum | Kw::Global | Kw::Nonlocal => word,
+            Kw::With => operand && !(call && defined) && self.block_follows(self.pos + 1),
+            Kw::Pass | Kw::Break | Kw::Continue => alone && !defined,
+            Kw::Del | Kw::Assert => operand && !(call && defined),
+            Kw::Return => alone || (operand && !(call && defined)),
+            Kw::Const | Kw::Var => word || (call && self.pair(self.pos + 1).is_some_and(|c| self.toks[c + 1].is(Op::Eq))),
+            Kw::From => word && self.import_follows(self.pos + 1),
+            Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !(call && defined),
+            Kw::Try => same_line && (next.is(Op::Colon) || next.is(Op::LBrace)),
+            _ => false,
+        };
+        fits.then_some(kw)
+    }
+
+    /// `a.b import`
+    fn import_follows(&self, mut i: usize) -> bool {
+        while !self.toks[i].first && (self.toks[i].word().is_some() || self.toks[i].is(Op::Dot)) {
+            if self.toks[i].kw() == Some(Kw::Import) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// The line contains `:` or `{` outside brackets, behind at least one token from `i` on.
+    fn block_follows(&self, i: usize) -> bool {
+        let mut k = i;
+        while !self.toks[k].is_eof() && !(self.toks[k].first && k > i) {
+            let t = &self.toks[k];
+            if k > i && (t.is(Op::Colon) || t.is(Op::LBrace)) {
+                return true;
+            }
+            k = match self.pair(k) {
+                Some(c) if t.op().is_some_and(Op::is_opener) => c + 1,
+                _ => k + 1,
+            };
+        }
+        false
+    }
+
+    /// Returns None when the statements were appended to `out` directly.
+    fn keyword_stmt(&mut self, kw: Kw, out: &mut Block) -> P<Option<StmtKind>> {
+        let at = self.pos;
+        let kind = match kw {
+            Kw::If => self.if_stmt()?,
+            Kw::While => self.while_stmt()?,
+            Kw::For => self.for_stmt()?,
+            Kw::Match => self.match_stmt()?,
+            Kw::Try => self.try_stmt()?,
+            Kw::Def => {
+                let f = self.func(at, false, vec![], false)?;
+                self.reject_self(&f);
+                StmtKind::Func(Rc::new(f))
+            }
+            Kw::Export => {
+                self.bump_kw();
+                if !self.at_kw(Kw::Def) {
+                    self.error(self.span(), "only functions can be exported", "hanya fungsi yang bisa diekspor");
+                    self.help("write `export def name(...):`", "tulis `ekspor fungsi nama(...):`");
+                    return Err(Reported);
+                }
+                let f = self.func(at, true, vec![], false)?;
+                StmtKind::Func(Rc::new(f))
+            }
+            Kw::Class => StmtKind::Class(Rc::new(self.class(false)?)),
+            Kw::Struct => StmtKind::Class(Rc::new(self.class(true)?)),
+            Kw::Enum => StmtKind::Enum(Rc::new(self.enumeration()?)),
+            Kw::Extend => StmtKind::Extend(Rc::new(self.extension()?)),
+            Kw::Extern => StmtKind::Extern(Rc::new(self.external()?)),
+            Kw::Type => self.type_alias()?,
+            Kw::Var | Kw::Const => self.declaration(kw)?,
+            Kw::Return => {
+                self.bump_kw();
+                if !self.in_func {
+                    self.error(self.span_of(at), "`return` outside a function", "`return` (`kembalikan`) di luar fungsi");
+                }
+                StmtKind::Return(if self.at_end() { None } else { Some(self.expr_list()?) })
+            }
+            Kw::Break | Kw::Continue => {
+                self.bump_kw();
+                if !self.in_loop {
+                    let w = self.word_text(at);
+                    self.error(self.span_of(at), format!("`{w}` outside a loop"), format!("`{w}` di luar perulangan"));
+                }
+                if kw == Kw::Break {
+                    StmtKind::Break
+                } else {
+                    StmtKind::Continue
+                }
+            }
+            Kw::Pass => {
+                self.bump_kw();
+                StmtKind::Pass
+            }
+            Kw::Raise => {
+                self.bump_kw();
+                if self.at_end() {
+                    if !self.in_handler {
+                        self.error(
+                            self.span_of(at),
+                            "`raise` without a value works only inside `except`",
+                            "`raise` (`lempar`) tanpa nilai hanya berlaku di dalam `except` (`tangkap`)",
+                        );
+                    }
+                    StmtKind::Raise(None)
+                } else {
+                    let e = self.expr()?;
+                    if self.here_kw(Kw::From) {
+                        self.error(self.span(), "`raise ... from` does not exist", "`raise ... from` tidak ada");
+                        self.help("put the cause into the message", "sebutkan penyebabnya di dalam pesan");
+                        return Err(Reported);
+                    }
+                    StmtKind::Raise(Some(e))
+                }
+            }
+            Kw::Assert => {
+                self.bump_kw();
+                let cond = self.expr()?;
+                let msg = if self.eat(Op::Comma) { Some(self.expr()?) } else { None };
+                StmtKind::Assert { cond, msg }
+            }
+            Kw::Del => {
+                self.bump_kw();
+                let list = self.expr_list()?;
+                let targets = match list.kind {
+                    ExprKind::Tuple(items) => items,
+                    _ => vec![list],
+                };
+                for t in targets {
+                    if !matches!(t.kind, ExprKind::Index { .. }) {
+                        self.error(t.span, "only `d[key]` or `xs[index]` can be deleted", "hanya `d[kunci]` atau `xs[indeks]` yang bisa dihapus");
+                        self.help(
+                            "a variable is released by itself when it is no longer used",
+                            "variabel dilepas dengan sendirinya ketika tidak dipakai lagi",
+                        );
+                        continue;
+                    }
+                    let span = t.span;
+                    out.push(Stmt { kind: StmtKind::Del(t), span });
+                }
+                return Ok(None);
+            }
+            Kw::Global => {
+                self.bump_kw();
+                let mut names = vec![self.plain_name("a global variable", "variabel global")?];
+                while self.eat_comma() {
+                    names.push(self.plain_name("a global variable", "variabel global")?);
+                }
+                StmtKind::Global(names)
+            }
+            // Closures share the variables of the surrounding function anyway.
+            Kw::Nonlocal => {
+                self.bump_kw();
+                loop {
+                    self.plain_name("a variable of the surrounding function", "variabel fungsi di sekitarnya")?;
+                    if !self.eat_comma() {
+                        break;
+                    }
+                }
+                StmtKind::Pass
+            }
+            Kw::With => {
+                self.with_stmt(out)?;
+                return Ok(None);
+            }
+            Kw::Import => {
+                self.import(out)?;
+                return Ok(None);
+            }
+            Kw::From => StmtKind::Import(self.from_import()?),
+            Kw::Elif | Kw::Else | Kw::Except | Kw::Finally | Kw::Case => return self.stray_clause(kw),
+            _ => self.simple()?,
+        };
+        Ok(Some(kind))
+    }
+
+    fn reject_self(&mut self, f: &FuncDef) {
+        if let Some(p) = f.params.first().filter(|p| &*p.name.name == "self" && !self.in_method) {
+            self.error(p.name.span, "only methods have a `self` parameter", "hanya metode yang punya parameter `self` (`diri`)");
+            self.help("indent the function so that it belongs to the class", "jorokkan fungsi ini supaya menjadi bagian dari kelasnya");
+        }
+    }
+
+    // ------------------------------------------------------------ clauses
+
+    /// True if the current token is the clause `kw` of the statement that is being parsed (`else` of
+    /// this `if`, ...). `start` is the first token of the statement.
+    fn clause(&mut self, kw: Kw, start: usize) -> bool {
+        if !self.at_kw(kw) && !self.clause_typo(kw) {
+            return false;
+        }
+        let t = self.tok();
+        if t.hard_kw().is_none() {
+            // `jikalau = 3` after an `if` is an ordinary statement.
+            let next = self.ahead(1);
+            if next.first || !(starts_operand(next) || next.is(Op::Colon) || next.is(Op::LBrace)) {
+                return false;
+            }
+        }
+        let (first, col) = (t.first, t.col);
+        if first {
+            match self.ctx.last() {
+                Some(Ctx::Inline) => return false,
+                Some(&Ctx::Indent(c)) if col < c => return false,
+                Some(&Ctx::Indent(c)) if col > c => {
+                    let (word, head) = (self.word_text(self.pos), self.word_text(start));
+                    self.error(
+                        self.span(),
+                        format!("this `{word}` does not line up with its `{head}`"),
+                        format!("`{word}` ini tidak sejajar dengan `{head}`-nya"),
+                    );
+                    self.note(self.span_of(start), format!("the `{head}` starts here"), format!("`{head}` dimulai di sini"));
+                }
+                _ => {}
+            }
+        } else if self.brace_end != self.pos {
+            self.clause_on_same_line();
+        }
+        self.layout.parent[self.pos] = self.opener;
+        self.layout.anchor[self.pos] = start as u32;
+        true
+    }
+
+    /// `else` that belongs to nothing.
+    fn stray_clause(&mut self, kw: Kw) -> P<Option<StmtKind>> {
+        let at = self.pos;
+        let word = self.word_text(at);
+        let owner = match kw {
+            Kw::Case => "match",
+            Kw::Except | Kw::Finally => "try",
+            _ => "if",
+        };
+        self.error(
+            self.span(),
+            format!("`{word}` without a matching `{owner}`"),
+            format!("`{word}` tanpa `{owner}` yang cocok"),
+        );
+        if matches!(self.ctx.last(), Some(Ctx::Indent(_))) && kw != Kw::Case {
+            self.help(
+                format!("`{word}` must start in the same column as its `{owner}`, directly after its block"),
+                format!("`{word}` harus mulai di kolom yang sama dengan `{owner}`-nya, tepat setelah bloknya"),
+            );
+        }
+        self.bump();
+        // Read its block, so that the statements in it do not cause more messages.
+        self.pos = self.pos.max(at + 1);
+        if !self.at(Op::Colon) && !self.at(Op::LBrace) {
+            self.skip_header(at);
+        }
+        if self.here(Op::Colon) || self.at(Op::LBrace) {
+            let saved = (self.in_loop, self.in_handler);
+            (self.in_loop, self.in_handler) = (true, true);
+            self.block(at)?;
+            (self.in_loop, self.in_handler) = saved;
+            return Ok(Some(StmtKind::Pass));
+        }
+        Err(Reported)
+    }
+
+    /// Condition of `if`, `elif` and `while`. Errors are reported and end at the block.
+    fn condition(&mut self, head: usize) -> P<Expr> {
+        let span = self.after_prev();
+        let dummy = Expr { kind: ExprKind::None, span };
+        if self.broke() || self.at(Op::Colon) || self.tok().is_eof() {
+            let word = self.word_text(head);
+            self.error(span, format!("`{word}` needs a condition"), format!("`{word}` memerlukan syarat"));
+            return Ok(dummy);
+        }
+        let place = self.place();
+        let r = self.expr().and_then(|e| {
+            if self.here(Op::Eq) {
+                self.assign_in_condition()?;
+            }
+            Ok(e)
+        });
+        match r {
+            Ok(e) => Ok(e),
+            Err(_) => {
+                self.restore(place);
+                self.skip_header(head);
+                if self.here(Op::Colon) || self.here(Op::LBrace) {
+                    Ok(dummy)
+                } else {
+                    Err(Reported)
+                }
+            }
+        }
+    }
+
+    fn if_stmt(&mut self) -> P<StmtKind> {
+        let start = self.bump_kw();
+        let cond = self.condition(start)?;
+        let body = self.block(start)?;
+        let mut branches = vec![(cond, body)];
+        let mut orelse = None;
+        loop {
+            if self.clause(Kw::Elif, start) {
+                let at = self.bump_kw();
+                let cond = self.condition(at)?;
+                branches.push((cond, self.block(at)?));
+            } else if self.clause(Kw::Else, start) {
+                let at = self.bump_kw();
+                if self.here_kw(Kw::If) {
+                    self.bump_kw();
+                    let cond = self.condition(at)?;
+                    branches.push((cond, self.block(at)?));
+                    continue;
+                }
+                if !self.at(Op::Colon) && !self.at(Op::LBrace) && !self.broke() && starts_operand(self.tok()) && self.block_follows(self.pos) {
+                    self.error(self.span(), "`else` has no condition", "`else` (`lainnya`) tidak punya syarat");
+                    self.help("write `elif condition:`", "tulis `tapi_jika syarat:` atau `lainnya jika syarat:`");
+                    self.skip_header(at);
+                }
+                orelse = Some(self.block(at)?);
+                break;
+            } else {
+                break;
+            }
+        }
+        Ok(StmtKind::If { branches, orelse })
+    }
+
+    fn loop_body(&mut self, at: usize) -> P<Block> {
+        let outer = std::mem::replace(&mut self.in_loop, true);
+        let body = self.block(at);
+        self.in_loop = outer;
+        let body = body?;
+        if self.at_kw(Kw::Else) && self.clause(Kw::Else, at) {
+            self.error(self.span(), "loops have no `else`", "perulangan tidak punya `else` (`lainnya`)");
+            self.help("set a variable before `break` and test it after the loop", "isi sebuah variabel sebelum `berhenti`, lalu periksa setelah perulangan");
+            let at = self.bump_kw();
+            self.block(at)?;
+        }
+        Ok(body)
+    }
+
+    fn while_stmt(&mut self) -> P<StmtKind> {
+        let at = self.bump_kw();
+        let cond = self.condition(at)?;
+        let body = self.loop_body(at)?;
+        Ok(StmtKind::While { cond, body })
+    }
+
+    fn for_stmt(&mut self) -> P<StmtKind> {
+        let at = self.bump_kw();
+        let place = self.place();
+        let header = self.for_header();
+        let (target, iter) = match header {
+            Ok(h) => h,
+            Err(_) => {
+                self.restore(place);
+                self.skip_header(at);
+                if !self.here(Op::Colon) && !self.here(Op::LBrace) {
+                    return Err(Reported);
+                }
+                let span = self.span_of(at);
+                let dummy = Expr { kind: ExprKind::None, span };
+                (dummy.clone(), dummy)
+            }
+        };
+        let body = self.loop_body(at)?;
+        Ok(StmtKind::For { target, iter, body })
+    }
+
+    fn for_header(&mut self) -> P<(Expr, Expr)> {
+        let mut paren = None;
+        if self.here(Op::LParen) {
+            let Some(close) = self.pair(self.pos) else { return Err(Reported) };
+            if self.toks[self.pos..close].iter().any(|t| t.is(Op::Semi)) {
+                let span = self.span_of(self.pos).to(self.span_of(close));
+                self.error(span, "loops with `;` do not exist", "perulangan dengan `;` tidak ada");
+                self.help(
+                    "write `for i in range(0, n):`; other loops use `while`",
+                    "tulis `untuk i dalam rentang(0, n):`; perulangan lain memakai `selama`",
+                );
+                self.pos = close + 1;
+                return Err(Reported);
+            }
+            // `for (x in xs) {` against `for (a, b), c in xs:`
+            let after = &self.toks[close + 1];
+            if after.first || after.is(Op::Colon) || after.is(Op::LBrace) {
+                paren = Some(self.open()?);
+            }
+        }
+        // `for (var x in xs)`; the variable is new either way.
+        if self.at_kw(Kw::Var) && self.ahead(1).name().is_some() && self.ahead(1).kw() != Some(Kw::In) {
+            self.bump_kw();
+        }
+        let target = self.loop_target()?;
+        self.expect_in()?;
+        let iter = if paren.is_none() && self.at_end() {
+            return self.expected("something to loop over", "sesuatu untuk diulang");
+        } else {
+            self.expr_list()?
+        };
+        if let Some(b) = paren {
+            self.close(b, "", "")?;
+        }
+        Ok((target, iter))
+    }
+
+    // ---------------------------------------------------------------- try
+
+    fn try_stmt(&mut self) -> P<StmtKind> {
+        let start = self.bump_kw();
+        let body = self.block(start)?;
+        let mut handlers: Vec<Handler> = vec![];
+        let mut finally = None;
+        while self.clause(Kw::Except, start) {
+            let at = self.bump_kw();
+            let place = self.place();
+            let (types, name) = match self.handler_header() {
+                Ok(h) => h,
+                Err(_) => {
+                    self.restore(place);
+                    self.skip_header(at);
+                    if !self.here(Op::Colon) && !self.here(Op::LBrace) {
+                        return Err(Reported);
+                    }
+                    (vec![], None)
+                }
+            };
+            let outer = std::mem::replace(&mut self.in_handler, true);
+            let body = self.block(at);
+            self.in_handler = outer;
+            if handlers.last().is_some_and(|h| h.types.is_empty()) {
+                self.error(
+                    self.span_of(at),
+                    "this handler is never reached: the one before it catches every error",
+                    "penangkap ini tidak pernah tercapai: yang sebelumnya menangkap semua galat",
+                );
+            }
+            handlers.push(Handler { types, name, body: body?, span: self.span_from(at) });
+        }
+        if self.at_kw(Kw::Else) && self.clause(Kw::Else, start) {
+            self.error(self.span(), "`try` has no `else`", "`try` (`coba`) tidak punya `else` (`lainnya`)");
+            self.help("put the code at the end of the `try` block", "letakkan kodenya di akhir blok `coba`");
+            let at = self.bump_kw();
+            self.block(at)?;
+        }
+        if self.clause(Kw::Finally, start) {
+            let at = self.bump_kw();
+            finally = Some(self.block(at)?);
+        }
+        if handlers.is_empty() && finally.is_none() {
+            self.error(
+                self.span_of(start),
+                "`try` needs `except` or `finally`",
+                "`try` (`coba`) memerlukan `except` (`tangkap`) atau `finally` (`akhirnya`)",
+            );
+        }
+        Ok(StmtKind::Try { body, handlers, finally })
+    }
+
+    /// `with open(path) as f:` closes `f` whatever happens in the block:
+    ///
+    ///     f = open(path)
+    ///     try: ...
+    ///     finally: f.close()
+    fn with_stmt(&mut self, out: &mut Block) -> P<()> {
+        let start = self.bump_kw();
+        let place = self.place();
+        let items = match self.with_items() {
+            Ok(items) => items,
+            Err(_) => {
+                self.restore(place);
+                self.skip_header(start);
+                if !self.here(Op::Colon) && !self.here(Op::LBrace) {
+                    return Err(Reported);
+                }
+                vec![]
+            }
+        };
+        let mut body = self.block(start)?;
+        let whole = self.span_from(start);
+        for (name, value) in items.into_iter().rev() {
+            let span = value.span;
+            let var = Expr { kind: ExprKind::Name(name), span };
+            let close = Ident { name: "close".into(), span };
+            let callee = Expr { kind: ExprKind::Attr { obj: Box::new(var.clone()), name: close, optional: false }, span };
+            let call = Expr { kind: ExprKind::Call { callee: Box::new(callee), args: vec![] }, span };
+            let finally = Some(vec![Stmt { kind: StmtKind::Expr(call), span }]);
+            body = vec![
+                Stmt { kind: StmtKind::Assign { targets: vec![var], value }, span },
+                Stmt { kind: StmtKind::Try { body, handlers: vec![], finally }, span: whole },
+            ];
+        }
+        out.append(&mut body);
+        Ok(())
+    }
+
+    /// `a as x, b as y`; the name is optional.
+    fn with_items(&mut self) -> P<Vec<(Rc<str>, Expr)>> {
+        let mut items = vec![];
+        loop {
+            let at = self.pos;
+            let value = self.expr()?;
+            let name = if self.here_kw(Kw::As) {
+                self.bump_kw();
+                self.decl_name("the opened value", "nilai yang dibuka")?.name
+            } else {
+                format!("__with{at}").into()
+            };
+            items.push((name, value));
+            if !self.eat_comma() {
+                return Ok(items);
+            }
+        }
+    }
+
+    /// `A, B as e`, `(A, B) as e` or nothing.
+    fn handler_header(&mut self) -> P<(Vec<TypeExpr>, Option<Ident>)> {
+        let mut types = vec![];
+        let mut name = None;
+        if self.at(Op::Colon) || self.at(Op::LBrace) || self.broke() {
+            return Ok((types, name));
+        }
+        if self.at(Op::LParen) {
+            let b = self.open()?;
+            while self.pair(b.0) != Some(self.pos) && !self.at_kw(Kw::As) {
+                types.push(self.ty()?);
+                if !self.more(b.0) {
+                    break;
+                }
+            }
+            if self.at_kw(Kw::As) {
+                self.bump_kw();
+                name = Some(self.decl_name("the error", "galat")?);
+            }
+            self.close(b, "`,` or ", "`,` atau ")?;
+        } else if !self.at_kw(Kw::As) {
+            types.push(self.ty()?);
+            while self.eat(Op::Comma) {
+                types.push(self.ty()?);
+            }
+        }
+        if name.is_none() && self.here_kw(Kw::As) {
+            self.bump_kw();
+            name = Some(self.decl_name("the error", "galat")?);
+        }
+        if name.is_none() {
+            // `catch (e) {`
+            if let [TypeExpr { kind: TypeExprKind::Name { path, args }, span }] = &types[..] {
+                let n = path[0].name.clone();
+                let common = ["e", "err", "ex", "exc", "error", "exception", "galat", "kesalahan", "salah"];
+                if path.len() == 1 && args.is_empty() && common.contains(&&*n) {
+                    let span = *span;
+                    self.error(span, format!("`{n}` stands where the type of the error is expected"), format!("`{n}` berada di tempat tipe galat"));
+                    self.help(format!("write `except Error as {n}`"), format!("tulis `tangkap Error sebagai {n}`"));
+                    let id = Ident { name: n, span };
+                    return Ok((vec![], Some(id)));
+                }
+            }
+            if !self.broke() && self.tok().name().is_some() {
+                let n = self.word_text(self.pos);
+                self.error(self.span(), format!("expected `as` before `{n}`"), format!("seharusnya ada `as` (`sebagai`) sebelum `{n}`"));
+                self.help(format!("write `except Error as {n}`"), format!("tulis `tangkap Error sebagai {n}`"));
+                return Err(Reported);
+            }
+        }
+        Ok((types, name))
+    }
+
+    // -------------------------------------------------------------- match
+
+    fn match_stmt(&mut self) -> P<StmtKind> {
+        let start = self.bump_kw();
+        let place = self.place();
+        let subject = match self.expr_list() {
+            Ok(e) => e,
+            Err(_) => {
+                self.restore(place);
+                self.skip_header(start);
+                if !self.here(Op::Colon) && !self.here(Op::LBrace) {
+                    return Err(Reported);
+                }
+                Expr { kind: ExprKind::None, span: self.span_of(start) }
+            }
+        };
+        let mut arms = vec![];
+        let errors = self.diags.len();
+        self.block_of(start, false, &mut |p| {
+            let arm = p.arm()?;
+            arms.push(arm);
+            Ok(())
+        })?;
+        if arms.is_empty() && self.diags.len() == errors {
+            self.error(self.span_of(start), "this `match` has no `case`", "`match` (`cocokkan`) ini tidak punya `case` (`kasus`)");
+        }
+        Ok(StmtKind::Match { subject, arms })
+    }
+
+    fn arm(&mut self) -> P<MatchArm> {
+        let at = self.pos;
+        let default = self.at_kw(Kw::Else) || self.tok().word().is_some_and(|w| &**w == "default");
+        if default {
+            let word = self.word_text(at);
+            self.error(self.span(), format!("`{word}` is not used in `match`"), format!("`{word}` tidak dipakai di dalam `match` (`cocokkan`)"));
+            self.help("write `case _:`", "tulis `kasus _:`");
+            let span = self.span();
+            self.bump();
+            let body = self.block(at)?;
+            let patterns = vec![Pattern { kind: PatternKind::Wildcard, span }];
+            return Ok(MatchArm { patterns, guard: None, body, span: self.span_from(at) });
+        }
+        if !self.at_kw(Kw::Case) {
+            let _ = self.expected::<()>("`case`", "`case` (`kasus`)");
+            self.help("every branch is written `case pattern:`", "setiap cabang ditulis `kasus pola:`");
+            return Err(Reported);
+        }
+        self.bump_kw();
+        let place = self.place();
+        let header = self.arm_header();
+        let (patterns, guard) = match header {
+            Ok(h) => h,
+            Err(_) => {
+                self.restore(place);
+                self.skip_header(at);
+                if !self.here(Op::Colon) && !self.here(Op::LBrace) {
+                    return Err(Reported);
+                }
+                (vec![], None)
+            }
+        };
+        if self.here(Op::FatArrow) || self.here(Op::Arrow) {
+            let text = self.word_text(self.pos);
+            self.error(self.span(), format!("a case ends with `:`, not with `{text}`"), format!("sebuah case diakhiri `:`, bukan `{text}`"));
+            return Err(Reported);
+        }
+        let body = self.block(at)?;
+        Ok(MatchArm { patterns, guard, body, span: self.span_from(at) })
+    }
+
+    fn arm_header(&mut self) -> P<(Vec<Pattern>, Option<Expr>)> {
+        if self.at(Op::Colon) || self.broke() {
+            return self.expected("a pattern", "pola");
+        }
+        let mut patterns = vec![self.pattern()?];
+        while self.eat(Op::Pipe) {
+            patterns.push(self.pattern()?);
+        }
+        if self.here(Op::Comma) {
+            self.error(self.span(), "it is not clear what `,` means here", "arti `,` di sini tidak jelas");
+            self.help(
+                "write `case 1 | 2` for alternatives, or `case (a, b)` for a tuple",
+                "tulis `kasus 1 | 2` untuk pilihan, atau `kasus (a, b)` untuk tuple",
+            );
+            return Err(Reported);
+        }
+        if self.here_kw(Kw::As) {
+            self.error(self.span(), "patterns have no `as`", "pola tidak punya `as` (`sebagai`)");
+            self.help("give the subject a name before the `match`", "beri nama pada nilainya sebelum `cocokkan`");
+            return Err(Reported);
+        }
+        let mut guard = None;
+        if self.here_kw(Kw::If) {
+            self.bump_kw();
+            let e = self.expr()?;
+            if self.here(Op::Eq) {
+                self.assign_in_condition()?;
+            }
+            guard = Some(e);
+        }
+        Ok((patterns, guard))
+    }
+
+    fn pattern(&mut self) -> P<Pattern> {
+        self.enter()?;
+        let start = self.pos;
+        let kind = self.pattern_kind()?;
+        self.leave();
+        Ok(Pattern { kind, span: self.span_from(start) })
+    }
+
+    fn sub_patterns(&mut self) -> P<Vec<Pattern>> {
+        let b = self.open()?;
+        let mut out = vec![];
+        while self.pair(b.0) != Some(self.pos) {
+            out.push(self.pattern()?);
+            if self.at(Op::Pipe) {
+                self.error(self.span(), "`|` works only at the outermost level of a pattern", "`|` hanya berlaku di tingkat terluar sebuah pola");
+                self.help("write the whole alternatives: `case A(1) | A(2)`", "tulis pilihannya secara utuh: `kasus A(1) | A(2)`");
+                return Err(Reported);
+            }
+            if self.at(Op::Eq) {
+                self.error(self.span(), "the parts of a pattern have no names", "bagian pola tidak bernama");
+                self.help("write them in order: `case Rect(w, h)`", "tulis menurut urutan: `kasus Rect(w, h)`");
+                return Err(Reported);
+            }
+            if !self.more(b.0) {
+                break;
+            }
+        }
+        self.close(b, "`,` or ", "`,` atau ")?;
+        Ok(out)
+    }
+
+    fn pattern_kind(&mut self) -> P<PatternKind> {
+        let start = self.pos;
+        let literal = |p: &mut Self| -> P<PatternKind> {
+            let e = p.binary_literal()?;
+            Ok(PatternKind::Literal(e))
+        };
+        let t = self.tok();
+        match &t.kind {
+            Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Bad | Tok::Op(Op::Minus) => return literal(self),
+            Tok::FStr(_) => {
+                return self.fail(self.span(), "an f-string cannot be a pattern", "f-string tidak bisa menjadi pola");
+            }
+            Tok::Op(Op::LParen) => {
+                let mut items = self.sub_patterns()?;
+                let comma = self.toks[self.pos - 2].is(Op::Comma);
+                return match items.pop() {
+                    None => self.fail(self.span_from(start), "a tuple needs at least one element", "tuple memerlukan paling sedikit satu elemen"),
+                    Some(one) if items.is_empty() && !comma => Ok(one.kind),
+                    Some(last) => {
+                        items.push(last);
+                        Ok(PatternKind::Tuple(items))
+                    }
+                };
+            }
+            Tok::Op(Op::LBracket | Op::LBrace) => {
+                self.error(self.span(), "lists and dicts cannot be patterns", "list dan dict tidak bisa menjadi pola");
+                self.help("test them with `if`", "periksa dengan `jika`");
+                return Err(Reported);
+            }
+            _ => {}
+        }
+        if matches!(t.kw(), Some(Kw::True | Kw::False | Kw::None)) {
+            return literal(self);
+        }
+        let Some(name) = t.name().cloned() else {
+            return self.expected("a pattern", "pola");
+        };
+        if &*name == "_" && !self.ahead(1).is(Op::Dot) {
+            self.bump();
+            return Ok(PatternKind::Wildcard);
+        }
+        let mut path = vec![Ident { name, span: self.span() }];
+        self.bump();
+        while self.here(Op::Dot) {
+            self.bump();
+            let Some(name) = self.tok().word().cloned() else {
+                return self.expected("a name after `.`", "nama setelah `.`");
+            };
+            path.push(Ident { name, span: self.span() });
+            self.bump();
+        }
+        if self.here(Op::LParen) {
+            self.mark(self.pos, mark::POSTFIX);
+            let args = self.sub_patterns()?;
+            return Ok(PatternKind::Variant { path, args: Some(args) });
+        }
+        if path.len() > 1 {
+            return Ok(PatternKind::Variant { path, args: None });
+        }
+        let Some(one) = path.pop() else { return Err(Reported) };
+        self.bind(&one.name);
+        Ok(PatternKind::Name(one))
+    }
+
+    /// Literal of a pattern, possibly a negative number.
+    fn binary_literal(&mut self) -> P<Expr> {
+        let negative = self.at(Op::Minus);
+        if negative && !matches!(self.ahead(1).kind, Tok::Int(_) | Tok::Float(_)) {
+            self.bump();
+            return self.expected("a number", "angka");
+        }
+        // Binds tighter than `|`, which separates patterns.
+        self.binary(u8::MAX)
+    }
+
+    // ------------------------------------------------------- declarations
+
+    /// `var x: T = v`, `const X = v`, `var a, b = t`
+    fn declaration(&mut self, kw: Kw) -> P<StmtKind> {
+        let at = self.bump_kw();
+        let kind = if kw == Kw::Const { DeclKind::Const } else { DeclKind::Var };
+        // `let mut x`, `const int x`
+        if let (Some(a), Some(_)) = (self.tok().word().cloned(), self.ahead(1).name()) {
+            if !self.ahead(1).first && self.ahead(1).kw() != Some(Kw::In) && (self.ahead(2).is(Op::Eq) || &*a == "mut") {
+                let name = self.word_text(self.pos + 1);
+                if &*a == "mut" {
+                    self.error(self.span(), "`mut` is not needed", "`mut` tidak diperlukan");
+                    self.help("every variable made with `var` can be changed", "setiap variabel yang dibuat dengan `var` bisa diubah");
+                    self.bump();
+                } else {
+                    self.error(self.span(), "the type stands behind the name", "tipe ditulis setelah nama");
+                    self.help(format!("write `{name}: {a}`"), format!("tulis `{name}: {a}`"));
+                    return Err(Reported);
+                }
+            }
+        }
+        let target = self.loop_target()?;
+        let mut ty = None;
+        if self.here(Op::Colon) {
+            self.bump();
+            ty = Some(self.ty()?);
+            if matches!(target.kind, ExprKind::Tuple(_)) {
+                self.error(target.span, "several names cannot share one type annotation", "beberapa nama tidak bisa berbagi satu anotasi tipe");
+                self.help("declare them one by one", "deklarasikan satu per satu");
+            }
+        }
+        let mut value = None;
+        if self.eat(Op::Eq) {
+            if self.at_end() {
+                return self.expected("a value after `=`", "nilai setelah `=`");
+            }
+            let e = self.expr_list()?;
+            if self.here(Op::Eq) {
+                let word = self.word_text(at);
+                self.error(self.span(), "expected the end of the statement, found `=`", "pernyataan seharusnya berakhir, bukan `=`");
+                self.help(
+                    format!("declare one variable per `{word}`, each on its own line"),
+                    format!("deklarasikan satu variabel per `{word}`, masing-masing di barisnya sendiri"),
+                );
+                return Err(Reported);
+            }
+            value = Some(e);
+        }
+        if value.is_none() {
+            let n = self.src.get(target.span.lo as usize..target.span.hi as usize).unwrap_or("x").to_string();
+            if kind == DeclKind::Const {
+                self.error(target.span, "a constant needs a value", "konstanta memerlukan nilai");
+            } else if ty.is_none() && self.at_end() {
+                self.error(target.span, format!("`{n}` needs a value or a type"), format!("`{n}` memerlukan nilai atau tipe"));
+                self.help(format!("write `var {n} = 0` or `var {n}: int`"), format!("tulis `var {n} = 0` atau `var {n}: int`"));
+            }
+        }
+        Ok(StmtKind::Decl { kind, target, ty, value })
+    }
+
+    fn type_alias(&mut self) -> P<StmtKind> {
+        self.bump_kw();
+        let name = self.decl_name("a type", "tipe")?;
+        let generics = self.generics()?;
+        self.expect(Op::Eq)?;
+        if self.at_end() {
+            return self.expected("a type after `=`", "tipe setelah `=`");
+        }
+        let ty = self.ty()?;
+        Ok(StmtKind::TypeAlias { name, generics, ty })
+    }
+
+    // ------------------------------------------------------------ imports
+
+    fn module_path(&mut self) -> P<Vec<Ident>> {
+        if self.here(Op::Dot) {
+            self.error(self.span(), "relative imports with `.` do not exist", "impor relatif dengan `.` tidak ada");
+            self.help(
+                "modules next to this file are found by their name",
+                "modul di sebelah berkas ini ditemukan lewat namanya",
+            );
+            return Err(Reported);
+        }
+        let mut path = vec![self.plain_name("a module", "modul")?];
+        while self.eat(Op::Dot) {
+            let Some(name) = self.tok().word().cloned() else {
+                return self.expected("a name after `.`", "nama setelah `.`");
+            };
+            path.push(Ident { name, span: self.span() });
+            self.bump();
+        }
+        Ok(path)
+    }
+
+    fn import(&mut self, out: &mut Block) -> P<()> {
+        self.bump_kw();
+        let mut nothing = self.at_end();
+        loop {
+            let start = self.pos;
+            if let Tok::Str(path) = self.tok().kind.clone() {
+                let span = self.span();
+                self.bump();
+                if self.here_kw(Kw::As) {
+                    self.error(self.span(), "a file import has no `as`", "impor berkas tidak punya `as` (`sebagai`)");
+                    self.help("write `import name as other` to get a namespace", "tulis `impor nama sebagai lain` untuk mendapat ruang nama");
+                    return Err(Reported);
+                }
+                if path.trim().is_empty() {
+                    self.error(span, "the name of the file is empty", "nama berkasnya kosong");
+                }
+                out.push(Stmt { kind: StmtKind::Import(Import::File { path: path.to_string(), span }), span });
+            } else if self.here(Op::LBrace) || self.here(Op::Star) {
+                self.error(self.span(), "this is not how names are imported", "bukan begini cara mengimpor nama");
+                self.help("write `from module import a, b`", "tulis `dari modul impor a, b`");
+                return Err(Reported);
+            } else {
+                if nothing {
+                    return self.expected("the name of a module", "nama modul");
+                }
+                let path = self.module_path()?;
+                let mut alias = None;
+                if self.here_kw(Kw::As) {
+                    self.bump_kw();
+                    alias = Some(self.decl_name("a module", "modul")?);
+                } else if self.here_kw(Kw::From) {
+                    let names = self.word_text(start);
+                    let module = self.ahead(1);
+                    let module = module.word().map_or("module".to_string(), |w| w.to_string());
+                    self.error(self.span(), "the module comes first", "modul disebut lebih dulu");
+                    self.help(format!("write `from {module} import {names}`"), format!("tulis `dari {module} impor {names}`"));
+                    return Err(Reported);
+                } else if let Some(first) = path.first().cloned() {
+                    self.bind(&first.name);
+                }
+                let span = self.span_from(start);
+                out.push(Stmt { kind: StmtKind::Import(Import::Module { path, alias }), span });
+            }
+            if !self.eat_comma() {
+                return Ok(());
+            }
+            // The comma continues the line.
+            nothing = self.list_ends();
+        }
+    }
+
+    fn from_import(&mut self) -> P<Import> {
+        self.bump_kw();
+        if let Tok::Str(path) = self.tok().kind.clone() {
+            let stem = path.trim_end_matches(".wr").replace(['/', '\\'], ".");
+            self.error(self.span(), "`from` needs the name of a module, not a file name", "`from` (`dari`) memerlukan nama modul, bukan nama berkas");
+            self.help(format!("write `from {stem} import ...`, or `import \"{path}\"` for all names"), format!("tulis `dari {stem} impor ...`, atau `impor \"{path}\"` untuk semua nama"));
+            return Err(Reported);
+        }
+        let path = self.module_path()?;
+        if !self.here_kw(Kw::Import) {
+            return self.expected("`import`", "`import` (`impor`)");
+        }
+        self.bump_kw();
+        if self.here(Op::Star) {
+            self.bump();
+            return Ok(Import::From { path, names: vec![] });
+        }
+        let paren = if self.here(Op::LParen) { Some(self.open()?) } else { None };
+        let mut names = vec![];
+        loop {
+            let name = self.plain_name("something to import", "sesuatu untuk diimpor")?;
+            let mut alias = None;
+            if self.here_kw(Kw::As) {
+                self.bump_kw();
+                alias = Some(self.decl_name("something to import", "sesuatu untuk diimpor")?);
+            } else {
+                self.bind(&name.name);
+            }
+            names.push((name, alias));
+            let more = match paren {
+                Some(b) => self.more(b.0),
+                None => self.eat_comma() && !self.list_ends(),
+            };
+            if !more {
+                break;
+            }
+        }
+        if let Some(b) = paren {
+            self.close(b, "`,` or ", "`,` atau ")?;
+        }
+        Ok(Import::From { path, names })
+    }
+
+    // -------------------------------------------------- simple statements
+
+    /// Everything that does not start with a keyword.
+    fn simple(&mut self) -> P<StmtKind> {
+        let start = self.pos;
+        let t = self.tok();
+        let next = self.ahead(1);
+        let next_here = !next.first && !next.is_eof();
+        if t.is(Op::At) {
+            let decorators = self.decorators()?;
+            if !self.at_kw(Kw::Def) {
+                return self.expected("`def` after a decorator", "`def` (`fungsi`) setelah dekorator");
+            }
+            return Ok(StmtKind::Func(Rc::new(self.func(start, false, decorators, false)?)));
+        }
+        if t.is(Op::Ellipsis) {
+            self.bump();
+            return Ok(StmtKind::Pass);
+        }
+        if let Some(word) = t.name().cloned() {
+            if self.words.is_print(&word) && !self.is_hidden(&word) && self.at_print_list() {
+                return self.print();
+            }
+            if &*word == "alias" && next_here && next.name().is_some() && self.ahead(2).is(Op::Eq) {
+                self.bump();
+                let name = self.decl_name("an alias", "alias")?;
+                self.expect(Op::Eq)?;
+                let target = self.plain_name("a function", "fungsi")?;
+                return Ok(StmtKind::Alias { name, target });
+            }
+        }
+        if t.is(Op::PlusPlus) || t.is(Op::MinusMinus) {
+            return self.increment(start, true);
+        }
+        let e = self.expr_list()?;
+        if self.broke() {
+            return Ok(StmtKind::Expr(e));
+        }
+        let Some(op) = self.tok().op() else {
+            if self.at_div_assign() {
+                self.check_target(&e, true)?;
+                self.bump_kw();
+                self.mark(self.pos, mark::POSTFIX);
+                self.bump();
+                return self.aug(BinOp::FloorDiv, e);
+            }
+            return Ok(StmtKind::Expr(e));
+        };
+        match op {
+            Op::Eq => self.assign(e),
+            Op::Colon => self.annotated(start, e),
+            Op::ColonEq => {
+                self.error(self.span(), "WeaR has no `:=`", "WeaR tidak mengenal `:=`");
+                self.help("write `=`", "tulis `=`");
+                self.check_target(&e, false)?;
+                self.bump();
+                let value = self.expr_list()?;
+                Ok(StmtKind::Assign { targets: vec![e], value })
+            }
+            Op::CoalesceEq => {
+                self.error(self.span(), "WeaR has no `??=`", "WeaR tidak mengenal `??=`");
+                self.help("write `x = x ?? value`", "tulis `x = x ?? nilai`");
+                Err(Reported)
+            }
+            Op::PlusPlus | Op::MinusMinus => self.increment(start, false),
+            op => match assign_op(op) {
+                Some(b) => {
+                    self.check_target(&e, true)?;
+                    self.bump();
+                    self.aug(b, e)
+                }
+                None => Ok(StmtKind::Expr(e)),
+            },
+        }
+    }
+
+    fn aug(&mut self, op: BinOp, target: Expr) -> P<StmtKind> {
+        if self.at_end() {
+            return self.expected("a value", "nilai");
+        }
+        let value = self.expr_list()?;
+        Ok(StmtKind::AugAssign { op, target, value })
+    }
+
+    /// `x++` and `++x`
+    fn increment(&mut self, start: usize, prefix: bool) -> P<StmtKind> {
+        let at = self.pos;
+        let plus = self.at(Op::PlusPlus);
+        self.bump();
+        if prefix {
+            self.binary(u8::MAX)?;
+        }
+        let span = self.span_of(at);
+        let (op, text) = if plus { ("++", "+= 1") } else { ("--", "-= 1") };
+        let name = if prefix { self.span_from(at + 1) } else { self.span_of(start).to(self.span_of(at - 1)) };
+        let name = self.src.get(name.lo as usize..name.hi as usize).unwrap_or("x").to_string();
+        self.error(span, format!("WeaR has no `{op}`"), format!("WeaR tidak mengenal `{op}`"));
+        self.help(format!("write `{name} {text}`"), format!("tulis `{name} {text}`"));
+        Ok(StmtKind::Pass)
+    }
+
+    fn assign(&mut self, first: Expr) -> P<StmtKind> {
+        let mut targets = vec![first];
+        loop {
+            // The last expression is the value, all others are targets.
+            if let Some(t) = targets.last().cloned() {
+                self.check_target(&t, false)?;
+                self.bind_target(&t);
+            }
+            self.bump(); // `=`
+            if self.at_end() {
+                return self.expected("a value after `=`", "nilai setelah `=`");
+            }
+            let e = self.expr_list()?;
+            if !self.here(Op::Eq) {
+                return Ok(StmtKind::Assign { targets, value: e });
+            }
+            if targets.len() >= MAX_CHAIN {
+                return self.fail(self.span(), "this statement is too long", "pernyataan ini terlalu panjang");
+            }
+            targets.push(e);
+        }
+    }
+
+    /// `x: T = v`
+    fn annotated(&mut self, start: usize, target: Expr) -> P<StmtKind> {
+        let next = self.ahead(1);
+        let field = matches!(&target.kind, ExprKind::Attr { optional: false, .. });
+        if next.first || next.is_eof() || !(matches!(target.kind, ExprKind::Name(_)) || field) {
+            return Err(self.unexpected_after(start));
+        }
+        self.bind_target(&target);
+        self.bump();
+        let ty = self.ty()?;
+        let mut value = None;
+        if self.eat(Op::Eq) {
+            if self.at_end() {
+                return self.expected("a value after `=`", "nilai setelah `=`");
+            }
+            value = Some(self.expr_list()?);
+        }
+        if field && value.is_none() {
+            self.error(target.span, "a field that is declared here needs a value", "field yang dideklarasikan di sini memerlukan nilai");
+            self.help("fields without a value are declared in the class body", "field tanpa nilai dideklarasikan di isi kelas");
+        }
+        Ok(StmtKind::Decl { kind: DeclKind::Bare, target, ty: Some(ty), value })
+    }
+
+    /// Reports expressions that cannot be assigned to.
+    fn check_target(&mut self, e: &Expr, single: bool) -> P<()> {
+        let (en, id) = match &e.kind {
+            ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Attr { optional: false, .. } => return Ok(()),
+            ExprKind::Tuple(items) | ExprKind::List(items) if !single => {
+                for i in items {
+                    self.check_target(i, false)?;
+                }
+                return Ok(());
+            }
+            ExprKind::Tuple(_) | ExprKind::List(_) => ("several values at once", "beberapa nilai sekaligus"),
+            ExprKind::Slice { .. } => ("a slice", "irisan"),
+            ExprKind::Attr { .. } => ("`?.`", "`?.`"),
+            ExprKind::Call { .. } => ("the result of a call", "hasil pemanggilan"),
+            ExprKind::Bool(_) | ExprKind::None => ("a keyword", "kata kunci"),
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::FString(_) => ("a literal", "nilai literal"),
+            ExprKind::Unwrap(_) => ("`x!`", "`x!`"),
+            ExprKind::Compare(..) => ("a comparison", "perbandingan"),
+            _ => ("an expression", "ekspresi"),
+        };
+        self.error(e.span, format!("cannot assign to {en}"), format!("tidak bisa memberi nilai pada {id}"));
+        match &e.kind {
+            ExprKind::Slice { .. } => self.help("replace the elements one by one, or build a new list", "ganti elemennya satu per satu, atau buat list baru"),
+            ExprKind::Unwrap(_) => self.help("assign without the `!`", "beri nilai tanpa `!`"),
+            ExprKind::Attr { .. } => self.help("test the object with `if x is not none:` first", "periksa objeknya dulu dengan `jika x bukan kosong:`"),
+            _ => {}
+        }
+        Err(Reported)
+    }
+
+    // -------------------------------------------------------------- print
+
+    /// At `print`: does the statement form without parentheses follow?
+    fn at_print_list(&self) -> bool {
+        let next = self.ahead(1);
+        if next.first || next.is_eof() || next.is(Op::Semi) || next.is(Op::RBrace) {
+            return true; // an empty line
+        }
+        if !starts_operand(next) {
+            return false;
+        }
+        if !next.is(Op::LParen) {
+            // `print => x` is a lambda with an unfortunate parameter name.
+            return true;
+        }
+        let Some(close) = self.pair(self.pos + 1) else { return false };
+        let after = &self.toks[close + 1];
+        let chained = after.is(Op::Dot) || after.is(Op::QDot);
+        !(after.is_eof() || (after.first && !chained) || after.is(Op::Semi) || after.is(Op::RBrace))
+    }
+
+    /// `print a, b`
+    fn print(&mut self) -> P<StmtKind> {
+        let start = self.pos;
+        self.use_name(start);
+        let span = self.span();
+        self.bump();
+        let mut args = vec![];
+        if !self.at_end() {
+            loop {
+                if self.tok().word().is_some() && self.ahead(1).is(Op::Eq) {
+                    self.error(self.span(), "named arguments of `print` need parentheses", "argumen bernama pada `print` (`cetak`) memerlukan tanda kurung");
+                    self.help("write `print(a, b, sep=\", \")`", "tulis `cetak(a, b, sep=\", \")`");
+                    return Err(Reported);
+                }
+                args.push(Arg { name: None, value: self.expr()? });
+                if !self.eat(Op::Comma) || self.list_ends() {
+                    break;
+                }
+            }
+        }
+        let callee = Box::new(Expr { kind: ExprKind::Name("print".into()), span });
+        Ok(StmtKind::Expr(Expr { kind: ExprKind::Call { callee, args }, span: self.span_from(start) }))
+    }
+}

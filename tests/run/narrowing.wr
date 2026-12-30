@@ -1,0 +1,51 @@
+def early(x: int?) -> int:
+    if x is none: return -1
+    return x + 1
+print(early(none), early(4))
+def loop(xs: list[int?]) -> int:
+    total = 0
+    for x in xs:
+        if x is none: continue
+        total += x
+    return total
+print(loop([1, none, 3]))
+def both(a: int?, b: int?) -> str:
+    if a is not none and b is not none: return "sum " + (a + b)
+    if a is none or a > 100: return "a is none or big"
+    return "only a " + a
+print(both(1, 2), both(none, 1), both(500, none), both(3, none))
+def loud(s: str?) -> str:
+    assert s is not none, "needs text"
+    return s.upper()
+print(loud("x"))
+class Holder:
+    item: str? = none
+    def show(self) -> str:
+        if self.item is not none: return "has " + self.item
+        return "empty"
+h = Holder()
+print(h.show())
+h.item = "gold"
+print(h.show())
+if h.item != none: print(len(h.item))
+class Animal: pass
+class Dog(Animal):
+    def bark(self) -> str: return "guk"
+def talk(a: Animal) -> str:
+    if a is Dog: return a.bark()
+    return "..."
+print(talk(Dog()), talk(Animal()))
+def walk(n: int?):
+    var x = n
+    while x is not none:
+        print(x, end=" ")
+        x = x - 1 if x > 1 else none
+    print("end")
+walk(3)
+y: int? = 1
+r = y + 1 if y is not none else 0
+print(r, y is not none and y > 0)
+z = 5 if y is none else y * 10
+print(z)
+if not y: print("none")
+else: print("some", y + 1)

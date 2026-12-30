@@ -1,0 +1,25 @@
+import random
+r = random.Random(42)
+print(r.bits(), r.bits(), r.bits(), r.bits())
+print([r.randint(1, 6) for _ in range(12)])
+print(r.random(), r.random())
+print(r.randint(-1000000000000, 1000000000000))
+xs = list(range(10))
+r.shuffle(xs)
+print(xs)
+print(r.choice("abc"), r.choice([10, 20, 30]))
+print(r.sample(list(range(100)), 5))
+print(random.Random(42).bits(), random.Random(1099511627818).bits(), random.Random(-1).bits())
+# The shared generator: same seed, same numbers.
+random.seed(7)
+a = [random.randint(0, 1000) for _ in range(5)]
+f = random.random()
+random.seed(7)
+b = [random.randint(0, 1000) for _ in range(5)]
+print(a == b, random.random() == f, f >= 0 and f < 1)
+total = 0.0
+low = 0
+for i in range(20000):
+    total += random.gauss(10, 2)
+    if random.uniform(0, 1) < 0.25: low += 1
+print((total / 20000 - 10).abs() < 0.1, low > 4700 and low < 5300)

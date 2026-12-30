@@ -1,0 +1,3 @@
+print(1 == "1")   # error: cannot compare `int` with `str`
+class A: pass
+print(A() == 3)   # error: cannot compare `A` with `int`

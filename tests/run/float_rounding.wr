@@ -1,0 +1,6 @@
+# round() ties go to the even number, round(x, n) rounds the exact value.
+print(round(0.5), round(1.5), round(2.5), round(-0.5), round(-1.5), round(2.4999), round(7))
+print(round(2.675, 2), round(1.005, 2), round(0.125, 2), round(0.375, 2), round(2.5, 0), round(1234.5678, -2), round(-2.345, 1))
+print(round(1e300, 2), round(0.1 + 0.2, 10), round(3.14159, 3), round(1.0, 5), round(5.015, 2), round(12345678.905, 2))
+print(floor(2.7), floor(-2.7), ceil(2.1), ceil(-2.1), floor(3), ceil(3), int(-2.7))
+print(floor(-0.5), ceil(-0.5), bulatkan(3.7))

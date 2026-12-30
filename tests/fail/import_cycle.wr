@@ -1,0 +1,2 @@
+import "lib_cycle/a.wr"   # error: cyclic import
+print("x")

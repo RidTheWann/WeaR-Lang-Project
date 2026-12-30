@@ -1,0 +1,3 @@
+def nothing(): pass
+x = nothing()     # error: this call returns no value
+print(nothing())  # error: this call returns no value

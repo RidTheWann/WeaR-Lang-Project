@@ -1,0 +1,19 @@
+# English and Indonesian keywords in one program.
+def hitung(n):
+    jika n > 2:
+        return n * 2
+    else:
+        kembalikan n
+
+untuk i in range(5):
+    print hitung(i)
+
+class Akun:
+    fungsi __init__(self, saldo):
+        self.saldo = saldo
+    def setor(diri, jumlah):
+        diri.saldo += jumlah
+        kembalikan diri.saldo
+
+a = Akun(100)
+cetak(a.setor(50), True, benar, None is kosong, not salah && true || false)

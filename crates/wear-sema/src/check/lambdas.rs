@@ -1,0 +1,391 @@
+//! Closures: lambdas, local functions that use variables of the enclosing function, and function,
+//! type or method names used as values.
+//!
+//! A closure whose parameter types are not known yet waits (`LamState::Pending`) together with the
+//! scope it was written in, and is checked as soon as some other code has fixed them.
+
+use super::calls::{Av, CallArg};
+use super::*;
+use wear_syntax::ast::LambdaBody;
+
+impl<'a> Checker<'a> {
+    /// Creates a closure. `want` is the expected type, if there is one.
+    pub fn lambda(&mut self, src: LamSrc<'a>, want: Option<Ty>, span: Span) -> TExpr {
+        let hint = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, r) = k { Some((ps.to_vec(), r)) } else { None }));
+        let count = match &src {
+            LamSrc::Lambda { params, .. } => params.len(),
+            LamSrc::Def(d) => d.params.len(),
+            LamSrc::Name(e) => match &hint {
+                Some((ps, _)) => ps.len(),
+                None => self.arity_of(e),
+            },
+            LamSrc::Method(v, name) => match &hint {
+                Some((ps, _)) => ps.len(),
+                None => {
+                    let ty = self.var_ty(*v);
+                    self.find_method(ty, name, None).map_or(0, |(f, _)| self.d.func(f).arity().0)
+                }
+            },
+        };
+        let hint = hint.filter(|h| h.0.len() == count);
+        let mut params = vec![];
+        for i in 0..count {
+            let te = match &src {
+                LamSrc::Lambda { params, .. } => params[i].ty.as_ref(),
+                LamSrc::Def(d) => d.params[i].ty.as_ref(),
+                _ => None,
+            };
+            params.push(match (te, &hint) {
+                (Some(te), _) => self.lower_type(te),
+                (None, Some((ps, _))) => ps[i],
+                (None, None) => self.t.fresh(),
+            });
+        }
+        let ret = match (&src, &hint) {
+            (LamSrc::Def(_), Some((_, r))) => *r,
+            (LamSrc::Def(d), None) => match &d.ret {
+                Some(te) => {
+                    let env = &self.cxr().env;
+                    let (module, generics) = (env.module, env.generics.clone());
+                    self.lower_ret_in(te, module, &generics)
+                }
+                None if scan::returns_value(&d.body) => self.t.fresh(),
+                None => UNIT,
+            },
+            (_, Some((_, r))) => *r,
+            _ => self.t.fresh(),
+        };
+        let name = match &src {
+            LamSrc::Lambda { .. } => "lambda".to_string(),
+            LamSrc::Def(d) => d.name.name.to_string(),
+            LamSrc::Name(e) => super::calls::callee_name(e),
+            LamSrc::Method(_, n) => n.to_string(),
+        };
+        // `self` inside `__init__`: the closure may use the whole object later.
+        if self.cxr().init.is_some() && self.mentions_self(&src) {
+            if self.cxr().init.as_ref().is_some_and(|i| i.struct_fields.is_some()) {
+                self.err(
+                    span,
+                    "a function inside the `__init__` of a struct cannot use `self`",
+                    "fungsi di dalam `__init__` milik struct tidak bisa memakai `self`",
+                );
+                return TExpr::error(span);
+            }
+            self.self_escapes(span);
+        }
+        let mut flow = self.cxr().flow.clone();
+        // The closure may run after the variable has changed.
+        let writes = self.cxr().writes.clone();
+        flow.narrow.retain(|(p, _)| {
+            p.fields.is_empty()
+                && match p.root {
+                    Root::Var(v) => {
+                        let info = &self.cxr().vars[v.ix()];
+                        let n = writes.names.get(&info.name).copied().unwrap_or(0);
+                        info.kind == VarKind::Temp || n <= u32::from(info.kind != VarKind::Param)
+                    }
+                    Root::Glob(_) => false,
+                }
+        });
+        let ty = self.t.func(params.clone(), ret);
+        let env = Rc::new((self.cxr().env.clone(), flow));
+        let id = LamId(self.lambdas.len() as u32);
+        self.lambdas.push(Lam {
+            src,
+            ctx: self.cur,
+            params,
+            param_vars: vec![],
+            ret,
+            state: LamState::Pending,
+            env: Some(env),
+            diags: vec![],
+            span,
+            name,
+        });
+        if self.is_ready(id) {
+            self.check_lambda(id);
+        } else {
+            self.pending.push(id);
+        }
+        TExpr::new(TK::Lambda(id), ty, span)
+    }
+
+    fn mentions_self(&self, src: &LamSrc<'a>) -> bool {
+        match src {
+            LamSrc::Lambda { params, body } => scan::free_in_lambda(params, body).contains("self"),
+            LamSrc::Def(d) => scan::free_names(&d.params, &d.body).contains("self"),
+            _ => false,
+        }
+    }
+
+    /// Number of arguments a named function takes when nothing says how it will be called.
+    fn arity_of(&mut self, e: &'a ast::Expr) -> usize {
+        let of = |s: &Self, fs: &[FnId]| fs.first().map_or(1, |f| s.d.func(*f).arity().0);
+        if let ast::ExprKind::Name(n) = &e.kind {
+            if let super::exprs::Res::Fn(f) = self.resolve(n) {
+                return of(self, &[f]);
+            }
+        }
+        let obj = match &e.kind {
+            ast::ExprKind::Index { obj, .. } => obj,
+            _ => e,
+        };
+        if let Some(en) = self.static_entry(obj) {
+            if !en.funcs.is_empty() {
+                return of(self, &en.funcs);
+            }
+            if let Some(d) = en.ty {
+                return match self.d.find_method(d, "__init__") {
+                    Some((_, fs)) => of(self, fs),
+                    None => {
+                        let mut at = Some(d);
+                        let mut n = 0;
+                        while let Some(d) = at {
+                            n += self.d.ty(d).fields.iter().filter(|f| f.default.is_none()).count();
+                            at = self.d.ty(d).base_decl;
+                        }
+                        n
+                    }
+                };
+            }
+            if let Some(x) = en.ext {
+                return self.d.externs[x.ix()].def.params.len();
+            }
+            return 1;
+        }
+        if let ast::ExprKind::Attr { obj, name, .. } = &e.kind {
+            if let Some(d) = self.static_entry(obj).and_then(|en| en.ty) {
+                if let Some(v) = self.d.ty(d).variants.iter().find(|v| v.name.name == name.name) {
+                    return v.fields.len();
+                }
+                if let Some((_, fs)) = self.d.find_method(d, &name.name) {
+                    return of(self, fs);
+                }
+            }
+        }
+        if let ast::ExprKind::Name(n) = &e.kind {
+            for en in self.d.scopes[self.cxr().env.module.0 as usize].values() {
+                if let Some(v) = en.ty.and_then(|d| self.d.ty(d).variants.iter().find(|v| v.name.name == *n)) {
+                    return v.fields.len();
+                }
+            }
+        }
+        1
+    }
+
+    fn is_ready(&self, id: LamId) -> bool {
+        self.lambdas[id.ix()].params.iter().all(|p| self.t.open_var(*p).is_none())
+    }
+
+    /// Checks the waiting closures whose parameter types are known by now.
+    pub fn force_lambdas(&mut self) {
+        while let Some(i) = (0..self.pending.len()).find(|&i| self.is_ready(self.pending[i])) {
+            let id = self.pending.remove(i);
+            self.check_lambda(id);
+        }
+    }
+
+    /// End of a function body: nothing can fix the remaining parameter types any more.
+    pub(super) fn finish_lambdas(&mut self) {
+        self.force_lambdas();
+        let (stuck, rest): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.pending).into_iter().partition(|l| self.lambdas[l.ix()].ctx == self.cur);
+        self.pending = rest;
+        for id in stuck {
+            let lam = &self.lambdas[id.ix()];
+            let open = lam.params.iter().position(|p| self.t.open_var(*p).is_some()).unwrap_or(0);
+            let (span, name, src) = (lam.span, lam.name.clone(), lam.src.clone());
+            let d = match src {
+                LamSrc::Lambda { params, .. } => {
+                    let p = &params[open].name;
+                    Diag::error(
+                        p.span,
+                        format!("the type of parameter `{}` is not known", p.name),
+                        format!("tipe parameter `{}` tidak diketahui", p.name),
+                    )
+                    .help(format!("annotate it: `({}: int) => ...`", p.name), format!("beri anotasi: `({}: int) => ...`", p.name))
+                }
+                LamSrc::Def(d) => {
+                    let p = &d.params[open].name;
+                    Diag::error(
+                        p.span,
+                        format!("the type of parameter `{}` is not known: `{name}` is never called here", p.name),
+                        format!("tipe parameter `{}` tidak diketahui: `{name}` tidak pernah dipanggil di sini", p.name),
+                    )
+                    .help("add a type annotation", "tambahkan anotasi tipe")
+                }
+                _ => Diag::error(
+                    span,
+                    format!("the types `{name}` is used with are not known here"),
+                    format!("tipe-tipe yang dipakai untuk `{name}` tidak diketahui di sini"),
+                )
+                .help("give the variable a type such as `fn(int) -> int`", "beri variabelnya tipe seperti `fn(int) -> int`"),
+            };
+            self.diag(d);
+            self.lambdas[id.ix()].state = LamState::Done(vec![]);
+            // Reported; the closure must not cause further messages.
+            let lam = &self.lambdas[id.ix()];
+            for t in lam.params.iter().copied().chain([lam.ret]).collect::<Vec<_>>() {
+                self.t.unify(t, ERROR);
+            }
+        }
+        let mut diags = vec![];
+        for i in self.cxr().first_lam..self.lambdas.len() {
+            if self.lambdas[i].ctx == self.cur {
+                diags.append(&mut self.lambdas[i].diags);
+            }
+        }
+        self.cx().diags.extend(diags);
+    }
+
+    fn check_lambda(&mut self, id: LamId) {
+        let lam = &mut self.lambdas[id.ix()];
+        lam.state = LamState::Checking;
+        self.lam_log.push(id);
+        let lam = &self.lambdas[id.ix()];
+        let (src, params, ret, span, name) = (lam.src.clone(), lam.params.clone(), lam.ret, lam.span, lam.name.clone());
+        let Some(saved) = lam.env.clone() else { return };
+        let (env, flow) = (*saved).clone();
+        let cur = std::mem::replace(&mut self.cur, lam.ctx);
+        let c = self.cx();
+        let old = (
+            std::mem::replace(&mut c.env, env),
+            std::mem::replace(&mut c.flow, flow),
+            std::mem::take(&mut c.loops),
+            std::mem::take(&mut c.caught),
+            c.init.take(),
+            std::mem::take(&mut c.in_finally),
+        );
+        let first_diag = c.diags.len();
+        let names: Vec<Name> = match &src {
+            LamSrc::Lambda { params, .. } => params.iter().map(|p| p.name.name.clone()).collect(),
+            LamSrc::Def(d) => d.params.iter().map(|p| p.name.name.clone()).collect(),
+            _ => (0..params.len()).map(|i| format!("a{i}").into()).collect(),
+        };
+        let plain = match &src {
+            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => {
+                let mut plain = self.own_locals(b, &names);
+                // A lambda in top-level code changes the variables of that code.
+                if self.in_top_level() {
+                    let module = self.cxr().env.module;
+                    plain.retain(|n, _| match self.resolve(n) {
+                        super::exprs::Res::Entry(e) => e.var.is_none_or(|g| self.d.globals[g.ix()].module != module),
+                        _ => true,
+                    });
+                }
+                plain
+            }
+            LamSrc::Def(d) => self.own_locals(&d.body, &names),
+            _ => HashMap::new(),
+        };
+        let inferred = self.t.open_var(ret).is_some();
+        let globals = HashSet::new();
+        let frame =
+            Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: Ret { ty: ret, inferred, first: None } };
+        self.cx().env.frames.push(frame);
+        let mut vars = vec![];
+        for (i, t) in params.iter().enumerate() {
+            let at = match &src {
+                LamSrc::Lambda { params, .. } => params[i].name.span,
+                LamSrc::Def(d) => d.params[i].name.span,
+                _ => span,
+            };
+            let kind = if matches!(src, LamSrc::Name(_) | LamSrc::Method(..)) { VarKind::Temp } else { VarKind::Param };
+            let v = self.declare(&names[i], *t, at, kind);
+            self.flow().set_var(v);
+            vars.push(v);
+        }
+        self.lambdas[id.ix()].param_vars = vars.clone();
+        let typed = |s: &Self| -> Vec<CallArg<'a>> {
+            vars.iter().zip(&params).map(|(v, t)| CallArg { name: None, value: Av::T(TExpr::new(TK::Var(*v), s.t.shallow(*t), span)) }).collect()
+        };
+        let body = match &src {
+            LamSrc::Lambda { body: LambdaBody::Expr(e), .. } => {
+                let want = (self.t.open_var(ret).is_none() && ret != UNIT).then_some(ret);
+                let x = self.expr(e, want);
+                self.lambda_result(x, ret)
+            }
+            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => {
+                let mut ss = self.block(b);
+                self.block_result(&mut ss, &name, span, scan::returns_value(b));
+                ss
+            }
+            LamSrc::Def(d) => {
+                let mut ss = self.block(&d.body);
+                self.block_result(&mut ss, &name, d.name.span, scan::returns_value(&d.body));
+                ss
+            }
+            LamSrc::Name(e) => {
+                let args = typed(self);
+                let want = (self.t.open_var(ret).is_none() && ret != UNIT).then_some(ret);
+                let x = self.call_args(span, e, args, want);
+                self.lambda_result(x, ret)
+            }
+            LamSrc::Method(v, m) => {
+                let args = typed(self);
+                let o = self.read_var(*v, span, false);
+                let x = self.method_call(o, m, span, args, None, span);
+                self.lambda_result(x, ret)
+            }
+        };
+        let c = self.cx();
+        let diags = c.diags.split_off(first_diag);
+        (c.env, c.flow, c.loops, c.caught, c.init, c.in_finally) = old;
+        self.cur = cur;
+        let lam = &mut self.lambdas[id.ix()];
+        lam.diags = diags;
+        lam.state = LamState::Done(body);
+    }
+
+    /// Names that the body of a local function creates; names of the enclosing function are not
+    /// among them, because assigning to those changes the outer variable.
+    fn own_locals(&self, body: &ast::Block, params: &[Name]) -> HashMap<Name, Span> {
+        let mut plain = scan::plain_locals(body, params, false);
+        plain.retain(|n, _| !matches!(self.resolve(n), super::exprs::Res::Var(_) | super::exprs::Res::Later(_)));
+        plain
+    }
+
+    /// No function lies between this code and the top level, only lambdas.
+    fn in_top_level(&self) -> bool {
+        let c = self.cxr();
+        matches!(self.insts[c.inst.ix()].kind, InstKind::Module(_))
+            && c.env.frames.iter().all(|f| f.lambda.is_none_or(|l| matches!(self.lambdas[l.ix()].src, LamSrc::Lambda { .. })))
+    }
+
+    /// Body of a closure that is a single expression.
+    fn lambda_result(&mut self, x: TExpr, ret: Ty) -> TBlock {
+        let span = x.span;
+        let ret = self.t.shallow(ret);
+        if self.t.open_var(ret).is_some() {
+            match self.t.get(x.ty) {
+                TyK::Unit | TyK::Never => {
+                    self.t.unify(ret, UNIT);
+                }
+                TyK::Error => {
+                    self.t.unify(ret, ERROR);
+                }
+                _ => {
+                    let x = self.none_is_optional(x);
+                    let x = self.coerce(x, ret, &Why::Value);
+                    return vec![TStmt { kind: TS::Return(Some(x)), span }];
+                }
+            }
+            return vec![TStmt { kind: TS::Expr(x), span }];
+        }
+        if self.t.get(ret) == TyK::Unit {
+            return vec![TStmt { kind: TS::Expr(x), span }];
+        }
+        let x = self.coerce(x, ret, &Why::Return("lambda".into()));
+        vec![TStmt { kind: TS::Return(Some(x)), span }]
+    }
+
+    fn block_result(&mut self, body: &mut TBlock, name: &str, at: Span, returns: bool) {
+        let ret = self.frame().ret.clone();
+        if !returns && self.t.open_var(ret.ty).is_some() {
+            self.t.unify(ret.ty, UNIT);
+        }
+        if !self.cxr().flow.dead {
+            self.fall_off(body, name, at, &ret);
+        }
+    }
+}

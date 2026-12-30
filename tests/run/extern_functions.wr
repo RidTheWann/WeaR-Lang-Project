@@ -1,0 +1,11 @@
+# A foreign function with an implementation for both worlds, and exported functions.
+extern def distance(x: float, y: float) -> float:
+    c "hypot"
+    js "Math.hypot"
+extern def absolute(x: float) -> float:
+    c "fabs"
+    js "(x) => Math.abs(x)"
+print(distance(3, 4), absolute(-2.5), distance(6, 8) + 1)
+export def add(a: int, b: int) -> int: return a + b
+ekspor fungsi greet(name: str) -> str { kembalikan "Hi " + name }
+print(add(1, 2), greet("Ana"))

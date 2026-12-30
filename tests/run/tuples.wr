@@ -1,0 +1,30 @@
+t = (1, "a", 2.5)
+print(t, t[0], t[1], t[-1], (7,), len(t))
+a, b, c = t
+print(a, b, c)
+x, y = 1, 2
+x, y = y, x
+print(x, y)
+(p, q), r = (1, 2), 3
+print(p, q, r)
+i = j = 0
+i += 1
+print(i, j)
+def minmax(xs: list[int]) -> (int, int):
+    return min(xs), max(xs)
+lo, hi = minmax([4, 2, 9])
+print(lo, hi, minmax([1]))
+print((1, 2) == (1, 2), (1, 2) < (1, 3), (1, "a") != (1, "b"), 2 in (1, 2, 3))
+xs = [(1, "one"), (2, "two")]
+for n, name in xs: print(n, name)
+for k, (n, name) in enumerate(xs): print(k, n, name)
+u, v, w = [10, 20, 30]
+print(u + v + w)
+nested = ((1, 2), [3, 4])
+print(nested, nested[0][1], nested[1][0])
+grid = {(0, 0): "start", (1, 2): "end"}
+print(grid[(1, 2)], (0, 0) in grid)
+for x in (3, 4, 5): print(x, end=" ")
+print()
+xs[0] = (9, "nine")
+print(xs[0][1], xs)

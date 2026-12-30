@@ -1,0 +1,3 @@
+a: int = "one"    # error: `a` is `int`; cannot assign a value of type `str`
+b: str = 5        # error: `b` is `str`; cannot assign a value of type `int`
+c: list[int] = ["x"]   # error: expected `int`, found `str`

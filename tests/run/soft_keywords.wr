@@ -1,0 +1,26 @@
+# Soft keywords are ordinary names wherever the keyword reading does not fit.
+match = 1
+case = 2
+type = 3
+print(match + case + type)
+kasus = [4, 5]
+kasus.append(6)
+print(kasus)
+fn = 7
+div = fn div 2
+print(div)
+self = "me"
+print(self)
+def lanjut(dari: int, dalam: int) -> int: return dari + dalam
+print(lanjut(1, 2))
+struct = "s"
+enum = "e"
+weak = true
+print(struct, enum, weak)
+class Item:
+    type = "book"
+    match = 2
+    def case(self) -> str: return "store"
+    def extend(self, enum: str) -> str: return enum
+it = Item()
+print(it.type, it.match, it.case(), it.extend("x"))

@@ -1,0 +1,3 @@
+class NotAnError: pass
+def f(): raise NotAnError()   # error: `NotAnError` cannot be raised
+f()

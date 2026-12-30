@@ -1,0 +1,10 @@
+[ 1 2 ]
+[ 3 4 ]
+[ 5 6 ]
+times its transpose:
+[  5 11 17 ]
+[ 11 25 39 ]
+[ 17 39 61 ]
+fib(50) = 12586269025
+x, y, z = 2.000, 3.000, -1.000
+error: the sizes do not fit

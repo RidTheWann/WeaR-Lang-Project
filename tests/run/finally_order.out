@@ -1,0 +1,15 @@
+R0 0fR1 0ffR2 0ff2ffE
+inner
+a b
+fin2
+outer
+1
+body 0
+del s0
+del r0
+del r1
+caught boom
+body 2
+del s2
+del r2
+3

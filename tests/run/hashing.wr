@@ -1,0 +1,22 @@
+print(hash(1) == hash(1), hash("a") == hash("a"), hash((1, "x")) == hash((1, "x")), hash(0.0) == hash(-0.0))
+struct Key:
+    a: int
+    b: str
+enum Kind:
+    Plain
+    Full(n: int)
+d = {Key(1, "x"): "first", Key(1, "y"): "second"}
+print(d[Key(1, "y")], Key(2, "x") in d, len(d))
+e = {Kind.Plain: 0, Kind.Full(3): 3}
+print(e[Kind.Full(3)], Kind.Full(4) in e, e)
+class Id:
+    n: int
+    note: str
+    def __hash__(self) -> int: return hash(self.n)
+    def __eq__(self, o: Id) -> bool: return self.n == o.n
+s = {Id(1, "a"), Id(2, "b"), Id(1, "c")}
+print(len(s), Id(2, "zzz") in s)
+print(len({1.5, 1.5, 2.5}), {true, false, true}, len({(0, 0), (0, 1), (0, 0)}))
+nested = {((1, 2), "k"): [1]}
+nested[((1, 2), "k")].append(2)
+print(nested)

@@ -1,0 +1,154 @@
+# A calculator: tokenizer, recursive descent parser into an enum tree, evaluator with variables.
+#
+#     wear run examples/v2/calculator.wr -- "2 * (3 + 4) ^ 2"
+#     wear run examples/v2/calculator.wr            shows some examples
+
+import math
+
+enum Token:
+    Number(value: float)
+    Name(text: str)
+    Symbol(text: str)
+    End
+
+enum Expr:
+    Num(value: float)
+    Var(name: str)
+    Unary(op: str, of: Expr)
+    Binary(op: str, left: Expr, right: Expr)
+    Call(name: str, arg: Expr)
+
+def tokenize(text: str) -> list[Token]:
+    out: list[Token] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == " ":
+            i += 1
+        elif c.isdigit() or c == ".":
+            start = i
+            while i < len(text) and (text[i].isdigit() or text[i] == "."): i += 1
+            value = text[start:i].to_float()
+            if value is none: raise ParseError(f"bad number '{text[start:i]}'")
+            out.append(Token.Number(value))
+        elif c.isalpha():
+            start = i
+            while i < len(text) and text[i].isalnum(): i += 1
+            out.append(Token.Name(text[start:i]))
+        elif c in "+-*/^()=":
+            out.append(Token.Symbol(c))
+            i += 1
+        else:
+            raise ParseError(f"unexpected character '{c}'")
+    out.append(Token.End)
+    return out
+
+class Parser:
+    tokens: list[Token]
+    at: int = 0
+
+    def peek(self) -> Token: return self.tokens[self.at]
+
+    def accept(self, symbol: str) -> bool:
+        if self.peek() == Token.Symbol(symbol):
+            self.at += 1
+            return true
+        return false
+
+    def sum(self) -> Expr:
+        left = self.product()
+        while true:
+            if self.accept("+"): left = Expr.Binary("+", left, self.product())
+            elif self.accept("-"): left = Expr.Binary("-", left, self.product())
+            else: return left
+
+    def product(self) -> Expr:
+        left = self.unary()
+        while true:
+            if self.accept("*"): left = Expr.Binary("*", left, self.unary())
+            elif self.accept("/"): left = Expr.Binary("/", left, self.unary())
+            else: return left
+
+    def unary(self) -> Expr:
+        if self.accept("-"): return Expr.Unary("-", self.unary())
+        return self.power()
+
+    def power(self) -> Expr:
+        base = self.atom()
+        # Right associative: 2 ^ 3 ^ 2 is 2 ^ (3 ^ 2).
+        if self.accept("^"): return Expr.Binary("^", base, self.unary())
+        return base
+
+    def atom(self) -> Expr:
+        token = self.peek()
+        self.at += 1
+        match token:
+            case Number(value): return Expr.Num(value)
+            case Name(text):
+                if self.accept("("): return Expr.Call(text, self.closed())
+                return Expr.Var(text)
+            case Symbol("("): return self.closed()
+            case Symbol(text): raise ParseError(f"unexpected '{text}'")
+            case End: raise ParseError("the expression ends too early")
+
+    def closed(self) -> Expr:
+        inside = self.sum()
+        if not self.accept(")"): raise ParseError("missing ')'")
+        return inside
+
+class Calculator:
+    variables: dict[str, float] = {"pi": math.pi, "e": math.e}
+
+    def eval(self, e: Expr) -> float:
+        match e:
+            case Num(value): return value
+            case Var(name):
+                value = self.variables.get(name)
+                if value is none: raise ValueError(f"unknown variable '{name}'")
+                return value
+            case Unary(_, of): return -self.eval(of)
+            case Call(name, arg): return self.call(name, self.eval(arg))
+            case Binary(op, left, right):
+                a = self.eval(left)
+                b = self.eval(right)
+                match op:
+                    case "+": return a + b
+                    case "-": return a - b
+                    case "*": return a * b
+                    case "/":
+                        if b == 0: raise ZeroDivisionError("division by zero")
+                        return a / b
+                    case _: return a ** b
+
+    def call(self, name: str, x: float) -> float:
+        match name:
+            case "sqrt": return math.sqrt(x)
+            case "sin": return math.sin(x)
+            case "cos": return math.cos(x)
+            case "abs": return abs(x)
+            case _: raise ValueError(f"unknown function '{name}'")
+
+    # `name = expression` stores the result.
+    def run(self, line: str) -> float:
+        parser = Parser(tokenize(line))
+        match parser.tokens[0]:
+            case Name(name) if len(parser.tokens) > 1 and parser.tokens[1] == Token.Symbol("="):
+                parser.at = 2
+                result = self.finish(parser)
+                self.variables[name] = result
+                return result
+            case _: return self.finish(parser)
+
+    def finish(self, parser: Parser) -> float:
+        tree = parser.sum()
+        if parser.peek() != Token.End: raise ParseError("operator expected")
+        return self.eval(tree)
+
+calculator = Calculator()
+lines = args() if args() else ["1 + 2 * 3", "2 ^ 3 ^ 2", "-2 ^ 2", "r = 2.5", "pi * r ^ 2", "sqrt(16) + abs(-3)",
+    "(1 + 2", "4 / 0", "2 $ 3", "speed * 2"]
+for line in lines:
+    try:
+        print(f"{line} = {calculator.run(line):.10g}")
+    except Error as e:
+        print(f"{line}   <- {type(e)}: {e}")
