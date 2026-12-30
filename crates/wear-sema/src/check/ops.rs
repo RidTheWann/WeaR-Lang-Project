@@ -551,6 +551,11 @@ impl<'a> Checker<'a> {
         block(vec![st], out.unwrap_or(TExpr::error(span)))
     }
 
+    /// `x.__cmp__(y, equality)` gives a number below, equal to or above 0, or nan. Only in the library.
+    fn compares(&mut self, t: Ty) -> bool {
+        self.find_method(t, "__cmp__", Some(2)).is_some_and(|(f, _)| self.d.func(f).is_std)
+    }
+
     /// Compares two values.
     pub fn cmp_typed(&mut self, op: CmpOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
@@ -615,6 +620,20 @@ impl<'a> Checker<'a> {
         }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
+        let test = boolean(equality, span);
+        let differs = self.t.zonk(a.ty) != self.t.zonk(b.ty);
+        // `price > 5` for a number type of the library, or an order in which not everything has a place.
+        if self.compares(a.ty) && (differs || self.find_method(a.ty, "__lt__", Some(1)).is_none()) {
+            let r = self.method_call_typed(a, "__cmp__", vec![b, test], span);
+            return TExpr::new(TK::Binary(machine, r.boxed(), TExpr::new(TK::Float(0.0), FLOAT, span).boxed()), BOOL, span);
+        }
+        if differs && self.compares(b.ty) {
+            let mut out = vec![];
+            let a = self.hold(a, &mut out);
+            let r = self.method_call_typed(b, "__cmp__", vec![a, test], span);
+            let r = TExpr::new(TK::Binary(machine, TExpr::new(TK::Float(0.0), FLOAT, span).boxed(), r.boxed()), BOOL, span);
+            return block(out, r);
+        }
         if let TyK::Nom(..) = ka {
             let method = if equality { "__eq__" } else { "__lt__" };
             if matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::Lt) && self.t.zonk(a.ty) != self.t.zonk(b.ty) {

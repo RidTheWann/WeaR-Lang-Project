@@ -175,7 +175,9 @@ def min(a, b=none, key=none):
         if a is list:
             return a.min(key=key)
         elif a is iter:
-            return __least(a, key)
+            for first in a:
+                return __least(first, a, key)
+            raise ValueError("min() iterable argument is empty")
         else:
             return list(a).min(key=key)
     elif key is none:
@@ -188,13 +190,37 @@ def max(a, b=none, key=none):
         if a is list:
             return a.max(key=key)
         elif a is iter:
-            return __greatest(a, key)
+            for first in a:
+                return __greatest(first, a, key)
+            raise ValueError("max() iterable argument is empty")
         else:
             return list(a).max(key=key)
     elif key is none:
         return b if a < b else a
     else:
         return b if __key_less(key(a), key(b)) else a
+
+def min(iterable, *, default, key=none):
+    rest = iter(iterable)
+    for first in rest:
+        return __like(__least(first, rest, key), default)
+    return default
+
+def max(iterable, *, default, key=none):
+    rest = iter(iterable)
+    for first in rest:
+        return __like(__greatest(first, rest, key), default)
+    return default
+
+# x as a float if `other` is one: the result of a function has one type.
+def __like(x, other):
+    if x is int:
+        if other is float:
+            return float(x)
+        else:
+            return x
+    else:
+        return x
 
 # The order of what `key` returns. It may be none, as in `max(d, key=d.get)`: none comes first.
 def __key_less(a, b) -> bool:
@@ -204,39 +230,35 @@ def __key_less(a, b) -> bool:
         return true
     return a < b
 
-# The extremes of a generator, without a list of all elements.
-def __least[T](xs: iter[T], key) -> T:
-    var best: T? = none
+# The extremes of `first` and what is left of a generator, without a list of all elements.
+def __least(first, rest, key):
+    var best = first
     if key is none:
-        for x in xs:
-            if best is none or x < best:
+        for x in rest:
+            if x < best:
                 best = x
     else:
-        var top = none
-        for x in xs:
+        var top = key(first)
+        for x in rest:
             k = key(x)
-            if top is none or k < top:
+            if __key_less(k, top):
                 best = x
                 top = k
-    if best is none:
-        raise ValueError("min() of an empty generator")
     return best
 
-def __greatest[T](xs: iter[T], key) -> T:
-    var best: T? = none
+def __greatest(first, rest, key):
+    var best = first
     if key is none:
-        for x in xs:
-            if best is none or best < x:
+        for x in rest:
+            if best < x:
                 best = x
     else:
-        var top = none
-        for x in xs:
+        var top = key(first)
+        for x in rest:
             k = key(x)
-            if top is none or top < k:
+            if __key_less(top, k):
                 best = x
                 top = k
-    if best is none:
-        raise ValueError("max() of an empty generator")
     return best
 
 def sum(xs):
@@ -245,7 +267,7 @@ def sum(xs):
     elif xs is iter[int]:
         return sum(xs, 0)
     elif xs is iter[float]:
-        return sum(xs, 0.0)
+        return __sum_floats(xs, 0.0)
     elif xs is iter[bool]:
         var total = 0
         for x in xs:
@@ -255,11 +277,44 @@ def sum(xs):
     else:
         return list(xs).sum()
 
-def sum(xs, start):
-    var total = start
-    for x in xs:
-        total = total + x
+def sum(iterable, start):
+    if iterable is list:
+        for i in range(__list_len(iterable)):
+            return __sum_from(start + iterable[i], iterable, i + 1)
+        return start
+    elif iterable is iter:
+        for x in iterable:
+            var total = start + x
+            if total is float:
+                return __sum_floats(iterable, total)
+            else:
+                for y in iterable:
+                    total = total + y
+                return total
+        return start
+    else:
+        return sum(list(iterable), start)
+
+def __sum_from(first, xs, at: int):
+    var total = first
+    if total is float:
+        if at == 1:
+            return __sum_floats(xs.slice(1, __list_len(xs)), total)
+    for i in range(at, __list_len(xs)):
+        total = total + xs[i]
     return total
+
+# As in Python, the rounding errors of the additions are collected and added at the end.
+def __sum_floats(xs, start: float) -> float:
+    var total = start
+    var lost = 0.0
+    for v in xs:
+        x = float(v)
+        t = total + x
+        y = t - total
+        lost += (total - (t - y)) + (x - y)
+        total = t
+    return total + lost if lost - lost == 0.0 else total
 
 def any(xs) -> bool:
     for x in xs:
@@ -273,25 +328,42 @@ def all(xs) -> bool:
             return false
     return true
 
-def pow(base, exponent):
-    return base ** exponent
+# `pow(2, -1)` is written as `2 ** -1` by the compiler, which gives a float for a negative literal.
+def pow(base, exp):
+    return base ** exp
 
-# base ** exponent % modulus without large intermediate numbers.
-def pow(base: int, exponent: int, modulus: int) -> int:
-    if exponent < 0:
-        raise ValueError("pow() with a modulus needs a non-negative exponent")
-    if modulus <= 0:
-        raise ValueError("pow() needs a positive modulus")
-    var result = 1 % modulus
-    var b = base % modulus
-    var e = exponent
+# base ** exp % mod without large intermediate numbers.
+def pow(base: int, exp: int, mod: int) -> int:
+    if mod == 0:
+        raise ValueError("pow() 3rd argument cannot be 0")
+    m = mod.abs()
+    var b = base % m
+    var e = exp
+    if e < 0:
+        b = __inverse(b, m)
+        e = -e
+    var result = 1 % m
     while e > 0:
         if e % 2 == 1:
-            result = __mul_mod(result, b, modulus)
+            result = __mul_mod(result, b, m)
         e = e div 2
         if e > 0:
-            b = __mul_mod(b, b, modulus)
-    return result
+            b = __mul_mod(b, b, m)
+    return result + mod if mod < 0 and result > 0 else result
+
+# x with a * x % m == 1
+def __inverse(a: int, m: int) -> int:
+    var r = m
+    var next = a
+    var x = 0
+    var y = 1
+    while next > 0:
+        q = r div next
+        r, next = next, r - q * next
+        x, y = y, x - q * y
+    if r != 1:
+        raise ValueError("base is not invertible for the given modulus")
+    return x % m
 
 # a * b % m for 0 <= a, b < m. The direct product stays below 2**53 (exact on every target)
 # for small m; otherwise the product is built by doubling.
@@ -317,11 +389,31 @@ def floor(x) -> int:
 def ceil(x) -> int:
     return x.ceil()
 
-def round(x) -> int:
-    return x.round()
+def round(number):
+    if __has_method(number, "__round__"): return number.__round__()
+    else: return number.round()
 
-def round(x, digits: int) -> float:
-    return __round_to(float(x), digits)
+def round(number, ndigits):
+    if ndigits is none:
+        return round(number)
+    elif __has_method(number, "__round__"):
+        return number.__round__(ndigits)
+    elif number is int:
+        return __round_int(number, ndigits)
+    else:
+        return __round_to(float(number), ndigits)
+
+# round(1250, -2) is 1200: the nearest multiple of 100, of two the one with the even digit.
+def __round_int(n: int, digits: int) -> int:
+    if digits >= 0:
+        return n
+    if digits < -18:
+        return 0
+    unit = 10 ** -digits
+    rest = n % unit
+    half = unit div 2
+    up = rest > half or rest == half and (n div unit) % 2 == 1
+    return n + (unit - rest) if up else n - rest
 
 def __round_to(x: float, digits: int) -> float:
     # Not finite, or a zero that must keep its sign.
@@ -367,20 +459,61 @@ def map(f, xs):
     else:
         return [f(x) for x in xs]
 
+def map(f, xs, ys):
+    if xs is iter:
+        return __map(f, xs, ys)
+    elif ys is iter:
+        return __map(f, xs, ys)
+    else:
+        return [f(x, y) for x, y in zip(xs, ys)]
+
+def map(f, xs, ys, zs):
+    if xs is iter:
+        return __map(f, xs, ys, zs)
+    elif ys is iter:
+        return __map(f, xs, ys, zs)
+    elif zs is iter:
+        return __map(f, xs, ys, zs)
+    else:
+        return [f(x, y, z) for x, y, z in zip(xs, ys, zs)]
+
 def __map(f, xs):
     for x in xs:
         yield f(x)
 
+def __map(f, xs, ys):
+    for x, y in zip(xs, ys):
+        yield f(x, y)
+
+def __map(f, xs, ys, zs):
+    for x, y, z in zip(xs, ys, zs):
+        yield f(x, y, z)
+
+# `filter(none, xs)` keeps what counts as true.
 def filter(f, xs):
     if xs is iter:
         return __filter(f, xs)
+    elif f is none:
+        return [x for x in xs if __counts(x)]
     else:
         return [x for x in xs if f(x)]
 
+# Whether x counts as true in Python, where none and 0 both do not.
+def __counts(x) -> bool:
+    if x is none:
+        return false
+    return __true(x)
+def __true(x) -> bool: return true if x else false
+
 def __filter(f, xs):
-    for x in xs:
-        if f(x):
-            yield x
+    if f is none:
+        for x in xs:
+            if __counts(x):
+                yield x
+    else:
+        for x in xs:
+            if f(x):
+                yield x
 
 def list(xs):
     if xs is list:
@@ -402,13 +535,13 @@ def dict(pairs):
     else:
         return {k: v for k, v in pairs}
 
-def enumerate(xs, start: int = 0):
-    if xs is iter:
-        return __enumerate(xs, start)
+def enumerate(iterable, start: int = 0):
+    if iterable is iter:
+        return __enumerate(iterable, start)
     else:
         var i = start - 1
         out = []
-        for x in xs:
+        for x in iterable:
             i += 1
             out.append((i, x))
         return out
@@ -418,6 +551,10 @@ def __enumerate(xs, start: int):
     for x in xs:
         i += 1
         yield (i, x)
+
+# A loop over `zip(...)` never gets here, whatever the number of arguments; `strict` excepted.
+def zip(): return iter([0][:0])
+def zip(a): return [(x,) for x in a]
 
 def zip(a, b):
     if a is iter:
@@ -429,32 +566,86 @@ def zip(a, b):
         ys = list(b)
         return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
 
+def zip(a, b, c):
+    if a is iter:
+        return __zip(a, b, c)
+    elif b is iter:
+        return __zip(a, b, c)
+    elif c is iter:
+        return __zip(a, b, c)
+    else:
+        return [t for t in zip(a, b, c)]
+
+def zip(a, b, c, d):
+    if a is iter:
+        return __zip(a, b, c, d)
+    elif b is iter:
+        return __zip(a, b, c, d)
+    elif c is iter:
+        return __zip(a, b, c, d)
+    elif d is iter:
+        return __zip(a, b, c, d)
+    else:
+        return [t for t in zip(a, b, c, d)]
+
+def zip(a, b, c, d, e): return [t for t in zip(a, b, c, d, e)]
+
 def __zip(a, b):
     for x, y in zip(a, b):
         yield (x, y)
+
+def __zip(a, b, c):
+    for x, y, z in zip(a, b, c):
+        yield (x, y, z)
+
+def __zip(a, b, c, d):
+    for x, y, z, w in zip(a, b, c, d):
+        yield (x, y, z, w)
+
+# Generators in any case, because the first elements are of use before the error is found.
+def zip(a, b, *, strict: bool):
+    ys = iter(b)
+    for x in a:
+        var ok = false
+        for y in ys:
+            ok = true
+            yield (x, y)
+            break
+        if not ok:
+            if strict:
+                raise ValueError("zip() argument 2 is shorter than argument 1")
+            return
+    if strict:
+        for _ in ys:
+            raise ValueError("zip() argument 2 is longer than argument 1")
+
+def zip(a, b, c, *, strict: bool):
+    ys = iter(b)
+    zs = iter(c)
+    for x in a:
+        var at = 2
+        for y in ys:
+            at = 3
+            for z in zs:
+                at = 0
+                yield (x, y, z)
+                break
+            break
+        if at > 0:
+            if strict:
+                raise ValueError("zip() argument 2 is shorter than argument 1" if at == 2 else "zip() argument 3 is shorter than arguments 1-2")
+            return
+    if strict:
+        for _ in ys:
+            raise ValueError("zip() argument 2 is longer than argument 1")
+        for _ in zs:
+            raise ValueError("zip() argument 3 is longer than arguments 1-2")
 
 # `zip(*rows)`: the length of the rows is not known to the compiler, so the columns are lists.
 def __columns(rows):
     lists = [list(r) for r in rows]
     n = min([len(r) for r in lists]) if len(lists) > 0 else 0
     return [[r[i] for r in lists] for i in range(n)]
-
-def zip(a, b, c):
-    if a is iter:
-        return __zip3(a, b, c)
-    elif b is iter:
-        return __zip3(a, b, c)
-    elif c is iter:
-        return __zip3(a, b, c)
-    else:
-        xs = list(a)
-        ys = list(b)
-        zs = list(c)
-        return [(xs[i], ys[i], zs[i]) for i in range(min(min(len(xs), len(ys)), len(zs)))]
-
-def __zip3(a, b, c):
-    for x, y, z in zip(a, b, c):
-        yield (x, y, z)
 
 def hex(n) -> str:
     return __with_prefix(n, "0x", 16)
@@ -1132,6 +1323,8 @@ extend u64:
 
 extend bool:
     def to_str(self) -> str: return __bool_to_str(self)
+    def abs(self) -> int: return 1 if self else 0
+    def round(self) -> int: return 1 if self else 0
     def __hash__(self) -> int: return __hash_int(self)
     def __format__(self, spec: str) -> str:
         s = __parse_spec(spec)
@@ -2154,7 +2347,7 @@ extend list[T]:
     def min(self, key=none) -> T:
         n = __list_len(self)
         if n == 0:
-            raise ValueError("min() of an empty list")
+            raise ValueError("min() iterable argument is empty")
         var best = self[0]
         if key is none:
             for i in range(1, n):
@@ -2173,7 +2366,7 @@ extend list[T]:
     def max(self, key=none) -> T:
         n = __list_len(self)
         if n == 0:
-            raise ValueError("max() of an empty list")
+            raise ValueError("max() iterable argument is empty")
         var best = self[0]
         if key is none:
             for i in range(1, n):
@@ -2211,18 +2404,10 @@ extend list[int]:
         return total
 
 extend list[float]:
-    def sum(self) -> float:
-        var total = 0.0
-        for x in self:
-            total += x
-        return total
+    def sum(self) -> float: return __sum_floats(self, 0.0)
 
 extend list[f32]:
-    def sum(self) -> float:
-        var total = 0.0
-        for x in self:
-            total += float(x)
-        return total
+    def sum(self) -> float: return __sum_floats(self, 0.0)
 
 extend list[bool]:
     def sum(self) -> int:

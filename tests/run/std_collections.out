@@ -10,4 +10,4 @@ Counter({'i': 4, 's': 4, 'p': 2, 'm': 1}) 4 0 [('i', 4), ('s', 4)] 11 4
 [0, 1, 2, 3, 4, 5] none
 urgent 4 urgent ('write', 2.0) read sleep true
 {'a': ['apple', 'avocado'], 'b': ['banana', 'blueberry'], 'c': ['cherry']} true none 3
-DefaultDict({'a': 2, 'b': 1, 'c': 1})
+defaultdict(<class 'int'>, {'a': 2, 'b': 1, 'c': 1})

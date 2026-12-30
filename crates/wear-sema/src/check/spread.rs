@@ -514,13 +514,17 @@ impl<'a> Checker<'a> {
 
     /// Chooses among functions with the same name; one with `*args` takes a list of any length.
     pub(super) fn pick_for(&self, fs: &[FnId], args: &[CallArg<'a>]) -> FnId {
+        if let [f] = fs {
+            return *f;
+        }
         // `product(xs, repeat=2)` is not `product(a, b)`.
+        let places = args.iter().filter(|a| a.name.is_none()).count();
         let knows = |f: &FnId| {
             let ps = self.d.func(*f).params();
             args.iter().filter_map(|a| a.name).all(|n| ps.iter().any(|p| p.name.name == n.name))
+                && (ps.iter().any(|p| p.star) || places <= ps.iter().filter(|p| !p.named).count())
         };
-        let named = args.iter().any(|a| a.name.is_some());
-        let fitting: Vec<FnId> = if named { fs.iter().copied().filter(knows).collect() } else { vec![] };
+        let fitting: Vec<FnId> = fs.iter().copied().filter(knows).collect();
         let fs = if fitting.is_empty() { fs } else { &fitting };
         self.pick(fs, Self::arg_count(args).or(Some(usize::MAX)))
     }
