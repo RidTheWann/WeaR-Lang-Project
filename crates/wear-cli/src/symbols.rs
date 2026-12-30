@@ -102,6 +102,7 @@ fn variables(target: &wear_syntax::ast::Expr, kind: Kind, span: Span, out: &mut 
                 variables(item, kind, span, out);
             }
         }
+        ExprKind::Star(rest) => variables(rest, kind, span, out),
         _ => {}
     }
 }

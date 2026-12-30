@@ -579,6 +579,7 @@ impl<'a> Parser<'a> {
                     self.bind_target(i);
                 }
             }
+            ExprKind::Star(e) => self.bind_target(e),
             _ => {}
         }
     }

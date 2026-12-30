@@ -159,8 +159,8 @@ impl Parser<'_> {
                 let f = self.func(at, true, vec![], false)?;
                 StmtKind::Func(Rc::new(f))
             }
-            Kw::Class => StmtKind::Class(Rc::new(self.class(false)?)),
-            Kw::Struct => StmtKind::Class(Rc::new(self.class(true)?)),
+            Kw::Class => StmtKind::Class(Rc::new(self.class(false, at, vec![])?)),
+            Kw::Struct => StmtKind::Class(Rc::new(self.class(true, at, vec![])?)),
             Kw::Enum => StmtKind::Enum(Rc::new(self.enumeration()?)),
             Kw::Extend => StmtKind::Extend(Rc::new(self.extension()?)),
             Kw::Extern => StmtKind::Extern(Rc::new(self.external()?)),
@@ -199,15 +199,15 @@ impl Parser<'_> {
                             "`raise` (`lempar`) tanpa nilai hanya berlaku di dalam `except` (`tangkap`)",
                         );
                     }
-                    StmtKind::Raise(None)
+                    StmtKind::Raise(None, None)
                 } else {
                     let e = self.expr()?;
+                    let mut cause = None;
                     if self.here_kw(Kw::From) {
-                        self.error(self.span(), "`raise ... from` does not exist", "`raise ... from` tidak ada");
-                        self.help("put the cause into the message", "sebutkan penyebabnya di dalam pesan");
-                        return Err(Reported);
+                        self.bump_kw();
+                        cause = Some(self.expr()?);
                     }
-                    StmtKind::Raise(Some(e))
+                    StmtKind::Raise(Some(e), cause)
                 }
             }
             Kw::Assert => {
@@ -264,7 +264,14 @@ impl Parser<'_> {
                 self.import(out)?;
                 return Ok(None);
             }
-            Kw::From => StmtKind::Import(self.from_import()?),
+            Kw::From => {
+                let import = self.from_import()?;
+                // `from __future__ import annotations`: everything it can switch on is on already.
+                if matches!(&import, Import::From { path, .. } if &*path[0].name == "__future__") {
+                    return Ok(Some(StmtKind::Pass));
+                }
+                StmtKind::Import(import)
+            }
             Kw::Elif | Kw::Else | Kw::Except | Kw::Finally | Kw::Case => return self.stray_clause(kw),
             _ => self.simple()?,
         };
@@ -364,7 +371,7 @@ impl Parser<'_> {
             return Ok(dummy);
         }
         let place = self.place();
-        let r = self.expr().and_then(|e| {
+        let r = self.named_expr().and_then(|e| {
             if self.here(Op::Eq) {
                 self.assign_in_condition()?;
             }
@@ -417,25 +424,25 @@ impl Parser<'_> {
         Ok(StmtKind::If { branches, orelse })
     }
 
-    fn loop_body(&mut self, at: usize) -> P<Block> {
+    /// The body of a loop and the block behind its `else`.
+    fn loop_body(&mut self, at: usize) -> P<(Block, Option<Block>)> {
         let outer = std::mem::replace(&mut self.in_loop, true);
         let body = self.block(at);
         self.in_loop = outer;
         let body = body?;
+        let mut orelse = None;
         if self.at_kw(Kw::Else) && self.clause(Kw::Else, at) {
-            self.error(self.span(), "loops have no `else`", "perulangan tidak punya `else` (`lainnya`)");
-            self.help("set a variable before `break` and test it after the loop", "isi sebuah variabel sebelum `berhenti`, lalu periksa setelah perulangan");
             let at = self.bump_kw();
-            self.block(at)?;
+            orelse = Some(self.block(at)?);
         }
-        Ok(body)
+        Ok((body, orelse))
     }
 
     fn while_stmt(&mut self) -> P<StmtKind> {
         let at = self.bump_kw();
         let cond = self.condition(at)?;
-        let body = self.loop_body(at)?;
-        Ok(StmtKind::While { cond, body })
+        let (body, orelse) = self.loop_body(at)?;
+        Ok(StmtKind::While { cond, body, orelse })
     }
 
     fn for_stmt(&mut self) -> P<StmtKind> {
@@ -455,8 +462,8 @@ impl Parser<'_> {
                 (dummy.clone(), dummy)
             }
         };
-        let body = self.loop_body(at)?;
-        Ok(StmtKind::For { target, iter, body })
+        let (body, orelse) = self.loop_body(at)?;
+        Ok(StmtKind::For { target, iter, body, orelse })
     }
 
     fn for_header(&mut self) -> P<(Expr, Expr)> {
@@ -529,11 +536,15 @@ impl Parser<'_> {
             }
             handlers.push(Handler { types, name, body: body?, span: self.span_from(at) });
         }
+        let mut orelse = None;
         if self.at_kw(Kw::Else) && self.clause(Kw::Else, start) {
-            self.error(self.span(), "`try` has no `else`", "`try` (`coba`) tidak punya `else` (`lainnya`)");
-            self.help("put the code at the end of the `try` block", "letakkan kodenya di akhir blok `coba`");
             let at = self.bump_kw();
-            self.block(at)?;
+            let block = self.block(at)?;
+            if handlers.is_empty() {
+                self.error(self.span_of(at), "`else` after `try` needs an `except` before it", "`else` (`lainnya`) setelah `try` (`coba`) memerlukan `except` (`tangkap`) sebelumnya");
+                self.help("put the code at the end of the `try` block", "letakkan kodenya di akhir blok `coba`");
+            }
+            orelse = Some(block);
         }
         if self.clause(Kw::Finally, start) {
             let at = self.bump_kw();
@@ -546,7 +557,7 @@ impl Parser<'_> {
                 "`try` (`coba`) memerlukan `except` (`tangkap`) atau `finally` (`akhirnya`)",
             );
         }
-        Ok(StmtKind::Try { body, handlers, finally })
+        Ok(StmtKind::Try { body, handlers, orelse, finally })
     }
 
     /// `with open(path) as f:` closes `f` whatever happens in the block:
@@ -579,7 +590,7 @@ impl Parser<'_> {
             let finally = Some(vec![Stmt { kind: StmtKind::Expr(call), span }]);
             body = vec![
                 Stmt { kind: StmtKind::Assign { targets: vec![var], value }, span },
-                Stmt { kind: StmtKind::Try { body, handlers: vec![], finally }, span: whole },
+                Stmt { kind: StmtKind::Try { body, handlers: vec![], orelse: None, finally }, span: whole },
             ];
         }
         out.append(&mut body);
@@ -732,6 +743,7 @@ impl Parser<'_> {
         if self.at(Op::Colon) || self.broke() {
             return self.expected("a pattern", "pola");
         }
+        let at = self.pos;
         let mut patterns = vec![self.pattern()?];
         while self.eat(Op::Pipe) {
             patterns.push(self.pattern()?);
@@ -745,20 +757,47 @@ impl Parser<'_> {
             return Err(Reported);
         }
         if self.here_kw(Kw::As) {
-            self.error(self.span(), "patterns have no `as`", "pola tidak punya `as` (`sebagai`)");
-            self.help("give the subject a name before the `match`", "beri nama pada nilainya sebelum `cocokkan`");
-            return Err(Reported);
+            patterns = vec![self.as_pattern(at, patterns)?];
         }
         let mut guard = None;
         if self.here_kw(Kw::If) {
             self.bump_kw();
-            let e = self.expr()?;
+            let e = self.named_expr()?;
             if self.here(Op::Eq) {
                 self.assign_in_condition()?;
             }
             guard = Some(e);
         }
         Ok((patterns, guard))
+    }
+
+    /// `a | b as name` with the alternatives already read.
+    fn as_pattern(&mut self, at: usize, mut alts: Vec<Pattern>) -> P<Pattern> {
+        let one = match alts.pop() {
+            Some(p) if alts.is_empty() => p,
+            last => {
+                alts.extend(last);
+                Pattern { kind: PatternKind::Or(alts), span: self.span_from(at) }
+            }
+        };
+        if !self.here_kw(Kw::As) {
+            return Ok(one);
+        }
+        self.bump_kw();
+        let name = self.decl_name("a variable", "variabel")?;
+        self.bind(&name.name);
+        Ok(Pattern { kind: PatternKind::As(Box::new(one), name), span: self.span_from(at) })
+    }
+
+    /// A pattern inside another one: alternatives and `as` belong to it.
+    fn inner_pattern(&mut self) -> P<Pattern> {
+        let at = self.pos;
+        let mut alts = vec![self.pattern()?];
+        while self.at(Op::Pipe) {
+            self.bump();
+            alts.push(self.pattern()?);
+        }
+        self.as_pattern(at, alts)
     }
 
     fn pattern(&mut self) -> P<Pattern> {
@@ -769,15 +808,60 @@ impl Parser<'_> {
         Ok(Pattern { kind, span: self.span_from(start) })
     }
 
-    fn sub_patterns(&mut self) -> P<Vec<Pattern>> {
+    /// `*rest` or `*_`
+    fn rest_pattern(&mut self, seen: bool) -> P<Pattern> {
+        let start = self.pos;
+        self.mark(start, mark::UNARY);
+        self.bump();
+        let name = self.plain_name("the rest", "sisanya")?;
+        let span = self.span_from(start);
+        if seen {
+            return self.fail(span, "a pattern can have only one `*`", "sebuah pola hanya boleh punya satu `*`");
+        }
+        if &*name.name == "_" {
+            return Ok(Pattern { kind: PatternKind::Rest(None), span });
+        }
+        self.bind(&name.name);
+        Ok(Pattern { kind: PatternKind::Rest(Some(name)), span })
+    }
+
+    /// `{"kind": "circle", "r": r}`
+    fn dict_pattern(&mut self) -> P<PatternKind> {
         let b = self.open()?;
         let mut out = vec![];
         while self.pair(b.0) != Some(self.pos) {
-            out.push(self.pattern()?);
-            if self.at(Op::Pipe) {
-                self.error(self.span(), "`|` works only at the outermost level of a pattern", "`|` hanya berlaku di tingkat terluar sebuah pola");
-                self.help("write the whole alternatives: `case A(1) | A(2)`", "tulis pilihannya secara utuh: `kasus A(1) | A(2)`");
+            if self.at(Op::StarStar) {
+                self.error(self.span(), "the rest of a dict cannot be taken by a pattern", "sisa sebuah dict tidak bisa diambil oleh pola");
+                self.help("the pattern ignores other keys anyway", "kunci lain memang diabaikan oleh polanya");
                 return Err(Reported);
+            }
+            if !matches!(self.tok().kind, Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Op(Op::Minus)) && !matches!(self.tok().kw(), Some(Kw::True | Kw::False)) {
+                return self.expected("a key: a number or a text", "kunci: angka atau teks");
+            }
+            let key = self.binary_literal()?;
+            if !self.at(Op::Colon) {
+                return self.expected("`:` between key and pattern", "`:` di antara kunci dan pola");
+            }
+            self.bump();
+            out.push((key, self.inner_pattern()?));
+            if !self.more(b.0) {
+                break;
+            }
+        }
+        self.close(b, "`,` or ", "`,` atau ")?;
+        Ok(PatternKind::Dict(out))
+    }
+
+    /// `rest`: one of them may be `*name`.
+    fn sub_patterns(&mut self, rest: bool) -> P<Vec<Pattern>> {
+        let b = self.open()?;
+        let mut out: Vec<Pattern> = vec![];
+        while self.pair(b.0) != Some(self.pos) {
+            if rest && self.at(Op::Star) {
+                let seen = out.iter().any(|p| matches!(p.kind, PatternKind::Rest(_)));
+                out.push(self.rest_pattern(seen)?);
+            } else {
+                out.push(self.inner_pattern()?);
             }
             if self.at(Op::Eq) {
                 self.error(self.span(), "the parts of a pattern have no names", "bagian pola tidak bernama");
@@ -805,22 +889,19 @@ impl Parser<'_> {
                 return self.fail(self.span(), "an f-string cannot be a pattern", "f-string tidak bisa menjadi pola");
             }
             Tok::Op(Op::LParen) => {
-                let mut items = self.sub_patterns()?;
+                let mut items = self.sub_patterns(true)?;
                 let comma = self.toks[self.pos - 2].is(Op::Comma);
                 return match items.pop() {
                     None => self.fail(self.span_from(start), "a tuple needs at least one element", "tuple memerlukan paling sedikit satu elemen"),
-                    Some(one) if items.is_empty() && !comma => Ok(one.kind),
+                    Some(one) if items.is_empty() && !comma && !matches!(one.kind, PatternKind::Rest(_)) => Ok(one.kind),
                     Some(last) => {
                         items.push(last);
                         Ok(PatternKind::Tuple(items))
                     }
                 };
             }
-            Tok::Op(Op::LBracket | Op::LBrace) => {
-                self.error(self.span(), "lists and dicts cannot be patterns", "list dan dict tidak bisa menjadi pola");
-                self.help("test them with `if`", "periksa dengan `jika`");
-                return Err(Reported);
-            }
+            Tok::Op(Op::LBracket) => return Ok(PatternKind::List(self.sub_patterns(true)?)),
+            Tok::Op(Op::LBrace) => return self.dict_pattern(),
             _ => {}
         }
         if matches!(t.kw(), Some(Kw::True | Kw::False | Kw::None)) {
@@ -845,7 +926,7 @@ impl Parser<'_> {
         }
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
-            let args = self.sub_patterns()?;
+            let args = self.sub_patterns(false)?;
             return Ok(PatternKind::Variant { path, args: Some(args) });
         }
         if path.len() > 1 {
@@ -1065,8 +1146,12 @@ impl Parser<'_> {
         let next_here = !next.first && !next.is_eof();
         if t.is(Op::At) {
             let decorators = self.decorators()?;
+            if self.at_kw(Kw::Class) || self.at_kw(Kw::Struct) {
+                let is_struct = self.at_kw(Kw::Struct);
+                return Ok(StmtKind::Class(Rc::new(self.class(is_struct, start, decorators)?)));
+            }
             if !self.at_kw(Kw::Def) {
-                return self.expected("`def` after a decorator", "`def` (`fungsi`) setelah dekorator");
+                return self.expected("`def` or `class` after a decorator", "`def` (`fungsi`) atau `class` (`kelas`) setelah dekorator");
             }
             return Ok(StmtKind::Func(Rc::new(self.func(start, false, decorators, false)?)));
         }
@@ -1107,8 +1192,8 @@ impl Parser<'_> {
             Op::Eq => self.assign(e),
             Op::Colon => self.annotated(start, e),
             Op::ColonEq => {
-                self.error(self.span(), "WeaR has no `:=`", "WeaR tidak mengenal `:=`");
-                self.help("write `=`", "tulis `=`");
+                self.error(self.span(), "`:=` is meant for the middle of an expression", "`:=` hanya untuk di tengah ekspresi");
+                self.help("a statement assigns with `=`", "sebuah pernyataan memberi nilai dengan `=`");
                 self.check_target(&e, false)?;
                 self.bump();
                 let value = self.expr_list()?;
@@ -1209,9 +1294,12 @@ impl Parser<'_> {
             ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Attr { optional: false, .. } => return Ok(()),
             ExprKind::Tuple(items) | ExprKind::List(items) if !single => {
                 for i in items {
-                    self.check_target(i, false)?;
+                    match &i.kind {
+                        ExprKind::Star(e) => self.check_target(e, true)?,
+                        _ => self.check_target(i, false)?,
+                    }
                 }
-                return Ok(());
+                return self.one_star(items);
             }
             ExprKind::Tuple(_) | ExprKind::List(_) => ("several values at once", "beberapa nilai sekaligus"),
             ExprKind::Slice { .. } => ("a slice", "irisan"),

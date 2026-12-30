@@ -6,7 +6,7 @@ use wear_ir::Builtin;
 use wear_syntax::ast::{Block, DeclKind, Expr, ExprKind, Handler, Ident, Stmt, StmtKind};
 
 /// Where an assignment stores its value.
-enum Dest {
+pub(super) enum Dest {
     Place {
         place: TExpr,
         name: String,
@@ -121,7 +121,8 @@ impl<'a> Checker<'a> {
             if !closes[i] {
                 let id = FnId(self.d.fns.len() as u32);
                 let nested = Some(nested.clone());
-                self.d.fns.push(FnDecl { module, owner: FnOwner::None, def: f, is_static: false, is_std, nested });
+                let marks = Marks { cache: has_mark(f, "cache"), ..Marks::default() };
+                self.d.fns.push(FnDecl { module, owner: FnOwner::None, def: f, is_static: false, marks, is_std, nested });
                 self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
             }
         }
@@ -160,8 +161,8 @@ impl<'a> Checker<'a> {
             StmtKind::Assign { targets, value } => self.assign_stmt(targets, value, span),
             StmtKind::AugAssign { op, target, value } => self.aug_assign(*op, target, value, span),
             StmtKind::If { branches, orelse } => self.if_stmt(branches, orelse.as_ref(), span),
-            StmtKind::While { cond, body } => self.while_stmt(cond, body, span),
-            StmtKind::For { target, iter, body } => self.for_stmt(target, iter, body, span),
+            StmtKind::While { cond, body, orelse } => self.while_stmt(cond, body, orelse.as_ref(), span),
+            StmtKind::For { target, iter, body, orelse } => self.for_stmt(target, iter, body, orelse.as_ref(), span),
             StmtKind::Match { subject, arms } => self.match_stmt(subject, arms, span),
             StmtKind::Return(e) => self.return_stmt(e.as_ref(), span),
             StmtKind::Break | StmtKind::Continue => {
@@ -177,14 +178,18 @@ impl<'a> Checker<'a> {
                     );
                     return vec![];
                 };
-                if is_break {
-                    l.push(here);
+                if !is_break {
+                    return vec![st(TS::Continue, span)];
                 }
-                vec![st(if is_break { TS::Break } else { TS::Continue }, span)]
+                l.breaks.push(here);
+                let flag = l.flag.map(|v| st(TS::Assign(TExpr::new(TK::Var(v), BOOL, span), boolean(true, span)), span));
+                flag.into_iter().chain([st(TS::Break, span)]).collect()
             }
             StmtKind::Pass => vec![],
-            StmtKind::Raise(e) => self.raise_stmt(e.as_ref(), span),
-            StmtKind::Try { body, handlers, finally } => self.try_stmt(body, handlers, finally.as_ref(), span),
+            StmtKind::Raise(e, cause) => self.raise_stmt(e.as_ref(), cause.as_ref(), span),
+            StmtKind::Try { body, handlers, orelse, finally } => {
+                self.try_stmt(body, handlers, orelse.as_ref(), finally.as_ref(), span)
+            }
             StmtKind::Del(e) => self.del_stmt(e, span),
             StmtKind::Assert { cond, msg } => self.assert_stmt(cond, msg.as_ref(), span),
             StmtKind::Global(names) => self.global_stmt(names),
@@ -299,7 +304,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn dest_name(&mut self, name: &Name, span: Span) -> Dest {
+    pub(super) fn dest_name(&mut self, name: &Name, span: Span) -> Dest {
         let own = |place: TExpr| Dest::Place { place, name: name.to_string(), init: None };
         match self.resolve(name) {
             Res::Var(v) => {
@@ -551,7 +556,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Type an assigned value should have, as far as it is known.
-    fn dest_type(&self, d: &Dest) -> Option<Ty> {
+    pub(super) fn dest_type(&self, d: &Dest) -> Option<Ty> {
         match d {
             Dest::Place { place, .. } if self.t.open_var(place.ty).is_none() => Some(place.ty),
             _ => None,
@@ -564,7 +569,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Stores a checked value.
-    fn store(&mut self, d: Dest, value: TExpr, span: Span) -> TBlock {
+    pub(super) fn store(&mut self, d: Dest, value: TExpr, span: Span) -> TBlock {
         let value = self.require_value(value);
         if self.t.get(value.ty) == TyK::Never {
             if let Dest::Place { place, .. } = &d {
@@ -1059,17 +1064,40 @@ impl<'a> Checker<'a> {
         vec![st(TS::If(c.expr, yes, no), span)]
     }
 
-    fn while_stmt(&mut self, cond: &'a Expr, body: &'a Block, span: Span) -> TBlock {
+    fn while_stmt(&mut self, cond: &'a Expr, body: &'a Block, orelse: Option<&'a Block>, span: Span) -> TBlock {
         let mut w = scan::writes(body);
         scan::writes_expr(cond, &mut w);
         self.enter_loop(&w);
         let c = self.cond(cond);
         self.cx().flow = c.yes;
-        self.cx().loops.push(vec![]);
+        self.push_loop(orelse.is_some(), span);
         let body = self.block(body);
-        let breaks = self.cx().loops.pop().unwrap_or_default();
-        self.cx().flow = breaks.into_iter().fold(c.no, |a, b| a.join(b));
-        vec![st(TS::Loop { cond: c.expr, body, step: vec![] }, span)]
+        let l = self.cx().loops.pop().unwrap_or_default();
+        self.cx().flow = c.no;
+        self.end_loop(l, orelse, vec![st(TS::Loop { cond: c.expr, body, step: vec![] }, span)], span)
+    }
+
+    pub(super) fn push_loop(&mut self, has_else: bool, span: Span) {
+        let flag = has_else.then(|| self.new_var("left", BOOL, span, VarKind::Temp));
+        self.cx().loops.push(LoopCx { breaks: vec![], flag });
+    }
+
+    /// Joins the ways out of the loop in `out`. Its `else` runs unless `break` left it; the
+    /// current flow is the one of the normal end.
+    pub(super) fn end_loop(&mut self, l: LoopCx, orelse: Option<&'a Block>, mut out: TBlock, span: Span) -> TBlock {
+        if let Some(b) = orelse {
+            let body = self.block(b);
+            match l.flag.filter(|_| !l.breaks.is_empty()) {
+                Some(v) => {
+                    out.insert(0, st(TS::Let(v, Some(boolean(false, span))), span));
+                    out.push(st(TS::If(TExpr::new(TK::Var(v), BOOL, span), vec![], body), span));
+                }
+                None => out.extend(body),
+            }
+        }
+        let end = std::mem::take(self.flow());
+        self.cx().flow = l.breaks.into_iter().fold(end, |a, b| a.join(b));
+        out
     }
 
     fn return_stmt(&mut self, e: Option<&'a Expr>, span: Span) -> TBlock {
@@ -1220,7 +1248,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn raise_stmt(&mut self, e: Option<&'a Expr>, span: Span) -> TBlock {
+    fn raise_stmt(&mut self, e: Option<&'a Expr>, cause: Option<&'a Expr>, span: Span) -> TBlock {
         let Some(e) = e else {
             let Some(v) = self.cxr().caught.last().copied() else {
                 self.err(
@@ -1244,6 +1272,7 @@ impl<'a> Checker<'a> {
             }
             _ => self.value(e, None),
         };
+        let cause = cause.map_or_else(Vec::new, |c| self.cause(c, base));
         self.flow().dead = true;
         let ty = self.concrete(x.ty);
         let x = match self.t.get(ty) {
@@ -1256,7 +1285,13 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         if self.t.has_error(base) || (self.is_class(x.ty) && self.upcast_path(x.ty, base).is_some()) {
-            return vec![st(TS::Raise(x), span)];
+            if cause.is_empty() {
+                return vec![st(TS::Raise(x), span)];
+            }
+            let (mut out, x) = self.hoist(x, "e");
+            out.extend(cause);
+            out.push(st(TS::Raise(x), span));
+            return out;
         }
         let shown = self.show(ty);
         self.diag(
@@ -1273,11 +1308,39 @@ impl<'a> Checker<'a> {
         vec![]
     }
 
-    fn try_stmt(&mut self, body: &'a Block, handlers: &'a [Handler], finally: Option<&'a Block>, span: Span) -> TBlock {
+    /// `raise e from cause`: errors do not remember their cause, it is only evaluated.
+    fn cause(&mut self, c: &'a Expr, base: Ty) -> TBlock {
+        if self.static_entry(c).is_some_and(|en| en.ty.is_some()) {
+            return vec![];
+        }
+        let x = self.value(c, None);
+        let is_error = self.is_class(x.ty) && self.upcast_path(x.ty, base).is_some();
+        if !is_error && !matches!(self.kind(x.ty), TyK::NoneT | TyK::Error) && !self.t.has_error(base) {
+            let shown = self.show(x.ty);
+            self.err(
+                c.span,
+                format!("the cause of an error is another error or `none`, not `{shown}`"),
+                format!("penyebab galat adalah galat lain atau `none` (`kosong`), bukan `{shown}`"),
+            );
+            return vec![];
+        }
+        if x.is_simple() || matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), c.span)] }
+    }
+
+    fn try_stmt(
+        &mut self,
+        body: &'a Block,
+        handlers: &'a [Handler],
+        orelse: Option<&'a Block>,
+        finally: Option<&'a Block>,
+        span: Span,
+    ) -> TBlock {
         let before = self.cxr().flow.clone();
         let w = scan::writes(body);
-        let checked = self.block(body);
+        let mut checked = self.block(body);
         let mut after = std::mem::take(self.flow());
+        // `else` continues where the body ended.
+        let done = orelse.map(|_| std::mem::replace(&mut after, Flow { dead: true, ..Flow::default() }));
         // What holds when the body was left somewhere in the middle.
         self.cx().flow = before;
         self.enter_loop(&w);
@@ -1361,6 +1424,19 @@ impl<'a> Checker<'a> {
         } else {
             parts.into_iter().map(|(t, v, body)| TCatch { class: t[0], var: Some(v), body }).collect()
         };
+        let mut rest = vec![];
+        if let (Some(b), Some(done)) = (orelse, done) {
+            // Errors in `else` are not caught here: it stands behind the `try`.
+            self.cx().flow = done;
+            rest = self.block(b);
+            if !after.dead {
+                let ok = self.new_var("ok", BOOL, span, VarKind::Temp);
+                let ok = TExpr::new(TK::Var(ok), BOOL, span);
+                checked.push(st(TS::Assign(ok.clone(), boolean(true, span)), span));
+                rest = vec![st(TS::If(ok, rest, vec![]), span)];
+            }
+            after = after.join(std::mem::take(self.flow()));
+        }
         self.cx().flow = after;
         let finally = finally.map(|f| {
             let normal = std::mem::take(self.flow());
@@ -1368,6 +1444,11 @@ impl<'a> Checker<'a> {
             let mut w = scan::writes(body);
             for h in handlers {
                 let more = scan::writes(&h.body);
+                w.names.extend(more.names);
+                w.fields |= more.fields;
+            }
+            if let Some(b) = orelse {
+                let more = scan::writes(b);
                 w.names.extend(more.names);
                 w.fields |= more.fields;
             }
@@ -1394,10 +1475,24 @@ impl<'a> Checker<'a> {
             self.enter_loop(&scan::writes(f));
             b
         });
-        if catches.is_empty() && finally.is_none() {
-            return vec![st(TS::Block(checked), span)];
+        if rest.is_empty() {
+            if catches.is_empty() && finally.is_none() {
+                return vec![st(TS::Block(checked), span)];
+            }
+            return vec![st(TS::Try { body: checked, catches, finally }, span)];
         }
-        vec![st(TS::Try { body: checked, catches, finally }, span)]
+        let mut all = vec![];
+        if let TS::If(TExpr { kind: TK::Var(ok), .. }, ..) = rest[0].kind {
+            if self.cxr().vars[ok.ix()].kind == VarKind::Temp {
+                all.push(st(TS::Let(ok, Some(boolean(false, span))), span));
+            }
+        }
+        all.push(st(TS::Try { body: checked, catches, finally: None }, span));
+        all.extend(rest);
+        match finally {
+            Some(_) => vec![st(TS::Try { body: all, catches: vec![], finally }, span)],
+            None => all,
+        }
     }
 
     /// One `except` for everything that tests the classes itself; used when an `except` names

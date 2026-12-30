@@ -252,6 +252,12 @@ def zip(a, b):
     ys = list(b)
     return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
 
+# `zip(*rows)`: the length of the rows is not known to the compiler, so the columns are lists.
+def __columns(rows):
+    lists = [list(r) for r in rows]
+    n = min([len(r) for r in lists]) if len(lists) > 0 else 0
+    return [[r[i] for r in lists] for i in range(n)]
+
 def zip(a, b, c):
     xs = list(a)
     ys = list(b)

@@ -14,6 +14,7 @@ mod iter;
 mod lambdas;
 mod ops;
 mod patterns;
+mod spread;
 mod stmts;
 
 pub use infer::{Op, Why};
@@ -164,12 +165,21 @@ pub struct InitCx {
     pub struct_fields: Option<Vec<VarId>>,
 }
 
+/// A loop whose body is being checked.
+#[derive(Default)]
+pub struct LoopCx {
+    /// What holds at each `break`.
+    pub breaks: Vec<Flow>,
+    /// For loops with `else`: `break` sets it.
+    pub flag: Option<VarId>,
+}
+
 pub struct Ctx<'a> {
     pub inst: InstId,
     pub env: Env,
     pub vars: Vec<VarInfo<'a>>,
     pub flow: Flow,
-    pub loops: Vec<Vec<Flow>>,
+    pub loops: Vec<LoopCx>,
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,

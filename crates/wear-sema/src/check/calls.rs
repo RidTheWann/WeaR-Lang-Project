@@ -2,6 +2,7 @@
 //! functions the compiler handles itself.
 
 use super::exprs::*;
+use super::spread::{Piece, Shape};
 use super::*;
 use wear_ir::dump::BUILTINS as INTRINSICS;
 use wear_ir::{BinOp, Builtin, IntKind};
@@ -12,6 +13,12 @@ use wear_syntax::ast::{Expr, ExprKind, Ident, TypeExpr, TypeExprKind};
 pub enum Av<'a> {
     E(&'a Expr),
     T(TExpr),
+    /// `*xs`: a list whose length nobody knows yet. The flag: nothing else holds the list.
+    Rest(TExpr, bool),
+    /// The values for a parameter `*args` of the call at this place.
+    Pack(Vec<Piece<'a>>, Span),
+    /// The value if the test holds, else the default of the parameter.
+    Maybe(TExpr, TExpr),
 }
 
 #[derive(Clone)]
@@ -24,7 +31,8 @@ impl CallArg<'_> {
     fn span(&self) -> Span {
         match &self.value {
             Av::E(e) => e.span,
-            Av::T(e) => e.span,
+            Av::T(e) | Av::Rest(e, _) | Av::Maybe(_, e) => e.span,
+            Av::Pack(_, at) => *at,
         }
     }
 }
@@ -86,23 +94,76 @@ impl<'a> Checker<'a> {
                 return c.expr;
             }
         }
-        let args = args.iter().map(|a| CallArg { name: a.name.as_ref(), value: Av::E(&a.value) }).collect();
-        let r = self.call_args(e.span, callee, args, want);
+        let r = if args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
+            match self.star_args(args) {
+                Some((setup, args)) => {
+                    let r = self.call_args(e.span, callee, args, want);
+                    block(setup, r)
+                }
+                None => return TExpr::error(e.span),
+            }
+        } else {
+            let args = args.iter().map(|a| CallArg { name: a.name.as_ref(), value: Av::E(&a.value) }).collect();
+            self.call_args(e.span, callee, args, want)
+        };
         if self.t.get(r.ty) == TyK::Never {
             self.flow().dead = true;
         }
         r
     }
 
-    fn av(&mut self, v: &Av<'a>, want: Option<Ty>) -> TExpr {
+    pub(super) fn av(&mut self, v: &Av<'a>, want: Option<Ty>) -> TExpr {
         match v {
             Av::E(e) => self.expr(e, want),
-            Av::T(e) => e.clone(),
+            Av::T(e) | Av::Maybe(_, e) => e.clone(),
+            Av::Pack(items, at) => {
+                let want = want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }));
+                let x = self.pack(items.clone(), want, *at);
+                // `f()` with `def f(*args)`: any type will do for the elements.
+                if let TyK::List(t) = self.t.get(x.ty) {
+                    if self.t.open_var(t).is_some() && !self.t.open_lit(t) {
+                        self.t.unify(t, INT);
+                    }
+                }
+                x
+            }
+            Av::Rest(x, _) => {
+                self.diag(
+                    Diag::error(
+                        x.span,
+                        "this call needs a fixed number of values, but the length of the list is only known when the program runs",
+                        "pemanggilan ini memerlukan jumlah nilai yang tetap, tetapi panjang list baru diketahui saat program berjalan",
+                    )
+                    .help("pass the elements one by one: `f(xs[0], xs[1])`", "berikan elemennya satu per satu: `f(xs[0], xs[1])`"),
+                );
+                TExpr::error(x.span)
+            }
         }
     }
 
+    /// The value of an argument; where a list was too short for it, the default counts.
+    /// `ty` is the type of the parameter, fixed here if it was unknown.
+    fn or_default(&mut self, v: &Av<'a>, x: TExpr, ty: &mut Option<Ty>, why: &Why, default: impl FnOnce(&mut Self, Option<Ty>) -> TExpr) -> TExpr {
+        let Av::Maybe(test, _) = v else { return x };
+        let span = x.span;
+        let d = default(self, ty.or(Some(x.ty)));
+        let t = match *ty {
+            Some(t) => t,
+            None => match self.join_types(x.ty, d.ty) {
+                Some(t) => self.settle(t),
+                None => {
+                    self.no_common_type(x.ty, &d);
+                    return TExpr::error(span);
+                }
+            },
+        };
+        *ty = Some(t);
+        let (x, d) = (self.coerce(x, t, why), self.coerce(d, t, why));
+        TExpr::new(TK::Cond(test.clone().boxed(), x.boxed(), d.boxed()), t, span)
+    }
+
     /// Checks arguments of a call that failed, to report mistakes inside them too.
-    fn check_only(&mut self, args: &[CallArg<'a>]) {
+    pub(super) fn check_only(&mut self, args: &[CallArg<'a>]) {
         for a in args {
             if let Av::E(e) = a.value {
                 // A lambda without a known target would only produce a second error.
@@ -386,7 +447,24 @@ impl<'a> Checker<'a> {
         want: Option<Ty>,
         span: Span,
     ) -> TExpr {
-        let f = self.pick(fs, Some(args.len()));
+        let mut args = args;
+        if Self::arg_count(&args).is_none() && owner.is_none() && self.d.func(fs[0]).is_std {
+            match &**self.d.func(fs[0]).name() {
+                "zip" => return self.zip_star(args, span),
+                // `max(*xs)` is `max(xs)`.
+                "min" | "max" => {
+                    let (plain, named): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_none());
+                    let xs = self.pack(Self::arg_pieces(plain), None, span);
+                    if matches!(xs.kind, TK::Error) {
+                        return xs;
+                    }
+                    args = vec![CallArg { name: None, value: Av::T(xs) }];
+                    args.extend(named);
+                }
+                _ => {}
+            }
+        }
+        let f = self.pick_for(fs, &args);
         let decl = self.d.func(f);
         // `max(a, b, c)` is `max(max(a, b), c)`.
         if decl.is_std && owner.is_none() && matches!(&**decl.name(), "min" | "max") {
@@ -421,31 +499,68 @@ impl<'a> Checker<'a> {
     }
 
     fn signature_of(&self, name: &str, params: &[ast::Param], ret: Option<&TypeExpr>) -> String {
-        let ps: Vec<String> = params
-            .iter()
-            .map(|p| {
-                let mut s = p.name.name.to_string();
-                if let Some(t) = &p.ty {
-                    s.push_str(&format!(": {}", show_te(t)));
-                }
-                if p.default.is_some() {
-                    s.push_str(" = ...");
-                }
-                s
-            })
-            .collect();
+        let mut ps: Vec<String> = vec![];
+        let mut star = false;
+        for p in params {
+            let mut s = p.name.name.to_string();
+            let mut ty = p.ty.as_ref();
+            if p.star {
+                s.insert(0, '*');
+                // `*args: int` is kept as `list[int]`.
+                ty = match ty.map(|t| &t.kind) {
+                    Some(TypeExprKind::Name { args, .. }) => args.first(),
+                    _ => None,
+                };
+            } else if p.named && !star {
+                ps.push("*".into());
+            }
+            star |= p.star || p.named;
+            if let Some(t) = ty {
+                s.push_str(&format!(": {}", show_te(t)));
+            }
+            if p.default.is_some() {
+                s.push_str(" = ...");
+            }
+            ps.push(s);
+        }
         match ret {
             Some(r) => format!("{name}({}) -> {}", ps.join(", "), show_te(r)),
             None => format!("{name}({})", ps.join(", ")),
         }
     }
 
-    /// Finds the argument for every parameter (`None`: use the default).
+    /// Finds the argument for every parameter (`None`: use the default). Statements that must run
+    /// first are added to `setup`. `defaults`: a list passed with `*` may leave parameters empty.
+    #[allow(clippy::too_many_arguments)]
     fn match_args(
         &mut self,
         name: &str,
-        params: &[(Name, bool)],
+        params: &[Shape<'a>],
+        args: &mut Vec<CallArg<'a>>,
+        setup: &mut TBlock,
+        defaults: bool,
+        span: Span,
+        sig: &str,
+        def: Option<Span>,
+    ) -> Option<Vec<Option<usize>>> {
+        let given = args.len();
+        let (ss, all) = self.spread(name, params, std::mem::take(args), defaults, span)?;
+        *args = all;
+        setup.extend(ss);
+        let slots = self.assign_args(name, params, args, given, span, sig, def);
+        if slots.is_none() {
+            self.check_only(args);
+        }
+        slots
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assign_args(
+        &mut self,
+        name: &str,
+        params: &[Shape<'a>],
         args: &[CallArg<'a>],
+        given: usize,
         span: Span,
         sig: &str,
         def: Option<Span>,
@@ -459,9 +574,10 @@ impl<'a> Checker<'a> {
             }
         };
         let plain = args.iter().filter(|a| a.name.is_none()).count();
-        if plain > params.len() {
-            let need = params.iter().filter(|p| !p.1).count();
-            let n = params.len();
+        let fixed = params.iter().take_while(|p| !p.star && !p.named);
+        let n = fixed.clone().count();
+        if plain > n {
+            let need = fixed.filter(|p| !p.optional).count();
             let (en, id) = match (need == n, n) {
                 (true, 0) => ("no arguments".to_string(), "tidak menerima argumen".to_string()),
                 (true, 1) => ("1 argument".to_string(), "menerima 1 argumen".to_string()),
@@ -471,8 +587,8 @@ impl<'a> Checker<'a> {
             let at = args.iter().filter(|a| a.name.is_none()).nth(n).map_or(span, |a| a.span());
             self.diag(finish(Diag::error(
                 at,
-                format!("`{name}` takes {en}, found {}", args.len()),
-                format!("`{name}` {id}, ditemukan {}", args.len()),
+                format!("`{name}` takes {en}, found {given}"),
+                format!("`{name}` {id}, ditemukan {given}"),
             )));
             return None;
         }
@@ -484,7 +600,7 @@ impl<'a> Checker<'a> {
                 next += 1;
                 continue;
             };
-            match params.iter().position(|p| p.0 == n.name) {
+            match params.iter().position(|p| p.name == n.name) {
                 Some(p) if slots[p].is_none() => slots[p] = Some(i),
                 Some(_) => {
                     ok = false;
@@ -502,7 +618,7 @@ impl<'a> Checker<'a> {
                         format!("`{name}` tidak punya parameter `{}`", n.name),
                     );
                     d = finish(d);
-                    if let Some(b) = scan::best_match(&n.name, params.iter().map(|p| &*p.0)) {
+                    if let Some(b) = scan::best_match(&n.name, params.iter().map(|p| &*p.name)) {
                         d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                     }
                     self.diag(d);
@@ -513,7 +629,7 @@ impl<'a> Checker<'a> {
             return None;
         }
         let missing: Vec<String> =
-            params.iter().zip(&slots).filter(|(p, s)| s.is_none() && !p.1).map(|(p, _)| format!("`{}`", p.0)).collect();
+            params.iter().zip(&slots).filter(|(p, s)| s.is_none() && !p.optional).map(|(p, _)| format!("`{}`", p.name)).collect();
         if !missing.is_empty() {
             let list = missing.join(", ");
             let (en, id) = if missing.len() == 1 {
@@ -573,7 +689,7 @@ impl<'a> Checker<'a> {
         f: FnId,
         owner: Option<Ty>,
         targs: &[Ty],
-        args: Vec<CallArg<'a>>,
+        mut args: Vec<CallArg<'a>>,
         want: Option<Ty>,
         span: Span,
     ) -> Option<Bound> {
@@ -609,12 +725,10 @@ impl<'a> Checker<'a> {
         }
         let mut full = nested;
         full.extend(env.iter().cloned());
-        let shape: Vec<(Name, bool)> = params.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
         let sig = self.signature(f);
-        let Some(slots) = self.match_args(&name, &shape, &args, span, &sig, (!is_std).then_some(def.name.span)) else {
-            self.check_only(&args);
-            return None;
-        };
+        let mut first = vec![];
+        let at = (!is_std).then_some(def.name.span);
+        let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at)?;
         let mut types: Vec<Option<Ty>> = vec![];
         for (i, p) in params.iter().enumerate() {
             types.push(match (&p.ty, owner) {
@@ -632,8 +746,15 @@ impl<'a> Checker<'a> {
         for (i, a) in args.iter().enumerate() {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
             let x = self.av(&a.value, types[p]);
+            let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
+            let x = match &params[p].default {
+                Some(d) => {
+                    self.or_default(&a.value, x, &mut types[p], &why, |s, w| s.in_module(module, full.clone(), |s| s.expr(d, w)))
+                }
+                None => x,
+            };
             let x = match types[p] {
-                Some(t) => self.coerce(x, t, &Why::Arg { func: name.clone(), param: params[p].name.name.clone() }),
+                Some(t) => self.coerce(x, t, &why),
                 None => {
                     let x = self.require_value(x);
                     if self.t.get(x.ty) == TyK::Never {
@@ -666,8 +787,9 @@ impl<'a> Checker<'a> {
             return None;
         }
         let (setup, args) = self.arrange(order, params.len());
+        first.extend(setup);
         let params = types.into_iter().flatten().collect();
-        Some(Bound { env, params, args, setup })
+        Some(Bound { env, params, args, setup: first })
     }
 
     /// Calls `f`, a function or (with a receiver) a method.
@@ -760,7 +882,7 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------ function values
 
     /// Calls a function value.
-    pub fn call_value(&mut self, f: TExpr, name: &str, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    pub fn call_value(&mut self, f: TExpr, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let ty = self.concrete(f.ty);
         let (ps, r) = match self.t.get(ty) {
             TyK::Error => {
@@ -806,6 +928,12 @@ impl<'a> Checker<'a> {
             self.check_only(&args);
             return TExpr::error(span);
         }
+        let mut setup = vec![];
+        if Self::arg_count(&args).is_none() {
+            let shape: Vec<Shape> = (1..=ps.len()).map(|i| Shape::plain(i.to_string().into(), false)).collect();
+            let Some((ss, all)) = self.spread(name, &shape, args, false, span) else { return TExpr::error(span) };
+            (setup, args) = (ss, all);
+        }
         if ps.len() != args.len() {
             let shown = self.show(ty);
             self.err(
@@ -828,16 +956,16 @@ impl<'a> Checker<'a> {
             TK::Func(i) => TK::Call(i, out),
             _ => TK::CallClosure(f.boxed(), out),
         };
-        TExpr::new(kind, r, span)
+        block(setup, TExpr::new(kind, r, span))
     }
 
     /// Calls a closure that is a local function: names and defaults of its parameters count.
-    fn call_local(&mut self, f: TExpr, def: &'a ast::FuncDef, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    fn call_local(&mut self, f: TExpr, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let name = def.name.name.to_string();
-        let shape: Vec<(Name, bool)> = def.params.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
         let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
-        let Some(slots) = self.match_args(&name, &shape, &args, span, &sig, Some(def.name.span)) else {
-            self.check_only(&args);
+        let mut first = vec![];
+        let shape = Shape::of(&def.params);
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
         let TyK::Func(ps, r) = self.t.get(f.ty) else { return TExpr::error(span) };
@@ -847,6 +975,10 @@ impl<'a> Checker<'a> {
             let x = self.av(&a.value, Some(ps[p]));
             let x = self.require_value(x);
             let why = Why::Arg { func: name.clone(), param: def.params[p].name.name.clone() };
+            let x = match &def.params[p].default {
+                Some(d) => self.or_default(&a.value, x, &mut Some(ps[p]), &why, |s, w| s.expr(d, w)),
+                None => x,
+            };
             order.push((p, self.coerce(x, ps[p], &why)));
         }
         for (p, param) in def.params.iter().enumerate() {
@@ -856,9 +988,10 @@ impl<'a> Checker<'a> {
             }
         }
         let (setup, out) = self.arrange(order, ps.len());
+        first.extend(setup);
         self.after_call();
         let r = if self.t.open_var(r).is_some() { self.concrete(r) } else { r };
-        block(setup, TExpr::new(TK::CallClosure(f.boxed(), out), r, span))
+        block(first, TExpr::new(TK::CallClosure(f.boxed(), out), r, span))
     }
 
     // -------------------------------------------------------------- methods
@@ -869,7 +1002,7 @@ impl<'a> Checker<'a> {
             self.check_only(&args);
             return TExpr::error(span);
         }
-        if let Some((f, owner)) = self.find_method(ty, name, Some(args.len())) {
+        if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 self.check_only(&args);
                 let shown = self.show(ty);
@@ -919,7 +1052,7 @@ impl<'a> Checker<'a> {
             "__eq__" | "__lt__" => {
                 let b = match &args[0].value {
                     Av::E(e) => self.value(e, Some(o.ty)),
-                    Av::T(x) => x.clone(),
+                    v => self.av(v, None),
                 };
                 let op = if name == "__eq__" { ast::CmpOp::Eq } else { ast::CmpOp::Lt };
                 return Some(self.cmp_typed(op, o.clone(), b, span));
@@ -987,7 +1120,7 @@ impl<'a> Checker<'a> {
             return self.construct_variant(ty, v, args, span);
         }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {
-            let f = self.pick(fs, Some(args.len()));
+            let f = self.pick_for(fs, &args);
             let decl = self.d.func(f);
             let type_name = self.d.ty(d).name.clone();
             if decl.is_static {
@@ -1016,7 +1149,7 @@ impl<'a> Checker<'a> {
         }
         if let Some((f, owner)) = {
             let ty = self.open_type(d, None);
-            self.find_method(ty, &name.name, Some(args.len())).filter(|(f, _)| self.d.func(*f).is_static)
+            self.method_for(ty, &name.name, &args).filter(|(f, _)| self.d.func(*f).is_static)
         } {
             return self.call_fn(f, Some(owner), None, &[], args, want, span);
         }
@@ -1066,7 +1199,7 @@ impl<'a> Checker<'a> {
             if self.cxr().init.is_some() {
                 self.self_escapes(span);
             }
-            let Some((f, owner)) = self.find_method(base, &name.name, Some(args.len())) else {
+            let Some((f, owner)) = self.method_for(base, &name.name, &args) else {
                 self.check_only(&args);
                 let shown = self.show(base);
                 self.err(
@@ -1089,7 +1222,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         let count = self.fields(base).len() as u32;
-        match self.find_method(base, "__init__", Some(args.len())) {
+        match self.method_for(base, "__init__", &args) {
             Some((f, owner)) => {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return TExpr::error(span) };
                 let mut params = b.params;
@@ -1131,7 +1264,7 @@ impl<'a> Checker<'a> {
     // --------------------------------------------------------- constructors
 
     /// Values for all fields of a type without `__init__`, in field order.
-    fn field_args(&mut self, ty: Ty, args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
+    fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
         let fields = self.fields(ty);
         let name = match self.t.get(ty) {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
@@ -1141,7 +1274,7 @@ impl<'a> Checker<'a> {
         let mut shown = vec![];
         for (i, (n, t)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
-            shape.push((n.clone(), default));
+            shape.push(Shape::plain(n.clone(), default));
             shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
         }
         let sig = format!("{name}({})", shown.join(", "));
@@ -1149,10 +1282,8 @@ impl<'a> Checker<'a> {
             TyK::Nom(d, _) if !self.is_std_mod(self.d.ty(d).module) => Some(self.d.ty(d).span),
             _ => None,
         };
-        let Some(slots) = self.match_args(&name, &shape, &args, span, &sig, def) else {
-            self.check_only(&args);
-            return None;
-        };
+        let mut first = vec![];
+        let slots = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, def)?;
         let mut order = vec![];
         let mut failed = false;
         for (i, a) in args.iter().enumerate() {
@@ -1160,7 +1291,11 @@ impl<'a> Checker<'a> {
             let t = fields[p].1;
             let x = self.av(&a.value, Some(t));
             let x = self.require_value(x);
-            let x = self.coerce(x, t, &Why::Arg { func: name.clone(), param: fields[p].0.clone() });
+            let why = Why::Arg { func: name.clone(), param: fields[p].0.clone() };
+            let x = self.or_default(&a.value, x, &mut Some(t), &why, |s, _| {
+                s.field_default(ty, p as u32).unwrap_or_else(|| TExpr::error(span))
+            });
+            let x = self.coerce(x, t, &why);
             self.share_literals(t);
             failed |= matches!(x.kind, TK::Error);
             order.push((p, x));
@@ -1175,7 +1310,9 @@ impl<'a> Checker<'a> {
         if failed {
             return None;
         }
-        Some(self.arrange(order, fields.len()))
+        let (setup, values) = self.arrange(order, fields.len());
+        first.extend(setup);
+        Some((first, values))
     }
 
     fn construct(&mut self, ty: Ty, args: Vec<CallArg<'a>>, _want: Option<Ty>, span: Span, at: Span) -> TExpr {
@@ -1194,7 +1331,7 @@ impl<'a> Checker<'a> {
         }
         // Even if the arguments are wrong the type is known.
         let failed = TExpr { ty, ..TExpr::error(span) };
-        match self.find_method(ty, "__init__", Some(args.len())) {
+        match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return failed };
                 let mut params = b.params;
@@ -1234,15 +1371,15 @@ impl<'a> Checker<'a> {
         self.construct(ty, vec![], None, span, span)
     }
 
-    fn construct_variant(&mut self, ty: Ty, v: usize, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    fn construct_variant(&mut self, ty: Ty, v: usize, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
         let decl = &self.d.ty(d).variants[v];
         let name = decl.name.name.to_string();
-        let shape: Vec<(Name, bool)> = decl
+        let shape: Vec<Shape> = decl
             .fields
             .iter()
             .enumerate()
-            .map(|(i, f)| (f.0.as_ref().map_or_else(|| (i + 1).to_string().into(), |n| n.name.clone()), false))
+            .map(|(i, f)| Shape::plain(f.0.as_ref().map_or_else(|| (i + 1).to_string().into(), |n| n.name.clone()), false))
             .collect();
         let shown: Vec<String> = decl
             .fields
@@ -1254,8 +1391,8 @@ impl<'a> Checker<'a> {
             .collect();
         let sig = format!("{name}({})", shown.join(", "));
         let def = decl.name.span;
-        let Some(slots) = self.match_args(&name, &shape, &args, span, &sig, Some(def)) else {
-            self.check_only(&args);
+        let mut first = vec![];
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, &sig, Some(def)) else {
             return TExpr { ty, ..TExpr::error(span) };
         };
         let types = self.variant_fields(ty, v);
@@ -1264,15 +1401,16 @@ impl<'a> Checker<'a> {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
             let x = self.av(&a.value, Some(types[p]));
             let x = self.require_value(x);
-            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name.clone(), param: shape[p].0.clone() })));
+            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name.clone(), param: shape[p].name.clone() })));
         }
         let (setup, values) = self.arrange(order, types.len());
-        block(setup, TExpr::new(TK::EnumLit(v as u32, values), ty, span))
+        first.extend(setup);
+        block(first, TExpr::new(TK::EnumLit(v as u32, values), ty, span))
     }
 
     // ------------------------------------------------------ foreign functions
 
-    fn call_extern(&mut self, x: ExtId, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    fn call_extern(&mut self, x: ExtId, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let (def, module): (&'a ast::ExternDef, _) = (self.d.externs[x.ix()].def, self.d.externs[x.ix()].module);
         let name = def.name.name.to_string();
         let native = def.c.is_some();
@@ -1299,10 +1437,10 @@ impl<'a> Checker<'a> {
             }
             self.diag(d);
         }
-        let shape: Vec<(Name, bool)> = def.params.iter().map(|p| (p.name.name.clone(), p.default.is_some())).collect();
+        let shape = Shape::of(&def.params);
         let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
-        let Some(slots) = self.match_args(&name, &shape, &args, span, &sig, Some(def.name.span)) else {
-            self.check_only(&args);
+        let mut first = vec![];
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, &sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
         let mut types = vec![];
@@ -1318,7 +1456,7 @@ impl<'a> Checker<'a> {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
             let x = self.av(&a.value, Some(types[p]));
             let x = self.require_value(x);
-            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name.clone(), param: shape[p].0.clone() })));
+            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name.clone(), param: shape[p].name.clone() })));
         }
         for (p, param) in def.params.iter().enumerate() {
             if let (None, Some(default)) = (slots[p], &param.default) {
@@ -1332,15 +1470,16 @@ impl<'a> Checker<'a> {
             None => UNIT,
         };
         let (setup, values) = self.arrange(order, types.len());
+        first.extend(setup);
         if values.iter().any(|v| self.may_run_code(v.ty, 0)) {
             self.after_call();
         }
-        block(setup, TExpr::new(TK::CallExtern(x, values), ret, span))
+        block(first, TExpr::new(TK::CallExtern(x, values), ret, span))
     }
 
     // ------------------------------------------------------------- builtins
 
-    fn call_builtin(&mut self, b: Bi, name: &str, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+    fn call_builtin(&mut self, b: Bi, name: &str, mut args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         if matches!(b, Bi::Print | Bi::Eprint) {
             return self.print(name, args, b == Bi::Eprint, span);
         }
@@ -1391,11 +1530,15 @@ impl<'a> Checker<'a> {
                 return z;
             }
         }
-        let shape: Vec<(Name, bool)> = params.iter().map(|p| (p.0.into(), p.1)).collect();
-        let Some(slots) = self.match_args(name, &shape, &args, span, &sig, None) else {
-            self.check_only(&args);
+        let shape: Vec<Shape> = params.iter().map(|p| Shape::plain(p.0.into(), p.1)).collect();
+        let mut first = vec![];
+        let Some(slots) = self.match_args(name, &shape, &mut args, &mut first, false, span, &sig, None) else {
             return TExpr::error(span);
         };
+        if !first.is_empty() {
+            let r = self.call_builtin(b, name, args, want, span);
+            return block(first, r);
+        }
         let arg = slots.first().copied().flatten().map(|i| args[i].value.clone());
         match b {
             Bi::Args => {
@@ -1530,8 +1673,10 @@ impl<'a> Checker<'a> {
         let mut parts = vec![];
         let mut setup = vec![];
         let mut run = false;
+        let star = Self::arg_count(&args).is_none();
         for a in &args {
             match a.name {
+                None if star => {}
                 None => {
                     let x = self.av(&a.value, None);
                     let x = self.require_value(x);
@@ -1563,6 +1708,14 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+        }
+        if star {
+            let plain = args.into_iter().filter(|a| a.name.is_none()).collect();
+            let (ss, s) = self.hoist(sep, "sep");
+            setup.extend(ss);
+            sep = str_lit("", span);
+            parts.push(self.print_star(plain, s, span));
+            run = true;
         }
         if run {
             self.after_call();
@@ -1614,7 +1767,7 @@ impl<'a> Checker<'a> {
         if name == "__cast" && args.len() == 2 {
             let ty = match args[1].value {
                 Av::E(e) => self.expr_type(e),
-                Av::T(_) => None,
+                _ => None,
             };
             let x = self.av(&args[0].value, None);
             let from = self.concrete(x.ty);

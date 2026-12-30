@@ -3,8 +3,37 @@
 use super::*;
 
 impl Parser<'_> {
-    /// `T`, `T?`, `list[T]`, `(A, B)`, `fn(A) -> B`, `weak C`
+    /// `T`, `T?`, `list[T]`, `(A, B)`, `fn(A) -> B`, `weak C`, `T | None`, `"T"`
     pub(super) fn ty(&mut self) -> P<TypeExpr> {
+        let start = self.pos;
+        let first = self.ty_postfix()?;
+        if !self.here(Op::Pipe) {
+            return Ok(first);
+        }
+        let mut parts = vec![first];
+        while self.eat(Op::Pipe) {
+            parts.push(self.ty_postfix()?);
+        }
+        let span = self.span_from(start);
+        let is_none = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "none");
+        let count = parts.len();
+        parts.retain(|t| !is_none(t));
+        if parts.len() != 1 {
+            self.error(span, "union types do not exist", "tipe gabungan tidak ada");
+            self.help(
+                "define an enum with one variant per type: `enum Value: Number(int), Text(str)`; only `T | None` is possible, it means `T?`",
+                "buat enum dengan satu varian per tipe: `enum Nilai: Angka(int), Teks(str)`; hanya `T | None` yang bisa, artinya `T?`",
+            );
+            return Err(Reported);
+        }
+        let one = parts.remove(0);
+        if count == 1 || matches!(one.kind, TypeExprKind::Optional(_)) {
+            return Ok(one);
+        }
+        Ok(TypeExpr { kind: TypeExprKind::Optional(Box::new(one)), span })
+    }
+
+    fn ty_postfix(&mut self) -> P<TypeExpr> {
         self.enter()?;
         let start = self.pos;
         let mut t = self.ty_base()?;
@@ -16,10 +45,6 @@ impl Parser<'_> {
                 if !matches!(t.kind, TypeExprKind::Optional(_)) {
                     t = TypeExpr { kind: TypeExprKind::Optional(Box::new(t)), span: self.span_from(start) };
                 }
-            } else if self.here(Op::Pipe) {
-                self.error(self.span(), "union types do not exist", "tipe gabungan tidak ada");
-                self.help("write `T?` for a value that may be none, or define an `enum`", "tulis `T?` untuk nilai yang boleh kosong, atau buat `enum`");
-                return Err(Reported);
             } else if self.here(Op::Lt) {
                 let name = self.word_text(self.pos - 1);
                 self.error(self.span(), "type arguments are written in `[ ]`", "argumen tipe ditulis di dalam `[ ]`");
@@ -57,6 +82,9 @@ impl Parser<'_> {
         }
         if self.broke() {
             return self.expected("a type", "tipe");
+        }
+        if matches!(self.tok().kind, Tok::Str(_)) {
+            return self.quoted_ty();
         }
         let next = self.ahead(1);
         match self.tok().kw() {
@@ -107,6 +135,27 @@ impl Parser<'_> {
             args = self.ty_list("`,` or ", "`,` atau ")?;
         }
         Ok(TypeExpr { kind: TypeExprKind::Name { path, args }, span: self.span_from(start) })
+    }
+
+    /// `"Node"`: Python quotes names that are defined later. The quotes change nothing here.
+    fn quoted_ty(&mut self) -> P<TypeExpr> {
+        let span = self.span();
+        let text = self.word_text(self.pos);
+        let quotes = if text.len() >= 6 && (text.starts_with("\"\"\"") || text.starts_with("'''")) { 3 } else { 1 };
+        let (lo, hi) = (span.lo as usize + quotes, (span.hi as usize).saturating_sub(quotes));
+        if !text.starts_with(['"', '\'']) || lo >= hi || text.contains('\\') {
+            return self.fail(span, "expected a type inside the quotes", "seharusnya ada tipe di dalam tanda kutip");
+        }
+        let lexed = lexer::lex_range(self.src, self.file, self.words, lo, hi);
+        self.diags.extend(lexed.diags);
+        self.bump();
+        self.enter()?;
+        let r = self.with_tokens(lexed.tokens, |p| {
+            let t = p.ty()?;
+            if p.tok().is_eof() { Ok(t) } else { p.expected("the end of the type", "akhir tipe") }
+        });
+        self.leave();
+        r
     }
 
     /// Types separated by commas in any kind of bracket.
