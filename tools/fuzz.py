@@ -369,6 +369,7 @@ class P:
     def bump(self, k): self.a = clampi(self.a + k); self.b += "."
 class Node:
     def __init__(self, v, items, next): self.v, self.items, self.next = v, items, next
+    def __repr__(self): return "<Node>"
 '''
 
 def text_of(prog, main):
