@@ -142,18 +142,23 @@ impl<'a> Lower<'a> {
     }
 
     pub(super) fn str_append(&mut self, place: &'a Expr, value: &'a Expr) {
-        let private = effects::is_private(self.t(), self.f, place);
-        let fl = self.flags(value);
-        if fl & if private { WL } else { W } != 0 {
-            return self.append_after_effects(place, value);
-        }
         let mut parts = vec![];
         flatten(value, &mut parts);
-        self.append_parts(place, &parts);
+        self.append(place, &parts);
+    }
+
+    pub(super) fn append(&mut self, place: &'a Expr, parts: &[&'a Expr]) {
+        let private = effects::is_private(self.t(), self.f, place);
+        let fl = parts.iter().fold(0, |f, p| f | self.flags(p));
+        if fl & if private { WL } else { W } != 0 {
+            self.append_after_effects(place, parts, fl);
+        } else {
+            self.append_parts(place, parts);
+        }
     }
 
     /// `place += parts`, where computing the parts does not modify the place.
-    pub(super) fn append_parts(&mut self, place: &'a Expr, parts: &[&'a Expr]) {
+    fn append_parts(&mut self, place: &'a Expr, parts: &[&'a Expr]) {
         let mut items = vec![];
         let shape = self.shape(place, &mut items);
         let subs = self.seq(&items, After { flags: parts.iter().fold(0, |f, p| f | self.flags(p)), ..After::default() });
@@ -178,7 +183,14 @@ impl<'a> Lower<'a> {
             self.line(format!("wr_str **{p} = {};", address(&target)));
             target = format!("*{p}");
         }
-        for piece in &pieces {
+        self.append_pieces(&target, &pieces, &vals);
+        for v in vals.iter().chain(&subs) {
+            self.release_holds(&v.holds);
+        }
+    }
+
+    fn append_pieces(&mut self, target: &str, pieces: &[Piece], vals: &[Val]) {
+        for piece in pieces {
             let code = match piece {
                 Piece::Text(s) => {
                     format!("wr_str_plus_part({target}, {}, {}, {})", c_string(s), s.len(), s.chars().count())
@@ -193,17 +205,17 @@ impl<'a> Lower<'a> {
             };
             self.line(format!("{target} = {code};"));
         }
-        for v in vals.iter().chain(&subs) {
-            self.release_holds(&v.holds);
-        }
     }
 
-    /// The value may change the place, but the text in front is the one from before.
-    fn append_after_effects(&mut self, place: &'a Expr, value: &'a Expr) {
+    /// The parts may change the place, but the text in front is the one from before.
+    fn append_after_effects(&mut self, place: &'a Expr, parts: &[&'a Expr], flags: u8) {
         let mut items = vec![];
         let shape = self.shape(place, &mut items);
-        let sum = self.u.fx.expr_sum(self.f, value);
-        let subs = self.seq(&items, After { sum: Some(&sum), flags: self.flags(value), local: None });
+        let mut sum = Sum::default();
+        for p in parts {
+            sum.union(&self.u.fx.expr_sum(self.f, p));
+        }
+        let subs = self.seq(&items, After { sum: Some(&sum), flags, local: None });
         let pins = self.pins.len();
         for v in &subs {
             self.pins.extend(&v.uses);
@@ -211,15 +223,21 @@ impl<'a> Lower<'a> {
         let target = self.lvalue(&shape, &subs);
         let old = self.temp(TypeTable::STR, &format!("wr_str_retain({target})"));
         let uid = self.push_live(&old, TypeTable::STR);
-        let v = self.expr(value);
-        let v = self.read(v);
-        let v = if v.flags & (P | W) != 0 { self.spill(v) } else { v };
+        // The place lets go of its text before the parts are appended, so they need references of their own.
+        let mut kills = Sum::default();
+        kills.kills.insert(TypeTable::STR.0 as usize);
+        let local = effects::root_local(place);
+        self.pins.extend(local);
+        let (pieces, vals) = self.pieces(parts, Mode::Read, After { sum: Some(&kills), flags: 0, local });
+        let vals: Vec<Val> = vals.into_iter().map(|v| if v.flags & (P | W) != 0 { self.spill(v) } else { v }).collect();
         self.pins.truncate(pins);
         let target = self.lvalue(&shape, &subs);
         self.forget(uid);
-        self.line(format!("wr_str_append_to({}, {old}, {});", address(&target), v.code));
-        self.release_holds(&v.holds);
-        for v in &subs {
+        let p = format!("t{}", self.number());
+        self.line(format!("wr_str **{p} = {};", address(&target)));
+        self.line(format!("wr_str_restore({p}, {old});"));
+        self.append_pieces(&format!("*{p}"), &pieces, &vals);
+        for v in vals.iter().chain(&subs) {
             self.release_holds(&v.holds);
         }
     }

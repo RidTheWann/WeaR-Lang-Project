@@ -320,6 +320,9 @@ impl<'p> Effects<'p> {
                     return;
                 }
                 self.kill(sum, place.ty);
+                if let (true, ExprKind::Field(whole, _) | ExprKind::TupleField(whole, _)) = (self.t.is_rc(place.ty), &place.kind) {
+                    sum.kills.union(&self.t.holders[whole.ty.0 as usize]);
+                }
                 if let ExprKind::DictIndex(d, _) = &place.kind {
                     if matches!(s.kind, StmtKind::Assign(..)) {
                         sum.moves.insert(d.ty.0 as usize);

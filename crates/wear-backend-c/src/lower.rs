@@ -1897,7 +1897,7 @@ impl<'a> Lower<'a> {
             if let ExprKind::Builtin(Builtin::StrConcat, args) = &value.kind {
                 if args.len() > 1 && same_simple_place(place, &args[0]) {
                     let parts: Vec<&'a Expr> = args[1..].iter().collect();
-                    return self.append_parts(place, &parts);
+                    return self.append(place, &parts);
                 }
             }
         }
