@@ -590,7 +590,7 @@ impl<'a> Checker<'a> {
             TK::Global(g) => Some(Path { root: Root::Glob(*g), fields: vec![] }),
             TK::Field(o, i) => {
                 let mut p = self.path_of(o)?;
-                p.fields.push(*i);
+                p.fields.push(if self.is_fixed(o.ty, *i) { FIXED + *i } else { *i });
                 Some(p)
             }
             TK::TupleField(o, i) => {
@@ -615,6 +615,17 @@ impl<'a> Checker<'a> {
             TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::WeakRead(a) => self.path_of(a),
             _ => None,
         }
+    }
+
+    /// The field has the value that `__init__` gave it as long as the object exists.
+    fn is_fixed(&self, of: Ty, field: u32) -> bool {
+        let TyK::Nom(d, _) = self.t.kind_ref(of) else { return false };
+        let Some((name, ty)) = self.noms[d.0 as usize].first().and_then(|n| n.fields.get(field as usize)) else { return false };
+        // A weak reference ends by itself.
+        !matches!(self.t.kind_ref(*ty), TyK::Weak(_))
+            && self.cxr().init.is_none()
+            && !self.changed_fields.contains(name)
+            && !self.changed_fields.contains("__init__")
     }
 
     pub fn set_narrow(&mut self, p: Path, ty: Ty) {

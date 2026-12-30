@@ -56,6 +56,8 @@ pub struct VarInfo<'a> {
     pub owner: Option<LamId>,
     /// The variable holds the closure of this local function.
     pub def: Option<&'a ast::FuncDef>,
+    /// Local functions defined after this one that it may call.
+    pub friends: Vec<VarId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,13 +106,14 @@ pub enum Root {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Path {
     pub root: Root,
-    /// Numbers of fields; `ITEM` + n is an element, with the index `Checker::items[n]`, and
-    /// `PART` + n a part of a tuple.
+    /// Numbers of fields; `ITEM` + n is an element, with the index `Checker::items[n]`, `PART` + n
+    /// a part of a tuple, and `FIXED` + n a field that nothing changes after `__init__`.
     pub fields: Vec<u32>,
 }
 
 const ITEM: u32 = 1 << 31;
 const PART: u32 = 1 << 30;
+const FIXED: u32 = 1 << 29;
 
 impl Path {
     pub fn has_item(&self) -> bool {
@@ -119,7 +122,7 @@ impl Path {
 
     /// Nothing but the variable itself can change it.
     pub fn is_own(&self) -> bool {
-        self.fields.iter().all(|f| *f & PART != 0 && *f < ITEM)
+        self.fields.iter().all(|f| *f & (PART | FIXED) != 0 && *f < ITEM)
     }
 }
 
@@ -392,6 +395,8 @@ pub struct Checker<'a> {
     pub start_again: bool,
     pass: u32,
     items: std::cell::RefCell<Vec<Item>>,
+    /// See `scan::changed_fields`.
+    changed_fields: Rc<HashSet<Name>>,
     /// Every `except` for an error that only the program itself can raise.
     excepts: Vec<(Span, u8, Ty)>,
     /// Locals made by a plain assignment that hide a global.
@@ -434,6 +439,7 @@ impl<'a> Checker<'a> {
         self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
         self.widened = last.widened;
         self.pass = last.pass + 1;
+        self.changed_fields = last.changed_fields;
     }
 
     pub fn new(loaded: &'a Loaded, d: Decls<'a>, target: Target, stack_size: usize) -> Self {
@@ -475,6 +481,7 @@ impl<'a> Checker<'a> {
             start_again: false,
             pass: 0,
             items: Default::default(),
+            changed_fields: Rc::default(),
             shadows: vec![],
             valueless: HashSet::new(),
             read_in_fns: HashSet::new(),
@@ -531,7 +538,7 @@ impl<'a> Checker<'a> {
     pub fn new_var(&mut self, name: &str, ty: Ty, span: Span, kind: VarKind) -> VarId {
         let owner = self.cx().env.frames.last().and_then(|f| f.lambda);
         let c = self.cx();
-        c.vars.push(VarInfo { name: name.into(), ty, span, kind, owner, def: None });
+        c.vars.push(VarInfo { name: name.into(), ty, span, kind, owner, def: None, friends: vec![] });
         VarId(c.vars.len() as u32 - 1)
     }
 
@@ -895,6 +902,15 @@ impl<'a> Checker<'a> {
     /// Checks the whole program. False when a literal that initialises a global or a field must be
     /// a float: then everything has to be done again with `global_promos`.
     pub fn run(&mut self) -> bool {
+        if self.pass == 0 {
+            let mut out = HashSet::new();
+            for f in self.d.fns.iter().filter(|f| f.nested.is_none()) {
+                let init = f.owner != FnOwner::None && &**f.name() == "__init__";
+                scan::changed_fields(&f.def.body, init, &mut out);
+            }
+            self.loaded.mods.iter().for_each(|m| scan::changed_fields(&m.ast.body, false, &mut out));
+            self.changed_fields = Rc::new(out);
+        }
         for i in 0..self.d.globals.len() {
             let (ty, module) = (self.d.globals[i].ty, self.d.globals[i].module);
             let ty = match ty {

@@ -1,0 +1,8 @@
+# A local function may call one that is defined after it, but not before that has happened.
+def run():
+    n = 1
+    def f(): return g() + n   # error: `g` may not have a value here
+    print(f())
+    def g(): return n
+    print(f())
+run()
