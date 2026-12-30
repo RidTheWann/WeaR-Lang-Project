@@ -2132,7 +2132,7 @@ impl<'a> Checker<'a> {
         known.extend(def.cls.iter().map(|c| c.name.clone()));
         for (name, span) in scan::unbound_names(&def.params, &def.body) {
             let fine = known.contains(&name)
-                || &*name == "__name__"
+                || matches!(&*name, "__name__" | "__doc__")
                 || self.d.lookup(module, &name).is_some()
                 || is_basic_type(&name)
                 || &*name == "super"

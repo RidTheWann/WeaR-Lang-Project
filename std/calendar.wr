@@ -1,0 +1,147 @@
+# Python's `calendar` for text. Weekdays and months are plain numbers: 0 = Monday, 1 = January.
+
+import datetime
+
+const MONDAY = 0
+const TUESDAY = 1
+const WEDNESDAY = 2
+const THURSDAY = 3
+const FRIDAY = 4
+const SATURDAY = 5
+const SUNDAY = 6
+const JANUARY = 1
+const FEBRUARY = 2
+const MARCH = 3
+const APRIL = 4
+const MAY = 5
+const JUNE = 6
+const JULY = 7
+const AUGUST = 8
+const SEPTEMBER = 9
+const OCTOBER = 10
+const NOVEMBER = 11
+const DECEMBER = 12
+
+day_name = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+day_abbr = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+# "" stands for month 0.
+month_name = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+month_abbr = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const _days = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+class IllegalMonthError(ValueError):
+    month: int
+    def __init__(self, month: int):
+        super().__init__(f"bad month number {month}; must be 1-12")
+        self.month = month
+
+class IllegalWeekdayError(ValueError):
+    weekday: int
+    def __init__(self, weekday: int):
+        super().__init__(f"bad weekday number {weekday}; must be 0 (Monday) to 6 (Sunday)")
+        self.weekday = weekday
+
+def isleap(year: int) -> bool: return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+# How many leap years there are from y1 up to y2, which does not count.
+def leapdays(y1: int, y2: int) -> int:
+    count = (y: int) => (y - 1) div 4 - (y - 1) div 100 + (y - 1) div 400
+    return count(y2) - count(y1)
+def weekday(year: int, month: int, day: int) -> int:
+    # The calendar repeats after 400 years.
+    y = year if year >= 1 and year <= 9999 else 2000 + year % 400
+    return datetime.date(y, month, day).weekday()
+# The weekday of the first day and the number of days.
+def monthrange(year: int, month: int) -> (int, int):
+    if month < 1 or month > 12: raise IllegalMonthError(month)
+    return (weekday(year, month, 1), _days[month] + int(month == 2 and isleap(year)))
+
+class Calendar:
+    firstweekday: int
+    def __init__(self, firstweekday: int = 0):
+        self.firstweekday = firstweekday % 7
+    def getfirstweekday(self) -> int: return self.firstweekday
+    def setfirstweekday(self, firstweekday: int): self.firstweekday = firstweekday % 7
+    def iterweekdays(self) -> list[int]: return [i % 7 for i in range(self.firstweekday, self.firstweekday + 7)]
+
+    # The days of whole weeks; those of other months are 0.
+    def itermonthdays(self, year: int, month: int) -> list[int]:
+        first, count = monthrange(year, month)
+        before = (first - self.firstweekday) % 7
+        after = (self.firstweekday - first - count) % 7
+        return [0] * before + list(range(1, count + 1)) + [0] * after
+    def itermonthdays2(self, year: int, month: int) -> list[(int, int)]:
+        return [(d, (self.firstweekday + i) % 7) for i, d in enumerate(self.itermonthdays(year, month))]
+    def itermonthdates(self, year: int, month: int) -> list[datetime.date]:
+        days = self.itermonthdays(year, month)
+        start = datetime.date(year, month, 1).toordinal() - days.index(1)
+        return [datetime.date.fromordinal(start + i) for i in range(len(days))]
+    def monthdayscalendar(self, year: int, month: int) -> list[list[int]]: return _weeks(self.itermonthdays(year, month))
+    def monthdays2calendar(self, year: int, month: int) -> list[list[(int, int)]]: return _weeks(self.itermonthdays2(year, month))
+    def monthdatescalendar(self, year: int, month: int) -> list[list[datetime.date]]: return _weeks(self.itermonthdates(year, month))
+    def yeardayscalendar(self, year: int, width: int = 3) -> list[list[list[list[int]]]]:
+        months = [self.monthdayscalendar(year, m) for m in range(1, 13)]
+        return [months[i:i + width] for i in range(0, 12, width)]
+
+def _weeks[T](days: list[T]) -> list[list[T]]: return [days[i:i + 7] for i in range(0, len(days), 7)]
+
+# `str.center` of Python; with an odd rest it may put the longer part on the left.
+def _center(text: str, width: int) -> str: return text.center(width)
+
+class TextCalendar(Calendar):
+    def prweek(self, theweek: list[(int, int)], width: int): print(self.formatweek(theweek, width), end="")
+    def formatday(self, day: int, weekday: int, width: int) -> str: return _center("" if day == 0 else f"{day:2d}", width)
+    def formatweek(self, theweek: list[(int, int)], width: int) -> str: return " ".join([self.formatday(d, w, width) for d, w in theweek])
+    def formatweekday(self, day: int, width: int) -> str:
+        return _center((day_name if width >= 9 else day_abbr)[day][:width], width)
+    def formatweekheader(self, width: int) -> str: return " ".join([self.formatweekday(i, width) for i in self.iterweekdays()])
+    def formatmonthname(self, theyear: int, themonth: int, width: int, withyear: bool = true) -> str:
+        if themonth < 1 or themonth > 12: raise IllegalMonthError(themonth)
+        name = month_name[themonth]
+        return _center(f"{name} {theyear}" if withyear else name, width)
+    def prmonth(self, theyear: int, themonth: int, w: int = 0, l: int = 0): print(self.formatmonth(theyear, themonth, w, l), end="")
+    # `w`: width of a day, `l`: lines per week.
+    def formatmonth(self, theyear: int, themonth: int, w: int = 0, l: int = 0) -> str:
+        width = max(2, w)
+        end = "\n" * max(1, l)
+        var out = self.formatmonthname(theyear, themonth, 7 * (width + 1) - 1).rstrip() + end
+        out += self.formatweekheader(width).rstrip() + end
+        for week in self.monthdays2calendar(theyear, themonth):
+            out += self.formatweek(week, width).rstrip() + end
+        return out
+    # `c`: blanks between months, `m`: months in a row.
+    def formatyear(self, theyear: int, w: int = 2, l: int = 1, c: int = 6, m: int = 3) -> str:
+        width = max(2, w)
+        end = "\n" * max(1, l)
+        gap = " " * max(2, c)
+        size = (width + 1) * 7 - 1
+        row = (cells: list[str]) => gap.join([_center(x, size) for x in cells]).rstrip() + end
+        var out = _center(str(theyear), size * m + len(gap) * (m - 1)).rstrip() + end
+        for first in range(1, 13, m):
+            months = list(range(first, min(first + m, 13)))
+            out += end + row([self.formatmonthname(theyear, k, size, false) for k in months])
+            out += row([self.formatweekheader(width) for k in months])
+            weeks = [self.monthdays2calendar(theyear, k) for k in months]
+            for i in range(max([len(x) for x in weeks])):
+                out += row([self.formatweek(x[i], width) if i < len(x) else "" for x in weeks])
+        return out
+    def pryear(self, theyear: int, w: int = 0, l: int = 0, c: int = 6, m: int = 3): print(self.formatyear(theyear, w, l, c, m), end="")
+
+# What the functions of the module use.
+const _text = TextCalendar()
+
+def firstweekday() -> int: return _text.firstweekday
+def setfirstweekday(firstweekday: int):
+    if firstweekday < 0 or firstweekday > 6: raise IllegalWeekdayError(firstweekday)
+    _text.firstweekday = firstweekday
+def monthcalendar(year: int, month: int) -> list[list[int]]: return _text.monthdayscalendar(year, month)
+def week(theweek: list[(int, int)], width: int) -> str: return _text.formatweek(theweek, width)
+def weekheader(width: int) -> str: return _text.formatweekheader(width)
+def month(theyear: int, themonth: int, w: int = 0, l: int = 0) -> str: return _text.formatmonth(theyear, themonth, w, l)
+def prmonth(theyear: int, themonth: int, w: int = 0, l: int = 0): _text.prmonth(theyear, themonth, w, l)
+def calendar(theyear: int, w: int = 2, l: int = 1, c: int = 6, m: int = 3) -> str: return _text.formatyear(theyear, w, l, c, m)
+def prcal(theyear: int, w: int = 0, l: int = 0, c: int = 6, m: int = 3): _text.pryear(theyear, w, l, c, m)
+
+# Seconds since 1970 of a time in UTC, as `time.gmtime` gives it.
+def timegm(t: datetime.clock.struct_time) -> int:
+    days = datetime.date(t.tm_year, t.tm_mon, 1).toordinal() - 719163 + t.tm_mday - 1
+    return days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec

@@ -1,0 +1,39 @@
+from argparse import ArgumentParser, Namespace, ArgumentError, RawDescriptionHelpFormatter
+import argparse
+
+def add_common(p: ArgumentParser) -> None:
+    p.add_argument("--log", default="info", choices=["debug", "info"])
+
+class App:
+    def __init__(self):
+        self.parser = ArgumentParser(prog="app", exit_on_error=False, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+        g = self.parser.add_mutually_exclusive_group(required=True)
+        g.add_argument("--json", action="store_true", help="as json")
+        g.add_argument("--csv", action="store_true", help="as csv")
+        net = self.parser.add_argument_group("network", "How to connect")
+        net.add_argument("--host", default="localhost", help="the host")
+        net.add_argument("--port", type=int, default=80, help="the port")
+        add_common(self.parser)
+
+    def run(self, argv: list[str]) -> Namespace:
+        return self.parser.parse_args(argv)
+
+def show(args: Namespace) -> None:
+    print(args.host + ":" + str(args.port), args.json, args.csv, args.log)
+
+app = App()
+print(app.parser.format_help())
+show(app.run(["--json", "--port", "8080"]))
+def attempt(argv):
+    try:
+        show(app.run(argv))
+    except ArgumentError as e:
+        print("error:", e)
+attempt(["--json", "--csv"])
+attempt(["--port", "x"])
+attempt(["--json", "--log", "loud"])
+attempt([])
+attempt(["--json", "--port"])
+attempt(["--json", "extra", "--nope"])
+attempt(["--js"])
+attempt(["--"])

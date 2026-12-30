@@ -1,0 +1,99 @@
+import logging
+import sys
+
+RED = "[red]"
+
+class ColorFormatter(logging.Formatter):
+    FORMATS = {
+        logging.DEBUG: "[grey]%(message)s",
+        logging.ERROR: RED + "%(levelname)s %(message)s",
+    }
+
+    def format(self, record):
+        fmt = self.FORMATS.get(record.levelno, "%(message)s")
+        return logging.Formatter(fmt).format(record)
+
+class Shout(logging.Formatter):
+    def format(self, record):
+        old = record.levelname
+        record.levelname = f"*{old}*"
+        text = super().format(record)
+        record.levelname = old
+        return text
+
+    def formatTime(self, record, datefmt=None):
+        return "NOW"
+
+class Counter(logging.Handler):
+    def __init__(self, level=logging.NOTSET):
+        super().__init__(level)
+        self.counts = {}
+
+    def emit(self, record):
+        self.counts[record.levelname] = self.counts.get(record.levelname, 0) + 1
+
+class Prefix(logging.Filter):
+    def __init__(self, prefix):
+        super().__init__()
+        self.prefix = prefix
+
+    def filter(self, record):
+        record.msg = self.prefix + str(record.msg)
+        return True
+
+def setup():
+    logger = logging.getLogger("shop")
+    logger.setLevel(logging.DEBUG)
+    if logger.hasHandlers():
+        logger.handlers.clear()
+    console = logging.StreamHandler(sys.stdout)
+    console.setFormatter(ColorFormatter())
+    logger.addHandler(console)
+    return logger
+
+logger = setup()
+logger = setup()
+logger.debug("one")
+logger.info("two %s", {"a": 1})
+logger.error("three %s %s", [1, 2], (3,))
+counter = Counter(logging.INFO)
+logger.addHandler(counter)
+other = logging.StreamHandler(sys.stdout)
+other.setFormatter(Shout("%(asctime)s %(levelname)s %(message)s"))
+logger.addHandler(other)
+logger.addFilter(Prefix(">> "))
+logger.debug("again")
+logger.warning(f"value {1 + 1}")
+logger.info("%s is %d%% done", "it", 50)
+print(counter.counts, len(logger.handlers))
+for h in logger.handlers:
+    h.flush()
+
+logging.basicConfig(level="INFO", format="%(name)s|%(message)s", handlers=[logging.StreamHandler(sys.stdout)])
+logging.getLogger("a.b").info("through the root")
+logging.getLogger().warning("the root itself")
+lazy = logging.getLogger("lazy")
+if lazy.isEnabledFor(logging.DEBUG):
+    lazy.debug("never")
+
+def divide(a, b):
+    try:
+        if b == 0:
+            raise ZeroDivisionError("division by zero")
+        return a / b
+    except ZeroDivisionError as e:
+        lazy.error("cannot divide %s by %s: %s", a, b, e)
+        return None
+
+print(divide(1, 0), divide(3, 2))
+
+# The level from a setting
+name = "info"
+level = getattr(logging, name.upper(), None)
+if not isinstance(level, int):
+    raise ValueError("Invalid log level: %s" % name)
+print(level, getattr(logging, "nothing", None), getattr(logging, "DEBUG"), getattr(logging, "x", 5))
+try:
+    getattr(logging, name + "x")
+except AttributeError as e:
+    print(e)

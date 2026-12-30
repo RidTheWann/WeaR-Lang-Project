@@ -1,0 +1,142 @@
+import logging
+import sys
+
+class Out:
+    def __init__(self):
+        self.lines = []
+
+    def write(self, text):
+        self.lines.append(text)
+
+    def show(self):
+        for line in "".join(self.lines).splitlines():
+            print("|", line)
+        self.lines = []
+
+out = Out()
+logging.basicConfig(stream=out, level=logging.DEBUG)
+logging.debug("first")
+logging.info("x is %d and %s", 5, "text")
+logging.warning("%5.2f|%-6s|%06d|%x|%r|%%|%s", 3.14159, "ab", 42, 255, "q", [1, "b"])
+logging.error("a tuple: %s, none: %s, bool: %s", (1, "two"), None, True)
+logging.critical("%(user)s has %(n)d", {"user": "ann", "n": 3})
+logging.log(25, "own level")
+logging.info(42)
+logging.info("no args 100%")
+logging.warning("%s", ValueError("as text"))
+out.show()
+
+log = logging.getLogger("app")
+child = logging.getLogger("app.db")
+up = child.parent
+if up is not None:
+    print(up.name)
+print(log.name, log.level, log.getEffectiveLevel(), child.isEnabledFor(logging.DEBUG), logging.getLogger("app") is log, logging.getLogger().name)
+print(log, logging.getLogger())
+log.setLevel(logging.WARNING)
+child.info("hidden")
+child.warning("shown")
+child.setLevel("DEBUG")
+child.debug("now shown")
+out.show()
+
+handler = logging.StreamHandler(out)
+handler.setLevel(logging.ERROR)
+handler.setFormatter(logging.Formatter("%(levelname)-8s [%(name)s] %(message)s (%(levelno)d) %(threadName)s"))
+log.addHandler(handler)
+log.error("twice")
+log.warning("once")
+log.propagate = False
+child.error("only the handler")
+out.show()
+log.removeHandler(handler)
+log.propagate = True
+
+class Upper(logging.Formatter):
+    def format(self, record):
+        return "<" + super().format(record).upper() + ">"
+
+class ListHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.messages = []
+
+    def emit(self, record):
+        self.messages.append(record.levelname + "/" + self.format(record))
+
+class NoSecrets(logging.Filter):
+    def filter(self, record):
+        return "secret" not in record.getMessage()
+
+own = logging.getLogger("own")
+own.propagate = False
+keep = ListHandler()
+keep.setFormatter(Upper("%(message)s"))
+own.addHandler(keep)
+own.addFilter(NoSecrets())
+own.addFilter(lambda record: record.levelno != logging.INFO)
+own.debug("a")
+own.info("b")
+own.warning("the secret is %s", "x")
+own.error("c %s", "d")
+print(keep.messages, own.hasHandlers(), len(own.handlers))
+
+brace = logging.getLogger("brace")
+brace.propagate = False
+h2 = logging.StreamHandler(out)
+h2.setFormatter(logging.Formatter("{levelname:>8}:{name}:{message}", style="{"))
+brace.addHandler(h2)
+brace.warning("styled")
+h2.setFormatter(logging.Formatter("$levelname ${message} $$", style="$"))
+brace.warning("dollar")
+brace.warning("extra", extra={"ip": "1.2.3.4"})
+h2.setFormatter(logging.Formatter("%(ip)s %(message)s"))
+brace.warning("with extra", extra={"ip": "1.2.3.4"})
+out.show()
+
+print(logging.getLevelName(logging.INFO), logging.getLevelName(15), logging.getLevelName("ERROR"))
+logging.addLevelName(15, "TRACE")
+logging.log(15, "traced")
+logging.disable(logging.ERROR)
+logging.error("disabled")
+logging.critical("not disabled")
+logging.disable(logging.NOTSET)
+logging.getLogger("late.child.deep").info("a")
+logging.getLogger("late").setLevel(logging.ERROR)
+logging.getLogger("late.child.deep").info("b")
+logging.getLogger("x").addHandler(logging.NullHandler())
+out.show()
+try:
+    log.setLevel("LOUD")
+except ValueError as e:
+    print(e)
+try:
+    logging.Formatter("nothing")
+except ValueError as e:
+    print(e)
+try:
+    logging.basicConfig(stream=out, filename="x.log", force=True)
+except ValueError as e:
+    print(e)
+
+def risky(n):
+    if n > 1:
+        raise ValueError("n is " + str(n))
+    return n
+
+logging.basicConfig(stream=out, format="%(levelname)s %(message)s", force=True)
+try:
+    risky(2)
+except ValueError:
+    logging.exception("it failed with %d", 2)
+try:
+    risky(3)
+except ValueError as e:
+    logging.error("again: %s", e, exc_info=True)
+    logging.warning("without")
+try:
+    risky(4)
+except Exception as e:
+    log.error("given", exc_info=e)
+text = "".join(out.lines).splitlines()
+print([line for line in text if not line.startswith("  ")])

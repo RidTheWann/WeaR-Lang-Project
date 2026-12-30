@@ -685,6 +685,11 @@ impl<'a> Checker<'a> {
             let (a, b) = (self.plain_tuple(a), self.plain_tuple(b));
             return self.cmp_typed(op, a, b, span);
         }
+        if let (TyK::Tuple(x), TyK::Tuple(y)) = (&ka, &kb) {
+            if x.len() != y.len() {
+                return self.cmp_lengths(op, a, x, b, y, span);
+            }
+        }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
         // `a > b` is `b < a` and `a != b` is `not a == b`, unless the class says it itself.
@@ -769,6 +774,30 @@ impl<'a> Checker<'a> {
             _ => Cmp::Ge,
         };
         TExpr::new(TK::Cmp(c, a.boxed(), b.boxed()), BOOL, span)
+    }
+
+    /// `sys.version_info >= (3, 8)`: when the shorter tuple is the beginning of the other one, it is the smaller one.
+    fn cmp_lengths(&mut self, op: CmpOp, a: TExpr, x: &[Ty], b: TExpr, y: &[Ty], span: Span) -> TExpr {
+        let (mut setup, first) = self.tuple_fields(a);
+        let (more, second) = self.tuple_fields(b);
+        setup.extend(more);
+        if let CmpOp::Eq | CmpOp::Ne = op {
+            return block(setup, boolean(op == CmpOp::Ne, span));
+        }
+        let n = x.len().min(y.len());
+        let mut part = |parts: Vec<TExpr>, ts: &[Ty]| {
+            let ty = self.t.tuple(ts[..n].to_vec());
+            TExpr::new(TK::TupleLit(parts.into_iter().take(n).collect()), ty, span)
+        };
+        let (a, b) = (part(first, x), part(second, y));
+        let op = match (op, x.len() < y.len()) {
+            (CmpOp::Lt | CmpOp::Le, true) => CmpOp::Le,
+            (CmpOp::Lt | CmpOp::Le, false) => CmpOp::Lt,
+            (_, true) => CmpOp::Gt,
+            (_, false) => CmpOp::Ge,
+        };
+        let r = self.cmp_typed(op, a, b, span);
+        block(setup, r)
     }
 
     /// Values of the type can be sorted.

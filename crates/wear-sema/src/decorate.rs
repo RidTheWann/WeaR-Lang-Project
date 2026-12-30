@@ -512,7 +512,7 @@ fn is_stub(b: &Block) -> bool {
 // ------------------------------------------------------- walking the program
 
 /// Calls `f` for every direct part of an expression.
-fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+pub fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     let clause = |c: &mut CompClause, f: &mut dyn FnMut(&mut Expr)| match c {
         CompClause::For { target, iter } => {
             f(target);

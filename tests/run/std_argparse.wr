@@ -1,0 +1,39 @@
+import argparse
+
+def build():
+    parser = argparse.ArgumentParser(description="Processes files and counts things in them, quickly and without any fuss at all.", epilog="See the manual.")
+    parser.add_argument("name", help="the name")
+    parser.add_argument("files", nargs="*", help="input files")
+    parser.add_argument("-n", "--count", type=int, default=1, help="how often (default: %(default)s)")
+    parser.add_argument("--ratio", type=float, default=0.5)
+    parser.add_argument("-v", "--verbose", action="store_true", help="tell more")
+    parser.add_argument("-q", "--quiet", action="store_false", dest="loud")
+    parser.add_argument("-d", action="count", default=0, help="debug level")
+    parser.add_argument("--tag", action="append", metavar="T", help="a tag, may be repeated")
+    parser.add_argument("--mode", choices=["fast", "slow"], default="fast")
+    parser.add_argument("--out", help="output file")
+    parser.add_argument("--pair", nargs=2, type=int, metavar=("X", "Y"))
+    parser.add_argument("--long-option-name", required=True, help="needed; 100%% of the time, because without it nothing at all would work here")
+    return parser
+
+parser = build()
+print(parser.format_usage())
+print(parser.format_help())
+args = parser.parse_args(["bob", "a.txt", "b.txt", "-n", "3", "-vdd", "--tag", "x", "--tag=y", "--long-option-name", "z", "--pair", "1", "2"])
+print(args)
+print(args.name.upper(), args.count + 1, args.ratio * 2, args.verbose, args.loud, args.d, args.mode)
+for f in args.files:
+    print("file", f)
+if args.tag:
+    print(",".join(args.tag))
+if args.out:
+    print("out", args.out)
+else:
+    print("no out")
+if args.pair is not None:
+    x, y = args.pair
+    print(x + y)
+args = parser.parse_args(["al", "--long", "q", "--out", "file.txt", "-n5", "--mode=slow", "-q"])
+print(args)
+if args.out is not None:
+    print(args.out + "!")
