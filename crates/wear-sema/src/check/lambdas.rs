@@ -276,6 +276,12 @@ impl<'a> Checker<'a> {
                 plain
             }
             LamSrc::Def(d) => self.own_locals(&d.body, &names),
+            LamSrc::Lambda { body: LambdaBody::Expr(e), .. } => {
+                // `:=` in a lambda makes a variable of the lambda.
+                let mut found = vec![];
+                scan::walrus_names(e, &mut found);
+                found.into_iter().filter(|f| !names.contains(&f.0)).collect()
+            }
             _ => HashMap::new(),
         };
         let inferred = self.t.open_var(ret).is_some();

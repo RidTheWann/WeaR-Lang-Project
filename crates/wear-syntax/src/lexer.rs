@@ -508,6 +508,22 @@ impl<'a> Lexer<'a> {
             *d = d.clone().help("use straight quotes: \"text\"", "pakai kutip lurus: \"teks\"");
             return Tok::Bad;
         }
+        if c == '`' {
+            // A template literal of JavaScript; it may contain line breaks.
+            if let Some(i) = self.rest().find('`') {
+                for (k, _) in self.rest()[..i].match_indices('\n') {
+                    self.newline(self.pos + k + 1);
+                }
+                self.pos += i + 1;
+            }
+            let hi = self.pos;
+            let d = self.error(lo, hi, "text does not stand between backticks", "teks tidak ditulis di antara tanda petik terbalik");
+            *d = d.clone().help(
+                "write an f-string: `f\"Hello {name}\"`; over several lines `f\"\"\"...\"\"\"`",
+                "tulis f-string: `f\"Halo {nama}\"`; untuk beberapa baris `f\"\"\"...\"\"\"`",
+            );
+            return Tok::Bad;
+        }
         let shown = if c.is_control() { format!("U+{:04X}", c as u32) } else { c.to_string() };
         self.error(lo, hi, format!("unexpected character `{shown}`"), format!("karakter `{shown}` tidak dikenal"));
         Tok::Bad
