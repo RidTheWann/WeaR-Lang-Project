@@ -338,6 +338,22 @@ impl<'a> Checker<'a> {
         if matches!(e.kind, ExprKind::Str(_)) {
             return vec![];
         }
+        // `f() if ready else None`
+        if let ExprKind::Cond { cond, then, other } = &e.kind {
+            let c = self.cond(cond);
+            self.cx().flow = c.yes;
+            let yes = self.branch_stmt(then);
+            let after = std::mem::replace(self.flow(), c.no);
+            let no = self.branch_stmt(other);
+            let last = std::mem::take(self.flow());
+            self.cx().flow = after.join(last);
+            return vec![st(TS::If(c.expr, yes, no), span)];
+        }
+        // `[print(x) for x in xs]` is a loop.
+        if let ExprKind::ListComp { elt, clauses } = &e.kind {
+            self.comp_writes(&[elt], clauses);
+            return self.clauses(clauses, &mut |s| s.expr_stmt(elt, elt.span));
+        }
         let errors = self.cxr().diags.len();
         let x = self.expr(e, None);
         let useless = matches!(
@@ -360,6 +376,11 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         vec![st(TS::Expr(x), span)]
+    }
+
+    fn branch_stmt(&mut self, e: &'a Expr) -> TBlock {
+        let nothing = matches!(e.kind, ExprKind::None | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Name(_));
+        if nothing { vec![] } else { self.expr_stmt(e, e.span) }
     }
 
     // --------------------------------------------------------- assignments

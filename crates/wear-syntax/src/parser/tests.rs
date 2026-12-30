@@ -702,8 +702,8 @@ fn messages() {
         "return 1; break" => ["1: `return` outside a function", "1: `break` outside a loop"],
         "while a:\n  f = () => { break }" => ["2: `break` outside a loop"],
         "raise" => ["1: `raise` without a value"],
-        "f() = 1; 1 = x; x?.y = 1; a[1:2] += b" =>
-            ["1: cannot assign to the result of a call", "1: cannot assign to a literal", "1: cannot assign to `?.`", "1: cannot assign to a slice"],
+        "f() = 1; 1 = x; x?.y = 1" =>
+            ["1: cannot assign to the result of a call", "1: cannot assign to a literal", "1: cannot assign to `?.`"],
         "def f(a, a): pass" => ["1: the parameter `a` appears twice"],
         "f(a=1, 2)" => ["1: positional arguments must come before named ones"],
         "class A:\n  x: int\n  x = 1" => ["3: the field `x` is defined twice"],

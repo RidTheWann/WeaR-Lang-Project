@@ -1520,7 +1520,9 @@ impl Parser<'_> {
         let Some(close) = self.pair(self.pos + 1) else { return false };
         let after = &self.toks[close + 1];
         let chained = after.is(Op::Dot) || after.is(Op::QDot);
-        !(after.is_eof() || (after.first && !chained) || after.is(Op::Semi) || after.is(Op::RBrace))
+        // `print("a") if ready else print("b")`
+        let call = self.tok().hi == next.lo && matches!(after.kw(), Some(Kw::If | Kw::And | Kw::Or));
+        !(call || after.is_eof() || (after.first && !chained) || after.is(Op::Semi) || after.is(Op::RBrace))
     }
 
     /// `print a, b`

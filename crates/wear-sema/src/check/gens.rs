@@ -144,7 +144,10 @@ impl<'a> Checker<'a> {
         };
         let want = self.t.open_var(elem).is_none().then_some(elem);
         let x = match e {
-            Some(e) => self.value(e, want),
+            Some(e) => {
+                let x = self.expr(e, want);
+                self.or_none(x)
+            }
             None => TExpr::new(TK::None, NONE_T, span),
         };
         self.yield_value(x, elem, name, span)
@@ -367,7 +370,8 @@ impl<'a> Checker<'a> {
         let i = IterSrc { setup: head.setup.clone(), src, len: None };
         let mut send = |s: &mut Self| {
             let want = s.t.open_var(elem).is_none().then_some(elem);
-            let x = s.value(elt, want);
+            let x = s.expr(elt, want);
+            let x = s.or_none(x);
             s.yield_value(x, elem, "generator".into(), elt.span)
         };
         self.run_loop(i, target, &mut |s| s.clauses(rest, &mut send), None, iter.span)

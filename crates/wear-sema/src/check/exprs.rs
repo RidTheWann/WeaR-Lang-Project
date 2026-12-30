@@ -2172,6 +2172,10 @@ impl<'a> Checker<'a> {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         }
+        if self.t.get(tx) == TyK::Unit {
+            // `print(x) or y`: a call without a result gives none.
+            return if is_and { x } else { block(vec![TStmt { kind: TS::Expr(x), span }], y) };
+        }
         // `shape or Shape.RED`: the result is never none.
         let inner = match (is_and, self.t.get(tx)) {
             (false, TyK::Optional(t)) if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Unit) => Some(t),

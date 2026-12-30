@@ -698,9 +698,41 @@ impl<'a> Checker<'a> {
                 let lit = TExpr::new(TK::TupleLit(out), to, span);
                 Ok(TExpr::new(TK::Block(vec![st], lit.boxed()), to, span))
             }
+            (TyK::Func(ps, r), TyK::Func(qs, q)) => {
+                let mark = self.t.mark();
+                if self.t.unify(e.ty, to) {
+                    return Ok(e);
+                }
+                self.t.rollback(mark);
+                let fits = ps.len() == qs.len()
+                    && (*q == UNIT || self.stands_for(*r, *q))
+                    && qs.iter().zip(ps.iter()).all(|(q, p)| self.stands_for(*q, *p));
+                if !fits {
+                    return Err(e);
+                }
+                // A closure around it converts the arguments and the result.
+                let (st, f) = self.temp("f", e);
+                let TK::Var(v) = f.kind else { return Err(f) };
+                let f = self.lambda(LamSrc::Method(v, "__call__".into()), Some(to), span);
+                Ok(TExpr::new(TK::Block(vec![st], f.boxed()), to, span))
+            }
             _ => {
                 if self.t.unify(e.ty, to) { Ok(e) } else { Err(e) }
             }
+        }
+    }
+
+    /// Every value of type `a` can be used as a `b`.
+    fn stands_for(&mut self, a: Ty, b: Ty) -> bool {
+        let (a, b) = (self.t.zonk(a), self.t.zonk(b));
+        match (self.t.get(a), self.t.get(b)) {
+            _ if a == b => true,
+            (TyK::Unit | TyK::Var(_), _) | (_, TyK::Unit | TyK::Var(_)) => false,
+            (TyK::Optional(a), TyK::Optional(b)) => self.stands_for(a, b),
+            (_, TyK::Optional(b)) => self.stands_for(a, b),
+            (TyK::Int(a), TyK::Int(b)) => Self::int_fits(a, b),
+            (TyK::Int(_), TyK::Float(_)) => true,
+            _ => self.is_class(a) && self.is_class(b) && self.upcast_path(a, b).is_some(),
         }
     }
 
