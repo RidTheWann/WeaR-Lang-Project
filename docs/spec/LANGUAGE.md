@@ -19,6 +19,7 @@ This document is normative. When an implementation and this text disagree, one o
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}` and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
+* Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte.
 * f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
@@ -87,6 +88,7 @@ ordinary functions, not keywords.
 | `float` | 64-bit IEEE float (`f64`); `f32` |
 | `bool` | `true` / `false` |
 | `str` | immutable Unicode text; length and indices count code points |
+| `bytes`, `bytearray` | bytes: immutable value, and a class that can be changed; elements are ints, slices are bytes again |
 | `list[T]`, `dict[K, V]`, `set[T]` | growable collections, reference types; dict and set keep insertion order |
 | `(A, B)` | tuple, immutable value |
 | `iter[T]` | generator or other iterator over elements `T`, reference type (5.1) |
@@ -456,7 +458,10 @@ implementation for is a compile error at the call.
 | module | contents |
 |---|---|
 | `math` `random` `statistics` | numbers: `sqrt gcd isqrt clamp lerp ...`; seeded generators, `shuffle sample gauss`; `mean median stdev` |
-| `string` `text` `re` | character classes; `wrap dedent table`; regular expressions with groups |
+| `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups |
+| `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
+| `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
+| `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
 | `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
@@ -465,6 +470,15 @@ implementation for is a compile error at the call.
 | `http` | a small HTTP server (native, js) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
 | `web` | elements, events, timers, `fetch`, `localStorage` (js, web) |
+
+Where these modules differ from Python:
+
+* `hashlib`, `base64`, ... take `bytes` or `bytearray`, never text: write `text.encode()`. The type of `hashlib.sha256()` is `hashlib.Hash`.
+* `Template.substitute(name=value)` works like in Python although there is no `**kwargs`; the values, also those of a dict literal, may have several types. The
+  same holds for the dict or the list of pairs of `urlencode`. A bool becomes `true`.
+* `parse_qs` and the functions that split URLs take text only. The results can be unpacked and indexed; `hostname`, `port`, `username`, `password` may be none.
+* `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows the names of HTML 4 and the common ones of HTML 5.
+* `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
 
@@ -491,8 +505,17 @@ is an error.
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip`, `map(f, xs)`, `filter(f, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
-**str** (as in Python): `upper lower strip lstrip rstrip split join replace find rfind index count startswith endswith repeat reverse
-isdigit isalpha isalnum isspace isupper islower title capitalize center ljust rjust zfill splitlines removeprefix removesuffix expandtabs(size=8) chars bytes to_int -> int? to_float -> float? is_empty contains`.
+**str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex
+count startswith endswith removeprefix removesuffix center ljust rjust zfill expandtabs translate encode format format_map isdigit isdecimal isnumeric isalpha isalnum isspace isupper islower
+istitle isascii isidentifier isprintable`, `str.maketrans`. Only here: `repeat reverse chars bytes contains is_empty to_int -> int? to_float -> float?`. `find`, `index`, `count`,
+`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from characters or code points to texts, code points or
+none. Case and character classes know the letters below U+3000; `title`, `upper` ... change one character into one (`"ß".upper()` is `"SS"`).
+
+**bytes**: `b"..."`, `bytes(n)`, `bytes([1, 2])`, `bytes(text, "utf-8")`, `text.encode(encoding="utf-8", errors="strict")`, `data.decode(encoding, errors)`, `str(data, encoding)`,
+`bytes.fromhex(text)`, `data.hex(sep, group)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that
+make sense for bytes. `bytearray` also has `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
+latin-1 ascii`; `errors`: `strict ignore replace backslashreplace xmlcharrefreplace`; errors are `UnicodeEncodeError` and `UnicodeDecodeError`, both `ValueError`. A `bytearray` is copied
+where `bytes` are expected; text is not converted. There is no `%` for bytes and no `memoryview`.
 
 **list**: `append` (`push`), `pop(i=-1)`, `insert remove extend clear index count sort(key=, reverse=) reverse copy contains join(sep) map filter reduce(f, init) any all
 first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `sort` is stable.

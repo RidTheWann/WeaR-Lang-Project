@@ -1,0 +1,2 @@
+# A package with one module; for requests there is `http`.
+import urllib.parse

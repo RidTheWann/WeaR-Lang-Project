@@ -1,0 +1,19 @@
+Tim likes kung paos, costs $5 A likes 1.5s, costs $true
+Tim likes ${what}s, costs $$price y likes xs, costs $$price c likes bs, costs $1
+Hi Budi from Medan, Budi! no names $who likes ${what}s, costs $$$price
+[1, 'x'] none [1, 2]-b $é
+KeyError: 'what'
+ValueError: Invalid placeholder in string: line 1, col 3
+a $ false
+ValueError: Invalid placeholder in string: line 1, col 1
+$1 false
+ValueError: Invalid placeholder in string: line 2, col 4
+line
+ab ${x false
+ValueError: Invalid placeholder in string: line 1, col 1
+${} false
+ValueError: Invalid placeholder in string: line 1, col 1
+${a b} false
+ValueError: Invalid placeholder in string: line 1, col 1
+$ x false
+['a', 'b', 'd'] true
