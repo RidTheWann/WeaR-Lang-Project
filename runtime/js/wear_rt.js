@@ -740,6 +740,12 @@ function $hashText(s) {
   return (h ^ (h >>> 15)) >>> 0;
 }
 
+// Objects are hashed by identity: they get a number when they are used as a key.
+let $lastRef = 0;
+function $hashRef(o) {
+  return $hashInt((o.$ref ??= ++$lastRef));
+}
+
 function $hashCombine(a, b) {
   const h = Math.imul((a | 0) ^ (a / 4294967296), 0x9e3779b1) + b;
   return $hashInt(h % 9007199254740992);

@@ -359,6 +359,13 @@ impl<'a> Checker<'a> {
 
     /// Type parameters that the owner of a method brings into its scope.
     pub fn owner_generics(&mut self, f: FnId, owner: Ty) -> Vec<(Name, Ty)> {
+        let mut env = self.type_params(f, owner);
+        // `cls` stands for the class, unless the call names a subclass.
+        env.extend(self.d.func(f).def.cls.as_ref().map(|c| (c.name.clone(), owner)));
+        env
+    }
+
+    fn type_params(&mut self, f: FnId, owner: Ty) -> Vec<(Name, Ty)> {
         match self.d.func(f).owner {
             FnOwner::None => vec![],
             FnOwner::Type(d) => match self.t.get(owner) {
@@ -384,8 +391,12 @@ impl<'a> Checker<'a> {
             FnOwner::Type(t) => self.d.ty(t).generics.is_empty(),
             FnOwner::Extend(_) => d.is_static || self.extend_is_concrete(f),
         };
+        // `-> Callable[..., int]` of a decorator does not say enough.
+        let open = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if crate::decorate::is_open(path));
         owner_ok
             && d.def.generics.is_empty()
+            && !d.def.ret.as_ref().is_some_and(open)
+            && !crate::decorate::returns_open(&d.def.body)
             && d.params().iter().all(|p| p.ty.as_ref().is_some_and(|t| self.is_complete(t, d.module)))
     }
 
@@ -417,6 +428,9 @@ impl<'a> Checker<'a> {
         match &te.kind {
             TypeExprKind::Name { path, args } if args.is_empty() => {
                 let n = &*path[path.len() - 1].name;
+                if crate::decorate::is_open(path) {
+                    return false;
+                }
                 match self.d.lookup_path(m, path).and_then(|e| e.ty) {
                     Some(d) => self.d.ty(d).generics.is_empty(),
                     None => !matches!(n, "list" | "daftar" | "set" | "himpunan" | "dict" | "kamus"),
@@ -441,8 +455,10 @@ impl<'a> Checker<'a> {
         }
         let mut todo = self.d.ty(owner).children.clone();
         while let Some(c) = todo.pop() {
-            if let Some(g) = self.d.own_method(c, d.name()) {
-                let g = self.d.func(g).def;
+            let own = self.d.ty(c);
+            let implied = own.implied.get(&d.key());
+            for g in own.methods.get(&d.key()).into_iter().flatten().chain(implied) {
+                let g = self.d.func(*g).def;
                 let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
                 if annotated || scan::returns_value(&g.body) {
                     return true;
@@ -489,11 +505,13 @@ impl<'a> Checker<'a> {
         env.extend(generics);
         let annotated = self.is_annotated(f);
         let method_params = &params[usize::from(has_self)..];
+        // `f.raw` and other names made by `decorate.rs` are shown as `f`.
+        let own_name = def.name.name.split(['.', '@']).next().unwrap_or_default();
         let base_name = match self_ty {
-            Some(t) if decl.owner != FnOwner::None => format!("{}.{}", self.show(t), def.name.name),
-            _ => def.name.name.to_string(),
+            Some(t) if decl.owner != FnOwner::None => format!("{}.{own_name}", self.show(t)),
+            _ => own_name.to_string(),
         };
-        let generic = !annotated && (!method_params.is_empty() || !env.is_empty());
+        let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
         let name =
             if generic { format!("{base_name}({})", self.t.show_all(method_params)) } else { base_name };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
@@ -690,15 +708,28 @@ impl<'a> Checker<'a> {
             let Some(base) = self.d.types[i].base_decl else { continue };
             for f in self.d.types[i].method_list.clone() {
                 let decl = self.d.func(f);
-                let name = decl.name().clone();
-                if matches!(&*name, "__init__" | "__del__") {
+                let name = decl.key();
+                if matches!(&*name, "__init__" | "__del__") || decl.def.cls.is_some() {
                     continue;
                 }
                 let Some((_, olds)) = self.d.find_method(base, &name) else { continue };
+                if self.d.func(olds[0]).marks.getter != decl.marks.getter {
+                    let n = &decl.def.name;
+                    let (en, id) = if decl.marks.getter {
+                        ("is a property here but a method in the base class", "adalah properti di sini tetapi metode di kelas induk")
+                    } else {
+                        ("is a method here but a property in the base class", "adalah metode di sini tetapi properti di kelas induk")
+                    };
+                    let d = Diag::error(n.span, format!("`{}` {en}", n.name), format!("`{}` {id}", n.name))
+                        .note(self.d.func(olds[0]).def.name.span, "defined here", "didefinisikan di sini");
+                    self.diags.push(d);
+                    continue;
+                }
                 if olds.iter().any(|o| self.d.func(*o).params().len() == decl.params().len() && self.d.func(*o).is_static == decl.is_static) {
                     continue;
                 }
                 let old = self.d.func(olds[0]);
+                let name = decl.name();
                 let d = Diag::error(
                     decl.def.name.span,
                     format!("`{name}` must have the same parameters as the method it overrides"),
@@ -716,7 +747,7 @@ impl<'a> Checker<'a> {
         if !matches!(self.d.func(f).owner, FnOwner::Type(_)) {
             return None;
         }
-        let name = self.d.func(f).name().clone();
+        let name = self.d.func(f).key();
         if &*name == "__init__" {
             return None;
         }
@@ -760,25 +791,48 @@ impl<'a> Checker<'a> {
 
     /// Default value of field `index`, checked in the scope of the class that declares it.
     pub fn field_default(&mut self, class: Ty, index: u32) -> Option<TExpr> {
-        let (mut owner, own) = self.field_decl(class, index)?;
+        let (e, owner) = self.default_expr(class, index)?;
         let (name, ty) = self.fields(class)[index as usize].clone();
-        let TyK::Nom(d, _) = self.t.get(class) else { return None };
-        let new = self.d.new_default(d, &name);
-        if let Some((by, _)) = new {
-            owner = class;
-            while !matches!(self.t.get(owner), TyK::Nom(d, _) if d == by) {
-                owner = self.base_type(owner)?;
-            }
-        }
         let TyK::Nom(d, args) = self.t.get(owner) else { return None };
         let decl = self.d.ty(d);
-        let e: &'a Expr = match new {
-            Some((_, e)) => e,
-            None => decl.fields.get(own)?.default?,
-        };
         let module = decl.module;
         let env = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
         Some(self.in_module(module, env, |s| s.expr_to(e, ty, &Why::Field(name.to_string()))))
+    }
+
+    /// An abstract method (`@abstractmethod`) that objects of this class would lack.
+    pub fn missing_method(&self, class: DeclId) -> Option<FnId> {
+        let mut at = Some(class);
+        while let Some(d) = at {
+            for f in &self.d.ty(d).method_list {
+                if !self.d.func(*f).marks.is_abstract {
+                    continue;
+                }
+                let own = self.d.find_method(class, &self.d.func(*f).key());
+                if own.is_some_and(|(_, fs)| self.d.func(fs[0]).marks.is_abstract) {
+                    return Some(*f);
+                }
+            }
+            at = self.d.ty(d).base_decl;
+        }
+        None
+    }
+
+    /// The default of a field, which a subclass may have changed, and the class that gives it.
+    fn default_expr(&mut self, class: Ty, index: u32) -> Option<(&'a Expr, Ty)> {
+        let (owner, own) = self.field_decl(class, index)?;
+        let name = self.fields(class).get(index as usize)?.0.clone();
+        let mut at = class;
+        loop {
+            let TyK::Nom(d, _) = self.t.get(at) else { return None };
+            if let Some(e) = self.d.ty(d).defaults.iter().find(|f| f.name == name).and_then(|f| f.default) {
+                return Some((e, at));
+            }
+            if self.t.zonk(at) == self.t.zonk(owner) {
+                return Some((self.d.ty(d).fields.get(own)?.default?, at));
+            }
+            at = self.base_type(at)?;
+        }
     }
 
     pub(super) fn ctor_body(&mut self, class: Ty, init: Option<InstId>) -> (Vec<VarId>, TBlock) {
@@ -881,10 +935,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn has_default(&mut self, class: Ty, index: u32) -> bool {
-        let Some((owner, own)) = self.field_decl(class, index) else { return false };
-        let (TyK::Nom(d, _), TyK::Nom(c, _)) = (self.t.get(owner), self.t.get(class)) else { return false };
-        let Some(f) = self.d.ty(d).fields.get(own) else { return false };
-        f.default.is_some() || self.d.new_default(c, &f.name).is_some()
+        self.default_expr(class, index).is_some()
     }
 
     /// `self` is used as a whole inside `__init__`.

@@ -82,7 +82,9 @@ pub static ALIASES: &[(&str, &str)] = &[
 pub static TYPES: &[&str] = &[
     "int", "float", "bool", "str", "list", "dict", "set", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32",
     "f64", "byte", "ptr", "jsval", "Error", "ValueError", "KeyError", "IndexError", "IOError", "TypeError",
-    "ZeroDivisionError", "RuntimeError", "NotImplementedError", "ParseError", "daftar", "kamus", "himpunan", "logika",
+    "LookupError", "ArithmeticError", "OverflowError", "PermissionError", "TimeoutError", "AssertionError",
+    "AttributeError", "StopIteration", "ZeroDivisionError", "RuntimeError", "NotImplementedError", "ParseError",
+    "daftar", "kamus", "himpunan", "logika",
 ];
 
 /// Offered after a dot. The language server does not know the type there, so all are listed.

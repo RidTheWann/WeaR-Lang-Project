@@ -19,14 +19,19 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
         | ExprKind::Name(_) => {}
         ExprKind::FString(parts) => {
             for p in parts {
-                if let FPart::Expr { expr, .. } = p {
-                    f(expr)
+                match p {
+                    FPart::Lit(_) => {}
+                    FPart::Expr { expr, .. } => f(expr),
+                    FPart::Computed { expr, spec } => {
+                        f(expr);
+                        f(spec);
+                    }
                 }
             }
         }
         ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Set(xs) => xs.iter().for_each(f),
         ExprKind::Dict(kvs) => kvs.iter().for_each(|(k, v)| {
-            f(k);
+            k.iter().for_each(&mut *f);
             f(v);
         }),
         ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } => {
@@ -38,7 +43,8 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             f(key);
             f(value);
         }
-        ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) => f(a),
+        ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) | ExprKind::Star(a) => f(a),
+        ExprKind::Walrus { value, .. } => f(value),
         ExprKind::Binary(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Coalesce(a, b) => {
             f(a);
             f(b);
@@ -118,10 +124,13 @@ pub fn mentions_name(s: &Stmt, name: &str) -> bool {
 pub fn child_blocks(s: &Stmt) -> Vec<&Block> {
     match &s.kind {
         StmtKind::If { branches, orelse } => branches.iter().map(|b| &b.1).chain(orelse.iter()).collect(),
-        StmtKind::While { body, .. } | StmtKind::For { body, .. } => vec![body],
+        StmtKind::While { body, orelse, .. } | StmtKind::For { body, orelse, .. } => {
+            std::iter::once(body).chain(orelse.iter()).collect()
+        }
         StmtKind::Match { arms, .. } => arms.iter().map(|a| &a.body).collect(),
-        StmtKind::Try { body, handlers, finally } => {
-            std::iter::once(body).chain(handlers.iter().map(|h| &h.body)).chain(finally.iter()).collect()
+        StmtKind::Try { body, handlers, orelse, finally } => {
+            let handlers = handlers.iter().map(|h| &h.body);
+            std::iter::once(body).chain(handlers).chain(orelse.iter()).chain(finally.iter()).collect()
         }
         _ => vec![],
     }
@@ -144,7 +153,8 @@ pub fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
         StmtKind::Match { subject, arms } => {
             std::iter::once(subject).chain(arms.iter().filter_map(|a| a.guard.as_ref())).collect()
         }
-        StmtKind::Return(e) | StmtKind::Raise(e) => e.iter().collect(),
+        StmtKind::Return(e) => e.iter().collect(),
+        StmtKind::Raise(e, cause) => e.iter().chain(cause.iter()).collect(),
         StmtKind::Assert { cond, msg } => std::iter::once(cond).chain(msg.iter()).collect(),
         _ => vec![],
     }
@@ -181,8 +191,19 @@ pub fn target_names(t: &Expr, out: &mut Vec<(Name, Span)>) {
     match &t.kind {
         ExprKind::Name(n) => out.push((n.clone(), t.span)),
         ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| target_names(t, out)),
+        ExprKind::Star(t) => target_names(t, out),
         _ => {}
     }
+}
+
+/// Names that `:=` binds somewhere in an expression, lambdas excluded.
+pub fn walrus_names(e: &Expr, out: &mut Vec<(Name, Span)>) {
+    match &e.kind {
+        ExprKind::Lambda { .. } => return,
+        ExprKind::Walrus { name, .. } => out.push((name.name.clone(), name.span)),
+        _ => {}
+    }
+    each_child(e, &mut |c| walrus_names(c, out));
 }
 
 /// Names that plain assignments create at function level, with the place of the first one.
@@ -206,6 +227,10 @@ impl Locals {
     fn plain(&mut self, target: &Expr) {
         let mut names = vec![];
         target_names(target, &mut names);
+        self.names(names);
+    }
+
+    fn names(&mut self, names: Vec<(Name, Span)>) {
         for (n, span) in names {
             if !self.scopes.iter().any(|s| s.contains(&n)) {
                 self.found.entry(n).or_insert(span);
@@ -216,6 +241,9 @@ impl Locals {
     fn block(&mut self, b: &Block, top: bool) {
         self.scopes.push(HashSet::new());
         for s in b {
+            let mut names = vec![];
+            stmt_exprs(s).into_iter().for_each(|e| walrus_names(e, &mut names));
+            self.names(names);
             match &s.kind {
                 StmtKind::Decl { kind: DeclKind::Bare, target, .. } => self.plain(target),
                 StmtKind::Decl { target, .. } => {
@@ -229,12 +257,13 @@ impl Locals {
                 }
                 StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| self.plain(t)),
                 StmtKind::Global(names) => self.globals.extend(names.iter().map(|n| n.name.clone())),
-                StmtKind::For { target, body, .. } => {
+                StmtKind::For { target, body, orelse, .. } => {
                     let mut names = vec![];
                     target_names(target, &mut names);
                     self.scopes.push(names.into_iter().map(|n| n.0).collect());
                     self.block(body, false);
                     self.scopes.pop();
+                    orelse.iter().for_each(|b| self.block(b, false));
                 }
                 StmtKind::Match { arms, .. } => {
                     for a in arms {
@@ -245,8 +274,9 @@ impl Locals {
                         self.scopes.pop();
                     }
                 }
-                StmtKind::Try { body, handlers, finally } => {
+                StmtKind::Try { body, handlers, orelse, finally } => {
                     self.block(body, false);
+                    orelse.iter().for_each(|b| self.block(b, false));
                     for h in handlers {
                         self.scopes.push(h.name.iter().map(|n| n.name.clone()).collect());
                         self.block(&h.body, false);
@@ -265,10 +295,15 @@ impl Locals {
 
 pub fn pattern_names(p: &Pattern, out: &mut Vec<Name>) {
     match &p.kind {
-        PatternKind::Name(n) => out.push(n.name.clone()),
-        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) => {
+        PatternKind::Name(n) | PatternKind::Rest(Some(n)) => out.push(n.name.clone()),
+        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) | PatternKind::List(ps) | PatternKind::Or(ps) => {
             ps.iter().for_each(|p| pattern_names(p, out))
         }
+        PatternKind::As(p, n) => {
+            pattern_names(p, out);
+            out.push(n.name.clone());
+        }
+        PatternKind::Dict(ps) => ps.iter().for_each(|p| pattern_names(&p.1, out)),
         _ => {}
     }
 }
@@ -327,15 +362,19 @@ fn writes_block(b: &Block, w: &mut Writes, nested: bool) {
             StmtKind::Func(f) => writes_block(&f.body, w, true),
             _ => {}
         }
-        stmt_exprs(s).into_iter().for_each(|e| writes_expr(e, w));
+        stmt_exprs(s).into_iter().for_each(|e| writes_in(e, w, nested));
         child_blocks(s).into_iter().for_each(|b| writes_block(b, w, nested));
     }
 }
 
 pub fn writes_expr(e: &Expr, w: &mut Writes) {
+    writes_in(e, w, false);
+}
+
+fn writes_in(e: &Expr, w: &mut Writes, nested: bool) {
+    let mut nested = nested;
     match &e.kind {
         ExprKind::Call { .. } => w.fields = true,
-        ExprKind::Lambda { body: LambdaBody::Block(b), .. } => writes_block(b, w, true),
         ExprKind::Compare(a, rest) => {
             if let (ExprKind::Name(n), [(_, Expr { kind: ExprKind::None, .. })]) = (&a.kind, &rest[..]) {
                 w.none_tests.insert(n.clone());
@@ -344,9 +383,21 @@ pub fn writes_expr(e: &Expr, w: &mut Writes) {
         ExprKind::Cond { cond, .. } => conditions(cond, w),
         ExprKind::And(a, b) | ExprKind::Or(a, b) => [a, b].into_iter().for_each(|e| conditions(e, w)),
         ExprKind::Not(a) => conditions(a, w),
+        ExprKind::Walrus { name, .. } => {
+            *w.names.entry(name.name.clone()).or_insert(0) += 1;
+            if nested {
+                w.in_closures.insert(name.name.clone());
+            }
+        }
+        ExprKind::Lambda { body, .. } => {
+            if let LambdaBody::Block(b) = body {
+                writes_block(b, w, true);
+            }
+            nested = true;
+        }
         _ => {}
     }
-    each_child(e, &mut |c| writes_expr(c, w));
+    each_child(e, &mut |c| writes_in(c, w, nested));
 }
 
 /// Names of the fields that this code may change. What `__init__` gives to its own `self` is not
@@ -484,12 +535,13 @@ impl Free {
                         self.declare(target);
                     }
                 }
-                StmtKind::For { target, iter, body } => {
+                StmtKind::For { target, iter, body, orelse } => {
                     self.expr(iter);
                     self.scopes.push(HashSet::new());
                     self.declare(target);
                     self.block(body);
                     self.scopes.pop();
+                    orelse.iter().for_each(|b| self.block(b));
                 }
                 StmtKind::Match { subject, arms } => {
                     self.expr(subject);
@@ -502,8 +554,9 @@ impl Free {
                         self.scopes.pop();
                     }
                 }
-                StmtKind::Try { body, handlers, finally } => {
+                StmtKind::Try { body, handlers, orelse, finally } => {
                     self.block(body);
+                    orelse.iter().for_each(|b| self.block(b));
                     for h in handlers {
                         self.scopes.push(h.name.iter().map(|n| n.name.clone()).collect());
                         self.block(&h.body);
@@ -547,6 +600,10 @@ impl Free {
                 self.use_name(n)
             }
             ExprKind::Lambda { params, body } => self.lambda(params, body),
+            ExprKind::Walrus { name, value } => {
+                self.expr(value);
+                self.use_name(&name.name);
+            }
             ExprKind::ListComp { clauses, .. }
             | ExprKind::SetComp { clauses, .. }
             | ExprKind::DictComp { clauses, .. } => {
@@ -603,7 +660,7 @@ fn globals_in_expr(e: &Expr, out: &mut Vec<Ident>) {
 }
 
 /// Fields introduced by `self.name = ...` in `__init__`, in order.
-pub fn init_fields<'a>(b: &'a Block, out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
+pub fn init_fields<'a>(b: &'a [Stmt], out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
     fn target<'a>(t: &'a Expr, ty: Option<&'a TypeExpr>, out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
         match &t.kind {
             ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") => {
@@ -613,6 +670,7 @@ pub fn init_fields<'a>(b: &'a Block, out: &mut Vec<(Name, Span, Option<&'a TypeE
                 }
             }
             ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| target(t, None, out)),
+            ExprKind::Star(t) => target(t, None, out),
             _ => {}
         }
     }

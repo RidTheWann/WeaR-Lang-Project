@@ -3,7 +3,9 @@
 //! Built-in forms never create an intermediate list. A source is either a counting loop or a
 //! `Walk` made of small pieces, so that `enumerate`, `zip` and the others can be combined freely.
 
+use super::calls::Av;
 use super::exprs::*;
+use super::spread::Piece;
 use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{CompClause, Expr, ExprKind};
@@ -26,6 +28,16 @@ fn st(kind: TS, span: Span) -> TStmt {
     TStmt { kind, span }
 }
 
+/// Storing into this target runs no code of the program.
+fn is_name(t: &Expr) -> bool {
+    match &t.kind {
+        ExprKind::Name(_) => true,
+        ExprKind::Star(t) => is_name(t),
+        ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().all(is_name),
+        _ => false,
+    }
+}
+
 fn plus(a: TExpr, n: i64) -> TExpr {
     let span = a.span;
     match a.kind {
@@ -42,6 +54,13 @@ impl<'a> Checker<'a> {
     /// The iteration an expression after `in` stands for.
     pub fn iter_expr(&mut self, e: &'a Expr) -> Option<IterSrc> {
         let span = e.span;
+        if let ExprKind::Tuple(xs) = &e.kind {
+            // `for x in *a, *b`
+            if super::spread::has_star(xs) {
+                let x = self.star_list(xs, None, span);
+                return self.iter_value(x);
+            }
+        }
         if let ExprKind::Call { callee, args } = &e.kind {
             if let ExprKind::Attr { obj, name, optional: false } = &callee.kind {
                 if args.is_empty() && matches!(&*name.name, "items" | "keys" | "values") && self.static_entry(obj).is_none() {
@@ -70,6 +89,9 @@ impl<'a> Checker<'a> {
     /// `range`, `enumerate`, `zip` and `reversed`; `None` when the call is something else.
     fn iter_call(&mut self, en: &Entry, args: &'a [ast::Arg], span: Span) -> Option<Option<IterSrc>> {
         let plain = args.iter().all(|a| a.name.is_none());
+        if args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
+            return None;
+        }
         if en.builtin == Some(Bi::Range) && en.funcs.is_empty() && en.ty.is_none() {
             if !plain || args.is_empty() || args.len() > 3 {
                 return None;
@@ -204,7 +226,7 @@ impl<'a> Checker<'a> {
         IterSrc { setup: vec![s1, s2], src: Src::Walk { cond, elem, step: vec![next], index: Some(i) }, len: Some(len) }
     }
 
-    fn dict_walk(&mut self, d: TExpr, k: Ty, v: Ty, what: &str, span: Span) -> IterSrc {
+    pub(super) fn dict_walk(&mut self, d: TExpr, k: Ty, v: Ty, what: &str, span: Span) -> IterSrc {
         let (s1, d) = self.temp("d", d);
         let first = builtin(Builtin::DictNext, vec![d.clone(), int_lit(0, span)], INT, span);
         let (s2, pos) = self.temp("pos", first);
@@ -488,7 +510,7 @@ impl<'a> Checker<'a> {
             .collect();
         self.enter_loop(w);
         self.flow().narrow.extend(kept.iter().cloned());
-        LoopCx { breaks: vec![], kept, span }
+        LoopCx { kept, span, ..Default::default() }
     }
 
     /// The innermost loop goes on with its next round here.
@@ -507,12 +529,19 @@ impl<'a> Checker<'a> {
     }
 
     /// Runs `body` for every element, bound to `target`.
-    pub fn run_loop(&mut self, i: IterSrc, target: &'a Expr, body: &mut dyn FnMut(&mut Self) -> TBlock, span: Span) -> TBlock {
+    pub fn run_loop(
+        &mut self,
+        i: IterSrc,
+        target: &'a Expr,
+        body: &mut dyn FnMut(&mut Self) -> TBlock,
+        orelse: Option<&'a ast::Block>,
+        span: Span,
+    ) -> TBlock {
         let mut out = i.setup;
         self.frame().scopes.push(HashMap::new());
         let head = self.cxr().flow.clone();
         let own = std::mem::take(&mut self.cx().next_loop);
-        self.cx().loops.push(own);
+        self.push_loop(own, orelse.is_some(), span);
         match i.src {
             Src::Range { var, start, end, step, elem } => {
                 let mut b = vec![];
@@ -536,9 +565,9 @@ impl<'a> Checker<'a> {
         }
         self.next_round_of_loop();
         self.frame().scopes.pop();
-        let breaks = self.cx().loops.pop().unwrap_or_default().breaks;
-        self.cx().flow = breaks.into_iter().fold(head, |a, b| a.join(b));
-        out
+        let l = self.cx().loops.pop().unwrap_or_default();
+        self.cx().flow = head;
+        self.end_loop(l, orelse, out, span)
     }
 
     /// Declares the variables of a loop or `var a, b = ...` and gives them their values.
@@ -564,19 +593,38 @@ impl<'a> Checker<'a> {
         leaf: &mut dyn FnMut(&mut Self, &'a Expr, TExpr, &mut TBlock),
     ) {
         let (ExprKind::Tuple(ts) | ExprKind::List(ts)) = &target.kind else {
-            leaf(self, target, value, out);
+            match &target.kind {
+                ExprKind::Star(t) => self.unpack(t, value, out, leaf),
+                _ => leaf(self, target, value, out),
+            }
             return;
         };
         let span = value.span;
         let ty = self.concrete(value.ty);
+        let star = ts.iter().position(|t| matches!(t.kind, ExprKind::Star(_)));
+        // Names after the one that takes the rest, and the number of values they all need.
+        let after = star.map_or(0, |s| ts.len() - s - 1);
+        let least = ts.len() - usize::from(star.is_some());
         let count_error = |s: &mut Self, found: usize| {
             let n = ts.len();
+            let values = if found == 1 { "" } else { "s" };
+            if star.is_some() {
+                s.err(
+                    target.span,
+                    format!("at least {least} values are needed on the right, but there {} {found}", if found == 1 { "is" } else { "are" }),
+                    format!("di kanan diperlukan paling sedikit {least} nilai, tetapi hanya ada {found}"),
+                );
+                return;
+            }
             s.err(
                 target.span,
-                format!("{n} names on the left, but {found} value{} on the right", if found == 1 { "" } else { "s" }),
+                format!("{n} names on the left, but {found} value{values} on the right"),
                 format!("{n} nama di kiri, tetapi {found} nilai di kanan"),
             );
         };
+        let wrong = |found: usize| if star.is_some() { found < least } else { found != least };
+        // `xs[1], xs[0] = xs`: all values are read before the first one is stored.
+        let plain = ts.iter().all(is_name);
         let fail = |s: &mut Self, out: &mut TBlock, leaf: &mut dyn FnMut(&mut Self, &'a Expr, TExpr, &mut TBlock)| {
             for t in ts {
                 s.unpack(t, TExpr::error(span), out, leaf);
@@ -584,11 +632,11 @@ impl<'a> Checker<'a> {
         };
         match self.t.get(ty) {
             TyK::Tuple(fields) => {
-                if fields.len() != ts.len() {
+                if wrong(fields.len()) {
                     count_error(self, fields.len());
                     return fail(self, out, leaf);
                 }
-                let parts = match value.kind {
+                let mut parts: Vec<TExpr> = match value.kind {
                     TK::TupleLit(parts) => parts,
                     _ => {
                         let (s, r) = self.temp("t", value);
@@ -597,29 +645,53 @@ impl<'a> Checker<'a> {
                         fields.iter().enumerate().map(field).collect()
                     }
                 };
+                if let Some(s) = star {
+                    let last = parts.split_off(parts.len() - after);
+                    let rest = parts.split_off(s).into_iter().map(|p| Piece::One(Av::T(p))).collect();
+                    parts.push(self.pack(rest, None, target.span));
+                    parts.extend(last);
+                }
                 for (t, p) in ts.iter().zip(parts) {
                     self.unpack(t, p, out, leaf);
                 }
             }
             TyK::List(t) => {
                 if let TK::ListLit(items) = &value.kind {
-                    if items.len() != ts.len() {
+                    if wrong(items.len()) {
                         count_error(self, items.len());
                         return fail(self, out, leaf);
                     }
                 }
                 let (s, r) = self.temp("xs", value);
                 out.push(s);
-                let len = builtin(Builtin::ListLen, vec![r.clone()], INT, span);
-                let n = int_lit(ts.len() as i128, span);
-                let count = TExpr::new(TK::ToStr(len.clone().boxed()), STR, span);
-                let msg = TExpr::new(TK::Concat(vec![str_lit(&format!("expected {} values to unpack, found ", ts.len()), span), count]), STR, span);
-                let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
-                out.push(st(TS::If(binary(BinOp::Ne, len, n), vec![bad], vec![]), span));
-                for (i, part) in ts.iter().enumerate() {
-                    let x = TExpr::new(TK::Index(r.clone().boxed(), int_lit(i as i128, span).boxed(), true), t, span);
-                    self.unpack(part, x, out, leaf);
+                out.extend(self.length_check(&r, least, star.is_none().then_some(least), span));
+                let mut parts = vec![];
+                for i in 0..ts.len() {
+                    let at = match star {
+                        Some(s) if i == s => {
+                            parts.push(self.middle(&r, s, after, span));
+                            continue;
+                        }
+                        Some(s) if i > s => self.from_end(&r, ts.len() - i, span),
+                        _ => int_lit(i as i128, span),
+                    };
+                    parts.push(TExpr::new(TK::Index(r.clone().boxed(), at.boxed(), true), t, span));
                 }
+                if !plain {
+                    for p in &mut parts {
+                        let (s, r) = self.temp("v", std::mem::replace(p, TExpr::error(span)));
+                        out.push(s);
+                        *p = r;
+                    }
+                }
+                for (t, p) in ts.iter().zip(parts) {
+                    self.unpack(t, p, out, leaf);
+                }
+            }
+            TyK::Str | TyK::Set(_) | TyK::Dict(..) => {
+                let Some(mut i) = self.iter_value(value) else { return fail(self, out, leaf) };
+                let xs = self.collect_list(&mut i, span);
+                self.unpack(target, xs, out, leaf);
             }
             TyK::Error => fail(self, out, leaf),
             k => {
@@ -646,12 +718,19 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn for_stmt(&mut self, target: &'a Expr, iter: &'a Expr, body: &'a ast::Block, span: Span) -> TBlock {
+    pub fn for_stmt(
+        &mut self,
+        target: &'a Expr,
+        iter: &'a Expr,
+        body: &'a ast::Block,
+        orelse: Option<&'a ast::Block>,
+        span: Span,
+    ) -> TBlock {
         let src = self.iter_expr(iter);
         let w = scan::writes(body);
         self.cx().next_loop = self.start_loop(&w, span);
         match src {
-            Some(i) => self.run_loop(i, target, &mut |s| s.block(body), span),
+            Some(i) => self.run_loop(i, target, &mut |s| s.block(body), orelse, span),
             None => {
                 // Look for more mistakes with loop variables of unknown type.
                 self.frame().scopes.push(HashMap::new());
@@ -663,6 +742,9 @@ impl<'a> Checker<'a> {
                 self.cx().loops.pop();
                 self.frame().scopes.pop();
                 self.flow().dead = false;
+                if let Some(b) = orelse {
+                    self.block(b);
+                }
                 vec![]
             }
         }
@@ -675,7 +757,7 @@ impl<'a> Checker<'a> {
         let Some((first, rest)) = clauses.split_first() else { return inner(self) };
         match first {
             CompClause::For { target, iter } => match self.iter_expr(iter) {
-                Some(i) => self.run_loop(i, target, &mut |s| s.clauses(rest, inner), iter.span),
+                Some(i) => self.run_loop(i, target, &mut |s| s.clauses(rest, inner), None, iter.span),
                 None => {
                     self.frame().scopes.push(HashMap::new());
                     let mut out = vec![];
@@ -753,7 +835,7 @@ impl<'a> Checker<'a> {
                     if let Some(n) = i.len.take() {
                         i.setup.push(Self::reserve(&out, n, span));
                     }
-                    self.run_loop(i, target, &mut push, iter.span)
+                    self.run_loop(i, target, &mut push, None, iter.span)
                 }
                 None => {
                     self.t.unify(t, ERROR);

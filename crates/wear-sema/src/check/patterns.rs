@@ -2,9 +2,11 @@
 //! unreachable cases are found with the usual matrix algorithm (Maranget, "Warnings for pattern
 //! matching").
 
+use super::calls::Av;
 use super::exprs::*;
+use super::spread::Piece;
 use super::*;
-use wear_ir::BinOp;
+use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{CmpOp, ExprKind, Ident, MatchArm, Pattern, PatternKind};
 
 /// What a pattern covers, without its bindings.
@@ -12,11 +14,30 @@ use wear_syntax::ast::{CmpOp, ExprKind, Ident, MatchArm, Pattern, PatternKind};
 enum Pat {
     Any,
     Con(Con, Vec<Pat>),
+    /// `[a, b]`, or `[a, *_, b]` with the patterns after the star.
+    List(Vec<Pat>, Option<Vec<Pat>>),
+    Or(Vec<Pat>),
+}
+
+impl Pat {
+    /// The parts of a list pattern for lists of `n` elements, if it matches those.
+    fn of_length(&self, n: usize) -> Option<Vec<Pat>> {
+        match self {
+            Pat::Any => Some(vec![Pat::Any; n]),
+            Pat::List(ps, None) => (ps.len() == n).then(|| ps.clone()),
+            Pat::List(first, Some(last)) => {
+                let free = n.checked_sub(first.len() + last.len())?;
+                Some([&first[..], &vec![Pat::Any; free], last].concat())
+            }
+            Pat::Con(..) | Pat::Or(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Con {
-    /// Variant of an enum; false/true; none/some; the only constructor of tuples.
+    /// Variant of an enum; false/true; none/some; the only constructor of tuples; for lists the
+    /// number of elements, where the last one stands for all longer lists too.
     Index(usize),
     /// One of endlessly many values.
     Literal(String),
@@ -26,8 +47,15 @@ type Binds = Vec<(Ident, TExpr)>;
 
 fn pattern_idents<'p>(p: &'p Pattern, out: &mut Vec<&'p Ident>) {
     match &p.kind {
-        PatternKind::Name(n) => out.push(n),
-        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) => ps.iter().for_each(|p| pattern_idents(p, out)),
+        PatternKind::Name(n) | PatternKind::Rest(Some(n)) => out.push(n),
+        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) | PatternKind::List(ps) | PatternKind::Or(ps) => {
+            ps.iter().for_each(|p| pattern_idents(p, out))
+        }
+        PatternKind::As(p, n) => {
+            pattern_idents(p, out);
+            out.push(n);
+        }
+        PatternKind::Dict(kvs) => kvs.iter().for_each(|(_, p)| pattern_idents(p, out)),
         _ => {}
     }
 }
@@ -303,34 +331,142 @@ impl<'a> Checker<'a> {
                 (test, Pat::Con(Con::Literal(key), vec![]))
             }
             PatternKind::Variant { path, args } => self.case(p, path, args.as_deref(), v, ty, binds),
-            PatternKind::Tuple(ps) => {
-                let TyK::Tuple(ts) = kind else {
+            PatternKind::Tuple(ps) | PatternKind::List(ps) => match kind {
+                TyK::Tuple(ts) => self.tuple_pattern(p, ps, v, &ts, binds),
+                TyK::List(t) => self.list_pattern(p, ps, v, t, binds),
+                _ => {
                     let shown = self.show(ty);
-                    self.err(span, format!("a tuple pattern cannot match a `{shown}`"), format!("pola tuple tidak bisa cocok dengan `{shown}`"));
-                    return self.bad_pattern(p, binds);
-                };
-                if ts.len() != ps.len() {
+                    let (en, id) = if matches!(p.kind, PatternKind::Tuple(_)) { ("tuple", "tuple") } else { ("list", "list") };
                     self.err(
                         span,
-                        format!("this pattern has {} parts, but the tuple has {}", ps.len(), ts.len()),
-                        format!("pola ini punya {} bagian, padahal tuple-nya punya {}", ps.len(), ts.len()),
+                        format!("a {en} pattern cannot match a `{shown}`"),
+                        format!("pola {id} tidak bisa cocok dengan `{shown}`"),
                     );
-                    return self.bad_pattern(p, binds);
+                    self.bad_pattern(p, binds)
                 }
+            },
+            PatternKind::Dict(kvs) => {
+                let TyK::Dict(k, t) = kind else {
+                    let shown = self.show(ty);
+                    self.err(span, format!("a dict pattern cannot match a `{shown}`"), format!("pola dict tidak bisa cocok dengan `{shown}`"));
+                    return self.bad_pattern(p, binds);
+                };
                 let mut test = yes;
-                let mut pats = vec![];
-                for (i, (p, t)) in ps.iter().zip(ts.iter()).enumerate() {
-                    let field = match &v.kind {
-                        TK::TupleLit(xs) => xs[i].clone(),
-                        _ => TExpr::new(TK::TupleField(v.clone().boxed(), i as u32), *t, p.span),
-                    };
-                    let (x, pat) = self.pattern(p, field, false, binds);
+                for (key, q) in kvs {
+                    let key = self.expr_to(key, k, &Why::Index);
+                    test = and(test, builtin(Builtin::DictHas, vec![v.clone(), key.clone()], BOOL, q.span));
+                    let value = TExpr::new(TK::DictIndex(v.clone().boxed(), key.boxed()), t, q.span);
+                    let (x, _) = self.pattern(q, value, false, binds);
                     test = and(test, x);
+                }
+                // No two of them are compared: other keys may always be missing.
+                let pat = if kvs.is_empty() { Pat::Any } else { Pat::Con(Con::Literal(format!("{span:?}")), vec![]) };
+                (TExpr { span, ..test }, pat)
+            }
+            PatternKind::Or(ps) => {
+                let mut test = boolean(false, span);
+                let mut pats = vec![];
+                for q in ps {
+                    let mut own = vec![];
+                    let (x, pat) = self.pattern(q, v.clone(), false, &mut own);
+                    if let Some((n, _)) = own.first() {
+                        let n = n.clone();
+                        self.diag(
+                            Diag::error(
+                                n.span,
+                                "alternatives inside a pattern cannot bind names",
+                                "pilihan di dalam sebuah pola tidak bisa mengikat nama",
+                            )
+                            .help(
+                                "write the whole patterns: `case [\"a\", x] | [\"b\", x]`",
+                                "tulis polanya secara utuh: `kasus [\"a\", x] | [\"b\", x]`",
+                            ),
+                        );
+                        return self.bad_pattern(p, binds);
+                    }
+                    test = or(test, x);
                     pats.push(pat);
                 }
-                (TExpr { span, ..test }, Pat::Con(Con::Index(0), pats))
+                (TExpr { span, ..test }, Pat::Or(pats))
             }
+            PatternKind::As(q, n) => {
+                let r = self.pattern(q, v.clone(), false, binds);
+                binds.push((n.clone(), TExpr { span: n.span, ..v }));
+                r
+            }
+            // Only inside a list or tuple, where it is handled.
+            PatternKind::Rest(_) => self.bad_pattern(p, binds),
         }
+    }
+
+    fn tuple_pattern(&mut self, p: &'a Pattern, ps: &'a [Pattern], v: TExpr, ts: &[Ty], binds: &mut Binds) -> (TExpr, Pat) {
+        let span = p.span;
+        let star = ps.iter().position(|p| matches!(p.kind, PatternKind::Rest(_)));
+        let need = ps.len() - usize::from(star.is_some());
+        if ts.len() < need || (star.is_none() && ts.len() != need) {
+            let (en, id) = if star.is_some() { ("at least ", "paling sedikit ") } else { ("", "") };
+            self.err(
+                span,
+                format!("this pattern has {en}{need} parts, but the tuple has {}", ts.len()),
+                format!("pola ini punya {id}{need} bagian, padahal tuple-nya punya {}", ts.len()),
+            );
+            return self.bad_pattern(p, binds);
+        }
+        let field = |i: usize, span: Span| match &v.kind {
+            TK::TupleLit(xs) => xs[i].clone(),
+            _ => TExpr::new(TK::TupleField(v.clone().boxed(), i as u32), ts[i], span),
+        };
+        let mut test = boolean(true, span);
+        let mut pats = vec![];
+        let mut at = 0;
+        for q in ps {
+            if let PatternKind::Rest(name) = &q.kind {
+                let n = ts.len() - need;
+                if let Some(name) = name {
+                    let parts = (at..at + n).map(|i| Piece::One(Av::T(field(i, q.span)))).collect();
+                    binds.push((name.clone(), self.pack(parts, None, name.span)));
+                }
+                pats.extend(vec![Pat::Any; n]);
+                at += n;
+                continue;
+            }
+            let (x, pat) = self.pattern(q, field(at, q.span), false, binds);
+            test = and(test, x);
+            pats.push(pat);
+            at += 1;
+        }
+        (TExpr { span, ..test }, Pat::Con(Con::Index(0), pats))
+    }
+
+    /// `[a, *rest, b]`: the length decides first, then the elements.
+    fn list_pattern(&mut self, p: &'a Pattern, ps: &'a [Pattern], v: TExpr, t: Ty, binds: &mut Binds) -> (TExpr, Pat) {
+        let span = p.span;
+        let star = ps.iter().position(|p| matches!(p.kind, PatternKind::Rest(_)));
+        let need = ps.len() - usize::from(star.is_some());
+        let len = builtin(Builtin::ListLen, vec![v.clone()], INT, span);
+        let mut test = match star {
+            Some(_) if need == 0 => boolean(true, span),
+            Some(_) => binary(BinOp::Ge, len, int_lit(need as i128, span)),
+            None => binary(BinOp::Eq, len, int_lit(need as i128, span)),
+        };
+        let (mut first, mut last) = (vec![], vec![]);
+        for (i, q) in ps.iter().enumerate() {
+            let after = ps.len() - i;
+            if let PatternKind::Rest(name) = &q.kind {
+                if let Some(name) = name {
+                    binds.push((name.clone(), self.middle(&v, i, after - 1, name.span)));
+                }
+                continue;
+            }
+            let behind = star.is_some_and(|s| i > s);
+            let at = if behind { self.from_end(&v, after, q.span) } else { int_lit(i as i128, q.span) };
+            let x = TExpr::new(TK::Index(v.clone().boxed(), at.boxed(), true), t, q.span);
+            let (x, pat) = self.pattern(q, x, false, binds);
+            test = and(test, x);
+            if behind { last.push(pat) } else { first.push(pat) }
+        }
+        let pat = if star.is_some() && need == 0 { Pat::Any } else { Pat::List(first, star.map(|_| last)) };
+        (TExpr { span, ..test }, pat)
     }
 
     /// The name is a variant of the enum `ty`, or a class when `ty` is one.
@@ -488,8 +624,20 @@ impl<'a> Checker<'a> {
     // --------------------------------------------- missing and useless cases
 
     /// All constructors of a type with their field types; `None` when they cannot be listed.
-    fn constructors(&mut self, ty: Ty) -> Option<Vec<Vec<Ty>>> {
+    /// Lists are told apart up to the length that the patterns `ps` can see.
+    fn constructors<'p>(&mut self, ty: Ty, ps: impl Iterator<Item = &'p Pat>) -> Option<Vec<Vec<Ty>>> {
         match self.kind(ty) {
+            TyK::List(t) => {
+                let (mut exact, mut first, mut last) = (0, 0, 0);
+                for p in ps {
+                    match p {
+                        Pat::List(a, None) => exact = exact.max(a.len() + 1),
+                        Pat::List(a, Some(b)) => (first, last) = (first.max(a.len()), last.max(b.len())),
+                        _ => {}
+                    }
+                }
+                Some((0..=exact.max(first + last)).map(|n| vec![t; n]).collect())
+            }
             TyK::Bool => Some(vec![vec![], vec![]]),
             TyK::Optional(t) => Some(vec![vec![], vec![t]]),
             TyK::Tuple(ts) => Some(vec![ts.to_vec()]),
@@ -501,6 +649,21 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Alternatives in the first column become rows of their own.
+    fn split(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
+        let mut out = vec![];
+        for r in rows {
+            match &r[..] {
+                [Pat::Or(ps), rest @ ..] => {
+                    let alts: Vec<Vec<Pat>> = ps.iter().map(|p| [std::slice::from_ref(p), rest].concat()).collect();
+                    out.extend(Self::split(&alts));
+                }
+                _ => out.push(r.clone()),
+            }
+        }
+        out
+    }
+
     /// Rows that still match after the first column turned out to be `con`.
     fn specialise(rows: &[Vec<Pat>], con: &Con, arity: usize) -> Vec<Vec<Pat>> {
         let mut out = vec![];
@@ -508,7 +671,10 @@ impl<'a> Checker<'a> {
             let mut new = match &r[0] {
                 Pat::Any => vec![Pat::Any; arity],
                 Pat::Con(c, args) if c == con => args.clone(),
-                _ => continue,
+                p => match p.of_length(arity) {
+                    Some(ps) => ps,
+                    None => continue,
+                },
             };
             new.extend(r[1..].iter().cloned());
             out.push(new);
@@ -527,7 +693,11 @@ impl<'a> Checker<'a> {
         }
         let Some(first) = q.first() else { return false };
         *fuel -= 1;
-        let cons = self.constructors(tys[0]);
+        let rows = &Self::split(rows)[..];
+        if let Pat::Or(ps) = first {
+            return ps.iter().any(|p| self.useful(rows, &[std::slice::from_ref(p), &q[1..]].concat(), tys, fuel));
+        }
+        let cons = self.constructors(tys[0], rows.iter().map(|r| &r[0]).chain([first]));
         match first {
             Pat::Con(c, args) => {
                 let fields = match (&cons, c) {
@@ -540,12 +710,12 @@ impl<'a> Checker<'a> {
                 let tys = [&fields[..], &tys[1..]].concat();
                 self.useful(&rows, &q2, &tys, fuel)
             }
-            Pat::Any => {
-                let mentions = rows.iter().any(|r| matches!(r[0], Pat::Con(..)));
+            Pat::Any | Pat::List(..) | Pat::Or(_) => {
+                let mentions = rows.iter().map(|r| &r[0]).chain([first]).any(|p| !matches!(p, Pat::Any));
                 if let (Some(cs), true) = (cons, mentions) {
                     return cs.into_iter().enumerate().any(|(i, fields)| {
                         let rows = Self::specialise(rows, &Con::Index(i), fields.len());
-                        let mut q2 = vec![Pat::Any; fields.len()];
+                        let Some(mut q2) = first.of_length(fields.len()) else { return false };
                         q2.extend(q[1..].iter().cloned());
                         let tys = [&fields[..], &tys[1..]].concat();
                         self.useful(&rows, &q2, &tys, fuel)
@@ -565,19 +735,24 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         *fuel -= 1;
-        let mentions = rows.iter().any(|r| matches!(r[0], Pat::Con(..)));
-        let cons = if mentions { self.constructors(tys[0]) } else { None };
+        let rows = &Self::split(rows)[..];
+        let mentions = rows.iter().any(|r| !matches!(r[0], Pat::Any));
+        let cons = if mentions { self.constructors(tys[0], rows.iter().map(|r| &r[0])) } else { None };
         let Some(cons) = cons else {
             let mut out = self.missing(&Self::default_rows(rows), &tys[1..], fuel);
             out.iter_mut().for_each(|w| w.insert(0, "_".into()));
             return out;
         };
         let mut out = vec![];
+        let longest = cons.len() - 1;
         for (i, fields) in cons.into_iter().enumerate() {
             let rows = Self::specialise(rows, &Con::Index(i), fields.len());
             let inner = [&fields[..], &tys[1..]].concat();
             for mut w in self.missing(&rows, &inner, fuel) {
                 let rest = w.split_off(fields.len());
+                if i == longest && matches!(self.t.get(tys[0]), TyK::List(_)) {
+                    w.push("*_".into());
+                }
                 let mut all = vec![self.show_case(tys[0], i, &w)];
                 all.extend(rest);
                 out.push(all);
@@ -592,6 +767,7 @@ impl<'a> Checker<'a> {
     fn show_case(&self, ty: Ty, i: usize, args: &[String]) -> String {
         match self.t.get(ty) {
             TyK::Bool => (i == 1).to_string(),
+            TyK::List(_) => format!("[{}]", args.join(", ")),
             TyK::Optional(_) if i == 0 => "none".into(),
             TyK::Optional(_) => if args[0] == "_" { "x".into() } else { args[0].clone() },
             TyK::Nom(d, _) => {

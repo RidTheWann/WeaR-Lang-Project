@@ -1,0 +1,7 @@
+n := 3                     # error: `:=` is meant for the middle of an expression
+xs = [1, 2]
+if (xs[0] := 3) > 2: pass  # error: only a plain name can stand before `:=`
+def f(): return 1
+print(y := 5)
+if xs.len() > 1 and (k := f()) > 0: pass
+print(k)

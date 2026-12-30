@@ -1,0 +1,2 @@
+# Python's `ABC` and `abstractmethod` need no import: every class can have methods marked with
+# `@abstractmethod`, and then no object of it can be created.

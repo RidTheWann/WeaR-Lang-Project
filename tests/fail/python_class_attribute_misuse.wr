@@ -1,0 +1,13 @@
+class A:
+    n = 0
+    const K = 5
+    def __init__(self):
+        self.n = 1
+A.n += 1                     # error: fields belong to objects, not to the type `A`
+A.K = 3                      # error: `K` is a constant and cannot be changed
+print(A.zz)                  # error: `A` has no `zz`
+class B:
+    m: int
+print(B.m)                   # error: `m` is a field: every `B` object has its own
+x = type(A())()              # error: the type of an object cannot be called: which class it is would be known only when the program runs
+print((lambda: 1).__name__)  # error: a function value has no `__name__`: it may be a lambda

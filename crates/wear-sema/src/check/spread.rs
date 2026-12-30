@@ -1,0 +1,715 @@
+//! Values that stand for several: `*xs` in literals and calls, `**d` in dicts, `*args`
+//! parameters, and `name := value`.
+
+use super::calls::{Av, CallArg};
+use super::exprs::*;
+use super::iter::{IterSrc, Src};
+use super::*;
+use wear_ir::{BinOp, Builtin};
+use wear_syntax::ast::{Expr, ExprKind, Ident};
+
+/// A parameter as far as the distribution of arguments is concerned.
+pub struct Shape<'a> {
+    pub name: Name,
+    pub ident: Option<&'a Ident>,
+    pub optional: bool,
+    /// `*args`
+    pub star: bool,
+    /// Follows `*` or `*args`: only passed by name.
+    pub named: bool,
+}
+
+impl<'a> Shape<'a> {
+    pub fn plain(name: Name, optional: bool) -> Shape<'a> {
+        Shape { name, ident: None, optional, star: false, named: false }
+    }
+
+    pub fn of(params: &'a [ast::Param]) -> Vec<Shape<'a>> {
+        let shape = |p: &'a ast::Param| Shape {
+            name: p.name.name.clone(),
+            ident: Some(&p.name),
+            optional: p.default.is_some(),
+            star: p.star,
+            named: p.named,
+        };
+        params.iter().map(shape).collect()
+    }
+}
+
+/// A part of `[1, *xs]`.
+#[derive(Clone)]
+pub enum Piece<'a> {
+    One(Av<'a>),
+    All(Av<'a>),
+}
+
+/// The same after checking.
+enum Part {
+    One(TExpr),
+    /// A list, or (for sets) a set.
+    Whole(TExpr),
+    Each(IterSrc),
+}
+
+/// Larger than every length and still exact in JavaScript.
+const END: i128 = (1 << 53) - 1;
+
+fn st(kind: TS, span: Span) -> TStmt {
+    TStmt { kind, span }
+}
+
+fn is_star(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Star(_))
+}
+
+pub fn has_star(xs: &[Expr]) -> bool {
+    xs.iter().any(is_star)
+}
+
+/// Evaluating it neither changes anything nor depends on when it happens.
+fn inert(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Name(_) => true,
+        ExprKind::Lambda { .. } => true,
+        ExprKind::Attr { obj, .. } => inert(obj),
+        ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().all(inert),
+        _ => false,
+    }
+}
+
+/// An operand whose value nobody else can hold.
+fn is_fresh(x: &TExpr) -> bool {
+    match &x.kind {
+        TK::ListLit(_) => true,
+        TK::Builtin(b, _) => matches!(b, Builtin::ListCopy | Builtin::ListSlice | Builtin::ListConcat | Builtin::ListRepeat),
+        _ => false,
+    }
+}
+
+impl<'a> Checker<'a> {
+    // ------------------------------------------------------------- `:=`
+
+    pub(super) fn walrus(&mut self, name: &'a Ident, value: &'a Expr, want: Option<Ty>, wide: bool, span: Span) -> TExpr {
+        let d = self.dest_name(&name.name, name.span);
+        let hint = self.dest_type(&d).or(want);
+        let x = self.value(value, hint);
+        let ss = self.store(d, x, span);
+        let r = match self.resolve(&name.name) {
+            Res::Var(v) => self.read_var(v, name.span, wide),
+            Res::Entry(Entry { var: Some(g), .. }) => self.read_global(g, name.span, wide),
+            _ => TExpr::error(span),
+        };
+        block(ss, r)
+    }
+
+    // ---------------------------------------------------------- literals
+
+    pub(super) fn no_common_type(&mut self, a: Ty, b: &TExpr) {
+        let (x, y) = (self.show(a), self.show(b.ty));
+        self.diag(
+            Diag::error(
+                b.span,
+                format!("elements must have one type: `{x}` and `{y}` do not go together"),
+                format!("semua elemen harus setipe: `{x}` dan `{y}` tidak cocok"),
+            )
+            .help(
+                "for a fixed number of values use a tuple `(a, b)` or a struct; with `import json` at the top, lists may mix types as in JSON",
+                "untuk jumlah nilai yang tetap pakai tuple `(a, b)` atau struct; dengan `impor json` di awal berkas, isi daftar boleh campuran seperti JSON",
+            ),
+        );
+    }
+
+    fn pieces(xs: &'a [Expr]) -> Vec<Piece<'a>> {
+        let piece = |x: &'a Expr| match &x.kind {
+            ExprKind::Star(e) => Piece::All(Av::E(e)),
+            _ => Piece::One(Av::E(x)),
+        };
+        xs.iter().map(piece).collect()
+    }
+
+    /// Checks the parts of a literal and finds the common type of the elements.
+    fn parts(&mut self, pieces: Vec<Piece<'a>>, want: Option<Ty>, set: bool) -> Option<(Vec<Part>, Ty)> {
+        let known = want.filter(|w| self.t.open_var(*w).is_none());
+        let mut common = known;
+        let mut out = vec![];
+        for p in pieces {
+            let mut now = vec![];
+            match p {
+                Piece::One(v) => {
+                    let x = self.av(&v, common);
+                    now.push(Part::One(self.require_value(x)));
+                }
+                Piece::All(Av::E(e)) if matches!(e.kind, ExprKind::Call { .. }) => now.push(Part::Each(self.iter_expr(e)?)),
+                Piece::All(v) => {
+                    let hint = common.map(|t| if set { self.t.set(t) } else { self.t.list(t) });
+                    let x = match &v {
+                        Av::Rest(x, _) => x.clone(),
+                        _ => self.av(&v, hint),
+                    };
+                    let x = self.require_value(x);
+                    match self.kind(x.ty) {
+                        TyK::Tuple(_) => {
+                            let (ss, fields) = self.tuple_parts(x);
+                            if !ss.is_empty() {
+                                now.push(Part::Each(IterSrc { setup: ss, src: nowhere(e_span(&v)), len: None }));
+                            }
+                            now.extend(fields.into_iter().map(Part::One));
+                        }
+                        TyK::List(_) if !set => now.push(Part::Whole(x)),
+                        TyK::Set(_) if set => now.push(Part::Whole(x)),
+                        _ => now.push(Part::Each(self.iter_value(x)?)),
+                    }
+                }
+            }
+            for p in now {
+                let probe = match &p {
+                    Part::One(x) => Some(x.clone()),
+                    Part::Whole(x) => match self.kind(x.ty) {
+                        TyK::List(t) | TyK::Set(t) => Some(TExpr { ty: t, ..TExpr::error(x.span) }),
+                        _ => None,
+                    },
+                    Part::Each(IterSrc { src: Src::Range { elem, .. } | Src::Walk { elem, .. }, .. }) => {
+                        (!matches!(elem.kind, TK::Print(..))).then(|| elem.clone())
+                    }
+                };
+                if let (Some(x), None) = (probe, known) {
+                    common = match common {
+                        None => Some(x.ty),
+                        Some(c) => match self.join_types(c, x.ty) {
+                            Some(t) => Some(t),
+                            None => {
+                                self.no_common_type(c, &x);
+                                return None;
+                            }
+                        },
+                    };
+                }
+                out.push(p);
+            }
+        }
+        let mut t = match common.or(want) {
+            Some(t) => t,
+            None => self.t.fresh(),
+        };
+        if self.t.get(t) == TyK::NoneT {
+            let v = self.t.fresh();
+            t = self.t.optional(v);
+        }
+        Some((out, t))
+    }
+
+    /// The fields of a tuple, with what must run before they are read.
+    fn tuple_parts(&mut self, x: TExpr) -> (TBlock, Vec<TExpr>) {
+        let span = x.span;
+        let TyK::Tuple(ts) = self.kind(x.ty) else { return (vec![], vec![]) };
+        if let TK::TupleLit(parts) = x.kind {
+            return (vec![], parts);
+        }
+        let (ss, r) = if x.is_simple() { (vec![], x) } else { self.hoist(x, "t") };
+        let field = |(i, t): (usize, &Ty)| TExpr::new(TK::TupleField(r.clone().boxed(), i as u32), *t, span);
+        (ss, ts.iter().enumerate().map(field).collect())
+    }
+
+    /// The list `[a, *b, c]`; `want` is the type of its elements.
+    pub(super) fn pack(&mut self, pieces: Vec<Piece<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+        if let ([Piece::All(Av::Rest(x, true))], None) = (&pieces[..], want) {
+            return x.clone();
+        }
+        let Some((parts, t)) = self.parts(pieces, want, false) else { return TExpr::error(span) };
+        let ty = self.t.list(t);
+        let mut parts = parts.into_iter().peekable();
+        let mut head = vec![];
+        while let Some(Part::One(x)) = parts.next_if(|p| matches!(p, Part::One(_))) {
+            head.push(self.coerce(x, t, &Why::Element));
+        }
+        if parts.peek().is_none() {
+            return TExpr::new(TK::ListLit(head), ty, span);
+        }
+        let mut start = TExpr::new(TK::ListLit(head), ty, span);
+        let empty = matches!(&start.kind, TK::ListLit(h) if h.is_empty());
+        if let Some(Part::Whole(x)) = parts.next_if(|p| empty && matches!(p, Part::Whole(x) if self.same_elements(x.ty, t))) {
+            start = if is_fresh(&x) { x } else { builtin(Builtin::ListCopy, vec![x], ty, span) };
+            if parts.peek().is_none() {
+                return start;
+            }
+        }
+        let (s, out) = self.temp("out", start);
+        let mut ss = vec![s];
+        for p in parts {
+            let push = |x: TExpr| st(TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), x], UNIT, span)), span);
+            match p {
+                Part::One(x) => {
+                    let x = self.coerce(x, t, &Why::Element);
+                    ss.push(push(x));
+                }
+                Part::Whole(x) if self.same_elements(x.ty, t) => {
+                    ss.push(st(TS::Expr(builtin(Builtin::ListExtend, vec![out.clone(), x], UNIT, span)), span));
+                }
+                Part::Whole(x) => {
+                    let Some(src) = self.iter_value(x) else { return TExpr::error(span) };
+                    ss.extend(self.for_each(src, t, &push, span));
+                }
+                Part::Each(src) => ss.extend(self.for_each(src, t, &push, span)),
+            }
+        }
+        TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    fn same_elements(&mut self, container: Ty, t: Ty) -> bool {
+        match self.t.get(container) {
+            TyK::List(u) | TyK::Set(u) => self.t.zonk(u) == self.t.zonk(t),
+            _ => false,
+        }
+    }
+
+    /// Runs `push` for every element, converted to `t`.
+    fn for_each(&mut self, i: IterSrc, t: Ty, push: &dyn Fn(TExpr) -> TStmt, span: Span) -> TBlock {
+        let mut ss = i.setup;
+        match i.src {
+            Src::Range { var, start, end, step, elem } => {
+                let body = vec![push(self.coerce(elem, t, &Why::Element))];
+                ss.push(st(TS::ForRange { var, start, end, step, body }, span));
+            }
+            Src::Walk { elem, .. } if matches!(elem.kind, TK::Print(..)) => {}
+            Src::Walk { cond, elem, step, .. } => {
+                let body = vec![push(self.coerce(elem, t, &Why::Element))];
+                ss.push(st(TS::Loop { cond, body, step }, span));
+            }
+        }
+        ss
+    }
+
+    pub(super) fn star_list(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> TExpr {
+        self.pack(Self::pieces(xs), want, span)
+    }
+
+    pub(super) fn star_set(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> TExpr {
+        let Some((parts, t)) = self.parts(Self::pieces(xs), want, true) else { return TExpr::error(span) };
+        self.need(Op::Hash, t, span);
+        let ty = self.t.set(t);
+        let mut parts = parts.into_iter().peekable();
+        let mut start = TExpr::new(TK::SetLit(vec![]), ty, span);
+        if let Some(Part::Whole(x)) = parts.next_if(|p| matches!(p, Part::Whole(x) if self.same_elements(x.ty, t))) {
+            start = builtin(Builtin::SetCopy, vec![x], ty, span);
+        }
+        let (s, out) = self.temp("out", start);
+        let mut ss = vec![s];
+        for p in parts {
+            let add = |x: TExpr| st(TS::Expr(builtin(Builtin::SetAdd, vec![out.clone(), x], UNIT, span)), span);
+            let src = match p {
+                Part::One(x) => {
+                    let x = self.coerce(x, t, &Why::Element);
+                    ss.push(add(x));
+                    continue;
+                }
+                Part::Whole(x) => match self.iter_value(x) {
+                    Some(src) => src,
+                    None => return TExpr::error(span),
+                },
+                Part::Each(src) => src,
+            };
+            ss.extend(self.for_each(src, t, &add, span));
+        }
+        TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    pub(super) fn star_tuple(&mut self, xs: &'a [Expr], span: Span) -> TExpr {
+        let mut setup = vec![];
+        let mut items = vec![];
+        for x in xs {
+            let ExprKind::Star(e) = &x.kind else {
+                let v = self.value(x, None);
+                items.push(self.none_is_optional(v));
+                continue;
+            };
+            let v = self.value(e, None);
+            match self.kind(v.ty) {
+                TyK::Tuple(_) => {
+                    if v.is_simple() || matches!(v.kind, TK::TupleLit(_)) {
+                        items.extend(self.tuple_parts(v).1);
+                        continue;
+                    }
+                    // What stands before it is evaluated first.
+                    for i in &mut items {
+                        let (ss, r) = self.hoist(std::mem::replace(i, TExpr::error(span)), "v");
+                        setup.extend(ss);
+                        *i = r;
+                    }
+                    let (ss, fields) = self.tuple_parts(v);
+                    setup.extend(ss);
+                    items.extend(fields);
+                }
+                TyK::Error => return TExpr::error(span),
+                _ => {
+                    let shown = self.show(v.ty);
+                    self.diag(
+                        Diag::error(
+                            x.span,
+                            format!("the number of values in this `{shown}` is not known when the program is compiled, but a tuple has a fixed size"),
+                            format!("jumlah nilai dalam `{shown}` ini belum diketahui saat program dikompilasi, padahal ukuran tuple tetap"),
+                        )
+                        .help("make a list: `[1, *xs]`", "buat list: `[1, *xs]`"),
+                    );
+                    return TExpr::error(span);
+                }
+            }
+        }
+        let ty = self.t.tuple(items.iter().map(|i| i.ty).collect());
+        block(setup, TExpr::new(TK::TupleLit(items), ty, span))
+    }
+
+    /// `{**a, "k": 1, **b}`
+    pub(super) fn star_dict(&mut self, kvs: &'a [(Option<Expr>, Expr)], want: Option<(Ty, Ty)>, span: Span) -> TExpr {
+        enum Entry {
+            One(TExpr, TExpr),
+            All(TExpr, Ty, Ty),
+        }
+        let fixed = want.filter(|w| self.t.open_var(w.0).is_none() && self.t.open_var(w.1).is_none());
+        let mut common = fixed;
+        let mut items = vec![];
+        for (k, v) in kvs {
+            let (kx, vx, item) = match k {
+                Some(k) => {
+                    let k = self.value(k, common.map(|c| c.0));
+                    let v = self.value(v, common.map(|c| c.1));
+                    (k.clone(), v.clone(), Entry::One(k, v))
+                }
+                None => {
+                    let hint = common.map(|c| self.t.dict(c.0, c.1));
+                    let d = self.value(v, hint);
+                    match self.kind(d.ty) {
+                        TyK::Dict(a, b) => {
+                            let part = |t: Ty| TExpr { ty: t, ..TExpr::error(v.span) };
+                            (part(a), part(b), Entry::All(d, a, b))
+                        }
+                        TyK::Error => return TExpr::error(span),
+                        _ => {
+                            let shown = self.show(d.ty);
+                            self.err(v.span, format!("`**` needs a dict, not `{shown}`"), format!("`**` memerlukan dict, bukan `{shown}`"));
+                            return TExpr::error(span);
+                        }
+                    }
+                }
+            };
+            items.push(item);
+            if fixed.is_some() {
+                continue;
+            }
+            common = match common {
+                None => Some((kx.ty, vx.ty)),
+                Some((a, b)) => match (self.join_types(a, kx.ty), self.join_types(b, vx.ty)) {
+                    (Some(a), Some(b)) => Some((a, b)),
+                    (None, _) => {
+                        self.no_common_type(a, &kx);
+                        return TExpr::error(span);
+                    }
+                    _ => {
+                        self.no_common_type(b, &vx);
+                        return TExpr::error(span);
+                    }
+                },
+            };
+        }
+        let Some((kt, mut vt)) = common else { return TExpr::error(span) };
+        if self.t.get(vt) == TyK::NoneT {
+            let v = self.t.fresh();
+            vt = self.t.optional(v);
+        }
+        self.need(Op::Hash, kt, span);
+        let ty = self.t.dict(kt, vt);
+        let same = |s: &mut Self, a: Ty, b: Ty| s.t.zonk(a) == s.t.zonk(kt) && s.t.zonk(b) == s.t.zonk(vt);
+        let mut items = items.into_iter().peekable();
+        let mut start = TExpr::new(TK::DictLit(vec![]), ty, span);
+        if let Some(Entry::All(d, ..)) = items.next_if(|i| matches!(i, Entry::All(_, a, b) if same(self, *a, *b))) {
+            start = builtin(Builtin::DictCopy, vec![d], ty, span);
+        }
+        let (s, out) = self.temp("out", start);
+        let mut ss = vec![s];
+        for i in items {
+            let mut body = vec![];
+            let (k, v, walk) = match i {
+                Entry::One(k, v) => (k, v, None),
+                Entry::All(d, a, b) => {
+                    let IterSrc { setup, src, .. } = self.dict_walk(d, a, b, "items", span);
+                    ss.extend(setup);
+                    let Src::Walk { cond, elem: TExpr { kind: TK::TupleLit(kv), .. }, step, .. } = src else { continue };
+                    let mut kv = kv.into_iter();
+                    let (Some(k), Some(v)) = (kv.next(), kv.next()) else { continue };
+                    (k, v, Some((cond, step)))
+                }
+            };
+            let k = self.coerce(k, kt, &Why::Element);
+            let v = self.coerce(v, vt, &Why::Element);
+            // Python evaluates the key first.
+            let (s, k) = self.hoist(k, "k");
+            body.extend(s);
+            let place = TExpr::new(TK::DictIndex(out.clone().boxed(), k.boxed()), vt, span);
+            body.push(st(TS::Assign(place, v), span));
+            match walk {
+                Some((cond, step)) => ss.push(st(TS::Loop { cond, body, step }, span)),
+                None => ss.extend(body),
+            }
+        }
+        TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    // ------------------------------------------------------------- calls
+
+    /// Evaluates the `*xs` among the arguments of a call. Tuples become ordinary arguments, the
+    /// others `Av::Rest`. `None`: a mistake was reported.
+    pub(super) fn star_args(&mut self, args: &'a [ast::Arg]) -> Option<(TBlock, Vec<CallArg<'a>>)> {
+        let mut ss = vec![];
+        let mut out: Vec<CallArg<'a>> = vec![];
+        let mut ok = true;
+        for a in args {
+            let ExprKind::Star(e) = &a.value.kind else {
+                out.push(CallArg { name: a.name.as_ref(), value: Av::E(&a.value) });
+                continue;
+            };
+            if !inert(e) {
+                // The arguments before it are evaluated first.
+                for o in &mut out {
+                    let x = match &o.value {
+                        Av::E(e) if !inert(e) || matches!(e.kind, ExprKind::Name(_)) => self.value(e, None),
+                        Av::T(x) if !x.is_simple() => x.clone(),
+                        _ => continue,
+                    };
+                    let (s, r) = self.hoist(x, "arg");
+                    ss.extend(s);
+                    o.value = Av::T(r);
+                }
+            }
+            let x = self.value(e, None);
+            match self.kind(x.ty) {
+                TyK::Error => ok = false,
+                TyK::Tuple(_) => {
+                    let (s, parts) = self.tuple_parts(x);
+                    ss.extend(s);
+                    out.extend(parts.into_iter().map(|p| CallArg { name: None, value: Av::T(p) }));
+                }
+                k => {
+                    let list = match k {
+                        TyK::List(_) => Some(x),
+                        _ => self.iter_value(x).map(|mut i| self.collect_list(&mut i, e.span)),
+                    };
+                    let Some(x) = list else {
+                        ok = false;
+                        continue;
+                    };
+                    let fresh = is_fresh(&x) || matches!(x.kind, TK::Block(..));
+                    let (s, r) = if x.is_simple() { (vec![], x) } else { self.hoist(x, "xs") };
+                    ss.extend(s);
+                    out.push(CallArg { name: None, value: Av::Rest(TExpr { span: a.value.span, ..r }, fresh) });
+                }
+            }
+        }
+        if !ok {
+            self.check_only(&out);
+            return None;
+        }
+        Some((ss, out))
+    }
+
+    /// Number of arguments, unless a list among them hides it.
+    pub(super) fn arg_count(args: &[CallArg<'a>]) -> Option<usize> {
+        (!args.iter().any(|a| matches!(a.value, Av::Rest(..)))).then_some(args.len())
+    }
+
+    /// Chooses among functions with the same name; one with `*args` takes a list of any length.
+    pub(super) fn pick_for(&self, fs: &[FnId], args: &[CallArg<'a>]) -> FnId {
+        self.pick(fs, Self::arg_count(args).or(Some(usize::MAX)))
+    }
+
+    pub(super) fn method_for(&mut self, ty: Ty, name: &str, args: &[CallArg<'a>]) -> Option<(FnId, Ty)> {
+        self.find_method(ty, name, Self::arg_count(args).or(Some(usize::MAX)))
+    }
+
+    pub(super) fn arg_pieces(args: Vec<CallArg<'a>>) -> Vec<Piece<'a>> {
+        let piece = |a: CallArg<'a>| match a.value {
+            v @ Av::Rest(..) => Piece::All(v),
+            v => Piece::One(v),
+        };
+        args.into_iter().map(piece).collect()
+    }
+
+    /// Gives every element of a list among the arguments its parameter, and collects the values
+    /// for `*args`. `defaults`: parameters may stay empty when the list is short.
+    pub(super) fn spread(
+        &mut self,
+        name: &str,
+        shape: &[Shape<'a>],
+        args: Vec<CallArg<'a>>,
+        defaults: bool,
+        span: Span,
+    ) -> Option<(TBlock, Vec<CallArg<'a>>)> {
+        let star = shape.iter().find(|p| p.star);
+        let is_rest = |a: &CallArg<'a>| matches!(a.value, Av::Rest(..));
+        if star.is_none() && !args.iter().any(is_rest) {
+            return Some((vec![], args));
+        }
+        let (mut plain, named): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_none());
+        if let (Some(p), Some(n)) = (star, named.iter().filter_map(|a| a.name).find(|n| star.is_some_and(|p| p.name == n.name))) {
+            self.diag(
+                Diag::error(
+                    n.span,
+                    format!("`{}` collects values that are passed by position", p.name),
+                    format!("`{}` mengumpulkan nilai yang diberikan berdasarkan posisi", p.name),
+                )
+                .help(format!("write `{name}(1, 2)` or `{name}(*xs)`"), format!("tulis `{name}(1, 2)` atau `{name}(*xs)`")),
+            );
+            return None;
+        }
+        let fixed: Vec<&Shape> = shape.iter().filter(|p| !p.star && !p.named).collect();
+        let first = plain.iter().position(is_rest);
+        let pack = |items: Vec<CallArg<'a>>| CallArg { name: star.and_then(|p| p.ident), value: Av::Pack(Self::arg_pieces(items), span) };
+        let finish = |ss: TBlock, plain: Vec<CallArg<'a>>, named: Vec<CallArg<'a>>| Some((ss, plain.into_iter().chain(named).collect()));
+        // The fixed parameters get their values one by one.
+        if star.is_some() && first.is_none_or(|f| f >= fixed.len()) {
+            let more = plain.split_off(plain.len().min(fixed.len()));
+            plain.push(pack(more));
+            return finish(vec![], plain, named);
+        }
+        let first = first.unwrap_or(0);
+        if first > fixed.len() {
+            plain.retain(|a| !is_rest(a));
+            return finish(vec![], plain, named);
+        }
+        let tail = plain.split_off(first);
+        let mut ss = vec![];
+        let list = match &tail[..] {
+            [CallArg { value: Av::Rest(x, _), .. }] => x.clone(),
+            _ => {
+                let x = self.pack(Self::arg_pieces(tail), None, span);
+                if matches!(x.kind, TK::Error) {
+                    return None;
+                }
+                let (s, r) = self.hoist(x, "xs");
+                ss.extend(s);
+                r
+            }
+        };
+        let at = list.span;
+        let ty = self.concrete(list.ty);
+        let TyK::List(t) = self.t.get(ty) else { return None };
+        let open: Vec<&&Shape> = fixed[first..].iter().take_while(|p| !named.iter().any(|a| a.name.is_some_and(|n| n.name == p.name))).collect();
+        let need = open.iter().filter(|p| !p.optional).count();
+        let max = if defaults { open.len() } else { need };
+        let exact = star.is_none();
+        ss.extend(self.length_check(&list, need, exact.then_some(max), at));
+        let len = builtin(Builtin::ListLen, vec![list.clone()], INT, at);
+        for i in 0..max {
+            let x = TExpr::new(TK::Index(list.clone().boxed(), int_lit(i as i128, at).boxed(), true), t, at);
+            let value = if i < need {
+                Av::T(x)
+            } else {
+                Av::Maybe(binary(BinOp::Gt, len.clone(), int_lit(i as i128, at)), x)
+            };
+            plain.push(CallArg { name: None, value });
+        }
+        if star.is_some() {
+            let more = builtin(Builtin::ListSlice, vec![list, int_lit(max as i128, at), int_lit(END, at)], ty, at);
+            plain.push(pack(vec![CallArg { name: None, value: Av::Rest(more, true) }]));
+        }
+        finish(ss, plain, named)
+    }
+
+    /// Panics unless `list` has from `min` to `max` elements (`None`: any number above).
+    pub(super) fn length_check(&mut self, list: &TExpr, min: usize, max: Option<usize>, span: Span) -> TBlock {
+        let len = builtin(Builtin::ListLen, vec![list.clone()], INT, span);
+        let n = |v: usize| int_lit(v as i128, span);
+        let (bad, text) = match max {
+            None if min == 0 => return vec![],
+            None => (binary(BinOp::Lt, len.clone(), n(min)), format!("at least {min}")),
+            Some(m) if m == min => (binary(BinOp::Ne, len.clone(), n(min)), min.to_string()),
+            Some(m) => {
+                let few = binary(BinOp::Lt, len.clone(), n(min));
+                let many = binary(BinOp::Gt, len.clone(), n(m));
+                (if min == 0 { many } else { or(few, many) }, format!("{min} to {m}"))
+            }
+        };
+        let count = TExpr::new(TK::ToStr(len.boxed()), STR, span);
+        let msg = TExpr::new(TK::Concat(vec![str_lit(&format!("expected {text} values to unpack, found "), span), count]), STR, span);
+        let panic = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+        vec![st(TS::If(bad, vec![panic], vec![]), span)]
+    }
+
+    /// The part of a list from `lo` that leaves `after` elements at its end.
+    pub(super) fn middle(&mut self, list: &TExpr, lo: usize, after: usize, span: Span) -> TExpr {
+        let hi = match after {
+            0 => int_lit(END, span),
+            _ => self.from_end(list, after, span),
+        };
+        builtin(Builtin::ListSlice, vec![list.clone(), int_lit(lo as i128, span), hi], list.ty, span)
+    }
+
+    /// `len(list) - n`
+    pub(super) fn from_end(&mut self, list: &TExpr, n: usize, span: Span) -> TExpr {
+        let len = builtin(Builtin::ListLen, vec![list.clone()], INT, span);
+        binary(BinOp::Sub, len, int_lit(n as i128, span))
+    }
+
+    /// `zip(*rows)`: a list with one list per column; a list of tuples gives a tuple of lists.
+    pub(super) fn zip_star(&mut self, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let rows = self.pack(Self::arg_pieces(args), None, span);
+        let ty = self.concrete(rows.ty);
+        let TyK::List(row) = self.t.get(ty) else { return TExpr::error(span) };
+        let TyK::Tuple(ts) = self.t.get(row) else { return self.prelude_call("__columns", vec![rows], span) };
+        let (s, rows) = self.temp("rows", rows);
+        let mut ss = vec![s];
+        let mut outs = vec![];
+        for t in ts.iter() {
+            let list = self.t.list(*t);
+            let (s, out) = self.temp("column", TExpr::new(TK::ListLit(vec![]), list, span));
+            ss.push(s);
+            outs.push(out);
+        }
+        let Some(src) = self.iter_value(rows) else { return TExpr::error(span) };
+        let push = |x: TExpr| {
+            let part = |(i, out): (usize, &TExpr)| {
+                let f = TExpr::new(TK::TupleField(x.clone().boxed(), i as u32), ts[i], span);
+                st(TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), f], UNIT, span)), span)
+            };
+            st(TS::Block(outs.iter().enumerate().map(part).collect()), span)
+        };
+        ss.extend(self.for_each(src, row, &push, span));
+        let ty = self.t.tuple(outs.iter().map(|o| o.ty).collect());
+        TExpr::new(TK::Block(ss, TExpr::new(TK::TupleLit(outs), ty, span).boxed()), ty, span)
+    }
+
+    /// The text of all arguments of `print` when a list is among them.
+    pub(super) fn print_star(&mut self, args: Vec<CallArg<'a>>, sep: TExpr, span: Span) -> TExpr {
+        let texts = self.t.list(STR);
+        let (s, out) = self.temp("out", TExpr::new(TK::ListLit(vec![]), texts, span));
+        let mut ss = vec![s];
+        for a in args {
+            let push = |x: TExpr| st(TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), x], UNIT, span)), span);
+            let Av::Rest(xs, _) = a.value else {
+                let x = self.av(&a.value, None);
+                let x = self.require_value(x);
+                let x = self.to_str(x);
+                ss.push(push(x));
+                continue;
+            };
+            let Some(IterSrc { setup, src: Src::Walk { cond, elem, step, .. }, .. }) = self.iter_value(xs) else {
+                return TExpr::error(span);
+            };
+            let x = self.to_str(elem);
+            ss.extend(setup);
+            ss.push(st(TS::Loop { cond, body: vec![push(x)], step }, span));
+        }
+        block(ss, builtin(Builtin::StrJoin, vec![sep, out], STR, span))
+    }
+}
+
+fn e_span(v: &Av) -> Span {
+    match v {
+        Av::E(e) => e.span,
+        Av::T(x) | Av::Rest(x, _) | Av::Maybe(_, x) => x.span,
+        Av::Pack(_, at) => *at,
+    }
+}
+
+/// A source without elements; only the statements before it count.
+fn nowhere(span: Span) -> Src {
+    Src::Walk { cond: boolean(false, span), elem: super::calls::nothing(span), step: vec![], index: None }
+}

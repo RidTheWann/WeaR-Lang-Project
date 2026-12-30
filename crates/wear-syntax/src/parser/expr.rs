@@ -1,7 +1,7 @@
 //! Expressions.
 
 use super::*;
-use crate::token::FTok;
+use crate::token::{FTok, Spec};
 
 /// Binding strength of the binary operators.
 mod level {
@@ -52,6 +52,13 @@ impl Parser<'_> {
         if self.pos > 0 && self.toks[self.pos - 1].is(Op::Bang) {
             if let Some(w @ ("r" | "s" | "a")) = self.tok().word().map(|w| &**w) {
                 let call = if w == "s" { "str" } else { "repr" };
+                if let (ExprKind::Unwrap(x), true, true) = (&e.kind, w != "a", self.ahead(1).is_eof()) {
+                    // `{x!r}` is `{repr(x)}`.
+                    let callee = Box::new(Expr { kind: ExprKind::Name(call.into()), span: self.span() });
+                    let args = vec![Arg { name: None, value: (**x).clone() }];
+                    self.bump();
+                    return Ok(Expr { kind: ExprKind::Call { callee, args }, span: e.span });
+                }
                 let span = self.span_of(self.pos - 1).to(self.span());
                 self.error(
                     span,
@@ -68,9 +75,9 @@ impl Parser<'_> {
     /// One expression, or several with commas between them, which make a tuple.
     pub(super) fn expr_list(&mut self) -> P<Expr> {
         let start = self.pos;
-        let first = self.expr()?;
+        let first = self.starred(false)?;
         if !self.here(Op::Comma) {
-            return Ok(first);
+            return self.not_starred(first);
         }
         let mut items = vec![first];
         while self.eat(Op::Comma) {
@@ -78,9 +85,57 @@ impl Parser<'_> {
             if self.list_ends() {
                 break;
             }
-            items.push(self.expr()?);
+            items.push(self.starred(false)?);
         }
         Ok(Expr { kind: ExprKind::Tuple(items), span: self.span_from(start) })
+    }
+
+    /// `*xs`, an expression, or with `named` also `name := value`.
+    fn starred(&mut self, named: bool) -> P<Expr> {
+        if self.at(Op::Ellipsis) || self.at(Op::StarStar) {
+            let text = self.word_text(self.pos);
+            self.error(self.span(), format!("`{text}` cannot unpack values here"), format!("`{text}` tidak bisa membongkar nilai di sini"));
+            self.help(
+                "the elements of a list are inserted with `[*xs, 1]`, those of a dict with `{**d, \"k\": 1}`",
+                "isi list disisipkan dengan `[*xs, 1]`, isi dict dengan `{**d, \"k\": 1}`",
+            );
+            return Err(Reported);
+        }
+        if !self.at(Op::Star) {
+            return if named { self.named_expr() } else { self.expr() };
+        }
+        let start = self.pos;
+        self.mark(start, mark::UNARY);
+        self.bump();
+        let e = self.binary(level::BIT_OR)?;
+        Ok(Expr { kind: ExprKind::Star(Box::new(e)), span: self.span_from(start) })
+    }
+
+    /// `*xs` that stands alone.
+    fn not_starred(&mut self, e: Expr) -> P<Expr> {
+        if !matches!(e.kind, ExprKind::Star(_)) {
+            return Ok(e);
+        }
+        self.error(e.span, "`*` unpacks values only inside a list, tuple, set or call", "`*` hanya membongkar nilai di dalam list, tuple, set, atau pemanggilan");
+        self.help("write `[*xs]`", "tulis `[*xs]`");
+        Err(Reported)
+    }
+
+    /// An expression or `name := value`.
+    pub(super) fn named_expr(&mut self) -> P<Expr> {
+        let start = self.pos;
+        let e = self.expr()?;
+        if !self.here(Op::ColonEq) {
+            return Ok(e);
+        }
+        let ExprKind::Name(name) = &e.kind else {
+            return self.fail(e.span, "only a plain name can stand before `:=`", "hanya nama biasa yang boleh berada sebelum `:=`");
+        };
+        let name = Ident { name: name.clone(), span: e.span };
+        self.bind_target(&e);
+        self.bump();
+        let value = Box::new(self.expr()?);
+        Ok(Expr { kind: ExprKind::Walrus { name, value }, span: self.span_from(start) })
     }
 
     /// After a comma outside brackets: nothing follows.
@@ -367,7 +422,7 @@ impl Parser<'_> {
     }
 
     /// Calls, indices, attributes and `!`.
-    fn postfix(&mut self) -> P<Expr> {
+    pub(super) fn postfix(&mut self) -> P<Expr> {
         let start = self.pos;
         let mut e = self.primary()?;
         let mut links = 0;
@@ -453,13 +508,27 @@ impl Parser<'_> {
         let mut args: Vec<Arg> = vec![];
         while self.pair(b.0) != Some(self.pos) {
             let at = self.pos;
-            if self.at(Op::Star) || self.at(Op::StarStar) || self.at(Op::Ellipsis) {
-                self.error(
-                    self.span(),
-                    "arguments cannot be unpacked from a list or dict",
-                    "argumen tidak bisa dibongkar dari list atau dict",
+            if self.at(Op::StarStar) && self.ahead(1).word().is_some_and(|w| self.kwargs.iter().any(|k| k.name == *w)) {
+                // Always empty.
+                self.mark(self.pos, mark::UNARY);
+                self.bump();
+                self.bump();
+                if !self.more(b.0) {
+                    break;
+                }
+                continue;
+            }
+            if self.at(Op::StarStar) {
+                self.error(self.span(), "arguments cannot be unpacked from a dict", "argumen tidak bisa dibongkar dari dict");
+                self.help(
+                    "the names of all arguments are fixed when the program is compiled; write `name=d[\"name\"]`",
+                    "nama semua argumen sudah tetap saat program dikompilasi; tulis `nama=d[\"nama\"]`",
                 );
-                self.help("pass the values one by one, or pass the list itself", "berikan nilainya satu per satu, atau berikan list-nya");
+                return Err(Reported);
+            }
+            if self.at(Op::Ellipsis) {
+                self.error(self.span(), "`...` does not unpack values", "`...` tidak membongkar nilai");
+                self.help("write `*xs`", "tulis `*xs`");
                 return Err(Reported);
             }
             if self.tok().word().is_some() && self.ahead(1).is(Op::Eq) {
@@ -475,8 +544,9 @@ impl Parser<'_> {
                 }
                 args.push(Arg { name: Some(name), value: self.expr()? });
             } else {
-                let mut value = self.expr()?;
-                if self.at_kw(Kw::For) {
+                let mut value = self.starred(true)?;
+                let starred = matches!(value.kind, ExprKind::Star(_));
+                if self.at_kw(Kw::For) && !starred {
                     // `sum(x * x for x in xs)` builds the list first; the result is the same.
                     let clauses = self.clauses()?;
                     let kind = ExprKind::ListComp { elt: Box::new(value), clauses };
@@ -522,7 +592,7 @@ impl Parser<'_> {
             if p.at(Op::Colon) || p.pair(b.0) == Some(p.pos) {
                 return Ok(None);
             }
-            Ok(Some(Box::new(p.expr()?)))
+            Ok(Some(Box::new(p.named_expr()?)))
         };
         let at = self.pos;
         let first = part(self)?;
@@ -565,7 +635,13 @@ impl Parser<'_> {
                 out.push(CompClause::For { target, iter });
             } else if self.at_kw(Kw::If) && !out.is_empty() {
                 self.bump_kw();
-                out.push(CompClause::If(self.binary(level::COALESCE)?));
+                let start = self.pos;
+                let mut cond = self.binary(level::COALESCE)?;
+                if self.at(Op::ColonEq) {
+                    self.pos = start;
+                    cond = self.named_expr()?;
+                }
+                out.push(CompClause::If(cond));
                 if self.at_kw(Kw::Else) {
                     self.error(
                         self.span(),
@@ -586,6 +662,9 @@ impl Parser<'_> {
         let start = self.pos;
         let first = self.loop_name()?;
         if !self.here(Op::Comma) {
+            if matches!(first.kind, ExprKind::Star(_)) {
+                return self.lone_star(first.span);
+            }
             return Ok(first);
         }
         let mut items = vec![first];
@@ -595,13 +674,37 @@ impl Parser<'_> {
             }
             items.push(self.loop_name()?);
         }
+        self.one_star(&items)?;
         Ok(Expr { kind: ExprKind::Tuple(items), span: self.span_from(start) })
+    }
+
+    /// `*rest = xs`
+    pub(super) fn lone_star<T>(&mut self, span: Span) -> P<T> {
+        self.error(span, "`*` in front of a name needs other names beside it", "`*` di depan sebuah nama memerlukan nama lain di sampingnya");
+        self.help("for example `first, *rest = xs`", "misalnya `awal, *sisa = xs`");
+        Err(Reported)
+    }
+
+    /// Only one name of an unpacking can take the rest.
+    pub(super) fn one_star(&mut self, items: &[Expr]) -> P<()> {
+        let mut stars = items.iter().filter(|e| matches!(e.kind, ExprKind::Star(_)));
+        if let (Some(_), Some(second)) = (stars.next(), stars.next()) {
+            return self.fail(second.span, "only one name can have a `*`", "hanya satu nama yang boleh memakai `*`");
+        }
+        Ok(())
     }
 
     fn loop_name(&mut self) -> P<Expr> {
         let start = self.pos;
         if self.tok().hard_kw() == Some(Kw::In) {
             return self.expected("a loop variable", "variabel perulangan");
+        }
+        if self.at(Op::Star) {
+            self.mark(start, mark::UNARY);
+            self.bump();
+            let name = self.decl_name("a variable", "variabel")?;
+            let name = Expr { kind: ExprKind::Name(name.name), span: name.span };
+            return Ok(Expr { kind: ExprKind::Star(Box::new(name)), span: self.span_from(start) });
         }
         if self.at(Op::LParen) {
             let b = self.open()?;
@@ -614,7 +717,9 @@ impl Parser<'_> {
             }
             let single = items.len() == 1 && !self.toks[self.pos - 1].is(Op::Comma);
             self.close(b, "`,` or ", "`,` atau ")?;
+            self.one_star(&items)?;
             return match items.pop() {
+                Some(e) if single && matches!(e.kind, ExprKind::Star(_)) => self.lone_star(e.span),
                 Some(e) if single => Ok(e),
                 None => self.fail(self.span_from(start), "expected a name", "seharusnya ada nama"),
                 Some(last) => {
@@ -668,6 +773,11 @@ impl Parser<'_> {
         if self.tok().hard_kw() == Some(Kw::Lambda) {
             self.bump_kw();
             while !self.at(Op::Colon) {
+                if self.at(Op::Star) || self.at(Op::StarStar) {
+                    self.error(self.span(), "a lambda cannot have a `*` parameter", "lambda tidak bisa punya parameter `*`");
+                    self.help("take a list instead, or write a `def`", "terima sebuah list, atau tulis `fungsi`");
+                    return Err(Reported);
+                }
                 let name = self.decl_name("a parameter", "parameter")?;
                 let mut default = None;
                 if self.here(Op::Eq) {
@@ -675,7 +785,7 @@ impl Parser<'_> {
                     self.bump();
                     default = Some(self.expr()?);
                 }
-                params.push(Param { name, ty: None, default });
+                params.push(Param { name, ty: None, default, star: false, named: false });
                 if !self.eat(Op::Comma) {
                     break;
                 }
@@ -690,9 +800,10 @@ impl Parser<'_> {
         } else {
             if self.at(Op::LParen) {
                 params = self.params(false)?;
+                self.fixed_params(&params, "a lambda", "lambda");
             } else {
                 let name = self.decl_name("a parameter", "parameter")?;
-                params.push(Param { name, ty: None, default: None });
+                params.push(Param { name, ty: None, default: None, star: false, named: false });
             }
             self.expect(Op::FatArrow)?;
         }
@@ -847,6 +958,13 @@ impl Parser<'_> {
         }
         self.use_name(start);
         self.bump();
+        if self.kwargs.iter().any(|k| *k.name == *text) {
+            // `kwargs` is `dict[str, int]()`.
+            let e = |kind: ExprKind| Expr { kind, span };
+            let of = e(ExprKind::Tuple(["str", "int"].map(|t| e(ExprKind::Name(t.into()))).into()));
+            let ty = e(ExprKind::Index { obj: Box::new(e(ExprKind::Name("dict".into()))), index: Box::new(of) });
+            return lit(ExprKind::Call { callee: Box::new(ty), args: vec![] });
+        }
         lit(ExprKind::Name(self.canonical(&text)))
     }
 
@@ -873,10 +991,7 @@ impl Parser<'_> {
                     for piece in pieces.iter() {
                         match piece {
                             FTok::Lit(s) => add(&mut parts, s),
-                            FTok::Expr { tokens, spec } => {
-                                let expr = self.embedded(tokens.clone());
-                                parts.push(FPart::Expr { expr, spec: spec.clone() });
-                            }
+                            FTok::Expr { tokens, spec } => parts.push(self.formatted(tokens, spec)),
                         }
                     }
                 }
@@ -895,14 +1010,40 @@ impl Parser<'_> {
         }
     }
 
+    /// `{expr:spec}` of an f-string.
+    fn formatted(&mut self, tokens: &[Token], spec: &Spec) -> FPart {
+        let expr = self.embedded(tokens.to_vec());
+        let spec = match spec {
+            Spec::None => None,
+            Spec::Text(s) => Some(s.clone()),
+            Spec::Parts(pieces) => {
+                let parts = pieces.iter().map(|p| match p {
+                    FTok::Lit(s) => FPart::Lit(s.clone()),
+                    FTok::Expr { tokens, spec } => self.formatted(tokens, spec),
+                });
+                let spec = Expr { kind: ExprKind::FString(parts.collect()), span: expr.span };
+                return FPart::Computed { expr, spec };
+            }
+        };
+        FPart::Expr { expr, spec }
+    }
+
     /// Parses the tokens of `{...}` in an f-string. Errors stay inside.
-    fn embedded(&mut self, mut tokens: Vec<Token>) -> Expr {
+    fn embedded(&mut self, tokens: Vec<Token>) -> Expr {
         let at = Span { file: self.file, lo: tokens[0].lo, hi: tokens[0].hi };
         let dummy = Expr { kind: ExprKind::None, span: at };
         if self.enter().is_err() {
             return dummy;
         }
+        let result = self.with_tokens(tokens, |p| p.whole_expr());
+        self.leave();
+        result.unwrap_or(dummy)
+    }
+
+    /// Runs `f` on tokens that stand inside another token. Newlines do not matter there.
+    pub(super) fn with_tokens<T>(&mut self, mut tokens: Vec<Token>, f: impl FnOnce(&mut Self) -> P<T>) -> P<T> {
         let pairs = match_brackets(&mut tokens, self.file, &mut self.diags);
+        func_names(&mut tokens, &pairs);
         let toks = std::mem::replace(&mut self.toks, tokens);
         let pairs = std::mem::replace(&mut self.pairs, pairs);
         let pos = std::mem::replace(&mut self.pos, 0);
@@ -913,7 +1054,7 @@ impl Parser<'_> {
         let brace_end = self.brace_end;
         let place = self.place();
         // An empty `{}` was reported by the lexer.
-        let result = if self.toks.len() == 1 { Err(Reported) } else { self.whole_expr() };
+        let result = if self.toks.len() == 1 { Err(Reported) } else { f(self) };
         self.restore(place);
         self.brace_end = brace_end;
         self.layout = layout;
@@ -921,8 +1062,7 @@ impl Parser<'_> {
         self.pos = pos;
         self.pairs = pairs;
         self.toks = toks;
-        self.leave();
-        result.unwrap_or(dummy)
+        result
     }
 
     /// `(a)`, `(a, b)`
@@ -933,7 +1073,7 @@ impl Parser<'_> {
             self.bump();
             return self.fail(self.span_from(start), "a tuple needs at least one element", "tuple memerlukan paling sedikit satu elemen");
         }
-        let mut e = self.spread_or_expr()?;
+        let e = self.starred(true)?;
         if self.at(Op::Eq) {
             self.assign_in_condition()?;
         }
@@ -945,12 +1085,13 @@ impl Parser<'_> {
         if self.at(Op::Comma) {
             let mut items = vec![e];
             while self.more(b.0) {
-                items.push(self.spread_or_expr()?);
+                items.push(self.starred(true)?);
             }
             self.close(b, "`,` or ", "`,` atau ")?;
             return Ok(Expr { kind: ExprKind::Tuple(items), span: self.span_from(start) });
         }
         self.close(b, "", "")?;
+        let mut e = self.not_starred(e)?;
         e.span = self.span_from(start);
         Ok(e)
     }
@@ -963,22 +1104,23 @@ impl Parser<'_> {
         self.expr().map(|_| ())
     }
 
-    fn spread_or_expr(&mut self) -> P<Expr> {
-        if self.at(Op::Star) || self.at(Op::StarStar) || self.at(Op::Ellipsis) {
-            let text = self.word_text(self.pos);
-            self.error(self.span(), format!("`{text}` cannot unpack values here"), format!("`{text}` tidak bisa membongkar nilai di sini"));
-            self.help("join lists with `+`: `xs + [1, 2]`", "gabungkan list dengan `+`: `xs + [1, 2]`");
-            return Err(Reported);
+    /// `[*x for x in xs]`
+    fn plain_element(&mut self, e: &Expr) -> P<()> {
+        if !matches!(e.kind, ExprKind::Star(_)) {
+            return Ok(());
         }
-        self.expr()
+        self.error(e.span, "a comprehension makes one element per round", "komprehensi membuat satu elemen per putaran");
+        self.help("add a second `for`: `[x for xs in lists for x in xs]`", "tambahkan `for` kedua: `[x untuk xs dalam semua untuk x dalam xs]`");
+        Err(Reported)
     }
 
     fn list(&mut self) -> P<ExprKind> {
         let b = self.open()?;
         let mut items = vec![];
         while self.pair(b.0) != Some(self.pos) {
-            let e = self.spread_or_expr()?;
+            let e = self.starred(true)?;
             if items.is_empty() && self.at_kw(Kw::For) {
+                self.plain_element(&e)?;
                 let clauses = self.clauses()?;
                 self.close(b, "", "")?;
                 return Ok(ExprKind::ListComp { elt: Box::new(e), clauses });
@@ -998,16 +1140,21 @@ impl Parser<'_> {
             self.close(b, "", "")?;
             return Ok(ExprKind::Dict(vec![]));
         }
-        let first = self.spread_or_expr()?;
+        if self.at(Op::StarStar) {
+            let first = self.dict_entry()?;
+            return self.dict_rest(b, first);
+        }
+        let first = self.starred(true)?;
         if !self.at(Op::Colon) {
             if self.at_kw(Kw::For) {
+                self.plain_element(&first)?;
                 let clauses = self.clauses()?;
                 self.close(b, "", "")?;
                 return Ok(ExprKind::SetComp { elt: Box::new(first), clauses });
             }
             let mut items = vec![first];
             while self.more(b.0) {
-                items.push(self.spread_or_expr()?);
+                items.push(self.starred(true)?);
             }
             self.close(b, "`,` or ", "`,` atau ")?;
             return Ok(ExprKind::Set(items));
@@ -1019,16 +1166,31 @@ impl Parser<'_> {
             self.close(b, "", "")?;
             return Ok(ExprKind::DictComp { key: Box::new(first), value: Box::new(value), clauses });
         }
-        let mut items = vec![(first, value)];
+        self.dict_rest(b, (Some(first), value))
+    }
+
+    /// Further entries of a dict and the closing brace.
+    fn dict_rest(&mut self, b: (usize, bool), first: (Option<Expr>, Expr)) -> P<ExprKind> {
+        let mut items = vec![first];
         while self.more(b.0) {
-            let key = self.spread_or_expr()?;
-            if !self.at(Op::Colon) {
-                return self.expected("`:` between key and value", "`:` di antara kunci dan nilai");
-            }
-            self.bump();
-            items.push((key, self.expr()?));
+            items.push(self.dict_entry()?);
         }
         self.close(b, "`,` or ", "`,` atau ")?;
         Ok(ExprKind::Dict(items))
+    }
+
+    /// `key: value` or `**dict`
+    fn dict_entry(&mut self) -> P<(Option<Expr>, Expr)> {
+        if self.at(Op::StarStar) {
+            self.mark(self.pos, mark::UNARY);
+            self.bump();
+            return Ok((None, self.binary(level::BIT_OR)?));
+        }
+        let key = self.expr()?;
+        if !self.at(Op::Colon) {
+            return self.expected("`:` between key and value", "`:` di antara kunci dan nilai");
+        }
+        self.bump();
+        Ok((Some(key), self.expr()?))
     }
 }

@@ -9,18 +9,67 @@ impl Parser<'_> {
     pub(super) fn params(&mut self, in_class: bool) -> P<Vec<Param>> {
         let b = self.open()?;
         let mut out: Vec<Param> = vec![];
+        // Behind `*` or `*args`.
+        let mut named = false;
         while self.pair(b.0) != Some(self.pos) {
-            if self.at(Op::Star) || self.at(Op::StarStar) || self.at(Op::Ellipsis) || self.at(Op::Slash) {
+            if self.at(Op::StarStar) && self.nested && self.ahead(1).name().is_some() {
+                // Decorators written for Python have it. No call can pass names to a function
+                // value, so it is always empty: it is no parameter, and its uses are an empty dict.
+                self.mark(self.pos, mark::UNARY);
+                self.bump();
+                let name = self.decl_name("a parameter", "parameter")?;
+                self.kwargs.push(name);
+                if self.at(Op::Colon) {
+                    self.bump();
+                    self.ty()?;
+                }
+                self.more(b.0);
+                if self.pair(b.0) != Some(self.pos) {
+                    return self.expected("the end of the parameters", "akhir daftar parameter");
+                }
+                break;
+            }
+            if self.at(Op::StarStar) {
+                let name = self.ahead(1).word().map_or("kwargs".to_string(), |w| w.to_string());
+                self.error(
+                    self.span(),
+                    format!("there is no `**{name}`: the names of all arguments are fixed when the program is compiled"),
+                    format!("tidak ada `**{name}`: nama semua argumen sudah tetap saat program dikompilasi"),
+                );
+                self.help(
+                    format!("list the options as parameters with default values, or take a dict: `{name}: dict[str, int]`"),
+                    format!("tulis pilihannya sebagai parameter dengan nilai bawaan, atau terima dict: `{name}: dict[str, int]`"),
+                );
+                return Err(Reported);
+            }
+            let star = self.at(Op::Star);
+            if star {
+                if named {
+                    return self.fail(self.span(), "only one parameter can have a `*`", "hanya satu parameter yang boleh memakai `*`");
+                }
+                let only = self.ahead(1).is(Op::Comma);
+                self.mark(self.pos, mark::UNARY);
+                self.bump();
+                if only {
+                    named = true;
+                    self.more(b.0);
+                    if self.pair(b.0) == Some(self.pos) {
+                        return self.expected("a parameter after `*`", "parameter setelah `*`");
+                    }
+                    continue;
+                }
+            }
+            if self.at(Op::Ellipsis) || self.at(Op::Slash) {
                 let text = self.word_text(self.pos);
                 self.error(
                     self.span(),
                     format!("parameters with `{text}` do not exist"),
                     format!("parameter dengan `{text}` tidak ada"),
                 );
-                self.help("take a list instead: `def f(items: list[int])`", "terima sebuah list: `fungsi f(isi: list[int])`");
+                self.help("any number of arguments is written `*args`", "argumen sebanyak apa pun ditulis `*args`");
                 return Err(Reported);
             }
-            let name = if in_class && out.is_empty() && self.at_kw(Kw::SelfKw) {
+            let name = if in_class && out.is_empty() && !star && self.at_kw(Kw::SelfKw) {
                 self.in_method = true;
                 let span = self.span();
                 self.bump_kw();
@@ -40,12 +89,20 @@ impl Parser<'_> {
                 self.help(en, id);
                 return Err(Reported);
             }
-            let ty = if self.at(Op::Colon) {
+            let mut ty = if self.at(Op::Colon) {
                 self.bump();
                 Some(self.ty()?)
             } else {
                 None
             };
+            if star {
+                let path = vec![Ident { name: "list".into(), span: name.span }];
+                let args = ty.into_iter().collect();
+                ty = Some(TypeExpr { kind: TypeExprKind::Name { path, args }, span: name.span });
+                if self.at(Op::Eq) {
+                    return self.fail(self.span(), "a `*` parameter has no default value; it is empty then", "parameter `*` tidak punya nilai bawaan; isinya kosong");
+                }
+            }
             let default = if self.at(Op::Eq) {
                 if ty.is_none() {
                     self.mark(self.pos, mark::TIGHT);
@@ -55,7 +112,8 @@ impl Parser<'_> {
             } else {
                 None
             };
-            out.push(Param { name, ty, default });
+            out.push(Param { name, ty, default, star, named });
+            named |= star;
             if !self.more(b.0) {
                 break;
             }
@@ -73,6 +131,9 @@ impl Parser<'_> {
                     format!("the parameter `{}` appears twice", p.name.name),
                     format!("parameter `{}` muncul dua kali", p.name.name),
                 );
+            }
+            if p.star || p.named {
+                continue;
             }
             match (&p.default, optional) {
                 (Some(_), _) => optional = Some(p.name.span),
@@ -138,7 +199,7 @@ impl Parser<'_> {
     }
 
     /// At `def`. `at` is the first token of the definition (`@`, `export` or `def`).
-    pub(super) fn func(&mut self, at: usize, export: bool, decorators: Vec<Ident>, in_class: bool) -> P<FuncDef> {
+    pub(super) fn func(&mut self, at: usize, export: bool, decorators: Vec<Decorator>, in_class: bool) -> P<FuncDef> {
         let def = self.pos;
         // `def` behind decorators or `export` is what the body is indented against.
         if def != at {
@@ -149,6 +210,8 @@ impl Parser<'_> {
         let place = self.place();
         self.scopes.insert(def, *self.scope.last().unwrap_or(&MODULE_SCOPE));
         self.scope.push(def);
+        self.nested = self.in_func;
+        let outer = self.kwargs.len();
         self.in_func = true;
         self.in_loop = false;
         self.in_handler = false;
@@ -164,6 +227,7 @@ impl Parser<'_> {
             self.help("write `def f(x): return x + 1`", "tulis `fungsi f(x): kembalikan x + 1`");
             self.sync(self.pos);
             self.restore(place);
+            self.kwargs.truncate(outer);
             return Err(Reported);
         }
         let failed = header.is_err() && !self.at(Op::Colon) && !self.at(Op::LBrace);
@@ -171,10 +235,25 @@ impl Parser<'_> {
         let nl = self.nl;
         self.restore(place);
         self.nl = nl;
-        let (name, generics, params, ret) = header?;
+        self.kwargs.truncate(outer);
+        let (name, generics, mut params, ret) = header?;
         let mut body = body?;
+        let mut cls = None;
+        if in_class && decorators.iter().any(|d| d.path() == "classmethod") {
+            if params.first().is_none_or(|p| p.star || p.ty.is_some()) {
+                self.error(
+                    name.span,
+                    format!("the class method `{}` needs `cls` as its first parameter", name.name),
+                    format!("metode kelas `{}` perlu `cls` sebagai parameter pertama", name.name),
+                );
+                self.help("`cls` is the class itself; for a function without it write `@static`", "`cls` adalah kelasnya sendiri; untuk fungsi tanpa itu tulis `@static`");
+            } else {
+                cls = Some(params.remove(0).name);
+            }
+        }
         let doc = take_doc(&mut body);
         if export {
+            self.fixed_params(&params, "an exported function", "fungsi yang diekspor");
             if let Some(p) = params.iter().find(|p| p.ty.is_none()) {
                 let n = &p.name.name;
                 self.error(
@@ -188,21 +267,49 @@ impl Parser<'_> {
                 self.error(g.span, "an exported function cannot be generic", "fungsi yang diekspor tidak boleh generik");
             }
         }
-        Ok(FuncDef { name, generics, params, ret, body, export, decorators, doc, span: self.span_from(at) })
+        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, doc, span: self.span_from(at) })
     }
 
-    /// `@static` lines before a function.
-    pub(super) fn decorators(&mut self) -> P<Vec<Ident>> {
+    /// Reports a `*` parameter where the number of arguments must be fixed.
+    pub(super) fn fixed_params(&mut self, params: &[Param], en: &str, id: &str) {
+        if let Some(p) = params.iter().find(|p| p.star) {
+            self.error(p.name.span, format!("{en} cannot have a `*` parameter"), format!("{id} tidak bisa punya parameter `*`"));
+            self.help("take a list instead", "terima sebuah list");
+        }
+    }
+
+    /// `@name`, `@a.b` and `@name(args)` lines before a function or class.
+    pub(super) fn decorators(&mut self) -> P<Vec<Decorator>> {
         let mut out = vec![];
+        let first = self.pos;
         while self.at(Op::At) {
+            let at = self.pos;
+            if at != first {
+                self.layout.parent[at] = self.opener;
+                self.layout.anchor[at] = first as u32;
+            }
+            // Every line is read like a statement of its own.
+            self.item_start = at;
             self.bump();
-            if self.at_end() {
+            if self.at_end() || self.tok().name().is_none() {
                 return self.expected("a name after `@`", "nama setelah `@`");
             }
-            out.push(self.plain_name("a decorator", "dekorator")?);
-            if self.here(Op::LParen) {
-                return self.fail(self.span(), "decorators take no arguments", "dekorator tidak menerima argumen");
+            let expr = self.postfix()?;
+            let mut inner = &expr;
+            if let ExprKind::Call { callee, .. } = &inner.kind {
+                inner = callee;
             }
+            while let ExprKind::Attr { obj, optional: false, .. } = &inner.kind {
+                inner = obj;
+            }
+            if !matches!(inner.kind, ExprKind::Name(_)) {
+                return self.fail(expr.span, "a decorator is a name, possibly with arguments", "dekorator berupa nama, boleh dengan argumen");
+            }
+            if !self.tok().first && !self.at_kw(Kw::Def) {
+                return self.expected("the end of the line", "akhir baris");
+            }
+            let span = expr.span;
+            out.push(Decorator { expr, span });
         }
         Ok(out)
     }
@@ -219,7 +326,8 @@ impl Parser<'_> {
             return self.expected("`def`", "`def` (`fungsi`)");
         }
         let f = self.func(at, false, decorators, true)?;
-        if let Some(earlier) = out.iter().find(|m| m.name.name == f.name.name && m.params.len() == f.params.len()) {
+        let shape = |f: &FuncDef| (f.name.name.clone(), f.params.len(), f.params.iter().any(|p| p.star));
+        if let Some(earlier) = out.iter().find(|m| shape(m) == shape(&f)) {
             let span = earlier.name.span;
             self.error(
                 f.name.span,
@@ -272,8 +380,12 @@ impl Parser<'_> {
 
     // ------------------------------------------------- classes and structs
 
-    /// At `class` or `struct`.
-    pub(super) fn class(&mut self, is_struct: bool) -> P<ClassDef> {
+    /// At `class` or `struct`; `start` is the first token of its decorators.
+    pub(super) fn class(&mut self, is_struct: bool, start: usize, decorators: Vec<Decorator>) -> P<ClassDef> {
+        if start != self.pos {
+            self.layout.parent[self.pos] = self.opener;
+            self.layout.anchor[self.pos] = start as u32;
+        }
         let at = self.bump_kw();
         let what = if is_struct { ("a struct", "struct") } else { ("a class", "kelas") };
         let header = self.class_header(is_struct, what);
@@ -308,18 +420,18 @@ impl Parser<'_> {
             self.error(n.span, format!("the field `{}` is defined twice", n.name), format!("field `{}` didefinisikan dua kali", n.name));
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
-        Ok(ClassDef { name, generics, is_struct, base, fields, consts, methods, doc, span: self.span_from(at) })
+        Ok(ClassDef { name, generics, is_struct, base, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
     #[allow(clippy::type_complexity)]
     fn class_header(&mut self, is_struct: bool, what: (&str, &str)) -> P<(Ident, Vec<Ident>, Option<TypeExpr>)> {
         let name = self.decl_name(what.0, what.1)?;
-        let generics = self.generics()?;
-        let mut base = None;
+        let mut generics = self.generics()?;
+        let mut base: Option<TypeExpr> = None;
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
             let b = self.open()?;
-            if self.pair(b.0) != Some(self.pos) {
+            while self.pair(b.0) != Some(self.pos) {
                 if self.tok().word().is_some() && self.ahead(1).is(Op::Colon) {
                     self.error(self.span(), "fields are defined in the body", "field didefinisikan di dalam tubuhnya");
                     let field = self.word_text(self.pos);
@@ -330,17 +442,57 @@ impl Parser<'_> {
                     self.pos = self.pair(b.0).map_or(self.pos, |c| c + 1);
                     return Err(Reported);
                 }
+                if self.tok().word().is_some_and(|w| &**w == "metaclass") && self.ahead(1).is(Op::Eq) {
+                    // `metaclass=ABCMeta` says nothing that `@abstractmethod` does not say.
+                    self.bump();
+                    self.bump();
+                    self.ty()?;
+                    if !self.more(b.0) {
+                        break;
+                    }
+                    continue;
+                }
                 let ty = self.ty()?;
+                if let TypeExprKind::Name { path, args } = &ty.kind {
+                    // Python's way to say what needs no word here.
+                    let vars = args.iter().map(|a| match &a.kind {
+                        TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() => Some(path[0].clone()),
+                        _ => None,
+                    });
+                    let skip = match &*path[path.len() - 1].name {
+                        "object" | "ABC" => args.is_empty(),
+                        "Generic" | "Protocol" => match vars.collect::<Option<Vec<_>>>() {
+                            Some(v) => {
+                                generics.extend(v);
+                                true
+                            }
+                            None => false,
+                        },
+                        _ => false,
+                    };
+                    if skip {
+                        if !self.more(b.0) {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 if is_struct {
                     self.error(ty.span, "a struct cannot inherit", "struct tidak bisa mewarisi");
                     self.help("use `class` for inheritance, or put the other struct into a field", "pakai `class` (`kelas`) untuk pewarisan, atau simpan struct lain sebagai field");
                 }
-                if self.at(Op::Comma) && self.pair(b.0) != Some(self.pos + 1) {
-                    self.error(self.span(), "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
+                if base.is_some() {
+                    self.error(ty.span, "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
+                    self.help(
+                        "keep an object of the other class in a field and call its methods",
+                        "simpan objek kelas lainnya di sebuah atribut dan panggil metodenya",
+                    );
                     return Err(Reported);
                 }
-                self.more(b.0);
                 base = Some(ty);
+                if !self.more(b.0) {
+                    break;
+                }
             }
             self.close(b, "", "")?;
         } else if self.tok().word().is_some_and(|w| matches!(&**w, "extends" | "implements")) && !self.broke() {
@@ -377,6 +529,14 @@ impl Parser<'_> {
                 return self.expected("a value after `=`", "nilai setelah `=`");
             }
             default = Some(self.expr()?);
+        }
+        // Python's `LIMIT: Final = 10` and `LIMIT: Final[int] = 10`
+        let mut ty = ty;
+        if let Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) = &mut ty {
+            if &*path[path.len() - 1].name == "Final" && args.len() <= 1 && default.is_some() {
+                constant = true;
+                ty = args.pop();
+            }
         }
         if constant {
             match default {
@@ -573,6 +733,7 @@ impl Parser<'_> {
         let params = self.params(false)?;
         self.scope.pop();
         self.check_params(&params);
+        self.fixed_params(&params, "a foreign function", "fungsi luar");
         for p in params.iter().filter(|p| p.ty.is_none()) {
             let n = &p.name.name;
             self.error(

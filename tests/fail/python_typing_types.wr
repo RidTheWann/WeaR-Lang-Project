@@ -1,0 +1,7 @@
+from typing import Union, Any, Callable
+def a(x: Union[int, str]): return x  # error: unknown type `Union`
+def d(x: object): return x           # error: unknown type `object`
+def e(x: "Foo"): return x            # error: unknown type `Foo`
+class F:
+    x: Any                           # error: unknown type `Any`
+    f: Callable                      # error: unknown type `Callable`

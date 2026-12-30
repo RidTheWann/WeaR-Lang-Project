@@ -1,0 +1,11 @@
+try:                     # error: `try` needs `except` or `finally`
+    pass
+else:                    # error: `else` after `try` needs an `except` before it
+    pass
+try:
+    pass
+except:
+    pass
+except ValueError:       # error: this handler is never reached: the one before it catches every error
+    pass
+raise ValueError() from  # error: expected an expression, found the end of the line

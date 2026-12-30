@@ -1,0 +1,6 @@
+from dataclasses import dataclass
+@dataclass(wrong=True)  # error: `@dataclass` takes options such as `frozen=true`, `order=true`, `eq=false`, `repr=false`
+class M:
+    a: int
+@dataclass              # error: `@dataclass` belongs in front of a class
+def f(): pass

@@ -1,0 +1,17 @@
+Point(x=1, y=2) Point(x=4, y=5) Point(x=3, y=0)
+true false false false
+Named(x=1, y=2, name='n', tags=['a', 'b']) true false
+['a', 'b', "it's"] [] Named(x=1, y=2, name='n', tags=['a', 'b', "it's"])
+[Point(x=1, y=0), Point(x=2, y=0)] {'k': Point(x=1, y=0)} (Point(x=1, y=2), 1.0) Point(x=1, y=2) Point(x=1, y=2)! Point(x=1, y=2)
+1 true false {Key(a='a', b=1.0): 1, Key(a='b', b=2.5): 2}
+[Version(major=1, minor=2, note='x'), Version(major=1, minor=5, note=''), Version(major=2, minor=1, note='')] true
+true true Version(major=1, minor=0, note='')
+Rect(w=2.0, h=3.0, area=6.0) 7 3 24.0
+<4> Empty() true false
+Tree(value=1, left=Tree(value=2, left=none, right=none), right=Tree(value=3, left=none, right=Tree(value=4, left=none, right=none))) 10 true false
+true 1
+Circle(name='c', r=2.0) 12.0
+Square(name='s', s=3.0) 9.0
+Shape(name='none') 0.0
+true false false false
+1
