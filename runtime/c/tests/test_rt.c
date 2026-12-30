@@ -541,7 +541,13 @@ static void test_strings(void) {
     text = S("  a \t\r\n\v\f bc\xC2\xA0" "d ");
     off = count = 0;
     while ((part = wr_str_split_ws_next(text, &off))) parts[count++] = part;
-    CHECK(count == 2 && is(parts[0], "a") && is(parts[1], "bc\xC2\xA0" "d"));
+    CHECK(count == 3 && is(parts[0], "a") && is(parts[1], "bc") && is(parts[2], "d"));
+    wr_str_release(text);
+    /* U+2003, U+200B (no white space), U+3000 U+2028, U+001C U+0085, U+1680 */
+    text = S("\xE2\x80\x83" "a\xE2\x80\x8B" "b\xE3\x80\x80\xE2\x80\xA8" "c\x1C\xC2\x85" "d\xE1\x9A\x80");
+    off = count = 0;
+    while ((part = wr_str_split_ws_next(text, &off))) parts[count++] = part;
+    CHECK(count == 3 && is(parts[0], "a\xE2\x80\x8B" "b") && is(parts[1], "c") && is(parts[2], "d"));
     wr_str_release(text);
     text = S("end");
     off = 0;

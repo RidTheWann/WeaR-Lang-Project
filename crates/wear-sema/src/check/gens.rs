@@ -325,6 +325,10 @@ impl<'a> Checker<'a> {
                         args.push(x);
                     }
                 }
+                TS::Let(v, None) => {
+                    own.push(v);
+                    inside.push(s);
+                }
                 _ => inside.push(s),
             }
         }

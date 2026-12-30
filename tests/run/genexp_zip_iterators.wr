@@ -1,0 +1,18 @@
+# A generator expression over `zip` of things that are walked by `__next__`.
+class Numbers:
+    def __init__(self, last):
+        self.last = last
+    def __iter__(self):
+        return iter([i for i in range(self.last)])
+
+def words():
+    yield "a"
+    yield "b"
+
+xs = Numbers(4)
+ys = Numbers(3)
+print(sum(a * b for a, b in zip(xs, ys)), [a + b for a, b in zip(xs, ys)])
+print(list((a, w, c) for a, w, c in zip(xs, words(), [7, 8, 9])), sum(1 for _ in zip(words(), words())))
+print(bytes(a ^ b for a, b in zip(b"halo", b"key!")), any(a == b for a, b in zip(b"ab", b"xb")))
+gen = (a - b for a, b in zip(xs, ys) if a > 0)
+print(next(gen), list(gen))

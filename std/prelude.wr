@@ -1711,7 +1711,7 @@ extend str:
         for ch in self:
             c = __str_ord(ch)
             u = __upper_cp(c)
-            out += __str_chr(u if u != c else __lower_cp(c))
+            out += "SS" if c == 0xDF else __str_chr(u if u != c else __lower_cp(c))
         return out
 
     def capitalize(self) -> str:
@@ -1745,6 +1745,8 @@ extend str:
     def split(self, sep: str? = none, maxsplit: int = -1) -> list[str]:
         if sep is none:
             return __str_split_ws(self) if maxsplit < 0 else __split_words(self, maxsplit)
+        if sep == "":
+            raise ValueError("empty separator")
         parts = __str_split(self, sep)
         if maxsplit < 0 or __list_len(parts) <= maxsplit + 1:
             return parts
@@ -1758,6 +1760,8 @@ extend str:
             words = [w.reverse() for w in __split_words(self.reverse(), maxsplit)]
             __list_reverse(words)
             return words
+        if sep == "":
+            raise ValueError("empty separator")
         parts = __str_split(self, sep)
         cut = __list_len(parts) - maxsplit
         if maxsplit < 0 or cut <= 1:
@@ -1798,12 +1802,16 @@ extend str:
         return out
 
     def partition(self, sep: str) -> (str, str, str):
+        if sep == "":
+            raise ValueError("empty separator")
         i = __str_find(self, sep, 0)
         if i < 0:
             return (self, "", "")
         return (__str_slice(self, 0, i), sep, __str_slice(self, i + __str_len(sep), __str_len(self)))
 
     def rpartition(self, sep: str) -> (str, str, str):
+        if sep == "":
+            raise ValueError("empty separator")
         i = self.rfind(sep)
         if i < 0:
             return ("", "", self)
@@ -2341,9 +2349,13 @@ struct bytes:
         __list_reverse(parts)
         return parts
     def partition(self, sep: bytes) -> (bytes, bytes, bytes):
+        if sep == b"":
+            raise ValueError("empty separator")
         i = self.find(sep)
         return (self[:i], sep, self[i + len(sep):]) if i >= 0 else (self, b"", b"")
     def rpartition(self, sep: bytes) -> (bytes, bytes, bytes):
+        if sep == b"":
+            raise ValueError("empty separator")
         i = self.rfind(sep)
         return (self[:i], sep, self[i + len(sep):]) if i >= 0 else (b"", b"", self)
     # Lines end with `\n`, `\r\n` or `\r`.

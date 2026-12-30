@@ -51,3 +51,7 @@ KeyError
 ValueError: expected '}' before end of string
 ValueError: Single '}' encountered in format string
 ehlo axbxc  aB
+sTRASSE a, b ['a', 'b-c'] ['a-b', 'c']
+ValueError: empty separator
+ValueError: empty separator
+ValueError: empty separator
