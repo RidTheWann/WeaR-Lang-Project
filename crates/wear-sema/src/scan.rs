@@ -741,6 +741,25 @@ pub fn init_fields<'a>(b: &'a [Stmt], out: &mut Vec<(Name, Span, Option<&'a Type
     }
 }
 
+/// Methods called as `self.name()` or `super().name()` in the code. True: with `super()`.
+pub fn self_calls(b: &Block, out: &mut Vec<(Name, bool)>) {
+    fn expr(e: &Expr, out: &mut Vec<(Name, bool)>) {
+        if let ExprKind::Call { callee, .. } = &e.kind {
+            if let ExprKind::Attr { obj, name, .. } = &callee.kind {
+                let above = matches!(&obj.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "super"));
+                if above || matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") {
+                    out.push((name.name.clone(), above));
+                }
+            }
+        }
+        each_child(e, &mut |c| expr(c, out));
+    }
+    for s in b {
+        stmt_exprs(s).into_iter().for_each(|e| expr(e, out));
+        child_blocks(s).into_iter().for_each(|b| self_calls(b, out));
+    }
+}
+
 /// Edit distance where swapping two neighbours counts as one edit, for "did you mean".
 pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();

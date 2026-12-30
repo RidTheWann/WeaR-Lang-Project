@@ -970,7 +970,7 @@ impl<'a> Checker<'a> {
         let missing = self.unassigned_fields();
         if let Some(i) = &mut self.cx().init {
             i.leaks = true;
-            i.escapes.push((span, missing));
+            i.escapes.push((span, missing, None));
         }
     }
 
@@ -1001,10 +1001,16 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_init_uses(&mut self, i: &InitCx) {
         let fields = self.fields(i.class);
-        for (span, missing) in &i.escapes {
+        for (span, missing, by) in &i.escapes {
             for f in missing {
                 let (name, ty) = &fields[*f as usize];
-                if !self.has_zero(*ty) {
+                if let (Some(m), false) = (by, self.has_zero(*ty)) {
+                    self.err(
+                        *span,
+                        format!("`{m}` reads the field `{name}`, which has no value yet"),
+                        format!("`{m}` membaca atribut `{name}`, yang belum bernilai"),
+                    );
+                } else if !self.has_zero(*ty) {
                     self.err(
                         *span,
                         format!("field `{name}` must be assigned before `self` is used here"),

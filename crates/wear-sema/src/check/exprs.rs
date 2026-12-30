@@ -595,17 +595,26 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `self` as a whole inside `__init__`.
-    fn init_self(&mut self, span: Span) -> TExpr {
-        self.self_escapes(span);
-        let Some(i) = &self.cxr().init else { return TExpr::error(span) };
-        let class = i.class;
-        if let Some(x) = self.struct_self(span) {
-            return x;
-        }
+    /// `self.name` is a method in the `__init__` of a class.
+    pub(super) fn is_own_method(&mut self, name: &str) -> bool {
+        let Some(c) = self.cxr().init.as_ref().filter(|i| i.struct_fields.is_none()).map(|i| i.class) else { return false };
+        self.find_method(c, name, None).is_some_and(|f| !self.d.func(f.0).is_static)
+    }
+
+    pub(super) fn this_in_init(&mut self, span: Span) -> TExpr {
+        let class = self.cxr().init.as_ref().map_or(ERROR, |i| i.class);
         match self.resolve("self") {
             Res::Var(v) => TExpr::new(TK::Var(v), class, span),
             _ => TExpr::error(span),
+        }
+    }
+
+    /// `self` as a whole inside `__init__`.
+    fn init_self(&mut self, span: Span) -> TExpr {
+        self.self_escapes(span);
+        match self.struct_self(span) {
+            Some(x) => x,
+            None => self.this_in_init(span),
         }
     }
 
@@ -866,6 +875,16 @@ impl<'a> Checker<'a> {
             }
             if let Some(x) = self.init_field(obj, name, span) {
                 return x;
+            }
+            // A property
+            if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") && self.is_own_method(&name.name) {
+                let me = self.this_in_init(obj.span);
+                if self.getter(me.ty, &name.name).is_some() {
+                    let gives = self.self_call(None, &name.name, obj.span);
+                    let r = self.field_of(me, name, span, want);
+                    self.flow().fields.extend(gives);
+                    return r;
+                }
             }
         }
         let o = self.value(obj, None);
