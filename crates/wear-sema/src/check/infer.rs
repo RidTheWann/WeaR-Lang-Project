@@ -565,6 +565,14 @@ impl<'a> Checker<'a> {
         self.d.func(f).is_static.then_some((f, to))
     }
 
+    /// T of `tuple[T, ...]`.
+    pub fn long_elem(&mut self, ty: Ty) -> Option<Ty> {
+        match self.t.get(ty) {
+            TyK::Nom(d, ts) if self.d.scopes[0].get("__Tuple").and_then(|e| e.ty) == Some(d) => ts.first().copied(),
+            _ => None,
+        }
+    }
+
     fn try_coerce_known(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
         let e = match self.try_coerce_plain(e, to) {
             Err(e) if !matches!(e.kind, TK::Error) => e,
@@ -572,10 +580,7 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return Err(e) };
         let span = e.span;
-        let long = match self.t.get(to) {
-            TyK::Nom(d, ts) if self.d.scopes[0].get("__Tuple").and_then(|e| e.ty) == Some(d) => ts.first().copied(),
-            _ => None,
-        };
+        let long = self.long_elem(to);
         let e = match self.t.get(e.ty) {
             // `none` alone has no type yet.
             TyK::NoneT => TExpr::new(TK::None, self.t.optional(INT), span),

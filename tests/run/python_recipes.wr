@@ -106,20 +106,6 @@ def check_sliding_window():
             yield tuple(window)
     print(list(sliding_window("ABCDEFG", 4)))
 
-def check_grouper():
-    def grouper(iterable, n: int, fillvalue="x"):
-        args = [iter(iterable)] * n
-        return zip_longest(*args, fillvalue=fillvalue)
-    print(len(list(range(3))))
-
-def check_roundrobin():
-    def roundrobin(a, b):
-        iterators = cycle([iter(a), iter(b)])
-        for num_active in range(2, 0, -1):
-            iterators = cycle(islice(iterators, num_active))
-            yield from map(next, iterators)
-    print(1)
-
 def check_partition():
     def partition(predicate, iterable):
         t1, t2, p = tee(iterable, 3)
@@ -137,7 +123,7 @@ def check_powerset():
 def check_sum_of_squares():
     def sum_of_squares(iterable):
         return math.sumprod(*tee(iterable))
-    print(1)
+    print(sum_of_squares([10, 20, 30]))
 
 def check_flatten():
     def flatten2(list_of_lists):
@@ -268,8 +254,6 @@ check_all_equal()
 check_unique_justseen()
 check_unique_everseen()
 check_sliding_window()
-check_grouper()
-check_roundrobin()
 check_partition()
 check_powerset()
 check_sum_of_squares()

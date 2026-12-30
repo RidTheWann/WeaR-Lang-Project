@@ -42,3 +42,4 @@ def paths(graph, start, goal):
 print(list(paths({1: [2, 3], 2: [3], 3: [1]}, 1, 3)))
 board = tuple(tuple(int(c) for c in row) for row in ["123", "456"])
 print(board, board[1][2], {board: 1}[board], [list(r) for r in zip(*board)])
+print(total([int(c) for c in "123"]), total([x * x for x in range(3)]))

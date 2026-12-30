@@ -343,7 +343,6 @@ impl<'a> Checker<'a> {
         (self.value(a, Some(ty)), self.value(b, Some(ty)))
     }
 
-    /// Takes a part out of the expected type, looking through optionals.
     /// What a container literal should become where a type with `__from__` is expected: the type of
     /// the parameter of `__from__`; for `Json` a container of Json values, so that they may be mixed.
     fn literal_want(&mut self, e: &Expr, want: Ty) -> Ty {
@@ -366,7 +365,9 @@ impl<'a> Checker<'a> {
         } else if !decl.is_std {
             want
         } else if list {
-            self.t.list(owner)
+            // The elements of a `tuple[T, ...]` have its T, those of a `Json` are of that type again.
+            let elem = self.long_elem(owner).unwrap_or(owner);
+            self.t.list(elem)
         } else if dict {
             let key = self.t.fresh();
             self.t.dict(key, owner)
@@ -375,6 +376,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Takes a part out of the expected type, looking through optionals.
     pub fn expected<R>(&mut self, want: Ty, f: impl Fn(TyK) -> Option<R>) -> Option<R> {
         match self.t.get(want) {
             TyK::Optional(t) => f(self.t.get(t)),
