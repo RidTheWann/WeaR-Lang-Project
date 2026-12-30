@@ -289,7 +289,7 @@ static wr_str *wr_names_next(const wr_str *joined, int64_t *off);
 static int64_t wr_arg_count(void);                                 /* without the program name */
 static wr_str *wr_arg_at(int64_t i);                               /* 0 <= i < wr_arg_count() */
 static wr_str *wr_env(const wr_str *name);                         /* NULL when unset */
-static int64_t wr_entropy(void);
+static int64_t wr_entropy(void);                                   /* 32 random bits, -1: the system has none */
 _Noreturn static void wr_exit(int64_t code);
 
 /* Called by the generated entry point. wr_rt_finish flushes and, with WR_DEBUG, reports leaks:

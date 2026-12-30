@@ -525,6 +525,7 @@ impl<'a> Checker<'a> {
                 let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
                 match self.kind(o.ty) {
                     TyK::List(_) => return Dest::SetSlice(o, bounds),
+                    TyK::Nom(..) if self.find_method(o.ty, "__setslice__", Some(4)).is_some() => return Dest::SetSlice(o, bounds),
                     TyK::Error => {}
                     _ => {
                         let shown = self.show(o.ty);
@@ -781,8 +782,13 @@ impl<'a> Checker<'a> {
             }
             Dest::SetSlice(o, mut args) => {
                 let mut out = vec![];
-                let value = if matches!(self.kind(value.ty), TyK::List(_)) { value } else { self.prelude_call("list", vec![value], span) };
-                let value = self.coerce(value, o.ty, &Why::Value);
+                let mut value = value;
+                if matches!(self.kind(o.ty), TyK::List(_)) {
+                    if !matches!(self.kind(value.ty), TyK::List(_)) {
+                        value = self.prelude_call("list", vec![value], span);
+                    }
+                    value = self.coerce(value, o.ty, &Why::Value);
+                }
                 let value = self.hold(value, &mut out);
                 args.push(value);
                 let x = self.method_call_typed(o, "__setslice__", args, span);
@@ -1887,7 +1893,7 @@ impl<'a> Checker<'a> {
             let o = self.value(obj, None);
             let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
             self.forget_items(None);
-            if matches!(self.kind(o.ty), TyK::List(_)) {
+            if matches!(self.kind(o.ty), TyK::List(_)) || self.find_method(o.ty, "__delslice__", Some(3)).is_some() {
                 return vec![st(TS::Expr(self.method_call_typed(o, "__delslice__", bounds, span)), span)];
             }
             let shown = self.show(o.ty);

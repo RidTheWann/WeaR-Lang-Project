@@ -438,7 +438,7 @@ function $split(s, sep, at) {
 }
 
 function $words(s) {
-  return s.match(/[^ \t\n\r\v\f]+/g) ?? [];
+  return s.match(/[^\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g) ?? [];
 }
 
 function $upper(s) {
@@ -982,7 +982,7 @@ function $env(name) {
 
 function $entropy() {
   const source = globalThis.crypto ?? ($node ? process.getBuiltinModule?.("crypto").webcrypto : undefined);
-  return source ? source.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 4294967296);
+  return source ? source.getRandomValues(new Uint32Array(1))[0] : -1;
 }
 
 function $sleep(seconds) {

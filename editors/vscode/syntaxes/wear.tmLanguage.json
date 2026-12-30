@@ -135,12 +135,12 @@
           ]
         },
         {
-          "begin": "\\b[rR]\"\"\"",
+          "begin": "\\b(?:[rR][bB]?|[bB][rR])\"\"\"",
           "end": "\"\"\"",
           "name": "string.quoted.triple.wear"
         },
         {
-          "begin": "\"\"\"",
+          "begin": "(?:\\b[bB])?\"\"\"",
           "end": "\"\"\"",
           "name": "string.quoted.triple.wear",
           "patterns": [
@@ -227,12 +227,12 @@
           ]
         },
         {
-          "begin": "\\b[rR]'''",
+          "begin": "\\b(?:[rR][bB]?|[bB][rR])'''",
           "end": "'''",
           "name": "string.quoted.triple.wear"
         },
         {
-          "begin": "'''",
+          "begin": "(?:\\b[bB])?'''",
           "end": "'''",
           "name": "string.quoted.triple.wear",
           "patterns": [
@@ -319,12 +319,12 @@
           ]
         },
         {
-          "begin": "\\b[rR]\"",
+          "begin": "\\b(?:[rR][bB]?|[bB][rR])\"",
           "end": "\"|$",
           "name": "string.quoted.double.wear"
         },
         {
-          "begin": "\"",
+          "begin": "(?:\\b[bB])?\"",
           "end": "\"|$",
           "name": "string.quoted.double.wear",
           "patterns": [
@@ -411,12 +411,12 @@
           ]
         },
         {
-          "begin": "\\b[rR]'",
+          "begin": "\\b(?:[rR][bB]?|[bB][rR])'",
           "end": "'|$",
           "name": "string.quoted.single.wear"
         },
         {
-          "begin": "'",
+          "begin": "(?:\\b[bB])?'",
           "end": "'|$",
           "name": "string.quoted.single.wear",
           "patterns": [

@@ -192,6 +192,8 @@ pub enum Tok {
     Float(f64),
     Str(Rc<str>),
     FStr(Rc<Vec<FTok>>),
+    /// `b"..."`, every byte as the character with that number.
+    Bytes(Rc<str>),
     Op(Op),
     /// Something the lexer already complained about; stands for an operand.
     Bad,
