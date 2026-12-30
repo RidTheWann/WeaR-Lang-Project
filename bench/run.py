@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and times the benchmark programs and prints a Markdown table.
 
-    python3 bench/run.py [--langs wear,cpp,rust,wasm,wearjs,js,python] [--runs 5] [names...]
+    python3 bench/run.py [--langs wear,cpp,rust,wasm,wearjs,js,python] [--runs 5] [--cpu] [names...]
 
 Every program does the same work with the same algorithm; the outputs are compared. Reported is the
 fastest of N runs in seconds, wall clock, process start included, and the peak memory. The programs
@@ -29,16 +29,19 @@ def build(name, lang, out):
     t = time.perf_counter()
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode: raise RuntimeError(f"{' '.join(cmd)}\n{r.stdout}{r.stderr}")
-    return ([str(exe)] if lang in ("wear", "cpp", "cpp3", "rust") else ["node", f"{exe}.mjs"]), time.perf_counter() - t
+    t = time.perf_counter() - t
+    if lang == "wearjs": return ["node", f"{exe}.mjs"], t
+    if lang == "wasm": return ["node", "--no-liftoff", f"{exe}.mjs"], t  # like `wear run --target wasm`
+    return [str(exe)], t
 
-def run(cmd, runs):
+def run(cmd, runs, cpu):
     best, peak, text = None, 0, ""
     for _ in range(runs):
         with tempfile.TemporaryFile() as f:
             t = time.perf_counter()
             pid = os.posix_spawnp(cmd[0], cmd, os.environ, file_actions=[(os.POSIX_SPAWN_DUP2, f.fileno(), 1)])
             _, status, usage = os.wait4(pid, 0)
-            dt = time.perf_counter() - t
+            dt = usage.ru_utime + usage.ru_stime if cpu else time.perf_counter() - t
             f.seek(0); text = f.read().decode()
         if status: raise RuntimeError(f"{cmd} failed with status {status}")
         best = dt if best is None else min(best, dt)
@@ -49,6 +52,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--langs", default="wear,cpp,rust,wasm,wearjs,js,python")
     ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--cpu", action="store_true", help="CPU time of all threads instead of wall clock, for a busy machine")
     ap.add_argument("names", nargs="*", default=ALL)
     a = ap.parse_args()
     langs = a.langs.split(",")
@@ -60,7 +64,7 @@ def main():
             for lang in langs:
                 try:
                     cmd, built = build(name, lang, pathlib.Path(tmp))
-                    best, mem, text = run(cmd, 1 if lang == "python" else a.runs)
+                    best, mem, text = run(cmd, 1 if lang == "python" else a.runs, a.cpu)
                     note = ""
                     if expect is None: expect = text
                     elif text != expect: note = " ⚠ output differs"

@@ -1,0 +1,178 @@
+//! `wear doc`: what the standard library offers, taken from its source.
+
+use crate::args::Opts;
+use crate::builtins;
+use crate::front::EXIT_USAGE;
+use crate::ui::{self, tr};
+use wear_sema::{std_module_names, std_source};
+use wear_syntax::diag::Lang;
+
+pub fn doc(opts: &Opts) -> Result<i32, i32> {
+    let Some(name) = opts.files.first() else {
+        ui::out(&overview());
+        return Ok(0);
+    };
+    let path = name.replace('.', "/");
+    let text = if std_module_names().any(|m| m == path) {
+        let source = std_source(&path).unwrap_or_default();
+        format!("{}{}", intro(source), entries(source))
+    } else if let Some(text) = type_methods(name).or_else(|| function(name)) {
+        text
+    } else {
+        ui::error(&tr!("there is no module, type or function `{name}`", "tidak ada modul, tipe, atau fungsi `{name}`"));
+        ui::help(&tr!("`wear doc` lists what there is", "`wear doc` menampilkan semua yang ada"));
+        return Err(EXIT_USAGE);
+    };
+    ui::out(&text);
+    Ok(0)
+}
+
+const TYPES: [&str; 8] = ["str", "list", "dict", "set", "int", "float", "Error", "File"];
+
+fn overview() -> String {
+    let modules: Vec<String> = std_module_names().map(|m| m.replace('/', ".")).collect();
+    let functions: Vec<&str> = builtins::FUNCTIONS.iter().map(|d| d.name).collect();
+    let mut out = String::new();
+    for (title, names) in [
+        (tr!("modules", "modul"), modules.join(" ")),
+        (tr!("types", "tipe"), TYPES.join(" ")),
+        (tr!("functions", "fungsi"), functions.join(" ")),
+    ] {
+        out += &format!("{title}\n{}\n", wrapped(&names));
+    }
+    out + &tr!("More: wear doc json, wear doc str, wear doc sorted\n", "Selengkapnya: wear doc json, wear doc str, wear doc sorted\n")
+}
+
+fn wrapped(words: &str) -> String {
+    let mut out = String::from(" ");
+    let mut width = 1;
+    for w in words.split(' ') {
+        if width + w.len() > 78 {
+            out.push_str("\n ");
+            width = 1;
+        }
+        out.push(' ');
+        out.push_str(w);
+        width += w.len() + 1;
+    }
+    out.push('\n');
+    out
+}
+
+fn function(name: &str) -> Option<String> {
+    let d = builtins::FUNCTIONS.iter().find(|d| d.name == name)?;
+    Some(format!("{}\n    {}\n", d.signature, if ui::lang() == Lang::Id { d.id } else { d.en }))
+}
+
+/// Methods from the `extend` blocks and classes of the prelude.
+fn type_methods(name: &str) -> Option<String> {
+    let source = std_source("prelude")?;
+    let mut out = String::new();
+    let mut inside = false;
+    let mut block = String::new();
+    for line in source.lines() {
+        if !line.starts_with([' ', '#']) && !line.is_empty() {
+            let mut words = line.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
+            inside = matches!(words.next(), Some("extend" | "class")) && words.next() == Some(name);
+        }
+        if inside {
+            block.push_str(line);
+            block.push('\n');
+        }
+    }
+    out += &entries(&block);
+    (!block.is_empty()).then_some(out)
+}
+
+/// The comment at the top of a module.
+fn intro(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().map_while(|l| l.strip_prefix('#')).map(str::trim).collect();
+    if lines.is_empty() { String::new() } else { format!("{}\n\n", lines.join("\n")) }
+}
+
+/// Headers of all public declarations with the comments that belong to them.
+fn entries(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let first = lines.iter().take_while(|l| l.starts_with('#')).count();
+    let mut out = String::new();
+    let mut hidden = false;
+    for (i, line) in lines.iter().enumerate().skip(first) {
+        let text = line.trim_start();
+        let depth = line.len() - text.len();
+        if depth == 0 && !text.is_empty() && !text.starts_with('#') {
+            hidden = false;
+        }
+        let Some(header) = header(text) else { continue };
+        let name = header.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
+        let name = name.skip_while(|w| matches!(*w, "extern" | "js" | "c" | "def" | "class" | "struct" | "enum" | "const" | "alias" | "extend" | "static"));
+        if depth > 4 || hidden || name.clone().next().is_some_and(|n| n.starts_with('_')) {
+            hidden |= depth == 0;
+            continue;
+        }
+        let pad = " ".repeat(depth);
+        out += &format!("{pad}{header}\n");
+        // Above the declaration, or the first lines of its body.
+        let comment = |l: &str| l.trim_start().strip_prefix("# ").is_some_and(|c| !c.starts_with("---"));
+        let indent = |l: &str| l.len() - l.trim_start().len();
+        let mut about: Vec<&&str> = lines[first..i].iter().rev().take_while(|l| comment(l) && indent(l) == depth).collect();
+        about.reverse();
+        if about.is_empty() {
+            about = lines[i + 1..].iter().take_while(|l| comment(l) && indent(l) > depth).collect();
+            // In a class it may belong to the first method.
+            if lines.get(i + 1 + about.len()).is_some_and(|l| self::header(l.trim_start()).is_some()) {
+                about.clear();
+            }
+        }
+        for l in about {
+            out += &format!("{pad}    {}\n", l.trim_start().trim_start_matches("# "));
+        }
+    }
+    out
+}
+
+/// A declaration without its body.
+fn header(line: &str) -> Option<&str> {
+    let word = line.split([' ', '(']).next()?;
+    match word {
+        "def" | "class" | "struct" | "enum" | "extend" => {
+            let mut depth = 0;
+            let end = line.char_indices().find(|(_, c)| {
+                match c {
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' | '}' => depth -= 1,
+                    _ => {}
+                }
+                *c == ':' && depth == 0
+            });
+            Some(&line[..end.map_or(line.len(), |e| e.0)])
+        }
+        "extern" => Some(line.split(" = \"").next().unwrap_or(line).trim_end_matches(':')),
+        "const" | "alias" => Some(line),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_public_declarations() {
+        let source = "# About.\n\n# Doubles.\ndef twice(x: int = 3) -> int: return x * 2\ndef _hidden(): pass\nclass _P:\n    def f(self): pass\nclass Q:\n    # Goes.\n    def go(self, s: str = \":\"):\n        pass\n    def __len__(self): return 0\n";
+        assert_eq!(intro(source), "About.\n\n");
+        assert_eq!(
+            entries(source),
+            "def twice(x: int = 3) -> int\n    Doubles.\nclass Q\n    def go(self, s: str = \":\")\n        Goes.\n"
+        );
+    }
+
+    #[test]
+    fn everything_in_the_overview_exists() {
+        for t in TYPES {
+            assert!(type_methods(t).is_some(), "{t}");
+        }
+        for m in std_module_names().filter(|m| *m != "typing") {
+            assert!(!entries(std_source(m).unwrap()).is_empty(), "{m}");
+        }
+    }
+}

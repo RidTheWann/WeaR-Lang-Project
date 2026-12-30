@@ -90,6 +90,8 @@ struct Cx<'a> {
     names: Names,
     funcs: Vec<String>,
     classes: Vec<String>,
+    /// Classes the code mentions; the others are not written.
+    mentioned: Vec<bool>,
     structs: Vec<String>,
     enums: Vec<String>,
     globals: Vec<String>,
@@ -131,6 +133,7 @@ impl<'a> Cx<'a> {
             externs,
             funcs: vec![],
             classes: vec![],
+            mentioned: vec![false; p.classes.len()],
             structs: vec![],
             enums: vec![],
             globals: vec![],
@@ -210,8 +213,13 @@ impl<'a> Cx<'a> {
         property_names(self.fields_of(ty)).swap_remove(i as usize)
     }
 
-    fn error_root(&self) -> String {
-        self.classes[self.p.error_class.0 as usize].clone()
+    fn class(&mut self, c: ClassId) -> String {
+        self.mentioned[c.0 as usize] = true;
+        self.classes[c.0 as usize].clone()
+    }
+
+    fn error_root(&mut self) -> String {
+        self.class(self.p.error_class)
     }
 
     fn singleton(&mut self, id: EnumId, variant: u32) -> String {
@@ -397,7 +405,9 @@ impl<'a> Cx<'a> {
         let mut out = String::new();
         let mut done = vec![false; p.classes.len()];
         for i in 0..p.classes.len() {
-            self.class_decl(i, &mut done, &mut out);
+            if self.mentioned[i] {
+                self.class_decl(i, &mut done, &mut out);
+            }
         }
         for (i, s) in p.structs.iter().enumerate() {
             let id = StructId(i as u32);

@@ -53,5 +53,12 @@ extend list[T]:
 * **Static type tests** (also available to user code in generic functions): `x is int`, `x is str`, `x is list`, `x is dict`, `x is float`, ... on a value whose static type is
   not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
   `__has_method(x, "name")` is a compile-time bool.
-* `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` to stderr and exits with status 1; sema wraps `main` with it.
+* `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
 * Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.
+  The frequent forms (`.2f`, `5`, `<10`, `05d`, ...) are translated at compile time instead (`check/format.rs`), into `__float_to_fixed` and the `__pad_*` functions.
+
+## Passes over the IR that concern the library
+
+* `inline.rs` puts library functions that only return the result of a few builtins into their callers. The copies carry the position of the call.
+* `sites.rs` inserts `SiteSet(position)` before statements of the program that call a library function which can panic or raise. The runtimes show that position for
+  panics inside the library. `SiteRaise(error, position)` goes before every `raise`; `__uncaught` reads it back with `__site_of(e)`.

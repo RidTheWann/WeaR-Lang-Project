@@ -79,6 +79,17 @@ extern const char *const wr_files[];
 
 /* Prints "panic: msg" and "  at path:line", flushes stdout first, exits with 101. */
 _Noreturn static void wr_panic(const char *msg, wr_loc loc);
+/* Where the program last called a library function that can fail: shown for panics inside the library. */
+static wr_loc wr_site;
+static struct { const void *error; wr_loc at; } wr_raised;
+WR_INLINE void wr_site_set(int64_t at) { wr_site = (wr_loc)at; }
+WR_INLINE void wr_site_raise(const void *error, int64_t at) {
+    if (at < 0 && wr_raised.error == error) return;
+    wr_raised.error = error;
+    wr_raised.at = at ? (wr_loc)(at < 0 ? -at : at) : wr_site;
+}
+struct wr_str;
+static struct wr_str *wr_site_of(const void *error);
 _Noreturn static void wr_panic_index(int64_t index, int64_t len, wr_loc loc);
 
 /* -------------------------------------------------------- reference counts */

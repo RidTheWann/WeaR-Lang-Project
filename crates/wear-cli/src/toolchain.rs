@@ -169,6 +169,15 @@ impl JsEngine {
         cmd.args(&self.args).arg(file);
         cmd
     }
+
+    /// For modules that load WebAssembly: Node would run a loop in code that is called only once, such
+    /// as the top level of a program, in its quick and unoptimised form until the end.
+    pub fn for_wasm(mut self) -> JsEngine {
+        if self.name == "node" {
+            self.args.push("--no-liftoff".into());
+        }
+        self
+    }
 }
 
 pub fn js_engine() -> Option<JsEngine> {

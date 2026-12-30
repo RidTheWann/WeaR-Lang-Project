@@ -168,7 +168,15 @@ impl<'a> Lower<'a> {
         let local = effects::root_local(place);
         self.pins.extend(local);
         let after = if parts.len() > 1 { After { sum: Some(&kills), flags: 0, local } } else { After::default() };
-        let (pieces, vals) = self.pieces(parts, Mode::Read, after);
+        // `s += chr(n)`: the character does not have to become a string first.
+        let char = match parts {
+            [Expr { kind: ExprKind::Builtin(Builtin::StrChr, args), span, .. }] => Some((&args[0], *span)),
+            _ => None,
+        };
+        let (pieces, vals) = match char {
+            Some((code, _)) => (vec![Piece::Value(0)], self.seq(&[(code, Mode::Read)], after)),
+            None => self.pieces(parts, Mode::Read, after),
+        };
         self.pins.truncate(pins);
         let vals: Vec<Val> = vals.into_iter().map(|v| if v.flags & (P | W) != 0 { self.spill(v) } else { v }).collect();
         let mut target = self.lvalue(&shape, &subs);
@@ -185,6 +193,10 @@ impl<'a> Lower<'a> {
                 }
                 Piece::Value(i) if vals[*i].ty == TypeTable::STR => {
                     format!("wr_str_plus({target}, {})", vals[*i].code)
+                }
+                Piece::Value(i) if char.is_some() => {
+                    let at = char.map_or(String::new(), |c| self.loc(c.1));
+                    format!("wr_str_plus_chr({target}, {}, {at})", vals[*i].code)
                 }
                 Piece::Value(i) => {
                     let (bytes, len) = self.format_number(&vals[*i]);
@@ -430,6 +442,15 @@ impl<'a> Lower<'a> {
             Args => return self.simple(e, &format!("L{}_args", e.ty.0), args, &[]),
             Env => "wr_env",
             Entropy => "wr_entropy",
+            SiteSet | SiteRaise => {
+                let name = if b == SiteSet { "wr_site_set" } else { "wr_site_raise" };
+                let vals = self.seq(&args.iter().map(|a| (a, Mode::Read)).collect::<Vec<_>>(), After::default());
+                let list: Vec<&str> = vals.iter().map(|v| v.code.as_str()).collect();
+                self.line(format!("{name}({});", list.join(", ")));
+                vals.iter().for_each(|v| self.release_holds(&v.holds));
+                return Val::new(e.ty, t.zero(e.ty), 0).atom();
+            }
+            SiteOf => "wr_site_of",
             Exit | Panic => {
                 let v = self.expr(&args[0]);
                 let v = self.read(v);

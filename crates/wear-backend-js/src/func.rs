@@ -974,13 +974,13 @@ impl<'c, 'a> Fx<'c, 'a> {
         self.line(&format!("}} catch ({e}) {{"));
         self.nested_with(|fx| {
             if let [c] = catches {
-                let class = fx.cx.classes[c.class.0 as usize].clone();
+                let class = fx.cx.class(c.class);
                 fx.line(&format!("if (!({e} instanceof {class})) throw {e};"));
                 fx.stmts(&c.body);
                 return;
             }
             for (i, c) in catches.iter().enumerate() {
-                let class = fx.cx.classes[c.class.0 as usize].clone();
+                let class = fx.cx.class(c.class);
                 let word = if i == 0 { "if" } else { "} else if" };
                 fx.line(&format!("{word} ({e} instanceof {class}) {{"));
                 fx.nested_with(|fx| {

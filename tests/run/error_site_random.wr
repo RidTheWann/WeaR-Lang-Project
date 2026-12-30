@@ -1,0 +1,8 @@
+from random import choice
+def load() -> list[int]:
+    print([3].index(3))
+    return []
+def go():
+    x = 1
+    print(x, choice(load()))
+go()

@@ -104,6 +104,11 @@ if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
     await page.locator("#source").fill('nama = "Budi"\ncetak f"Halo {nama}", 7 div 2\n');
     await run.click();
     await page.waitForFunction(() => document.querySelector("#output").textContent.includes("Halo Budi 3"), null, { timeout: 10000 });
+    // Output of a long calculation appears while it runs.
+    await page.locator("#source").fill('n = 0\nwhile true:\n    n += 1\n    if n % 5000000 == 0: print("step", n div 5000000)\n');
+    await run.click();
+    await page.waitForFunction(() => /step 3\n/.test(document.querySelector("#output").textContent), null, { timeout: 20000 });
+    await run.click(); // stops it
     await page.locator("#source").fill('x: int = "teks"\n');
     await page.waitForSelector("#problems li", { timeout: 10000 });
   });

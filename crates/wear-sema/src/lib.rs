@@ -3,15 +3,19 @@
 mod check;
 mod decls;
 mod finish;
+mod inline;
 mod lower;
 mod modules;
 mod scan;
+mod sites;
 #[cfg(test)]
 mod tests;
 mod tir;
 mod ty;
 mod uses;
 mod walk;
+
+pub use modules::{std_module_names, std_source};
 
 use wear_ir::Program;
 use wear_syntax::diag::Diag;
@@ -64,7 +68,10 @@ pub fn compile(
     let target = options.target;
     let result = with_big_stack(|stack| analyze(&loaded, target, stack));
     match result {
-        Ok((program, warnings)) => {
+        Ok((mut program, warnings)) => {
+            inline::inline(&mut program, &|f| sites::is_std(map, f));
+            finish::prune(&mut program);
+            sites::sites(&mut program, map);
             diags.extend(warnings);
             Ok(Output { program, warnings: diags })
         }

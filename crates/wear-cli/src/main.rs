@@ -5,6 +5,7 @@ mod build;
 mod builtins;
 mod cache;
 mod commands;
+mod doc;
 mod front;
 mod json;
 mod lsp;
@@ -56,6 +57,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "check", options: &["--target", "--json"], shape: Shape::Files, run: commands::check },
     Command { name: "fmt", options: &["--check"], shape: Shape::Files, run: commands::fmt },
     Command { name: "translate", options: &["--to", "--out"], shape: Shape::Files, run: commands::translate },
+    Command { name: "doc", options: &[], shape: Shape::Files, run: doc::doc },
     Command { name: "new", options: &[], shape: Shape::Files, run: project::new },
     Command { name: "repl", options: &["--target", "--release", "--debug", "--cc"], shape: Shape::Files, run: repl::repl },
     Command { name: "watch", options: RUN_OPTIONS, shape: Shape::Program, run: run::watch },
@@ -213,6 +215,7 @@ commands
   check files...           report errors only (--json for editors, --target)
   fmt files...             format in place (--check: only report)
   translate file --to id   rewrite keywords in another language (-o <path>)
+  doc [name]               the standard library: a module, a type or a function
   new name                 create a project
   repl                     interactive session
   watch [file]             run again after every change
@@ -253,6 +256,7 @@ perintah
   check berkas...          hanya laporkan galat (--json untuk editor, --target)
   fmt berkas...            rapikan di tempat (--check: hanya laporkan)
   translate berkas --to id ganti kata kunci ke bahasa lain (-o <path>)
+  doc [nama]               pustaka standar: modul, tipe, atau fungsi
   new nama                 buat proyek
   repl                     sesi interaktif
   watch [berkas]           jalankan lagi setiap ada perubahan

@@ -57,6 +57,9 @@ def __uncaught(e: Error):
         eprint("error: " + __class_name(e))
     else:
         eprint("error: " + __class_name(e) + ": " + e.message)
+    at = __site_of(e)
+    if at != "":
+        eprint("  at " + at)
     __exit(1)
 
 # ------------------------------------------------------- general functions
@@ -816,6 +819,28 @@ def __format(x, spec: str) -> str:
         return x.__format__(spec)
     else:
         return __format_text(str(x), __parse_spec(spec))
+
+# The compiler calls these for the frequent specifiers instead of `__format`.
+def __pad_start(text: str, width: int, fill: str) -> str:
+    n = width - __str_len(text)
+    return text if n <= 0 else __str_repeat(fill, n) + text
+
+def __pad_end(text: str, width: int, fill: str) -> str:
+    n = width - __str_len(text)
+    return text if n <= 0 else text + __str_repeat(fill, n)
+
+def __pad_both(text: str, width: int, fill: str) -> str:
+    n = width - __str_len(text)
+    return text if n <= 0 else __str_repeat(fill, n div 2) + text + __str_repeat(fill, n - n div 2)
+
+# "-5" -> "-0005"
+def __pad_zeros(text: str, width: int) -> str:
+    n = width - __str_len(text)
+    if n <= 0:
+        return text
+    if __str_starts_with(text, "-"):
+        return "-" + __str_repeat("0", n) + __str_slice(text, 1, __str_len(text))
+    return __str_repeat("0", n) + text
 
 def __bad_spec(spec: str) -> ValueError:
     return ValueError("invalid format specifier '" + spec + "'")
