@@ -1,0 +1,195 @@
+# http — a small web server for native programs and Node.
+#
+#   import http
+#
+#   def handle(req: http.Request) -> http.Response:
+#       if req.path == "/": return http.html("<h1>Hello</h1>")
+#       if req.path == "/greet": return http.text("Hello " + req.query.get("name", "you"))
+#       return http.not_found()
+#
+#   http.serve(8080, handle)
+#
+# The server answers one request at a time and keeps many connections open. Put a reverse proxy in
+# front of it for TLS.
+
+extern c def _listen(host: str, port: int) -> bool = "wr_http_listen"
+extern c def _next() -> int = "wr_http_next"
+extern c def _part(id: int, what: int) -> str = "wr_http_part"
+extern c def _reply(id: int, status: int, headers: str, body: str) = "wr_http_reply"
+extern c def _reply_file(id: int, status: int, headers: str, path: str) -> bool = "wr_http_reply_file"
+extern js def _serve(host: str, port: int, answer: fn(str, str, str, str) -> str) = "wear_http.serve"
+
+const _REASONS = {
+    200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found", 303: "See Other",
+    304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+    405: "Method Not Allowed", 409: "Conflict", 413: "Content Too Large", 422: "Unprocessable Content",
+    429: "Too Many Requests", 500: "Internal Server Error", 503: "Service Unavailable",
+}
+
+const _TYPES = {
+    "html": "text/html; charset=utf-8", "htm": "text/html; charset=utf-8", "css": "text/css; charset=utf-8",
+    "js": "text/javascript; charset=utf-8", "mjs": "text/javascript; charset=utf-8", "json": "application/json",
+    "txt": "text/plain; charset=utf-8", "md": "text/plain; charset=utf-8", "csv": "text/csv; charset=utf-8",
+    "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+    "webp": "image/webp", "ico": "image/x-icon", "wasm": "application/wasm", "pdf": "application/pdf",
+    "woff2": "font/woff2", "mp3": "audio/mpeg", "mp4": "video/mp4", "xml": "application/xml",
+}
+
+
+class Request:
+    method: str
+    # Decoded path without the query, always starting with "/".
+    path: str
+    query: dict[str, str]
+    # Names are lower case.
+    headers: dict[str, str]
+    body: str
+
+    # Fields of a submitted HTML form.
+    def form(self) -> dict[str, str]: return parse_query(self.body)
+
+
+class Response:
+    status: int
+    body: str
+    headers: dict[str, str]
+    # When set, the content of this file is sent instead of `body`.
+    file: str?
+
+    def __init__(self, body: str = "", status: int = 200, type: str = "text/plain; charset=utf-8"):
+        self.status = status
+        self.body = body
+        self.headers = {"content-type": type}
+        self.file = none
+
+    # Adds a header; returns the response so that calls can be chained.
+    def with_header(self, name: str, value: str) -> Response:
+        self.headers[name.lower()] = value
+        return self
+
+
+def text(body: str, status: int = 200) -> Response: return Response(body, status)
+def html(body: str, status: int = 200) -> Response: return Response(body, status, "text/html; charset=utf-8")
+def json(body: str, status: int = 200) -> Response: return Response(body, status, "application/json")
+def not_found(message: str = "Not found") -> Response: return Response(message, 404)
+def redirect(url: str, status: int = 303) -> Response: return Response("", status).with_header("location", url)
+
+# The file at `path`, or a 404 response. Do not build `path` from a request: use `files` for that.
+def file(path: str) -> Response:
+    if not file_exists(path): return not_found()
+    dot = path.rfind(".")
+    kind = _TYPES.get(path[dot + 1:].lower()) if dot >= 0 else none
+    r = Response("", 200, kind ?? "application/octet-stream")
+    r.file = path
+    return r
+
+# Serves the directory `folder`; "/" becomes "/index.html". Never leaves the directory.
+def files(folder: str, req: Request) -> Response:
+    if req.method != "GET" and req.method != "HEAD": return Response("Method not allowed", 405)
+    var path = req.path
+    if path.endswith("/"): path += "index.html"
+    for part in path.split("/"):
+        if part.startswith(".") or "\\" in part or ":" in part or "\0" in part: return not_found()
+    return file(folder + path)
+
+# Makes text safe inside HTML, attribute values included.
+def escape(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
+
+
+def _hex(ch: str) -> int:
+    c = ord(ch)
+    if 48 <= c <= 57: return c - 48
+    if 97 <= c <= 102: return c - 87
+    if 65 <= c <= 70: return c - 55
+    return -1
+
+# Decodes %XX sequences; bytes that are not valid UTF-8 become U+FFFD.
+def decode(s: str, plus: bool = false) -> str:
+    if "%" not in s and not (plus and "+" in s): return s
+    var out = ""
+    var need = 0       # continuation bytes still expected
+    var cp = 0
+    var low = 0        # smallest code point that may use this length
+    var i = 0
+    n = len(s)
+    while i < n:
+        var ch = s[i]
+        var byte = -1
+        if ch == "%" and i + 2 < n and _hex(s[i + 1]) >= 0 and _hex(s[i + 2]) >= 0:
+            byte = _hex(s[i + 1]) * 16 + _hex(s[i + 2])
+            i += 3
+        else:
+            i += 1
+        if need > 0:
+            if byte >= 128 and byte < 192:
+                cp = cp * 64 + byte - 128
+                need -= 1
+                if need == 0:
+                    out += chr(cp) if cp >= low and cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF) else "\uFFFD"
+                continue
+            need = 0
+            out += "\uFFFD"
+        if byte < 0: out += " " if plus and ch == "+" else ch
+        elif byte < 128: out += chr(byte)
+        elif byte >= 194 and byte < 224: need = 1; cp = byte - 192; low = 0x80
+        elif byte >= 224 and byte < 240: need = 2; cp = byte - 224; low = 0x800
+        elif byte >= 240 and byte < 245: need = 3; cp = byte - 240; low = 0x10000
+        else: out += "\uFFFD"
+    if need > 0: out += "\uFFFD"
+    return out
+
+# "a=1&b=two+words" as a dict; the last value of a repeated name wins.
+def parse_query(s: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for pair in s.split("&"):
+        if pair == "": continue
+        eq = pair.find("=")
+        if eq < 0: out[decode(pair, true)] = ""
+        else: out[decode(pair[:eq], true)] = decode(pair[eq + 1:], true)
+    return out
+
+def _request(method: str, target: str, raw_headers: str, body: str) -> Request:
+    mark = target.find("?")
+    path = decode(target if mark < 0 else target[:mark])
+    query = {} if mark < 0 else parse_query(target[mark + 1:])
+    headers: dict[str, str] = {}
+    for line in raw_headers.split("\n"):
+        colon = line.find(":")
+        if colon > 0: headers[line[:colon].strip().lower()] = line[colon + 1:].strip()
+    return Request(method, path if path.startswith("/") else "/" + path, query, headers, body)
+
+def _headers(r: Response) -> str:
+    var out = ""
+    for name, value in r.headers.items():
+        # A line break in a value would let request data add headers of its own.
+        out += f"{name}: {value}".replace("\r", " ").replace("\n", " ") + "\r\n"
+    return out
+
+def _answer(req: Request, handler: fn(Request) -> Response) -> Response:
+    try:
+        return handler(req)
+    except Error as e:
+        eprint(f"http: {req.method} {req.path}: {e.message}")
+        return Response("Internal server error", 500)
+
+def _status_line(status: int) -> str: return f"{status} {_REASONS.get(status, 'Status')}"
+
+# Answers requests until the program is stopped. `host` "0.0.0.0" accepts connections from other machines.
+def serve(port: int, handler: fn(Request) -> Response, host: str = "127.0.0.1"):
+    if __is_js_host():
+        _serve(host, port, (method, target, headers, body) => {
+            r = _answer(_request(method, target, headers, body), handler)
+            path = r.file ?? ""
+            return f"{r.status}\n{path}\n{_headers(r)}\r\n{r.body}"
+        })
+    else:
+        if not _listen(host, port): raise IOError(f"http: cannot listen on {host}:{port}")
+        while true:
+            id = _next()
+            r = _answer(_request(_part(id, 0), _part(id, 1), _part(id, 2), _part(id, 3)), handler)
+            path = r.file
+            if path is none:
+                _reply(id, r.status, _status_line(r.status) + "\r\n" + _headers(r), r.body)
+            elif not _reply_file(id, r.status, _status_line(r.status) + "\r\n" + _headers(r), path):
+                _reply(id, 404, _status_line(404) + "\r\ncontent-type: text/plain\r\n", "Not found")
