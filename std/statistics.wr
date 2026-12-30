@@ -17,7 +17,7 @@ def mean(data):
     if len(s) == 0:
         raise StatisticsError("mean requires at least one data point")
     if __has_method(s[0], "__cmp__"):
-        return sum(s[1:], s[0]) / len(s)
+        return _over(sum(s[1:], s[0]), len(s))
     else:
         return fsum(s) / len(s)
 
@@ -182,8 +182,7 @@ def _squares(s: list[float], center: float?) -> (float, float):
 
 def _variance(data, center: float?, less: int, what: str) -> (float, float):
     s = _floats(data)
-    if len(s) <= less:
-        raise StatisticsError(f"{what} requires at least " + ("two data points" if less == 1 else "one data point"))
+    _need(len(s), less, what)
     a, b = _squares(s, center)
     n = float(len(s) - less)
     q = a / n
@@ -197,17 +196,63 @@ def _root(square: float, error: float) -> float:
     p, e = math._exact_product(r, r)
     return r + ((square - p) - e + error) / (2.0 * r)
 
+def _need(size: int, less: int, what: str):
+    if size <= less:
+        raise StatisticsError(f"{what} requires at least " + ("two data points" if less == 1 else "one data point"))
+
+# Of Fractions and Decimals: the variance is a / b.
+def _exact_variance(s, center, less: int, what: str):
+    n = len(s)
+    _need(n, less, what)
+    if center is none:
+        total = sum(s[1:], s[0])
+        squares = [(x * n - total) * (x * n - total) for x in s]
+        return (sum(squares[1:], squares[0]), n * n * (n - less))
+    else:
+        squares = [(x - center) * (x - center) for x in s]
+        return (sum(squares[1:], squares[0]), n - less)
+
+# a / b. A Decimal that is exact has no zeros behind the point that it does not need: 2.50 is 2.5, but 100 is 100.
+def _over(a, b: int):
+    if __has_method(a, "normalize"):
+        q = a / b
+        return q.normalize() + 0 if q.fma(b, -a) == 0 else q
+    else:
+        return a / b
+
+def _variance_of(data, center, less: int, what: str):
+    s = list(data)
+    if __has_method(s[0], "__cmp__"):
+        a, b = _exact_variance(s, center, less, what)
+        return _over(a, b)
+    else:
+        return sum(_variance(s, center, less, what))
+
+def _deviation(data, center, less: int, what: str):
+    s = list(data)
+    if __has_method(s[0], "sqrt"):
+        a, b = _exact_variance(s, center, less, what)
+        square = _over(a, b)
+        r = square.sqrt()
+        if r == 0:
+            return r
+        # What the two roundings have cut off.
+        rest = r.fma(-r, square) + square.fma(-b, a) / b
+        return r if rest == 0 else r + rest / (r * 2)
+    elif __has_method(s[0], "__cmp__"):
+        a, b = _exact_variance(s, center, less, what)
+        return math.sqrt(float(a / b))
+    else:
+        v, e = _variance(s, center, less, what)
+        return _root(v, e)
+
 # Of a sample (divides by n - 1).
-def variance(data, xbar: float? = none) -> float: return sum(_variance(data, xbar, 1, "variance"))
-def stdev(data, xbar: float? = none) -> float:
-    v, e = _variance(data, xbar, 1, "stdev")
-    return _root(v, e)
+def variance(data, xbar = none): return _variance_of(data, xbar, 1, "variance")
+def stdev(data, xbar = none): return _deviation(data, xbar, 1, "stdev")
 
 # Of a whole population (divides by n).
-def pvariance(data, mu: float? = none) -> float: return sum(_variance(data, mu, 0, "pvariance"))
-def pstdev(data, mu: float? = none) -> float:
-    v, e = _variance(data, mu, 0, "pstdev")
-    return _root(v, e)
+def pvariance(data, mu = none): return _variance_of(data, mu, 0, "pvariance")
+def pstdev(data, mu = none): return _deviation(data, mu, 0, "pstdev")
 
 # ---------------------------------------------------------------- relations
 

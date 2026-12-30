@@ -121,6 +121,26 @@ def check_basics_22():
     for ch in "hello": d[ch] += 1
     print(sorted(d.items(), key=lambda kv: (-kv[1], kv[0])), max(d, key=d.get), d | {"z": 1} == {"z": 1})
 
+def check_more():
+    print(OrderedDict.fromkeys("abc", 0), list(OrderedDict.fromkeys([3, 1, 3])), dict.fromkeys("ab"), dict.fromkeys([1, 2], "x"))
+
+def check_more_2():
+    q = deque([1, 2, 3])
+    q *= 2
+    print(q, list(reversed(q)), [x for x in reversed(q)])
+
+def check_more_3():
+    od = OrderedDict([("a", 1), ("b", 2)])
+    print(list(reversed(od)), list(reversed(od.items())))
+
+def check_more_4():
+    c = Counter("hello")
+    print(list(reversed(c)), c == {"h": 1, "e": 1, "l": 2, "o": 1}, dict(c))
+
+def check_more_5():
+    c = ChainMap({"a": 1}, {"b": 2, "a": 5})
+    print(c["a"], c["b"], len(c), list(c), "b" in c, c.get("z"), c.get("z", 9), dict(c), c.maps, c.parents, c.new_child({"k": 1}))
+
 check_basics()
 check_basics_2()
 check_basics_3()
@@ -143,3 +163,8 @@ check_basics_19()
 check_basics_20()
 check_basics_21()
 check_basics_22()
+check_more()
+check_more_2()
+check_more_3()
+check_more_4()
+check_more_5()

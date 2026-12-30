@@ -482,6 +482,9 @@ class OrderedDict[K, V]:
         if items is not none:
             self.update(items)
 
+    @static
+    def fromkeys(iterable, value = none): return OrderedDict(__dict_fromkeys(iterable, value))
+
     # To the end, or to the front.
     def move_to_end(self, k: K, last: bool = true):
         if k not in self.items_:
