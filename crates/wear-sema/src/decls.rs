@@ -43,6 +43,7 @@ pub enum Bi {
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
+    DataTuple,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -72,6 +73,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("isinstance", Bi::IsInstance),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
+    ("__astuple", Bi::DataTuple),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.

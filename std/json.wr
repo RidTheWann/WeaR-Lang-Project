@@ -190,6 +190,13 @@ def _index(i: int, n: int) -> int:
 # Nesting deeper than this is refused, so that hostile input cannot exhaust the stack.
 const _max_depth = 512
 
+# What `parse` raises. `pos` counts characters from 0.
+class JSONDecodeError(ParseError):
+    msg: str = ""
+    lineno: int = 1
+    colno: int = 1
+    pos: int = 0
+
 class _Parser:
     text: str
     # Offset of the current character, of the next one, and the current code point (-1 at the end).
@@ -218,14 +225,21 @@ class _Parser:
         var line = 1
         var column = 1
         var off = 0
+        var count = 0
         while off < self.at:
+            count += 1
             if __str_off_char(self.text, off) == "\n":
                 line += 1
                 column = 1
             else:
                 column += 1
             off = __str_off_next(self.text, off)
-        return ParseError(f"invalid JSON at line {line}, column {column}: {message}")
+        e = JSONDecodeError(f"invalid JSON at line {line}, column {column}: {message}")
+        e.msg = message
+        e.lineno = line
+        e.colno = column
+        e.pos = count
+        return e
 
     def unexpected(self, wanted: str) -> ParseError:
         if self.ch < 0:
@@ -476,15 +490,26 @@ def to_json(value) -> Json:
         return Json.List([to_json(x) for x in value])
     elif value is list:
         return Json.List([to_json(x) for x in value])
+    elif value is tuple:
+        return Json.List([to_json(x) for x in value])
+    elif __has_method(value, "__tuple__"):
+        parts: Json = value.__tuple__()
+        return parts
+    elif __has_method(value, "__plain__"):
+        return to_json(value.__plain__())
+    elif __has_method(value, "__named__") or __has_method(value, "__is_data"):
+        raise TypeError("Object of type " + type(value) + " is not JSON serializable")
     else:
         return Json.Int(int(value))
 
 # `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
 def stringify(value: Json, indent: int = 0) -> str:
-    return _write(value, _Style(indent, ",", ": " if indent > 0 else ":", false, false))
+    return _write(value, _Style(" " * indent, indent > 0, ",", ": " if indent > 0 else ":", false, false))
 
 struct _Style:
-    indent: int
+    indent: str
+    # Every element stands on its own line.
+    lines: bool
     comma: str
     colon: str
     sorted: bool
@@ -496,8 +521,8 @@ def _write(j: Json, style: _Style) -> str:
     return "".join(parts)
 
 def _new_line(style: _Style, level: int, parts: list[str]):
-    if style.indent > 0:
-        parts.append("\n" + " " * (style.indent * level))
+    if style.lines:
+        parts.append("\n" + style.indent * level)
 
 def _emit(j: Json, style: _Style, level: int, parts: list[str]):
     match j:
@@ -539,10 +564,19 @@ def _emit(j: Json, style: _Style, level: int, parts: list[str]):
 
 # Python's json module. Its output has blanks behind `,` and `:`, and only ASCII characters.
 alias loads = parse
-def dumps(value: Json, *, indent: int? = none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str:
-    n = indent ?? 0
-    s = separators ?? ("," if n > 0 else ", ", ": ")
-    return _write(value, _Style(n, s[0], s[1], sort_keys, ensure_ascii))
+def dumps(value: Json, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str:
+    lines = indent is not none
+    s = separators ?? ("," if lines else ", ", ": ")
+    return _write(value, _Style(_spaces(indent), lines, s[0], s[1], sort_keys, ensure_ascii))
 def load(file: File) -> Json: return parse(file.read())
-def dump(value: Json, file: File, *, indent: int? = none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true):
+def dump(value: Json, file: File, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true):
     file.write(dumps(value, indent=indent, sort_keys=sort_keys, separators=separators, ensure_ascii=ensure_ascii))
+
+# `indent=2` and `indent="  "`
+def _spaces(indent) -> str:
+    if indent is none:
+        return ""
+    elif indent is str:
+        return indent
+    else:
+        return " " * int(indent)

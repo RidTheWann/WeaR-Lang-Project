@@ -270,6 +270,8 @@ impl<'a> Checker<'a> {
     /// The iteration over a value.
     pub fn iter_value(&mut self, x: TExpr) -> Option<IterSrc> {
         let span = x.span;
+        let walks = self.find_method(x.ty, "__iter__", Some(0)).is_some();
+        let x = if walks { x } else { self.plain_tuple(x) };
         let ty = self.concrete(x.ty);
         match self.t.get(ty) {
             TyK::Error => None,
@@ -755,8 +757,8 @@ impl<'a> Checker<'a> {
             }
             TyK::Error => fail(self, out, leaf),
             // `x, y = point` of a `NamedTuple`
-            TyK::Nom(..) if self.find_method(ty, "__tuple__", Some(0)).is_some() => {
-                let value = self.method_call_typed(value, "__tuple__", vec![], span);
+            TyK::Nom(..) if self.is_named_tuple(ty) => {
+                let value = self.plain_tuple(value);
                 self.unpack(target, value, out, leaf);
             }
             k => {

@@ -572,10 +572,7 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return Err(e) };
         let span = e.span;
-        let long = match self.t.get(to) {
-            TyK::Nom(d, ts) if self.d.scopes[0].get("__Tuple").and_then(|e| e.ty) == Some(d) => ts.first().copied(),
-            _ => None,
-        };
+        let long = self.long_tuple(to);
         let e = match self.t.get(e.ty) {
             // `none` alone has no type yet.
             TyK::NoneT => TExpr::new(TK::None, self.t.optional(INT), span),
@@ -738,7 +735,7 @@ impl<'a> Checker<'a> {
             return Some(t);
         }
         if self.from_hook(a).is_none() && self.from_hook(b).is_none() {
-            return None;
+            return self.join_lengths(a, b);
         }
         self.t.rollback(mark);
         Some(if self.from_hook(a).is_some() { a } else { b })
@@ -914,7 +911,7 @@ impl<'a> Checker<'a> {
                             self.compares_identity(d, span);
                         }
                         // Objects without `__eq__` are equal only to themselves.
-                        matches!(op, Op::Eq | Op::Str | Op::Repr) || (op == Op::Hash && self.find_method(ty, "__eq__", None).is_none())
+                        matches!(op, Op::Eq | Op::Str | Op::Repr) || (op == Op::Hash && self.find_method(ty, "__eq__", None).is_none_or(|m| self.is_implied(m.0)))
                     }
                     TypeKind::Struct if op != Op::Lt => {
                         let inner = if op == Op::Str { Op::Repr } else { op };

@@ -342,6 +342,7 @@ pub fn pattern_names(p: &Pattern, out: &mut Vec<Name>) {
         PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) | PatternKind::List(ps) | PatternKind::Or(ps) => {
             ps.iter().for_each(|p| pattern_names(p, out))
         }
+        PatternKind::Field(_, p) => pattern_names(p, out),
         PatternKind::As(p, n) => {
             pattern_names(p, out);
             out.push(n.name.clone());

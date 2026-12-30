@@ -239,6 +239,10 @@ def __greatest[T](xs: iter[T], key) -> T:
         raise ValueError("max() of an empty generator")
     return best
 
+# The values of the members of an `IntEnum` or `StrEnum`.
+def __plain_items(xs):
+    return [x.__plain__() for x in xs]
+
 def sum(xs):
     if xs is list:
         return xs.sum()
@@ -582,7 +586,69 @@ struct __Tuple[T]:
     def index(self, x: T) -> int: return self._items.index(x)
     def count(self, x: T) -> int: return self._items.count(x)
 
-def tuple(xs): return __Tuple(list(xs))
+def tuple(xs):
+    if xs is tuple:
+        return xs
+    elif __has_method(xs, "__tuple__"):
+        return xs.__tuple__()
+    else:
+        return __Tuple(list(xs))
+
+# --------------------------------------------------------------- class Perm(Flag)
+
+# `names`: the members with their bits, in order.
+struct __Flag:
+    @static
+    def bits_of(value: int, mask: int, strict: bool, name: str) -> int:
+        if value < 0:
+            return value & mask
+        if strict and value & ~mask != 0:
+            raise ValueError(str(value) + " is not a valid " + name)
+        return value
+
+    @static
+    def is_single(n: int) -> bool: return n > 0 and n & (n - 1) == 0
+
+    @static
+    def name_of(value: int, names: list[(str, int)]) -> str:
+        var parts: list[str] = []
+        var rest = value
+        for name, bits in names:
+            if bits == value:
+                return name
+            if __Flag.is_single(bits) and bits & value != 0:
+                parts.append(name)
+                rest &= ~bits
+        if rest != 0 and __list_len(parts) > 0:
+            parts.append(str(rest))
+        return "|".join(parts)
+
+    @static
+    def text(flag: str, name: str, value: int, repr: bool) -> str:
+        n = str(value)
+        if repr:
+            return "<" + flag + ("." + name if name != "" else "") + ": " + n + ">"
+        return flag + "." + name if name != "" else flag + "(" + n + ")"
+
+    @static
+    def singles(value: int, names: list[(str, int)]) -> list[int]:
+        return [bits for _, bits in names if __Flag.is_single(bits) and bits & value != 0]
+
+    @static
+    def count(value: int) -> int:
+        var n = 0
+        var rest = value
+        while rest != 0:
+            rest &= rest - 1
+            n += 1
+        return n
+
+    @static
+    def find(name: str, names: list[(str, int)]) -> int:
+        for known, bits in names:
+            if known == name:
+                return bits
+        raise KeyError(name)
 
 # Values in the result of `dataclasses.asdict`
 def __data_value(x):
@@ -592,6 +658,17 @@ def __data_value(x):
         return [__data_value(v) for v in x]
     elif x is dict:
         return {k: __data_value(v) for k, v in x.items()}
+    else:
+        return x
+
+# The same for `astuple`
+def __tuple_value(x):
+    if __has_method(x, "__is_data"):
+        return __astuple(x)
+    elif x is list:
+        return [__tuple_value(v) for v in x]
+    elif x is dict:
+        return {k: __tuple_value(v) for k, v in x.items()}
     else:
         return x
 
@@ -2142,7 +2219,9 @@ extend list[T]:
     def join(self, sep: str) -> str:
         return __str_join(sep, [str(x) for x in self])
 
-    def sum(self) -> T:
+    def sum(self):
+        if __has_method(self[0], "__plain__"):
+            return __plain_items(self).sum()
         n = __list_len(self)
         if n == 0:
             raise ValueError("sum() of an empty list")

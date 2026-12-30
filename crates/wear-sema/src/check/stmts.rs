@@ -1190,7 +1190,23 @@ impl<'a> Checker<'a> {
                 self.value(value, None);
                 vec![]
             }
-            Dest::SetSlice(..) => vec![],
+            Dest::SetSlice(o, bounds) => {
+                let (s1, o) = self.hoist(o, "o");
+                out.extend(s1);
+                let mut at = vec![];
+                for b in bounds {
+                    let (s, b) = self.hoist(b, "b");
+                    out.extend(s);
+                    at.push(b);
+                }
+                let old = self.method_call_typed(o.clone(), "__slice__", at.clone(), span);
+                let (s2, old) = self.hoist(old, "old");
+                out.extend(s2);
+                let y = self.value(value, None);
+                let r = self.binary(op, old, y, span);
+                out.extend(self.store(Dest::SetSlice(o, at), r, span));
+                out
+            }
             Dest::Rebind(n, at) => {
                 self.err(at, format!("`{n}` is none here"), format!("`{n}` kosong di sini"));
                 vec![]
@@ -1993,7 +2009,8 @@ impl<'a> Checker<'a> {
             if def.export {
                 self.check_export(f);
             }
-            if used.contains(&f) {
+            // Methods written for `@dataclass` need not work for fields that nobody compares.
+            if used.contains(&f) || def.span == def.name.span {
                 continue;
             }
             if !self.is_annotated(f) {
@@ -2066,7 +2083,7 @@ impl<'a> Checker<'a> {
                 || self.d.lookup(module, &name).is_some()
                 || is_basic_type(&name)
                 || &*name == "super"
-                || self.d.types.iter().any(|t| t.variants.iter().any(|v| v.name.name == name));
+                || self.d.types.iter().any(|t| t.variants.iter().any(|v| v.is_named(&name)));
             if fine {
                 continue;
             }

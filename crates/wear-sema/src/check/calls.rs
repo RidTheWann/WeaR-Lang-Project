@@ -438,6 +438,23 @@ impl<'a> Checker<'a> {
                 TyK::Nom(..) => self.construct(ty, args, want, span, at),
                 TyK::List(_) | TyK::Dict(..) | TyK::Set(_) if args.is_empty() => self.empty_container(ty, span),
                 TyK::Error => TExpr::error(span),
+                // `UserId(7)` where `UserId = int`
+                _ if super::exprs::is_basic_type(&self.t.show(ty)) => {
+                    let n = self.t.show(ty);
+                    let en = self.d.lookup(crate::modules::PRELUDE, &n).unwrap_or_default();
+                    self.call_entry(&en, &n, &[], args, want, span, at)
+                }
+                TyK::List(_) | TyK::Dict(..) | TyK::Set(_) => {
+                    // The elements are converted to the type of the alias.
+                    let n = match self.t.get(ty) {
+                        TyK::List(_) => "list",
+                        TyK::Set(_) => "set",
+                        _ => "dict",
+                    };
+                    let en = self.d.lookup(crate::modules::PRELUDE, n).unwrap_or_default();
+                    let x = self.call_entry(&en, n, &[], args, Some(ty), span, at);
+                    self.coerce(x, ty, &Why::Value)
+                }
                 _ => {
                     self.err(at, format!("the type `{name}` cannot be called"), format!("tipe `{name}` tidak bisa dipanggil"));
                     TExpr::error(span)
@@ -922,6 +939,9 @@ impl<'a> Checker<'a> {
             return true;
         }
         let d = depth + 1;
+        if let Some(t) = self.long_tuple(t) {
+            return self.may_run_code(t, d);
+        }
         match self.t.kind_ref(t) {
             TyK::Func(..) | TyK::Nom(..) => true,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.may_run_code(*a, d),
@@ -1079,6 +1099,11 @@ impl<'a> Checker<'a> {
         if let "__enter" | "__exit" = name {
             return self.with_method(o, ty, name, args, span);
         }
+        if matches!(name, "_replace" | "_asdict") && self.is_named_tuple(ty) {
+            let mut all = vec![CallArg { name: None, value: Av::T(o) }];
+            all.extend(args);
+            return if name == "_replace" { self.data_replace(name, all, span) } else { self.data_dict(name, all, span) };
+        }
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 if !self.has_override(ty, f) {
@@ -1117,6 +1142,15 @@ impl<'a> Checker<'a> {
             if let Some(x) = self.built_in_method(&o, name, &args, span) {
                 return x;
             }
+        }
+        let o = match self.tuple_method(o.clone(), name) {
+            Some(o) => return self.method_call(o, name, at, args, want, span),
+            None => o,
+        };
+        // `Method.GET.lower()` where `class Method(StrEnum)`
+        if self.is_plain_enum(ty) {
+            let value = self.plain_value(o);
+            return self.method_call(value, name, at, args, want, span);
         }
         // A field that holds a function, or an error message.
         let ident = Ident { name: name.into(), span: at };
@@ -1272,7 +1306,7 @@ impl<'a> Checker<'a> {
 
     /// `Type.name(...)`: variants, static methods, `values()` of an enum.
     fn type_call(&mut self, callee: &'a Expr, d: DeclId, name: &'a Ident, mut args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
-        if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.name.name == name.name) {
+        if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.is_named(&name.name)) {
             let ty = self.open_type(d, want, span);
             return self.construct_variant(ty, v, args, span);
         }
@@ -1338,6 +1372,9 @@ impl<'a> Checker<'a> {
     /// All values of an enum, in the order of the declaration.
     pub(super) fn enum_values(&mut self, d: DeclId, span: Span) -> TExpr {
         let ty = self.open_type(d, None, span);
+        if let Ok(x) = self.enum_lookup(ty, "__values__", vec![], span) {
+            return x;
+        }
         if let Some(v) = self.d.ty(d).variants.iter().find(|v| !v.fields.is_empty()) {
             let v = v.name.name.clone();
             self.err(
@@ -1695,6 +1732,7 @@ impl<'a> Checker<'a> {
         match b {
             Bi::DataReplace => return self.data_replace("replace", args, span),
             Bi::DataDict => return self.data_dict("asdict", args, span),
+            Bi::DataTuple => return self.data_tuple(args, span),
             _ => {}
         }
         if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
@@ -1742,7 +1780,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.

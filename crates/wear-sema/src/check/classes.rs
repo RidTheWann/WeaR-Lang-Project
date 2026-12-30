@@ -650,8 +650,10 @@ impl<'a> Checker<'a> {
         // Annotated parameters must agree.
         let env = self.owner_generics(f, owner);
         let (module, def) = (self.d.func(f).module, self.d.func(f).def);
+        // The `__eq__` of a data class tests the class of the other object first.
+        let any = def.span == def.name.span && &*def.name.name == "__eq__";
         for (p, want) in def.params[1..].iter().zip(&params) {
-            if let Some(te) = &p.ty {
+            if let Some(te) = p.ty.as_ref().filter(|_| !any) {
                 let t = self.lower_type_in(te, module, &env);
                 if !self.t.unify(t, *want) {
                     let (t, w) = (self.show(t), self.show(*want));

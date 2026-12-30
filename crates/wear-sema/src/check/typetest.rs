@@ -3,7 +3,7 @@
 
 use super::exprs::*;
 use super::*;
-use wear_ir::Builtin;
+use wear_ir::{Builtin, IntKind};
 use wear_syntax::ast::{Arg, CmpOp, Expr, ExprKind};
 
 impl<'a> Checker<'a> {
@@ -107,8 +107,9 @@ impl<'a> Checker<'a> {
             true => self.expr_type(t),
             false => None,
         };
-        // In Python a bool is an int as well.
-        if let (false, true, Some(INT)) = (exact, plain == BOOL && ty == plain, target) {
+        // In Python a bool is an int as well, and members of `IntEnum` and `StrEnum` are ints and texts.
+        let also = !exact && ty == plain && target.is_some_and(|t| self.is_also(plain, t));
+        if also || (target.is_none() && self.is_member(plain, t)) {
             let here = std::mem::take(self.flow());
             return Cond { expr: boolean(true, span), yes: here.clone(), no: here, known: Some(true) };
         }
@@ -128,6 +129,29 @@ impl<'a> Checker<'a> {
         let expr = if known == Some(true) { same } else { and(expr, same) };
         let no = no.join(yes.clone());
         Cond { expr, yes, no, known: None }
+    }
+
+    fn is_also(&mut self, ty: Ty, target: Ty) -> bool {
+        let value = match self.t.get(target) {
+            TyK::Int(IntKind::I64) if ty == BOOL => return true,
+            TyK::Int(IntKind::I64) => true,
+            TyK::Str => false,
+            TyK::Tuple(ts) if ts.is_empty() => return self.is_named_tuple(ty),
+            _ => return false,
+        };
+        self.is_plain_enum(ty) && self.find_method(ty, "__int__", Some(0)).is_some() == value
+    }
+
+    /// `isinstance(x, Enum)`: the base classes of enums are no types here.
+    fn is_member(&mut self, ty: Ty, t: &Expr) -> bool {
+        let name = match &t.kind {
+            ExprKind::Name(n) if self.d.lookup(self.cxr().env.module, n).is_none() => n,
+            ExprKind::Attr { name, .. } => &name.name,
+            _ => return false,
+        };
+        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let flag = self.d.ty(d).methods.contains_key("__values__");
+        &**name == "Enum" && (self.d.ty(d).kind == TypeKind::Enum || flag)
     }
 
     /// `type(a) == type(b)`
