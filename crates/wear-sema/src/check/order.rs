@@ -177,7 +177,19 @@ impl<'a> Checker<'a> {
         if matches!(place.kind, TK::Var(_) | TK::Global(_)) || x.is_literal() {
             return (place, x);
         }
-        let first = (self.place_may_differ(&place) && self.acts(&x) != Acts::No)
+        // `xs[i] = (i := 3)`
+        let mut set: Vec<VarId> = vec![];
+        crate::uses::visit_expr(&x, &mut |_| {}, &mut |s| {
+            if let TS::Assign(TExpr { kind: TK::Var(v), .. }, _) = &s.kind {
+                set.push(*v);
+            }
+        });
+        let mut sets = false;
+        if !set.is_empty() {
+            crate::uses::visit_expr(&place, &mut |e| sets |= matches!(&e.kind, TK::Var(v) if set.contains(v)), &mut |_| {});
+        }
+        let first = sets
+            || (self.place_may_differ(&place) && self.acts(&x) != Acts::No)
             || (self.acts(&place) != Acts::No && (self.may_differ(&x) || self.acts(&x) != Acts::No));
         if !first {
             return (place, x);

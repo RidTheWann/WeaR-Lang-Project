@@ -1,0 +1,7 @@
+Rex ...... Woof Rex ... Rex ... Woof animal Rex 3
+['A', 'b', 'c'] ['X', 'Y'] ['a', 'b']
+ABC a-b ['a', 'b'] a-b
+['a', 'b'] ['animal b', 'animal a'] ['b ...', 'a ...']
+Hello World
+[1, 2, 3, 9] ['b', 'a'] {'a': 0, 'b': 0} {1: none, 2: none}
+{'x': 2, 'y': 0} 2 7

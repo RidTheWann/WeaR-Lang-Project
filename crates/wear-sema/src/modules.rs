@@ -150,10 +150,12 @@ impl ModuleLoader<'_> {
             }
         }
         self.stack.pop();
-        if !is_std && ["Any", "Callable"].iter().any(|t| self.map.file(file).text.contains(t)) {
+        let has = |words: &[&str]| !is_std && words.iter().any(|w| self.map.file(file).text.contains(w));
+        if has(&["Any", "Callable"]) {
             decorate::drop_open(&mut ast.body);
         }
-        if !is_std && self.map.file(file).text.contains('@') {
+        // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
+        if has(&["@", "Protocol"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();

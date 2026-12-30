@@ -270,6 +270,13 @@ impl Marker<'_> {
                 StmtKind::Let(_, None) | StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => None,
             };
             out.extend(mark);
+            // A block in an expression has a value, which a call without a result does not have.
+            if let StmtKind::Expr(Expr { kind: ExprKind::Block(ss, v), ty: TypeTable::UNIT, .. }) = &mut s.kind {
+                let mut ss = std::mem::take(ss);
+                let v = std::mem::replace(&mut **v, number(0, span));
+                ss.push(Stmt { kind: StmtKind::Expr(v), span });
+                s.kind = StmtKind::Block(ss);
+            }
             out.push(s);
         }
         *b = out;

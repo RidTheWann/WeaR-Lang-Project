@@ -1,0 +1,17 @@
+empty matches all
+tuple pattern 1 2
+6 6 4
+     3|'x'|  2.50
+true true
+Sq Shape ['a', 'b']
+1 [K(a=1, b='a'), K(a=1, b='z'), K(a=2, b='x')]
+a-b xyz
+7 3
+1 [2, 3] (0, 1, 2, 3) [1, 2, 3, 0, 1]
+ValueError('inner')
+page
+book of page
+7 'a'       7 255 5
+lookup x
+arith o
+io t
