@@ -215,7 +215,8 @@ impl Paths<'_, '_> {
         let i = l.0 as usize;
         let local = &self.finder.f.locals[i];
         if local.boxed || effects::is_inout(self.finder.f, l) {
-            return self.slot(local.ty);
+            // The cell of a variable declared in the scope is released before the scope ends.
+            return !self.touched.declared.contains(i) && self.slot(local.ty);
         }
         if self.seen.contains(i) {
             return true;

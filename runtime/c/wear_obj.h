@@ -315,14 +315,12 @@ WR_INLINE wr_str *wr_str_plus(wr_str *s, const wr_str *t) { /* takes s; t may be
     wr_str_append(&s, t);
     return s;
 }
-/* *place += t, where computing t may have replaced *place: `old` (taken) is the text from before. While
- * it was held nobody could change it, so if it is still there the append can happen in place. */
-static void wr_str_append_to(wr_str **place, wr_str *old, const wr_str *t) {
+/* Puts back the text from before: `old` (taken) was held while something may have replaced *place. Nobody
+ * could change it meanwhile, so if it is still there the next append can happen in place. */
+WR_INLINE void wr_str_restore(wr_str **place, wr_str *old) {
     wr_str *now = *place;
-    if (now == old) wr_str_release(old);
     *place = old;
-    wr_str_append(place, t);
-    if (now != old) wr_str_release(now); /* last, because t can be the same string */
+    wr_str_release(now);
 }
 WR_INLINE bool wr_str_is(const wr_str *s, const char *text, wr_len len) {
     return s->len == len && memcmp(s->data, text, (size_t)len) == 0;
@@ -512,6 +510,7 @@ WR_INLINE wr_len wr_clamp(int64_t i, wr_len len) {
  * addressing table (linear probing, no tombstones) of {hash, entry number + 1}. Up to WR_TABLE_SMALL
  * entries there is no index, a scan over the hashes is faster. */
 typedef struct { uint32_t hash; uint32_t pos; } wr_slot;
+static uint64_t wr_table_changes; /* counts only tables whose keys run code of the program */
 #define WR_TABLE_SMALL 8
 
 /* Hashes are 32 bits with good high bits, never 0. */
@@ -567,8 +566,9 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
 
 /* D: struct name, E: entry struct {uint32_t hash; K key; ...}, HASH(k), EQ(a, b), RETK(k): retain a key
  * and return it, RCE: 1 when entries hold references, RETE/RELE(E *): retain/release a whole entry.
- * User-defined HASH/EQ may run arbitrary code, therefore the loops reload the fields of the table. */
-#define WR_TABLE_FNS(D, E, K, HASH, EQ, RETK, RCE, RETE, RELE, DEEP) \
+ * USER: 1 when HASH or EQ run code of the program that has side effects. Such code may raise, and it may
+ * change the very table that is searched: every change is counted, and the search starts again after one. */
+#define WR_TABLE_FNS(D, E, K, HASH, EQ, RETK, RELK, RCE, RETE, RELE, DEEP, USER) \
     static D *D##_new(void) { \
         D *d = (D *)wr_alloc(sizeof(D)); \
         d->rc = 1; \
@@ -594,6 +594,7 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
     static WR_NOINLINE void D##_resize(D *d, wr_len want) { \
         uint32_t shift; \
         wr_len cap = wr_table_room(want, &shift), n = 0; \
+        if (USER) wr_table_changes++; \
         if (d->idx) wr_free(d->idx, wr_index_bytes(d->shift)); \
         if (d->len == d->used) { \
             d->ent = (E *)wr_realloc(d->ent, (size_t)d->cap * sizeof(E), wr_bytes(cap, sizeof(E))); \
@@ -613,8 +614,29 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
             for (wr_len i = 0; i < d->used; i++) wr_index_put(d->idx, shift, d->ent[i].hash, i); \
         } \
     } \
-    /* Entry number of a key or -1. */ \
+    /* Is entry i the one? 1 yes, 0 no, -1 the table has changed. */ \
+    static int D##_same(D *d, wr_len i, K k) { \
+        uint64_t before = wr_table_changes; \
+        K own = RETK(d->ent[i].key); \
+        bool same = EQ(own, k); \
+        RELK(own); \
+        return wr_table_changes != before ? -1 : same; \
+    } \
+    static WR_NOINLINE wr_len D##_find_user(D *d, K k, uint32_t h) { \
+    again: \
+        if (wr_err) return -1; \
+        for (uint32_t i = d->idx ? h >> d->shift : 0;; i = d->idx ? (i + 1) & (0xFFFFFFFFu >> d->shift) : i + 1) { \
+            wr_len at = d->idx ? (wr_len)d->idx[i].pos - 1 : (wr_len)i < d->used ? (wr_len)i : -1; \
+            if (at < 0) return -1; \
+            if (d->ent[at].hash != h) continue; \
+            int same = D##_same(d, at, k); \
+            if (same < 0 || wr_err) goto again; \
+            if (same) return d->last = at; \
+        } \
+    } \
+    /* Entry number of a key or -1, also after an error. */ \
     static wr_len D##_find(D *d, K k, uint32_t h) { \
+        if (USER) return D##_find_user(d, k, h); \
         if (!d->idx) { \
             for (wr_len i = 0; i < d->used; i++) \
                 if (d->ent[i].hash == h && EQ(d->ent[i].key, k)) { d->last = i; return i; } \
@@ -629,12 +651,13 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
     /* Like find, but first tries the entry of the previous lookup: `d[k] = d.get(k) + 1`. */ \
     WR_INLINE wr_len D##_refind(D *d, K k, uint32_t h) { \
         wr_len i = d->last; \
-        if (i < d->used && d->ent[i].hash == h && EQ(d->ent[i].key, k)) return i; \
+        if (!(USER) && i < d->used && d->ent[i].hash == h && EQ(d->ent[i].key, k)) return i; \
         return D##_find(d, k, h); \
     } \
     /* New entry for a key that is not in the table; takes the key. */ \
     WR_INLINE E *D##_add_new(D *d, K k, uint32_t h) { \
         if (WR_UNLIKELY(d->used == d->cap)) D##_resize(d, d->len + d->len / 2 + 1); \
+        if (USER) wr_table_changes++; \
         wr_len i = d->used++; \
         E *e = &d->ent[i]; \
         e->hash = h; \
@@ -652,6 +675,7 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
         h = HASH(k); \
         i = D##_refind(d, k, h); \
         if (i < 0) return false; \
+        if (USER) wr_table_changes++; \
         E e = d->ent[i]; \
         d->ent[i].hash = 0; \
         d->len--; \
@@ -661,6 +685,7 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
         return true; \
     } \
     static void D##_clear(D *d) { \
+        if (USER) wr_table_changes++; \
         E *ent = d->ent; \
         wr_slot *idx = d->idx; \
         wr_len used = d->used, cap = d->cap; \
@@ -697,14 +722,14 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
         return &d->ent[pos]; \
     }
 
-#define WR_SET_FNS(D, E, K, HASH, RETK) \
+#define WR_SET_FNS(D, E, K, HASH, RETK, USER) \
     static void D##_add(D *d, K k) { \
         uint32_t h = HASH(k); \
-        if (D##_find(d, k, h) < 0) D##_add_new(d, RETK(k), h); \
+        if (D##_find(d, k, h) < 0 && !((USER) && wr_err)) D##_add_new(d, RETK(k), h); \
     }
 
 /* V: value type, VRC/RELV: as for lists, BADKEY(k, loc): panics "key not found". */
-#define WR_DICT_FNS(D, E, K, V, HASH, RETK, VRC, RELV, BADKEY) \
+#define WR_DICT_FNS(D, E, K, V, HASH, RETK, VRC, RELV, BADKEY, USER) \
     static void D##_set(D *d, K k, V v) { /* takes v */ \
         uint32_t h = HASH(k); \
         wr_len i = D##_refind(d, k, h); \
@@ -712,6 +737,10 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
             V old = d->ent[i].val; \
             d->ent[i].val = v; \
             if (VRC) RELV(old); \
+            return; \
+        } \
+        if ((USER) && wr_err) { \
+            if (VRC) RELV(v); \
             return; \
         } \
         D##_add_new(d, RETK(k), h)->val = v; \

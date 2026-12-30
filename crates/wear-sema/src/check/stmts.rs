@@ -972,14 +972,9 @@ impl<'a> Checker<'a> {
                 let same = self.t.zonk(r.ty) == self.t.zonk(place.ty);
                 let r = match r.kind {
                     TK::Concat(mut parts) if plain && same && parts.first().is_some_and(is_old) => {
+                        // Appends to the text from before the parts were computed, as `place + parts` does.
                         parts.remove(0);
-                        let mut tail = TExpr::new(TK::Concat(parts), STR, span);
-                        if !direct {
-                            let (s, r) = self.temp("s", tail);
-                            out.push(s);
-                            tail = r;
-                        }
-                        out.push(st(TS::StrAppend(place, tail), span));
+                        out.push(st(TS::StrAppend(place, TExpr::new(TK::Concat(parts), STR, span)), span));
                         return out;
                     }
                     // `g **= 2` reads the old value twice.

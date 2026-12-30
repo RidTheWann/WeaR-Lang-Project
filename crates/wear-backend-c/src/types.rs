@@ -15,6 +15,9 @@ pub struct Types<'p> {
     pub rc: Vec<bool>,
     /// Every type whose values can be kept alive by a value of this type, itself included.
     pub reach: Vec<BitSet>,
+    /// Every value type that contains a value of this type inline, itself included. Changing a part of a
+    /// struct changes all of them.
+    pub holders: Vec<BitSet>,
     /// The end of a value can be observed (`__del__`, weak references), so it must not come early.
     pub observable: Vec<bool>,
     /// Types that occur in the program.
@@ -67,6 +70,7 @@ impl<'p> Types<'p> {
             p,
             rc: vec![false; n],
             reach: vec![BitSet::default(); n],
+            holders: vec![BitSet::default(); n],
             observable: vec![false; n],
             used: BitSet::default(),
             cid: vec![0; p.classes.len()],
@@ -79,6 +83,7 @@ impl<'p> Types<'p> {
         let comps = t.all_components();
         t.compute_rc();
         t.compute_reach(&comps);
+        t.compute_holders();
         t.compute_used(&comps);
         t
     }
@@ -265,6 +270,20 @@ impl<'p> Types<'p> {
         for i in 0..comps.len() {
             self.observable[i] = self.reach[i].iter().any(|t| special[t]);
         }
+    }
+
+    fn compute_holders(&mut self) {
+        // Inline values cannot be recursive, so this ends.
+        fn visit(t: &Types, part: TypeId, whole: usize, out: &mut [BitSet]) {
+            if t.is_value_struct(part) && out[part.0 as usize].insert(whole) {
+                t.members(part).iter().for_each(|m| visit(t, m.1, whole, out));
+            }
+        }
+        let mut out = std::mem::take(&mut self.holders);
+        for i in 0..out.len() {
+            visit(self, TypeId(i as u32), i, &mut out);
+        }
+        self.holders = out;
     }
 
     fn compute_used(&mut self, comps: &[Vec<TypeId>]) {
@@ -566,8 +585,9 @@ impl<'p> Types<'p> {
     }
 
     /// Everything that operates on the types. Comes after the prototypes of the program's functions,
-    /// because user-defined hashing and `__del__` are called from here.
-    pub fn emit_functions(&self, out: &mut String, func_name: &dyn Fn(FuncId) -> String) {
+    /// because user-defined hashing and `__del__` are called from here. `user_keys`: key types whose hashing or
+    /// comparison can have effects.
+    pub fn emit_functions(&self, out: &mut String, func_name: &dyn Fn(FuncId) -> String, user_keys: &BitSet) {
         let p = self.p;
         // Counting first: containers and value types can contain each other in any order.
         for (id, t) in self.used_types() {
@@ -607,7 +627,7 @@ impl<'p> Types<'p> {
             self.emit_value_fns(out, id);
         }
         for (id, t) in self.used_types() {
-            self.emit_container(out, id, t, func_name);
+            self.emit_container(out, id, t, func_name, user_keys);
         }
         for id in self.boxes.iter() {
             let ty = TypeId(id as u32);
@@ -666,7 +686,14 @@ impl<'p> Types<'p> {
         }
     }
 
-    fn emit_container(&self, out: &mut String, id: TypeId, t: &Type, func_name: &dyn Fn(FuncId) -> String) {
+    fn emit_container(
+        &self,
+        out: &mut String,
+        id: TypeId,
+        t: &Type,
+        func_name: &dyn Fn(FuncId) -> String,
+        user_keys: &BitSet,
+    ) {
         let n = id.0;
         match t {
             Type::List(e) => {
@@ -685,16 +712,17 @@ impl<'p> Types<'p> {
             }
             Type::Dict(k, v) => {
                 self.emit_key(out, *k, func_name);
-                self.emit_table(out, &format!("D{n}"), id, &[("key", *k), ("val", *v)]);
+                self.emit_table(out, &format!("D{n}"), id, &[("key", *k), ("val", *v)], user_keys);
                 let (hash, _, bad) = self.key_fns(*k);
                 let _ = writeln!(
                     out,
-                    "WR_DICT_FNS(D{n}, D{n}e, {}, {}, {hash}, {}, {}, {}, {bad})",
+                    "WR_DICT_FNS(D{n}, D{n}e, {}, {}, {hash}, {}, {}, {}, {bad}, {})",
                     self.c(*k),
                     self.c(*v),
                     self.retain(*k),
                     self.is_rc(*v) as u8,
-                    self.release(*v)
+                    self.release(*v),
+                    user_keys.contains(k.0 as usize) as u8
                 );
                 // dict.get: `none` is a NULL pointer or a struct.
                 if let Some(opt) = self.p.types.find(&Type::Optional(*v)) {
@@ -712,15 +740,16 @@ impl<'p> Types<'p> {
             }
             Type::Set(k) => {
                 self.emit_key(out, *k, func_name);
-                self.emit_table(out, &format!("H{n}"), id, &[("key", *k)]);
+                self.emit_table(out, &format!("H{n}"), id, &[("key", *k)], user_keys);
                 let hash = self.key_fns(*k).0;
-                let _ = writeln!(out, "WR_SET_FNS(H{n}, H{n}e, {}, {hash}, {})", self.c(*k), self.retain(*k));
+                let user = user_keys.contains(k.0 as usize) as u8;
+                let _ = writeln!(out, "WR_SET_FNS(H{n}, H{n}e, {}, {hash}, {}, {user})", self.c(*k), self.retain(*k));
             }
             _ => {}
         }
     }
 
-    fn emit_table(&self, out: &mut String, d: &str, id: TypeId, parts: &[(&str, TypeId)]) {
+    fn emit_table(&self, out: &mut String, d: &str, id: TypeId, parts: &[(&str, TypeId)], user_keys: &BitSet) {
         let rc = parts.iter().any(|p| self.is_rc(p.1));
         if rc {
             let _ = write!(out, "WR_INLINE void {d}_eret({d}e *e) {{");
@@ -740,11 +769,13 @@ impl<'p> Types<'p> {
             if rc { (format!("{d}_eret"), format!("{d}_erel")) } else { ("(void)".into(), "(void)".into()) };
         let _ = writeln!(
             out,
-            "WR_TABLE_FNS({d}, {d}e, {}, {hash}, {eq}, {}, {}, {eret}, {erel}, {})",
+            "WR_TABLE_FNS({d}, {d}e, {}, {hash}, {eq}, {}, {}, {}, {eret}, {erel}, {}, {})",
             self.c(key),
             self.retain(key),
+            self.release(key),
             rc as u8,
-            self.deep(&types, id)
+            self.deep(&types, id),
+            user_keys.contains(key.0 as usize) as u8
         );
     }
 
@@ -798,10 +829,11 @@ impl<'p> Types<'p> {
         });
         let deep = deep as u8;
         let _ = writeln!(out, "static WR_HOT_NOINLINE void C_{s}_drop(void *p) {{\n  wr_obj *o = (wr_obj *)p;");
-        let _ = writeln!(out, "  WR_DROP_ENTER({deep}, p, C_{s}_drop)");
+        // First of all: nobody may find the object while its release is put off.
         if self.weak[c.0 as usize] {
             out.push_str("  wr_weak_clear(o);\n");
         }
+        let _ = writeln!(out, "  WR_DROP_ENTER({deep}, p, C_{s}_drop)");
         if let Some(del) = class.del {
             // The object is alive again while __del__ runs, and stays so if it stored `self`.
             let raises = self.p.funcs[del.0 as usize].raises;
@@ -877,13 +909,18 @@ impl<'p> Types<'p> {
             let l = &f.locals[c.0 as usize];
             if l.boxed { Some(format!("B{}_release", l.ty.0)) } else { self.is_rc(l.ty).then(|| self.release(l.ty)) }
         };
-        let _ = write!(out, "static void V_{s}_drop(void *p) {{ V_{s} *v = (V_{s} *)p;");
+        // A function that wraps a function that wraps a function ...
+        let deep = f.captures.iter().any(|c| {
+            let reach = &self.reach[f.locals[c.0 as usize].ty.0 as usize];
+            reach.iter().any(|t| matches!(self.get(TypeId(t as u32)), Type::Func { .. }))
+        }) as u8;
+        let _ = write!(out, "static void V_{s}_drop(void *p) {{ V_{s} *v = (V_{s} *)p; WR_DROP_ENTER({deep}, p, V_{s}_drop)");
         for (i, c) in f.captures.iter().enumerate() {
             if let Some(release) = captured(c) {
                 let _ = write!(out, " {release}(v->c{i});");
             }
         }
-        let _ = writeln!(out, " wr_free(v, sizeof *v); }}");
+        let _ = writeln!(out, " wr_free(v, sizeof *v); WR_DROP_LEAVE({deep}) }}");
         let params: Vec<String> =
             f.captures.iter().enumerate().map(|(i, c)| self.capture_decl(f, *c, &format!("c{i}"))).collect();
         let _ = write!(
