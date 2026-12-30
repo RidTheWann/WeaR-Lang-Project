@@ -200,6 +200,9 @@ impl<'a> Checker<'a> {
             StmtKind::Return(e) => self.return_stmt(e.as_ref(), span),
             StmtKind::Break | StmtKind::Continue => {
                 let is_break = matches!(s.kind, StmtKind::Break);
+                if !is_break {
+                    self.next_round_of_loop();
+                }
                 let here = self.cxr().flow.clone();
                 self.flow().dead = true;
                 let Some(l) = self.cx().loops.last_mut() else {
@@ -212,7 +215,7 @@ impl<'a> Checker<'a> {
                     return vec![];
                 };
                 if is_break {
-                    l.push(here);
+                    l.breaks.push(here);
                 }
                 vec![st(if is_break { TS::Break } else { TS::Continue }, span)]
             }
@@ -684,7 +687,7 @@ impl<'a> Checker<'a> {
 
     /// After an assignment: what was known about the place is void, but the type of the new value
     /// tells whether it is none.
-    fn renarrow(&mut self, place: &TExpr, from: Ty) {
+    pub(super) fn renarrow(&mut self, place: &TExpr, from: Ty) {
         if matches!(place.kind, TK::Index(..) | TK::DictIndex(..)) {
             // Another index may mean the same element.
             self.forget_items(None);
@@ -696,6 +699,11 @@ impl<'a> Checker<'a> {
         if let Some(last) = p.fields.last() {
             // The same field may be reachable under another name.
             self.flow().narrow.retain(|n| !n.0.fields.contains(last));
+        }
+        // `n = n.left` before the type of `left` is known: `start_loop` still hopes.
+        let hope = self.t.loose && self.t.has_error(from) && self.cxr().flow.narrow.iter().any(|n| n.0 == p);
+        if hope {
+            return;
         }
         self.forget(&p);
         if let TyK::Optional(t) = self.t.get(place.ty) {
@@ -1119,12 +1127,13 @@ impl<'a> Checker<'a> {
     fn while_stmt(&mut self, cond: &'a Expr, body: &'a Block, span: Span) -> TBlock {
         let mut w = scan::writes(body);
         scan::writes_expr(cond, &mut w);
-        self.enter_loop(&w);
+        let own = self.start_loop(&w, span);
         let c = self.cond(cond);
         self.cx().flow = c.yes;
-        self.cx().loops.push(vec![]);
+        self.cx().loops.push(own);
         let body = self.block(body);
-        let breaks = self.cx().loops.pop().unwrap_or_default();
+        self.next_round_of_loop();
+        let breaks = self.cx().loops.pop().unwrap_or_default().breaks;
         self.cx().flow = breaks.into_iter().fold(c.no, |a, b| a.join(b));
         vec![st(TS::Loop { cond: c.expr, body, step: vec![] }, span)]
     }

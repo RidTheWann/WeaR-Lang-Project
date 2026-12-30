@@ -72,7 +72,8 @@ impl<'a> Checker<'a> {
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
     /// place without a declared type and can be one that both fit.
     pub(super) fn widen(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
-        // A plain variable does not become a float or optional because of a later value.
+        // A plain variable does not become a float because of a later value, and optional only if
+        // the function tests it for none.
         let any = match why {
             Why::Field(_) | Why::Element | Why::Arg { .. } => true,
             Why::Assign(_) | Why::Return(_) | Why::Part => false,
@@ -80,7 +81,11 @@ impl<'a> Checker<'a> {
         };
         match (self.t.get(from), self.t.get(to)) {
             (TyK::Error | TyK::Never | TyK::Unit, _) | (TyK::NoneT, TyK::Optional(_)) => return false,
-            (TyK::NoneT | TyK::Optional(_), k) if !any && !matches!(k, TyK::Optional(_)) => return false,
+            (TyK::NoneT | TyK::Optional(_), k) if !any && !matches!(k, TyK::Optional(_)) => {
+                if !matches!(why, Why::Assign(n) if self.may_be_none(n, to)) {
+                    return false;
+                }
+            }
             (TyK::Optional(a), TyK::Optional(b)) => return self.widen(a, b, why, span),
             (_, TyK::Optional(b)) => return self.widen(from, b, why, span),
             (TyK::Int(_) | TyK::Float(_), TyK::Int(_) | TyK::Float(_)) if !any => return false,

@@ -467,12 +467,52 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The same for a loop whose rounds may keep some of it: `while n.left is not none: n = n.left`
+    /// never makes `n` none. If the end of a round shows something else, the function is checked
+    /// again without it.
+    pub fn start_loop(&mut self, w: &Writes, span: Span) -> LoopCx {
+        let c = self.cxr();
+        let kept: Vec<(Path, Ty)> = c
+            .flow
+            .narrow
+            .iter()
+            .filter(|(p, _)| {
+                let Root::Var(v) = p.root else { return false };
+                let name = &c.vars[v.ix()].name;
+                p.fields.is_empty()
+                    && w.names.contains_key(name)
+                    && !c.writes.in_closures.contains(name)
+                    && !c.promos.loops.contains(&(span, name.clone()))
+            })
+            .cloned()
+            .collect();
+        self.enter_loop(w);
+        self.flow().narrow.extend(kept.iter().cloned());
+        LoopCx { breaks: vec![], kept, span }
+    }
+
+    /// The innermost loop goes on with its next round here.
+    pub fn next_round_of_loop(&mut self) {
+        let c = self.cxr();
+        let Some(l) = c.loops.last().filter(|l| !c.flow.dead && !l.kept.is_empty()) else { return };
+        let (span, kept, now) = (l.span, l.kept.clone(), c.flow.narrow.clone());
+        for (p, ty) in kept {
+            let Root::Var(v) = p.root else { continue };
+            let ty = self.t.zonk(ty);
+            if !now.iter().any(|(q, t)| *q == p && self.t.zonk(*t) == ty) {
+                let name = self.cxr().vars[v.ix()].name.clone();
+                self.cx().promos.loops.insert((span, name));
+            }
+        }
+    }
+
     /// Runs `body` for every element, bound to `target`.
     pub fn run_loop(&mut self, i: IterSrc, target: &'a Expr, body: &mut dyn FnMut(&mut Self) -> TBlock, span: Span) -> TBlock {
         let mut out = i.setup;
         self.frame().scopes.push(HashMap::new());
         let head = self.cxr().flow.clone();
-        self.cx().loops.push(vec![]);
+        let own = std::mem::take(&mut self.cx().next_loop);
+        self.cx().loops.push(own);
         match i.src {
             Src::Range { var, start, end, step, elem } => {
                 let mut b = vec![];
@@ -494,8 +534,9 @@ impl<'a> Checker<'a> {
                 out.push(st(TS::Loop { cond, body: b, step }, span));
             }
         }
+        self.next_round_of_loop();
         self.frame().scopes.pop();
-        let breaks = self.cx().loops.pop().unwrap_or_default();
+        let breaks = self.cx().loops.pop().unwrap_or_default().breaks;
         self.cx().flow = breaks.into_iter().fold(head, |a, b| a.join(b));
         out
     }
@@ -608,13 +649,14 @@ impl<'a> Checker<'a> {
     pub fn for_stmt(&mut self, target: &'a Expr, iter: &'a Expr, body: &'a ast::Block, span: Span) -> TBlock {
         let src = self.iter_expr(iter);
         let w = scan::writes(body);
-        self.enter_loop(&w);
+        self.cx().next_loop = self.start_loop(&w, span);
         match src {
             Some(i) => self.run_loop(i, target, &mut |s| s.block(body), span),
             None => {
                 // Look for more mistakes with loop variables of unknown type.
                 self.frame().scopes.push(HashMap::new());
-                self.cx().loops.push(vec![]);
+                let own = std::mem::take(&mut self.cx().next_loop);
+                self.cx().loops.push(own);
                 let mut out = vec![];
                 self.bind_target(target, TExpr::error(iter.span), &mut out);
                 self.block(body);
