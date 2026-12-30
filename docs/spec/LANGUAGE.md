@@ -19,8 +19,8 @@ This document is normative. When an implementation and this text disagree, one o
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}` and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
-* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`. Expressions may contain
-  string literals with either quote and nested brackets.
+* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str`. Expressions may contain
+  string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
 ### 1.1 Blocks
 
@@ -101,8 +101,11 @@ ordinary functions, not keywords.
 Aliases in annotations: `string` `teks` = `str`; `bulat` = `int`; `desimal` = `float`; `logika` = `bool`; `daftar` =
 `list`; `kamus` = `dict`; `himpunan` = `set`; `i64`, `f64`, `byte`, `void`/`none` as a return type.
 
+`T | None`, `None | T` and `Optional[T]` are `T?`; other unions are an error (define an enum). A type may stand in quotes: `next: "Node?"`.
+`Callable[[A, B], R]` is `fn(A, B) -> R`. A parameter, result or variable annotated `Any`, `Callable` or `Callable[..., R]` counts as not annotated.
+
 Dict keys and set elements must be hashable: int kinds, float, bool, str, enums, and tuples/structs of
-hashable types, or a class/struct that defines `__hash__` and `__eq__`.
+hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects of a class without `__eq__` are hashed by identity.
 
 ### 2.1 Inference
 
@@ -158,6 +161,11 @@ from the call (`Stack[int]()` is needed only when nothing else tells). Bodies ar
 * Variables and functions have separate namespaces at module level (v1 allowed `var value` and `fungsi value`):
   a call uses the variable if its type is callable, otherwise the function.
 * `a, b = b, a`, `(x, y), z = ...`, `a = b = 0`, and `for i, (a, b) in ...` unpack tuples; lists can be unpacked too (length checked at run time).
+  One name may have a star: `first, *rest = xs`, `a, *mid, b = xs`. It gets a list of the values that are left, also when the right side is a tuple
+  (its elements must have one type then). Too few values panic; for a tuple they are a compile error.
+* Order of evaluation, as in Python: in `target = value` first the value, then the object and index of the target; in `target += value` first the target.
+* `(n := value)` inside an expression assigns to `n` like a statement and gives the value. In a comprehension the variable belongs to the function around it, in a
+  lambda to the lambda. It has a value afterwards only where the expression is certain to have run.
 * Functions, classes, enums and type aliases can be used before their definition in the file.
 
 ## 4. Expressions
@@ -188,7 +196,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `not x` and `!x` are the same; postfix `!` is unwrap, when it directly follows an operand on the same line and is not followed by `=`.
 * Indexing: negative indices count from the end; out of range panics. `s[i]` is a one-character `str`. Slices
   `x[a:b:c]` on str and list as in Python (copies). `xs[a:b] = ys` is not supported.
-* Literals `[1, 2]`, `{"a": 1}`, `{1, 2}`, `(1, "a")`, `(1,)`; comprehensions with several `for`/`if` clauses.
+* Literals `[1, 2]`, `{"a": 1}`, `{1, 2}`, `(1, "a")`, `(1,)`; comprehensions with several `for`/`if` clauses. `[*xs, 4]` and `{*xs, 1}` insert the elements of anything
+  that `for` accepts, `{**d, "y": 2}` the entries of a dict (later ones win), `(1, *t)` those of a tuple.
 * `(x * x for x in xs)` is a generator (5.1): it computes an element when it is asked for one. As the only argument of a call it
   needs no parentheses of its own: `sum(x * x for x in xs)`. Where a `list[T]` is expected it builds the list.
 * Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Parameter types come from the
@@ -196,21 +205,30 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
   `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
-* Calls: positional then `name=value` arguments; defaults are evaluated at each call. No `*args`.
-* Operands are evaluated from left to right. `t = v` evaluates the object and the index in `t`, then `v`, then stores.
-  `t op= v` reads the old value of `t` before `v`, also for `s = s + f()`. If `v` replaces the struct that `t` is a part of,
-  the new struct changes; `xs[-1].n += f()` changes the element that was last before the call.
+* Calls: positional then `name=value` arguments; defaults are evaluated at each call.
+* `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
+  What follows is passed by name only, also after a bare `*`. One type for all values: there is no list of different types.
+* `f(*xs)`, `f(a, *xs, b)`: the elements of a list, tuple or anything `for` accepts become positional arguments. For parameters without a star the number of
+  elements is checked when the call runs (a panic); defaults fill what is missing. Built-in functions take `*xs` where they take any number of
+  arguments: `print(*xs, sep=", ")`, `max(*xs)`, `zip(*rows)`. `zip(*rows)` gives lists instead of tuples, because their length is not known.
+* No `**kwargs`: names of arguments are fixed when the program is compiled. A lambda, `extern` or `export` function has no `*args`.
+* `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program are translated to the f-string machinery;
+  the result is Python's. The number of values and their types are checked by the compiler. A format that is a variable is an error: use an f-string.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
 * Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`);
   their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
+* Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
+  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts. Where the static type decides, the answer is known to the compiler and only
+  the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 
 ### 4.1 Evaluation order
 
 Left to right, as in Python: operands, arguments, elements. In `place = value` the value comes first, then the parts of the place from
 left to right, then the assignment; with several targets the values come first, too. `place += value` reads the old value before
-it evaluates `value`. `xs += ys` on lists, `|=` on dicts and `|= &= -= ^=` on sets change the object itself, so other names for it see the change.
+it evaluates `value`, and so does `s = s + value`. If `value` replaces the struct that the place is a part of, the new struct changes;
+`xs[-1].n += f()` changes the element that was last before the call. `xs += ys` on lists, `|=` on dicts and `|= &= -= ^=` on sets change the object itself, so other names for it see the change.
 `print` makes the texts after all arguments have been evaluated (`print(xs, xs.pop())` shows the shorter list), an
 f-string and `+` one after the other.
 
@@ -234,6 +252,9 @@ when the narrowing no longer holds.
 object that has a method `close`; several items are separated by commas. `nonlocal x` is accepted for the sake of Python programs and does nothing:
 closures share the variables of the surrounding function anyway. A local function may call one that is defined after it, provided that no
 statement between the two uses a function of that block.
+
+`else` after a `for` or `while` loop runs when the loop was not left by `break`; `else` after `try ... except` runs when nothing was raised, and its errors are not
+caught by the same `try`.
 
 `for` iterates over: `range(end)`, `range(start, end)`, `range(start, end, step)` (compiled to a counting loop),
 list, str (characters), dict (keys), set, tuple with equal element types, `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
@@ -290,7 +311,8 @@ match shape:                     match n:
 ```
 
 Patterns: literals, `_`, names (bind, or name a variant without payload), variants with sub-patterns, tuples, `none`, class names with
-optional binding (`case Dog(d)`). A match over an enum, bool or optional must cover every case or have `_`; the error lists the missing
+optional binding (`case Dog(d)`), lists `[]`, `[x, 1]`, `[first, *rest]`, `[_, *_]` (one star; `rest` is a new list), dicts `{"kind": "circle", "r": r}` (these keys exist;
+others may too), `p | q` with the same names on both sides, `p as name`. `(a, b)` also matches a list of two. A match over an enum, bool or optional must cover every case or have `_`; the error lists the missing
 ones. Other types need no `_`; nothing happens when no case fits. Brace form: `match x { case 1 { ... } case _ { ... } }`.
 
 ## 6. Functions, classes, structs, enums
@@ -335,6 +357,9 @@ enum Shape:
   (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. On an object of the base class
   itself that panics with `NotImplementedError`.
 * `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
+* `legs = 4` in a class body is a field of every object, and `Dog.legs` its default; a subclass may give an inherited field another default. When the program
+  changes it through the class (`Dog.count += 1`, `cls.count = 0`), or reads something there that is not a literal, and never assigns it through an object, there is
+  one variable for the class, as in Python. `ClassVar[T]` asks for that.
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
@@ -350,14 +375,34 @@ enum Shape:
 * Enum variants are written `Shape.Circle(1.0)`, or `Circle(1.0)` when the name is not otherwise defined. Payload-free
   enums convert with `int(e)`; `e.name` is the variant name; `Shape.values()` lists the values of a plain enum.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
+* Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing,
+  except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class must name the protocol as its base to be accepted where it is asked for.
+
+### 6.1 Decorators
+
+The names below need no import; importing them as in Python is fine.
+
+* `@staticmethod` = `@static`. `@classmethod` methods get the class as `cls`: `cls(...)`, `cls.other()`, `cls.count`, also for the subclass they are called with.
+* `@property` methods are read without parentheses. Assigning is an error unless there is `@name.setter`.
+* `@abstractmethod`: creating an object of a class that does not define all of them is an error.
+* `@dataclass`: `repr` as `P(x=1, y=2)`, `==` by value, `field(default=, default_factory=, init=, repr=, compare=)`, `__post_init__`, and the options `order`, `frozen` (assigning
+  to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`.
+* `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored). Parameters must be hashable; a method also remembers its object.
+* `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
+* Every other `@deco` stands for `f = deco(f)`. `f` needs types for its parameters. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
+  `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `args` is a tuple of all of them, with the defaults filled in;
+  `kwargs` is always empty. When `wrapper` has other parameters than `f`, it must name their types; they become the parameters of `f`. Decorators with arguments, stacked ones, local ones,
+  imported ones, decorators for methods and classes with `__call__` work. `__init__`, class methods, methods of generic classes and methods that use `super()` cannot be decorated this way.
 
 ## 7. Errors and panics
 
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
-  `Error("text")`. `try/except/finally` as in Python; `except A, B as e` and `except (A, B) as e`.
+  `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
+  object, `raise` alone passes the caught error on. `raise A from b` is accepted; the cause is not kept.
 * `Exception` is another name of `Error`; `OSError` and `FileNotFoundError` are other names of `IOError`.
-* Built-in subclasses: `ValueError KeyError IndexError IOError TypeError ZeroDivisionError RuntimeError NotImplementedError StopIteration ParseError(ValueError)`. User code raises them;
-  the library raises `ValueError`, `ParseError`, `IOError`, and `next(it)` raises `StopIteration`.
+* Built-in subclasses: `ValueError LookupError KeyError(LookupError) IndexError(LookupError) IOError PermissionError(IOError) TimeoutError(IOError) TypeError
+  ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
+  NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `IOError`, and `next(it)` raises `StopIteration`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
   assert, integer overflow in debug builds. They print `panic: text` and `  at file.wr:12`, exit with status 101 and cannot be caught.
@@ -371,7 +416,7 @@ enum Shape:
   importing file, then to the working directory.
 * `import name` looks for `name.wr` next to the importing file, `name/mod.wr`, then the standard library.
 * Top-level statements of a module run once, before the statements after the first import that reaches it. Cyclic imports are
-  an error that shows the cycle. Names starting with `_` are not imported by `*`.
+  an error that shows the cycle. Names starting with `_` are not imported by `*`. `from __future__ import ...` does nothing.
 * `__name__` is `"__main__"` in the main file and the name of the module elsewhere: `if __name__ == "__main__": main()`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
   function with a generated header. A C function cannot have the name of a word of C or of a function of the C library, such as `log`.
@@ -427,25 +472,25 @@ is an error.
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input),
-`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
+`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`), `sum`, `round(x) -> int` (ties to even), `round(x, n) -> float`, `floor`/`ceil -> int`, `pow`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip`, `map(f, xs)`, `filter(f, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
 **str** (as in Python): `upper lower strip lstrip rstrip split join replace find rfind index count startswith endswith repeat reverse
-isdigit isalpha isalnum isspace isupper islower title capitalize center ljust rjust zfill splitlines removeprefix removesuffix chars bytes to_int -> int? to_float -> float? is_empty contains`.
+isdigit isalpha isalnum isspace isupper islower title capitalize center ljust rjust zfill splitlines removeprefix removesuffix expandtabs(size=8) chars bytes to_int -> int? to_float -> float? is_empty contains`.
 
 **list**: `append` (`push`), `pop(i=-1)`, `insert remove extend clear index count sort(key=, reverse=) reverse copy contains join(sep) map filter reduce(f, init) any all
 first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `sort` is stable.
 
-**dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V?` `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`.
+**dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V?` `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
 **set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
-symmetric_difference_update clear copy contains is_empty`, operators `| & - ^`.
+symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
 **numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`.
 
 Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python prints them (`1.0`, `0.1`, `1e+16`), `none`, containers as in Python with strings quoted by
 `repr` (`[1, 'a']`, `{'a': 1}`, `{1, 2}`, `(1, 2)`, empty set `set()`), structs `Vec2(x=1.0, y=2.0)`, enums `Circle(r=1.0)` / `Empty` (unnamed payloads without `name=`), classes `<Dog>` unless they define
-`__str__`/`__repr__`. `str` prefers `__str__`, `repr` and containers prefer `__repr__`, each falls back to the other.
+`__str__`/`__repr__` or are a `@dataclass`. `str` prefers `__str__`, `repr` and containers prefer `__repr__`, each falls back to the other.
 
 Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d x X b o c f e g % s`, as in Python.
 

@@ -403,7 +403,7 @@ fn language_server_session() {
         frame(format!("{{\"jsonrpc\":\"2.0\",\"method\":\"{method}\",\"params\":{params}}}"))
     };
     let doc = format!("\"textDocument\":{{\"uri\":\"{uri}\"}}");
-    let source = "class Dog:\\n    name: str\\n    def bark(self): print(self.name)\\n\\nd = Dog( \\\"Rex\\\" )\\nprint(d.nam)\\n";
+    let source = "class Dog:\\n    name: str\\n    def bark(self): print(self.name)\\n\\nd = Dog( \\\"Rex\\\" )\\nprint(d.nam)\\n@cache\\ndef twice(n: int) -> int:\\n    return n * 2\\n";
     let input = [
         request(1, "initialize", "{}"),
         notify("initialized", "{}"),
@@ -413,6 +413,7 @@ fn language_server_session() {
         request(4, "textDocument/completion", &format!("{{{doc},\"position\":{{\"line\":5,\"character\":8}}}}")),
         request(5, "textDocument/formatting", &format!("{{{doc},\"options\":{{}}}}")),
         request(6, "textDocument/nonsense", "{}"),
+        request(8, "textDocument/hover", &format!("{{{doc},\"position\":{{\"line\":7,\"character\":5}}}}")),
         request(7, "shutdown", "null"),
         notify("exit", "null"),
     ]
@@ -431,6 +432,7 @@ fn language_server_session() {
         "\"label\":\"name\"",
         "Dog(\\\"Rex\\\")",
         "-32601",
+        "```wear\\ndef twice(n: int) -> int\\n```",
     ] {
         assert!(out.contains(needle), "{needle} is missing in {out}");
     }

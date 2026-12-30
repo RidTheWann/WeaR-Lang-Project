@@ -24,7 +24,8 @@ WEAR = os.environ.get("WEAR", str(ROOT / "target/release/wear"))
 TIMEOUT = int(os.environ.get("FUZZ_TIMEOUT", "30"))   # seconds for one build and run
 
 PRELUDE = '''
-import copy, dataclasses, math, sys
+import copy, dataclasses, functools, math, sys
+from functools import cache
 sys.setrecursionlimit(10000)
 _f = str
 def _text(v, nested=False):
@@ -47,9 +48,61 @@ class Error(Exception):
 class Custom(Error): pass
 def at(xs, i): return xs[i % len(xs)]
 def clampi(x): return (x + 1000000) % 2000001 - 1000000
+def traced(f):
+    def w(*a):
+        print("in", len(a))
+        r = f(*a)
+        print("out")
+        return r
+    return w
+def twice(n):
+    def deco(f):
+        @functools.wraps(f)
+        def w(*a, **k):
+            for i in range(n - 1): f(*a, **k)
+            return f(*a, **k)
+        return w
+    return deco
+'''
+
+# The same text for both languages.
+CLASSES = '''
+@dataclasses.dataclass(order=True)
+class Q:
+    n: int
+    s: str = "q"
+    @property
+    def size(self) -> int: return clampi(self.n + len(self.s))
+    @size.setter
+    def size(self, v: int): self.n = v - len(self.s)
+    @classmethod
+    def make(cls, n: int): return cls(n, "made")
+    @staticmethod
+    def twice(n: int) -> int: return clampi(n * 2)
+    def set(self, v: int) -> int:
+        self.size = v
+        return self.n
 '''
 
 WEAR_PRELUDE = '''
+import dataclasses
+import functools
+from functools import cache
+def traced(f):
+    def w(*a):
+        print("in", len(a))
+        r = f(*a)
+        print("out")
+        return r
+    return w
+def twice(n):
+    def deco(f):
+        @functools.wraps(f)
+        def w(*a, **k):
+            for i in range(n - 1): f(*a, **k)
+            return f(*a, **k)
+        return w
+    return deco
 def show1(a): print(a)
 def tostr(v) -> str: return str(v)
 class Custom(Error): pass
@@ -77,14 +130,18 @@ def tname(t):
     if k == "gen": return f"iter[{tname(t[1])}]"
     return t[1]
 
+def has_struct(t): return t == S or not isinstance(t, str) and any(has_struct(x) for x in t[1:] if not isinstance(x, str))
+
 class Gen:
     def __init__(self, seed):
         self.r = random.Random(seed)
         self.n = 0
         self.funcs = []           # (name, params, ret, raises)
         self.gens = []            # (name, params, element, raises)
+        self.stars = []           # (name, params, element type of *args, keyword or None, ret)
         self.out = []
         self.depth = 0
+        self.in_source = 0
 
     def name(self, p="v"):
         self.n += 1
@@ -170,6 +227,9 @@ class Gen:
             n = r.choice(ls)
             return f"({n}[{self.expr(INT, env, d - 1)} % len({n})] if len({n}) > 0 else {self.expr(t, env, d - 1)})"
         e = lambda x: self.expr(x, env, d - 1)
+        if r.random() < 0.12:
+            x = self.python_expr(t, env, d)
+            if x: return x
         if t == INT:
             k = r.randrange(13)
             if k < 4: return f"clampi({e(INT)} {r.choice(['+', '-'])} {e(INT)})"
@@ -221,7 +281,7 @@ class Gen:
             if q == 3:
                 x = self.name("x")
                 w = r.choice([INT, STR])
-                src = self.expr(L(w), env, d - 1)
+                src = self.source(L(w), env, d - 1)
                 inner = {**env, x: w}
                 cond = f" if {self.expr(BOOL, inner, 1)}" if r.random() < 0.4 else ""
                 return f"[{self.expr(u, inner, d - 1)} for {x} in {src}{cond}]"
@@ -237,6 +297,66 @@ class Gen:
         if k == "struct": return f"P({e(INT)}, {e(STR)}, {e(L(INT))})"
         if k == "class": return f"Node({e(INT)}, {e(L(STR))}, none)"
         return self.literal(t)
+
+    def source(self, t, env, d):
+        """What a comprehension iterates over; Python allows no `:=` there."""
+        self.in_source += 1
+        try: return self.expr(t, env, d)
+        finally: self.in_source -= 1
+
+    def python_expr(self, t, env, d):
+        """Stars, `**`, `%` and `.format`: syntax that is translated when the program is compiled."""
+        r = self.r
+        e = lambda x: self.expr(x, env, d - 1)
+        stars = [f for f in self.stars if f[4] == t]
+        if stars and r.random() < 0.6:
+            name, params, u, key, _ = r.choice(stars)
+            args = [e(p) for p in params] + [f"*{e(L(u))}" if r.random() < 0.4 else e(u) for _ in range(r.randint(0, 3))]
+            if key and r.random() < 0.5: args.append(f"{key}={e(INT)}")
+            return f"{name}({', '.join(args)})"
+        if t == INT:
+            k = r.randrange(5)
+            if k == 3: return f"{r.choice(['Q.make', 'Q'])}({e(INT)}){r.choice(['.size', f'.set({e(INT)})', '.n'])}"
+            if k == 4: return f"Q.twice({e(INT)})"
+            if k == 0: return f"{r.choice(['max', 'min'])}(*[{e(INT)}, {e(INT)}], {e(INT)})"
+            if k == 1: return f"int(\"%x\" % abs({e(INT)}), 16)"
+            return f"len([*{e(L(INT))}, *{e(L(INT))}])"
+        if t == BOOL: return f"(Q({e(INT)}, {e(STR)}) {r.choice(['==', '!=', '<', '>='])} Q({e(INT)}))"
+        if t == STR and r.random() < 0.2: return f"tostr(Q({e(INT)}, {e(STR)}))"
+        if t == STR:
+            fields = [r.choice([("d", INT), ("5d", INT), ("-6d", INT), ("05d", INT), ("+d", INT), ("x", INT), ("X", INT), ("o", INT), ("s", INT),
+                                ("s", STR), ("8s", STR), ("-8s", STR), (".3s", STR), (".2f", FLOAT), ("9.3f", FLOAT), ("e", FLOAT), ("g", FLOAT), ("s", FLOAT)])
+                      for _ in range(r.randint(1, 3))]
+            if r.random() < 0.5:
+                text = r.choice(["", "%%", "a"]) + "|".join("%" + s for s, _ in fields)
+                args = ", ".join(e(u) if s not in "xXo" else f"abs({e(u)})" for s, u in fields)
+                return f'("{text}" % ({args}{"," if len(fields) == 1 else ""}))'
+            spec = {INT: ["", ":d", ":5", ":<6", ":^7d", ":05d", ":,", ":#x", ":b"], STR: ["", ":>5", ":*^9", ":.2", ":s"], FLOAT: ["", ":.2f", ":8.1f", ":g", ":%"]}
+            types = [u for _, u in fields]
+            form = r.randrange(3)
+            if form == 0: names = ["" for _ in types]
+            elif form == 1: names = [str(i) for i in range(len(types))]
+            else: names = [f"k{i}" for i in range(len(types))]
+            holes = ["{" + n + r.choice(spec[u]) + "}" for n, u in zip(names, types)]
+            if form: r.shuffle(holes); holes += [r.choice(holes)]
+            args = ", ".join((f"{n}={e(u)}" if form == 2 else e(u)) for n, u in zip(names, types))
+            return f'"{r.choice(["", "{{", "é"])}{"-".join(holes)}".format({args})'
+        if isinstance(t, str) or has_struct(t): return None
+        if t[0] == "list":
+            u = t[1]
+            k = r.randrange(4)
+            if k == 0 and u == INT: return f"sorted({{*{e(t)}, {e(INT)}}})"
+            if k == 1 and u == INT:
+                rows = ", ".join(self.source(t, env, d - 1) for _ in range(r.randint(1, 3)))
+                return f"[sum(c) % 1000 for c in zip(*[{rows}])]"
+            if k == 2 and not self.in_source:
+                x, y = self.name("x"), self.name("w")
+                return f"[{self.expr(u, {**env, x: INT, y: INT}, d - 1)} for {x} in {self.source(L(INT), env, d - 1)} if ({y} := {x} % 7) > {r.randint(0, 5)}]"
+            return "[" + ", ".join(f"*{e(t)}" if r.random() < 0.6 else e(u) for _ in range(r.randint(1, 3))) + f", {e(u)}]"
+        if t[0] == "dict":
+            return "{" + f"**{e(t)}, " + (f"{e(t[1])}: {e(t[2])}, " if r.random() < 0.6 else "") + f"**{e(t)}" + "}"
+        if t[0] == "tuple" and len(t) == 3: return f"({e(t[1])}, *({e(t[2])},))"
+        return None
 
     def simple(self, t, env):
         vs = self.vars(env, t)
@@ -297,6 +417,9 @@ class Gen:
                 return [f"{n} = {self.expr(env[n], env)}"]
             if k < 0.60: return self.mutate(env, ctx)
             if k < 0.63 and not deep: return self.idiom(env)
+            if r.random() < 0.10:
+                s = self.python_stmt(env, ctx, deep)
+                if s: return s
             if deep: return [self.show(self.expr(r.choice([INT, STR]), env))]
             if k < 0.70:
                 out = [f"if {self.expr(BOOL, env)}:", self.block(env, r.randint(1, 3), ctx)]
@@ -304,26 +427,10 @@ class Gen:
                 if r.random() < 0.6: out += ["else:", self.block(env, r.randint(1, 3), ctx)]
                 return out
             if k < 0.82:
-                x = self.name("i")
-                loop = {**ctx, "loop": True, "fixed": ctx["fixed"] | {x}}
-                kind = r.randrange(6)
-                if kind == 0:
-                    a, b, s = r.randint(-3, 3), r.randint(-2, 6), r.choice([1, 1, 2, -1, -2])
-                    return [f"for {x} in range({a}, {b}, {s}):", self.block({**env, x: INT}, r.randint(1, 3), loop)]
-                if kind == 1:
-                    t = r.choice([INT, STR, L(INT), T(INT, STR)])
-                    return [f"for {x} in {self.expr(L(t), env)}:", self.block({**env, x: t}, r.randint(1, 3), loop)]
-                if kind == 2:
-                    y = self.name("i")
-                    loop["fixed"] = loop["fixed"] | {y}
-                    return [f"for {x}, {y} in enumerate({self.expr(L(STR), env)}):", self.block({**env, x: INT, y: STR}, r.randint(1, 2), loop)]
-                if kind == 3:
-                    y = self.name("i")
-                    loop["fixed"] = loop["fixed"] | {y}
-                    return [f"for {x}, {y} in ITEMS({self.expr(D(STR, INT), env)}):", self.block({**env, x: STR, y: INT}, r.randint(1, 2), loop)]
-                if kind == 4:
-                    return [f"for {x} in {self.expr(STR, env)}:", self.block({**env, x: STR}, r.randint(1, 2), loop)]
-                return [f"var {x} = {r.randint(1, 5)}", f"while {x} > 0:", [f"{x} -= 1"] + self.block({**env, x: INT}, r.randint(1, 3), loop)]
+                out = self.loop(env, ctx)
+                # The loop variable may be unset there.
+                if r.random() < 0.25: out += ["else:", self.block(env, r.randint(1, 2), ctx)]
+                return out
             if k < 0.88:
                 # try/except/finally with errors raised by helper functions or directly
                 body = self.block(env, r.randint(1, 2), ctx)
@@ -338,7 +445,16 @@ class Gen:
                 e = self.name("e")
                 out = ["try:", body]
                 if r.random() < 0.6: out += [f"except Custom as {e}:", [self.show(f'"custom", {e}.message')]]
-                out += [f"except Error as {e}:", [self.show(f'"error", {e}.message')] + self.block(env, 1, ctx)]
+                k = r.random()
+                if k < 0.15: out += ["except:", [self.show('"anything"')] + self.block(env, 1, ctx)]
+                elif k < 0.3: out += [f"except (Custom, Error) as {e}:", [self.show(f'"both", {e}.message')]]
+                else: out += [f"except Error as {e}:", [self.show(f'"error", {e}.message')] + self.block(env, 1, ctx)]
+                if r.random() < 0.3: out += ["else:", self.block(env, 1, ctx)]
+                if r.random() < 0.15:
+                    # The handler raises again and another one catches it.
+                    out[-1].append(self.show('"last"'))
+                    again = r.choice(["raise", f"raise Custom({self.literal(STR)}) from none", f"raise Error({e}.message + \"!\") from {e}"])
+                    out = ["try:", ["try:", body, f"except Error as {e}:", [self.show('"again"'), again]], f"except Error as {e}:", [self.show(f"{e}.message")]] 
                 if r.random() < 0.4: out += ["finally:", [self.show('"finally"')] + self.block(env, 1, {**ctx, "loop": False, "ret": None, "yield": None})]
                 return out
             if k < 0.91 and ctx["loop"]:
@@ -433,6 +549,97 @@ class Gen:
             return [f"for {x}, {y} in zip({pair}):", [self.show(f"{x}, {y}")] + self.block({**env, x: INT, y: STR}, 1, inner)]
         else: src = self.expr(G(t), env)
         return [f"for {x} in {src}:", [self.show(x)] + self.block({**env, x: t}, r.randint(1, 2), inner)]
+    def loop(self, env, ctx):
+        r = self.r
+        x = self.name("i")
+        loop = {**ctx, "loop": True, "fixed": ctx["fixed"] | {x}}
+        kind = r.randrange(6)
+        if kind == 0:
+            a, b, s = r.randint(-3, 3), r.randint(-2, 6), r.choice([1, 1, 2, -1, -2])
+            return [f"for {x} in range({a}, {b}, {s}):", self.block({**env, x: INT}, r.randint(1, 3), loop)]
+        if kind == 1:
+            t = r.choice([INT, STR, L(INT), T(INT, STR)])
+            return [f"for {x} in {self.expr(L(t), env)}:", self.block({**env, x: t}, r.randint(1, 3), loop)]
+        if kind == 2:
+            y = self.name("i")
+            loop["fixed"] = loop["fixed"] | {y}
+            return [f"for {x}, {y} in enumerate({self.expr(L(STR), env)}):", self.block({**env, x: INT, y: STR}, r.randint(1, 2), loop)]
+        if kind == 3:
+            y = self.name("i")
+            loop["fixed"] = loop["fixed"] | {y}
+            return [f"for {x}, {y} in ITEMS({self.expr(D(STR, INT), env)}):", self.block({**env, x: STR, y: INT}, r.randint(1, 2), loop)]
+        if kind == 4:
+            return [f"for {x} in {self.expr(STR, env)}:", self.block({**env, x: STR}, r.randint(1, 2), loop)]
+        return [f"var {x} = {r.randint(1, 5)}", f"while {x} > 0:", [f"{x} -= 1"] + self.block({**env, x: INT}, r.randint(1, 3), loop)]
+
+    def pattern(self, u, env, ctx):
+        """A list pattern for elements of type `u`, and what it binds."""
+        r = self.r
+        binds, items = {}, []
+        for _ in range(r.randint(0, 3)):
+            k = r.random()
+            if k < 0.45:
+                n = self.name("m")
+                items.append(n); binds[n] = u
+            elif k < 0.6: items.append("_")
+            elif u in (INT, STR): items.append(self.literal(u) if k < 0.85 else f"({self.literal(u)} | {self.literal(u)})")
+            elif u[0] == "list" and not has_struct(u):
+                p, b = self.pattern(u[1], env, ctx) if r.random() < 0.5 else ("[]", {})
+                items.append(p); binds.update(b)
+            else: items.append("_")
+        if r.random() < 0.6:
+            n = self.name("m")
+            items.insert(r.randint(0, len(items)), f"*{n}" if r.random() < 0.7 else "*_")
+            if f"*{n}" in items: binds[n] = L(u)
+        text = "[" + ", ".join(items) + "]"
+        if r.random() < 0.1:
+            n = self.name("m")
+            text += f" as {n}"; binds[n] = L(u)
+        return text, binds
+
+    def python_stmt(self, env, ctx, deep):
+        """Starred targets, `:=`, `match` on lists and dicts, `print(*xs)`."""
+        r = self.r
+        k = r.randrange(6)
+        if k == 0:
+            return [f"print(*{self.expr(L(r.choice([INT, STR])), env)}, sep={self.literal(STR)}, end=\"|\\n\")"]
+        if k == 1:
+            u = r.choice([INT, STR, L(INT), T(INT, STR)])
+            n = r.randint(1, 3)
+            names = [self.name() for _ in range(n + 1)]
+            star = r.randint(0, n)
+            left = ", ".join(("*" if i == star else "") + x for i, x in enumerate(names))
+            src = "[" + ", ".join(self.expr(u, env, 1) for _ in range(n)) + f", *{self.expr(L(u), env, 1)}]"
+            env.update({x: L(u) if i == star else u for i, x in enumerate(names)})
+            return [f"{left} = {src}"] + ([self.show(names[star])] if r.random() < 0.7 else [])
+        if deep: return None
+        if k == 2:
+            n = self.name()
+            head = f"if ({n} := {self.expr(INT, env)}) {r.choice(['>', '<', '!='])} {self.expr(INT, env, 1)}:"
+            env[n] = INT
+            return [head, self.block(env, r.randint(1, 2), ctx), "else:", [self.show(n)]]
+        if k == 3:
+            i, n = self.name("i"), self.name()
+            inner = {**ctx, "loop": True, "fixed": ctx["fixed"] | {i, n}}
+            out = [f"var {i} = {r.randint(0, 4)}", f"while ({n} := {i} * 3 % 7) > 0:", [f"{i} -= 1"] + self.block({**env, i: INT, n: INT}, r.randint(1, 2), inner)]
+            if r.random() < 0.5: out += ["else:", [self.show(n)]]
+            return out
+        if k == 4:
+            u = r.choice([INT, INT, STR, L(INT)])
+            arms = []
+            for _ in range(r.randint(1, 4)):
+                p, binds = self.pattern(u, env, ctx)
+                inner = {**env, **binds}
+                guard = f" if {self.expr(BOOL, inner, 1)}" if r.random() < 0.25 else ""
+                arms += [f"case {p}{guard}:", self.block(inner, r.randint(1, 2), {**ctx, "fixed": ctx["fixed"] | set(binds)})]
+            arms += ["case _:", self.block(env, 1, ctx)]
+            return [f"match {self.expr(L(u), env)}:", arms]
+        n = self.name("m")
+        key, other = self.literal(STR, True), self.literal(STR, True)
+        inner = {**ctx, "fixed": ctx["fixed"] | {n}}
+        arms = [f"case {{{key}: {n}}}{r.choice(['', f' if {n} > 5'])}:", self.block({**env, n: INT}, 1, inner)]
+        if other != key: arms += [f"case {{{key}: {self.literal(INT)}, {other}: _}}:", self.block(env, 1, ctx)]
+        return [f"match {self.expr(D(STR, INT), env)}:", arms + ["case _:", self.block(env, 1, ctx)]]
 
     def mutate(self, env, ctx):
         r = self.r
@@ -503,9 +710,29 @@ class Gen:
             if raises: body += [f"if {self.expr(BOOL, env, 1)}:", [f"raise {r.choice(['Error', 'Custom'])}({self.expr(STR, env, 1)})"]]
             body.append(f"return {self.expr(ret, env, 2)}")
             sig = ", ".join(f"{n}: {tname(t)}" for n, t in zip(names, params))
+            basic = lambda t: t in (INT, STR, BOOL) or t[0] == "tuple" and all(map(basic, t[1:]))
+            if not any(map(has_struct, [ret, *params])) and r.random() < 0.25:
+                # Decorators keep the signature.
+                body.insert(0, self.show(f'"{name}"'))
+                deco = r.choice(["traced", "twice(2)"] + ["cache", "functools.lru_cache(maxsize=none)"] * all(map(basic, params)))
+                prog.append((f"@{deco}", None))
             prog.append((f"def {name}({sig}) -> {tname(ret)}:", body))
             self.funcs.append((name, params, ret, raises))
             if r.random() < 0.5: prog.append(self.generator())
+        for _ in range(r.randint(0, 2)):
+            name, rest = self.name("s"), self.name("a")
+            params = [self.type(1) for _ in range(r.randint(0, 2))]
+            u, ret = r.choice([INT, INT, STR, L(INT), T(INT, STR)]), r.choice([INT, STR, L(INT)])
+            names = [self.name("a") for _ in params]
+            key = self.name("k") if r.random() < 0.5 else None
+            env = {**dict(zip(names, params)), rest: L(u), **({key: INT} if key else {})}
+            self.depth = 1
+            body = self.block(env, r.randint(1, 3), {"loop": False, "ret": ret, "fixed": frozenset({rest}), "known": frozenset()})
+            body.insert(0, f"{rest} = list({rest})")     # a tuple in Python
+            body += [self.show(f"len({rest}), {rest}"), f"return {self.expr(ret, env, 2)}"]
+            sig = [f"{n}: {tname(t)}" for n, t in zip(names, params)] + [f"*{rest}: {tname(u)}"] + ([f"{key}: int = {r.randint(0, 9)}"] if key else [])
+            prog.append((f"def {name}({', '.join(sig)}) -> {tname(ret)}:", body))
+            self.stars.append((name, params, u, key, ret))
         self.depth = 0
         ctx = {"loop": False, "ret": None, "fixed": frozenset(), "known": frozenset(), "top": True}
         env, main = {}, ["# drops"] if self.drops else []
@@ -543,7 +770,7 @@ class Node:
 
 def text_of(prog, main):
     out = []
-    for head, body in prog: out += [head] + list(lines(body, 1))
+    for head, body in prog: out += [head] + list(lines(body or [], 1))
     return out + list(lines(main))
 
 def without_types(l):
@@ -564,13 +791,14 @@ def to_wear(src, infer=False):
         l = re.sub(r"\bcp\((\w+)\)", r"\1", l).replace("DIV", "div")
         l = re.sub(r"\.next\.v", ".next!.v", l)
         out.append(l)
-    return WEAR_PRELUDE + STRUCT_W + "\n".join(out) + "\n"
+    return WEAR_PRELUDE + STRUCT_W + CLASSES + "\n".join(out) + "\n"
 
 def untyped(head):
     """`def f(a: list[(int, str)], b: int) -> str:` without the types."""
     name, rest = head.split("(", 1)
     names, depth, take = [], 0, True
-    for m in re.finditer(r"[\[(]|[\])]|,|\w+", rest):
+    rest = re.sub(r"\bk(\d+): int = (\d+)", r"k\1=\2", rest)
+    for m in re.finditer(r"[\[(]|[\])]|,|\*?\w+(?:=\d+)?", rest):
         t = m[0]
         if t in "[(": depth += 1
         elif t in "])":
@@ -598,7 +826,7 @@ def to_python(src):
         l = l.replace("DIV", "//")
         l = re.sub(r"\btrue\b", "True", l); l = re.sub(r"\bfalse\b", "False", l); l = re.sub(r"\bnone\b", "None", l)
         out.append(l)
-    return PRELUDE + STRUCT_P + "\n".join(out) + "\n"
+    return PRELUDE + STRUCT_P + CLASSES + "\n".join(out) + "\n"
 
 def run(cmd, cwd=None):
     try:
@@ -652,7 +880,7 @@ def reduce(prog, main, target, d, infer, kind):
             if bad(prog[:i] + prog[i + 1:], main): prog = prog[:i] + prog[i + 1:]
             else: i += 1
         shrink(main, lambda c: bad(prog, c))
-        for k, (h, b) in enumerate(prog): shrink(b, lambda c: bad(prog[:k] + [(h, c)] + prog[k + 1:], main))
+        for k, (h, b) in enumerate(prog): b and shrink(b, lambda c: bad(prog[:k] + [(h, c)] + prog[k + 1:], main))
     return prog, main
 
 def classify(detail):

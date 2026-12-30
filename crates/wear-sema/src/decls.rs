@@ -635,8 +635,13 @@ impl<'a> Collector<'a, '_> {
                 TypeExprKind::Name { path, args } if &*path[path.len() - 1].name == "ClassVar" => Some(args.first()),
                 _ => None,
             });
-            // An annotated field without `__init__` is a parameter of the constructor.
-            let may = f.ty.is_none() || has_init || self.attrs.is_assigned(&c.name.name, &f.name.name);
+            // An annotated field without `__init__` is a parameter of the constructor. `Dog.legs` can
+            // still tell its default if that is a literal.
+            let is_literal = |e: &Expr| matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None);
+            let may = f.ty.is_none()
+                || has_init
+                || self.attrs.is_assigned(&c.name.name, &f.name.name)
+                || !f.default.as_ref().is_some_and(is_literal);
             if let Some(value) = f.default.as_ref().filter(|_| class_var.is_some() || (may && self.attrs.is_shared(&c.name.name, &f.name.name))) {
                 let ty = if class_var.is_some() { class_var.flatten() } else { f.ty.as_ref() };
                 shared.push((&f.name, ty, value, !self.attrs.is_assigned(&c.name.name, &f.name.name)));

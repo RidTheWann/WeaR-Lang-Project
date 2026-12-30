@@ -305,7 +305,7 @@ impl Server {
         };
         let markdown = if let Some(symbol) = find_symbol(&symbols, word) {
             let doc = symbol.doc.as_deref().unwrap_or("");
-            format!("```wear\n{}\n```\n{doc}", header(text, symbol.span))
+            format!("```wear\n{}\n```\n{doc}", header(text, symbol))
         } else if after_dot {
             match builtins::METHODS.iter().find(|m| m.name == word) {
                 Some(doc) => describe(doc),
@@ -347,7 +347,7 @@ impl Server {
         if text[..start].ends_with('.') {
             for symbol in &symbols {
                 for child in &symbol.children {
-                    add(&child.name, child.kind.completion(), &header(text, child.span));
+                    add(&child.name, child.kind.completion(), &header(text, child));
                 }
             }
             for doc in builtins::METHODS {
@@ -355,7 +355,7 @@ impl Server {
             }
         } else {
             for symbol in &symbols {
-                add(&symbol.name, symbol.kind.completion(), &header(text, symbol.span));
+                add(&symbol.name, symbol.kind.completion(), &header(text, symbol));
             }
             for doc in builtins::FUNCTIONS {
                 add(doc.name, FUNCTION, doc.signature);
@@ -428,9 +428,11 @@ fn find_symbol<'a>(symbols: &'a [Symbol], name: &str) -> Option<&'a Symbol> {
         .or_else(|| symbols.iter().flat_map(|s| &s.children).find(|s| s.name == name))
 }
 
-/// First line of a declaration without the block opener.
-fn header(text: &str, span: Span) -> String {
-    let line = text.get(span.lo as usize..span.hi as usize).unwrap_or("").lines().next().unwrap_or("");
+/// First line of a declaration without the block opener. Lines with decorators come before it.
+fn header(text: &str, symbol: &Symbol) -> String {
+    let before = text.get(symbol.span.lo as usize..symbol.name_span.lo as usize).unwrap_or("");
+    let start = symbol.span.lo as usize + before.rfind('\n').map_or(0, |i| i + 1);
+    let line = text.get(start..symbol.span.hi as usize).unwrap_or("").lines().next().unwrap_or("").trim_start();
     line.trim_end().trim_end_matches(['{', ':']).trim_end().to_string()
 }
 

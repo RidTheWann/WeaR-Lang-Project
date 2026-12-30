@@ -768,7 +768,7 @@ function $hashText(s) {
 // Objects are hashed by identity: they get a number when they are used as a key.
 let $lastRef = 0;
 function $hashRef(o) {
-  return $hashInt((o.$ref ??= ++$lastRef));
+  return $hashInt((o.ref$ ??= ++$lastRef));
 }
 
 function $hashCombine(a, b) {
