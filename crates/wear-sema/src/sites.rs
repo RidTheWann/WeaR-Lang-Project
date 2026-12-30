@@ -57,6 +57,16 @@ fn failing(p: &mut Program, std: &[bool]) -> Vec<bool> {
     impl Visit for Scan<'_> {
         fn expr(&mut self, e: &mut Expr) {
             use wear_ir::Builtin::*;
+            if let ExprKind::Cond(has, entry, other) = &mut e.kind {
+                if let (ExprKind::Builtin(DictHas, a), ExprKind::DictIndex(d, k)) = (&has.kind, &entry.kind) {
+                    let local = |e: &Expr| if let ExprKind::Local(l) = e.kind { Some(l) } else { None };
+                    let same = |a: &Expr, b: &Expr| local(a).is_some() && local(a) == local(b);
+                    if same(&a[0], d) && same(&a[1], k) {
+                        // `d[k] if k in d else other`, the way `dict.get` is written.
+                        return self.expr(other);
+                    }
+                }
+            }
             let int = matches!(self.types.get(e.ty), Type::Int(_));
             self.fails |= match &e.kind {
                 ExprKind::Index { unchecked, .. } => !unchecked,
