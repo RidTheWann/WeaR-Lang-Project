@@ -642,8 +642,12 @@ def zip(a, b, c, *, strict: bool):
             raise ValueError("zip() argument 3 is longer than arguments 1-2")
 
 # `zip(*rows)`: the length of the rows is not known to the compiler, so the columns are lists.
-def __columns(rows):
+def __columns(rows, strict: bool = false):
     lists = [list(r) for r in rows]
+    if strict:
+        for i in range(1, len(lists)):
+            if len(lists[i]) != len(lists[0]):
+                raise ValueError(f"zip() argument {i + 1} is {'shorter' if len(lists[i]) < len(lists[0]) else 'longer'} than argument{' 1' if i == 1 else f's 1-{i}'}")
     n = min([len(r) for r in lists]) if len(lists) > 0 else 0
     return [[r[i] for r in lists] for i in range(n)]
 

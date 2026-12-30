@@ -1,0 +1,16 @@
+from collections import Counter
+from decimal import Decimal
+from fractions import Fraction
+print(dict(a="x", b=1))                   # error: entries must have one type: `str` and `int` do not go together
+print(Counter(a="x"))                     # error: must be `int`, not `str`
+half = Fraction(1, 2)
+one = Decimal(1)
+price: Decimal = 0.5                      # error: cannot assign a value of type `float`
+print(one + 0.5)                          # error: argument `o` of `__add__` must be `Decimal`, not `float`
+print(one == "1")                         # error: must be `Decimal`, not `str`
+print([one, 0.5])                         # error: elements must have one type: expected `Decimal`, found `float`
+print(half + "1/2")                       # error: must be `Fraction`, not `str`
+print(half ** "2")                        # error: must be `Fraction`, not `str`
+print(half == "1/2")                      # error: must be `Fraction`, not `str`
+print(one + half)                         # error: must be `Fraction`, not `Decimal`
+print(half < one)                         # error: must be `Fraction`, not `Decimal`

@@ -141,6 +141,16 @@ def check_more_5():
     c = ChainMap({"a": 1}, {"b": 2, "a": 5})
     print(c["a"], c["b"], len(c), list(c), "b" in c, c.get("z"), c.get("z", 9), dict(c), c.maps, c.parents, c.new_child({"k": 1}))
 
+def check_names_as_entries():
+    d = {"k": 1}
+    d.update(m=5)
+    o = OrderedDict(a=1)
+    o.update(z=4)
+    c = Counter(a=2)
+    c.update(b=5)
+    c.subtract(a=1)
+    print(d, o, c, dict(d, n=7), defaultdict(int, a=1))
+
 check_basics()
 check_basics_2()
 check_basics_3()
@@ -168,3 +178,4 @@ check_more_2()
 check_more_3()
 check_more_4()
 check_more_5()
+check_names_as_entries()
