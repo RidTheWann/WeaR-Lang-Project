@@ -86,7 +86,15 @@ impl<'a> Checker<'a> {
         }
         let free: Vec<HashSet<Name>> = defs.iter().map(|f| scan::free_names(&f.params, &f.body)).collect();
         let names: Vec<Name> = defs.iter().map(|f| f.name.name.clone()).collect();
+        // `var n = 0` before the function.
+        let mut declared = vec![];
+        for s in b.iter() {
+            if let StmtKind::Decl { target, .. } = &s.kind {
+                scan::target_names(target, &mut declared);
+            }
+        }
         let uses_outer = |s: &Self, n: &Name| match s.resolve(n) {
+            _ if declared.iter().any(|d| d.0 == *n) => true,
             Res::Var(_) | Res::Later(_) => true,
             _ => &**n == "self" && s.cxr().env.self_ty.is_some(),
         };
@@ -131,7 +139,7 @@ impl<'a> Checker<'a> {
                 for p in &f.params {
                     params.push(match &p.ty {
                         Some(te) => self.lower_type(te),
-                        None => self.t.fresh(),
+                        None => self.open(p.name.span, 0),
                     });
                 }
                 let ret = match &f.ret {
@@ -140,7 +148,7 @@ impl<'a> Checker<'a> {
                         let (module, generics) = (env.module, env.generics.clone());
                         self.lower_ret_in(te, module, &generics)
                     }
-                    None if scan::returns_value(&f.body) => self.t.fresh(),
+                    None if scan::returns_value(&f.body) => self.open(f.name.span, 0),
                     None => UNIT,
                 };
                 let ty = self.t.func(params, ret);
@@ -334,7 +342,7 @@ impl<'a> Checker<'a> {
                     );
                     return Dest::Bad;
                 }
-                let ty = self.t.fresh();
+                let ty = self.open(span, 0);
                 let v = self.create_plain(name, ty, span);
                 own(TExpr::new(TK::Var(v), ty, span))
             }
@@ -598,8 +606,15 @@ impl<'a> Checker<'a> {
                 vec![]
             }
             Dest::SetItem(o, i) => {
-                let x = self.method_call_typed(o, "__setitem__", vec![i, value], span);
-                if matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), span)] }
+                let mut out = vec![];
+                let at = TExpr::new(TK::Index(o.boxed(), i.boxed(), false), value.ty, span);
+                let (at, value) = self.value_first(at, value, &mut out);
+                let TK::Index(o, i, _) = at.kind else { return out };
+                let x = self.method_call_typed(*o, "__setitem__", vec![*i, value], span);
+                if !matches!(x.kind, TK::Error) {
+                    out.push(st(TS::Expr(x), span));
+                }
+                out
             }
             Dest::Place { place, name, init } => {
                 let from = self.t.shallow(value.ty);
@@ -631,7 +646,7 @@ impl<'a> Checker<'a> {
                 if matches!(x.kind, TK::Error) {
                     return vec![];
                 }
-                vec![st(TS::Assign(place, x), span)]
+                self.assignment(place, x, span)
             }
         }
     }
@@ -745,7 +760,7 @@ impl<'a> Checker<'a> {
             let declared = ty.map(|t| self.lower_type(t));
             if let Res::Later(_) = self.resolve(name) {
                 if self.frame().plain.contains_key(name) {
-                    let t = declared.unwrap_or_else(|| self.t.fresh());
+                    let t = declared.unwrap_or_else(|| self.open(target.span, 0));
                     self.create_plain(name, t, target.span);
                 }
             }
@@ -821,13 +836,13 @@ impl<'a> Checker<'a> {
     /// `var name: declared = value` in the current block.
     fn declare_with(&mut self, name: &Name, at: Span, declared: Option<Ty>, value: Option<TExpr>, kind: VarKind, span: Span) -> TBlock {
         let Some(value) = value else {
-            let ty = declared.unwrap_or_else(|| self.t.fresh());
+            let ty = declared.unwrap_or_else(|| self.open(at, 0));
             let v = self.declare(name, ty, at, kind);
             return vec![st(TS::Let(v, None), span)];
         };
         let value = self.require_value(value);
         if self.t.get(value.ty) == TyK::Never {
-            let ty = declared.unwrap_or_else(|| self.t.fresh());
+            let ty = declared.unwrap_or_else(|| self.open(at, 0));
             let v = self.declare(name, ty, at, kind);
             self.valueless.insert(at);
             return vec![st(TS::Let(v, None), span), st(TS::Expr(value), span)];
@@ -846,7 +861,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The place with everything in it evaluated, so that it can be used twice.
-    fn fix_place(&mut self, place: TExpr, out: &mut TBlock) -> TExpr {
+    pub(super) fn fix_place(&mut self, place: TExpr, out: &mut TBlock) -> TExpr {
         let TExpr { kind, ty, span } = place;
         let mut hold = |s: &mut Self, x: TExpr, name: &str| {
             let (ss, r) = s.hoist(x, name);
@@ -967,24 +982,17 @@ impl<'a> Checker<'a> {
                 let old = if local { read } else { TExpr::new(TK::Var(self.new_var("old", ty, span, VarKind::Temp)), ty, target.span) };
                 let TK::Var(old_var) = old.kind else { return vec![] };
                 let is_old = |e: &TExpr| matches!(e.kind, TK::Var(v) if v == old_var);
-                let direct = plain && (local || !has_calls(&y));
                 let r = self.binary(op, old, y, span);
                 let same = self.t.zonk(r.ty) == self.t.zonk(place.ty);
                 let r = match r.kind {
                     TK::Concat(mut parts) if plain && same && parts.first().is_some_and(is_old) => {
                         parts.remove(0);
-                        let mut tail = TExpr::new(TK::Concat(parts), STR, span);
-                        if !direct {
-                            let (s, r) = self.temp("s", tail);
-                            out.push(s);
-                            tail = r;
-                        }
-                        out.push(st(TS::StrAppend(place, tail), span));
-                        return out;
+                        let tail = TExpr::new(TK::Concat(parts), STR, span);
+                        return vec![st(TS::StrAppend(place, tail), span)];
                     }
                     // `g **= 2` reads the old value twice.
                     TK::Binary(m, a, b)
-                        if direct
+                        if plain
                             && same
                             && is_old(&a)
                             && !m.is_comparison()
@@ -1239,7 +1247,7 @@ impl<'a> Checker<'a> {
         let class = self.static_entry(e).and_then(|en| en.ty);
         let x = match class {
             Some(d) if self.d.ty(d).kind == TypeKind::Class => {
-                let ty = self.open_type(d, None);
+                let ty = self.open_type(d, None, e.span);
                 self.construct_type(ty, e.span)
             }
             _ => self.value(e, None),
@@ -1590,6 +1598,7 @@ impl<'a> Checker<'a> {
         }
         for (name, span) in scan::unbound_names(&def.params, &def.body) {
             let fine = known.contains(&name)
+                || &*name == "__name__"
                 || self.d.lookup(module, &name).is_some()
                 || is_basic_type(&name)
                 || &*name == "super"
@@ -1620,21 +1629,4 @@ fn type_names(te: &ast::TypeExpr, out: &mut HashSet<Name>) {
             ret.iter().for_each(|t| type_names(t, out));
         }
     }
-}
-
-/// Something in `e` may change storage that is not local.
-fn has_calls(e: &TExpr) -> bool {
-    let mut found = match &e.kind {
-        TK::Call(..) | TK::CallMethod(..) | TK::CallClosure(..) | TK::CallExtern(..) | TK::ToStr(_) | TK::Repr(_) | TK::Cmp(..) => {
-            !matches!(&e.kind, TK::ToStr(a) if matches!(a.ty, INT | FLOAT | BOOL | STR))
-        }
-        TK::Builtin(b, _) => matches!(
-            b,
-            Builtin::ListPop | Builtin::ListRemoveAt | Builtin::DictRemove | Builtin::SetAdd | Builtin::SetRemove | Builtin::ReadLine
-        ),
-        TK::Block(ss, _) => !ss.is_empty(),
-        _ => false,
-    };
-    walk_expr(e, &mut |x| found |= has_calls(x), &mut |_| {});
-    found
 }

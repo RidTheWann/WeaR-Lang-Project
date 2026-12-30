@@ -40,13 +40,15 @@ impl<'a> Checker<'a> {
             None => vec![],
         };
         let mut defaults: Vec<(Ty, &'a Expr)> = vec![];
+        let own = self.t.mk(TyK::Nom(d, args.clone().into()));
+        let trace = self.trace_of(&self.show(own), self.d.ty(d).span, Span::default());
         for i in 0..self.d.ty(d).fields.len() {
             let f = &self.d.ty(d).fields[i];
-            let (name, te, default) = (f.name.clone(), f.ty, f.default);
+            let (name, te, default, at) = (f.name.clone(), f.ty, f.default, f.span);
             let ty = match te {
                 Some(te) => self.lower_type_in(te, module, &env),
                 None => {
-                    let v = self.t.fresh();
+                    let v = self.open_at((trace, at, i as u32));
                     if let Some(e) = default {
                         defaults.push((v, e));
                     }
@@ -65,7 +67,7 @@ impl<'a> Checker<'a> {
                 for (v, e) in defaults {
                     let x = s.expr(e, None);
                     let t = if s.t.get(x.ty) == TyK::NoneT {
-                        let v = s.t.fresh();
+                        let v = s.open(e.span, 0);
                         s.t.optional(v)
                     } else {
                         x.ty
@@ -480,16 +482,17 @@ impl<'a> Checker<'a> {
             if generic { format!("{base_name}({})", self.t.show_all(method_params)) } else { base_name };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
         let returns = scan::returns_value(&def.body);
+        let trace = self.trace_of(&name, def.name.span, at);
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
         } else {
             match &def.ret {
                 Some(te) => (self.lower_ret_in(te, module, &env), false),
                 None if scan::returns_none(&def.body) => {
-                    let v = self.t.fresh();
+                    let v = self.open_at((trace, def.name.span, 0));
                     (self.t.optional(v), true)
                 }
-                None if returns || self.is_abstract(f) => (self.t.fresh(), true),
+                None if returns || self.is_abstract(f) => (self.open_at((trace, def.name.span, 0)), true),
                 None => (UNIT, true),
             }
         };
@@ -507,6 +510,7 @@ impl<'a> Checker<'a> {
             body: None,
             diags: vec![],
             at,
+            trace: 0,
             parent,
             generic,
             never_returns: false,
@@ -824,6 +828,7 @@ impl<'a> Checker<'a> {
             body: None,
             diags: vec![],
             at,
+            trace: 0,
             parent,
             generic: false,
             never_returns: false,

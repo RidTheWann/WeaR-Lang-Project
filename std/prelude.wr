@@ -91,7 +91,7 @@ def min(a, b=none, key=none):
     elif key is none:
         return b if b < a else a
     else:
-        return b if key(b) < key(a) else a
+        return b if __key_less(key(b), key(a)) else a
 
 def max(a, b=none, key=none):
     if b is none:
@@ -102,7 +102,15 @@ def max(a, b=none, key=none):
     elif key is none:
         return b if a < b else a
     else:
-        return b if key(a) < key(b) else a
+        return b if __key_less(key(a), key(b)) else a
+
+# The order of what `key` returns. It may be none, as in `max(d, key=d.get)`: none comes first.
+def __key_less(a, b) -> bool:
+    if b is none:
+        return false
+    if a is none:
+        return true
+    return a < b
 
 def sum(xs):
     if xs is list:
@@ -393,7 +401,10 @@ def __close_files():
     for f in __open_files.values():
         file = f.file
         if file is not none:
-            file.close()
+            try:
+                file.close()
+            except Error as e:
+                eprint("error: " + e.message)
 
 def open(path: str, mode: str = "r", encoding: str = "utf-8") -> File:
     kind = mode.replace("t", "")
@@ -1487,7 +1498,7 @@ def __merge_sort_by[K](a: list[int], b: list[int], keys: list[K], lo: int, hi: i
         for i in range(lo + 1, hi):
             x = __index_unchecked(a, i)
             var j = i
-            while j > lo and __index_unchecked(keys, x) < __index_unchecked(keys, __index_unchecked(a, j - 1)):
+            while j > lo and __key_less(__index_unchecked(keys, x), __index_unchecked(keys, __index_unchecked(a, j - 1))):
                 a[j] = __index_unchecked(a, j - 1)
                 j -= 1
             a[j] = x
@@ -1498,7 +1509,7 @@ def __merge_sort_by[K](a: list[int], b: list[int], keys: list[K], lo: int, hi: i
     var i = lo
     var j = mid
     for k in range(lo, hi):
-        if i < mid and (j >= hi or not (__index_unchecked(keys, __index_unchecked(b, j)) < __index_unchecked(keys, __index_unchecked(b, i)))):
+        if i < mid and (j >= hi or not __key_less(__index_unchecked(keys, __index_unchecked(b, j)), __index_unchecked(keys, __index_unchecked(b, i)))):
             a[k] = __index_unchecked(b, i)
             i += 1
         else:
@@ -1507,7 +1518,7 @@ def __merge_sort_by[K](a: list[int], b: list[int], keys: list[K], lo: int, hi: i
 
 def __is_sorted[T](xs: list[T]) -> bool:
     for i in range(1, __list_len(xs)):
-        if xs[i] < xs[i - 1]:
+        if __key_less(xs[i], xs[i - 1]):
             return false
     return true
 
@@ -1714,7 +1725,7 @@ extend list[T]:
             var best_key = key(best)
             for i in range(1, n):
                 k = key(self[i])
-                if k < best_key:
+                if __key_less(k, best_key):
                     best_key = k
                     best = self[i]
         return best
@@ -1732,7 +1743,7 @@ extend list[T]:
             var best_key = key(best)
             for i in range(1, n):
                 k = key(self[i])
-                if best_key < k:
+                if __key_less(best_key, k):
                     best_key = k
                     best = self[i]
         return best

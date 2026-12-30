@@ -11,23 +11,35 @@ use wear_syntax::ast::LambdaBody;
 impl<'a> Checker<'a> {
     /// Creates a closure. `want` is the expected type, if there is one.
     pub fn lambda(&mut self, src: LamSrc<'a>, want: Option<Ty>, span: Span) -> TExpr {
+        self.lambda_of(src, want, vec![], span)
+    }
+
+    /// `declared`: parameter types that are known from elsewhere.
+    pub fn lambda_of(&mut self, src: LamSrc<'a>, want: Option<Ty>, declared: Vec<Option<Ty>>, span: Span) -> TExpr {
         let hint = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, r) = k { Some((ps.to_vec(), r)) } else { None }));
-        let count = match &src {
-            LamSrc::Lambda { params, .. } => params.len(),
-            LamSrc::Def(d) => d.params.len(),
-            LamSrc::Name(e) => match &hint {
-                Some((ps, _)) => ps.len(),
-                None => self.arity_of(e),
-            },
-            LamSrc::Method(v, name) => match &hint {
-                Some((ps, _)) => ps.len(),
+        let mut arity = None;
+        let count = match (&src, &hint) {
+            (LamSrc::Lambda { params, .. }, _) => params.len(),
+            (LamSrc::Def(d), _) => d.params.len(),
+            (_, Some((ps, _))) => ps.len(),
+            _ => match self.known_arity(span) {
+                Some(n) => n,
                 None => {
-                    let ty = self.var_ty(*v);
-                    self.find_method(ty, name, None).map_or(0, |(f, _)| self.d.func(f).arity().0)
+                    let (least, most) = match &src {
+                        LamSrc::Method(v, name) => {
+                            let ty = self.var_ty(*v);
+                            self.find_method(ty, name, None).map_or((0, 0), |(f, _)| self.d.func(f).arity())
+                        }
+                        LamSrc::Name(e) => self.arity_of(e),
+                        _ => (0, 0),
+                    };
+                    arity = (most > least).then_some((least, most));
+                    least
                 }
             },
         };
         let hint = hint.filter(|h| h.0.len() == count);
+        let declared = if hint.is_none() && declared.is_empty() { self.declared_params(&src, count) } else { declared };
         let mut params = vec![];
         for i in 0..count {
             let te = match &src {
@@ -38,7 +50,10 @@ impl<'a> Checker<'a> {
             params.push(match (te, &hint) {
                 (Some(te), _) => self.lower_type(te),
                 (None, Some((ps, _))) => ps[i],
-                (None, None) => self.t.fresh(),
+                (None, None) => match declared.get(i).copied().flatten() {
+                    Some(t) => t,
+                    None => self.open(span, i as u32),
+                },
             });
         }
         let ret = match (&src, &hint) {
@@ -49,11 +64,11 @@ impl<'a> Checker<'a> {
                     let (module, generics) = (env.module, env.generics.clone());
                     self.lower_ret_in(te, module, &generics)
                 }
-                None if scan::returns_value(&d.body) => self.t.fresh(),
+                None if scan::returns_value(&d.body) => self.open(span, u32::MAX),
                 None => UNIT,
             },
             (_, Some((_, r))) => *r,
-            _ => self.t.fresh(),
+            _ => self.open(span, u32::MAX),
         };
         let name = match &src {
             LamSrc::Lambda { .. } => "lambda".to_string(),
@@ -101,6 +116,7 @@ impl<'a> Checker<'a> {
             diags: vec![],
             span,
             name,
+            arity,
         });
         if self.is_ready(id) {
             self.check_lambda(id);
@@ -108,6 +124,31 @@ impl<'a> Checker<'a> {
             self.pending.push(id);
         }
         TExpr::new(TK::Lambda(id), ty, span)
+    }
+
+    /// Parameter types that the declaration of a named method gives, for calls with `count`
+    /// arguments.
+    fn declared_params(&mut self, src: &LamSrc<'a>, count: usize) -> Vec<Option<Ty>> {
+        let (ty, name, mut out) = match src {
+            LamSrc::Method(v, name) => (self.var_ty(*v), name.clone(), vec![]),
+            LamSrc::Name(ast::Expr { kind: ast::ExprKind::Attr { obj, name, .. }, .. }) => {
+                let Some(t) = self.basic_type(obj) else { return vec![] };
+                (t, name.name.clone(), vec![Some(t)])
+            }
+            _ => return vec![],
+        };
+        let Some((f, owner)) = self.find_method(ty, &name, count.checked_sub(out.len())) else { return out };
+        let decl = self.d.func(f);
+        let (def, module): (&'a ast::FuncDef, _) = (decl.def, decl.module);
+        if !def.generics.is_empty() {
+            return out;
+        }
+        let skip = usize::from(decl.has_self());
+        let env = self.owner_generics(f, owner);
+        for p in &def.params[skip..] {
+            out.push(p.ty.as_ref().map(|t| self.lower_type_in(t, module, &env)));
+        }
+        out
     }
 
     fn mentions_self(&self, src: &LamSrc<'a>) -> bool {
@@ -118,9 +159,12 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Number of arguments a named function takes when nothing says how it will be called.
-    fn arity_of(&mut self, e: &'a ast::Expr) -> usize {
-        let of = |s: &Self, fs: &[FnId]| fs.first().map_or(1, |f| s.d.func(*f).arity().0);
+    /// Smallest and largest number of arguments a named function takes.
+    fn arity_of(&mut self, e: &'a ast::Expr) -> (usize, usize) {
+        let of = |s: &Self, fs: &[FnId]| {
+            let all = fs.iter().map(|f| s.d.func(*f).arity());
+            all.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((1, 1))
+        };
         if let ast::ExprKind::Name(n) = &e.kind {
             if let super::exprs::Res::Fn(f) = self.resolve(n) {
                 return of(self, &[f]);
@@ -130,6 +174,14 @@ impl<'a> Checker<'a> {
             ast::ExprKind::Index { obj, .. } => obj,
             _ => e,
         };
+        if let ast::ExprKind::Attr { obj, name, .. } = &e.kind {
+            if let Some(t) = self.basic_type(obj) {
+                return self.find_method(t, &name.name, None).map_or((1, 1), |(f, _)| {
+                    let (a, b) = self.d.func(f).arity();
+                    (a + 1, b + 1)
+                });
+            }
+        }
         if let Some(en) = self.static_entry(obj) {
             if !en.funcs.is_empty() {
                 return of(self, &en.funcs);
@@ -139,9 +191,11 @@ impl<'a> Checker<'a> {
                     Some((_, fs)) => of(self, fs),
                     None => {
                         let mut at = Some(d);
-                        let mut n = 0;
+                        let mut n = (0, 0);
                         while let Some(d) = at {
-                            n += self.d.ty(d).fields.iter().filter(|f| f.default.is_none()).count();
+                            let fields = &self.d.ty(d).fields;
+                            n.0 += fields.iter().filter(|f| f.default.is_none()).count();
+                            n.1 += fields.len();
                             at = self.d.ty(d).base_decl;
                         }
                         n
@@ -149,32 +203,38 @@ impl<'a> Checker<'a> {
                 };
             }
             if let Some(x) = en.ext {
-                return self.d.externs[x.ix()].def.params.len();
+                let n = self.d.externs[x.ix()].def.params.len();
+                return (n, n);
             }
-            return 1;
+            let any = matches!(en.builtin, Some(crate::decls::Bi::Print | crate::decls::Bi::Eprint));
+            return (1, if any { usize::MAX } else { 1 });
         }
         if let ast::ExprKind::Attr { obj, name, .. } = &e.kind {
             if let Some(d) = self.static_entry(obj).and_then(|en| en.ty) {
                 if let Some(v) = self.d.ty(d).variants.iter().find(|v| v.name.name == name.name) {
-                    return v.fields.len();
+                    return (v.fields.len(), v.fields.len());
                 }
                 if let Some((_, fs)) = self.d.find_method(d, &name.name) {
-                    return of(self, fs);
+                    // `Dog.speak` takes the dog first.
+                    let (a, b) = of(self, fs);
+                    let me = usize::from(!self.d.func(fs[0]).is_static);
+                    return (a + me, b + me);
                 }
             }
         }
         if let ast::ExprKind::Name(n) = &e.kind {
             for en in self.d.scopes[self.cxr().env.module.0 as usize].values() {
                 if let Some(v) = en.ty.and_then(|d| self.d.ty(d).variants.iter().find(|v| v.name.name == *n)) {
-                    return v.fields.len();
+                    return (v.fields.len(), v.fields.len());
                 }
             }
         }
-        1
+        (1, 1)
     }
 
     fn is_ready(&self, id: LamId) -> bool {
-        self.lambdas[id.ix()].params.iter().all(|p| self.t.open_var(*p).is_none())
+        let l = &self.lambdas[id.ix()];
+        l.arity.is_none() && l.params.iter().all(|p| self.t.open_var(*p).is_none())
     }
 
     /// Checks the waiting closures whose parameter types are known by now.
@@ -187,6 +247,11 @@ impl<'a> Checker<'a> {
 
     /// End of a function body: nothing can fix the remaining parameter types any more.
     pub(super) fn finish_lambdas(&mut self) {
+        for l in &self.pending {
+            if self.lambdas[l.ix()].ctx == self.cur {
+                self.lambdas[l.ix()].arity = None;
+            }
+        }
         self.force_lambdas();
         let (stuck, rest): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.pending).into_iter().partition(|l| self.lambdas[l.ix()].ctx == self.cur);
@@ -195,6 +260,11 @@ impl<'a> Checker<'a> {
             let lam = &self.lambdas[id.ix()];
             let open = lam.params.iter().position(|p| self.t.open_var(*p).is_some()).unwrap_or(0);
             let (span, name, src) = (lam.span, lam.name.clone(), lam.src.clone());
+            let ty = lam.params.get(open).copied();
+            if ty.is_some_and(|t| self.put_off(t, span)) {
+                self.lambdas[id.ix()].state = LamState::Done(vec![]);
+                continue;
+            }
             let d = match src {
                 LamSrc::Lambda { params, .. } => {
                     let p = &params[open].name;

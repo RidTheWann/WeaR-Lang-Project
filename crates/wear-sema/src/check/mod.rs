@@ -12,7 +12,9 @@ mod exprs;
 mod infer;
 mod iter;
 mod lambdas;
+mod late;
 mod ops;
+mod order;
 mod patterns;
 mod stmts;
 
@@ -234,6 +236,8 @@ pub struct Inst<'a> {
     pub diags: Vec<Diag>,
     /// First call.
     pub at: Span,
+    /// The same number in every round of checking (`late.rs`).
+    pub trace: u64,
     pub parent: Option<InstId>,
     /// Diagnostics need to say for which types the function was compiled.
     pub generic: bool,
@@ -271,6 +275,8 @@ pub struct Lam<'a> {
     pub diags: Vec<Diag>,
     pub span: Span,
     pub name: String,
+    /// Smallest and largest number of arguments of a named function, until a call decides.
+    pub arity: Option<(usize, usize)>,
 }
 
 /// Field types of one class or struct instance such as `Stack[int]`.
@@ -309,6 +315,10 @@ pub struct Snapshot {
     nom_log: usize,
     restarts: usize,
     fns: usize,
+    put_off: usize,
+    sites: usize,
+    /// Number of type variables.
+    vars_total: usize,
     /// Variables of every suspended function: closures checked meanwhile add to them.
     vars: Vec<usize>,
 }
@@ -348,6 +358,8 @@ pub struct Checker<'a> {
     pub module_insts: Vec<InstId>,
     /// `__uncaught` of the prelude.
     pub uncaught: Option<InstId>,
+    /// `__close_files` of the prelude, in programs that open files.
+    pub close_files: Option<InstId>,
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
     /// Variables that never get a value: declared in dead code, or by a call that always raises.
@@ -355,6 +367,22 @@ pub struct Checker<'a> {
     pub valueless: HashSet<Span>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
+    /// Uses of values whose type is not known yet.
+    put_off: Vec<late::Open>,
+    /// Uses that are errors: their type never becomes known.
+    hopeless: HashSet<(u64, Span)>,
+    /// Places that created an unknown type, with the type.
+    sites: Vec<(late::Site, Ty)>,
+    /// Types that earlier rounds have found out for such places. Never undone.
+    hints: HashMap<late::Site, late::Learned>,
+    /// Number of arguments that function names used as values are called with.
+    arities: HashMap<(u64, Span), usize>,
+    /// What the functions that are done do besides returning a value.
+    inst_acts: HashMap<InstId, order::Acts>,
+    /// Functions to be checked again when all others are done.
+    waiting: Vec<InstId>,
+    /// Nothing is left that could tell more types.
+    closing: bool,
 }
 
 /// Address of a local variable: a cheap way to see how deep the recursion is.
@@ -398,9 +426,18 @@ impl<'a> Checker<'a> {
             stack_limit: stack_size / 4 * 3,
             module_insts: vec![],
             uncaught: None,
+            close_files: None,
             shadows: vec![],
             valueless: HashSet::new(),
             read_in_fns: HashSet::new(),
+            put_off: vec![],
+            hopeless: HashSet::new(),
+            sites: vec![],
+            hints: HashMap::new(),
+            arities: HashMap::new(),
+            inst_acts: HashMap::new(),
+            waiting: vec![],
+            closing: false,
         }
     }
 
@@ -484,6 +521,9 @@ impl<'a> Checker<'a> {
             nom_log: self.nom_log.len(),
             restarts: self.t.restarts.len(),
             fns: self.d.fns.len(),
+            put_off: self.put_off.len(),
+            sites: self.sites.len(),
+            vars_total: self.t.vars.len(),
             vars: self.ctxs.iter().map(|c| c.vars.len()).collect(),
         }
     }
@@ -518,6 +558,10 @@ impl<'a> Checker<'a> {
         }
         self.t.restarts.truncate(s.restarts);
         self.d.fns.truncate(s.fns);
+        self.inst_acts.retain(|i, _| i.ix() < s.insts);
+        self.put_off.truncate(s.put_off);
+        self.t.loose = !self.put_off.is_empty();
+        self.sites.truncate(s.sites);
         for (c, n) in self.ctxs.iter_mut().zip(&s.vars) {
             c.vars.truncate(*n);
         }
@@ -525,8 +569,14 @@ impl<'a> Checker<'a> {
 
     // ----------------------------------------------------------- instances
 
-    pub fn new_inst(&mut self, inst: Inst<'a>) -> InstId {
+    pub fn new_inst(&mut self, mut inst: Inst<'a>) -> InstId {
         let id = InstId(self.insts.len() as u32);
+        let (name, def) = match &inst.kind {
+            InstKind::Fn(f) => (inst.name.clone(), self.d.func(*f).def.name.span),
+            InstKind::Ctor { .. } => (format!("new {}({})", inst.name, self.t.show_all(&inst.params)), Span::default()),
+            InstKind::Module(m) => (format!("module {}", m.0), Span::default()),
+        };
+        inst.trace = self.trace_of(&name, def, inst.at);
         if let Some(k) = &inst.key {
             self.keys.insert(k.clone(), id);
         }
@@ -534,16 +584,18 @@ impl<'a> Checker<'a> {
         id
     }
 
-    /// Checks the body of an instance, again and again until no int literal has to become a float.
+    /// Checks the body of an instance, again and again until no int literal has to become a float
+    /// and no use waits for a type that becomes known later.
     fn check_inst(&mut self, id: InstId) {
         let key = self.insts[id.ix()].key.clone();
         let mut promos = key.as_ref().and_then(|k| self.promo_cache.get(k)).cloned().unwrap_or_default();
         self.insts[id.ix()].state = InstState::Checking;
         let snap = self.snapshot();
         let ret = self.insts[id.ix()].ret;
+        let mut rounds = late::Rounds::default();
         loop {
             if promos.ret_opt {
-                let v = self.t.fresh();
+                let v = self.open_at((self.insts[id.ix()].trace, self.insts[id.ix()].at, u32::MAX));
                 self.insts[id.ix()].ret = self.t.optional(v);
             } else {
                 self.insts[id.ix()].ret = ret;
@@ -570,8 +622,10 @@ impl<'a> Checker<'a> {
                 first_lam: self.lambdas.len(),
             });
             self.cur = self.ctxs.len() - 1;
+            self.apply_early(&snap, &rounds);
             let (params, stmts) = self.inst_body(id);
             self.finish_lambdas();
+            let next = self.next_round(id, &snap, &mut rounds);
             self.default_literals(id);
             let Some(ctx) = self.ctxs.pop() else { return };
             self.cur = cur;
@@ -581,9 +635,15 @@ impl<'a> Checker<'a> {
                     promos.lits.insert(o.span);
                 }
             }
-            if promos.lits.len() > before || (ctx.want_ret_opt && !promos.ret_opt) {
+            if promos.lits.len() > before || (ctx.want_ret_opt && !promos.ret_opt) || !matches!(next, late::Next::Done) {
                 promos.ret_opt |= ctx.want_ret_opt;
                 self.rollback(&snap);
+                if matches!(next, late::Next::Wait) {
+                    self.insts[id.ix()].ret = ret;
+                    self.insts[id.ix()].state = InstState::Queued;
+                    self.waiting.push(id);
+                    return;
+                }
                 continue;
             }
             if let Some(k) = key {
@@ -785,7 +845,7 @@ impl<'a> Checker<'a> {
             let (ty, module) = (self.d.globals[i].ty, self.d.globals[i].module);
             let ty = match ty {
                 Some(te) => self.lower_type_in(te, module, &[]),
-                None => self.t.fresh(),
+                None => self.open(self.d.globals[i].span, 0),
             };
             self.globals.push(GlobState { ty, literal: None });
         }
@@ -808,6 +868,7 @@ impl<'a> Checker<'a> {
                 body: None,
                 diags: vec![],
                 at: Span::default(),
+                trace: 0,
                 parent: None,
                 generic: false,
                 never_returns: false,
@@ -823,10 +884,21 @@ impl<'a> Checker<'a> {
         self.drain(false);
         self.check_unused();
         self.drain(false);
+        self.closing = true;
+        self.drain(false);
+        if let (true, Some(f)) = (self.opens_files(), self.prelude_fn("__close_files")) {
+            self.close_files = Some(self.instantiate(f, None, vec![], vec![], Span::default()));
+        }
         self.report_open();
         self.drain(true);
         self.check_value_cycles();
         !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
+    }
+
+    fn opens_files(&self) -> bool {
+        let file = self.d.scopes[0].get("File").and_then(|e| e.ty);
+        let is_file = |t: Ty| matches!(self.t.kind_ref(t), TyK::Nom(d, _) if Some(*d) == file);
+        self.insts.iter().any(|i| matches!(i.kind, InstKind::Ctor { class, .. } if is_file(class)))
     }
 
     /// Checks everything that was put off, until nothing is left. `last`: no type can be fixed by
@@ -844,6 +916,16 @@ impl<'a> Checker<'a> {
             let (open, ready): (Vec<_>, Vec<_>) =
                 std::mem::take(&mut self.needs).into_iter().partition(|n| self.t.has_vars(n.1));
             self.needs = open;
+            let waiting = std::mem::take(&mut self.waiting);
+            if !waiting.is_empty() {
+                // The others may have told some types meanwhile.
+                let before = waiting.len();
+                waiting.into_iter().for_each(|i| self.check_inst(i));
+                if self.waiting.len() < before {
+                    self.needs.extend(ready);
+                    continue;
+                }
+            }
             if ready.is_empty() {
                 if !last || self.needs.is_empty() {
                     break;

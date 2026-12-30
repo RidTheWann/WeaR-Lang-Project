@@ -2,6 +2,7 @@
 //! functions the compiler handles itself.
 
 use super::exprs::*;
+use super::order::Acts;
 use super::*;
 use wear_ir::dump::BUILTINS as INTRINSICS;
 use wear_ir::{BinOp, Builtin, IntKind};
@@ -174,6 +175,9 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if !optional {
+                    if let Some(t) = self.basic_type(obj) {
+                        return self.unbound_call(t, name, args, want, span);
+                    }
                     if let Some(en) = self.static_entry(obj) {
                         if let Some(m) = en.module {
                             return match self.d.scopes[m.0 as usize].get(&name.name).cloned() {
@@ -225,7 +229,7 @@ impl<'a> Checker<'a> {
                 let generic = entry.as_ref().is_some_and(|en| en.is_callable() || en.alias.is_some());
                 if generic || (self.names_type(obj) && !self.any_var(obj)) {
                     let ts: Vec<&'a Expr> = match &index.kind {
-                        ExprKind::Tuple(xs) => xs.iter().collect(),
+                        ExprKind::Tuple(xs) if xs.first().is_none_or(|x| x.span.lo == index.span.lo) => xs.iter().collect(),
                         _ => vec![index],
                     };
                     let mut targs = vec![];
@@ -305,9 +309,9 @@ impl<'a> Checker<'a> {
             if args.is_empty() && en.funcs.iter().all(|f| self.d.func(*f).is_std) {
                 // `list()`, `dict()`, `set()`: like the empty literals.
                 let ty = match name {
-                    "list" | "daftar" => Some(self.fresh_container(TyK::List(ERROR))),
-                    "set" | "himpunan" => Some(self.fresh_container(TyK::Set(ERROR))),
-                    "dict" | "kamus" => Some(self.fresh_container(TyK::Dict(ERROR, ERROR))),
+                    "list" | "daftar" => Some(self.fresh_container(TyK::List(ERROR), span)),
+                    "set" | "himpunan" => Some(self.fresh_container(TyK::Set(ERROR), span)),
+                    "dict" | "kamus" => Some(self.fresh_container(TyK::Dict(ERROR, ERROR), span)),
                     _ => None,
                 };
                 if let Some(ty) = ty {
@@ -321,7 +325,7 @@ impl<'a> Checker<'a> {
         }
         if let Some(d) = en.ty {
             let ty = if targs.is_empty() {
-                self.open_type(d, want)
+                self.open_type(d, want, span)
             } else {
                 let n = self.d.ty(d).generics.len();
                 if n != targs.len() {
@@ -340,7 +344,7 @@ impl<'a> Checker<'a> {
             let al = &self.d.aliases[a.ix()];
             let (generics, te, module) = (al.generics.clone(), al.ty, al.module);
             let env: Vec<(Name, Ty)> =
-                generics.into_iter().enumerate().map(|(i, g)| (g, targs.get(i).copied().unwrap_or_else(|| self.t.fresh()))).collect();
+                generics.into_iter().enumerate().map(|(i, g)| (g, targs.get(i).copied().unwrap_or_else(|| self.open(span, i as u32)))).collect();
             let ty = self.lower_type_in(te, module, &env);
             return match self.t.get(ty) {
                 TyK::Nom(..) => self.construct(ty, args, want, span, at),
@@ -363,13 +367,13 @@ impl<'a> Checker<'a> {
         TExpr::error(span)
     }
 
-    fn fresh_container(&mut self, k: TyK) -> Ty {
-        let v = self.t.fresh();
+    fn fresh_container(&mut self, k: TyK, span: Span) -> Ty {
+        let v = self.open(span, 0);
         match k {
             TyK::List(_) => self.t.list(v),
             TyK::Set(_) => self.t.set(v),
             _ => {
-                let w = self.t.fresh();
+                let w = self.open(span, 1);
                 self.t.dict(v, w)
             }
         }
@@ -604,7 +608,7 @@ impl<'a> Checker<'a> {
             return None;
         }
         for (i, g) in def.generics.iter().enumerate() {
-            let t = targs.get(i).copied().unwrap_or_else(|| self.t.fresh());
+            let t = targs.get(i).copied().unwrap_or_else(|| self.open(span, i as u32));
             env.push((g.name.clone(), t));
         }
         let mut full = nested;
@@ -806,6 +810,10 @@ impl<'a> Checker<'a> {
             self.check_only(&args);
             return TExpr::error(span);
         }
+        if self.settle_arity(ty, args.len(), span) {
+            self.check_only(&args);
+            return TExpr::error(span);
+        }
         if ps.len() != args.len() {
             let shown = self.show(ty);
             self.err(
@@ -980,32 +988,19 @@ impl<'a> Checker<'a> {
         TExpr::new(TK::Block(ss, result.boxed()), ty, span)
     }
 
-    /// `Type.name(...)`: variants, static methods, `values()` of an enum.
-    fn type_call(&mut self, callee: &'a Expr, d: DeclId, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
-        if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.name.name == name.name) {
-            let ty = self.open_type(d, want);
-            return self.construct_variant(ty, v, args, span);
-        }
-        if let Some((_, fs)) = self.d.find_method(d, &name.name) {
-            let f = self.pick(fs, Some(args.len()));
-            let decl = self.d.func(f);
-            let type_name = self.d.ty(d).name.clone();
-            if decl.is_static {
-                let mut owner = self.open_type(d, None);
-                while let (FnOwner::Type(t), TyK::Nom(at, _)) = (self.d.func(f).owner, self.t.get(owner)) {
-                    match self.base_type(owner) {
-                        Some(b) if at != t => owner = b,
-                        _ => break,
-                    }
-                }
-                return self.call_fn(f, Some(owner), None, &[], args, want, span);
-            }
+    /// `str.lower(s)`, `Animal.speak(dog)`: a method called with the object as first argument.
+    fn unbound_call(&mut self, owner: Ty, name: &'a Ident, mut args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+        if args.first().is_none_or(|a| a.name.is_some()) {
             self.check_only(&args);
+            let shown = match self.t.get(owner) {
+                TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
+                _ => self.show(owner),
+            };
             self.diag(
                 Diag::error(
                     name.span,
-                    format!("`{}` needs an object of type `{type_name}`", name.name),
-                    format!("`{}` memerlukan objek bertipe `{type_name}`", name.name),
+                    format!("`{}` needs an object of type `{shown}`", name.name),
+                    format!("`{}` memerlukan objek bertipe `{shown}`", name.name),
                 )
                 .help(
                     "call it on an object, or mark the method with `@static`",
@@ -1014,14 +1009,62 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         }
+        let first = args.remove(0);
+        // `Base.__init__(self, ...)` is another way to write `super().__init__(...)`.
+        if matches!(first.value, Av::E(Expr { kind: ExprKind::Name(n), .. }) if &**n == "self") {
+            let base = self.cxr().env.self_ty.and_then(|c| self.base_type(c));
+            if base.is_some_and(|b| matches!((self.t.get(b), self.t.get(owner)), (TyK::Nom(x, _), TyK::Nom(y, _)) if x == y)) {
+                return self.super_call(name, args, want, span);
+            }
+        }
+        let x = match &first.value {
+            Av::E(e) => self.value(e, Some(owner)),
+            Av::T(x) => x.clone(),
+        };
+        let x = self.coerce(x, owner, &Why::Arg { func: name.name.to_string(), param: "self".into() });
+        if matches!(x.kind, TK::Error) {
+            self.check_only(&args);
+            return x;
+        }
+        if !self.is_class(owner) {
+            return self.method_call(x, &name.name, name.span, args, want, span);
+        }
+        let Some((f, class)) = self.find_method(owner, &name.name, Some(args.len())) else { return TExpr::error(span) };
+        let x = self.upcast_to(x, class);
+        let r = self.call_fn(f, Some(class), Some(x), &[], args, want, span);
+        Self::devirtualize(r)
+    }
+
+    /// `Type.name(...)`: variants, static methods, `values()` of an enum.
+    fn type_call(&mut self, callee: &'a Expr, d: DeclId, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+        if let Some(v) = self.d.ty(d).variants.iter().position(|v| v.name.name == name.name) {
+            let ty = self.open_type(d, want, span);
+            return self.construct_variant(ty, v, args, span);
+        }
+        if let Some((_, fs)) = self.d.find_method(d, &name.name) {
+            let f = self.pick(fs, Some(args.len()));
+            let decl = self.d.func(f);
+            if decl.is_static {
+                let mut owner = self.open_type(d, None, span);
+                while let (FnOwner::Type(t), TyK::Nom(at, _)) = (self.d.func(f).owner, self.t.get(owner)) {
+                    match self.base_type(owner) {
+                        Some(b) if at != t => owner = b,
+                        _ => break,
+                    }
+                }
+                return self.call_fn(f, Some(owner), None, &[], args, want, span);
+            }
+            let ty = self.open_type(d, None, span);
+            return self.unbound_call(ty, name, args, want, span);
+        }
         if let Some((f, owner)) = {
-            let ty = self.open_type(d, None);
+            let ty = self.open_type(d, None, span);
             self.find_method(ty, &name.name, Some(args.len())).filter(|(f, _)| self.d.func(*f).is_static)
         } {
             return self.call_fn(f, Some(owner), None, &[], args, want, span);
         }
         if self.d.ty(d).kind == TypeKind::Enum && &*name.name == "values" && args.is_empty() {
-            let ty = self.open_type(d, None);
+            let ty = self.open_type(d, None, span);
             if let Some(v) = self.d.ty(d).variants.iter().find(|v| !v.fields.is_empty()) {
                 let v = v.name.name.clone();
                 self.err(
@@ -1530,11 +1573,30 @@ impl<'a> Checker<'a> {
         let mut parts = vec![];
         let mut setup = vec![];
         let mut run = false;
+        let mut values: Vec<Option<TExpr>> = vec![];
+        for a in args.iter().filter(|a| a.name.is_none()) {
+            let x = self.av(&a.value, None);
+            values.push(Some(self.require_value(x)));
+        }
+        // The texts are made when all values are there: `print(xs, xs.pop())` shows the shorter list.
+        let last = values.iter().rposition(|x| x.as_ref().is_some_and(|x| self.acts(x) != Acts::No)).unwrap_or(0);
+        if (0..last).any(|i| values[i].as_ref().is_some_and(|x| !self.is_fixed_text(x.ty))) {
+            for v in &mut values[..=last] {
+                let Some(x) = v.take() else { continue };
+                *v = Some(if x.is_literal() || matches!(self.t.get(x.ty), TyK::Error | TyK::Never) {
+                    x
+                } else {
+                    let (st, r) = self.temp("p", x);
+                    setup.push(st);
+                    r
+                });
+            }
+        }
+        let mut values = values.into_iter().flatten();
         for a in &args {
             match a.name {
                 None => {
-                    let x = self.av(&a.value, None);
-                    let x = self.require_value(x);
+                    let Some(x) = values.next() else { continue };
                     let ty = self.concrete(x.ty);
                     run |= self.may_run_code(ty, 0);
                     let x = match self.t.get(ty) {
@@ -1567,8 +1629,7 @@ impl<'a> Checker<'a> {
         if run {
             self.after_call();
         }
-        // Nothing may be written before every argument has been evaluated. The text of an argument
-        // is made before the next one runs: `print(s, s.pop())` shows the whole set.
+        // Nothing may be written before every argument has been evaluated.
         let literal_ends = sep.is_literal() && end.is_literal();
         if parts.iter().skip(1).any(|p| !is_pure(p)) || !literal_ends {
             for x in parts.iter_mut().chain([&mut sep, &mut end]) {
