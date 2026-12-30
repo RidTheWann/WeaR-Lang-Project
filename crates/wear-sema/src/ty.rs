@@ -80,6 +80,7 @@ pub struct Known {
 
 enum Undo {
     Bind(u32),
+    Rebind(u32, Option<Ty>),
     Vague(u32),
     Origins(u32, Vec<Origin>),
     /// Origins were added at the end; the old number of them.
@@ -112,6 +113,14 @@ pub const PTR: Ty = Ty(9);
 pub const JSVAL: Ty = Ty(10);
 
 impl Types {
+    /// Forgets all variables. The types stay valid, for the next pass over the program.
+    pub fn restart(&mut self) {
+        self.vars.clear();
+        self.trail.clear();
+        self.restarts.clear();
+        self.loose = false;
+    }
+
     pub fn new() -> Self {
         let mut t = Types {
             terms: vec![],
@@ -218,7 +227,7 @@ impl Types {
     }
 
     /// The last variable in the binding chain of `t`, bound or not.
-    fn last_var(&self, mut t: Ty) -> Option<u32> {
+    pub fn root(&self, mut t: Ty) -> Option<u32> {
         let mut last = None;
         while let TyK::Var(v) = self.terms[t.0 as usize] {
             last = Some(v);
@@ -232,7 +241,7 @@ impl Types {
 
     /// `t` is a variable created by an int literal, whether or not it was fixed meanwhile.
     pub fn lit_var(&self, t: Ty) -> Option<u32> {
-        self.last_var(t).filter(|&v| !self.vars[v as usize].origins.is_empty())
+        self.root(t).filter(|&v| !self.vars[v as usize].origins.is_empty())
     }
 
     /// `t` is still an undecided literal type.
@@ -254,6 +263,24 @@ impl Types {
         self.trail.push(Undo::Bind(v));
     }
 
+    /// Gives a variable another type than it had.
+    pub fn rebind(&mut self, v: u32, t: Ty) {
+        let old = self.vars[v as usize].bound.replace(t);
+        self.trail.push(Undo::Rebind(v, old));
+    }
+
+    /// `t` is or contains the variable `v`, bound or not.
+    pub fn mentions(&self, t: Ty, v: u32) -> bool {
+        match &self.terms[t.0 as usize] {
+            TyK::Var(w) => *w == v || self.vars[*w as usize].bound.is_some_and(|b| self.mentions(b, v)),
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.mentions(*a, v),
+            TyK::Dict(a, b) => self.mentions(*a, v) || self.mentions(*b, v),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.mentions(*t, v)),
+            TyK::Func(ps, r) => ps.iter().any(|t| self.mentions(*t, v)) || self.mentions(*r, v),
+            _ => false,
+        }
+    }
+
     pub fn set_origins(&mut self, v: u32, origins: Vec<Origin>) {
         let old = std::mem::replace(&mut self.vars[v as usize].origins, origins);
         self.trail.push(Undo::Origins(v, old));
@@ -267,6 +294,7 @@ impl Types {
         while self.trail.len() > mark {
             match self.trail.pop() {
                 Some(Undo::Bind(v)) => self.vars[v as usize].bound = None,
+                Some(Undo::Rebind(v, old)) => self.vars[v as usize].bound = old,
                 Some(Undo::Vague(v)) => self.vars[v as usize].vague = false,
                 Some(Undo::Origins(v, old)) => self.vars[v as usize].origins = old,
                 Some(Undo::Joined(v, n)) => self.vars[v as usize].origins.truncate(n),
@@ -304,10 +332,21 @@ impl Types {
         true
     }
 
+    /// Two variables that have to be the same type stay the same if one of them gets another type.
+    fn link(&mut self, a: Ty, b: Ty) {
+        let (Some(x), Some(y)) = (self.root(a), self.root(b)) else { return };
+        let plain = |v: u32| self.vars[v as usize].bound.is_some() && self.vars[v as usize].origins.is_empty();
+        if x != y && plain(x) && plain(y) {
+            let y = self.mk(TyK::Var(y));
+            self.rebind(x, y);
+        }
+    }
+
     /// Makes two types equal. On failure some variables may have been bound already.
     pub fn unify(&mut self, a: Ty, b: Ty) -> bool {
         let (sa, sb) = (self.shallow(a), self.shallow(b));
         if sa == sb {
+            self.link(a, b);
             return true;
         }
         let (ka, kb) = (self.terms[sa.0 as usize].clone(), self.terms[sb.0 as usize].clone());
@@ -470,7 +509,11 @@ impl Types {
             made.insert(v, new);
             return new;
         }
-        self.map_parts(t, &mut |s, t| s.renew_in(t, k, lit, made))
+        let new = self.map_parts(t, &mut |s, t| s.renew_in(t, k, lit, made));
+        // With variables of its own it can still get another type.
+        let v = self.fresh();
+        self.unify(v, new);
+        v
     }
 
     pub fn literal_type(&mut self, origins: Vec<Origin>) -> Ty {

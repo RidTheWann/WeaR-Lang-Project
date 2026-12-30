@@ -275,7 +275,7 @@ impl<'a> Checker<'a> {
                 let fields: Vec<TExpr> = (0..n)
                     .map(|i| {
                         let f = TExpr::new(TK::TupleField(tuple.clone().boxed(), i as u32), ts[i], span);
-                        self.coerce(f, t, &Why::Element)
+                        self.coerce(f, t, &Why::Part)
                     })
                     .collect();
                 if n > 16 {
@@ -459,7 +459,7 @@ impl<'a> Checker<'a> {
                 Root::Var(v) => &self.cxr().vars[v.ix()].name,
                 Root::Glob(g) => &self.d.globals[g.ix()].name,
             };
-            !w.names.contains_key(name) && (p.fields.is_empty() || !w.fields)
+            !w.names.contains_key(name) && (p.is_own() || !w.fields)
         });
         self.flow().narrow = narrow;
         if w.fields {
@@ -666,7 +666,7 @@ impl<'a> Checker<'a> {
     fn comp_elem(&mut self, e: &'a Expr, t: Ty, known: bool) -> TExpr {
         let x = self.value(e, known.then_some(t));
         if known {
-            return self.coerce(x, t, &Why::Element);
+            return self.coerce(x, t, &Why::Part);
         }
         if self.t.has_error(x.ty) {
             self.t.unify(t, ERROR);

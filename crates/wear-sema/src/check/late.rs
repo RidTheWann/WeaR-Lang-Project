@@ -145,7 +145,7 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn learned(&mut self, t: Ty) -> Option<Learned> {
+    pub(super) fn learned(&mut self, t: Ty) -> Option<Learned> {
         if self.t.open_var(t).is_some() || self.t.has_error(t) {
             return None;
         }
@@ -176,6 +176,16 @@ impl<'a> Checker<'a> {
         true
     }
 
+    /// The code of `ctxs[ctx]` has to be checked again with what is known now.
+    pub(super) fn again_from(&mut self, ctx: usize, span: Span) {
+        self.put_off.push(Open { waits: Waits::Round(ctx), at: (self.trace(), span) });
+        self.t.loose = true;
+    }
+
+    pub(super) fn is_hopeless(&self, span: Span) -> bool {
+        self.hopeless.contains(&(self.trace(), span))
+    }
+
     /// A function value of type `f` is called with `count` arguments. The name of a function that
     /// can take different numbers of arguments (`max` in `reduce(max, xs)`) means this one from now
     /// on. True when the code with the name has to be checked again.
@@ -197,8 +207,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.arities.insert((self.insts[self.ctxs[ctx].inst.ix()].trace, at), count);
-            self.put_off.push(Open { waits: Waits::Round(ctx), at: (self.trace(), span) });
-            self.t.loose = true;
+            self.again_from(ctx, span);
             again = true;
         }
         again
@@ -323,25 +332,26 @@ impl<'a> Checker<'a> {
         Next::Again
     }
 
-    /// Tries `int` for types that nothing named depends on: `total([])`.
-    fn guess(&mut self, s: &Snapshot, r: &mut Rounds) -> bool {
+    /// Unknown types that a variable, a result or a field has, so that the program has to say what
+    /// they are. What depends on an argument of unknown type is up to the caller.
+    pub(super) fn named_vars(&self, first: usize) -> Vec<u32> {
         let mut named: Vec<u32> = vec![];
-        let of = |vars: &[VarInfo<'a>], t: &Types, out: &mut Vec<u32>| {
-            for v in vars {
-                if !matches!(v.kind, VarKind::Temp | VarKind::Param) {
-                    t.free_vars(v.ty, out);
-                }
+        let of = |vars: &[VarInfo<'a>], out: &mut Vec<u32>| {
+            for v in vars.iter().filter(|v| !matches!(v.kind, VarKind::Temp | VarKind::Param)) {
+                self.t.free_vars(v.ty, out);
             }
         };
-        let cx = self.cxr();
-        if !self.is_std_inst(&self.insts[cx.inst.ix()]) {
-            of(&cx.vars, &self.t, &mut named);
+        if let Some(cx) = self.ctxs.get(self.cur).filter(|c| !self.is_std_inst(&self.insts[c.inst.ix()])) {
+            of(&cx.vars, &mut named);
         }
-        for i in self.insts[s.insts..].iter().filter(|i| !self.is_std_inst(i)) {
-            self.t.free_vars(i.ret, &mut named);
+        for i in self.insts[first..].iter().filter(|i| !self.is_std_inst(i)) {
+            let (mut inside, mut given) = (vec![], vec![]);
+            self.t.free_vars(i.ret, &mut inside);
             if let Some(b) = &i.body {
-                of(&b.vars, &self.t, &mut named);
+                of(&b.vars, &mut inside);
             }
+            i.params.iter().for_each(|p| self.t.free_vars(*p, &mut given));
+            named.extend(inside.into_iter().filter(|v| !given.contains(v)));
         }
         for g in &self.globals {
             self.t.free_vars(g.ty, &mut named);
@@ -349,6 +359,12 @@ impl<'a> Checker<'a> {
         for f in self.noms.iter().flatten().flat_map(|n| &n.fields) {
             self.t.free_vars(f.1, &mut named);
         }
+        named
+    }
+
+    /// Tries `int` for types that nothing named depends on: `total([])`.
+    fn guess(&mut self, s: &Snapshot, r: &mut Rounds) -> bool {
+        let named = self.named_vars(s.insts);
         let mut sites = vec![];
         for o in &self.put_off[s.put_off..] {
             let v = o.var().filter(|v| self.t.vars[*v as usize].bound.is_none() && !named.contains(v));

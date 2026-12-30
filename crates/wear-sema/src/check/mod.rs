@@ -6,6 +6,7 @@
 //! already used, everything the function body has caused is undone and the body is checked again
 //! with that literal marked (`Promos`); the set of marks only grows, so this ends.
 
+mod advice;
 mod calls;
 mod classes;
 mod exprs;
@@ -17,6 +18,7 @@ mod ops;
 mod order;
 mod patterns;
 mod stmts;
+mod widen;
 
 pub use infer::{Op, Why};
 
@@ -98,11 +100,33 @@ pub enum Root {
     Glob(GlobId),
 }
 
-/// `x`, `self.head`, `a.b.c`: something whose type can be narrowed.
+/// `x`, `self.head`, `a.b.c`, `board[r][c]`: something whose type can be narrowed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Path {
     pub root: Root,
+    /// Numbers of fields; `ITEM` + n is an element, with the index `Checker::items[n]`, and
+    /// `PART` + n a part of a tuple.
     pub fields: Vec<u32>,
+}
+
+const ITEM: u32 = 1 << 31;
+const PART: u32 = 1 << 30;
+
+impl Path {
+    pub fn has_item(&self) -> bool {
+        self.fields.iter().any(|f| *f >= ITEM)
+    }
+
+    /// Nothing but the variable itself can change it.
+    pub fn is_own(&self) -> bool {
+        self.fields.iter().all(|f| *f & PART != 0 && *f < ITEM)
+    }
+}
+
+/// The index of an element: a literal, a variable, or a sum of these.
+struct Item {
+    text: String,
+    uses: Vec<Root>,
 }
 
 /// What is known at one point of the program.
@@ -187,6 +211,8 @@ pub struct Ctx<'a> {
     /// The next expression is the result of this function, whose return type is not known yet.
     pub result: Option<Name>,
     first_var: usize,
+    /// Places that create types from this one on belong to this check.
+    first_site: usize,
     first_lam: usize,
 }
 
@@ -360,6 +386,14 @@ pub struct Checker<'a> {
     pub uncaught: Option<InstId>,
     /// `__close_files` of the prelude, in programs that open files.
     pub close_files: Option<InstId>,
+    /// Types of places that had to become wider, for the next pass.
+    pub widened: HashMap<late::Site, late::Learned>,
+    /// The types of some global or field were too narrow.
+    pub start_again: bool,
+    pass: u32,
+    items: std::cell::RefCell<Vec<Item>>,
+    /// Every `except` for an error that only the program itself can raise.
+    excepts: Vec<(Span, u8, Ty)>,
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
     /// Variables that never get a value: declared in dead code, or by a call that always raises.
@@ -393,6 +427,15 @@ fn stack_here() -> usize {
 }
 
 impl<'a> Checker<'a> {
+    /// Takes over what an earlier pass has found out about types that were too narrow.
+    pub fn resume(&mut self, mut last: Checker<'a>) {
+        last.t.restart();
+        self.t = last.t;
+        self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
+        self.widened = last.widened;
+        self.pass = last.pass + 1;
+    }
+
     pub fn new(loaded: &'a Loaded, d: Decls<'a>, target: Target, stack_size: usize) -> Self {
         let mut t = Types::new();
         t.decl_names = d.types.iter().map(|x| x.name.clone()).collect();
@@ -427,6 +470,11 @@ impl<'a> Checker<'a> {
             module_insts: vec![],
             uncaught: None,
             close_files: None,
+            excepts: vec![],
+            widened: HashMap::new(),
+            start_again: false,
+            pass: 0,
+            items: Default::default(),
             shadows: vec![],
             valueless: HashSet::new(),
             read_in_fns: HashSet::new(),
@@ -461,6 +509,11 @@ impl<'a> Checker<'a> {
             Some(c) => c.diags.push(d),
             None => self.diags.push(d),
         }
+    }
+
+    /// Number of errors found in this function so far.
+    fn mistakes(&self) -> usize {
+        self.cxr().diags.iter().filter(|d| d.is_error()).count()
     }
 
     pub fn err(&mut self, span: Span, en: impl Into<String>, id: impl Into<String>) {
@@ -619,6 +672,7 @@ impl<'a> Checker<'a> {
                 skipping: false,
                 result: None,
                 first_var: self.t.vars.len(),
+                first_site: snap.sites,
                 first_lam: self.lambdas.len(),
             });
             self.cur = self.ctxs.len() - 1;
@@ -891,8 +945,9 @@ impl<'a> Checker<'a> {
         }
         self.report_open();
         self.drain(true);
+        self.report_excepts();
         self.check_value_cycles();
-        !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
+        !self.start_again && !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
     }
 
     fn opens_files(&self) -> bool {
@@ -973,6 +1028,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut lits = vec![];
+        let named = if found.is_empty() { vec![] } else { self.named_vars(0) };
         for (inst, span, name, ty) in found {
             if self.valueless.contains(&span) {
                 continue;
@@ -981,6 +1037,15 @@ impl<'a> Checker<'a> {
             self.t.free_vars(ty, &mut vars);
             if vars.iter().all(|v| !self.t.vars[*v as usize].origins.is_empty()) {
                 lits.push(ty);
+                continue;
+            }
+            // `sort([])`: any type will do.
+            vars.retain(|v| self.t.vars[*v as usize].bound.is_none());
+            if vars.iter().all(|v| !named.contains(v)) {
+                for v in vars {
+                    let v = self.t.mk(TyK::Var(v));
+                    self.t.unify(v, INT);
+                }
                 continue;
             }
             let shown = self.show(ty);
@@ -1075,6 +1140,9 @@ impl<'a> Checker<'a> {
                             "test it with `if x is not none` first, or use `x ?? default` or `x!`",
                             "periksa dulu dengan `if x is not none`, atau pakai `x ?? nilai_lain` atau `x!`",
                         );
+                    } else if en.starts_with("`none` has no") {
+                        d.msg.en = format!("`{}` does not work: this value is always none", inst.name);
+                        d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini selalu kosong", inst.name);
                     } else {
                         d.msg.en = format!("`{}` does not work here: {en}", inst.name);
                         d.msg.id = format!("`{}` tidak bisa dipakai di sini: {id}", inst.name);

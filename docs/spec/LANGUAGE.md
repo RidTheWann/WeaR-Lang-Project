@@ -103,9 +103,11 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`.
 
 ### 2.1 Inference
 
-* A variable gets the type of its first value. `x = []`, `{}` and `none` start with an open element type
-  that the next uses fix (`x.append(1)`, passing it to a typed parameter, returning it). If nothing fixes it by the
-  end of the function, that is an error that asks for an annotation.
+* A variable gets the type of its first value. `x = []`, `{}` and `none` start with an open type that another use fixes
+  (`x.append(1)`, `d[k] = 1`, passing it to a typed parameter, returning it). That use may come later than others, in another
+  branch, in a function that gets the value, for a field in any method, for a global in any function that is called: in
+  `if w in counts: counts[w] += 1` / `else: counts[w] = 1` both branches see `dict[str, int]`. If nothing fixes the type, that is an
+  error that asks for an annotation.
 * `{}` is an empty dict; `set()` an empty set; when the expected type is a set, `{}` is a set.
 * Function parameters without a type make the function generic: it is compiled once for every
   combination of argument types it is called with, and is checked then. Return types are inferred when
@@ -123,6 +125,11 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`.
   expressions mixing both.
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
   float mix to float. Otherwise mixed element types are an error.
+* A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:
+  objects of different classes give their nearest common base class (`shapes = []` with `append(Circle(1))` and
+  `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either). For a field, an element (`d[k] = v`,
+  `xs.append(v)` on what was `[]` or `{}`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
+  then (`100` prints as `100.0`). A plain variable needs `x: int? = 1` for that. Declared types never change.
 
 ### 2.2 Generics
 
@@ -137,7 +144,7 @@ from the call (`Stack[int]()` is needed only when nothing else tells). Bodies ar
 * `var x = v` (`let`) always creates a new variable that lives until the end of the block; it may shadow, also with
   another type. `const` likewise and cannot be assigned again.
 * The variables of a `for`, a comprehension, an `except ... as` and a `case` pattern live only in that block/expression.
-* Assigning a different type to a variable is an error; suggest `var` to shadow.
+* Assigning a value of another type to a variable is an error, unless its inferred type can grow (2.1); suggest `var` to shadow.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
   creates a local unless the function says `global x`. `x += 1` on an undeclared global is an error with that
   hint. Modifying (`items.append`, `state.hp = 1`) needs no `global`. A lambda in top-level code is part of that code:
@@ -175,15 +182,30 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Literals `[1, 2]`, `{"a": 1}`, `{1, 2}`, `(1, "a")`, `(1,)`; comprehensions with several `for`/`if` clauses.
 * Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Parameter types come from the
   context; without context the lambda is an error unless annotated: `(x: int) => x + 1`.
+  The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
+  `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
+  default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
 * Calls: positional then `name=value` arguments; defaults are evaluated at each call. No `*args`.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
-* Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`).
+* Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`);
+  their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).
+* A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
+  method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 
-### 4.1 Narrowing
+### 4.1 Evaluation order
+
+Left to right, as in Python: operands, arguments, elements. In `place = value` the value comes first, then the parts of the place from
+left to right, then the assignment; with several targets the values come first, too. `place += value` reads the old value before
+it evaluates `value`. `print` makes the texts after all arguments have been evaluated (`print(xs, xs.pop())` shows the shorter list), an
+f-string and `+` one after the other.
+
+### 4.2 Narrowing
 
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
 opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned; field paths
 also lose it at any call. `obj is Dog` narrows a local to `Dog` the same way.
+An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it, any
+element or anything through a call may have changed; reading it still tests for none at run time. A part of a tuple (`p[1]`) is narrowed like the variable.
 
 ## 5. Statements
 
@@ -270,6 +292,8 @@ enum Shape:
 * An error that nobody catches prints `error: ValueError: text` to stderr and exits with status 1.
 * **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
   assert, integer overflow in debug builds. They print `panic: text` and `  at file.wr:12`, exit with status 101 and cannot be caught.
+  An `except KeyError`, `IndexError` or `ZeroDivisionError` that waits for a panic, because no code raises the error, gets a warning; use
+  `k in d`, `d.get(k)` or a test of the length or the divisor.
 
 ## 8. Modules
 
@@ -279,6 +303,7 @@ enum Shape:
 * `import name` looks for `name.wr` next to the importing file, `name/mod.wr`, then the standard library.
 * Top-level statements of a module run once, before the statements after the first import that reaches it. Cyclic imports are
   an error that shows the cycle. Names starting with `_` are not imported by `*`.
+* `__name__` is `"__main__"` in the main file and the name of the module elsewhere: `if __name__ == "__main__": main()`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
   function with a generated header.
 
@@ -301,7 +326,7 @@ implementation for is a compile error at the call.
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input),
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
-(2+ arguments or a list; `key=`), `sum`, `round(x) -> int` (ties to even), `round(x, n) -> float`, `floor`/`ceil -> int`, `pow`, `divmod`, `sorted(list, key=, reverse=)`,
+(2+ arguments or a list; `key=`), `sum`, `round(x) -> int` (ties to even), `round(x, n) -> float`, `floor`/`ceil -> int`, `pow`, `divmod`, `sorted(list, key=, reverse=)` (a key may be an optional: none comes first),
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip` (outside `for`: lists), `map(f, xs)`, `filter(f, xs)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 

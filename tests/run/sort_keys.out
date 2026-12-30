@@ -1,0 +1,12 @@
+['fig', 'date', 'apple', 'banana', 'cherry'] ['banana', 'cherry', 'apple', 'date', 'fig']
+['fig', 'date', 'apple', 'banana', 'cherry'] ['banana', 'cherry', 'apple', 'date', 'fig']
+['banana', 'apple', 'date', 'fig', 'cherry'] banana fig
+['Apple', 'Banana', 'Cherry', 'Date', 'Fig']
+['ann', 'cid', 'bob'] bob
+['bob', 'cid']
+[('z', 3, 1.5), ('x', 3, 2.5), ('y', 1, 9.0)]
+[('z', 3, 1.5), ('y', 1, 9.0), ('x', 3, 2.5)]
+[Bob(25), Ann(30), Cid(30)] [Ann(30), Cid(30), Bob(25)]
+Ann(30) Bob(25) 28.333333333333332
+{30: ['Ann', 'Cid'], 25: ['Bob']} [(25, ['Bob']), (30, ['Ann', 'Cid'])]
+[Ann(30), Cid(30), Bob(25)]

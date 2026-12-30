@@ -654,6 +654,13 @@ impl<'a> Checker<'a> {
     /// After an assignment: what was known about the place is void, but the type of the new value
     /// tells whether it is none.
     fn renarrow(&mut self, place: &TExpr, from: Ty) {
+        if matches!(place.kind, TK::Index(..) | TK::DictIndex(..)) {
+            // Another index may mean the same element.
+            self.forget_items(None);
+            if !matches!(self.t.get(place.ty), TyK::Optional(_)) {
+                return;
+            }
+        }
         let Some(p) = self.path_of(place) else { return };
         if let Some(last) = p.fields.last() {
             // The same field may be reachable under another name.
@@ -974,6 +981,10 @@ impl<'a> Checker<'a> {
                         self.value(value, want)
                     }
                 };
+                if let TK::Var(_) | TK::Global(_) = place.kind {
+                    let root = self.path_of(&place).map(|p| p.root);
+                    self.forget_items(root);
+                }
                 let ty = self.concrete(read.ty);
                 let plain = std::mem::discriminant(&read.kind) == std::mem::discriminant(&place.kind);
                 // The old value in the calculation: the variable itself, or a stand-in that is
@@ -982,6 +993,7 @@ impl<'a> Checker<'a> {
                 let old = if local { read } else { TExpr::new(TK::Var(self.new_var("old", ty, span, VarKind::Temp)), ty, target.span) };
                 let TK::Var(old_var) = old.kind else { return vec![] };
                 let is_old = |e: &TExpr| matches!(e.kind, TK::Var(v) if v == old_var);
+                let direct = plain && (local || self.acts(&y) == super::order::Acts::No);
                 let r = self.binary(op, old, y, span);
                 let same = self.t.zonk(r.ty) == self.t.zonk(place.ty);
                 let r = match r.kind {
@@ -992,7 +1004,7 @@ impl<'a> Checker<'a> {
                     }
                     // `g **= 2` reads the old value twice.
                     TK::Binary(m, a, b)
-                        if plain
+                        if direct
                             && same
                             && is_old(&a)
                             && !m.is_comparison()
@@ -1005,6 +1017,7 @@ impl<'a> Checker<'a> {
                 if matches!(r.kind, TK::Error) {
                     return vec![];
                 }
+                let path = self.path_of(&place);
                 let place = self.fix_place(place, &mut out);
                 if !local {
                     let ty = self.concrete(place.ty);
@@ -1013,7 +1026,12 @@ impl<'a> Checker<'a> {
                     let now = if plain { now } else { self.narrow_to(now, old_ty) };
                     out.push(st(TS::Let(old_var, Some(now)), span));
                 }
+                let fixed = self.path_of(&place);
                 out.extend(self.store(Dest::Place { place, name, init }, r, span));
+                let known = fixed.and_then(|p| self.cxr().flow.narrow.iter().find(|n| n.0 == p).map(|n| n.1));
+                if let (Some(p), Some(ty)) = (path, known) {
+                    self.set_narrow(p, ty);
+                }
                 out
             }
         }
@@ -1188,6 +1206,7 @@ impl<'a> Checker<'a> {
         }
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
+            Err(x) if self.widen(x.ty, ret.ty, &Why::Return(name.clone()), x.span) => vec![],
             Err(x) => {
                 match ret.first.filter(|_| ret.inferred) {
                     Some(first) => {
@@ -1361,6 +1380,9 @@ impl<'a> Checker<'a> {
             let end = std::mem::take(self.flow());
             after = after.join(end);
             if !fresh.is_empty() {
+                if !self.cxr().env.is_std {
+                    self.check_except(&types, &checked, h.span);
+                }
                 parts.push((types, v, b));
             }
         }
@@ -1449,6 +1471,7 @@ impl<'a> Checker<'a> {
             return vec![];
         };
         let o = self.value(obj, None);
+        self.forget_items(None);
         match self.kind(o.ty) {
             TyK::Error => vec![],
             TyK::List(t) => {

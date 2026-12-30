@@ -115,15 +115,20 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
 
 fn analyze(loaded: &modules::Loaded, target: Target, stack: usize) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut floats = std::collections::HashSet::new();
+    let mut last: Option<check::Checker> = None;
     loop {
         let mut diags = vec![];
         let decls = decls::collect(loaded, &mut diags);
         let mut c = check::Checker::new(loaded, decls, target, stack);
         c.global_promos = floats.clone();
+        if let Some(l) = last.take() {
+            c.resume(l);
+        }
         if !c.run() {
             let before = floats.len();
             floats.extend(c.t.restarts.iter().filter(|o| o.owner == ty::Owner::Program).map(|o| o.span));
-            if floats.len() > before {
+            if floats.len() > before || c.start_again {
+                last = Some(c);
                 continue;
             }
         }
