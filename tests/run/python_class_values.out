@@ -1,0 +1,12 @@
+Rex woof
+Rex meow
+Rex yip
+unknown cow
+A woof B meow ['c', 'd']
+x woof
+x meow
+q woof ['w woof', 'w meow']
+puppy K yip
+dog K woof
+cat K meow
+['M yip', 'M woof', 'M meow']

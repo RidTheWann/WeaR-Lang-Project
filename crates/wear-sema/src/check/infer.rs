@@ -194,6 +194,10 @@ impl<'a> Checker<'a> {
                 return g.1;
             }
         }
+        if &**name == "__Class" {
+            let t = self.lower_te(&args[0], m, generics, depth);
+            return self.class_value(t, te.span);
+        }
         let entry = self.d.lookup_path(m, path);
         let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
         if path.len() == 1 && !own {
@@ -306,6 +310,45 @@ impl<'a> Checker<'a> {
         }
         self.diag(d);
         ERROR
+    }
+
+    /// `type[Shape]`: a class that makes a `Shape`, which is a function. Subclasses are made with the
+    /// arguments of the first class that takes some.
+    fn class_value(&mut self, t: Ty, span: Span) -> Ty {
+        let TyK::Nom(d, _) = self.t.get(t) else { return self.open(span, 0) };
+        if !self.is_class(t) {
+            return self.open(span, 0);
+        }
+        let mut todo = vec![d];
+        let mut params = vec![];
+        while let Some(c) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            if let Some((_, fs)) = self.d.find_method(c, "__init__") {
+                let decl = self.d.func(fs[0]);
+                let (def, module): (&'a ast::FuncDef, _) = (decl.def, decl.module);
+                let own = |s: &Self, p: &ast::Param| match &p.ty {
+                    Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. }) => s.d.ty(c).generics.iter().any(|g| *g == path[0].name),
+                    _ => false,
+                };
+                for (i, p) in def.params.iter().skip(1).filter(|p| p.default.is_none() && !p.star).enumerate() {
+                    params.push(match &p.ty {
+                        Some(te) if !own(self, p) => self.lower_type_in(te, module, &[]),
+                        _ => self.open(span, i as u32 + 1),
+                    });
+                }
+            } else {
+                for f in self.d.ty(c).fields.iter().filter(|f| f.default.is_none()).map(|f| f.ty).collect::<Vec<_>>() {
+                    params.push(match f {
+                        Some(te) if self.d.ty(c).generics.is_empty() => self.lower_type_in(te, self.d.ty(c).module, &[]),
+                        _ => self.open(span, params.len() as u32 + 1),
+                    });
+                }
+            }
+            if !params.is_empty() {
+                break;
+            }
+            todo.extend(&self.d.ty(c).children);
+        }
+        self.t.func(params, t)
     }
 
     fn type_args(&mut self, te: &TypeExpr, name: &str, mut ts: Vec<Ty>, n: usize) -> Option<Vec<Ty>> {
@@ -653,6 +696,15 @@ impl<'a> Checker<'a> {
                 Some(false) => Ok(e),
                 None => Err(e),
             },
+            // A function that returns a `Dog` is one that returns an `Animal`.
+            (TyK::Func(a, r), TyK::Func(b, q)) if a.len() == b.len() && self.is_class(*r) && self.is_class(*q) => {
+                let (a, b, r, q) = (a.clone(), b.clone(), *r, *q);
+                let up = self.upcast_path(r, q);
+                if up.is_none() || !a.iter().zip(b.iter()).all(|(x, y)| self.t.unify(*x, *y)) {
+                    return Err(e);
+                }
+                Ok(if up == Some(true) { TExpr::new(TK::Upcast(e.boxed()), to, span) } else { e })
+            }
             (TyK::Tuple(a), TyK::Tuple(b)) if a.len() == b.len() => {
                 let (a, b) = (a.clone(), b.clone());
                 if let TK::TupleLit(items) = e.kind {
@@ -802,6 +854,14 @@ impl<'a> Checker<'a> {
                     at = self.base_type(c);
                 }
                 None
+            }
+            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_class(*r) && self.is_class(*q) => {
+                let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);
+                if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
+                    return None;
+                }
+                let r = self.join_types(r, q)?;
+                Some(self.t.func(x.to_vec(), r))
             }
             (TyK::Tuple(x), TyK::Tuple(y)) if x.len() == y.len() => {
                 let (x, y) = (x.clone(), y.clone());

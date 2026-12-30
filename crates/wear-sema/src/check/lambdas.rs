@@ -86,6 +86,9 @@ impl<'a> Checker<'a> {
                 None if scan::returns_value(&d.body) => self.open(span, u32::MAX),
                 None => UNIT,
             },
+            (LamSrc::Name(e), h) if self.other_class(e, h.as_ref().map(|h| h.1)).is_some() => {
+                self.other_class(e, h.as_ref().map(|h| h.1)).unwrap_or(ERROR)
+            }
             (_, Some((_, r))) => *r,
             _ => self.open(span, u32::MAX),
         };
@@ -111,6 +114,21 @@ impl<'a> Checker<'a> {
         self.check_ready(id);
         let ty = r.ty;
         if fixed.is_empty() { r } else { TExpr::new(TK::Block(fixed, r.boxed()), ty, span) }
+    }
+
+    /// `e` names a class without type parameters: the type of its objects, unless they can be
+    /// returned as `want`.
+    fn other_class(&mut self, e: &ast::Expr, want: Option<Ty>) -> Option<Ty> {
+        let d = self.static_entry(e)?.ty?;
+        let decl = self.d.ty(d);
+        if decl.kind != crate::decls::TypeKind::Class || !decl.generics.is_empty() {
+            return None;
+        }
+        let class = self.t.mk(TyK::Nom(d, Rc::from([])));
+        match want {
+            Some(w) if self.t.open_var(w).is_none() && (!self.is_class(w) || self.upcast_path(class, w).is_some()) => None,
+            _ => Some(class),
+        }
     }
 
     /// Checks the closure now if its parameter types are known, else later.

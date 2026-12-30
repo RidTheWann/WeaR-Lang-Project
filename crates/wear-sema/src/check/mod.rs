@@ -440,6 +440,8 @@ pub struct Checker<'a> {
     pub module_insts: Vec<InstId>,
     /// `__uncaught` of the prelude.
     pub uncaught: Option<InstId>,
+    /// `__raise_key`, `__raise_index`, `__raise_zero` and `__raise_assert`, in the order of [`Stop`].
+    pub raisers: Vec<InstId>,
     /// `__close_files` of the prelude, in programs that open files.
     pub close_files: Option<InstId>,
     /// Types of places that had to become wider, for the next pass.
@@ -451,7 +453,6 @@ pub struct Checker<'a> {
     /// See `scan::changed_fields`.
     changed_fields: Rc<HashSet<Name>>,
     /// Every `except` for an error that only the program itself can raise.
-    excepts: Vec<(Span, u8, Ty)>,
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
     /// Variables that never get a value: declared in dead code, or by a call that always raises.
@@ -531,8 +532,8 @@ impl<'a> Checker<'a> {
             stack_limit: stack_size / 4 * 3,
             module_insts: vec![],
             uncaught: None,
+            raisers: vec![],
             close_files: None,
-            excepts: vec![],
             widened: HashMap::new(),
             start_again: false,
             pass: 0,
@@ -1098,6 +1099,12 @@ impl<'a> Checker<'a> {
             let error = self.error_type();
             self.uncaught = Some(self.instantiate(f, None, vec![], vec![error], Span::default()));
         }
+        for name in ["__raise_key", "__raise_index", "__raise_zero", "__raise_assert"] {
+            if let Some(f) = self.prelude_fn(name) {
+                let i = self.instantiate(f, None, vec![], vec![STR], Span::default());
+                self.raisers.push(i);
+            }
+        }
         self.drain(false);
         self.check_unused();
         self.drain(false);
@@ -1108,7 +1115,6 @@ impl<'a> Checker<'a> {
         }
         self.report_open();
         self.drain(true);
-        self.report_excepts();
         self.check_value_cycles();
         !self.start_again && !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
     }

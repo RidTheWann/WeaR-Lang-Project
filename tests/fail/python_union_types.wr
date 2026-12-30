@@ -1,3 +1,5 @@
-def f(x: int | str): return x         # error: union types do not exist
-def g(x: int | none | str): return x  # error: union types do not exist
-def h(x: "list[Foo"): return x        # error: this `[` is never closed
+class A:
+    x: int | str                      # error: unknown type `Union`
+def f() -> list[int | none]: return []
+def g(x: int | none | str): return x  # takes every type
+print(g(1), g("a"))

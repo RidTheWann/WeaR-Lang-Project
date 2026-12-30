@@ -1,0 +1,38 @@
+# Classes in lists and dicts, as programs keep them to choose one by its name.
+from typing import Dict, Type
+class Animal:
+    def __init__(self, name: str): self.name = name
+    def speak(self) -> str: return "..."
+class Dog(Animal):
+    def speak(self) -> str: return self.name + " woof"
+class Cat(Animal):
+    def speak(self) -> str: return self.name + " meow"
+class Puppy(Dog):
+    def speak(self) -> str: return self.name + " yip"
+
+def make(kind, name):
+    kinds = {"dog": Dog, "cat": Cat, "puppy": Puppy}
+    if kind not in kinds: raise ValueError(f"unknown {kind}")
+    return kinds[kind](name)
+for k in ("dog", "cat", "puppy", "cow"):
+    try: print(make(k, "Rex").speak())
+    except ValueError as e: print(e)
+
+class Factory:
+    types: Dict[str, Type[Animal]] = {}
+    @classmethod
+    def register(cls, key: str, t: Type[Animal]) -> None: cls.types[key] = t
+    @classmethod
+    def create(cls, key: str, name: str) -> Animal: return cls.types[key](name)
+Factory.register("d", Dog)
+Factory.register("c", Cat)
+print(Factory.create("d", "A").speak(), Factory.create("c", "B").speak(), sorted(Factory.types))
+for cls in [Dog, Cat]: print(cls("x").speak())
+pick = Dog if len("ab") == 2 else Cat
+print(pick("q").speak(), [t("w").speak() for t in (Dog, Cat)])
+
+known: dict[str, type[Animal]] = {"puppy": Puppy, "dog": Dog}
+known["cat"] = Cat
+for key, kind in known.items(): print(key, kind("K").speak())
+pets: list[Animal] = [kind("M") for kind in known.values()]
+print([p.speak() for p in pets])

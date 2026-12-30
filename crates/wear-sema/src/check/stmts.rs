@@ -1127,8 +1127,9 @@ impl<'a> Checker<'a> {
             // `small += 1`: the type of the literal is still open.
             return Err(y);
         }
+        let more = matches!((&of, op), (TyK::List(_), Add)) && (matches!(self.kind(y.ty), TyK::Tuple(_)) || self.collects(y.ty, false));
         let method = match (of, op, self.kind(y.ty)) {
-            (TyK::List(_), Add, TyK::List(_)) => "extend",
+            (TyK::List(_), Add, k) if more || matches!(k, TyK::List(_)) => "extend",
             (TyK::Dict(..), BitOr, TyK::Dict(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
             (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",
             (TyK::Set(_), Sub, TyK::Set(_)) => "difference_update",
@@ -1772,9 +1773,6 @@ impl<'a> Checker<'a> {
             let end = std::mem::take(self.flow());
             after = after.join(end);
             if !fresh.is_empty() {
-                if !self.cxr().env.is_std {
-                    self.check_except(&types, &checked, h.span);
-                }
                 parts.push((types, v, b));
             }
         }
@@ -1923,8 +1921,7 @@ impl<'a> Checker<'a> {
                 self.need(Op::Repr, kt, span);
                 let gone = builtin(Builtin::DictRemove, vec![o, key.clone()], BOOL, span);
                 let text = TExpr::new(TK::Repr(TExpr { ty: kt, ..key }.boxed()), STR, span);
-                let msg = TExpr::new(TK::Concat(vec![str_lit("key not found: ", span), text]), STR, span);
-                let panic = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+                let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Key, text.boxed()), NEVER, span)), span);
                 out.push(st(TS::If(not(gone), vec![panic], vec![]), span));
                 out
             }
@@ -1951,18 +1948,12 @@ impl<'a> Checker<'a> {
         let text = match msg {
             Some(m) => {
                 let x = self.value(m, None);
-                let x = self.to_str(x);
-                let mut parts = vec![str_lit("assertion failed: ", span)];
-                match x.kind {
-                    TK::Concat(ps) => parts.extend(ps),
-                    _ => parts.push(x),
-                }
-                TExpr::new(TK::Concat(parts), STR, span)
+                self.to_str(x)
             }
-            None => str_lit("assertion failed", span),
+            None => str_lit("", span),
         };
         self.cx().flow = c.yes;
-        let panic = st(TS::Expr(builtin(Builtin::Panic, vec![text], NEVER, span)), span);
+        let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text.boxed()), NEVER, span)), span);
         vec![st(TS::If(not(c.expr), vec![panic], vec![]), span)]
     }
 

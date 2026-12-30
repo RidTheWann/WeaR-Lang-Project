@@ -1,6 +1,7 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
 use super::calls::{is_pure, Av, CallArg};
+use super::ops::is_view;
 use super::spread::has_star;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind, UnOp};
@@ -257,6 +258,11 @@ impl<'a> Checker<'a> {
                 }
                 if let (ast::BinOp::Mod, ExprKind::Str(s)) = (op, &a.kind) {
                     return self.percent(s, b, a.span, span);
+                }
+                if matches!(op, BitAnd | BitOr | BitXor | ast::BinOp::Sub) && (is_view(a) || is_view(b)) {
+                    let (x, y) = (self.value(a, None), self.value(b, None));
+                    let (x, y) = self.views(a, x, b, y, None);
+                    return self.binary(*op, x, y, span);
                 }
                 let x = self.value(a, hint);
                 if *op == ast::BinOp::Mod && self.t.get(x.ty) == TyK::Str {
@@ -1458,6 +1464,7 @@ impl<'a> Checker<'a> {
             }
             TyK::Dict(k, v) => {
                 let i = self.expr_to(index, k, &Why::Index);
+                self.need(Op::Repr, k, span);
                 TExpr::new(TK::DictIndex(o.boxed(), i.boxed()), v, span)
             }
             TyK::Str => {

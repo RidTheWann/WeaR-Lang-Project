@@ -1740,7 +1740,7 @@ impl<'a> Checker<'a> {
             }
             Bi::Args => (&[], format!("{name}() -> list[str]")),
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
-            Bi::Panic => (&[("message", false)], format!("{name}(message: str)")),
+            Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
             Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict => (&[], String::new()),
         };
@@ -1791,6 +1791,10 @@ impl<'a> Checker<'a> {
                 let x = self.require_value(x);
                 let x = self.to_str(x);
                 builtin(Builtin::Panic, vec![x], NEVER, span)
+            }
+            Bi::Stop(kind) => {
+                let x = arg.map_or(TExpr::error(span), |a| self.av(&a, Some(STR)));
+                TExpr::new(TK::Stop(kind, x.boxed()), NEVER, span)
             }
             _ => {
                 let hint = match b {

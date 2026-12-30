@@ -220,6 +220,7 @@ impl<'a> Checker<'a> {
         let mut parts = parts.into_iter().peekable();
         let mut head = vec![];
         while let Some(Part::One(x)) = parts.next_if(|p| matches!(p, Part::One(_))) {
+            let x = self.as_set(x, t);
             head.push(self.coerce(x, t, &Why::Element));
         }
         if parts.peek().is_none() {
@@ -239,6 +240,7 @@ impl<'a> Checker<'a> {
             let push = |x: TExpr| st(TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), x], UNIT, span)), span);
             match p {
                 Part::One(x) => {
+                    let x = self.as_set(x, t);
                     let x = self.coerce(x, t, &Why::Element);
                     ss.push(push(x));
                 }
@@ -253,6 +255,11 @@ impl<'a> Checker<'a> {
             }
         }
         TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    /// `s.union(xs, ys)`: where sets are expected, everything that can be iterated will do.
+    fn as_set(&mut self, x: TExpr, t: Ty) -> TExpr {
+        if matches!(self.t.get(t), TyK::Set(_)) { self.collected(x, t) } else { x }
     }
 
     fn same_elements(&mut self, container: Ty, t: Ty) -> bool {

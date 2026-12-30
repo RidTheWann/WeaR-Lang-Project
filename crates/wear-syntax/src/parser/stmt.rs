@@ -1510,7 +1510,7 @@ pub(super) fn special_dict(ty: &mut TypeExpr, value: Option<&Expr>) {
         _ => return,
     };
     let TypeExprKind::Name { path: old, args } = &mut ty.kind else { return };
-    if args.len() != 2 || !matches!(&*old[old.len() - 1].name, "dict" | "Dict" | "Mapping" | "MutableMapping") {
+    if args.len() != 2 || !matches!(&*old[old.len() - 1].name, "dict" | "kamus" | "Dict" | "Mapping" | "MutableMapping") {
         return;
     }
     match &*last {

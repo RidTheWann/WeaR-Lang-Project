@@ -1,6 +1,7 @@
 //! Declaration tables: every function, type, alias, extern and global of the program, and the
 //! scope of each module.
 
+use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
 use crate::modules::{Loaded, ModId, PRELUDE};
 use crate::scan::{self, Name};
@@ -40,6 +41,8 @@ pub enum Bi {
     Exit,
     Panic,
     IsInstance,
+    /// Library: stops the program or raises the error.
+    Stop(Stop),
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
@@ -70,6 +73,8 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("exit", Bi::Exit),
     ("panic", Bi::Panic),
     ("isinstance", Bi::IsInstance),
+    ("__stop_key", Bi::Stop(Stop::Key)),
+    ("__stop_index", Bi::Stop(Stop::Index)),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
 ];

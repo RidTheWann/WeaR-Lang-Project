@@ -8,17 +8,18 @@ mod finish;
 mod gen_use;
 mod enums;
 mod generators;
-mod iterables;
 mod implied;
 mod inline;
 mod lower;
 mod modules;
+mod raising;
 mod scan;
 mod sites;
 #[cfg(test)]
 mod tests;
 mod tir;
 mod ty;
+mod typing;
 mod uses;
 mod walk;
 

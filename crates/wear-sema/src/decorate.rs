@@ -86,6 +86,36 @@ pub const PYTHON_NAMES: &[&str] = &[
     "ABCMeta",
     "abstractmethod",
     "Any",
+    "AnyStr",
+    "AbstractSet",
+    "Collection",
+    "Container",
+    "Hashable",
+    "LiteralString",
+    "Literal",
+    "Mapping",
+    "MutableMapping",
+    "MutableSequence",
+    "MutableSet",
+    "Never",
+    "NewType",
+    "NoReturn",
+    "overload",
+    "cast",
+    "Reversible",
+    "Self",
+    "Sequence",
+    "Sized",
+    "SupportsAbs",
+    "SupportsFloat",
+    "SupportsIndex",
+    "SupportsInt",
+    "SupportsRound",
+    "Text",
+    "Type",
+    "TypeAlias",
+    "TYPE_CHECKING",
+    "Annotated",
     "asdict",
     "replace",
     "cache",
@@ -520,7 +550,7 @@ fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
 }
 
 /// Calls `f` for the blocks of a statement, not those of functions and classes.
-fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
+pub fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
     match &mut s.kind {
         StmtKind::If { branches, orelse } => {
             branches.iter_mut().for_each(|b| f(&mut b.1));
@@ -540,51 +570,37 @@ fn blocks_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Block)) {
     }
 }
 
-/// `x: Any` and `-> Callable` say nothing: like no annotation.
-pub fn drop_open(block: &mut Block) {
-    let own = |s: &Stmt| match &s.kind {
-        StmtKind::Class(c) => c.name.name.clone(),
-        StmtKind::Enum(e) => e.name.name.clone(),
-        StmtKind::TypeAlias { name, .. } => name.name.clone(),
-        _ => "".into(),
-    };
-    if !block.iter().any(|s| matches!(&*own(s), "Any" | "Callable")) {
-        drop_in(block);
-    }
-}
-
-fn drop_in(block: &mut Block) {
-    fn drop(ty: &mut Option<TypeExpr>) {
-        ty.take_if(|t| open_type(t));
-        // `*args: Any`, `list[Any]`, `dict[str, Any]`: the contents are found out as well.
-        if let Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) = ty {
-            let known = matches!(&*path[path.len() - 1].name, "list" | "dict" | "set" | "List" | "Dict" | "Set");
-            if known && args.iter().any(open_type) {
-                args.clear();
+/// A class with `__gt__`, `__le__` or `__ge__` but without `__lt__` can be sorted too.
+pub fn order(block: &mut Block) {
+    for s in block {
+        if let StmtKind::Class(c) = &mut s.kind {
+            let find = |n: &str| c.methods.iter().find(|m| &*m.name.name == n && m.params.len() == 2).cloned();
+            if find("__lt__").is_none() {
+                let used = [("__gt__", CmpOp::Gt), ("__le__", CmpOp::Le), ("__ge__", CmpOp::Ge)].into_iter().find_map(|(n, op)| Some((find(n)?, op)));
+                if let Some((m, op)) = used {
+                    let at = m.name.span;
+                    let of = |i: usize| name(&m.params[i].name.name, at);
+                    let test = |a: Expr, op: CmpOp, b: Expr| Expr { kind: ExprKind::Compare(Box::new(a), vec![(op, b)]), span: at };
+                    let not = |e: Expr| Expr { kind: ExprKind::Not(Box::new(e)), span: at };
+                    let less = match op {
+                        CmpOp::Gt => test(of(1), op, of(0)),
+                        CmpOp::Le => not(test(of(1), op, of(0))),
+                        _ => not(test(of(0), op, of(1))),
+                    };
+                    let mut lt = method("__lt__", m.params.clone(), Some("bool"), vec![stmt(StmtKind::Return(Some(less)), at)], at);
+                    if m.params[1].ty.is_none() {
+                        Rc::make_mut(&mut lt).params[1].ty = Some(named_type(&c.name.name, at)).filter(|_| c.generics.is_empty());
+                    }
+                    Rc::make_mut(c).methods.push(lt);
+                }
             }
         }
-    }
-    fn func(f: &mut Rc<FuncDef>) {
-        let f = Rc::make_mut(f);
-        f.params.iter_mut().for_each(|p| drop(&mut p.ty));
-        drop(&mut f.ret);
-        drop_in(&mut f.body);
-    }
-    for s in block {
-        match &mut s.kind {
-            StmtKind::Func(f) => func(f),
-            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(func),
-            StmtKind::Enum(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
-            StmtKind::Extend(e) => Rc::make_mut(e).methods.iter_mut().for_each(func),
-            StmtKind::Decl { ty, value: Some(_), .. } => drop(ty),
-            _ => {}
-        }
-        blocks_mut(s, &mut drop_in);
+        blocks_mut(s, &mut order);
     }
 }
 
 /// Rewrites every expression of a block, outer ones first, functions inside it included.
-fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+pub fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     for s in block {
         if let StmtKind::Func(d) = &mut s.kind {
             rewrite(&mut Rc::make_mut(d).body, f);
