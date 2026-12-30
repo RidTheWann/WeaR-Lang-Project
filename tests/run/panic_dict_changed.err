@@ -1,2 +1,2 @@
 panic: dict changed size during iteration
-  at tests/run/panic_dict_changed.wr:17
+panic_dict_changed.wr:17
