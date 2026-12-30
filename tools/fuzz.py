@@ -7,6 +7,9 @@ Every generated program is valid WeaR and, after a few textual replacements, val
 same meaning. All targets must print what Python prints. Failing programs are reduced by dropping
 statements and saved.
 
+Programs with an odd seed go to WeaR without type annotations, where Python programs have none either:
+the types of variables, parameters and results have to be inferred.
+
 The generator only produces code with one defined meaning: divisors are never zero, indices are taken
 modulo the length, and integers are kept below 2^31 so that no target overflows.
 """
@@ -227,6 +230,7 @@ class Gen:
                 if n in ctx["fixed"]: return []
                 return [f"{n} = {self.expr(env[n], env)}"]
             if k < 0.60: return self.mutate(env, ctx)
+            if k < 0.63 and not deep: return self.idiom(env)
             if deep: return [self.show(self.expr(r.choice([INT, STR]), env))]
             if k < 0.70:
                 out = [f"if {self.expr(BOOL, env)}:", self.block(env, r.randint(1, 3), ctx)]
@@ -280,8 +284,10 @@ class Gen:
                 if os_:
                     n = r.choice(os_)
                     inner = {**env, n: env[n][1]}
-                    return [f"if {n} is not none:", self.block(inner, 2, {**ctx, "fixed": ctx["fixed"] | {n}})]
-            # closure that shares a variable
+                    known = {"fixed": ctx["fixed"] | {n}, "known": ctx["known"] | {n}}
+                    return [f"if {n} is not none:", self.block(inner, 2, {**ctx, **known})]
+            # closure that shares a variable; it may run when a variable that is not none now has changed
+            env = {n: t for n, t in env.items() if n not in ctx["known"]}
             ns = [n for n, t in env.items() if t == INT and n not in ctx["fixed"]]
             if ns:
                 n, f, p = r.choice(ns), self.name("g"), self.name("p")
@@ -290,6 +296,36 @@ class Gen:
             return []
         finally:
             self.depth -= 1
+
+    def idiom(self, env):
+        """Loops that start with `{}`, `[]` or `none`: the type is known only after the first use."""
+        r = self.r
+        n, x, t = self.name("w"), self.name("x"), r.choice([INT, STR])
+        head = f"for {x} in {self.expr(L(t), env)}:"
+        inner = {**env, x: t}
+        k = r.randrange(6)
+        if k == 0:
+            env[n] = D(t, INT)
+            return [f"{n} = {{}}", head, [f"if {x} in {n}:", [f"{n}[{x}] += 1"], "else:", [f"{n}[{x}] = 1"]]]
+        if k == 1:
+            u = r.choice([INT, STR, T(INT, STR)])
+            env[n] = D(t, L(u))
+            return [f"{n} = {{}}", head, [f"if {x} not in {n}:", [f"{n}[{x}] = []"], f"{n}[{x}].append({self.expr(u, inner, 1)})"]]
+        if k == 2:
+            out = [f"{n} = none", head, [f"if {n} is none or {x} {r.choice(['<', '>'])} {n}:", [f"{n} = {x}"]], self.show(n)]
+            return out + [f"if {n} is not none:", [self.show(f"{n} + {n}")]]
+        if k == 3:
+            u = r.choice([INT, STR, L(INT)])
+            env[n] = L(u)
+            step = [f"if len({n}) > 0:", [self.show(f"{n}[-1]")], f"{n}.append({self.expr(u, inner, 1)})"]
+            return [f"{n} = []", head, step]
+        if k == 4:
+            env[n] = D(t, INT)
+            return [f"{n} = {{}}", head, [f"{n}[{x}] = {n}.get({x}, {r.randint(0, 3)}) + 1"], self.show(f"sorted({n}, key={n}.get)")]
+        u = r.choice([INT, STR])
+        env[n] = L(T(u, t))
+        flip = r.choice(["", ", reverse=true"])
+        return [f"{n} = []", head, [f"{n}.append(({self.expr(u, inner, 1)}, {x}))"], self.show(f"sorted({n}, key=lambda p: (p[1], p[0]){flip})")]
 
     def mutate(self, env, ctx):
         r = self.r
@@ -331,7 +367,7 @@ class Gen:
             raises = r.random() < 0.3
             names = [self.name("a") for _ in params]
             env = dict(zip(names, params))
-            ctx = {"loop": False, "ret": ret, "fixed": frozenset()}
+            ctx = {"loop": False, "ret": ret, "fixed": frozenset(), "known": frozenset()}
             self.depth = 1
             body = self.block(env, r.randint(1, 5), ctx)
             if raises: body += [f"if {self.expr(BOOL, env, 1)}:", [f"raise {r.choice(['Error', 'Custom'])}({self.expr(STR, env, 1)})"]]
@@ -340,7 +376,7 @@ class Gen:
             prog.append((f"def {name}({sig}) -> {tname(ret)}:", body))
             self.funcs.append((name, params, ret, raises))
         self.depth = 0
-        ctx = {"loop": False, "ret": None, "fixed": frozenset()}
+        ctx = {"loop": False, "ret": None, "fixed": frozenset(), "known": frozenset()}
         env, main = {}, []
         for _ in range(r.randint(5, 16)): main += self.stmt(env, ctx)
         for n, t in env.items(): main.append(self.show(n) if t != C else self.show(f"{n}.v, {n}.items"))
@@ -369,6 +405,7 @@ class P:
     def bump(self, k): self.a = clampi(self.a + k); self.b += "."
 class Node:
     def __init__(self, v, items, next): self.v, self.items, self.next = v, items, next
+    def __repr__(self): return "<Node>"
 '''
 
 def text_of(prog, main):
@@ -376,9 +413,15 @@ def text_of(prog, main):
     for head, body in prog: out += [head] + list(lines(body, 1))
     return out + list(lines(main))
 
-def to_wear(src):
+def without_types(l):
+    """Only `T?` is written down: a variable that starts with a value is never none."""
+    if l.startswith("def "): return l if "?" in l else untyped(l)
+    return re.sub(r"^( *)var (\w+)(: [^?=]*)? = ", r"\1\2 = ", l)
+
+def to_wear(src, infer=False):
     out = []
     for l in src:
+        if infer: l = without_types(l)
         m = re.match(r"( *)CLOSURE (\w+) (\w+) (\w+) (\w+) (.*)", l)
         if m:
             i, f, p, q, n, e = m.groups()
@@ -433,11 +476,11 @@ def run(cmd, cwd=None):
 
 def flags(target): return ["--debug"] if target == "debug" else ["--target", target]
 
-def check(prog, main, targets, d):
+def check(prog, main, targets, d, infer):
     """Returns None if fine, else (target, detail, wear source)."""
     src = text_of(prog, main)
     py = pathlib.Path(d) / "p.py"; wr = pathlib.Path(d) / "p.wr"
-    py.write_text(to_python(src), encoding="utf-8"); wr.write_text(to_wear(src), encoding="utf-8")
+    py.write_text(to_python(src), encoding="utf-8"); wr.write_text(to_wear(src, infer), encoding="utf-8")
     code, want, err = run([sys.executable, str(py)])
     if code != 0: return "skip", err.strip().splitlines()[-1] if err.strip() else "?", None
     for t in targets:
@@ -453,9 +496,9 @@ def first_diff(a, b):
         if x != y: return f"line {i + 1}: python {x!r}, wear {y!r}"
     return "same output"
 
-def reduce(prog, main, target, d, kind):
+def reduce(prog, main, target, d, infer, kind):
     def bad(p, m):
-        r = check(p, m, [target], d)
+        r = check(p, m, [target], d, infer)
         return r is not None and r[0] == target and classify(r[1]) == kind
     def shrink(block, rebuild):
         i = 0
@@ -489,13 +532,14 @@ def classify(detail):
 def one(args):
     seed, targets, keep, do_reduce = args
     prog, main = Gen(seed).program()
+    infer = seed % 2 == 1
     with tempfile.TemporaryDirectory() as d:
-        r = check(prog, main, targets, d)
+        r = check(prog, main, targets, d, infer)
         if r is None or r[0] == "skip": return seed, r, None
         kind = classify(r[1])
         if do_reduce:
-            prog, main = reduce(prog, main, r[0], d, kind)
-            r = check(prog, main, [r[0]], d) or r
+            prog, main = reduce(prog, main, r[0], d, infer, kind)
+            r = check(prog, main, [r[0]], d, infer) or r
         if keep:
             pathlib.Path(keep).mkdir(parents=True, exist_ok=True)
             (pathlib.Path(keep) / f"fuzz_{seed}.wr").write_text(r[2] or "", encoding="utf-8")
@@ -513,7 +557,7 @@ def main():
     ap.add_argument("--selftest", action="store_true", help="only check that the programs are valid Python")
     a = ap.parse_args()
     if a.print:
-        print(to_wear(text_of(*Gen(a.seed).program()))); return
+        print(to_wear(text_of(*Gen(a.seed).program()), a.seed % 2 == 1)); return
     targets = [] if a.selftest else a.targets.split(",")
     seen, failures, skipped = {}, 0, 0
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:

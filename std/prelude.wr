@@ -68,7 +68,8 @@ def hash(x) -> int:
     return x.__hash__()
 
 def abs(x):
-    return x.abs()
+    if __has_method(x, "__abs__"): return x.__abs__()
+    else: return x.abs()
 
 def input(prompt: str = "") -> str:
     if prompt != "":

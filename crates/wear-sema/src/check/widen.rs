@@ -14,7 +14,59 @@ const MAX_PASSES: u32 = 24;
 impl<'a> Checker<'a> {
     /// The type comes from a place without a declared type.
     pub(super) fn is_inferred(&self, t: Ty) -> bool {
-        self.t.root(t).is_some_and(|r| self.sites.iter().any(|s| self.t.mentions(s.1, r)))
+        self.t.root(t).is_some_and(|r| self.first_site(r).is_some())
+    }
+
+    /// The first place whose type has to do with this variable.
+    fn first_site(&self, root: u32) -> Option<usize> {
+        // Of joined variables the oldest one stays, so mostly it is the one that this place made.
+        let i = self.sites.partition_point(|s| s.2.end <= root);
+        if self.sites.get(i).is_some_and(|s| s.2.contains(&root)) {
+            return Some(i);
+        }
+        self.sites.iter().position(|s| self.t.mentions(s.1, root))
+    }
+
+    /// A method and one that overrides it return different types. True when those that do not
+    /// declare their result can return a type that covers both.
+    pub(super) fn widen_results(&mut self, base: InstId, over: InstId) -> bool {
+        let Some(all) = self.join_types(self.insts[base.ix()].ret, self.insts[over.ix()].ret) else { return false };
+        let mut found = vec![];
+        for i in [base, over] {
+            let inst = &self.insts[i.ix()];
+            let (InstKind::Fn(f), ret, trace) = (&inst.kind, inst.ret, inst.trace) else { return false };
+            let def = self.d.func(*f).def;
+            if self.t.zonk(ret) == self.t.zonk(all) || i == over && self.is_class_result(ret) && self.upcast_ret(ret, all) {
+                continue;
+            }
+            // `return none` alone makes the result optional.
+            let ty = match self.t.get(all) {
+                TyK::Optional(t) if crate::scan::returns_none(&def.body) => t,
+                _ => all,
+            };
+            let site = (trace, def.name.span, 0);
+            let Some(k) = self.learned(ty).filter(|_| def.ret.is_none()) else { return false };
+            if self.widened.get(&site).is_some_and(|old| self.t.show(old.known.ty) == self.t.show(k.known.ty)) {
+                return false;
+            }
+            found.push((site, k));
+        }
+        if found.is_empty() || self.pass > MAX_PASSES {
+            return false;
+        }
+        for (site, k) in found {
+            self.widened.insert(site, k.clone());
+            self.hints.insert(site, k);
+        }
+        self.start_again = true;
+        true
+    }
+
+    fn is_class_result(&self, t: Ty) -> bool {
+        match self.t.get(t) {
+            TyK::Optional(t) => self.is_class(t),
+            _ => self.is_class(t),
+        }
     }
 
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
@@ -42,14 +94,14 @@ impl<'a> Checker<'a> {
             }
             None => self.t.shallow(to),
         };
-        let Some(first) = self.sites.iter().position(|s| self.t.mentions(s.1, root)) else { return false };
+        let Some(first) = self.first_site(root) else { return false };
         let Some(new) = self.join_types(old, from) else { return false };
         if self.t.shallow(new) == self.t.shallow(old) || self.is_hopeless(span) || self.pass > MAX_PASSES {
             return false;
         }
         self.t.rebind(root, new);
         for i in first..self.sites.len() {
-            let (site, ty) = self.sites[i];
+            let (site, ty, _) = self.sites[i];
             if self.t.mentions(ty, root) {
                 if let Some(k) = self.learned(ty) {
                     self.widened.insert(site, k.clone());

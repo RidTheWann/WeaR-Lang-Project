@@ -1,0 +1,59 @@
+# Results of methods that override each other, and results that depend on themselves.
+class Shape:
+    def area(self): raise NotImplementedError()
+    def name(self): return none
+class Rect(Shape):
+    def __init__(self, w, h): self.w, self.h = w, h
+    def area(self): return self.w * self.h * 0.5 * 2
+class Circle(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return 3.0 * self.r * self.r
+    def name(self): return "circle"
+for s in [Rect(2, 3), Circle(1)]:
+    print(s.area(), s.name())
+class Plan:
+    def price(self): return 0.25
+class Free(Plan):
+    def price(self): return round(0.4)  / 1
+class Fixed(Plan):
+    def __init__(self, n): self.n = n
+    def price(self): return self.n / 2
+print([p.price() for p in [Plan(), Free(), Fixed(5)]])
+class Maker:
+    def make(self): raise NotImplementedError()
+class MakeRect(Maker):
+    def make(self): return Rect(1, 1)
+class MakeCircle(Maker):
+    def make(self): return Circle(2)
+print([m.make().area() for m in [MakeRect(), MakeCircle()]])
+class Person:
+    def __init__(self, name, pay):
+        self.name = name
+        self.pay = pay
+        self.team = []
+    def total(self): return self.pay + sum(p.total() for p in self.team)
+    def names(self): return [self.name] + [n for p in self.team for n in p.names()]
+    def depth(self): return 1 + max([p.depth() for p in self.team] + [0])
+    def show(self, indent=0):
+        return " " * indent + self.name + "\n" + "".join(p.show(indent + 2) for p in self.team)
+boss, a, b, c = Person("boss", 10), Person("a", 5), Person("b", 6), Person("c", 1)
+boss.team += [a, b]
+b.team.append(c)
+print(boss.total(), boss.names(), boss.depth())
+print(boss.show())
+# Unpacked before the type of the entries is known.
+stock = {}
+def add(item, qty, price):
+    if item in stock:
+        old, _ = stock[item]
+        stock[item] = (old + qty, price)
+    else:
+        stock[item] = (qty, price)
+for item, qty, price in [("pen", 2, 1.5), ("cup", 1, 4.0), ("pen", 3, 1.25)]:
+    add(item, qty, price)
+print(stock)
+print(abs(-3), abs(2.5), abs(-0.5))
+class Money:
+    def __init__(self, n): self.n = n
+    def __abs__(self): return Money(-self.n if self.n < 0 else self.n)
+print(abs(Money(-4)).n, abs(Money(4)).n)

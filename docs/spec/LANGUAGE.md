@@ -271,10 +271,11 @@ enum Shape:
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
   start with 0, false, "", empty, none; others must be assigned in `__init__` before `self` is used for anything else.
 * Methods may be overridden; calls dispatch on the dynamic type. An override must have the same parameter types (unannotated ones
-  take the types of the base method) and a compatible return type. `super().m(...)` calls the base version.
+  take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so
+  `Rect.area` returning an int gives a float when `Circle.area` does. `super().m(...)` calls the base version.
 * `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
-  __iter__ __next__ __call__ __bool__ __neg__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
+  __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` uses `a = a + b`.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
 * Struct parameters are copies; assigning to a struct parameter's field changes the copy. Methods that modify `self` need an assignable receiver.

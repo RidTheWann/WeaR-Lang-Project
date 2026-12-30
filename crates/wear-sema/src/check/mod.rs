@@ -406,7 +406,7 @@ pub struct Checker<'a> {
     /// Uses that are errors: their type never becomes known.
     hopeless: HashSet<(u64, Span)>,
     /// Places that created an unknown type, with the type.
-    sites: Vec<(late::Site, Ty)>,
+    sites: Vec<(late::Site, Ty, std::ops::Range<u32>)>,
     /// Types that earlier rounds have found out for such places. Never undone.
     hints: HashMap<late::Site, late::Learned>,
     /// Number of arguments that function names used as values are called with.
