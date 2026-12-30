@@ -2,7 +2,7 @@
 
 use crate::{decorate, Loader, Options};
 use std::collections::HashMap;
-use wear_syntax::ast::{Import, Module, StmtKind};
+use wear_syntax::ast::{Block, Import, Module, StmtKind};
 use wear_syntax::diag::Diag;
 use wear_syntax::source::{FileId, SourceMap, Span};
 use wear_syntax::{parse_module, ParseOptions};
@@ -17,11 +17,14 @@ const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
     ("_host", include_str!("../../../std/_host.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
+    ("argparse", include_str!("../../../std/argparse.wr")),
     ("base64", include_str!("../../../std/base64.wr")),
     ("binascii", include_str!("../../../std/binascii.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
+    ("calendar", include_str!("../../../std/calendar.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
     ("collections/abc", include_str!("../../../std/collections/abc.wr")),
+    ("configparser", include_str!("../../../std/configparser.wr")),
     ("contextlib", include_str!("../../../std/contextlib.wr")),
     ("csv", include_str!("../../../std/csv.wr")),
     ("dataclasses", include_str!("../../../std/dataclasses.wr")),
@@ -39,12 +42,14 @@ const STD: &[(&str, &str)] = &[
     ("http", include_str!("../../../std/http.wr")),
     ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
+    ("logging", include_str!("../../../std/logging.wr")),
     ("math", include_str!("../../../std/math.wr")),
     ("operator", include_str!("../../../std/operator.wr")),
     ("os", include_str!("../../../std/os.wr")),
     ("os/path", include_str!("../../../std/os/path.wr")),
     ("pathlib", include_str!("../../../std/pathlib.wr")),
     ("platform", include_str!("../../../std/platform.wr")),
+    ("pprint", include_str!("../../../std/pprint.wr")),
     ("random", include_str!("../../../std/random.wr")),
     ("re", include_str!("../../../std/re.wr")),
     ("secrets", include_str!("../../../std/secrets.wr")),
@@ -62,6 +67,7 @@ const STD: &[(&str, &str)] = &[
     ("urllib", include_str!("../../../std/urllib.wr")),
     ("urllib/parse", include_str!("../../../std/urllib/parse.wr")),
     ("uuid", include_str!("../../../std/uuid.wr")),
+    ("unittest", include_str!("../../../std/unittest.wr")),
     ("web", include_str!("../../../std/web.wr")),
     ("zlib", include_str!("../../../std/zlib.wr")),
 ];
@@ -196,11 +202,25 @@ impl ModuleLoader<'_> {
             decorate::class_bodies(&mut ast.body);
         }
         crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
+        let argparse = has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse");
+        if argparse {
+            let main = self.stack.first().unwrap_or(&path);
+            let program = main.rsplit('/').next().unwrap_or(main).to_string();
+            crate::argparse::run(&mut ast, &mut self.out.imports, &program, self.diags);
+        }
+        if has(&["unittest"]) && imports_std(&self.out, &ast.body, "unittest") {
+            let is_main = self.stack.is_empty();
+            let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
+            crate::unittest::pass(&mut ast, &mut self.out.imports, if is_main { "__main__" } else { &name }, self.diags);
+        }
+        if has(&["logging"]) && imports_std(&self.out, &ast.body, "logging") {
+            crate::logging::run(&mut ast, &self.out.imports);
+        }
         if has(&["getattr", "setattr", "hasattr"]) {
             crate::reflect::module(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__"]) {
+        if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {
@@ -332,6 +352,12 @@ pub fn normalize(path: &str) -> String {
     }
     let joined = parts.join("/");
     if absolute { format!("/{joined}") } else { joined }
+}
+
+/// Whether one of the statements imports this module of the library.
+pub fn imports_std(l: &Loaded, b: &Block, name: &str) -> bool {
+    let std = |m: &ModId| l.mods[m.0 as usize].is_std && l.mods[m.0 as usize].name == name;
+    b.iter().filter(|s| matches!(s.kind, StmtKind::Import(_))).filter_map(|s| l.imports.get(&s.span)).any(std)
 }
 
 #[cfg(test)]

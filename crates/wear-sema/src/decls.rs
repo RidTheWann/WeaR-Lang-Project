@@ -3,7 +3,7 @@
 
 use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
-use crate::modules::{Loaded, ModId, PRELUDE};
+use crate::modules::{imports_std, Loaded, ModId, Parsed, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
 use std::collections::{HashMap, HashSet};
@@ -333,7 +333,9 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
     let module = l.mods.iter().position(|m| m.is_std && m.name == "json").map(|m| ModId(m as u32));
     let json = module.and_then(|m| d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
     let sees = |s: &HashMap<Name, Entry>| s.values().any(|e| (e.module.is_some() && e.module == module) || e.ty == json);
-    d.json = d.scopes.iter().map(|s| json.filter(|_| sees(s))).collect();
+    // These are for such values, too.
+    let shows = |m: &Parsed| !m.is_std && ["pprint", "logging", "unittest"].iter().any(|n| imports_std(l, &m.ast.body, n));
+    d.json = d.scopes.iter().zip(&l.mods).map(|(s, m)| json.filter(|_| sees(s) || shows(m))).collect();
     let found = l.implied.get_or_init(|| crate::implied::find(&d, l));
     crate::implied::declare(&mut d, found);
     d

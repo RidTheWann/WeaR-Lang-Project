@@ -1,0 +1,78 @@
+from pprint import pprint, pformat, pp, PrettyPrinter
+import pprint as pretty
+import json
+from dataclasses import dataclass, field
+from collections import Counter
+
+@dataclass
+class Point:
+    x: int
+    y: int
+
+@dataclass
+class Shape:
+    name: str
+    points: list[Point]
+    tags: dict[str, int] = field(default_factory=dict)
+
+pprint([1, 2, 3])
+pprint("short")
+pprint({"b": 1, "a": 2, "c": [1, 2, 3]})
+pprint({"b": 1, "a": 2}, sort_dicts=False)
+pp({"b": 1, "a": 2})
+data = {
+    "name": "WeaR",
+    "description": "a language whose programs look like Python and that become native code, JavaScript or wasm",
+    "targets": ["native", "js", "wasm"],
+    "numbers": list(range(40)),
+    "nested": {"deep": {"deeper": {"deepest": [1.5, True, None, "x" * 30]}, "other": "y" * 50}, "empty": {}, "none": None},
+}
+pprint(data)
+print(pformat(data, width=40))
+print(pformat(data, width=60, compact=True))
+print(pformat(data, indent=4))
+print(pformat(data, depth=2))
+pprint([(i, chr(97 + i) * i, i * 0.5) for i in range(8)])
+pprint([("only one element in this tuple, which is long enough to be alone on a line....",)])
+pprint({(2, "b"): 1, (1, "z"): 2, (1, "a"): 3})
+pprint([[1, 2, 3], [4, 5, 6], [7, 8, 9]], width=12)
+pprint({10: "ten" * 10, 9: "nine" * 10, 2: "two" * 10})
+s = Shape("triangle", [Point(0, 0), Point(10, 20), Point(-5, 7)], {"zeta": 1, "alpha": 2})
+pprint(s)
+pprint(s, width=30)
+pprint([s, s], width=50, indent=2)
+text = "The quick brown fox jumps over the lazy dog, again and again, until it's \"tired\".\nSecond line with a tab\t and more words to fill the line completely up to the edge\n\nEnd"
+pprint(text)
+pprint([text, "b"], width=50)
+pprint({"key": text}, width=40)
+pprint({"word" * 2: "w" * 100})
+pprint(Counter("the quick brown fox jumps over the lazy dog and runs away from the bear"), width=50)
+pprint(json.loads('{"users": [{"name": "Ann", "age": 30, "mail": "ann@example.com", "admin": true}, {"name": "Bob", "age": 25, "mail": null, "admin": false}], "total": 2}'))
+pprint({3, 1, 2})
+pprint({"a long element of a set", "one more element of the set", "and the last one of the set"})
+pprint([], width=1)
+pprint({}, width=1)
+pprint([1234567, 100], underscore_numbers=True)
+printer = PrettyPrinter(indent=3, width=30, compact=True)
+printer.pprint(list(range(100, 130)))
+print(printer.pformat({"k": "v"}))
+print(pretty.pformat([None, True, 1.0]), pretty.saferepr({"b": 1, "a": 2}))
+
+class Sink:
+    def __init__(self):
+        self.parts = []
+
+    def write(self, s):
+        self.parts.append(s)
+
+sink = Sink()
+pprint({"to": "sink"}, stream=sink)
+print(sink.parts[0] != "", "".join(sink.parts), end="")
+for bad in [0, 1]:
+    try:
+        if bad == 0:
+            pprint([1], depth=0)
+        else:
+            pprint([1], width=0)
+    except ValueError as e:
+        print(e)

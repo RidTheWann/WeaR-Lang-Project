@@ -10,9 +10,10 @@ const punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 const whitespace = " \t\n\r\x0b\x0c"
 const printable = digits + ascii_letters + punctuation + whitespace
 
-# Every word with a capital first letter.
-def capwords(text: str) -> str:
-    return " ".join([w.capitalize() for w in text.split()])
+# Every word with a capital first letter. Without `sep` also the blanks between the words become one.
+def capwords(s: str, sep: str? = none) -> str:
+    words = s.split() if sep is none else s.split(sep)
+    return (sep ?? " ").join([w.capitalize() for w in words])
 
 # A value of any type for `Template` and `urllib.parse.urlencode`, whose dicts may mix types.
 enum _Value:

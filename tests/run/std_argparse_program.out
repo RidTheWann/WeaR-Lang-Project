@@ -1,0 +1,33 @@
+usage: todo [-h] [-v] COMMAND ...
+
+A todo list.
+
+options:
+  -h, --help     show this help message and exit
+  -v, --verbose
+
+commands:
+  COMMAND
+    add          add an entry
+    list         show entries
+2
+add milk 3 2024-05-01 00:00:00
+0
+list true 2
+1
+3.5 blue 1.0 out.txt true
+nums = [1.0, 2.5]
+color = Color.BLUE
+scale = [1.0, 2.0]
+name = none
+path = out.txt
+dry_run = true
+1.0 red 1.0 x false
+hello bo
+nums = [1.0]
+color = Color.RED
+scale = [1.0, 2.0]
+name = bo
+path = x
+dry_run = false
+list false 0

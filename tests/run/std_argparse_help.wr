@@ -1,0 +1,8 @@
+import argparse
+
+parser = argparse.ArgumentParser(prog="copy", description="Copies a file.")
+parser.add_argument("source")
+parser.add_argument("target")
+parser.add_argument("--times", type=int, default=1)
+args = parser.parse_args()
+print(args.source, "->", args.target, args.times)

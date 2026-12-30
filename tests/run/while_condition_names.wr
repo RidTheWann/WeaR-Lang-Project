@@ -1,0 +1,16 @@
+class Reg:
+    def __init__(self):
+        self.found = {3: 1, 5: 2}
+    def scan(self):
+        at = 0
+        while at < 5:
+            option = at
+            while option not in self.found:
+                option += 1
+            if at not in self.found:
+                print("skip", at, option)
+                at = option
+            print(at)
+            at += 1
+
+Reg().scan()

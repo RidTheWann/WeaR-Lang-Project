@@ -19,14 +19,6 @@ struct _Version:
     serial: int
 
     def __tuple__(self): return (self.major, self.minor, self.micro, self.releaselevel, self.serial)
-    # The numbers, for `sys.version_info[:2]` and `sys.version_info >= (3, 8)`.
-    def _numbers(self) -> tuple[int, ...]: return tuple([self.major, self.minor, self.micro])
-    def __slice__(self, lo: int?, hi: int?, step: int?) -> tuple[int, ...]: return self._numbers()[lo:hi:step]
-    def __eq__(self, o: tuple[int, ...]) -> bool: return self._numbers() == o
-    def __lt__(self, o: tuple[int, ...]) -> bool: return self._numbers() < o
-    def __le__(self, o: tuple[int, ...]) -> bool: return self._numbers() <= o
-    def __gt__(self, o: tuple[int, ...]) -> bool: return self._numbers() > o
-    def __ge__(self, o: tuple[int, ...]) -> bool: return self._numbers() >= o
 
 # The version of Python whose rules WeaR follows.
 version_info = _Version(3, 13, 0, "final", 0)
@@ -78,6 +70,19 @@ class _Output:
     def flush(self): _host.flush()
     def isatty(self) -> bool: return _host.is_terminal(self._fd)
     def fileno(self) -> int: return self._fd
+
+# What a function takes that writes to any object with a method `write`.
+struct TextIO:
+    write: fn(str)
+    flush: fn()
+    @static
+    def __from__(v) -> TextIO:
+        if v is TextIO: return v
+        else:
+            flush = () => {
+                if __has_method(v, "flush"): v.flush()
+            }
+            return TextIO((text: str) => { v.write(text) }, flush)
 
 stdin = _Input()
 stdout = _Output(1)

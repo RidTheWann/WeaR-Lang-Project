@@ -1,0 +1,13 @@
+"""Shows its own text.
+
+More of it.
+"""
+import textwrap
+
+def usage() -> str:
+    text = __doc__
+    return "" if text is None else text.strip()
+
+print(usage())
+print(__doc__.splitlines()[0])
+print(len(textwrap.dedent(__doc__)))
