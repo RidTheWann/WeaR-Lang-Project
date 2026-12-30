@@ -1,0 +1,57 @@
+class Shape:
+    def area(self): raise NotImplementedError
+class Circle(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return 3 * self.r
+class Square(Shape):
+    def __init__(self, a): self.a = a
+    def area(self): return self.a ** 2
+kinds = {"circle": Circle, "square": Square}
+s = kinds["circle"](3)
+print(s.area(), [kinds[k](2).area() for k in kinds])
+def create(kind, size):
+    return kinds[kind](size)
+print(create("square", 4).area())
+for cls in [Circle, Square]:
+    print(cls(1).area())
+def build(cls, n): return cls(n)
+print(build(Circle, 2).area())
+
+class Dog:
+    def speak(self): return "Woof"
+class Cat:
+    def speak(self): return "Meow"
+animals = {"dog": Dog, "cat": Cat}
+for n in animals: print(n, animals[n]().speak())
+def get_pet(pet="dog"):
+    pets = dict(dog=Dog(), cat=Cat())
+    return pets[pet]
+print(get_pet().speak(), get_pet("cat").speak())
+
+class Event:
+    def __init__(self): self.handlers = []
+    def on(self, f): self.handlers.append(f); return f
+    def fire(self, x):
+        for h in self.handlers: h(x)
+ev = Event()
+seen = []
+ev.on(lambda x: seen.append(x))
+@ev.on
+def handler(x): print("got", x)
+ev.fire(3); print(seen)
+
+subs = {}
+def subscribe(name, fn): subs.setdefault(name, []).append(fn)
+def post(name, data):
+    for fn in subs.get(name, []): fn(data)
+def a(d): print("a", d)
+def b(d): print("b", d)
+subscribe("x", a); subscribe("x", b); post("x", 5); post("y", 1)
+class Bus:
+    def __init__(self): self.subs = {}
+    def sub(self, name, fn):
+        if name not in self.subs: self.subs[name] = []
+        self.subs[name].append(fn)
+    def pub(self, name, *args):
+        for fn in self.subs.get(name, []): fn(*args)
+bus = Bus(); bus.sub("k", a); bus.sub("k", lambda d: print("lam", d)); bus.pub("k", 7)

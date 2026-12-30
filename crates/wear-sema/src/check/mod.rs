@@ -24,6 +24,7 @@ mod order;
 mod patterns;
 mod spread;
 mod stmts;
+mod tuples;
 mod typetest;
 mod unbound;
 mod widen;
@@ -86,6 +87,8 @@ pub struct Ret {
     pub inferred: bool,
     /// First `return` with a value, or first `yield`.
     pub first: Option<Span>,
+    /// A `with` whose `__exit__` may end the error of a block that never reaches its end.
+    pub ended: Option<Span>,
     /// Element type, if the body is that of a generator.
     pub gen: Option<Ty>,
 }
@@ -461,6 +464,8 @@ pub struct Checker<'a> {
     pub module_insts: Vec<InstId>,
     /// `__uncaught` of the prelude.
     pub uncaught: Option<InstId>,
+    /// `__raise_key`, `__raise_index`, `__raise_zero` and `__raise_assert`, in the order of [`Stop`].
+    pub raisers: Vec<InstId>,
     /// `__close_files` of the prelude, in programs that open files.
     pub close_files: Option<InstId>,
     /// Types of places that had to become wider, for the next pass.
@@ -472,7 +477,6 @@ pub struct Checker<'a> {
     /// See `scan::changed_fields`.
     changed_fields: Rc<HashSet<Name>>,
     /// Every `except` for an error that only the program itself can raise.
-    excepts: Vec<(Span, u8, Ty)>,
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
     /// Variables that never get a value: declared in dead code, or by a call that always raises.
@@ -556,8 +560,8 @@ impl<'a> Checker<'a> {
             stack_limit: stack_size / 4 * 3,
             module_insts: vec![],
             uncaught: None,
+            raisers: vec![],
             close_files: None,
-            excepts: vec![],
             widened: HashMap::new(),
             start_again: false,
             pass: 0,
@@ -866,7 +870,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, gen },
+                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, ended: None, gen },
             }],
         }
     }
@@ -1057,6 +1061,13 @@ impl<'a> Checker<'a> {
                 if let Some(s) = ret.first {
                     d = d.note(s, "a value is returned here", "nilai dikembalikan di sini");
                 }
+                if let Some(s) = ret.ended {
+                    d = d.note(
+                        s,
+                        "`__exit__` of this object may end an error of the block; then the code behind `with` goes on",
+                        "`__exit__` objek ini bisa menghentikan galat di dalam blok; lalu kode setelah `with` berjalan terus",
+                    );
+                }
                 self.diag(d);
             }
         }
@@ -1134,6 +1145,12 @@ impl<'a> Checker<'a> {
             let error = self.error_type();
             self.uncaught = Some(self.instantiate(f, None, vec![], vec![error], Span::default()));
         }
+        for name in ["__raise_key", "__raise_index", "__raise_zero", "__raise_assert"] {
+            if let Some(f) = self.prelude_fn(name) {
+                let i = self.instantiate(f, None, vec![], vec![STR], Span::default());
+                self.raisers.push(i);
+            }
+        }
         self.drain(false);
         self.check_unused();
         self.drain(false);
@@ -1144,7 +1161,6 @@ impl<'a> Checker<'a> {
         }
         self.report_open();
         self.drain(true);
-        self.report_excepts();
         self.check_value_cycles();
         !self.start_again && !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
     }

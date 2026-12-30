@@ -17,15 +17,12 @@ impl Parser<'_> {
         let span = self.span_from(start);
         let is_none = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "none");
         let count = parts.len();
-        parts.retain(|t| !is_none(t));
-        if parts.len() != 1 {
-            // Written like Python's older `Union[A, B]`.
-            if count > parts.len() {
-                parts.push(TypeExpr { kind: TypeExprKind::Name { path: vec![Ident { name: "none".into(), span }], args: vec![] }, span });
-            }
+        if parts.iter().filter(|t| !is_none(t)).count() != 1 {
+            // Sema decides whether the annotation can be ignored.
             let path = vec![Ident { name: "Union".into(), span }];
             return Ok(TypeExpr { kind: TypeExprKind::Name { path, args: parts }, span });
         }
+        parts.retain(|t| !is_none(t));
         let one = parts.remove(0);
         if count == 1 || matches!(one.kind, TypeExprKind::Optional(_)) {
             return Ok(one);
@@ -130,8 +127,23 @@ impl Parser<'_> {
             self.bump();
         }
         let mut args = vec![];
-        if &*path[path.len() - 1].name == "Callable" && self.here(Op::LBracket) {
+        let word = path[path.len() - 1].name.clone();
+        if &*word == "Callable" && self.here(Op::LBracket) {
             return self.callable(path, start);
+        }
+        if &*word == "Literal" && self.here(Op::LBracket) {
+            return self.literal(start);
+        }
+        if &*word == "Annotated" && self.here(Op::LBracket) {
+            // `Annotated[float, "meters"]` is the first of them.
+            self.mark(self.pos, mark::POSTFIX);
+            let b = self.open()?;
+            let t = self.ty()?;
+            while self.more(b.0) && self.pair(b.0) != Some(self.pos) {
+                self.expr()?;
+            }
+            self.close(b, "", "")?;
+            return Ok(TypeExpr { span: self.span_from(start), ..t });
         }
         if matches!(&*path[path.len() - 1].name, "tuple" | "Tuple") && self.here(Op::LBracket) {
             let close = self.pair(self.pos).unwrap_or(0);
@@ -154,6 +166,35 @@ impl Parser<'_> {
             args = self.ty_list("`,` or ", "`,` atau ")?;
         }
         Ok(TypeExpr { kind: TypeExprKind::Name { path, args }, span: self.span_from(start) })
+    }
+
+    /// `Literal["r", "w"]` is a `str`.
+    fn literal(&mut self, start: usize) -> P<TypeExpr> {
+        self.mark(self.pos, mark::POSTFIX);
+        let b = self.open()?;
+        let mut names = vec![];
+        let mut or_none = false;
+        while self.pair(b.0) != Some(self.pos) {
+            let e = self.expr()?;
+            match &e.kind {
+                ExprKind::Str(_) => names.push("str"),
+                ExprKind::Int(_) | ExprKind::Unary(..) => names.push("int"),
+                ExprKind::Bool(_) => names.push("bool"),
+                ExprKind::None => or_none = true,
+                _ => return self.fail(e.span, "`Literal` lists constant values", "`Literal` berisi nilai konstan"),
+            }
+            if !self.more(b.0) {
+                break;
+            }
+        }
+        self.close(b, "", "")?;
+        let span = self.span_from(start);
+        let Some(first) = names.first().copied() else {
+            return self.fail(span, "`Literal` lists constant values", "`Literal` berisi nilai konstan");
+        };
+        let word = if names.iter().all(|n| *n == first) { first } else { "Any" };
+        let t = TypeExpr { kind: TypeExprKind::Name { path: vec![Ident { name: word.into(), span }], args: vec![] }, span };
+        Ok(if or_none { TypeExpr { kind: TypeExprKind::Optional(Box::new(t)), span } } else { t })
     }
 
     /// Python's `Callable[[A, B], R]` is `fn(A, B) -> R`. `Callable[..., R]` says nothing about the

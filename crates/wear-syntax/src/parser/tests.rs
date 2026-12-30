@@ -122,13 +122,13 @@ fn pattern(p: &Pattern) -> String {
         }
         PatternKind::Tuple(ps) => format!("(tuple {})", list(ps)),
         PatternKind::List(ps) => format!("[{}]", list(ps)),
+        PatternKind::Field(n, p) => format!("{}={}", n.name, pattern(p)),
         PatternKind::Rest(n) => format!("*{}", n.as_ref().map_or("_", |n| &*n.name)),
         PatternKind::Dict(kvs) => {
             format!("(dict{})", kvs.iter().map(|(k, p)| format!(" {}:{}", e(k), pattern(p))).collect::<String>())
         }
         PatternKind::Or(ps) => format!("(or {})", list(ps)),
         PatternKind::As(p, n) => format!("(as {} {})", pattern(p), n.name),
-        PatternKind::Named(n, p) => format!("{}={}", n.name, pattern(p)),
     }
 }
 
@@ -466,14 +466,17 @@ fn blocks() {
 
 #[test]
 fn with_blocks() {
-    let want = "(= f (call open p)); (try {(call g f)} finally {(call (. f close))}); h";
+    // What becomes of `__enter__`, `__exit__` and `close` is tested by running programs.
+    let same = |a: &str, b: &str| assert_eq!(ok(a), ok(b), "{a}");
+    let block = "with open(p) as f:\n  g(f)\nh";
+    same(block, "with open(p) as f { g(f) }\nh");
+    same(block, "dengan open(p) sebagai f:\n  g(f)\nh");
+    same("with a as x, b as y: c", "with (a as x, b as y):\n  c");
+    same("with a as x: c", "with (a as x,): c");
+    for part in ["(= f ", "(call open p)", "{(call g f)}", "__enter", "__exit", "(. f close)"] {
+        assert!(ok(block).contains(part), "{part}: {}", ok(block));
+    }
     same! {
-        "with open(p) as f:\n  g(f)\nh" => want,
-        "with open(p) as f { g(f) }\nh" => want,
-        "dengan open(p) sebagai f:\n  g(f)\nh" => want,
-        "with a as x, b as y: c" =>
-            "(= x a); (try {(= y b); (try {c} finally {(call (. y close))})} finally {(call (. x close))})",
-        "with (a): b" => "(= __with1 a); (try {b} finally {(call (. __with1 close))})",
         // Still ordinary names.
         "with = 1; dengan = with" => "(= with 1); (= dengan with)",
         "with(1)" => "(call with 1)",
@@ -694,6 +697,7 @@ fn messages() {
         "if a:\n    b\n  c" => ["3: this line does not line up"],
         "a\n  b\nc" => ["2: unexpected indentation"],
         "if a:\nb" => ["2: expected an indented block"],
+        "if a {\n  if b:\n    c\n  else:\n    }" => ["5: expected an indented block"],
         "x++; ++y" => ["1: WeaR has no `++`", "1: WeaR has no `++`"],
         "if a: b\nelseif c: d\nelsif e: f" => ["2: `elseif` is not a keyword", "3: `elsif` is not a keyword"],
         "whlie a:\n  break" => ["1: unknown keyword `whlie`, did you mean `while`?"],

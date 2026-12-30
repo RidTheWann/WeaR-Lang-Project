@@ -1,0 +1,1 @@
+def h(x: "list[Foo"): return x  # error: this `[` is never closed

@@ -1,14 +1,12 @@
-9 [6, 4]
-16
-3
-1
-6
-dog Woof
-cat Meow
-Woof Meow
-got 3
-[3]
-a 5
-b 5
-a 7
-lam 7
+Rex woof
+Rex meow
+Rex yip
+unknown cow
+A woof B meow ['c', 'd']
+x woof
+x meow
+q woof ['w woof', 'w meow']
+puppy K yip
+dog K woof
+cat K meow
+['M yip', 'M woof', 'M meow']

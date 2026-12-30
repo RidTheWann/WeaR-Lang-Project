@@ -143,13 +143,13 @@ impl ModuleLoader<'_> {
         };
         let (mut ast, diags) = parse_module(self.map, file, &options);
         if !is_std {
+            crate::typing::open_checks(&mut ast.body);
             crate::annotations::aliases(&mut ast.body);
             crate::outlive::module(&mut ast.body);
             crate::nested::module(&mut ast.body);
             crate::func_attrs::module(&mut ast.body);
             crate::regex::module(&mut ast.body);
         }
-        crate::iterables::forget(&mut ast.body);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
         self.diags.extend(diags);
         for s in &ast.body {
@@ -164,14 +164,18 @@ impl ModuleLoader<'_> {
         }
         self.stack.pop();
         let has = |words: &[&str]| !is_std && words.iter().any(|w| self.map.file(file).text.contains(w));
-        if has(&["Any", "Callable", "Union", "|", "object"]) {
-            decorate::drop_open(&mut ast.body);
+        if has(&["__gt__", "__le__", "__ge__"]) {
+            decorate::order(&mut ast.body);
         }
+        if !is_std {
+            decorate::class_bodies(&mut ast.body);
+        }
+        crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
         if has(&["getattr", "setattr", "hasattr"]) {
             crate::reflect::module(&mut ast.body);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if has(&["@", "Protocol", "Enum", "NamedTuple", "namedtuple", "__exit__", "_replace", "_asdict"]) {
+        if has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "_replace", "_asdict"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {

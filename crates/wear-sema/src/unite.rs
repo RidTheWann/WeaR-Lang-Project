@@ -169,6 +169,7 @@ fn hidden(name: &Name, compared: bool, span: Span) -> Stmt {
         generics: vec![],
         is_struct: false,
         base: None,
+        protocol: false,
         fields: vec![],
         consts: vec![],
         methods: if compared { vec![Rc::new(equal)] } else { vec![] },

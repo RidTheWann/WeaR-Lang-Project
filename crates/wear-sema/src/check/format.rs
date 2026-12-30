@@ -367,8 +367,7 @@ impl<'a> Checker<'a> {
                         ss.extend(s);
                         Values::List(x, t)
                     }
-                    TyK::Tuple(_) => self.each(x, &mut ss),
-                    _ => Values::Each(vec![x]),
+                    _ => self.each(x, &mut ss),
                 }
             }
             _ => {
@@ -402,6 +401,15 @@ impl<'a> Checker<'a> {
 
     /// The elements of a tuple, or the value itself.
     fn each(&mut self, x: TExpr, ss: &mut TBlock) -> Values {
+        let x = self.plain_tuple(x);
+        if let Some(t) = self.long_tuple(x.ty) {
+            let (span, list) = (x.span, self.t.list(t));
+            let items = self.prelude_call("list", vec![x], span);
+            let items = self.coerce(items, list, &Why::Value);
+            let (s, items) = self.hoist(items, "v");
+            ss.extend(s);
+            return Values::List(items, t);
+        }
         let TyK::Tuple(ts) = self.kind(x.ty) else { return Values::Each(vec![x]) };
         let (s, x) = self.hoist(x, "v");
         ss.extend(s);

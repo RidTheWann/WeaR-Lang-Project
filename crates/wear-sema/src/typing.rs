@@ -1,0 +1,619 @@
+//! Type annotations as Python programs write them.
+//!
+//! Every function is compiled for the types it is called with, and types of variables and results
+//! are found out. So an annotation that WeaR has no type for (`Any`, `int | str`, `Iterable[T]`, a
+//! `TypeVar` of the function) is only a comment, and is removed here. A union of classes stays, for
+//! `unite` gives them a common base class. The others are written in
+//! WeaR's way: `Union[int, float]` is `float`, `Row = dict[str, int]` is a `type`.
+
+use crate::decorate::{blocks_mut, rewrite, OPEN};
+use crate::modules::{ModId, Parsed};
+use crate::scan::Name;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use wear_syntax::ast::*;
+use wear_syntax::source::Span;
+
+/// Modules that export these names.
+const MODULES: [&str; 3] = ["typing", "collections/abc", "typing_extensions"];
+
+/// Names that mean the same without an import.
+const PLAIN: [&str; 4] = ["Any", "Callable", "Union", "object"];
+
+/// As the type of a parameter they accept everything that has some methods.
+const ABILITIES: &[&str] = &[
+    "Iterable",
+    "Sequence",
+    "MutableSequence",
+    "Collection",
+    "Container",
+    "Reversible",
+    "Mapping",
+    "MutableMapping",
+    "AbstractSet",
+    "MutableSet",
+    "Sized",
+    "Hashable",
+    "SupportsInt",
+    "SupportsFloat",
+    "SupportsIndex",
+    "SupportsAbs",
+    "SupportsRound",
+];
+
+const CONTAINERS: [&str; 9] = ["list", "dict", "set", "daftar", "kamus", "himpunan", "List", "Dict", "Set"];
+
+pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) {
+    let mut t = Typing::default();
+    let own: HashSet<Name> = body.iter().filter_map(defined).collect();
+    t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n) && !is_std).map(|n| (n.to_string(), n)));
+    for s in body.iter() {
+        if let StmtKind::Import(i) = &s.kind {
+            t.import(i);
+        }
+    }
+    if is_std && t.names.is_empty() {
+        return;
+    }
+    t.find_joinable(body);
+    t.definitions(body);
+    t.protocols(body, mods, imports);
+    t.block(body, &[], true);
+    if !t.wrappers.is_empty() {
+        rewrite(body, &mut |e| t.call(e));
+    }
+}
+
+/// `if TYPE_CHECKING:` contains imports for annotations. They are ordinary imports here.
+pub fn open_checks(body: &mut Block) {
+    let is_check = |c: &Expr| dotted(c).is_some_and(|n| matches!(&*n, "TYPE_CHECKING" | "typing.TYPE_CHECKING"));
+    if !body.iter().any(|s| matches!(&s.kind, StmtKind::If { branches, .. } if is_check(&branches[0].0))) {
+        return;
+    }
+    for s in std::mem::take(body) {
+        match s.kind {
+            StmtKind::If { mut branches, .. } if is_check(&branches[0].0) => body.extend(branches.remove(0).1),
+            kind => body.push(Stmt { kind, span: s.span }),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Typing {
+    /// How the program writes a name of `typing`, and that name.
+    names: HashMap<String, &'static str>,
+    /// `T = TypeVar("T")`
+    vars: HashSet<Name>,
+    /// Aliases of types that say nothing.
+    open: HashSet<Name>,
+    /// Protocols that a parameter accepts by their methods.
+    loose: HashSet<Name>,
+    /// Classes that can get a common base class, see `unite`, and aliases of their unions.
+    joinable: HashSet<Name>,
+    /// `Number = Union[int, float]`
+    numbers: HashSet<Name>,
+    /// `UserId = NewType("UserId", int)` and `cast`: calls that give their last argument back.
+    wrappers: HashSet<String>,
+}
+
+/// Every name of `typing` that is handled here.
+const KNOWN: &[&str] = &[
+    "Any", "Callable", "Union", "Optional", "Type", "Self", "Text", "AnyStr", "TypeVar", "NewType", "TypeAlias", "overload", "cast",
+    "NoReturn", "Never", "LiteralString",
+];
+
+fn defined(s: &Stmt) -> Option<Name> {
+    Some(match &s.kind {
+        StmtKind::Class(c) => c.name.name.clone(),
+        StmtKind::Enum(e) => e.name.name.clone(),
+        StmtKind::TypeAlias { name, .. } => name.name.clone(),
+        _ => return None,
+    })
+}
+
+fn dotted(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(n.to_string()),
+        ExprKind::Attr { obj, name, optional: false } => Some(format!("{}.{}", dotted(obj)?, name.name)),
+        _ => None,
+    }
+}
+
+fn joined(path: &[Ident]) -> String {
+    path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".")
+}
+
+fn named(name: &str, args: Vec<TypeExpr>, span: Span) -> TypeExpr {
+    TypeExpr { kind: TypeExprKind::Name { path: vec![Ident { name: name.into(), span }], args }, span }
+}
+
+fn optional(t: TypeExpr) -> TypeExpr {
+    let span = t.span;
+    if matches!(t.kind, TypeExprKind::Optional(_)) { t } else { TypeExpr { kind: TypeExprKind::Optional(Box::new(t)), span } }
+}
+
+fn is(t: &TypeExpr, name: &str) -> bool {
+    let same = |n: &str| n == name || matches!((n, name), ("bulat", "int") | ("desimal", "float"));
+    matches!(&t.kind, TypeExprKind::Name { path, args } if args.is_empty() && path.len() == 1 && same(&path[0].name))
+}
+
+fn is_union(t: &TypeExpr) -> bool {
+    matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == "Union")
+}
+
+/// The type that an expression describes, as in `Row = dict[str, int]`.
+fn expr_type(e: &Expr) -> Option<TypeExpr> {
+    let span = e.span;
+    Some(match &e.kind {
+        ExprKind::None => named("none", vec![], span),
+        ExprKind::Name(n) => named(n, vec![], span),
+        ExprKind::Str(s) if s.chars().all(|c| c.is_alphanumeric() || c == '_') => named(s, vec![], span),
+        ExprKind::Attr { obj, name, .. } => {
+            let mut t = expr_type(obj)?;
+            let TypeExprKind::Name { path, .. } = &mut t.kind else { return None };
+            path.push(name.clone());
+            TypeExpr { span, ..t }
+        }
+        ExprKind::Binary(BinOp::BitOr, a, b) => named("Union", vec![expr_type(a)?, expr_type(b)?], span),
+        ExprKind::Index { obj, index } => {
+            let mut t = expr_type(obj)?;
+            let items = match &index.kind {
+                ExprKind::Tuple(xs) => xs.iter().collect(),
+                _ => vec![&**index],
+            };
+            let TypeExprKind::Name { path, args } = &mut t.kind else { return None };
+            let word = path.last()?.name.clone();
+            if &*word == "Literal" {
+                return Some(named(literal_type(items.first()?)?, vec![], span));
+            }
+            if let ("Callable", [params, ret]) = (&*word, &items[..]) {
+                let ExprKind::List(ps) = &params.kind else { return Some(named("Callable", vec![], span)) };
+                let params = ps.iter().map(expr_type).collect::<Option<_>>()?;
+                return Some(TypeExpr { kind: TypeExprKind::Func { params, ret: Some(Box::new(expr_type(ret)?)) }, span });
+            }
+            if matches!(&*word, "tuple" | "Tuple") {
+                return Some(TypeExpr { kind: TypeExprKind::Tuple(items.into_iter().map(expr_type).collect::<Option<_>>()?), span });
+            }
+            *args = items.into_iter().map(expr_type).collect::<Option<_>>()?;
+            TypeExpr { span, ..t }
+        }
+        _ => return None,
+    })
+}
+
+pub fn literal_type(e: &Expr) -> Option<&'static str> {
+    Some(match &e.kind {
+        ExprKind::Str(_) => "str",
+        ExprKind::Int(_) | ExprKind::Unary(..) => "int",
+        ExprKind::Bool(_) => "bool",
+        _ => return None,
+    })
+}
+
+/// Can `X = <this>` only mean a type?
+fn describes_type(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Index { obj, .. } => dotted(obj).is_some_and(|n| {
+            let word = n.rsplit('.').next().unwrap_or(&n);
+            CONTAINERS.contains(&word) || matches!(word, "tuple" | "Tuple" | "Optional" | "Union" | "Callable" | "Literal") || ABILITIES.contains(&word)
+        }),
+        ExprKind::Binary(BinOp::BitOr, a, b) => {
+            let plain = |e: &Expr| matches!(&e.kind, ExprKind::None) || matches!(&e.kind, ExprKind::Name(n) if matches!(&**n, "int" | "float" | "str" | "bool" | "bulat" | "desimal" | "teks" | "logika"));
+            (plain(a) || describes_type(a)) && (plain(b) || describes_type(b))
+        }
+        _ => false,
+    }
+}
+
+impl Typing {
+    fn import(&mut self, i: &Import) {
+        let known = |path: &[Ident]| MODULES.contains(&&*path.iter().map(|p| &*p.name).collect::<Vec<_>>().join("/"));
+        let all = || KNOWN.iter().chain(ABILITIES).copied();
+        match i {
+            Import::From { path, names } if known(path) => {
+                for n in all() {
+                    if names.is_empty() {
+                        self.names.insert(n.into(), n);
+                    }
+                    for (_, alias) in names.iter().filter(|x| &*x.0.name == n) {
+                        self.names.insert(alias.as_ref().map_or(n.into(), |a| a.name.to_string()), n);
+                    }
+                }
+                for (n, alias) in names.iter().filter(|n| &*n.0.name == "Set" && &*path[0].name == "collections") {
+                    self.names.insert(alias.as_ref().unwrap_or(n).name.to_string(), "AbstractSet");
+                }
+            }
+            Import::Module { path, alias } if known(path) => {
+                let at = alias.as_ref().map_or_else(|| joined(path), |a| a.name.to_string());
+                all().chain(["Iterator", "Generator"]).for_each(|n| {
+                    self.names.insert(format!("{at}.{n}"), n);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn real(&self, e: &Expr) -> Option<&'static str> {
+        self.names.get(&dotted(e)?).copied()
+    }
+
+    /// Takes out what defines names for types.
+    fn definitions(&mut self, body: &mut Block) {
+        let mut out = vec![];
+        for s in std::mem::take(body) {
+            let (target, declared, value) = match &s.kind {
+                StmtKind::Assign { targets, value } if targets.len() == 1 => (&targets[0], None, value),
+                StmtKind::Decl { target, ty, value: Some(value), .. } => (target, ty.as_ref(), value),
+                _ => {
+                    out.push(s);
+                    continue;
+                }
+            };
+            let ExprKind::Name(n) = &target.kind else {
+                out.push(s);
+                continue;
+            };
+            let name = Ident { name: n.clone(), span: target.span };
+            let is_alias = matches!(declared, Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. })
+                if self.names.get(&joined(path)) == Some(&"TypeAlias"));
+            let mut ty = None;
+            match &value.kind {
+                ExprKind::Call { callee, args } => match self.real(callee) {
+                    Some("TypeVar") => {
+                        self.vars.insert(name.name);
+                        continue;
+                    }
+                    Some("NewType") if args.len() == 2 => {
+                        ty = expr_type(&args[1].value);
+                        if ty.is_some() {
+                            self.wrappers.insert(name.name.to_string());
+                        }
+                    }
+                    _ => {}
+                },
+                _ if is_alias || (declared.is_none() && describes_type(value)) => ty = expr_type(value),
+                _ => {}
+            }
+            match ty {
+                Some(ty) => out.push(Stmt { kind: StmtKind::TypeAlias { name, generics: vec![], ty }, span: s.span }),
+                None => out.push(s),
+            }
+        }
+        for s in out {
+            if let StmtKind::TypeAlias { name, generics, ty } = s.kind {
+                if self.is_number(&ty) {
+                    self.numbers.insert(name.name.clone());
+                }
+                match self.normal(ty, false) {
+                    Some(ty) if is_union(&ty) => {
+                        self.joinable.insert(name.name.clone());
+                        body.push(Stmt { kind: StmtKind::TypeAlias { name, generics, ty }, span: s.span });
+                    }
+                    Some(ty) => body.push(Stmt { kind: StmtKind::TypeAlias { name, generics, ty }, span: s.span }),
+                    None => {
+                        self.open.insert(name.name);
+                    }
+                }
+            } else {
+                body.push(s);
+            }
+        }
+        self.wrappers.extend(self.names.iter().filter(|n| *n.1 == "cast").map(|n| n.0.clone()));
+    }
+
+    fn call(&self, e: &mut Expr) {
+        if let ExprKind::Call { callee, args } = &mut e.kind {
+            if args.iter().all(|a| a.name.is_none()) && dotted(callee).is_some_and(|n| self.wrappers.contains(&n)) {
+                if let Some(a) = args.pop() {
+                    *e = a.value;
+                }
+            }
+        }
+    }
+
+    /// None: the type says nothing. `param`: it stands behind a parameter.
+    fn normal(&self, t: TypeExpr, param: bool) -> Option<TypeExpr> {
+        let span = t.span;
+        let all = |ts: Vec<TypeExpr>| ts.into_iter().map(|t| self.normal(t, param)).collect::<Option<Vec<_>>>();
+        let one = |t: Box<TypeExpr>| self.normal(*t, param);
+        let kind = match t.kind {
+            TypeExprKind::Optional(t) => return Some(optional(one(t)?)),
+            TypeExprKind::Weak(t) => TypeExprKind::Weak(Box::new(one(t)?)),
+            TypeExprKind::Tuple(ts) => TypeExprKind::Tuple(all(ts)?),
+            TypeExprKind::Func { params, ret } => TypeExprKind::Func {
+                params: all(params)?,
+                ret: match ret {
+                    Some(r) => Some(Box::new(one(r)?)),
+                    None => None,
+                },
+            },
+            TypeExprKind::Name { path, args } => {
+                let word = &path[0].name;
+                if path.len() == 1 && (self.vars.contains(word) || self.open.contains(word) || (param && self.loose.contains(word))) {
+                    return None;
+                }
+                let count = args.len();
+                match self.names.get(&joined(&path)).copied() {
+                    Some("Any" | "Callable" | "Self" | "object" | "NoReturn" | "Never") => return None,
+                    Some("Type") => return self.class(args, param, span),
+                    Some("Text" | "AnyStr" | "LiteralString") => return Some(named("str", vec![], span)),
+                    Some("Optional") if count == 1 => return Some(optional(all(args)?.remove(0))),
+                    Some("Union") if count > 0 => {
+                        if self.joins(&args) {
+                            return Some(named("Union", args, span));
+                        }
+                        return self.union(args, param);
+                    }
+                    Some(a) if ABILITIES.contains(&a) => {
+                        let of = match a {
+                            _ if param => return None,
+                            "Iterable" => "iter",
+                            "Sequence" | "MutableSequence" | "Collection" => "list",
+                            "Mapping" | "MutableMapping" => "dict",
+                            "AbstractSet" | "MutableSet" => "set",
+                            _ => return None,
+                        };
+                        return Some(named(of, all(args).unwrap_or_default(), span));
+                    }
+                    Some("Iterator" | "Generator") if path.len() > 2 => {
+                        let mut args = all(args)?;
+                        args.truncate(1);
+                        return Some(named("iter", args, span));
+                    }
+                    _ => {}
+                }
+                if path.len() == 1 && &**word == "type" && count > 0 {
+                    return self.class(args, param, span);
+                }
+                let known = CONTAINERS.contains(&&*path[path.len() - 1].name);
+                match all(args) {
+                    Some(args) => TypeExprKind::Name { path, args },
+                    // `list[Any]`: the contents are found out.
+                    None if known => TypeExprKind::Name { path, args: vec![] },
+                    None => return None,
+                }
+            }
+        };
+        Some(TypeExpr { kind, span })
+    }
+
+    /// `type[Shape]`
+    fn class(&self, mut args: Vec<TypeExpr>, param: bool, span: Span) -> Option<TypeExpr> {
+        if param || args.len() != 1 {
+            return None;
+        }
+        Some(named("__Class", vec![self.normal(args.remove(0), param)?], span))
+    }
+
+    /// `int | float`, perhaps with `None`
+    fn is_number(&self, t: &TypeExpr) -> bool {
+        match &t.kind {
+            TypeExprKind::Name { path, .. } if path.len() == 1 && self.numbers.contains(&path[0].name) => true,
+            TypeExprKind::Name { path, args } if self.names.get(&joined(path)) == Some(&"Union") => {
+                let has = |n: &str| args.iter().any(|a| is(a, n));
+                has("int") && has("float") && args.iter().all(|a| is(a, "int") || is(a, "float") || is(a, "none"))
+            }
+            _ => false,
+        }
+    }
+
+    /// `Num | Add`: both can get the same base class.
+    fn joins(&self, parts: &[TypeExpr]) -> bool {
+        let ok = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() && self.joinable.contains(&path[0].name));
+        parts.iter().filter(|t| !is(t, "none")).count() > 1 && parts.iter().all(|t| is(t, "none") || ok(t))
+    }
+
+    fn find_joinable(&mut self, body: &Block) {
+        let classes: HashMap<&Name, &ClassDef> =
+            body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some((&c.name.name, &**c)) } else { None }).collect();
+        let free = |c: &ClassDef| {
+            let mut c = c;
+            for _ in 0..50 {
+                match &c.base {
+                    None => return c.generics.is_empty() && !c.is_struct && !c.protocol,
+                    Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) if path.len() == 1 && args.is_empty() => match classes.get(&path[0].name) {
+                        Some(b) => c = b,
+                        None => return false,
+                    },
+                    Some(_) => return false,
+                }
+            }
+            false
+        };
+        self.joinable = classes.values().filter(|c| c.generics.is_empty() && free(c)).map(|c| c.name.name.clone()).collect();
+    }
+
+    fn union(&self, parts: Vec<TypeExpr>, param: bool) -> Option<TypeExpr> {
+        let mut found: Vec<TypeExpr> = vec![];
+        let mut or_none = false;
+        for p in parts {
+            let p = self.normal(p, param)?;
+            let p = match p.kind {
+                TypeExprKind::Optional(t) => {
+                    or_none = true;
+                    *t
+                }
+                _ => p,
+            };
+            if is(&p, "none") {
+                or_none = true;
+            } else if !found.iter().any(|f| is(&p, "int") && is(f, "int") || is(&p, "float") && is(f, "float")) {
+                found.push(p);
+            }
+        }
+        if found.len() == 2 && found.iter().any(|f| is(f, "int")) {
+            found.retain(|f| !is(f, "int"));
+            if !is(&found[0], "float") {
+                return None;
+            }
+        }
+        let t = if found.len() == 1 { found.remove(0) } else { return None };
+        Some(if or_none { optional(t) } else { t })
+    }
+
+    /// Removes an annotation that says nothing. If the type must be known, it stays and is reported.
+    fn annotation(&self, ty: &mut Option<TypeExpr>, param: bool, needed: bool) {
+        let Some(mut t) = ty.take() else { return };
+        // `MAX: Final = 3`, `MAX: Final[int] = 3`
+        if let TypeExprKind::Name { path, args } = &mut t.kind {
+            if &*path[path.len() - 1].name == "Final" && args.len() < 2 && !needed {
+                match args.pop() {
+                    Some(a) => t = a,
+                    None => return,
+                }
+            }
+        }
+        // `x: int | float`: the value stays what it is.
+        if !needed && self.is_number(&t) {
+            return;
+        }
+        *ty = match self.normal(t.clone(), param) {
+            None if needed => Some(t),
+            n => n,
+        };
+    }
+
+    /// `bound`: type parameters of the enclosing classes and functions.
+    fn block(&mut self, b: &mut Block, bound: &[Ident], top: bool) {
+        self.without_overloads(b);
+        for s in b {
+            match &mut s.kind {
+                StmtKind::Func(f) => self.function(f, bound),
+                StmtKind::Class(c) => {
+                    let c = Rc::make_mut(c);
+                    // `class Pair(Box[T])` has the parameter too.
+                    let mut seen = vec![];
+                    if let Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) = &c.base {
+                        args.iter().for_each(|a| self.vars_of(a, &mut seen));
+                    }
+                    for v in seen {
+                        if !c.generics.iter().any(|g| g.name == v.name) {
+                            c.generics.push(v);
+                        }
+                    }
+                    let inner: Vec<Ident> = bound.iter().chain(&c.generics).cloned().collect();
+                    self.within(&inner, |t| {
+                        for f in &mut c.fields {
+                            let had = f.ty.is_some();
+                            t.annotation(&mut f.ty, false, true);
+                            if f.ty.as_ref().is_some_and(|x| t.normal(x.clone(), false).is_none()) {
+                                f.ty = None;
+                            }
+                            if had && f.ty.is_none() {
+                                f.ty = Some(named(OPEN, vec![], f.name.span));
+                            }
+                        }
+                        c.consts.iter_mut().for_each(|x| t.annotation(&mut x.1, false, false));
+                        t.methods(&mut c.methods, &inner);
+                    });
+                }
+                StmtKind::Enum(e) => {
+                    let e = Rc::make_mut(e);
+                    self.methods(&mut e.methods, bound);
+                }
+                StmtKind::Extend(e) => self.methods(&mut Rc::make_mut(e).methods, bound),
+                StmtKind::Decl { ty, value, .. } => self.annotation(ty, false, value.is_none()),
+                _ => {}
+            }
+            blocks_mut(s, &mut |b| self.block(b, bound, false));
+        }
+        let _ = top;
+    }
+
+    fn methods(&mut self, fs: &mut Vec<Rc<FuncDef>>, bound: &[Ident]) {
+        fs.retain(|f| !self.is_overload(f));
+        fs.iter_mut().for_each(|f| self.function(f, bound));
+    }
+
+    fn function(&mut self, f: &mut Rc<FuncDef>, bound: &[Ident]) {
+        let f = Rc::make_mut(f);
+        let inner: Vec<Ident> = bound.iter().chain(&f.generics).cloned().collect();
+        self.within(&inner, |t| {
+            f.params.iter_mut().for_each(|p| t.annotation(&mut p.ty, true, false));
+            t.annotation(&mut f.ret, false, false);
+            t.block(&mut f.body, &inner, false);
+        });
+    }
+
+    /// Runs `f` while these names are types.
+    fn within(&mut self, bound: &[Ident], f: impl FnOnce(&mut Self)) {
+        let hidden: Vec<Name> = bound.iter().filter_map(|g| self.vars.take(&g.name)).collect();
+        f(self);
+        self.vars.extend(hidden);
+    }
+
+    fn vars_of(&self, t: &TypeExpr, out: &mut Vec<Ident>) {
+        if let TypeExprKind::Name { path, args } = &t.kind {
+            if path.len() == 1 && self.vars.contains(&path[0].name) && !out.iter().any(|v| v.name == path[0].name) {
+                out.push(path[0].clone());
+            }
+            args.iter().for_each(|a| self.vars_of(a, out));
+        }
+    }
+
+    fn is_overload(&self, f: &FuncDef) -> bool {
+        f.decorators.iter().any(|d| self.names.get(&d.path()) == Some(&"overload"))
+    }
+
+    /// `@overload def f(x: int) -> int: ...` only describes the function that follows.
+    fn without_overloads(&self, b: &mut Block) {
+        b.retain(|s| !matches!(&s.kind, StmtKind::Func(f) if self.is_overload(f)));
+    }
+
+    // ----------------------------------------------------------- protocols
+
+    /// In Python a class fits a protocol when it has the methods. Here it gets the protocol as its
+    /// base class if it has no other one; parameters accept everything else that fits.
+    fn protocols(&mut self, body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>) {
+        let mut found: Vec<(Ident, Rc<ClassDef>)> = vec![];
+        for s in body.iter() {
+            match &s.kind {
+                StmtKind::Class(c) if c.protocol => found.push((c.name.clone(), c.clone())),
+                StmtKind::Import(Import::From { names, .. }) => {
+                    let Some(m) = imports.get(&s.span) else { continue };
+                    for t in &mods[m.0 as usize].ast.body {
+                        let StmtKind::Class(c) = &t.kind else { continue };
+                        for (n, alias) in names.iter().filter(|n| c.protocol && n.0.name == c.name.name) {
+                            found.push((alias.as_ref().unwrap_or(n).clone(), c.clone()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if found.is_empty() {
+            return;
+        }
+        let several = mods.iter().any(|m| !m.is_std);
+        let strict = |p: &ClassDef| p.fields.is_empty() && p.generics.is_empty();
+        self.loose.extend(found.iter().filter(|p| several || !strict(&p.1)).map(|p| p.0.name.clone()));
+        let classes: HashMap<Name, Rc<ClassDef>> =
+            body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some((c.name.name.clone(), c.clone())) } else { None }).collect();
+        let base_of = |c: &ClassDef| match &c.base {
+            Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. }) if path.len() == 1 => classes.get(&path[0].name).cloned(),
+            _ => None,
+        };
+        for s in body.iter_mut() {
+            let StmtKind::Class(c) = &mut s.kind else { continue };
+            if c.protocol {
+                continue;
+            }
+            for (name, p) in &found {
+                let mut line = vec![c.clone()];
+                while let Some(b) = base_of(&line[line.len() - 1]).filter(|_| line.len() < 50) {
+                    line.push(b);
+                }
+                let derived = line.iter().any(|c| matches!(&c.base, Some(b) if is(b, &name.name)));
+                let fits = |m: &FuncDef| line.iter().flat_map(|c| &c.methods).any(|own| own.name.name == m.name.name && own.params.len() == m.params.len());
+                if derived || p.methods.is_empty() || !p.methods.iter().all(|m| fits(m)) {
+                    continue;
+                }
+                if c.base.is_none() && !c.is_struct && strict(p) {
+                    Rc::make_mut(c).base = Some(named(&name.name, vec![], c.name.span));
+                } else {
+                    self.loose.insert(name.name.clone());
+                }
+            }
+        }
+    }
+}

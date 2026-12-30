@@ -1,6 +1,9 @@
 //! `class Shape: pass` with subclasses that all have `area()` and `name`: `shape.area()` and
 //! `shape.name` work, as if `Shape` had an abstract method for each. Nothing is made of these
 //! methods unless a program uses them; those with a name that starts with `GET` read a field.
+//!
+//! A class without `__eq__` whose subclasses have one gets `return self is other`, so that the
+//! operator looks at the class the object really has; `__hash__` works the same way.
 
 use crate::decls::*;
 use crate::modules::{Loaded, ModId};
@@ -26,8 +29,41 @@ pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
     let mut done = HashMap::new();
     for i in 0..d.types.len() as u32 {
         implied(d, l, DeclId(i), &mut done, &mut out);
+        equality(d, l, DeclId(i), &mut out);
     }
     out
+}
+
+fn equality(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) {
+    let t = d.ty(c);
+    let plain = |t: &TypeDecl| t.generics.is_empty() && t.kind == TypeKind::Class;
+    let eq = |t: &TypeDecl| t.methods.get("__eq__").map(|fs| d.func(fs[0]).def);
+    if t.base.is_some() || !plain(t) || eq(t).is_some() || l.mods[t.module.0 as usize].is_std {
+        return;
+    }
+    // One that takes only objects of its own class cannot be asked about others.
+    let narrow = |t: &TypeDecl| {
+        eq(t).is_some_and(|f| !plain(t) || (f.span != f.name.span && f.params.get(1).is_none_or(|p| p.ty.is_some())))
+    };
+    if d.subclass_with(c, |t| eq(t).is_some()).is_none() || d.subclass_with(c, narrow).is_some() {
+        return;
+    }
+    let ident = |n: &str| Ident { name: n.into(), span: t.span };
+    let name = |n: &str| expr(ExprKind::Name(n.into()), t.span);
+    let ty = |n: &str| Some(TypeExpr { kind: TypeExprKind::Name { path: vec![ident(n)], args: vec![] }, span: t.span });
+    let mut add = |n: &str, ret: &str, more: Vec<Param>, value: ExprKind| {
+        let mut def = getter("", t.span, StmtKind::Return(Some(expr(value, t.span))));
+        def.name = ident(n);
+        def.params.extend(more);
+        def.ret = ty(ret);
+        out.push((c, def));
+    };
+    let other = Param { name: ident("other"), ty: ty(&t.name), default: None, star: false, named: false };
+    add("__eq__", "bool", vec![other], ExprKind::Compare(name("self").into(), vec![(CmpOp::Is, name("other"))]));
+    if d.subclass_with(c, |t| t.methods.contains_key("__hash__")).is_some() {
+        let me = vec![Arg { name: None, value: name("self") }];
+        add("__hash__", "int", vec![], ExprKind::Call { callee: name("__hash_ref").into(), args: me });
+    }
 }
 
 /// Members of `c` itself and those that all its subclasses have.
@@ -171,7 +207,7 @@ pub fn declare<'a>(d: &mut Decls<'a>, found: &'a [(DeclId, FuncDef)]) {
         let f = FnId(d.fns.len() as u32);
         let module = d.ty(*c).module;
         let marks = Marks { getter: has_mark(def, "property"), ..Marks::default() };
-        d.fns.push(FnDecl { module, owner: FnOwner::Type(*c), def, is_static: false, is_std: false, nested: None, marks });
+        d.fns.push(FnDecl { module, owner: FnOwner::Type(*c), def, is_static: false, is_std: def.name.name.starts_with("__"), nested: None, marks });
         d.types[c.0 as usize].implied.insert(def.name.name.clone(), f);
     }
 }

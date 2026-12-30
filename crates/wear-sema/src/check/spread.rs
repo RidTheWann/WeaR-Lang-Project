@@ -147,6 +147,7 @@ impl<'a> Checker<'a> {
                         _ => self.av(&v, hint),
                     };
                     let x = self.require_value(x);
+                    let x = self.plain_tuple(x);
                     match self.kind(x.ty) {
                         TyK::Tuple(_) => {
                             let (ss, fields) = self.tuple_parts(x);
@@ -228,6 +229,7 @@ impl<'a> Checker<'a> {
         let mut parts = parts.into_iter().peekable();
         let mut head = vec![];
         while let Some(Part::One(x)) = parts.next_if(|p| matches!(p, Part::One(_))) {
+            let x = self.as_set(x, t);
             head.push(self.coerce(x, t, &Why::Element));
         }
         if parts.peek().is_none() {
@@ -247,6 +249,7 @@ impl<'a> Checker<'a> {
             let push = |x: TExpr| st(TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), x], UNIT, span)), span);
             match p {
                 Part::One(x) => {
+                    let x = self.as_set(x, t);
                     let x = self.coerce(x, t, &Why::Element);
                     ss.push(push(x));
                 }
@@ -261,6 +264,11 @@ impl<'a> Checker<'a> {
             }
         }
         TExpr::new(TK::Block(ss, out.boxed()), ty, span)
+    }
+
+    /// `s.union(xs, ys)`: where sets are expected, everything that can be iterated will do.
+    fn as_set(&mut self, x: TExpr, t: Ty) -> TExpr {
+        if matches!(self.t.get(t), TyK::Set(_)) { self.collected(x, t) } else { x }
     }
 
     fn same_elements(&mut self, container: Ty, t: Ty) -> bool {
@@ -331,6 +339,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let v = self.value(e, None);
+            let v = self.plain_tuple(v);
             match self.kind(v.ty) {
                 TyK::Tuple(_) => {
                     if v.is_simple() || matches!(v.kind, TK::TupleLit(_)) {
@@ -485,6 +494,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let x = self.value(e, None);
+            let x = self.plain_tuple(x);
             match self.kind(x.ty) {
                 TyK::Error => ok = false,
                 TyK::Tuple(_) => {
@@ -661,7 +671,7 @@ impl<'a> Checker<'a> {
         binary(BinOp::Sub, len, int_lit(n as i128, span))
     }
 
-    /// `zip(*rows)`: a list with one list per column; a list of tuples gives a tuple of lists.
+    /// `zip(*rows)`: a list with one `tuple[T, ...]` per column; a list of pairs gives a pair of them.
     pub(super) fn zip_star(&mut self, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let rows = self.pack(Self::arg_pieces(args), None, span);
         let ty = self.concrete(rows.ty);
@@ -685,8 +695,8 @@ impl<'a> Checker<'a> {
             st(TS::Block(outs.iter().enumerate().map(part).collect()), span)
         };
         ss.extend(self.for_each(src, row, &push, span));
-        let ty = self.t.tuple(outs.iter().map(|o| o.ty).collect());
-        TExpr::new(TK::Block(ss, TExpr::new(TK::TupleLit(outs), ty, span).boxed()), ty, span)
+        let outs = outs.into_iter().map(|o| self.prelude_call("tuple", vec![o], span)).collect();
+        block(ss, self.tuple_lit(outs, span))
     }
 
     /// The text of all arguments of `print` when a list is among them.

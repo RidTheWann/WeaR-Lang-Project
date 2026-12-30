@@ -270,6 +270,8 @@ impl<'a> Checker<'a> {
     /// The iteration over a value.
     pub fn iter_value(&mut self, x: TExpr) -> Option<IterSrc> {
         let span = x.span;
+        let walks = self.find_method(x.ty, "__iter__", Some(0)).is_some();
+        let x = if walks { x } else { self.plain_tuple(x) };
         let ty = self.concrete(x.ty);
         match self.t.get(ty) {
             TyK::Error => None,
@@ -719,13 +721,23 @@ impl<'a> Checker<'a> {
                         fields.iter().enumerate().map(field).collect()
                     }
                 };
+                let mut names: Vec<&'a Expr> = ts.iter().collect();
                 if let Some(s) = star {
                     let last = parts.split_off(parts.len() - after);
-                    let rest = parts.split_off(s).into_iter().map(|p| Piece::One(Av::T(p))).collect();
-                    parts.push(self.pack(rest, None, target.span));
+                    let rest = parts.split_off(s);
+                    let ignored = matches!(&ts[s].kind, ExprKind::Star(n) if matches!(&n.kind, ExprKind::Name(n) if &**n == "_"));
+                    let types: Vec<Ty> = rest.iter().map(|x| x.ty).collect();
+                    if ignored && types.len() > 1 && self.part_type(&types).is_none() {
+                        // `a, *_ = t`: nobody asks for these, so their types may differ.
+                        out.extend(rest.into_iter().filter(|x| !x.is_simple()).map(|x| st(TS::Expr(x), span)));
+                        names.remove(s);
+                    } else {
+                        let rest = rest.into_iter().map(|p| Piece::One(Av::T(p))).collect();
+                        parts.push(self.pack(rest, None, target.span));
+                    }
                     parts.extend(last);
                 }
-                for (t, p) in ts.iter().zip(parts) {
+                for (t, p) in names.into_iter().zip(parts) {
                     self.unpack(t, p, out, leaf);
                 }
             }
@@ -765,8 +777,8 @@ impl<'a> Checker<'a> {
             }
             TyK::Error => fail(self, out, leaf),
             // `x, y = point` of a `NamedTuple`
-            TyK::Nom(..) if self.find_method(ty, "__tuple__", Some(0)).is_some() => {
-                let value = self.method_call_typed(value, "__tuple__", vec![], span);
+            TyK::Nom(..) if self.is_named_tuple(ty) => {
+                let value = self.plain_tuple(value);
                 self.unpack(target, value, out, leaf);
             }
             k => {

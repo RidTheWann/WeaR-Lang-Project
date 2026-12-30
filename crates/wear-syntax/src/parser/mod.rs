@@ -860,7 +860,8 @@ impl<'a> Parser<'a> {
                 self.help("remove the `:`", "hapus `:`");
                 self.braces(at, commas, item);
             } else if t.is_eof() || t.first {
-                if t.is_eof() || t.col <= indent {
+                // A `}` belongs to a block further out.
+                if t.is_eof() || t.col <= indent || t.is(Op::RBrace) {
                     self.missing_block(at);
                 } else {
                     let col = t.col;
