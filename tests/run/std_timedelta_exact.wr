@@ -1,0 +1,33 @@
+from datetime import datetime, timedelta, timezone
+def a(name, f):
+    try:
+        print(name, f())
+    except OverflowError as e:
+        print(name, "too large")
+    except ZeroDivisionError as e:
+        print(name, "ZeroDivisionError")
+long = timedelta(-104250, 5, 7)
+for x in [0.001, -0.1, 1.5, 0.3333333333333333, 1000.25, -4.486, 0.0]:
+    print(x, long * x, x * long)
+    a("  /", lambda: str(long / x))
+# exactly between two microseconds, or nearly
+for us in [500, 1500, 2500, 94587500, -1500, -2500, 1000500]:
+    d = timedelta(microseconds=us)
+    print(us, d * 0.001, d / 1000, d / 1000.0, d * 0.5, d // 1000)
+print(timedelta(microseconds=0.5), timedelta(microseconds=1.5), timedelta(microseconds=2.5), timedelta(microseconds=-0.5), timedelta(microseconds=-1.5))
+print(timedelta(days=0.1, seconds=0.1, milliseconds=0.1), timedelta(weeks=-1.123456789), timedelta(hours=1e-10), timedelta(minutes=0.0000000083))
+print(timedelta(days=3000000, microseconds=1) + timedelta(microseconds=-2), timedelta(1000000, 1, 1).total_seconds())
+print(timedelta(90000000, 86399, 999999) / timedelta(7, 1, 1), timedelta(90000000, 86399, 999999) / timedelta(-30000000, 1, 1))
+print(timedelta(90000000, 86399, 999999) // timedelta(7, 1, 1), timedelta(90000000, 86399, 999999) % timedelta(7, 1, 1))
+print(timedelta.max // timedelta(1), timedelta.max // timedelta.max, timedelta.min // timedelta(1), timedelta.min // timedelta(-1), timedelta.max % timedelta(1), timedelta.max // timedelta.min)
+print(divmod(timedelta(-1, 5), timedelta(hours=-7)), divmod(timedelta(5), timedelta(hours=5)), timedelta(1, 1) // timedelta(1), timedelta(0, 1) // timedelta(-1))
+a("max * 2", lambda: str(timedelta.max * 2))
+a("max * 2.0", lambda: str(timedelta.max * 2.0))
+a("1000000000 days", lambda: str(timedelta(1000000000)))
+a("/ 0", lambda: str(long / 0))
+a("// 0", lambda: str(long // timedelta(0)))
+print(timedelta(1) * 999999999, timedelta(seconds=1) * 40000000000, timedelta(microseconds=1) * 4000000000000, timedelta(-3, 7) * -12345)
+# a zone with parts of a second
+z = timezone(timedelta(hours=1, microseconds=5))
+t = datetime(2024, 1, 1, 0, 0, 0, 3, tzinfo=z)
+print(t, repr(z), t.astimezone(timezone.utc), t == t.astimezone(timezone.utc), datetime.fromtimestamp(0, z))

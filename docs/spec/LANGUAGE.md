@@ -491,7 +491,8 @@ is an error.
 `struct_time`. On JavaScript `time_ns()` is too large for an `int`.
 
 `datetime` has `date time datetime timedelta timezone UTC` with all operators and format codes of Python. A time zone is a fixed offset
-(`timezone(timedelta(hours=7))`, `timezone.utc`); there is no `zoneinfo`, no class derived from `tzinfo`, and no `fold`. `time.replace(tzinfo=none)` keeps the zone.
+(`timezone(timedelta(hours=7))`, `timezone.utc`); there is no `zoneinfo`, no class derived from `tzinfo`, and no `fold`.
+A `datetime` is not a kind of `date`: `isinstance(x, date)` is false for it. On JavaScript the local zone may be called `GMT+7` instead of `WIB`.
 
 `calendar` has `isleap leapdays weekday monthrange monthcalendar timegm`, the names of days and months, `month prmonth calendar prcal` and the classes
 `Calendar` and `TextCalendar`. Days of the week are plain numbers; there is no `HTMLCalendar`.
