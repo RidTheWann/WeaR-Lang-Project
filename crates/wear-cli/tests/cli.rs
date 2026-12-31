@@ -73,7 +73,7 @@ fn has_wasm() -> bool {
         && Command::new("clang").arg("--print-targets").output().is_ok_and(|o| text(&o.stdout).contains("wasm32"))
 }
 
-const HELLO: &str = "name = input()\nprint(f\"hi {name}\", args())\nif name == \"\": exit(3)\n";
+const HELLO: &str = "try: name = input()\nexcept EOFError: name = \"\"\nprint(f\"hi {name}\", args())\nif name == \"\": exit(3)\n";
 
 #[test]
 fn run_passes_input_arguments_and_status() {
