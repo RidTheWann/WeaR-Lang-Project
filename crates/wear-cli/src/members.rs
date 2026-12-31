@@ -3,11 +3,12 @@
 
 use crate::front::{self, DiskLoader};
 use crate::names::{self, each_stmt, import_key, Decl, Index, Init, Owner, Use, What};
+use crate::packages::lookup::Lookup;
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use wear_sema::{std_module_names, std_source, Loader};
+use wear_sema::{module_files, normalize, std_module_names, std_source, Loader};
 use wear_syntax::ast::*;
 use wear_syntax::source::SourceMap;
 
@@ -92,13 +93,19 @@ impl Files {
             _ => key.replace('.', "/"),
         };
         if self.list[from].std.is_none() {
-            let exact = matches!(import, Import::File { .. });
-            let names = if exact { vec![relative.clone()] } else { vec![format!("{relative}.wr"), format!("{relative}/mod.wr")] };
-            // The same order as in the compiler: next to the file, then from the folder of the main file.
-            let folders = [self.list[from].path.parent(), self.list[MAIN].path.parent()].map(|p| p.unwrap_or(Path::new("")).to_path_buf());
-            for path in folders.iter().flat_map(|f| names.iter().map(|n| f.join(n)).collect::<Vec<_>>()) {
+            let folder = |i: usize| self.list[i].path.parent().unwrap_or(Path::new("")).to_path_buf();
+            let (own, packages) = if matches!(import, Import::File { .. }) {
+                ([from, MAIN].map(|i| folder(i).join(&relative).to_string_lossy().into_owned()).to_vec(), vec![])
+            } else {
+                let file = normalize(&self.list[from].path.to_string_lossy());
+                let root = normalize(&folder(MAIN).join("x").to_string_lossy());
+                module_files(loader, &file, root.trim_end_matches('x'), &relative)
+            };
+            // A standard module comes before a package.
+            let packages = if std_source(&relative).is_some() { vec![] } else { packages };
+            for path in own.iter().chain(&packages).map(PathBuf::from) {
                 let Some(text) = loader.load(&path.to_string_lossy()) else { continue };
-                let full = path.canonicalize().unwrap_or(path);
+                let full = path.canonicalize().unwrap_or_else(|_| path.clone());
                 let same = |f: &Rc<File>| f.std.is_none() && f.path.canonicalize().is_ok_and(|p| p == full);
                 let known = self.list.iter().position(same);
                 // The file `re.wr` that says `import re` means the standard module.
@@ -107,7 +114,7 @@ impl Files {
                 }
                 let at = known.unwrap_or(self.list.len());
                 if known.is_none() {
-                    self.list.push(Rc::new(File::new(full, None, &text, dialect)));
+                    self.list.push(Rc::new(File::new(path, None, &text, dialect)));
                 }
                 self.imports.insert((from, key), at);
                 return;
@@ -841,9 +848,10 @@ impl<'a> World<'a> {
     }
 }
 
-/// The modules that an `import` can name: the library and the files next to this one.
+/// The modules that an `import` can name: the library, the packages and the files next to this one.
 pub fn importable(path: &Path) -> Vec<String> {
     let mut out: Vec<String> = std_module_names().map(|m| m.replace('/', ".")).collect();
+    out.extend(Lookup::new(path).names());
     let own = path.file_stem().map(|s| s.to_os_string());
     for entry in path.parent().and_then(|p| std::fs::read_dir(p).ok()).into_iter().flatten().flatten() {
         let file = entry.path();
