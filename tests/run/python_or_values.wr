@@ -1,0 +1,27 @@
+print([1] or "ok")
+print([] or "ok")
+print("" or 5)
+x = 0
+print(x or "zero")
+y = "a" and 5
+print(y)
+def f(tags=None):
+    return tags or []
+print(f(), f([1]))
+def g(n):
+    r = n or "none"
+    return r
+print(g(0), g(3))
+d = {"a": 1}
+print(d.get("b") or "missing")
+name = "x" or None
+print(name)
+z = [] and 5
+print(z)
+v = {} or [1]
+print(v)
+if [1] or "ok":
+    print("cond")
+b = bool([1] or "")
+print(b, not ([] or ""))
+print(3 and 2.5, 0 or 2.5, 0.0 or 7.5)

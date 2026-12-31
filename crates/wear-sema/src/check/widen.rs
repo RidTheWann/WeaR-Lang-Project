@@ -30,7 +30,8 @@ impl<'a> Checker<'a> {
     /// A method and one that overrides it return different types. True when those that do not
     /// declare their result can return a type that covers both.
     pub(super) fn widen_results(&mut self, base: InstId, over: InstId) -> bool {
-        let Some(all) = self.join_types(self.insts[base.ix()].ret, self.insts[over.ix()].ret) else { return false };
+        let [a, b] = [base, over].map(|i| self.insts[i.ix()].ret);
+        let Some(all) = self.join_types(a, b).or_else(|| self.mixed_results(a, b, over)) else { return false };
         let mut found = vec![];
         for i in [base, over] {
             let inst = &self.insts[i.ix()];
@@ -117,7 +118,9 @@ impl<'a> Checker<'a> {
                 done = true;
                 continue;
             }
-            if !self.is_class_result(a) || !self.is_class_result(b) {
+            // `{"user": "ana"}` and `{"user": "bo", "price": 2.5}` for the same function
+            let dynamic = self.is_json(a) && self.is_data(b) || self.is_json(b) && self.is_data(a);
+            if !dynamic && (!self.is_class_result(a) || !self.is_class_result(b)) {
                 return false;
             }
             let Some(all) = self.join_types(a, b) else { return false };

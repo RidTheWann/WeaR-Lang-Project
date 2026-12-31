@@ -199,14 +199,11 @@ impl Pass {
         let methods = self.methods(&begin);
         let new = match rest {
             Rest::Class(x, lower) if simple(x) => self.by_class(x, &begin, lower, &methods, has, default, span),
-            _ if has => {
-                let names = methods.iter().map(|m| Expr { kind: ExprKind::Str(m.name.name.clone()), span }).collect();
-                Some(Expr { kind: ExprKind::Compare(Box::new(key.clone()), vec![(CmpOp::In, Expr { kind: ExprKind::List(names), span })]), span })
-            }
+            _ if has => Some(self.is_method(key, &methods, span)),
             _ if methods.is_empty() => None,
             _ => {
                 let silent = no_result(&methods[0]);
-                if spread || methods.iter().any(|m| no_result(m) != silent) {
+                if spread || methods.iter().any(|m| no_result(m) != silent || !self.owners(m).is_empty()) {
                     return *e = self.choice(key, default, &methods, spread, span);
                 }
                 let entry = |m: &Rc<FuncDef>| (Some(Expr { kind: ExprKind::Str(m.name.name.clone()), span }), attr("self", &m.name, span));
@@ -240,8 +237,12 @@ impl Pass {
         let other = default.and_then(own);
         let silent = methods.iter().chain(&other).all(|m| no_result(m));
         let run = |m: &Rc<FuncDef>| if spread { self.over_list(m, silent, span) } else { self_call(m, given(), silent, span) };
-        let is_name = |m: &Rc<FuncDef>| Expr { kind: ExprKind::Compare(Box::new(name(KEY, span)), vec![(CmpOp::Eq, text(&m.name.name))]), span };
-        let mut branches: Vec<_> = methods.iter().map(|m| (is_name(m), run(m))).collect();
+        let some = methods.iter().any(|m| !self.owners(m).is_empty());
+        let mut branches = vec![];
+        for m in methods {
+            let is_name = Expr { kind: ExprKind::Compare(Box::new(name(KEY, span)), vec![(CmpOp::Eq, text(&m.name.name))]), span };
+            branches.extend(self.if_owned(m, is_name).into_iter().map(|c| (c, run(m))));
+        }
         let last = match (default, &other) {
             (Some(d), None) if !matches!(d.kind, ExprKind::None) => {
                 let args = match spread {
@@ -251,6 +252,12 @@ impl Pass {
                 vec![stmt(StmtKind::Return(Some(call(d.clone(), args, span))), span)]
             }
             (_, Some(m)) => run(m),
+            _ if some => {
+                let mut parts = [text("'"), attr_of(call(name("type", span), vec![name("self", span)], span), "__name__", span), text("' object has no attribute '"), name(KEY, span)];
+                let first = std::mem::replace(&mut parts[0], text(""));
+                let whole = parts.into_iter().skip(1).chain([text("'")]).fold(first, |a, b| Expr { kind: ExprKind::Binary(BinOp::Add, Box::new(a), Box::new(b)), span });
+                vec![stmt(StmtKind::Raise(Some(call(name("AttributeError", span), vec![whole], span)), None), span)]
+            }
             // Only these names get here.
             _ => branches.pop().map(|b| b.1).unwrap_or_default(),
         };
@@ -258,20 +265,54 @@ impl Pass {
         let inner = lambda(names.iter().map(|n| param(n.clone(), None, span)).collect(), body, span);
         // The name is the one of now, also when the function is called later.
         let outer = lambda(vec![param(KEY, None, span)], vec![stmt(StmtKind::Return(Some(inner)), span)], span);
-        let known = || methods.iter().map(|m| text(&m.name.name));
         match default {
-            None => {
-                let table = Expr { kind: ExprKind::Dict(known().map(|n| (Some(n.clone()), n)).collect()), span };
+            None if !some => {
+                let known = methods.iter().map(|m| text(&m.name.name));
+                let table = Expr { kind: ExprKind::Dict(known.map(|n| (Some(n.clone()), n)).collect()), span };
                 call(outer, vec![call(name(FROM_TABLE, span), vec![table, key.clone()], span)], span)
             }
             Some(Expr { kind: ExprKind::None, .. }) => {
-                let names = Expr { kind: ExprKind::List(known().collect()), span };
-                let test = Expr { kind: ExprKind::Compare(Box::new(key.clone()), vec![(CmpOp::In, names)]), span };
+                let test = self.is_method(key, methods, span);
                 let none = Expr { kind: ExprKind::None, span };
                 Expr { kind: ExprKind::Cond { cond: Box::new(test), then: Box::new(call(outer, vec![key.clone()], span)), other: Box::new(none) }, span }
             }
-            Some(_) => call(outer, vec![key.clone()], span),
+            _ => call(outer, vec![key.clone()], span),
         }
+    }
+
+    /// The classes below this one that have the method, if this one does not have it.
+    fn owners(&self, m: &FuncDef) -> Vec<Name> {
+        let Some(class) = &self.class else { return vec![] };
+        let has = |c: &Name| self.classes.get(c).is_some_and(|c| c.methods.iter().any(|o| o.name.name == m.name.name));
+        if self.classes.keys().any(|c| has(c) && self.is_below(class, c)) {
+            return vec![];
+        }
+        let mut found: Vec<Name> = self.classes.keys().filter(|c| has(c) && self.is_below(c, class)).cloned().collect();
+        found.sort();
+        let top = |c: &Name| !found.iter().any(|b| b != c && self.is_below(c, b));
+        found.iter().filter(|c| top(c)).cloned().collect()
+    }
+
+    /// `test`, and that `self` has the method: one condition for each class that brings it.
+    fn if_owned(&self, m: &FuncDef, test: Expr) -> Vec<Expr> {
+        let owners = self.owners(m);
+        if owners.is_empty() {
+            return vec![test];
+        }
+        let span = test.span;
+        let is_one = |c: Name| call(name("isinstance", span), vec![name("self", span), name(&c, span)], span);
+        owners.into_iter().map(|c| Expr { kind: ExprKind::And(Box::new(test.clone()), Box::new(is_one(c))), span }).collect()
+    }
+
+    /// `key` is the name of one of these methods, and `self` has it.
+    fn is_method(&self, key: &Expr, methods: &[Rc<FuncDef>], span: Span) -> Expr {
+        let text = |m: &Rc<FuncDef>| Expr { kind: ExprKind::Str(m.name.name.clone()), span };
+        let (all, some): (Vec<_>, Vec<_>) = methods.iter().partition(|m| self.owners(m).is_empty());
+        let compare = |op: CmpOp, e: Expr| Expr { kind: ExprKind::Compare(Box::new(key.clone()), vec![(op, e)]), span };
+        let first = (!all.is_empty() || some.is_empty()).then(|| compare(CmpOp::In, Expr { kind: ExprKind::List(all.into_iter().map(text).collect()), span }));
+        let others = some.into_iter().flat_map(|m| self.if_owned(m, compare(CmpOp::Eq, text(m))));
+        let either = |a: Expr, b: Expr| Expr { kind: ExprKind::Or(Box::new(a), Box::new(b)), span };
+        first.into_iter().chain(others).reduce(either).unwrap_or_else(|| Expr { kind: ExprKind::Bool(false), span })
     }
 
     /// `self.op_add(args[0], args[1])`, after a look at the length of the list.
@@ -409,8 +450,12 @@ impl Pass {
         let first = pairs.first()?.1;
         // An object of a subclass has another name.
         let compare = |x: Expr, op: CmpOp, y: Expr| Expr { kind: ExprKind::Compare(Box::new(call(name("type", span), vec![x], span)), vec![(op, y)]), span };
-        let kinds = Expr { kind: ExprKind::Tuple(pairs.iter().map(|p| name(&p.0, span)).collect()), span };
-        let test = compare(x.clone(), CmpOp::In, kinds);
+        let (all, some): (Vec<_>, Vec<_>) = pairs.iter().partition(|p| self.owners(p.1).is_empty());
+        let kinds = Expr { kind: ExprKind::Tuple(all.iter().map(|p| name(&p.0, span)).collect()), span };
+        let every = (!all.is_empty()).then(|| compare(x.clone(), CmpOp::In, kinds));
+        let others = some.into_iter().flat_map(|(c, m)| self.if_owned(m, compare(x.clone(), CmpOp::Is, name(c, span))));
+        let either = |a: Expr, b: Expr| Expr { kind: ExprKind::Or(Box::new(a), Box::new(b)), span };
+        let test = every.into_iter().chain(others).reduce(either)?;
         if has {
             return Some(test);
         }
@@ -428,7 +473,8 @@ impl Pass {
             } else {
                 body.push(give(run));
             }
-            (compare(name(&names[0], span), CmpOp::Is, name(c, span)), body)
+            let test = compare(name(&names[0], span), CmpOp::Is, name(c, span));
+            self.if_owned(m, test).into_iter().map(|t| (t, body.clone())).collect::<Vec<_>>()
         };
         let fail = || {
             let text = Expr { kind: ExprKind::Str(format!("the object has no method for this class that begins with `{begin}`").into()), span };
@@ -450,7 +496,7 @@ impl Pass {
             }
             _ => vec![fail()],
         };
-        let choice = StmtKind::If { branches: pairs.iter().map(branch).collect(), orelse: Some(last) };
+        let choice = StmtKind::If { branches: pairs.iter().flat_map(branch).collect(), orelse: Some(last) };
         let params = names.iter().map(|n| param(n.clone(), None, span)).collect();
         let f = Expr { kind: ExprKind::Lambda { params, body: LambdaBody::Block(Rc::new(vec![stmt(choice, span)])) }, span };
         if default.is_some_and(|d| matches!(d.kind, ExprKind::None)) {

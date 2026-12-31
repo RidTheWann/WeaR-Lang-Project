@@ -1,0 +1,11 @@
+['D', 'C', 'A', 'ABC', 'B', 'object']
+['E', 'P', 'Protocol', 'Generic', 'object'] ['NBox', 'Box', 'Generic', 'A', 'ABC', 'object']
+AppError -> ValueError -> Exception -> BaseException -> object
+(<class '__main__.D'>, <class '__main__.C'>, <class '__main__.A'>, <class 'abc.ABC'>, <class '__main__.B'>, <class 'object'>)
+[<class '__main__.NBox'>, <class '__main__.Box'>, <class 'typing.Generic'>, <class '__main__.A'>, <class 'abc.ABC'>, <class 'object'>]
+(<class '__main__.C'>,) (<class '__main__.A'>, <class '__main__.B'>) (<class 'object'>,) (<class '__main__.B'>, <class 'abc.ABC'>) (<class '__main__.P'>,)
+<class '__main__.Other'>
+<class '__main__.B'>
+<class 'abc.ABC'>
+<class 'object'>
+6 C 3

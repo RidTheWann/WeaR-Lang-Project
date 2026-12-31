@@ -159,7 +159,7 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:
   objects of different classes give their nearest common base class, or their union if they have none (`shapes = []` with `append(Circle(1))` and
   `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either, `{"c": Circle, "s": Square}`). For a field, an element (`d[k] = v`,
-  `xs.append(v)` on what was `[]` or `{}`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
+  `xs.append(v)`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
   then (`100` prints as `100.0`), and so are all results of a function that returns an int here and a float there, which the compiler points out. Plain data of several
   types (`self.items.append(1)`, later `append("two")`; `return "division by zero"` next to `return a / b`) becomes a `Json` with a warning (8.3). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
   (`cur = goal` / `while cur is not none: ... cur = came[cur]`; for objects also `while node:`), else it needs `x: int? = 1`. Declared
@@ -233,8 +233,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   anything that can be iterated; `set().union(*groups)` works.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
   not empty; optionals not none (and narrows); objects ask `__bool__`, else `__len__`; functions and objects without
-  either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give a bool, except that when both operands have the
-  same non-bool type, they give one of the operands as in Python. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. Unlike in Python a `0` or `""` in a `T?` is
+  either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give one of the operands as in Python; with plain values of different
+  types that is a `Json` (8.3). When one operand is a bool, or the operands do not go together (an object and a number, with a warning), the result is a bool, except in
+  `c and a or b`, which is `a if c and a else b`. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. Unlike in Python a `0` or `""` in a `T?` is
   there, so `n or 5` gives 0 for `n: int? = 0`. As an argument of `print` and in an f-string without a format, the
   operands and the two branches of `a if c else b` may have different types: `print(x if x is not none else "-")`.
 * `a ?? b`: `a` if it is not none, else `b`. `a?.b`, `a?.m(x)`: none if `a` is none. `a!`: value or panic.
@@ -488,6 +489,7 @@ enum Shape:
   `def __init__(self, a, **kw): super().__init__(**kw)` works, with arguments of any types, and what is left over at the end is an error. A new object must run the
   `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own. Enums, structs and named tuples have no other base class.
   A field or a method of an object whose static type is a further base class costs a test of its class; everything else is as fast as with one base class.
+* `D.__mro__`, `D.mro()` and `D.__bases__` list the classes, for `[c.__name__ for c in D.__mro__]` or to print them. They cannot be called or compared, and `type(x).__mro__` does not exist.
 * `ABC`, `object`, `Generic[T]` and `Protocol` beside a base class mean nothing,
   except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class of the same file that has all methods of the protocol
   gets it as its base if it has no other one. A parameter with a protocol as its type accepts every class with these methods.
@@ -509,6 +511,8 @@ The names below need no import; importing them as in Python is fine.
   their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
 * `@contextmanager`: a function with one `yield` becomes something for `with`. The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
+* In front of a class also stands a function that returns the class it gets: `@register`, `@registry.add("dog")`. It is called with the class behind the definition. Others, which change or replace the
+  class, are an error.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
   `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `args` is a tuple of all of them, with the defaults filled in;
   `kwargs` is always empty. When `wrapper` has other parameters than `f`, it must name their types; they become the parameters of `f`. Decorators with arguments, stacked ones, local ones,
@@ -662,6 +666,9 @@ program keeps its types and its speed.
 * A declared type stays as it is: with `xs: list[int] = []`, `xs.append("x")` is an error. So are objects, sets or functions among data (give the classes a common base, or use a dataclass), and keys of
   several types in a dict. A plain variable does not change into a `Json` because of a later assignment.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
+* Methods without `->` that give an int in one class and a str in another return `Json`. So does `a or b` with an int and a str. `d = {"name": "Ann"}` with `d["age"] = 30` behind it is a `dict[str, Json]`.
+* `d.get(k, default)` with a default of another type leaves the type of the dict alone: `ages.get(name, "unknown")` is a `Json`, `dist.get(node, float("inf"))` a float.
+* A function that gets `{"user": "ana"}` in one call and `{"user": "bo", "price": 2.5}` in another gets a `dict[str, Json]` in both when it hands the dict on to a function value; the same for `**options`.
 * A tuple in such a value stays a tuple (`kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
 * A list or dict that is put into such a value is copied: changes through the old name are not seen there. A list of `Json` and a dict of `Json` are shared as in Python.
 

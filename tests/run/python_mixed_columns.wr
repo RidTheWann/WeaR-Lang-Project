@@ -1,0 +1,13 @@
+rows = [("Name", "Qty"), ("Apple", 3), ("Kiwi", 12)]
+cols = list(zip(*rows))
+print(cols)
+for c in zip(*rows):
+    print(c, len(c), c[1:])
+data = [("a", 1, 2.5), ("b", 2, 3.5)]
+names, nums, vals = zip(*data)
+print(names, sum(nums), max(vals))
+cols = list(zip(*data))
+print(cols, len(cols))
+print(cols[1][0] + 1, cols[0][1].upper())
+for c in zip(*data):
+    print(c)

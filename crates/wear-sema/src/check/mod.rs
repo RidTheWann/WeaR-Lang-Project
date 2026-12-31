@@ -539,6 +539,12 @@ pub struct Checker<'a> {
     pub apart: Vec<(DeclId, DeclId)>,
     /// Modules where values of several types meet, see `modules::mix`.
     pub wants_mix: std::collections::BTreeSet<ModId>,
+    /// Parameters without a type that get dicts or lists: (with elements of a plain type, of any kind).
+    kinds: HashMap<Span, (bool, bool)>,
+    /// Those that get elements of any kind in every call.
+    any_kind: HashSet<Span>,
+    /// The program is valid without them, but would not do what Python does.
+    pub mix_anyway: bool,
     /// What to say about places where values of several types got a common type.
     mixtures: HashMap<Span, Diag>,
     /// Functions that return an `int` in one place and a `float` in another, with the note about it.
@@ -596,6 +602,7 @@ impl<'a> Checker<'a> {
         self.widened = last.widened;
         self.mixtures = last.mixtures;
         self.floats = last.floats;
+        self.any_kind = last.any_kind;
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
@@ -654,6 +661,9 @@ impl<'a> Checker<'a> {
             mixed_loop: false,
             apart: vec![],
             wants_mix: Default::default(),
+            kinds: HashMap::new(),
+            any_kind: HashSet::new(),
+            mix_anyway: false,
             mixtures: HashMap::new(),
             floats: HashMap::new(),
             read_in_fns: HashSet::new(),

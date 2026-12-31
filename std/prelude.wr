@@ -1142,6 +1142,15 @@ struct __Tuple[T]:
     def index(self, x: T) -> int: return self._items.index(x)
     def count(self, x: T) -> int: return self._items.count(x)
 
+# A class in `Dog.__mro__`.
+@frozen
+struct __TypeInfo:
+    __name__: str
+    _shown: str
+    def __repr__(self) -> str: return self._shown
+
+def __type_info(name: str, shown: str) -> __TypeInfo: return __TypeInfo(name, shown)
+
 def tuple(xs):
     if xs is tuple:
         return xs

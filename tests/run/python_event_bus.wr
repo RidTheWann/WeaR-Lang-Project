@@ -1,0 +1,43 @@
+from collections import defaultdict
+
+
+class EventBus:
+    def __init__(self):
+        self.handlers = defaultdict(list)
+
+    def on(self, name):
+        def wrap(fn):
+            self.handlers[name].append(fn)
+            return fn
+        return wrap
+
+    def emit(self, name, **payload):
+        for h in self.handlers[name]:
+            h(payload)
+
+
+bus = EventBus()
+seen = []
+
+
+@bus.on("login")
+def greet(data):
+    print("hello", data["user"])
+
+
+@bus.on("login")
+def count(data):
+    seen.append(data["user"])
+
+
+@bus.on("buy")
+def buy(data):
+    total = data["price"] * data["n"]
+    print(f"{data['user']} buys {data['n']} for {total}")
+
+
+bus.emit("login", user="ana")
+bus.emit("login", user="bo")
+bus.emit("buy", user="ana", price=2.5, n=4)
+bus.emit("nothing")
+print(seen, sorted(bus.handlers))

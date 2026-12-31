@@ -23,16 +23,24 @@ pub struct Link {
     pub class: DeclId,
 }
 
+/// A class in the order of Python.
+#[derive(Clone, PartialEq)]
+pub enum Above {
+    Class(DeclId),
+    /// `ABC`, `object`
+    Python(&'static str),
+}
+
 /// Python's order: every class before its base classes, base classes in the order of the program.
-fn merge(mut lines: Vec<Vec<DeclId>>) -> Option<Vec<DeclId>> {
+fn merge<T: Clone + PartialEq>(mut lines: Vec<Vec<T>>) -> Option<Vec<T>> {
     let mut out = vec![];
     loop {
         lines.retain(|l| !l.is_empty());
         if lines.is_empty() {
             return Some(out);
         }
-        let next = lines.iter().map(|l| l[0]).find(|c| !lines.iter().any(|l| l[1..].contains(c)))?;
-        out.push(next);
+        let next = lines.iter().map(|l| &l[0]).find(|c| !lines.iter().any(|l| l[1..].contains(c)))?.clone();
+        out.push(next.clone());
         lines.iter_mut().for_each(|l| l.retain(|c| *c != next));
     }
 }
@@ -95,6 +103,32 @@ impl<'a> Decls<'a> {
             found.into_iter().for_each(|c| if !out.contains(&c) { out.push(c) });
         }
         out
+    }
+
+    /// `C.__mro__`: what `line` says, with the classes of Python's library that mean nothing here.
+    pub fn python_line(&self, d: DeclId) -> Vec<Above> {
+        let t = self.ty(d);
+        let lib = |names: &[&'static str]| names.iter().chain(&["object"]).map(|n| Above::Python(n)).collect::<Vec<_>>();
+        let root = &*t.name == "Error" && t.module == crate::modules::PRELUDE;
+        if root {
+            return lib(&["Exception", "BaseException"]);
+        }
+        let mut bases: Vec<Vec<Above>> = t.direct.iter().map(|(b, _)| self.python_line(*b)).collect();
+        let is_generic = !t.generics.is_empty() && !t.unsaid.iter().any(|u| &*u.1 == "Generic" || &*u.1 == "Protocol");
+        let last = is_generic.then(|| (bases.len(), Name::from("Generic")));
+        for (i, n) in t.unsaid.iter().chain(&last).rev() {
+            let line = match &**n {
+                "ABC" => lib(&["ABC"]),
+                "Protocol" => lib(&["Protocol", "Generic"]),
+                _ => lib(&["Generic"]),
+            };
+            bases.insert((*i).min(bases.len()), line);
+        }
+        if bases.is_empty() {
+            bases.push(lib(&[]));
+        }
+        let first = bases.iter().map(|b| b[0].clone()).collect();
+        [Above::Class(d)].into_iter().chain(merge(bases.into_iter().chain([first]).collect()).unwrap_or_default()).collect()
     }
 
     /// Gives the class its base classes and the order in which they are searched. The result: its links.
@@ -179,6 +213,7 @@ impl<'a> Decls<'a> {
             generics: t.generics.iter().cloned().chain(class.generics.iter().map(|g| format!("{g}'").into())).collect(),
             base: None,
             more: &[],
+            unsaid: &[],
             direct: vec![],
             base_decl: Some(above),
             line: vec![],

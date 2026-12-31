@@ -1,0 +1,58 @@
+class Base:
+    def __init__(self, **kwargs):
+        if kwargs:
+            print("left over:", kwargs)
+
+    def describe(self):
+        return []
+
+
+class Named(Base):
+    def __init__(self, name="?", **kwargs):
+        super().__init__(**kwargs)
+        self.name = name
+
+    def describe(self):
+        return super().describe() + [f"name={self.name}"]
+
+
+class Priced(Base):
+    def __init__(self, price=0, **kwargs):
+        super().__init__(**kwargs)
+        self.price = price
+
+    def describe(self):
+        return super().describe() + [f"price={self.price}"]
+
+
+class Sized(Base):
+    sizes = ("S", "M", "L")
+
+    def __init__(self, size="M", **kwargs):
+        super().__init__(**kwargs)
+        if size not in self.sizes:
+            raise ValueError(f"bad size {size}")
+        self.size = size
+
+    def describe(self):
+        return super().describe() + [f"size={self.size}"]
+
+
+class Shirt(Named, Priced, Sized):
+    def __lt__(self, other):
+        return self.price < other.price
+
+    def __str__(self):
+        return ", ".join(self.describe())
+
+
+shirts = [Shirt(name="Polo", price=20, size="L"), Shirt(name="Tee", price=10), Shirt()]
+for s in sorted(shirts):
+    print(s)
+try:
+    Shirt(size="XXL")
+except ValueError as e:
+    print(e)
+things: list[Priced] = [shirts[0], Priced(price=3)]
+print([t.price for t in things], [isinstance(t, Named) for t in things])
+print([c.__name__ for c in Shirt.__mro__])

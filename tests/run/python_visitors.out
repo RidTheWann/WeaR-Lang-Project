@@ -1,0 +1,16 @@
+Shell ['help', '? ls', '? cat', '? add'] false true
+'Shell' object has no attribute 'say_hi'
+'Shell' object has no attribute 'say_yo'
+Files ['help', 'a b', '<x>', '? add'] false true
+hi x
+'Files' object has no attribute 'say_yo'
+Math ['help', 'math has no files', '? cat', '3'] true true
+'Math' object has no attribute 'say_hi'
+yo x
+BigMath ['help', 'math has no files', '? cat', 'big 3'] true true
+'BigMath' object has no attribute 'say_hi'
+yo x
+['A', 'other', 'other'] [true, false, false] ['A', '-', '-']
+['A', 'V1.B', 'other'] [true, true, false] ['A', 'V1.B', '-']
+['V2.A', 'other', 'V2.C'] [true, false, true] ['V2.A', '-', 'V2.C']
+['A', 'other', 'V3.C'] [true, false, true] ['A', '-', 'V3.C']
