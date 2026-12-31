@@ -508,6 +508,7 @@ is an error.
 * `statistics`: all functions of Python. Averages, medians and variances of ints are always floats (`mean([1, 3])` is 2.0), because a function has one result type.
 * `fractions`: `Fraction(3, 4)`, `Fraction("0.75")`, `Fraction(0.75)`. Numerator and denominator are ints of 64 bits (on JavaScript up to 2**53 - 1): a result that does not fit raises `OverflowError`. That
   happens soon with floats: `Fraction(0.0001)` is the exact value of the float, which needs 66 bits; `Fraction("0.0001")` is 1/10000. A whole exponent gives a fraction, `f ** 0.5` and `f ** other` a float.
+  `hash(Fraction(1))` and `hash(Decimal(1))` are not `hash(1)`; a dict has keys of one type, so this shows only when hashes are compared.
 * `decimal`: `Decimal("1.10")` with exact decimal digits, `getcontext().prec`, `localcontext(prec=50)`, `quantize`, all rounding modes, `sqrt exp ln log10`. Results are those of CPython, digit for digit.
   Ints mix with Decimals, floats only in comparisons. There are no `logical_and` ..., `rotate`, `shift` and no `flags` and `traps`: invalid operations, division by zero and overflow always raise, and rounding never does. `DivisionByZero` is a
   `ZeroDivisionError`, not a `DecimalException`. `int(d)` raises `OverflowError` beyond 64 bits. `as_tuple().exponent` of NaN and Infinity is 0.
