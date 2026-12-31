@@ -538,11 +538,9 @@ class Queue[T]:
     def close(self): self._closed = true
     def join_thread(self): pass
     def cancel_join_thread(self): pass
-    def __deepcopy__(self, memo) -> Queue[T]: return self
     def __del__(self): self._channel.close(3)
 
-class SimpleQueue[T](Queue[T]):
-    def __deepcopy__(self, memo) -> SimpleQueue[T]: return self
+class SimpleQueue[T](Queue[T]): pass
 
 def _limit(block: bool, timeout: float?) -> float:
     if not block:
@@ -648,7 +646,6 @@ class Lock:
 
     def __enter__(self) -> bool: return self.acquire()
     def __exit__(self, kind, error, trace): self.release()
-    def __deepcopy__(self, memo) -> Lock: return self
     def __del__(self):
         if self._file != 0:
             _process.end_lock(self._file)

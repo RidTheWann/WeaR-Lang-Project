@@ -686,7 +686,7 @@ def place() -> int:
         return _raised()
 
 # A task must not see what another one did with the same arguments.
-def copied(x): return copy.deepcopy(x)
+def copied(x): return copy._around(x)
 
 # Calls a function of the program that is told about a result. It is called where the program waits for something, maybe for
 # something else, which must not fail because of it.
