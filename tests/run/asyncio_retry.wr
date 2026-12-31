@@ -1,0 +1,62 @@
+import asyncio
+import functools
+
+class NetworkError(Exception):
+    def __init__(self, code):
+        super().__init__(f"network error {code}")
+        self.code = code
+
+def retry(times, delay=0.001):
+    def wrap(func):
+        @functools.wraps(func)
+        async def inner(*args, **kwargs):
+            wait = delay
+            for attempt in range(1, times + 1):
+                try:
+                    return await func(*args, **kwargs)
+                except NetworkError as e:
+                    print(f"{func.__name__} attempt {attempt} failed: {e}")
+                    if attempt == times:
+                        raise
+                    await asyncio.sleep(wait)
+                    wait *= 2
+            raise RuntimeError("unreachable")
+        return inner
+    return wrap
+
+calls = {"n": 0}
+
+@retry(3)
+async def flaky(url, ok_after=2):
+    calls["n"] += 1
+    if calls["n"] <= ok_after:
+        raise NetworkError(500 + calls["n"])
+    return f"content of {url}"
+
+@retry(times=2)
+async def broken():
+    raise NetworkError(404)
+
+def logged(func):
+    async def wrapper(*args, **kwargs):
+        print("->", func.__name__, args)
+        result = await func(*args, **kwargs)
+        print("<-", result)
+        return result
+    return wrapper
+
+@logged
+async def add(a, b):
+    await asyncio.sleep(0)
+    return a + b
+
+async def main():
+    print(await flaky("http://a"))
+    try:
+        await broken()
+    except NetworkError as e:
+        print("gave up", e.code)
+    print(await add(2, 3))
+    print(sum(await asyncio.gather(add(1, 1), add(2, 2))))
+
+asyncio.run(main())

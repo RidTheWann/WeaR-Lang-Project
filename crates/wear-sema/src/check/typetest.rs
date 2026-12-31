@@ -138,7 +138,10 @@ impl<'a> Checker<'a> {
         }
         // An object of a subclass is not one of exactly this class.
         let value = if ty == plain { x } else { unwrap(x, plain, false) };
-        let name = TExpr::new(TK::TypeName(value.boxed()), STR, span);
+        let name = match self.outcome(plain) {
+            Some(_) => self.name_of_type(value, span),
+            None => TExpr::new(TK::TypeName(value.boxed()), STR, span),
+        };
         let shown = self.show(target);
         let same = builtin(Builtin::StrEq, vec![name, str_lit(&shown, span)], BOOL, span);
         let Cond { expr, yes, no, known } = c;
@@ -235,7 +238,7 @@ impl<'a> Checker<'a> {
 
     /// The name of the class of `x` without its type arguments, as Python has it.
     pub(super) fn name_of_type(&mut self, x: TExpr, span: Span) -> TExpr {
-        if self.is_json(x.ty) {
+        if self.is_json(x.ty) || self.outcome(x.ty).is_some() {
             return self.method_call_typed(x, "__type_name", vec![], span);
         }
         let ty = self.concrete(x.ty);

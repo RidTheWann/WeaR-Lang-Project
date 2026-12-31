@@ -719,6 +719,7 @@ impl Types {
             },
             TyK::Nom(d, ts) if ts.is_empty() => self.decl_names[d.0 as usize].to_string(),
             TyK::Nom(d, ts) if &*self.decl_names[d.0 as usize] == "__Tuple" => format!("tuple[{}, ...]", self.show_all(ts)),
+            TyK::Nom(d, ts) if &*self.decl_names[d.0 as usize] == "__Outcome" => format!("{} | Exception", self.show_all(ts)),
             TyK::Nom(d, ts) => format!("{}[{}]", self.decl_names[d.0 as usize], self.show_all(ts)),
             TyK::Weak(a) => format!("weak {}", self.show(*a)),
             TyK::Step(a) => format!("step of {}", self.show(*a)),

@@ -1,0 +1,21 @@
+a starts
+job-a false
+true
+a cancelled
+a finally
+main sees cancel
+true true
+cleaning
+clean
+done
+never ran
+inner starts
+inner cancelled
+inner finally
+base CancelledError
+because? 
+left over starts
+main ends
+left over cancelled
+left over finally
+after run

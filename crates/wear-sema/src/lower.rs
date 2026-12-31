@@ -108,6 +108,13 @@ pub fn ex(kind: ExprKind, ty: TypeId, span: Span) -> Expr {
 pub fn st(kind: StmtKind, span: Span) -> Stmt {
     Stmt { kind, span }
 }
+/// A step that hands out `e`; `inner` is what an optional of the type `step` holds.
+fn step_of(e: Expr, inner: TypeId, step: TypeId) -> Expr {
+    let span = e.span;
+    let e = if e.ty == inner { e } else { ex(ExprKind::TupleLit(vec![e]), inner, span) };
+    ex(ExprKind::Some(Box::new(e)), step, span)
+}
+
 pub fn bi(b: Builtin, args: Vec<Expr>, ty: TypeId, span: Span) -> Expr {
     ex(ExprKind::Builtin(b, args), ty, span)
 }
@@ -509,17 +516,19 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn inst(&mut self, i: InstId, f: FuncId) {
         self.fresh_lambdas();
         let Some(body) = self.c.insts[i.ix()].body.take() else {
-            return self.bug(self.c.insts[i.ix()].at, "function without a body");
+            let what = format!("`{}` has no body", self.c.insts[i.ix()].name);
+            return self.bug(self.c.insts[i.ix()].at, &what);
         };
         let uses = uses::analyse(self.c, &body.vars, &body.params, &body.stmts, &self.lams, &self.changes);
         if self.funcs[f.0 as usize].self_inout || self.changes.contains(&i) {
             if self.generators.contains(&f) {
                 let at = self.funcs[f.0 as usize].span;
+                let (en, id) = if self.coroutines.contains_key(&f) { ("an `async` function", "fungsi `async`") } else { ("a generator", "generator") };
                 self.diags.push(
                     Diag::error(
                         at,
-                        "a generator cannot change `self` of a struct: it works on a copy",
-                        "generator tidak bisa mengubah `self` milik struct: ia bekerja pada salinannya",
+                        format!("{en} cannot change `self` of a struct: it works on a copy"),
+                        format!("{id} tidak bisa mengubah `self` milik struct: ia bekerja pada salinannya"),
                     )
                     .help("use a `class` instead of a `struct`", "pakai `class` (`kelas`), bukan `struct`"),
                 );
@@ -765,10 +774,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let place = self.handed_over(object);
         let step = place.ty;
         let Type::Optional(inner) = *self.types.get(step) else { return self.bug(span, "a coroutine without a place for its result") };
-        self.peeled(e, span, out, |e| {
-            let e = if e.ty == inner { e } else { ex(ExprKind::TupleLit(vec![e]), inner, span) };
-            StmtKind::Assign(place, ex(ExprKind::Some(Box::new(e)), step, span))
-        });
+        self.peeled(e, span, out, |e| StmtKind::Assign(place, step_of(e, inner, step)));
     }
 
     /// The field `__value` of a coroutine.
@@ -911,10 +917,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let step = self.ty(step);
                 let e = self.expr(e);
                 let Type::Optional(inner) = *self.types.get(step) else { return self.bug(span, "a step without an element") };
-                self.peeled(e, span, out, |e| {
-                    let e = if e.ty == inner { e } else { ex(ExprKind::TupleLit(vec![e]), inner, span) };
-                    StmtKind::Return(Some(ex(ExprKind::Some(Box::new(e)), step, span)))
-                });
+                self.peeled(e, span, out, |e| StmtKind::Return(Some(step_of(e, inner, step))));
             }
             TS::Raise(e) => {
                 let e = self.expr(e);
@@ -1425,6 +1428,11 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let a = self.expr(a);
                 return self.next_step(a, ty);
             }
+            TK::Step(a) => {
+                let a = self.expr(a);
+                let Type::Optional(inner) = *self.types.get(ty) else { return a };
+                return step_of(a, inner, ty);
+            }
             TK::StepValue(a) => {
                 let a = self.expr(a);
                 return self.step_value(a, ty);
@@ -1762,16 +1770,11 @@ impl<'c, 'a> Lower<'c, 'a> {
         self.c.keys.get(&key).copied()
     }
 
-    /// The implementation of a slot for objects of exactly this class.
+    /// The implementation of a slot for objects of exactly this class. None if no call can reach it: the checker makes an
+    /// override only for the calls of an object that may have this class.
     pub fn implementation(&mut self, slot: usize, class: Ty) -> Option<FuncId> {
         let (name, params, ret) = (self.slots[slot].method.clone(), self.slots[slot].params.clone(), self.slots[slot].ret);
-        let i = match self.existing(class, &name, &params) {
-            Some(i) => i,
-            None => {
-                let (f, owner) = self.c.find_method(class, &name, Some(params.len()))?;
-                self.c.instantiate_method(f, owner, params, Span::default())
-            }
-        };
+        let i = self.existing(class, &name, &params)?;
         let f = self.func(i);
         let have = self.funcs[f.0 as usize].ret;
         if have == ret {

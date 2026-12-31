@@ -18,6 +18,7 @@ const STD: &[(&str, &str)] = &[
     ("_host", include_str!("../../../std/_host.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
     ("argparse", include_str!("../../../std/argparse.wr")),
+    ("asyncio", include_str!("../../../std/asyncio.wr")),
     ("base64", include_str!("../../../std/base64.wr")),
     ("binascii", include_str!("../../../std/binascii.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
@@ -96,7 +97,7 @@ pub struct Parsed {
 }
 
 /// Errors that `except Exception` does not catch.
-pub const EXITS: [&str; 2] = ["SystemExit", "KeyboardInterrupt"];
+pub const EXITS: [&str; 4] = ["SystemExit", "KeyboardInterrupt", "CancelledError", "GeneratorExit"];
 
 pub struct Loaded {
     /// Every module after the modules it imports; the prelude comes first.
@@ -254,7 +255,7 @@ impl ModuleLoader<'_> {
             decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
+        if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "__aexit__", "partial"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {

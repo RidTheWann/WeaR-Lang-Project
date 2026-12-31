@@ -1,0 +1,119 @@
+eval 1
+begin 2
+end 2
+eval 3
+begin 4
+end 4
+show 1 2 3 4
+10
+eval 5
+begin 6
+end 6
+eval 7
+47
+eval 1
+begin 2
+end 2
+eval 3
+[1, 2, 3]
+begin 1
+end 1
+eval b
+begin 2
+end 2
+{'a': 1, 'b': 2}
+begin 1
+end 1
+eval 2
+(1, 2)
+eval false
+eval 0
+begin 1
+end 1
+yes
+eval true
+begin 5
+end 5
+5
+begin 2
+end 2
+begin 3
+end 3
+eval 3
+false
+12
+begin 9
+end 9
+eval 0
+begin 1
+end 1
+begin 10
+end 10
+[9, 12, 3]
+begin 1
+end 1
+box1
+eval a
+begin b
+end b
+eval c
+a-b-  c
+begin 0
+end 0
+begin 1
+end 1
+begin 2
+end 2
+begin 2
+end 2
+k 0
+k 1
+begin four
+end four
+begin up
+end up
+4 UP
+begin true
+end true
+begin 0
+end 0
+begin false
+end false
+begin true
+end true
+begin 2
+end 2
+[0, 2]
+begin 3
+end 3
+3
+begin true
+end true
+begin (1, 2)
+end (1, 2)
+1 2
+begin 3
+end 3
+begin false
+end false
+begin 4
+end 4
+{'k': [1, 2, 3]} true -4
+begin 1
+end 1
+1,2
+begin ['x']
+end ['x']
+begin [1, 2, 3]
+end [1, 2, 3]
+true [2, 3]
+begin b
+end b
+ab
+begin 3
+end 3
+begin 8
+end 8
+begin 2
+end 2
+8 8

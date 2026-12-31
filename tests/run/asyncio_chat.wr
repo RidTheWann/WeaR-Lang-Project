@@ -1,0 +1,71 @@
+import asyncio
+from dataclasses import dataclass, field
+
+@dataclass
+class Message:
+    sender: str
+    text: str
+
+@dataclass
+class Client:
+    name: str
+    inbox: asyncio.Queue = field(default_factory=asyncio.Queue)
+    seen: list = field(default_factory=list)
+
+class Server:
+    def __init__(self):
+        self.clients: dict[str, Client] = {}
+        self.history: list[Message] = []
+
+    async def join(self, name: str) -> Client:
+        client = Client(name)
+        self.clients[name] = client
+        await self.broadcast(Message("server", f"{name} joined"))
+        return client
+
+    async def leave(self, name: str) -> None:
+        del self.clients[name]
+        await self.broadcast(Message("server", f"{name} left"))
+
+    async def broadcast(self, message: Message) -> None:
+        self.history.append(message)
+        for client in self.clients.values():
+            if client.name != message.sender:
+                await client.inbox.put(message)
+
+async def reader(client: Client):
+    while True:
+        message = await client.inbox.get()
+        client.seen.append(f"{message.sender}: {message.text}")
+        client.inbox.task_done()
+
+async def session(server: Server, name: str, lines: list[str], delay: float):
+    client = await server.join(name)
+    task = asyncio.create_task(reader(client))
+    try:
+        for line in lines:
+            await asyncio.sleep(delay)
+            await server.broadcast(Message(name, line))
+        await client.inbox.join()
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        await server.leave(name)
+    return client
+
+async def main():
+    server = Server()
+    clients = await asyncio.gather(
+        session(server, "ana", ["hi all", "how are you?"], 0.04),
+        session(server, "budi", ["hello ana", "good"], 0.07),
+        session(server, "citra", ["selamat pagi"], 0.2),
+    )
+    for m in server.history:
+        print(f"[{m.sender}] {m.text}")
+    for c in clients:
+        print(c.name, len(c.seen), c.seen)
+
+asyncio.run(main())
