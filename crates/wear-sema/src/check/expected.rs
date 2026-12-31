@@ -62,11 +62,12 @@ impl<'a> Checker<'a> {
         self.never_as(TExpr { ty: NEVER, ..call }, STR)
     }
 
-    /// The expression comes from `mistake` and raises an error.
+    /// The expression comes from `mistake`, or from a `__getattr__` that does not know the name, and raises an error.
     pub(super) fn is_mistake(&self, x: &TExpr) -> bool {
         let TK::Block(ss, v) = &x.kind else { return false };
-        let raises = |i: InstId| matches!(&self.insts[i.ix()].kind, InstKind::Fn(f) if self.d.func(*f).name().starts_with("__raise_"));
-        matches!(ss.last(), Some(TStmt { kind: TS::Expr(TExpr { kind: TK::Call(i, _), .. }), .. }) if raises(*i)) || self.is_mistake(v)
+        let raises = |i: InstId| matches!(&self.insts[i.ix()].kind, InstKind::Fn(f)
+            if self.d.func(*f).name().starts_with("__raise_") || self.insts[i.ix()].only_raises && self.d.func(*f).name().starts_with(crate::attr_hooks::GET));
+        matches!(ss.last(), Some(TStmt { kind: TS::Expr(TExpr { kind: TK::Call(i, _) | TK::CallMethod(i, _), .. }), .. }) if raises(*i)) || self.is_mistake(v)
     }
 
     /// One that stands for a value of the type `ty`.

@@ -1,0 +1,56 @@
+# A name that `__getattr__` does not know raises its error wherever the value is used.
+def fail(): raise ValueError("x")
+class D:
+    def __getattr__(self, name):
+        raise AttributeError(name)
+d = D()
+def t(f):
+    try: f()
+    except Exception as e: print(type(e).__name__, e)
+t(lambda: fail())
+t(lambda: print(d.weight + 1))
+t(lambda: print(len(d.weight)))
+t(lambda: print(d.weight))
+t(lambda: print([d.weight]))
+t(lambda: print(f"{d.weight}"))
+t(lambda: str(d.weight))
+t(lambda: d.weight.foo)
+t(lambda: d.weight())
+t(lambda: d.weight == 3)
+t(lambda: d.weight < 3)
+t(lambda: not d.weight)
+t(lambda: d.weight[0])
+t(lambda: print({"a": d.weight}))
+t(lambda: int(d.weight))
+def u():
+    x = d.weight
+    print(x)
+t(u)
+def v():
+    if d.weight > 5: print("big")
+    for x in d.weight: print(x)
+t(v)
+def loud(n):
+    print("loud", n)
+    return n
+t(lambda: loud(1) == d.weight)
+t(lambda: loud(1) + d.weight)
+class Frozen:
+    def __setattr__(self, k, v):
+        if getattr(self, "_locked", False): raise AttributeError(f"{type(self).__name__} is frozen: {k}")
+        super().__setattr__(k, v)
+class Point(Frozen):
+    def __init__(self, x, y): self.x = x; self.y = y; self._locked = True
+p = Point(1, 2)
+try: p.x = 3
+except AttributeError as e: print(e)
+print(p.x, p.y)
+class Defaults:
+    _defaults = {"color": "red", "size": 3}
+    def __getattr__(self, name):
+        if name in self._defaults: return self._defaults[name]
+        raise AttributeError(name)
+dd = Defaults()
+print(dd.color, dd.size)
+try: print(dd.weight)
+except AttributeError as e: print("no", e)

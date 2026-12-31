@@ -1422,7 +1422,9 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         if let Some((f, owner)) = self.find_method(ty, &hook(GET, &name.name), Some(0)) {
-            return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+            let r = self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+            // It only raises errors for this name.
+            return if r.ty == NEVER { self.never_as(r, STR) } else { r };
         }
         let shown = self.show(ty);
         let mut d = Diag::error(
