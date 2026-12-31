@@ -31,11 +31,12 @@ const serve = (dir) => new Promise((done) => {
 
 let failed = 0;
 const browser = await chromium.launch({ args: ["--js-flags=--expose-gc"] });
-async function test(name, body) {
+// `expected`: messages of the console that are no problem.
+async function test(name, body, expected = []) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
   const problems = [];
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
+  page.on("console", (m) => m.type() === "error" && !expected.some((e) => e.test(m.text())) && problems.push(`console: ${m.text()}`));
   try {
     await body(page);
     if (problems.length) throw new Error(problems.join("\n"));
@@ -268,6 +269,74 @@ game.run(frame)
     return [[50, 10], [50, 30], [55, 45], [15, 45], [0, 0]].map(([a, b]) => [...x.getImageData(a * k, b * k, 1, 1).data].join());
   });
   equal(pixels.join(" "), "52,152,219,255 255,255,255,255 255,255,255,255 231,76,60,255 255,255,255,255", "pixels");
+});
+
+await test("asyncio goes on while the page works", async (page) => {
+  await open(page, `import asyncio, web
+
+async def step(name, delay):
+    await asyncio.sleep(delay)
+    print(name)
+    return name
+
+async def save():
+    r = await asyncio.fetch(web.url())
+    print("saved", r.status, r.ok, "p" in r.text)
+
+async def left():
+    try:
+        await asyncio.sleep(100)
+    finally:
+        print("left behind")
+
+async def main():
+    print(await asyncio.gather(step("b", 0.02), step("a", 0.01)))
+    for _ in range(1000):
+        await asyncio.sleep(0)
+    try:
+        await asyncio.fetch("http://127.0.0.1:9/")
+    except ConnectionError:
+        print("no answer")
+    asyncio.create_task(left())
+    await asyncio.sleep(0)
+    print("end")
+
+web.body().add(web.create("button", "go").on("click", lambda: asyncio.create_task(save())))
+asyncio.run(main())
+print("the page goes on")
+`);
+  equal(await printed(page), "the page goes on\na\nb\n['b', 'a']\nno answer\nend\nleft behind\n", "output");
+  await page.locator("button", { hasText: "go" }).click();
+  await page.waitForTimeout(100);
+  equal((await printed(page)).split("\n").at(-2), "saved 200 true true", "after the click");
+}, [/ERR_|Failed to load/]);
+
+await test("errors of asyncio on a page", async (page) => {
+  await open(page, `import asyncio
+async def lost(): raise ValueError("nobody looks")
+async def first():
+    asyncio.create_task(lost())
+    await asyncio.sleep(0.01)
+async def second():
+    await asyncio.sleep(0.1)
+    raise KeyError("k")
+asyncio.run(first())
+asyncio.run(second())
+`);
+  equal((await printed(page)).replace(/ at .*[\\/]/, " at "),
+    "Task exception was never retrieved: Task-3: ValueError: nobody looks\nerror: KeyError: 'k'\n  at p" + programs + ".wr:8\n", "output");
+  equal(await status(page), "stopped with status 1", "status");
+});
+
+await test("a page cannot wait for a coroutine", async (page) => {
+  await open(page, `import asyncio
+async def five(): return 5
+try:
+    print(asyncio.run(five()))
+except RuntimeError as e:
+    print(e)
+`);
+  equal(await printed(page), "a web page cannot wait for a coroutine; start it with the statement `asyncio.run(...)`\n".replaceAll("`", "\u0060"), "output");
 });
 
 await test("storage that the browser refuses", async (page) => {

@@ -1,0 +1,15 @@
+import asyncio
+
+async def greet(name: str):
+    await asyncio.sleep(0)
+    return "hi " + name
+
+async def numbers():
+    yield 1
+
+def plain():
+    await asyncio.sleep(1)  # error: `await` works only inside `async def`
+    async for x in numbers():  # error: `async for` works only inside `async def`
+        print(x)
+    async with asyncio.Lock():  # error: `async with` works only inside `async def`
+        pass

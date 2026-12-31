@@ -1,0 +1,143 @@
+import asyncio
+from abc import ABC, abstractmethod
+import random
+
+class Shape(ABC):
+    @abstractmethod
+    async def area(self) -> float: ...
+    async def describe(self) -> str:
+        return f"{type(self).__name__} {await self.area():.2f}"
+
+class Square(Shape):
+    def __init__(self, side):
+        self.side = side
+    async def area(self) -> float:
+        await asyncio.sleep(0)
+        return self.side ** 2.0
+
+class Circle(Shape):
+    def __init__(self, r):
+        self.r = r
+    async def area(self) -> float:
+        return 3.14159 * self.r * self.r
+
+class Unit(Square):
+    def __init__(self):
+        super().__init__(1)
+    async def describe(self) -> str:
+        return "unit " + await super().describe()
+
+async def fib(n):
+    if n < 2:
+        return n
+    return await fib(n - 1) + await fib(n - 2)
+
+class Lazy:
+    def __init__(self, value):
+        self.value = value
+    def __await__(self):
+        return self._load().__await__()
+    async def _load(self):
+        await asyncio.sleep(0)
+        return self.value
+
+async def counter():
+    count = 0
+    async def inc(n):
+        nonlocal count
+        for _ in range(n):
+            c = count
+            await asyncio.sleep(0)
+            count = c + 1
+    await asyncio.gather(inc(5), inc(5))
+    return count
+
+async def nested():
+    result = []
+    try:
+        try:
+            await asyncio.sleep(0)
+            raise ValueError("a")
+        except ValueError as e:
+            result.append(str(e))
+            await asyncio.sleep(0)
+            raise KeyError("b")
+        finally:
+            await asyncio.sleep(0)
+            result.append("inner finally")
+    except KeyError as e:
+        result.append(repr(e))
+    finally:
+        await asyncio.sleep(0)
+        result.append("outer finally")
+    return result
+
+async def loops():
+    out = []
+    for i in range(5):
+        try:
+            await asyncio.sleep(0)
+            if i == 1:
+                continue
+            if i == 3:
+                break
+            out.append(i)
+        finally:
+            await asyncio.sleep(0)
+            out.append(-i)
+    else:
+        out.append(99)
+    return out
+
+async def early(x):
+    for i in range(3):
+        try:
+            await asyncio.sleep(0)
+            if i == x:
+                return f"left at {i}"
+        finally:
+            await asyncio.sleep(0)
+            print("finally", i)
+    return "through"
+
+def add(a, b):
+    return a + b
+
+async def nothing():
+    pass
+
+async def main():
+    for s in [Square(2), Circle(1), Unit()]:
+        print(await s.describe())
+    print(await fib(12))
+    print(await Lazy([1, 2]))
+    print(await counter())
+    print(await nested())
+    print(await loops())
+    print(await early(1), await early(7))
+    print(await nothing())
+    x = await nothing()
+    print(x is None)
+    coro = nothing()
+    await coro
+    try:
+        await coro
+    except RuntimeError as e:
+        print(e)
+    lock = asyncio.Lock()
+    match await fib(5):
+        case 5:
+            print("five")
+        case _:
+            print("other")
+    f = lambda n: fib(n)
+    print(await f(6))
+    fs = [fib, lambda n: fib(n + 1)]
+    print([await g(5) for g in fs])
+    d = {"fib": fib}
+    print(await d["fib"](7))
+    v = await asyncio.sleep(0, "value")
+    print(v)
+    print(await asyncio.to_thread(add, 3, 4))
+
+asyncio.run(main())

@@ -68,6 +68,8 @@ keywords! {
     With "with",
     Nonlocal "nonlocal",
     Yield "yield",
+    Async "async",
+    Await "await",
 }
 
 impl Kw {
@@ -78,7 +80,7 @@ impl Kw {
         matches!(
             self,
             Match | Case | Type | Extern | Export | Extend | Weak | Struct | Enum | Global | Fn | Div | Del
-                | Assert | Pass | Var | Const | SelfKw | With | Nonlocal | Yield
+                | Assert | Pass | Var | Const | SelfKw | With | Nonlocal | Yield | Async | Await
         )
     }
 

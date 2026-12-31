@@ -59,6 +59,15 @@ pub enum Bi {
     Sendable,
     Send,
     Receive,
+    /// Library: runs a coroutine up to its next pause and tells whether it has ended.
+    Ended,
+    /// Library: what a coroutine has put into its field for the result.
+    Handed,
+    /// Library: `__Step[T]` of a `T` and back.
+    Step,
+    Unstep,
+    /// Library: `(f(x[0]), f(x[1]), ...)` for a tuple of different types.
+    EachPart,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -99,6 +108,11 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__sendable", Bi::Sendable),
     ("__send", Bi::Send),
     ("__receive", Bi::Receive),
+    ("__ended", Bi::Ended),
+    ("__handed", Bi::Handed),
+    ("__step", Bi::Step),
+    ("__unstep", Bi::Unstep),
+    ("__each_part", Bi::EachPart),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -344,6 +358,11 @@ pub struct Decls<'a> {
     pub cls_names: HashSet<Name>,
     /// `iter` of the prelude, the type of generators.
     pub iter_class: Option<DeclId>,
+    /// `coroutine` and `async_iter`, the types of functions with `async`, and `__Nothing`.
+    pub coro_class: Option<DeclId>,
+    pub async_iter_class: Option<DeclId>,
+    pub nothing_class: Option<DeclId>,
+    pub outcome_class: Option<DeclId>,
 }
 
 /// `outside`: fields that code outside the classes makes; none with `--strict`.
@@ -366,6 +385,10 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
             json: vec![],
             cls_names: HashSet::new(),
             iter_class: None,
+            coro_class: None,
+            async_iter_class: None,
+            nothing_class: None,
+            outcome_class: None,
         },
     };
     for m in 0..l.mods.len() {
@@ -373,6 +396,8 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
         if m == PRELUDE.0 as usize {
             let class = |name: &str| c.d.scopes[m].get(name).and_then(|e| e.ty);
             (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
+            (c.d.coro_class, c.d.async_iter_class) = (class("coroutine"), class("async_iter"));
+            (c.d.nothing_class, c.d.outcome_class) = (class("__Nothing"), class("__Outcome"));
         }
     }
     let mut d = c.d;

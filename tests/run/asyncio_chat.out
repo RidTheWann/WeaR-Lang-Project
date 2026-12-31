@@ -1,0 +1,14 @@
+[server] ana joined
+[server] budi joined
+[server] citra joined
+[ana] hi all
+[budi] hello ana
+[ana] how are you?
+[server] ana left
+[budi] good
+[server] budi left
+[citra] selamat pagi
+[server] citra left
+ana 4 ['server: ana joined', 'server: budi joined', 'server: citra joined', 'budi: hello ana']
+budi 5 ['server: budi joined', 'server: citra joined', 'ana: hi all', 'ana: how are you?', 'server: ana left']
+citra 7 ['server: citra joined', 'ana: hi all', 'budi: hello ana', 'ana: how are you?', 'server: ana left', 'budi: good', 'server: budi left']

@@ -110,7 +110,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts"),
                 _ => false,
             };
             if is_test {
@@ -654,6 +654,16 @@ impl<'a> Checker<'a> {
 
     // ------------------------------------------------------ plain functions
 
+    /// `asyncio.run(main())` as a statement: on a web page, which cannot wait, this only starts `main`.
+    fn without_result(&self, f: FnId, span: Span) -> FnId {
+        let decl = self.d.func(f);
+        if self.cxr().alone != Some(span) || self.cxr().env.is_std || &**decl.name() != "run" {
+            return f;
+        }
+        let other = self.d.scopes[decl.module.0 as usize].get("__run_only");
+        other.and_then(|e| e.funcs.first().copied()).unwrap_or(f)
+    }
+
     pub(super) fn call_fns(
         &mut self,
         fs: &[FnId],
@@ -687,6 +697,7 @@ impl<'a> Checker<'a> {
         }
         let mut f = self.pick_for(fs, &args);
         if owner.is_none() && self.d.func(f).is_std {
+            f = self.without_result(f, span);
             f = self.for_literal_size(f, &mut args);
         }
         let decl = self.d.func(f);
@@ -1577,7 +1588,7 @@ impl<'a> Checker<'a> {
             self.check_only(&args);
             return if self.is_mistake(&o) { o } else { TExpr::error(span) };
         }
-        if let "__enter" | "__exit" = name {
+        if let "__enter" | "__exit" | "__aenter" | "__aexit" = name {
             return self.with_method(o, ty, name, args, span);
         }
         if matches!(name, "_replace" | "_asdict") && self.is_named_tuple(ty) && self.find_method(ty, name, None).is_none() {
@@ -1743,7 +1754,12 @@ impl<'a> Checker<'a> {
 
     /// What `with` calls at the start and at the end of its block.
     fn with_method(&mut self, o: TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
-        if name == "__exit" {
+        let waits = matches!(name, "__aenter" | "__aexit");
+        let (enter, exit) = if waits { ("__aenter__", "__aexit__") } else { ("__enter__", "__exit__") };
+        if matches!(name, "__exit" | "__aexit") {
+            if self.find_method(ty, exit, None).is_none() {
+                return TExpr::error(span);
+            }
             let ended = matches!(args.first(), Some(CallArg { value: Av::E(Expr { kind: ExprKind::None, .. }), .. }));
             let mut args = args.into_iter().map(|a| match a.value {
                 Av::E(e) => self.value(e, None),
@@ -1753,31 +1769,52 @@ impl<'a> Checker<'a> {
             let mut error = args.next().unwrap_or_else(|| TExpr::error(span));
             drop(args);
             let mut setup = vec![];
-            if ended && self.frame().ret.gen.is_some() {
+            if ended && self.frame().ret.gen.is_some() && !self.frame().ret.is_async {
                 let closing = self.prelude_call("__closing", vec![], span);
                 let e = self.prelude_call("__closed_error", vec![closing], span);
                 let (st, e) = self.temp("error", e);
                 setup.push(st);
                 error = e;
             }
-            if self.find_method(ty, "__exit__", None).is_some_and(|(f, _)| self.d.func(f).def.params.len() == 1) {
-                return self.method_call(o, "__exit__", span, vec![], None, span);
+            if self.find_method(ty, exit, None).is_some_and(|(f, _)| self.d.func(f).def.params.len() == 1) {
+                return self.method_call(o, exit, span, vec![], None, span);
             }
             let kind = self.prelude_call("__error_kind", vec![error.clone()], span);
             let error = self.prelude_call("__maybe_error", vec![error], span);
             let trace = self.prelude_call("__no_trace", vec![], span);
             let args = [kind, error, trace].map(|x| CallArg { name: None, value: Av::T(x) }).into();
-            let call = self.method_call(o, "__exit__", span, args, None, span);
+            let call = self.method_call(o, exit, span, args, None, span);
             return if setup.is_empty() { call } else { block(setup, call) };
         }
-        if self.find_method(ty, "__exit__", None).is_some() {
-            if self.find_method(ty, "__enter__", None).is_some() {
-                return self.method_call(o, "__enter__", span, vec![], None, span);
+        if self.find_method(ty, exit, None).is_some() {
+            if self.find_method(ty, enter, None).is_some() {
+                return self.method_call(o, enter, span, vec![], None, span);
             }
             return o;
         }
-        if self.find_method(ty, "close", Some(0)).is_none() {
+        if waits || self.find_method(ty, "close", Some(0)).is_none() {
             let shown = self.show(ty);
+            let other = if waits { "__exit__" } else { "__aexit__" };
+            let other = self.find_method(ty, other, None).is_some() || waits && self.find_method(ty, "close", Some(0)).is_some();
+            if waits {
+                let d = Diag::error(span, format!("`async with` cannot be used with `{shown}`"), format!("`async with` tidak bisa dipakai dengan `{shown}`"));
+                self.diag(if other {
+                    d.help("write `with` without `async`", "tulis `with` (`dengan`) tanpa `async`")
+                } else {
+                    d.help(
+                        "it needs an object with the methods `async def __aenter__` and `async def __aexit__`",
+                        "diperlukan objek yang punya metode `async def __aenter__` dan `async def __aexit__`",
+                    )
+                });
+                return TExpr::error(span);
+            }
+            if other {
+                self.diag(
+                    Diag::error(span, format!("`with` cannot be used with `{shown}`"), format!("`with` (`dengan`) tidak bisa dipakai dengan `{shown}`"))
+                        .help("write `async with`", "tulis `async with` (`asinkron dengan`)"),
+                );
+                return TExpr::error(span);
+            }
             self.diag(
                 Diag::error(span, format!("`with` cannot be used with `{shown}`"), format!("`with` (`dengan`) tidak bisa dipakai dengan `{shown}`")).help(
                     "it needs an object with the methods `__enter__` and `__exit__`, or with `close`",
@@ -2452,6 +2489,15 @@ impl<'a> Checker<'a> {
                     _ => TExpr::error(span),
                 };
             }
+            Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep => {
+                let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
+                return match b {
+                    Bi::Ended => self.coro_ended(x, span),
+                    Bi::Handed => self.handed_over(x, span),
+                    _ => self.step_or_value(x, span),
+                };
+            }
+            Bi::EachPart => return self.each_part(args, span),
             _ => {}
         }
         if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
@@ -2522,7 +2568,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Parts | Bi::Refill => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

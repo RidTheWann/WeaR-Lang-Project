@@ -1,0 +1,4 @@
+try:
+    x = 1
+except* Foo:  # error: unknown type `Foo`
+    pass

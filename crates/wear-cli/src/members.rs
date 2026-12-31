@@ -647,7 +647,7 @@ impl<'a> World<'a> {
     fn element(&self, ty: &Ty<'a>) -> Option<Ty<'a>> {
         match ty {
             Ty::Tuple(parts) => parts.first()?.clone(),
-            Ty::Of(t, args) if t.file == PRELUDE && matches!(t.name, "list" | "set" | "frozenset" | "iter" | "dict") => args.first()?.clone(),
+            Ty::Of(t, args) if t.file == PRELUDE && matches!(t.name, "list" | "set" | "frozenset" | "iter" | "async_iter" | "dict") => args.first()?.clone(),
             Ty::Of(t, _) if t.file == PRELUDE && matches!(t.name, "str" | "File") => self.builtin("str", vec![]),
             Ty::Of(..) => {
                 let method = self.member(ty, "__iter__").into_iter().next()?;
@@ -707,6 +707,12 @@ impl<'a> World<'a> {
                 self.type_of(self.member(&ty, &name.name).first()?)
             }
             Call { callee, args } => self.called(file, callee, args),
+            // `coroutine[T]`, `Task[T]`
+            Await(a) => match of(a)? {
+                Ty::Of(_, args) => args.into_iter().next()?,
+                _ => Option::None,
+            },
+            AsyncIter(a) => of(a),
             Star(_) | Lambda { .. } | None => Option::None,
         }
     }
@@ -722,9 +728,14 @@ impl<'a> World<'a> {
     fn called(&self, file: usize, callee: &'a Expr, args: &'a [Arg]) -> Option<Ty<'a>> {
         if let ExprKind::Attr { obj, name, .. } = &callee.kind {
             // The parser turns `with a as b:` into this call.
-            if &*name.name == "__enter" {
+            let method = match &*name.name {
+                "__enter" => "__enter__",
+                "__aenter" => "__aenter__",
+                _ => "",
+            };
+            if !method.is_empty() {
                 let ty = self.ty((file, obj))?;
-                let entered = self.member(&ty, "__enter__").first().and_then(|m| self.call(m, &[], file));
+                let entered = self.member(&ty, method).first().and_then(|m| self.call(m, &[], file));
                 return entered.or(Some(ty));
             }
         }
@@ -792,6 +803,17 @@ impl<'a> World<'a> {
 
     /// The annotated result of a function, else the type of what it returns first.
     fn result(&self, f: &Found<'a>, d: &'a FuncDef) -> Option<Ty<'a>> {
+        if d.is_async {
+            let ty = self.returned(f, d);
+            return match ty {
+                Some(Ty::Of(t, args)) if t.name == "async_iter" => Some(Ty::Of(t, args)),
+                ty => self.builtin("coroutine", vec![ty]),
+            };
+        }
+        self.returned(f, d)
+    }
+
+    fn returned(&self, f: &Found<'a>, d: &'a FuncDef) -> Option<Ty<'a>> {
         if let Some(t) = &d.ret {
             return self.annotated(f.file, t, &f.env);
         }

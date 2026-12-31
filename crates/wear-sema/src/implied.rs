@@ -138,6 +138,7 @@ fn getter(name: &str, span: Span, body: StmtKind) -> FuncDef {
         ret: None,
         body: vec![Stmt { kind: body, span }],
         export: false,
+        is_async: false,
         decorators: vec![],
         cls: None,
         doc: None,

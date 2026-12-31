@@ -264,7 +264,7 @@ impl<'a> Checker<'a> {
     /// Runs `f` with names looked up at the top level of a module.
     pub fn in_module<R>(&mut self, module: ModId, generics: Vec<(Name, Ty)>, f: impl FnOnce(&mut Self) -> R) -> R {
         let is_std = self.is_std_mod(module);
-        let ret = Ret { ty: UNIT, inferred: false, first: None, ended: None, gen: None, undecided: false };
+        let ret = Ret { ty: UNIT, inferred: false, first: None, ended: None, gen: None, is_async: false, undecided: false };
         let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
         let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
@@ -595,13 +595,13 @@ impl<'a> Checker<'a> {
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
         let yields = scan::yields(&def.body) && !is_struct_init;
         let returns = yields || scan::returns_value(&def.body);
-        let trace = self.trace_of(&self.told_apart(&name, &env), def.name.span, at);
+        let trace = self.trace_of_func(&self.told_apart(&name, &env), def, at);
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
         } else if yields {
             (self.generator_ret(def, module, &env, (trace, def.name.span, 0)), def.ret.is_none())
         } else {
-            match &def.ret {
+            let (ret, inferred) = match &def.ret {
                 Some(te) => (self.lower_ret_in(te, module, &env), false),
                 None if scan::returns_none(&def.body) => {
                     let v = self.open_at((trace, def.name.span, 0));
@@ -609,7 +609,8 @@ impl<'a> Checker<'a> {
                 }
                 None if returns || self.is_abstract(f) => (self.open_at((trace, def.name.span, 0)), true),
                 None => (UNIT, true),
-            }
+            };
+            (if def.is_async { self.coro_type(ret) } else { ret }, inferred)
         };
         let parent = self.ctxs.get(self.cur).map(|c| c.inst);
         let id = self.new_inst(Inst {

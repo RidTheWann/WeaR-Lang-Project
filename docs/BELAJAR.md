@@ -326,10 +326,44 @@ Yang berbeda:
 | Variabel boleh berisi apa saja | `n = int(n)` boleh: sejak baris itu `n` adalah angka. Yang tidak boleh: satu tempat yang bisa melihat dua tipe, misalnya `n = "a"`, lalu `jika ok: n = 1`, lalu `cetak(n)`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `eval`, `async` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
+| `eval` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
 | `pip install`, paket dari PyPI | `wear add pemilik/repo` mengambil paket WeaR dari git, lihat [PACKAGES.md](PACKAGES.md) (bahasa Inggris); paket Python tidak bisa. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
-## 12. Berkas dan JSON
+## 12. Menunggu beberapa hal sekaligus
+
+`asinkron fungsi` (`async def`), `tunggu` (`await`), dan modul `asyncio` bekerja seperti di Python: di program native, di Node,
+dan di halaman web. Selagi satu tugas menunggu, tugas lain tetap jalan:
+
+```wear
+impor asyncio
+
+asinkron fungsi masak(menu, menit):
+    tunggu asyncio.sleep(menit / 200)
+    cetak menu, "matang"
+    kembalikan menit
+
+asinkron fungsi utama():
+    lama = tunggu asyncio.gather(masak("sup", 30), masak("nasi", 10), masak("teh", 1))
+    cetak "selesai dalam", max(lama), "menit, bukan", jumlah(lama)
+    coba:
+        tunggu asyncio.wait_for(masak("rendang", 1000), timeout=0.01)
+    tangkap TimeoutError:
+        cetak "rendangnya terlalu lama"
+
+asyncio.run(utama())
+```
+```hasil
+teh matang
+nasi matang
+sup matang
+selesai dalam 30 menit, bukan 41
+rendangnya terlalu lama
+```
+
+Ada juga `asinkron dengan`, `asinkron untuk`, antrean (`asyncio.Queue`), kunci (`Lock`, `Semaphore`), dan `TaskGroup`. Kalau `tunggu` di
+depan `masak(...)` terlupa, compiler memberi tahu. `tunggu asyncio.fetch(url)` meminta data dari server web tanpa membuat halaman macet.
+
+## 13. Berkas dan JSON
 
 Kamus yang isinya bermacam-macam tipe menjadi data JSON, dan hasil `json.load` bisa dipakai seperti kamus, daftar, dan angka biasa.
 `**nama` di akhir parameter menampung argumen bernama yang tidak dikenal fungsi itu.
@@ -363,7 +397,7 @@ Budi 20,500 true
 tidak ada: 'alamat'
 ```
 
-## 13. Memakai semua core
+## 14. Memakai semua core
 
 Program WeaR punya satu thread. Pekerjaan berat dibagi ke beberapa proses, dengan nama yang sama seperti di Python:
 
@@ -391,7 +425,7 @@ jika __name__ == "__main__":
 variabel global yang diubah di dalam tugas tidak berubah di program. Berikan tugas yang butuh beberapa milidetik atau lebih, bukan satu penjumlahan. Di Windows, di
 browser, dan di Node program yang sama tetap jalan, hanya di satu core. `examples/v2/parallel.wr` mengukur berapa kali lebih cepat beberapa proses.
 
-## 14. Ke mana saja
+## 15. Ke mana saja
 
 | Perintah | Hasil |
 |---|---|

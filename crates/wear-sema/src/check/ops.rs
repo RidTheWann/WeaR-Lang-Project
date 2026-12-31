@@ -453,6 +453,8 @@ impl<'a> Checker<'a> {
                 d = d.help(format!("define `{method}(self, other)` in `{x}`"), format!("definisikan `{method}(self, other)` di `{x}`"));
             }
         }
+        d = self.about_coroutine(d, a.ty);
+        d = self.about_coroutine(d, b.ty);
         let text = self.operand_text(sign, a.ty, b.ty);
         self.mistake_with(vec![a, b], Raised::Type, text, d, span)
     }

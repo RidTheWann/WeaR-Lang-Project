@@ -1,0 +1,97 @@
+import asyncio
+
+class Resource:
+    def __init__(self, name):
+        self.name = name
+    def __enter__(self):
+        print("enter", self.name)
+        return self
+    def __exit__(self, kind, exc, tb):
+        print("exit", self.name, kind.__name__ if kind else None)
+        return False
+    async def __aenter__(self):
+        await asyncio.sleep(0)
+        print("aenter", self.name)
+        return self
+    async def __aexit__(self, kind, exc, tb):
+        await asyncio.sleep(0)
+        print("aexit", self.name, kind.__name__ if kind else None)
+        return False
+
+async def rows(name, n):
+    with Resource(name):
+        async with Resource("inner " + name):
+            for i in range(n):
+                yield i
+
+async def simple(n):
+    try:
+        for i in range(n):
+            await asyncio.sleep(0)
+            yield i
+    finally:
+        print("simple finally")
+
+async def find(x):
+    async for r in rows("find", 5):
+        if r == x:
+            return f"found {r}"
+    return "not found"
+
+async def chain(n):
+    async for x in simple(n):
+        yield x * 100
+
+class Reader:
+    def __init__(self, lines):
+        self.lines = lines
+    async def read(self):
+        try:
+            for line in self.lines:
+                await asyncio.sleep(0)
+                yield line
+        finally:
+            await asyncio.sleep(0)
+            print("reader closed")
+    async def first(self):
+        async for line in self.read():
+            return line
+        return None
+
+async def rounds():
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+async def main():
+    async for r in rows("all", 2):
+        print(r)
+    print(await find(1))
+    await rounds()
+    print(await find(9))
+    async for x in simple(3):
+        if x == 1:
+            break
+    print("after break")
+    await rounds()
+    try:
+        async for x in simple(3):
+            raise ValueError("in the body")
+    except ValueError as e:
+        print("caught", e)
+    await rounds()
+    r = Reader(["a", "b"])
+    print(await r.first())
+    await rounds()
+    print([x async for x in r.read()])
+    async for x in chain(2):
+        print(x)
+    g = simple(2)
+    print(await anext(g))
+    await g.aclose()
+    # nobody leaves it early, but the run ends
+    async for x in simple(5):
+        break
+    print("end of main")
+
+asyncio.run(main())
+print("after run")

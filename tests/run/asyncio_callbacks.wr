@@ -1,0 +1,66 @@
+import asyncio
+
+async def important():
+    await asyncio.sleep(0.3)
+    print("important done")
+    return 99
+
+async def compute(x):
+    await asyncio.sleep(0)
+    if x < 0:
+        raise ValueError("negative")
+    return x * 2
+
+def on_done(task):
+    if task.cancelled():
+        print("callback: cancelled")
+    elif task.exception() is not None:
+        print("callback: error", task.exception())
+    else:
+        print("callback:", task.result())
+
+async def main():
+    task = asyncio.create_task(important())
+    try:
+        await asyncio.wait_for(asyncio.shield(task), 0.005)
+    except asyncio.TimeoutError:
+        print("shielded, still running:", not task.done())
+    print(await task)
+    for x in (1, -1):
+        t = asyncio.create_task(compute(x))
+        t.add_done_callback(on_done)
+        await asyncio.wait([t])
+        await asyncio.sleep(0)
+    sleeper = asyncio.create_task(asyncio.sleep(10))
+    sleeper.add_done_callback(on_done)
+    await asyncio.sleep(0)
+    sleeper.cancel()
+    await asyncio.sleep(0.001)
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+    loop.call_later(0.005, fut.set_result, "from a timer")
+    print(await fut)
+    fut2 = loop.create_future()
+    loop.call_soon(lambda: fut2.set_exception(RuntimeError("from the loop")))
+    try:
+        await fut2
+    except RuntimeError as e:
+        print(e)
+    order = []
+    loop.call_soon(order.append, 1)
+    loop.call_soon(order.append, 2)
+    h = loop.call_later(0.001, order.append, 3)
+    loop.call_later(0.02, order.append, 5)
+    loop.call_later(0.01, order.append, 4)
+    h.cancel()
+    await asyncio.sleep(0.04)
+    print(order)
+    t0 = loop.time()
+    await asyncio.sleep(0.01)
+    print(loop.time() - t0 >= 0.009)
+    try:
+        print(asyncio.create_task(compute(3)).result())
+    except asyncio.InvalidStateError as e:
+        print("invalid:", e)
+
+asyncio.run(main())

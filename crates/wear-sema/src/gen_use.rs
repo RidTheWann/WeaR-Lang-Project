@@ -344,8 +344,8 @@ impl Visit for Candidates<'_> {
     }
 }
 
-/// `gens` holds all generator functions and gets the copies of such.
-pub fn specialise(p: &mut Program, gens: &mut Vec<FuncId>, steppers: &HashSet<FuncId>) {
+/// `gens` holds all generator functions and gets the copies of such, and so does `coroutines`.
+pub fn specialise(p: &mut Program, gens: &mut Vec<FuncId>, coroutines: &mut HashMap<FuncId, LocalId>, steppers: &HashSet<FuncId>) {
     let mut known: HashSet<FuncId> = gens.iter().copied().collect();
     // (function, parameter, generator) -> copy
     let mut copies: HashMap<(FuncId, usize, FuncId), FuncId> = HashMap::new();
@@ -369,6 +369,11 @@ pub fn specialise(p: &mut Program, gens: &mut Vec<FuncId>, steppers: &HashSet<Fu
             let copy = *copies.entry(key).or_insert_with(|| copy_for(p, f, i, g, steppers));
             if known.contains(&f) && known.insert(copy) {
                 gens.push(copy);
+            }
+            if let Some(object) = coroutines.get(&f).copied() {
+                // The parameters of the generator stand in front of it, instead of the generator.
+                let more = p.funcs[g.0 as usize].params.len() as u32;
+                coroutines.insert(copy, LocalId(object.0 + more - 1));
             }
             depth.insert(copy, deep);
             use_copy.insert(key, copy);

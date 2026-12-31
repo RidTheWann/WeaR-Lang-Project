@@ -1,0 +1,20 @@
+open db
+['SELECT 1']
+1
+close db true
+['begin', 'commit', 'end']
+open db2
+close db2 false
+error bad sql
+['begin', 'rollback', 'end']
+swallowed integer division or modulo by zero
+after
+start t
+stop t
+open early
+close early true
+['X']
+open loop0
+close loop0 true
+open loop1
+close loop1 true

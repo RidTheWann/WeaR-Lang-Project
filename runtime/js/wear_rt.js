@@ -25,7 +25,7 @@ function $where(at) {
 function $raising(error, at) {
   if (at < 0 && $site.error === error) return;
   $site.error = error;
-  $site.raised = at === 0 ? $site.at : Math.abs(at);
+  $site.raised = Math.abs(at) % 2 ** 32 || $site.at;
 }
 
 function $raisedAt(error) {

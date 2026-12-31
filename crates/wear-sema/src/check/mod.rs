@@ -10,6 +10,7 @@ mod advice;
 mod calls;
 mod classes;
 mod construct;
+mod coros;
 mod copying;
 mod data;
 mod dynamic;
@@ -29,6 +30,7 @@ mod late;
 mod mixed;
 mod ops;
 mod order;
+mod outcomes;
 mod patterns;
 mod sending;
 mod spread;
@@ -103,6 +105,8 @@ pub struct Ret {
     pub ended: Option<Span>,
     /// Element type, if the body is that of a generator.
     pub gen: Option<Ty>,
+    /// The function is `async`.
+    pub is_async: bool,
     /// `if xs is iter: return xs` / `else: return each(xs)` with an `xs` of unknown type: which `return` counts
     /// is not known, so none of them tells the type of the result. The body is checked again.
     pub undecided: bool,
@@ -293,6 +297,8 @@ pub struct Ctx<'a> {
     pub loops: Vec<LoopCx>,
     /// The loop that `run_loop` is about to begin.
     pub next_loop: LoopCx,
+    /// The expression that stands as a statement.
+    pub alone: Option<Span>,
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
@@ -426,6 +432,10 @@ pub struct Lam<'a> {
 }
 
 impl Lam<'_> {
+    pub fn is_async(&self) -> bool {
+        matches!(&self.src, LamSrc::Def(d) if d.is_async)
+    }
+
     pub fn yields(&self) -> bool {
         match &self.src {
             LamSrc::Lambda { body: ast::LambdaBody::Block(b), .. } => scan::yields(b),
@@ -566,6 +576,8 @@ pub struct Checker<'a> {
     pub apart: Vec<(DeclId, DeclId)>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     pub rebinds: Vec<crate::rebind::Site>,
+    /// How often the type of a variable became the common base class of two values.
+    joined: u32,
     /// Modules where values of several types meet, see `modules::mix`.
     pub wants_mix: std::collections::BTreeSet<ModId>,
     /// What to say about places where values of several types got a common type.
@@ -697,6 +709,7 @@ impl<'a> Checker<'a> {
             mixed_loop: false,
             apart: vec![],
             rebinds: vec![],
+            joined: 0,
             wants_mix: Default::default(),
             mixtures: HashMap::new(),
             floats: HashMap::new(),
@@ -864,12 +877,12 @@ impl<'a> Checker<'a> {
 
     pub fn new_inst(&mut self, mut inst: Inst<'a>) -> InstId {
         let id = InstId(self.insts.len() as u32);
-        let (name, def) = match &inst.kind {
-            InstKind::Fn(f) => (self.told_apart(&inst.name, &inst.generics), self.d.func(*f).def.name.span),
-            InstKind::Ctor { .. } => (format!("new {}({})", inst.name, self.t.show_all(&inst.params)), Span::default()),
-            InstKind::Module(m) => (format!("module {}", m.0), Span::default()),
+        let whole = Span::default();
+        inst.trace = match &inst.kind {
+            InstKind::Fn(f) => self.trace_of_func(&self.told_apart(&inst.name, &inst.generics), self.d.func(*f).def, inst.at),
+            InstKind::Ctor { .. } => self.trace_of(&format!("new {}({})", inst.name, self.t.show_all(&inst.params)), whole, inst.at),
+            InstKind::Module(m) => self.trace_of(&format!("module {}", m.0), whole, inst.at),
         };
-        inst.trace = self.trace_of(&name, def, inst.at);
         if let Some(k) = &inst.key {
             self.keys.insert(k.clone(), id);
         }
@@ -890,7 +903,7 @@ impl<'a> Checker<'a> {
             if promos.ret_opt {
                 let v = self.open_at((self.insts[id.ix()].trace, self.insts[id.ix()].at, u32::MAX));
                 let v = self.t.optional(v);
-                self.insts[id.ix()].ret = if self.iter_elem(ret).is_some() { self.iter_type(v) } else { v };
+                self.insts[id.ix()].ret = self.like_ret(ret, v);
             } else {
                 self.insts[id.ix()].ret = ret;
             }
@@ -905,6 +918,7 @@ impl<'a> Checker<'a> {
                 flow: Flow::default(),
                 loops: vec![],
                 next_loop: LoopCx::default(),
+                alone: None,
                 fixed: HashMap::new(),
                 promos: promos.clone(),
                 want_ret_opt: false,
@@ -1008,10 +1022,11 @@ impl<'a> Checker<'a> {
             }
         }
         let inst = &self.insts[id.ix()];
-        let gen = match inst.kind {
-            InstKind::Fn(f) => self.yield_type(&self.d.func(f).def.body, inst.ret),
-            _ => None,
+        let (gen, is_async) = match inst.kind {
+            InstKind::Fn(f) => (self.yield_type(&self.d.func(f).def.body, inst.ret), self.d.func(f).def.is_async),
+            _ => (None, false),
         };
+        let ret = if is_async && gen.is_none() { self.awaited_ret(inst.ret) } else { inst.ret };
         Env {
             module,
             is_std,
@@ -1023,7 +1038,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, ended: None, gen, undecided: false },
+                ret: Ret { ty: ret, inferred: inst.ret_inferred, first: None, ended: None, gen, is_async, undecided: false },
             }],
         }
     }
@@ -1228,7 +1243,7 @@ impl<'a> Checker<'a> {
                 body.push(TStmt { kind: TS::Return(Some(TExpr::new(TK::None, rt, at))), span: at });
             }
             // As in Python an `__exit__` without an answer lets the error go on.
-            TyK::Bool if name == "__exit__" => {
+            TyK::Bool if matches!(name, "__exit__" | "__aexit__") => {
                 body.push(TStmt { kind: TS::Return(Some(exprs::boolean(false, at))), span: at });
             }
             _ if !self.strict && ret.inferred && self.cxr().env.frames.len() == 1 && !self.cxr().env.is_std => {
@@ -1571,8 +1586,9 @@ impl<'a> Checker<'a> {
                         d.msg.en = format!("`{}` does not work: this value is always none", inst.name);
                         d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini selalu kosong", inst.name);
                     } else {
-                        d.msg.en = format!("`{}` does not work here: {en}", inst.name);
-                        d.msg.id = format!("`{}` tidak bisa dipakai di sini: {id}", inst.name);
+                        let name = inst.name.replace("__run_only(", "run(");
+                        d.msg.en = format!("`{name}` does not work here: {en}");
+                        d.msg.id = format!("`{name}` tidak bisa dipakai di sini: {id}");
                         d = d.note(inner, "inside the library", "di dalam pustaka");
                     }
                     at = inst.parent;

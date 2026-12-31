@@ -223,8 +223,28 @@ impl Parser<'_> {
         Ok((name, generics, params, ret))
     }
 
-    /// At `def`. `at` is the first token of the definition (`@`, `export` or `def`).
+    /// `def` or `async def` stands here.
+    pub(super) fn at_def(&self) -> bool {
+        self.at_kw(Kw::Def) || self.at_async(Kw::Def)
+    }
+
+    /// `async` and the keyword behind it.
+    pub(super) fn at_async(&self, kw: Kw) -> bool {
+        let next = self.ahead(1);
+        self.at_kw(Kw::Async) && next.kw() == Some(kw) && !(self.nl && next.first)
+    }
+
+    /// At `def` or `async def`. `at` is the first token of the definition (`@`, `export`, `async` or `def`).
     pub(super) fn func(&mut self, at: usize, export: bool, decorators: Vec<Decorator>, in_class: bool) -> P<FuncDef> {
+        let is_async = self.at_kw(Kw::Async);
+        if is_async {
+            // Behind decorators it starts a line of its own.
+            if self.pos != at && self.tok().first {
+                self.layout.parent[self.pos] = self.opener;
+                self.layout.anchor[self.pos] = at as u32;
+            }
+            self.bump_kw();
+        }
         let def = self.pos;
         // `def` behind decorators or `export` is what the body is indented against.
         if def != at {
@@ -238,6 +258,7 @@ impl Parser<'_> {
         self.nested = self.in_func;
         let outer = self.kwargs.len();
         self.in_func = true;
+        self.in_async = is_async;
         self.in_loop = false;
         self.in_handler = false;
         let header = self.signature(in_class);
@@ -285,6 +306,17 @@ impl Parser<'_> {
             }
         }
         let doc = take_doc(&mut body);
+        if export && is_async {
+            self.error(
+                name.span,
+                "an exported function cannot be `async`: the host does not wait for it",
+                "fungsi yang diekspor tidak boleh `async` (`asinkron`): pemanggil dari luar tidak menunggunya",
+            );
+            self.help(
+                "export a plain function that starts the work with `asyncio.run(...)`",
+                "ekspor fungsi biasa yang memulai pekerjaannya dengan `asyncio.run(...)`",
+            );
+        }
         if export {
             self.fixed_params(&params, "an exported function", "fungsi yang diekspor");
             if let Some(p) = params.iter().find(|p| p.ty.is_none()) {
@@ -300,7 +332,7 @@ impl Parser<'_> {
                 self.error(g.span, "an exported function cannot be generic", "fungsi yang diekspor tidak boleh generik");
             }
         }
-        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, doc, span: self.span_from(at) })
+        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, is_async, doc, span: self.span_from(at) })
     }
 
     /// Reports a `*` parameter where the number of arguments must be fixed.
@@ -342,7 +374,7 @@ impl Parser<'_> {
             if !matches!(inner.kind, ExprKind::Name(_)) {
                 return self.fail(expr.span, "a decorator is a name, possibly with arguments", "dekorator berupa nama, boleh dengan argumen");
             }
-            if !self.tok().first && !self.at_kw(Kw::Def) {
+            if !self.tok().first && !self.at_def() {
                 return self.expected("the end of the line", "akhir baris");
             }
             let span = expr.span;
@@ -359,7 +391,7 @@ impl Parser<'_> {
             self.error(self.span(), "methods cannot be exported", "metode tidak bisa diekspor");
             self.bump_kw();
         }
-        if !self.at_kw(Kw::Def) {
+        if !self.at_def() {
             return self.expected("`def`", "`def` (`fungsi`)");
         }
         let f = self.func(at, false, decorators, true)?;
@@ -378,7 +410,7 @@ impl Parser<'_> {
     }
 
     fn at_method(&self) -> bool {
-        self.at(Op::At) || self.at_kw(Kw::Def) || (self.at_kw(Kw::Export) && self.ahead(1).kw() == Some(Kw::Def))
+        self.at(Op::At) || self.at_def() || (self.at_kw(Kw::Export) && self.ahead(1).kw() == Some(Kw::Def))
     }
 
     /// Runs `f` with the state of a class body.
@@ -386,6 +418,7 @@ impl Parser<'_> {
         let place = self.place();
         self.in_method = false;
         self.in_func = false;
+        self.in_async = false;
         self.in_loop = false;
         self.in_handler = false;
         let r = self.block_of(at, commas, f);

@@ -1,0 +1,70 @@
+import asyncio
+
+async def ticker(n, delay=0):
+    for i in range(n):
+        await asyncio.sleep(delay)
+        yield i
+
+async def squares(source):
+    async for x in source:
+        yield x * x
+
+class Countdown:
+    def __init__(self, start):
+        self.now = start
+    def __aiter__(self):
+        return self
+    async def __anext__(self):
+        if self.now == 0:
+            raise StopAsyncIteration
+        self.now -= 1
+        await asyncio.sleep(0)
+        return self.now + 1
+
+async def resource():
+    print("acquire")
+    try:
+        for word in ["one", "two", "three"]:
+            yield word
+    finally:
+        await asyncio.sleep(0)
+        print("release")
+
+async def main():
+    async for i in ticker(3, 0.001):
+        print("tick", i)
+    print([x async for x in squares(ticker(5))])
+    print({x: str(x) async for x in ticker(3)})
+    print(sum([x async for x in ticker(10) if x % 2 == 0]))
+    async for n in Countdown(3):
+        print(n)
+    else:
+        print("lift off")
+    gen = resource()
+    print(await anext(gen))
+    print(await gen.__anext__())
+    await gen.aclose()
+    print("closed")
+    try:
+        print(await anext(gen))
+    except StopAsyncIteration:
+        print("nothing left")
+    print(await anext(gen, "default"))
+    agen = resource()
+    async for w in agen:
+        print(w)
+        if w == "two":
+            break
+    await agen.aclose()
+    async def pages():
+        page = 0
+        while True:
+            page += 1
+            if page > 3:
+                return
+            yield [page * 10 + i for i in range(2)]
+    async for a, b in pages():
+        print(a, b)
+    print([y for ys in [[x async for x in ticker(i)] for i in range(3)] for y in ys])
+
+asyncio.run(main())

@@ -251,6 +251,7 @@ struct Place {
     opener: u32,
     in_method: bool,
     in_func: bool,
+    in_async: bool,
     in_loop: bool,
     in_handler: bool,
 }
@@ -273,6 +274,8 @@ pub(crate) struct Parser<'a> {
     opener: u32,
     in_method: bool,
     in_func: bool,
+    /// The innermost function is an `async def`.
+    in_async: bool,
     /// The function whose header is read stands inside another function.
     nested: bool,
     /// Names of the `**kwargs` parameters that are visible.
@@ -328,6 +331,7 @@ impl<'a> Parser<'a> {
             opener: TOP,
             in_method: false,
             in_func: false,
+            in_async: false,
             nested: false,
             kwargs: vec![],
             in_getattr: false,
@@ -531,9 +535,6 @@ impl<'a> Parser<'a> {
     /// Expects the closer of the bracket opened by `open`.
     fn close(&mut self, (o, nl): (usize, bool), en: &str, id: &str) -> P<()> {
         if self.pair(o) != Some(self.pos) {
-            if self.habit_operator() {
-                return Err(Reported); // `f(await x)`
-            }
             let close = match self.toks[o].op() {
                 Some(Op::LParen) => ")",
                 Some(Op::LBracket) => "]",
@@ -644,6 +645,7 @@ impl<'a> Parser<'a> {
             opener: self.opener,
             in_method: self.in_method,
             in_func: self.in_func,
+            in_async: self.in_async,
             in_loop: self.in_loop,
             in_handler: self.in_handler,
         }
@@ -656,6 +658,7 @@ impl<'a> Parser<'a> {
         self.opener = p.opener;
         self.in_method = p.in_method;
         self.in_func = p.in_func;
+        self.in_async = p.in_async;
         self.in_loop = p.in_loop;
         self.in_handler = p.in_handler;
         self.nl = true;

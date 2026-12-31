@@ -1,0 +1,119 @@
+import asyncio
+import heapq
+import random
+from contextlib import asynccontextmanager
+
+class AsyncRange:
+    def __init__(self, n):
+        self.n = n
+        self.i = 0
+    def __aiter__(self):
+        self.i = 0
+        return self
+    async def __anext__(self):
+        if self.i >= self.n:
+            raise StopAsyncIteration()
+        self.i += 1
+        await asyncio.sleep(0)
+        return self.i - 1
+
+class Bank:
+    def __init__(self):
+        self.accounts = {"ana": 100, "budi": 50}
+        self.locks = {k: asyncio.Lock() for k in self.accounts}
+        self.history = []
+
+    async def transfer(self, a, b, amount):
+        first, second = sorted((a, b))
+        async with self.locks[first], self.locks[second]:
+            if self.accounts[a] < amount:
+                raise ValueError(f"{a} has only {self.accounts[a]}")
+            before = self.accounts[a]
+            await asyncio.sleep(0)
+            self.accounts[a] = before - amount
+            self.accounts[b] += amount
+            self.history.append((a, b, amount))
+
+async def simulate():
+    bank = Bank()
+    jobs = [bank.transfer("ana", "budi", 30), bank.transfer("budi", "ana", 60), bank.transfer("ana", "budi", 200), bank.transfer("ana", "budi", 1)]
+    for r in await asyncio.gather(*jobs, return_exceptions=True):
+        print("ok" if r is None else f"failed: {r}")
+    print(bank.accounts, bank.history)
+    print(sum(bank.accounts.values()))
+
+async def merge(*sources):
+    heap = []
+    its = [aiter(s) for s in sources]
+    for i, it in enumerate(its):
+        x = await anext(it, None)
+        if x is not None:
+            heap.append((x, i))
+    heapq.heapify(heap)
+    while heap:
+        x, i = heapq.heappop(heap)
+        yield x
+        nxt = await anext(its[i], None)
+        if nxt is not None:
+            heapq.heappush(heap, (nxt, i))
+
+async def evens(n):
+    for i in range(0, n, 2):
+        yield i
+        await asyncio.sleep(0)
+
+async def odds(n):
+    for i in range(1, n, 2):
+        yield i
+
+memo = {}
+async def fib_memo(n):
+    if n in memo:
+        return memo[n]
+    if n < 2:
+        return n
+    memo[n] = await fib_memo(n - 1) + await fib_memo(n - 2)
+    return memo[n]
+
+async def philosophers():
+    forks = [asyncio.Lock() for _ in range(5)]
+    eaten = [0] * 5
+    async def dine(i):
+        left, right = min(i, (i + 1) % 5), max(i, (i + 1) % 5)
+        for _ in range(3):
+            async with forks[left]:
+                async with forks[right]:
+                    eaten[i] += 1
+                    await asyncio.sleep(0)
+    await asyncio.gather(*(dine(i) for i in range(5)))
+    return eaten
+
+async def race():
+    async def runner(name, delay):
+        await asyncio.sleep(delay)
+        return name
+    tasks = [asyncio.create_task(runner(n, d)) for n, d in (("slow", 5), ("fast", 0.01), ("mid", 3))]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    winner = done.pop().result()
+    for p in pending:
+        p.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    return winner, [t.cancelled() for t in tasks]
+
+async def main():
+    await simulate()
+    print([x async for x in merge(evens(10), odds(10))])
+    print([x async for x in AsyncRange(3)], [x async for x in AsyncRange(3)])
+    print(await fib_memo(50))
+    print(await philosophers())
+    print(await race())
+    total = 0
+    async for i in AsyncRange(10):
+        if i == 2:
+            continue
+        if i == 6:
+            break
+        total += i
+    print(total)
+
+asyncio.run(main())

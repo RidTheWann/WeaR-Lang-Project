@@ -43,7 +43,7 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             f(key);
             f(value);
         }
-        ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) | ExprKind::Star(a) => f(a),
+        ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) | ExprKind::Star(a) | ExprKind::Await(a) | ExprKind::AsyncIter(a) => f(a),
         ExprKind::Walrus { value, .. } => f(value),
         ExprKind::Binary(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Coalesce(a, b) => {
             f(a);
@@ -179,6 +179,11 @@ pub fn first_yield(b: &Block) -> Option<Span> {
         StmtKind::Yield(_) | StmtKind::YieldFrom(_) => Some(s.span),
         _ => child_blocks(s).into_iter().find_map(first_yield),
     })
+}
+
+/// The body has a `try` or a `with`: there may be something to do when a generator is left half way.
+pub fn cleans_up(b: &Block) -> bool {
+    b.iter().any(|s| matches!(s.kind, StmtKind::Try { .. }) || child_blocks(s).into_iter().any(cleans_up))
 }
 
 /// The body can end an iteration the way Python does: with `raise StopIteration`, or with a `next`
@@ -438,7 +443,7 @@ pub fn writes_expr(e: &Expr, w: &mut Writes) {
 fn writes_in(e: &Expr, w: &mut Writes, nested: bool) {
     let mut nested = nested;
     match &e.kind {
-        ExprKind::Call { .. } => w.fields = true,
+        ExprKind::Call { .. } | ExprKind::Await(_) | ExprKind::AsyncIter(_) => w.fields = true,
         ExprKind::GenExp { .. } => {
             let mut names = vec![];
             walrus_names(e, &mut names);

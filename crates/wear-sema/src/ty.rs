@@ -736,6 +736,7 @@ impl Types {
                 format!("**({})", ns.iter().zip(ts.iter()).map(one).collect::<Vec<_>>().join(", "))
             }
             TyK::Optional(a) => match self.kind_ref(*a) {
+                TyK::Nom(d, _) if &*self.decl_names[d.0 as usize] == "__Nothing" => "none".into(),
                 TyK::Func(..) => format!("({})?", self.show(*a)),
                 // Only `none` is known so far; `??` would say nothing.
                 TyK::Var(v) if self.vars[*v as usize].origins.is_empty() => "none".into(),
@@ -747,6 +748,7 @@ impl Types {
             },
             TyK::Nom(d, ts) if ts.is_empty() => self.decl_names[d.0 as usize].to_string(),
             TyK::Nom(d, ts) if &*self.decl_names[d.0 as usize] == "__Tuple" => format!("tuple[{}, ...]", self.show_all(ts)),
+            TyK::Nom(d, ts) if &*self.decl_names[d.0 as usize] == "__Outcome" => format!("{} | Exception", self.show_all(ts)),
             TyK::Nom(d, ts) => format!("{}[{}]", self.decl_names[d.0 as usize], self.show_all(ts)),
             TyK::Weak(a) => format!("weak {}", self.show(*a)),
             TyK::Step(a) => format!("step of {}", self.show(*a)),

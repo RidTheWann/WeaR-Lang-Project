@@ -289,10 +289,56 @@ What is different:
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
-| `eval`, `async`, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
+| `eval`, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
 | `pip install`, packages from PyPI | `wear add owner/repo` gets WeaR packages from git, see [PACKAGES.md](PACKAGES.md); Python's are not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
-## 9. Files and JSON
+## 9. Waiting for several things at once
+
+`async def`, `await` and the module `asyncio` work as in Python, in native programs, in Node and on web pages. While one task
+waits, the others go on:
+
+```wear
+import asyncio
+
+async def cook(dish, minutes):
+    await asyncio.sleep(minutes / 200)
+    print(dish, "is ready")
+    return minutes
+
+async def main():
+    times = await asyncio.gather(cook("soup", 30), cook("rice", 10), cook("tea", 1))
+    print("all done:", max(times), "minutes instead of", sum(times))
+    try:
+        await asyncio.wait_for(cook("stew", 1000), timeout=0.01)
+    except TimeoutError:
+        print("the stew takes too long")
+
+asyncio.run(main())
+```
+```output
+tea is ready
+rice is ready
+soup is ready
+all done: 30 minutes instead of 41
+the stew takes too long
+```
+
+`async with`, `async for`, queues, locks, task groups and cancelling are there, too. If you forget the `await` in front of `cook(...)`,
+the compiler says so. `await asyncio.fetch(url)` asks a web server; on a page it does not block anything:
+
+```wear
+import asyncio, web
+
+async def show(where):
+    answer = await asyncio.fetch("prices.json")
+    where.set_text(str(answer.json()["tea"]) if answer.ok else "no prices today")
+
+box = web.create("p", "...")
+web.body().add(box)
+asyncio.run(show(box))
+```
+
+## 10. Files and JSON
 
 A dictionary with values of several types holds JSON data, and what `json.load` gives works like the dictionaries, lists and
 numbers in it. `**options` collects the named arguments that a function does not know, and `**settings` hands them on.
@@ -332,7 +378,7 @@ example.org 80 {'timeout': 3, 'retries': 2}
 missing: 'nothing'
 ```
 
-## 10. All the cores
+## 11. All the cores
 
 A program has one thread. Heavy work is shared between processes, with the names Python has for it:
 
@@ -360,7 +406,7 @@ if __name__ == "__main__":
 is not changed in the program. Give tasks that take milliseconds or more, not single additions. On Windows, in the browser and in Node the same program runs, on one core.
 `examples/v2/parallel.wr` measures how much faster several processes are.
 
-## 11. Everywhere
+## 12. Everywhere
 
 | Command | Result |
 |---|---|
