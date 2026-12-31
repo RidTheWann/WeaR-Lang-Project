@@ -556,7 +556,7 @@ impl<'a> Walker<'a> {
             }),
             List(items) | Tuple(items) | Set(items) => items.iter().for_each(|x| self.expr(x)),
             Dict(entries) => entries.iter().for_each(|(k, v)| k.iter().chain([v]).for_each(|x| self.expr(x))),
-            Star(a) | Unary(_, a) | Not(a) | Unwrap(a) => self.expr(a),
+            Star(a) | Unary(_, a) | Not(a) | Unwrap(a) | Await(a) | AsyncIter(a) => self.expr(a),
             Walrus { name, value } => {
                 self.expr(value);
                 self.variable(&name.name, name.span, e.span, Option::None, Option::None, Init::Value(value), false);

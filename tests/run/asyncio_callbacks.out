@@ -1,0 +1,11 @@
+shielded, still running: true
+important done
+99
+callback: 2
+callback: error negative
+callback: cancelled
+from a timer
+from the loop
+[1, 2, 4, 5]
+true
+invalid: Result is not set.

@@ -216,6 +216,10 @@ impl<'a> Checker<'a> {
             self.err(te.span, "union types do not exist", "tipe gabungan tidak ada");
             return ERROR;
         }
+        if let ("__Step", [t]) = (&**name, args) {
+            let t = self.lower_te(t, m, generics, depth);
+            return self.t.mk(TyK::Step(t));
+        }
         let entry = self.d.lookup_path(m, path);
         let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
         if path.len() == 1 && !own {
@@ -285,7 +289,12 @@ impl<'a> Checker<'a> {
             // the only alias of the library with three parameters.
             let is_gen = e.alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
             let nothing = |a: &TypeExpr| matches!(&a.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
-            let mut lower = |a: &TypeExpr| if is_gen && nothing(a) { NONE_T } else { self.lower_te(a, m, generics, depth) };
+            let mut lower = |a: &TypeExpr| match nothing(a) {
+                true if is_gen => NONE_T,
+                // `Awaitable[None]`, `Task[None]`
+                true => self.nothing_type(),
+                false => self.lower_te(a, m, generics, depth),
+            };
             let mut ts: Vec<Ty> = args.iter().map(&mut lower).collect();
             if let Some(a) = e.alias {
                 let al = &self.d.aliases[a.ix()];
@@ -558,6 +567,9 @@ impl<'a> Checker<'a> {
             }
             _ => d,
         };
+        if self.coro_result(to).is_none() {
+            d = self.about_coroutine(d, from);
+        }
         self.diag(d);
     }
 
@@ -856,6 +868,9 @@ impl<'a> Checker<'a> {
             Err(e) if !matches!(e.kind, TK::Error) => e,
             done => return done,
         };
+        if self.outcome(e.ty).is_some_and(|t| self.t.zonk(t) == self.t.zonk(to)) {
+            return Ok(self.settled(e));
+        }
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
         if let Some(v) = self.json_variant(e.ty, to) {
@@ -905,12 +920,11 @@ impl<'a> Checker<'a> {
         }
         let (kf, kt) = (self.t.get(sfrom), self.t.get(sto));
         match (&kf, &kt) {
-            (TyK::NoneT, TyK::Optional(_)) => Ok(TExpr::new(TK::None, to, span)),
-            (TyK::NoneT, TyK::Weak(_)) => Ok(TExpr::new(TK::None, to, span)),
+            (TyK::NoneT, TyK::Optional(_) | TyK::Step(_) | TyK::Weak(_)) => Ok(none_as(e, to)),
             (TyK::NoneT, TyK::Var(_)) => {
                 let v = self.open(span, 0);
                 let o = self.t.optional(v);
-                if self.t.unify(sto, o) { Ok(TExpr::new(TK::None, to, span)) } else { Err(e) }
+                if self.t.unify(sto, o) { Ok(none_as(e, to)) } else { Err(e) }
             }
             (_, TyK::Weak(c)) => {
                 let target = self.t.optional(*c);
@@ -1035,6 +1049,7 @@ impl<'a> Checker<'a> {
                     self.t.rollback(mark);
                     return Err(e);
                 }
+                self.callback_result(*r, *q, span);
                 // A closure around it converts the arguments and the result.
                 let (st, f) = self.temp("f", e);
                 let TK::Var(v) = f.kind else { return Err(f) };
@@ -1500,5 +1515,15 @@ fn is_new_list(c: &Checker, e: &TExpr) -> bool {
             f.is_std && f.owner == FnOwner::None && matches!(&**f.name(), "list" | "sorted" | "reversed" | "filter")
         }),
         _ => false,
+    }
+}
+
+/// `none` as a value of the type `to`. `await done()` is none too, but it has to run.
+fn none_as(e: TExpr, to: Ty) -> TExpr {
+    let span = e.span;
+    match e.kind {
+        TK::Block(st, x) => block(st, none_as(*x, to)),
+        _ if e.is_simple() || matches!(e.kind, TK::None) => TExpr::new(TK::None, to, span),
+        _ => block(vec![TStmt { kind: TS::Expr(e), span }], TExpr::new(TK::None, to, span)),
     }
 }

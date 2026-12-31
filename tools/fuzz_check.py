@@ -15,7 +15,7 @@ from fuzz import run, ROOT, WEAR  # noqa: E402
 
 TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\w+|[ \t]+|\n[ \t]*|\r|[-+*/%&|^<>=!?]{1,2}|.', re.S)
 ODD = ["(", ")", "[", "]", "{", "}", ":", ",", ".", "=", "?", "!", "->", "=>", "*", "&", "|", "def", "class", "struct", "enum", "match", "case",
-       "lambda", "for", "in", "if", "else", "none", "self", "super", "yield", "global", "var", "const", "import", "extern", "extend", "type",
+       "lambda", "for", "in", "if", "else", "none", "self", "super", "yield", "async", "await", "global", "var", "const", "import", "extern", "extend", "type",
        "0", "-1", "9" * 30, "1e999", "0x", "\"", "'", "f\"{", "\"\"\"", "#", "\\", "\0", "\t", "é", "😀", "T", "int", "list", "fn", "weak", "raise"]
 
 

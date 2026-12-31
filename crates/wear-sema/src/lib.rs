@@ -14,6 +14,7 @@ mod formats;
 mod func_attrs;
 mod gen_close;
 mod gen_use;
+mod hoist;
 mod imported;
 mod dispatch;
 mod enums;

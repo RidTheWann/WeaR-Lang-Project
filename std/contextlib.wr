@@ -4,6 +4,13 @@
 # `with closing(x) as y:` calls `x.close()` at the end; `with x as y:` does the same.
 def closing(thing): return thing
 
+# `async with aclosing(x) as y:` awaits `y.aclose()` at the end.
+class aclosing[T]:
+    _thing: T
+    def __init__(self, thing: T): self._thing = thing
+    async def __aenter__(self) -> T: return self._thing
+    async def __aexit__(self, kind, error, trace): await self._thing.aclose()
+
 class _Null[T]:
     _value: T
     def __enter__(self) -> T: return self._value

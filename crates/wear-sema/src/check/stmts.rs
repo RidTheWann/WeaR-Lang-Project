@@ -46,7 +46,11 @@ pub(super) struct Setter {
 
 /// The value that `with x as y` gives to `y`, as the parser writes it.
 fn is_with(value: &Expr) -> bool {
-    matches!(&value.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "__enter"))
+    match &value.kind {
+        ExprKind::Await(x) => is_with(x),
+        ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Attr { name, .. } if matches!(&*name.name, "__enter" | "__aenter")),
+        _ => false,
+    }
 }
 
 /// `except:` and `except BaseException:` catch `SystemExit` and `KeyboardInterrupt`, too.
@@ -218,6 +222,7 @@ impl<'a> Checker<'a> {
                     None if scan::returns_value(&f.body) => self.open(f.name.span, 0),
                     None => UNIT,
                 };
+                let ret = if f.is_async && !scan::yields(&f.body) { self.coro_type(ret) } else { ret };
                 let ty = self.t.func(params, ret);
                 let v = self.declare(&names[i], ty, f.name.span, VarKind::Block);
                 self.cx().vars[v.ix()].def = Some(f);
@@ -418,6 +423,12 @@ impl<'a> Checker<'a> {
         if matches!(e.kind, ExprKind::Str(_)) {
             return vec![];
         }
+        if let ExprKind::Call { callee, .. } = &e.kind {
+            if self.cxr().env.is_std && self.frame().ret.is_async && matches!(&callee.kind, ExprKind::Name(n) if &**n == "__pause") {
+                self.after_call();
+                return vec![st(TS::Pause, span)];
+            }
+        }
         // `f() if ready else None`
         if let ExprKind::Cond { cond, then, other } = &e.kind {
             let c = self.cond(cond);
@@ -441,7 +452,9 @@ impl<'a> Checker<'a> {
             return self.clauses(clauses, &mut |s| s.expr_stmt(elt, elt.span));
         }
         let errors = self.cxr().diags.len();
+        self.cx().alone = Some(e.span);
         let x = self.expr(e, None);
+        self.cx().alone = None;
         if self.is_mistake(&x) {
             self.flow().dead = true;
             return vec![st(TS::Expr(x), span)];
@@ -463,6 +476,9 @@ impl<'a> Checker<'a> {
                 d = d.help("add `()` to call the function", "tambahkan `()` untuk memanggil fungsinya");
             }
             self.diag(d);
+        }
+        if self.coro_result(x.ty).is_some() || self.async_elem(x.ty).is_some() {
+            self.never_awaited(x.ty, e.span);
         }
         if x.is_simple() || matches!(x.kind, TK::Error | TK::Lambda(_) | TK::Global(_)) {
             return vec![];
@@ -1111,20 +1127,21 @@ impl<'a> Checker<'a> {
         matches!((self.t.get(new), self.t.get(have)), (TyK::Nom(a, _), TyK::Nom(b, _)) if a != b) && !self.is_subtype(new, have)
     }
 
-    /// Notes an assignment to a variable that is an error: the variable may have been meant to change its type.
-    fn note_rebind(&mut self, t: &Expr, before: usize) {
+    /// Notes an assignment to a variable that is an error, or that gives the variable a base class of its value: the
+    /// variable may have been meant to change its type.
+    fn note_rebind(&mut self, t: &Expr, before: usize, joined: u32) {
         if let ExprKind::Name(n) = &t.kind {
-            if self.mistakes() > before {
+            if self.mistakes() > before || self.joined > joined {
                 self.rebinds.push((self.cxr().env.module, n.clone(), t.span));
             }
         }
     }
 
     fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
-        let before = self.mistakes();
+        let (before, joined) = (self.mistakes(), self.joined);
         let out = self.assignments(targets, value, span);
         if let [t] = targets {
-            self.note_rebind(t, before);
+            self.note_rebind(t, before, joined);
         }
         out
     }
@@ -1174,9 +1191,9 @@ impl<'a> Checker<'a> {
     }
 
     fn assign_part(&mut self, t: &'a Expr, x: TExpr, span: Span) -> TBlock {
-        let before = self.mistakes();
+        let (before, joined) = (self.mistakes(), self.joined);
         let out = self.assign_one(t, x, span);
-        self.note_rebind(t, before);
+        self.note_rebind(t, before, joined);
         out
     }
 
@@ -1808,11 +1825,23 @@ impl<'a> Checker<'a> {
             return vec![st(TS::Expr(x), span)];
         }
         let from = self.concrete_unless_literal(x.ty);
+        if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async && self.is_nothing(from) {
+            return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
+        }
         match self.t.get(from) {
             TyK::Never => return vec![st(TS::Expr(x), span)],
+            // `return await done()` where `done` gives nothing back
+            TyK::NoneT if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async => {
+                return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
+            }
             TyK::Unit => {
                 if self.t.open_var(rt).is_some() {
-                    self.t.unify(rt, UNIT);
+                    // The result of a coroutine can be stored, and then it is none.
+                    let nothing = if self.frame().ret.is_async { self.nothing_type() } else { UNIT };
+                    self.t.unify(rt, nothing);
+                }
+                if self.is_nothing(rt) {
+                    return vec![st(TS::Expr(x), span), st(TS::Return(Some(TExpr::new(TK::None, rt, span))), span)];
                 }
                 if self.t.get(rt) == TyK::Unit {
                     return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
@@ -1835,6 +1864,11 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         if self.t.open_var(rt).is_some() {
+            if self.frame().ret.is_async && self.t.get(from) == TyK::NoneT && !matches!(x.kind, TK::None) {
+                // `return await done()`: the result of `done`, which has none.
+                let nothing = self.nothing_type();
+                self.t.unify(rt, nothing);
+            }
             let x = self.none_is_optional(x);
             let x = self.coerce(x, ret.ty, &Why::Return(name));
             return vec![st(TS::Return(Some(x)), span)];
@@ -1987,7 +2021,8 @@ impl<'a> Checker<'a> {
             }
             _ => self.value(c, None),
         };
-        let is_error = self.is_class(x.ty) && self.upcast_path(x.ty, base).is_some();
+        let ty = if let TyK::Optional(t) = self.kind(x.ty) { t } else { x.ty };
+        let is_error = self.is_class(ty) && self.upcast_path(ty, base).is_some();
         if !is_error && !matches!(self.kind(x.ty), TyK::NoneT | TyK::Error) && !self.t.has_error(base) {
             let shown = self.show(x.ty);
             self.err(
@@ -2011,32 +2046,35 @@ impl<'a> Checker<'a> {
         let plain = || handlers.iter().map(|h| (h, &h.body)).collect();
         let Some(w) = With::of(handlers, finally) else { return self.try_blocks(body, plain(), orelse, finally, span) };
         let ty = self.value(w.object, None).ty;
-        if self.find_method(ty, "__exit__", None).is_none() {
-            return self.try_blocks(body, vec![], None, Some(w.close), span);
+        let name = if w.close.is_some() { "__exit__" } else { "__aexit__" };
+        if self.find_method(ty, name, None).is_none() {
+            return self.try_blocks(body, vec![], None, w.close, span);
         }
-        let answer = if self.may_swallow(ty) { w.maybe } else { w.never };
-        if self.may_swallow(ty) && matches!(body.last().map(|s| &s.kind), Some(StmtKind::Return(_) | StmtKind::Raise(..))) {
+        let swallows = self.may_swallow(ty, name);
+        let answer = if swallows { w.maybe } else { w.never };
+        if swallows && matches!(body.last().map(|s| &s.kind), Some(StmtKind::Return(_) | StmtKind::Raise(..))) {
             self.frame().ret.ended = Some(span);
         }
         self.try_blocks(body, vec![(&handlers[0], answer)], None, Some(w.exit), span)
     }
 
-    /// `__exit__` of this type or of a class derived from it can return something that is not false.
-    fn may_swallow(&mut self, ty: Ty) -> bool {
+    /// The method `__exit__` or `__aexit__` of this type or of a class derived from it can return something that is not
+    /// false.
+    fn may_swallow(&mut self, ty: Ty, name: &str) -> bool {
         fn answers(b: &Block) -> bool {
             b.iter().any(|s| match &s.kind {
                 StmtKind::Return(Some(e)) => !matches!(e.kind, ExprKind::None | ExprKind::Bool(false)),
                 _ => scan::child_blocks(s).into_iter().any(answers),
             })
         }
-        if self.find_method(ty, "__exit__", None).is_some_and(|(f, _)| answers(&self.d.func(f).def.body)) {
+        if self.find_method(ty, name, None).is_some_and(|(f, _)| answers(&self.d.func(f).def.body)) {
             return true;
         }
         let TyK::Nom(d, _) = self.kind(ty) else { return false };
         let mut todo = self.d.ty(d).children.clone();
         while let Some(c) = todo.pop() {
             let t = self.d.ty(c);
-            if t.methods.get("__exit__").is_some_and(|fs| fs.iter().any(|f| answers(&self.d.func(*f).def.body))) {
+            if t.methods.get(name).is_some_and(|fs| fs.iter().any(|f| answers(&self.d.func(*f).def.body))) {
                 return true;
             }
             todo.extend(&t.children);
@@ -2092,7 +2130,7 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
-                if !self.cxr().env.is_std && &*self.show(t) == "GeneratorExit" {
+                if !self.cxr().env.is_std && !self.frame().ret.is_async && &*self.show(t) == "GeneratorExit" {
                     self.diag(
                         Diag::error(
                             te.span,
@@ -2519,7 +2557,8 @@ struct With<'a> {
     maybe: &'a Block,
     never: &'a Block,
     exit: &'a Block,
-    close: &'a Block,
+    /// None for `async with`.
+    close: Option<&'a Block>,
 }
 
 impl<'a> With<'a> {
@@ -2533,7 +2572,8 @@ impl<'a> With<'a> {
             _ => None,
         };
         let (object, maybe, never) = two(body)?;
-        let (_, exit, close) = two(finally?)?;
+        let finally = finally?;
+        let (exit, close) = two(finally).map_or((finally, None), |(_, exit, close)| (exit, Some(close)));
         Some(With { object, maybe, never, exit, close })
     }
 }

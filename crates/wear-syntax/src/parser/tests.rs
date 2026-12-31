@@ -74,6 +74,8 @@ fn e(x: &Expr) -> String {
             };
             format!("(lambda ({}) {body})", params.iter().map(param).collect::<Vec<_>>().join(" "))
         }
+        ExprKind::Await(x) => format!("(await {})", e(x)),
+        ExprKind::AsyncIter(x) => format!("(async {})", e(x)),
     }
 }
 
@@ -142,6 +144,7 @@ fn func(f: &FuncDef) -> String {
     let ret = f.ret.as_ref().map_or(String::new(), |r| format!("->{}", ty(r)));
     let deco: String = f.decorators.iter().map(|d| format!("@{} ", e(&d.expr))).collect();
     let export = if f.export { "export " } else { "" };
+    let export = if f.is_async { format!("{export}async ") } else { export.into() };
     let doc = f.doc.as_ref().map_or(String::new(), |d| format!(" doc={d:?}"));
     let cls = f.cls.as_ref().map(|c| format!("<{}>", c.name));
     let params = cls.into_iter().chain(f.params.iter().map(param)).collect::<Vec<_>>().join(" ");
@@ -649,6 +652,18 @@ fn soft_keywords_are_names() {
         "alias = 1; c = 2; js = 3" => "(= alias 1); (= c 2); (= js 3)",
         "return_ = 1" => "(= return_ 1)",
         "match.x; type.y" => "(. match x); (. type y)",
+        "async def f(): await g()" => "(async def f () {(await (call g))})",
+        "asinkron fungsi f():\n  x = tunggu g() + tunggu h().y ** 2\n  kembalikan bukan tunggu x" =>
+            "(async def f () {(= x (Add (await (call g)) (Pow (await (. (call h) y)) 2))); (return (not (await x)))})",
+        "async def f():\n  async for a, b in g():\n    c\n  else:\n    d" => "(async def f () {(for (tuple a b) (async (call g)) {c} else {d})})",
+        "async def f(): return [x async for x in y if await x]" => "(async def f () {(return (listcomp x for x in (async y) if (await x)))})",
+        "class A:\n  @b\n  async def f(self): await (g)" => "(class A (@b async def f (self) {(await g)}))",
+        "@b\nasync def f(): await [1]" => "(@b async def f () {(await [1])})",
+        "async def f(): print(f\"{await g(1)}\")" => "(async def f () {(call print (f (await (call g 1))))})",
+        "async = 1; await = async + 1; await.x; f(async=2)" =>
+            "(= async 1); (= await (Add async 1)); (. await x); (call f async=2)",
+        "def tunggu(x): pass\nasync def f(): tunggu(1); tunggu g()" => "(def tunggu (x) {pass}); (async def f () {(call tunggu 1); (await (call g))})",
+        "def f(): tunggu = 1; tunggu += 1; asinkron.x" => "(def f () {(= tunggu 1); (Add= tunggu 1); (. asinkron x)})",
         "yield = 1; hasilkan = yield + 1; yield.x; f(yield=2)" => "(= yield 1); (= hasilkan (Add yield 1)); (. yield x); (call f yield=2)",
         "def f():\n  yield[0] = 1; hasilkan[i] += 2" => "(def f () {(= (index yield 0) 1); (Add= (index hasilkan i) 2)})",
         "fungsi hasilkan(x) { hasilkan(x) }\nhasilkan(3)" => "(def hasilkan (x) {(call hasilkan x)}); (call hasilkan 3)",
@@ -745,8 +760,13 @@ fn messages() {
         "if a: b else: c" => ["1: `else` must start a new line"],
         "if a: { b }\nif a: {\n  b\n}" => ["1: a block starts with `:` or with `{`", "2: a block starts with `:` or with `{`"],
         "x = 'it's'\ny = = 1" => ["1: this quotation mark ends the string", "2: expected an expression"],
-        "x = await f(await y)" => ["1: WeaR has no `await`"],
-        "f(await y)\nx = yield 5" => ["1: WeaR has no `await`", "2: `yield` is a statement here"],
+        "x = await f(await y)" => ["1: `await` works only inside `async def`", "1: `await` works only inside `async def`"],
+        "f(await y)\nx = yield 5" => ["1: `await` works only inside `async def`", "2: `yield` is a statement here"],
+        "async for x in xs: y\nasync with a: b\nz = [x async for x in xs]" =>
+            ["1: `async for` works only inside", "2: `async with` works only inside", "3: `async for` works only inside"],
+        "async def f():\n  g = lambda: await h()" => ["2: `await` works only inside `async def`"],
+        "async def f():\n  def g():\n    await (h())" => ["3: `await` works only inside `async def`"],
+        "export async def f(): pass" => ["1: an exported function cannot be `async`"],
         "f(x -> x); g(|x| x)" => ["1: functions inside an expression are written with `=>`", "1: functions inside an expression are written with `=>`"],
         "a not b\nif x not none: y" => ["1: `not` cannot stand between two values", "2: `not` cannot stand between two values"],
         "print x y" => ["1: expected the end of the statement, found `y`"],

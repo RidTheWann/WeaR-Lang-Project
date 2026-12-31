@@ -90,6 +90,7 @@ const KNOWN: &[&str] = &[
     "cached_property",
     "lru_cache",
     "contextmanager",
+    "asynccontextmanager",
     "dataclass",
     "total_ordering",
     "runtime_checkable",
@@ -140,6 +141,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "Callable",
     "ClassVar",
     "contextmanager",
+    "asynccontextmanager",
     "suppress",
     "KW_ONLY",
     "itemgetter",
@@ -317,6 +319,7 @@ pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span:
         ret: ret.map(|r| named_type(r, span)),
         body,
         export: false,
+        is_async: false,
         decorators: vec![],
         cls: None,
         doc: None,
@@ -379,7 +382,8 @@ fn named_tuple(c: &mut ClassDef) {
 ///                               return __Passing(__steps(), __thrown)
 /// ```
 ///
-/// With an `except` around the `yield` it is a `__Context`, which may end the error of the block.
+/// With an `except` around the `yield` it is a `__Context`, which may end the error of the block. With
+/// `@asynccontextmanager` the steps are `async`, and so are the methods of the object.
 fn context_manager(f: &mut FuncDef) {
     fn yields(b: &Block) -> bool {
         b.iter().any(|s| matches!(s.kind, StmtKind::Yield(_)) || crate::scan::child_blocks(s).into_iter().any(yields))
@@ -416,16 +420,46 @@ fn context_manager(f: &mut FuncDef) {
     let at = f.name.span;
     let mut some = false;
     let mut body = std::mem::take(&mut f.body);
-    let class = if swallows(&body) { "__Context" } else { "__Passing" };
+    let is_async = std::mem::take(&mut f.is_async);
+    let class = match (swallows(&body), is_async) {
+        (true, false) => "__Context",
+        (false, false) => "__Passing",
+        (true, true) => "__AsyncContext",
+        (false, true) => "__AsyncPassing",
+    };
     check(&mut body, &mut some);
     let mut steps = method("__steps", vec![], None, body, at);
-    if let (Some(s), true) = (Rc::get_mut(&mut steps), some) {
-        s.ret = f.ret.clone();
+    if let Some(s) = Rc::get_mut(&mut steps) {
+        s.is_async = is_async;
+        if some {
+            s.ret = f.ret.clone();
+        }
     }
     f.ret = None;
     let assign = StmtKind::Assign { targets: vec![name("__thrown", at)], value: call(name("__Thrown", at), vec![], at) };
     let object = call(name(class, at), vec![call(name("__steps", at), vec![], at), name("__thrown", at)], at);
     f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)];
+}
+
+const EXIT: [&str; 3] = ["__kind", "__error", "__trace"];
+
+/// `args` of `def __exit__(self, *args)` is the tuple of the three parameters, `args[1]` one of them.
+fn exit_part(e: &mut Expr, args: &str) {
+    let span = e.span;
+    match &e.kind {
+        ExprKind::Name(n) if **n == *args => e.kind = ExprKind::Tuple(EXIT.map(|n| name(n, span)).into()),
+        ExprKind::Index { obj, index } => {
+            let whole = match &obj.kind {
+                ExprKind::Name(n) => **n == *args,
+                ExprKind::Tuple(xs) => matches!(&xs[..], [Expr { kind: ExprKind::Name(n), .. }, ..] if &**n == EXIT[0]),
+                _ => false,
+            };
+            if let (true, ExprKind::Int(i @ 0..=2)) = (whole, &index.kind) {
+                *e = name(EXIT[*i as usize], span);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `def __exit__(self, kind, error, trace)`: `kind` is a class in Python. Questions about it become
@@ -434,9 +468,10 @@ fn exit_method(f: &mut FuncDef) {
     let at = f.name.span;
     if let [_, args] = &f.params[..] {
         if args.star {
-            // `*args` is of use only for another `__exit__`.
+            let args = args.name.name.clone();
             f.params.truncate(1);
-            f.params.extend(["__kind", "__error", "__trace"].map(|n| param(n, None, at)));
+            f.params.extend(EXIT.map(|n| param(n, None, at)));
+            rewrite(&mut f.body, &mut |e| exit_part(e, &args));
         }
     }
     let [_, kind, error, trace] = &mut f.params[..] else { return };
@@ -515,8 +550,19 @@ fn base_name(t: &TypeExpr) -> Option<&Name> {
     }
 }
 
+/// The type of a call of the function, if it is annotated: a coroutine for `async def`.
+fn call_type(f: &FuncDef) -> Option<TypeExpr> {
+    let t = f.ret.clone()?;
+    if !f.is_async || scan::yields(&f.body) {
+        return Some(t);
+    }
+    let span = t.span;
+    Some(TypeExpr { kind: TypeExprKind::Name { path: vec![ident("coroutine", span)], args: vec![t] }, span })
+}
+
 pub fn no_result(f: &FuncDef) -> bool {
     match &f.ret {
+        _ if f.is_async => false,
         Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
         None => !scan::returns_value(&f.body) && !scan::yields(&f.body),
     }
@@ -570,7 +616,7 @@ pub fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 f(v);
             }
         }
-        ExprKind::Star(a) | ExprKind::Walrus { value: a, .. } | ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) => f(a),
+        ExprKind::Star(a) | ExprKind::Walrus { value: a, .. } | ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) | ExprKind::Await(a) | ExprKind::AsyncIter(a) => f(a),
         ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } | ExprKind::GenExp { elt, clauses } => {
             clauses.iter_mut().for_each(|c| clause(c, f));
             f(elt);
@@ -989,7 +1035,7 @@ impl Pass<'_> {
             let span = m.span;
             let mut out = vec![];
             let mut m = Rc::unwrap_or_clone(m);
-            if &*m.name.name == "__exit__" {
+            if matches!(&*m.name.name, "__exit__" | "__aexit__") {
                 exit_method(&mut m);
             }
             self.func(m, Place::Method(info), span, &mut out);
@@ -1156,7 +1202,7 @@ impl Pass<'_> {
             let error = call(name("NotImplementedError", f.name.span), vec![], f.name.span);
             f.body = vec![stmt(StmtKind::Raise(Some(error), None), f.name.span)];
         }
-        if let Some(at) = outer.iter().position(|d| d.path() == "contextmanager") {
+        if let Some(at) = outer.iter().position(|d| matches!(&*d.path(), "contextmanager" | "asynccontextmanager")) {
             outer.remove(at);
             context_manager(&mut f);
         }
@@ -1281,9 +1327,20 @@ impl Pass<'_> {
                 }
                 Some("cache")
             }
-            "contextmanager" => {
+            "contextmanager" | "asynccontextmanager" => {
+                let waits = known == "asynccontextmanager";
+                if waits != f.is_async {
+                    let (right, def) = if f.is_async { ("asynccontextmanager", "async def") } else { ("contextmanager", "def") };
+                    self.error(
+                        d.span,
+                        format!("`@{known}` cannot be used with `{def}`"),
+                        format!("`@{known}` tidak bisa dipakai dengan `{def}`"),
+                        (&format!("write `@{right}`"), &format!("tulis `@{right}`")),
+                    );
+                    return None;
+                }
                 if scan::yields(&f.body) {
-                    return Some("contextmanager");
+                    return Some(if waits { "asynccontextmanager" } else { "contextmanager" });
                 }
                 self.error(
                     f.name.span,
@@ -1564,7 +1621,7 @@ impl Pass<'_> {
                 Target::Func(def, ..) => wrapper_name(def),
                 _ => None,
             };
-            let sig = Signature { params: types.clone(), ret: f.ret.clone(), name: shown.clone() };
+            let sig = Signature { params: types.clone(), ret: call_type(&f), name: shown.clone() };
             let Some(a) = self.apply(&d, target, value, sig, result, out) else { return };
             (value, result, object) = (a.value, a.result, a.object);
             if let Some(ps) = a.params {
@@ -1597,7 +1654,7 @@ impl Pass<'_> {
         let target = name(&decorated, at);
         // Recursive calls need the type before the decorator has run.
         let ty = (!nested && !open && method.is_none() && self.is_recursive(&n))
-            .then(|| TypeExpr { kind: TypeExprKind::Func { params: types, ret: f.ret.clone().map(Box::new) }, span: at });
+            .then(|| TypeExpr { kind: TypeExprKind::Func { params: types, ret: call_type(&f).map(Box::new) }, span: at });
         out.push(match nested {
             true => stmt(StmtKind::Assign { targets: vec![target], value }, at),
             false => stmt(StmtKind::Decl { kind: DeclKind::Const, target, ty, value: Some(value) }, at),
@@ -1613,6 +1670,7 @@ impl Pass<'_> {
         let run = call(name(&decorated, at), args(&names, at), at);
         front.body = vec![stmt(if silent { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
         front.ret = None;
+        front.is_async = false;
         if cached {
             return self.cached(front, outer, place, span, out);
         }

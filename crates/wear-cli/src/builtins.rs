@@ -221,6 +221,8 @@ pub static KEYWORDS: &[Doc] = &[
     d("finally", "finally:", "Always runs at the end of `try`.", "Selalu dijalankan di akhir `coba`."),
     d("raise", "raise ValueError(\"text\")", "Raises an error.", "Melempar galat."),
     d("yield", "yield x / yield from xs", "Hands out the next element; the function becomes a generator.", "Memberikan elemen berikutnya; fungsinya menjadi generator."),
+    d("async", "async def f(): / async for x in xs: / async with a as b:", "A function that can wait without holding up the others; see the module asyncio.", "Fungsi yang bisa menunggu tanpa menahan yang lain; lihat modul asyncio."),
+    d("await", "await f()", "Runs an `async def` function, or waits for a task, and gives the result.", "Menjalankan fungsi `async def`, atau menunggu sebuah tugas, lalu memberikan hasilnya."),
     d("match", "match value:", "Chooses a `case` by pattern.", "Memilih `kasus` berdasarkan pola."),
     d("case", "case Pattern(x) if condition:", "One branch of `match`.", "Satu cabang `cocokkan`."),
     d("lambda", "lambda x: x + 1", "Function without a name; also `x => x + 1`.", "Fungsi tanpa nama; juga `x => x + 1`."),

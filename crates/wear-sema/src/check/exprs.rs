@@ -362,6 +362,9 @@ impl<'a> Checker<'a> {
                 self.slice_expr(obj, [lo, hi, step].map(|x| x.as_deref()), want, span)
             }
             ExprKind::Lambda { params, body } => self.lambda(LamSrc::Lambda { params, body }, want, span),
+            ExprKind::Await(a) => self.await_expr(a, want, span),
+            // The parser lets it stand only where a loop is made.
+            ExprKind::AsyncIter(_) => TExpr::error(span),
         }
     }
 
@@ -1026,6 +1029,9 @@ impl<'a> Checker<'a> {
         // The library may have moved the elements of a list, so the program looks again.
         let checked = matches!(place.kind, TK::Index(..) | TK::DictIndex(..)) || self.path_of(&place).is_some_and(|p| p.has_item());
         let mut x = self.rvalue(place);
+        if self.outcome(x.ty).is_some_and(|_| self.outcome(ty).is_none()) {
+            x = self.part_of_outcome(x, ty);
+        }
         let shared = self.shared(&x);
         if let TyK::Optional(t) = self.t.get(x.ty) {
             if !matches!(self.t.get(ty), TyK::Optional(_)) {
@@ -1322,6 +1328,7 @@ impl<'a> Checker<'a> {
         if self.is_mistake(&o) {
             return o;
         }
+        let o = self.settled(o);
         let ty = self.concrete(o.ty);
         match self.t.get(ty) {
             TyK::Error | TyK::Never => return TExpr::error(span),
@@ -2334,6 +2341,12 @@ impl<'a> Checker<'a> {
                 let ty = self.concrete(x.ty);
                 Some(if name == "__is_flat" { self.is_flat(ty) } else { self.is_lasting(ty, &mut vec![]) })
             }
+            // A tuple with one type for each place.
+            ("__is_parts", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(matches!(self.t.get(ty), TyK::Tuple(_)))
+            }
             // An object of a class or a struct.
             ("__is_object", [x]) => {
                 let x = self.expr(&x.value, None);
@@ -2391,6 +2404,9 @@ impl<'a> Checker<'a> {
             let expr = self.method_call_typed(x, "__is_none__", vec![], span);
             let here = std::mem::take(self.flow());
             return Cond { expr, yes: here.clone(), no: here, known: None };
+        }
+        if let Some(t) = self.outcome(ty).filter(|t| matches!(self.t.kind_ref(*t), TyK::Optional(_))) {
+            return self.outcome_is_none(x, t, span);
         }
         match self.t.get(ty) {
             TyK::Optional(t) => {
@@ -2550,6 +2566,15 @@ impl<'a> Checker<'a> {
             c.known = None;
             return c;
         };
+        if let Some(result) = self.outcome(ty) {
+            if let Some(c) = self.outcome_test(&x, result, target, span) {
+                return c;
+            }
+            if !many {
+                self.never_true(ty, target, span);
+            }
+            return fixed(self, x, false);
+        }
         let path = self.test_path(&x);
         let narrow = |s: &mut Self, to: Ty| {
             let no = s.cxr().flow.clone();

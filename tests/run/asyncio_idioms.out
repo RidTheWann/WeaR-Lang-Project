@@ -1,0 +1,18 @@
+audit budi
+welcome budi
+handled 9 [3, 3, 3]
+attempt 1 failed: http://x refused
+attempt 2 failed: http://x refused
+flaky took short
+content of http://x
+open pool
+['conn-0', 'conn-1']
+close pool
+[0, 1, 2, 3, 4]
+beats 1
+user7 [7, 14]
+done
+[[0, 0], [1, 2], [2, 4]] t0
+group 1 bad
+[]
+1 1 [3, 6]

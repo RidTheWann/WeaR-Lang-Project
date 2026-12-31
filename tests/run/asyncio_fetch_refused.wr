@@ -1,0 +1,13 @@
+# Nobody listens at this port. What works needs a server: tools/test_fetch.py
+import asyncio
+
+async def main():
+    try:
+        r = await asyncio.fetch("http://127.0.0.1:9/")
+        print(r.status)
+    except ConnectionError as e:
+        print("no answer", str(e) != "")
+    results = await asyncio.gather(asyncio.fetch("http://127.0.0.1:9/a"), asyncio.sleep(0.001, 5), return_exceptions=True)
+    print(isinstance(results[0], OSError), results[1])
+
+asyncio.run(main())

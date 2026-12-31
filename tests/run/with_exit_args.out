@@ -1,0 +1,9 @@
+A none none
+A ValueError x
+C
+A KeyError 'x'
+out
+3 false
+A none none
+3 false
+A ValueError y

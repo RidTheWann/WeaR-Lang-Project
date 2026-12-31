@@ -213,6 +213,7 @@ impl<'a> Checker<'a> {
                 _ => drop(self.floats.remove(name)),
             }
         }
+        self.joined += u32::from(matches!(why, Why::Assign(_)) && self.is_class_result(new));
         self.t.rebind(root, new);
         for i in first..self.sites.len() {
             let (site, ty, _) = self.sites[i];

@@ -41,9 +41,9 @@ impl<'a> Checker<'a> {
     }
 
     /// Help for things that only a list can do.
-    pub fn about_generator(&self, d: Diag, t: Ty) -> Diag {
+    pub fn about_generator(&mut self, d: Diag, t: Ty) -> Diag {
         if self.iter_elem(t).is_none() {
-            return d;
+            return self.about_coroutine(d, t);
         }
         d.help(
             "a generator only gives one element after the other: `next(g)` takes the next one, `list(g)` collects them all",
@@ -58,9 +58,18 @@ impl<'a> Checker<'a> {
 
     /// Return type of a function with `yield`.
     pub fn generator_ret(&mut self, def: &FuncDef, module: ModId, generics: &[(Name, Ty)], site: late::Site) -> Ty {
-        let Some(te) = &def.ret else { return self.open_iter(&def.body, site) };
+        let Some(te) = &def.ret else {
+            let t = self.open_iter(&def.body, site);
+            return match self.iter_elem(t) {
+                Some(elem) if def.is_async => self.async_type(elem),
+                _ => t,
+            };
+        };
         let t = self.lower_ret_in(te, module, generics);
-        if self.iter_elem(t).is_some() || self.t.has_error(t) {
+        if def.is_async && (self.async_elem(t).is_some() || self.t.has_error(t)) {
+            return t;
+        }
+        if !def.is_async && (self.iter_elem(t).is_some() || self.t.has_error(t)) {
             return t;
         }
         let shown = self.show(t);
@@ -69,9 +78,23 @@ impl<'a> Checker<'a> {
             TyK::Unit => INT,
             _ => t,
         };
+        let name = &def.name.name;
+        if def.is_async {
+            let elem = self.iter_elem(t).unwrap_or(elem);
+            let want = self.async_type(elem);
+            let want = self.show(want);
+            self.diag(
+                Diag::error(
+                    te.span,
+                    format!("`{name}` contains `yield`, so it returns an asynchronous generator, not `{shown}`"),
+                    format!("`{name}` memuat `yield` (`hasilkan`), jadi hasilnya generator asinkron, bukan `{shown}`"),
+                )
+                .help(format!("write `-> {want}`"), format!("tulis `-> {want}`")),
+            );
+            return self.async_type(ERROR);
+        }
         let want = self.iter_type(elem);
         let want = self.show(want);
-        let name = &def.name.name;
         self.diag(
             Diag::error(
                 te.span,
@@ -95,7 +118,7 @@ impl<'a> Checker<'a> {
 
     /// Element type for the frame of a function that returns `ret`.
     pub fn yield_type(&self, body: &ast::Block, ret: Ty) -> Option<Ty> {
-        if scan::yields(body) { self.iter_elem(ret).or(Some(ERROR)) } else { None }
+        if scan::yields(body) { self.iter_elem(ret).or(self.async_elem(ret)).or(Some(ERROR)) } else { None }
     }
 
     // ----------------------------------------------------------- statements
@@ -199,7 +222,13 @@ impl<'a> Checker<'a> {
         };
         // Other code runs before this function goes on.
         self.after_call();
-        vec![st(TS::Yield(x), span)]
+        let mut out = vec![st(TS::Yield(x), span)];
+        if self.frame().ret.is_async {
+            let closing = self.prelude_call("__closing", vec![], span);
+            let exit = self.construct_std("GeneratorExit", vec![], span);
+            out.push(st(TS::If(closing, vec![st(TS::Raise(exit), span)], vec![]), span));
+        }
+        out
     }
 
     /// `yield from xs` is a loop that sends every element out.
@@ -362,6 +391,9 @@ impl<'a> Checker<'a> {
     /// evaluated here, everything else when the elements are asked for.
     pub fn gen_exp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
         let Some(CompClause::For { iter, .. }) = clauses.first() else { return TExpr::error(span) };
+        if matches!(iter.kind, ExprKind::AsyncIter(_)) {
+            return self.no_async_generator(span);
+        }
         let Some(i) = self.iter_any(iter) else { return TExpr::error(span) };
         let IterSrc { setup, src, .. } = self.to_walk(i, iter.span);
         let Src::Walk { cond, elem, step, .. } = src else { return TExpr::error(span) };
