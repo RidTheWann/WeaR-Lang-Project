@@ -2368,6 +2368,10 @@ impl<'a> Checker<'a> {
                 let ty = self.concrete(v.ty);
                 Some(!(self.t.has_vars(ty) && self.put_off(ty, x.value.span)) && self.is_sendable(ty))
             }
+            ("__is_bound", [x]) => {
+                let x = self.expr(&x.value, None);
+                Some(self.is_bound(x.ty))
+            }
             // An object of a class or a struct.
             ("__is_object", [x]) => {
                 let x = self.expr(&x.value, None);

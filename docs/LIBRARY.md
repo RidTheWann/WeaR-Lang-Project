@@ -2474,6 +2474,10 @@ class AsyncResult[T]
     def wait(self, timeout: float? = none)
     def ready(self) -> bool
     def successful(self) -> bool
+class IMapIterator[T]
+    The results one by one. An error of one of them is raised in its place, and the next one is there after that.
+    def next(self, timeout: float? = none) -> T
+        `timeout` in seconds
 class Pool
     def map(self, func, iterable, chunksize: int? = none)
         `func(x)` for every x, `chunksize` of them in one task. Waits for all results.
@@ -2521,6 +2525,33 @@ class Lock
     def release(self)
 def RLock() -> Lock
     The process that has it may take it again.
+```
+
+### `multiprocessing.connection`
+
+The type of the ends of a `multiprocessing.Pipe`, for annotations.
+
+### `multiprocessing.dummy`
+
+`multiprocessing.dummy.Pool` is `multiprocessing.pool.ThreadPool`: a program has one thread.
+
+### `multiprocessing.pool`
+
+`Pool` with the types that belong to it, and `ThreadPool`, which does each task at once: a program has one thread.
+
+```
+class ThreadPool
+    def map(self, func, iterable, chunksize: int? = none)
+    def starmap(self, func, iterable, chunksize: int? = none)
+    def map_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none)
+    def starmap_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none)
+    def imap(self, func, iterable, chunksize: int = 1)
+    def imap_unordered(self, func, iterable, chunksize: int = 1)
+    def apply(self, func, args=())
+    def apply_async(self, func, args=(), callback=none, error_callback=none)
+    def close(self)
+    def terminate(self)
+    def join(self)
 ```
 
 ### `operator`

@@ -4,8 +4,7 @@ import _process
 from multiprocessing import Pool, AsyncResult, IMapIterator, _Part, _Parts, _tell, _together
 
 class ThreadPool:
-    # 0 = open, 1 = closed, 2 = ended
-    _state: int = 0
+    _state: int = 0  # as in `Pool`
 
     def __init__(self, processes: int? = none, initializer=none, initargs=()):
         if (processes ?? 1) < 1:

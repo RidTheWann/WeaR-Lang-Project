@@ -1,0 +1,58 @@
+# Generators, files and locks cannot be copied, as in Python. A class whose objects nobody creates does no harm.
+import copy
+import os
+import tempfile
+from threading import Lock
+
+class Reader:
+    def __init__(self, source):
+        self.source = source
+        self.lines = 0
+
+class Task:
+    def close(self): print("task")
+    def end(self): self.close()
+
+class Never(Task):
+    def close(self):
+        super().close()
+        print("never")
+
+class Unknown(Task):
+    def __init__(self):
+        self.parts = []
+
+def count(n: int):
+    for i in range(n):
+        yield i
+
+def attempt(f, x):
+    try:
+        f(x)
+        print("copied")
+    except TypeError as e:
+        print(type(e).__name__, "cannot pickle" in str(e))
+
+def main():
+    path = os.path.join(tempfile.gettempdir(), "wear_copy_refused.txt")
+    with open(path, "w") as f:
+        attempt(copy.deepcopy, count(3))
+        attempt(copy.copy, count(3))
+        attempt(copy.deepcopy, f)
+        attempt(copy.copy, f)
+        attempt(copy.deepcopy, Reader(f))
+        attempt(copy.copy, Reader(f))
+        attempt(copy.deepcopy, [count(2)])
+        attempt(copy.copy, [count(2)])
+        attempt(copy.deepcopy, (1, {"a": count(2)}))
+        attempt(copy.deepcopy, Lock())
+    with open(path, "rb") as b:
+        attempt(copy.deepcopy, b)
+    os.remove(path)
+    copy.deepcopy(Task()).end()
+    try:
+        copy.deepcopy(count(2))
+    except TypeError as e:
+        print(e)
+
+main()

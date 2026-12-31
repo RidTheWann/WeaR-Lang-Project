@@ -74,6 +74,8 @@ pub struct Lower<'c, 'a> {
     pub class_ty: Vec<Ty>,
     /// Classes of which objects are created.
     pub made: Vec<ClassId>,
+    /// The same as types of the checker; all of them are known before anything is translated.
+    constructed: HashSet<Ty>,
     pub glob_ids: HashMap<GlobId, GlobalId>,
     pub synth: HashMap<(Syn, Ty), FuncId>,
     /// Texts of classes are written last, when all subclasses are known.
@@ -241,6 +243,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let changes = uses::self_changes(c, &lams);
         let raising = raising::analyse(c, &lams, &canon);
         let views = Views::new(&c.d);
+        let constructed = c.constructed.iter().map(|t| c.t.zonk(*t)).collect();
         Lower {
             c,
             types: TypeTable::new(),
@@ -253,6 +256,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             slots: vec![],
             class_ty: vec![],
             made: vec![],
+            constructed,
             glob_ids: HashMap::new(),
             synth: HashMap::new(),
             class_texts: vec![],
@@ -1374,7 +1378,15 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.bug(span, "a new object of a type that is no class");
                     return ex(ExprKind::None, ty, span);
                 }
+                // The code that copies objects names all subclasses. There is no object of one that nobody creates, and its
+                // methods may not have been checked.
                 let class = self.c.t.zonk(e.ty);
+                if !self.constructed.contains(&class) {
+                    let stop = bi(Builtin::Panic, vec![text("unreachable", span)], UNIT_T, span);
+                    let none = ex(ExprKind::None, self.types.intern(Type::Optional(ty)), span);
+                    let value = ExprKind::Unwrap { expr: Box::new(none), checked: false };
+                    return self.with(vec![st(StmtKind::Expr(stop), span)], ex(value, ty, span));
+                }
                 let c = self.class(class);
                 if !self.made.contains(&c) {
                     self.made.push(c);

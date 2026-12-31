@@ -1,0 +1,28 @@
+# `os._exit` does not wait for a process that still runs, not even in a process.
+import os
+import time
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Process, Queue
+
+def late(q: Queue[str]):
+    time.sleep(6)
+    q.put("late")
+
+def middle(q: Queue[str]):
+    Process(target=late, args=(q,)).start()
+    q.put("middle")
+    os._exit(4)
+
+if __name__ == "__main__":
+    q = Queue()
+    p = Process(target=middle, args=(q,))
+    p.start()
+    print(q.get())
+    start = time.monotonic()
+    p.join()
+    print(p.exitcode, time.monotonic() - start < 3)
+    ex = ProcessPoolExecutor(1)
+    ex.submit(time.sleep, 6)
+    Process(target=late, args=(q,)).start()
+    print("end")
+    os._exit(6)
