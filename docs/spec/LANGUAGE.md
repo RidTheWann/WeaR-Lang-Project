@@ -669,7 +669,7 @@ program keeps its types and its speed.
 * Methods without `->` that give an int in one class and a str in another return `Json`. So does `a or b` with an int and a str. `d = {"name": "Ann"}` with `d["age"] = 30` behind it is a `dict[str, Json]`.
 * `d.get(k, default)` with a default of another type leaves the type of the dict alone: `ages.get(name, "unknown")` is a `Json`, `dist.get(node, float("inf"))` a float.
 * A function that gets `{"user": "ana"}` in one call and `{"user": "bo", "price": 2.5}` in another gets a `dict[str, Json]` in both when it hands the dict on to a function value; the same for `**options`.
-* A tuple in such a value stays a tuple (`kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
+* A tuple in such a value stays a tuple (`isinstance(v, tuple)`, `case tuple(t)`; `case (a, b)` takes lists and tuples, as in Python; `kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
 * A list or dict that is put into such a value is copied: changes through the old name are not seen there. A list of `Json` and a dict of `Json` are shared as in Python.
 
 ### 8.4 Files and folders

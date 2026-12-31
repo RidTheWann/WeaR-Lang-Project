@@ -211,6 +211,8 @@ enum Json:
             case Int(_): return name == "int" or name == "type int"
             case Object(_): return name == "dict"
             case Str(_): return name == "str"
+            case List(_): return name == "list" or name == "sequence"
+            case Tuple(_): return name == "tuple" or name == "sequence"
             case _: return self.kind() == name
     # `j is none`
     def __is_none__(self) -> bool: return self.is_null()
