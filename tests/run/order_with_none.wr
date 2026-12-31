@@ -1,0 +1,29 @@
+# Tuples in a heap whose last parts may be none: they are compared only if the parts before them are equal.
+import heapq
+h = []
+heapq.heappush(h, (3, 1, (0, 1), None))
+heapq.heappush(h, (2, 1, (0, 1), (5, 5)))
+heapq.heappush(h, (2, 1, (0, 1), (4, 5)))
+heapq.heappush(h, (3, 1, (0, 0), None))
+while h: print(heapq.heappop(h))
+xs = [(1, "a"), (1, "c"), (1, "b"), (0, None)]
+print(sorted(xs), max(xs), min(xs))
+ys = [(1, None), (1, None)]
+print(sorted(ys), ys[0] < ys[1], ys[0] <= ys[1])
+try: print(sorted([(1, None), (1, "a")]))
+except TypeError as e: print(str(e) in ("'<' not supported between instances of 'str' and 'NoneType'", "'<' not supported between instances of 'NoneType' and 'str'"))
+try: print((1, "a") > (1, None))
+except TypeError as e: print(e)
+class Node:
+    def __init__(self, n): self.n = n
+q = [(2, 1, Node("b")), (1, 0, Node("a"))]; heapq.heapify(q); print(heapq.heappop(q)[2].n)
+def f(x):
+    if x > 2: return x
+a = f(3); b = f(5); c = f(1)
+print(a < b, a > b)
+try: print(a < c)
+except TypeError as e: print(e)
+try: print(sorted([3, None, 1]))
+except TypeError as e: print("sort")
+print(sorted([f(5), f(3)]))
+print(max(f(5), f(3)), min([f(5), f(3)]))

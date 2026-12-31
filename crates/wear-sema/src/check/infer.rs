@@ -1010,10 +1010,17 @@ impl<'a> Checker<'a> {
                 if self.is_json(*q) {
                     self.concrete(*r);
                 }
+                let mark = self.t.mark();
+                for (p, q) in ps.iter().zip(qs.iter()) {
+                    if self.t.has_vars(*p) || self.t.has_vars(*q) {
+                        self.t.unify(*p, *q);
+                    }
+                }
                 let fits = ps.len() == qs.len()
                     && (*q == UNIT || self.stands_for(*r, *q))
                     && qs.iter().zip(ps.iter()).all(|(q, p)| self.stands_for(*q, *p));
                 if !fits {
+                    self.t.rollback(mark);
                     return Err(e);
                 }
                 // A closure around it converts the arguments and the result.

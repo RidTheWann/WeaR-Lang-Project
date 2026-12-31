@@ -543,7 +543,7 @@ impl<'a> Checker<'a> {
         match self.t.get(ty) {
             TyK::Func(..) => true,
             TyK::Optional(t) => matches!(self.t.get(t), TyK::Func(..)),
-            TyK::Nom(..) => self.find_method(ty, "__call__", None).is_some(),
+            TyK::Nom(..) => self.find_method(ty, "__call__", None).is_some() || self.each_below_has(ty, "__call__"),
             TyK::Var(_) => self.t.open_var(ty).is_some(),
             _ => false,
         }
@@ -1409,7 +1409,7 @@ impl<'a> Checker<'a> {
                 self.t.unify(ty, want);
                 (ps, r)
             }
-            TyK::Nom(..) if self.find_method(ty, "__call__", None).is_some() => {
+            TyK::Nom(..) if self.find_method(ty, "__call__", None).is_some() || self.each_below_has(ty, "__call__") => {
                 return self.method_call(f, "__call__", span, args, None, span);
             }
             TyK::Optional(t) if matches!(self.t.get(t), TyK::Func(..)) => {
@@ -1432,6 +1432,7 @@ impl<'a> Checker<'a> {
             }
         };
         if let Some(n) = args.iter().filter(|a| !a.is_named_rest()).find_map(|a| a.name) {
+            self.wants_callables |= !self.strict;
             self.err(
                 n.span,
                 "a function value takes its arguments by position",
@@ -1457,6 +1458,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         if ps.len() != args.len() {
+            self.wants_callables |= !self.strict;
             let shown = self.show(ty);
             let d = Diag::error(
                 span,
@@ -1624,6 +1626,9 @@ impl<'a> Checker<'a> {
                 return self.call_fn(f, Some(owner), Some(o), &[], args, want, span);
             }
         }
+        if self.each_below_has(ty, name) {
+            return self.call_by_class(o, name, at, args, want, span);
+        }
         // A field that holds a function, or an error message.
         let ident = Ident { name: name.into(), span: at };
         let place = self.field_of(o, &ident, at, None);
@@ -1634,6 +1639,66 @@ impl<'a> Checker<'a> {
         let f = self.narrowed(place);
         let f = self.late_read(f);
         self.call_value(f, name, args, span)
+    }
+
+    /// `ty` is the common base class that the compiler has made for some classes, see `unite.rs`, and all of them have
+    /// the method, but not in the same form: with other default values.
+    fn each_below_has(&mut self, ty: Ty, name: &str) -> bool {
+        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let below = self.d.real_children(d);
+        let made = self.d.ty(d).name.contains(" | ") && !below.is_empty();
+        made && below.iter().all(|c| {
+            let found = self.d.find_method(*c, name).and_then(|(_, fs)| fs.first().copied());
+            found.is_some_and(|f| !self.d.func(f).is_static && !self.d.func(f).marks.getter)
+        })
+    }
+
+    /// Asks for the class of the object and calls the method of that class.
+    fn call_by_class(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+        let TyK::Nom(d, _) = self.t.get(o.ty) else { return TExpr::error(span) };
+        let (first, o) = self.temp("o", o);
+        let mut setup = vec![first];
+        let mut all = vec![];
+        for a in args {
+            let value = match a.value {
+                Av::E(e) if !matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::None | ExprKind::Int(_) | ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Name(_)) => {
+                    let x = self.value(e, None);
+                    Av::T(self.hold(x, &mut setup))
+                }
+                v => v,
+            };
+            all.push(CallArg { name: a.name, value });
+        }
+        let mut calls = vec![];
+        for c in self.d.real_children(d) {
+            let t = self.t.mk(TyK::Nom(c, Rc::from([])));
+            let sub = TExpr::new(TK::Downcast(o.clone().boxed()), t, span);
+            calls.push((t, self.method_call(sub, name, at, all.clone(), want, span)));
+        }
+        let mut ty = calls[0].1.ty;
+        for (_, x) in &calls[1..] {
+            ty = match self.join_parts(ty, x.ty, span) {
+                Some(t) => t,
+                None => {
+                    self.mismatch(span, x.ty, ty, &Why::Value);
+                    return TExpr::error(span);
+                }
+            };
+        }
+        let test = |t: Ty| TExpr::new(TK::IsInstance(o.clone().boxed(), t), BOOL, span);
+        let Some((_, last)) = calls.pop() else { return TExpr::error(span) };
+        if self.t.get(ty) == TyK::Unit {
+            let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
+            let all = calls.into_iter().rev().fold(run(last), |rest, (t, x)| vec![TStmt { kind: TS::If(test(t), run(x), rest), span }]);
+            setup.extend(all);
+            return block(setup, TExpr::new(TK::Zero, UNIT, span));
+        }
+        let mut r = self.coerce(last, ty, &Why::Value);
+        for (t, x) in calls.into_iter().rev() {
+            let x = self.coerce(x, ty, &Why::Value);
+            r = TExpr::new(TK::Cond(test(t).boxed(), x.boxed(), r.boxed()), ty, span);
+        }
+        block(setup, r)
     }
 
     /// `d.pop(key, none)` and `d.get(key, none)` give a `V?` and leave the type of the values alone: they

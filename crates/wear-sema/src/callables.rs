@@ -1,0 +1,201 @@
+//! `return inc` where `inc` has default values: a function value has a fixed number of arguments, so the default values
+//! count only in calls by name. If the program calls a function value with other numbers of arguments or with names,
+//! it is checked once more with objects in the place of such functions:
+//!
+//! ```text
+//! def counter():                       class inc:
+//!     n = 0                                def __init__(self, f): self.f = f
+//!     def inc(by=1):            =>         def __call__(self, by=1): return self.f(by)
+//!         nonlocal n
+//!         n += by                      def counter():
+//!     return inc                           ...
+//! k = counter()                            return inc(lambda by: inc(by))
+//! k(); k(by=5)
+//! ```
+
+use crate::decorate::{attr, blocks_mut, call, exprs_mut, ident, method, name, param, parts_mut, stmt};
+use crate::rebind::MARK;
+use crate::scan::{self, Name};
+use std::rc::Rc;
+use wear_syntax::ast::*;
+
+/// False: there is no such function.
+pub fn run(body: &mut Block, count: &mut usize) -> bool {
+    let mut classes = vec![];
+    scope(body, &[], count, &mut classes);
+    let any = !classes.is_empty();
+    body.extend(classes);
+    any
+}
+
+/// `outer`: type parameters of the functions around it.
+fn scope(body: &mut Block, outer: &[Name], count: &mut usize, classes: &mut Vec<Stmt>) {
+    let mut found = vec![];
+    functions(body, &mut found);
+    for f in &found {
+        let n = &f.name.name;
+        if !fits(f) || found.iter().filter(|g| g.name.name == *n).count() > 1 || rebound(body, n) {
+            continue;
+        }
+        *count += 1;
+        let class: Name = format!("{}{MARK}0{count}", n.split(MARK).next().unwrap_or(n)).into();
+        let mut used = false;
+        block(body, &mut |e| value(e, f, &class, &mut used));
+        if used {
+            classes.push(object(f, &class, outer));
+        }
+    }
+    inner(body, &mut |f| {
+        let all: Vec<Name> = outer.iter().cloned().chain(f.generics.iter().map(|g| g.name.clone())).collect();
+        scope(&mut f.body, &all, count, classes)
+    });
+}
+
+/// The functions of a scope.
+fn functions(b: &Block, out: &mut Vec<Rc<FuncDef>>) {
+    for s in b {
+        if let StmtKind::Func(f) = &s.kind {
+            out.push(f.clone());
+        }
+        scan::child_blocks(s).into_iter().for_each(|b| functions(b, out));
+    }
+}
+
+/// Calls `f` for the functions of a scope, those of its classes included.
+fn inner(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
+    for s in b {
+        match &mut s.kind {
+            StmtKind::Func(g) => f(Rc::make_mut(g)),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| f(Rc::make_mut(m))),
+            _ => blocks_mut(s, &mut |b| inner(b, f)),
+        }
+    }
+}
+
+fn fits(f: &FuncDef) -> bool {
+    let plain = f.params.iter().all(|p| !p.star && !p.rest && p.default.as_ref().is_none_or(constant));
+    plain && f.params.iter().any(|p| p.default.is_some()) && f.decorators.is_empty() && f.generics.is_empty()
+}
+
+/// The type has one of these names in it.
+fn names(t: &TypeExpr, of: &[Name]) -> bool {
+    match &t.kind {
+        TypeExprKind::Name { path, args } => of.contains(&path[0].name) || args.iter().any(|t| names(t, of)),
+        TypeExprKind::Optional(t) => names(t, of),
+        _ => !of.is_empty(),
+    }
+}
+
+fn constant(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None => true,
+        ExprKind::Unary(_, x) => constant(x),
+        ExprKind::Tuple(xs) => xs.iter().all(constant),
+        _ => false,
+    }
+}
+
+/// The name stands for something else somewhere.
+fn rebound(b: &Block, n: &Name) -> bool {
+    let is = |ps: &[Param]| ps.iter().any(|p| p.name.name == *n);
+    fn lambda(e: &Expr, is: &dyn Fn(&[Param]) -> bool) -> bool {
+        let mut found = matches!(&e.kind, ExprKind::Lambda { params, .. } if is(params));
+        scan::each_child(e, &mut |x| found |= lambda(x, is));
+        found
+    }
+    let assigned = scan::writes(b);
+    assigned.names.contains_key(n) || {
+        fn below(b: &Block, n: &Name, is: &dyn Fn(&[Param]) -> bool) -> bool {
+            b.iter().any(|s| {
+                let own = match &s.kind {
+                    StmtKind::Func(f) => is(&f.params) || below(&f.body, n, is),
+                    StmtKind::Class(c) => c.name.name == *n || c.methods.iter().any(|m| is(&m.params) || below(&m.body, n, is)),
+                    _ => false,
+                };
+                own || scan::stmt_exprs(s).into_iter().any(|e| lambda(e, is)) || scan::child_blocks(s).into_iter().any(|b| below(b, n, is))
+            })
+        }
+        below(b, n, &is)
+    }
+}
+
+/// Calls `f` for the expressions of a scope and of everything inside it.
+fn block(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    for s in b.iter_mut() {
+        exprs_mut(s, f);
+        blocks_mut(s, &mut |b| block(b, f));
+    }
+    inner_all(b, f);
+}
+
+fn inner_all(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    for s in b {
+        match &mut s.kind {
+            StmtKind::Func(g) => block(&mut Rc::make_mut(g).body, f),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| block(&mut Rc::make_mut(m).body, f)),
+            _ => {}
+        }
+    }
+}
+
+/// Every use of the function but `inc(...)` and `inc.__name__`.
+fn value(e: &mut Expr, f: &FuncDef, class: &Name, used: &mut bool) {
+    let is = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if *n == f.name.name);
+    if is(e) {
+        *e = wrapped(e, f, class);
+        *used = true;
+        return;
+    }
+    match &mut e.kind {
+        ExprKind::Call { callee, args } if is(callee) => args.iter_mut().for_each(|a| value(&mut a.value, f, class, used)),
+        ExprKind::Attr { obj, .. } if is(obj) => {}
+        ExprKind::Lambda { body: LambdaBody::Block(b), .. } => block(Rc::make_mut(b), &mut |e| value(e, f, class, used)),
+        _ => parts_mut(e, &mut |x| value(x, f, class, used)),
+    }
+}
+
+/// `inc(by)`, `hi(name, end=end)`
+fn passed(callee: Expr, f: &FuncDef) -> Expr {
+    let at = callee.span;
+    let arg = |p: &Param| Arg { name: p.named.then(|| p.name.clone()), value: name(&p.name.name, at) };
+    Expr { kind: ExprKind::Call { callee: Box::new(callee), args: f.params.iter().map(arg).collect() }, span: at }
+}
+
+fn wrapped(e: &Expr, f: &FuncDef, class: &Name) -> Expr {
+    let at = e.span;
+    let params = f.params.iter().map(|p| param(p.name.name.clone(), None, at)).collect();
+    let body = LambdaBody::Expr(Box::new(passed(e.clone(), f)));
+    call(name(class, at), vec![Expr { kind: ExprKind::Lambda { params, body }, span: at }], at)
+}
+
+fn object(f: &FuncDef, class: &Name, outer: &[Name]) -> Stmt {
+    let at = f.name.span;
+    let field = ident("f", at);
+    let own = || param("self", None, at);
+    let start = StmtKind::Assign { targets: vec![attr("self", &field, at)], value: name("f", at) };
+    let mut run = passed(attr("self", &field, at), f);
+    if let ExprKind::Call { args, .. } = &mut run.kind {
+        args.iter_mut().for_each(|a| a.name = None);
+    }
+    let known = |p: &Param| Param { ty: p.ty.clone().filter(|t| !names(t, outer)), ..p.clone() };
+    let params = [own()].into_iter().chain(f.params.iter().map(known)).collect();
+    let c = ClassDef {
+        name: ident(class.clone(), at),
+        generics: vec![],
+        is_struct: false,
+        base: None,
+        more: vec![],
+        options: vec![],
+        protocol: false,
+        fields: vec![],
+        consts: vec![],
+        methods: vec![
+            method("__init__", vec![own(), param("f", None, at)], None, vec![stmt(start, at)], at),
+            method("__call__", params, None, vec![stmt(StmtKind::Return(Some(run)), at)], at),
+        ],
+        decorators: vec![],
+        doc: None,
+        span: at,
+    };
+    stmt(StmtKind::Class(Rc::new(c)), at)
+}

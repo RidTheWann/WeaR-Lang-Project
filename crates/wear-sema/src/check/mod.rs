@@ -517,6 +517,8 @@ pub struct Checker<'a> {
     /// An assignment of a float makes a variable that began with an int one for floats. `may_grow`: this would have helped.
     pub grow: bool,
     pub may_grow: bool,
+    /// A function value is called in a way that only an object with `__call__` allows.
+    pub wants_callables: bool,
     pub globals: Vec<GlobState>,
     /// Diagnostics that do not belong to an instance.
     pub diags: Vec<Diag>,
@@ -664,6 +666,7 @@ impl<'a> Checker<'a> {
             strict: false,
             grow: false,
             may_grow: false,
+            wants_callables: false,
             late_none: HashSet::new(),
             outside: vec![],
             globals: vec![],

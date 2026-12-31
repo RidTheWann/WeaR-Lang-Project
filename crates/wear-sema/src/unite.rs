@@ -84,6 +84,19 @@ impl Unions {
         !new.is_empty()
     }
 
+    /// Objects in the place of functions with default values that are used as values. False: there are none.
+    pub fn callables(&mut self, l: &mut Loaded) -> bool {
+        let mut new = false;
+        for m in 0..self.plain.len() {
+            if self.plain[m].as_mut().is_some_and(|b| crate::callables::run(b, &mut self.variables)) {
+                self.rebuild(l, m);
+                new = true;
+            }
+        }
+        l.implied = Default::default();
+        new
+    }
+
     fn add(&mut self, m: usize, a: &Name, b: &Name) -> bool {
         let known = classes(self.plain[m].as_ref().expect("a module of the program"));
         // `Duck | Person` stands for its parts.

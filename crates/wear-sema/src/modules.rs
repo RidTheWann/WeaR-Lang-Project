@@ -2,7 +2,8 @@
 
 use crate::{decorate, Home, Loader, Options};
 use std::collections::HashMap;
-use wear_syntax::ast::{Block, Ident, Import, Module, StmtKind};
+use std::rc::Rc;
+use wear_syntax::ast::{Block, Expr, ExprKind, FieldDef, Ident, Import, Module, Stmt, StmtKind, TypeExpr, TypeExprKind};
 use wear_syntax::diag::Diag;
 use wear_syntax::source::{FileId, SourceMap, Span};
 use wear_syntax::{parse_module, ParseOptions};
@@ -12,6 +13,9 @@ use wear_syntax::{parse_module, ParseOptions};
 pub struct ModId(pub u32);
 
 pub const PRELUDE: ModId = ModId(0);
+
+/// The error behind an error: `raise A from b`.
+pub const CAUSE: &str = "__cause__";
 
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
@@ -179,6 +183,9 @@ pub fn load(
     if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && ["cache_info", "cache_clear", "cache_parameters"].iter().any(|n| f.text.contains(n))) {
         l.out.mods.iter_mut().filter(|m| !m.is_std).for_each(|m| decorate::count_all(&mut m.ast.body));
     }
+    if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && f.text.contains(CAUSE)) {
+        causes(&mut l.out);
+    }
     let hooks = std::mem::take(&mut l.hooks);
     crate::attr_hooks::run(&mut l.out, hooks, l.diags);
     l.out
@@ -200,6 +207,15 @@ impl Loaded {
             nothing: Default::default(),
         }
     }
+}
+
+/// The program asks an error for its cause: every error gets a field for it.
+fn causes(l: &mut Loaded) {
+    let is_error = |s: &&mut Stmt| matches!(&s.kind, StmtKind::Class(c) if &*c.name.name == "Error");
+    let Some(StmtKind::Class(c)) = l.mods[0].ast.body.iter_mut().find(is_error).map(|s| &mut s.kind) else { return };
+    let at = c.name.span;
+    let ty = TypeExpr { kind: TypeExprKind::Optional(Box::new(decorate::named_type("Error", at))), span: at };
+    Rc::make_mut(c).fields.push(FieldDef { name: decorate::ident(CAUSE, at), ty: Some(ty), default: Some(Expr { kind: ExprKind::None, span: at }) });
 }
 
 /// Values of several types meet in the modules `which`, which do not import `json`: they may use its type `Json`.
