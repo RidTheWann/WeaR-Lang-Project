@@ -549,7 +549,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && name != crate::reflect::FROM_TABLE && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -2427,12 +2427,7 @@ impl<'a> Checker<'a> {
     /// `many`: one test of several, which may be impossible without being a mistake.
     pub(super) fn type_test(&mut self, x: TExpr, t: &'a Expr, many: bool, span: Span) -> Cond {
         let ty = self.concrete(x.ty);
-        let fixed = |s: &mut Self, x: TExpr, k: bool| {
-            let here = std::mem::take(s.flow());
-            let expr =
-                if x.is_simple() { boolean(k, span) } else { block(vec![TStmt { kind: TS::Expr(x), span }], boolean(k, span)) };
-            Cond { expr, yes: here.clone(), no: here, known: Some(k) }
-        };
+        let fixed = |s: &mut Self, x: TExpr, k: bool| s.known_test(x, k, span);
         let later = self.t.open_var(ty).is_some() && self.put_off(ty, x.span);
         if later || matches!(self.t.get(ty), TyK::Error) {
             self.frame().ret.undecided |= later;
@@ -2474,7 +2469,18 @@ impl<'a> Checker<'a> {
             c.known = None;
             return c;
         };
+        self.test_for(x, target, many, span)
+    }
+
+    /// The test of `x`, whose type is known, for the type `target`.
+    pub(super) fn test_for(&mut self, x: TExpr, target: Ty, many: bool, span: Span) -> Cond {
+        let ty = self.concrete(x.ty);
+        let (plain, optional) = match self.t.get(ty) {
+            TyK::Optional(p) => (p, true),
+            _ => (ty, false),
+        };
         let path = self.test_path(&x);
+        let fixed = |s: &mut Self, x: TExpr, k: bool| s.known_test(x, k, span);
         let narrow = |s: &mut Self, to: Ty| {
             let no = s.cxr().flow.clone();
             if let Some(p) = path.clone() {
@@ -2536,6 +2542,14 @@ impl<'a> Checker<'a> {
             self.never_true(plain, target, span);
         }
         fixed(self, x, same)
+    }
+
+    /// A test of `x` whose answer is known to the compiler.
+    pub(super) fn known_test(&mut self, x: TExpr, known: bool, span: Span) -> Cond {
+        let here = std::mem::take(self.flow());
+        let answer = boolean(known, span);
+        let expr = if x.is_simple() { answer } else { block(vec![TStmt { kind: TS::Expr(x), span }], answer) };
+        Cond { expr, yes: here.clone(), no: here, known: Some(known) }
     }
 
     /// The function is compiled only once, so its variables have one type.
