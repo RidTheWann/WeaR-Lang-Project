@@ -304,6 +304,18 @@ impl<'a> Checker<'a> {
         if self.collects(t, set) { self.prelude_call(make, vec![x], span) } else { x }
     }
 
+    /// `d.update(o)`, `d | o`: `o` may be another kind of dict, for `update` also pairs of keys and values.
+    pub fn as_dict(&mut self, x: TExpr, pairs: bool) -> TExpr {
+        let t = self.concrete(x.ty);
+        let span = x.span;
+        let other = match self.t.get(t) {
+            TyK::List(_) | TyK::Set(_) => pairs,
+            TyK::Nom(..) if pairs || self.find_method(t, "items", Some(0)).is_some() => self.collects(t, false),
+            _ => false,
+        };
+        if other { self.prelude_call("dict", vec![x], span) } else { x }
+    }
+
     /// A value of type `t` can be iterated and is not a list (a set if `set`) already.
     pub fn collects(&mut self, t: Ty, set: bool) -> bool {
         match self.t.get(t) {

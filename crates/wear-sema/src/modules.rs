@@ -228,6 +228,9 @@ impl ModuleLoader<'_> {
         if has(&["getattr", "setattr", "hasattr"]) {
             crate::reflect::module(&mut ast.body);
         }
+        if !is_std {
+            decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
+        }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);

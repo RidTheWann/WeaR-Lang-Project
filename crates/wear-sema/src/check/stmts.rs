@@ -1206,7 +1206,7 @@ impl<'a> Checker<'a> {
         let more = matches!((&of, op), (TyK::List(_), Add)) && (matches!(self.kind(y.ty), TyK::Tuple(_)) || self.collects(y.ty, false));
         let method = match (of, op, self.kind(y.ty)) {
             (TyK::List(_), Add, k) if more || matches!(k, TyK::List(_)) => "extend",
-            (TyK::Dict(..), BitOr, TyK::Dict(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
+            (TyK::Dict(..), BitOr, TyK::Dict(..) | TyK::List(_) | TyK::Nom(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
             (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",
             (TyK::Set(_), Sub, TyK::Set(_)) => "difference_update",
             (TyK::Set(_), BitXor, TyK::Set(_)) => "symmetric_difference_update",
@@ -1220,7 +1220,7 @@ impl<'a> Checker<'a> {
             _ => return Err(y),
         };
         let (method, y) = match y.kind {
-            TK::ListLit(mut xs) if xs.len() == 1 => ("append", xs.remove(0)),
+            TK::ListLit(mut xs) if xs.len() == 1 && method == "extend" => ("append", xs.remove(0)),
             kind => (method, TExpr { kind, ..y }),
         };
         let x = self.method_call_typed(old.clone(), method, vec![y], span);

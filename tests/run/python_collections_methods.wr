@@ -1,0 +1,73 @@
+# Counter, ChainMap, defaultdict, deque in depth
+from collections import Counter, ChainMap, defaultdict, deque, OrderedDict
+c = Counter("abracadabra")
+print(c, len(c), c["z"], "z" in c, c.total(), list(c.elements()), sorted(c), c.most_common(1))
+c.subtract("aab"); print(c)
+c.update({"a": 5, "q": 1}); print(c)
+c.subtract(a=2, zz=1); print(c, +c, -c)
+a, b = Counter(a=3, b=1), Counter(a=1, b=2, c=1)
+print(a + b, a - b, a & b, a | b, a == b, a <= b, a < a + b, a >= b, a != b, Counter() == Counter(a=0))
+a += b; print(a)
+a -= Counter(a=4); print(a)
+a |= Counter(z=9); print(a)
+a &= Counter(z=3, b=1); print(a)
+del a["nothing"]
+a["z"] = 0; print(a, bool(a), bool(Counter()), list(a.items()), list(a.values()), dict(a), Counter().most_common(3), a.get("no"), a.get("z"))
+print(Counter([1, 1, 2]) + Counter([2]), Counter({3: 2}), Counter(x % 3 for x in range(10)), Counter(["a b", "c"]), Counter("日本日"))
+print(max(c, key=c.get), sum(c.values()), min(c.items(), key=lambda t: t[1]))
+m = ChainMap({"a": 1, "b": 2}, {"b": 3, "c": 4})
+print(m["b"], m["c"], len(m), sorted(m), "c" in m, m.get("x"), m.get("x", 9), dict(m), list(m.items()), m.maps, m.parents, bool(m))
+child = m.new_child({"c": 9}); child["n"] = 5
+print(child["c"], child, m["c"], child.parents == m, list(child))
+try:
+    m["zz"]
+except KeyError as e:
+    print("KeyError", e)
+try:
+    del m["c"]
+except KeyError as e:
+    print("KeyError", e)
+m.pop("a"); print(m)
+dd = defaultdict(list)
+for w in ["apple", "bob", "cat", "ant"]: dd[w[0]].append(w)
+print(dd, dict(dd), len(dd), sorted(dd.items()), "z" in dd, dd.get("z"), dd["z"], dd)
+di = defaultdict(int, {"k": 1})
+di["n"] += 1; print(di, di == {"k": 1, "n": 1}, di.pop("k"), di.pop("k", 0), di)
+dn = defaultdict(lambda: defaultdict(int))
+dn["a"]["b"] += 2; dn["a"]["c"] += 1; print({k: dict(v) for k, v in dn.items()})
+ds = defaultdict(set); ds[1].add(2); ds[1].add(2); print(ds)
+def zero(): return 7
+dz = defaultdict(zero); print(dz["q"])
+q = deque([1, 2, 3], maxlen=3)
+q.append(4); print(q, q.maxlen); q.appendleft(0); print(q)
+q.extend([7, 8]); print(q); q.extendleft([1, 2]); print(q)
+w2 = deque("abcde"); w2.rotate(2); print(w2); w2.rotate(-3); print(w2); w2.rotate(0); w2.rotate(12); print(w2)
+print(w2.index("a"), w2.count("a"), w2[0], w2[-1], w2.maxlen, len(w2), "a" in w2, list(w2), w2.copy() == w2, w2 == deque("abc"), deque([1, 2]) < deque([1, 3]))
+w2.insert(1, "z"); w2.remove("a"); w2[0] = "Q"; del w2[1]; w2.reverse(); print(w2, list(reversed(w2)))
+def attempt(name, f):
+    try:
+        f()
+        print(name, 'fine')
+    except IndexError as e:
+        print(name, "IndexError:", e)
+    except ValueError as e:
+        print(name, "ValueError:", e)
+attempt("pop", lambda: deque([1][:0]).pop())
+attempt("popleft", lambda: deque([1][:0]).popleft())
+attempt("remove", lambda: deque([1]).remove(5))
+attempt("index", lambda: deque([1]).index(5))
+attempt("maxlen", lambda: deque([1], maxlen=-1))
+attempt("insert", lambda: deque([1], maxlen=1).insert(0, 1))
+z = deque([1, 2], maxlen=0); z.append(1); print(z, deque([1, 2]) + deque([3]), deque([1]) * 3, bool(z))
+big = deque()
+for i in range(100000): big.append(i)
+t = 0
+while big: t += big.popleft() if t % 2 else big.pop()
+print(t)
+o = OrderedDict([("b", 1), ("a", 2)])
+o["c"] = 3; o["b"] = 9; print(o, list(o), list(reversed(o)), o == OrderedDict([("a", 2), ("b", 9), ("c", 3)]), o == {"a": 2, "b": 9, "c": 3})
+print(OrderedDict.fromkeys("abc", 0), list(OrderedDict.fromkeys("abca")), o.pop("a"), o.setdefault("new", 4), o | {"b": 0})
+try:
+    o.move_to_end("nope")
+except KeyError as e:
+    print("KeyError", e)

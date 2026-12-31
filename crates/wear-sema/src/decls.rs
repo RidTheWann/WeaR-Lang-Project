@@ -528,11 +528,8 @@ impl<'a> Collector<'a, '_> {
                                 format!("module `{module}` has no `{}`", name.name),
                                 format!("modul `{module}` tidak punya `{}`", name.name),
                             );
-                            if module == "collections" && &*name.name == "namedtuple" {
-                                d = d.help(
-                                    "write a class with the types of the fields: `class Point(NamedTuple):` and below it `x: int`, `y: int`",
-                                    "tulis kelas dengan tipe field-nya: `class Point(NamedTuple):` lalu di bawahnya `x: int`, `y: int`",
-                                );
+                            if let Some((en, id)) = instead(&module, &name.name) {
+                                d = d.help(en, id);
                             } else if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
                                 d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                             }
@@ -1070,4 +1067,33 @@ impl<'a> Decls<'a> {
         v.extend(BUILTINS.iter().map(|b| Name::from(b.0)));
         v
     }
+}
+
+/// What to write for a name of a Python module that WeaR has no use for.
+pub fn instead(module: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match (module, name) {
+        ("collections", "namedtuple") => (
+            "write a class with the types of the fields: `class Point(NamedTuple):` and below it `x: int`, `y: int`",
+            "tulis kelas dengan tipe field-nya: `class Point(NamedTuple):` lalu di bawahnya `x: int`, `y: int`",
+        ),
+        ("collections", "UserDict" | "UserList" | "UserString") => (
+            "write a class that keeps the dict, list or text in a field",
+            "tulis kelas yang menyimpan dict, list atau teks di sebuah field",
+        ),
+        ("functools", "singledispatch" | "singledispatchmethod") => (
+            "write one function that asks for the type: `if x is int:`",
+            "tulis satu fungsi yang menanyakan tipenya: `if x is int:`",
+        ),
+        ("functools", "partialmethod") => {
+            ("write a method that calls the other one", "tulis metode yang memanggil metode lainnya")
+        }
+        ("functools", "update_wrapper") => {
+            ("put `@functools.wraps(f)` above the inner function", "tulis `@functools.wraps(f)` di atas fungsi di dalamnya")
+        }
+        ("random", "randbytes") => (
+            "take a list of numbers: `[random.randrange(256) for i in range(n)]`",
+            "ambil list angka: `[random.randrange(256) for i in range(n)]`",
+        ),
+        _ => return None,
+    })
 }

@@ -1,0 +1,55 @@
+# Decimal: the examples of its documentation, texts, errors, special values, formats
+from decimal import *
+print(Decimal(10), Decimal("3.14"), Decimal(3.14), Decimal((0, (3, 1, 4), -2)), Decimal(str(2.0 ** 0.5)), Decimal(2) ** Decimal("0.5"), Decimal("NaN"), Decimal("-Infinity"))
+getcontext().prec = 6
+print(Decimal("3.0"), Decimal("3.1415926535"), Decimal("3.1415926535") + Decimal("2.7182818285"))
+getcontext().rounding = ROUND_UP
+print(Decimal("3.1415926535") + Decimal("2.7182818285"))
+setcontext(Context(prec=28))
+data = list(map(Decimal, "1.34 1.87 3.45 2.35 1.00 0.03 9.25".split()))
+print(max(data), min(data), sorted(data), sum(data), data[0] % data[1], data[0] * 5, data[2] / data[1])
+print(Decimal("7.325").quantize(Decimal(".01"), rounding=ROUND_DOWN), Decimal("7.325").quantize(Decimal("1."), rounding=ROUND_UP), Decimal("7.325").quantize(Decimal(".01")))
+with localcontext() as ctx:
+    ctx.prec = 42
+    print(Decimal(1) / Decimal(7))
+with localcontext(prec=5): print(Decimal(1) / 7)
+print(Decimal(1) / 7, +Decimal("1.234567890123456789012345678901"))
+def attempt(name, f):
+    try:
+        print(name, f())
+    except InvalidOperation as e:
+        print(name, "InvalidOperation", e)
+    except ZeroDivisionError as e:
+        print(name, "ZeroDivisionError", e)
+    except Overflow as e:
+        print(name, "Overflow", e)
+    except ValueError as e:
+        print(name, "ValueError", e)
+    except OverflowError as e:
+        print(name, "OverflowError", e)
+for text in ["", " ", "1..2", "1e", "e5", "abc", "--1", "1_000", " 12 ", "+5", "1e5", "1E+5", ".5", "5.", "0x10", "nan123", "sNaN", "inf", "-inFinity", "1,000", "1 2", "0.0000001", "-0.00", "1e-7", "123456789012345678901234567890.123"]:
+    attempt(repr(text), lambda: Decimal(text))
+attempt("div0", lambda: Decimal(1) / 0)
+attempt("mod0", lambda: Decimal(1) % 0)
+attempt("fdiv0", lambda: Decimal(1) // 0)
+attempt("00", lambda: Decimal(0) / 0)
+attempt("0**0", lambda: Decimal(0) ** 0)
+attempt("sqrt", lambda: Decimal(-1).sqrt())
+attempt("ln", lambda: Decimal(-1).ln())
+attempt("ln0", lambda: Decimal(0).ln())
+attempt("quant", lambda: Decimal("1e30").quantize(Decimal("0.01")))
+attempt("int inf", lambda: int(Decimal("Infinity")))
+attempt("int nan", lambda: int(Decimal("NaN")))
+attempt("inf-inf", lambda: Decimal("inf") - Decimal("inf"))
+attempt("snan", lambda: Decimal("sNaN") + 1)
+attempt("neg pow", lambda: Decimal(-2) ** Decimal("0.5"))
+attempt("over", lambda: Decimal("9e999999") * 10)
+attempt("exp", lambda: Decimal("1e10").exp())
+print(Decimal("NaN") == Decimal("NaN"), Decimal("NaN").is_nan(), Decimal("inf") > 5, Decimal("1.0") == Decimal("1.00"), hash(Decimal("1.0")) == hash(Decimal(1)), Decimal("1.50") == 1.5, Decimal("0.1") == 0.1, Decimal(2) > 1.5, Decimal(1) < 2, 3 > Decimal(1), Decimal(5) == 5)
+d = Decimal("-123.4560")
+print(d.as_tuple(), d.normalize(), d.copy_abs(), d.copy_negate(), d.is_signed(), d.is_zero(), d.is_finite(), d.adjusted(), d.to_integral_value(), d.to_eng_string(), int(d), float(d), round(d), round(d, 1), abs(d), -d, +d, d.as_integer_ratio(), d.number_class(), d.same_quantum(Decimal("1.0000")), bool(d), bool(Decimal(0)))
+print(repr(d), [d], str(d), f"{d}", f"{d:.2f}", f"{d:,.1f}", f"{d:012.2f}", f"{d:e}", f"{d:>12}", f"{Decimal('1234567.891'):,}", f"{Decimal('0.25'):.0%}", f"{Decimal('1E+3')}", f"{Decimal('1E+3'):f}", f"{Decimal('1E+3'):g}")
+TWOPLACES = Decimal(10) ** -2
+print((Decimal("3.214") * Decimal("1.5")).quantize(TWOPLACES), Decimal("1200").normalize(), Decimal(1).exp(), Decimal(10).ln(), Decimal(1000).log10(), Decimal(2).sqrt(), Decimal("0.5").logb(), Decimal(5).fma(2, 3), Decimal(10).compare(Decimal(9)), Decimal(7).remainder_near(4), Decimal(1).next_plus())
+print(divmod(Decimal(-7), 2), Decimal(-7) // 2, Decimal(-7) % 2, 7 - Decimal("0.5"), 2 * Decimal("1.5"), 1 / Decimal(4), 2 ** Decimal(3), Decimal(2) ** -1, Decimal(2) ** 100, Decimal("1.1") ** 30)
+print(Decimal("1.23").radix(), Decimal("2.5").to_integral_exact(), Decimal(3).max(5), Decimal(3).min(5), Decimal(-3).max_mag(2))

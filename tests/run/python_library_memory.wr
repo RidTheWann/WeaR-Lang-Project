@@ -1,0 +1,27 @@
+# Generators of the library that are dropped half way, containers in containers: nothing may leak.
+import itertools
+from collections import deque, OrderedDict, ChainMap, Counter, defaultdict
+from fractions import Fraction
+from decimal import Decimal, localcontext
+import heapq, random, statistics
+def main():
+    g = itertools.combinations(["a" * i for i in range(6)], 3)
+    print(next(g)); 
+    p = itertools.product("ab", ["x", "y"]); print(next(p))
+    t1, t2 = itertools.tee(str(i) for i in range(50)); print(next(t1), next(t2), next(t1))
+    b = itertools.batched(["q" * i for i in range(9)], 2); print(next(b))
+    m = heapq.merge(["a", "c"], ["b", "d"]); print(next(m))
+    gb = itertools.groupby(["aa", "ab", "b"], key=lambda s: s[0]); print(next(gb)[0])
+    try:
+        for x in itertools.batched([1, 2, 3], 2, strict=True): print(x)
+    except ValueError as e: print(e)
+    d = deque(["x", "y"], maxlen=2); d.extend(d); d += ["z"]; print(d)
+    o = OrderedDict([("k" * i, ["v" * i]) for i in range(5)])
+    print(o.popitem(last=False), o.popitem()); o.move_to_end("k"); print(o)
+    dd = defaultdict(lambda: defaultdict(list)); dd["a"]["b"].append("c"); print(dd["a"]["b"], len(dd["z"]))
+    try:
+        with localcontext(prec=3):
+            print(Decimal(1) / 3); print(Decimal(1) / 0)
+    except ZeroDivisionError: print("zero", Decimal(1) / 3)
+    c = Counter(["a", "b", "a"]); c.update(c); print(c)
+main()

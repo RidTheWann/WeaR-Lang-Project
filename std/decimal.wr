@@ -13,7 +13,7 @@ ROUND_UP = "ROUND_UP"
 ROUND_HALF_DOWN = "ROUND_HALF_DOWN"
 ROUND_05UP = "ROUND_05UP"
 
-MAX_PREC = 999999999999999 if __is_js_host() else 999999999999999999
+MAX_PREC = 999999999999999 if __is_js() else 999999999999999999
 MAX_EMAX = MAX_PREC
 MIN_EMIN = -MAX_PREC
 
@@ -62,7 +62,10 @@ class Context:
     def divide_int(self, a: Decimal, b: Decimal) -> Decimal: return _divide_whole(a, b, self)
     def remainder(self, a: Decimal, b: Decimal) -> Decimal: return _remainder(a, b, self)
     def remainder_near(self, a: Decimal, b: Decimal) -> Decimal: return a.remainder_near(b, self)
-    def divmod(self, a: Decimal, b: Decimal) -> (Decimal, Decimal): return (_divide_whole(a, b, self), _remainder(a, b, self))
+    def divmod(self, a: Decimal, b: Decimal) -> (Decimal, Decimal):
+        # The rest first: for x / 0 its error is the one that counts.
+        rest = _remainder(a, b, self)
+        return (_divide_whole(a, b, self), rest)
     def power(self, a: Decimal, b: Decimal) -> Decimal: return _power(a, b, self)
     def fma(self, a: Decimal, b: Decimal, c: Decimal) -> Decimal: return a.fma(b, c, self)
     def sqrt(self, a: Decimal) -> Decimal: return _sqrt(a, self)
@@ -142,8 +145,8 @@ _QUIET = 2
 _SIGNALING = 3
 
 # The largest coefficient that is kept in one int, and the powers of ten up to it.
-_SMALL = 999999999999999 if __is_js_host() else 999999999999999999
-_TEN = [10 ** i for i in range(16 if __is_js_host() else 19)]
+_SMALL = 999999999999999 if __is_js() else 999999999999999999
+_TEN = [10 ** i for i in range(16 if __is_js() else 19)]
 
 struct Decimal:
     # (-1)**_sign * coefficient * 10**_exp. The coefficient is _n, or _big when it is larger than _SMALL.
@@ -211,6 +214,8 @@ struct Decimal:
     def __rfloordiv__(self, o: Decimal) -> Decimal: return _divide_whole(o, self, _use(none))
     def __mod__(self, o: Decimal) -> Decimal: return _remainder(self, o, _use(none))
     def __rmod__(self, o: Decimal) -> Decimal: return _remainder(o, self, _use(none))
+    def __divmod__(self, o: Decimal) -> (Decimal, Decimal): return _use(none).divmod(self, o)
+    def __rdivmod__(self, o: Decimal) -> (Decimal, Decimal): return _use(none).divmod(o, self)
     def __pow__(self, o: Decimal) -> Decimal: return _power(self, o, _use(none))
     def __rpow__(self, o: Decimal) -> Decimal: return _power(o, self, _use(none))
     def __neg__(self) -> Decimal: return _use(none).minus(self)
@@ -1329,7 +1334,7 @@ def _nat_zeros(a: list[int]) -> int:
 
 def _nat_int(a: list[int], sign: int) -> int:
     var n = 0
-    limit = 9007199254740991 if __is_js_host() else 9223372036854775807
+    limit = 9007199254740991 if __is_js() else 9223372036854775807
     for i in range(len(a) - 1, -1, -1):
         if n > (limit - a[i]) div _BASE:
             raise _no_int()

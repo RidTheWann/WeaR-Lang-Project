@@ -7,11 +7,12 @@ def _end(size: int, lo: int, hi: int?) -> int:
 
 # First position whose element (or its key) is not smaller than x.
 def bisect_left(a, x, lo: int = 0, hi: int? = none, *, key = none) -> int:
+    xs = _seq(a)
     var i = lo
-    var j = _end(len(a), lo, hi)
+    var j = _end(len(xs), lo, hi)
     while i < j:
         mid = (i + j) >> 1
-        if _of(key, a[mid]) < x:
+        if _of(key, xs[mid]) < x:
             i = mid + 1
         else:
             j = mid
@@ -19,15 +20,23 @@ def bisect_left(a, x, lo: int = 0, hi: int? = none, *, key = none) -> int:
 
 # First position whose element (or its key) is larger than x.
 def bisect_right(a, x, lo: int = 0, hi: int? = none, *, key = none) -> int:
+    xs = _seq(a)
     var i = lo
-    var j = _end(len(a), lo, hi)
+    var j = _end(len(xs), lo, hi)
     while i < j:
         mid = (i + j) >> 1
-        if x < _of(key, a[mid]):
+        if x < _of(key, xs[mid]):
             j = mid
         else:
             i = mid + 1
     return i
+
+# The place in a tuple must be known to the compiler, so a tuple becomes a list.
+def _seq(a):
+    if a is tuple:
+        return list(a)
+    else:
+        return a
 
 def _of(key, x):
     if key is none:

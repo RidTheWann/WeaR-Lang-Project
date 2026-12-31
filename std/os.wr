@@ -213,7 +213,7 @@ def _stat(path: str, follow: bool) -> stat_result:
     p = text.split(" ")
     return stat_result(int(p[0]), _id(p[1]), _id(p[2]), int(p[3]), int(p[4]), int(p[5]), int(p[6]), float(p[7]), float(p[8]), float(p[9]))
 # JavaScript has no numbers for the largest ones.
-def _id(text: str) -> int: return int(text) if not __is_js_host() else int(text[-15:])
+def _id(text: str) -> int: return int(text) if not __is_js() else int(text[-15:])
 
 def stat(path, follow_symlinks: bool = true) -> stat_result: return _stat(__path(path), follow_symlinks)
 def lstat(path) -> stat_result: return _stat(__path(path), false)

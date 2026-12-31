@@ -138,9 +138,15 @@ impl Pass<'_> {
         let mut by_name = false;
         let first_named = whole.iter().position(|a| a.name.is_some()).unwrap_or(whole.len());
         let mut places = vec![];
+        let mut again = vec![];
         for p in known {
             if named(&p.name.name) {
                 by_name = true;
+                // `hi("Bob", punct=".")` still gives it another value.
+                if let (false, Some(a)) = (lambda, whole.iter_mut().find(|a| a.name.as_ref().is_some_and(|n| n.name == p.name.name))) {
+                    let given = std::mem::replace(&mut a.value, name(&p.name.name, span));
+                    again.push(Param { default: Some(given), named: true, name: p.name.clone(), ..param("", None, span) });
+                }
                 continue;
             }
             let simple = |d: &Expr| matches!(d.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None);
@@ -159,6 +165,7 @@ impl Pass<'_> {
             let shown = if lambda { ident(own, span) } else { p.name.clone() };
             params.push(Param { name: shown, ty: None, default: p.default, star: p.star, named: !lambda && (p.named || by_name), rest: p.rest });
         }
+        params.extend(again);
         whole.splice(first_named..first_named, places);
         let call = Expr { kind: ExprKind::Call { callee: Box::new(callee), args: whole }, span };
         Some(Rest { params, call, given })

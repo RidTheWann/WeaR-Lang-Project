@@ -5,7 +5,7 @@ import _host
 # argv[0] is the program itself.
 argv: list[str] = [_host.program()] + __args()
 executable = _host.program()
-maxsize = 9223372036854775807 if not __is_js_host() else 9007199254740991
+maxsize = 9223372036854775807 if not __is_js() else 9007199254740991
 byteorder = "little"
 
 # "linux", "win32", "darwin" or "browser"

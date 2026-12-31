@@ -1,0 +1,16 @@
+from collections import OrderedDict, defaultdict
+d = {"a": 1}
+e = d
+d |= {"b": 2}
+d |= OrderedDict(c=3)
+d |= [("z", 3)]
+print(d, e)
+
+total = {"n": 1.5}
+total |= {"m": 2.0}
+total.update(zip("ab", [1.0, 2.0]))
+print(total, {**OrderedDict(k=1.0), **total})
+same = {1: "a"}
+same.update({2: "b"})
+same.update([(3, "c")])
+print(same, dict(same) == same)
