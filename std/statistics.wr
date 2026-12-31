@@ -19,7 +19,16 @@ def mean(data):
     if __has_method(s[0], "__cmp__"):
         return _over(sum(s[1:], s[0]), len(s))
     else:
-        return fsum(s) / len(s)
+        return _average(_floats(s))
+
+def _average(s: list[float]) -> float:
+    top = max([abs(x) for x in s])
+    if top - top != 0.0:
+        return sum(s)
+    # The sum of such large numbers may be no float although the average is one: 2**-64 and 2**64.
+    if top > 1e290:
+        return fsum([x * 5.421010862427522e-20 for x in s]) / len(s) * 1.8446744073709552e+19
+    return fsum(s) / len(s)
 
 def fmean(data, weights = none) -> float:
     s = _floats(data)
@@ -235,7 +244,8 @@ def _deviation(data, center, less: int, what: str):
         square = _over(a, b)
         r = square.sqrt()
         if r == 0:
-            return r
+            # 0.0
+            return r.scaleb(-1)
         # What the two roundings have cut off.
         rest = r.fma(-r, square) + square.fma(-b, a) / b
         return r if rest == 0 else r + rest / (r * 2)
@@ -366,7 +376,7 @@ struct NormalDist:
 
     def cdf(self, x: float) -> float:
         self._need_width("cdf")
-        return 0.5 * math.erfc((self._mu - x) / (self._sigma * 1.4142135623730951))
+        return 0.5 * (1.0 + math.erf((x - self._mu) / (self._sigma * 1.4142135623730951)))
 
     def inv_cdf(self, p: float) -> float:
         if p <= 0.0 or p >= 1.0:
@@ -416,19 +426,33 @@ struct NormalDist:
     def __pos__(self) -> NormalDist: return self
     def __str__(self) -> str: return f"NormalDist(mu={self._mu}, sigma={self._sigma})"
 
-# The place below which the part p of the standard normal distribution lies.
+# The place below which the part p of the standard normal distribution lies: the algorithm AS241.
 def _normal_quantile(p: float) -> float:
-    if p == 0.5:
-        return 0.0
-    if p > 0.5:
-        return -_normal_quantile(1.0 - p)
-    # A rational approximation with an error below 0.0005, then steps of Halley.
-    t = math.sqrt(-2.0 * math.log(p))
-    var x = (2.515517 + t * (0.802853 + t * 0.010328)) / (1.0 + t * (1.432788 + t * (0.189269 + t * 0.001308))) - t
-    for i in range(3):
-        e = (0.5 * math.erfc(-x / 1.4142135623730951) - p) * 2.5066282746310002 * math.exp(0.5 * x * x)
-        x -= e / (1.0 + 0.5 * x * e)
-    return x
+    q = p - 0.5
+    if abs(q) <= 0.425:
+        r = 0.180625 - q * q
+        top = _polynomial(r, 2509.0809287301227, 33430.57558358813, 67265.7709270087, 45921.95393154987,
+                13731.69376550946, 1971.5909503065513, 133.14166789178438, 3.3871328727963665)
+        return top * q / _polynomial(r, 5226.495278852854, 28729.085735721943, 39307.89580009271,
+                21213.794301586597, 5394.196021424751, 687.1870074920579, 42.31333070160091, 1.0)
+    r = math.sqrt(-math.log(p if q <= 0.0 else 1.0 - p))
+    x = _quantile_end(r - 1.6) if r <= 5.0 else _quantile_far(r - 5.0)
+    return -x if q < 0.0 else x
+
+def _quantile_end(r: float) -> float:
+    top = _polynomial(r, 0.0007745450142783414, 0.022723844989269184, 0.2417807251774506, 1.2704582524523684,
+            3.6478483247632045, 5.769497221460691, 4.630337846156546, 1.4234371107496835)
+    return top / _polynomial(r, 1.0507500716444169e-09, 0.0005475938084995345, 0.015198666563616457,
+            0.14810397642748008, 0.6897673349851, 1.6763848301838038, 2.053191626637759, 1.0)
+
+def _quantile_far(r: float) -> float:
+    top = _polynomial(r, 2.0103343992922881e-07, 2.7115555687434876e-05, 0.0012426609473880784,
+            0.026532189526576124, 0.29656057182850487, 1.7848265399172913, 5.463784911164114, 6.657904643501103)
+    return top / _polynomial(r, 2.0442631033899397e-15, 1.421511758316446e-07, 1.8463183175100548e-05,
+            0.0007868691311456133, 0.014875361290850615, 0.1369298809227358, 0.599832206555888, 1.0)
+
+def _polynomial(x: float, a: float, b: float, c: float, d: float, e: float, f: float, g: float, h: float) -> float:
+    return ((((((a * x + b) * x + c) * x + d) * x + e) * x + f) * x + g) * x + h
 
 # ------------------------------------------------------- density estimation
 
