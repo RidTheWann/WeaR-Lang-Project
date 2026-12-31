@@ -334,6 +334,7 @@ impl<'a> Checker<'a> {
                     return r;
                 }
                 let o = self.value(obj, None);
+                let o = if &*name.name == "isdisjoint" { self.views(obj, o, obj, TExpr::error(span), Some(ast::CmpOp::In)).0 } else { o };
                 if &*name.name == "format" && self.kind(o.ty) == TyK::Str {
                     if let TK::Str(s) = &o.kind {
                         return self.str_format(&s.clone(), args, obj.span, span);
@@ -2411,8 +2412,16 @@ impl<'a> Checker<'a> {
                 if let (Bi::Str, Some(Av::E(e))) = (b, &arg) {
                     self.cx().as_text = Some(e.span);
                 }
+                let source = if let (Bi::Str | Bi::Repr, Some(Av::E(e))) = (b, &arg) { Some(*e) } else { None };
                 let x = arg.map_or(TExpr::error(span), |a| self.av(&a, hint));
-                let x = self.require_value(x);
+                let mut x = self.require_value(x);
+                if let Some(e) = source {
+                    let list = x.ty;
+                    x = self.view_text(e, x);
+                    if x.ty != list {
+                        return TExpr { span, ..x };
+                    }
+                }
                 let _ = want;
                 match b {
                     Bi::Str => {
@@ -2539,6 +2548,7 @@ impl<'a> Checker<'a> {
                 self.cx().as_text = Some(e.span);
             }
             let x = self.av(&a.value, None);
+            let x = if let Av::E(e) = &a.value { self.view_text(e, x) } else { x };
             values.push(Some(self.require_value(x)));
         }
         // The texts are made when all values are there: `print(xs, xs.pop())` shows the shorter list.

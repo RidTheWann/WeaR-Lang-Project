@@ -488,6 +488,8 @@ pub struct Checker<'a> {
     op_log: Vec<(Op, Ty)>,
     promo_cache: HashMap<InstKey, Promos>,
     pub global_promos: HashSet<Span>,
+    /// Where a variable gets `d.keys()`: `&` and the like take it as a set.
+    pub view_vars: HashMap<Span, &'static str>,
     /// The same for literals that must be a `Json`.
     pub global_dynamic: HashSet<Span>,
     pub globals: Vec<GlobState>,
@@ -612,6 +614,7 @@ impl<'a> Checker<'a> {
             op_log: vec![],
             promo_cache: HashMap::new(),
             global_promos: HashSet::new(),
+            view_vars: HashMap::new(),
             global_dynamic: HashSet::new(),
             globals: vec![],
             diags: vec![],
