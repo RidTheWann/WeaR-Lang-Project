@@ -1631,6 +1631,7 @@ enum Json
     def values(self) -> list[Json]
     def items(self) -> list[(str, Json)]
     def append(self, value: Json)
+    def reverse(self)
     def pop(self) -> Json
         Methods that values of more than one kind have; the others go to the text, list or dict inside.
     def pop(self, key) -> Json
