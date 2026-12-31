@@ -418,7 +418,16 @@ impl<'a> Checker<'a> {
         if matches!(ka, TyK::Nom(..) | TyK::Set(_) | TyK::Dict(..)) && self.find_method(a.ty, method, Some(1)).is_some() {
             // `2 * v`-like calls on the right operand only when the left one cannot do it.
             if self.accepts(a.ty, method, &b) || !self.accepts(b.ty, reflected, &a) {
-                return self.method_call_typed(a, method, vec![b], span);
+                let refuses = self.find_method(a.ty, method, Some(1)).is_some_and(|m| crate::refusal::refuses(self.d.func(m.0).def));
+                if !refuses || self.find_method(b.ty, reflected, Some(1)).is_none() {
+                    return self.method_call_typed(a, method, vec![b], span);
+                }
+                // `return NotImplemented` for everything of this type: the right operand is asked.
+                let r = self.method_call_typed(a.clone(), method, vec![b.clone()], span);
+                let refused = matches!(r.kind, TK::Call(i, _) | TK::CallMethod(i, _) if self.insts[i.ix()].only_raises);
+                if !refused || matches!(&ka, TyK::Nom(d, _) if !self.d.ty(*d).children.is_empty()) {
+                    return r;
+                }
             }
         }
         if matches!(kb, TyK::Nom(..)) && self.find_method(b.ty, reflected, Some(1)).is_some() {
@@ -835,7 +844,7 @@ impl<'a> Checker<'a> {
     /// Compares two values.
     pub fn cmp_typed(&mut self, op: CmpOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
         if self.is_mistake(&a) || self.is_mistake(&b) {
-            let x = if self.is_mistake(&a) { a } else { b };
+            let x = if self.is_mistake(&a) { a } else { block(vec![TStmt { span: a.span, kind: TS::Expr(a) }], b) };
             return self.mistake_as(x, BOOL);
         }
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
@@ -1155,8 +1164,21 @@ impl<'a> Checker<'a> {
     }
 
     fn identity(&mut self, a: TExpr, b: TExpr, negated: bool, span: Span) -> TExpr {
+        let answer = |e: TExpr| if negated { not(e) } else { e };
+        // `j["on"] is True`
+        let value = |c: &Self, t: Ty| c.is_json(t) || matches!(c.t.get(t), TyK::Bool | TyK::Int(_) | TyK::Str);
+        if (self.is_json(a.ty) || self.is_json(b.ty)) && value(self, a.ty) && value(self, b.ty) {
+            let json = if self.is_json(a.ty) { a.ty } else { b.ty };
+            let (a, b) = (self.coerce(a, json, &Why::Value), self.coerce(b, json, &Why::Value));
+            return answer(self.method_call_typed(a, "__is__", vec![b], span));
+        }
         let (x, y) = (self.show(a.ty), self.show(b.ty));
         let common = self.join_types(a.ty, b.ty);
+        let object = |c: &Self, t: Ty| c.is_class(t) || matches!(c.t.get(t), TyK::List(_) | TyK::Dict(..) | TyK::Set(_));
+        if common.is_none() && (object(self, a.ty) || object(self, b.ty)) {
+            let steps = [a, b].map(|x| TStmt { span, kind: TS::Expr(x) }).into();
+            return block(steps, boolean(negated, span));
+        }
         let inner = common.map(|c| if let TyK::Optional(t) = self.kind(c) { t } else { c });
         if let Some(TyK::Nom(d, _)) = inner.map(|t| self.kind(t)) {
             // There is only one of each member of an enum.
@@ -1188,8 +1210,7 @@ impl<'a> Checker<'a> {
         };
         let a = self.coerce(a, c, &Why::Value);
         let b = self.coerce(b, c, &Why::Value);
-        let e = builtin(Builtin::RefEq, vec![a, b], BOOL, span);
-        if negated { not(e) } else { e }
+        answer(builtin(Builtin::RefEq, vec![a, b], BOOL, span))
     }
 
     // ----------------------------------------------------------------- in

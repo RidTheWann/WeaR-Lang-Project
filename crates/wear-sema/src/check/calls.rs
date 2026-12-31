@@ -111,7 +111,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__takes_int"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int"),
                 _ => false,
             };
             if is_test {
@@ -1255,9 +1255,11 @@ impl<'a> Checker<'a> {
                             let x = self.as_dict(x, name == "update");
                             if matches!(&*name, "update" | "__or__") { self.wider_values(x, t) } else { x }
                         }
-                        _ if collects => self.collected(x, t),
+                        // An element (`rows.append("ab")`) stays what it is.
+                        _ if collects && !is_element(&params[p], &full) => self.collected(x, t),
                         _ => x,
                     };
+                    let x = if is_std && full.is_empty() { self.plain_elements(x, t) } else { x };
                     self.coerce(x, t, &why)
                 }
                 None => {
@@ -1404,9 +1406,13 @@ impl<'a> Checker<'a> {
         self.widen_args(i, &params, span);
         self.linked_result(f, i, &env);
         let linked = self.linked.take();
-        let inst = &self.insts[i.ix()];
         // A subclass may override the method with one that returns.
         let open = class.is_some_and(|c| matches!(self.t.kind_ref(c), TyK::Nom(d, _) if !self.d.ty(*d).children.is_empty()));
+        let open = open && !self.never_knows(i, f, span);
+        if !open && self.is_hook(i) && self.insts[i.ix()].never_returns {
+            self.t.unify(self.insts[i.ix()].ret, UNIT);
+        }
+        let inst = &self.insts[i.ix()];
         // A declared result counts, even if the body can only raise so far.
         let no_result = matches!(self.t.get(inst.ret), TyK::Unit | TyK::Var(_));
         let ret = if inst.never_returns && !open && no_result { NEVER } else { linked.unwrap_or(inst.ret) };
@@ -1965,6 +1971,30 @@ impl<'a> Checker<'a> {
         o
     }
 
+    /// `__getattr__` raises an error for this name, in the subclasses, too.
+    fn never_knows(&mut self, i: InstId, f: FnId, span: Span) -> bool {
+        if !self.is_hook(i) || !self.insts[i.ix()].never_returns {
+            return false;
+        }
+        let (ret, name) = (self.insts[i.ix()].ret, self.d.func(f).name().clone());
+        let args = self.insts[i.ix()].params[1..].to_vec();
+        let FnOwner::Type(d) = self.d.func(f).owner else { return false };
+        let mut todo = self.d.ty(d).children.clone();
+        while let Some(c) = todo.pop() {
+            todo.extend(self.d.ty(c).children.iter().copied());
+            let own = self.d.ty(c).methods.get(&name).map(|fs| fs[0]);
+            let Some(own) = own.filter(|_| self.d.ty(c).generics.is_empty()) else { continue };
+            let owner = self.t.mk(TyK::Nom(c, Rc::from([])));
+            let k = self.instantiate_method(own, owner, args.clone(), span);
+            if !self.insts[k.ix()].never_returns {
+                let other = self.insts[k.ix()].ret;
+                self.t.unify(ret, other);
+                return false;
+            }
+        }
+        true
+    }
+
     /// Objects of type `ty` may have another version of this static method or class method.
     fn has_override(&self, ty: Ty, f: FnId) -> bool {
         let TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
@@ -2079,6 +2109,12 @@ impl<'a> Checker<'a> {
             }
             return self.construct_variant(ty, v, args, span);
         }
+        // `Base.__init__(self, x)` is `super().__init__(x)`.
+        let on_self = matches!(args.first(), Some(CallArg { name: None, value: Av::E(e) }) if matches!(&e.kind, ExprKind::Name(n) if &**n == "self"));
+        let above = if on_self { self.class_above().and_then(|b| self.in_line(b, d)) } else { None };
+        if let (Some(base), "__init__", None) = (above, &*name.name, self.d.find_method(d, &name.name)) {
+            return self.call_above(Some(base), name, args.split_off(1), want, span);
+        }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {
             let f = self.pick_for(fs, &args);
             let decl = self.d.func(f);
@@ -2092,9 +2128,6 @@ impl<'a> Checker<'a> {
                 }
                 return self.call_fn(f, Some(owner), None, &[], args, want, span);
             }
-            // `Base.__init__(self, x)` is `super().__init__(x)`.
-            let on_self = matches!(args.first(), Some(CallArg { name: None, value: Av::E(e) }) if matches!(&e.kind, ExprKind::Name(n) if &**n == "self"));
-            let above = if on_self { self.class_above().and_then(|b| self.in_line(b, d)) } else { None };
             let is_link = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::Nom(c, _) if *c != d);
             if let Some(base) = above.filter(|b| &*name.name == "__init__" || is_link(self, *b)) {
                 return self.call_above(Some(base), name, args.split_off(1), want, span);
@@ -2177,7 +2210,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `e` is `super()` or `super(A, self)`: the class where it begins to look.
-    fn super_base(&mut self, e: &'a Expr) -> Option<Option<Ty>> {
+    pub(super) fn super_base(&mut self, e: &'a Expr) -> Option<Option<Ty>> {
         if is_super(e) {
             return Some(self.class_above());
         }
@@ -2322,15 +2355,33 @@ impl<'a> Checker<'a> {
             None if args.is_empty() && self.d_of(base).is_some_and(|d| !self.d.is_method(d, "__is_data")) => nothing(span),
             None => {
                 // The constructor the base class gets by itself: one parameter per field.
-                let Some((mut ss, values)) = self.field_args(base, args, span) else { return TExpr::error(span) };
-                for (i, v) in values.into_iter().enumerate() {
-                    let place = TExpr::new(TK::Field(me.clone().boxed(), i as u32), v.ty, span);
+                let own = self.constructor_of(base);
+                let all: Vec<Name> = self.fields(base).into_iter().map(|f| f.0).collect();
+                let at: Vec<u32> = self.fields(own).iter().filter_map(|f| all.iter().position(|n| *n == f.0)).map(|i| i as u32).collect();
+                let Some((mut ss, values)) = self.field_args(own, args, span) else { return TExpr::error(span) };
+                for (i, v) in at.iter().zip(values) {
+                    let place = TExpr::new(TK::Field(me.clone().boxed(), *i), v.ty, span);
                     ss.push(TStmt { kind: TS::Assign(place, v), span });
                 }
-                self.flow().fields.extend(0..count);
+                self.flow().fields.extend(at);
                 TExpr::new(TK::Block(ss, nothing(span).boxed()), UNIT, span)
             }
         }
+    }
+
+    /// The class whose constructor `super().__init__(...)` calls when no class from `base` on has an `__init__`:
+    /// that of a data class takes its own fields, not those that stand above it in the line of `class D(A, B)`.
+    fn constructor_of(&mut self, base: Ty) -> Ty {
+        let mut at = Some(base);
+        while let Some(t) = at {
+            let real = self.real_type(t);
+            let Some(d) = self.d_of(real) else { break };
+            if self.d.is_method(d, "__is_data") || self.d.error_class.is_some_and(|e| self.d.is_a(d, e)) {
+                return real;
+            }
+            at = self.base_type(t);
+        }
+        base
     }
 
     /// Calls the method itself, even if a subclass overrides it.
@@ -3219,9 +3270,26 @@ pub fn is_super(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Call { callee, args } if args.is_empty() && matches!(&callee.kind, ExprKind::Name(n) if &**n == "super"))
 }
 
+/// `object(self)`, which stands for the object without its `__setattr__`, see `decorate::set_attributes`
+pub fn without_object(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "object") && args.len() == 1 => Some(&args[0].value),
+        _ => None,
+    }
+}
+
 /// `*args` or `**options` without a type
 fn any_values(p: &ast::Param) -> bool {
     (p.star || p.rest) && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty())
+}
+
+/// The type of the parameter is a `T` of the class or function, not a list or set of the library.
+fn is_element(p: &ast::Param, generics: &[(Name, Ty)]) -> bool {
+    let name = p.ty.as_ref().and_then(|t| match &t.kind {
+        TypeExprKind::Name { path, args } if args.is_empty() => path.first(),
+        _ => None,
+    });
+    name.is_some_and(|n| generics.iter().any(|g| g.0 == n.name))
 }
 
 /// No calls, no panics: nobody can tell when it is evaluated.

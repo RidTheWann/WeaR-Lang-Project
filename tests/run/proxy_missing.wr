@@ -1,0 +1,102 @@
+# __getattr__ hands a name on to an object that has nothing of that name.
+class Engine:
+    def __init__(self): self.hp = 100
+    def info(self, unit="hp"): return f"{self.hp}{unit}"
+class Logged:
+    def __init__(self, inner): self.inner = inner; self.calls = []
+    def __getattr__(self, name):
+        self.calls.append(name)
+        return getattr(self.inner, name)
+class Car:
+    def __init__(self): self.engine = Logged(Engine()); self.color = "red"
+    def __getattr__(self, name):
+        if name.startswith("no_"): raise AttributeError(f"never {name}")
+        value = getattr(self.engine, name)
+        return value
+c = Car()
+print(c.hp, c.info(unit="PS"))
+print(hasattr(c, "hp"), hasattr(c, "wings"), hasattr(c, "no_go"), getattr(c, "wings", "none"), getattr(c, "wheels", 4) + 1)
+def ask():
+    try:
+        return c.fly(3)
+    except AttributeError as e:
+        return str(e)
+print(ask())
+try:
+    c.tail.wag()
+except AttributeError as e:
+    print(e)
+try:
+    print(c.nose + 1)
+except AttributeError as e:
+    print(e)
+print(c.engine.calls)
+def probe(o):
+    return [n for n, has in [("hp", hasattr(o, "hp")), ("zip", hasattr(o, "zip"))] if has]
+print(probe(c), probe(Engine()))
+class Motor:
+    def __init__(self): self.hp = 100
+class Auto:
+    def __init__(self): self.engine = Motor()
+    def __getattr__(self, name): return getattr(self.engine, name)
+class Truck(Auto):
+    def load(self): return "load"
+class Bus(Auto):
+    seats = 40
+    def __getattr__(self, name):
+        if name == "wings": return "two"
+        return super().__getattr__(name)
+cars = [Auto(), Truck(), Bus()]
+for car in cars:
+    print(car.hp, hasattr(car, "wings"), getattr(car, "wings", "none"), hasattr(car, "load"))
+    try:
+        print(car.tail)
+    except AttributeError as e:
+        print(e)
+    try:
+        print(car.wings)
+    except AttributeError as e:
+        print(e)
+class P:
+    def __init__(self): self.d = {"a": 1}
+    def __getattr__(self, name):
+        if name in ("a", "b"): return self.d[name]
+        raise AttributeError(name)
+class Q(P): pass
+for p in [P(), Q()]:
+    print(p.a, hasattr(p, "zz"), getattr(p, "zz", 5))
+    try: print(p.zz)
+    except AttributeError as e: print("no", e)
+class Pump:
+    def __init__(self): self.hp = 100
+    def go(self, n): return "go" * n
+class Base:
+    def __init__(self): self.engine = Pump()
+    def __getattr__(self, name): return getattr(self.engine, name)
+class Kid(Base):
+    def __getattr__(self, name):
+        if name == "fly": return lambda n: f"fly {n}"
+        return super().__getattr__(name)
+class Kid2(Base): pass
+class Mix:
+    def mixed(self): return 7
+class Kid3(Mix, Base): pass
+for one in [Base(), Kid(), Kid2(), Kid3()]:
+    print(one.go(1), hasattr(one, "fly"), hasattr(one, "swim"))
+    try: print(one.fly(3))
+    except AttributeError as e: print(e)
+    try: print(one.swim(3, x=4))
+    except AttributeError as e: print(e)
+print(Kid3().mixed())
+class Opt:
+    def __init__(self, **kw): self.kw = kw
+    def __getattr__(self, name):
+        if name in ("depth", "width"): return self.kw.get(name, 0)
+        raise AttributeError(name)
+opt = Opt(depth=2)
+print(getattr(opt, "depth", 9) + getattr(opt, "size", 3), getattr(opt, "tags", []), [getattr(opt, "x", None)])
+n = getattr(opt, "limit", 5)
+n += 1
+print(n)
+for t in getattr(opt, "items", ["a", "b"]): print(t)
+print(1 if hasattr(opt, "size") else 2, getattr(opt, "f", lambda: 3)())

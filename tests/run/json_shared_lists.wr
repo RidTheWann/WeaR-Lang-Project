@@ -1,0 +1,65 @@
+# lists and dicts that change after they were put among other values
+a = [1, 2]
+d = {"x": a, "n": "s"}
+a.append(3)
+print(d)
+d["x"].append(4)
+print(a, sum(a), a[0] + 1, max(a))
+log = []
+state = {"log": log, "n": 0}
+def add(x):
+    log.append(x)
+    state["n"] += 1
+add("a"); add("b")
+print(state)
+def f():
+    row = [1, 2, 3]
+    out = [row, "end"]
+    row[0] = 99
+    return out
+print(f())
+def g(n):
+    items = []
+    res = {"items": items, "count": 0, "name": "g"}
+    for i in range(n):
+        items.append(i * i)
+        res["count"] += 1
+    items.sort(reverse=True)
+    return res
+print(g(4))
+def h():
+    out = [0, "s"]
+    cur = []
+    for w in "a b , c".split():
+        if w == ",":
+            out.append(cur); cur = []
+        else: cur.append(w)
+    out.append(cur)
+    return out
+print(h())
+def k():
+    opts = {"a": 1}
+    all = {"opts": opts, "v": "x"}
+    opts["b"] = 2
+    opts.update(c=3)
+    del opts["a"]
+    return all
+print(k())
+def m():
+    seen = []
+    cb = {"f": seen, "z": 1}
+    def push(x): seen.append(x)
+    push(1); push(2)
+    return cb
+print(m())
+class T:
+    def __init__(self, name):
+        self.name = name
+        self.items = []
+        self.meta = {"items": self.items, "n": 0}
+    def add(self, x):
+        self.items.append(x)
+        self.meta["n"] += 1
+    def dump(self): return {"name": self.name, "items": self.items}
+t = T("t"); t.add(1); t.add(2)
+print(t.meta, t.dump(), t.items[0] + 1)

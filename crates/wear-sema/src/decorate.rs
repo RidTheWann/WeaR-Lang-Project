@@ -441,37 +441,48 @@ fn context_manager(f: &mut FuncDef) {
     f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)];
 }
 
-const EXIT: [&str; 3] = ["__kind", "__error", "__trace"];
-
-/// `args` of `def __exit__(self, *args)` is the tuple of the three parameters, `args[1]` one of them.
-fn exit_part(e: &mut Expr, args: &str) {
-    let span = e.span;
-    match &e.kind {
-        ExprKind::Name(n) if **n == *args => e.kind = ExprKind::Tuple(EXIT.map(|n| name(n, span)).into()),
-        ExprKind::Index { obj, index } => {
-            let whole = match &obj.kind {
-                ExprKind::Name(n) => **n == *args,
-                ExprKind::Tuple(xs) => matches!(&xs[..], [Expr { kind: ExprKind::Name(n), .. }, ..] if &**n == EXIT[0]),
-                _ => false,
-            };
-            if let (true, ExprKind::Int(i @ 0..=2)) = (whole, &index.kind) {
-                *e = name(EXIT[*i as usize], span);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// `def __exit__(self, kind, error, trace)`: `kind` is a class in Python. Questions about it become
 /// questions about `error`; as a value it is the name of the class.
 fn exit_method(f: &mut FuncDef) {
     let at = f.name.span;
     if let [_, args] = &f.params[..] {
         if args.star {
-            let args = args.name.name.clone();
+            let all = args.name.name.clone();
+            let is_all = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if *n == all);
+            let mut names = ["__kind", "__error", "__trace"].map(Name::from);
+            // `kind, error, trace = args` gives them their names.
+            let three = |s: &Stmt| match &s.kind {
+                StmtKind::Assign { targets, value } if is_all(value) => match &targets[..] {
+                    [Expr { kind: ExprKind::Tuple(ts), .. }] if ts.len() == 3 => <[Name; 3]>::try_from(ts.iter().filter_map(plain_name).collect::<Vec<_>>()).ok(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((i, found)) = f.body.iter().enumerate().find_map(|(i, s)| Some((i, three(s)?))) {
+                if found[0] != found[1] && found[0] != found[2] && found[1] != found[2] {
+                    names = found;
+                    f.body[i].kind = StmtKind::Pass;
+                }
+            }
+            let names = &names;
             f.params.truncate(1);
-            f.params.extend(EXIT.map(|n| param(n, None, at)));
-            rewrite(&mut f.body, &mut |e| exit_part(e, &args));
+            f.params.extend(names.iter().map(|n| param(n.clone(), None, at)));
+            rewrite(&mut f.body, &mut |e| {
+                let span = e.span;
+                match &mut e.kind {
+                    ExprKind::Index { obj, index } if is_all(obj) => {
+                        let at = match &index.kind {
+                            ExprKind::Int(i) => usize::try_from(*i).ok(),
+                            _ => None,
+                        };
+                        if let Some(n) = at.and_then(|i| names.get(i)) {
+                            *e = name(n, span);
+                        }
+                    }
+                    ExprKind::Name(n) if *n == all => e.kind = ExprKind::Tuple(names.iter().map(|n| name(n, span)).collect()),
+                    _ => {}
+                }
+            });
         }
     }
     let [_, kind, error, trace] = &mut f.params[..] else { return };
@@ -532,6 +543,10 @@ fn exit_method(f: &mut FuncDef) {
             _ => {}
         }
     });
+}
+
+fn plain_name(e: &Expr) -> Option<Name> {
+    if let ExprKind::Name(n) = &e.kind { Some(n.clone()) } else { None }
 }
 
 /// `Callable`, `Any`, `object`: says nothing about the type.

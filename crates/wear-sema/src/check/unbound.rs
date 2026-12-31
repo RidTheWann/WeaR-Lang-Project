@@ -1,6 +1,7 @@
 //! Methods named through their type, as in Python: `str.upper(s)`, `Base.greet(self)`.
 
 use super::calls::{Av, CallArg};
+use super::exprs::Res;
 use super::infer::Why;
 use super::*;
 use wear_syntax::ast::{Expr, Ident};
@@ -89,20 +90,43 @@ impl<'a> Checker<'a> {
         }
         let me = self.av(&args[0].value, Some(ty));
         // Objects of `class D(A, B)` have their own `A.name`.
-        let class = match self.t.get(ty) {
-            TyK::Nom(d, _) if self.d.has_links(d) => Some(d),
-            _ => None,
-        };
+        let class = self.d_of(ty).filter(|d| self.d.has_links(*d));
         let line = class.filter(|_| self.is_class(me.ty)).and_then(|d| self.in_line(me.ty, d));
-        if let Some(at) = line.filter(|t| self.d_of(*t) != class) {
-            let rest = args.split_off(1);
-            let (f, owner) = self.method_for(at, &name.name, &rest)?;
-            let me = self.upcast_to(me, owner);
-            return Some(Self::devirtualize(self.call_fn(f, Some(owner), Some(me), &[], rest, want, span)));
+        if let Some(at) = line {
+            return self.unbound_in_line(at, name, me, args.split_off(1), want, span);
         }
         let me = self.coerce(me, ty, &Why::Arg { func: name.name.to_string(), param: "self".into() });
         let rest = args.split_off(1);
-        let r = self.method_call(me, &name.name, name.span, rest, want, span);
-        Some(if class.is_none() { Self::devirtualize(r) } else { r })
+        Some(Self::devirtualize(self.method_call(me, &name.name, name.span, rest, want, span)))
+    }
+
+    /// `A.name(me, ...)` for a class `A` that stands beside other base classes; `at` is `A` in the line of `me`.
+    /// If `me` can be an object with another line, the running program chooses.
+    fn unbound_in_line(&mut self, at: Ty, name: &'a Ident, me: TExpr, rest: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Option<TExpr> {
+        let is_self = matches!((&me.kind, self.resolve("self")), (TK::Var(v), Res::Var(own)) if *v == own);
+        let mut others = match (self.d_of(me.ty), self.d_of(at)) {
+            (Some(has), Some(at)) if !(is_self && self.cxr().env.self_ty == Some(me.ty)) => self.d.other_lines(has, at),
+            _ => vec![],
+        };
+        // The nearest class of an object is the first one that is asked for.
+        others.sort_by_key(|d| std::cmp::Reverse(self.d.ty(*d).line.len()));
+        let (setup, me) = if others.is_empty() { (vec![], me) } else { self.hoist(me, "me") };
+        let call = |s: &mut Self, at: Ty, me: TExpr| {
+            let (f, owner) = s.method_for(at, &name.name, &rest)?;
+            let me = s.upcast_to(me, owner);
+            Some(Self::devirtualize(s.call_fn(f, Some(owner), Some(me), &[], rest.clone(), want, span)))
+        };
+        let mut out = call(self, at, me.clone())?;
+        for d in others.into_iter().rev() {
+            let class = self.t.mk(TyK::Nom(d, Rc::from([])));
+            let of = self.d_of(at).map(|a| self.d.real(a))?;
+            let there = self.in_line(class, of)?;
+            let test = TExpr::new(TK::IsInstance(me.clone().boxed(), class), BOOL, span);
+            let x = call(self, there, TExpr::new(TK::Downcast(me.clone().boxed()), class, span))?;
+            let x = self.coerce(x, out.ty, &Why::Mixed);
+            let ty = out.ty;
+            out = TExpr::new(TK::Cond(test.boxed(), x.boxed(), out.boxed()), ty, span);
+        }
+        Some(super::exprs::block(setup, out))
     }
 }

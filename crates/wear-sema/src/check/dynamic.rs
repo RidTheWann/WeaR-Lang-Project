@@ -95,7 +95,10 @@ impl<'a> Checker<'a> {
 
     /// Elements of this type can become a `Json` when another value is added later. Int literals have a variable of their own.
     pub(super) fn may_mix(&self, t: Ty) -> bool {
-        !self.cxr().env.is_std && self.t.root(t).is_none() && !self.t.has_vars(t) && !self.is_json(t) && self.can_be_any(t)
+        let mut vars = vec![];
+        self.t.free_vars(t, &mut vars);
+        let known = vars.iter().all(|v| !self.t.vars[*v as usize].origins.is_empty());
+        !self.cxr().env.is_std && self.t.root(t).is_none() && known && !self.is_json(t) && self.can_be_any(t)
     }
 
     /// `row["n"] = int(row["n"])`: if the rows are those of a `csv.DictReader`, they have to hold any plain value.
@@ -184,7 +187,8 @@ impl<'a> Checker<'a> {
         if silent {
             return json;
         }
-        let (a, b) = (self.show(a), self.show(b));
+        // `{}` whose keys are not known yet is a `dict`.
+        let (a, b) = [a, b].map(|t| self.show(t).replace("[?, ?]", "").replace("[?]", "")).into();
         self.mixtures.entry(at).or_insert_with(|| {
             Diag::warning(
                 at,
@@ -349,6 +353,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `", ".join(names)` with a `list[Json]`: functions of the library only read such an argument, so a copy will do.
+    pub(super) fn plain_elements(&mut self, e: TExpr, to: Ty) -> TExpr {
+        let to = if let TyK::Optional(t) = self.t.get(to) { t } else { to };
+        if self.t.zonk(e.ty) == self.t.zonk(to) { e } else { self.json_elements(e, to, true).unwrap_or_else(|e| e) }
+    }
+
     /// `tags: list[str] = list(j["tags"])`: takes the plain value out of every element.
     fn json_elements(&mut self, e: TExpr, to: Ty, deep: bool) -> Result<TExpr, TExpr> {
         let span = e.span;
@@ -446,9 +456,10 @@ impl<'a> Checker<'a> {
         let json = self.json_type()?;
         let (list, dict) = (self.t.list(json), self.t.dict(STR, json));
         let set = self.t.set(json);
-        for (ty, reader) in [(STR, "__as_str"), (list, "as_list"), (dict, "as_dict"), (set, "__as_set")] {
+        for (ty, reader) in [(STR, "__str_for"), (list, "__list_for"), (dict, "__dict_for"), (set, "__set_for")] {
             if self.find_method(ty, name, None).is_some() {
-                return Some(self.method_call_typed(o.clone(), reader, vec![], o.span));
+                let name = TExpr::new(TK::Str(name.into()), STR, o.span);
+                return Some(self.method_call_typed(o.clone(), reader, vec![name], o.span));
             }
         }
         None

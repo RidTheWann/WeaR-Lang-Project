@@ -237,7 +237,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   A tuple may end with parts that have no order (`sorted(d.items())` with sets as values): the parts before decide, and
   it panics if they are equal.
 * `x is none` / `x is not none` (also `== none`), `obj is Dog` (type test, true for subclasses), `a is b` (identity of
-  references).
+  references; false for an object and something of another type).
 * `in` / `not in`: substring, list/set element, dict key, range, tuple element, or `__contains__`.
 * `d.keys()` and `d.items()` work like sets: `a.keys() & b.keys()`, `|`, `-`, `^`, `==`, `<=`, `in`, `isdisjoint`; so does a variable that gets them (`old = d.keys()`). They are lists of that moment, which later changes of `d` do not
   change. `print`, `str`, `repr` and `f"{d.keys()}"` show them as `dict_keys(['a', 'b'])`.
@@ -296,7 +296,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
-  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
+  class. `isinstance(x, type(y))` and `isinstance(x, y.__class__)` ask about the class that `y` has when the program runs. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
   a function value knows its name too: `for f in [bubble, quick]: print(f.__name__)`, `<lambda>` for a lambda; `__qualname__` is `Stack.push` or `outer.<locals>.inner`. `T.__doc__` and `f.__doc__` are the description or none, `f` being the name of a function. `issubclass(A, B)` takes names of classes. `callable(x)` is answered by the type of `x`. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
@@ -322,7 +322,8 @@ f-string and `+` one after the other.
 
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
 opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned a value that may be none.
-`isinstance(obj, Dog)`, also written `obj is Dog`, narrows it to `Dog` the same way.
+`isinstance(obj, Dog)`, also written `obj is Dog`, narrows it to `Dog` the same way. For a class with type parameters, `isinstance(obj, Box)` is true for a `Box` of anything; to use the object as a `Box`
+then, the program must have only one of them, or the test names it: `isinstance(obj, Box[int])`.
 
 Where only a `T` makes sense (`x.name`, `x[0]`, `x + 1`, `x < y`, `for a in x`, `a, b = x`, `len(x)`, an argument or a variable that is declared as a `T`),
 a `T?` that nothing has tested is a warning, "`x` may be none here". The program looks at run time and, if it is none, raises what Python raises:
@@ -353,7 +354,7 @@ counts as abstract: `class Node: pass` with the subclasses `Num` and `Add` is an
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
 object that has a method `close`, and with Python's protocol: `__enter__(self)` gives the value for `as`; `__exit__(self, kind, error, trace)` runs at the
 end, also when the generator around it is closed (`kind is GeneratorExit`, no error object). If the block raised an error, `error` is that error, `kind` its class (`kind is ValueError`, `issubclass(kind, LookupError)`, `kind.__name__`; as a plain
-value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block; at its end without a `return` the answer is false. The variables
+value the name of the class) and `trace` always none; otherwise all three are none. `__exit__(self, *args)` has them as `args[0]`, `args[1]`, `args[2]`, `kind, error, trace = args` or `*args`. If `__exit__` returns true, the error is dealt with and the program goes on behind the block; at its end without a `return` the answer is false. The variables
 assigned in the block may then have no value; if every `return` in `__exit__` gives `False` or nothing, they do. Several items are separated by commas and may stand in brackets; `as` also takes `(a, b)` and `self.x`.
 `@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic (section 7) does not run `__exit__`.
 
@@ -515,8 +516,10 @@ enum Shape:
   take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so
   `Rect.area` returning an int gives a float when `Circle.area` does. `super().m(...)` calls the base version.
 * A method that every subclass has with the same number of parameters can be called on the base class without a declaration there
-  (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. On an object of the base class
+  (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. The methods behind operators, loops, calls and `with` count too:
+  `sorted(shapes)`, `len(self)` and `self[i]` in a mixin. On an object of the base class
   itself that panics with `NotImplementedError`. The same holds for a method of the base class with nothing but `pass`, `...` or a text in it, when the subclasses return a value.
+  An object of a class without `__bool__` and `__len__` counts as true, also when subclasses have them.
 * `shapes[2].side = 5` where only one subclass of the element type has `side` gets a warning, and the running program raises an `AttributeError` for other objects;
   from there on the variable has the type of the subclass. When several subclasses have the member but not all, it is an error: test with `isinstance` first.
 * A class, an enum or an import inside a function belongs to the whole file. Such a class cannot use the variables of the function.
@@ -530,13 +533,16 @@ enum Shape:
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
   else `a = a + b`.
+* `return NotImplemented` in the method of an operator says that it does not know the other operand. `==` then asks the other object, and two that both do not know are equal only if they are the same;
+  `+` and the like ask the other operand if the first one does so for everything of that type; else comes Python's TypeError. As a value `NotImplemented` does not exist.
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
   of the base class is. `__new__`, `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
 * `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` too;
   `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. Both are compiled once for every name in the program:
   `name == "size"`, `name.startswith("_")` and `name in FIELDS` are known then, and `return getattr(self._target, name)` hands every attribute on with its own type and every method with
-  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
+  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. A name that `self._target` does not have raises an `AttributeError`
+  where `hasattr`, a default or an `except` waits for it, elsewhere it is an error of the compiler. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
 * `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
 * `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
@@ -561,9 +567,11 @@ enum Shape:
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
 * `class D(A, B)` has several base classes. Names are looked up in Python's order (C3; an order that does not exist is an error), and `super()` goes on in that order: in a method of
   `A` it means `B` when the object is a `D`. The fields and methods of all of them belong to `D`, and a `D` fits wherever an `A` or a `B` is expected: in `list[B]`, as an argument, in `isinstance`
-  and `match`. `ABC`, `object`, `Generic[T]` and `Protocol` may stand among them. A class that is only meant as a part of others may use what they have; its methods are checked there.
+  and `match`. `ABC`, `object`, `Generic[T]` and `Protocol` may stand among them. A class that is only meant as a part of others may use what they have; its methods are checked there,
+  and `if hasattr(super(), "save"):` asks whether another class follows that has the method.
   `def __init__(self, a, **kw): super().__init__(**kw)` works, with arguments of any types, and what is left over at the end is an error. A new object must run the
-  `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own. Enums, structs and named tuples have no other base class.
+  `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own.
+  A class with a method that `Exception` has, too (`__init__`, `__str__`), stands before the exception class: `class NotFound(Tagged, AppError)`. Enums, structs and named tuples have no other base class.
   A field or a method of an object whose static type is a further base class costs a test of its class; everything else is as fast as with one base class.
 * `D.__mro__`, `D.mro()` and `D.__bases__` list the classes, for `[c.__name__ for c in D.__mro__]` or to print them. They cannot be called or compared, and `type(x).__mro__` does not exist.
 * `ABC`, `object`, `Generic[T]` and `Protocol` beside a base class mean nothing,
@@ -741,16 +749,17 @@ Where these modules differ from Python:
 ### 8.3 JSON
 
 `json.loads(text)` gives a `Json`. Its kind is only known when the program runs, and it behaves as the value inside does: `j["name"]`, `j[0]`, `j[1:]`,
-`j.get(name, default)`, `for x in j`, `x in j`, `len(j)`, `j["n"] += 1`, `j["name"].upper()`, `j["tags"].append("x")`, `f"{j['price']:.2f}"`, comparison, use as a key.
+`j.get(name, default)`, `for x in j`, `x in j`, `len(j)`, `j["n"] += 1`, `j["name"].upper()`, `j["tags"].append("x")`, `f"{j['price']:.2f}"`, `j["flags"] & 4`, comparison, use as a key.
 
 * Where a `str`, `int`, `float`, `bool` or an optional one of these is needed a `Json` can stand: `name: str = j["name"]`, `math.sqrt(j["x"])`, `", ".join(j["tags"])`. The value
   is checked: another kind raises TypeError, and only a `T?` accepts null. An `int` fits a `float`, and a `float` without a fraction an `int`.
 * An operator with a `str` or `float` on the other side gives that type, otherwise a `Json`. `total = 0` with `total += j["n"]` later is a `Json`, too, so that a float can be added.
 * A list or dict inside does not turn into a `list[str]` by itself, for changes to the copy would be lost: write `list(j["tags"])`, `dict(j["sizes"])`, `set(...)`, `sorted(...)`.
+  Functions of the library take a `list[Json]` for a `list[str]`, as they do not change it: `", ".join([r["name"] for r in rows])`.
 * `Item(**j)` hands the names of an object on as arguments (6).
 * `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError, a wrong index IndexError, and what the
-  kind of the value does not have a TypeError or AttributeError with Python's text (`'int' object is not subscriptable`).
-* `del j["name"]`, `j is None`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
+  kind of the value does not have a TypeError or AttributeError with Python's text (`'int' object is not subscriptable`, `'int' object has no attribute 'upper'`).
+* `del j["name"]`, `j is None`, `j["on"] is True`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
 
 `loads` raises `JSONDecodeError` with Python's text and `msg`, `pos`, `lineno`, `colno`, and reads `NaN` and `Infinity`; `parse` says what it expected and takes only what the JSON standard allows.
 `dumps` has `indent` (a number or a text), `sort_keys`, `separators` and `ensure_ascii`. `default=function` and `cls=Encoder` (a class derived from `JSONEncoder` with a method `default`) are asked for values that JSON does not know. They see the values that stand in the call, in lists
@@ -777,13 +786,15 @@ program keeps its types and its speed.
   A call that does not fit raises TypeError with Python's text. Functions of the library and functions behind a variable take no names in such a call.
 * **Sets, and dicts with other keys than texts**, `{1: "a", "b": 2.5}`, `{1, "x"}`, keep their kind; a set is written by `dumps` only through `default=`.
 * A variable that is a number on one way and a text on the other, `x = 1`, then `if ok: x = "a"`, then `print(x)`, holds such values, too. With `x: int = 1` that is an error.
+* `if k not in row: return "?"` with `return row[k]` behind it returns a `Json`, and so are the elements of `names = ["x"]` with `names.append(row[k])` and a field that begins as `self.name = ""`.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
 * Methods without `->` that give an int in one class and a str in another return `Json`. So does `a or b` with an int and a str. `d = {"name": "Ann"}` with `d["age"] = 30` behind it is a `dict[str, Json]`.
 * `d.get(k, default)` with a default of another type leaves the type of the dict alone: `ages.get(name, "unknown")` is a `Json`, `dist.get(node, float("inf"))` a float.
 * A function that gets `{"user": "ana"}` in one call and `{"user": "bo", "price": 2.5}` in another gets a `dict[str, Json]` in both when it hands the dict on to a function value; the same for `**options`.
 * A tuple in such a value stays a tuple (`isinstance(v, tuple)`, `case tuple(t)`; `case (a, b)` takes lists and tuples, as in Python; `kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
-* A list or dict that is put into such a value stays the same object if the function changes it later under its name: `rec = {"id": 1, "tags": tags}`, then `tags.append("x")`; `tags` is a `list[Json]` then. If its
-  type is declared, or if it is changed only in another function, the value has a copy. The compiler warns where it sees that this makes a difference.
+* A list, set or dict that is put into such a value stays the same object if the function, or one inside it, changes it later under its name: `rec = {"id": 1, "tags": tags}`, then `tags.append("x")`; `tags` is a `list[Json]` then.
+  So does a field that is put into another field or a list, `self.meta = {"items": self.items}`, if some method changes it. If its
+  type is declared, or if it is changed only elsewhere (`return {"items": self.items}`), the value has a copy. The compiler warns where it sees that this makes a difference.
 
 ### 8.4 Files and folders
 

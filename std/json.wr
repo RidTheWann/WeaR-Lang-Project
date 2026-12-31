@@ -154,6 +154,7 @@ enum Json:
             case List(items): return items
             case _: raise self._lacks(method)
     def append(self, value: Json): self._items("append").append(value)
+    def reverse(self): self._items("reverse").reverse()
 
     # Methods that values of more than one kind have; the others go to the text, list or dict inside.
     def pop(self) -> Json: return self._items("pop").pop()
@@ -242,6 +243,14 @@ enum Json:
             case Float(_): return name == "float"
             case Str(_): return name == "str"
             case _: return false
+    # `j["on"] is true`, `x is j["a"]`
+    def __is__(self, o: Json) -> bool:
+        match (self, o):
+            case (List(a), List(b)): return a is b
+            case (Tuple(a), Tuple(b)): return a is b
+            case (Object(a), Object(b)): return a is b
+            case (Other(x), _): return x.is_same(o)
+            case _: return self.kind() == o.kind() and self == o
     def is_null(self) -> bool:
         match self:
             case Null: return true
@@ -307,10 +316,17 @@ enum Json:
             case Float(v): return str(v)
             case Bool(v): return str(v)
             case _: raise self._needs("a str")
-    def __as_set(self) -> set[Json]:
+    def __set_for(self, method: str) -> set[Json]:
         match self:
             case Other(x) if isinstance(x, _Held[set[Json]]): return x.value
-            case _: raise self._needs("a set")
+            case _: raise self._lacks(method)
+    # What a method of a str, list or dict is called on: `j["name"].upper()`.
+    def __str_for(self, method: str) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise self._lacks(method)
+    def __list_for(self, method: str) -> list[Json]: return self._items(method)
+    def __dict_for(self, method: str) -> dict[str, Json]: return self._fields(method)
     def _needs(self, wanted: str) -> TypeError:
         return TypeError(f"{wanted} is needed here, not {self!r}")
 
@@ -397,6 +413,44 @@ enum Json:
         if x is not none and y is not none:
             return Json.Float(x ** y)
         raise _unsupported("**", self, o)
+    def _bits(self, sign: str, o: Json) -> (int, int):
+        a, b = self._whole(), o._whole()
+        if a is none or b is none:
+            raise _unsupported(sign, self, o)
+        return a, b
+    # What the operator makes of two bools is a bool.
+    def _bit_result(self, o: Json, x: int) -> Json:
+        match (self, o):
+            case (Bool(_), Bool(_)): return Json.Bool(x != 0)
+            case _: return Json.Int(x)
+    def __and__(self, o: Json) -> Json:
+        a, b = self._bits("&", o)
+        return self._bit_result(o, a & b)
+    def __or__(self, o: Json) -> Json:
+        match (self, o):
+            case (Object(a), Object(b)): return Json.Object(a | b)
+            case _: pass
+        a, b = self._bits("|", o)
+        return self._bit_result(o, a | b)
+    def __xor__(self, o: Json) -> Json:
+        a, b = self._bits("^", o)
+        return self._bit_result(o, a ^ b)
+    def __lshift__(self, o: Json) -> Json:
+        a, b = self._bits("<<", o)
+        return Json.Int(a << b)
+    def __rshift__(self, o: Json) -> Json:
+        a, b = self._bits(">>", o)
+        return Json.Int(a >> b)
+    def __rand__(self, o: Json) -> Json: return o & self
+    def __ror__(self, o: Json) -> Json: return o | self
+    def __rxor__(self, o: Json) -> Json: return o ^ self
+    def __rlshift__(self, o: Json) -> Json: return o << self
+    def __rrshift__(self, o: Json) -> Json: return o >> self
+    def __invert__(self) -> Json:
+        x = self._whole()
+        if x is none:
+            raise TypeError(f"bad operand type for unary ~: '{self.__type_name()}'")
+        return Json.Int(~x)
     def __radd__(self, o: Json) -> Json: return o + self
     def __rsub__(self, o: Json) -> Json: return o - self
     def __rmul__(self, o: Json) -> Json: return o * self
@@ -1192,6 +1246,8 @@ def to_json(value) -> Json:
     elif value is dict:
         if __has_names(value):
             return Json.Object({str(k): to_json(v) for k, v in value.items()})
+        elif __has_any(value):
+            return __hold(value)
         else:
             return __hold({k: to_json(v) for k, v in value.items()})
     elif __has_method(value, "to_json"):
@@ -1200,7 +1256,10 @@ def to_json(value) -> Json:
         # defaultdict, Counter
         return __hold(value)
     elif value is set:
-        return __hold({to_json(x) for x in value})
+        if __has_any(value):
+            return __hold(value)
+        else:
+            return __hold({to_json(x) for x in value})
     elif value is list:
         return Json.List([to_json(x) for x in value])
     elif value is tuple:

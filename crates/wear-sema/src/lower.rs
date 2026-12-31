@@ -1298,6 +1298,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 return self.upcast(a, ty);
             }
             TK::Downcast(a) => {
+                self.use_kind(e.ty);
                 let a = self.expr(a);
                 return self.convert(a, ty);
             }

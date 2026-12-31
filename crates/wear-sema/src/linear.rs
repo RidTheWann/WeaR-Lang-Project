@@ -95,6 +95,14 @@ impl<'a> Decls<'a> {
         out
     }
 
+    /// The classes below `d` whose objects have a version of `a` of their own. Generic ones are left out: which
+    /// types their objects have is not known here.
+    pub fn other_lines(&self, d: DeclId, a: DeclId) -> Vec<DeclId> {
+        let a = self.real(a);
+        let links = self.types.iter().filter_map(|t| t.link.filter(|l| l.of == a));
+        links.map(|l| l.class).filter(|c| *c != d && self.is_a(*c, d) && self.ty(*c).generics.is_empty()).collect()
+    }
+
     /// Direct subclasses, without links.
     pub fn real_children(&self, d: DeclId) -> Vec<DeclId> {
         let mut out = vec![];
@@ -145,6 +153,20 @@ impl<'a> Decls<'a> {
             return self.inherit(d, &bases[..1.min(bases.len())], span, diags);
         };
         let (links, first) = self.split(d, bases, &order);
+        if let Some(e) = self.error_class.filter(|e| links.contains(e)) {
+            self.report_error_class(d, e, &order, span, diags);
+            // Goes on with the order that works, so that its fields and methods are not missing, too.
+            let (errors, mut bases): (Vec<_>, Vec<_>) = bases.iter().partition(|b| self.ty(**b).line.contains(&e));
+            if bases.is_empty() || bases.iter().chain(&errors).eq(self.ty(d).direct.iter().map(|b| &b.0)) {
+                bases = errors[..1].to_vec();
+            } else {
+                bases.extend(errors);
+            }
+            let direct = &self.ty(d).direct;
+            let direct = bases.iter().filter_map(|b| direct.iter().find(|x| x.0 == *b).cloned()).collect();
+            self.types[d.0 as usize].direct = direct;
+            return self.inherit(d, &bases, span, diags);
+        }
         self.types[d.0 as usize].line = [d].into_iter().chain(order).collect();
         let mut made = vec![];
         let mut above = first;
@@ -161,16 +183,31 @@ impl<'a> Decls<'a> {
     /// Which classes of the order become links, and the class that `d` then really inherits from.
     fn split(&self, d: DeclId, bases: &[DeclId], order: &[DeclId]) -> (Vec<DeclId>, DeclId) {
         // The first base class keeps its line if nothing finds another method than in the order of Python.
-        let line = &self.ty(bases[0]).line;
+        // An object that can be raised has the memory of an `Error` first.
+        let keeps = self.error_class.and_then(|e| order.iter().copied().find(|c| self.ty(*c).line.contains(&e)));
+        let first = keeps.unwrap_or(bases[0]);
+        let line = &self.ty(first).line;
         let rest: Vec<DeclId> = order.iter().copied().filter(|c| !line.contains(c)).collect();
         let short: Vec<DeclId> = rest.iter().chain(line).copied().collect();
         // The fields of data classes stand in the order of Python, last base class first.
         let data = rest.iter().any(|c| self.ty(*c).methods.contains_key("__is_data"));
-        if rest.is_empty() || !data && self.same_methods(d, order, &short) {
-            return (rest, bases[0]);
+        if rest.is_empty() || (!data || keeps.is_some()) && self.same_methods(d, order, &short) {
+            return (rest, first);
         }
+        let order = self.before_error(d, order).unwrap_or_else(|| order.to_vec());
         let at = (0..order.len()).find(|i| self.ty(order[*i]).line == order[*i..]).unwrap_or(order.len() - 1);
         (order[..at].to_vec(), order[at])
+    }
+
+    /// `class Lost(NetError, Tag)`: Python searches `Tag` after `Exception`. The same order with `Tag` before it, as far
+    /// up as every name still means the same, so that few classes are copied.
+    fn before_error(&self, d: DeclId, order: &[DeclId]) -> Option<Vec<DeclId>> {
+        let at = order.iter().position(|c| Some(*c) == self.error_class)?;
+        let (line, behind) = order.split_at(at + 1);
+        if behind.is_empty() {
+            return None;
+        }
+        (0..=at).map(|i| [&line[..i], behind, &line[i..]].concat()).find(|new| self.same_methods(d, order, new))
     }
 
     /// Every name means the same in both orders of the classes above `d`.
@@ -242,6 +279,27 @@ impl<'a> Decls<'a> {
         self.types[above.0 as usize].children.push(id);
         self.types[link.of.0 as usize].children.push(id);
         id
+    }
+
+    /// `class Lost(NetError, Tag)`, where `Tag` has a method that Python finds in `Exception` first.
+    fn report_error_class(&self, d: DeclId, error: DeclId, order: &[DeclId], span: Span, diags: &mut Vec<Diag>) {
+        let Some(behind) = order.iter().skip_while(|c| **c != error).nth(1) else { return };
+        // The class that wrote it so may be one above `d`.
+        let both = |c: &DeclId| self.ty(*c).line.contains(&error) && self.ty(*c).line.contains(behind);
+        let class = order.iter().copied().filter(both).last().unwrap_or(d);
+        let direct = |with: DeclId| self.ty(class).direct.iter().map(|b| b.0).find(|b| self.ty(*b).line.contains(&with)).unwrap_or(with);
+        let [first, last, class] = [direct(*behind), direct(error), class].map(|c| if c == error { "Exception" } else { &*self.ty(c).name });
+        diags.push(
+            Diag::error(
+                span,
+                format!("`{first}` must stand before the exception class `{last}` in the base classes of `{class}`"),
+                format!("`{first}` harus ditulis sebelum kelas eksepsi `{last}` di antara kelas induk `{class}`"),
+            )
+            .help(
+                format!("`{first}` has a method that `Exception` has, too; behind `{last}` it would never be called"),
+                format!("`{first}` punya metode yang juga dimiliki `Exception`; di belakang `{last}` metode itu tidak pernah dipanggil"),
+            ),
+        );
     }
 
     fn report_order(&self, d: DeclId, bases: &[DeclId], span: Span, diags: &mut Vec<Diag>) {

@@ -530,7 +530,8 @@ impl<'a> Checker<'a> {
         while let Some(c) = todo.pop() {
             let own = self.d.ty(c);
             let implied = own.implied.get(&d.key());
-            for g in own.methods.get(&d.key()).into_iter().flatten().chain(implied) {
+            let beside = self.beside(c, &d.key());
+            for g in own.methods.get(&d.key()).into_iter().flatten().chain(implied).chain(&beside) {
                 let g = self.d.func(*g).def;
                 let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
                 if annotated || scan::returns_value(&g.body) || scan::yields(&g.body) {
@@ -540,6 +541,12 @@ impl<'a> Checker<'a> {
             todo.extend(self.d.ty(c).children.iter().copied());
         }
         false
+    }
+
+    /// The method that `class D(A, B)` has from `B`, for the `A` in the line of `D`.
+    fn beside(&self, link: DeclId, name: &str) -> Option<FnId> {
+        let t = self.d.ty(link);
+        t.link.and_then(|_| self.d.find_method(t.base_decl?, name)).map(|m| m.1[0])
     }
 
     pub fn instantiate_method(&mut self, f: FnId, owner: Ty, params: Vec<Ty>, at: Span) -> InstId {
@@ -635,6 +642,7 @@ impl<'a> Checker<'a> {
             parent,
             generic,
             never_returns: false,
+            only_raises: false,
             leaks_self: false,
             unset: vec![],
             idle: false,
@@ -787,9 +795,10 @@ impl<'a> Checker<'a> {
     fn annotated_override(&mut self, d: DeclId, method: &str) -> Option<Ty> {
         let mut todo = self.d.ty(d).children.clone();
         while let Some(c) = todo.pop() {
-            if let Some(f) = self.d.own_method(c, method) {
+            if let Some(f) = self.d.own_method(c, method).or_else(|| self.beside(c, method)) {
                 let (module, ret) = (self.d.func(f).module, &self.d.func(f).def.ret);
-                if let (Some(te), true) = (ret, self.d.ty(c).generics.is_empty()) {
+                let plain = matches!(self.d.func(f).owner, FnOwner::Type(t) if self.d.ty(t).generics.is_empty());
+                if let (Some(te), true) = (ret, plain) {
                     return Some(self.lower_ret_in(te, module, &[]));
                 }
             }
@@ -1200,6 +1209,7 @@ impl<'a> Checker<'a> {
             parent,
             generic: false,
             never_returns: false,
+            only_raises: false,
             leaks_self: false,
             unset: vec![],
             idle: false,
@@ -1266,7 +1276,7 @@ impl<'a> Checker<'a> {
     }
 
     fn report_unset(&mut self, class: Ty, missing: Vec<u32>, span: Span) {
-        let several = self.d_of(class).is_some_and(|d| self.d.ty(d).direct.len() > 1);
+        let several = self.has_several(class);
         let mut told = false;
         let mut silent = vec![];
         for f in missing {
@@ -1343,8 +1353,19 @@ impl<'a> Checker<'a> {
         Some((from, diag))
     }
 
+    /// The class or one above it has several base classes.
+    fn has_several(&self, class: Ty) -> bool {
+        self.d_of(class).is_some_and(|d| self.d.ty(d).line.iter().chain([&d]).any(|c| self.d.ty(*c).direct.len() > 1))
+    }
+
+    /// Why a field of `class` never gets a value, if it does in the `__init__` of a base class.
+    pub(super) fn no_init(&mut self, class: Ty, field: &Name) -> Option<Diag> {
+        let d = self.skipped_init(class, field)?;
+        if self.has_several(class) { self.other_init(class, field, false).map(|x| x.1) } else { Some(d) }
+    }
+
     /// The field gets its value in the `__init__` of a base class, which the one of `class` forgets to call.
-    pub(super) fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
+    fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
         let TyK::Nom(id, _) = self.t.get(class) else { return None };
         let init = |id: DeclId| self.d.find_method(id, "__init__").map(|(owner, fs)| (owner, self.d.func(fs[0]))).filter(|f| !f.1.is_std);
         fn calls_init(b: &ast::Block) -> bool {

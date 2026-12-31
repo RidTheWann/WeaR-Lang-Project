@@ -9,13 +9,13 @@ impl<'a> Checker<'a> {
             TyK::Optional(t) => t,
             _ => to,
         };
-        if !self.is_json(json) || self.strict || self.cxr().env.is_std || !matches!(e.kind, TK::Var(_) | TK::Global(_)) {
+        if !self.is_json(json) || self.strict || self.cxr().env.is_std || !matches!(e.kind, TK::Var(_) | TK::Global(_) | TK::Field(..)) {
             return false;
         }
         let ty = self.concrete(e.ty);
         let elem = match self.t.get(ty) {
-            TyK::List(t) => t,
-            TyK::Dict(k, t) if self.t.get(k) == TyK::Str => t,
+            TyK::List(t) | TyK::Set(t) => t,
+            TyK::Dict(k, t) if self.t.open_var(k).is_none() => t,
             _ => return false,
         };
         if self.is_json(elem) || !self.can_be_any(elem) || !self.is_changed_later(e.span) {
@@ -37,11 +37,16 @@ impl<'a> Checker<'a> {
         false
     }
 
+    /// `seen = {}` gets into a `Json` before anything is known about its keys: only those that it gets later say how.
+    pub(super) fn waits_for_keys(&mut self, e: &TExpr, to: Ty) -> bool {
+        let TyK::Dict(k, _) = self.t.get(e.ty) else { return false };
+        self.t.open_var(k).is_some() && self.is_json(to) && self.is_changed_later(e.span) && self.put_off(k, e.span)
+    }
+
     fn is_changed_later(&mut self, at: Span) -> bool {
         let loaded = self.loaded;
         let found = self.changed_later.get_or_insert_with(|| {
-            let own = loaded.mods.iter().filter(|m| !m.is_std);
-            own.flat_map(|m| crate::aliases::changed_later(&m.ast.body)).collect()
+            crate::aliases::changed_later(loaded.mods.iter().filter(|m| !m.is_std).map(|m| &m.ast.body))
         });
         found.contains(&at)
     }

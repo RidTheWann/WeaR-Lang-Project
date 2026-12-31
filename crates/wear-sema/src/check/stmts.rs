@@ -82,13 +82,15 @@ impl<'a> Checker<'a> {
         if !self.at_module_top() {
             self.local_functions(b);
         }
+        // `__getattr__` for one name need not reach all of the method.
+        let for_name = matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).name().contains(' '));
         let mut warned = self.cxr().env.is_std || self.cxr().skipping;
         for s in b {
             if !self.cxr().flow.dead {
                 out.extend(self.stmt(s));
                 continue;
             }
-            if self.cxr().quiet {
+            if self.cxr().quiet || for_name {
                 // `if isinstance(x, list): return ...` was decided by the type of `x`: the rest is
                 // the other branch, which may not fit.
                 continue;
@@ -695,13 +697,8 @@ impl<'a> Checker<'a> {
             );
             return Dest::Bad;
         }
-        // `object(self).x = 1`, see `decorate::set_attributes`
-        let (obj, thawed) = match &obj.kind {
-            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "object") && args.len() == 1 => {
-                (&args[0].value, true)
-            }
-            _ => (obj, false),
-        };
+        // `object(self).x = 1`
+        let (obj, thawed) = super::calls::without_object(obj).map_or((obj, false), |o| (o, true));
         if let Some(en) = self.static_entry(obj) {
             if let Some(m) = en.module {
                 return match self.d.scopes[m.0 as usize].get(&name.name).and_then(|e| e.var) {
@@ -1941,7 +1938,7 @@ impl<'a> Checker<'a> {
         let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
         // `return "unknown"` and later `return handlers[name](text)`: nobody knows that this is a text, too.
         let any = ret.inferred && ret.first.is_some() && !self.strict && !self.cxr().env.is_std && self.is_json(from) && !self.is_json(rt);
-        if any && self.widen(x.ty, ret.ty, &why, x.span) {
+        if any && self.widen(x.ty, ret.ty, &why, x.span) || self.takes_any(from, ret.ty, &why, x.span) {
             return vec![];
         }
         match self.try_coerce(x, ret.ty) {

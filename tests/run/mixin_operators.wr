@@ -1,0 +1,77 @@
+# A class that is only a part of others uses the operators that they have.
+import math
+class Vec:
+    def __abs__(self): return math.sqrt(sum(x * x for x in self))
+    def dot(self, o): return sum(a * b for a, b in zip(self, o))
+    def __sub__(self, o): return self + (o * -1)
+    def unit(self): return self * (1 / abs(self))
+class V2(Vec):
+    def __init__(self, x, y): self.x = x; self.y = y
+    def __iter__(self): yield self.x; yield self.y
+    def __add__(self, o): return V2(self.x + o.x, self.y + o.y)
+    def __mul__(self, k): return V2(self.x * k, self.y * k)
+    def __repr__(self): return f"V2({self.x}, {self.y})"
+a = V2(3.0, 4.0)
+print(abs(a), a.dot(V2(1.0, 1.0)), a - V2(1.0, 1.0), a.unit())
+class Shape:
+    def __gt__(self, o): return o < self
+    def __le__(self, o): return not o < self
+class Sq(Shape):
+    def __init__(self, s): self.s = s
+    def __lt__(self, o): return self.s < o.s
+print(Sq(1) > Sq(2), Sq(1) <= Sq(2), Sq(2) > Sq(1))
+class Handler:
+    def twice(self, x): return self(self(x))
+class Inc(Handler):
+    def __call__(self, x): return x + 1
+class Dbl(Handler):
+    def __call__(self, x): return x * 2
+for h in [Inc(), Dbl()]: print(h(5), h.twice(5))
+class Store:
+    def bump(self, k): self[k] = self[k] + 1 if k in self else 1
+    def __bool__(self): return len(self) > 0
+class DS(Store):
+    def __init__(self): self.d = {}
+    def __getitem__(self, k): return self.d[k]
+    def __setitem__(self, k, v): self.d[k] = v
+    def __contains__(self, k): return k in self.d
+    def __len__(self): return len(self.d)
+s = DS(); print(bool(s)); s.bump("a"); s.bump("a"); s.bump("b"); print(s["a"], s["b"], len(s), bool(s))
+class Seq:
+    def total(self): return sum(self[i] for i in range(len(self)))
+    def index(self, x):
+        for i in range(len(self)):
+            if self[i] == x: return i
+        return -1
+class Ring(Seq):
+    def __init__(self, xs): self.xs = list(xs)
+    def __len__(self): return len(self.xs)
+    def __getitem__(self, i): return self.xs[i % len(self.xs)]
+r = Ring([1, 2, 3])
+print(r.total(), r.index(3))
+
+class Walk:
+    def __iter__(self):
+        i = 0
+        while i < len(self): yield self[i]; i += 1
+    def __contains__(self, x): return any(x == y for y in self)
+    def index(self, x):
+        for i, y in enumerate(self):
+            if x == y: return i
+        return -1
+class Ctx2:
+    def __enter__(self): self.opened = True; print("enter"); return self
+    def __exit__(self, t, v, tb): self.opened = False; print("exit", t is not None); return False
+class Ring2(Walk, Ctx2):
+    def __init__(self, xs): self.xs = list(xs); self.opened = False
+    def __len__(self): return len(self.xs)
+    def __getitem__(self, i): return self.xs[i % len(self.xs)]
+    def __call__(self, n): return [self[i] for i in range(n)]
+with Ring2([1, 2, 3]) as r:
+    print(list(r), 2 in r, 9 in r, r.index(3), r(5), r.opened)
+print(r.opened, sum(r), max(r), sorted(r, reverse=True), [*r, 0])
+try:
+    with r: raise KeyError("k")
+except KeyError as e: print("caught", e)
+i, j, k = r
+print(i, j, k, dict(enumerate(r)))

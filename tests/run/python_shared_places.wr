@@ -1,0 +1,101 @@
+# lists, sets and dicts that inner functions, methods and lambdas change after they were put among other values
+import json
+class Inv:
+    def __init__(self):
+        self.items = []
+        self.sizes = {}
+        self.meta = {"items": self.items, "sizes": self.sizes, "n": 0, "name": "x"}
+    def add(self, x):
+        self.items.append(x); self.sizes[x] = len(x)
+    def to_json(self): return json.dumps({"items": self.items, "ok": True})
+    def undo(self): return self.items.pop()
+i = Inv(); i.add("ab"); i.add("cde")
+print(i.meta, i.to_json(), i.items[0].upper(), i.undo(), i.meta["items"])
+class Plain:
+    def __init__(self): self.xs = []
+    def add(self, x): self.xs.append(x)
+    def dump(self): return {"xs": self.xs, "n": len(self.xs)}
+p = Plain(); p.add(1); p.add(2); a = p.dump(); print(a, sum(p.xs) + 1)
+def counter():
+    log = []
+    note = lambda t: log.append(t)
+    state = {"log": log, "note": 1}
+    note("a"); note("b")
+    return state
+print(counter())
+def outer():
+    seen = {}
+    def hit(k): seen[k] = seen.get(k, 0) + 1
+    r = [seen, "s"]
+    hit("a"); hit("a")
+    return r
+print(outer())
+def rows():
+    row = []; out = ["x"]
+    for i in range(4):
+        row.append(i)
+        if len(row) == 2:
+            out = out + [row, i]
+            row = []
+    return out
+print(rows())
+def outer1():
+    seen = {}
+    r = [seen, "s"]
+    seen["a"] = 2
+    return r
+print(outer1())
+def outer2():
+    seen = {}
+    def hit(k): seen[k] = 1
+    r = [seen, "s"]
+    hit("a")
+    return r
+print(outer2())
+def outer3():
+    seen = {}
+    def hit(k): seen[k] = 1
+    r = {"x": seen, "y": "s"}
+    hit("a")
+    return r
+print(outer3())
+def outer4():
+    seen = {}
+    r = {"x": seen, "y": "s"}
+    for i in range(3): seen[i] = i * 2
+    return r
+print(outer4())
+def outer5():
+    seen = {}
+    r = {"x": seen, "y": "s"}
+    if len(r) > 5: seen.clear()
+    return r
+print(outer5())
+def group(ws):
+    out = {}
+    info = {"groups": out, "n": 0}
+    for w in ws:
+        out.setdefault(w[0], []).append(w)
+        info["n"] += 1
+    return info
+print(group(["ab", "ac", "bd"]))
+tree = {}
+db = {"tree": tree, "name": "t"}
+def add(k, v):
+    global tree
+    tree[k] = v
+add("a", 1); add("b", 2)
+print(db, tree["a"] + 1)
+def f():
+    seen = {1: 2}; s = {1, 2}; t = [(1, 2)]; u = {"a": {1: 1}}
+    r = {"x": seen, "y": "s", "s": s, "t": t, "u": u}
+    seen[3] = 4; s.add(5); t.append((3, 4)); u["b"] = {}; u["a"][2] = 3
+    return r
+print(f())
+def g():
+    m = [[0, 0], [0, 0]]
+    r = {"m": m, "n": "x"}
+    m[0][1] = 5
+    m.append([1, 1])
+    return r
+print(g())

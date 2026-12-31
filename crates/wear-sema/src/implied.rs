@@ -3,7 +3,8 @@
 //! methods unless a program uses them; those with a name that starts with `GET` read a field.
 //!
 //! A class without `__eq__` whose subclasses have one gets `return self is other`, so that the
-//! operator looks at the class the object really has; `__hash__` works the same way.
+//! operator looks at the class the object really has; `__hash__` works the same way. When a subclass
+//! has a `__bool__` or `__len__`, the objects of the class itself count as true.
 
 use crate::decls::*;
 use crate::modules::{Loaded, ModId};
@@ -14,6 +15,14 @@ use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
 pub const GET: &str = "get ";
+
+/// Special methods that an operator, a loop or `with` calls. The others have a meaning for every object.
+const OPERATORS: &[&str] = &[
+    "__len__", "__iter__", "__next__", "__contains__", "__getitem__", "__setitem__", "__delitem__", "__call__", "__enter__", "__exit__",
+    "__lt__", "__le__", "__gt__", "__ge__", "__add__", "__sub__", "__mul__", "__div__", "__floordiv__", "__mod__", "__pow__", "__matmul__",
+    "__and__", "__or__", "__xor__", "__lshift__", "__rshift__", "__neg__", "__pos__", "__invert__", "__abs__", "__radd__", "__rsub__", "__rmul__",
+    "__rdiv__", "__iadd__", "__isub__", "__imul__", "__idiv__", "__iand__", "__ior__", "__ixor__", "__int__", "__float__", "__index__",
+];
 
 /// What a class has under some name.
 #[derive(Clone, Copy)]
@@ -31,6 +40,7 @@ pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
         if d.types[i as usize].link.is_none() {
             implied(d, l, DeclId(i), &mut done, &mut out);
             equality(d, l, DeclId(i), &mut out);
+            truth(d, l, DeclId(i), &mut out);
         }
     }
     out
@@ -68,6 +78,37 @@ fn equality(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) 
     }
 }
 
+fn truth(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) {
+    let t = d.ty(c);
+    let plain = |t: &TypeDecl| t.generics.is_empty() && t.kind == TypeKind::Class;
+    let has = |c: DeclId, n: &str| d.find_method(c, n).is_some();
+    if t.base.is_some() || !plain(t) || l.mods[t.module.0 as usize].is_std || has(c, "__bool__") || has(c, "__len__") {
+        return;
+    }
+    let answers = |t: &TypeDecl| t.methods.contains_key("__bool__") || t.methods.contains_key("__len__");
+    if d.subclass_with(c, answers).is_none() || d.subclass_with(c, |t| answers(t) && !plain(t)).is_some() {
+        return;
+    }
+    let mut add = |c: DeclId, value: ExprKind| {
+        let span = d.ty(c).span;
+        let mut def = getter("", span, StmtKind::Return(Some(expr(value, span))));
+        def.name = Ident { name: "__bool__".into(), span };
+        def.ret = Some(TypeExpr { kind: TypeExprKind::Name { path: vec![Ident { name: "bool".into(), span }], args: vec![] }, span });
+        out.push((c, def));
+    };
+    add(c, ExprKind::Bool(true));
+    let mut todo = t.children.clone();
+    while let Some(k) = todo.pop() {
+        let t = d.ty(k);
+        if t.methods.contains_key("__len__") && !has(k, "__bool__") {
+            let name = |n: &str| expr(ExprKind::Name(n.into()), t.span);
+            let len = ExprKind::Call { callee: name("len").into(), args: vec![Arg { name: None, value: name("self") }] };
+            add(k, ExprKind::Compare(expr(len, t.span).into(), vec![(CmpOp::Ne, expr(ExprKind::Int(0), t.span))]));
+        }
+        todo.extend(&t.children);
+    }
+}
+
 /// Members of `c` itself and those that all its subclasses have.
 fn implied<'a>(
     d: &Decls<'a>,
@@ -92,7 +133,7 @@ fn implied<'a>(
         }
         for (n, fs) in &t.methods {
             let f = d.func(fs[0]);
-            if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && !n.starts_with("__") && !f.marks.setter {
+            if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && (!n.starts_with("__") || OPERATORS.contains(&&**n)) && !f.marks.setter {
                 let member = if f.marks.getter { Member::Getter } else { Member::Method };
                 own.insert(n.clone(), member(f.module, f.def));
             }
