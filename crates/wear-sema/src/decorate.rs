@@ -834,6 +834,16 @@ pub fn replaced_stdout(b: &mut Block) -> bool {
     any
 }
 
+/// What the `return` statements of a function give.
+fn results<'b>(b: &'b Block, out: &mut Vec<Option<&'b Expr>>) {
+    for s in b {
+        if let StmtKind::Return(e) = &s.kind {
+            out.push(e.as_ref());
+        }
+        scan::child_blocks(s).into_iter().for_each(|b| results(b, out));
+    }
+}
+
 // ------------------------------------------------------- finding decorators
 
 impl Pass<'_> {
@@ -877,7 +887,7 @@ impl Pass<'_> {
                     if self.python_base(&c) == Some("NamedTuple") {
                         named_tuple(&mut c);
                     }
-                    self.class_decorators(&mut c);
+                    let after = self.class_decorators(&mut c);
                     self.cached_properties(&mut c);
                     let generics = c.generics.iter().map(|g| named_type(&g.name, g.span)).collect();
                     let ty = TypeExprKind::Name { path: vec![c.name.clone()], args: generics };
@@ -887,6 +897,7 @@ impl Pass<'_> {
                     self.methods(&mut c.methods, &info, &mut more);
                     b.push(stmt(StmtKind::Class(Rc::new(c)), span));
                     b.append(&mut more);
+                    b.extend(after);
                 }
                 StmtKind::Enum(e) => {
                     let mut one = vec![stmt(StmtKind::Enum(e), span)];
@@ -1938,7 +1949,9 @@ impl Pass<'_> {
         (known && args.is_empty() && !is_struct).then_some(&**last)
     }
 
-    fn class_decorators(&mut self, c: &mut ClassDef) {
+    /// The result: calls of functions of the program that get the class and give it back, such as `register(Dog)`.
+    fn class_decorators(&mut self, c: &mut ClassDef) -> Block {
+        let mut calls = vec![];
         let fields = self.inherited_all(c);
         if let (false, Some(root)) = (fields.is_empty(), self.root(self.data_base(c))) {
             self.data.insert(c.name.name.clone(), fields);
@@ -1951,7 +1964,14 @@ impl Pass<'_> {
                     self.unknown(&d, &Place::Module);
                     continue;
                 }
-                _ => "".into(),
+                t => {
+                    if self.gives_back(&t, &d) {
+                        // The lowest one is called first.
+                        calls.insert(0, stmt(StmtKind::Expr(call(d.expr.clone(), vec![name(&c.name.name, d.span)], d.span)), d.span));
+                        continue;
+                    }
+                    "".into()
+                }
             };
             match &*known {
                 "dataclass" => self.data_class(c, &d),
@@ -1961,10 +1981,43 @@ impl Pass<'_> {
                     d.span,
                     format!("`@{}` cannot be used for a class", d.path()),
                     format!("`@{}` tidak bisa dipakai untuk kelas", d.path()),
-                    ("only `@dataclass` and `@total_ordering` belong in front of a class", "hanya `@dataclass` dan `@total_ordering` yang bisa berada di depan kelas"),
+                    (
+                        "in front of a class belong `@dataclass`, `@total_ordering` and functions of the program that return the class itself",
+                        "di depan kelas bisa ada `@dataclass`, `@total_ordering`, dan fungsi program yang mengembalikan kelas itu sendiri",
+                    ),
                 ),
             }
         }
+        calls
+    }
+
+    /// `@register` or `@registry.add("dog")` in front of a class: the function returns the class that it gets.
+    fn gives_back(&self, target: &Target, d: &Decorator) -> bool {
+        let path = d.path();
+        let method = path.rsplit_once('.').map(|(_, n)| n);
+        let (f, skip) = match (target, method) {
+            (Target::Func(f, ..), _) => (f.clone(), 0),
+            (Target::Value(false), Some(n)) => {
+                let mut found = self.classes.values().flat_map(|c| c.methods.iter().filter(|m| &*m.name.name == n));
+                let (Some(m), None) = (found.next(), found.next()) else { return false };
+                let of_class = m.decorators.iter().any(|d| matches!(&*d.path(), "static" | "staticmethod" | "statis"));
+                (m.clone(), usize::from(!of_class))
+            }
+            _ => return false,
+        };
+        let mut skip = skip;
+        let mut inner = f;
+        if matches!(d.expr.kind, ExprKind::Call { .. }) {
+            let mut out = vec![];
+            results(&inner.body, &mut out);
+            let [Some(Expr { kind: ExprKind::Name(n), .. })] = out[..] else { return false };
+            let Some(f) = functions_of(&inner.body).get(n).cloned() else { return false };
+            (inner, skip) = (f, 0);
+        }
+        let Some(p) = inner.params.get(skip) else { return false };
+        let mut out = vec![];
+        results(&inner.body, &mut out);
+        !out.is_empty() && out.iter().all(|e| matches!(e, Some(Expr { kind: ExprKind::Name(n), .. }) if *n == p.name.name))
     }
 
     /// The fields of all base classes, in the order of Python: those of the last one first.

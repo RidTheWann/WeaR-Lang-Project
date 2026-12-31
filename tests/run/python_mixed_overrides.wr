@@ -1,0 +1,39 @@
+class Field:
+    def __init__(self, name):
+        self.name = name
+
+    def parse(self, text):
+        return text
+
+    def show(self, value):
+        return f"{self.name}={value!r}"
+
+
+class IntField(Field):
+    def parse(self, text):
+        return int(text)
+
+
+class FloatField(Field):
+    def parse(self, text):
+        return float(text)
+
+
+class ListField(Field):
+    def parse(self, text):
+        return [p.strip() for p in text.split(";")]
+
+
+class BoolField(Field):
+    def parse(self, text):
+        return text == "yes"
+
+
+fields = [Field("name"), IntField("age"), FloatField("h"), ListField("tags"), BoolField("ok")]
+line = "Ana,31,1.7,a; b,yes"
+record = {}
+for f, raw in zip(fields, line.split(",")):
+    record[f.name] = f.parse(raw)
+    print(f.show(record[f.name]))
+print(record)
+print(record["age"] + 1, record["h"] * 2, record["tags"][1])

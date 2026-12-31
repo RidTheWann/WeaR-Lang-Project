@@ -1,0 +1,5 @@
+double 20 true
+half 5.0 true
+text <10> true
+error: 'no plugin nope'
+['double', 'half', 'text']

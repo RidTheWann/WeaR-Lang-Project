@@ -1,0 +1,29 @@
+from abc import ABC, abstractmethod
+from typing import Protocol, Generic, TypeVar
+T = TypeVar("T")
+class A(ABC):
+    @abstractmethod
+    def f(self): ...
+class B: pass
+class C(A, B):
+    def f(self): return 1
+class D(C): pass
+class P(Protocol):
+    def g(self) -> int: ...
+class E(P):
+    def g(self) -> int: return 1
+class Box(Generic[T]):
+    def __init__(self, x: T): self.x = x
+class NBox(Box[int], A):
+    def f(self): return self.x
+class AppError(ValueError): pass
+class Other(B, ABC): pass
+print([c.__name__ for c in D.__mro__])
+print([c.__name__ for c in E.mro()], [c.__name__ for c in NBox.__mro__])
+print(" -> ".join(k.__name__ for k in AppError.mro()))
+print(D.__mro__)
+print(NBox.mro())
+print(D.__bases__, C.__bases__, B.__bases__, Other.__bases__, E.__bases__)
+for c in Other.__mro__:
+    print(c)
+print(len(D.__mro__), D.__mro__[1].__name__, NBox(3).f())

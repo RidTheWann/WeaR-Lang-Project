@@ -1,0 +1,40 @@
+import json
+
+tasks = []
+
+
+def add(title, priority=1, tags=None):
+    task = {"id": len(tasks) + 1, "title": title, "priority": priority, "done": False, "tags": tags or []}
+    tasks.append(task)
+    return task
+
+
+def find(**criteria):
+    return [t for t in tasks if all(t[k] == v for k, v in criteria.items())]
+
+
+def show(t):
+    mark = "x" if t["done"] else " "
+    tags = " ".join("#" + g for g in t["tags"])
+    print(f"[{mark}] {t['id']}. {t['title']} (p{t['priority']}) {tags}".rstrip())
+
+
+add("write tests", 2, ["dev"])
+add("buy milk")
+add("ship", priority=3, tags=["dev", "ops"])
+tasks[1]["done"] = True
+for t in sorted(tasks, key=lambda t: (t["done"], -t["priority"])):
+    show(t)
+print([t["id"] for t in find(done=False)])
+print([t["title"] for t in find(priority=1, done=True)])
+text = json.dumps(tasks, indent=2)
+back = json.loads(text)
+print(back == tasks, len(text) > 100)
+print(sum(1 for t in back if "dev" in t["tags"]))
+counts = {}
+for t in back:
+    for g in t["tags"]:
+        counts[g] = counts.get(g, 0) + 1
+print(counts)
+del tasks[0]
+print([t["title"] for t in tasks])

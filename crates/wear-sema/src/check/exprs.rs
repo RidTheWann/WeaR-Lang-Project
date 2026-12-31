@@ -87,6 +87,11 @@ fn is_container(x: &Expr) -> bool {
     matches!(x.kind, ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::Tuple(_))
 }
 
+/// An element that takes another form where values of any kind are expected: `1.5 if half else 2`.
+fn is_mixture(x: &Expr) -> bool {
+    is_container(x) || matches!(x.kind, ExprKind::Cond { .. } | ExprKind::And(..) | ExprKind::Or(..))
+}
+
 /// The text of an index that has the same value as long as its variables have.
 fn index_text(e: &TExpr, out: &mut Item) -> bool {
     use std::fmt::Write;
@@ -406,7 +411,7 @@ impl<'a> Checker<'a> {
     /// An element after others of the type `common`. Where a literal may mix types, a list or dict inside that
     /// does not fit gets a type of its own: `{"sizes": [1, 2], "names": ["x"]}`.
     fn next_part(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
-        let is_literal = is_container(x);
+        let is_literal = is_mixture(x);
         if let (Some(TyK::Func(ps, r)), false) = (common.map(|c| self.t.get(c)), fixed) {
             // `{"add": add, "div": div}`: functions with the same parameters may give other results.
             if self.is_data(r) && self.t.open_var(r).is_none() {
@@ -1121,6 +1126,10 @@ impl<'a> Checker<'a> {
             let ty = self.open_type(d, want, e.span);
             return self.variant_value(e, ty, v, want);
         }
+        if matches!(&*name.name, "__mro__" | "__bases__") && self.d.ty(d).kind == TypeKind::Class {
+            let line = self.class_line(d, &*name.name == "__bases__", e.span);
+            return self.prelude_call("tuple", vec![line], e.span);
+        }
         if &*name.name == "__members__" {
             let ty = self.open_type(d, None, e.span);
             if let Ok(x) = self.enum_lookup(ty, "__members__", vec![], e.span) {
@@ -1591,7 +1600,7 @@ impl<'a> Checker<'a> {
             items.push(v);
         }
         let mut t = common.unwrap_or(ERROR);
-        if known.is_none() && self.is_json(t) && xs.iter().any(is_container) {
+        if known.is_none() && self.is_json(t) && xs.iter().any(is_mixture) {
             // `[[1, 2.5], "a"]`: everything inside keeps its own type.
             self.go_back(&before);
             return self.elements(xs, Some(t), span);
@@ -1599,8 +1608,8 @@ impl<'a> Checker<'a> {
         if self.t.get(t) == TyK::NoneT {
             let v = self.open(span, 0);
             t = self.t.optional(v);
-        } else if known.is_none() && self.is_class(t) {
-            // Objects of other classes may be added later.
+        } else if known.is_none() && (self.is_class(t) || self.may_mix(t)) {
+            // Objects of other classes, or values of another type, may be added later.
             let v = self.open(span, 0);
             if self.t.open_var(v).is_none() || self.t.unify(v, t) {
                 t = v;
@@ -1683,7 +1692,7 @@ impl<'a> Checker<'a> {
             items.push((k, v));
         }
         if let (Some(k), Some(v), false) = (kt, vt, fixed_v) {
-            if self.is_json(v) && kvs.iter().any(|e| is_container(&e.1)) {
+            if self.is_json(v) && kvs.iter().any(|e| is_mixture(&e.1)) {
                 self.go_back(&before);
                 let ty = self.t.dict(k, v);
                 return self.dict_literal(kvs, Some(ty), span);
@@ -1699,7 +1708,7 @@ impl<'a> Checker<'a> {
             }
         };
         let (kt, mut vt) = (fix(kt, 0), fix(vt, 1));
-        if !fixed_v && self.is_class(vt) {
+        if !fixed_v && (self.is_class(vt) || self.may_mix(vt)) {
             let v = self.open(span, 1);
             if self.t.open_var(v).is_none() || self.t.unify(v, vt) {
                 vt = v;
@@ -2584,6 +2593,12 @@ impl<'a> Checker<'a> {
     /// `a and b` / `a or b` as a value.
     fn and_or(&mut self, e: &'a Expr, a: &'a Expr, b: &'a Expr, is_and: bool, want: Option<Ty>) -> TExpr {
         let span = e.span;
+        if let (false, ExprKind::And(_, x)) = (is_and, &a.kind) {
+            // `n > 3 and "big" or "small"` is `"big" if n > 3 and "big" else "small"`.
+            if matches!(x.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Name(_)) {
+                return self.cond_expr(a, x, b, want, None, span);
+            }
+        }
         let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
         // Two operands of the same type that is not bool give one of the operands.
         let start = self.cxr().flow.clone();
@@ -2604,7 +2619,7 @@ impl<'a> Checker<'a> {
                 return if is_and { x } else { self.expr(b, want) };
             }
         }
-        if first.known.is_some() || is_bool(self, a) || is_bool(self, b) {
+        if first.known.is_some() || !as_text && (is_bool(self, a) || is_bool(self, b)) {
             self.cx().flow = start;
             self.cx().diags.truncate(errors);
             let c = self.cond(e);
@@ -2615,7 +2630,9 @@ impl<'a> Checker<'a> {
         self.cx().diags.truncate(errors);
         let x = self.expr(a, want);
         let tx = self.concrete(x.ty);
-        if matches!(self.t.get(tx), TyK::Bool | TyK::Error | TyK::NoneT) {
+        // `print(n > 3 and "big")` shows what Python shows.
+        let shown = as_text && self.t.get(tx) == TyK::Bool;
+        if matches!(self.t.get(tx), TyK::Bool | TyK::Error | TyK::NoneT) && !shown {
             let unknown = matches!(self.t.get(tx), TyK::Error);
             self.cx().flow = start;
             self.cx().diags.truncate(errors);
@@ -2640,7 +2657,7 @@ impl<'a> Checker<'a> {
             // Reported already, or not known in this round: a bool would fix the wrong type.
             return TExpr::error(span);
         }
-        if matches!(self.t.get(ty), TyK::Bool) {
+        if matches!(self.t.get(ty), TyK::Bool) && (!as_text || shown) {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         }
@@ -2653,14 +2670,14 @@ impl<'a> Checker<'a> {
             (false, TyK::Optional(t)) if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Unit) => Some(t),
             _ => None,
         };
-        if let Some((t, common)) = inner.and_then(|t| Some((t, self.join_types(t, y.ty)?))) {
+        if let Some((t, common)) = inner.and_then(|t| Some((t, self.join_operands(t, y.ty, want, as_text, span)?))) {
             let y = self.coerce(y, common, &Why::Value);
             let (st, r) = self.temp("v", x);
             let v = self.coerce(unwrap(r.clone(), t, false), common, &Why::Value);
             let test = self.truthy(r);
             return block(vec![st], TExpr::new(TK::Cond(test.boxed(), v.boxed(), y.boxed()), common, span));
         }
-        let common = self.join_types(x.ty, y.ty);
+        let common = self.join_operands(x.ty, y.ty, want, as_text, span);
         if as_text && common.is_none() {
             // `print(count or "none")`
             let (st, r) = self.temp("v", x);
@@ -2670,6 +2687,15 @@ impl<'a> Checker<'a> {
             return block(vec![st], TExpr::new(TK::Cond(test.boxed(), then.boxed(), other.boxed()), STR, span));
         }
         let Some(common) = common else {
+            let known = [x.ty, y.ty].iter().all(|t| !matches!(self.t.get(*t), TyK::Unit | TyK::Never) && !self.t.has_vars(*t));
+            if known && want.is_none_or(|w| self.t.get(w) != TyK::Bool) && !self.cxr().env.is_std {
+                let (word, a, b) = (if is_and { "and" } else { "or" }, self.show(x.ty), self.show(y.ty));
+                self.diag(Diag::warning(
+                    span,
+                    format!("this `{word}` gives only true or false, not one of the values: `{a}` and `{b}` do not go together"),
+                    format!("`{word}` ini hanya menghasilkan true atau false, bukan salah satu nilainya: `{a}` dan `{b}` tidak cocok"),
+                ));
+            }
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         };
@@ -2679,6 +2705,25 @@ impl<'a> Checker<'a> {
         let test = self.truthy(r.clone());
         let (then, other) = if is_and { (y, r) } else { (r, y) };
         block(vec![st], TExpr::new(TK::Cond(test.boxed(), then.boxed(), other.boxed()), common, span))
+    }
+
+    /// The type of `a or b`. `as_text`: only the text of the result counts, so nothing has to go together.
+    fn join_operands(&mut self, a: Ty, b: Ty, want: Option<Ty>, as_text: bool, span: Span) -> Option<Ty> {
+        if let Some(w) = want.filter(|w| self.is_json(*w) && self.is_data(a) && self.is_data(b)) {
+            return Some(w);
+        }
+        // A declared type stays strict.
+        let open = want.is_none_or(|w| self.t.has_vars(w) || self.is_inferred(w));
+        if let Some(t) = self.join_types(a, b) {
+            return Some(t);
+        }
+        if as_text || !open || self.cxr().env.is_std {
+            return None;
+        }
+        let found = self.mixed(a, b, span);
+        // Without a `Json` this is a bool, which is no error, but not what Python gives.
+        self.mix_anyway |= found.is_none() && self.is_data(a) && self.is_data(b);
+        found
     }
 
     /// `result`: name of the function whose result this is, while its return type is unknown.
@@ -2739,6 +2784,7 @@ impl<'a> Checker<'a> {
         }
         let known = want.filter(|w| !self.t.has_vars(*w) && self.t.get(*w) != TyK::Unit);
         let common = match known {
+            Some(w) if self.is_json(w) => Some(w),
             // The place that expects it may still become wider.
             Some(w) if [x.ty, y.ty].iter().any(|t| self.t.shallow(*t) != self.t.shallow(w)) && self.is_inferred(w) => {
                 Some(self.join_types(x.ty, y.ty).unwrap_or(w))

@@ -1,0 +1,66 @@
+import operator
+
+OPS = {
+    "+": (1, operator.add),
+    "-": (1, operator.sub),
+    "*": (2, operator.mul),
+    "/": (2, operator.truediv),
+    "^": (3, operator.pow),
+}
+
+
+def tokenize(s):
+    out = []
+    i = 0
+    while i < len(s):
+        c = s[i]
+        if c.isspace():
+            i += 1
+        elif c.isdigit() or c == ".":
+            j = i
+            while j < len(s) and (s[j].isdigit() or s[j] == "."):
+                j += 1
+            num = s[i:j]
+            out.append(float(num) if "." in num else int(num))
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return out
+
+
+def to_rpn(tokens):
+    out, stack = [], []
+    for t in tokens:
+        if isinstance(t, (int, float)):
+            out.append(t)
+        elif t == "(":
+            stack.append(t)
+        elif t == ")":
+            while stack[-1] != "(":
+                out.append(stack.pop())
+            stack.pop()
+        else:
+            while stack and stack[-1] != "(" and OPS[stack[-1]][0] >= OPS[t][0]:
+                out.append(stack.pop())
+            stack.append(t)
+    while stack:
+        out.append(stack.pop())
+    return out
+
+
+def evaluate(rpn):
+    st = []
+    for t in rpn:
+        if isinstance(t, str):
+            b = st.pop()
+            a = st.pop()
+            st.append(OPS[t][1](a, b))
+        else:
+            st.append(t)
+    return st[0]
+
+
+for e in ["1 + 2 * 3", "(1 + 2) * 3", "10 / 4 - 1", "2 ^ 3 + 1.5"]:
+    toks = tokenize(e)
+    print(e, "=>", toks, "=>", to_rpn(toks), "=", evaluate(to_rpn(toks)))

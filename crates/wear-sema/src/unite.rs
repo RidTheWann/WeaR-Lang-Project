@@ -176,6 +176,7 @@ fn hidden(name: &Name, compared: bool, span: Span) -> Stmt {
         is_struct: false,
         base: None,
         more: vec![],
+        unsaid: vec![],
         options: vec![],
         protocol: false,
         fields: vec![],

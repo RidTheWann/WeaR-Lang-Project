@@ -1,0 +1,14 @@
+# A function in front of a class has to return the class itself.
+def renamed(cls):
+    return 5
+
+def tagged(name):
+    def deco(cls):
+        return name
+    return deco
+
+@renamed   # error: `@renamed` cannot be used for a class
+class A: pass
+
+@tagged("x")   # error: `@tagged` cannot be used for a class
+class B: pass
