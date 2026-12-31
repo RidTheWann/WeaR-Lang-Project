@@ -1796,6 +1796,12 @@ impl<'a> Checker<'a> {
             }
             return self.construct_variant(ty, v, args, span);
         }
+        // `Base.__init__(self, x)` is `super().__init__(x)`.
+        let on_self = matches!(args.first(), Some(CallArg { name: None, value: Av::E(e) }) if matches!(&e.kind, ExprKind::Name(n) if &**n == "self"));
+        let above = if on_self { self.class_above().and_then(|b| self.in_line(b, d)) } else { None };
+        if let (Some(base), "__init__", None) = (above, &*name.name, self.d.find_method(d, &name.name)) {
+            return self.call_above(Some(base), name, args.split_off(1), want, span);
+        }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {
             let f = self.pick_for(fs, &args);
             let decl = self.d.func(f);
@@ -1809,9 +1815,6 @@ impl<'a> Checker<'a> {
                 }
                 return self.call_fn(f, Some(owner), None, &[], args, want, span);
             }
-            // `Base.__init__(self, x)` is `super().__init__(x)`.
-            let on_self = matches!(args.first(), Some(CallArg { name: None, value: Av::E(e) }) if matches!(&e.kind, ExprKind::Name(n) if &**n == "self"));
-            let above = if on_self { self.class_above().and_then(|b| self.in_line(b, d)) } else { None };
             let is_link = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::Nom(c, _) if *c != d);
             if let Some(base) = above.filter(|b| &*name.name == "__init__" || is_link(self, *b)) {
                 return self.call_above(Some(base), name, args.split_off(1), want, span);
@@ -2039,12 +2042,16 @@ impl<'a> Checker<'a> {
             None if args.is_empty() && self.d_of(base).is_some_and(|d| !self.d.is_method(d, "__is_data")) => nothing(span),
             None => {
                 // The constructor the base class gets by itself: one parameter per field.
-                let Some((mut ss, values)) = self.field_args(base, args, span) else { return TExpr::error(span) };
-                for (i, v) in values.into_iter().enumerate() {
-                    let place = TExpr::new(TK::Field(me.clone().boxed(), i as u32), v.ty, span);
+                // In the line of `class D(A, B)` the fields of `B` stand above `A`, which knows nothing of them.
+                let own = self.real_type(base);
+                let all: Vec<Name> = self.fields(base).into_iter().map(|f| f.0).collect();
+                let at: Vec<u32> = self.fields(own).iter().filter_map(|f| all.iter().position(|n| *n == f.0)).map(|i| i as u32).collect();
+                let Some((mut ss, values)) = self.field_args(own, args, span) else { return TExpr::error(span) };
+                for (i, v) in at.iter().zip(values) {
+                    let place = TExpr::new(TK::Field(me.clone().boxed(), *i), v.ty, span);
                     ss.push(TStmt { kind: TS::Assign(place, v), span });
                 }
-                self.flow().fields.extend(0..count);
+                self.flow().fields.extend(at);
                 TExpr::new(TK::Block(ss, nothing(span).boxed()), UNIT, span)
             }
         }
