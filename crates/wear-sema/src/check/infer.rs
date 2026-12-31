@@ -205,6 +205,14 @@ impl<'a> Checker<'a> {
             let t = self.lower_te(&args[0], m, generics, depth);
             return self.class_value(t, te.span);
         }
+        if &**name == crate::typing::MIXED {
+            if let Some(json) = self.d.json[m.0 as usize] {
+                return self.t.mk(TyK::Nom(json, Rc::from([])));
+            }
+            self.wants_mix.insert(m);
+            self.err(te.span, "union types do not exist", "tipe gabungan tidak ada");
+            return ERROR;
+        }
         let entry = self.d.lookup_path(m, path);
         let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
         if path.len() == 1 && !own {
@@ -792,6 +800,12 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
+        if let Some(v) = self.json_variant(e.ty, to) {
+            return Ok(TExpr::new(TK::EnumLit(v, vec![e]), to, span));
+        }
+        if self.is_json(to) && self.is_no_data(e.ty) {
+            return Err(e);
+        }
         // In the library `__from_tuple__` tells a tuple from a list.
         let of_tuple = match (self.t.get(e.ty), self.t.get(to)) {
             (TyK::Tuple(_), TyK::Nom(d, _)) => self.d.ty(d).methods.get("__from_tuple__").and_then(|m| m.first().copied()),
@@ -941,6 +955,9 @@ impl<'a> Checker<'a> {
                     }
                     self.t.rollback(mark);
                 }
+                if self.is_json(*q) {
+                    self.concrete(*r);
+                }
                 let fits = ps.len() == qs.len()
                     && (*q == UNIT || self.stands_for(*r, *q))
                     && qs.iter().zip(ps.iter()).all(|(q, p)| self.stands_for(*q, *p));
@@ -969,6 +986,7 @@ impl<'a> Checker<'a> {
             (_, TyK::Optional(b)) => self.stands_for(a, b),
             (TyK::Int(a), TyK::Int(b)) => Self::int_fits(a, b),
             (TyK::Int(_), TyK::Float(_)) => true,
+            _ if self.is_json(b) => self.is_data(a),
             _ => self.is_class(a) && self.is_class(b) && self.upcast_path(a, b).is_some(),
         }
     }
@@ -1104,6 +1122,15 @@ impl<'a> Checker<'a> {
                 None
             }
             (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_class(*r) && self.is_class(*q) => {
+                let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);
+                if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
+                    return None;
+                }
+                let r = self.join_types(r, q)?;
+                Some(self.t.func(x.to_vec(), r))
+            }
+            // One gives an int and the other a float or a str: closures around them convert the results.
+            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_data(*r) && self.is_data(*q) => {
                 let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);
                 if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
                     return None;

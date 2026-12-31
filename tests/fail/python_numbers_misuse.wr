@@ -1,7 +1,7 @@
 from collections import Counter
 from decimal import Decimal
 from fractions import Fraction
-print(dict(a="x", b=1))                   # error: entries must have one type: `str` and `int` do not go together
+print(dict(a="x", b=Decimal(1)))          # error: elements must have one type: expected `Decimal`, found `str`
 print(Counter(a="x"))                     # error: must be `int`, not `str`
 half = Fraction(1, 2)
 one = Decimal(1)

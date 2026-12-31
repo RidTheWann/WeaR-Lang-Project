@@ -1,0 +1,26 @@
+int 4 str ABC
+24
+int 13
+ab!
+str AB
+2.5 none
+[1, 'a', 3, 'b']
+['z', 9]
+{'a': 1, 'b': 'two', 'c': [1, 2]}
+{'x': 1, 'y': none, 'z': 'q'} true
+Setting(name='w', value=3, note=none) Setting(name='h', value='big', note=none)
+[3, 'big']
+number text list from 1 and 2 more
+number text number text 
+1 a
+two
+5
+{'a': 1, 'b': 'x'}
+1 none 0
+1 A true
+2 B false
+3
+3
+2
++ 1
+(1, 'b')

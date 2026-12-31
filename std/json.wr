@@ -9,13 +9,17 @@ enum Json:
     Str(value: str)
     List(items: list[Json])
     Object(fields: dict[str, Json])
+    # Only from a tuple in the program: JSON text has none.
+    Tuple(items: list[Json])
 
     # Numbers, bool, str, none, lists, tuples, sets and dicts of these, and objects that have a method
     # `to_json(self) -> Json`. Called where another type is given for a Json.
     @static
     def __from__(value) -> Json: return to_json(value)
+    @static
+    def __from_tuple__(items: list[Json]) -> Json: return Json.Tuple(items)
 
-    # j["name"] and j[0]. A missing name raises KeyError, an index out of range or the wrong kind ValueError.
+    # j["name"] and j[0]. A missing name raises KeyError, an index out of range IndexError, the wrong kind TypeError.
     def __getitem__(self, key) -> Json:
         if key is str:
             match self:
@@ -23,40 +27,51 @@ enum Json:
                     if key in fields:
                         return fields[key]
                     raise KeyError(key)
-                case _:
-                    raise ValueError("JSON " + self.kind() + " has no field '" + key + "'")
+                case _: raise self._no_index("str")
         elif key is Json:
             match key:
                 case Str(name): return self[name]
                 case Int(i): return self[i]
-                case _: raise TypeError("a JSON " + key.kind() + " cannot be an index")
+                case _: raise self._no_index(key.__type_name())
         else:
             match self:
-                case List(items): return items[_index(key, len(items))]
-                case Str(text): return Json.Str(text[_index(key, len(text))])
-                case _: raise ValueError("JSON " + self.kind() + " is not a list")
+                case List(items): return items[_index(key, len(items), "list")]
+                case Tuple(items): return items[_index(key, len(items), "tuple")]
+                case Str(text): return Json.Str(text[_index(key, len(text), "string")])
+                case Object(_): raise KeyError(key)
+                case _: raise self._no_index("int")
 
     def __slice__(self, lo: int?, hi: int?, step: int?) -> Json:
         match self:
             case List(items): return Json.List(items.__slice__(lo, hi, step))
+            case Tuple(items): return Json.Tuple(items.__slice__(lo, hi, step))
             case Str(text): return Json.Str(text.__slice__(lo, hi, step))
-            case _: raise TypeError("a JSON " + self.kind() + " cannot be sliced")
+            case Object(_): raise TypeError("unhashable type: 'slice'")
+            case _: raise self._no_index("slice")
+
+    # What Python says about `j[key]` with a key of this type.
+    def _no_index(self, key: str) -> TypeError:
+        match self:
+            case List(_): return TypeError(f"list indices must be integers or slices, not {key}")
+            case Tuple(_): return TypeError(f"tuple indices must be integers or slices, not {key}")
+            case Str(_): return TypeError(f"string indices must be integers, not '{key}'")
+            case _: return TypeError(f"'{self.__type_name()}' object is not subscriptable")
 
     # j["name"] = value and j[0] = value
     def __setitem__(self, key, value: Json):
         if key is str:
-            self.as_dict()[key] = value
+            self._own_dict("item assignment")[key] = value
         elif key is Json:
             match key:
                 case Int(i): self[i] = value
                 case _: self[key.__as_str()] = value
         else:
-            items = self.as_list()
-            items[_index(key, len(items))] = value
+            items = self._own_list("item assignment")
+            items[_index(key, len(items), "list assignment")] = value
 
     def __delitem__(self, key):
         if key is str:
-            fields = self.as_dict()
+            fields = self._own_dict("item deletion")
             if key not in fields:
                 raise KeyError(key)
             del fields[key]
@@ -65,8 +80,22 @@ enum Json:
                 case Int(i): del self[i]
                 case _: del self[key.__as_str()]
         else:
-            items = self.as_list()
-            del items[_index(key, len(items))]
+            items = self._own_list("item deletion")
+            del items[_index(key, len(items), "list assignment")]
+
+    # The list inside, to change it.
+    def _own_list(self, what: str) -> list[Json]:
+        match self:
+            case List(items): return items
+            case Object(_): raise TypeError("the keys of a dict in a `Json` are texts")
+            case _: raise TypeError(f"'{self.__type_name()}' object does not support {what}")
+    def _own_dict(self, what: str) -> dict[str, Json]:
+        match self:
+            case Object(fields): return fields
+            case List(_): raise self._no_index("str")
+            case _: raise TypeError(f"'{self.__type_name()}' object does not support {what}")
+    # A method that values of this kind do not have.
+    def _lacks(self, name: str) -> AttributeError: return AttributeError(f"'{self.__type_name()}' object has no attribute '{name}'")
 
     # none when this is not an object or has no such field.
     def get(self, name: str) -> Json?:
@@ -84,22 +113,33 @@ enum Json:
                     case Str(name): return name in fields
                     case _: return false
             case List(items): return any(x == value for x in items)
+            case Tuple(items): return any(x == value for x in items)
             case Str(text): return value.__as_str() in text
-            case _: raise ValueError("JSON " + self.kind() + " is not a list or an object")
+            case _: raise TypeError(f"argument of type '{self.__type_name()}' is not iterable")
 
     # The elements of a list, the names of the fields of an object or the characters of a text.
     def __iter__(self) -> list[Json]:
         match self:
             case Object(fields): return [Json.Str(name) for name in fields]
             case Str(text): return [Json.Str(c) for c in text]
-            case _: return self.as_list()
-    def keys(self) -> list[str]: return list(self.as_dict().keys())
-    def values(self) -> list[Json]: return list(self.as_dict().values())
-    def items(self) -> list[(str, Json)]: return list(self.as_dict().items())
-    def append(self, value: Json): self.as_list().append(value)
+            case List(items): return items
+            case Tuple(items): return items
+            case _: raise TypeError(f"'{self.__type_name()}' object is not iterable")
+    def keys(self) -> list[str]: return list(self._fields("keys").keys())
+    def values(self) -> list[Json]: return list(self._fields("values").values())
+    def items(self) -> list[(str, Json)]: return list(self._fields("items").items())
+    def _fields(self, method: str) -> dict[str, Json]:
+        match self:
+            case Object(fields): return fields
+            case _: raise self._lacks(method)
+    def _items(self, method: str) -> list[Json]:
+        match self:
+            case List(items): return items
+            case _: raise self._lacks(method)
+    def append(self, value: Json): self._items("append").append(value)
 
     # Methods that values of more than one kind have; the others go to the text, list or dict inside.
-    def pop(self) -> Json: return self.as_list().pop()
+    def pop(self) -> Json: return self._items("pop").pop()
     def pop(self, key) -> Json:
         x = self[key]
         del self[key]
@@ -117,7 +157,7 @@ enum Json:
     def clear(self):
         match self:
             case Object(fields): fields.clear()
-            case _: self.as_list().clear()
+            case _: self._items("clear").clear()
     def copy(self) -> Json:
         match self:
             case Object(fields): return Json.Object(fields.copy())
@@ -125,13 +165,14 @@ enum Json:
     def floor(self) -> int: return self.__as_float().floor()
     def ceil(self) -> int: return self.__as_float().ceil()
 
-    # Elements of a list, fields of an object or characters of a string; 0 for everything else.
+    # Elements of a list, fields of an object or characters of a string.
     def __len__(self) -> int:
         match self:
             case List(items): return len(items)
+            case Tuple(items): return len(items)
             case Object(fields): return len(fields)
             case Str(v): return len(v)
-            case _: return 0
+            case _: raise TypeError(f"object of type '{self.__type_name()}' has no len()")
 
     # false for null, false, 0, "", [] and {}
     def __bool__(self) -> bool:
@@ -142,7 +183,7 @@ enum Json:
             case Float(v): return v != 0.0
             case _: return len(self) > 0
 
-    # null, bool, int, float, string, list or object
+    # null, bool, int, float, string, list, object or tuple
     def kind(self) -> str:
         match self:
             case Null: return "null"
@@ -152,6 +193,7 @@ enum Json:
             case Str(_): return "string"
             case List(_): return "list"
             case Object(_): return "object"
+            case Tuple(_): return "tuple"
 
     # type(j).__name__
     def __type_name(self) -> str:
@@ -199,6 +241,7 @@ enum Json:
     def as_list(self) -> list[Json]:
         match self:
             case List(v): return v
+            case Tuple(v): return v
             case _: raise self._not("a list")
     def as_dict(self) -> dict[str, Json]:
         match self:
@@ -237,7 +280,7 @@ enum Json:
             case Bool(v): return str(v)
             case _: raise self._needs("a str")
     def _needs(self, wanted: str) -> TypeError:
-        return TypeError(wanted + " is needed here, not the JSON value " + repr(self))
+        return TypeError(f"{wanted} is needed here, not {self!r}")
 
     # Operators work as on Python's values: ints stay ints, with a float the result is a float.
     def _whole(self) -> int?:
@@ -256,6 +299,7 @@ enum Json:
         match (self, o):
             case (Str(s), Str(t)): return Json.Str(s + t)
             case (List(s), List(t)): return Json.List(s + t)
+            case (Tuple(s), Tuple(t)): return Json.Tuple(s + t)
             case _: pass
         a, b = self._whole(), o._whole()
         if a is not none and b is not none:
@@ -280,11 +324,13 @@ enum Json:
             match self:
                 case Str(s): return Json.Str(s * b)
                 case List(s): return Json.List(s * b)
+                case Tuple(s): return Json.Tuple(s * b)
                 case _: pass
         if a is not none:
             match o:
                 case Str(s): return Json.Str(s * a)
                 case List(s): return Json.List(s * a)
+                case Tuple(s): return Json.Tuple(s * a)
                 case _: pass
         x, y = self._real(), o._real()
         if x is not none and y is not none:
@@ -326,9 +372,20 @@ enum Json:
     def __rfloordiv__(self, o: Json) -> Json: return o // self
     def __rmod__(self, o: Json) -> Json: return o % self
     def __rpow__(self, o: Json) -> Json: return o ** self
-    def __neg__(self) -> Json: return Json.Int(0) - self if self._whole() is not none else Json.Float(-self.__as_float())
-    def __abs__(self) -> Json: return -self if self.__as_float() < 0.0 else self
-    def __round__(self) -> int: return round(self.__as_float())
+    def __neg__(self) -> Json:
+        if self._real() is none:
+            raise TypeError(f"bad operand type for unary -: '{self.__type_name()}'")
+        return Json.Int(0) - self if self._whole() is not none else Json.Float(-self.__as_float())
+    def __abs__(self) -> Json:
+        x = self._real()
+        if x is none:
+            raise TypeError(f"bad operand type for abs(): '{self.__type_name()}'")
+        return -self if x < 0.0 else self + Json.Int(0)
+    def __round__(self) -> int:
+        match self:
+            case Int(v): return v
+            case _: return round(self._real() ?? self._no_round())
+    def _no_round(self) -> float: raise TypeError(f"type {self.__type_name()} doesn't define __round__ method")
     def __round__(self, digits: int) -> Json:
         match self:
             case Float(v): return Json.Float(round(v, digits))
@@ -341,6 +398,11 @@ enum Json:
             case Int(v): return hash(v)
             case Float(v): return hash(int(v)) if v.is_integer() and v.abs() < 1e15 else hash(v)
             case Str(v): return hash(v)
+            case Tuple(items):
+                var h = 11
+                for x in items:
+                    h = hash((h, x))
+                return h
             case _: panic("unhashable type: '" + ("dict" if self.kind() == "object" else "list") + "'")
 
     def __format__(self, spec: str) -> str:
@@ -357,14 +419,14 @@ enum Json:
             case Float(v): return int(v)
             case Bool(v): return int(v)
             case Str(v): return int(v)
-            case _: raise self._not("a number")
+            case _: raise TypeError(f"int() argument must be a string, a bytes-like object or a real number, not '{self.__type_name()}'")
     def __float__(self) -> float:
         match self:
             case Float(v): return v
             case Int(v): return float(v)
             case Bool(v): return float(v)
             case Str(v): return float(v)
-            case _: raise self._not("a number")
+            case _: raise TypeError(f"float() argument must be a string or a real number, not '{self.__type_name()}'")
 
     # 1, 1.0 and true are equal. Only two numbers or bools, two strings or two lists have an order.
     def __eq__(self, o: Json) -> bool:
@@ -377,14 +439,21 @@ enum Json:
             case (Float(a), Int(b)): return a == b
             case (Str(a), Str(b)): return a == b
             case (List(a), List(b)): return a == b
+            case (Tuple(a), Tuple(b)): return a == b
             case (Object(a), Object(b)): return a == b
             case _:
                 x, y = self._real(), o._real()
                 return x is not none and y is not none and x == y
-    def __lt__(self, o: Json) -> bool:
+    def __lt__(self, o: Json) -> bool: return self._before(o, "<")
+    def __le__(self, o: Json) -> bool: return self._before(o, "<=") or self == o
+    def __gt__(self, o: Json) -> bool: return o._before(self, ">")
+    def __ge__(self, o: Json) -> bool: return o._before(self, ">=") or self == o
+    # `self < o`, asked for with `sign`
+    def _before(self, o: Json, sign: str) -> bool:
         match (self, o):
             case (Str(a), Str(b)): return a < b
             case (List(a), List(b)): return a < b
+            case (Tuple(a), Tuple(b)): return a < b
             case _: pass
         a, b = self._whole(), o._whole()
         if a is not none and b is not none:
@@ -392,7 +461,10 @@ enum Json:
         x, y = self._real(), o._real()
         if x is not none and y is not none:
             return x < y
-        raise TypeError("'<' not supported between instances of '" + self.__type_name() + "' and '" + o.__type_name() + "'")
+        a_name, b_name = self.__type_name(), o.__type_name()
+        if sign[0] == ">":
+            a_name, b_name = b_name, a_name
+        raise TypeError(f"'{sign}' not supported between instances of '{a_name}' and '{b_name}'")
 
     # Shown like the plain data; `stringify` makes JSON text.
     def __str__(self) -> str:
@@ -408,14 +480,29 @@ enum Json:
             case Str(v): return repr(v)
             case List(v): return repr(v)
             case Object(v): return repr(v)
+            case Tuple(v): return "(" + ", ".join([repr(x) for x in v]) + (",)" if len(v) == 1 else ")")
 
 def _unsupported(sign: str, a: Json, b: Json) -> TypeError:
-    return TypeError("unsupported operand types for " + sign + ": JSON " + a.kind() + " and " + b.kind())
+    left, right = a.__type_name(), b.__type_name()
+    if left in ("str", "list", "tuple") and sign == "+":
+        return TypeError(f"can only concatenate {left} (not \"{right}\") to {left}")
+    for x, other in ((left, right), (right, left)):
+        if x in ("str", "list", "tuple") and sign == "*":
+            return TypeError(f"can't multiply sequence by non-int of type '{other}'")
+    shown = "** or pow()" if sign == "**" else sign
+    return TypeError(f"unsupported operand type(s) for {shown}: '{left}' and '{right}'")
 
-def _index(i: int, n: int) -> int:
+extend list[Json]:
+    def sum(self) -> Json:
+        var total = Json.Int(0)
+        for x in self:
+            total = total + x
+        return total
+
+def _index(i: int, n: int, what: str) -> int:
     at = i + n if i < 0 else i
     if at < 0 or at >= n:
-        raise ValueError(f"JSON list index out of range: index {i}, length {n}")
+        raise IndexError(f"{what} index out of range")
     return at
 
 # Nesting deeper than this is refused, so that hostile input cannot exhaust the stack.
@@ -764,10 +851,12 @@ def to_json(value) -> Json:
     elif value is list:
         return Json.List([to_json(x) for x in value])
     elif value is tuple:
-        return Json.List([to_json(x) for x in value])
+        return Json.Tuple([to_json(x) for x in value])
     elif __has_method(value, "__tuple__"):
         parts: Json = value.__tuple__()
-        return parts
+        match parts:
+            case List(items): return Json.Tuple(items)
+            case _: return parts
     elif __has_method(value, "__plain__"):
         return to_json(value.__plain__())
     elif __has_method(value, "__named__") or __is_object(value) and not __has_method(value, "__int__"):
@@ -806,6 +895,7 @@ def _emit(j: Json, style: _Style, level: int, parts: list[str]):
         case Int(v): parts.append(str(v))
         case Float(v): parts.append(str(v) if v - v == 0.0 else _not_finite(v) if style.nan else "null")
         case Str(v): parts.append(quote(v, style.ascii))
+        case Tuple(items): _emit(Json.List(items), style, level, parts)
         case List(items):
             if len(items) == 0:
                 parts.append("[]")

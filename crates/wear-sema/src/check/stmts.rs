@@ -196,7 +196,7 @@ impl<'a> Checker<'a> {
                     _ if scan::yields(&f.body) => {
                         let env = &self.cxr().env;
                         let (module, generics) = (env.module, env.generics.clone());
-                        self.generator_ret(f, module, &generics)
+                        self.generator_ret(f, module, &generics, (self.trace(), f.name.span, u32::MAX))
                     }
                     Some(te) => {
                         let env = &self.cxr().env;

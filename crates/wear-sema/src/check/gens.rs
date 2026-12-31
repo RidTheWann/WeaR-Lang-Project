@@ -57,8 +57,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Return type of a function with `yield`.
-    pub fn generator_ret(&mut self, def: &FuncDef, module: ModId, generics: &[(Name, Ty)]) -> Ty {
-        let Some(te) = &def.ret else { return self.open_iter(&def.body) };
+    pub fn generator_ret(&mut self, def: &FuncDef, module: ModId, generics: &[(Name, Ty)], site: late::Site) -> Ty {
+        let Some(te) = &def.ret else { return self.open_iter(&def.body, site) };
         let t = self.lower_ret_in(te, module, generics);
         if self.iter_elem(t).is_some() || self.t.has_error(t) {
             return t;
@@ -87,8 +87,8 @@ impl<'a> Checker<'a> {
     }
 
     /// `iter[?]` for a body whose `yield` statements will fix the element type.
-    pub fn open_iter(&mut self, body: &ast::Block) -> Ty {
-        let v = self.t.fresh();
+    pub fn open_iter(&mut self, body: &ast::Block, site: late::Site) -> Ty {
+        let v = self.open_at(site);
         let elem = if scan::yields_none(body) { self.t.optional(v) } else { v };
         self.iter_type(elem)
     }
@@ -178,6 +178,7 @@ impl<'a> Checker<'a> {
             }
             match self.try_coerce(x, elem) {
                 Ok(x) => x,
+                Err(x) if self.widen(x.ty, elem, &Why::Return(name.clone()), at) => return vec![],
                 Err(x) => {
                     let (a, b) = (self.show(elem), self.show(x.ty));
                     let mut d = Diag::error(

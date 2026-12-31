@@ -1,0 +1,59 @@
+{'name': 'Ann', 'age': 30, 'height': 1.72, 'tags': ['a', 'b'], 'active': true, 'boss': none}
+ANN 31 3.44
+31 Oslo none ?
+    name = Ann
+     age = 31
+  height = 1.72
+    tags = ['a', 'b']
+  active = true
+    boss = none
+    city = Oslo
+7 true ['active', 'age', 'boss', 'city', 'height', 'name', 'tags']
+active, no boss
+['a', 'b', 'c'] 3 a, b, c
+['Bob', 'Ann', 'Cid']
+Cid
+32.0
+71
+2 {'name': 'Ann', 'age': 30}
+Bob  |  25|3.57
+Ann  |  30|4.29
+Cid  |  41|5.86
+Bob is 25
+int 1
+str two
+float 3.5
+NoneType none
+bool true
+list [1, 2]
+dict {'k': 'v'}
+[1, 3.5]
+5
+25
+['name', 'age', 'height', 'tags', 'active', 'city']
+false true
+(false, 'negative') (true, 5)
+true 7
+{'name': 'demo', 'size': {'w': 10, 'h': 20.5}, 'tags': ['a', 'b'], 'opts': {'debug': true, 'level': 3, 'path': none}, 'pos': (1, 2)}
+20 4
+debug true bool
+level 3 int
+path none NoneType
+{'debug': true, 'level': 'high', 'path': none}
+3 1
+no path
+name     qty      price   
+pen      3        1.5     
+cup      10       4.25    
+47.0
+['hat', 1, none]
+[4, 3, 5]
+a 1
+b x
+c 2.5
+{'name': 'Z', 'age': 4}
+{'name': 'Z', 'age': 5, 'city': 'Rome'}
+{'name': 'Z', 'age': 5, 'city': 'Rome', 'zip': 123} 4
+{'age': 5, 'zip': 123}
+['Z', '5', 'Rome', '123']
+[('age', 5), ('city', 'Rome'), ('name', 'Z'), ('zip', 123)]

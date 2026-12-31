@@ -1,3 +1,7 @@
-xs = [1, "two"]   # error: elements must have one type
+# A declared type stays what it is, and what works on no list is an error.
+xs = [1, "two"]
+print(xs + 2)     # error: `+` does not work between `list[Json]` and `int`
+print(xs.name)    # error: `list[Json]` has no field or method `name`
 ys: list[int] = []
 ys.append("x")    # error: argument `x` of `append` must be `int`, not `str`
+zs: list[int] = [1, "a"]  # error: elements must have one type: expected `int`, found `str`

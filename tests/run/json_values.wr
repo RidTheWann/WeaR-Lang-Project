@@ -48,9 +48,9 @@ print(sorted(json.loads("[3,1,2]")), len(data), len(data["name"]), str(data["nam
 for bad in [lambda: data["zz"], lambda: data["name"]["x"], lambda: data["tags"][7], lambda: data["age"][0]]:
     try: print(bad())
     except KeyError as e: print("KeyError:", e)
-    except ValueError as e: print("ValueError:", e)
+    except (IndexError, TypeError) as e: print(type(e).__name__ + ":", e)
 try: print(int(data["name"]))
 except ParseError as e: print(e)
 try: print(float(data["tags"]))
-except ValueError as e: print(e)
+except TypeError as e: print(e)
 print(Json.Int(1) == 1.0, json.loads("[1, 2]") == [1, 2.0], data["name"] != "Budi", json.loads("2") < 10, int(json.loads("2.9")), float(json.loads("\"1.5\"")))

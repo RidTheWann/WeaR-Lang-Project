@@ -1,6 +1,7 @@
 //! Operators.
 
 use super::calls::{Av, CallArg};
+use super::spread::Piece;
 use super::exprs::*;
 use super::*;
 use wear_ir::{BinOp as Op2, Builtin, FloatKind, IntKind, UnOp};
@@ -298,6 +299,16 @@ impl<'a> Checker<'a> {
             let all = self.prelude_call("tuple", vec![a], span);
             return self.binary(op, all, b, span);
         }
+        if let (BinOp::BitOr, TyK::Dict(k, x), TyK::Dict(l, y)) = (op, &ka, &kb) {
+            // `{"a": 1} | {"b": "x"}`
+            if self.t.zonk(*k) == self.t.zonk(*l) && self.join_types(*x, *y).is_none() {
+                if let Some(t) = self.mixed(*x, *y, span) {
+                    let ty = self.t.dict(*k, t);
+                    let (a, b) = (self.wider_values(a, ty), self.wider_values(b, ty));
+                    return self.binary(op, a, b, span);
+                }
+            }
+        }
         // `(first,) + rest` where the length of `rest` is not known
         if op == BinOp::Add && is_tuple(&ka) && self.from_hook(b.ty).is_some() {
             let a = self.coerce(a, b.ty, &Why::Value);
@@ -316,6 +327,10 @@ impl<'a> Checker<'a> {
             if self.t.unify(a.ty, b.ty) {
                 let ty = a.ty;
                 return builtin(Builtin::ListConcat, vec![a, b], ty, span);
+            }
+            if let Some(t) = self.mixed(*x, *y, span) {
+                let all = [a, b].into_iter().map(|x| Piece::All(Av::T(x))).collect();
+                return self.pack(all, Some(t), span);
             }
             let (x, y) = (self.show(a.ty), self.show(b.ty));
             self.err(span, format!("cannot join `{x}` and `{y}`"), format!("tidak bisa menggabungkan `{x}` dan `{y}`"));

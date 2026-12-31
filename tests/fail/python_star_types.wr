@@ -10,6 +10,6 @@ print(*xs + 1)         # error: `+` does not work between `list[int]` and `int`
 def z(*a: int): pass
 z("a", 1)              # error: elements must have one type: expected `int`, found `str`
 e = [*5]               # error: cannot iterate over a value of type `int`
-k = {*xs, "a"}         # error: elements must have one type: `int` and `str` do not go together
+k = {*xs, z}           # error: elements must have one type: `int` and `fn() -> ?` do not go together
 def pair(a, b): return a
 print(pair(*xs, c=1))  # error: `pair` has no parameter `c`

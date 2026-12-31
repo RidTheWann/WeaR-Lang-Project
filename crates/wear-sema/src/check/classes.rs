@@ -591,7 +591,7 @@ impl<'a> Checker<'a> {
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
         } else if yields {
-            (self.generator_ret(def, module, &env), def.ret.is_none())
+            (self.generator_ret(def, module, &env, (trace, def.name.span, 0)), def.ret.is_none())
         } else {
             match &def.ret {
                 Some(te) => (self.lower_ret_in(te, module, &env), false),

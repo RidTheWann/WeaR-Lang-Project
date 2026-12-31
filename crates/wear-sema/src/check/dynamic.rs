@@ -4,6 +4,7 @@
 use super::exprs::*;
 use super::iter::{IterSrc, Src};
 use super::*;
+use crate::modules::imports_std;
 use wear_ir::Builtin;
 use wear_syntax::ast::BinOp;
 
@@ -27,6 +28,115 @@ impl<'a> Checker<'a> {
             TyK::List(t) | TyK::Set(t) | TyK::Dict(_, t) => self.is_json(t),
             _ => self.is_json(t),
         }
+    }
+
+    /// What a `Json` holds as it is: numbers, bool, str, none, and lists, tuples and dicts of them.
+    pub(super) fn is_data(&self, t: Ty) -> bool {
+        match self.t.get(t) {
+            TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Str | TyK::NoneT | TyK::Var(_) => true,
+            TyK::Optional(t) | TyK::List(t) => self.is_data(t),
+            TyK::Tuple(ts) => ts.iter().all(|t| self.is_data(*t)),
+            TyK::Dict(k, v) => matches!(self.t.get(k), TyK::Str | TyK::Var(_)) && self.is_data(v),
+            TyK::Nom(..) => self.is_json(t) || self.long_tuple(t).is_some_and(|t| self.is_data(t)),
+            _ => false,
+        }
+    }
+
+    /// An object among data in a module that does not know of JSON. With `import json` it is an error at run time, as in Python.
+    pub(super) fn is_no_data(&self, ty: Ty) -> bool {
+        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let module = &self.loaded.mods[self.cxr().env.module.0 as usize];
+        let gives = ["to_json", "items", "__plain__", "__tuple__"];
+        self.is_class(ty)
+            && module.mixes
+            && !["json", "csv", "pprint", "logging", "unittest"].iter().any(|n| imports_std(self.loaded, &module.ast.body, n))
+            && !gives.iter().any(|m| self.d.has_member(d, m) || self.d.subclass_with(d, |t| t.methods.contains_key(*m)).is_some())
+    }
+
+    /// A `list[Json]` or `dict[str, Json]` gets into a `Json` as it is, others are copied.
+    pub(super) fn json_variant(&self, from: Ty, to: Ty) -> Option<u32> {
+        let name = match self.t.get(from) {
+            TyK::List(t) if self.is_json(t) => "List",
+            TyK::Dict(k, t) if self.is_json(t) && self.t.get(k) == TyK::Str => "Object",
+            _ => return None,
+        };
+        let d = self.json_decl().filter(|_| self.is_json(to))?;
+        self.d.ty(d).variants.iter().position(|v| &*v.name.name == name).map(|i| i as u32)
+    }
+
+    /// The type for values of the types `a` and `b`, which have nothing else in common, at `span`.
+    pub(super) fn mixed(&mut self, a: Ty, b: Ty, span: Span) -> Option<Ty> {
+        // `next(it, "none")`: for the library the module that calls it counts.
+        let mut m = self.cxr().env.module;
+        let is_std = self.is_std_mod(m);
+        let mut at = span;
+        let mut inst = Some(self.cxr().inst);
+        while self.is_std_mod(m) {
+            let Some(i) = inst.map(|i| &self.insts[i.ix()]) else { return self.mixed_type() };
+            (at, inst) = (i.at, i.parent);
+            m = match inst.map(|p| &self.insts[p.ix()].kind) {
+                Some(InstKind::Fn(f)) => self.d.func(*f).module,
+                Some(InstKind::Module(m)) => *m,
+                _ => m,
+            };
+        }
+        let module = &self.loaded.mods[m.0 as usize];
+        let (mixes, silent) = (module.mixes, module.says_mixed);
+        let json = if is_std && !mixes { self.mixed_type() } else { self.json_type().filter(|_| self.d.json[m.0 as usize].is_some()) };
+        if is_std && json.is_some() && !mixes {
+            return json;
+        }
+        let results = |s: &mut Self| match (s.t.get(a), s.t.get(b)) {
+            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() => Some((x, y, r, q)),
+            _ => None,
+        };
+        if let Some((x, y, r, q)) = results(self) {
+            let r = self.mixed(r, q, span).filter(|_| x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)))?;
+            return Some(self.t.func(x.to_vec(), r));
+        }
+        if let (TyK::Tuple(x), TyK::Tuple(y)) = (self.t.get(a), self.t.get(b)) {
+            // `return False, "empty"` and `return True, 5`: only the second value is of any kind.
+            if x.len() == y.len() {
+                let parts: Option<Vec<Ty>> = x.iter().zip(y.iter()).map(|(p, q)| self.join_parts(*p, *q, span)).collect();
+                return Some(self.t.tuple(parts?));
+            }
+        }
+        if json.is_some() && !mixes {
+            return json;
+        }
+        if !self.is_data(a) || !self.is_data(b) {
+            return None;
+        }
+        if json.is_none() {
+            self.wants_mix.insert(m);
+            return None;
+        }
+        if silent {
+            return json;
+        }
+        let (a, b) = (self.show(a), self.show(b));
+        self.mixtures.entry(at).or_insert_with(|| {
+            Diag::warning(
+                at,
+                format!("values of several types meet here (`{a}` and `{b}`): they get the type `Json`, and mistakes with them show only when the program runs"),
+                format!("nilai beberapa tipe bertemu di sini (`{a}` dan `{b}`): tipenya menjadi `Json`, dan kesalahan dengannya baru terlihat saat program berjalan"),
+            )
+            .help(
+                "with a type such as `xs: list[int]` this is an error; for a fixed set of names a dataclass is faster",
+                "dengan tipe seperti `xs: list[int]` ini menjadi kesalahan; untuk kumpulan nama yang tetap, dataclass lebih cepat",
+            )
+        });
+        json
+    }
+
+    /// The type for two parts of a literal. None among values of several types is a `Json`, not an optional one.
+    pub(super) fn join_parts(&mut self, a: Ty, b: Ty, span: Span) -> Option<Ty> {
+        for (x, y) in [(a, b), (b, a)] {
+            if self.is_json(x) && self.t.get(y) == TyK::NoneT {
+                return Some(x);
+            }
+        }
+        self.join_types(a, b).or_else(|| self.mixed(a, b, span))
     }
 
     /// The method that takes a value of a plain type out of a `Json`.

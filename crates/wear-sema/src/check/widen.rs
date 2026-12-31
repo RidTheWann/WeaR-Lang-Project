@@ -131,6 +131,25 @@ impl<'a> Checker<'a> {
         done
     }
 
+    /// `return s[0]` with an int and `return (s[0] + s[1]) / 2`: Python would show the int without a fraction.
+    fn note_floats(&mut self, name: &str, from: Ty, span: Span) {
+        if self.cxr().env.is_std {
+            return;
+        }
+        let (a, b) = if matches!(self.t.get(from), TyK::Float(_)) { ("float", "int") } else { ("int", "float") };
+        self.floats.entry(name.into()).or_insert_with(|| {
+            Diag::warning(
+                span,
+                format!("`{name}` returns `{a}` here but `{b}` in another place: every result is a `float`"),
+                format!("`{name}` mengembalikan `{a}` di sini tetapi `{b}` di tempat lain: semua hasilnya menjadi `float`"),
+            )
+            .help(
+                "write `-> float` behind the parameters if that is meant",
+                "tulis `-> float` di belakang parameter jika memang itu maksudnya",
+            )
+        });
+    }
+
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
     /// place without a declared type and can be one that both fit.
     pub(super) fn widen(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
@@ -150,7 +169,7 @@ impl<'a> Checker<'a> {
             }
             (TyK::Optional(a), TyK::Optional(b)) => return self.widen(a, b, why, span),
             (_, TyK::Optional(b)) => return self.widen(from, b, why, span),
-            (TyK::Int(_) | TyK::Float(_), TyK::Int(_) | TyK::Float(_)) if !any => return false,
+            (TyK::Int(_) | TyK::Float(_), TyK::Int(_) | TyK::Float(_)) if !any && !matches!(why, Why::Return(_)) => return false,
             _ => {}
         }
         let pairs = self.parts_of_both(from, to);
@@ -166,9 +185,20 @@ impl<'a> Checker<'a> {
             None => self.t.shallow(to),
         };
         let Some(first) = self.first_site(root) else { return false };
-        let Some(new) = self.join_deep(old, from) else { return false };
+        let new = self.join_deep(old, from).or_else(|| {
+            // What a variable holds may be a mistake, a list for all kinds of values hardly is.
+            (!matches!(why, Why::Assign(_))).then(|| self.mixed(old, from, span)).flatten()
+        });
+        let Some(new) = new else { return false };
         if self.t.shallow(new) == self.t.shallow(old) || self.is_hopeless(span) || self.pass > MAX_PASSES {
             return false;
+        }
+        if let Why::Return(name) = why {
+            match self.t.get(new) {
+                TyK::Float(_) => self.note_floats(name, from, span),
+                // With a third type every value keeps its own.
+                _ => drop(self.floats.remove(name)),
+            }
         }
         self.t.rebind(root, new);
         for i in first..self.sites.len() {

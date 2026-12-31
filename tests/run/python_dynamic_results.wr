@@ -1,0 +1,47 @@
+def parse(token):
+    if token.isdigit():
+        return int(token)
+    try:
+        return float(token)
+    except ValueError:
+        return token
+
+print([parse(t) for t in "1 2.5 abc".split()])
+
+def divide(a, b):
+    if b == 0:
+        return "Error: division by zero"
+    return a / b
+
+print(divide(6, 3), divide(1, 0))
+r = divide(1, 4)
+print(r + 1 if isinstance(r, float) else r)
+
+def describe(x):
+    return x if x > 0 else "none"
+print(describe(3), describe(-1))
+n = 4
+label = n if n % 2 else "even"
+print(label)
+
+ops = {"add": lambda a, b: a + b, "div": divide}
+for name in sorted(ops):
+    print(name, ops[name](3, 0))
+
+def first(xs):
+    for x in xs:
+        return x
+    return "empty"
+print(first([1, 2]), first([]))
+
+row = []
+row.append("Ann")
+row.append(3)
+row.append(2.5)
+print(row, " ".join(str(c) for c in row))
+rec = {}
+rec["name"] = "Bob"
+rec["n"] = 5
+rec["ok"] = True
+print(rec)
+print(sorted([3, "a"], key=str))
