@@ -2285,6 +2285,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The module knows this name, whatever it stands for.
+    pub(super) fn is_name_of(&self, name: &str, module: ModId) -> bool {
+        matches!(name, "__name__" | "__doc__" | "super")
+            || self.d.lookup(module, name).is_some()
+            || is_basic_type(name)
+            || self.d.types.iter().any(|t| t.variants.iter().any(|v| v.is_named(name)))
+    }
+
     fn check_names(&mut self, def: &'a ast::FuncDef, module: ModId, owner: FnOwner) {
         let mut known: HashSet<Name> = def.generics.iter().map(|g| g.name.clone()).collect();
         if let FnOwner::Type(d) = owner {
@@ -2295,13 +2303,8 @@ impl<'a> Checker<'a> {
         }
         known.extend(def.cls.iter().map(|c| c.name.clone()));
         for (name, span) in scan::unbound_names(&def.params, &def.body) {
-            let fine = known.contains(&name)
-                || matches!(&*name, "__name__" | "__doc__")
-                || self.d.lookup(module, &name).is_some()
-                || is_basic_type(&name)
-                || &*name == "super"
-                || self.d.types.iter().any(|t| t.variants.iter().any(|v| v.is_named(&name)));
-            if fine {
+            // Names with a point are made by the compiler, `f.cache` for `@cache`.
+            if known.contains(&name) || name.contains('.') || self.is_name_of(&name, module) {
                 continue;
             }
             let mut d = Diag::error(span, format!("unknown name `{name}`"), format!("nama `{name}` tidak dikenal"));

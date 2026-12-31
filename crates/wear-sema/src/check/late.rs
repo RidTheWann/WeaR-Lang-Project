@@ -184,6 +184,66 @@ impl<'a> Checker<'a> {
         true
     }
 
+    /// The unknown type in `ty` without which there is no value of type `ty`. Every value has a type
+    /// that is known in the end, so code that gets such a value never runs.
+    pub(super) fn missing_value(&self, ty: Ty) -> Option<u32> {
+        match self.t.get(ty) {
+            TyK::Var(_) => self.t.open_var(ty),
+            TyK::Tuple(ts) => ts.iter().find_map(|t| self.missing_value(*t)),
+            _ => None,
+        }
+    }
+
+    /// The body of the loop over elements of type `ty` at `span` never runs, or that of the closure
+    /// with a parameter of this type.
+    pub(super) fn is_idle(&mut self, ty: Ty, ctx: usize, span: Span) -> bool {
+        let inst = self.ctxs[ctx].inst.ix();
+        let at = (self.insts[inst].trace, span);
+        let idle = match (self.idle.get(&at), self.missing_value(ty)) {
+            (Some(_), Some(_)) => {
+                self.skipped.push((ty, span));
+                true
+            }
+            (Some(guess), None) => *guess && self.may_be_guess(ty),
+            (None, Some(_)) => {
+                self.open_code.push((ty, at));
+                false
+            }
+            (None, None) => false,
+        };
+        self.insts[inst].idle |= idle;
+        idle
+    }
+
+    fn may_be_guess(&self, ty: Ty) -> bool {
+        match self.t.get(ty) {
+            TyK::Tuple(ts) => ts.iter().any(|t| self.may_be_guess(*t)),
+            t => matches!(t, TyK::Int(_)),
+        }
+    }
+
+    /// Types that are still unknown and that some code waits for.
+    fn waiting_types(&mut self, s: &Snapshot) -> Vec<u32> {
+        let vars: Vec<u32> = self.put_off[s.put_off..].iter().filter_map(Open::var).collect();
+        let types: Vec<Ty> = vars.into_iter().map(|v| self.t.mk(TyK::Var(v))).collect();
+        types.into_iter().filter_map(|t| self.t.open_var(t)).collect()
+    }
+
+    /// Finds loops and closures that wait for the type of values that nobody gives them.
+    fn find_idle(&mut self, s: &Snapshot) -> bool {
+        let waiting = self.waiting_types(s);
+        let found: Vec<_> = self.open_code[s.open_code..]
+            .iter()
+            .filter(|(ty, _)| self.missing_value(*ty).is_some_and(|v| waiting.contains(&v)))
+            .map(|l| l.1)
+            .collect();
+        let before = self.idle.len();
+        for at in found {
+            self.idle.entry(at).or_insert(false);
+        }
+        self.idle.len() > before
+    }
+
     /// The code of `ctxs[ctx]` has to be checked again with what is known now.
     pub(super) fn again_from(&mut self, ctx: usize, span: Span) {
         self.put_off.push(Open { waits: Waits::Round(ctx), at: (self.trace(), span) });
@@ -333,6 +393,9 @@ impl<'a> Checker<'a> {
         if !self.closing && matches!(self.insts[id.ix()].kind, InstKind::Fn(_)) {
             return Next::Wait;
         }
+        if self.find_idle(s) {
+            return Next::Again;
+        }
         if matches!(r.guess, Guess::Untried) && self.guess(s, r) {
             return Next::Again;
         }
@@ -340,60 +403,24 @@ impl<'a> Checker<'a> {
         Next::Again
     }
 
-    /// Unknown types that a variable, a result or a field has, so that the program has to say what
-    /// they are. What depends on an argument of unknown type is up to the caller.
-    pub(super) fn named_vars(&self, first: usize) -> Vec<u32> {
-        let mut named: Vec<u32> = vec![];
-        let of = |vars: &[VarInfo<'a>], out: &mut Vec<u32>| {
-            for v in vars.iter().filter(|v| !matches!(v.kind, VarKind::Temp | VarKind::Param)) {
-                self.t.free_vars(v.ty, out);
-            }
-        };
-        if let Some(cx) = self.ctxs.get(self.cur).filter(|c| !self.is_std_inst(&self.insts[c.inst.ix()])) {
-            of(&cx.vars, &mut named);
-        }
-        for i in self.insts[first..].iter().filter(|i| !self.is_std_inst(i)) {
-            let (mut inside, mut given) = (vec![], vec![]);
-            self.t.free_vars(i.ret, &mut inside);
-            if let Some(b) = &i.body {
-                of(&b.vars, &mut inside);
-            }
-            i.params.iter().for_each(|p| self.t.free_vars(*p, &mut given));
-            named.extend(inside.into_iter().filter(|v| !given.contains(v)));
-        }
-        for g in &self.globals {
-            self.t.free_vars(g.ty, &mut named);
-        }
-        for n in self.noms.iter().flatten() {
-            // `Box[?]` has a `list[?]` because of its own type argument, which stands somewhere else, too.
-            let (mut inside, mut given) = (vec![], vec![]);
-            n.fields.iter().for_each(|f| self.t.free_vars(f.1, &mut inside));
-            n.args.iter().for_each(|a| self.t.free_vars(*a, &mut given));
-            named.extend(inside.into_iter().filter(|v| !given.contains(v)));
-        }
-        named
-    }
-
-    /// Tries `int` for types that nothing named depends on: `total([])`.
+    /// Tries `int` for types that nothing will tell any more: `total([])`.
     fn guess(&mut self, s: &Snapshot, r: &mut Rounds) -> bool {
-        let named = self.named_vars(s.insts);
-        let mut sites = vec![];
-        for o in &self.put_off[s.put_off..] {
-            let v = o.var().filter(|v| self.t.vars[*v as usize].bound.is_none() && (!named.contains(v) || self.is_unused_rest(*v)));
-            let Some(v) = v else { continue };
-            sites.extend(self.sites[s.sites..].iter().filter(|x| self.t.open_var(x.1) == Some(v)).map(|x| x.0));
-        }
+        // A function whose result is unknown never returns: `def f(n): return f(n - 1) + 1`.
+        let endless = |s: &Self, v: u32| {
+            let user = |i: &Inst| matches!(i.kind, InstKind::Fn(f) if !s.d.func(f).is_std);
+            let given = |i: &Inst| i.params.iter().any(|p| s.t.occurs(v, *p));
+            s.insts.iter().any(|i| user(i) && s.t.open_var(i.ret) == Some(v) && !given(i))
+        };
+        let mut waiting = self.waiting_types(s);
+        waiting.retain(|v| !endless(self, *v));
+        let is_waiting = |t: Ty| self.t.open_var(t).is_some_and(|v| waiting.contains(&v));
+        let sites: Vec<Site> = self.sites[s.sites..].iter().filter(|x| is_waiting(x.1) && !self.hints.contains_key(&x.0)).map(|x| x.0).collect();
         if sites.is_empty() {
             return false;
         }
         self.set_guess(&sites, true);
         r.guess = Guess::Tried { sites, uses: self.put_off[s.put_off..].iter().map(|o| o.at).collect() };
         true
-    }
-
-    /// The type of the elements of `*args` or `**options` in a call without any.
-    pub(super) fn is_unused_rest(&self, v: u32) -> bool {
-        self.sites.iter().any(|x| x.0 .2 == super::calls::REST_SLOT && self.t.open_var(x.1) == Some(v))
     }
 
     fn set_guess(&mut self, sites: &[Site], on: bool) {
@@ -418,6 +445,12 @@ impl<'a> Checker<'a> {
         };
         let n = errors(self, s.insts);
         match std::mem::replace(&mut r.guess, Guess::Settled) {
+            // Code that never runs need not fit to the guess.
+            Guess::Tried { sites, uses } if n > 0 && self.idle.values().any(|known| !known) => {
+                self.idle.values_mut().for_each(|known| *known = true);
+                r.guess = Guess::Tried { sites, uses };
+                Next::Again
+            }
             Guess::Tried { sites, uses } if n > 0 => {
                 self.set_guess(&sites, false);
                 self.hopeless.extend(uses.iter().copied());

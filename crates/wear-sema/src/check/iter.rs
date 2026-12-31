@@ -656,6 +656,10 @@ impl<'a> Checker<'a> {
             Src::Walk { cond, elem, step, .. } => {
                 let b = match self.mixed_body(target, &elem, body, span) {
                     Some(b) => b,
+                    None if self.is_idle(elem.ty, self.cur, span) => {
+                        let text = str_lit("an element of unknown type", span);
+                        vec![st(TS::Expr(builtin(Builtin::Panic, vec![text], NEVER, span)), span)]
+                    }
                     None => {
                         let mut b = vec![];
                         self.bind_target(target, elem, &mut b);

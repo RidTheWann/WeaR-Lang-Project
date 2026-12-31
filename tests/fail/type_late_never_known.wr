@@ -1,5 +1,5 @@
 # Uses before the type is known wait for it; without any hint they are reported as before.
-xs = []                 # error: the type of `xs` is not known
+xs = []
 if len(xs) > 0:
     print(xs[0].name)   # error: the type of this value is not known yet
 class Box:

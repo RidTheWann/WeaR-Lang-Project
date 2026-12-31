@@ -326,7 +326,7 @@ impl Types {
         }
     }
 
-    fn occurs(&self, v: u32, t: Ty) -> bool {
+    pub fn occurs(&self, v: u32, t: Ty) -> bool {
         match self.kind_ref(t) {
             TyK::Var(w) => *w == v,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.occurs(v, *a),

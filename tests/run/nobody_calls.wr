@@ -1,0 +1,108 @@
+# What nobody calls and lists that stay empty need no types, as in Python.
+import functools
+
+def traced(f):
+    def inner(*a):
+        r = f(*a)
+        print("called with", len(a))
+        return r
+    return inner
+def twice(n):
+    def deco(f):
+        @functools.wraps(f)
+        def inner(*a, **k):
+            for i in range(n - 1): f(*a, **k)
+            return f(*a, **k)
+        return inner
+    return deco
+def memo(f):
+    seen = {}
+    def inner(x):
+        if x not in seen: seen[x] = f(x)
+        return seen[x]
+    return inner
+
+@traced
+def one(x): return x.name
+@traced
+def rows(x):
+    yield x
+@twice(2)
+def two(a, b): return a + b
+@memo
+def three(x): return x * 2
+@functools.cache
+def four(n): return n
+@memo
+def used(x): return x + 1
+print(used(1), used(1))
+
+class Button:
+    def __init__(self, text):
+        self.text = text
+        self.handlers = []
+    def on_click(self, f):
+        self.handlers.append(f)
+        return f
+    def click(self):
+        for h in self.handlers: h(self)
+quiet = Button("quiet")
+quiet.click()
+
+handlers = {}
+handlers["a"] = lambda e: print(e.key, e.code)
+handlers["b"] = lambda e: print(e.key)
+print(len(handlers), sorted(handlers))
+
+def outer():
+    def helper(x): return x.size + len(outer.__name__)
+    f = lambda a, b: a.x + b
+    return 5
+print(outer())
+
+# Nothing is ever put into these.
+xs = []
+print(xs, len(xs), xs == [], [x for x in xs], sorted(xs))
+for x in xs: print(x)
+for x in xs: x.run()
+for i, x in enumerate(xs): x.run(i)
+names = [x.name for x in xs if x.ok]
+print(names, ",".join(names))
+d = {}
+print(d, "a" in d, list(d), d.get("a"))
+for k, v in d.items(): v.run(k)
+s = set()
+print(len(s), s)
+nothing = None
+print(nothing, nothing is None)
+if nothing is None: print("none")
+
+def show(items):
+    for i in items: print(i.name, i.size())
+    print(len(items), "items")
+show([])
+def empty():
+    found = []
+    return found
+print(empty(), len(empty()))
+class Bag:
+    def __init__(self):
+        self.items = []
+        self.last = None
+    def total(self):
+        t = 0
+        for i in self.items: t += i.price * i.count
+        return t
+print(Bag().total(), Bag().last)
+
+# These get their elements later than the loop is written.
+class Plugin:
+    def __init__(self, name): self.name = name
+    def run(self): print("run", self.name)
+plugins = []
+def run_all():
+    for p in plugins: p.run()
+run_all()
+def register(name): plugins.append(Plugin(name))
+register("first")
+run_all()

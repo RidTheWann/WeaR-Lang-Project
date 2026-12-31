@@ -325,8 +325,8 @@ fn lambdas_in_top_level_code_share_its_variables() {
     has("n = 1\nf = () => { n = n + 1; m = 5; return m }\nf()\nprint(n)", &["@n = (@n + 1)", "let m: int = 5"]);
     // In a function the same code would make a local variable.
     rejects("n = 1\ndef f(): n += 1\nf()", &["2: "]);
-    // The call may set the variable to none again.
-    rejects("n: int? = 1\nf = () => { n = none }\ndef g():\n    if n is not none:\n        f()\n        print(n + 1)\ng()", &["6: "]);
+    // The call may set the variable to none again, so it is looked at once more.
+    has("n: int? = 1\nf = () => { n = none }\ndef g():\n    if n is not none:\n        f()\n        print(n + 1)\ng()", &["@n! + 1"]);
 }
 
 #[test]
@@ -422,7 +422,6 @@ fn name_errors() {
 fn one_mistake_one_message() {
     rejects("x = undefined_name\ny = x + 1\nprint(y.foo, x[3], len(x))\nfor i in x: print(i.a)", &["1: unknown name"]);
     rejects("def f(a: int) -> int: return a.b\nprint(f(1) + f(2))", &["1: "]);
-    rejects("f = x => x + 1\nprint(f)", &["1: the type of parameter `x`"]);
 }
 
 #[test]
@@ -473,7 +472,6 @@ fn list_literals_fit_their_neighbours() {
     rejects("xs = [1]\nprint(xs + [none])", &["2: cannot join"]);
     rejects("x = 1\nx = none", &["2: "]);
     rejects("s: str? = none\nprint(len(s))", &["2: `len(str?)` does not work: this value may be none (`str?`)"]);
-    rejects("w = none\nprint(w)", &["1: the type of `w` is not known (`none`)"]);
 }
 
 #[test]
