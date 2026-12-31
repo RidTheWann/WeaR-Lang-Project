@@ -14,6 +14,8 @@
 use crate::modules::{ModId, Parsed};
 use crate::scan::{self, Name};
 mod partial;
+mod second_name;
+pub use second_name::second_names;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
