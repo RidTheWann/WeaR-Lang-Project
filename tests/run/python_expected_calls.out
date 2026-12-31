@@ -1,0 +1,17 @@
+'int' object is not subscriptable
+'int' object is not iterable
+add() missing 1 required positional argument: 'b'
+add() missing 2 required positional arguments: 'a' and 'b'
+add() takes from 2 to 3 positional arguments but 4 were given
+zero() takes 0 positional arguments but 1 was given
+one() missing 1 required positional argument: 'x'
+add() got an unexpected keyword argument 'd'
+Dog.__init__() missing 1 required positional argument: 'name'
+Dog.__init__() takes 2 positional arguments but 3 were given
+Dog.speak() takes from 1 to 2 positional arguments but 3 were given
+3 1 1 aa
+'Dog' object has no attribute 'zzz'
+fin
+'Dog' object has no attribute 'zzz'
+1
+none

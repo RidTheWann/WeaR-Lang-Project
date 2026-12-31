@@ -13,4 +13,4 @@ class Square(Shape):
     def side(self, v): print(v)
 class Round(Shape): pass
 shapes = [Square(), Round()]
-shapes[0].side = 5   # error: `Shape` has no field or method `side`
+shapes[0].side = 5   # warning: only a `Square` has `side`, not every `Shape`: other objects raise an AttributeError here

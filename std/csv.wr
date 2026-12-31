@@ -234,6 +234,7 @@ class reader:
         return self._rows[self._next - 1]
 
 # Rows as dicts. Without `fieldnames` the first row holds the names. Missing fields are `restval`.
+# The rows of a program that stores numbers in them (`row["n"] = int(row["n"])`) have values of the type Json, else `str`.
 class DictReader:
     reader: reader
     restval: str
@@ -245,13 +246,13 @@ class DictReader:
     @property
     def line_num(self) -> int: return self.reader.line_num
     def __iter__(self) -> DictReader: return self
-    def __next__(self) -> dict[str, str]?:
+    def __next__(self) -> dict[str, __Cell]?:
         var row = self.reader.__next__()
         while row is not none and len(row) == 0:
             row = self.reader.__next__()
         if row is none:
             return none
-        entry: dict[str, str] = {}
+        entry: dict[str, __Cell] = {}
         for i, name in enumerate(self.fieldnames):
             entry[name] = row[i] if i < len(row) else self.restval
         return entry

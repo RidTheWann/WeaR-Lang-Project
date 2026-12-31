@@ -3,6 +3,7 @@
 use crate::attr_hooks::{hook, GET, HAS};
 use super::calls::{is_pure, Av, CallArg};
 use super::spread::has_star;
+use super::expected::Raised;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind, UnOp};
 use wear_syntax::ast::{CmpOp, Expr, ExprKind, FPart};
@@ -585,8 +586,7 @@ impl<'a> Checker<'a> {
         } else if name == "self" {
             d = d.help("`self` exists only inside methods", "`self` (`diri`) hanya ada di dalam metode");
         }
-        self.diag(d);
-        TExpr::error(span)
+        self.mistake(Raised::Name, false, format!("name '{name}' is not defined"), d, span)
     }
 
     pub(super) fn unassigned(&mut self, name: &str, span: Span, at: Option<Span>, ty: Option<Ty>, runs: bool) -> TExpr {
@@ -1319,6 +1319,9 @@ impl<'a> Checker<'a> {
     /// The place `o.name`.
     pub fn field_of(&mut self, o: TExpr, name: &ast::Ident, span: Span, want: Option<Ty>) -> TExpr {
         let o = self.needed_object(o, Use::Attr(name.name.clone()));
+        if self.is_mistake(&o) {
+            return o;
+        }
         let ty = self.concrete(o.ty);
         match self.t.get(ty) {
             TyK::Error | TyK::Never => return TExpr::error(span),
@@ -1503,8 +1506,8 @@ impl<'a> Checker<'a> {
         }
         let d = self.convert_help(d, ty);
         let d = self.about_generator(d, ty);
-        self.diag(d);
-        TExpr::error(span)
+        let text = format!("'{}' object has no attribute '{}'", self.python_name(ty), name.name);
+        self.mistake_with(vec![o], Raised::Attribute, text, d, span)
     }
 
     /// The method behind a `@property`.
@@ -1881,8 +1884,8 @@ impl<'a> Checker<'a> {
                 let shown = self.show(o.ty);
                 let d = Diag::error(o.span, format!("`{shown}` cannot be indexed"), format!("`{shown}` tidak bisa diindeks"));
                 let d = self.about_generator(d, o.ty);
-                self.diag(d);
-                TExpr::error(span)
+                let text = format!("'{}' object is not subscriptable", self.python_name(o.ty));
+                self.mistake(Raised::Type, false, text, d, span)
             }
         }
     }

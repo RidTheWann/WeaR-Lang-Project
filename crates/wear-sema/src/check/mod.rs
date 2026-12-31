@@ -14,6 +14,7 @@ mod copying;
 mod data;
 mod dynamic;
 mod direct;
+mod expected;
 pub(crate) mod exprs;
 mod format;
 mod gens;
@@ -301,6 +302,11 @@ pub struct Ctx<'a> {
     pub init: Option<InitCx>,
     /// Variables of the enclosing `except` blocks, for a bare `raise`.
     pub caught: Vec<VarId>,
+    /// Of the `try` statements whose bodies are being checked.
+    pub handlers: Vec<&'a ast::Handler>,
+    /// The function whose arguments are being counted, and what raises an error because they are wrong.
+    pub called: Option<FnId>,
+    pub miscounted: Option<TExpr>,
     pub in_finally: bool,
     /// Dead code comes from a type test that is decided for this instance: no warning.
     pub quiet: bool,
@@ -906,6 +912,9 @@ impl<'a> Checker<'a> {
                 writes: Rc::default(),
                 init: None,
                 caught: vec![],
+                handlers: vec![],
+                called: None,
+                miscounted: None,
                 in_finally: false,
                 quiet: false,
                 skipping: false,

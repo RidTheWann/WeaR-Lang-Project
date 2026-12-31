@@ -7,7 +7,8 @@
 //!
 //! An assignment to the place itself in the program text still ends the narrowing.
 
-use super::exprs::{and, block, is_none, str_lit, unwrap};
+use super::exprs::{and, block, is_none, not, str_lit, unwrap};
+use crate::attr_hooks::{hook, GET, SET};
 use super::*;
 use crate::late_fields::defined_below;
 use crate::scan::Writes;
@@ -209,25 +210,6 @@ impl<'a> Checker<'a> {
         out
     }
 
-    /// The name of a type in the messages of Python.
-    pub(super) fn python_name(&self, t: Ty) -> String {
-        match self.t.kind_ref(t) {
-            TyK::Int(_) => "int".into(),
-            TyK::Float(_) => "float".into(),
-            TyK::Bool => "bool".into(),
-            TyK::Str => "str".into(),
-            TyK::List(_) => "list".into(),
-            TyK::Dict(..) => "dict".into(),
-            TyK::Set(_) => "set".into(),
-            TyK::Tuple(_) => "tuple".into(),
-            TyK::Func(..) => "function".into(),
-            TyK::Nom(d, _) => self.d.ty(*d).name.to_string(),
-            TyK::Optional(t) => self.python_name(*t),
-            _ if self.t.open_lit(t) => "int".into(),
-            _ => "NoneType".into(),
-        }
-    }
-
     /// The field that gets its first value outside `__init__`, see `late_fields.rs`.
     pub(super) fn late_field(&mut self, of: Ty, index: u32) -> Option<(DeclId, Name)> {
         let of = self.concrete(of);
@@ -320,8 +302,13 @@ impl<'a> Checker<'a> {
     /// The same if `e` may be none, or has a class without the member `name`.
     pub(super) fn needed_object(&mut self, e: TExpr, how: Use) -> TExpr {
         let (Use::Attr(name) | Use::SetAttr(name)) = &how else { return e };
-        let e = self.hoped_object(e, name);
-        self.needed(e, how)
+        let name = name.clone();
+        let store = matches!(how, Use::SetAttr(_));
+        let e = self.hoped_object(e, &name);
+        let e = self.needed(e, how);
+        // Any object can get a new field.
+        let gets_field = |s: &Self| matches!(s.t.get(e.ty), TyK::Nom(d, _) if !defined_below(&s.d, d, &name));
+        if self.strict || store && gets_field(self) { e } else { self.of_subclass(e, &name) }
     }
 
     fn hoped_object(&mut self, e: TExpr, name: &str) -> TExpr {
@@ -335,6 +322,70 @@ impl<'a> Checker<'a> {
             _ => false,
         };
         if lacks { self.hoped(e) } else { e }
+    }
+
+    /// `shapes[2].side = 5` where one subclass of `Shape` has a `side`: the running program tests that it is one.
+    fn of_subclass(&mut self, e: TExpr, name: &str) -> TExpr {
+        let ty = self.concrete(e.ty);
+        let TyK::Nom(d, _) = self.t.get(ty) else { return e };
+        if self.d.ty(d).children.is_empty() || !self.is_class(ty) || self.cxr().env.is_std || name.starts_with("__") {
+            return e;
+        }
+        let known = |s: &mut Self, n: &str| s.find_method(ty, n, None).is_some();
+        let is_const = std::iter::successors(Some(d), |c| self.d.ty(*c).base_decl).any(|c| self.d.ty(c).consts.iter().any(|x| &*x.0 == name));
+        if self.field(ty, name).is_some() || is_const || known(self, name) || known(self, &format!("{}{name}", crate::implied::GET)) {
+            return e;
+        }
+        if known(self, &hook(GET, name)) || known(self, &hook(SET, name)) || matches!(e.kind, TK::Error) || self.is_mistake(&e) {
+            return e;
+        }
+        let mut found = vec![];
+        let mut todo = self.d.real_children(d);
+        while let Some(c) = todo.pop() {
+            if !self.d.has_member(c, name) {
+                todo.extend(self.d.real_children(c));
+            } else if !found.contains(&c) {
+                found.push(c);
+            }
+        }
+        let [c] = found[..] else { return e };
+        if !self.d.ty(c).generics.is_empty() {
+            return e;
+        }
+        let span = e.span;
+        let (class, shown) = (self.d.ty(c).name.clone(), self.show(ty));
+        self.diag(
+            Diag::warning(
+                span,
+                format!("only a `{class}` has `{name}`, not every `{shown}`: other objects raise an AttributeError here"),
+                format!("hanya `{class}` yang punya `{name}`, tidak semua `{shown}`: objek lain melempar AttributeError di sini"),
+            )
+            .help(
+                format!("test with `isinstance(x, {class})` first, or define it in `{shown}`"),
+                format!("periksa dulu dengan `isinstance(x, {class})`, atau definisikan di `{shown}`"),
+            ),
+        );
+        let to = self.t.mk(TyK::Nom(c, Rc::from([])));
+        let path = self.test_path(&e);
+        let mut out = vec![];
+        let r = if e.is_simple() {
+            e
+        } else {
+            let (st, r) = self.temp("o", e);
+            out.push(st);
+            r
+        };
+        let kind = TExpr::new(TK::TypeName(r.clone().boxed()), STR, span);
+        let text = [str_lit("'", span), kind, str_lit(&format!("' object has no attribute '{name}'"), span)];
+        let text = TExpr::new(TK::Concat(text.into()), STR, span);
+        let stop = self.prelude_call("__raise_attribute", vec![text], span);
+        let test = not(TExpr::new(TK::IsInstance(r.clone().boxed(), to), BOOL, span));
+        out.push(TStmt { kind: TS::If(test, vec![TStmt { kind: TS::Expr(TExpr { ty: NEVER, ..stop }), span }], vec![]), span });
+        // From here on it is one.
+        if let Some(p) = path {
+            self.set_narrow(p, to);
+        }
+        block(out, TExpr::new(TK::Downcast(r.boxed()), to, span))
     }
 
     /// The program assigns one of the fields on the way to this place in `w`.

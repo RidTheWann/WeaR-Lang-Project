@@ -205,7 +205,10 @@ impl<'a> Checker<'a> {
             let t = self.lower_te(&args[0], m, generics, depth);
             return self.class_value(t, te.span);
         }
-        if &**name == crate::typing::MIXED {
+        if &**name == "__Cell" && !self.loaded.mods[m.0 as usize].mixes {
+            return STR;
+        }
+        if matches!(&**name, crate::typing::MIXED | "__Cell") {
             if let Some(json) = self.d.json[m.0 as usize] {
                 return self.t.mk(TyK::Nom(json, Rc::from([])));
             }
@@ -412,6 +415,9 @@ impl<'a> Checker<'a> {
             return;
         }
         self.note_apart(from, to);
+        if matches!(why, Why::Element) && self.t.get(to) == TyK::Str && self.is_data(from) {
+            self.want_cells();
+        }
         let (f, t) = (self.show(from), self.show(to));
         let mut d = match why {
             Why::Value => Diag::error(span, format!("expected `{t}`, found `{f}`"), format!("seharusnya `{t}`, ditemukan `{f}`")),
@@ -1009,6 +1015,12 @@ impl<'a> Checker<'a> {
                 }
                 if self.is_json(*q) {
                     self.concrete(*r);
+                    // Parameters without a type yet are those of the other function.
+                    for (p, q) in ps.iter().zip(qs.iter()) {
+                        if self.t.has_vars(*p) || self.t.has_vars(*q) {
+                            self.t.unify(*p, *q);
+                        }
+                    }
                 }
                 let mark = self.t.mark();
                 for (p, q) in ps.iter().zip(qs.iter()) {
@@ -1061,7 +1073,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A call that never returns, used where a value is expected.
-    fn never_as(&mut self, e: TExpr, to: Ty) -> TExpr {
+    pub(super) fn never_as(&mut self, e: TExpr, to: Ty) -> TExpr {
         let span = e.span;
         if self.t.get(to) == TyK::Unit {
             return e;

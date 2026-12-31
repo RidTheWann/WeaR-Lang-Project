@@ -3,6 +3,7 @@
 use crate::attr_hooks::{hook, GET, SET};
 use super::calls::{default_name, is_pure, Av, CallArg};
 use super::exprs::*;
+use super::expected::Raised;
 use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{Block, DeclKind, Expr, ExprKind, Handler, Ident, Stmt, StmtKind};
@@ -22,8 +23,16 @@ pub(super) enum Dest {
     SetSlice(TExpr, Vec<TExpr>),
     /// `obj.name` where `name` is a property with a setter.
     Setter(TExpr, Setter),
+    /// This expression raises an error, see `expected.rs`.
+    Raise(TExpr),
     /// Already reported.
     Bad,
+}
+
+impl Dest {
+    fn raise(x: TExpr) -> Dest {
+        if matches!(x.kind, TK::Error) { Dest::Bad } else { Dest::Raise(x) }
+    }
 }
 
 pub(super) struct Setter {
@@ -77,6 +86,8 @@ impl<'a> Checker<'a> {
                 // the other branch, which may not fit.
                 continue;
             }
+            // A mistake that a handler waits for has its own warning.
+            warned |= matches!(out.last(), Some(TStmt { kind: TS::Expr(x), .. }) if self.is_mistake(x));
             if !warned && !matches!(s.kind, StmtKind::Pass | StmtKind::Func(_)) {
                 self.diag(Diag::warning(s.span, "this code is never reached", "kode ini tidak pernah dijalankan"));
             }
@@ -431,6 +442,10 @@ impl<'a> Checker<'a> {
         }
         let errors = self.cxr().diags.len();
         let x = self.expr(e, None);
+        if self.is_mistake(&x) {
+            self.flow().dead = true;
+            return vec![st(TS::Expr(x), span)];
+        }
         let useless = matches!(
             e.kind,
             ExprKind::Compare(..) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Binary(..)
@@ -589,18 +604,19 @@ impl<'a> Checker<'a> {
                 let o = self.needed(o, Use::Store);
                 match self.kind(o.ty) {
                     TyK::Str => {
-                        self.expr(index, None);
-                        self.diag(
-                            Diag::error(span, "a `str` cannot be changed", "`str` tidak bisa diubah").help(
-                                "build a new string, for example with slices or `replace`",
-                                "buat teks baru, misalnya dengan irisan atau `replace`",
-                            ),
+                        let i = self.expr(index, None);
+                        let d = Diag::error(span, "a `str` cannot be changed", "`str` tidak bisa diubah").help(
+                            "build a new string, for example with slices or `replace`",
+                            "buat teks baru, misalnya dengan irisan atau `replace`",
                         );
-                        Dest::Bad
+                        let text = "'str' object does not support item assignment".into();
+                        Dest::raise(self.mistake_with(vec![o, i], Raised::Type, text, d, span))
                     }
                     TyK::Tuple(_) => {
-                        self.err(span, "a tuple cannot be changed", "tuple tidak bisa diubah");
-                        Dest::Bad
+                        let i = self.expr(index, None);
+                        let d = Diag::error(span, "a tuple cannot be changed", "tuple tidak bisa diubah");
+                        let text = "'tuple' object does not support item assignment".into();
+                        Dest::raise(self.mistake_with(vec![o, i], Raised::Type, text, d, span))
                     }
                     TyK::Nom(..) => {
                         if self.find_method(o.ty, "__setitem__", Some(2)).is_none() {
@@ -748,32 +764,33 @@ impl<'a> Checker<'a> {
             }
             let at = self.d.func(f).def.name.span;
             let shown = self.show(owner);
-            self.diag(
-                Diag::error(
-                    span,
-                    format!("the property `{}` of `{shown}` cannot be assigned: it has no setter", name.name),
-                    format!("properti `{}` milik `{shown}` tidak bisa diisi: tidak punya setter", name.name),
-                )
-                .note(at, "the property", "propertinya")
-                .help(
-                    format!("add `@{0}.setter` and `def {0}(self, value):` to the class", name.name),
-                    format!("tambahkan `@{0}.setter` dan `def {0}(self, value):` di kelasnya", name.name),
-                ),
+            let d = Diag::error(
+                span,
+                format!("the property `{}` of `{shown}` cannot be assigned: it has no setter", name.name),
+                format!("properti `{}` milik `{shown}` tidak bisa diisi: tidak punya setter", name.name),
+            )
+            .note(at, "the property", "propertinya")
+            .help(
+                format!("add `@{0}.setter` and `def {0}(self, value):` to the class", name.name),
+                format!("tambahkan `@{0}.setter` dan `def {0}(self, value):` di kelasnya", name.name),
             );
-            return Dest::Bad;
+            let text = format!("property '{}' of '{}' object has no setter", name.name, self.python_name(o.ty));
+            return Dest::raise(self.mistake(Raised::Attribute, true, text, d, span));
         }
         if let TyK::Nom(d, _) = self.kind(o.ty) {
             if self.d.ty(d).frozen && !thawed && self.field(o.ty, &name.name).is_some() {
                 let shown = self.show(o.ty);
-                self.diag(
-                    Diag::error(
-                        span,
-                        format!("`{shown}` is frozen: its fields cannot be changed"),
-                        format!("`{shown}` bersifat beku (`frozen`): atributnya tidak bisa diubah"),
-                    )
-                    .help("create a new object with the new value", "buat objek baru dengan nilai yang baru"),
-                );
-                return Dest::Bad;
+                let d = Diag::error(
+                    span,
+                    format!("`{shown}` is frozen: its fields cannot be changed"),
+                    format!("`{shown}` bersifat beku (`frozen`): atributnya tidak bisa diubah"),
+                )
+                .help("create a new object with the new value", "buat objek baru dengan nilai yang baru");
+                let (error, text) = match self.is_named_tuple(o.ty) {
+                    true => (Raised::Attribute, "can't set attribute".into()),
+                    false => (Raised::Frozen, format!("cannot assign to field '{}'", name.name)),
+                };
+                return Dest::raise(self.mistake(error, true, text, d, span));
             }
         }
         if let Some((i, ty)) = self.field(o.ty, &name.name) {
@@ -879,7 +896,8 @@ impl<'a> Checker<'a> {
     /// Stores a checked value.
     pub(super) fn store(&mut self, d: Dest, value: TExpr, span: Span) -> TBlock {
         let value = self.require_value(value);
-        if self.t.get(value.ty) == TyK::Never {
+        let mistake = self.is_mistake(&value);
+        if self.t.get(value.ty) == TyK::Never || mistake {
             if let Dest::Place { place, .. } = &d {
                 let at = match place.kind {
                     TK::Var(v) => Some(self.cxr().vars[v.ix()].span),
@@ -888,10 +906,15 @@ impl<'a> Checker<'a> {
                 };
                 self.valueless.extend(at);
             }
+            self.flow().dead |= mistake;
             return vec![st(TS::Expr(value), span)];
         }
         match d {
             Dest::Bad => vec![],
+            Dest::Raise(x) => {
+                self.flow().dead = true;
+                vec![st(TS::Expr(value), span), st(TS::Expr(x), span)]
+            }
             Dest::Rebind(name, at) => {
                 let value = self.none_is_optional(value);
                 let v = self.new_var(&name, value.ty, at, VarKind::Plain);
@@ -1450,6 +1473,11 @@ impl<'a> Checker<'a> {
                 self.value(value, None);
                 vec![]
             }
+            Dest::Raise(x) => {
+                let v = self.value(value, None);
+                self.flow().dead = true;
+                vec![st(TS::Expr(v), span), st(TS::Expr(x), span)]
+            }
             Dest::SetSlice(o, bounds) => {
                 let (s1, o) = self.hoist(o, "o");
                 out.extend(s1);
@@ -1770,6 +1798,9 @@ impl<'a> Checker<'a> {
         }
         let x = self.expr(e, want);
         done(self);
+        if self.is_mistake(&x) {
+            return vec![st(TS::Expr(x), span)];
+        }
         if self.frame().ret.first.is_none() {
             self.frame().ret.first = Some(e.span);
         }
@@ -2024,7 +2055,10 @@ impl<'a> Checker<'a> {
     ) -> TBlock {
         let before = self.cxr().flow.clone();
         let w = scan::writes(body);
+        let around = self.cxr().handlers.len();
+        self.cx().handlers.extend(handlers.iter().map(|h| h.0));
         let mut checked = self.block(body);
+        self.cx().handlers.truncate(around);
         let mut after = std::mem::take(self.flow());
         // `else` continues where the body ended.
         let done = orelse.map(|_| std::mem::replace(&mut after, Flow { dead: true, ..Flow::default() }));

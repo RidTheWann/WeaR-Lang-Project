@@ -1,0 +1,12 @@
+bad cup
+bad box
+PEN 4 1.50 4.5
+LAMP 3 20.25 40.5
+{'name': 'pen', 'qty': 3, 'price': 1.5, 'total': 4.5}
+45.0 lamp
+['lamp', 'pen']
+{'l': 2, 'p': 3}
+name,total
+lamp,40.5
+pen,4.5
+

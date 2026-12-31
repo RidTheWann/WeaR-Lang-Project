@@ -1,0 +1,28 @@
+import csv, io
+from collections import defaultdict
+TEXT = "name,qty,price\npen,3,1.5\ncup,,2\nbox,x,9\nlamp,2,20.25\n"
+rows = []
+for row in csv.DictReader(io.StringIO(TEXT)):
+    try:
+        row["qty"] = int(row["qty"])
+        row["price"] = float(row["price"])
+    except ValueError as e:
+        print("bad", row["name"])
+        continue
+    row["total"] = row["qty"] * row["price"]
+    rows.append(row)
+for r in rows:
+    print(r["name"].upper(), r["qty"] + 1, f"{r['price']:.2f}", r["total"])
+print(rows[0])
+print(sum(r["total"] for r in rows), max(rows, key=lambda r: r["price"])["name"])
+rows.sort(key=lambda r: r["price"], reverse=True)
+print([r["name"] for r in rows])
+by = defaultdict(int)
+for r in rows:
+    by[r["name"][0]] += r["qty"]
+print(dict(by))
+out = io.StringIO()
+w = csv.DictWriter(out, fieldnames=["name", "total"], extrasaction="ignore")
+w.writeheader()
+w.writerows(rows)
+print(out.getvalue().replace("\r\n", "\n"))
