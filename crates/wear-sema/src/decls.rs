@@ -621,6 +621,14 @@ impl<'a> Collector<'a, '_> {
     fn func(&mut self, module: ModId, is_std: bool, owner: FnOwner, def: &'a FuncDef) -> FnId {
         // `cls` is not among the parameters: calls name the class.
         let mut is_static = has_mark(def, "static") || def.cls.is_some();
+        if let (Some(why), true, false) = (never_called(&def.name.name), owner != FnOwner::None, is_std) {
+            let n = &def.name.name;
+            self.diags.push(
+                Diag::error(def.name.span, format!("`{n}` does not work in WeaR: nothing calls it"), format!("`{n}` tidak berfungsi di WeaR: tidak ada yang memanggilnya"))
+                    .help(why.0, why.1),
+            );
+            is_static = true;
+        }
         let marks = Marks {
             getter: has_mark(def, "property"),
             setter: has_mark(def, "setter"),
@@ -949,6 +957,37 @@ impl<'a> Collector<'a, '_> {
 }
 
 /// Both are written in the same way.
+/// Special methods of Python that WeaR never calls, with the way to do it here.
+fn never_called(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "__new__" => (
+            "`__init__` makes the object; for one object that everybody shares, write a function with `@cache` that returns it",
+            "`__init__` yang membuat objek; untuk satu objek yang dipakai bersama, tulis fungsi dengan `@cache` yang mengembalikannya",
+        ),
+        "__setattr__" | "__delattr__" => (
+            "to check or refuse a new value, write a property with a setter: `@property` and `@name.setter`; `@dataclass(frozen=True)` refuses all",
+            "untuk memeriksa atau menolak nilai baru, tulis properti dengan setter: `@property` dan `@nama.setter`; `@dataclass(frozen=True)` menolak semuanya",
+        ),
+        "__getattr__" | "__getattribute__" => (
+            "the fields of a class are fixed when the program is compiled; for names from data write `__getitem__` and `obj[\"name\"]`, or a property for each name",
+            "field sebuah kelas sudah tetap saat program dikompilasi; untuk nama dari data tulis `__getitem__` dan `obj[\"nama\"]`, atau satu properti untuk tiap nama",
+        ),
+        "__get__" | "__set__" | "__delete__" | "__set_name__" => (
+            "objects that act as fields of another class do not exist; write a property with `@property` and `@name.setter`",
+            "objek yang bertindak sebagai field kelas lain tidak ada; tulis properti dengan `@property` dan `@nama.setter`",
+        ),
+        "__class_getitem__" => (
+            "write a class with a type parameter: `class Box(Generic[T]):` or `class Box[T]:`",
+            "tulis kelas dengan parameter tipe: `class Box(Generic[T]):` atau `class Box[T]:`",
+        ),
+        "__instancecheck__" | "__subclasscheck__" | "__subclasshook__" | "__prepare__" => (
+            "`isinstance` knows the classes of the program; write a function that tests the value",
+            "`isinstance` mengenal kelas-kelas di program; tulis fungsi yang memeriksa nilainya",
+        ),
+        _ => return None,
+    })
+}
+
 fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
     let all = |x: &[TypeExpr], y: &[TypeExpr]| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_type(a, b));
     match (&a.kind, &b.kind) {

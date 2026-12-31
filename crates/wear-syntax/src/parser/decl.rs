@@ -6,6 +6,7 @@ struct Header {
     name: Ident,
     generics: Vec<Ident>,
     base: Option<TypeExpr>,
+    options: Vec<Arg>,
     is_protocol: bool,
     /// Fields that the header itself names.
     fields: Vec<FieldDef>,
@@ -266,7 +267,8 @@ impl Parser<'_> {
         let (name, generics, mut params, ret) = header?;
         let mut body = body?;
         let mut cls = None;
-        if in_class && decorators.iter().any(|d| d.path() == "classmethod") {
+        let is_hook = &*name.name == "__init_subclass__" && !decorators.iter().any(|d| d.path() == "staticmethod");
+        if in_class && (is_hook || decorators.iter().any(|d| d.path() == "classmethod")) {
             if params.first().is_none_or(|p| p.star || p.ty.is_some()) {
                 self.error(
                     name.span,
@@ -438,7 +440,7 @@ impl Parser<'_> {
             }
             p.field(&mut fields, &mut consts)
         })?;
-        let Header { name, generics, base, is_protocol, fields: parts } = header?;
+        let Header { name, generics, base, options, is_protocol, fields: parts } = header?;
         fields.splice(0..0, parts);
         if is_protocol {
             // `def draw(self) -> str: ...` says what other classes must have.
@@ -460,7 +462,7 @@ impl Parser<'_> {
             self.error(n.span, format!("the field `{}` is defined twice", n.name), format!("field `{}` didefinisikan dua kali", n.name));
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
-        Ok(ClassDef { name, generics, is_struct, base, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
+        Ok(ClassDef { name, generics, is_struct, base, options, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
     /// `namedtuple("Point", "x y")` or `namedtuple("Point", ["x", "y"], defaults=[0])`. The types of the
@@ -527,6 +529,7 @@ impl Parser<'_> {
             generics,
             is_struct: false,
             base: Some(base),
+            options: vec![],
             protocol: false,
             fields,
             consts: vec![],
@@ -541,8 +544,8 @@ impl Parser<'_> {
         let name = self.decl_name(what.0, what.1)?;
         let mut generics = self.generics()?;
         let mut base: Option<TypeExpr> = None;
+        let (mut fields, mut options) = (vec![], vec![]);
         let mut is_protocol = false;
-        let mut fields = vec![];
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
             let b = self.open()?;
@@ -572,6 +575,15 @@ impl Parser<'_> {
                     self.bump();
                     self.bump();
                     self.ty()?;
+                    if !self.more(b.0) {
+                        break;
+                    }
+                    continue;
+                }
+                if base.is_some() && self.tok().word().is_some() && self.ahead(1).is(Op::Eq) {
+                    let name = self.plain_name("an option", "opsi")?;
+                    self.bump();
+                    options.push(Arg { name: Some(name), value: self.expr()? });
                     if !self.more(b.0) {
                         break;
                     }
@@ -646,7 +658,7 @@ impl Parser<'_> {
             self.help(format!("write `class {}({parent})`", name.name), format!("tulis `kelas {}({parent})`", name.name));
             return Err(Reported);
         }
-        Ok(Header { name, generics, base, is_protocol, fields })
+        Ok(Header { name, generics, base, options, is_protocol, fields })
     }
 
     /// `x: int = 0`, `x = 0` or `const X = 0` in a class body.
