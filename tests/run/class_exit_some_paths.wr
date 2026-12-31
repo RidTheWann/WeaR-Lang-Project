@@ -1,0 +1,31 @@
+# `__exit__` that answers True on one path only: at its end the answer is False.
+class Transaction:
+    def __init__(self, data):
+        self.data = data
+        self.backup = dict(data)
+
+    def __enter__(self):
+        return self.data
+
+    def __exit__(self, kind, error, trace):
+        if kind is ValueError:
+            print("rollback because of", kind.__name__, "-", error)
+            self.data.clear()
+            self.data.update(self.backup)
+            return True
+
+
+stock = {"nail": 5}
+with Transaction(stock) as s:
+    s["nail"] = 1
+    raise ValueError("no more")
+print(stock)
+with Transaction(stock) as s:
+    s["nail"] = 2
+print(stock)
+try:
+    with Transaction(stock) as s:
+        s["nail"] = 3
+        raise IndexError("other")
+except IndexError as e:
+    print("passed on:", e, stock)
