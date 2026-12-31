@@ -490,13 +490,14 @@ impl Host<'_> {
             );
         }
         let mut seen = crate::bits::BitSet::default();
-        let mut compared = false;
+        let (mut compared, mut named) = (false, false);
         for f in &self.p().funcs {
             walk::each_expr(Node::Block(&f.body), &mut |e| match &e.kind {
                 ExprKind::FuncRef(g) => {
                     seen.insert(g.0 as usize);
                 }
                 ExprKind::Builtin(Builtin::SameFn, _) => compared = true,
+                ExprKind::Builtin(Builtin::FnName, _) => named = true,
                 _ => {}
             });
         }
@@ -523,6 +524,29 @@ impl Host<'_> {
         if compared {
             self.same_function(&seen, out);
         }
+        if named {
+            self.function_names(&seen, out);
+        }
+    }
+
+    /// Whether the function value `c` stands for this function; `named` are the functions that `FuncRef` mentions.
+    fn is_function(f: &Func, i: usize, named: &crate::bits::BitSet) -> Option<String> {
+        match f.is_closure {
+            true => Some(format!("c->drop == V_{}_drop", f.symbol)),
+            false => named.contains(i).then(|| format!("c == &Q_{}", f.symbol)),
+        }
+    }
+
+    fn function_names(&self, named: &crate::bits::BitSet, out: &mut String) {
+        let name = |s: &str| format!("(wr_str *)&{}_s", self.u.lits.borrow_mut().string(&Rc::from(s)));
+        out.push_str("static wr_str *wr_fn_name(const wr_closure *c) {\n");
+        for (i, f) in self.p().funcs.iter().enumerate() {
+            if let (Some(called), Some(test)) = (&f.called, Self::is_function(f, i, named)) {
+                let _ = writeln!(out, "  if ({test}) return {};", name(called));
+            }
+        }
+        // One that the host made
+        let _ = writeln!(out, "  return {};\n}}", name("<function>"));
     }
 
     /// Compares two function values. Closures for the same function or method have the same number.
@@ -532,11 +556,7 @@ impl Host<'_> {
         for (i, f) in self.p().funcs.iter().enumerate() {
             let Some(o) = &f.origin else { continue };
             let s = &f.symbol;
-            let test = match f.is_closure {
-                true => format!("c->drop == V_{s}_drop"),
-                false if named.contains(i) => format!("c == &Q_{s}"),
-                false => continue,
-            };
+            let Some(test) = Self::is_function(f, i, named) else { continue };
             let n = origins.iter().position(|x| *x == o).unwrap_or_else(|| {
                 origins.push(o);
                 origins.len() - 1

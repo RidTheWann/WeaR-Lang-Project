@@ -1,0 +1,39 @@
+a = {"x": 1, "y": 2, "z": 3}
+b = {"y": 2, "z": 4, "w": 5}
+print(a.keys().isdisjoint(b.keys()), a.keys().isdisjoint({"q"}), a.keys().isdisjoint(["x"]), a.items().isdisjoint(b.items()))
+print(sorted(a.keys() & b.keys()), sorted(a.keys() | b.keys()), sorted(a.keys() - b.keys()), sorted(a.keys() ^ b.keys()))
+print(sorted(a.items() & b.items()), sorted(a.items() | b.items()), sorted(a.items() - b.items()), sorted(a.items() ^ b.items()))
+print(a.keys() == b.keys(), a.keys() == {"x", "y", "z"}, a.keys() <= {"x", "y", "z", "t"}, a.keys() >= {"x"}, a.keys() < b.keys(), a.keys() > {"x"})
+print(a.keys() - {"x"} == {"y", "z"}, a.keys() - ["x"] == {"y", "z"}, a.keys() & ["x", "q"], {"x"} | a.keys() == set(a), {"x", "t"} - a.keys(), {"x", "t"} & a.keys())
+print(a.items() == {"x": 1, "y": 2, "z": 3}.items(), a.items() <= {**a, "q": 1}.items(), ("x", 1) in a.items(), ("x", 2) in a.items(), "x" in a.keys(), 3 in a.values())
+common = a.keys() & b.keys()
+for k in sorted(common): print(k)
+print(len(a.keys() & b), a.keys() & b.keys() & {"y"})
+ks = a.keys()
+a["n"] = 9
+print(len(a.items()), len(a.values()))
+print(list(reversed(a)), list(reversed(a.keys())), list(reversed(a.items())), list(reversed(a.values())))
+print(a.keys(), a.values(), a.items())
+s = {1, 2, 3}
+s |= {4: 1}.keys()
+s -= {1: 1}.keys()
+print(s, s.isdisjoint({9: 1}.keys()), s.issubset({2: 1, 3: 1, 4: 1, 5: 2}.keys()), s.union({7: 1}.keys()))
+print(set(a) == a.keys(), set(a.items()) == a.items())
+if a.keys() - {"x"}: print("more")
+if not a.keys() & {"nope"}: print("nothing")
+print(max(a, key=a.get), max(a.values()), max(a.items(), key=lambda kv: kv[1]))
+def diff(old, new):
+    ko, kn = old.keys(), new.keys()
+    k1 = old.keys()
+    k2 = new.keys()
+    added = k2 - k1
+    removed = k1 - k2
+    both = k1 & k2
+    i1 = old.items()
+    i2 = new.items()
+    return sorted(added), sorted(removed), sorted(both), sorted(i1 - i2), k1.isdisjoint(k2), i1 == i2, k1 == k2
+print(diff({"a": 1, "b": 2}, {"b": 3, "c": 4}))
+d = {"a": [1], "b": []}
+ks = d.keys()
+print(ks, str(d.values()), repr(d.items()), f"{d.keys()} {ks} {d.values()!r}", list(d.keys()), sep="|")
+print({}.keys())

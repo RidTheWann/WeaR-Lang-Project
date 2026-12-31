@@ -27,7 +27,7 @@ pub fn doc(opts: &Opts) -> Result<i32, i32> {
     Ok(0)
 }
 
-const TYPES: [&str; 10] = ["str", "bytes", "bytearray", "list", "dict", "set", "int", "float", "Error", "File"];
+const TYPES: [&str; 11] = ["str", "bytes", "bytearray", "list", "dict", "set", "int", "float", "complex", "Error", "File"];
 
 fn overview() -> String {
     let modules: Vec<String> = std_module_names().map(|m| m.replace('/', ".")).collect();

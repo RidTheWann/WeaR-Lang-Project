@@ -1,0 +1,71 @@
+# Runs functions at given times, as Python's `sched` does.
+import heapq
+import time
+
+class Event:
+    time: float
+    priority: int
+    sequence: int
+    action: fn()
+    def __init__(self, time: float, priority: int, sequence: int, action: fn()):
+        self.time = time
+        self.priority = priority
+        self.sequence = sequence
+        self.action = action
+    def __lt__(self, o: Event) -> bool:
+        return (self.time, self.priority, self.sequence) < (o.time, o.priority, o.sequence)
+
+class scheduler:
+    timefunc: fn() -> float
+    delayfunc: fn(float)
+    _events: list[Event] = []
+    _count: int = 0
+
+    def __init__(self, timefunc: fn() -> float = time.monotonic, delayfunc: fn(float) = _sleep):
+        self.timefunc = timefunc
+        self.delayfunc = delayfunc
+
+    # `argument` is the tuple of the arguments for `action`.
+    def enterabs(self, time: float, priority: int, action, argument = ()) -> Event:
+        e = Event(time, priority, self._count, lambda: _run(action, argument))
+        self._count += 1
+        heapq.heappush(self._events, e)
+        return e
+
+    def enter(self, delay: float, priority: int, action, argument = ()) -> Event:
+        now = self.timefunc()
+        return self.enterabs(now + delay, priority, action, argument)
+
+    def cancel(self, event: Event):
+        for i, e in enumerate(self._events):
+            if e is event:
+                self._events.pop(i)
+                heapq.heapify(self._events)
+                return
+        raise ValueError("list.remove(x): x not in list")
+
+    def empty(self) -> bool: return len(self._events) == 0
+
+    # The events in the order in which they will run
+    @property
+    def queue(self) -> list[Event]: return sorted(self._events)
+
+    # Waits for every event; without `blocking` it runs those that are due and returns the time until the next one.
+    def run(self, blocking: bool = true) -> float?:
+        while len(self._events) > 0:
+            next = self._events[0]
+            now = self.timefunc()
+            if next.time > now:
+                if not blocking:
+                    return next.time - now
+                self.delayfunc(next.time - now)
+                continue
+            heapq.heappop(self._events)
+            action = next.action
+            action()
+            self.delayfunc(0.0)
+        return none
+
+def _sleep(seconds: float): time.sleep(seconds)
+
+def _run(action, argument): action(*argument)

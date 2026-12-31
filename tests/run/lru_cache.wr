@@ -1,0 +1,111 @@
+import functools
+from functools import lru_cache, cache
+
+@lru_cache(maxsize=2)
+def sq(n):
+    print("computing", n)
+    return n * n
+print(sq(1), sq(2), sq(1), sq(3), sq(2), sq(1))
+print(sq.cache_info())
+sq.cache_clear()
+print(sq.cache_info(), sq(2), sq.cache_info())
+print(sq.__wrapped__(5))
+@cache
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+print(fib(60), fib.cache_info())
+info = fib.cache_info()
+print(info.hits, info.misses, info.maxsize, info.currsize, info[0], len(info))
+h, m, mx, c = info
+print(h, m, mx, c, info == (58, 61, None, 61))
+@lru_cache
+def add(a: int, b: int = 2) -> int:
+    return a + b
+print(add(1), add(1), add(3, b=4), add.cache_info())
+class Grid:
+    def __init__(self, k):
+        self.k = k
+    @lru_cache(maxsize=None)
+    def best(self, r, c):
+        if r == 0 or c == 0:
+            return self.k
+        return self.best(r - 1, c) + self.best(r, c - 1)
+    @staticmethod
+    @functools.lru_cache(maxsize=3)
+    def st(n: int) -> int:
+        print("st", n)
+        return -n
+    def report(self):
+        return self.best.cache_info()
+g = Grid(1)
+print(g.best(5, 5), Grid.best.cache_info(), g.best.cache_info(), g.report())
+print(Grid.best.__wrapped__(g, 1, 1))
+print(Grid.st(1), Grid.st(1), Grid.st.cache_info())
+g.best.cache_clear()
+print(Grid.best.cache_info())
+def outer(k):
+    @lru_cache(maxsize=4)
+    def inner(n):
+        return n * k
+    r = [inner(i % 6) for i in range(20)]
+    print(r, inner.cache_info())
+    inner.cache_clear()
+    @cache
+    def go(i, j):
+        if i == 0 or j == 0:
+            return 1
+        return go(i - 1, j) + go(i, j - 1)
+    print(go(6, 6), go.cache_info(), inner.cache_info())
+outer(2)
+outer(3)
+@lru_cache(maxsize=0)
+def none_(n):
+    return n
+print(none_(1), none_(1), none_.cache_info())
+@lru_cache(maxsize=1)
+def one(s):
+    print("one", s)
+one("a")
+one("a")
+one("b")
+one("a")
+print(one.cache_info())
+@lru_cache(maxsize=10)
+def f(n):
+    if n == 3:
+        raise ValueError("three")
+    return n
+for i in range(5):
+    try:
+        f(i)
+    except ValueError as e:
+        print(e)
+print(f.cache_info())
+
+def tri(n):
+    return n if n < 2 else tri(n - 1) + tri(n - 2)
+tri = functools.lru_cache(maxsize=None)(tri)
+print(tri(60), tri.cache_info().currsize)
+def m():
+    def p(n):
+        return n if n < 2 else p(n - 1) + p(n - 2)
+    p = lru_cache(maxsize=None)(p)
+    print(p(50))
+m()
+def slow(n: int) -> int:
+    print("slow", n)
+    return n + 1
+fast = lru_cache(maxsize=1)(slow)
+print(fast(1), fast(1), fast(2), fast(1), fast.cache_info(), fast.cache_parameters()["maxsize"])
+
+def traced(f):
+    @functools.wraps(f)
+    def wrapper(*args):
+        print("call", *args)
+        return f(*args)
+    return wrapper
+@cache
+@traced
+def cube(n: int) -> int:
+    return n ** 3
+print(cube(2), cube(2), cube(3), cube.cache_info())

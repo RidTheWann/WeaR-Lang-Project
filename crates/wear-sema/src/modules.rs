@@ -16,14 +16,18 @@ pub const PRELUDE: ModId = ModId(0);
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
     ("_host", include_str!("../../../std/_host.wr")),
+    ("_pack", include_str!("../../../std/_pack.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
     ("argparse", include_str!("../../../std/argparse.wr")),
+    ("array", include_str!("../../../std/array.wr")),
     ("base64", include_str!("../../../std/base64.wr")),
     ("binascii", include_str!("../../../std/binascii.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("calendar", include_str!("../../../std/calendar.wr")),
+    ("cmath", include_str!("../../../std/cmath.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
     ("collections/abc", include_str!("../../../std/collections/abc.wr")),
+    ("colorsys", include_str!("../../../std/colorsys.wr")),
     ("configparser", include_str!("../../../std/configparser.wr")),
     ("contextlib", include_str!("../../../std/contextlib.wr")),
     ("copy", include_str!("../../../std/copy.wr")),
@@ -31,6 +35,7 @@ const STD: &[(&str, &str)] = &[
     ("dataclasses", include_str!("../../../std/dataclasses.wr")),
     ("datetime", include_str!("../../../std/datetime.wr")),
     ("decimal", include_str!("../../../std/decimal.wr")),
+    ("difflib", include_str!("../../../std/difflib.wr")),
     ("encoding", include_str!("../../../std/encoding.wr")),
     ("enum", include_str!("../../../std/enum.wr")),
     ("errno", include_str!("../../../std/errno.wr")),
@@ -38,12 +43,14 @@ const STD: &[(&str, &str)] = &[
     ("fractions", include_str!("../../../std/fractions.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
+    ("getpass", include_str!("../../../std/getpass.wr")),
     ("glob", include_str!("../../../std/glob.wr")),
     ("hashlib", include_str!("../../../std/hashlib.wr")),
     ("heapq", include_str!("../../../std/heapq.wr")),
     ("html", include_str!("../../../std/html.wr")),
     ("http", include_str!("../../../std/http.wr")),
     ("io", include_str!("../../../std/io.wr")),
+    ("ipaddress", include_str!("../../../std/ipaddress.wr")),
     ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
     ("logging", include_str!("../../../std/logging.wr")),
@@ -54,12 +61,16 @@ const STD: &[(&str, &str)] = &[
     ("pathlib", include_str!("../../../std/pathlib.wr")),
     ("platform", include_str!("../../../std/platform.wr")),
     ("pprint", include_str!("../../../std/pprint.wr")),
+    ("queue", include_str!("../../../std/queue.wr")),
     ("random", include_str!("../../../std/random.wr")),
     ("re", include_str!("../../../std/re.wr")),
+    ("sched", include_str!("../../../std/sched.wr")),
     ("secrets", include_str!("../../../std/secrets.wr")),
+    ("shlex", include_str!("../../../std/shlex.wr")),
     ("shutil", include_str!("../../../std/shutil.wr")),
     ("statistics", include_str!("../../../std/statistics.wr")),
     ("string", include_str!("../../../std/string.wr")),
+    ("struct", include_str!("../../../std/struct.wr")),
     ("subprocess", include_str!("../../../std/subprocess.wr")),
     ("sys", include_str!("../../../std/sys.wr")),
     ("tempfile", include_str!("../../../std/tempfile.wr")),
@@ -67,11 +78,13 @@ const STD: &[(&str, &str)] = &[
     ("text", include_str!("../../../std/text.wr")),
     ("textwrap", include_str!("../../../std/textwrap.wr")),
     ("time", include_str!("../../../std/time.wr")),
+    ("tomllib", include_str!("../../../std/tomllib.wr")),
+    ("types", include_str!("../../../std/types.wr")),
     ("typing", include_str!("../../../std/typing.wr")),
+    ("unittest", include_str!("../../../std/unittest.wr")),
     ("urllib", include_str!("../../../std/urllib.wr")),
     ("urllib/parse", include_str!("../../../std/urllib/parse.wr")),
     ("uuid", include_str!("../../../std/uuid.wr")),
-    ("unittest", include_str!("../../../std/unittest.wr")),
     ("web", include_str!("../../../std/web.wr")),
     ("zlib", include_str!("../../../std/zlib.wr")),
 ];
@@ -156,6 +169,9 @@ pub fn load(
     l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
     let main = l.module(main, path, false);
     l.out.main = main;
+    if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && ["cache_info", "cache_clear", "cache_parameters"].iter().any(|n| f.text.contains(n))) {
+        l.out.mods.iter_mut().filter(|m| !m.is_std).for_each(|m| decorate::count_all(&mut m.ast.body));
+    }
     l.out
 }
 
@@ -251,6 +267,12 @@ impl ModuleLoader<'_> {
         if has(&["logging"]) && imports_std(&self.out, &ast.body, "logging") {
             crate::logging::run(&mut ast, &self.out.imports);
         }
+        if has(&["struct", "array"]) {
+            crate::formats::run(&mut ast, &mut self.out.imports, self.diags);
+        }
+        if has(&["SimpleNamespace"]) {
+            crate::namespaces::run(&mut ast, &self.out.imports, self.diags);
+        }
         if has(&["getattr", "setattr", "hasattr"]) {
             crate::reflect::module(&mut ast.body);
         }
@@ -258,7 +280,7 @@ impl ModuleLoader<'_> {
             decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
+        if argparse || has(&["@", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {

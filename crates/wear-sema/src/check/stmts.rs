@@ -176,7 +176,8 @@ impl<'a> Checker<'a> {
             if !closes[i] {
                 let id = FnId(self.d.fns.len() as u32);
                 let nested = Some(nested.clone());
-                let marks = Marks { cache: has_mark(f, "cache"), ..Marks::default() };
+                let called = crate::decls::called_mark(f).unwrap_or_else(|| self.called_here(names[i].split(['.', '@']).next().unwrap_or_default()).into());
+                let marks = Marks { cache: has_mark(f, "cache"), called: Some(called), ..Marks::default() };
                 self.d.fns.push(FnDecl { module, owner: FnOwner::None, def: f, is_static: false, marks, is_std, nested });
                 self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
             }
@@ -1093,6 +1094,7 @@ impl<'a> Checker<'a> {
                 self.note_fixed(t, value);
                 let own = self.own_param(&d);
                 let x = if own.is_some() { self.value_or_other(value, want) } else { self.value(value, want) };
+                self.note_view(t, value, &x);
                 if let Some(name) = own.filter(|_| want.is_some_and(|w| self.is_new_type(&x, w))) {
                     return self.store(Dest::Rebind(name, t.span), x, span);
                 }
@@ -1733,8 +1735,10 @@ impl<'a> Checker<'a> {
             };
         };
         let want = (self.t.open_var(rt).is_none() && self.t.get(rt) != TyK::Unit).then_some(ret.ty);
-        if own && self.t.open_var(rt).is_some() {
-            self.cx().result = Some(name.as_str().into());
+        // `f.raw` calls itself as `f`.
+        let called = name.strip_suffix(".raw");
+        if (own || called.is_some()) && self.t.open_var(rt).is_some() {
+            self.cx().result = Some(called.unwrap_or(&name).into());
         }
         let x = self.expr(e, want);
         done(self);

@@ -23,10 +23,13 @@ pub(super) fn op_name(op: BinOp) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// `d.keys()`, `d.items()`
-pub(super) fn is_view(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Call { callee, args } if args.is_empty()
-        && matches!(&callee.kind, ExprKind::Attr { name, optional: false, .. } if matches!(&*name.name, "keys" | "items")))
+/// `d.keys()`, `d.items()`, `d.values()`
+fn view_name(e: &Expr) -> Option<&'static str> {
+    let ExprKind::Call { callee, args } = &e.kind else { return None };
+    match &callee.kind {
+        ExprKind::Attr { name, optional: false, .. } if args.is_empty() => ["keys", "items", "values"].into_iter().find(|n| **n == *name.name),
+        _ => None,
+    }
 }
 
 pub fn machine_op(op: BinOp) -> Option<Op2> {
@@ -322,6 +325,10 @@ impl<'a> Checker<'a> {
                 let ty = a.ty;
                 return builtin(Builtin::ListConcat, vec![a, b], ty, span);
             }
+            if let Some(ty) = self.common_list(&a, *x, &b, *y) {
+                let (a, b) = (self.items_as(a, ty), self.items_as(b, ty));
+                return builtin(Builtin::ListConcat, vec![a, b], ty, span);
+            }
             let (x, y) = (self.show(a.ty), self.show(b.ty));
             self.err(span, format!("cannot join `{x}` and `{y}`"), format!("tidak bisa menggabungkan `{x}` dan `{y}`"));
             return TExpr::error(span);
@@ -391,7 +398,7 @@ impl<'a> Checker<'a> {
                 d = d.help("use `and` / `or` for conditions", "gunakan `and` / `or` untuk syarat");
             } else if ka == TyK::Bool || kb == TyK::Bool {
                 d = d.help("convert it with `int(...)`", "ubah dengan `int(...)`");
-            } else if matches!(ka, TyK::Nom(..)) {
+            } else if matches!(ka, TyK::Nom(n, _) if !self.is_std_mod(self.d.ty(n).module)) {
                 d = d.help(format!("define `{method}(self, other)` in `{x}`"), format!("definisikan `{method}(self, other)` di `{x}`"));
             }
         }
@@ -466,6 +473,37 @@ impl<'a> Checker<'a> {
                 TExpr::error(span)
             }
         }
+    }
+
+    /// The type of `ages + [None]`, `[] + [None]`, `ints + [0.5]`; `x`, `y`: types of the elements.
+    fn common_list(&mut self, a: &TExpr, x: Ty, b: &TExpr, y: Ty) -> Option<Ty> {
+        let empty = |a: &TExpr| matches!(&a.kind, TK::ListLit(xs) if xs.is_empty());
+        if empty(a) || empty(b) {
+            return Some(if empty(a) { b.ty } else { a.ty });
+        }
+        let number = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_)) || s.is_complex_type(t);
+        let optional = [x, y].iter().any(|t| matches!(self.t.get(*t), TyK::Optional(_)));
+        if !(optional || number(self, x) && number(self, y)) {
+            return None;
+        }
+        let t = self.join_types(x, y)?;
+        let t = self.settle(t);
+        (!self.t.has_vars(t) && !self.t.has_error(t)).then(|| self.t.list(t))
+    }
+
+    /// A list with its elements in the type of `ty`.
+    fn items_as(&mut self, x: TExpr, ty: Ty) -> TExpr {
+        let TyK::List(t) = self.t.get(ty) else { return x };
+        if self.t.unify(x.ty, ty) {
+            return x;
+        }
+        let span = x.span;
+        if let TK::ListLit(xs) = x.kind {
+            let xs = xs.into_iter().map(|x| self.coerce(x, t, &Why::Element)).collect();
+            return TExpr::new(TK::ListLit(xs), ty, span);
+        }
+        let empty = TExpr::new(TK::ListLit(vec![]), ty, span);
+        self.prelude_call("__as_items_of", vec![x, empty], span)
     }
 
     fn to_float(&mut self, x: TExpr, to: Ty) -> TExpr {
@@ -606,7 +644,7 @@ impl<'a> Checker<'a> {
             // `level == Level.Low` and `level == Low` alike.
             let hint = (!x.is_literal_int() && !self.is_plain_class(x.ty)).then_some(x.ty);
             let y = self.value(b, hint);
-            let (x, y) = if is_view(a) || is_view(b) { self.views(a, x, b, y, Some(*op)) } else { (x, y) };
+            let (x, y) = if self.is_view(a) || self.is_view(b) { self.views(a, x, b, y, Some(*op)) } else { (x, y) };
             return self.cmp_typed(*op, x, y, span);
         }
         // `a < b < c`: every operand is evaluated once, and `c` only if `a < b`.
@@ -659,15 +697,15 @@ impl<'a> Checker<'a> {
         }
         let is = |s: &mut Self, e: &Expr, v: &TExpr| {
             let own = matches!(v.kind, TK::Call(i, _) | TK::CallMethod(i, _) if !s.is_std_inst(&s.insts[i.ix()]));
-            is_view(e) && !own && matches!(s.kind(v.ty), TyK::List(_))
+            s.is_view(e) && !own && matches!(s.kind(v.ty), TyK::List(_))
         };
         let (va, vb) = (is(self, a, &x), is(self, b, &y));
         if !va && !vb {
             return (x, y);
         }
         // Values that cannot stand in a set may be compared.
-        let items = |e: &Expr| matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "items"));
-        let f = if matches!(compare, Some(CmpOp::Eq | CmpOp::Ne)) && va && vb && items(a) && items(b) { "__item_dict" } else { "__key_set" };
+        let items = |s: &Self, e: &Expr| s.view_of(e) == Some("items");
+        let f = if matches!(compare, Some(CmpOp::Eq | CmpOp::Ne)) && va && vb && items(self, a) && items(self, b) { "__item_dict" } else { "__key_set" };
         let mut turn = |v: TExpr, view: bool| {
             if !(view || compare.is_none() && matches!(self.kind(v.ty), TyK::List(_) | TyK::Dict(..))) {
                 return v;
@@ -677,6 +715,55 @@ impl<'a> Checker<'a> {
             self.call_fn(f, None, None, &[], vec![CallArg { name: None, value: Av::T(v) }], None, span)
         };
         (turn(x, va), turn(y, vb))
+    }
+
+    /// The method, for `d.keys()` or a variable with it.
+    fn view_of(&self, e: &Expr) -> Option<&'static str> {
+        view_name(e).or_else(|| match &e.kind {
+            ExprKind::Name(_) if !self.view_vars.is_empty() => self.view_vars.get(&self.view_place(e)?).copied(),
+            _ => None,
+        })
+    }
+
+    /// It can stand where Python expects a set.
+    pub(super) fn is_view(&self, e: &Expr) -> bool {
+        self.view_of(e).is_some_and(|n| n != "values")
+    }
+
+    fn view_place(&self, e: &Expr) -> Option<Span> {
+        let ExprKind::Name(n) = &e.kind else { return None };
+        match self.resolve(n) {
+            Res::Var(v) => Some(self.cxr().vars[v.ix()].span),
+            Res::Entry(en) => en.var.map(|g| self.d.globals[g.ix()].span),
+            _ => None,
+        }
+    }
+
+    /// `names = d.keys()`
+    pub(super) fn note_view(&mut self, target: &Expr, value: &Expr, x: &TExpr) {
+        if let (ExprKind::Name(_), Some(n)) = (&target.kind, view_name(value)) {
+            if self.is_dict_part(x) {
+                self.view_vars.insert(target.span, n);
+            }
+        }
+    }
+
+    /// The result of a method of a dict.
+    fn is_dict_part(&mut self, x: &TExpr) -> bool {
+        let (TK::Call(_, args) | TK::CallMethod(_, args) | TK::Builtin(_, args)) = &x.kind else { return false };
+        let is_dict = args.first().is_some_and(|o| matches!(self.kind(o.ty), TyK::Dict(..)));
+        is_dict && matches!(self.kind(x.ty), TyK::List(_))
+    }
+
+    /// The text of `d.keys()` begins with `dict_keys(`.
+    pub(super) fn view_text(&mut self, e: &Expr, x: TExpr) -> TExpr {
+        let Some(n) = self.view_of(e).filter(|_| !self.cxr().env.is_std) else { return x };
+        if !(self.is_dict_part(&x) || matches!(e.kind, ExprKind::Name(_)) && matches!(self.kind(x.ty), TyK::List(_))) {
+            return x;
+        }
+        let span = x.span;
+        let text = self.to_str(x);
+        TExpr::new(TK::Concat(vec![str_lit(&format!("dict_{n}("), span), text, str_lit(")", span)]), STR, span)
     }
 
     /// Compares two values.

@@ -1,0 +1,93 @@
+import functools, math
+class Dog:
+    name = "d"
+    def speak(self): return "w"
+    @staticmethod
+    def make(): return Dog()
+    def later(self): return self.speak
+class Puppy(Dog):
+    def run(self): return "r"
+class Point:
+    def __init__(self, x): self.x = x
+def outer(n):
+    def inner(x): return x + n
+    print(inner.__name__, inner.__qualname__)
+    return inner
+def deco(f):
+    @functools.wraps(f)
+    def wrapper(*a):
+        return f(*a)
+    return wrapper
+@deco
+def two(x): return x + 1
+@functools.lru_cache
+def three(x): return x + 2
+def four(x): return x * 4
+def bubble(xs: list[int]) -> list[int]: return sorted(xs)
+def insertion(xs: list[int]) -> list[int]: return sorted(xs)
+def quick(xs: list[int]) -> list[int]: return sorted(xs, reverse=True)
+def show(f, *args):
+    print(f"{f.__name__}{args}")
+    print(f.__qualname__)
+for algo in [bubble, insertion, quick]:
+    print(f"{algo.__name__:<12}", algo([3, 1, 2]), algo.__qualname__)
+def timed(f, *args):
+    r = f(*args)
+    print(f.__name__, "->", r)
+    return r
+timed(four, 5)
+timed(two, 5)
+timed(math.sqrt, 16.0)
+timed(lambda x: x + 1, 6)
+timed(len, "abc")
+timed(outer(3), 4)
+d = Dog(); p = Puppy()
+timed(d.speak); timed(p.speak); timed(p.run)
+print(Dog.speak.__name__, Dog.speak.__qualname__, Dog.make.__qualname__, Puppy.speak.__qualname__, d.speak.__name__, p.speak.__qualname__, d.later().__name__, d.later().__qualname__)
+print(four.__qualname__, two.__qualname__, three.__qualname__, (lambda: 1).__name__, print.__name__, len.__qualname__, str.upper.__name__, str.upper.__qualname__)
+g = four
+print(g.__name__, g.__qualname__)
+if len("ab") > 3: g = lambda x: x
+print(g.__name__)
+table = {"b": bubble, "i": insertion}
+for k, f in table.items(): print(k, f.__name__)
+print(sorted([quick, bubble, insertion], key=lambda f: f.__name__)[0].__name__)
+print([f.__name__ for f in (int, str, float)], [f.__name__ for f in [math.sin, math.cos]])
+class Button:
+    def __init__(self, action): self.action = action
+    def press(self): print("press", self.action.__name__); self.action()
+def save(): print("saving")
+Button(save).press()
+Button(lambda: print("x")).press()
+h = [lambda x: x, four]
+print([f.__name__ for f in h], [f.__qualname__ for f in h])
+def make_all():
+    fs = [lambda x, i=i: x + i for i in range(2)]
+    def add(x): return x
+    fs.append(add)
+    return fs
+print([f.__qualname__.replace("<listcomp>.<locals>.", "") for f in make_all()])
+def plain(f):
+    def wrapper(*a):
+        return f(*a)
+    return wrapper
+def count(f):
+    n = 0
+    def wrapper(*args, **kwargs):
+        nonlocal n
+        n += 1
+        print("call", n, f.__name__)
+        return f(*args, **kwargs)
+    return wrapper
+@plain
+def one(x): return x
+@count
+def twice(x): return x
+print(one.__name__, twice(1), twice.__name__)
+c = (0.2, 0.4, 0.6)
+print("#%02x%02x%02x" % tuple(round(x * 255) for x in c))
+xs = ["a", "b"]
+print("%s-%s" % tuple(x.upper() for x in xs))
+print("%s-%s" % tuple([x.upper() for x in xs]), "%s-%s" % tuple(map(str.upper, xs)), "%s-%s" % tuple(xs))
+print("%d.%d.%d" % tuple(int(x) for x in "1.2.3".split(".")))
+print(one.__qualname__)

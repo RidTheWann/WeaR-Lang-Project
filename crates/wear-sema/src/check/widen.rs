@@ -144,8 +144,8 @@ impl<'a> Checker<'a> {
         match (self.t.get(from), self.t.get(to)) {
             (TyK::Error | TyK::Never | TyK::Unit, _) | (TyK::NoneT, TyK::Optional(_)) => return false,
             (TyK::NoneT | TyK::Optional(_), k) if !any && !matches!(k, TyK::Optional(_)) => {
-                // One path of a function without a declared result may give none.
-                if !matches!(why, Why::Return(_)) && !matches!(why, Why::Assign(n) if self.may_be_none(n, to)) {
+                // One path of a function without a declared result may give none, and so may one part of a list.
+                if !matches!(why, Why::Return(_) | Why::Part) && !matches!(why, Why::Assign(n) if self.may_be_none(n, to)) {
                     return false;
                 }
             }

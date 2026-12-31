@@ -162,7 +162,7 @@ pub struct FnDecl<'a> {
 }
 
 /// What the decorators of a function say. `decorate.rs` reduces them to these.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Marks {
     /// `@property`: read like a field.
     pub getter: bool,
@@ -172,6 +172,10 @@ pub struct Marks {
     pub is_abstract: bool,
     /// `@cache`: remembers its results.
     pub cache: bool,
+    /// The results are in a `__Cache` of the library, see `decorate/counted.rs`.
+    pub counted: bool,
+    /// `__qualname__` of what a decorator without `@wraps` returned: `timed.<locals>.wrapper`.
+    pub called: Option<Name>,
 }
 
 /// Where the setter of a property is found among the methods; no name in a program looks like it.
@@ -182,6 +186,17 @@ pub fn setter_name(name: &str) -> String {
 /// The function has the decorator `mark` (after `decorate.rs` has simplified them).
 pub fn has_mark(def: &FuncDef, mark: &str) -> bool {
     def.decorators.iter().any(|d| matches!(&d.expr.kind, ExprKind::Name(n) if &**n == mark))
+}
+
+/// The text in the mark `@called("...")` of `decorate.rs`.
+pub fn called_mark(def: &FuncDef) -> Option<Name> {
+    def.decorators.iter().find_map(|d| match &d.expr.kind {
+        ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "called") => match args.first().map(|a| &a.value.kind) {
+            Some(ExprKind::Str(s)) => Some(s.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 pub struct NestedEnv {
@@ -648,6 +663,8 @@ impl<'a> Collector<'a, '_> {
             setter: has_mark(def, "setter"),
             is_abstract: has_mark(def, "abstract"),
             cache: has_mark(def, "cache"),
+            counted: has_mark(def, "counted"),
+            called: called_mark(def),
         };
         if owner != FnOwner::None && !is_static && def.params.first().is_none_or(|p| &*p.name.name != "self") {
             self.diags.push(

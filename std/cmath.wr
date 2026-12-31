@@ -1,0 +1,259 @@
+# Functions for complex numbers, like the module `cmath` of Python. Unlike those of `math` they raise errors:
+# ValueError outside the domain, OverflowError for a result that is too large.
+
+import math
+
+const pi = 3.141592653589793
+const e = 2.718281828459045
+const tau = 6.283185307179586
+const inf = 1.0 / 0.0
+const nan = inf - inf
+infj = complex(0.0, inf)
+nanj = complex(0.0, nan)
+
+const _LN2 = 0.6931471805599453
+const _LN10 = 2.302585092994046
+# A quarter of the largest float, its square root and its logarithm, and the smallest normal float.
+const _LARGE = 4.4942328371557893e+307
+const _SQRT_LARGE = 6.703903964971298e+153
+const _LOG_LARGE = 708.3964185322641
+const _TINY = 2.2250738585072014e-308
+
+def phase(z: complex) -> float: return __atan2(z.imag, z.real)
+# Length and angle.
+def polar(z: complex) -> (float, float): return (abs(z), phase(z))
+# The number with this length and angle.
+def rect(r: float, phi: float) -> complex:
+    if phi - phi != 0.0 or r - r != 0.0:
+        if math.isinf(phi) and r != 0.0 and r == r:
+            raise _domain()
+        if math.isinf(r) and phi - phi == 0.0 and phi != 0.0:
+            z = _infinite(phi)
+            return z if r > 0.0 else -z
+        return _special(_RECT, complex(r, phi))
+    if phi == 0.0:
+        return complex(r, r * phi)
+    return complex(r * __cos(phi), r * __sin(phi))
+
+def isfinite(z: complex) -> bool: return z.real - z.real == 0.0 and z.imag - z.imag == 0.0
+def isnan(z: complex) -> bool: return z.real != z.real or z.imag != z.imag
+def isinf(z: complex) -> bool: return math.isinf(z.real) or math.isinf(z.imag)
+def isclose(a: complex, b: complex, *, rel_tol: float = 1e-9, abs_tol: float = 0.0) -> bool:
+    if rel_tol < 0.0 or abs_tol < 0.0:
+        raise ValueError("tolerances must be non-negative")
+    if a == b:
+        return true
+    if isinf(a) or isinf(b):
+        return false
+    d = abs(a - b)
+    return d <= rel_tol * abs(b) or d <= rel_tol * abs(a) or d <= abs_tol
+
+def sqrt(z: complex) -> complex:
+    if not isfinite(z):
+        return _special(_SQRT, z)
+    if z.real == 0.0 and z.imag == 0.0:
+        return complex(0.0, z.imag)
+    a = __abs(z.real)
+    b = __abs(z.imag)
+    var s = 0.0
+    if a < _TINY and b < _TINY:
+        s = math.ldexp(__sqrt(math.ldexp(a, 53) + __hypot(math.ldexp(a, 53), math.ldexp(b, 53))), -27)
+    else:
+        s = 2.0 * __sqrt(a / 8.0 + __hypot(a / 8.0, b / 8.0))
+    d = b / (2.0 * s)
+    if z.real >= 0.0:
+        return complex(s, math.copysign(d, z.imag))
+    return complex(d, math.copysign(s, z.imag))
+
+def exp(z: complex) -> complex:
+    if not isfinite(z):
+        if math.isinf(z.imag) and (z.real > 0.0 or z.real - z.real == 0.0):
+            raise _domain()
+        if math.isinf(z.real) and z.imag != 0.0 and z.imag == z.imag and not math.isinf(z.imag):
+            w = _infinite(z.imag)
+            return w if z.real > 0.0 else complex(math.copysign(0.0, w.real), math.copysign(0.0, w.imag))
+        return _special(_EXP, z)
+    if z.real > _LOG_LARGE:
+        size = __exp(z.real - 1.0)
+        return _in_range(size * __cos(z.imag) * e, size * __sin(z.imag) * e)
+    size = __exp(z.real)
+    return _in_range(size * __cos(z.imag), size * __sin(z.imag))
+
+def log(z: complex) -> complex:
+    if not isfinite(z):
+        return _special(_LOG, z)
+    a = max(__abs(z.real), __abs(z.imag))
+    b = min(__abs(z.real), __abs(z.imag))
+    if a == 0.0:
+        raise _domain()
+    var size = 0.0
+    if a > _LARGE:
+        size = __log(__hypot(a / 2.0, b / 2.0)) + _LN2
+    elif a < _TINY:
+        size = __log(__hypot(math.ldexp(a, 53), math.ldexp(b, 53))) - 53.0 * _LN2
+    else:
+        h = __hypot(a, b)
+        # Near 1 with more digits.
+        size = math.log1p((a - 1.0) * (a + 1.0) + b * b) / 2.0 if h >= 0.71 and h <= 1.73 else __log(h)
+    return complex(size, __atan2(z.imag, z.real))
+def log(z: complex, base: complex) -> complex:
+    x = log(z)
+    y = log(base)
+    if y == 0:
+        raise _domain()
+    return x / y
+def log10(z: complex) -> complex:
+    w = log(z)
+    return complex(w.real / _LN10, w.imag / _LN10)
+
+def sinh(z: complex) -> complex:
+    if not isfinite(z):
+        if math.isinf(z.imag) and z.real == z.real:
+            raise _domain()
+        if math.isinf(z.real) and z.imag != 0.0 and z.imag == z.imag:
+            w = _infinite(z.imag)
+            return w if z.real > 0.0 else complex(-w.real, w.imag)
+        return _special(_SINH, z)
+    if __abs(z.real) > _LOG_LARGE:
+        x = z.real - math.copysign(1.0, z.real)
+        return _in_range(__cos(z.imag) * __sinh(x) * e, __sin(z.imag) * __cosh(x) * e)
+    return _in_range(__cos(z.imag) * __sinh(z.real), __sin(z.imag) * __cosh(z.real))
+
+def cosh(z: complex) -> complex:
+    if not isfinite(z):
+        if math.isinf(z.imag) and z.real == z.real:
+            raise _domain()
+        if math.isinf(z.real) and z.imag != 0.0 and z.imag == z.imag:
+            w = _infinite(z.imag)
+            return w if z.real > 0.0 else complex(w.real, -w.imag)
+        return _special(_COSH, z)
+    if __abs(z.real) > _LOG_LARGE:
+        x = z.real - math.copysign(1.0, z.real)
+        return _in_range(__cos(z.imag) * __cosh(x) * e, __sin(z.imag) * __sinh(x) * e)
+    return _in_range(__cos(z.imag) * __cosh(z.real), __sin(z.imag) * __sinh(z.real))
+
+def tanh(z: complex) -> complex:
+    if not isfinite(z):
+        if math.isinf(z.imag) and z.real - z.real == 0.0:
+            raise _domain()
+        if math.isinf(z.real) and z.imag != 0.0 and z.imag - z.imag == 0.0:
+            return complex(math.copysign(1.0, z.real), math.copysign(0.0, 2.0 * __sin(z.imag) * __cos(z.imag)))
+        return _special(_TANH, z)
+    if __abs(z.real) > _LOG_LARGE:
+        return complex(math.copysign(1.0, z.real), 4.0 * __sin(z.imag) * __cos(z.imag) * __exp(-2.0 * __abs(z.real)))
+    x = __tanh(z.real)
+    y = __tan(z.imag)
+    c = 1.0 / __cosh(z.real)
+    d = 1.0 + x * y * (x * y)
+    return complex(x * (1.0 + y * y) / d, y / d * c * c)
+
+def asinh(z: complex) -> complex:
+    if not isfinite(z):
+        return _special(_ASINH, z)
+    if _is_large(z):
+        size = _log_large(z)
+        x = math.copysign(size, z.real) if z.imag >= 0.0 else -math.copysign(size, -z.real)
+        return complex(x, __atan2(z.imag, __abs(z.real)))
+    a = sqrt(complex(1.0 + z.imag, -z.real))
+    b = sqrt(complex(1.0 - z.imag, z.real))
+    return complex(math.asinh(a.real * b.imag - b.real * a.imag), __atan2(z.imag, a.real * b.real - a.imag * b.imag))
+
+def acosh(z: complex) -> complex:
+    if not isfinite(z):
+        return _special(_ACOSH, z)
+    if _is_large(z):
+        return complex(_log_large(z), __atan2(z.imag, z.real))
+    a = sqrt(complex(z.real - 1.0, z.imag))
+    b = sqrt(complex(z.real + 1.0, z.imag))
+    return complex(math.asinh(a.real * b.real + a.imag * b.imag), 2.0 * __atan2(a.imag, b.real))
+
+def atanh(z: complex) -> complex:
+    if not isfinite(z):
+        return _special(_ATANH, z)
+    if z.real < 0.0 or z.real == 0.0 and __atan2(z.real, -1.0) < 0.0:
+        return -atanh(-z)
+    y = __abs(z.imag)
+    if z.real > _SQRT_LARGE or y > _SQRT_LARGE:
+        h = __hypot(z.real / 2.0, z.imag / 2.0)
+        return complex(z.real / 4.0 / h / h, -math.copysign(pi / 2.0, -z.imag))
+    if z.real == 1.0 and y < 1.4916681462400413e-154:
+        if y == 0.0:
+            raise _domain()
+        return complex(-__log(__sqrt(y) / __sqrt(__hypot(y, 2.0))), math.copysign(__atan2(2.0, -y) / 2.0, z.imag))
+    x = z.real
+    return complex(math.log1p(4.0 * x / ((1.0 - x) * (1.0 - x) + y * y)) / 4.0,
+        -__atan2(-2.0 * z.imag, (1.0 - x) * (1.0 + x) - y * y) / 2.0)
+
+def acos(z: complex) -> complex:
+    if not isfinite(z):
+        return _special(_ACOS, z)
+    if _is_large(z):
+        size = _log_large(z)
+        y = -math.copysign(size, z.imag) if z.real < 0.0 else math.copysign(size, -z.imag)
+        return complex(__atan2(__abs(z.imag), z.real), y)
+    a = sqrt(complex(1.0 - z.real, -z.imag))
+    b = sqrt(complex(1.0 + z.real, z.imag))
+    return complex(2.0 * __atan2(a.real, b.real), math.asinh(b.real * a.imag - b.imag * a.real))
+
+# The functions of a circle are those of the hyperbola, turned by a right angle.
+def sin(z: complex) -> complex: return _back(sinh(_turned(z)))
+def cos(z: complex) -> complex: return cosh(_turned(z))
+def tan(z: complex) -> complex: return _back(tanh(_turned(z)))
+def asin(z: complex) -> complex: return _back(asinh(_turned(z)))
+def atan(z: complex) -> complex: return _back(atanh(_turned(z)))
+
+def _turned(z: complex) -> complex: return complex(-z.imag, z.real)
+def _back(z: complex) -> complex: return complex(z.imag, -z.real)
+
+def _is_large(z: complex) -> bool: return __abs(z.real) > _LARGE or __abs(z.imag) > _LARGE
+def _log_large(z: complex) -> float: return __log(__hypot(z.real / 2.0, z.imag / 2.0)) + _LN2 * 2.0
+
+def _domain() -> ValueError: return ValueError("math domain error")
+def _in_range(x: float, y: float) -> complex:
+    if math.isinf(x) or math.isinf(y):
+        raise OverflowError("math range error")
+    return complex(x, y)
+
+# Both parts infinite, in the direction of the angle.
+def _infinite(phi: float) -> complex: return complex(math.copysign(inf, __cos(phi)), math.copysign(inf, __sin(phi)))
+
+# Results for infinities and nan: two letters, for the real and the imaginary part, for every pair of -inf, a negative number,
+# -0.0, 0.0, a positive number, inf and nan.
+const _ACOS = "tIpIpIpipitinIhI........hinnhI........hihnhI........hihnhI........hinnqI0I0I0i0iqinInInnnnnnnnninn"
+const _ACOSH = "ITIPIPIpIpItInIH........IhnnIH........IhnnIH........IhnnIH........IhnnIQI-I-I0I0IqInInnnnnnnnnInnn"
+const _ASINH = "iQi-i-i0i0iqiniH........ihnniH........ihnnIH........IhnnIH........IhnnIQI-I-I0I0IqInInnnn-n0nnInnn"
+const _ATANH = "-H-H-H-h-h-h-n-H........-hnn-H........-h-n0H........0h0n0H........0hnn0H0H0H0h0h0h0n0Hnnnnnnnn0hnn"
+const _COSH = "..iII0I-ii..In............nn............n0............n0............nn..iiI-I0iI..Innnnnn0n0nnnnnn"
+const _EXP = "00--0-00-00000............nn............nn............nn............nn..iiI-I0iI..Innnnnn-n0nnnnnn"
+const _LOG = "ITIPIPIpIpItInIH........IhnnIH........IhnnIH........IhnnIH........IhnnIQI-I-I0I0IqInInnnnnnnnnInnn"
+const _SINH = "..Iii-i0II..In............nn............0n............0n............nn..iiI-I0iI..Innnnnn-n0nnnnnn"
+const _SQRT = "Ii0i0i0I0IIInIIi........IInnIi........IInnIi........IInnIi........IInnIiI-I-I0I0IIInIinnnnnnnnIInn"
+const _TANH = "m0m0m-m0m-m0m0............nn............nn............nn............nn10101-101-1010nnnnn-n0nnnnnn"
+const _RECT = "..IIi0i-Ii..In............nn00........000000........0000............nn..iiI-I0iI..Innnnnn0n0nnnnnn"
+
+def _special(table: str, z: complex) -> complex:
+    at = (_kind(z.real) * 7 + _kind(z.imag)) * 2
+    return complex(_part(table[at]), _part(table[at + 1]))
+def _kind(x: float) -> int:
+    if x != x:
+        return 6
+    if x == 0.0:
+        return 2 if __atan2(x, -1.0) < 0.0 else 3
+    return (0 if x == -inf else 1) if x < 0.0 else (5 if x == inf else 4)
+def _part(code: str) -> float:
+    match code:
+        case "0": return 0.0
+        case "-": return -0.0
+        case "1": return 1.0
+        case "m": return -1.0
+        case "q": return pi / 4.0
+        case "Q": return -pi / 4.0
+        case "h": return pi / 2.0
+        case "H": return -pi / 2.0
+        case "t": return 3.0 * pi / 4.0
+        case "T": return -3.0 * pi / 4.0
+        case "p": return pi
+        case "P": return -pi
+        case "I": return inf
+        case "i": return -inf
+        case _: return nan

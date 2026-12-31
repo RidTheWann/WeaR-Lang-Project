@@ -1,0 +1,609 @@
+0.8 0.8 1.0 [('equal', 0, 2, 0, 2), ('replace', 2, 3, 2, 3), ('equal', 3, 5, 3, 5)] [Match(a=0, b=0, size=2), Match(a=3, b=3, size=2), Match(a=5, b=5, size=0)]
+Match(a=0, b=0, size=2) Match(a=0, b=0, size=2) 0 []
+0.8 [Match(a=0, b=0, size=2), Match(a=3, b=3, size=2), Match(a=5, b=5, size=0)] [] 1
+1.0 1.0 1.0 [] [Match(a=0, b=0, size=0)]
+Match(a=0, b=0, size=0) Match(a=0, b=0, size=0) 0 []
+1.0 [Match(a=0, b=0, size=0)] [] 0
+0.0 0.0 0.0 [('delete', 0, 1, 0, 0)] [Match(a=1, b=0, size=0)]
+Match(a=0, b=0, size=0) Match(a=0, b=0, size=0) 0 []
+0.0 [Match(a=1, b=0, size=0)] [] 1
+0.0 0.0 0.0 [('insert', 0, 0, 0, 1)] [Match(a=0, b=1, size=0)]
+Match(a=0, b=0, size=0) Match(a=0, b=0, size=0) 0 []
+0.0 [Match(a=0, b=1, size=0)] [] 1
+0.6153846153846154 0.6153846153846154 0.9230769230769231 [('replace', 0, 1, 0, 1), ('equal', 1, 4, 1, 4), ('replace', 4, 5, 4, 5), ('equal', 5, 6, 5, 6), ('insert', 6, 6, 6, 7)] [Match(a=1, b=1, size=3), Match(a=5, b=5, size=1), Match(a=6, b=7, size=0)]
+Match(a=1, b=1, size=3) Match(a=1, b=1, size=3) 0 []
+0.615385 [Match(a=1, b=1, size=3), Match(a=5, b=5, size=1), Match(a=6, b=7, size=0)] [] 1
+0.8656716417910447 0.8656716417910447 0.8656716417910447 [('equal', 0, 6, 0, 6), ('insert', 6, 6, 6, 15), ('equal', 6, 29, 15, 38)] [Match(a=0, b=0, size=6), Match(a=6, b=15, size=23), Match(a=29, b=38, size=0)]
+Match(a=6, b=15, size=23) Match(a=6, b=15, size=23) 0 []
+0.865672 [Match(a=0, b=0, size=8), Match(a=8, b=17, size=21), Match(a=29, b=38, size=0)] [' '] 1
+0.46153846153846156 0.7692307692307693 0.9230769230769231 [('insert', 0, 0, 0, 2), ('equal', 0, 2, 2, 4), ('insert', 2, 2, 4, 5), ('equal', 2, 3, 5, 6), ('delete', 3, 7, 6, 6)] [Match(a=0, b=2, size=2), Match(a=2, b=5, size=1), Match(a=7, b=6, size=0)]
+Match(a=0, b=2, size=2) Match(a=0, b=2, size=2) 0 []
+0.461538 [Match(a=0, b=2, size=2), Match(a=2, b=5, size=1), Match(a=7, b=6, size=0)] [] 1
+0.8181818181818182 0.8181818181818182 1.0 [('equal', 0, 1, 0, 1), ('replace', 1, 2, 1, 2), ('equal', 2, 7, 2, 7), ('replace', 7, 8, 7, 8), ('equal', 8, 11, 8, 11)] [Match(a=0, b=0, size=1), Match(a=2, b=2, size=5), Match(a=8, b=8, size=3), Match(a=11, b=11, size=0)]
+Match(a=2, b=2, size=5) Match(a=2, b=2, size=5) 0 []
+0.818182 [Match(a=0, b=0, size=1), Match(a=2, b=2, size=5), Match(a=8, b=8, size=3), Match(a=11, b=11, size=0)] [' '] 2
+0.6666666666666666 0.6666666666666666 1.0 [('delete', 0, 1, 0, 0), ('equal', 1, 3, 0, 2), ('replace', 3, 4, 2, 3), ('equal', 4, 6, 3, 5), ('insert', 6, 6, 5, 6)] [Match(a=1, b=0, size=2), Match(a=4, b=3, size=2), Match(a=6, b=6, size=0)]
+Match(a=1, b=0, size=2) Match(a=1, b=0, size=2) 0 []
+0.666667 [Match(a=1, b=0, size=2), Match(a=4, b=3, size=2), Match(a=6, b=6, size=0)] [] 1
+0.6666666666666666 0.6666666666666666 0.6666666666666666 [('equal', 0, 2, 0, 2), ('delete', 2, 4, 2, 2)] [Match(a=0, b=0, size=2), Match(a=4, b=2, size=0)]
+Match(a=0, b=0, size=2) Match(a=0, b=0, size=2) 0 []
+0.666667 [Match(a=0, b=0, size=2), Match(a=4, b=2, size=0)] [] 1
+0.0 0.8839779005524862 0.8950276243093923 [('replace', 0, 300, 0, 243)] [Match(a=300, b=243, size=0)]
+Match(a=0, b=0, size=0) Match(a=0, b=0, size=0) 2 []
+0.883978 [Match(a=1, b=0, size=240), Match(a=300, b=243, size=0)] [] 2
+0.015503875968992248 1.0 1.0 [('equal', 0, 4, 0, 4), ('replace', 4, 258, 4, 258)] [Match(a=0, b=0, size=4), Match(a=258, b=258, size=0)]
+Match(a=0, b=0, size=4) Match(a=0, b=0, size=4) 27 []
+0.674419 [Match(a=0, b=0, size=3), Match(a=3, b=27, size=16), Match(a=19, b=55, size=15), Match(a=46, b=70, size=16), Match(a=62, b=98, size=15), Match(a=89, b=113, size=16), Match(a=105, b=141, size=15), Match(a=132, b=156, size=16), Match(a=148, b=184, size=15), Match(a=175, b=199, size=16)] [' '] 12
+['apple', 'ape'] ['wheels', 'heel'] [] ['apple'] ['ab', 'cab', 'abc', 'abb', 'ba']
+n must be > 0: 0
+cutoff must be in [0.0, 1.0]: 1.5
+0.6666666666666666 [('delete', 0, 1, 0, 0), ('equal', 1, 3, 0, 2), ('delete', 3, 4, 2, 2), ('equal', 4, 5, 2, 3), ('insert', 5, 5, 3, 4)]
+Match(a=1, b=0, size=2) 1 0 2 1
+1 0 2
+--- before.py
++++ after.py
+@@ -1,12 +1,14 @@
+ one
+ two
+-three
++tree
+ four
+ five
+ six
+ seven
+-eight
++8
+ nine
+ ten
++
+ eleven
+ twelve
++thirteen
+--- a	2020-01-01
++++ b	2021-02-03
+@@ -2,3 +2,3 @@
+ two
+-three
++tree
+ four
+@@ -7,6 +7,8 @@
+ seven
+-eight
++8
+ nine
+ ten
++
+ eleven
+ twelve
++thirteen
+*** x
+--- y
+***************
+*** 1,12 ****
+  one
+  two
+! three
+  four
+  five
+  six
+  seven
+! eight
+  nine
+  ten
+  eleven
+  twelve
+--- 1,14 ----
+  one
+  two
+! tree
+  four
+  five
+  six
+  seven
+! 8
+  nine
+  ten
++ 
+  eleven
+  twelve
++ thirteen
+  one
+  two
+- three
+?  -
++ tree
+  four
+  five
+  six
+  seven
+- eight
++ 8
+  nine
+  ten
++ 
+  eleven
+  twelve
++ thirteen
+--- 
++++ 
+@@ -1,4 +1,4 @@
+ a
+-b
+ c
+ d
++e
+[] ['--- \n', '+++ \n', '@@ -0,0 +1 @@\n', '+x\n'] ['--- \n', '+++ \n', '@@ -1 +0,0 @@\n', '-x\n']
+true true
+    1. Beautiful is better than ugly.
+-   2. Explicit is better than implicit.
+-   3. Simple is better than complex.
++   3.   Simple is better than complex.
+?     ++
+-   4. Complex is better than complicated.
+?            ^                     ---- ^
++   4. Complicated is better than complex.
+?           ++++ ^                      ^
++   5. Flat is better than nested.
+    1. Beautiful is better than ugly.
+-   2. Explicit is better than implicit.
+-   3. Simple is better than complex.
++   3.   Simple is better than complex.
+?     ++
+-   4. Complex is better than complicated.
++   4. Complicated is better than complex.
++   5. Flat is better than nested.
+- 	x = 1
+? 	    ^
++ 	x = 2
+? 	    ^
+- a
+  b
++ a c
+0.889
+[[('equal', 1, 2, 1, 2), ('replace', 2, 3, 2, 3), ('equal', 3, 4, 3, 4)], [('equal', 6, 7, 6, 7), ('replace', 7, 8, 7, 8), ('equal', 8, 10, 8, 10), ('insert', 10, 10, 10, 11), ('equal', 10, 12, 11, 13), ('insert', 12, 12, 13, 14)]]
+abc 0.8571428571428571
+bcd 0.8571428571428571
+xyz 0.0
+0.2222222222222222 [Match(a=1, b=3, size=1), Match(a=4, b=5, size=0)] [('replace', 0, 1, 0, 3), ('equal', 1, 2, 3, 4), ('replace', 2, 4, 4, 5)]
+- bd
+- b
++ 
++ aadd
+ --- 
++++ 
+@@ -1,2 +1,2 @@
+-bd
+-b
++
++aadd
+ *** 
+--- 
+***************
+*** 1,2 ****
+! bd
+! b
+--- 1,2 ----
+! 
+! aadd
+ - bd
+- b
++ 
++ aadd
+
+0.4444444444444444 [Match(a=0, b=3, size=1), Match(a=3, b=9, size=2), Match(a=9, b=11, size=3), Match(a=13, b=14, size=0)] [('replace', 0, 3, 0, 9), ('equal', 3, 5, 9, 11), ('delete', 5, 8, 11, 11), ('equal', 8, 9, 11, 12), ('delete', 9, 10, 12, 12), ('equal', 10, 12, 12, 14), ('delete', 12, 13, 14, 14)]
+- a
+  
+- ca
+- aacc
+- db
+?  -
++ d
++ adadadcac
++ d
+ --- 
++++ 
+@@ -1,5 +1,4 @@
+-a
+ 
+-ca
+-aacc
+-db
++d
++adadadcac
++d
+ *** 
+--- 
+***************
+*** 1,5 ****
+- a
+  
+! ca
+! aacc
+! db
+--- 1,4 ----
+  
+! d
+! adadadcac
+! d
+ - a
+  
+- ca
+- aacc
+- db
+?  -
++ d
++ adadadcac
++ d
+
+0.47619047619047616 [Match(a=2, b=0, size=1), Match(a=7, b=1, size=4), Match(a=15, b=6, size=0)] [('replace', 0, 7, 0, 1), ('equal', 7, 11, 1, 5), ('replace', 11, 15, 5, 6)]
+- ddabbb
+- adc
++ aadc
+? +
++ b
+- d
+- d
+- 
+ --- 
++++ 
+@@ -1,5 +1,2 @@
+-ddabbb
+-adc
+-d
+-d
+-
++aadc
++b
+ *** 
+--- 
+***************
+*** 1,5 ****
+! ddabbb
+! adc
+! d
+! d
+! 
+--- 1,2 ----
+! aadc
+! b
+ - ddabbb
+- adc
++ aadc
+? +
++ b
+- d
+- d
+- 
+
+0.3333333333333333 [Match(a=0, b=1, size=2), Match(a=4, b=8, size=0)] [('insert', 0, 0, 0, 1), ('equal', 0, 2, 1, 3), ('replace', 2, 4, 3, 8)]
+- 
+- cbb
++ d
++ cac
++ aa
+ --- 
++++ 
+@@ -1,2 +1,3 @@
+-
+-cbb
++d
++cac
++aa
+ *** 
+--- 
+***************
+*** 1,2 ****
+! 
+! cbb
+--- 1,3 ----
+! d
+! cac
+! aa
+ - 
+- cbb
++ d
++ cac
++ aa
+
+0.25 [Match(a=13, b=0, size=3), Match(a=20, b=4, size=0)] [('delete', 0, 13, 0, 0), ('equal', 13, 16, 0, 3), ('replace', 16, 20, 3, 4)]
+- 
+- cdacab
+- cbc
+- 
+- bdb
++ bdba
+?    +
+- cdc
+ --- 
++++ 
+@@ -1,6 +1 @@
+-
+-cdacab
+-cbc
+-
+-bdb
+-cdc
++bdba
+ *** 
+--- 
+***************
+*** 1,6 ****
+! 
+! cdacab
+! cbc
+! 
+! bdb
+! cdc
+--- 1 ----
+! bdba
+ - 
+- cdacab
+- cbc
+- 
+- bdb
++ bdba
+?    +
+- cdc
+
+0.5 [Match(a=2, b=0, size=3), Match(a=8, b=3, size=1), Match(a=13, b=4, size=2), Match(a=16, b=11, size=2), Match(a=19, b=13, size=0)] [('delete', 0, 2, 0, 0), ('equal', 2, 5, 0, 3), ('replace', 5, 7, 3, 11), ('equal', 7, 8, 11, 12), ('replace', 8, 19, 12, 13)]
+- a
+  
+- ddacdbccaa
+- bcdac
++ ddb
++ b
++ abb
++ da
+ --- 
++++ 
+@@ -1,4 +1,5 @@
+-a
+ 
+-ddacdbccaa
+-bcdac
++ddb
++b
++abb
++da
+ *** 
+--- 
+***************
+*** 1,4 ****
+- a
+  
+! ddacdbccaa
+! bcdac
+--- 1,5 ----
+  
+! ddb
+! b
+! abb
+! da
+ + 
++ ddb
++ b
++ abb
+- a
++ da
+? +
+- 
+- ddacdbccaa
+- bcdac
+
+0.0 [Match(a=25, b=0, size=0)] [('delete', 0, 25, 0, 0)]
++ 
+- bdc
+- c
+- aacd
+- b
+- bbbcddb
+- c
+- bd
+ --- 
++++ 
+@@ -1,7 +1 @@
+-bdc
+-c
+-aacd
+-b
+-bbbcddb
+-c
+-bd
++
+ *** 
+--- 
+***************
+*** 1,7 ****
+! bdc
+! c
+! aacd
+! b
+! bbbcddb
+! c
+! bd
+--- 1 ----
+! 
+ + 
+- bdc
+- c
+- aacd
+- b
+- bbbcddb
+- c
+- bd
+
+0.18181818181818182 [Match(a=0, b=1, size=1), Match(a=1, b=10, size=0)] [('replace', 0, 1, 0, 10)]
++ b
++ b
++ d
+  
+- 
++ b
++ b
+ --- 
++++ 
+@@ -1,2 +1,6 @@
++b
++b
++d
+ 
+-
++b
++b
+ *** 
+--- 
+***************
+*** 1,2 ****
+  
+! 
+--- 1,6 ----
++ b
++ b
++ d
+  
+! b
+! b
+ + b
++ b
++ d
+  
+- 
++ b
++ b
+
+0.5853658536585366 [Match(a=4, b=0, size=5), Match(a=9, b=12, size=2), Match(a=11, b=17, size=1), Match(a=12, b=19, size=2), Match(a=14, b=23, size=2), Match(a=16, b=25, size=0)] [('delete', 0, 4, 0, 0), ('equal', 4, 9, 0, 5), ('delete', 9, 10, 5, 5), ('equal', 10, 11, 5, 6), ('insert', 11, 11, 6, 13), ('equal', 11, 12, 13, 14), ('delete', 12, 14, 14, 14), ('equal', 14, 16, 14, 16), ('insert', 16, 16, 16, 25)]
+- acdaaaddb
++ aaddbda
++ caaa
++ dbc
+- ddaabc
+?  ^
++ dcaadbbc
+?  ^  ++
+ --- 
++++ 
+@@ -1,2 +1,4 @@
+-acdaaaddb
+-ddaabc
++aaddbda
++caaa
++dbc
++dcaadbbc
+ *** 
+--- 
+***************
+*** 1,2 ****
+! acdaaaddb
+! ddaabc
+--- 1,4 ----
+! aaddbda
+! caaa
+! dbc
+! dcaadbbc
+ - acdaaaddb
++ aaddbda
++ caaa
++ dbc
+- ddaabc
+?  ^
++ dcaadbbc
+?  ^  ++
+
+0.375 [Match(a=5, b=0, size=1), Match(a=15, b=1, size=3), Match(a=19, b=4, size=1), Match(a=20, b=6, size=1), Match(a=23, b=9, size=0)] [('delete', 0, 11, 0, 0), ('equal', 11, 13, 0, 2), ('insert', 13, 13, 2, 7), ('equal', 13, 14, 7, 8), ('replace', 14, 23, 8, 9)]
+- ddaabcabbdbcdcbd
+- bdaadd
++ cd
++ babaca
+ --- 
++++ 
+@@ -1,2 +1,2 @@
+-ddaabcabbdbcdcbd
+-bdaadd
++cd
++babaca
+ *** 
+--- 
+***************
+*** 1,2 ****
+! ddaabcabbdbcdcbd
+! bdaadd
+--- 1,2 ----
+! cd
+! babaca
+ - ddaabcabbdbcdcbd
+- bdaadd
++ cd
++ babaca
+
+0.5405405405405406 [Match(a=0, b=1, size=3), Match(a=3, b=7, size=4), Match(a=13, b=11, size=2), Match(a=16, b=13, size=1), Match(a=23, b=14, size=0)] [('insert', 0, 0, 0, 1), ('equal', 0, 3, 1, 4), ('insert', 3, 3, 4, 7), ('equal', 3, 6, 7, 10), ('delete', 6, 9, 10, 10), ('equal', 9, 11, 10, 12), ('replace', 11, 23, 12, 14)]
++ dccbaaab
++ accaa
+- ccbb
+- acddcc
+- 
+- ca
+- aab
+- dab
+ --- 
++++ 
+@@ -1,6 +1,2 @@
+-ccbb
+-acddcc
+-
+-ca
+-aab
+-dab
++dccbaaab
++accaa
+ *** 
+--- 
+***************
+*** 1,6 ****
+! ccbb
+! acddcc
+! 
+! ca
+! aab
+! dab
+--- 1,2 ----
+! dccbaaab
+! accaa
+ + dccbaaab
++ accaa
+- ccbb
+- acddcc
+- 
+- ca
+- aab
+- dab
+
+0.5 [Match(a=1, b=1, size=2), Match(a=4, b=3, size=1), Match(a=11, b=4, size=2), Match(a=14, b=6, size=0)] [('replace', 0, 1, 0, 1), ('equal', 1, 3, 1, 3), ('delete', 3, 4, 3, 3), ('equal', 4, 5, 3, 4), ('delete', 5, 11, 4, 4), ('equal', 11, 13, 4, 6), ('delete', 13, 14, 6, 6)]
++ cdcbb
++ 
+- ddcdbd
+- cadab
+- d
+ --- 
++++ 
+@@ -1,3 +1,2 @@
+-ddcdbd
+-cadab
+-d
++cdcbb
++
+ *** 
+--- 
+***************
+*** 1,3 ****
+! ddcdbd
+! cadab
+! d
+--- 1,2 ----
+! cdcbb
+! 
+ + cdcbb
++ 
+- ddcdbd
+- cadab
+- d
+

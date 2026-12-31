@@ -1,0 +1,6 @@
+import struct
+HEAD = struct.Struct("<I")
+def parse(head):
+    return head.unpack(b"abcd")          # error: `Struct` has no field or method `unpack`
+print(HEAD.unpack(b"abcd"))
+print(parse(HEAD))

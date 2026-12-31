@@ -1,0 +1,80 @@
+# feature 3
+xs = [3, 1, 2]
+print(max([], default=None), min([], default=None), max(xs, default=None))
+def longest(ws):
+    return max(ws, key=len, default=None)
+print(longest([]), longest(["a", "bbb"]))
+r = max((x for x in xs if x > 5), default=None)
+print(r is None, r)
+r2 = max((x for x in xs if x > 1), default=None)
+if r2 is not None:
+    print(r2 + 1)
+print(max([], default=0), max(xs, default=0), min((), default=-1))
+a = [1, 2] + [None]
+print(a)
+b = [None] + [1, 2]
+print(b)
+e = [] + [None]
+print(e)
+print([None] * 3 + [1])
+c = [1, 2]
+c = c + [None]
+print(c)
+f = [None, None]
+f[0] = 5
+print(f)
+
+x = [None, None]
+x[0] = 5
+print(x)
+y = [None]
+y.append(3)
+print(y)
+def with_none(xs):
+    return xs + [None]
+print(with_none([1, 2]))
+a = [1, 2]
+b = a + [None]
+print(b)
+z = [None, 1] + a
+print(z)
+c = [None]
+c += [4]
+print(c, len([] + [None]))
+i = [1, 2]
+print(i + [0.5] == [1, 2, 0.5], ["a"] + [None], [None] + ["a"])
+def pad(row, n):
+    return row + [None] * (n - len(row))
+print(pad([1, 2], 4), pad(["a"], 2), pad([], 2))
+def g(xs=None):
+    return (xs or []) + [None]
+print(g([1]))
+names = ["a", None]
+print(names + ["b"], ["b"] + names)
+c = [1, 2]
+c = c + [None]
+print(c)
+e = []
+e = e + [None]
+e = e + [3]
+print(e)
+from collections import Counter
+from datetime import timedelta
+from fractions import Fraction
+from decimal import Decimal
+print(sum([[1], [2, 3]], []), sum([(1,), (2, 3)], ()))
+print(sum([1, 2], 0.5), sum([1.5, 2], 1), sum([], 0.0), sum([True, False, True]))
+print(sum([timedelta(1), timedelta(hours=2)], timedelta()), sum([Fraction(1, 2), Fraction(1, 3)]), sum([Decimal("1.1"), 2]))
+print(sum([Counter("aab"), Counter("bc")], Counter()))
+print(sum(d.values()) if (d := {"a": 1}) else 0)
+print(sum((x * 0.5 for x in range(4)), start=10), sum([1j, 2]), sum([1, 2], 1j))
+class V:
+    def __init__(self, x): self.x = x
+    def __add__(self, o): return V(self.x + o.x)
+    def __radd__(self, o): return self if o == 0 else V(self.x + o)
+    def __repr__(self): return f"V({self.x})"
+print(sum([V(1), V(2)], V(0)), sum([V(1), V(2)]))
+print(sum([[1, 2], [3]], [0]))
+print(sum(x for x in [1, 2, 3]), sum({1, 2}), sum({1: 2}), sum(range(5), 100))
+print(sum([["a"], ["b"]], start=[]))
+print(sum(([i] * i for i in range(4)), []))

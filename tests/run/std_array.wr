@@ -1,0 +1,28 @@
+from array import array
+import array as arr
+a = array("i", [1, 2, 3])
+a.append(4); a.extend([5, 6]); a.insert(0, 9); print(a, len(a), a[0], a[-1], a[1:3], a[::-1], a.typecode, a.itemsize)
+print(a.pop(), a.pop(0), a.index(3), a.count(2), 4 in a, sum(a), max(a), list(a), a.tolist())
+a.remove(3); a.reverse(); print(a); a[0] = 100; print(a, a == array("i", [100, 4, 2, 1]), a + array("i", [1]), a * 2)
+d = array("d", [1, 2.5]); d.append(3); print(d, d.tobytes(), d[0] / 2); d.extend(x / 4 for x in range(3)); print(d)
+f = array("f", [0.1, 1/3]); print(f)
+b = array("B", b"abc"); print(b, b.tobytes()); b.frombytes(b"\x00\xff"); print(b)
+h = array("h"); print(h, len(h)); h.fromlist([1, -2, 300]); print(h.tobytes()); h.byteswap(); print(h)
+u = array("u", "héllo"); print(u, u.tounicode(), u[1])
+z = arr.array("l", range(5)); print(z, [x * 2 for x in z]); del z[0]; print(z)
+def fails(g):
+    try: g()
+    except (OverflowError, IndexError, ValueError, TypeError) as e: print(type(e).__name__, e)
+fails(lambda: array("b").append(-129)); fails(lambda: array("b", [128])); fails(lambda: array("B", [256])); fails(lambda: array("B", [-1])); fails(lambda: array("h", [40000])); fails(lambda: array("H", [70000])); fails(lambda: array("i", [2**31])); fails(lambda: array("I", [2**32])); fails(lambda: array("I", [-1])); fails(lambda: array("Q", [-1]))
+fails(lambda: a[9]); fails(lambda: a.pop(9)); fails(lambda: array("i").pop()); fails(lambda: a.remove(77)); fails(lambda: a.index(77)); fails(lambda: a.frombytes(b"abc"))
+def total(xs):
+    t = 0
+    for x in xs: t += x
+    return t
+print(total(array("i", [1, 2])), total(array("d", [0.5, 2])))
+n = array("I", [0]) * 5; n[2] += 7; print(n)
+sieve = array("b", [1]) * 30
+for i in range(2, 30):
+    if sieve[i]:
+        for j in range(i * i, 30, i): sieve[j] = 0
+print([i for i in range(2, 30) if sieve[i]])

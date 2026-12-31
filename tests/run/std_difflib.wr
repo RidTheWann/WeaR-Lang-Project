@@ -1,0 +1,86 @@
+import difflib
+from difflib import SequenceMatcher, get_close_matches, unified_diff
+pairs = [("abcde", "abxde"), ("", ""), ("a", ""), ("", "b"), ("kitten", "sitting"), ("private Thread currentThread;", "private volatile Thread currentThread;"), ("abcabba", "cbabac"), ("héllo wörld", "hello world"), ("qabxcd", "abycdf"), ("aaaa", "aa"), ("ab" * 150, "ba" * 120 + "xyz"), ("the quick brown fox jumps over the lazy dog" * 6, "the lazy dog jumps over the quick brown fox" * 6)]
+for a, b in pairs:
+    s = SequenceMatcher(None, a, b)
+    print(s.ratio(), s.quick_ratio(), s.real_quick_ratio(), s.get_opcodes()[:20], s.get_matching_blocks()[:20])
+    print(s.find_longest_match(0, len(a), 0, len(b)), s.find_longest_match(), len(s.bpopular), sorted(s.bjunk))
+    t = SequenceMatcher(lambda x: x == " ", a, b, autojunk=False)
+    print(round(t.ratio(), 6), t.get_matching_blocks()[:10], sorted(t.bjunk), len(list(t.get_grouped_opcodes(2))))
+print(get_close_matches("appel", ["ape", "apple", "peach", "puppy"]), get_close_matches("wheel", ["while", "with", "whale", "heel", "reel", "wheels"], n=2), get_close_matches("xyz", ["a"]), get_close_matches("apple", ["ape", "apple", "app"], cutoff=0.8), get_close_matches("ab", ["ba", "ab", "abc", "cab", "abb"], 10, 0.1))
+for bad in [(0, 0.5), (1, 1.5)]:
+    try: get_close_matches("a", ["b"], *bad)
+    except ValueError as e: print(e)
+m = SequenceMatcher(None, [1, 2, 3, 4, 5], [2, 3, 5, 6])
+print(m.ratio(), m.get_opcodes())
+x = m.get_matching_blocks()[0]
+print(x, x.a, x.b, x.size, x[0]); i, j, n = x; print(i, j, n)
+one = """one
+two
+three
+four
+five
+six
+seven
+eight
+nine
+ten
+eleven
+twelve
+""".splitlines(keepends=True)
+two = """one
+two
+tree
+four
+five
+six
+seven
+8
+nine
+ten
+
+eleven
+twelve
+thirteen
+""".splitlines(True)
+print("".join(unified_diff(one, two, fromfile="before.py", tofile="after.py")), end="")
+print("".join(unified_diff(one, two, "a", "b", "2020-01-01", "2021-02-03", n=1)), end="")
+print("".join(difflib.context_diff(one, two, fromfile="x", tofile="y")), end="")
+print("".join(difflib.ndiff(one, two)), end="")
+for line in unified_diff("a b c d".split(), "a c d e".split(), lineterm=""): print(line)
+print(list(unified_diff(["a"], ["a"])), list(unified_diff([], ["x\n"])), list(unified_diff(["x\n"], [])))
+d = list(difflib.ndiff(one, two))
+print(list(difflib.restore(d, 1)) == one, "".join(difflib.restore(d, 2)) == "".join(two))
+text1 = """  1. Beautiful is better than ugly.
+  2. Explicit is better than implicit.
+  3. Simple is better than complex.
+  4. Complex is better than complicated.
+""".splitlines(keepends=True)
+text2 = """  1. Beautiful is better than ugly.
+  3.   Simple is better than complex.
+  4. Complicated is better than complex.
+  5. Flat is better than nested.
+""".splitlines(keepends=True)
+print("".join(difflib.Differ().compare(text1, text2)), end="")
+print("".join(difflib.ndiff(text1, text2)), end="")
+print("".join(difflib.ndiff(["\tx = 1\n", "a\n", "b\n"], ["\tx = 2\n", "b\n", "a c\n"])), end="")
+def similar(a, b): return SequenceMatcher(None, a, b).ratio()
+print(f"{similar('apple', 'aple'):.3f}")
+g = SequenceMatcher(None, one, two)
+print([x for x in g.get_grouped_opcodes(1)])
+s = difflib.SequenceMatcher()
+s.set_seq2("abcd")
+for w in ["abc", "bcd", "xyz"]:
+    s.set_seq1(w); print(w, s.ratio())
+seed = 7
+def rnd(n):
+    global seed
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed // 65536 % n
+for k in range(12):
+    a = "".join("abcd "[rnd(5)] for _ in range(rnd(30)))
+    b = "".join("abcd "[rnd(5)] for _ in range(rnd(30)))
+    s = SequenceMatcher(None, a, b)
+    print(s.ratio(), s.get_matching_blocks(), SequenceMatcher(lambda c: c in " a", a, b).get_opcodes())
+    la, lb = [w + "\n" for w in a.split(" ")], [w + "\n" for w in b.split(" ")]
+    print("".join(difflib.ndiff(la, lb)), "".join(unified_diff(la, lb, n=1)), "".join(difflib.context_diff(la, lb, n=2)), "".join(difflib.Differ(linejunk=difflib.IS_LINE_JUNK).compare(la, lb)))

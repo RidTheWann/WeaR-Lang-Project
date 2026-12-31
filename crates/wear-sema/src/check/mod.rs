@@ -399,6 +399,8 @@ pub struct Lam<'a> {
     pub arity: Option<(usize, usize)>,
     /// The function or method that it calls, for comparing function values.
     pub origin: Option<String>,
+    /// `__qualname__`
+    pub called: String,
 }
 
 impl Lam<'_> {
@@ -490,6 +492,8 @@ pub struct Checker<'a> {
     op_log: Vec<(Op, Ty)>,
     promo_cache: HashMap<InstKey, Promos>,
     pub global_promos: HashSet<Span>,
+    /// Where a variable gets `d.keys()`: `&` and the like take it as a set.
+    pub view_vars: HashMap<Span, &'static str>,
     /// The same for literals that must be a `Json`.
     pub global_dynamic: HashSet<Span>,
     /// `--strict`: a value that may be none has to be tested before it is used.
@@ -624,6 +628,7 @@ impl<'a> Checker<'a> {
             op_log: vec![],
             promo_cache: HashMap::new(),
             global_promos: HashSet::new(),
+            view_vars: HashMap::new(),
             global_dynamic: HashSet::new(),
             strict: false,
             late_none: HashSet::new(),
@@ -1018,7 +1023,14 @@ impl<'a> Checker<'a> {
                 assigned_in_funcs: true,
             });
             let (k, v) = (self.t.fresh(), self.t.fresh());
-            let ty = self.t.dict(k, v);
+            let counted = if self.d.func(f).marks.counted { self.d.scopes[0].get("__Cache").and_then(|e| e.ty) } else { None };
+            let ty = match counted {
+                Some(d) => {
+                    let ty = self.t.mk(TyK::Nom(d, Rc::from([k, v])));
+                    self.t.optional(ty)
+                }
+                None => self.t.dict(k, v),
+            };
             self.globals.push(GlobState { ty, literal: None });
             // The library fills it itself (`std/copy.wr`).
             let own = self.d.func(f).is_std;
@@ -1033,6 +1045,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let (n, shown) = (&def.name.name, self.show(ty));
+                self.t.unify(k, ERROR);
                 self.diag(
                     Diag::error(
                         p.name.span,
@@ -1113,7 +1126,7 @@ impl<'a> Checker<'a> {
         (params, body)
     }
 
-    /// Parameters that need a variable of their own: a float where the call gives an int, see `grows_to_float`, and
+    /// Parameters that need a variable of their own: a float (or a complex number) where the call gives an int, see `grows_to_float`, and
     /// `while node: node = node.next` where `node` is a parameter without a type: the function gets
     /// a node, but needs a variable that can be none.
     fn none_later(&mut self, def: &'a ast::FuncDef, params: &[VarId], out: &mut TBlock) {
@@ -1121,9 +1134,10 @@ impl<'a> Checker<'a> {
             let (name, at) = (&p.name.name, p.name.span);
             let Some(v) = params.iter().copied().find(|v| self.cxr().vars[v.ix()].span == at) else { continue };
             let ty = self.var_ty(v);
-            if self.cxr().promos.lits.contains(&at) {
-                let x = self.coerce(TExpr::new(TK::Var(v), ty, at), FLOAT, &Why::Value);
-                let v = self.declare(name, FLOAT, at, VarKind::Block);
+            let complex = if self.cxr().promos.dynamic.contains(&at) { self.complex_type() } else { None };
+            if let Some(wide) = complex.or(self.cxr().promos.lits.contains(&at).then_some(FLOAT)) {
+                let x = self.coerce(TExpr::new(TK::Var(v), ty, at), wide, &Why::Value);
+                let v = self.declare(name, wide, at, VarKind::Block);
                 self.flow().set_var(v);
                 out.push(TStmt { kind: TS::Let(v, Some(x)), span: at });
                 continue;

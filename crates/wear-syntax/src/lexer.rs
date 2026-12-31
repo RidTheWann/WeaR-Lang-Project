@@ -691,7 +691,12 @@ impl<'a> Lexer<'a> {
         let text = &self.src[lo..lo + i];
         self.pos += i;
         let tail = self.rest().find(|c| !is_ident_part(c)).unwrap_or(self.rest().len());
-        if tail > 0 {
+        // `2j`
+        let imag = tail == 1 && self.rest().starts_with(['j', 'J']);
+        if imag {
+            self.pos += 1;
+        }
+        if tail > 0 && !imag {
             self.pos += tail;
             let all = &self.src[lo..self.pos];
             let d = self.error(
@@ -704,7 +709,7 @@ impl<'a> Lexer<'a> {
             return Tok::Bad;
         }
         // `1.` before something that cannot be a method name or a range is an unfinished float.
-        if !float && self.rest().starts_with('.') && !self.rest()[1..].starts_with(|c| is_ident_start(c) || c == '.') {
+        if !float && !imag && self.rest().starts_with('.') && !self.rest()[1..].starts_with(|c| is_ident_start(c) || c == '.') {
             self.pos += 1;
             let d = self.error(
                 lo,
@@ -725,8 +730,9 @@ impl<'a> Lexer<'a> {
             return Tok::Bad;
         }
         let clean: String = text.chars().filter(|&c| c != '_').collect();
-        if float {
+        if float || imag {
             return match clean.parse::<f64>() {
+                Ok(v) if v.is_finite() && imag => Tok::Imag(v),
                 Ok(v) if v.is_finite() => Tok::Float(v),
                 _ => self.too_large(lo),
             };

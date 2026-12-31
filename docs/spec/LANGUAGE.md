@@ -15,7 +15,7 @@ This document is normative. When an implementation and this text disagree, one o
   by prose (`x = 1 // two words`), it starts a comment everywhere, as in WeaR 1; the compiler warns there about comments that look like the rest of
   a calculation.
 * Identifiers: a letter (any script) or `_`, then letters, digits, `_`.
-* Numbers: `42`, `1_000_000`, `0xFF`, `0b1010`, `0o17`, `3.14`, `1e9`, `2.5e-3`, `.5`. `1.` is not a number.
+* Numbers: `42`, `1_000_000`, `0xFF`, `0b1010`, `0o17`, `3.14`, `1e9`, `2.5e-3`, `.5`; `2j` is a `complex`. `1.` is not a number.
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}`, one to three octal digits (`\033`) and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
@@ -86,6 +86,7 @@ ordinary functions, not keywords.
 | `int` | 64-bit signed integer |
 | `i8 i16 i32 u8 u16 u32 u64` | sized integers; `i64` = `int`, `byte` = `u8` |
 | `float` | 64-bit IEEE float (`f64`); `f32` |
+| `complex` | two floats, `1 + 2j`; an int or a float fits where one is expected (8.11) |
 | `bool` | `true` / `false` |
 | `str` | immutable Unicode text; length and indices count code points |
 | `bytes`, `bytearray` | bytes: immutable value, and a class that can be changed; elements are ints, slices are bytes again |
@@ -229,7 +230,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `x is none` / `x is not none` (also `== none`), `obj is Dog` (type test, true for subclasses), `a is b` (identity of
   references).
 * `in` / `not in`: substring, list/set element, dict key, range, tuple element, or `__contains__`.
-* `d.keys()` works like a set: `a.keys() & b.keys()`, `|`, `-`, `^`, `==`, `in`.
+* `d.keys()` and `d.items()` work like sets: `a.keys() & b.keys()`, `|`, `-`, `^`, `==`, `<=`, `in`, `isdisjoint`; so does a variable that gets them (`old = d.keys()`). They are lists of that moment, which later changes of `d` do not
+  change. `print`, `str`, `repr` and `f"{d.keys()}"` show them as `dict_keys(['a', 'b'])`.
 * Sets compare with `<=`, `<`, `>=`, `>`, and with a `frozenset`. `a.union(xs, ys)`, `intersection`, `difference`, `update`, `issubset`, `issuperset` and `isdisjoint` take
   anything that can be iterated; `set().union(*groups)` works.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
@@ -279,7 +281,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
-  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments), `T.__doc__` and `f.__doc__` the description or none. `issubclass(A, B)` takes names of classes. Where the static type decides, the answer is known to the compiler and only
+  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
+  a function value knows its name too: `for f in [bubble, quick]: print(f.__name__)`, `<lambda>` for a lambda; `__qualname__` is `Stack.push` or `outer.<locals>.inner`. `T.__doc__` and `f.__doc__` are the description or none, `f` being the name of a function. `issubclass(A, B)` takes names of classes. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
@@ -503,7 +506,9 @@ The names below need no import; importing them as in Python is fine.
   to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`, `kw_only`; `_: KW_ONLY` too. `slots` means nothing. `object.__setattr__(self, "x", 1)` sets a field of a frozen object. A subclass may repeat a field to give it another default. Fields of a base
   class that is no data class are no parameters of the constructor.
 * `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)`. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` does not exist.
-* `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored; `cache_info` and `cache_clear` do not exist). Parameters must be hashable; a method also remembers its object.
+* `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered, those of `lru_cache` for the last `maxsize` calls (128 without it, `none`: all). Parameters must be hashable; a method also remembers its object.
+  `f.cache_info()`, `f.cache_clear()`, `f.cache_parameters()` and `f.__wrapped__(...)` need the name of the function or method (`Grid.best.cache_info()`); a variable with the function does not have them. A function that is called with
+  arguments of different types has one cache of `maxsize` results for each; `f(1)` and `f(1, 2)` are one entry if 2 is the default value. `fast = cache(slow)` works for a function of the same file.
 * `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
 * `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it at the top of a file (`g = partial(f, 1, end="!")`) keeps
   their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
@@ -585,10 +590,16 @@ implementation for is a compile error at the call.
 
 | module | contents |
 |---|---|
-| `math` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
+| `math` `cmath` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
 | `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...`; a group without a part in the match is `""` in `m[1]` and `re.split`, none in `m.groups()` |
 | `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
+| `struct` `array` | numbers as bytes: `pack unpack unpack_from pack_into iter_unpack calcsize Struct`; lists of numbers of one size |
+| `difflib` `textwrap` `shlex` | `SequenceMatcher get_close_matches unified_diff context_diff ndiff`; `wrap fill shorten dedent indent`; `split quote join` |
+| `types` | `SimpleNamespace(x=1, name="a")`: an object with these attributes; `MappingProxyType` |
+| `queue` `sched` | `Queue LifoQueue PriorityQueue SimpleQueue`; `scheduler` |
+| `tomllib` | `loads` and `load` give a `Json`, as `json.loads` |
+| `ipaddress` `colorsys` `getpass` | addresses and networks of IPv4; RGB, HSV, HLS, YIQ; `getpass getuser` |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `io` | files in memory: `StringIO`, `BytesIO` |
 | `contextlib` | `closing nullcontext redirect_stdout`; `suppress` and `@contextmanager` are part of the language |
@@ -624,6 +635,11 @@ Where these modules differ from Python:
   same holds for the dict or the list of pairs of `urlencode`. A bool becomes `true`.
 * `parse_qs` and the functions that split URLs take text only. The results can be unpacked and indexed; `hostname`, `port`, `username`, `password` may be none.
 * `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows all names of HTML 5.
+* The format of `struct.unpack` and the type code of `array` say of which types the values are, so they stand in the program: in the call, in a name that gets one value (`HEADER = "<IH"`, `POINT = struct.Struct("<2d")`),
+  or as `f"<{n}I"` and `"<" + "H" * n` with codes of one type. `calcsize` and `pack` take any format. A `"Q"` from 2**63 raises `OverflowError`. `array("i", b"...")` reads bytes, there is no `fromfile` and `buffer_info`.
+* `SimpleNamespace` takes names with values, or gets its attributes in the lines directly after `n = SimpleNamespace()`; later ones and `**options` are not possible.
+* A queue never waits, for there are no threads: `get()` of an empty and `put(x)` to a full one raise `Empty` and `Full` at once.
+* `tomllib` gives dates and times as texts (`str(datetime)`). `ipaddress` has no IPv6. `getpass` shows the input on Windows. There is no class `shlex`.
 * `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
@@ -773,7 +789,10 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 ### 8.11 Numbers
 
 * `math`: all functions of Python, and `clamp lerp is_prime ...`. Outside the domain of a function the result is nan or an infinity, as for `/` on floats: `math.sqrt(-1.0)` is nan, `math.log(0.0)` is
-  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError` or `OverflowError`. The last digit of `cbrt log1p expm1 asinh acosh atanh` may differ from Python's.
+  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError` or `OverflowError`. The last digits of `cbrt` may differ from Python's.
+* Complex numbers: `3 + 4j`, `complex(3, 4)`, `complex("3+4j")`, with `+ - * / **`, `==`, `abs`, `real`, `imag`, `conjugate()` and the format specs of Python (3.13). They have no order. A variable that
+  starts as `z = 0` is complex if it gets a complex number later, and prints as `0j` then; so is every element of `[1, 2j]`. `cmath` has all functions of Python and raises its errors:
+  `cmath.sqrt(-1)` is `1j`, `cmath.log(0)` a `ValueError`.
 * `random`: all functions of Python except `randbytes`. A seed gives the same numbers on every target, but not those of CPython. `Random(seed)` is a generator of its own.
 * `statistics`: all functions of Python. Averages, medians and variances of ints are always floats (`mean([1, 3])` is 2.0), because a function has one result type.
 * `fractions`: `Fraction(3, 4)`, `Fraction("0.75")`, `Fraction(0.75)`. Numerator and denominator are ints of 64 bits (on JavaScript up to 2**53 - 1): a result that does not fit raises `OverflowError`. That
@@ -810,13 +829,13 @@ first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `
 **dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V` (a missing key is an error, as with `d[k]`) `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
 **set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
 symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
-**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`.
+**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`, `as_integer_ratio()`; float: `is_integer()`, `as_integer_ratio()`, `hex()`, `float.fromhex(text)`.
 
 Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python prints them (`1.0`, `0.1`, `1e+16`), `none`, containers as in Python with strings quoted by
 `repr` (`[1, 'a']`, `{'a': 1}`, `{1, 2}`, `(1, 2)`, empty set `set()`), structs `Vec2(x=1.0, y=2.0)`, enums `Circle(r=1.0)` / `Empty` (unnamed payloads without `name=`), classes `<Dog>` unless they define
 `__str__`/`__repr__` or are a `@dataclass`. `str` prefers `__str__`, `repr` and containers prefer `__repr__`, each falls back to the other.
 
-Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d x X b o c f e g % s`, as in Python.
+Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d n x X b o c f e g % s`, as in Python.
 
 **Files**: `open(path, mode="r", encoding="utf-8", errors="strict", newline=None)` with mode `r`, `w`, `a` or `x`, each also with `+`, gives a `File`: `read(size) readline() readlines()
 write(text) writelines(lines) seek(pos) tell() truncate() flush() close()`, `for line in f`, and the fields `name mode closed encoding`. Encodings are `utf-8`, `utf-8-sig`, `ascii` and `latin-1`, `errors` is

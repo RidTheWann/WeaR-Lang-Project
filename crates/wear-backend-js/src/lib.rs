@@ -115,6 +115,7 @@ struct Cx<'a> {
     bare_throws: bool,
     /// Function values are compared somewhere, so they have to say what they are.
     compares_functions: bool,
+    names_functions: bool,
     /// The program prints, so foreign functions may have to flush first.
     prints: bool,
     class_names: bool,
@@ -131,10 +132,10 @@ struct Cx<'a> {
     adapters: BTreeMap<TypeId, String>,
 }
 
-fn compares_functions(p: &Program) -> bool {
+fn uses(p: &Program, b: Builtin) -> bool {
     let mut found = false;
     for f in &p.funcs {
-        analysis::walk_block(&f.body, &mut |_| {}, &mut |e| found |= matches!(e.kind, ExprKind::Builtin(Builtin::SameFn, _)));
+        analysis::walk_block(&f.body, &mut |_| {}, &mut |e| found |= matches!(e.kind, ExprKind::Builtin(x, _) if x == b));
     }
     found
 }
@@ -164,7 +165,8 @@ impl<'a> Cx<'a> {
             used: BTreeSet::new(),
             files: vec![p.funcs[p.main.0 as usize].span.file],
             bare_throws: p.funcs.iter().all(|f| f.export.is_none()),
-            compares_functions: compares_functions(p),
+            compares_functions: uses(p, Builtin::SameFn),
+            names_functions: uses(p, Builtin::FnName),
             prints: prints(p),
             class_names: false,
             astral: false,

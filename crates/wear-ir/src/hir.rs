@@ -195,6 +195,8 @@ pub struct Func {
     pub is_closure: bool,
     /// Which function of the program it is when it is used as a value, see `Builtin::SameFn`.
     pub origin: Option<Origin>,
+    /// What Python calls the function (`Dog.speak`, `outer.<locals>.inner`), see `Builtin::FnName`.
+    pub called: Option<String>,
     /// Name under which the function is visible to the host (JS module export, wasm export, C symbol).
     pub export: Option<String>,
     /// Exported functions: the default values of the parameters that are literals, for hosts that may leave
@@ -535,6 +537,8 @@ pub enum Builtin {
     RefEq,
     /// (function, function) -> b: the same function, or the same method of the same object
     SameFn,
+    /// (function) -> s: `Func::called` of the function in the value
+    FnName,
     /// (C) -> weak C
     WeakNew,
     /// (weak C) -> C?; none once the object is gone

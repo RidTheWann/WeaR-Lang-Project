@@ -1,0 +1,14 @@
+import struct
+from array import array
+from types import SimpleNamespace
+data = b"abcd"
+print(struct.unpack("<Z", data))         # error: bad char in struct format
+print(struct.pack("4", 1))               # error: bad char in struct format
+def read(fmt):
+    return struct.unpack(fmt, data)      # error: the format of `unpack` must stand in the program: it says how many values there are and of which types
+print(read("<I"))
+print(struct.unpack(f"<{2}Hf", data))    # error: the format of `unpack` must stand in the program: it says how many values there are and of which types
+print(array("z", [1]))                   # error: bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f or d)
+code = input()
+print(array(code, [1]))                  # error: the type code of `array` must stand in the program: it says of which type the elements are
+print(SimpleNamespace({"a": 1}))         # error: `SimpleNamespace` takes names with values

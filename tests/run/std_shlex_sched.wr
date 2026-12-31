@@ -1,0 +1,43 @@
+import shlex, sched, time
+tests = ["", "a b  c", "ls -l 'my file.txt'", 'echo "a \\"b\\" c"', "a\\ b c", "a''b", "''", '""', "a '' b", "one#two # three\nfour", "'it'\"'\"'s'", '"\\x\\\\y\\$"', "a\tb\nc\rd", "x='1 2' y=\"3 4\"", "\\'a b\\'", "# all", "é 'ü ö'", "a\"b c\"d", "'a\\b'"]
+for t in tests:
+    print(shlex.split(t), shlex.split(t, comments=True))
+    try: print(shlex.split(t, posix=False))
+    except ValueError as e: print(e)
+for t in ["'abc", 'a "b', "a\\", '"a\\']:
+    try: print(shlex.split(t))
+    except ValueError as e: print(t, e)
+for t in ["", "abc", "a b", "it's", "$x", "a/b.c-d_e@f%g+h=i:j,k", "é", "a\nb", "*"]:
+    print(shlex.quote(t), shlex.split(shlex.quote(t)) == [t])
+print(shlex.join(["echo", "-n", "Multiple words", "it's"]))
+clock = 0.0
+def now(): return clock
+def wait(t):
+    global clock
+    if t > 0: print("wait", t)
+    clock += t
+s = sched.scheduler(now, wait)
+def hello(name, n=1): print("hello", name, n, "at", clock)
+def tick(): print("tick at", clock)
+def again(k):
+    print("again", k)
+    if k > 0: s.enter(1, 1, again, (k - 1,))
+s.enter(5, 1, hello, ("late",))
+s.enter(2, 2, hello, argument=("second", 5))
+e = s.enter(2, 1, tick)
+f = s.enterabs(3.0, 1, tick)
+s.enter(4, 1, again, argument=(2,))
+print(len(s.queue), s.empty(), [(x.time, x.priority) for x in s.queue])
+s.cancel(f)
+try: s.cancel(f)
+except ValueError as x: print(x)
+s.run()
+print(s.empty(), clock)
+s.enter(1, 1, tick)
+print(s.run(blocking=False), len(s.queue))
+r = sched.scheduler(time.time, time.sleep)
+r.enter(0.01, 1, print, ("done",))
+r.enter(0.005, 1, print, argument=("first", 1))
+r.run()
+r = sched.scheduler()
+r.enter(0.001, 1, tick); r.run()
