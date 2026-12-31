@@ -1,0 +1,31 @@
+from pathlib import PurePath
+paths = ["", "/", "a/b.py", "/a/b/c.py", ".a", "a/b/c/d", ".."]
+pats = ["*", "*.py", "**", "**/*", "/*", "*/b.py", "a/**", "a/**/*.py", "/**", "/", "**/b/**", "**/**", "**/", "a**"]
+for p in paths:
+    for q in pats:
+        try:
+            m = str(PurePath(p).match(q))
+        except ValueError as e:
+            m = str(e)
+        try:
+            f = str(PurePath(p).full_match(q))
+        except ValueError as e:
+            f = str(e)
+        print(repr(p), repr(q), m, f)
+for p in ["/a b/\u00e9", "/", "/a%b?c#d", "/\U0001f600~_-.!$&'()*+,;=:@", "a", "/a/b"]:
+    try:
+        print(PurePath(p).as_uri())
+    except ValueError as e:
+        print(e)
+print(sorted([PurePath("b"), PurePath("a/b"), PurePath("a"), PurePath("/z"), PurePath("a-b"), PurePath("a b"), PurePath("B")]))
+print(PurePath("a") < PurePath("b"), PurePath("a") <= PurePath("a"), PurePath("b") > PurePath("a"), PurePath("a") != PurePath("a/"), PurePath("a") == PurePath("./a"))
+s = {PurePath("a"), PurePath("a/"), PurePath("./a"), PurePath("b")}
+print(len(s), PurePath("b/.") in s)
+d = {PurePath("x"): 1}
+d[PurePath("x/")] = 2
+print(d)
+print("x" / PurePath("y"), PurePath("a") / "b" / "c", PurePath("a", "b", "c", "d", "e"), PurePath("a", "/b", "c"), PurePath(PurePath("a"), "b"), PurePath("a").joinpath("b", "c", "d"))
+print(PurePath(), repr(PurePath()), PurePath("a").parents[0], list(PurePath("a/b/c").parents), PurePath("/a/b").parents[1], PurePath("a/b/c").parents[-1], PurePath("a/b/c/d").parents[:2])
+print(str(PurePath("a")) + "x", f"{PurePath('a/b')}", f"{PurePath('a/b')!r}", [PurePath("a")], (PurePath("q"),))
+p = PurePath("/usr/lib/python3.13/x.tar.gz")
+print(p.parts[1:3], p.parts[-1], len(p.parts), "lib" in p.parts, p.parent.parent.name, p.with_suffix("").with_suffix(".zip"), p.stem, p.name.split("."))

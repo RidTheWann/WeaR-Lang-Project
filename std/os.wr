@@ -16,7 +16,39 @@ R_OK = 4
 type error = OSError
 
 def fspath(path) -> str: return __path(path)
-def strerror(code: int) -> str: return __errno_text(code)
+def strerror(code: int) -> str:
+    match code:
+        case 6: return "No such device or address"
+        case 14: return "Bad address"
+        case 33: return "Numerical argument out of domain"
+        case 34: return "Numerical result out of range"
+        case 35: return "Resource deadlock avoided"
+        case 37: return "No locks available"
+        case 61: return "No data available"
+        case 71: return "Protocol error"
+        case 74: return "Bad message"
+        case 75: return "Value too large for defined data type"
+        case 84: return "Invalid or incomplete multibyte or wide character"
+        case 88: return "Socket operation on non-socket"
+        case 90: return "Message too long"
+        case 93: return "Protocol not supported"
+        case 97: return "Address family not supported by protocol"
+        case 98: return "Address already in use"
+        case 99: return "Cannot assign requested address"
+        case 100: return "Network is down"
+        case 101: return "Network is unreachable"
+        case 103: return "Software caused connection abort"
+        case 104: return "Connection reset by peer"
+        case 105: return "No buffer space available"
+        case 106: return "Transport endpoint is already connected"
+        case 107: return "Transport endpoint is not connected"
+        case 111: return "Connection refused"
+        case 113: return "No route to host"
+        case 114: return "Operation already in progress"
+        case 115: return "Operation now in progress"
+        case 116: return "Stale file handle"
+        case 125: return "Operation canceled"
+        case _: return __errno_text(code)
 
 # Program arguments without the program name.
 def args() -> list[str]: return __args()
@@ -33,13 +65,30 @@ def cpu_count() -> int: return _host.cpus()
 def env(name: str) -> str?: return __env(name)
 def env(name: str, default: str) -> str: return __env(name) ?? default
 def getenv(name: str) -> str?: return __env(name)
-def getenv(name: str, default: str) -> str: return __env(name) ?? default
+def getenv(name: str, default): return _or(name, default)
+def _or(name: str, default):
+    if default is none:
+        return __env(name)
+    else:
+        text: str = default
+        return __env(name) ?? text
 def putenv(name: str, value: str):
+    _check_name(name)
+    if "\0" in value:
+        raise ValueError("embedded null byte")
     if not _host.setenv(name, value):
-        _host.fail("")
+        _host.fail()
 def unsetenv(name: str):
+    _check_name(name)
     if not _host.unsetenv(name):
-        _host.fail("")
+        _host.fail()
+def _check_name(name: str):
+    if "\0" in name:
+        raise ValueError("embedded null byte")
+    if "=" in name:
+        raise ValueError("illegal environment variable name")
+    if name == "":
+        raise __os_error(22)
 
 # The environment as something like a dict[str, str]; changes reach the programs that this one starts.
 class _Environ:
@@ -65,7 +114,7 @@ class _Environ:
     def __len__(self) -> int: return len(self._all())
     def __iter__(self): return iter(self.keys())
     def get(self, name: str) -> str?: return __env(name)
-    def get(self, name: str, default: str) -> str: return __env(name) ?? default
+    def get(self, name: str, default): return _or(name, default)
     def setdefault(self, name: str, value: str) -> str:
         if __env(name) is none:
             putenv(name, value)
@@ -102,7 +151,7 @@ def append(path, text: str): append_file(path, text)
 def getcwd() -> str:
     text = _host.cwd()
     if text == "":
-        _host.fail("")
+        _host.fail()
     return text
 def chdir(path):
     if not _host.chdir(__path(path)):
@@ -171,17 +220,26 @@ def scandir(path = ".") -> iter[DirEntry]:
     return iter([DirEntry(n, join(folder, n)) for n in listdir(folder)])
 
 # (folder, names of folders, names of files) for `top` and everything below. Folders that are removed from the
-# second list are left out, if `topdown`.
+# second list are left out, if `topdown`. A folder that cannot be read is left out, too; `onerror` gets the error.
 def walk(top, topdown: bool = true, onerror = none, followlinks: bool = false) -> iter[(str, list[str], list[str])]:
-    return _walk(__path(top), topdown, followlinks)
-def _walk(top: str, topdown: bool, followlinks: bool) -> iter[(str, list[str], list[str])]:
+    return _walk(__path(top), topdown, followlinks, true, _teller(onerror))
+def _teller(onerror) -> fn(OSError):
+    if onerror is none:
+        return (e: OSError) => {}
+    else:
+        return (e: OSError) => { onerror(e) }
+# With `through` a link to a folder is among the folders, else among the files.
+def _walk(top: str, topdown: bool, followlinks: bool, through: bool, onerror: fn(OSError)) -> iter[(str, list[str], list[str])]:
     names = __list_dir(top)
     if names is none:
+        e = __os_error(__file_error(), top)
+        if isinstance(e, OSError):
+            onerror(e)
         return
     dirs: list[str] = []
     files: list[str] = []
     for n in names:
-        if _host.kind(join(top, n), true) == 2:
+        if _host.kind(join(top, n), through) == 2:
             dirs.append(n)
         else:
             files.append(n)
@@ -190,7 +248,7 @@ def _walk(top: str, topdown: bool, followlinks: bool) -> iter[(str, list[str], l
     for n in dirs:
         folder = join(top, n)
         if followlinks or _host.kind(folder, false) != 3:
-            yield from _walk(folder, topdown, followlinks)
+            yield from _walk(folder, topdown, followlinks, through, onerror)
     if not topdown:
         yield (top, dirs, files)
 
@@ -222,9 +280,11 @@ def access(path, mode: int) -> bool: return _host.access(__path(path), mode)
 def chmod(path, mode: int):
     if not _host.chmod(__path(path), mode):
         _host.fail(__path(path))
-# `times`: last access and last change in seconds since 1970.
-def utime(path, times: (float, float)):
-    if not _host.utime(__path(path), times[0], times[1]):
+# `times`: last access and last change in seconds since 1970; none = now.
+def utime(path, times: (float, float)? = none):
+    now = __time_now()
+    access, change = times ?? (now, now)
+    if not _host.utime(__path(path), access, change):
         _host.fail(__path(path))
 def symlink(src, dst, target_is_directory: bool = false):
     if not _host.symlink(__path(src), __path(dst), target_is_directory):

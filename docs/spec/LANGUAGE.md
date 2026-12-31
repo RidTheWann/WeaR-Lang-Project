@@ -474,12 +474,13 @@ The names below need no import; importing them as in Python is fine.
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
   object, `raise` alone passes the caught error on. `raise A from b` is accepted; the cause is not kept.
-* `Exception` is another name of `Error`, `IOError` of `OSError`.
+* `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
+  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
   NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
 * The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
-  (0 and `""` when there are none; `errno` has the numbers of Linux everywhere, see the module `errno`). Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
+  (0 and `""` where Python has `None`; `errno` has the numbers of Linux everywhere, see the module `errno`). A NUL in a path is a `ValueError`. Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
   PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * A wrong index, a missing key, an integer division by zero and a failed `assert` raise `IndexError`, `KeyError`, `ZeroDivisionError` and `AssertionError` in code that runs inside a `try`
@@ -590,19 +591,19 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 * **`os`**: `listdir scandir walk mkdir makedirs rmdir removedirs remove rename replace stat access chmod utime symlink readlink getcwd chdir`, `environ getenv putenv`, `system getpid cpu_count`.
   WeaR's own `read write append args env` are there as well. The result of `stat` has the fields, without an index.
 * **`os.path`**: `join split splitext basename dirname normpath abspath realpath relpath commonprefix commonpath expanduser expandvars isabs`, `exists isfile isdir islink getsize getmtime samefile`,
-  and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`.
-* **`shutil`**: `copy copy2 copyfile copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
+  and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`. `realpath(path, strict=True)` and `Path.resolve(strict=True)` raise for a part that does not exist.
+* **`shutil`**: `copy copy2 copyfile copyfileobj copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
 * **`glob`** and **`fnmatch`**: `glob(pattern, root_dir, recursive, include_hidden)`, `iglob`, `escape`; `fnmatch fnmatchcase filter`. `fnmatch.translate` does not exist.
 * **`tempfile`**: `TemporaryDirectory` and `NamedTemporaryFile` for `with`, `mkdtemp gettempdir`. `NamedTemporaryFile()` is a file of text unless its mode has a `b`; Python's default is `"w+b"`.
 
 ### 8.5 The process and other programs
 
-* **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read readline readlines`, `for line in sys.stdin`; `\r\n` is read as `\n`),
-  `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `exit` ends the program at once: no `finally` block runs and
-  nothing can catch it. `raise SystemExit(status)` is an ordinary error, which `except Exception` catches too; when nobody catches it the program ends with that status.
-* **`platform`**: `system machine node release version python_version`. **`errno`**: the constants.
-* **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list of arguments goes to the program as it is; a line for the
-  shell needs `shell=True`. `run` takes `input capture_output check cwd env timeout stdin stdout stderr` with `PIPE`, `DEVNULL`, `STDOUT` or an open file.
+* **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read(size) readline(size) readlines`,
+  `for line in sys.stdin`; `\r\n` is read as `\n`), `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `sys.exit` raises `SystemExit` (section 7), so `finally` blocks and
+  `with` run; `e.code` is an int, 1 when the status was a text. The built-in `exit` and `os._exit` end the program at once.
+* **`platform`**: `system machine node release version python_version`. **`errno`**: the usual constants and `errorcode`.
+* **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list or tuple of texts goes to the program as it is (write `str(path)` for
+  a `Path` among them); a line for the shell needs `shell=True`. A file without `#!` is run by `sh`. `run` takes `input capture_output check cwd env timeout stdin stdout stderr` with `PIPE`, `DEVNULL`, `STDOUT` or an open file.
   Differences from Python: output is always text, `text=True` changes nothing and `.decode()` gives the text itself; `stdout` is `""`, not `None`, when it was not captured; there is no `Popen`. On Windows a program that is a
   `.bat` file needs `shell=True`. In a browser `run` raises `OSError`.
 
@@ -745,7 +746,8 @@ Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with ali
 
 **Files**: `open(path, mode="r", encoding="utf-8", errors="strict", newline=None)` with mode `r`, `w`, `a` or `x`, each also with `+`, gives a `File`: `read(size) readline() readlines()
 write(text) writelines(lines) seek(pos) tell() truncate() flush() close()`, `for line in f`, and the fields `name mode closed encoding`. Encodings are `utf-8`, `utf-8-sig`, `ascii` and `latin-1`, `errors` is
-`strict`, `ignore` or `replace`. Text that cannot be decoded raises `UnicodeDecodeError`. `\r\n` is read as `\n`; `\n` is written as it is, also on Windows, unless `newline="\r\n"`.
+`strict`, `ignore`, `replace` or `backslashreplace`. Text that cannot be decoded raises `UnicodeDecodeError`, `write` of text that cannot be encoded `UnicodeEncodeError`. `\r\n` and `\r` are read as `\n`, unless `newline`
+is `""` (every end of a line stays), `"\n"`, `"\r"` or `"\r\n"` (only this one ends a line). `\n` is written as it is, also on Windows, unless `newline` is `"\r"` or `"\r\n"`. `a+` starts at the end of the file.
 With a `b` in the mode (`"rb"`, `"wb"`, ...) the result is a `BinaryFile`, which reads and writes `bytes`. The type of the file depends on the `b`, so the mode must then be written out in the call.
 Reading loads the whole file when it is opened. A file that is never closed is closed with its last reference, and by `exit`; on JavaScript `write` goes to the disk at once.
 

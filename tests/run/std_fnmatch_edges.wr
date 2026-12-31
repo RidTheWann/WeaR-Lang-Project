@@ -1,0 +1,9 @@
+from fnmatch import fnmatch, fnmatchcase, filter
+import fnmatch as f
+names = ["", "a", "b", "ab", "abc", "a.b", "[", "]", "-", "!", "*", "?", "a]", "[a]", "a-c", "\\", "\u00e9", "\U0001f600", "A", "z", "a\nb", "^", "--", ".a", "a[b", "x!", "0", ",", "."]
+pats = ["", "*", "?", "??", "a*", "*a", "*b*", "[a]", "[!a]", "[ab]", "[a-c]", "[c-a]", "[a-]", "[-a]", "[]]", "[!]]", "[]a]", "[!]a]", "[", "[!", "[a", "[]", "[!]", "a[", "[[]", "[[a]", "[a-c-e]", "[--0]", "[,--]", "[+--]", "[!-a]", "[^a]", "[\\]", "[\\a]", "\\*", "**", "*?", "?*", "*?*?", "[*]", "[?]", "[!!]", "[a-cx-z]", "[\u00e0-\u00ff]", "[a", "*[", "*[!", "[]-a]", "[z-a]b", "[!z-a]", "[!z-a]b", "[a-a]", "[\U0001f600]", "a[b", "*.*", ".*", "[.]*", "a[!b]b", "[&&a]", "[~~a]", "[||a]", "[a-z-9]", "[!a-c-]", "[a--]", "[!!-a]"]
+for p in pats:
+    print(repr(p), [n for n in names if fnmatchcase(n, p)] == filter(names, p), filter(names, p))
+long = "a" * 3000
+print(fnmatch(long, "*a*a*a*a*a*b"), fnmatch(long + "b", "*a*a*a*a*a*b"), fnmatch(long, "a" * 3000), fnmatch(long, "?" * 3000), fnmatch(long, "?" * 2999))
+print(f.fnmatch("x.py", "*.PY"), f.fnmatchcase("X", "x"))

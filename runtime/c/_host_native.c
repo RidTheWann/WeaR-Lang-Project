@@ -425,6 +425,12 @@ inline int64_t wr_os_kind(const wr_str *path, bool follow) {
     if (!wo_stat(path, follow, &s)) return 0;
     return S_ISREG(s.st_mode) ? 1 : S_ISDIR(s.st_mode) ? 2 : S_ISLNK(s.st_mode) ? 3 : 4;
 }
+/* tv_nsec counts forward, also before 1970. */
+static char *wo_time_text(char text[48], struct timespec t) {
+    bool minus = t.tv_sec < 0 && t.tv_nsec > 0;
+    snprintf(text, 48, "%s%lld.%09ld", minus ? "-" : "", (long long)(minus ? -(t.tv_sec + 1) : t.tv_sec), minus ? 1000000000 - t.tv_nsec : t.tv_nsec);
+    return text;
+}
 inline wr_str *wr_os_stat(const wr_str *path, bool follow) {
     struct stat s;
     if (!wo_stat(path, follow, &s)) return wr_empty;
@@ -433,10 +439,10 @@ inline wr_str *wr_os_stat(const wr_str *path, bool follow) {
 #else
     struct timespec a = s.st_atim, m = s.st_mtim, c = s.st_ctim;
 #endif
-    char text[256];
-    snprintf(text, sizeof text, "%d %lld %lld %lld %lld %lld %lld %lld.%09ld %lld.%09ld %lld.%09ld", (int)s.st_mode,
-             (long long)s.st_ino, (long long)s.st_dev, (long long)s.st_nlink, (long long)s.st_uid, (long long)s.st_gid,
-             (long long)s.st_size, (long long)a.tv_sec, a.tv_nsec, (long long)m.tv_sec, m.tv_nsec, (long long)c.tv_sec, c.tv_nsec);
+    char text[320], at[48], mt[48], ct[48];
+    snprintf(text, sizeof text, "%d %lld %lld %lld %lld %lld %lld %s %s %s", (int)s.st_mode, (long long)s.st_ino, (long long)s.st_dev,
+             (long long)s.st_nlink, (long long)s.st_uid, (long long)s.st_gid, (long long)s.st_size, wo_time_text(at, a),
+             wo_time_text(mt, m), wo_time_text(ct, c));
     return wr_str_from_cstr(text);
 }
 

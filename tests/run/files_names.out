@@ -1,0 +1,24 @@
+41 41 41 ['leaf']
+41
+false
+1500 0000.txt 1499.txt 1124250
+150 5
+'sp ace' true true PosixPath('many/sp ace')
+'new\nline' true true PosixPath('many/new\nline')
+'-dash' true true PosixPath('many/-dash')
+'é中😀' true true PosixPath('many/é中😀')
+'a\'b"c' true true PosixPath('many/a\'b"c')
+'back\\slash' true true PosixPath('many/back\\slash')
+'*star*' true true PosixPath('many/*star*')
+'tab\t' true true PosixPath('many/tab\t')
+'~' true true PosixPath('many/~')
+'$HOME' true true PosixPath('many/$HOME')
+'.hidden' true true PosixPath('many/.hidden')
+'trailing.' true true PosixPath('many/trailing.')
+'aaaaaaaaaaaaaaaaaaaa' true true PosixPath('many/aaaaaaaaaaaaaaaaaaaaaaaa
+1500
+900000 true
+'56789END'
+START567 900003
+'' [] true 0
+'a\x00b\n\x00' ["'a\\x00b\\n'", "'\\x00'"]

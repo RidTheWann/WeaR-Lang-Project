@@ -1,0 +1,24 @@
+3 3 0 3 6 wb a false true
+1 1 2 5 5 3 6
+[1, 9, 3, 10, 255, 0] 6
+[1, 9] [] [3, 10] [255, 0] [] 6
+4 [255] 4 100 [] 100
+OSError [Errno 22] Invalid argument
+UnsupportedOperation write
+1 9
+4 9 6
+[1, 9, 3, 10, 0, 0] 6
+6 1 7
+[1, 9, 3, 10, 0, 0, 5] 7
+7 [] 0 [1, 9] 1
+[1, 9, 3, 10, 0, 0, 5, 8] 8
+20 8 [[8, 9, 10], [11, 12, 13, 14, 15, 16, 17, 18, 19]] 0 [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [11, 12, 13, 14, 15, 16, 17, 18, 19]]
+[Errno 17] File exists: 'a'
+[Errno 2] No such file or directory: 'nope'
+[Errno 2] No such file or directory: 'nope/x'
+[Errno 21] Is a directory: '.'
+1
+read of closed file
+200000
+200000 49
+true

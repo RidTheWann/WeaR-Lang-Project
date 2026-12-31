@@ -108,6 +108,8 @@ pub struct Loaded {
     pub main: ModId,
     /// Every file could be parsed.
     pub syntax_ok: bool,
+    /// Some module can raise `SystemExit`, which `except Exception` does not catch.
+    pub exits: bool,
     /// Methods of base classes that only their subclasses define.
     pub implied: std::cell::OnceCell<Vec<(crate::ty::DeclId, wear_syntax::ast::FuncDef)>>,
 }
@@ -128,7 +130,17 @@ pub fn load(
         stack: vec![],
         entry: None,
         root: String::new(),
-        out: Loaded { mods: vec![], imports: HashMap::new(), parents: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, redirects: false, implied: Default::default() },
+        out: Loaded {
+            mods: vec![],
+            imports: HashMap::new(),
+            parents: HashMap::new(),
+            std_modules: vec![],
+            main: ModId(0),
+            syntax_ok: true,
+            redirects: false,
+            exits: false,
+            implied: Default::default(),
+        },
     };
     l.std_module("prelude");
     let path = normalize(&l.map.file(main).path);
@@ -183,6 +195,7 @@ impl ModuleLoader<'_> {
             crate::regex::module(&mut ast.body);
         }
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
+        self.out.exits |= path != "<std>/prelude.wr" && self.map.file(file).text.contains("SystemExit");
         self.diags.extend(diags);
         for s in &ast.body {
             if let StmtKind::Import(import) = &s.kind {

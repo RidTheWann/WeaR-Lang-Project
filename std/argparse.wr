@@ -830,8 +830,7 @@ class ArgumentParser[N](_Container[N]):
     def exit(self, status: int = 0, message: str? = none):
         if message is not none:
             eprint(message, end="")
-        __close_files()
-        __exit(status)
+        raise SystemExit(status)
 
     # Shows the usage and the message and ends the program with status 2.
     def error(self, message: str):

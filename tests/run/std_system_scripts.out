@@ -1,0 +1,10 @@
+2 ['dst/a/f.txt', 'dst/b/c/f.txt']
+[('app.log', 'run 4'), ('app.log.1', 'run 3'), ('app.log.2', 'run 2'), ('app.log.3', 'run 1')]
+{'a': '1', 'b': 'two words'}
+[('src', 3), ('a', 1), ('b', 1), ('c', 1), ('skip', 1)]
+3 got hi true
+1 bad sh
+timeout 0.2
+['a', 'b', 'skip'] src
+true 20
+26

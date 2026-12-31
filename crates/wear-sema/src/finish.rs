@@ -143,6 +143,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
     let (generators, steppers) = (std::mem::take(&mut l.generators), std::mem::take(&mut l.steppers));
     crate::generators::expand(&mut p, generators, steppers, &mut defaults);
     direct_calls(&mut p, &defaults);
+    exit_handlers(&mut p);
     raising(&mut p);
     if p.funcs[main.0 as usize].raises {
         // Nothing may escape: the prelude prints what is left over and ends the program.
@@ -399,6 +400,86 @@ fn raising(p: &mut Program) {
         }
     }
     p.any_closure_raises = closures;
+}
+
+/// The checker puts `except SystemExit: raise` before every `except Exception`. Removes it where the body of the `try`
+/// neither creates a `SystemExit` nor raises a stored error that may be one.
+fn exit_handlers(p: &mut Program) {
+    let Some(exit) = p.classes.iter().position(|c| c.name == "SystemExit") else { return };
+    let exit = ClassId(exit as u32);
+    let classes = || (0..p.classes.len()).map(|c| ClassId(c as u32));
+    let below: Vec<bool> = classes().map(|c| is_subclass(p, c, exit)).collect();
+    let related: Vec<bool> = classes().map(|c| is_subclass(p, c, exit) || is_subclass(p, exit, c)).collect();
+    let types = &p.types;
+    struct Find<'a> {
+        below: &'a [bool],
+        may_be: &'a dyn Fn(&Expr) -> bool,
+        calls: Calls,
+        /// Raising these again adds nothing: what they hold was raised in the `try`.
+        caught: Vec<LocalId>,
+    }
+    impl Visit for Find<'_> {
+        fn expr(&mut self, e: &mut Expr) {
+            self.calls.expr(e);
+            self.calls.raises |= matches!(e.kind, ExprKind::New(c) if self.below[c.0 as usize]);
+        }
+        fn stmt(&mut self, s: &mut Stmt) {
+            if let StmtKind::Try { catches, .. } = &s.kind {
+                self.caught.extend(catches.iter().filter_map(|c| c.var));
+            }
+            walk_stmt(self, s);
+            let StmtKind::Raise(e) = &s.kind else { return };
+            self.calls.raises |= match e.kind {
+                ExprKind::Call(..) | ExprKind::New(_) => false,
+                ExprKind::Local(v) if self.caught.contains(&v) => false,
+                _ => (self.may_be)(e),
+            };
+        }
+    }
+    let may_be = |e: &Expr| matches!(types.get(e.ty), Type::Class(c) if related[c.0 as usize]);
+    let error = p.error_class;
+    let find = |b: &mut Block| {
+        let calls = Calls { error, raises: false, callees: vec![], values: vec![], guarded: 0 };
+        let mut f = Find { below: &below, may_be: &may_be, calls, caught: vec![] };
+        f.block(b);
+        f.calls
+    };
+    let found: Vec<Calls> = p.funcs.iter_mut().map(|f| find(&mut f.body)).collect();
+    let mut funcs: Vec<bool> = found.iter().map(|c| c.raises).collect();
+    let mut closures = false;
+    let slot = |funcs: &[bool], s: SlotId| p.classes.iter().any(|c| c.vtable[s.0 as usize].is_some_and(|f| funcs[f.0 as usize]));
+    let exits = |funcs: &[bool], closures: bool, c: &Calls| {
+        c.raises
+            || c.callees.iter().any(|c| match c {
+                Callee::Func(f) => funcs[f.0 as usize],
+                Callee::Slot(s) => slot(funcs, *s),
+                Callee::Closure => closures,
+            })
+    };
+    loop {
+        let now: Vec<bool> = found.iter().map(|c| exits(&funcs, closures, c)).collect();
+        let any = found.iter().flat_map(|c| &c.values).any(|f| now[f.0 as usize]);
+        if now == funcs && any == closures {
+            break;
+        }
+        (funcs, closures) = (now, any);
+    }
+    struct Drop<'a> {
+        exit: ClassId,
+        exits: &'a dyn Fn(&mut Block) -> bool,
+    }
+    impl Visit for Drop<'_> {
+        fn stmt(&mut self, s: &mut Stmt) {
+            walk_stmt(self, s);
+            let StmtKind::Try { body, catches, .. } = &mut s.kind else { return };
+            let again = |c: &Catch| matches!(&c.body[..], [Stmt { kind: StmtKind::Raise(e), .. }] if matches!(e.kind, ExprKind::Local(v) if Some(v) == c.var));
+            if catches.len() > 1 && catches[0].class == self.exit && again(&catches[0]) && !(self.exits)(body) {
+                catches.remove(0);
+            }
+        }
+    }
+    let mut d = Drop { exit, exits: &|b| exits(&funcs, closures, &find(b)) };
+    p.funcs.iter_mut().for_each(|f| d.block(&mut f.body));
 }
 
 /// The runtime calls these where nobody could catch an error.

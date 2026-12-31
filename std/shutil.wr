@@ -15,9 +15,15 @@ def copyfile(src, dst) -> str:
     if _same(a, b):
         raise SameFileError(f"{repr(a)} and {repr(b)} are the same file")
     if not _host.copy(a, b):
+        why = _host.failure()
+        if b.endswith("/") and not os.path.exists(b):
+            raise FileNotFoundError("Directory does not exist: " + b)
         # The system does not say which of the two it means.
-        raise __os_error(_host.failure(), a if not os.path.isfile(a) else b)
+        raise __os_error(why, a if not os.path.isfile(a) else b)
     return b
+
+# The rest of one open file into another.
+def copyfileobj(fsrc, fdst, length: int = 0): fdst.write(fsrc.read())
 
 def copymode(src, dst): os.chmod(dst, os.stat(src).st_mode & 0o7777)
 
@@ -127,7 +133,7 @@ def move(src, dst) -> str:
         os.unlink(a)
     elif os.path.isdir(a):
         if (os.path.realpath(b) + "/").startswith(os.path.realpath(a) + "/"):
-            raise Error(f"Cannot move a directory '{a}' into itself '{b}'.")
+            raise Error(f"Cannot move a directory '{a}' into itself '{__path(dst)}'.")
         copytree(a, b, true)
         rmtree(a)
     elif os.path.isfile(a):

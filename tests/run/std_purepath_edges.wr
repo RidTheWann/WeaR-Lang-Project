@@ -1,0 +1,33 @@
+from pathlib import PurePath, PurePosixPath, Path
+ps = ["", "..", "/", "//", "///a", "//a/b", "a//b/", "a/../b", "/./a", ".a.b", "a.", "a..b", "a.b/.c", "\u00e9\u00e8.t\u00fct", "a\nb.c"]
+for t in ps:
+    p = PurePath(t)
+    print(repr(t), p, repr(p), p.parts, repr(p.name), repr(p.stem), repr(p.suffix), p.suffixes, repr(p.anchor), repr(p.root), repr(p.drive), p.is_absolute())
+    print("  ", p.parent, [str(x) for x in p.parents], len(p.parents), p.as_posix(), p.joinpath("x"), p / "/x", p / "", p / "../y")
+    for name in ["n.x", "", ".", "a/b"]:
+        try:
+            print("   wn", repr(p.with_name(name)))
+        except ValueError as e:
+            print("   wn", e)
+    for s in ["", ".x", "x", ".", ".x.y", ".x/"]:
+        try:
+            print("   ws", repr(p.with_suffix(s)))
+        except ValueError as e:
+            print("   ws", e)
+    for s in ["", "s.t"]:
+        try:
+            print("   wt", repr(p.with_stem(s)))
+        except ValueError as e:
+            print("   wt", e)
+rel = ["", "/", "a", "a/b", "/a/b", "//a", "..", "ab", "a/../b"]
+for a in rel:
+    for b in rel:
+        try:
+            r = str(PurePath(a).relative_to(b))
+        except ValueError as e:
+            r = str(e)
+        try:
+            w = str(PurePath(a).relative_to(b, walk_up=True))
+        except ValueError as e:
+            w = str(e)
+        print(repr(a), repr(b), PurePath(a).is_relative_to(b), PurePath(a) == PurePath(b), PurePath(a) < PurePath(b), r, "|", w)

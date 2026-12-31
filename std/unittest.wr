@@ -720,11 +720,11 @@ def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? =
             i += 1
         elif w == "-h" or w == "--help":
             print(usage + "\n\ntests: names of test classes or `Class.method`; without names all tests run")
-            __exit(0)
+            raise SystemExit(0)
         elif w.startswith("-"):
             eprint(usage)
             eprint("error: argument -k: expected one argument" if w == "-k" else f"error: unrecognized arguments: {w}")
-            __exit(2)
+            raise SystemExit(2)
         else: names.append(w)
     if len(names) == 0 and defaultTest is not none: names.append(defaultTest)
     suite = TestSuite(_chosen(__suites, names, patterns))
@@ -733,6 +733,5 @@ def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? =
     runner = testRunner ?? TextTestRunner(none, true, level, fast)
     result = runner.run(suite)
     if exit:
-        __close_files()
-        __exit(5 if result.testsRun == 0 and len(result.skipped) == 0 else (0 if result.wasSuccessful() else 1))
+        raise SystemExit(5 if result.testsRun == 0 and len(result.skipped) == 0 else (0 if result.wasSuccessful() else 1))
     return TestProgram(result)

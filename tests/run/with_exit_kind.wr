@@ -1,0 +1,74 @@
+class Dog:
+    pass
+class Cat(Dog):
+    pass
+def a(d: Dog | None):
+    print(type(d).__name__ if d else "none")
+def b(d: Dog | None):
+    if d:
+        print(type(d).__name__)
+    else:
+        print("none")
+def c(d: Dog | None):
+    if not d:
+        print("none")
+        return
+    print(type(d).__name__)
+def e(d: Dog | None):
+    print("none" if d is None else type(d).__name__)
+def f(d: Dog | None):
+    print(d and type(d).__name__)
+def g(x: str | None):
+    print(type(x).__name__ if x else "none")
+for h in [a, b, c, e]:
+    h(Cat())
+    h(None)
+g("x")
+g(None)
+class Guard:
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace):
+        if kind:
+            print("C", kind.__name__)
+        if not kind:
+            print("none")
+        else:
+            print("D", kind.__name__)
+        print("E", kind.__name__ if kind is not None else "none")
+        print("F", type(error).__name__ if error else "none")
+        print("G", "none" if not kind else kind.__name__)
+        return True
+with Guard():
+    raise ValueError("x")
+with Guard():
+    pass
+class G1:
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace):
+        print("A", kind.__name__ if kind else "none")
+        return True
+class G2:
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace):
+        print("A", "none" if not kind else kind.__name__)
+        return True
+class G3:
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace):
+        x = kind.__name__ if kind else "none"
+        print("A", x)
+        return True
+class G4:
+    def __enter__(self): return self
+    def __exit__(self, exc_type, exc, tb):
+        print("A", exc_type.__name__ if exc_type is not None else "none")
+        return True
+class G5:
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace):
+        print("A", kind)
+        return True
+with G1(): raise ValueError("x")
+with G2(): raise ValueError("x")
+with G3(): raise ValueError("x")
+with G4(): raise ValueError("x")

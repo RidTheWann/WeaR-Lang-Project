@@ -25,7 +25,8 @@ class StringIO(File):
         self.mode = "w+"
         self.encoding = "utf-8"
         self.errors = "strict"
-        self.newlines = newline
+        self.__newline = newline
+        self.__limit = 0
         self.__held = true
         self.__sent = 0
         self.__text = ""
@@ -166,11 +167,11 @@ class BytesIO(BinaryFile):
         self._at = end if end > start else self._at
         return bytes(self._data[start:end])
 
-    def readline(self) -> bytes:
+    def readline(self, size: int = -1) -> bytes:
         self._check()
         n = len(self._data)
         end = self._at
-        while end < n:
+        while end < n and (size < 0 or end < self._at + size):
             end += 1
             if self._data[end - 1] == 10:
                 break
