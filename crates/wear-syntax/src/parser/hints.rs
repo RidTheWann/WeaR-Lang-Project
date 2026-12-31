@@ -329,7 +329,7 @@ impl Parser<'_> {
                 "a block needs a statement such as `if`, `while` or `def` before it",
                 "sebuah blok memerlukan pernyataan seperti `jika`, `selama`, atau `fungsi` di depannya",
             );
-        } else if let (Some(f), Tok::Str(_) | Tok::FStr(_) | Tok::Int(_) | Tok::Float(_)) =
+        } else if let (Some(f), Tok::Str(_) | Tok::FStr(_) | Tok::Int(_) | Tok::Float(_) | Tok::Imag(_)) =
             (self.toks[self.pos.saturating_sub(1)].name().cloned(), &self.tok().kind)
         {
             self.help(

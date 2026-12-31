@@ -1359,7 +1359,12 @@ impl<'a> Checker<'a> {
                 );
                 return TExpr::error(span);
             }
-            _ => {}
+            // `n.real`; also a property of `extend str:`.
+            _ => {
+                if let Some((f, owner)) = self.getter(ty, &name.name) {
+                    return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+                }
+            }
         }
         if matches!(self.t.get(ty), TyK::Func(..)) && matches!(&*name.name, "__name__" | "__qualname__" | "__doc__") {
             self.diag(

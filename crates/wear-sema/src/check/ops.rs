@@ -363,7 +363,7 @@ impl<'a> Checker<'a> {
                 d = d.help("use `and` / `or` for conditions", "gunakan `and` / `or` untuk syarat");
             } else if ka == TyK::Bool || kb == TyK::Bool {
                 d = d.help("convert it with `int(...)`", "ubah dengan `int(...)`");
-            } else if matches!(ka, TyK::Nom(..)) {
+            } else if matches!(ka, TyK::Nom(n, _) if !self.is_std_mod(self.d.ty(n).module)) {
                 d = d.help(format!("define `{method}(self, other)` in `{x}`"), format!("definisikan `{method}(self, other)` di `{x}`"));
             }
         }
