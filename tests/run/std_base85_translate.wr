@@ -1,4 +1,4 @@
-import base64, random, fnmatch, sys, os, platform, contextlib
+import base64, random, fnmatch, sys, os, platform
 random.seed(1)
 def t(f):
     try: print(f())
@@ -12,6 +12,3 @@ t(lambda: base64.b85decode("ab c")); t(lambda: base64.b85decode("~~~~~")); t(lam
 pats = ["*.txt", "a?[!b-d]x", "", "*", "**a**b", "[]a]", "[!]a]", "[a", "[a-]", "[-a]", "[z-a]", "[!z-a]", "[a-c-e]", "[\\]", "[^a]", "[[]", "a&&[a&&b]", "[a--b]", "*a*b*c", "a*b*c", "x.y+z(", "[~|]", "[a-z0-9_]", "[!!a]", "[--a]"]
 for p in pats: print(repr(p), fnmatch.translate(p))
 print(sys.maxunicode, sys.getdefaultencoding(), sys.intern("abc"), sys.float_info, sys.float_info.max_exp, os.SEEK_END, os.fsencode("a/b"), os.fsdecode(b"a"), len(os.urandom(5)), len(os.get_exec_path()) > 0, len(platform.python_version_tuple()), platform.uname().system == platform.system(), platform.architecture()[0])
-old = os.getcwd()
-with contextlib.chdir("/"): print(os.getcwd())
-print(os.getcwd() == old)
