@@ -14,7 +14,7 @@
 //! In a class whose objects replace a function, `update_wrapper(self, f)` keeps the name of `f`.
 
 use crate::argparse::{expr, field};
-use crate::decorate::{blocks_mut, call, ident, name, param, stmt};
+use crate::decorate::{blocks_mut, call, ident, name, param, rewrite, stmt};
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::Name;
@@ -31,6 +31,16 @@ pub fn run(ast: &mut Module, imports: &HashMap<Span, ModId>, diags: &mut Vec<Dia
     let Some((lib, ..)) = imported::find(ast, imports, "functools", &[DISPATCH, UPDATE]) else { return };
     updates(&mut ast.body, &lib);
     dispatches(&mut ast.body, &lib, diags);
+    rewrite(&mut ast.body, &mut |e| {
+        if matches!(&e.kind, ExprKind::Call { callee, .. } if lib.real(callee) == Some(UPDATE)) {
+            let d = Diag::error(e.span, "`update_wrapper` does not work here", "`update_wrapper` tidak bisa dipakai di sini");
+            diags.push(d.help(
+                "write it after `def wrapper` in the same block: `update_wrapper(wrapper, f)`, or `update_wrapper(self, f)` in a method",
+                "tulis setelah `def wrapper` di blok yang sama: `update_wrapper(wrapper, f)`, atau `update_wrapper(self, f)` di metode",
+            ));
+            e.kind = ExprKind::None;
+        }
+    });
 }
 
 // ------------------------------------------------------------ update_wrapper
@@ -58,18 +68,15 @@ fn updates(b: &mut Block, lib: &Imported) {
                 StmtKind::Func(f) if f.name.name == wrapper => Some(f),
                 _ => None,
             });
-            let own = &*wrapper == "self";
+            // Every other variable keeps the call, which is an error then.
             if let Some(f) = def {
                 Rc::make_mut(f).decorators.push(Decorator { expr: call(name("wraps", span), vec![of], span), span });
-            } else if own {
-                let set = StmtKind::Assign { targets: vec![field(name("self", span), "__name__", span)], value: field(of, "__name__", span) };
-                b[i].kind = set;
-            }
-            if !own {
                 match &mut b[i].kind {
                     StmtKind::Return(e) => *e = Some(name(&wrapper, span)),
                     _ => b[i].kind = StmtKind::Pass,
                 }
+            } else if &*wrapper == "self" {
+                b[i].kind = StmtKind::Assign { targets: vec![field(name("self", span), "__name__", span)], value: field(of, "__name__", span) };
             }
         }
         match &mut b[i].kind {
@@ -115,6 +122,15 @@ fn dispatches(b: &mut Block, lib: &Imported, diags: &mut Vec<Diag>) {
         }
         let StmtKind::Func(f) = &mut s.kind else { continue };
         if f.decorators.iter().any(|d| lib.real(&d.expr) == Some(DISPATCH)) {
+            if f.params.first().is_none_or(|p| p.star || p.named) {
+                Rc::make_mut(f).decorators.clear();
+                diags.push(Diag::error(
+                    f.name.span,
+                    "`@singledispatch` chooses by the type of the first parameter, but there is none",
+                    "`@singledispatch` memilih menurut tipe parameter pertama, tetapi parameter itu tidak ada",
+                ));
+                continue;
+            }
             let general = Rc::make_mut(f);
             general.decorators.retain(|d| lib.real(&d.expr) != Some(DISPATCH));
             let func = Rc::new(general.clone());
