@@ -538,12 +538,12 @@ The names below need no import; importing them as in Python is fine.
   standard library, then among the packages (8.12).
 * Top-level statements of a module run once, before the statements after the first import that reaches it. Cyclic imports are
   an error that shows the cycle. Names starting with `_` are not imported by `*`. `from __future__ import ...` does nothing.
-* `__name__` is `"__main__"` in the main file and the name of the module elsewhere: `if __name__ == "__main__": main()`.
+* `__name__` is `"__main__"` in the main file and elsewhere the name in the first import of the module, `"a.b"` for `import a.b`: `if __name__ == "__main__": main()`.
 * `__doc__` is the text at the top of the file, or `none`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
   function with a generated header. A C function cannot have the name of a word of C or of a function of the C library, such as `log`.
 * C and wasm libraries exchange numbers, bool and str. JavaScript also gets copies of lists, dicts (`Map`), sets, tuples, `bytes` (`Uint8Array`; any iterable of
-  numbers is accepted) and structs (objects), and class instances that it can only pass back; the `.d.mts` file declares all this. Arguments may be left out there
+  numbers is accepted) and structs (objects), and class instances that it can only pass back; the `.d.mts` file declares all this. Two exported functions cannot have the same name. Arguments may be left out there
   when the default values are literals; a C header has no default values.
 * In `wear run file.wr -v x` everything after the file name belongs to the program, as in Python: `sys.argv[1:]` is `["-v", "x"]`. Options of `wear run`,
   `wear watch` and `wear file.wr` go before the file name: `wear run --release file.wr`. A `--` right after the file name is left out.
@@ -773,10 +773,12 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 The project of a program is the nearest folder at or above the main file that has a `wear.toml`. `wear add` puts packages into its folder `wear_modules`, or notes the folder where a
 package is; see [PACKAGES.md](../PACKAGES.md) for the commands, the files and the rules for versions.
 
-* `import name` reads `mod.wr` in the folder of the package, else `main.wr`; `import name.part` reads `part.wr` or `part/mod.wr` there. `__name__` of the first is `"name"`.
+* `import name` reads `mod.wr` in the folder of the package, else `main.wr`; `import name.part` reads `part.wr` or `part/mod.wr` there, after the package itself, so that `name.f()` works, too.
+  `__name__` is `"name"` and `"name.part"`.
 * The name of the project itself, in `[package]` of its `wear.toml`, means the project, so that its tests and examples import it as other programs do.
 * Files of the program come before the standard library, packages after it: a package cannot hide a standard module, and `wear add` refuses one with such a name.
 * A file of a package finds the files of its own package, standard modules and packages, never files of the program; `import "file.wr"` cannot leave the folder of the package.
+* `export` in a package does not export from the program that uses it, and `--lang` says nothing about its files.
 * All files of a program use the same version of a package. A package lies in `wear_modules` once, also when several others need it.
 
 ## 9. Built-in functions and methods

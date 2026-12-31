@@ -126,7 +126,8 @@ The file is written in a part of [TOML](https://toml.io): tables, texts in quote
 * `branch`: the newest commit of the branch at the time of `wear add` or `wear update`. Without all four it is the main branch.
 * `rev`: exactly this commit.
 
-`wear add address@x` finds out what `x` is: a number like `1.2` is a `version`, otherwise the name of a tag, a branch or a commit.
+`wear add address@x` finds out what `x` is: a number is a `version`, so `@1.2.0` gives the newest version compatible with it; anything else is the name of a tag, a
+branch or a commit, so `@v1.2.0` gives exactly that tag.
 
 The dependencies of the packages are installed too. A package from git can only need packages from git, not folders.
 
@@ -157,12 +158,15 @@ help: a `branch`, `rev` or `path` for `colors` in the wear.toml of the project d
 The last line is the way out: what the `wear.toml` of the project itself says with `path`, `branch` or `rev` is taken without asking the packages. An address there
 also replaces another address for the same name, for example by your own copy of a repository; with `version` or `tag` its versions must still fit all packages.
 
+Rarely, packages ask for each other's versions in a circle: a version of one needs a version of the other that no longer needs the first. This is an error, too, and a
+`rev` for one of them ends it.
+
 `wear install` never looks for newer versions of what `wear.lock` has. It only adds what is new in `wear.toml` and removes what is gone.
 
 ## Imports
 
-`import colors` reads `mod.wr` in the folder of the package, or `main.wr` if there is no `mod.wr`. `import colors.codes` reads `codes.wr` or `codes/mod.wr`. All forms of
-`import` work, in every file of the project. A name is looked for
+`import colors` reads `mod.wr` in the folder of the package, or `main.wr` if there is no `mod.wr`. `import colors.codes` reads `codes.wr` or `codes/mod.wr`; as in Python it reads the
+package itself first, so that `colors.red()` works as well. All forms of `import` work, in every file of the project. A name is looked for
 
 1. next to the importing file, in the folder of the main file, and in the folder of the `wear.toml`,
 2. in the standard library,
@@ -170,6 +174,10 @@ also replaces another address for the same name, for example by your own copy of
 
 So a file of your own hides a package of the same name, and a package never hides a standard module: `wear add` refuses one that is called `json`. A package sees its own files, the
 standard library and the packages, but no file of the program that uses it. Warnings about the code of installed packages are not shown.
+
+`export def` in a package is for a library that is built from the package itself. A program that uses the package does not pass it on: it exports a function of its own that calls
+the one of the package. The option `--lang` is for the files of the program, too; a package in another language than English and Indonesian begins each file with a line like
+`#lang es`.
 
 ## Folders
 
@@ -186,7 +194,9 @@ wear add budi/wear-colors    # back to the released version
 
 * Installing and removing never run code of a package. Of course its code runs when your program calls it, and when it is imported, with all rights of your program: use packages you trust.
 * The files are read out of git's storage and written by wear. Hooks, filters and submodules of the repository have no effect, and programs are not marked as executable.
-* Every file stays inside the folder of the package: names with `..`, absolute paths, names with a meaning on Windows (`aux`, `a:b`) and links are errors.
+* Every file stays inside the folder of the package, on every system: names with `..`, absolute paths, names that Windows cannot have (`aux`, `a:b`, `what?`), names that differ only in
+  small and capital letters, and links are errors.
+* `wear_modules` must be a folder, not a link: what is replaced there is deleted, and a project from somebody else could otherwise lead that to your files.
 * Only `https`, `http`, `ssh`, `git` and `file` addresses are given to git. Addresses with a password are refused, because `wear.toml` is not the place for it: use the
   credential store of git or `ssh`.
 * `wear install` compares the contents with the SHA-256 in `wear.lock`. It is the hash of the list that `sha256sum` prints for all files of the package, sorted by name
