@@ -1,0 +1,91 @@
+# Python's `getopt`: options of a program as in C
+import os
+
+class GetoptError(Error):
+    msg: str
+    opt: str
+    def __init__(self, msg: str, opt: str = ""):
+        super().__init__(msg)
+        self.msg, self.opt = msg, opt
+alias error = GetoptError
+
+def getopt(args: list[str], shortopts: str, longopts: list[str] = []) -> (list[(str, str)], list[str]):
+    opts: list[(str, str)] = []
+    var rest = list(args)
+    while len(rest) > 0 and rest[0].startswith("-") and rest[0] != "-":
+        if rest[0] == "--":
+            rest = rest[1:]
+            break
+        rest = _option(opts, rest, shortopts, longopts)
+    return (opts, rest)
+
+# Options may stand behind other arguments.
+def gnu_getopt(args: list[str], shortopts: str, longopts: list[str] = []) -> (list[(str, str)], list[str]):
+    opts: list[(str, str)] = []
+    others: list[str] = []
+    var rest = list(args)
+    first = shortopts.startswith("+") or os.environ.get("POSIXLY_CORRECT", "") != ""
+    short = shortopts.removeprefix("+")
+    while len(rest) > 0:
+        a = rest[0]
+        if a == "--":
+            return (opts, others + rest[1:])
+        if a.startswith("-") and a != "-":
+            rest = _option(opts, rest, short, longopts)
+        elif first:
+            return (opts, others + rest)
+        else:
+            others.append(a)
+            rest = rest[1:]
+    return (opts, others)
+
+# Takes the first argument, and its value behind it; the result is what is left.
+def _option(opts: list[(str, str)], args: list[str], short: str, long: list[str]) -> list[str]:
+    a = args[0]
+    var rest = args[1:]
+    if a.startswith("--"):
+        name, equals, value = a[2:].partition("=")
+        wants, full = _long(name, long)
+        if not wants:
+            if equals != "":
+                raise GetoptError(f"option --{full} must not have an argument", full)
+            opts.append(("--" + full, ""))
+        elif equals != "":
+            opts.append(("--" + full, value))
+        else:
+            if len(rest) == 0:
+                raise GetoptError(f"option --{full} requires argument", full)
+            opts.append(("--" + full, rest[0]))
+            rest = rest[1:]
+        return rest
+    var letters = a[1:]
+    while letters != "":
+        c = letters[0]
+        letters = letters[1:]
+        i = short.find(c)
+        if i < 0 or c == ":":
+            raise GetoptError(f"option -{c} not recognized", c)
+        if short[i + 1:i + 2] != ":":
+            opts.append(("-" + c, ""))
+            continue
+        if letters == "":
+            if len(rest) == 0:
+                raise GetoptError(f"option -{c} requires argument", c)
+            letters = rest[0]
+            rest = rest[1:]
+        opts.append(("-" + c, letters))
+        letters = ""
+    return rest
+
+# Whether the long option has a value, and its full name
+def _long(name: str, long: list[str]) -> (bool, str):
+    found = [o for o in long if o.startswith(name)]
+    if len(found) == 0:
+        raise GetoptError(f"option --{name} not recognized", name)
+    if name in found:
+        return (false, name)
+    if name + "=" in found:
+        return (true, name)
+    if len(found) > 1:
+        raise GetoptError(f"option --{name} not a unique prefix", name)
+    return (found[0].endswith("="), found[0].removesuffix("="))

@@ -1,0 +1,74 @@
+import functools
+from functools import singledispatch, update_wrapper
+from dataclasses import dataclass
+from datetime import date
+@singledispatch
+def show(x):
+    return f"object {x}"
+@show.register
+def _(x: int): return f"int {x}"
+@show.register
+def _(x: str | float): return f"text or float {x}"
+@show.register(list)
+def _(x): return f"list of {len(x)}: " + ", ".join(show(e) for e in x)
+@show.register(dict)
+def show_dict(x):
+    return "dict " + ", ".join(f"{k}={show(v)}" for k, v in x.items())
+@show.register(type(None))
+def _(x): return "nothing"
+@show.register
+def _(x: bool): return f"bool {x}"
+class Animal:
+    name = "animal"
+class Dog(Animal): pass
+class Puppy(Dog): pass
+@show.register(Animal)
+def _(x): return "an animal"
+@show.register(Dog)
+def _(x): return "a dog"
+@show.register(tuple)
+@show.register(set)
+def _(x): return f"{len(x)} things"
+def show_date(x): return "date " + x.isoformat()
+show.register(date, show_date)
+print(show(1), show("a"), show(1.5), show([1, 2]), show(["a"]), show({"a": [1]}), show(True), show(2j), show(None))
+print(show(Animal()), show(Dog()), show(Puppy()), show((1, 2)), show({1}), show(date(2024, 1, 2)))
+@functools.singledispatch
+def area(shape, scale: float = 1.0, *, unit="cm") -> str:
+    raise NotImplementedError("no area for this")
+@dataclass
+class Circle: r: float
+@dataclass
+class Box: a: float; b: float
+@area.register
+def _(shape: Circle, scale: float = 1.0, *, unit="cm") -> str: return f"{3 * shape.r ** 2 * scale} {unit}"
+@area.register
+def _(shape: Box, scale: float = 1.0, *, unit="cm") -> str: return f"{shape.a * shape.b * scale} {unit}"
+print(area(Circle(1.0)), area(Box(2.0, 3.0), 2.0), area(Box(2.0, 3.0), unit="m"))
+try: area(5)
+except NotImplementedError as e: print("error", e)
+def deco(f):
+    def g(*args): return f(*args)
+    functools.update_wrapper(g, f)
+    return g
+def deco2(f):
+    def g(*args): return f(*args)
+    return update_wrapper(g, f)
+@deco
+def a(x: int) -> int: return x
+@deco2
+def b(x: int) -> int: return x
+print(a(1), a.__name__, b(2), b.__name__)
+class Count:
+    def __init__(self, func):
+        functools.update_wrapper(self, func)
+        self.func = func
+        self.n = 0
+    def __call__(self, *args):
+        self.n += 1
+        return self.func(*args)
+@Count
+def hello(x): return x
+@Count
+def bye(x: int) -> int: return x
+print(hello(1), hello.n, hello.__name__, bye(3), bye.__name__)

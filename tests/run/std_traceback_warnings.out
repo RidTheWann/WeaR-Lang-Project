@@ -1,0 +1,70 @@
+My: bad thing true true
+['My: bad thing\n'] ['My: bad thing\n']
+My: bad thing true true
+My: bad thing true true
+My: bad thing true true
+My: second
+ValueError
+ZeroDivisionError: integer division or modulo by zero
+4 ['old', 'careful', 'object', 'careful'] [true, false, false, false]
+caught now an error
+1
+['b']
+f.py:3: UserWarning: m
+wrong action
+['if', 'async'] 35 true ['_', 'case', 'match', 'type']
+true 100
+3 130 true true
+true 7 true
+4e4748e62b463521f6775fbf921234b5 a540332f0f
+2088df74d5f2146b48146caf4965377e9d0be3a4 d09c412bc4
+6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a 386081d3a1
+e477384d7ca229dd1426e64b63ebf2d36ebd6d7e669a6735424e72ea6c01d3f8b56eb39c36d8232f5427999b8d1a3f9cd1128fc69f4d75b434216810fa367e98 56cacd8ce9
+6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a c562bc72 32 64 hmac-sha256
+2d93cbc1be167bcb1637a4a23cbff01a7878f0c50ee833954ea5221bb1b8c628 false true
+([('-a', ''), ('-b', '5'), ('--long', ''), ('--val', '3')], ['rest', '-a'])
+([('-a', ''), ('-b', '5'), ('--long', ''), ('--val', '3'), ('-a', '')], ['rest'])
+([('-a', ''), ('-b', '5')], ['x'])
+([('-a', ''), ('-b', '5')], ['x'])
+error option -b requires argument 'b' option -b requires argument
+error option -b requires argument 'b' option -b requires argument
+error option -z not recognized 'z' option -z not recognized
+error option -z not recognized 'z' option -z not recognized
+([('--val', '7')], [])
+([('--val', '7')], [])
+([('--long', '')], [])
+([('--long', '')], [])
+error option --nope not recognized 'nope' option --nope not recognized
+error option --nope not recognized 'nope' option --nope not recognized
+error option --long must not have an argument 'long' option --long must not have an argument
+error option --long must not have an argument 'long' option --long must not have an argument
+error option --val requires argument 'val' option --val requires argument
+error option --val requires argument 'val' option --val requires argument
+([], ['-a'])
+([], ['-a'])
+([], ['-'])
+([], ['-'])
+([], [])
+([], [])
+error option --ver not a unique prefix 'ver' option --ver not a unique prefix
+error option --ver not a unique prefix 'ver' option --ver not a unique prefix
+([], ['x', '-a', 'y'])
+([('-a', '')], ['x', 'y'])
+([('-b', 'a')], [])
+([('-b', 'a')], [])
+error option -- not a unique prefix '' option -- not a unique prefix
+error option -- not a unique prefix '' option -- not a unique prefix
+([], ['x', '-a'])
+([('-a', '')], [])
+['a', 'c', 'b', 'd']
+(1, 5)
+(2,)
+(3,)
+('nodes are in a cycle', ['a', 'c', 'b', 'a']) true ['a', 'c', 'b', 'a'] ('nodes are in a cycle', ['a', 'c', 'b', 'a'])
+prepare() must be called first
+prepare() must be called first
+(2,) true
+node 1 was not passed out (still not ready)
+node 7 was not added using add()
+node 2 was already marked done
+Nodes cannot be added after a call to prepare()

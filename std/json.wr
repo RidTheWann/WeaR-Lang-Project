@@ -775,6 +775,51 @@ def to_json(value) -> Json:
     else:
         return Json.Int(int(value))
 
+# Like `to_json`; the compiler calls it for `dumps(x, default=f)`. `encoder.default` is asked for values that
+# Python cannot write as JSON either.
+def _with(value, encoder) -> Json:
+    if value is none:
+        return Json.Null
+    if value is Json:
+        return value
+    elif value is str or value is bool or value is float:
+        return to_json(value)
+    elif value is dict or __has_method(value, "items") and __has_method(value, "keys"):
+        fields: dict[str, Json] = {}
+        for k, v in value.items():
+            fields[str(k)] = _with(v, encoder)
+        return Json.Object(fields)
+    elif value is list or value is tuple:
+        return Json.List([_with(x, encoder) for x in value])
+    elif value is set or value is bytes:
+        return _with(encoder.default(value), encoder)
+    elif __has_method(value, "to_json"):
+        return value.to_json()
+    elif __has_method(value, "__tuple__"):
+        return _with(value.__tuple__(), encoder)
+    elif __has_method(value, "__plain__"):
+        return _with(value.__plain__(), encoder)
+    elif __has_method(value, "__named__") or __is_object(value):
+        return _with(encoder.default(value), encoder)
+    else:
+        return to_json(value)
+
+# Where `asdict(x)` was given: data classes are dicts.
+struct _Data[E]:
+    encoder: E
+    def default(self, value):
+        if __has_method(value, "__is_data"):
+            return Json.Object(__asdict(value, self))
+        else:
+            return self.encoder.default(value)
+    def __each(self, value) -> Json: return _with(value, self)
+
+# `class E(JSONEncoder)` with its own `default`, for `dumps(x, cls=E)`
+class JSONEncoder:
+    def default(self, o):
+        raise TypeError("Object of type " + type(o).__name__ + " is not JSON serializable")
+    def encode(self, o) -> str: return dumps(_with(o, self))
+
 # `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
 def stringify(value: Json, indent: int = 0) -> str:
     return _write(value, _Style(" " * indent, indent > 0, ",", ": " if indent > 0 else ":", false, false, false))

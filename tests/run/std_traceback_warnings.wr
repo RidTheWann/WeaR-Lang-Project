@@ -1,0 +1,88 @@
+# traceback, warnings, keyword, timeit, hmac, getopt and graphlib
+import traceback, sys, io, warnings, keyword, timeit, hmac, hashlib, getopt
+from graphlib import TopologicalSorter, CycleError
+class My(ValueError): pass
+def show(text): print(text.splitlines()[-1], text.startswith("Traceback (most recent call last):\n  File "), text.endswith("\n"))
+try: raise My("bad thing")
+except My as e:
+    show(traceback.format_exc()); print(traceback.format_exception_only(e), traceback.format_exception_only(type(e), e))
+    show("".join(traceback.format_exception(e)));
+    f = io.StringIO(); traceback.print_exc(file=f); show(f.getvalue())
+    f = io.StringIO(); traceback.print_exception(e, file=f); show(f.getvalue())
+try:
+    try: raise KeyError("a")
+    except KeyError: raise My("second")
+except My: print(traceback.format_exc().splitlines()[-1])
+try: raise ValueError
+except ValueError: print(traceback.format_exc().splitlines()[-1])
+def helper():
+    try: return str(1 // 0)
+    except ZeroDivisionError:
+        return traceback.format_exc().splitlines()[-1]
+print(helper())
+# warnings
+with warnings.catch_warnings(record=True) as w:
+    warnings.simplefilter("always")
+    warnings.warn("old", DeprecationWarning)
+    warnings.warn("careful")
+    warnings.warn(UserWarning("object"))
+    warnings.warn("careful")
+    print(len(w), [str(x.message) for x in w], [isinstance(x.message, DeprecationWarning) for x in w])
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    try: warnings.warn("now an error", RuntimeWarning)
+    except RuntimeWarning as e: print("caught", e)
+with warnings.catch_warnings(record=True) as w:
+    warnings.simplefilter("always"); warnings.filterwarnings("ignore", message="ab.*"); warnings.filterwarnings("ignore", category=FutureWarning)
+    warnings.warn("abc"); warnings.warn("xabc"); warnings.warn("f", FutureWarning); print(len(w))
+class Mine(UserWarning): pass
+with warnings.catch_warnings(record=True) as w:
+    warnings.simplefilter("ignore"); warnings.simplefilter("always", Mine)
+    warnings.warn("a"); warnings.warn("b", Mine); print([str(x.message) for x in w])
+with warnings.catch_warnings(action="ignore"): warnings.warn("silent")
+print(warnings.formatwarning("m", UserWarning, "f.py", 3), end="")
+try: warnings.simplefilter("nope")
+except (ValueError, AssertionError) as e: print("wrong action")
+# keyword
+print([k for k in ["if", "x", "match", "print", "async", "true"] if keyword.iskeyword(k)], len(keyword.kwlist), keyword.issoftkeyword("match"), keyword.softkwlist)
+# timeit
+n = [0]
+def work(): n[0] += 1
+t = timeit.timeit(work, number=100); print(t >= 0, n[0])
+print(len(timeit.repeat(work, repeat=3, number=10)), n[0], timeit.default_timer() > 0, timeit.Timer(lambda: None).timeit(5) >= 0)
+def prepare(): n[0] = 0
+print(timeit.timeit(work, setup=prepare, number=7) >= 0, n[0], timeit.Timer(lambda: sum(range(1000))).autorange()[0] > 1)
+# hmac
+for name in ["md5", "sha1", "sha256", "sha512"]:
+    print(hmac.new(b"key", b"message", name).hexdigest(), hmac.new(b"k" * 200, b"m", name).hexdigest()[:10])
+h = hmac.new(b"key", digestmod=hashlib.sha256); h.update(b"mess"); c = h.copy(); h.update(b"age"); print(h.hexdigest(), c.hexdigest()[:8], h.digest_size, h.block_size, h.name)
+print(hmac.digest(b"key", b"msg", "sha256").hex(), hmac.compare_digest(b"a", b"b"), hmac.compare_digest("aa", "aa"))
+# getopt
+def go(f, *a):
+    try: print(f(*a))
+    except getopt.GetoptError as e: print("error", e, repr(e.opt), e.msg)
+for args in [["-a", "-b", "5", "--long", "--val=3", "rest", "-a"], ["-ab5", "x"], ["-b"], ["-z"], ["--va", "7"], ["--l"], ["--nope"], ["--long=3"], ["--val"], ["--", "-a"], ["-"], [], ["--ver"], ["x", "-a", "y"], ["-ba"], ["--=1"]]:
+    go(getopt.getopt, args, "ab:", ["long", "val=", "verbose", "version"])
+    go(getopt.gnu_getopt, args, "ab:", ["long", "val=", "verbose", "version"])
+go(getopt.gnu_getopt, ["x", "-a"], "+a"); go(getopt.getopt, ["-a"], "a")
+# graphlib
+ts = TopologicalSorter({"d": ["b", "c"], "c": ["a"], "b": ["a"]})
+print(list(ts.static_order()))
+g = TopologicalSorter(); g.add(3, 1, 2); g.add(2, 1); g.add(5); g.prepare()
+while g.is_active():
+    r = g.get_ready(); print(r); g.done(*r)
+try: list(TopologicalSorter({"a": ["b"], "b": ["c"], "c": ["a"], "x": ["a"]}).static_order())
+except CycleError as e: print(e, isinstance(e, ValueError), e.args[1], e.args)
+g2 = TopologicalSorter({1: [2]})
+for f in [lambda: len(g2.get_ready()), lambda: int(g2.is_active())]:
+    try: f()
+    except ValueError as e: print(e)
+g2.prepare(); print(g2.get_ready(), bool(g2))
+for x in [1, 7]:
+    try: g2.done(x)
+    except ValueError as e: print(e)
+g2.done(2)
+try: g2.done(2)
+except ValueError as e: print(e)
+try: g2.add(4)
+except ValueError as e: print(e)

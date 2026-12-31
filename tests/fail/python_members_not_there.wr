@@ -3,9 +3,9 @@ import functools
 from decimal import Decimal, getcontext
 
 def twice(n: int) -> int: return 2 * n
-print(random.randbytes(3))            # error: module `random` has no `randbytes`
+print(random.setprofile(3))           # error: module `random` has no `setprofile`
 print(twice(2), twice.cache_info())   # error: `fn(int) -> int` has no field or method `cache_info`
-functools.update_wrapper(twice, twice)  # error: module `functools` has no `update_wrapper`
+functools.partialmethod(twice, 1)     # error: module `functools` has no `partialmethod`
 print(getcontext().flags)             # error: `Context` has no field or method `flags`
 print({"a": 1} | [("b", 2)])          # error: must be `dict[str, int]`, not `list[(str, int)]`
 print({"a": 1} == [("a", 1)])         # error: cannot compare `dict[str, int]` with `list[(str, int)]`

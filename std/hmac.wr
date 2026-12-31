@@ -1,0 +1,39 @@
+# Python's `hmac`: a hash that only the owner of a key can make
+import hashlib
+import secrets
+
+class HMAC:
+    _inner: hashlib.Hash
+    _outer: hashlib.Hash
+    digest_size: int
+    block_size: int
+    name: str
+    def update(self, msg: bytes): self._inner.update(msg)
+    def digest(self) -> bytes:
+        h = self._outer.copy()
+        h.update(self._inner.digest())
+        return h.digest()
+    def hexdigest(self) -> str: return self.digest().hex()
+    def copy(self) -> HMAC: return HMAC(self._inner.copy(), self._outer.copy(), self.digest_size, self.block_size, self.name)
+
+# `digestmod`: a name like "sha256" or a function like `hashlib.sha256`
+def new(key: bytes, msg: bytes? = none, digestmod = "") -> HMAC:
+    if digestmod is str:
+        if digestmod == "":
+            raise TypeError("Missing required argument 'digestmod'.")
+        return _new(key, msg ?? b"", digestmod)
+    else:
+        return _new(key, msg ?? b"", digestmod().name)
+
+def digest(key: bytes, msg: bytes, digest) -> bytes: return new(key, msg, digest).digest()
+def compare_digest(a, b) -> bool: return secrets.compare_digest(a, b)
+
+def _new(key: bytes, msg: bytes, name: str) -> HMAC:
+    outer = hashlib.new(name)
+    inner = outer.copy()
+    short = key if len(key) <= outer.block_size else hashlib.new(name, key).digest()
+    padded = short.ljust(outer.block_size, b"\0")
+    inner.update(bytes([x ^ 0x36 for x in padded]))
+    outer.update(bytes([x ^ 0x5C for x in padded]))
+    inner.update(msg)
+    return HMAC(inner, outer, outer.digest_size, outer.block_size, "hmac-" + outer.name)

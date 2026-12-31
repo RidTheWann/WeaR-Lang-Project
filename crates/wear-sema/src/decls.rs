@@ -1156,20 +1156,13 @@ pub fn instead(module: &str, name: &str) -> Option<(&'static str, &'static str)>
             "write a class that keeps the dict, list or text in a field",
             "tulis kelas yang menyimpan dict, list atau teks di sebuah field",
         ),
-        ("functools", "singledispatch" | "singledispatchmethod") => (
+        ("functools", "singledispatchmethod") => (
             "write one function that asks for the type: `if x is int:`",
             "tulis satu fungsi yang menanyakan tipenya: `if x is int:`",
         ),
         ("functools", "partialmethod") => {
             ("write a method that calls the other one", "tulis metode yang memanggil metode lainnya")
         }
-        ("functools", "update_wrapper") => {
-            ("put `@functools.wraps(f)` above the inner function", "tulis `@functools.wraps(f)` di atas fungsi di dalamnya")
-        }
-        ("random", "randbytes") => (
-            "take a list of numbers: `[random.randrange(256) for i in range(n)]`",
-            "ambil list angka: `[random.randrange(256) for i in range(n)]`",
-        ),
         _ => return None,
     })
 }
