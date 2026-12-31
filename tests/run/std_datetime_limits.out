@@ -1,0 +1,70 @@
+hour ValueError hour must be in 0..23
+minute ValueError minute must be in 0..59
+second ValueError second must be in 0..59
+micro ValueError microsecond must be in 0..999999
+neg ValueError hour must be in 0..23
+date ValueError day is out of range for month
+replace ValueError day is out of range for month
+replace2 ValueError day is out of range for month
+max OverflowError date value out of range
+min OverflowError date value out of range
+ord ValueError ordinal must be >= 1
+ts ValueError year 3170843 is out of range
+ts2 ValueError year 0 is out of range
+ts3 ValueError year 10000 is out of range
+ts4 1970-01-01 00:00:01.000001+00:00
+ts5 1969-12-31 23:59:58.500000+00:00
+ts6 1970-01-01 00:00:00.123456+00:00
+tz ValueError offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not datetime.timedelta(days=1).
+naive TypeError can't compare offset-naive and offset-aware datetimes
+naive eq false
+naive sub TypeError can't subtract offset-naive and offset-aware datetimes
+iso ValueError Invalid isoformat string: ''
+isocal ValueError Invalid week: 53
+combine 2024-01-02 03:04:00+00:00
+combine2 2024-01-02 03:04:00+01:00
+spec ValueError Unknown timespec value
+auto 2024-01-01T02:03:04.005678 01:02:03
+hours 2024-01-01T02 01
+minutes 2024-01-01T02:03 01:02
+seconds 2024-01-01T02:03:04 01:02:03
+milliseconds 2024-01-01T02:03:04.005 01:02:03.000
+microseconds 2024-01-01T02:03:04.005678 01:02:03.000000
+true true
+UTC datetime.timezone.utc UTC datetime.timezone(datetime.timedelta(0), 'A') UTC-01:30 UTC-23:59 UTC+23:59 true
+(2024, 1, 1, 0, 0, 0) (2023, 12, 31, 22, 0, 0) -1
+Mon Jan  1 00:00:00 2024 Mon Jan  1 00:00:00 2024 00:00:00 00:00:00+00:00 true
+datetime.time(1, 2) datetime.time(1, 2, 3, 4) datetime.date(1, 1, 1) datetime.datetime(1, 1, 1, 0, 0, 0, 1) datetime.timedelta(0) datetime.timedelta(days=1, seconds=2, microseconds=3) datetime.timedelta(days=-1)
+-1 day, 0:00:01 1 day, 0:00:00 -2 days, 3:00:00.000005 1 -999999999 days, 0:00:00 999999999 days, 23:59:59.999999 0:00:00.000001
+02.01.2024|03|2024-01-02|2024-01-02 00:00:00|1 day, 0:00:00|     datetime.date(2024, 1, 2)|     2024-01-02
+%Y 20240102 24 Jan January Tue Tuesday 002 00 01 01 2024 2 2 01/02/24 00:00:00 Tue Jan  2 00:00:00 2024 00 00 00 000000 AM 12 ||
+-0330 -03:30 UTC-03:30 000006
+10000000000000.0 (318857, 5, 20, 17, 46, 40, 6, 140, 0)
+10000000000000.0 318857
+10000000000000.0 ValueError year 318857 is out of range
+10000000000000.0 ValueError year 318857 is out of range
+-10000000000000.0 (-314918, 8, 13, 6, 13, 20, 6, 225, 0)
+-10000000000000.0 -314918
+-10000000000000.0 ValueError year -314918 is out of range
+-10000000000000.0 ValueError year -314918 is out of range
+-62135596801.0 (0, 12, 31, 23, 59, 59, 6, 366, 0)
+-62135596801.0 0
+-62135596801.0 ValueError year 0 is out of range
+-62135596801.0 ValueError year 0 is out of range
+253402300800.0 (10000, 1, 1, 0, 0, 0, 5, 1, 0)
+253402300800.0 10000
+253402300800.0 ValueError year 10000 is out of range
+253402300800.0 ValueError year 10000 is out of range
+1e+20 OverflowError timestamp out of range for platform time_t
+1e+20 OverflowError timestamp out of range for platform time_t
+1e+20 OverflowError timestamp out of range for platform time_t
+1e+20 OverflowError timestamp out of range for platform time_t
+-1e+20 OverflowError timestamp out of range for platform time_t
+-1e+20 OverflowError timestamp out of range for platform time_t
+-1e+20 OverflowError timestamp out of range for platform time_t
+-1e+20 OverflowError timestamp out of range for platform time_t
+9000000000000.0 (287168, 8, 24, 16, 0, 0, 5, 237, 0)
+9000000000000.0 287168
+9000000000000.0 ValueError year 287168 is out of range
+9000000000000.0 ValueError year 287168 is out of range
+nan ValueError Invalid value NaN (not a number)

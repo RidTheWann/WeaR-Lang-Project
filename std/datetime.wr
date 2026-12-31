@@ -213,6 +213,8 @@ struct timezone:
         return f"datetime.timezone({repr(self.offset)})" if self.offset else "datetime.timezone.utc"
 
     const utc = timezone(timedelta(0))
+    const min = timezone(-timedelta(0, 86340))
+    const max = timezone(timedelta(0, 86340))
 
 const UTC = timezone(timedelta(0))
 type tzinfo = timezone
@@ -389,12 +391,15 @@ struct datetime:
     # The local time, or the one of `tz`.
     @static
     def fromtimestamp(seconds: float, tz: timezone? = none) -> datetime:
-        var whole = floor(seconds)
+        var whole = floor(clock._in_range(seconds))
         var micro = round((seconds - float(whole)) * 1e6)
         if micro == 1000000:
             whole += 1
             micro = 0
-        return _datetime_at(whole + clock._zone_offset(seconds), micro, none) if tz is none else _in_zone(whole, micro, tz)
+        if tz is none: whole += clock._zone_offset(seconds)
+        year = clock.civil_from_days(whole div 86400)[0]
+        if year < 1 or year > 9999: raise ValueError(f"year {year} is out of range")
+        return _datetime_at(whole, micro, none) if tz is none else _in_zone(whole, micro, tz)
     @static
     def utcfromtimestamp(seconds: float) -> datetime:
         t = datetime.fromtimestamp(seconds, UTC)
