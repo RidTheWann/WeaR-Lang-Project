@@ -1,0 +1,50 @@
+# `if x is T: return ...` where the type of `x` is known only after a later round of the check: the
+# branch that does not count must not tell the type of the result.
+
+def traced(f):
+    def w(*a):
+        return f(*a)
+    return w
+
+@traced
+def pair(a):
+    return [a, 2]
+
+def first():
+    return next(iter(pair(42)), 0)
+
+print(first())
+for x in iter(pair(1)): print(x)
+
+def each(xs):
+    for x in xs: yield x
+
+def walk(xs):
+    if xs is iter: return xs
+    return each(xs)
+
+def both():
+    return walk(pair(7))
+
+for q in both(): print(q)
+
+def shown(v):
+    if isinstance(v, str):
+        return v.upper()
+    elif isinstance(v, int):
+        return v + 1
+    else:
+        return [v, v]
+
+@traced
+def half(a):
+    return a / 2
+
+@traced
+def word(a):
+    return "w" + str(a)
+
+def three():
+    return shown(half(3)), shown(word(1)), shown(pair(5)[0])
+
+print(three())

@@ -96,6 +96,9 @@ pub struct Ret {
     pub ended: Option<Span>,
     /// Element type, if the body is that of a generator.
     pub gen: Option<Ty>,
+    /// `if xs is iter: return xs` / `else: return each(xs)` with an `xs` of unknown type: which `return` counts
+    /// is not known, so none of them tells the type of the result. The body is checked again.
+    pub undecided: bool,
 }
 
 #[derive(Clone)]
@@ -947,7 +950,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, ended: None, gen },
+                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, ended: None, gen, undecided: false },
             }],
         }
     }
