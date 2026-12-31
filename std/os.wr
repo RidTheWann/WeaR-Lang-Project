@@ -5,6 +5,8 @@ import _host
 import os.path
 from os.path import join, split, isdir, basename, dirname, ext, stem, normalize, exists, sep, altsep, extsep, curdir, pardir, pathsep, devnull, defpath
 
+extern c def _leave(code: int) = "wr_os_leave"
+
 name = "nt" if _host.windows else "posix"
 linesep = "\r\n" if _host.windows else "\n"
 
@@ -55,7 +57,11 @@ def args() -> list[str]: return __args()
 def exit(code: int = 0):
     __close_files()
     __exit(code)
-def _exit(code: int): __exit(code)
+def _exit(code: int):
+    if __is_js_host():
+        __exit(code)
+    else:
+        _leave(code)
 
 def getpid() -> int: return _host.pid()
 def cpu_count() -> int: return _host.cpus()

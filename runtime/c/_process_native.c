@@ -312,13 +312,14 @@ static void wp_sweep(void) {
     }
 }
 
-/* The end of a process: the workers go at once, the program waits for the others. */
+/* The end of a process: the workers go at once, the program waits for the others, but not after `os._exit`. */
 static void wp_finish(void) {
     if (getpid() != wp_starter) return;
     for (int round = 0; round < 2; round++)
         for (wp_child *c = wp_children; c; c = c->next) {
             if (c->ended || !c->mine || c->daemon != !round) continue;
             if (c->daemon) kill(c->pid, SIGKILL);
+            else if (wo_hurry) continue;
             wo_close(&c->fd);
             wp_reap(c, true);
         }
