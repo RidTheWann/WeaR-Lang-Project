@@ -1,0 +1,17 @@
+usage: p [-h] [--size SIZE | --all | --no-default NO_DEFAULT]
+         [files ...] [more]
+
+positional arguments:
+  files                 files to read (default: none)
+  more                  
+
+options:
+  -h, --help            show this help message and exit
+  --size SIZE           a number (default: none)
+  --all
+  --no-default NO_DEFAULT
+
+argument --size: invalid int value: 'x'
+argument --size: not allowed with argument --all
+Namespace(size=2, all=false, no_default=none, files=[], more=none)
+Namespace(size=none, all=true, no_default=none, files=['a', 'b'], more=none)
