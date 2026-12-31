@@ -479,7 +479,7 @@ fn list_literals_fit_their_neighbours() {
     has("print([1] + [2.5])", &["[1.0]"]);
     has("xs: list[int?] = []\nprint([1] + xs)", &["list_concat([some(1)], xs)"]);
     rejects("print([1] + [\"a\"])", &["1: cannot join `list[int]` and `list[str]`"]);
-    rejects("xs = [1]\nprint(xs + [none])", &["2: cannot join"]);
+    has("xs = [1]\nprint(xs + [none])", &["list[int?]"]);
     rejects("x = 1\nx = none", &["2: "]);
     rejects("s: str? = none\nprint(len(s))", &["2: `len(str?)` does not work: this value may be none (`str?`)"]);
 }
