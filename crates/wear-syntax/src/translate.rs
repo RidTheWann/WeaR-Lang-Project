@@ -8,9 +8,9 @@ use crate::ast::Module;
 use crate::diag::Diag;
 use crate::dialect::{self, Dialect};
 use crate::lexer;
-use crate::parser::{parse_source, ParseOptions, Parsed, UseKind};
+use crate::parser::{parse_source, ParseOptions, Parsed, Use, UseKind};
 use crate::source::{FileId, Span};
-use crate::token::Kw;
+use crate::token::{FTok, Kw, Spec, Tok, Token};
 
 /// Translates `text` into the dialect `to`. `from` is the extra dialect the file is written in; it
 /// is not needed for English, Indonesian and files with a `#lang` line.
@@ -59,7 +59,40 @@ pub fn translate(text: &str, from: Option<&str>, to: &str) -> Result<String, Vec
         )
         .help("rename it before translating the file", "ganti namanya sebelum menerjemahkan berkas")]);
     }
+    let mut fixed = vec![];
+    fixed_text(&source.tokens, &mut fixed);
+    let word = |u: &&Use| matches!(u.kind, UseKind::Kw(_) | UseKind::IsNot) && fixed.iter().any(|f| f.0 <= u.lo && u.lo < f.1);
+    if let Some(u) = source.uses.iter().find(word) {
+        let word = &text[u.lo as usize..u.hi as usize];
+        problem = Diag::error(
+            Span { file: FileId(0), lo: u.lo, hi: u.hi },
+            format!("`{word}` in `{{...=}}` cannot be translated: the program prints this text"),
+            format!("`{word}` di dalam `{{...=}}` tidak bisa diterjemahkan: program mencetak teks ini"),
+        )
+        .help("write the text in front of the braces: `x = {x}`", "tulis teksnya di depan kurung kurawal: `x = {x}`");
+    }
     Err(vec![problem])
+}
+
+/// Places of `{expr=}` in f-strings. Their source is part of what the program prints, so it stays as it is.
+fn fixed_text(tokens: &[Token], out: &mut Vec<(u32, u32)>) {
+    fn parts(ps: &[FTok], out: &mut Vec<(u32, u32)>) {
+        for p in ps {
+            let FTok::Expr { tokens, spec, shown } = p else { continue };
+            match (shown, tokens.first(), tokens.last()) {
+                (true, Some(a), Some(b)) => out.push((a.lo, b.hi)),
+                _ => fixed_text(tokens, out),
+            }
+            if let Spec::Parts(ps) = spec {
+                parts(ps, out);
+            }
+        }
+    }
+    for t in tokens {
+        if let Tok::FStr(ps) = &t.kind {
+            parts(ps, out);
+        }
+    }
 }
 
 /// Canonical name of a library function or type. The Indonesian names are declared by the standard
@@ -98,10 +131,15 @@ fn edits(
     let mut last = 0;
     let mut uses = source.uses.clone();
     uses.sort_by_key(|u| u.lo);
+    let mut fixed = vec![];
+    fixed_text(&source.tokens, &mut fixed);
     for (i, u) in uses.iter().enumerate() {
         let (lo, mut hi) = (u.lo as usize, u.hi as usize);
         if lo < last {
             continue; // recorded twice when a statement was read again
+        }
+        if fixed.iter().any(|f| f.0 <= u.lo && u.lo < f.1) {
+            continue;
         }
         // Indonesian says "is not" in one word.
         let negation = uses[i..].iter().find(|n| n.lo > u.lo).filter(|n| n.kind == UseKind::Kw(Kw::Not));
@@ -305,6 +343,15 @@ mod tests {
     #[test]
     fn inside_f_strings() {
         assert_eq!(to("print(f\"if {len(x) if a else none:>3} {{if}}\")", "id"), "cetak(f\"if {panjang(x) jika a lainnya kosong:>3} {{if}}\")");
+    }
+
+    #[test]
+    fn shown_expressions_stay() {
+        // The text `len(xs)=` is part of what the program prints.
+        assert_eq!(to("print(f\"{len(xs)=} {len(xs)}\")", "id"), "cetak(f\"{len(xs)=} {panjang(xs)}\")");
+        assert_eq!(to("cetak(f\"{panjang(xs)=:>{len(x)}}\")", "en"), "print(f\"{panjang(xs)=:>{len(x)}}\")");
+        assert_eq!(to("print(f\"{1 if a else none=}\")", "id"), "cetak(f\"{1 if a else none=}\")");
+        assert!(fails("cetak(f\"{1 jika a lainnya 2=}\")", "es").contains("`jika` in `{...=}`"));
     }
 
     #[test]

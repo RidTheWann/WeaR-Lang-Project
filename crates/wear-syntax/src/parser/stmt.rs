@@ -22,6 +22,9 @@ pub(super) fn assign_op(op: Op) -> Option<BinOp> {
     })
 }
 
+/// Names people give to a caught error.
+const NAMES_OF_ERRORS: [&str; 9] = ["e", "err", "ex", "exc", "error", "exception", "galat", "kesalahan", "salah"];
+
 impl Parser<'_> {
     /// Parses one statement and appends it to `out`. A few forms produce several statements.
     pub(super) fn stmt(&mut self, out: &mut Block) -> P<()> {
@@ -183,14 +186,14 @@ impl Parser<'_> {
             Kw::Var | Kw::Const => self.declaration(kw)?,
             Kw::Return => {
                 self.bump_kw();
-                if !self.in_func {
+                if !self.in_func && self.resumed.is_none() {
                     self.error(self.span_of(at), "`return` outside a function", "`return` (`kembalikan`) di luar fungsi");
                 }
                 StmtKind::Return(if self.at_end() { None } else { Some(self.expr_list()?) })
             }
             Kw::Yield => {
                 self.bump_kw();
-                if !self.in_func {
+                if !self.in_func && self.resumed.is_none() {
                     self.error(self.span_of(at), "`yield` outside a function", "`yield` (`hasilkan`) di luar fungsi");
                 }
                 // `hasilkan dari` alone sends out a variable called `dari`.
@@ -205,7 +208,7 @@ impl Parser<'_> {
             }
             Kw::Break | Kw::Continue => {
                 self.bump_kw();
-                if !self.in_loop {
+                if !self.in_loop && self.resumed.is_none() {
                     let w = self.word_text(at);
                     self.error(self.span_of(at), format!("`{w}` outside a loop"), format!("`{w}` di luar perulangan"));
                 }
@@ -763,6 +766,10 @@ impl Parser<'_> {
                 name = Some(self.decl_name("the error", "galat")?);
             }
             self.close(b, "`,` or ", "`,` atau ")?;
+            if self.at(Op::Comma) && self.ahead(1).name().is_some_and(|n| NAMES_OF_ERRORS.contains(&&**n)) {
+                self.bump();
+                types.push(self.ty()?);
+            }
         } else if !self.at_kw(Kw::As) {
             types.push(self.ty()?);
             while self.eat(Op::Comma) {
@@ -774,16 +781,21 @@ impl Parser<'_> {
             name = Some(self.decl_name("the error", "galat")?);
         }
         if name.is_none() {
-            // `catch (e) {`
-            if let [TypeExpr { kind: TypeExprKind::Name { path, args }, span }] = &types[..] {
+            // `catch (e) {`, `except ValueError, e:`
+            if let Some((TypeExpr { kind: TypeExprKind::Name { path, args }, span }, before)) = types.split_last() {
                 let n = path[0].name.clone();
-                let common = ["e", "err", "ex", "exc", "error", "exception", "galat", "kesalahan", "salah"];
-                if path.len() == 1 && args.is_empty() && common.contains(&&*n) {
+                if path.len() == 1 && args.is_empty() && NAMES_OF_ERRORS.contains(&&*n) {
                     let span = *span;
+                    let class = match before {
+                        [one] => &self.src[one.span.lo as usize..one.span.hi as usize],
+                        [] => "Error",
+                        _ => "(A, B)",
+                    };
                     self.error(span, format!("`{n}` stands where the type of the error is expected"), format!("`{n}` berada di tempat tipe galat"));
-                    self.help(format!("write `except Error as {n}`"), format!("tulis `tangkap Error sebagai {n}`"));
+                    self.help(format!("write `except {class} as {n}`"), format!("tulis `tangkap {class} sebagai {n}`"));
                     let id = Ident { name: n, span };
-                    return Ok((vec![], Some(id)));
+                    types.pop();
+                    return Ok((types, Some(id)));
                 }
             }
             if !self.broke() && self.tok().name().is_some() {
@@ -1345,8 +1357,15 @@ impl Parser<'_> {
             return Ok(StmtKind::Pass);
         }
         if let Some(word) = t.name().cloned() {
-            if self.words.is_print(&word) && !self.is_hidden(&word) && self.at_print_list() {
-                return self.print();
+            if self.words.is_print(&word) && !self.is_hidden(&word) {
+                if self.at_print_list() {
+                    return self.print();
+                }
+                if self.ahead(1).is(Op::Shr) {
+                    self.error(self.span(), "`print >>file, x` is Python 2", "`print >>berkas, x` adalah bentuk Python 2");
+                    self.help("write `print(x, file=sys.stderr)`", "tulis `cetak(x, file=sys.stderr)`");
+                    return Err(Reported);
+                }
             }
             if &*word == "alias" && next_here && next.name().is_some() && self.ahead(2).is(Op::Eq) {
                 self.bump();

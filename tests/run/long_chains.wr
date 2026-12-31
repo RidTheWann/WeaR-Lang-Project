@@ -1,0 +1,170 @@
+# Long chains: C compilers do not take expressions that are nested as deeply as these.
+class Node:
+    def __init__(self, v):
+        self.v = v
+        self.maybe: Node? = none
+        self.kids: list[Node] = []
+
+y = "a"
+n = 3
+print(
+    y == 's0' or y == 's1' or y == 's2' or y == 's3' or y == 's4' or y == 's5' or y == 's6' or y == 's7' or y == 's8' or
+    y == 's9' or y == 's10' or y == 's11' or y == 's12' or y == 's13' or y == 's14' or y == 's15' or y == 's16' or y ==
+    's17' or y == 's18' or y == 's19' or y == 's20' or y == 's21' or y == 's22' or y == 's23' or y == 's24' or y ==
+    's25' or y == 's26' or y == 's27' or y == 's28' or y == 's29' or y == 's30' or y == 's31' or y == 's32' or y ==
+    's33' or y == 's34' or y == 's35' or y == 's36' or y == 's37' or y == 's38' or y == 's39' or y == 's40' or y ==
+    's41' or y == 's42' or y == 's43' or y == 's44' or y == 's45' or y == 's46' or y == 's47' or y == 's48' or y ==
+    's49' or y == 's50' or y == 's51' or y == 's52' or y == 's53' or y == 's54' or y == 's55' or y == 's56' or y ==
+    's57' or y == 's58' or y == 's59' or y == 's60' or y == 's61' or y == 's62' or y == 's63' or y == 's64' or y ==
+    's65' or y == 's66' or y == 's67' or y == 's68' or y == 's69' or y == 's70' or y == 's71' or y == 's72' or y ==
+    's73' or y == 's74' or y == 's75' or y == 's76' or y == 's77' or y == 's78' or y == 's79' or y == 's80' or y ==
+    's81' or y == 's82' or y == 's83' or y == 's84' or y == 's85' or y == 's86' or y == 's87' or y == 's88' or y ==
+    's89' or y == 's90' or y == 's91' or y == 's92' or y == 's93' or y == 's94' or y == 's95' or y == 's96' or y ==
+    's97' or y == 's98' or y == 's99' or y == 's100' or y == 's101' or y == 's102' or y == 's103' or y == 's104' or y ==
+    's105' or y == 's106' or y == 's107' or y == 's108' or y == 's109' or y == 's110' or y == 's111' or y == 's112' or y
+    == 's113' or y == 's114' or y == 's115' or y == 's116' or y == 's117' or y == 's118' or y == 's119' or y == 's120'
+    or y == 's121' or y == 's122' or y == 's123' or y == 's124' or y == 's125' or y == 's126' or y == 's127' or y ==
+    's128' or y == 's129' or y == 's130' or y == 's131' or y == 's132' or y == 's133' or y == 's134' or y == 's135' or y
+    == 's136' or y == 's137' or y == 's138' or y == 's139' or y == 's140' or y == 's141' or y == 's142' or y == 's143'
+    or y == 's144' or y == 's145' or y == 's146' or y == 's147' or y == 's148' or y == 's149' or y == 's150' or y ==
+    's151' or y == 's152' or y == 's153' or y == 's154' or y == 's155' or y == 's156' or y == 's157' or y == 's158' or y
+    == 's159' or y == 's160' or y == 's161' or y == 's162' or y == 's163' or y == 's164' or y == 's165' or y == 's166'
+    or y == 's167' or y == 's168' or y == 's169' or y == 's170' or y == 's171' or y == 's172' or y == 's173' or y ==
+    's174' or y == 's175' or y == 's176' or y == 's177' or y == 's178' or y == 's179' or y == 's180' or y == 's181' or y
+    == 's182' or y == 's183' or y == 's184' or y == 's185' or y == 's186' or y == 's187' or y == 's188' or y == 's189'
+    or y == 's190' or y == 's191' or y == 's192' or y == 's193' or y == 's194' or y == 's195' or y == 's196' or y ==
+    's197' or y == 's198' or y == 's199' or y == 's200' or y == 's201' or y == 's202' or y == 's203' or y == 's204' or y
+    == 's205' or y == 's206' or y == 's207' or y == 's208' or y == 's209' or y == 's210' or y == 's211' or y == 's212'
+    or y == 's213' or y == 's214' or y == 's215' or y == 's216' or y == 's217' or y == 's218' or y == 's219' or y ==
+    's220' or y == 's221' or y == 's222' or y == 's223' or y == 's224' or y == 's225' or y == 's226' or y == 's227' or y
+    == 's228' or y == 's229' or y == 's230' or y == 's231' or y == 's232' or y == 's233' or y == 's234' or y == 's235'
+    or y == 's236' or y == 's237' or y == 's238' or y == 's239' or y == 's240' or y == 's241' or y == 's242' or y ==
+    's243' or y == 's244' or y == 's245' or y == 's246' or y == 's247' or y == 's248' or y == 's249' or y == 's250' or y
+    == 's251' or y == 's252' or y == 's253' or y == 's254' or y == 's255' or y == 's256' or y == 's257' or y == 's258'
+    or y == 's259' or y == 's260' or y == 's261' or y == 's262' or y == 's263' or y == 's264' or y == 's265' or y ==
+    's266' or y == 's267' or y == 's268' or y == 's269'
+)
+print(
+    n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n
+    > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+    and n > 1 and n > 1 and n > 1 and n > 1 and n > 1
+)
+print(
+    n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n
+    <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n
+    <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n
+    <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n
+    <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n
+    <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n <= n
+    <= n
+)
+count = 0
+while (
+    count == 0 or count == 1 or count == 2 or count == 3 or count == 4 or count == 5 or count == 6 or count == 7 or
+    count == 8 or count == 9 or count == 10 or count == 11 or count == 12 or count == 13 or count == 14 or count == 15
+    or count == 16 or count == 17 or count == 18 or count == 19 or count == 20 or count == 21 or count == 22 or count ==
+    23 or count == 24 or count == 25 or count == 26 or count == 27 or count == 28 or count == 29 or count == 30 or count
+    == 31 or count == 32 or count == 33 or count == 34 or count == 35 or count == 36 or count == 37 or count == 38 or
+    count == 39 or count == 40 or count == 41 or count == 42 or count == 43 or count == 44 or count == 45 or count == 46
+    or count == 47 or count == 48 or count == 49 or count == 50 or count == 51 or count == 52 or count == 53 or count ==
+    54 or count == 55 or count == 56 or count == 57 or count == 58 or count == 59 or count == 60 or count == 61 or count
+    == 62 or count == 63 or count == 64 or count == 65 or count == 66 or count == 67 or count == 68 or count == 69 or
+    count == 70 or count == 71 or count == 72 or count == 73 or count == 74 or count == 75 or count == 76 or count == 77
+    or count == 78 or count == 79 or count == 80 or count == 81 or count == 82 or count == 83 or count == 84 or count ==
+    85 or count == 86 or count == 87 or count == 88 or count == 89 or count == 90 or count == 91 or count == 92 or count
+    == 93 or count == 94 or count == 95 or count == 96 or count == 97 or count == 98 or count == 99 or count == 100 or
+    count == 101 or count == 102 or count == 103 or count == 104 or count == 105 or count == 106 or count == 107 or
+    count == 108 or count == 109 or count == 110 or count == 111 or count == 112 or count == 113 or count == 114 or
+    count == 115 or count == 116 or count == 117 or count == 118 or count == 119 or count == 120 or count == 121 or
+    count == 122 or count == 123 or count == 124 or count == 125 or count == 126 or count == 127 or count == 128 or
+    count == 129 or count == 130 or count == 131 or count == 132 or count == 133 or count == 134 or count == 135 or
+    count == 136 or count == 137 or count == 138 or count == 139 or count == 140 or count == 141 or count == 142 or
+    count == 143 or count == 144 or count == 145 or count == 146 or count == 147 or count == 148 or count == 149 or
+    count == 150 or count == 151 or count == 152 or count == 153 or count == 154 or count == 155 or count == 156 or
+    count == 157 or count == 158 or count == 159 or count == 160 or count == 161 or count == 162 or count == 163 or
+    count == 164 or count == 165 or count == 166 or count == 167 or count == 168 or count == 169 or count == 170 or
+    count == 171 or count == 172 or count == 173 or count == 174 or count == 175 or count == 176 or count == 177 or
+    count == 178 or count == 179 or count == 180 or count == 181 or count == 182 or count == 183 or count == 184 or
+    count == 185 or count == 186 or count == 187 or count == 188 or count == 189 or count == 190 or count == 191 or
+    count == 192 or count == 193 or count == 194 or count == 195 or count == 196 or count == 197 or count == 198 or
+    count == 199 or count == 200 or count == 201 or count == 202 or count == 203 or count == 204 or count == 205 or
+    count == 206 or count == 207 or count == 208 or count == 209 or count == 210 or count == 211 or count == 212 or
+    count == 213 or count == 214 or count == 215 or count == 216 or count == 217 or count == 218 or count == 219 or
+    count == 220 or count == 221 or count == 222 or count == 223 or count == 224 or count == 225 or count == 226 or
+    count == 227 or count == 228 or count == 229 or count == 230 or count == 231 or count == 232 or count == 233 or
+    count == 234 or count == 235 or count == 236 or count == 237 or count == 238 or count == 239 or count == 240 or
+    count == 241 or count == 242 or count == 243 or count == 244 or count == 245 or count == 246 or count == 247 or
+    count == 248 or count == 249 or count == 250 or count == 251 or count == 252 or count == 253 or count == 254 or
+    count == 255 or count == 256 or count == 257 or count == 258 or count == 259 or count == 260 or count == 261 or
+    count == 262 or count == 263 or count == 264 or count == 265 or count == 266 or count == 267 or count == 268 or
+    count == 269
+):
+    count += 1
+print(count)
+
+x = Node(7)
+x.maybe = x
+x.kids.append(x)
+print(
+    x
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!.maybe!
+    .v
+)
+print(
+    x.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe?.maybe
+    ?.v
+)
+
+# The code for these doubled with every level.
+print(x.kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].v)
+x.kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].v += 1
+x.kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids[-1].kids.append(Node(1))
+print(x.v, len(x.kids), x.kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[0].kids[1].v)
+x.maybe = none
+x.kids.clear()

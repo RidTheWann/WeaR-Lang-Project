@@ -285,6 +285,8 @@ pub(crate) struct Parser<'a> {
     brace_end: usize,
     /// Token that ended the last indented block, and the column of that block.
     dedent: (usize, u32),
+    /// Column to which the lines return after one that did not line up; that is no second mistake.
+    resumed: Option<u32>,
     /// Names of all functions defined in the file.
     defs: HashSet<Rc<str>>,
     /// Parameters of the functions around the current statement.
@@ -331,6 +333,7 @@ impl<'a> Parser<'a> {
             withs: 0,
             brace_end: usize::MAX,
             dedent: (usize::MAX, 0),
+            resumed: None,
             defs,
             params: vec![],
             layout: Layout { marks: vec![0; n], parent: vec![NONE; n], anchor: vec![NONE; n] },
@@ -709,8 +712,9 @@ impl<'a> Parser<'a> {
                     }
                     Ctx::Indent(c) if t.col > c => {
                         let col = t.col;
-                        if !recovered {
+                        if !recovered && self.resumed != Some(col) {
                             self.bad_indent(c);
+                            self.resumed = (self.dedent.0 == self.pos).then_some(self.dedent.1);
                         }
                         if self.depth >= MAX_DEPTH {
                             self.pos = self.toks.len() - 1;
@@ -719,6 +723,7 @@ impl<'a> Parser<'a> {
                         self.depth += 1;
                         self.items(Ctx::Indent(col), commas, item);
                         self.depth -= 1;
+                        self.resumed = None;
                         recovered = false;
                         continue;
                     }

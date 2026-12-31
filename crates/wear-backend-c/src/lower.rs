@@ -736,7 +736,7 @@ impl<'a> Lower<'a> {
             }
             let pending = v.own == Own::Owned && v.temp.is_none() && !v.fixed;
             let clash = conflict(v.flags, later) || after.local.is_some() && v.flags & (RL | WL) != 0;
-            if clash || pending && later & W != 0 || v.depth > 40 || mode == Mode::Atom && !v.atom {
+            if clash || pending && later & W != 0 || mode == Mode::Atom && !v.atom {
                 v = self.spill(v);
             }
             self.pins.extend(&v.uses);
@@ -803,7 +803,8 @@ impl<'a> Lower<'a> {
     pub fn expr(&mut self, e: &'a Expr) -> Val {
         let v = self.expr_inner(e);
         debug_assert!(v.own != Own::None || !self.t().is_rc(v.ty) || v.ty == TypeTable::UNIT, "{e:?}");
-        v
+        // C compilers have a limit for brackets inside each other, or run out of stack.
+        if v.depth > 40 { self.spill(v) } else { v }
     }
 
     fn expr_inner(&mut self, e: &'a Expr) -> Val {
@@ -904,7 +905,7 @@ impl<'a> Lower<'a> {
                     (false, false) => format!("{}.val", v.op()),
                 };
                 let flags = v.flags | if *checked { P } else { 0 };
-                Val { ty, code, flags, atom: v.atom && !*checked, ..v }
+                Val { ty, code, flags, atom: v.atom && !*checked, depth: v.depth + 1, ..v }
             }
             ExprKind::Call(f, args) => self.call(e, *f, args),
             ExprKind::CallVirtual(s, args) => self.call_virtual(e, *s, args),
@@ -963,8 +964,10 @@ impl<'a> Lower<'a> {
                             v.op(),
                             field_name(*i as usize, &field.name)
                         );
-                        let r = self.combine(ty, code, R, &[v]);
-                        self.slot_value(r.atom())
+                        let atom = v.atom;
+                        let mut r = self.combine(ty, code, R, &[v]);
+                        r.atom = atom;
+                        self.slot_value(r)
                     }
                     Type::Struct(s) => {
                         let field = &self.u.p.structs[s.0 as usize].fields[*i as usize];

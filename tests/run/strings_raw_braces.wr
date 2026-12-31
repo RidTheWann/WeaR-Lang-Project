@@ -1,0 +1,8 @@
+# In a raw f-string a backslash does not take the brace after it.
+folder = "docs"
+n = 3
+print(rf"C:\{folder}\a.txt", fr'\{n}\\{n + 1}', rf"\{{{n}\}}")
+print(rf"\d{{{n}}}\"{folder}", rf"""\{n}
+\{folder}\n""")
+print(rf"{n:>{n}}\{n!r}", r"\{n}", f"\\{n}")
+print(rf"\{n=}")

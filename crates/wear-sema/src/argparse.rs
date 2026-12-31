@@ -18,7 +18,8 @@
 //! `std/argparse.wr` has the rest. A parser may pass through variables, fields, parameters and results
 //! of functions; those that can meet (also a parser and its subcommands) share one class.
 
-use crate::decorate::{call, ident, method, name, named_type, param, stmt};
+use crate::decorate::{call, ident, method, name, named_type, param, rewrite, stmt};
+use crate::func_attrs::{defines, methods};
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::{self, Name};
@@ -1119,10 +1120,28 @@ impl Pass<'_> {
     }
 }
 
+/// `type=bulat` is `type=int`, also in the messages of the parser.
+fn english_types(b: &mut Block) {
+    let mut names = vec![("bulat", "int"), ("desimal", "float"), ("teks", "str"), ("logika", "bool")];
+    names.retain(|n| !defines(b, n.0));
+    let mut f = |e: &mut Expr| {
+        let ExprKind::Call { args, .. } = &mut e.kind else { return };
+        for a in args.iter_mut().filter(|a| a.name.as_ref().is_some_and(|n| &*n.name == "type")) {
+            let ExprKind::Name(n) = &mut a.value.kind else { continue };
+            if let Some((_, en)) = names.iter().find(|x| *x.0 == **n) {
+                *n = (*en).into();
+            }
+        }
+    };
+    rewrite(b, &mut f);
+    methods(b, &mut |m| rewrite(&mut m.body, &mut f));
+}
+
 /// Gives the parsers of a module that imports `argparse` classes for their results. `program` is the
 /// name that the help shows for the program.
 pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, diags: &mut Vec<Diag>) {
     let Some((lib, module, at)) = imported::find(ast, imports, "argparse", &["ArgumentParser", "Namespace"]) else { return };
+    english_types(&mut ast.body);
 
     let mut reader = Reader {
         lib: &lib,

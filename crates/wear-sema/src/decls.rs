@@ -447,6 +447,8 @@ impl<'a> Collector<'a, '_> {
                         .find(|b| *b.0 == *target.name)
                         .map(|b| Entry { builtin: Some(b.1), ..Entry::default() })
                 });
+                let prelude = self.d.scopes.get(PRELUDE.0 as usize);
+                let e = e.or_else(|| prelude?.get(&target.name).cloned().filter(|e| e.is_callable()));
                 match e {
                     Some(mut e) => {
                         e.var = None;
@@ -1103,6 +1105,18 @@ impl<'a> Decls<'a> {
             at = self.ty(d).base_decl;
         }
         None
+    }
+
+    /// The class or one it is derived from has this method or field.
+    pub fn has_member(&self, d: DeclId, name: &str) -> bool {
+        let mut at = Some(d);
+        while let Some(t) = at.map(|d| self.ty(d)) {
+            if t.methods.contains_key(name) || t.fields.iter().any(|f| &*f.name == name) {
+                return true;
+            }
+            at = t.base_decl;
+        }
+        false
     }
 
     /// Names visible in a module, for suggestions.

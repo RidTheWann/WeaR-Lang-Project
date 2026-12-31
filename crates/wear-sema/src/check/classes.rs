@@ -1156,9 +1156,20 @@ impl<'a> Checker<'a> {
     pub fn init_exit(&mut self, span: Span) {
         let missing = self.unassigned_fields();
         let Some(class) = self.cxr().init.as_ref().map(|i| i.class) else { return };
+        let mut told = false;
         for f in missing {
             let (name, ty) = self.fields(class)[f as usize].clone();
-            if !self.has_zero(ty) {
+            let zero = self.has_zero(ty);
+            if let Some(mut d) = self.skipped_init(class, &name) {
+                // One message for all fields. With a zero value the program can go on without `super()`.
+                if zero {
+                    d.severity = wear_syntax::diag::Severity::Warning;
+                }
+                if !told {
+                    self.diag(d);
+                }
+                told = true;
+            } else if !zero {
                 let shown = self.show(ty);
                 self.err(
                     span,
@@ -1167,6 +1178,65 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+    }
+
+    /// A method that was meant to be the `__init__` the class does not have: `_init_`, `__int__`.
+    pub(super) fn misspelt_init(&self, class: Ty) -> Option<Diag> {
+        let TyK::Nom(id, _) = self.t.get(class) else { return None };
+        if self.d.find_method(id, "__init__").is_some() {
+            return None;
+        }
+        let meant = |n: &str| n.starts_with('_') && n.ends_with('_') && matches!(n.trim_matches('_'), "init" | "int" | "inti" | "intit" | "innit");
+        // `__int__(self)` is what `int(x)` calls.
+        let meant = |f: &ast::FuncDef| meant(&f.name.name) && (f.params.len() > 1 || &*f.name.name != "__int__");
+        let f = self.d.ty(id).methods.values().flatten().map(|f| self.d.func(*f).def).find(|f| meant(f))?;
+        let name = &f.name.name;
+        Some(
+            Diag::error(
+                f.name.span,
+                format!("`{name}` is not called when an object is made"),
+                format!("`{name}` tidak dipanggil saat objek dibuat"),
+            )
+            .help("the method for that is called `__init__`", "metode untuk itu bernama `__init__`"),
+        )
+    }
+
+    /// The field gets its value in the `__init__` of a base class, which the one of `class` forgets to call.
+    pub(super) fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
+        let TyK::Nom(id, _) = self.t.get(class) else { return None };
+        let init = |id: DeclId| self.d.find_method(id, "__init__").map(|(owner, fs)| (owner, self.d.func(fs[0]))).filter(|f| !f.1.is_std);
+        fn calls_init(b: &ast::Block) -> bool {
+            let direct = |s| scan::stmt_exprs(s).into_iter().any(|e| scan::calls_name(e, "__init__"));
+            b.iter().any(|s| direct(s) || scan::child_blocks(s).into_iter().any(calls_init))
+        }
+        let sets = |f: &ast::FuncDef| {
+            let mut names = vec![];
+            scan::init_fields(&f.body, &mut names);
+            names.iter().any(|n| n.0 == *field)
+        };
+        let (owner, own) = init(id)?;
+        if calls_init(&own.def.body) || sets(own.def) {
+            return None;
+        }
+        let (base, first) = init(self.d.ty(owner).base_decl?)?;
+        let (mut at, mut f) = (base, first);
+        while !sets(f.def) {
+            if !calls_init(&f.def.body) {
+                return None;
+            }
+            (at, f) = init(self.d.ty(at).base_decl?)?;
+        }
+        let params = first.def.params.iter().skip(1).filter(|p| p.default.is_none() && !p.star && !p.rest);
+        let call = format!("super().__init__({})", params.map(|p| &*p.name.name).collect::<Vec<_>>().join(", "));
+        let (name, above) = (&self.d.ty(owner).name, &self.d.ty(at).name);
+        Some(
+            Diag::error(
+                own.def.name.span,
+                format!("`__init__` of `{name}` does not call the one of its base class: the field `{field}` of `{above}` gets no value"),
+                format!("`__init__` milik `{name}` tidak memanggil yang ada di kelas induknya: atribut `{field}` milik `{above}` tidak mendapat nilai"),
+            )
+            .help(format!("write `{call}` in it first"), format!("tulis `{call}` di awalnya")),
+        )
     }
 
     pub(super) fn check_init_uses(&mut self, i: &InitCx) {
