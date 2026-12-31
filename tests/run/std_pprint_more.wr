@@ -1,0 +1,85 @@
+import pprint
+from pprint import pformat, PrettyPrinter, pp
+from collections import Counter, OrderedDict, defaultdict, deque
+from dataclasses import dataclass, field
+
+@dataclass
+class P:
+    x: int
+    y: str
+    tags: list[str] = field(default_factory=list)
+
+class Plain:
+    def __init__(self, n): self.n = n
+    def __repr__(self): return f"Plain({self.n})"
+
+print(pformat([]), pformat({}), pformat(set[int]()) if False else "set()", pformat((1,)), pformat("a'b"), pformat(None), pformat(True), pformat(1.0))
+long = ["word" * n for n in range(1, 12)]
+pprint.pprint(long)
+pprint.pprint(long, width=30)
+pprint.pprint(long, width=1)
+pprint.pprint(long, indent=4, width=40)
+pprint.pprint(long, compact=True, width=60)
+pprint.pprint(list(range(60)))
+pprint.pprint(list(range(60)), compact=True)
+pprint.pprint(list(range(60)), compact=True, width=20, indent=3)
+d = {"zeta": [1, 2, 3], "alpha": [4, 5, 6], "mid" * 5: list(range(20))}
+pprint.pprint(d)
+pprint.pprint(d, sort_dicts=False)
+pp(d)
+pprint.pprint(d, width=20, indent=2)
+pprint.pprint(d, depth=1)
+nested = {"a": {"b": {"c": {"d": 1}}}}
+for i in range(1, 6):
+    pprint.pprint(nested, depth=i)
+pprint.pprint([[[[1]]], [[[2]]], [[]]], depth=2)
+pprint.pprint({3, 1, 2})
+pprint.pprint({"b" * 30, "a" * 30, "c" * 30})
+pprint.pprint({1: "a", 10: "b", 2: "c"})
+pprint.pprint({(2, "a"): 1, (1, "z"): 2})
+pprint.pprint(("x" * 40, "y" * 40))
+pprint.pprint(("x" * 90,))
+pprint.pprint("lorem ipsum dolor sit amet " * 6)
+pprint.pprint(["lorem ipsum dolor sit amet " * 6, "short"])
+pprint.pprint({"k": "lorem ipsum dolor sit amet " * 6})
+pprint.pprint("line one\nline two is a bit longer than the others\n\nline four" * 2, width=30)
+pprint.pprint("averyveryverylongwordwithoutanyblanks" * 4, width=30)
+pprint.pprint("", width=1)
+pprint.pprint("a\tb\\c\"d'e é \U0001f600 \x01")
+pprint.pprint(P(1, "a"))
+pprint.pprint(P(1, "a" * 40, ["t" * 30, "u" * 30]))
+pprint.pprint([P(1, "a", ["zz"]), P(2, "b" * 60)])
+pprint.pprint(Plain(5))
+pprint.pprint([Plain(5), Plain(6)], width=10)
+pprint.pprint(123456789, underscore_numbers=True)
+pprint.pprint([1234, -5678901, 12], underscore_numbers=True)
+pprint.pprint(1e100)
+pprint.pprint(Counter("abracadabra"))
+pprint.pprint(Counter({"a" * 30: 1, "b" * 30: 5, "c" * 30: 3}))
+print(pprint.saferepr({"b": 1, "a": [1, 2]}))
+pr = PrettyPrinter(width=20, indent=2)
+pr.pprint({"b": 1, "a": [1, 2, 3, 4, 5, 6, 7, 8]})
+print(pr.pformat([1, 2]))
+def attempt(name, f):
+    try:
+        print(name, "->", f())
+    except ValueError as e:
+        print(name, "ValueError", e)
+attempt("i", lambda: pformat([1], indent=-1))
+attempt("w", lambda: pformat([1], width=0))
+attempt("d", lambda: pformat([1], depth=0))
+x: int | None = None
+pprint.pprint([x, 5])
+pprint.pprint({"a": x})
+pprint.pprint([1.5, float("inf"), float("nan"), -0.0])
+pprint.pprint([(i, str(i) * i) for i in range(10)])
+pprint.pprint([[i * j for j in range(12)] for i in range(5)], width=50)
+pprint.pprint({i: {j: "v" * j for j in range(4)} for i in range(6)}, width=40)
+pprint.pprint([{"id": i, "name": "n" * i, "tags": ["a"] * i} for i in range(5)])
+class Out:
+    def __init__(self): self.text = ""
+    def write(self, t: str): self.text += t
+    def getvalue(self): return self.text
+s = Out()
+pprint.pprint([1, 2], stream=s)
+print(repr(s.getvalue()))

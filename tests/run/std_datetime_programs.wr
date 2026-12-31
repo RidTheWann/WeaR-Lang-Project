@@ -1,0 +1,40 @@
+import datetime
+import calendar
+from datetime import date, timedelta
+# everyday programs with dates
+def age(born: date, today: date) -> int:
+    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+print(age(date(2000, 2, 29), date(2024, 2, 28)), age(date(2000, 2, 29), date(2024, 2, 29)))
+def daterange(start, end, step=timedelta(days=1)):
+    while start < end:
+        yield start
+        start += step
+print([d.isoformat() for d in daterange(date(2024, 2, 27), date(2024, 3, 2))])
+print(sum(1 for d in daterange(date(2024, 1, 1), date(2025, 1, 1)) if d.weekday() < 5))
+def add_months(d: date, n: int) -> date:
+    y, m = divmod(d.year * 12 + d.month - 1 + n, 12)
+    return date(y, m + 1, min(d.day, calendar.monthrange(y, m + 1)[1]))
+print(add_months(date(2024, 1, 31), 1), add_months(date(2024, 1, 31), -11), add_months(date(2024, 12, 31), 2))
+events = {date(2024, 5, 1): "a", date(2023, 5, 1): "b"}
+print(sorted(events), min(events), events[date(2024, 5, 1)], {d.year: v for d, v in events.items()})
+now = datetime.datetime(2024, 5, 6, 13, 4, 5, 678)
+print(f"{now:%Y-%m-%d %H:%M}", f"{now:%d %B %Y, %I:%M %p}", f"{now}", f"{now!r}", f"{now.date():%A}", f"{now.time()}", format(now, "%j"), f"{now:>30}" if False else "")
+print("{:%H:%M}".format(now), now.strftime("%s") != "", now.replace(hour=0, minute=0, second=0, microsecond=0))
+d1 = datetime.datetime.strptime("2024-05-06 13:04", "%Y-%m-%d %H:%M")
+print((now - d1).total_seconds(), now > d1, now - timedelta(weeks=1), (now - d1).days, now.date() - d1.date(), abs(d1 - now))
+print(sum([timedelta(hours=1), timedelta(minutes=30)], timedelta()), max(timedelta(1), timedelta(hours=30)), timedelta(hours=30) // timedelta(hours=1), timedelta(hours=1) / 4)
+print(now.isocalendar()[1], now.isocalendar().week, tuple(date(2020, 12, 31).isocalendar()), now.timetuple()[:3], now.toordinal(), date.max, date.min, datetime.date.resolution)
+total = 93784
+h, r = divmod(total, 3600)
+print(f"{h:02}:{r // 60:02}:{r % 60:02}", str(timedelta(seconds=total)), datetime.time(23, 59).isoformat(timespec="seconds"), now.isoformat(sep=" ", timespec="milliseconds"))
+print(list(calendar.day_name)[0], calendar.month_abbr[1:4], calendar.isleap(1900), [w for w in calendar.monthcalendar(2024, 2)][0])
+print({now: 1}[datetime.datetime(2024, 5, 6, 13, 4, 5, 678)], hash(now) == hash(now + timedelta(0)), bool(timedelta()))
+for bad in [lambda: date(2023, 2, 29), lambda: date(0, 1, 1), lambda: date(2024, 13, 1)]:
+    try:
+        print(bad())
+    except ValueError as e:
+        print("bad", e)
+try:
+    print(date.max + timedelta(1))
+except OverflowError as e:
+    print("overflow", e)

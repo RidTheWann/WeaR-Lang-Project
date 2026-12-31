@@ -1,0 +1,9 @@
+2 c.ini 3..7 255 ['a', 'b'] ABC true [1.0, 2.0, 3.0]
+0 c.ini 0..9 0 ['z'] none false none
+argument --range: invalid parse_range value: 'x' | --range
+argument --hex: invalid <lambda> value: 'zz' | --hex
+['b', 'config', 'hex', 'list', 'range', 'scale', 'upper', 'verbose'] c.ini true false true
+c.ini dflt false
+changed
+new 5
+Namespace(a=1, zz='x') 1 x

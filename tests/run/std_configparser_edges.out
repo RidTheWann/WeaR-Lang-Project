@@ -1,0 +1,93 @@
+'' {}
+'\n\n' {}
+'a=1' MissingSectionHeaderError | File contains no section headers.\nfile: '<string>', line: 1\n'a=1'
+'[s]\na' ParsingError | Source contains parsing errors: '<string>'\n	[line  2]: 'a'
+'[s]\n= 1' ParsingError | Source contains parsing errors: '<string>'\n	[line  2]: '= 1'
+'[s]\n[s]' DuplicateSectionError | While reading from '<string>' [line  2]: section 's' already exists
+'[s]\na=1\na=2' DuplicateOptionError | While reading from '<string>' [line  3]: option 'a' in section 's' already exists
+'[s]\na=1\nA=2' DuplicateOptionError | While reading from '<string>' [line  3]: option 'a' in section 's' already exists
+'[]\na=1' MissingSectionHeaderError | File contains no section headers.\nfile: '<string>', line: 1\n'[]\n'
+'[ s ]\na=1' {' s ': {'a': '1'}}
+'[s]x\na=1' {'s': {'a': '1'}}
+'[s\na=1' MissingSectionHeaderError | File contains no section headers.\nfile: '<string>', line: 1\n'[s\n'
+'[s]\n  a = 1\n  b = 2' {'s': {'a': '1', 'b': '2'}}
+'[s]\na = 1\n # c\n b' {'s': {'a': '1\nb'}}
+'[s]\na = 1\n; c\nb: 2' {'s': {'a': '1', 'b': '2'}}
+'[s]\na = 1 # c' {'s': {'a': '1 # c'}}
+'[s]\na == b' {'s': {'a': '= b'}}
+'[s]\na:=b' {'s': {'a': '=b'}}
+'[s]\nlong key = v' {'s': {'long key': 'v'}}
+'[s]\na = \n  x\n  y' {'s': {'a': '\nx\ny'}}
+'[s]\na = x\n\n  y\n\nb=1' {'s': {'a': 'x\n\ny', 'b': '1'}}
+'[s]\r\na = 1\r\n' {'s': {'a': '1'}}
+'[s]\na = %(b)s\nb = 2' {'s': {'a': '2', 'b': '2'}}
+'[s]\na = %%x' {'s': {'a': '%x'}}
+'[DEFAULT]\nd=1\n[s]\na=%(d)s' {'s': {'a': '1', 'd': '1'}}
+'[é]\nü = ß' {'é': {'ü': 'ß'}}
+'[s]\nÄ = 1' {'s': {'ä': '1'}}
+'[a]b]\nx=1' {'a]b': {'x': '1'}}
+'[s]\n\ta = 1\n\tb = 2' {'s': {'a': '1', 'b': '2'}}
+'  [s]\na=1' {'s': {'a': '1'}}
+'[s]\na="x"' {'s': {'a': '"x"'}}
+'#only' {}
+'[s]\na = 1\n\n\n' {'s': {'a': '1'}}
+'[s] ; c\na=1' {'s': {'a': '1'}}
+'[s]\na\\n=1' {'s': {'a\\n': '1'}}
+'[s]\na = %(zz)s' InterpolationMissingOptionError | Bad value substitution: option 'a' in section 's' contains an interpolation key 'zz' which is not a valid option name. Raw value: '%(zz)s'
+'[s]\na = %(zz)s' raw %(zz)s
+'[s]\na = %x' InterpolationSyntaxError | '%' must be followed by '%' or '(', found: '%x'
+'[s]\na = %x' raw %x
+'[s]\na = %(a)s' InterpolationDepthError | Recursion limit exceeded in value substitution: option 'a' in section 's' contains an interpolation key which cannot be substituted in 10 steps. Raw value: '%(a)s'
+'[s]\na = %(a)s' raw %(a)s
+'[s]\na = 5%' InterpolationSyntaxError | '%' must be followed by '%' or '(', found: '%'
+'[s]\na = 5%' raw 5%
+'[s]\na = %(b' InterpolationSyntaxError | bad interpolation variable reference '%(b'
+'[s]\na = %(b' raw %(b
+'[s]\na = %()s' InterpolationSyntaxError | bad interpolation variable reference '%()s'
+'[s]\na = %()s' raw %()s
+i int 5
+i float 5.0
+i bool ValueError
+f int ValueError
+f float 1.5
+f bool ValueError
+t int ValueError
+t float ValueError
+t bool true
+n int ValueError
+n float ValueError
+n bool false
+x int ValueError
+x float ValueError
+x bool ValueError
+neg int -7
+neg float -7.0
+neg bool ValueError
+hex int ValueError
+hex float ValueError
+hex bool ValueError
+none int NoOptionError | No option 'none' in section: 's'
+none float NoOptionError | No option 'none' in section: 's'
+none bool NoOptionError | No option 'none' in section: 's'
+'a b' false true false false false
+no section NoSectionError | No section: 'nope'
+no option NoOptionError | No option 'nope' in section: 's'
+proxy KeyError 'nope'
+proxy key KeyError 'nope'
+options NoSectionError | No section: 'nope'
+options e []
+items NoSectionError | No section: 'nope'
+add twice DuplicateSectionError | Section 's' already exists
+add default ValueError Invalid section name: 'DEFAULT'
+set NoSectionError | No section: 'nope'
+set % ValueError invalid interpolation syntax in '%' at position 0
+remove NoSectionError | No section: 'nope'
+remove 2 false
+true false ['s']
+{'a': '1', 'b': '2'} ['s', 'n', 'm']
+fb 3 true
+/x/y/z $ 1 /x/y
+bad InterpolationSyntaxError | More than one ':' found: ''
+bad2 InterpolationMissingOptionError | Bad value substitution: option 'bad2' in section 'b' contains an interpolation key 'nope' which is not a valid option name. Raw value: '${nope}'
+bad3 InterpolationSyntaxError | '$' must be followed by '$' or '{', found: '$x'
+%x %(y)s

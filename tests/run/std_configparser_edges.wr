@@ -1,0 +1,63 @@
+import configparser
+def t(name, f):
+    try:
+        print(name, f())
+    except configparser.Error as e:
+        print(name, type(e).__name__, "|", str(e).replace("\n", "\\n"))
+    except ValueError as e:
+        print(name, "ValueError")
+    except KeyError as e:
+        print(name, "KeyError", e)
+def t2(name, f):
+    try:
+        f()
+        print(name, "ok")
+    except configparser.Error as e:
+        print(name, type(e).__name__, "|", str(e))
+    except ValueError as e:
+        print(name, "ValueError", e)
+def read(text: str):
+    new = configparser.ConfigParser()
+    new.read_string(text)
+    return new
+def show(text: str):
+    cfg = read(text)
+    return {s: dict(cfg[s]) for s in cfg.sections()}
+for text in ["", "\n\n", "a=1", "[s]\na", "[s]\n= 1", "[s]\n[s]", "[s]\na=1\na=2", "[s]\na=1\nA=2", "[]\na=1", "[ s ]\na=1", "[s]x\na=1", "[s\na=1", "[s]\n  a = 1\n  b = 2", "[s]\na = 1\n # c\n b", "[s]\na = 1\n; c\nb: 2", "[s]\na = 1 # c",
+             "[s]\na == b", "[s]\na:=b", "[s]\nlong key = v", "[s]\na = \n  x\n  y", "[s]\na = x\n\n  y\n\nb=1", "[s]\r\na = 1\r\n", "[s]\na = %(b)s\nb = 2", "[s]\na = %%x", "[DEFAULT]\nd=1\n[s]\na=%(d)s", "[é]\nü = ß", "[s]\nÄ = 1",
+             "[a]b]\nx=1", "[s]\n\ta = 1\n\tb = 2", "  [s]\na=1", "[s]\na=\"x\"", "#only", "[s]\na = 1\n\n\n", "[s] ; c\na=1", "[s]\na\\n=1"]:
+    t(repr(text), lambda: show(text))
+for text in ["[s]\na = %(zz)s", "[s]\na = %x", "[s]\na = %(a)s", "[s]\na = 5%", "[s]\na = %(b", "[s]\na = %()s"]:
+    t(repr(text), lambda: read(text).get("s", "a"))
+    t(repr(text) + " raw", lambda: read(text).get("s", "a", raw=True))
+c = read("[s]\ni = 5\nf = 1.5\nt = Yes\nn = no\nx = maybe\nneg = -7\nsp =  a b  \nhex = 0x10\n[e]\n")
+for k in ["i", "f", "t", "n", "x", "neg", "hex", "none"]:
+    t(k + " int", lambda: c.getint("s", k))
+    t(k + " float", lambda: c.getfloat("s", k))
+    t(k + " bool", lambda: c.getboolean("s", k))
+print(repr(c["s"]["sp"]), c.has_section("DEFAULT"), c.has_section("e"), c.has_option("e", "x"), c.has_option("no", "x"), c.has_option("", "x"))
+t("no section", lambda: c.get("nope", "x"))
+t("no option", lambda: c.get("s", "nope"))
+t("proxy", lambda: c["nope"].name)
+t("proxy key", lambda: c["s"]["nope"])
+t("options", lambda: c.options("nope"))
+t("options e", lambda: c.options("e"))
+t("items", lambda: c.items("nope"))
+t2("add twice", lambda: c.add_section("s"))
+t2("add default", lambda: c.add_section("DEFAULT"))
+t2("set", lambda: c.set("nope", "a", "b"))
+t2("set %", lambda: c.set("s", "a", "%"))
+t("remove", lambda: c.remove_option("nope", "a"))
+t("remove 2", lambda: c.remove_option("s", "nope"))
+print(c.remove_section("e"), c.remove_section("e"), c.sections())
+c.read_dict({"n": {"a": 1, "b": 2}, "m": {}})
+print(dict(c["n"]), c.sections())
+print(c.get("s", "nope", fallback="fb"), c.getint("s", "nope", fallback=3), c.getboolean("no", "nope", fallback=True))
+x = configparser.ConfigParser(interpolation=configparser.ExtendedInterpolation())
+x.read_string("[a]\np = /x\nq = ${p}/y\n[b]\nr = ${a:q}/z $$ ${s}\ns = 1\nbad = ${a:b:c}\nbad2 = ${nope}\nbad3 = $x\n")
+print(x["b"]["r"], x["a"]["q"])
+for k in ["bad", "bad2", "bad3"]:
+    t(k, lambda: x.get("b", k))
+r = configparser.RawConfigParser()
+r.read_string("[a]\np = %x %(y)s\n")
+print(r["a"]["p"])

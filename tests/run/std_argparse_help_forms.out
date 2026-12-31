@@ -1,0 +1,78 @@
+usage: averyveryverylongprogramname [-h] [--one ONE] [--two [TWO ...]]
+                                    [--three T [T ...]] [--four A B]
+                                    [--five [FIVE]] [-x X] [-y YY_LONG_NAME]
+                                    pos1 [pos2] [pos3 ...]
+
+d
+
+positional arguments:
+  pos1                  first
+  pos2                  second
+  pos3                  third
+
+options:
+  -h, --help            show this help message and exit
+  --one ONE             line 1
+                        line 2
+  --two [TWO ...]       many
+  --three T [T ...]
+  --four A B            two
+  --five [FIVE]         maybe
+  -x X                  x only
+  -y, --yy-long-name YY_LONG_NAME
+                        percent % and int and averyveryverylongprogramname
+
+usage: q [-h] [--foo | --bar BAR] (-a | -b) --out OUT
+         [--long-option-number-one SOMETHING_LONG]
+         [--long-option-number-two SOMETHING_LONG]
+
+options:
+  -h, --help            show this help message and exit
+  --foo                 f
+  --bar BAR             b
+  -a
+  -b
+  --long-option-number-one SOMETHING_LONG
+  --long-option-number-two SOMETHING_LONG
+
+output:
+  --out OUT
+
+usage: r [+f F] [++long LONG] [-h H]
+
+options:
+  +f F         plus
+  ++long LONG
+  -h H
+
+1 x 5
+usage: s does s
+
+many blanks in here
+
+options:
+  -h, --help  show this help message and exit
+
+usage: t [-h] [--äöü ÄÖÜ] file
+
+positional arguments:
+  file        der längste Hilfetext der längste Hilfetext der längste
+              Hilfetext der längste Hilfetext der längste Hilfetext der
+              längste Hilfetext der längste Hilfetext der längste Hilfetext
+
+options:
+  -h, --help  show this help message and exit
+  --äöü ÄÖÜ   日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語 日本語
+              日本語 日本語 日本語 日本語
+
+usage: PROG [-h] [--w W]
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+options:
+  -h, --help  show this help message and exit
+  --w W       wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+              wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+
