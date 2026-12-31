@@ -27,12 +27,13 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Severity, line and English text of a message.
+/// Severity, line and English texts of a message.
 struct Message {
     error: bool,
     file: String,
     line: usize,
     text: String,
+    help: String,
 }
 
 fn messages(map: &SourceMap, diags: &[Diag]) -> Vec<Message> {
@@ -45,6 +46,7 @@ fn messages(map: &SourceMap, diags: &[Diag]) -> Vec<Message> {
                 file: map.file(d.span.file).path.clone(),
                 line: map.line_col(d.span.file, d.span.lo).0 as usize,
                 text: d.msg.en.clone(),
+                help: d.help.as_ref().map(|h| h.en.clone()).unwrap_or_default(),
             }
         })
         .collect()
@@ -118,6 +120,14 @@ fn rejects(src: &str, wants: &[&str]) {
     let got = errors(src);
     let ok = got.len() == wants.len() && got.iter().zip(wants).all(|(g, w)| g.contains(w));
     assert!(ok, "expected {wants:#?}\ngot {got:#?}\n{src}");
+}
+
+/// The help of the first message contains `want`.
+#[track_caller]
+fn helps(src: &str, want: &str) {
+    let ms = check(src).1;
+    let got = ms.first().map_or("", |m| &m.help);
+    assert!(got.contains(want), "expected `{want}`, got `{got}`\n{src}");
 }
 
 #[track_caller]
@@ -526,6 +536,36 @@ fn warnings_do_not_stop() {
     let w = warnings("total = 0\ndef add(n: int):\n    total = n\n    print(total)\ndef show(): print(total)\nadd(1)\nshow()");
     assert!(w.len() == 1 && w[0].contains("`total` is a new local variable here"), "{w:?}");
     assert!(warnings("x = 0.1 + 0.2\nprint(x == 0.3)").is_empty());
+}
+
+#[test]
+fn help_fits_the_mistake() {
+    // An annotated result does not become optional through a `return none`.
+    let f = |result: &str| format!("def f(x: int){result}:\n    if x > 0: return 1\nprint(f(0))");
+    helps(&f(" -> int"), "write `-> int?`");
+    helps(&f(""), "`return none` to make the result optional");
+    good(&f(" -> int?"));
+    helps("pi: float\nprint(pi)", "give it a value there, for example `= 0.0`");
+    helps("def f():\n    print(n)\n    n = 3\nf()", "`n` gets its value only further down");
+    helps("def f(a: bool):\n    if a: n = 3\n    print(n)\nf(true)", "write `n = 0` above the `if`");
+}
+
+#[test]
+fn forgotten_super() {
+    let animal = "class Animal:\n    def __init__(self, name):\n        self.name = name\n";
+    let dog = format!("{animal}class Dog(Animal):\n    def __init__(self, name, age):\n        self.age = age\nd = Dog(\"Rex\", 3)\n");
+    let shown = format!("{dog}print(d.name)");
+    rejects(&shown, &["the field `name` of `Animal` gets no value"]);
+    helps(&shown, "write `super().__init__(name)`");
+    // Known from another object, the field has an empty value: the program can run.
+    let w = warnings(&format!("{shown}\nprint(Animal(\"x\").name)"));
+    assert!(w.len() == 1 && w[0].contains("the field `name` of `Animal` gets no value"), "{w:?}");
+    // Every way to give the field its value is fine.
+    for body in ["super().__init__(\"a\")", "Animal.__init__(self, \"a\")", "self.name = \"a\"", "self.fill()"] {
+        let class = format!("class Dog(Animal):\n    def __init__(self): {body}\n    def fill(self): self.name = \"b\"");
+        let w = warnings(&format!("{animal}{class}\nprint(Dog().name)"));
+        assert!(w.is_empty(), "{body}: {w:?}");
+    }
 }
 
 #[test]
