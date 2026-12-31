@@ -283,6 +283,7 @@ impl<'a> Checker<'a> {
 
     /// The iteration over a value.
     pub fn iter_value(&mut self, x: TExpr) -> Option<IterSrc> {
+        let x = self.hoped_value(x);
         let span = x.span;
         let walks = self.find_method(x.ty, "__iter__", Some(0)).is_some();
         let x = if walks { x } else { self.plain_tuple(x) };
@@ -553,19 +554,26 @@ impl<'a> Checker<'a> {
     /// Forgets what the body of a loop may change: at its start nothing of that is known in the
     /// second round.
     pub fn enter_loop(&mut self, w: &Writes) {
-        if self.cxr().flow.narrow.is_empty() {
+        if self.cxr().flow.narrow.is_empty() && self.cxr().flow.doubts.is_empty() {
             return;
         }
-        let mut narrow = std::mem::take(&mut self.flow().narrow);
-        narrow.retain(|(p, _)| {
-            let name = match p.root {
-                Root::Var(v) => &self.cxr().vars[v.ix()].name,
-                Root::Glob(g) => &self.d.globals[g.ix()].name,
-            };
-            !w.names.contains_key(name) && (p.is_own() || !w.fields)
-        });
+        let (mut narrow, mut doubts) = (std::mem::take(&mut self.flow().narrow), std::mem::take(&mut self.flow().doubts));
+        for list in [&mut narrow, &mut doubts] {
+            list.retain(|(p, _)| {
+                let name = match p.root {
+                    Root::Var(v) => &self.cxr().vars[v.ix()].name,
+                    Root::Glob(g) => &self.d.globals[g.ix()].name,
+                };
+                !w.names.contains_key(name)
+            });
+            if w.fields {
+                list.retain(|(p, _)| !self.assigns_part(p, w));
+            }
+        }
         self.flow().narrow = narrow;
+        self.flow().doubts = doubts;
         if w.fields {
+            self.doubt_unless(|_, p| p.is_own());
             self.after_call();
         }
     }
@@ -699,6 +707,7 @@ impl<'a> Checker<'a> {
             }
             return;
         };
+        let value = self.hoped_value(value);
         let span = value.span;
         let ty = self.concrete(value.ty);
         let star = ts.iter().position(|t| matches!(t.kind, ExprKind::Star(_)));

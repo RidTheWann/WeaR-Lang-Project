@@ -1,0 +1,11 @@
+class Box:
+    item: str? = none
+    def clear(self): self.item = none
+    def look(self): print(self.item)
+b = Box("x")
+if b.item is not none:
+    b.look()
+    print(len(b.item))
+    b.clear()
+    print(b.item)
+    print(len(b.item))   # the value is tested again

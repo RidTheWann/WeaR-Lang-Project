@@ -1,0 +1,16 @@
+(+ 1 2 3) => 6
+(define r 10) => 10
+(* pi (* r r)) => 314.159
+(define (fact n) (if (< n 2) 1 (* n (fact (- n 1))))) => 0
+(fact 10) => 3.6288e+06
+(define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))) => 0
+(fib 15) => 610
+(max 3 9 4) => 9
+(foo 1) => error: not a function: foo
+(+ 1 => error: missing )
+x => error: undefined: x
+) => error: unexpected )
+1983
+0 0
+{}
+0

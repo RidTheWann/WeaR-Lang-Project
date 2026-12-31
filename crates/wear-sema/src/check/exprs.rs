@@ -718,21 +718,31 @@ impl<'a> Checker<'a> {
 
     /// The narrowable path an expression reads, if it is one.
     pub fn path_of(&self, e: &TExpr) -> Option<Path> {
+        self.path_at(e, false)
+    }
+
+    pub(super) fn path_at(&self, e: &TExpr, calls: bool) -> Option<Path> {
         match &e.kind {
+            TK::Call(i, args) | TK::CallMethod(i, args) if calls => {
+                let n = self.property(*i, args)?;
+                let mut p = self.path_at(&args[0], calls)?;
+                p.fields.push(n);
+                Some(p)
+            }
             TK::Var(v) => Some(Path { root: Root::Var(*v), fields: vec![] }),
             TK::Global(g) => Some(Path { root: Root::Glob(*g), fields: vec![] }),
             TK::Field(o, i) => {
-                let mut p = self.path_of(o)?;
+                let mut p = self.path_at(o, calls)?;
                 p.fields.push(if self.is_fixed(o.ty, *i) { FIXED + *i } else { *i });
                 Some(p)
             }
             TK::TupleField(o, i) => {
-                let mut p = self.path_of(o)?;
+                let mut p = self.path_at(o, calls)?;
                 p.fields.push(PART + *i);
                 Some(p)
             }
             TK::Index(o, i, _) | TK::DictIndex(o, i) => {
-                let mut p = self.path_of(o)?;
+                let mut p = self.path_at(o, calls)?;
                 let mut item = Item { text: String::new(), uses: vec![] };
                 if !index_text(i, &mut item) {
                     return None;
@@ -745,7 +755,7 @@ impl<'a> Checker<'a> {
                 p.fields.push(ITEM + n as u32);
                 Some(p)
             }
-            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) | TK::WeakRead(a) => self.path_of(a),
+            TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) | TK::WeakRead(a) => self.path_at(a, calls),
             _ => None,
         }
     }
@@ -765,7 +775,7 @@ impl<'a> Checker<'a> {
     pub(super) fn test_path(&self, e: &TExpr) -> Option<Path> {
         match &e.kind {
             TK::Block(_, v) => self.test_path(v),
-            _ => self.path_of(e),
+            _ => self.read_path(e),
         }
     }
 
@@ -798,29 +808,34 @@ impl<'a> Checker<'a> {
     pub fn set_narrow(&mut self, p: Path, ty: Ty) {
         let f = self.flow();
         f.narrow.retain(|n| n.0 != p);
+        f.doubts.retain(|n| n.0 != p);
         f.narrow.push((p, ty));
     }
 
     /// Forgets what was known about a place and everything reached through it.
     pub fn forget(&mut self, p: &Path) {
-        self.flow().narrow.retain(|n| !(n.0.root == p.root && n.0.fields.starts_with(&p.fields)));
+        let stays = |n: &(Path, Ty)| !(n.0.root == p.root && n.0.fields.starts_with(&p.fields));
+        self.flow().narrow.retain(stays);
+        self.flow().doubts.retain(stays);
         if p.fields.is_empty() {
             self.forget_items(Some(p.root));
         }
     }
 
-    /// Forgets what was known about elements: all, or those whose index uses the variable.
+    /// Forgets what was known about elements whose index uses the variable; about all, it is in doubt.
     pub fn forget_items(&mut self, var: Option<Root>) {
-        if !self.cxr().flow.narrow.iter().any(|n| n.0.has_item()) {
+        let Some(v) = var else { return self.doubt_unless(|_, p| !p.has_item()) };
+        let flow = &self.cxr().flow;
+        if !flow.narrow.iter().chain(&flow.doubts).any(|n| n.0.has_item()) {
             return;
         }
-        let mut narrow = std::mem::take(&mut self.flow().narrow);
-        narrow.retain(|n| {
+        let (mut narrow, mut doubts) = (std::mem::take(&mut self.flow().narrow), std::mem::take(&mut self.flow().doubts));
+        for list in [&mut narrow, &mut doubts] {
             let items = self.items.borrow();
-            let gone = |f: &u32| *f >= ITEM && var.is_none_or(|v| items[(*f - ITEM) as usize].uses.contains(&v));
-            !n.0.fields.iter().any(gone)
-        });
+            list.retain(|n| !n.0.fields.iter().any(|f| *f >= ITEM && items[(*f - ITEM) as usize].uses.contains(&v)));
+        }
         self.flow().narrow = narrow;
+        self.flow().doubts = doubts;
     }
 
     /// A call may change every field, and the variables that closures assign.
@@ -829,19 +844,17 @@ impl<'a> Checker<'a> {
             return;
         }
         let writes = self.cxr().writes.clone();
-        let mut narrow = std::mem::take(&mut self.flow().narrow);
-        narrow.retain(|(p, _)| {
+        self.doubt_unless(|s, p| {
             p.is_own()
                 && match p.root {
                     // Only functions inside the one that owns the variable can change it.
                     Root::Var(v) => {
-                        let info = &self.cxr().vars[v.ix()];
-                        !self.written_in_closures(info.owner, &info.name)
+                        let info = &s.cxr().vars[v.ix()];
+                        !s.written_in_closures(info.owner, &info.name)
                     }
-                    Root::Glob(g) => !self.d.globals[g.ix()].assigned_in_funcs && !writes.in_closures.contains(&self.d.globals[g.ix()].name),
+                    Root::Glob(g) => !s.d.globals[g.ix()].assigned_in_funcs && !writes.in_closures.contains(&s.d.globals[g.ix()].name),
                 }
         });
-        self.flow().narrow = narrow;
     }
 
     /// It makes no difference how many objects there are with such a value.
@@ -1150,6 +1163,7 @@ impl<'a> Checker<'a> {
 
     /// The place `o.name`.
     pub fn field_of(&mut self, o: TExpr, name: &ast::Ident, span: Span, want: Option<Ty>) -> TExpr {
+        let o = self.hoped_object(o, &name.name);
         let ty = self.concrete(o.ty);
         match self.t.get(ty) {
             TyK::Error | TyK::Never => return TExpr::error(span),
@@ -1588,6 +1602,7 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------ indexing
 
     pub fn index_place(&mut self, o: TExpr, index: &'a Expr, span: Span) -> TExpr {
+        let o = self.hoped_value(o);
         match self.kind(o.ty) {
             TyK::Error | TyK::Never => {
                 self.expr(index, None);
@@ -1688,6 +1703,7 @@ impl<'a> Checker<'a> {
 
     fn slice_expr(&mut self, obj: &'a Expr, [lo, hi, step]: [Option<&'a Expr>; 3], want: Option<Ty>, span: Span) -> TExpr {
         let o = self.value(obj, want.filter(|w| matches!(self.t.get(*w), TyK::List(_))));
+        let o = self.hoped_value(o);
         let sliced = self.find_method(o.ty, "__slice__", None).is_some();
         let o = if sliced { o } else { self.plain_tuple(o) };
         let kind = self.kind(o.ty);

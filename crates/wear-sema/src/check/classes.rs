@@ -537,6 +537,7 @@ impl<'a> Checker<'a> {
         let self_ty = self_ty.map(|t| self.settle(t));
         let generics: Vec<(Name, Ty)> = generics.into_iter().map(|(n, t)| (n, self.settle(t))).collect();
         let params: Vec<Ty> = params.into_iter().map(|t| self.settle(t)).collect();
+        let params = self.recursive_params(f, self_ty, params);
         let key = InstKey { func: Some(f), init: None, self_ty, generics: generics.iter().map(|g| g.1).collect(), params: params.clone() };
         if let Some(&i) = self.keys.get(&key) {
             return i;
@@ -610,6 +611,18 @@ impl<'a> Checker<'a> {
         let later = is_std && typed && (def.ret.is_some() || !returns) && !self.is_abstract(f);
         self.schedule(id, later);
         id
+    }
+
+    /// An argument of a recursive call whose type is not known yet, such as `[]`, has the type that the function is being
+    /// compiled for. Else every call would ask for one more instance, without an end.
+    fn recursive_params(&mut self, f: FnId, self_ty: Option<Ty>, params: Vec<Ty>) -> Vec<Ty> {
+        if !params.iter().any(|p| self.t.has_vars(*p)) {
+            return params;
+        }
+        let same = |i: &&Inst| matches!(i.kind, InstKind::Fn(g) if g == f) && i.self_ty == self_ty && i.params.len() == params.len();
+        let Some(own) = self.ctxs.iter().rev().map(|c| &self.insts[c.inst.ix()]).find(same).map(|i| i.params.clone()) else { return params };
+        let known = |s: &mut Self, p: Ty, own: Ty| if s.t.has_vars(p) && s.t.unify(p, own) { own } else { p };
+        params.into_iter().zip(own).map(|(p, own)| known(self, p, own)).collect()
     }
 
     // -------------------------------------------------------- virtual calls
@@ -734,6 +747,10 @@ impl<'a> Checker<'a> {
             }
         }
         self.constructed.push(class);
+        if of.is_some_and(|d| self.unmade.remove(&d)) {
+            // Tests may have relied on it.
+            self.start_again = true;
+        }
         let mut i = 0;
         while i < self.virt.len() {
             let req = self.virt[i].clone();

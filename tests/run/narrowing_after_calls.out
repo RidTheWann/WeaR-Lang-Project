@@ -1,0 +1,40 @@
+['pre a1', 'num 1', 'B', 'pre c22', 'num 22']
+true ['see a', 'peek', 'see 1', 'see b', 'see c', 'peek', 'see 22']
+hook called
+a 3 1 true
+a 3
+10 -9 18 9.0 9
+10
+t 1
+7 3
+3
+4
+next 2
+still 2
+next 3
+still 3
+6
+show box
+show box
+Box 3
+show box
+x, y ['x', 'y'] y
+x ['y'] ['x!', 'y!']
+show box
+BOX
+show none
+none now
+none
+true
+cleared
+none
+false false true
+a 7 A@X.ORG
+x.org!
+A@X.ORG
+a@x.org
+-
+log
+A
+log
+2

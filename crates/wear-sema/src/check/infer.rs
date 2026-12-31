@@ -579,6 +579,12 @@ impl<'a> Checker<'a> {
 
     /// Converts `e` to type `to` where the language allows it, else reports an error.
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
+        let e = match self.try_coerce(e, to) {
+            // Only the type that a test found out fits.
+            Err(e) if self.hope(&e).is_some() => self.hoped(e),
+            Err(e) => e,
+            Ok(e) => return e,
+        };
         match self.try_coerce(e, to) {
             Ok(e) => e,
             Err(e) if self.widen(e.ty, to, why, e.span) => {
