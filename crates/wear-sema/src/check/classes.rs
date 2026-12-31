@@ -522,7 +522,8 @@ impl<'a> Checker<'a> {
         while let Some(c) = todo.pop() {
             let own = self.d.ty(c);
             let implied = own.implied.get(&d.key());
-            for g in own.methods.get(&d.key()).into_iter().flatten().chain(implied) {
+            let beside = self.beside(c, &d.key());
+            for g in own.methods.get(&d.key()).into_iter().flatten().chain(implied).chain(&beside) {
                 let g = self.d.func(*g).def;
                 let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
                 if annotated || scan::returns_value(&g.body) || scan::yields(&g.body) {
@@ -532,6 +533,12 @@ impl<'a> Checker<'a> {
             todo.extend(self.d.ty(c).children.iter().copied());
         }
         false
+    }
+
+    /// The method that `class D(A, B)` has from `B`, for the `A` in the line of `D`.
+    fn beside(&self, link: DeclId, name: &str) -> Option<FnId> {
+        let t = self.d.ty(link);
+        t.link.and_then(|_| self.d.find_method(t.base_decl?, name)).map(|m| m.1[0])
     }
 
     pub fn instantiate_method(&mut self, f: FnId, owner: Ty, params: Vec<Ty>, at: Span) -> InstId {
@@ -774,9 +781,10 @@ impl<'a> Checker<'a> {
     fn annotated_override(&mut self, d: DeclId, method: &str) -> Option<Ty> {
         let mut todo = self.d.ty(d).children.clone();
         while let Some(c) = todo.pop() {
-            if let Some(f) = self.d.own_method(c, method) {
+            if let Some(f) = self.d.own_method(c, method).or_else(|| self.beside(c, method)) {
                 let (module, ret) = (self.d.func(f).module, &self.d.func(f).def.ret);
-                if let (Some(te), true) = (ret, self.d.ty(c).generics.is_empty()) {
+                let plain = matches!(self.d.func(f).owner, FnOwner::Type(t) if self.d.ty(t).generics.is_empty());
+                if let (Some(te), true) = (ret, plain) {
                     return Some(self.lower_ret_in(te, module, &[]));
                 }
             }
