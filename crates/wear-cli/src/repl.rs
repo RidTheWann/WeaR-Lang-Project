@@ -228,13 +228,13 @@ impl Session {
             .collect();
         let before: String = kept.iter().map(|&i| self.entries[i].text.as_str()).collect();
         // Calls without a result have nothing to show, then the entry itself is compiled.
-        let attempt = shown.map(|code| self.compile(&before, &code)).filter(|unit| unit.program.is_some());
+        let attempt = shown.map(|code| self.compile(&before, &code).0).filter(|unit| unit.program.is_some());
         let unit = match attempt {
             Some(unit) => unit,
             None => {
-                let unit = self.compile(&before, &text);
+                let (unit, before, entry) = self.compile(&before, &text);
                 let own: Vec<Diag> = unit.diags.iter().filter(|d| d.is_error() || is_new(d, &unit.map, &before)).cloned().collect();
-                ui::err(&render_relative(&unit.map, &own, &before, &text));
+                ui::err(&render_relative(&unit.map, &own, &before, &entry));
                 if unit.program.is_none() {
                     return;
                 }
@@ -251,18 +251,25 @@ impl Session {
         }
     }
 
-    fn compile(&self, before: &str, entry: &str) -> Unit {
-        let text = format!("{before}{}{entry}", marker_code());
+    /// Also returns the texts that were compiled in the end: `with_types` may have changed them.
+    fn compile(&self, before: &str, entry: &str) -> (Unit, String, String) {
         let target = self.kind.sema_target(&self.opts);
-        let analyse = |text| front::analyse(Path::new("<repl>"), text, target, self.opts.dialect.as_deref(), DiskLoader::default());
-        let mut unit = analyse(text.clone());
-        if let Some(text) = with_types(text, &unit.diags) {
-            unit.program = analyse(text).program;
-            if unit.program.is_some() {
-                unit.diags.retain(|d| !d.is_error());
+        let (mut before, mut entry) = (before.to_string(), entry.to_string());
+        loop {
+            let text = format!("{before}{}{entry}", marker_code());
+            let unit = front::analyse(Path::new("<repl>"), text, target, self.opts.dialect.as_deref(), DiskLoader::default());
+            match with_types(&before, &entry, &unit.diags) {
+                // There is no place for a type in `a, b = none, none` or behind another one.
+                Some(typed) if self.parses(&typed.0) && self.parses(&typed.1) => (before, entry) = typed,
+                _ => return (unit, before, entry),
             }
         }
-        unit
+    }
+
+    fn parses(&self, text: &str) -> bool {
+        let mut map = SourceMap::new();
+        let file = map.add("<repl>", text);
+        !front::parse(&map, file, self.opts.dialect.as_deref()).1.iter().any(Diag::is_error)
     }
 
     /// Runs the session and passes on what comes after the marker. Returns the exit status.
@@ -293,23 +300,32 @@ impl Session {
 }
 
 /// After `xs = []` alone the type of the elements is open. A later entry will tell; until then the type that the error
-/// message proposes does. None when there are other errors.
-fn with_types(mut text: String, diags: &[Diag]) -> Option<String> {
-    let mut found = vec![];
-    for d in diags.iter().filter(|d| d.is_error()) {
-        // `xs: list[int] = []`
-        let example = d.help.as_ref().filter(|_| d.msg.en.contains("is not known (`"))?.en.split('`').nth(1)?;
-        let ty = example.split_once(": ")?.1.split(" = ").next()?;
-        found.push((d.span, ty));
+/// message proposes counts. Returns the texts with these types, or None when there are none to write.
+fn with_types(before: &str, entry: &str, diags: &[Diag]) -> Option<(String, String)> {
+    let start = before.len() + marker_code().len();
+    let errors = || diags.iter().filter(|d| d.is_error());
+    // Next to other mistakes the entry stays as it is, because the messages show it.
+    let only_open = errors().all(|d| proposed_type(d).is_some());
+    let mut found: Vec<(usize, &str)> = errors()
+        .filter(|d| d.span.file == FileId(0) && (only_open || (d.span.hi as usize) <= before.len()))
+        .filter_map(|d| Some((d.span.hi as usize, proposed_type(d)?)))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    let (mut before, mut entry) = (before.to_string(), entry.to_string());
+    // From the end, so that the other places stay right.
+    for (at, ty) in found.iter().rev() {
+        let (text, at) = if *at <= start { (&mut before, *at) } else { (&mut entry, at - start) };
+        text.insert_str(at, &format!(": {ty}"));
     }
-    found.sort_by_key(|(span, _)| std::cmp::Reverse(span.lo));
-    for (span, ty) in &found {
-        if span.file != FileId(0) || !text.is_char_boundary(span.hi as usize) {
-            return None;
-        }
-        text.insert_str(span.hi as usize, &format!(": {ty}"));
-    }
-    (!found.is_empty()).then_some(text)
+    (!found.is_empty()).then_some((before, entry))
+}
+
+/// `list[int]` when the error says that the type of a variable is open and proposes `xs: list[int] = []`.
+fn proposed_type(d: &Diag) -> Option<&str> {
+    let open = d.msg.en.starts_with("the type of `") && d.msg.en.contains("is not known (`");
+    let example = d.help.as_ref().filter(|_| open)?.en.split('`').nth(1)?;
+    example.split_once(": ")?.1.split(" = ").next()
 }
 
 fn marker_code() -> String {

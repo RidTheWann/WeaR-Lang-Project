@@ -432,13 +432,14 @@ fn repl_prints_only_new_output() {
     let dir = Dir::new("repl");
     let mut child = dir.wear(&["repl", "--msg", "en"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let session = "x = 20\nprint(\"once\")\ndef twice(n):\n    return n * 2\n\ntwice(x) + 2\nx = \"no\" +\nundefined_name\n\
-                   xs = [1]\nxs.append(2)\nxs\nys = []\nz = none\nys\nys.append(\"a\")\nys\nz = 2.5\nz\ndef twice(n):\n    return n * 3\n\ntwice(1)\n:quit\nprint(9)\n";
+                   xs = [1]\nxs.append(2)\nxs\nys = []\nz = none\ny = 1 - \"a\"\nys\nys.append(\"a\")\nys\nz = 2.5\nz\ndef twice(n):\n    return n * 3\n\ntwice(1)\n:quit\nprint(9)\n";
     child.stdin.take().unwrap().write_all(session.as_bytes()).unwrap();
     let got = child.wait_with_output().unwrap();
     assert_eq!(text(&got.stdout), "once\n42\n[1, 2]\n[]\n['a']\n2.5\n3\n", "{}", text(&got.stderr));
     let errors = text(&got.stderr);
     assert!(errors.contains("undefined_name") && errors.contains("<repl>:1:"), "{errors}");
-    assert!(!errors.contains("is not known"), "{errors}");
+    // The open types of earlier entries are no mistakes, and they do not hide others.
+    assert!(!errors.contains("is not known") && errors.contains("y = 1 - \"a\""), "{errors}");
 }
 
 #[test]
