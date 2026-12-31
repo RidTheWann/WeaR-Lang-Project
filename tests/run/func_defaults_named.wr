@@ -5,7 +5,7 @@ print(greet("Ana", "Hi"))
 print(greet("Ana", times=2))
 print(greet(greeting="Hey", name="Bo"))
 print(greet("Cy", times=1, greeting="Yo"))
-# Defaults are evaluated at each call, so a list default is new every time.
+# A list default that the function changes is made once, as in Python.
 def collect(x: int, into: list[int] = []) -> list[int]:
     into.append(x)
     return into

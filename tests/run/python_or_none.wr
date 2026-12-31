@@ -1,0 +1,15 @@
+y = {} or None
+print(y)
+s = "" or None
+print(s)
+z = 0 or None
+print(z)
+def f(x): return x or None
+print(f(""), f([]), f(0), f("a"), f([1]))
+name = ""
+n = name or None
+print(n is None, name and None)
+xs = []
+print(xs or None, [1] and None)
+k = f("")
+if k is None: print("k is none")

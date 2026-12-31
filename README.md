@@ -44,15 +44,17 @@ Selamat pagi, Siti
 ## What it gives you
 
 - **Easy syntax.** Indentation or braces, inferred types, f-strings, comprehensions, `match`, operator overloading,
-  generators, decorators. Many small Python programs run unchanged.
+  generators, decorators, `async`/`await`. Many everyday Python programs run unchanged.
 - **Native programs.** WeaR compiles through C with your system's `clang` or `gcc`. The result is one executable without a runtime to install.
 - **Memory without a collector.** The compiler inserts the releases. Structs are stored inline, unshared values are updated in place,
   and there are no pauses. Reference cycles need one `weak` link; `wear run --debug` reports leaks.
-- **Errors before running.** Types are never guessed from names, missing values (`T?`) must be checked, and `match` must cover all cases.
+- **Errors before running.** Every value has a type, found by the compiler if you do not write it. What Python would only notice while running, such as a value that
+  may be missing or a list that mixes types, gives a warning and is tested by the running program; `--strict` makes most of it errors.
 - **Everywhere.** Native for Linux, macOS and Windows; JavaScript modules for Node, Deno, Bun and browsers; WebAssembly; single-file web pages.
-- **Batteries.** Over 50 [library modules](docs/LIBRARY.md): the everyday ones of Python (`math json csv re datetime random itertools functools
+- **Several things at once.** `asyncio` with tasks, queues and timeouts, and `multiprocessing` and `concurrent.futures` with real processes on Linux and macOS.
+- **Batteries.** Over 70 [library modules](docs/LIBRARY.md): the everyday ones of Python (`math json csv re datetime random itertools functools
   collections pathlib argparse logging unittest` ...), `http` (web server), `game` (2D games on the desktop and in the browser) and `web` (DOM).
-- **Tools.** Formatter, REPL, watch mode, development server, language server and a [VS Code extension](editors/vscode).
+- **Tools.** [Packages](docs/PACKAGES.md) from git repositories or folders, formatter, REPL, watch mode, development server, language server and a [VS Code extension](editors/vscode).
 
 ## Get started
 
@@ -72,6 +74,7 @@ cargo build --release -p wear-cli      # the compiler is target/release/wear
 | `wear build app.wr --target web` | one HTML file |
 | `wear build app.wr --target js` | JavaScript module with TypeScript declarations |
 | `wear build app.wr --target wasm` | WebAssembly |
+| `wear add owner/repo` | use a package from GitHub, any git address or a folder |
 | `wear check`, `fmt`, `doc`, `repl`, `watch`, `serve`, `lsp` | tools |
 | `wear translate app.wr --to id` | the same program with Indonesian keywords |
 
@@ -124,8 +127,12 @@ python3 tools/fuzz.py --count 200      # random programs compared with Python
 
 ## Status
 
-WeaR 2 is an alpha: the language can still change. Known limits: programs run on one thread, there is no package manager yet, and reference cycles without
-`weak` leak on native targets.
+WeaR 2 is an alpha: the language can still change. Known limits:
+
+- Integers have 64 bits, on JavaScript 53. There are no threads; on Windows, JavaScript and WebAssembly the tasks of `multiprocessing` run one after the other.
+- Reference cycles without a `weak` link are not freed on native targets.
+- Packages come from git repositories or folders, there is no central registry, and Python's packages cannot be used.
+- `eval`, monkey patching and other things that need types at run time do not exist. [LANGUAGE.md](docs/spec/LANGUAGE.md) lists the differences.
 
 <a id="bahasa-indonesia"></a>
 

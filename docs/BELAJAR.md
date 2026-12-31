@@ -291,7 +291,7 @@ ditambahkan dengan `wear add pemilik/repo`, lalu diimpor dengan cara yang sama.
 ## 11. Bagi yang sudah kenal Python
 
 Banyak hal dari Python bisa langsung dipakai: generator (`hasilkan`), `*args`, `:=`, `dengan`, dekorator seperti `@cache` dan `@dataclass`,
-serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`,
+beberapa kelas induk, `__getattr__`, serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`,
 `argparse`, `logging` dan `unittest`.
 
 ```wear
@@ -326,7 +326,7 @@ Yang berbeda:
 | Variabel boleh berisi apa saja | `n = int(n)` boleh: sejak baris itu `n` adalah angka. `n = "a"`, lalu `jika ok: n = 1`, lalu `cetak(n)` juga jalan, dengan peringatan: `n` lalu menampung nilai apa saja, lebih lambat dan baru diperiksa saat program berjalan. Objek dan angka tidak bisa bercampur. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `eval` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
+| `eval` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr(self, "visit_" + nama)` memilih di antara metode kelas itu; nama lain ditulis langsung: `setattr(p, "x", 1)`. |
 | `pip install`, paket dari PyPI | `wear add pemilik/repo` mengambil paket WeaR dari git, lihat [PACKAGES.md](PACKAGES.md) (bahasa Inggris); paket Python tidak bisa. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Menunggu beberapa hal sekaligus

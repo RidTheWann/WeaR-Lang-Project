@@ -1,0 +1,33 @@
+class Logged:
+    def __init__(self, *args, **kw):
+        self.log = []
+        super().__init__(*args, **kw)
+    def note(self, m): self.log.append(m)
+class Timed:
+    def __init__(self, *args, **kw):
+        self.ticks = 0
+        super().__init__(*args, **kw)
+    def tick(self): self.ticks += 1; return self
+class Base:
+    def __init__(self, name): self.name = name
+    def run(self): return f"run {self.name}"
+class Job(Logged, Timed, Base):
+    def run(self):
+        self.note("start"); self.tick()
+        r = super().run()
+        self.note("end"); return r
+j = Job("build")
+print(j.run(), j.log, j.ticks, [c.__name__ for c in Job.__mro__])
+print(isinstance(j, Timed), issubclass(Job, Logged), isinstance(j, (int, Base)))
+items = [j, Job("test")]
+for t in items: t.tick()
+print(sum(t.ticks for t in items))
+class Attr:
+    def __init__(self): self.data = {"x": 1}
+    def __getattr__(self, name):
+        if name in self.data: return self.data[name]
+        raise AttributeError(name)
+a = Attr()
+print(a.x, hasattr(a, "y"), getattr(a, "y", 5))
+try: a.zzz
+except AttributeError as e: print("no", e)
