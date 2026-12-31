@@ -990,6 +990,12 @@ def id(x) -> int:
     else:
         return hash(x)
 
+# `__qualname__` and `__name__` of a function value
+def __fn_long_name(f) -> str: return __fn_name(f)
+def __fn_short_name(f) -> str:
+    name = __fn_name(f)
+    return __str_slice(name, name.rfind(".") + 1, __str_len(name))
+
 def hex(n) -> str:
     return __with_prefix(n, "0x", 16)
 
@@ -2815,6 +2821,8 @@ extend int:
     @property
     def denominator(self) -> int: return 1
     def conjugate(self) -> int: return self
+    def is_integer(self) -> bool: return true
+    def as_integer_ratio(self) -> (int, int): return (self, 1)
     def abs(self) -> int: return -self if self < 0 else self
     def to_str(self) -> str: return __int_to_str(self)
     def clamp(self, lo: int, hi: int) -> int: return lo if self < lo else (hi if self > hi else self)
@@ -2979,8 +2987,112 @@ extend float:
     def ceil(self) -> int: return int(__ceil(self))
     def round(self) -> int: return int(__round_even(self))
     def is_integer(self) -> bool: return __floor(self) == self and self - self == 0.0
+    def as_integer_ratio(self) -> (int, int): return __ratio(self)
+    def hex(self) -> str: return __hex_float(self)
+    @static
+    def fromhex(string: str) -> float: return __float_of_hex(string)
     def __hash__(self) -> int: return __hash_float(self)
     def __format__(self, spec: str) -> str: return __format_float(self, spec, false)
+
+def __ratio(x: float) -> (int, int):
+    if x != x:
+        raise ValueError("cannot convert NaN to integer ratio")
+    if x - x != 0.0:
+        raise OverflowError("cannot convert Infinity to integer ratio")
+    var n = x
+    var twos = 0
+    while __floor(n) != n and twos < 63:
+        n *= 2.0
+        twos += 1
+    if twos > 62 or __abs(n) >= 9.2e18:
+        raise OverflowError("the ratio does not fit in 64-bit ints")
+    return (int(n), 2 ** twos)
+
+def __hex_float(x: float) -> str:
+    sign = "" if __bits_zero(x) or x > 0.0 or x != x else "-"
+    if x - x != 0.0:
+        return "nan" if x != x else sign + "inf"
+    if x == 0.0:
+        return sign + "0x0.0p+0"
+    var m = __abs(x)
+    var e = 0
+    while m >= 2.0:
+        m *= 0.5
+        e += 1
+    while m < 1.0 and e > -1022:
+        m *= 2.0
+        e -= 1
+    first = int(m)
+    rest = int((m - float(first)) * 4503599627370496.0)
+    return f"{sign}0x{first}.{rest:013x}p{e:+d}"
+
+def __float_of_hex(string: str) -> float:
+    wrong = "invalid hexadecimal floating-point string"
+    s = string.strip().lower()
+    n = len(s)
+    var i = 0
+    negative = s.startswith("-")
+    if negative or s.startswith("+"):
+        i = 1
+    word = s[i:]
+    if word in ("inf", "infinity", "nan"):
+        x = __infinity - __infinity if word == "nan" else __infinity
+        return -x if negative else x
+    if s[i:i + 2] == "0x":
+        i += 2
+    # 24 digits in two parts; what comes behind them only decides how the last bit is rounded.
+    var high = 0
+    var low = 0
+    var used = 0
+    var scale = 0
+    var digits = 0
+    var point = false
+    while i < n:
+        c = s[i]
+        if c == "." and not point:
+            point = true
+            i += 1
+            continue
+        d = "0123456789abcdef".find(c)
+        if d < 0:
+            break
+        digits += 1
+        i += 1
+        if used < 12:
+            high = high * 16 + d
+        elif used < 24:
+            low = low * 16 + d
+        elif d != 0:
+            low = low + 1 if low % 2 == 0 else low
+        if used < 24:
+            if point:
+                scale -= 4
+        elif not point:
+            scale += 4
+        if used > 0 or d != 0:
+            used += 1
+    if digits == 0:
+        raise ValueError(wrong)
+    if i < n:
+        text = s[i + 1:]
+        plain = text[1:] if text[:1] in ("+", "-") else text
+        if s[i] != "p" or not (plain.isdecimal() and plain.isascii()):
+            raise ValueError(wrong)
+        scale += int(text) if len(plain) < 9 else (-100000000 if text[0] == "-" else 100000000)
+    var x = float(high)
+    if used > 12:
+        x = x * float(16 ** (min(used, 24) - 12)) + float(low)
+    while scale > 0 and x != 0.0 and x - x == 0.0:
+        step = min(scale, 50)
+        x *= float(2 ** step)
+        scale -= step
+    while scale < 0 and x != 0.0:
+        step = min(-scale, 50)
+        x /= float(2 ** step)
+        scale += step
+    if x - x != 0.0:
+        raise OverflowError("hexadecimal value too large to represent as a float")
+    return -x if negative else x
 
 extend f32:
     def abs(self) -> f32: return -self if self < 0 else self
@@ -3187,7 +3299,7 @@ def __format_int(n: int, spec: str) -> str:
         return __format_float_spec(__cast(n, float), s, false)
     if s.precision >= 0:
         raise ValueError("precision is not allowed for whole numbers in a format specifier")
-    if s.kind == "" or s.kind == "d":
+    if s.kind == "" or s.kind == "d" or s.kind == "n":
         t = __int_to_str(n)
         return __format_number(n < 0, "", __str_slice(t, 1, 30) if n < 0 else t, "", s)
     if s.kind == "c":
@@ -3202,7 +3314,7 @@ def __format_u64(n: u64, spec: str) -> str:
         return __format_float_spec(__cast(n, float), s, false)
     if s.precision >= 0:
         raise ValueError("precision is not allowed for whole numbers in a format specifier")
-    if s.kind == "" or s.kind == "d":
+    if s.kind == "" or s.kind == "d" or s.kind == "n":
         return __format_number(false, "", __int_to_str(n), "", s)
     if s.kind == "c":
         return __format_char(int(n), s)
@@ -3241,7 +3353,7 @@ def __format_float(x: float, spec: str, narrow: bool) -> str:
 # `narrow`: x came from an f32, its shortest digits are the ones of an f32.
 def __format_float_spec(x: float, s: __Spec, narrow: bool) -> str:
     lower = __str_lower(s.kind)
-    if s.kind != "" and s.kind not in "eEfFgG%":
+    if s.kind != "" and s.kind not in "eEfFgGn%":
         raise __bad_kind(s.kind, "float")
     negative = x < 0.0 or x == 0.0 and __atan2(x, -1.0) < 0.0
     a = __abs(x)
@@ -4852,14 +4964,14 @@ extend list[T]:
             if self[i] == x:
                 __list_remove_at(self, i)
                 return
-        raise ValueError("list.remove(x): x is not in the list")
+        raise ValueError("list.remove(x): x not in list")
 
     def index(self, x: T, start: int = 0) -> int:
         n = __list_len(self)
         for i in range(start if start >= 0 else (start + n if start + n > 0 else 0), n):
             if self[i] == x:
                 return i
-        raise ValueError("list.index(x): x is not in the list")
+        raise ValueError("list.index(x): x not in list")
 
     def count(self, x: T) -> int:
         var n = 0

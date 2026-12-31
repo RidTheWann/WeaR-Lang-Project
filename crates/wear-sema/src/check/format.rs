@@ -360,7 +360,11 @@ impl<'a> Checker<'a> {
             }
             // `% tuple(xs)`: the type of a tuple says how many elements it has, a list does not.
             ExprKind::Call { callee, args } if args.len() == 1 && matches!(&callee.kind, ExprKind::Name(n) if &**n == "tuple") => {
-                let x = self.value(&args[0].value, None);
+                let mut x = self.value(&args[0].value, None);
+                let fixed = matches!(self.kind(x.ty), TyK::List(_) | TyK::Tuple(_) | TyK::Error) || self.is_named_tuple(x.ty);
+                if !fixed {
+                    x = self.prelude_call("list", vec![x], right.span);
+                }
                 match self.kind(x.ty) {
                     TyK::List(t) => {
                         let (s, x) = self.hoist(x, "v");
