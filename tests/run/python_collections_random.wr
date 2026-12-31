@@ -1,0 +1,37 @@
+# Counter, deque, OrderedDict, ChainMap, itertools and the built-ins for lists with random small inputs.
+from collections import Counter, deque, OrderedDict, ChainMap, defaultdict
+import itertools, functools, operator
+state = 5
+def rnd(n: int) -> int:
+    global state
+    state = (state * 1103515245 + 12345) % 2147483648
+    return (state >> 8) % n
+def word() -> str:
+    return "".join("abcde"[rnd(5)] for i in range(rnd(8)))
+for i in range(60):
+    a, b = Counter(word()), Counter(word())
+    a.subtract(word())
+    print(a, b, a + b, a - b, a & b, a | b, +a, -a, a == b, a.total(), a.most_common(2), sorted(a.elements()), a <= b, a >= b)
+    d = deque([rnd(9) for j in range(rnd(7))], maxlen=5)
+    for j in range(6):
+        op = rnd(8)
+        if op == 0: d.append(rnd(9))
+        elif op == 1: d.appendleft(rnd(9))
+        elif op == 2: d.rotate(rnd(9) - 4)
+        elif op == 3 and d: d.pop()
+        elif op == 4 and d: d.popleft()
+        elif op == 5: d.extend([rnd(9), rnd(9)])
+        elif op == 6: d.extendleft([rnd(9), rnd(9)])
+        elif op == 7 and d:
+            d.remove(d[rnd(len(d))])
+        print(op, d, len(d), d.count(3), 3 in d, list(reversed(d)))
+    o = OrderedDict((k, rnd(9)) for k in word())
+    for k in word():
+        if k in o: o.move_to_end(k, last=rnd(2) == 0)
+        else: o[k] = rnd(9)
+    print(o, list(o), list(reversed(o)), o == OrderedDict(sorted(o.items())), dict(o) == dict(sorted(o.items())))
+    c = ChainMap({k: 1 for k in word()}, {k: 2 for k in word()}, {k: 3 for k in word()})
+    print(sorted(c.items()), len(c), c.get("a", 0), "b" in c, dict(sorted(c.new_child({"z": 9}).items())), dict(sorted(c.parents.items())))
+    xs = [rnd(6) for j in range(rnd(7))]
+    print(list(itertools.accumulate(xs)), list(itertools.accumulate(xs, max)), list(itertools.pairwise(xs)), [(k, list(g)) for k, g in itertools.groupby(xs, lambda v: v % 2)], list(itertools.takewhile(lambda v: v < 4, xs)), list(itertools.dropwhile(lambda v: v < 4, xs)), list(itertools.filterfalse(lambda v: v < 3, xs)), list(itertools.compress(xs, [1, 0, 1, 1])), list(itertools.batched(xs, 1 + rnd(4))), list(itertools.islice(xs, rnd(3), rnd(6), 1 + rnd(3))), list(itertools.zip_longest(xs, xs[1:], fillvalue=-1)), list(itertools.combinations(xs, 2)), list(itertools.permutations(xs[:3])), list(itertools.combinations_with_replacement(xs[:3], 2)), list(itertools.product(xs[:2], xs[:3])), list(itertools.starmap(pow, [(v, 2) for v in xs])), functools.reduce(operator.add, xs, 10), list(itertools.chain(xs, [7], xs[:1])))
+    print(sorted(xs, reverse=True), sorted(xs, key=lambda v: -v), min(xs, default=-1), max(xs, default=-1), sum(xs), any(xs), all(xs), list(enumerate(xs, 3)), list(zip(xs, xs[1:], xs[2:])), list(map(lambda p, q: p * q, xs, xs[1:])), list(filter(None, xs)), list(reversed(xs)))

@@ -1,9 +1,12 @@
 # Priority queue in a plain list: the smallest element is always xs[0].
 
-def _up[T](xs: list[T], start: int):
-    var i = start
+# The steps are those of Python: equal elements come out in the same order and the list looks the same.
+
+# The element at `at` goes up, at most to `top`.
+def _up[T](xs: list[T], top: int, at: int):
+    var i = at
     x = xs[i]
-    while i > 0:
+    while i > top:
         parent = (i - 1) >> 1
         if not (x < xs[parent]):
             break
@@ -11,25 +14,23 @@ def _up[T](xs: list[T], start: int):
         i = parent
     xs[i] = x
 
+# The element at `start` goes down to the end of the tree and from there up to its place.
 def _down[T](xs: list[T], start: int):
     n = len(xs)
     var i = start
     x = xs[i]
-    while true:
+    while 2 * i + 1 < n:
         var child = 2 * i + 1
-        if child >= n:
-            break
-        if child + 1 < n and xs[child + 1] < xs[child]:
+        if child + 1 < n and not (xs[child] < xs[child + 1]):
             child += 1
-        if not (xs[child] < x):
-            break
         xs[i] = xs[child]
         i = child
     xs[i] = x
+    _up(xs, start, i)
 
 def heappush[T](heap: list[T], item: T):
     heap.append(item)
-    _up(heap, len(heap) - 1)
+    _up(heap, 0, len(heap) - 1)
 
 def heappop[T](heap: list[T]) -> T:
     if len(heap) == 0:
@@ -68,6 +69,7 @@ def nsmallest(n: int, iterable, key = none): return sorted(iterable, key=key)[:m
 def nlargest(n: int, iterable, key = none): return sorted(iterable, key=key, reverse=true)[:max(n, 0)]
 
 # One sorted sequence out of several, element by element.
+def merge(*, key = none, reverse: bool = false): return iter([0][:0])
 def merge(a, b, *, key = none, reverse: bool = false): return _merge([iter(a), iter(b)], key, reverse)
 def merge(*iterables, key = none, reverse: bool = false):
     return _merge([iter(xs) for xs in iterables], key, reverse)

@@ -89,7 +89,7 @@ class Random:
     def getrandbits(self, k: int) -> int:
         if k < 0:
             raise ValueError("number of bits must be non-negative")
-        if k > (63 if not __is_js_host() else 53):
+        if k > (63 if not __is_js() else 53):
             raise OverflowError(f"{k} random bits do not fit in an int")
         if k <= 32:
             return int(self.bits()) >> (32 - k)

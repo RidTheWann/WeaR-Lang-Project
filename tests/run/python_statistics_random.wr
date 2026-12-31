@@ -1,0 +1,39 @@
+# Averages and spread are correctly rounded as in Python: random values, very large and very small ones.
+import statistics as s
+import math
+state = 99
+def rnd(n):
+    global state
+    state = (state * 1103515245 + 12345) % 2147483648
+    return (state >> 8) % n
+for i in range(80):
+    n = 2 + rnd(7)
+    scale = [1.0, 0.1, 100.0, 1e-3, 1e10][rnd(5)]
+    x = [(rnd(20000) - 10000) / 1000 * scale for j in range(n)]
+    y = [(rnd(2000) - 1000) / 100 for j in range(n)]
+    w = [abs(v) + 0.1 for v in y]
+    p = [abs(v) + 0.01 for v in x]
+    print(i, s.mean(x), s.fmean(x), s.fmean(x, w), s.variance(x), s.pvariance(x), s.stdev(x), s.pstdev(x), s.harmonic_mean(p), s.harmonic_mean(p, weights=w), s.covariance(x, y), s.correlation(x, y), s.correlation(x, y, method="ranked"), s.linear_regression(x, y).slope, s.linear_regression(x, y).intercept, s.linear_regression(x, y, proportional=True).slope, s.median(x) * 1.0, s.quantiles(x)[0], s.quantiles(x, n=5, method="inclusive")[1], s.median_grouped(x), s.variance(x, 1.5), s.pstdev(x, 0.25))
+def t(name, f):
+    try: print(name, f())
+    except s.StatisticsError as e: print(name, e)
+t("huge", lambda: s.pstdev([1e200, 3e200]))
+t("huge2", lambda: s.stdev([1e200, 3e200, -1e200]))
+t("tiny", lambda: s.stdev([1e-200, 3e-200]))
+t("tiny2", lambda: s.pstdev([1e-300, 3e-300]))
+t("same", lambda: s.stdev([5.0, 5.0, 5.0]))
+t("zero", lambda: s.stdev([0.0, 0.0]))
+t("one", lambda: s.stdev([1.0]))
+t("tenth", lambda: s.mean([0.1] * 3))
+t("tenths", lambda: s.mean([0.1] * 10))
+t("max", lambda: s.mean([1.7976931348623157e308, 1.7976931348623157e308]))
+t("mix", lambda: s.mean([1e300, -1e300, 3.0]))
+t("neg", lambda: s.mean([-0.1, -0.1, -0.1]))
+t("sub", lambda: s.mean([5e-324, 5e-324]))
+t("inf", lambda: s.mean([math.inf, 1.0]))
+t("nan", lambda: s.mean([math.inf, -math.inf]))
+t("hm", lambda: s.harmonic_mean([40.0, 60.0]))
+t("hmw", lambda: s.harmonic_mean([40.0, 60.0], weights=[5.0, 30.0]))
+t("hm0", lambda: float(s.harmonic_mean([0.0, 60.0])))
+t("hmn", lambda: s.harmonic_mean([-1.0, 60.0]))
+t("sdinf", lambda: s.pvariance([1.0, 2.0, 4.0], 0.0))

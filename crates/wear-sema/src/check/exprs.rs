@@ -959,7 +959,9 @@ impl<'a> Checker<'a> {
             format!("module `{module}` has no `{}`", name.name),
             format!("modul `{module}` tidak punya `{}`", name.name),
         );
-        if let Some(b) = scan::best_match(&name.name, self.d.scopes[m.0 as usize].keys().map(|k| &**k)) {
+        if let Some((en, id)) = crate::decls::instead(&module, &name.name) {
+            d = d.help(en, id);
+        } else if let Some(b) = scan::best_match(&name.name, self.d.scopes[m.0 as usize].keys().map(|k| &**k)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         }
         self.diag(d);
@@ -1271,6 +1273,11 @@ impl<'a> Checker<'a> {
         names.extend(self.method_names(ty));
         if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
+        } else if matches!((self.t.get(ty), &*name.name), (TyK::Func(..), "cache_clear" | "cache_info")) {
+            d = d.help(
+                "`@cache` keeps its results until the program ends; to clear them, keep them in a dict of your own",
+                "`@cache` menyimpan hasilnya sampai program berakhir; agar bisa dihapus, simpan di dict Anda sendiri",
+            );
         } else if let TyK::Nom(c, _) = self.t.get(ty) {
             if let Some(k) = self.d.subclass_with(c, |t| t.methods.contains_key(&name.name) || t.fields.iter().any(|f| f.name == name.name)) {
                 let k = self.d.ty(k).name.clone();
@@ -1976,6 +1983,8 @@ impl<'a> Checker<'a> {
     fn static_call(&mut self, name: &str, args: &'a [ast::Arg]) -> Option<bool> {
         match (name, args) {
             ("__is_js_host", []) => Some(self.target != Target::Native),
+            // Ints have 53 bits.
+            ("__is_js", []) => Some(self.target == Target::Js),
             ("__has_method", [x, m]) => {
                 let ExprKind::Str(m) = &m.value.kind else { return None };
                 let x = self.expr(&x.value, None);
@@ -2165,6 +2174,10 @@ impl<'a> Checker<'a> {
             TyK::Optional(p) => (p, true),
             _ => (ty, false),
         };
+        // An argument that is only ever none: the test must not make it an optional of the tested type.
+        if optional && self.t.open_var(plain).is_some() && self.insts[self.cxr().inst.ix()].generic {
+            return fixed(self, x, false);
+        }
         // `shape is Circle` where Circle is a variant of its enum.
         if let TyK::Nom(d, _) = self.t.get(plain) {
             let vname = match &t.kind {

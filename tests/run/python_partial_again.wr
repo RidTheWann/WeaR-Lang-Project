@@ -1,0 +1,27 @@
+# A value given by name to partial() can be replaced in the call.
+from functools import partial
+def greet(hello, name, punct="!", *, end="."):
+    return f"{hello}, {name}{punct}{end}"
+word = "Hey"
+a = partial(greet, "Hi", end=word + "~")
+print(a("Bob"), a("Bob", end="E"), a("Bob", "?", end="F"))
+def main():
+    k = "kept"
+    b = partial(greet, "Yo", end=k)
+    k = "changed"
+    print(b("Al"))
+    print([f("Z") for f in [b]], list(map(b, ["x", "y"])))
+main()
+class Acc:
+    def __init__(self, n): self.n = n
+    def add(self, x, times=1): 
+        self.n += x * times
+        return self.n
+acc = Acc(1)
+inc = partial(acc.add, times=10)
+print(inc(1), inc(2), acc.n)
+def total(*xs, scale=1): return sum(xs) * scale
+t = partial(total, 1, 2, scale=3)
+print(t(), t(3), t(3, 4, scale=1))
+make = partial(Acc, 5)
+print(make().n)

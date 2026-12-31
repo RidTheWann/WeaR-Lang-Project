@@ -153,7 +153,7 @@ impl<'a> Checker<'a> {
             TyK::Dict(..) => true,
             TyK::Nom(d, _) => {
                 let t = self.d.ty(d);
-                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict") && self.loaded.mods[t.module.0 as usize].is_std
+                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict" | "ChainMap") && self.loaded.mods[t.module.0 as usize].is_std
             }
             _ => false,
         }

@@ -1,0 +1,87 @@
+# deque that extends itself, dicts and their relatives in one operation, both ends of a dict
+from collections import Counter, ChainMap, OrderedDict, defaultdict, deque
+
+d = deque([1, 2, 3])
+d.extend(d); print(d)
+d.extendleft(d); print(d)
+d += d; print(len(d))
+c = Counter("hello world")
+print(c.most_common(-1), c.most_common(None) == c.most_common(), c.most_common(0), c.most_common(2), c.most_common(100) == c.most_common())
+try:
+    c.pop("missing")
+except KeyError as e:
+    print("KeyError", e)
+print(c.pop("l"), c.pop("missing", 7), c.pop("h", 5))
+print(Counter(["a", "b"], a=3), Counter({"a": 1}, a=3, b=4))
+print(OrderedDict(), OrderedDict(a=1))
+o = OrderedDict(a=1)
+o.popitem()
+try:
+    o.popitem()
+except KeyError as e:
+    print("KeyError", e)
+m = ChainMap({"a": 1}, {"b": 2})
+m.update(q=3)
+m.update({"z": 4})
+print(m["q"], m["z"], m.maps[0])
+plain = {"x": 1}
+plain.update(OrderedDict(y=2))
+plain.update(Counter("xx"))
+dd = defaultdict(int)
+dd["k"] += 5
+plain.update(dd)
+plain.update([("l", 9), ("m", 10)])
+plain.update((k, 1) for k in "vw")
+print(plain)
+print(plain | OrderedDict(x=0), {**dd, "n": 1, **Counter("ab")}, plain | dd)
+print({"x": 1} == OrderedDict(x=1), {"x": 1} != OrderedDict(x=2), {"k": 5} == dd, {"a": 1} == Counter("a"))
+table = {i: str(i) for i in range(12)}
+table.pop(11, ""); table.pop(5, ""); table.pop(10, ""); table.pop(0, ""); table.pop(1, "")
+print(table, next(iter(table)))
+table[0] = "again"; table[11] = "new"
+print(table.popitem(), table.popitem(), table.popitem(), table)
+while len(table) > 0: print(table.popitem(), end=" ")
+print(table, len(table))
+table[7] = "x"; table[8] = "y"
+print(table, list(table.keys()), table.popitem(), table, 7 in table, 8 in table)
+for k in list(table.keys()): table.pop(k, "")
+for k in table: print("never")
+try:
+    table.popitem()
+except KeyError as e:
+    print("KeyError", e)
+ends = OrderedDict((c, i) for i, c in enumerate("abcdefghijklmnop"))
+ends.move_to_end("a"); ends.move_to_end("p", last=False); ends.move_to_end("c")
+print(list(ends), ends.popitem(last=False), ends.popitem(), ends.popitem(last=True), ends.popitem(False), len(ends))
+state = 7
+seen = {}
+order = []
+for i in range(4000):
+    state = (state * 1103515245 + 12345) % 2147483648
+    k = (state >> 8) % 60
+    act = (state >> 4) % 5
+    if act < 2:
+        if k not in seen: order.append(k)
+        seen[k] = i
+    elif act == 2 and k in seen:
+        del seen[k]
+        order.remove(k)
+    elif act == 3 and seen:
+        a, b = seen.popitem()
+        assert a == order.pop()
+    elif act == 4 and seen:
+        k = next(iter(seen))
+        assert k == order.pop(0)
+        del seen[k]
+    assert len(seen) == len(order)
+    if i % 50 == 0: assert list(seen) == order
+print(len(seen), list(seen.items())[:3])
+marks = set()
+for i in range(3000):
+    state = (state * 1103515245 + 12345) % 2147483648
+    k = (state >> 8) % 40
+    if i % 3: marks.add(k)
+    else: marks.discard(k)
+print(sorted(marks))
+while marks: marks.pop()
+marks.add(3); print(marks)

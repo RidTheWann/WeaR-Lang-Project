@@ -55,6 +55,15 @@ def cycle(xs):
         yield from items
 
 def islice(xs, stop: int?):
+    _check_stop(stop)
+    return _first(xs, stop)
+
+def _check_stop(stop: int?):
+    if (stop ?? 0) < 0:
+        what = "Stop argument" if stop == -1 else "Indices"
+        raise ValueError(what + " for islice() must be None or an integer: 0 <= x <= sys.maxsize.")
+
+def _first(xs, stop: int?):
     if stop is none:
         yield from xs
     elif stop > 0:
@@ -66,11 +75,17 @@ def islice(xs, stop: int?):
             if left == 0:
                 break
 
-def islice(xs, start: int, stop: int?): return islice(xs, start, stop, 1)
+def islice(xs, start: int?, stop: int?): return islice(xs, start, stop, 1)
 
-def islice(xs, start: int, stop: int?, step: int):
-    if start < 0 or step < 1 or (stop ?? 0) < 0:
-        raise ValueError("islice() needs a start and a stop from 0 and a step from 1")
+def islice(xs, start: int?, stop: int?, step: int?):
+    _check_stop(stop)
+    if (start ?? 0) < 0:
+        raise ValueError("Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.")
+    if (step ?? 1) < 1:
+        raise ValueError("Step for islice() must be a positive integer or None.")
+    return _part(xs, start ?? 0, stop, step ?? 1)
+
+def _part(xs, start: int, stop: int?, step: int):
     # Elements up to the start are used up even if nothing follows.
     if stop is none or stop > 0 or start > 0:
         end = max(start, stop) if stop is not none else -1
@@ -135,7 +150,9 @@ def _totals(iterable, func):
             yield total
 
 def accumulate(iterable, func = _add, *, initial):
-    if func is none:
+    if initial is none:
+        yield from accumulate(iterable, func)
+    elif func is none:
         yield from _totals_from(iterable, _add, initial)
     else:
         yield from _totals_from(iterable, func, initial)
@@ -240,6 +257,9 @@ def _filled[T](xs: iter[T], fill: T) -> (bool, T):
 def batched(iterable, n: int, *, strict: bool = false):
     if n < 1:
         raise ValueError("n must be at least one")
+    return _batches(iterable, n, strict)
+
+def _batches(iterable, n: int, strict: bool):
     var batch = []
     for x in iterable:
         batch.append(x)
@@ -288,25 +308,26 @@ def _branch[T](xs: iter[T], first: _Block[T]):
 
 def product(a): return zip(a)
 
-def product(a, b):
-    ys = list(b)
-    for x in list(a):
+# The lists are taken when the function is called, the elements are made one by one.
+def product(a, b): return _product2(list(a), list(b))
+
+def _product2(xs, ys):
+    for x in xs:
         for y in ys:
             yield (x, y)
 
-def product(a, b, c):
-    ys = list(b)
-    zs = list(c)
-    for x in list(a):
+def product(a, b, c): return _product3(list(a), list(b), list(c))
+
+def _product3(xs, ys, zs):
+    for x in xs:
         for y in ys:
             for z in zs:
                 yield (x, y, z)
 
-def product(a, b, c, d):
-    ys = list(b)
-    zs = list(c)
-    ws = list(d)
-    for x in list(a):
+def product(a, b, c, d): return _product4(list(a), list(b), list(c), list(d))
+
+def _product4(xs, ys, zs, ws):
+    for x in xs:
         for y in ys:
             for z in zs:
                 for w in ws:
@@ -315,7 +336,9 @@ def product(a, b, c, d):
 def product(*pools, repeat: int = 1):
     if repeat < 0:
         raise ValueError("repeat argument cannot be negative")
-    lists = [list(p) for p in pools] * repeat
+    return _all_products([list(p) for p in pools] * repeat)
+
+def _all_products(lists):
     n = len(lists)
     for p in lists:
         if len(p) == 0:
@@ -342,7 +365,9 @@ def _product_3(xs):
 def combinations(iterable, r: int):
     if r < 0:
         raise ValueError("r must be non-negative")
-    items = list(iterable)
+    return _choose(list(iterable), r)
+
+def _choose(items, r: int):
     n = len(items)
     if r > n:
         return
@@ -358,15 +383,15 @@ def combinations(iterable, r: int):
         for j in range(i + 1, r):
             at[j] = at[j - 1] + 1
 
-def _combinations_2(xs):
-    items = list(xs)
+def _combinations_2(xs): return _combinations2(list(xs))
+def _combinations2(items):
     n = len(items)
     for i in range(n):
         for j in range(i + 1, n):
             yield (items[i], items[j])
 
-def _combinations_3(xs):
-    items = list(xs)
+def _combinations_3(xs): return _combinations3(list(xs))
+def _combinations3(items):
     n = len(items)
     for i in range(n):
         for j in range(i + 1, n):
@@ -376,7 +401,9 @@ def _combinations_3(xs):
 def combinations_with_replacement(iterable, r: int):
     if r < 0:
         raise ValueError("r must be non-negative")
-    items = list(iterable)
+    return _choose_again(list(iterable), r)
+
+def _choose_again(items, r: int):
     n = len(items)
     if n == 0 and r > 0:
         return
@@ -392,15 +419,15 @@ def combinations_with_replacement(iterable, r: int):
         for j in range(i, r):
             at[j] = next
 
-def _combinations_with_replacement_2(xs):
-    items = list(xs)
+def _combinations_with_replacement_2(xs): return _combinations_with_replacement2(list(xs))
+def _combinations_with_replacement2(items):
     n = len(items)
     for i in range(n):
         for j in range(i, n):
             yield (items[i], items[j])
 
-def _combinations_with_replacement_3(xs):
-    items = list(xs)
+def _combinations_with_replacement_3(xs): return _combinations_with_replacement3(list(xs))
+def _combinations_with_replacement3(items):
     n = len(items)
     for i in range(n):
         for j in range(i, n):
@@ -410,10 +437,13 @@ def _combinations_with_replacement_3(xs):
 # Every order of all elements, or of r of them.
 def permutations(iterable, r: int? = none):
     items = list(iterable)
-    n = len(items)
-    size = r ?? n
+    size = r ?? len(items)
     if size < 0:
         raise ValueError("r must be non-negative")
+    return _orders(items, size)
+
+def _orders(items, size: int):
+    n = len(items)
     if size > n:
         return
     at = list(range(n))
@@ -437,16 +467,16 @@ def permutations(iterable, r: int? = none):
         if i < 0:
             return
 
-def _permutations_2(xs):
-    items = list(xs)
+def _permutations_2(xs): return _permutations2(list(xs))
+def _permutations2(items):
     n = len(items)
     for i in range(n):
         for j in range(n):
             if i != j:
                 yield (items[i], items[j])
 
-def _permutations_3(xs):
-    items = list(xs)
+def _permutations_3(xs): return _permutations3(list(xs))
+def _permutations3(items):
     n = len(items)
     for i in range(n):
         for j in range(n):

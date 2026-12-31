@@ -11,8 +11,10 @@ def cbrt(x: float) -> float:
     if x == 0.0 or x - x != 0.0:
         return x
     r = __pow(__abs(x), 1.0 / 3.0)
-    # One Newton step makes the cubes of small integers exact.
-    y = r - (r * r * r - __abs(x)) / (3.0 * r * r)
+    # One step of Newton with the exact cube.
+    square, a = _exact_product(r, r)
+    cube, b = _exact_product(square, r)
+    y = r - ((cube - __abs(x)) + b + a * r) / (3.0 * square)
     return -y if x < 0.0 else y
 def exp(x: float) -> float: return __exp(x)
 def log(x: float) -> float: return __log(x)
@@ -104,8 +106,7 @@ def modf(x: float) -> (float, float):
 def fmod(x: float, y: float) -> float:
     if y - y != 0.0 and y == y and x - x == 0.0:
         return x
-    r = __abs(x) % __abs(y)
-    return -r if x < 0.0 else r
+    return copysign(__abs(x) % __abs(y), x)
 
 def hypot(x: float, y: float) -> float:
     a = __abs(x)
@@ -114,11 +115,15 @@ def hypot(x: float, y: float) -> float:
     small = b if a > b else a
     if big == 0.0 or big - big != 0.0:
         return inf if a == inf or b == inf else a + b
-    # Plain squares are exact for small integers; scaling is only needed near the limits.
-    if big < 1e150 and big > 1e-150:
-        return __sqrt(a * a + b * b)
-    r = small / big
-    return big * __sqrt(1.0 + r * r)
+    if big < 1e150 and big > 1e-140:
+        p, p1 = _exact_product(big, big)
+        q, q1 = _exact_product(small, small)
+        square = p + q
+        r = __sqrt(square)
+        # One step of Newton with the exact square.
+        t, t1 = _exact_product(r, r)
+        return r + ((square - t) - t1 + ((p - square) + q) + (p1 + q1)) / (2.0 * r)
+    return _norm([x, y])
 
 def hypot(*xs: float) -> float: return _norm(xs)
 
@@ -159,6 +164,8 @@ def isinf(x: float) -> bool: return x == inf or x == -inf
 def isfinite(x: float) -> bool: return x - x == 0.0
 
 def isclose(a: float, b: float, rel_tol: float = 1e-9, abs_tol: float = 0.0) -> bool:
+    if rel_tol < 0.0 or abs_tol < 0.0:
+        raise ValueError("tolerances must be non-negative")
     if a == b:
         return true
     if isinf(a) or isinf(b):
@@ -301,41 +308,69 @@ def nextafter(x: float, y: float, *, steps: int?) -> float:
 # -------------------------------------------------------- special functions
 
 # The series and the continued fraction converge fast below and above 2.
+# Quotients of polynomials for four ranges of x, as in the C library: every digit is the same as there.
 def erf(x: float) -> float:
     a = __abs(x)
-    if a < 2.0:
-        return _erf_series(x)
-    return copysign(1.0 - _erfc_fraction(a), x) if a < 7.0 else x / a if a != inf else copysign(1.0, x)
+    if a < 0.84375:
+        return x + 0.1283791670955126 * x if a < 3.725290298461914e-09 else x + x * _erf_low(x * x)
+    if a < 1.25:
+        return copysign(0.8450629115104675 + _erf_middle(a - 1.0), x)
+    if a < 6.0:
+        return copysign(1.0 - _erf_tail(a) / a, x)
+    return x if x != x else copysign(1.0, x)
 
 def erfc(x: float) -> float:
-    if __abs(x) < 0.5:
-        return 1.0 - _erf_series(x)
-    if __abs(x) < 2.0 and x < 0.0:
-        return 1.0 - _erf_series(x)
-    if x != x:
-        return x
-    r = _erfc_fraction(__abs(x)) if __abs(x) < 28.0 else 0.0
-    return r if x > 0.0 else 2.0 - r
+    a = __abs(x)
+    if a < 0.84375:
+        if a < 1e-17:
+            return 1.0 - x
+        y = _erf_low(x * x)
+        return 1.0 - (x + x * y) if x < 0.25 else 0.5 - (x * y + (x - 0.5))
+    if a < 1.25:
+        y = _erf_middle(a - 1.0)
+        return 0.15493708848953247 - y if x > 0.0 else 1.0 + (0.8450629115104675 + y)
+    if a < 28.0:
+        return _erf_tail(a) / a if x > 0.0 else 2.0 - _erf_tail(a) / a if x > -6.0 else 2.0
+    return x if x != x else 0.0 if x > 0.0 else 2.0
 
-def _erf_series(x: float) -> float:
-    square = x * x
-    var term = x
-    var total = x
-    var n = 1.0
-    while __abs(term) > 1e-17 * __abs(total):
-        term *= square / (n + 0.5)
-        total += term
-        n += 1.0
-    return 1.1283791670955126 * total * __exp(-square)
+def _erf_low(z: float) -> float:
+    top = _polynomial(z, 0.12837916709551256, -0.3250421072470015, -0.02848174957559851, -0.005770270296489442,
+            -2.3763016656650163e-05)
+    return top / _polynomial(z, 1.0, 0.39791722395915535, 0.0650222499887673, 0.005081306281875766,
+            0.00013249473800432164, -3.960228278775368e-06)
 
-def _erfc_fraction(x: float) -> float:
-    square, error = _exact_product(x, x)
-    var r = 0.0
-    var n = 0.5 * float(int(20.0 + 600.0 / square))
-    while n > 0.0:
-        r = n / (x + r)
-        n -= 0.5
-    return 0.5641895835477563 / (x + r) * __exp(-square) * (1.0 - error)
+def _erf_middle(s: float) -> float:
+    top = _polynomial(s, -0.0023621185607526594, 0.41485611868374833, -0.3722078760357013, 0.31834661990116175,
+            -0.11089469428239668, 0.035478304325618236, -0.002166375594868791)
+    return top / _polynomial(s, 1.0, 0.10642088040084423, 0.540397917702171, 0.07182865441419627,
+            0.12617121980876164, 0.01363708391202905, 0.011984499846799107)
+
+def _erf_tail(x: float) -> float:
+    s = 1.0 / (x * x)
+    var q = 0.0
+    if x < 2.857142857142857:
+        top = _polynomial(s, -0.009864944034847148, -0.6938585727071818, -10.558626225323291,
+                -62.375332450326006, -162.39666946257347, -184.60509290671104, -81.2874355063066,
+                -9.814329344169145)
+        q = top / _polynomial(s, 1.0, 19.651271667439257, 137.65775414351904, 434.56587747522923,
+                645.3872717332679, 429.00814002756783, 108.63500554177944, 6.570249770319282,
+                -0.0604244152148581)
+    else:
+        top = _polynomial(s, -0.0098649429247001, -0.799283237680523, -17.757954917754752, -160.63638485582192,
+                -637.5664433683896, -1025.0951316110772, -483.5191916086514)
+        q = top / _polynomial(s, 1.0, 30.33806074348246, 325.7925129965739, 1536.729586084437,
+                3199.8582195085955, 2553.0504064331644, 474.52854120695537, -22.44095244658582)
+    # x without its last bits: the square of z is exact.
+    size = 1048576.0 if x < 2.0 else 524288.0 if x < 4.0 else 262144.0 if x < 8.0 else 131072.0 if x < 16.0 else 65536.0
+    z = __floor(x * size) / size
+    return __exp(-z * z - 0.5625) * __exp((z - x) * (z + x) + q)
+
+# The order of the additions counts for the last digit.
+def _polynomial(x: float, a: float, b: float, c: float, d: float = 0.0, e: float = 0.0, f: float = 0.0,
+        g: float = 0.0, h: float = 0.0, i: float = 0.0) -> float:
+    x2 = x * x
+    x4 = x2 * x2
+    return a + x * b + x2 * (c + x * d) + x4 * (e + x * f) + x4 * x2 * (g + x * h) + x4 * x4 * i
 
 def gamma(x: float) -> float:
     if x - x != 0.0:
@@ -350,18 +385,27 @@ def gamma(x: float) -> float:
         for i in range(2, int(x)):
             r *= float(i)
         return r
+    a = __abs(x)
+    if a < 1e-20:
+        return 1.0 / x
+    if a > 200.0:
+        return inf if x > 0.0 else copysign(0.0, -_sin_pi(a))
+    y = a + 5.52468004077673
+    # What y has lost.
+    lost = ((y - a) - 5.52468004077673 if a > 5.52468004077673 else (y - 5.52468004077673) - a) * 6.02468004077673 / y
     if x < 0.0:
-        return -pi / (_sin_pi(-x) * -x * gamma(-x)) if x > -185.0 else 0.0
-    if x > 172.0:
-        return inf
-    # Stirling's formula needs a large argument.
-    var y = x
-    var below = 1.0
-    while y < 13.0:
-        below *= y
-        y += 1.0
-    half = __pow(y, 0.5 * y - 0.25)
-    return 2.5066282746310002 * half * __exp(-y) * half * __exp(_stirling(y)) / below
+        r = -pi / _sin_pi(a) / a * __exp(y) / _lanczos(a)
+        p = r - lost * r
+        if a < 140.0:
+            return p / __pow(y, a - 0.5)
+        half = __pow(y, a / 2.0 - 0.25)
+        return p / half / half
+    r = _lanczos(a) / __exp(y)
+    p = r + lost * r
+    if a < 140.0:
+        return p * __pow(y, a - 0.5)
+    half = __pow(y, a / 2.0 - 0.25)
+    return p * half * half
 
 # The logarithm of abs(gamma(x))
 def lgamma(x: float) -> float:
@@ -369,17 +413,37 @@ def lgamma(x: float) -> float:
         return x * x
     if __floor(x) == x and x <= 2.0:
         return inf if x <= 0.0 else 0.0
-    if x < 0.0:
-        return 1.1447298858494002 - __log(__abs(_sin_pi(-x))) - __log(-x) - lgamma(-x) if x < -1e-17 else -__log(-x)
-    if x < 100.0:
-        return __log(gamma(x))
-    return (x - 0.5) * (__log(x) - 1.0) + 0.41893853320467274 + _stirling(x)
+    a = __abs(x)
+    if a < 1e-20:
+        return -__log(a)
+    r = __log(_lanczos(a)) - 6.02468004077673 + (a - 0.5) * (__log(a + 6.02468004077673 - 0.5) - 1.0)
+    return r if x > 0.0 else 1.1447298858494002 - __log(__abs(_sin_pi(a))) - __log(a) - r
 
-# What log(gamma(x)) is above (x - 0.5) * log(x) - x + log(2 * pi) / 2
-def _stirling(x: float) -> float:
-    z = 1.0 / (x * x)
-    return (0.08333333333333333 - z * (0.002777777777777778 - z * (0.0007936507936507937 - z * (0.0005952380952380953
-        - z * (0.0008417508417508417 - z * (0.0019175269175269176 - z * 0.00641025641025641)))))) / x
+# The sum of Lanczos for g = 6.024680040776729583740234375 as a quotient of two polynomials.
+def _lanczos(x: float) -> float:
+    if x < 5.0:
+        var top = 2.5066282746310002
+        top = ((top * x + 210.82427775157936) * x + 8071.672002365816) * x + 186056.26539522348
+        top = ((top * x + 2876370.6289353725) * x + 31426415.585400194) * x + 248874557.86205417
+        top = ((top * x + 1439720407.3117216) * x + 6039542586.352028) * x + 17921034426.03721
+        top = ((top * x + 35711959237.35567) * x + 42919803642.6491) * x + 23531376880.41076
+        var bottom = 1.0
+        bottom = ((bottom * x + 66.0) * x + 1925.0) * x + 32670.0
+        bottom = ((bottom * x + 357423.0) * x + 2637558.0) * x + 13339535.0
+        bottom = ((bottom * x + 45995730.0) * x + 105258076.0) * x + 150917976.0
+        bottom = ((bottom * x + 120543840.0) * x + 39916800.0) * x
+        return top / bottom
+    var top = 23531376880.41076
+    top = ((top / x + 42919803642.6491) / x + 35711959237.35567) / x + 17921034426.03721
+    top = ((top / x + 6039542586.352028) / x + 1439720407.3117216) / x + 248874557.86205417
+    top = ((top / x + 31426415.585400194) / x + 2876370.6289353725) / x + 186056.26539522348
+    top = ((top / x + 8071.672002365816) / x + 210.82427775157936) / x + 2.5066282746310002
+    var bottom = 39916800.0
+    bottom = ((bottom / x + 120543840.0) / x + 150917976.0) / x + 105258076.0
+    bottom = ((bottom / x + 45995730.0) / x + 13339535.0) / x + 2637558.0
+    bottom = ((bottom / x + 357423.0) / x + 32670.0) / x + 1925.0
+    bottom = (bottom / x + 66.0) / x + 1.0
+    return top / bottom
 
 # sin(pi * x) for x > 0
 def _sin_pi(x: float) -> float:
@@ -440,7 +504,7 @@ def lcm(*ns: int) -> int:
 
 def factorial(n: int) -> int:
     if n < 0:
-        raise ValueError("factorial() needs a non-negative number")
+        raise ValueError("factorial() not defined for negative values")
     if n > 20:
         raise ValueError("factorial(" + str(n) + ") does not fit in an int")
     var r = 1
@@ -448,10 +512,13 @@ def factorial(n: int) -> int:
         r *= i
     return r
 
+def _check(n: int, k: int):
+    if n < 0 or k < 0:
+        raise ValueError(("n" if n < 0 else "k") + " must be a non-negative integer")
+
 # Ways to choose k of n things, order does not matter.
 def comb(n: int, k: int) -> int:
-    if n < 0 or k < 0:
-        raise ValueError("comb() needs non-negative numbers")
+    _check(n, k)
     if k > n:
         return 0
     m = k if k <= n - k else n - k
@@ -466,8 +533,7 @@ def comb(n: int, k: int) -> int:
 def perm(n: int, k: int?) -> int:
     if k is none:
         return factorial(n)
-    if n < 0 or k < 0:
-        raise ValueError("perm() needs non-negative numbers")
+    _check(n, k)
     if k > n:
         return 0
     var r = 1
@@ -479,7 +545,7 @@ def perm(n: int) -> int: return factorial(n)
 # Largest r with r * r <= n.
 def isqrt(n: int) -> int:
     if n < 0:
-        raise ValueError("isqrt() needs a non-negative number")
+        raise ValueError("isqrt() argument must be nonnegative")
     if n == 0:
         return 0
     var r = int(__sqrt(float(n)))
@@ -549,10 +615,12 @@ def fsum(seq) -> float:
     # Numbers of growing size without common digits; their sum is exact.
     parts: list[float] = []
     var special = 0.0
+    var infinite = 0.0
     for v in seq:
         var x = float(v)
         if x - x != 0.0:
             special += x
+            infinite += x if x == x else 0.0
             continue
         var kept = 0
         for i in range(len(parts)):
@@ -561,9 +629,13 @@ def fsum(seq) -> float:
                 parts[kept] = error
                 kept += 1
             x = s
+        if x - x != 0.0:
+            raise OverflowError("intermediate overflow in fsum")
         while len(parts) > kept:
             parts.pop()
         parts.append(x)
+    if infinite != infinite:
+        raise ValueError("-inf + inf in fsum")
     if special != 0.0:
         return special
     var n = len(parts) - 1
@@ -580,7 +652,8 @@ def fsum(seq) -> float:
         next = total + twice
         if next - total == twice:
             total = next
-    return total
+    # Not -0.0
+    return total + 0.0
 
 def mean(xs) -> float:
     var total = 0.0

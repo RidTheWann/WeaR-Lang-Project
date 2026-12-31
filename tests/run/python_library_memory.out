@@ -1,0 +1,15 @@
+('', 'a', 'aa')
+('a', 'x')
+0 0 1
+('', 'q')
+a
+a
+(1, 2)
+batched(): incomplete batch
+deque(['y', 'z'], maxlen=2)
+('', ['']) ('kkkk', ['vvvv'])
+OrderedDict({'kk': ['vv'], 'kkk': ['vvv'], 'k': ['v']})
+['c'] 0
+0.333
+zero 0.3333333333333333333333333333
+Counter({'a': 4, 'b': 2})
