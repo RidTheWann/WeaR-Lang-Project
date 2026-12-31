@@ -1,0 +1,131 @@
+import os, errno, sys
+from pathlib import Path
+def err(e: Exception):
+    print(type(e).__name__, "|", e)
+def attempt(name: str, f):
+    try:
+        f()
+        print(name, "ok")
+    except OSError as e:
+        print(name, type(e).__name__, e.errno, e.filename, "|", e)
+    except ValueError as e:
+        print(name, "ValueError", "embedded null" in str(e))
+Path("f").write_text("x")
+os.mkdir("d")
+Path("d/in").write_text("")
+os.mkdir("e")
+attempt("mkdir d", lambda: os.mkdir("d"))
+attempt("mkdir f", lambda: os.mkdir("f"))
+attempt("mkdir n/x", lambda: os.mkdir("n/x"))
+attempt("mkdir f/x", lambda: os.mkdir("f/x"))
+attempt("mkdir ''", lambda: os.mkdir(""))
+attempt("makedirs ''", lambda: os.makedirs(""))
+attempt("makedirs d", lambda: os.makedirs("d"))
+attempt("makedirs d ok", lambda: os.makedirs("d", exist_ok=True))
+attempt("makedirs f ok", lambda: os.makedirs("f", exist_ok=True))
+attempt("makedirs f/x/y", lambda: os.makedirs("f/x/y"))
+attempt("makedirs g/h/", lambda: os.makedirs("g/h/"))
+attempt("makedirs g/i/.", lambda: os.makedirs("g/i/."))
+attempt("makedirs g/i/. ok", lambda: os.makedirs("g/i/.", exist_ok=True))
+attempt("rmdir d", lambda: os.rmdir("d"))
+attempt("rmdir f", lambda: os.rmdir("f"))
+attempt("rmdir n", lambda: os.rmdir("n"))
+attempt("remove d", lambda: os.remove("d"))
+attempt("remove n", lambda: os.remove("n"))
+attempt("unlink f/x", lambda: os.unlink("f/x"))
+attempt("remove ''", lambda: os.remove(""))
+attempt("rename f d", lambda: os.rename("f", "d"))
+attempt("rename d f", lambda: os.rename("d", "f"))
+attempt("rename d e", lambda: os.rename("d", "e"))
+attempt("rename n x", lambda: os.rename("n", "x"))
+attempt("rename e e/x", lambda: os.rename("e", "e/x"))
+attempt("rename e f/x", lambda: os.rename("e", "f/x"))
+attempt("replace n x", lambda: os.replace("n", "x"))
+attempt("listdir n", lambda: print(os.listdir("n")))
+attempt("listdir f", lambda: print(os.listdir("f")))
+attempt("listdir ''", lambda: print(os.listdir("")))
+attempt("listdir g", lambda: print(sorted(os.listdir("g"))))
+attempt("chdir n", lambda: os.chdir("n"))
+attempt("chdir f", lambda: os.chdir("f"))
+attempt("stat n", lambda: print(os.stat("n").st_size))
+attempt("lstat f/x", lambda: print(os.lstat("f/x").st_size))
+attempt("chmod n", lambda: os.chmod("n", 0o600))
+attempt("utime n", lambda: os.utime("n", (1, 2)))
+attempt("symlink f d", lambda: os.symlink("f", "d"))
+attempt("symlink f l", lambda: os.symlink("f", "l"))
+attempt("readlink f", lambda: print(os.readlink("f")))
+attempt("readlink l", lambda: print(os.readlink("l")))
+attempt("readlink n", lambda: print(os.readlink("n")))
+attempt("removedirs n", lambda: os.removedirs("n"))
+attempt("removedirs g", lambda: os.removedirs("g"))
+attempt("removedirs g/i", lambda: os.removedirs("g/i"))
+attempt("scandir n", lambda: print(len(list(os.scandir("n")))))
+attempt("mkdir nul", lambda: os.mkdir("a\0b"))
+attempt("remove nul", lambda: os.remove("a\0b"))
+attempt("listdir nul", lambda: print(os.listdir("a\0b")))
+attempt("stat nul", lambda: print(os.stat("a\0b").st_size))
+attempt("rename nul", lambda: os.rename("f", "a\0b"))
+attempt("chdir nul", lambda: os.chdir("a\0b"))
+attempt("long", lambda: os.mkdir("x" * 300))
+attempt("mkdir uni", lambda: os.mkdir("\u00e9\U0001f600"))
+print(sorted(os.listdir(".")))
+s = os.stat("f")
+print(s.st_size, s.st_nlink, oct(s.st_mode & 0o170000), s.st_mtime > 1.7e9, s.st_uid == os.stat(".").st_uid, s.st_ino > 0)
+os.chmod("f", 0o444)
+print(oct(os.stat("f").st_mode), os.access("f", os.R_OK), os.access("f", os.X_OK), os.access("f", os.F_OK), os.access("n", os.F_OK), os.access("d", os.X_OK | os.R_OK))
+os.utime("f", (1.5, 2.25))
+s = os.stat("f")
+print(s.st_atime, s.st_mtime, os.path.getmtime("f"), os.path.getatime("f"))
+os.utime("f", (-10, -20.5))
+print(os.stat("f").st_mtime, os.stat("f").st_atime)
+before = os.stat("f").st_mtime
+os.utime("f", None)
+print(os.stat("f").st_mtime > before)
+print(oct(os.lstat("l").st_mode), os.lstat("l").st_size)
+# environment
+os.environ["X1"] = "a=b"
+os.environ["X2"] = ""
+print(os.environ["X1"], repr(os.environ["X2"]), os.environ.get("X3"), os.environ.get("X3", "z"), os.getenv("X2", "q"), "X2" in os.environ, "X3" in os.environ)
+print(os.environ.pop("X1"), os.environ.pop("X1", "gone"), os.environ.setdefault("X2", "no"), os.environ.setdefault("X4", "yes"), os.environ["X4"])
+os.environ.update({"X5": "5", "X6": "\u00e9 6"})
+print([k for k in os.environ if k.startswith("X")] == [k for k, v in os.environ.items() if k.startswith("X")], sorted([k + "=" + v for k, v in os.environ.items() if k in ("X2", "X4", "X5", "X6")]))
+for k in ["X1", "x1"]:
+    try:
+        print(os.environ[k])
+    except KeyError as e:
+        err(e)
+    try:
+        del os.environ[k]
+    except KeyError as e:
+        err(e)
+    except OSError as e:
+        print("OSError")
+try:
+    os.environ["A=B"] = "x"
+except OSError as e:
+    err(e)
+except ValueError as e:
+    err(e)
+try:
+    os.environ[""] = "x"
+except OSError as e:
+    err(e)
+try:
+    os.environ["Z"] = "a\0b"
+except ValueError as e:
+    err(e)
+n = len(os.environ)
+os.environ["X7"] = "7"
+print(len(os.environ) - n, len(list(os.environ.keys())) == len(list(os.environ.values())), "7" in os.environ.values())
+print(os.strerror(13), os.strerror(9999), os.getpid() == os.getpid(), os.cpu_count() >= 1, os.sep, os.name)
+print(os.path.join(os.getcwd(), "f") == os.path.abspath("f"))
+os.mkdir("dd")
+Path("dd/q").write_text("12")
+for e in sorted(os.scandir("dd"), key=lambda x: x.name):
+    print(e, e.name, e.path, e.is_file(), e.is_dir(), e.is_symlink(), e.stat().st_size)
+with os.scandir(".") as it:
+    print(sorted([x.name for x in it if x.is_file()]), sorted([x.name for x in os.scandir(".") if x.is_symlink()]))
+print(FileNotFoundError(2, "No such", "x"), OSError(5, "abc"), OSError("just text"), OSError(), repr(FileNotFoundError(2, "x")), isinstance(FileExistsError(), OSError))
+print([errno.errorcode[n] for n in [errno.EPERM, errno.ENOENT, errno.EWOULDBLOCK, errno.EDEADLK, errno.EOPNOTSUPP, errno.ECONNREFUSED]])
+for n in [errno.EINTR, errno.ENODEV, errno.EMLINK, errno.ERANGE, errno.EADDRINUSE, errno.ECONNRESET, errno.ECANCELED, 0, -1]:
+    print(n, os.strerror(n) if n > 0 else "")

@@ -1,0 +1,112 @@
+'' '*' false false
+'' '*.py' false false
+'' '**' false true
+'' '**/*' false false
+'' '/*' false false
+'' '*/b.py' false false
+'' 'a/**' false false
+'' 'a/**/*.py' false false
+'' '/**' false false
+'' '/' false false
+'' '**/b/**' false false
+'' '**/**' false true
+'' '**/' false true
+'' 'a**' false false
+'/' '*' false false
+'/' '*.py' false false
+'/' '**' false true
+'/' '**/*' false false
+'/' '/*' false false
+'/' '*/b.py' false false
+'/' 'a/**' false false
+'/' 'a/**/*.py' false false
+'/' '/**' false true
+'/' '/' true true
+'/' '**/b/**' false false
+'/' '**/**' false true
+'/' '**/' false true
+'/' 'a**' false false
+'a/b.py' '*' true false
+'a/b.py' '*.py' true false
+'a/b.py' '**' true true
+'a/b.py' '**/*' true true
+'a/b.py' '/*' false false
+'a/b.py' '*/b.py' true true
+'a/b.py' 'a/**' true true
+'a/b.py' 'a/**/*.py' false true
+'a/b.py' '/**' false false
+'a/b.py' '/' false false
+'a/b.py' '**/b/**' false false
+'a/b.py' '**/**' true true
+'a/b.py' '**/' true true
+'a/b.py' 'a**' false false
+'/a/b/c.py' '*' true false
+'/a/b/c.py' '*.py' true false
+'/a/b/c.py' '**' true true
+'/a/b/c.py' '**/*' true true
+'/a/b/c.py' '/*' false false
+'/a/b/c.py' '*/b.py' false false
+'/a/b/c.py' 'a/**' false false
+'/a/b/c.py' 'a/**/*.py' true false
+'/a/b/c.py' '/**' false true
+'/a/b/c.py' '/' false false
+'/a/b/c.py' '**/b/**' true true
+'/a/b/c.py' '**/**' true true
+'/a/b/c.py' '**/' true true
+'/a/b/c.py' 'a**' false false
+'.a' '*' true true
+'.a' '*.py' false false
+'.a' '**' true true
+'.a' '**/*' false true
+'.a' '/*' false false
+'.a' '*/b.py' false false
+'.a' 'a/**' false false
+'.a' 'a/**/*.py' false false
+'.a' '/**' false false
+'.a' '/' false false
+'.a' '**/b/**' false false
+'.a' '**/**' false true
+'.a' '**/' true true
+'.a' 'a**' false false
+'a/b/c/d' '*' true false
+'a/b/c/d' '*.py' false false
+'a/b/c/d' '**' true true
+'a/b/c/d' '**/*' true true
+'a/b/c/d' '/*' false false
+'a/b/c/d' '*/b.py' false false
+'a/b/c/d' 'a/**' false true
+'a/b/c/d' 'a/**/*.py' false false
+'a/b/c/d' '/**' false false
+'a/b/c/d' '/' false false
+'a/b/c/d' '**/b/**' false true
+'a/b/c/d' '**/**' true true
+'a/b/c/d' '**/' true true
+'a/b/c/d' 'a**' false false
+'..' '*' true true
+'..' '*.py' false false
+'..' '**' true true
+'..' '**/*' false true
+'..' '/*' false false
+'..' '*/b.py' false false
+'..' 'a/**' false false
+'..' 'a/**/*.py' false false
+'..' '/**' false false
+'..' '/' false false
+'..' '**/b/**' false false
+'..' '**/**' false true
+'..' '**/' true true
+'..' 'a**' false false
+file:///a%20b/%C3%A9
+file:///
+file:///a%25b%3Fc%23d
+file:///%F0%9F%98%80~_-.%21%24%26%27%28%29%2A%2B%2C%3B%3D%3A%40
+relative path can't be expressed as a file URI
+file:///a/b
+[PurePosixPath('/z'), PurePosixPath('B'), PurePosixPath('a'), PurePosixPath('a/b'), PurePosixPath('a b'), PurePosixPath('a-b'), PurePosixPath('b')]
+true true true false true
+2 true
+{PurePosixPath('x'): 2}
+x/y a/b/c a/b/c/d/e /b/c a/b a/b/c/d
+. PurePosixPath('.') . [PurePosixPath('a/b'), PurePosixPath('a'), PurePosixPath('.')] / . (PurePosixPath('a/b/c'), PurePosixPath('a/b'))
+ax a/b PurePosixPath('a/b') [PurePosixPath('a')] (PurePosixPath('q'),)
+('usr', 'lib') x.tar.gz 5 true lib /usr/lib/python3.13/x.zip x.tar ['x', 'tar', 'gz']

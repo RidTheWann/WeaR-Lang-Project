@@ -1,0 +1,97 @@
+import os, subprocess, sys
+from subprocess import run, PIPE, DEVNULL, STDOUT, CalledProcessError, TimeoutExpired, check_output, call, check_call
+from pathlib import Path
+def err(e: Exception):
+    print(type(e).__name__, "|", e)
+r = run(["printf", "a\\rb\\r\\nc\\n"], capture_output=True, text=True)
+print(repr(r.stdout))
+for args in [["printf", "%s|", "a b", "", "*", "$HOME", "'", "\"", "\\", "\u00e9\U0001f600", "a\nb", "-n", "--"], ["echo"], ["echo", ""]]:
+    r = run(args, capture_output=True, text=True)
+    print(r.args == args, r.returncode, repr(r.stdout), repr(r.stderr))
+print(run(["cat"], input="", capture_output=True, text=True))
+print(run(["cat"], input="\u00e9\n" * 3, stdout=PIPE, text=True).stdout)
+print(run("cat; echo $0 $1", shell=True, input="x\n", capture_output=True, text=True).stdout)
+print(run("printf 'a\\nb'", shell=True, capture_output=True, text=True).stdout.split("\n"))
+print(run("ls", capture_output=True, text=True).returncode)
+try:
+    run("ls -l", capture_output=True, text=True)
+except FileNotFoundError as e:
+    err(e)
+for args in [["false"], ["sh", "-c", "exit 255"], ["sh", "-c", "kill -TERM $$"], ["sh", "-c", "kill -SEGV $$"], ["sh", "-c", "kill -USR1 $$"], ["true"]]:
+    r = run(args)
+    print(r.returncode, r)
+    try:
+        r.check_returncode()
+        print("fine")
+    except CalledProcessError as e:
+        print(e, e.returncode, e.cmd)
+for args in [["nope"], ["./nope"], ["/"], ["./file"], ["nope/x"], ["./file/x"]]:
+    if not os.path.exists("file"):
+        Path("file").write_text("echo hi\n")
+    try:
+        print(run(args))
+    except OSError as e:
+        err(e)
+os.mkdir("sub")
+print(run(["pwd"], cwd="sub", capture_output=True, text=True).stdout.strip() == os.path.realpath("sub"), run(["pwd"], cwd=Path("sub"), capture_output=True, text=True).stdout.strip() == os.path.realpath("sub"))
+for c in ["nope", "file"]:
+    try:
+        run(["ls"], cwd=c)
+    except OSError as e:
+        err(e)
+try:
+    check_output(["sh", "-c", "echo out; echo err >&2; exit 3"], text=True, stderr=STDOUT)
+except CalledProcessError as e:
+    print(e, repr(e.output), repr(e.stdout), e.returncode)
+print(check_output("echo $((1+2))", shell=True, text=True), end="")
+print(check_output(["cat"], input="in", text=True))
+try:
+    run("sleep 5", shell=True, timeout=0.1)
+except TimeoutExpired as e:
+    print(e)
+try:
+    run(["sh", "-c", "echo before; exec sleep 5"], timeout=0.5, capture_output=True, text=True)
+except TimeoutExpired as e:
+    print(e, e.timeout)
+try:
+    run(["sleep", "5"], timeout=1)
+except TimeoutExpired as e:
+    print(e)
+print(run(["sleep", "0"], timeout=10).returncode)
+try:
+    run(["ls"], capture_output=True, stdout=PIPE)
+except ValueError as e:
+    err(e)
+print(run(["sh", "-c", "echo a; echo b >&2"], stdout=DEVNULL, stderr=PIPE, text=True).stderr)
+print(run(["sh", "-c", "echo a; echo b >&2"], stdout=PIPE, stderr=DEVNULL, text=True).stdout)
+print(run(["cat"], stdin=DEVNULL, capture_output=True, text=True))
+with open("in", "w") as f:
+    f.write("from file\n")
+with open("in") as f:
+    print(run(["cat"], stdin=f, capture_output=True, text=True).stdout)
+with open("out", "w") as f:
+    f.write("first\n")
+    f.flush()
+    run(["sh", "-c", "echo second; echo third >&2"], stdout=f, stderr=STDOUT)
+print(open("out").read())
+with open("out", "a") as f:
+    run("echo x; echo y >&2", shell=True, stdout=f, stderr=f)
+print(sorted(open("out").read().split()))
+print(run(["env"], env={"A": "1", "B": "x y=z", "C": ""}, capture_output=True, text=True).stdout)
+print(repr(run(["/usr/bin/env"], env={}, capture_output=True, text=True).stdout))
+print(call(["sh", "-c", "exit 7"]), check_call("true"), call("exit 9", shell=True))
+try:
+    check_call(["false"])
+except CalledProcessError as e:
+    print(e)
+print(subprocess.getoutput("printf 'a\\n\\n'") == "a\n", subprocess.getstatusoutput("echo x; exit 4"), subprocess.getstatusoutput("kill -9 $$"))
+print(run(["true"]) .returncode)
+big = "line\n" * 100000
+r = run(["cat"], input=big, capture_output=True, text=True)
+print(r.stdout == big, len(r.stderr))
+print(run(["true"], input=big, text=True).returncode, run(["head", "-c", "3"], input=big, capture_output=True, text=True).stdout)
+r = run(["sh", "-c", "head -c 200000 /dev/zero | tr '\\0' a >&2; head -c 200000 /dev/zero | tr '\\0' b"], capture_output=True, text=True)
+print(len(r.stdout), len(r.stderr))
+print(run(["sh", "-c", "printf '\\303\\251'"], capture_output=True, text=True).stdout, run(["echo", str(Path("a/b"))], capture_output=True, text=True).stdout)
+print(os.system("exit 3"), os.system("true"), os.system("kill -9 $$"))
+print(isinstance(CalledProcessError(1, ["x"]), subprocess.SubprocessError), CalledProcessError(2, ["a", "b"]))

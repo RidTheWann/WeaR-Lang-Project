@@ -28,6 +28,8 @@ def _under(root: str, path: str) -> str: return path if root == "" else (root if
 
 def _find(root: str, path: str, recursive: bool, only_dirs: bool, hidden: bool) -> list[str]:
     folder, name = os.path.split(path)
+    if path == "":
+        return []
     if not has_magic(path):
         there = os.path.lexists(_under(root, path)) if name != "" else os.path.isdir(_under(root, folder))
         return [path] if there else []

@@ -1,0 +1,77 @@
+import os
+from pathlib import Path, PurePath
+def attempt(name: str, f):
+    try:
+        f()
+        print(name, "ok")
+    except OSError as e:
+        print(name, type(e).__name__, e.errno, e.filename, "|", e)
+    except ValueError as e:
+        print(name, type(e).__name__, e)
+f = Path("f.txt")
+print(f.exists(), f.is_file(), f.is_dir(), f.is_symlink(), Path("").exists(), Path(".").is_dir())
+print(f.write_text("h\u00e9\nx\r\n"), f.stat().st_size, repr(f.read_text()), len(f.read_bytes()), repr(f.read_text(encoding="latin-1")))
+print(f.write_bytes(f.read_bytes()), f.exists(), f.is_file())
+d = Path("d")
+attempt("mkdir", lambda: d.mkdir())
+attempt("mkdir again", lambda: d.mkdir())
+attempt("mkdir ok", lambda: d.mkdir(exist_ok=True))
+attempt("mkdir deep", lambda: (d / "a/b").mkdir())
+attempt("mkdir parents", lambda: (d / "a/b").mkdir(parents=True))
+attempt("mkdir parents again", lambda: (d / "a/b").mkdir(parents=True))
+attempt("mkdir parents ok", lambda: (d / "a/b").mkdir(parents=True, exist_ok=True))
+attempt("mkdir on file", lambda: f.mkdir(exist_ok=True))
+attempt("mkdir below file", lambda: (f / "x").mkdir(parents=True))
+attempt("rmdir", lambda: d.rmdir())
+attempt("rmdir file", lambda: f.rmdir())
+attempt("unlink none", lambda: Path("no").unlink())
+attempt("unlink missing", lambda: Path("no").unlink(missing_ok=True))
+attempt("unlink dir", lambda: d.unlink())
+attempt("unlink below file", lambda: (f / "x").unlink(missing_ok=True))
+attempt("read none", lambda: print(Path("no").read_text()))
+attempt("read dir", lambda: print(d.read_text()))
+attempt("write dir", lambda: print(d.write_text("")))
+attempt("write deep", lambda: print(Path("no/x").write_text("")))
+attempt("iterdir none", lambda: print(list(Path("no").iterdir())))
+attempt("iterdir file", lambda: print(list(f.iterdir())))
+attempt("stat none", lambda: print(Path("no").stat().st_size))
+attempt("touch", lambda: Path("t").touch())
+attempt("touch again", lambda: Path("t").touch())
+attempt("touch exist", lambda: Path("t").touch(exist_ok=False))
+attempt("touch deep", lambda: Path("no/t").touch())
+attempt("rename none", lambda: print(Path("no").rename("x")))
+attempt("rename", lambda: print(repr(Path("t").rename("t2"))))
+attempt("rename path", lambda: print(repr(Path("t2").rename(d / "t3"))))
+attempt("replace", lambda: print(repr((d / "t3").replace("f2"))))
+attempt("readlink", lambda: print(Path("f2").readlink()))
+attempt("symlink", lambda: Path("l").symlink_to("f.txt"))
+attempt("symlink again", lambda: Path("l").symlink_to("f.txt"))
+attempt("symlink dir", lambda: Path("ld").symlink_to(d, target_is_directory=True))
+attempt("chmod none", lambda: Path("no").chmod(0o600))
+print(Path("l").is_symlink(), Path("l").is_file(), Path("l").readlink(), Path("ld").is_dir(), sorted(Path("ld").iterdir()), Path("l").lstat().st_size)
+here = Path.cwd()
+print(here.is_absolute(), here == Path(os.getcwd()), Path("l").resolve() == here.resolve() / "f.txt", Path("ld/../x").resolve() == here.resolve() / "x", Path("no/../y").resolve() == here.resolve() / "y", Path("a/b").absolute() == here / "a/b", Path("a/../b").absolute() == here / "a/../b", Path("").absolute() == here)
+attempt("resolve strict", lambda: print(Path("/no/x").resolve(strict=True)))
+os.environ["HOME"] = "/h"
+print(Path.home(), Path("~/a").expanduser(), Path("~").expanduser(), Path("a/~").expanduser(), Path("/~").expanduser())
+print(f.samefile("f.txt"), f.samefile(Path("l")), f.samefile("f2"))
+with f.open() as h:
+    print([line for line in h])
+with f.open("a") as h:
+    h.write("more")
+with f.open("r", encoding="utf-8") as h:
+    print(len(h.read()))
+print(repr(f.with_suffix(".md")), repr(f.parent), repr(f.resolve().parent == here.resolve()), [repr(p) for p in (d / "x").parents], repr("a" / f), repr(f.joinpath("q", "r")))
+print(sorted(p.name for p in here.iterdir()), isinstance(f, PurePath), isinstance(f, Path))
+print(f == PurePath("f.txt"), PurePath("f.txt") == f, Path("a") in [PurePath("a")], len({Path("a"), Path("a/")}))
+print(max(here.glob("f*"), key=lambda p: p.stat().st_size).name)
+print(open(f).read() == f.read_text(), os.path.getsize(f), os.path.join(d, "x"), os.fspath(f), str(f))
+ps: list[Path] = [Path("b"), Path("a")]
+ps.sort()
+print(ps, sorted(ps, reverse=True), min(ps))
+print(f.write_text("a\nb", newline="\r\n"), f.read_bytes() == Path("f.txt").read_bytes(), f.stat().st_size)
+for p in [d, f]:
+    if p.is_dir():
+        print("dir", p)
+    else:
+        print("file", p, p.stat().st_size)

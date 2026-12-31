@@ -417,7 +417,7 @@ The names below need no import; importing them as in Python is fine.
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
   NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
 * The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
-  (0 and `""` when there are none; `errno` has the numbers of Linux everywhere, see the module `errno`). Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
+  (0 and `""` where Python has `None`; `errno` has the numbers of Linux everywhere, see the module `errno`). A NUL in a path is a `ValueError`. Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
   PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * **Panics** are programming errors: index out of range, missing dict key with `d[k]`, integer division by zero, unwrapping none, failed
@@ -500,8 +500,8 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 * **`os`**: `listdir scandir walk mkdir makedirs rmdir removedirs remove rename replace stat access chmod utime symlink readlink getcwd chdir`, `environ getenv putenv`, `system getpid cpu_count`.
   WeaR's own `read write append args env` are there as well. The result of `stat` has the fields, without an index.
 * **`os.path`**: `join split splitext basename dirname normpath abspath realpath relpath commonprefix commonpath expanduser expandvars isabs`, `exists isfile isdir islink getsize getmtime samefile`,
-  and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`.
-* **`shutil`**: `copy copy2 copyfile copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
+  and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`. `realpath(path, strict=True)` and `Path.resolve(strict=True)` raise for a part that does not exist.
+* **`shutil`**: `copy copy2 copyfile copyfileobj copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
 * **`glob`** and **`fnmatch`**: `glob(pattern, root_dir, recursive, include_hidden)`, `iglob`, `escape`; `fnmatch fnmatchcase filter`. `fnmatch.translate` does not exist.
 * **`tempfile`**: `TemporaryDirectory` and `NamedTemporaryFile` for `with`, `mkdtemp gettempdir`. `NamedTemporaryFile()` is a file of text unless its mode has a `b`; Python's default is `"w+b"`.
 
