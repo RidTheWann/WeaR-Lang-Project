@@ -1,6 +1,5 @@
 # Helpers for `with`, as in Python. `@contextmanager` and `suppress(ValueError, ...)` are part of the
 # language.
-import _host
 
 # `with closing(x) as y:` calls `x.close()` at the end; `with x as y:` does the same.
 def closing(thing): return thing
@@ -24,17 +23,3 @@ class redirect_stdout[T]:
         __redirected.append((text: str) => { target.write(text) })
         return target
     def __exit__(self, kind, error, trace): __redirected.pop()
-
-# `with chdir("folder"):` works there and goes back.
-class chdir:
-    path: str
-    _old: list[str] = []
-    def __init__(self, path): self.path = __path(path)
-    def __enter__(self):
-        self._old.append(_host.cwd())
-        _go(self.path)
-    def __exit__(self, kind, error, trace): _go(self._old.pop())
-
-def _go(path: str):
-    if not _host.chdir(path):
-        _host.fail(path)
