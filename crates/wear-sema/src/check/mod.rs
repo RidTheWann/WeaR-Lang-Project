@@ -1590,7 +1590,7 @@ impl<'a> Checker<'a> {
                             "then this raises TypeError; test it first with `if x is not None:`, or use `x ?? default`",
                             "jika kosong, ini menimbulkan TypeError; periksa dulu dengan `jika x bukan kosong:`, atau pakai `x ?? bawaan`",
                         );
-                    } else if let (Some(t), true) = (optional, en.contains("?`")) {
+                    } else if let (Some(t), true) = (optional, names_optional(&en)) {
                         let shown = self.show(*t);
                         d.msg.en = format!("`{}` does not work: this value may be none (`{shown}`)", inst.name);
                         d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)", inst.name);
@@ -1632,6 +1632,11 @@ impl<'a> Checker<'a> {
         }
         d
     }
+}
+
+/// A type like `str?` in a message; `?` alone is a type that is not known.
+fn names_optional(text: &str) -> bool {
+    text.match_indices("?`").any(|(i, _)| !text[..i].ends_with([' ', '`', '(', '[']))
 }
 
 /// `return` occurs in the body.

@@ -71,7 +71,7 @@ class Future[T]:
     # `fn(future)` is called when the result is there, at once if it is there already.
     def add_done_callback(self, fn: fn(Future[T])):
         if self._done:
-            fn(self)
+            _process.tell(fn, self)
         else:
             self._callbacks.append(fn)
 
@@ -94,7 +94,7 @@ class Future[T]:
         calls = self._callbacks
         self._callbacks = []
         for f in calls:
-            f(self)
+            _process.tell(f, self)
 
     def __repr__(self) -> str:
         if self._cancelled:
@@ -106,10 +106,20 @@ class Future[T]:
         else:
             return "<Future state=finished>"
 
-def _submit[T](team: _process.Team, f: fn() -> list[T]) -> Future[T]:
+def _submit[D, T](team: _process.Team, f: fn(D) -> list[T], data: D) -> Future[T]:
     future: Future[T] = Future(team)
-    future._task = team.add(f, (xs) => { future._value = xs; future._finish() }, (e, at) => { future._fail(e, at) })
+    future._task = team.add(f, data, (xs) => { future._value = xs; future._finish() }, (e, at) => { future._fail(e, at) })
     return future
+
+# What a worker does: `d` is the function and its arguments.
+def _call(d):
+    fn, args = d
+    return [fn(*args) for _ in "1"]
+
+# The same with a part of a `map`.
+def _part(d):
+    fn, rows = d
+    return [[fn(*x) for x in rows]]
 
 # The results in the order of the tasks.
 def _results[T](parts: list[Future[list[T]]], timeout: float?):
@@ -138,9 +148,8 @@ class ProcessPoolExecutor:
     # The task begins at once if a worker is free. The arguments are copied.
     def submit(self, fn, *args):
         self._open()
-        given = _process.copied(args)
-        future = _submit(self._team, () => [fn(*given) for _ in "1"])
-        self._team.flush(1)
+        future = _submit(self._team, _call, (fn, args))
+        self._team.flush()
         return future
 
     # `fn(x, y, ...)` for the elements of the iterables, `chunksize` of them in one task.
@@ -148,8 +157,8 @@ class ProcessPoolExecutor:
         self._open()
         if chunksize < 1:
             raise ValueError("chunksize must be >= 1.")
-        parts = [_submit(self._team, () => [[fn(*x) for x in _process.copied(part)]]) for part in _process.chunks(list(zip(*iterables)), chunksize)]
-        self._team.flush(len(parts))
+        parts = [_submit(self._team, _part, (fn, part)) for part in _process.chunks(list(zip(*iterables)), chunksize)]
+        self._team.flush()
         return _results(parts, timeout)
 
     # `cancel_futures` withdraws what no process has begun.
@@ -157,11 +166,13 @@ class ProcessPoolExecutor:
         self._closed = true
         if cancel_futures:
             self._team.withdraw()
+        self._team.close()
         if wait:
-            _process.until(() => self._team.is_idle(), none)
+            _process.until(() => self._team.is_over(), none)
 
     def __enter__(self): return self
     def __exit__(self, kind, error, trace): self.shutdown()
+    def __del__(self): self._team.close()
 
 class ThreadPoolExecutor:
     _closed: bool = false

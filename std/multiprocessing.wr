@@ -236,22 +236,17 @@ class _Parts[T]:
 
     def is_done(self) -> bool: return len(self.ready) == len(self.parts)
 
-    # Waits until `n` parts are there and gives the last of them.
-    def reach(self, n: int, ordered: bool) -> list[T]:
-        if ordered:
-            _process.until(() => self.parts[n].done, none)
-        else:
-            _process.until(() => len(self.ready) > n, none)
+    # Waits for part `n` of all or of those that are done.
+    def reach(self, n: int, ordered: bool, timeout: float?):
+        if not _process.until(() => self.parts[n].done if ordered else len(self.ready) > n, timeout):
+            raise TimeoutError()
+
+    def take(self, n: int, ordered: bool) -> list[T]:
         p = self.parts[n] if ordered else self.ready[n]
         e = p.error
         if e is not none:
             _process.throw(e, p.at)
         return p.values
-
-    def one_by_one(self, ordered: bool):
-        for n in range(len(self.parts)):
-            for x in self.reach(n, ordered):
-                yield x
 
     def collect(self, result: AsyncResult[list[T]]):
         out: list[T] = []
@@ -269,6 +264,43 @@ class _Parts[T]:
         if self.is_done():
             self.end(self)
 
+# The results one by one. An error of one of them is raised in its place, and the next one is there after that.
+class IMapIterator[T]:
+    _all: _Parts[T]
+    _ordered: bool
+    _part: int = 0
+    _values: list[T] = []
+    _at: int = 0
+
+    def __iter__(self) -> IMapIterator[T]: return self
+    def __next__(self) -> T:
+        if not self._fill(none):
+            raise StopIteration()
+        return self._take()
+
+    # `timeout` in seconds
+    def next(self, timeout: float? = none) -> T:
+        if not self._fill(timeout):
+            raise StopIteration()
+        return self._take()
+
+    # False at the end
+    def _fill(self, timeout: float?) -> bool:
+        while self._at == len(self._values):
+            n = self._part
+            if n == len(self._all.parts):
+                return false
+            self._all.reach(n, self._ordered, timeout)
+            self._part += 1
+            self._values = []
+            self._at = 0
+            self._values = self._all.take(n, self._ordered)
+        return true
+
+    def _take(self) -> T:
+        self._at += 1
+        return self._values[self._at - 1]
+
 class Pool:
     _team: _process.Team
     _size: int
@@ -283,7 +315,8 @@ class Pool:
         self._size = n
         self._team = _process.Team(n, _process.setup(initializer, initargs), false)
 
-    def _spread[T, R](self, xs: list[T], size: int?, f: fn(T) -> list[R]) -> _Parts[R]:
+    # `f` gets `func` and some of the elements.
+    def _spread[F, T, R](self, func: F, xs: list[T], size: int?, f: fn((F, list[T])) -> list[R]) -> _Parts[R]:
         if self._state != 0:
             raise ValueError("Pool not running")
         if size is not none and size < 1:
@@ -293,8 +326,8 @@ class Pool:
         for c in chunks:
             all.parts.append(_Part())
         for i, c in enumerate(chunks):
-            _hand_out(self._team, all, all.parts[i], c, f)
-        self._team.flush(len(chunks))
+            _hand_out(self._team, all, all.parts[i], (func, c), f)
+        self._team.flush()
         return all
 
     # `func(x)` for every x, `chunksize` of them in one task. Waits for all results.
@@ -304,36 +337,40 @@ class Pool:
     def starmap(self, func, iterable, chunksize: int? = none): return self.starmap_async(func, iterable, chunksize).get()
 
     def map_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none):
-        return _together(self._spread([x for x in iterable], chunksize, (x) => [func(x) for _ in "1"]), callback, error_callback)
+        return _together(self._spread(func, [x for x in iterable], chunksize, _each), callback, error_callback)
 
     def starmap_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none):
-        return _together(self._spread([x for x in iterable], chunksize, (x) => [func(*x) for _ in "1"]), callback, error_callback)
+        return _together(self._spread(func, [x for x in iterable], chunksize, _each_star), callback, error_callback)
 
     # The results one by one, in order.
     def imap(self, func, iterable, chunksize: int = 1):
-        return self._spread([x for x in iterable], chunksize, (x) => [func(x) for _ in "1"]).one_by_one(true)
+        return IMapIterator(self._spread(func, [x for x in iterable], chunksize, _each), true)
 
     # The results one by one, as they are done.
     def imap_unordered(self, func, iterable, chunksize: int = 1):
-        return self._spread([x for x in iterable], chunksize, (x) => [func(x) for _ in "1"]).one_by_one(false)
+        return IMapIterator(self._spread(func, [x for x in iterable], chunksize, _each), false)
 
     def apply(self, func, args=()): return self.apply_async(func, args).get()
 
     def apply_async(self, func, args=(), callback=none, error_callback=none):
         if self._state != 0:
             raise ValueError("Pool not running")
-        given = _process.copied(args)
-        result = _result_of(() => [func(*given) for _ in "1"])
-        self._team.add(() => [func(*given) for _ in "1"],
+        call = (d) => {
+            f, xs = d
+            return [f(*xs) for _ in "1"]
+        }
+        result = _result_of(call, (func, args))
+        self._team.add(call, (func, args),
             (xs) => { result._give(xs[0]); _tell(callback, xs[0]) },
             (e, at) => { result._fail(e, at); _tell(error_callback, e) })
-        self._team.flush(1)
+        self._team.flush()
         return result
 
     # No more tasks; those that are there will be done.
     def close(self):
         if self._state == 0:
             self._state = 1
+            self._team.close()
 
     # Ends the workers at once.
     def terminate(self):
@@ -344,22 +381,31 @@ class Pool:
     def join(self):
         if self._state == 0:
             raise ValueError("Pool is still running")
-        _process.until(() => self._team.is_idle(), none)
+        _process.until(() => self._team.is_over(), none)
 
     def __enter__(self) -> Pool: return self
     def __exit__(self, kind, error, trace): self.terminate()
     def __del__(self): self._team.stop()
 
-def _hand_out[T, R](team: _process.Team, all: _Parts[R], p: _Part[R], xs: list[T], f: fn(T) -> list[R]):
-    team.add(() => [y for x in _process.copied(xs) for y in f(x)],
+# What a worker does with a part of a `map`: `d` is the function and some elements.
+def _each(d):
+    func, xs = d
+    return [func(x) for x in xs]
+
+def _each_star(d):
+    func, xs = d
+    return [func(*x) for x in xs]
+
+def _hand_out[D, R](team: _process.Team, all: _Parts[R], p: _Part[R], data: D, f: fn(D) -> list[R]):
+    team.add(f, data,
         (ys) => { p.values = ys; all.finished(p) },
         (e, at) => { p.error = e; p.at = at; all.finished(p) })
 
-def _result_of[T](f: fn() -> list[T]) -> AsyncResult[T]: return AsyncResult()
+def _result_of[D, T](f: fn(D) -> list[T], data: D) -> AsyncResult[T]: return AsyncResult()
 
 def _tell(callback, x):
     if callback is not none:
-        callback(x)
+        _process.tell(callback, x)
 
 def _together[T](all: _Parts[T], callback, error_callback) -> AsyncResult[list[T]]:
     result: AsyncResult[list[T]] = AsyncResult()
@@ -410,9 +456,9 @@ class _Channel[T]:
             return _process.channel_put(self._file, x, timeout)
         if self._takers == 0:
             return 3
-        while self._room > 0 and len(self._items) >= self._room:
-            if not _others():
-                return 0 if timeout >= 0.0 else 2
+        # Those who will take something out of a full queue may have to wait for its end first, so they do not run now.
+        if self._room > 0 and len(self._items) >= self._room and (timeout == 0.0 or len(_later) == 0 and _current is none):
+            return 0 if timeout >= 0.0 else 2
         self._items.append(_process.copied(x))
         return 1
 

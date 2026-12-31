@@ -57,6 +57,10 @@ impl<'a> Checker<'a> {
         base.into_iter().chain(parts).find_map(|t| self.unsendable(t, seen))
     }
 
+    pub(super) fn is_sendable(&mut self, ty: Ty) -> bool {
+        self.unsendable(ty, &mut vec![]).is_none()
+    }
+
     /// `__sendable(x)`: reports a type that cannot be sent; nothing happens in the program.
     pub(super) fn check_sendable(&mut self, x: TExpr, span: Span) -> TExpr {
         if let Some(t) = self.unsendable(x.ty, &mut vec![]) {

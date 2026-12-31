@@ -698,7 +698,9 @@ impl<'c, 'a> Lower<'c, 'a> {
         let ty = self.c.globals[g.ix()].ty;
         let ty = self.ty(ty);
         let id = GlobalId(self.globals.len() as u32);
-        self.globals.push(Global { name: self.c.d.globals[g.ix()].name.to_string(), symbol: String::new(), ty, needs_check: false });
+        let d = &self.c.d.globals[g.ix()];
+        let varies = !d.is_const && !self.c.loaded.mods[d.module.0 as usize].is_std;
+        self.globals.push(Global { name: d.name.to_string(), symbol: String::new(), ty, needs_check: false, varies });
         self.glob_ids.insert(g, id);
         id
     }

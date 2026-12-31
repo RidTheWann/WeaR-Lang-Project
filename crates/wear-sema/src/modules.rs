@@ -69,6 +69,9 @@ const STD: &[(&str, &str)] = &[
     ("logging", include_str!("../../../std/logging.wr")),
     ("math", include_str!("../../../std/math.wr")),
     ("multiprocessing", include_str!("../../../std/multiprocessing.wr")),
+    ("multiprocessing/connection", include_str!("../../../std/multiprocessing/connection.wr")),
+    ("multiprocessing/dummy", include_str!("../../../std/multiprocessing/dummy.wr")),
+    ("multiprocessing/pool", include_str!("../../../std/multiprocessing/pool.wr")),
     ("operator", include_str!("../../../std/operator.wr")),
     ("os", include_str!("../../../std/os.wr")),
     ("os/path", include_str!("../../../std/os/path.wr")),
@@ -437,11 +440,15 @@ impl ModuleLoader<'_> {
         let is_package = !packages.is_empty();
         candidates.extend(packages);
         if let Some(name) = std_name {
-            let mut d = Diag::error(span, format!("module `{shown}` not found"), format!("modul `{shown}` tidak ditemukan"))
-                .help(
-                    format!("looked for `{}` and in the standard library ({})", candidates.join("`, `"), std_list()),
-                    format!("sudah dicari `{}` dan di pustaka standar ({})", candidates.join("`, `"), std_list()),
-                );
+            let mut d = Diag::error(span, format!("module `{shown}` not found"), format!("modul `{shown}` tidak ditemukan"));
+            if let Some((en, id)) = shown.rsplit_once('.').and_then(|(package, part)| crate::decls::instead(package, part)) {
+                self.diags.push(d.help(en, id));
+                return None;
+            }
+            d = d.help(
+                format!("looked for `{}` and in the standard library ({})", candidates.join("`, `"), std_list()),
+                format!("sudah dicari `{}` dan di pustaka standar ({})", candidates.join("`, `"), std_list()),
+            );
             // `from pkg import part` where `pkg` is only a folder.
             let part = match import {
                 Import::From { names, .. } => names.iter().find(|n| {

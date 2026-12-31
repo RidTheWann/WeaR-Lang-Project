@@ -333,6 +333,24 @@ impl<'a> Checker<'a> {
         again
     }
 
+    /// Whether `f` is a function that is called with `count` arguments, some of them for parameters with default values,
+    /// and nobody knows it yet.
+    pub(super) fn needs_count(&mut self, f: Ty, count: usize) -> bool {
+        self.pending.clone().into_iter().any(|id| {
+            let l = &self.lambdas[id.ix()];
+            if !l.arity.is_some_and(|(_, most)| count > l.params.len() && count <= most) {
+                return false;
+            }
+            let ty = self.t.func(l.params.clone(), l.ret);
+            self.t.zonk(ty) == self.t.zonk(f)
+        })
+    }
+
+    pub(super) fn is_func(&mut self, t: Ty) -> bool {
+        let t = self.concrete(t);
+        matches!(self.t.get(t), TyK::Func(..))
+    }
+
     pub(super) fn known_arity(&self, span: Span) -> Option<usize> {
         self.arities.get(&(self.trace(), span)).copied()
     }

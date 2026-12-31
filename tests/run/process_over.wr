@@ -1,0 +1,51 @@
+# No process and no open file is left after `shutdown`, `join` or the end of a `with`.
+import os
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool, Process
+
+def f(x):
+    return x * x
+
+def files():
+    return len(os.listdir("/proc/self/fd"))
+
+def children():
+    me = str(os.getpid())
+    out = []
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            try:
+                with open(f"/proc/{name}/stat") as fi:
+                    s = fi.read().split()
+                    if s[3] == me:
+                        out.append(s[2])
+            except OSError:
+                pass
+    return out
+
+if __name__ == "__main__":
+    n = files()
+    with ProcessPoolExecutor(3) as ex:
+        print(list(ex.map(f, range(5))))
+    print(children(), files() - n)
+    ex = ProcessPoolExecutor(3)
+    print(ex.submit(f, 3).result())
+    ex.shutdown()
+    print(children(), files() - n)
+    p = Pool(3)
+    print(p.map(f, [1, 2]))
+    p.close()
+    p.join()
+    print(children(), files() - n)
+    ps = [Process(target=f, args=(i,)) for i in range(5)]
+    for p in ps:
+        p.start()
+    for p in ps:
+        p.join()
+    print(children(), files() - n)
+    left = ProcessPoolExecutor(2).submit(f, 7)
+    print(left.result())
+    for _ in range(50):
+        with ProcessPoolExecutor(2) as ex:
+            ex.submit(f, 1)
+    print(children(), files() - n)
