@@ -1125,6 +1125,10 @@ class async_iter[T]:
 # Generators that an `async for` left early. `asyncio` runs these.
 var __closers: list[coroutine[none]] = []
 
+def __leave(g):
+    if g.__state > 0:
+        __closers.append(g.aclose())
+
 def __take_closers() -> list[coroutine[none]]:
     global __closers
     all = __closers

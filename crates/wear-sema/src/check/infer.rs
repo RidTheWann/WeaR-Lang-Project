@@ -543,6 +543,9 @@ impl<'a> Checker<'a> {
             }
             _ => d,
         };
+        if self.coro_result(to).is_none() {
+            d = self.about_coroutine(d, from);
+        }
         self.diag(d);
     }
 
@@ -948,6 +951,7 @@ impl<'a> Checker<'a> {
                 if !fits {
                     return Err(e);
                 }
+                self.callback_result(*r, *q, span);
                 // A closure around it converts the arguments and the result.
                 let (st, f) = self.temp("f", e);
                 let TK::Var(v) = f.kind else { return Err(f) };

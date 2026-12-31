@@ -367,6 +367,8 @@ impl<'a> Checker<'a> {
                 d = d.help(format!("define `{method}(self, other)` in `{x}`"), format!("definisikan `{method}(self, other)` di `{x}`"));
             }
         }
+        d = self.about_coroutine(d, a.ty);
+        d = self.about_coroutine(d, b.ty);
         self.diag(d);
         TExpr::error(span)
     }

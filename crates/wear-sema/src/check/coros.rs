@@ -83,7 +83,13 @@ impl<'a> Checker<'a> {
     }
 
     /// Help where the result of a coroutine was meant and not the coroutine.
-    pub fn about_coroutine(&self, d: Diag, t: Ty) -> Diag {
+    pub fn about_coroutine(&mut self, d: Diag, t: Ty) -> Diag {
+        if matches!(self.t.get(t), TyK::Func(_, r) if self.coro_result(r).is_some()) {
+            return d.help(
+                "this is the function itself; its call gives the coroutine: write `f()`",
+                "ini fungsinya sendiri; pemanggilannya yang memberi coroutine: tulis `f()`",
+            );
+        }
         if self.coro_result(t).is_some() {
             return d.help(
                 "this is a coroutine, which has not run yet: `await` runs it and gives its result",
@@ -95,6 +101,9 @@ impl<'a> Checker<'a> {
                 "this is an asynchronous generator: `async for x in g` takes its elements",
                 "ini generator asinkron: `async for x in g` (`asinkron untuk x dalam g`) mengambil elemennya",
             );
+        }
+        if self.find_method(t, "__await__", Some(0)).is_some() {
+            return d.help("`await` waits for it and gives its result", "`await` (`tunggu`) menunggunya dan memberi hasilnya");
         }
         d
     }
@@ -128,6 +137,8 @@ impl<'a> Checker<'a> {
             if self.is_fresh(&x) { x } else { self.prelude_call("__unused", vec![x], at) }
         } else if self.find_method(ty, "__await__", Some(0)).is_some() {
             self.method_call_typed(x, "__await__", vec![], at)
+        } else if self.find_method(ty, "__await_any", Some(0)).is_some() {
+            self.method_call_typed(x, "__await_any", vec![], at)
         } else {
             return self.not_awaitable(ty, at);
         };
@@ -291,6 +302,23 @@ impl<'a> Checker<'a> {
         IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond: block(run, more), elem: value, step: vec![], index: None }, len: None }
     }
 
+    /// `async for row in rows():` that is left early while `rows` has a `finally` to run: nobody else has the generator, so
+    /// it is handed to the event loop, as Python does. Gives the statement that makes the generator and the one for the end.
+    pub(super) fn closed_later(&mut self, i: &mut IterSrc) -> Option<(TStmt, TStmt)> {
+        let TS::Let(v, Some(x)) = &i.setup.first()?.kind else { return None };
+        let (TK::Call(f, _) | TK::CallMethod(f, _)) = &x.kind else { return None };
+        let InstKind::Fn(f) = self.insts[f.ix()].kind else { return None };
+        let def = &self.d.func(f).def;
+        if self.cxr().env.is_std || !def.is_async || !scan::yields(&def.body) || !scan::cleans_up(&def.body) {
+            return None;
+        }
+        let g = TExpr::new(TK::Var(*v), x.ty, x.span);
+        let first = i.setup.remove(0);
+        let leave = self.prelude_call("__leave", vec![g], first.span);
+        let last = st(TS::Expr(leave), first.span);
+        Some((first, last))
+    }
+
     /// The result of a coroutine that has ended, or the current element of an asynchronous generator.
     pub fn handed_over(&mut self, c: TExpr, span: Span) -> TExpr {
         let ty = self.concrete(c.ty);
@@ -349,5 +377,22 @@ impl<'a> Checker<'a> {
         let ty = if self.t.get(ty) == TyK::NoneT { self.nothing_type() } else { ty };
         let value = TExpr { ty, ..value };
         Some(self.stop_walk(s1, value, ty, "StopAsyncIteration", span))
+    }
+
+    /// `button.on("click", save)` where `save` is `async`: a call only gives a coroutine, which is dropped.
+    pub(super) fn callback_result(&mut self, given: Ty, wanted: Ty, span: Span) {
+        if wanted == UNIT && self.coro_result(given).is_some() && !self.cxr().env.is_std {
+            self.diag(
+                Diag::warning(
+                    span,
+                    "this function is `async`, but nobody awaits the coroutine that its call gives",
+                    "fungsi ini `async` (`asinkron`), tetapi coroutine hasil pemanggilannya tidak pernah ditunggu",
+                )
+                .help(
+                    "start it as a task: `lambda: asyncio.create_task(f())`",
+                    "jalankan sebagai task: `lambda: asyncio.create_task(f())`",
+                ),
+            );
+        }
     }
 }

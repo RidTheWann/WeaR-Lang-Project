@@ -41,7 +41,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Help for things that only a list can do.
-    pub fn about_generator(&self, d: Diag, t: Ty) -> Diag {
+    pub fn about_generator(&mut self, d: Diag, t: Ty) -> Diag {
         if self.iter_elem(t).is_none() {
             return self.about_coroutine(d, t);
         }

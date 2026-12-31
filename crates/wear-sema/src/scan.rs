@@ -181,6 +181,11 @@ pub fn first_yield(b: &Block) -> Option<Span> {
     })
 }
 
+/// The body has a `try` or a `with`: there may be something to do when a generator is left half way.
+pub fn cleans_up(b: &Block) -> bool {
+    b.iter().any(|s| matches!(s.kind, StmtKind::Try { .. }) || child_blocks(s).into_iter().any(cleans_up))
+}
+
 /// The body can end an iteration the way Python does: with `raise StopIteration`, or with a `next`
 /// that raises it.
 pub fn stops(b: &Block) -> bool {

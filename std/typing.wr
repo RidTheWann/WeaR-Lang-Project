@@ -19,5 +19,10 @@ type Mapping[K, V] = dict[K, V]
 type MutableMapping[K, V] = dict[K, V]
 type AbstractSet[T] = set[T]
 type MutableSet[T] = set[T]
+type Awaitable[T] = coroutine[T]
+type Coroutine[S, R, T] = coroutine[T]
+type AsyncIterator[T] = async_iter[T]
+type AsyncIterable[T] = async_iter[T]
+type AsyncGenerator[T, S] = async_iter[T]
 
 const TYPE_CHECKING = false
