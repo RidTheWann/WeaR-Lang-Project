@@ -346,7 +346,7 @@ fn exit_method(f: &mut FuncDef) {
     rewrite(&mut f.body, &mut |e| {
         let span = e.span;
         match &mut e.kind {
-            ExprKind::Not(a) => test(a),
+            ExprKind::Not(a) | ExprKind::Cond { cond: a, .. } => test(a),
             ExprKind::And(a, b) | ExprKind::Or(a, b) => {
                 test(a);
                 test(b);
