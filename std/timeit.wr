@@ -1,0 +1,49 @@
+# Python's `timeit`. Measured is a function, not the text of a program.
+import time
+
+const default_number = 1000000
+const default_repeat = 5
+
+def default_timer() -> float: return time.perf_counter()
+
+def timeit(stmt, setup = none, timer = none, number: int = 1000000) -> float: return Timer(stmt, setup, timer).timeit(number)
+def repeat(stmt, setup = none, timer = none, repeat: int = 5, number: int = 1000000) -> list[float]: return Timer(stmt, setup, timer).repeat(repeat, number)
+
+class Timer:
+    _run: fn(int) -> float
+    def __init__(self, stmt, setup = none, timer = none):
+        clock: fn() -> float = _clock(timer)
+        prepare = _prepare(setup)
+        self._run = (number: int) => {
+            prepare()
+            start = clock()
+            for _ in range(number):
+                stmt()
+            return clock() - start
+        }
+    def timeit(self, number: int = 1000000) -> float: return self._run(number)
+    def repeat(self, repeat: int = 5, number: int = 1000000) -> list[float]: return [self._run(number) for _ in range(repeat)]
+    # How often `stmt` runs in 0.2 seconds, and the time of that
+    def autorange(self, callback = none) -> (int, float):
+        var i = 1
+        while true:
+            for j in [1, 2, 5]:
+                number = i * j
+                taken = self._run(number)
+                if callback is not none:
+                    callback(number, taken)
+                if taken >= 0.2:
+                    return (number, taken)
+            i *= 10
+
+def _clock(timer) -> fn() -> float:
+    if timer is none:
+        return () => time.perf_counter()
+    else:
+        return () => float(timer())
+
+def _prepare(setup) -> fn():
+    if setup is none or setup is str:
+        return () => {}
+    else:
+        return () => { setup() }

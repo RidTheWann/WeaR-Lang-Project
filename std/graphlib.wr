@@ -1,0 +1,131 @@
+# Python's `graphlib`: an order in which every node comes behind the ones that it needs
+class CycleError(ValueError):
+    # The text and the nodes of the circle; those that are no texts as str(node)
+    args: (str, list[str])
+    def __init__(self, message: str, nodes: list[str], shown: str):
+        super().__init__(f"('{message}', {shown})")
+        self.args = (message, nodes)
+
+class _Node[T]:
+    node: T
+    # How many nodes are missing before it; -1: given out, -2: done
+    needs: int = 0
+    after: list[T] = []
+
+class TopologicalSorter[T]:
+    _nodes: dict[T, _Node[T]] = {}
+    _ready: list[T] = []
+    _prepared: bool = false
+    _out: int = 0
+    _finished: int = 0
+
+    # `graph` tells for a node what it needs.
+    def __init__(self, graph = none):
+        if graph is not none:
+            for node, needs in graph.items():
+                self._add(node, list(needs))
+
+    def _of(self, node: T) -> _Node[T]:
+        found = self._nodes.get(node)
+        if found is not none:
+            return found
+        made = _Node(node)
+        self._nodes[node] = made
+        return made
+
+    def add(self, node: T, *predecessors: T): self._add(node, list(predecessors))
+
+    def _add(self, node: T, needs: list[T]):
+        if self._prepared:
+            raise ValueError("Nodes cannot be added after a call to prepare()")
+        self._of(node).needs += len(needs)
+        for x in needs:
+            self._of(x).after.append(node)
+
+    def prepare(self):
+        if self._prepared:
+            raise ValueError("cannot prepare() more than once")
+        self._prepared = true
+        self._ready = [n.node for n in self._nodes.values() if n.needs == 0]
+        cycle = self._cycle()
+        if len(cycle) > 0:
+            raise CycleError("nodes are in a cycle", [str(x) for x in cycle], repr(cycle))
+
+    def _check(self):
+        if not self._prepared:
+            raise ValueError("prepare() must be called first")
+
+    def get_ready(self) -> tuple[T, ...]:
+        self._check()
+        result = tuple(self._ready)
+        for node in result:
+            self._nodes[node].needs = -1
+        self._ready.clear()
+        self._out += len(result)
+        return result
+
+    def is_active(self) -> bool:
+        self._check()
+        return self._finished < self._out or len(self._ready) > 0
+    def __bool__(self) -> bool: return self.is_active()
+
+    def done(self, *nodes: T):
+        self._check()
+        for node in nodes:
+            info = self._nodes.get(node)
+            if info is none:
+                raise ValueError(f"node {repr(node)} was not added using add()")
+            if info.needs >= 0:
+                raise ValueError(f"node {repr(node)} was not passed out (still not ready)")
+            if info.needs == -2:
+                raise ValueError(f"node {repr(node)} was already marked done")
+            info.needs = -2
+            for x in info.after:
+                next = self._nodes[x]
+                next.needs -= 1
+                if next.needs == 0:
+                    self._ready.append(x)
+            self._finished += 1
+
+    # The nodes of a circle, the first one again at the end; empty if there is none
+    def _cycle(self) -> list[T]:
+        stack: list[T] = []
+        places: list[int] = []
+        seen: set[T] = set()
+        at: dict[T, int] = {}
+        for start in self._nodes:
+            if start in seen:
+                continue
+            var node = start
+            while true:
+                if node in seen:
+                    if node in at:
+                        return stack[at[node]:] + [node]
+                else:
+                    seen.add(node)
+                    at[node] = len(stack)
+                    stack.append(node)
+                    places.append(0)
+                var more = false
+                while len(stack) > 0:
+                    after = self._nodes[stack[-1]].after
+                    i = places[-1]
+                    if i < len(after):
+                        places[-1] = i + 1
+                        node = after[i]
+                        more = true
+                        break
+                    del at[stack.pop()]
+                    places.pop()
+                if not more:
+                    break
+        return []
+
+    def static_order(self) -> list[T]:
+        self.prepare()
+        out: list[T] = []
+        while self.is_active():
+            group = self.get_ready()
+            out.extend(group)
+            self.done(*group)
+        return out

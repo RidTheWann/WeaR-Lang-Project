@@ -160,11 +160,23 @@ impl<'a> Checker<'a> {
     }
 
     /// `asdict(x)`: names and values of the fields; data classes inside them become dicts too.
-    /// In the library `__asdict(x, sample)` turns every value into the type of `sample` with its `__from__`.
+    /// In the library `__asdict(x, sample)` turns every value into the type of `sample` with its `__from__`,
+    /// or calls its method `__each` for them.
     pub(super) fn data_dict(&mut self, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
-        let Some((setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
-        let wanted = match &args[..] {
-            [sample] if self.cxr().env.is_std => Some(self.av(&sample.value, None).ty),
+        let Some((mut setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
+        let mut each = None;
+        let mut wanted = match &args[..] {
+            [sample] if self.cxr().env.is_std => {
+                let sample = self.av(&sample.value, None);
+                if self.find_method(sample.ty, "__each", Some(1)).is_some() {
+                    let (more, sample) = self.hoist(sample, "each");
+                    setup.extend(more);
+                    each = Some(sample);
+                    None
+                } else {
+                    Some(sample.ty)
+                }
+            }
             [] => None,
             _ => {
                 self.one_object(name, span);
@@ -175,9 +187,15 @@ impl<'a> Checker<'a> {
         let mut items = vec![];
         let mixed = self.mixed_type();
         let mut common: Option<Ty> = wanted;
-        let fields = if wanted.is_some() { self.fields(x.ty) } else { self.data_fields(x.ty) };
+        let all = wanted.is_some() || each.is_some();
+        let fields = if all { self.fields(x.ty) } else { self.data_fields(x.ty) };
         for (n, _) in fields {
-            let v = self.field_of(x.clone(), &Ident { name: n.clone(), span }, span, None);
+            let mut v = self.field_of(x.clone(), &Ident { name: n.clone(), span }, span, None);
+            if let Some(each) = &each {
+                v = self.method_call_typed(each.clone(), "__each", vec![v], span);
+                wanted = Some(v.ty);
+                common = wanted;
+            }
             if wanted.is_some() {
                 items.push((str_lit(&n, span), v));
                 continue;
