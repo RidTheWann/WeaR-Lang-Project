@@ -1175,6 +1175,7 @@ impl Pass<'_> {
         let help = match last {
             "setter" => ("the method of a setter has the name of the property: `@size.setter` stands above `def size(self, value):`", "metode setter bernama sama dengan propertinya: `@size.setter` berada di atas `def size(self, value):`"),
             "getter" | "deleter" => ("a property has only a method that reads it and a `@name.setter`", "properti hanya punya metode yang membacanya dan `@nama.setter`"),
+            "singledispatch" => ("it works for functions at the top of a file", "ini berlaku untuk fungsi di tingkat teratas sebuah berkas"),
             _ => ("a decorator is a function that takes a function and returns one", "dekorator adalah fungsi yang menerima fungsi dan mengembalikan fungsi"),
         };
         let mut diag = Diag::error(d.span, format!("unknown decorator `@{path}`"), format!("dekorator `@{path}` tidak dikenal"));
