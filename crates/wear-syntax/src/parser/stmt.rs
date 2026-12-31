@@ -278,16 +278,16 @@ impl Parser<'_> {
                 }
                 StmtKind::Global(names)
             }
-            // Closures share the variables of the surrounding function anyway.
             Kw::Nonlocal => {
                 self.bump_kw();
+                let mut names = vec![];
                 loop {
-                    self.plain_name("a variable of the surrounding function", "variabel fungsi di sekitarnya")?;
+                    names.push(self.plain_name("a variable of the surrounding function", "variabel fungsi di sekitarnya")?);
                     if !self.eat_comma() {
                         break;
                     }
                 }
-                StmtKind::Pass
+                StmtKind::Nonlocal(names)
             }
             Kw::With => {
                 self.with_stmt(out)?;

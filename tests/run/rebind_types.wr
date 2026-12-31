@@ -1,0 +1,78 @@
+# `x = int(x)`: a name may stand for a value of another type from there on, as in Python.
+def read():
+    for x in ["a", "12"]:
+        try:
+            x = int(x)
+        except ValueError:
+            print("no", x)
+            continue
+        print(x * 2)
+read()
+def pick(text):
+    parts = text.split(",")
+    a, b = parts
+    a, b = int(a), int(b)
+    total = a + b
+    total = f"total {total}"
+    return total
+print(pick("3,4"))
+def loop():
+    n = 0
+    while True:
+        s = ["x", "7"][n]
+        n += 1
+        if s.isdigit():
+            s = int(s)
+            break
+    return s + 1
+print(loop())
+def clean(rows):
+    out = []
+    for row in rows:
+        row = row.strip().split(";")
+        name = row[0]
+        name = name.title()
+        row = {"name": name, "n": len(row)}
+        out.append(row)
+    return out
+print(clean([" ann;1;2 ", "bob;3"]))
+class Item:
+    def __init__(self, data):
+        data = data.split("=")
+        self.key = data[0]
+        self.value = data[1]
+    def show(self):
+        text = [self.key, self.value]
+        text = " -> ".join(text)
+        return text
+print(Item("a=b").show())
+def closure():
+    v = "1 2 3"
+    v = [int(c) for c in v.split()]
+    f = lambda: sum(v)
+    return f()
+print(closure())
+def shadow(value: str):
+    value = [value, value]
+    value = {k: len(value) for k in value}
+    return value
+print(shadow("k"))
+words = "the cat the dog"
+words = words.split()
+words = {w: words.count(w) for w in words}
+words = sorted(words.items(), key=lambda kv: (-kv[1], kv[0]))
+print(words)
+result = 10
+result = result > 5
+print(result)
+import json
+data = '{"a": [1, 2]}'
+data = json.loads(data)
+data = [x for x in data["a"]]
+print(data)
+def gen():
+    cur = "ab"
+    for c in cur: yield c
+    cur = len(cur)
+    yield str(cur)
+print(list(gen()))

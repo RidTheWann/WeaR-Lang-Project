@@ -704,6 +704,11 @@ impl<'a> Checker<'a> {
             _ => Op2::Ge,
         };
         let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_));
+        // `flag == 1`: true is 1.
+        if ka == TyK::Bool && number(&kb) || number(&ka) && kb == TyK::Bool {
+            let (a, b) = if ka == TyK::Bool { (self.cast(a, INT), b) } else { (a, self.cast(b, INT)) };
+            return self.cmp_typed(op, a, b, span);
+        }
         if number(&ka) && number(&kb) {
             // Comparing with a literal outside the range of a small type is still well defined.
             let (a, b) = self.widen_for_literal(a, b);

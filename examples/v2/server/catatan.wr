@@ -49,7 +49,7 @@ fungsi jawab(req: http.Request) -> http.Response:
                 jika 0 <= i < len(catatan):
                     catatan.pop(i)
                     simpan(catatan)
-            tangkap ParseError:
+            tangkap ValueError:
                 kembalikan http.text("nomor catatan tidak sah", 400)
             kembalikan http.redirect("/")
     kembalikan http.not_found("Halaman tidak ada")

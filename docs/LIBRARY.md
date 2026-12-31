@@ -906,7 +906,7 @@ const QUOTE_ALL = 1
 const QUOTE_NONNUMERIC = 2
 const QUOTE_NONE = 3
 def parse(text: str, separator: str = ",") -> list[list[str]]
-    Rows of fields. Empty lines are skipped. ParseError when a quote is not closed.
+    Rows of fields. Empty lines are skipped. ValueError when a quote is not closed.
 def parse_dicts(text: str, separator: str = ",") -> list[dict[str, str]]
     The first row holds the column names. Missing fields are "", surplus ones are ignored.
 def stringify(rows, separator: str = ",") -> str
@@ -1487,7 +1487,7 @@ class Request
     def form(self) -> dict[str, str]
         Fields of a submitted HTML form.
     def json(self) -> Json
-        The body as JSON; raises ParseError.
+        The body as JSON; raises ValueError.
 class Response
     def with_header(self, name: str, value: str) -> Response
         Adds a header; returns the response so that calls can be chained.
@@ -1645,10 +1645,10 @@ enum Json
     def as_str(self) -> str
     def as_list(self) -> list[Json]
     def as_dict(self) -> dict[str, Json]
-class JSONDecodeError(ParseError)
+class JSONDecodeError(ValueError)
     What `parse` raises. `pos` counts characters from 0.
 def parse(text: str) -> Json
-    Raises ParseError with line and column.
+    Raises ValueError with line and column.
 def quote(s: str, ascii: bool = false) -> str
     Text with quotes and escapes. `ascii`: other characters are escaped too.
 def to_json(value) -> Json

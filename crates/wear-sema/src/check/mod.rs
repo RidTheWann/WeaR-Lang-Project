@@ -529,6 +529,8 @@ pub struct Checker<'a> {
     mixed_loop: bool,
     /// Classes without a common base class that are used in the same place.
     pub apart: Vec<(DeclId, DeclId)>,
+    /// Assignments that do not fit the variable, see `rebind.rs`.
+    pub rebinds: Vec<crate::rebind::Site>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
     /// Uses of values whose type is not known yet.
@@ -645,6 +647,7 @@ impl<'a> Checker<'a> {
             fixed_globals: HashMap::new(),
             mixed_loop: false,
             apart: vec![],
+            rebinds: vec![],
             read_in_fns: HashSet::new(),
             put_off: vec![],
             hopeless: HashSet::new(),

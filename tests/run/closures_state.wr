@@ -5,6 +5,7 @@ def make_counter():
         count += by
         return count
     def reset():
+        nonlocal count
         count = 0
     return inc, reset
 inc, reset = make_counter()

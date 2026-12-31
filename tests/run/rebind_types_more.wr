@@ -1,0 +1,81 @@
+# Variables that change their type, with loops, closures, errors and modules.
+def b(items):
+    items = [i for i in items if i]
+    while items:
+        item = items.pop()
+        item = item.split(":")
+        if len(item) < 2: continue
+        k, v = item
+        v = float(v)
+        print(k, v / 2)
+b(["a:1", "", "zz", "b:3"])
+def d():
+    acc = []
+    for i in range(3):
+        acc.append(i)
+    acc = tuple(acc)
+    fs = [lambda: acc]
+    return fs[0]()
+print(d())
+def e(path):
+    from pathlib import Path
+    path = Path(path)
+    return path.name
+print(e("a/b.txt"))
+def f(s):
+    s = s.encode()
+    s = s.hex()
+    return s
+print(f("hi"))
+def g(date):
+    from datetime import datetime
+    date = datetime.strptime(date, "%Y-%m-%d")
+    date = date.year
+    return date + 1
+print(g("2024-05-06"))
+def h(*args):
+    args = [a * 2 for a in args]
+    args = " ".join(str(a) for a in args)
+    return args
+print(h(1, 2))
+class T:
+    def go(self, n):
+        n = str(n)
+        for n in n: self.last = n
+        return self.last
+print(T().go(123))
+import sys
+def m():
+    v = "12"
+    if not v.isdigit():
+        print("bad"); sys.exit(1)
+    v = int(v)
+    print(v + 1)
+m()
+def nested():
+    v = "7"
+    def inner():
+        v = 3
+        v = [v]
+        return v
+    v = int(v)
+    return inner(), v
+print(nested())
+def nl():
+    c = 0
+    def inc():
+        nonlocal c
+        c += 1
+        return c
+    inc(); inc()
+    r = c
+    r = str(r) + "!"
+    return r
+print(nl())
+i = 5
+i = "abc"
+for i in i: print(i, end=" ")
+print()
+(x, y), z = (1, 2), 3
+(x, y), z = ("a", "b"), "c"
+print(x, y, z)

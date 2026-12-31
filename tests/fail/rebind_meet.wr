@@ -1,0 +1,19 @@
+# Two values of different types that the same place may see.
+import random
+def pick(up):
+    n = "a"
+    if up:
+        n = 1       # error: `n` is `str`; cannot assign a value of type `int`
+    return n
+print(pick(random.random() > 0.5))
+total = "5"
+def show(): return total
+total = int(total)  # error: `total` is `str`; cannot assign a value of type `int`
+print(show())
+def outer():
+    found = False
+    def look(x):
+        found = x > 1   # warning: `found` is a new variable of `look`, and nothing reads it
+    look(3)
+    return found
+print(outer())

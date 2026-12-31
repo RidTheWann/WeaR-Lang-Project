@@ -72,6 +72,8 @@ pub enum StmtKind {
     Assert { cond: Expr, msg: Option<Expr> },
     /// `global a, b`
     Global(Vec<Ident>),
+    /// `nonlocal a, b`: they are variables of the functions around this one.
+    Nonlocal(Vec<Ident>),
     Import(Import),
     Func(Rc<FuncDef>),
     Class(Rc<ClassDef>),

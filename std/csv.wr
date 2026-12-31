@@ -7,7 +7,7 @@ const QUOTE_ALL = 1
 const QUOTE_NONNUMERIC = 2
 const QUOTE_NONE = 3
 
-# Rows of fields. Empty lines are skipped. ParseError when a quote is not closed.
+# Rows of fields. Empty lines are skipped. ValueError when a quote is not closed.
 def parse(text: str, separator: str = ",") -> list[list[str]]: return _parse(text, separator, "\"", false, false)
 
 def _parse(text: str, separator: str, mark: str, skip_space: bool, blanks: bool) -> list[list[str]]:
@@ -69,7 +69,7 @@ def _parse(text: str, separator: str, mark: str, skip_space: bool, blanks: bool)
             field += c
             fresh = false
     if quoted and not pending:
-        raise ParseError(f"the quote opened in line {quote_line} is not closed")
+        raise ValueError(f"the quote opened in line {quote_line} is not closed")
     if started or field != "":
         row.append(field)
         rows.append(row)

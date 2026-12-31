@@ -7,7 +7,7 @@ print(csv.stringify([["a", "b,c"], ["d\"e", "f\ng"]]), end="")
 print(csv.stringify([[1, 2], [3, 4]]), end="")
 print(csv.parse(csv.stringify(rows)) == rows, csv.parse(""), csv.parse("a,\n"), csv.parse("\"multi\nline\",x"))
 try: csv.parse("a,b\n\"open")
-except ParseError as e: print(e)
+except ValueError as e: print(e)
 story = "The quick brown fox jumps over the lazy dog, and extraordinarily long words are cut."
 for line in text.wrap(story, 14): print("|" + line)
 print(text.fill("a b c", 3))

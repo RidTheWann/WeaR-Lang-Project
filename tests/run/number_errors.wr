@@ -1,0 +1,17 @@
+# Text that is no number raises Python's error; a program may have its own ParseError.
+class ParseError(Exception):
+    def __init__(self, line, text):
+        super().__init__(f"line {line}: {text}")
+        self.line = line
+def number(text):
+    try: return int(text)
+    except ValueError as e: raise ParseError(3, str(e)) from e
+for t in ["12", " 7 ", "x", "", "1.5", "0x1f", "+5", "1_000", "it's"]:
+    try: print(number(t))
+    except ParseError as e: print(type(e).__name__, e, e.line)
+for t in ["1.5", "abc", "", " 2 ", "1e3", "nan", "a\nb"]:
+    try: print(float(t))
+    except ValueError as e: print(type(e).__name__ + ":", e)
+for t, b in [("ff", 16), ("z", 36), ("12", 2), ("0b11", 0)]:
+    try: print(int(t, b))
+    except ValueError as e: print(e)

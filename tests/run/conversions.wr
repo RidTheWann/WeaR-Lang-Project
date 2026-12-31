@@ -8,9 +8,9 @@ print("7".to_int()! + 1, "x".to_int() ?? 0, "2.5".to_float()! * 2)
 print(bool(1), bool(0.0), bool([]), bool([0]), bool(none), bool("0"))
 for s in ["", "abc", "1.5", "1 2", "--1", "0x10"]:
     try: print(int(s))
-    except ParseError: print("no int")
+    except ValueError: print("no int")
 for s in ["", "1,5", "e5"]:
     try: print(float(s))
-    except ParseError: print("no float")
+    except ValueError: print("no float")
 print(list("héy"), set([3, 3, 1]), dict([("a", 1)]), list({"x": 1, "y": 2}), list((1, 2, 3)))
 print((5).to_str() + "!", (2.0).to_str(), true.to_str())

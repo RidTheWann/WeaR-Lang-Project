@@ -37,7 +37,7 @@ pub fn add<'a>(d: &mut Decls<'a>, l: &'a Loaded, ids: &[usize], outside: &[Outsi
                 || d.find_method(i, &name).is_some()
                 || d.find_method(i, &setter_name(&name)).is_some()
                 || line().any(|c| d.ty(c).consts.iter().any(|c| c.0 == name));
-            if known {
+            if known || defined_below(d, i, &name) {
                 continue;
             }
             // `self.nmae = name`: nothing reads it, and there is a field with almost the same name.
@@ -60,6 +60,15 @@ pub fn add<'a>(d: &mut Decls<'a>, l: &'a Loaded, ids: &[usize], outside: &[Outsi
             d.types[i.0 as usize].fields.push(FieldDecl { name, ty, default, span, late: !maybe });
         }
     }
+}
+
+/// A subclass has a method, property or constant of this name: `shape.side = 5` runs the setter of `Square` then.
+pub fn defined_below(d: &Decls, i: DeclId, name: &Name) -> bool {
+    let own = |c: &TypeDecl| {
+        let methods = [name.clone(), setter_name(name).into()];
+        methods.iter().any(|m| c.methods.contains_key(m)) || c.consts.iter().any(|c| c.0 == *name)
+    };
+    d.ty(i).children.iter().any(|&c| own(d.ty(c)) || defined_below(d, c, name))
 }
 
 /// The fields of `self` that a method assigns, also in functions inside it.

@@ -180,15 +180,13 @@ def parse_age(text: str) -> int:
 for text in ["42", "-1", "abc"]:
     try:
         print(parse_age(text))
-    except ParseError:
-        print("not a number")
     except ValueError as e:
-        print("bad value:", e.message)
+        print("bad value:", e)
 ```
 ```output
 42
 bad value: age cannot be negative
-not a number
+bad value: invalid literal for int() with base 10: 'abc'
 ```
 
 An index out of range or a missing key can be caught too, with `except IndexError` and `except KeyError`. When nobody catches it, the program stops with the file and line.
@@ -287,6 +285,7 @@ What is different:
 |---|---|
 | Anything can be `None` | Only `T?` can be none. Without a check the compiler warns, and the program raises the `TypeError` or `AttributeError` of Python if it is none; with `--strict` the check is a must. `node.left!` says "I know it is there". |
 | A list holds anything | All elements have one type. Use a class hierarchy, an `enum` or `json.Json` for mixed data. |
+| A variable can hold anything | `n = int(n)` is fine: from there on `n` is a number. What a place can see must have one type: `n = "a"`, then `if ok: n = 1`, then `print(n)` is an error. |
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |

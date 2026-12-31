@@ -108,6 +108,8 @@ struct Scope<'a> {
     decls: Vec<Decl<'a>>,
     /// Names from `global a, b`
     globals: Vec<&'a str>,
+    /// Names from `nonlocal a, b`
+    outer: Vec<&'a str>,
 }
 
 /// The names of one file.
@@ -248,7 +250,7 @@ impl<'a> Walker<'a> {
     fn inside(&mut self, span: Span, kind: ScopeKind, f: impl FnOnce(&mut Self)) {
         let parent = self.scope;
         self.scope = self.index.scopes.len();
-        self.index.scopes.push(Scope { span, parent, kind, decls: vec![], globals: vec![] });
+        self.index.scopes.push(Scope { span, parent, kind, decls: vec![], globals: vec![], outer: vec![] });
         f(self);
         self.scope = parent;
     }
@@ -325,6 +327,12 @@ impl<'a> Walker<'a> {
             Global(names) => {
                 for n in names {
                     self.index.scopes[self.scope].globals.push(&n.name);
+                    self.record(&n.name, n.span, Use::Name(&n.name));
+                }
+            }
+            Nonlocal(names) => {
+                for n in names {
+                    self.index.scopes[self.scope].outer.push(&n.name);
                     self.record(&n.name, n.span, Use::Name(&n.name));
                 }
             }
@@ -483,7 +491,7 @@ impl<'a> Walker<'a> {
     #[allow(clippy::too_many_arguments)]
     fn variable(&mut self, name: &'a str, at: Span, whole: Span, visible: Option<Span>, ty: Option<&'a TypeExpr>, init: Init<'a>, constant: bool) {
         let scope = &self.index.scopes[self.scope];
-        let known = scope.globals.contains(&name) || !scope.find(name, at.lo as usize, true).is_empty();
+        let known = scope.globals.contains(&name) || scope.outer.contains(&name) || !scope.find(name, at.lo as usize, true).is_empty();
         if known && visible.is_none() && ty.is_none() {
             return self.record(name, at, Use::Name(name));
         }

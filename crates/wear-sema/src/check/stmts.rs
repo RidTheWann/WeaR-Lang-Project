@@ -282,6 +282,7 @@ impl<'a> Checker<'a> {
             StmtKind::Del(e) => self.del_stmt(e, span),
             StmtKind::Assert { cond, msg } => self.assert_stmt(cond, msg.as_ref(), span),
             StmtKind::Global(names) => self.global_stmt(names),
+            StmtKind::Nonlocal(_) => vec![],
             StmtKind::Func(f) => {
                 if self.at_module_top() {
                     return vec![];
@@ -1061,7 +1062,25 @@ impl<'a> Checker<'a> {
         matches!((self.t.get(new), self.t.get(have)), (TyK::Nom(a, _), TyK::Nom(b, _)) if a != b) && !self.is_subtype(new, have)
     }
 
+    /// Notes an assignment to a variable that is an error: the variable may have been meant to change its type.
+    fn note_rebind(&mut self, t: &Expr, before: usize) {
+        if let ExprKind::Name(n) = &t.kind {
+            if self.mistakes() > before {
+                self.rebinds.push((self.cxr().env.module, n.clone(), t.span));
+            }
+        }
+    }
+
     fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
+        let before = self.mistakes();
+        let out = self.assignments(targets, value, span);
+        if let [t] = targets {
+            self.note_rebind(t, before);
+        }
+        out
+    }
+
+    fn assignments(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
         let mut out = vec![];
         if let [t] = targets {
             if is_ignored(t) {
@@ -1105,6 +1124,13 @@ impl<'a> Checker<'a> {
     }
 
     fn assign_part(&mut self, t: &'a Expr, x: TExpr, span: Span) -> TBlock {
+        let before = self.mistakes();
+        let out = self.assign_one(t, x, span);
+        self.note_rebind(t, before);
+        out
+    }
+
+    fn assign_one(&mut self, t: &'a Expr, x: TExpr, span: Span) -> TBlock {
         let d = self.dest(t);
         if let (true, Some(have)) = (is_ignored(t), self.dest_type(&d)) {
             // `_, a = f()`: every `_` may have another type.

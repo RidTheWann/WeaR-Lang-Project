@@ -10,8 +10,8 @@ for s in ["42", "x", "-1"]:
         print("error:", e, "|", e.message, "|", repr(e))
 try:
     int("12a")
-except ParseError as e:
-    print("ParseError caught", type(e))
+except ParseError as e:   # the older name of ValueError
+    print("caught", type(e), e)
 try:
     raise "just text"
 except Error as e:
@@ -33,12 +33,12 @@ except InsufficientFunds as e:
 # The first matching handler wins; subclasses match their base.
 def which(n: int) -> str:
     try:
-        if n == 0: raise ParseError("p")
+        if n == 0: raise UnicodeError("p")
         if n == 1: raise KeyError("k")
         if n == 2: raise IndexError("i")
         if n == 3: raise RuntimeError("r")
         return "none"
-    except ParseError: return "ParseError"
+    except UnicodeError: return "UnicodeError"
     except KeyError, IndexError as e: return "key or index " + str(e)
     except (TypeError, IOError): return "type or io"
     except: return "other"

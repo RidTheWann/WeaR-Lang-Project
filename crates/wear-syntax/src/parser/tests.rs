@@ -205,6 +205,7 @@ fn s(st: &Stmt) -> String {
         }
         StmtKind::Del(x) => format!("(del {})", e(x)),
         StmtKind::Assert { cond, msg } => format!("(assert {}{})", e(cond), opt(msg)),
+        StmtKind::Nonlocal(names) => format!("(nonlocal {})", names.iter().map(|n| &*n.name).collect::<Vec<_>>().join(" ")),
         StmtKind::Global(names) => format!("(global {})", names.iter().map(|n| &*n.name).collect::<Vec<_>>().join(" ")),
         StmtKind::Import(i) => {
             let path = |p: &[Ident]| p.iter().map(|n| n.name.to_string()).collect::<Vec<_>>().join(".");
@@ -482,7 +483,7 @@ fn with_blocks() {
         // Still ordinary names.
         "with = 1; dengan = with" => "(= with 1); (= dengan with)",
         "with(1)" => "(call with 1)",
-        "nonlocal a, b" => "pass",
+        "nonlocal a, b" => "(nonlocal a b)",
         "nonlocal = 2" => "(= nonlocal 2)",
     }
 }

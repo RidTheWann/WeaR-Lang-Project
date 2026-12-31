@@ -43,8 +43,10 @@ fn inside(b: &mut Block) {
         let f = Rc::make_mut(f);
         let mut globals = vec![];
         scan::declared_globals(&f.body, &mut globals);
-        let globals = globals.into_iter().map(|g| g.name).collect();
-        function(&mut f.body, &globals);
+        let mut kept = globals.into_iter().map(|g| g.name).collect();
+        nonlocals(&f.body, &mut kept);
+        read_inside(&f.body, &mut vec![], &mut kept);
+        function(&mut f.body, &kept);
         inside(&mut f.body);
     };
     for s in b {
@@ -55,6 +57,40 @@ fn inside(b: &mut Block) {
             StmtKind::Extend(c) => Rc::make_mut(c).methods.iter_mut().for_each(func),
             _ => crate::decorate::blocks_mut(s, &mut |b| inside(b)),
         }
+    }
+}
+
+/// The names in `nonlocal`, also in functions inside this one.
+fn nonlocals(b: &Block, out: &mut HashSet<Name>) {
+    for s in b {
+        match &s.kind {
+            StmtKind::Nonlocal(names) => out.extend(names.iter().map(|n| n.name.clone())),
+            StmtKind::Func(f) => nonlocals(&f.body, out),
+            _ => {}
+        }
+        scan::child_blocks(s).into_iter().for_each(|b| nonlocals(b, out));
+    }
+}
+
+/// Names that the functions in this block read, but for those defined in a loop over that name: they mean the one
+/// of their round. `loops`: the names of the loops around the block.
+fn read_inside(b: &Block, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
+    for s in b {
+        let around = loops.len();
+        match &s.kind {
+            StmtKind::Func(f) => {
+                let names = scan::unbound_names(&f.params, &f.body).into_iter().map(|n| n.0);
+                out.extend(names.filter(|n| !loops.contains(n)));
+            }
+            StmtKind::For { target, .. } => {
+                let mut names = vec![];
+                scan::target_names(target, &mut names);
+                loops.extend(names.into_iter().map(|n| n.0));
+            }
+            _ => {}
+        }
+        scan::child_blocks(s).into_iter().for_each(|b| read_inside(b, loops, out));
+        loops.truncate(around);
     }
 }
 

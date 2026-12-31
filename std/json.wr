@@ -422,7 +422,7 @@ def _index(i: int, n: int) -> int:
 const _max_depth = 512
 
 # What `parse` raises. `pos` counts characters from 0.
-class JSONDecodeError(ParseError):
+class JSONDecodeError(ValueError):
     msg: str = ""
     lineno: int = 1
     colno: int = 1
@@ -456,7 +456,7 @@ class _Parser:
             self.next = __str_off_next(self.text, self.next)
 
     # `msg` is what Python says, about the offset `start`.
-    def fail(self, message: str, msg: str, start: int) -> ParseError:
+    def fail(self, message: str, msg: str, start: int) -> ValueError:
         stop = start if self.python else self.at
         var line = 1
         var column = 1
@@ -478,7 +478,7 @@ class _Parser:
         e.pos = count
         return e
 
-    def unexpected(self, wanted: str, msg: str, start: int) -> ParseError:
+    def unexpected(self, wanted: str, msg: str, start: int) -> ValueError:
         found = "the end of the text" if self.ch < 0 else repr(chr(self.ch))
         return self.fail("expected " + wanted + ", found " + found, msg, start)
 
@@ -700,7 +700,7 @@ class _Parser:
             self.advance()
         return n
 
-# Raises ParseError with line and column.
+# Raises ValueError with line and column.
 def parse(text: str) -> Json: return _parse(text, false)
 
 def _parse(text: str, python: bool) -> Json:

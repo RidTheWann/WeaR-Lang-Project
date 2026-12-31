@@ -25,7 +25,9 @@ def counter() -> (fn() -> int, fn() -> none):
     def inc() -> int:
         n += 1
         return n
-    def reset(): n = 0
+    def reset():
+        nonlocal n
+        n = 0
     return inc, reset
 inc, reset = counter()
 inc(); inc()

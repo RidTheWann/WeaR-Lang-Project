@@ -202,8 +202,8 @@ def parse_iso(text: str) -> DateTime:
         raise _bad_date(text)
     return from_epoch(datetime(year, month, day, hour, minute, second).to_epoch() - offset)
 
-def _bad_date(text: str) -> ParseError:
-    return ParseError(f"not an ISO 8601 date: '{text}'")
+def _bad_date(text: str) -> ValueError:
+    return ValueError(f"not an ISO 8601 date: '{text}'")
 
 def _digits(s: str, lo: int, hi: int, text: str) -> int:
     part = s[lo:hi]
