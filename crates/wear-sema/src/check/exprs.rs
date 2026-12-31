@@ -187,9 +187,13 @@ impl<'a> Checker<'a> {
         x
     }
 
-    /// The error for a call without a result where a value is needed.
+    /// A call without a result where a value is needed. As in Python that is none, but hardly ever on purpose.
     pub(super) fn no_value(&mut self, x: TExpr) -> TExpr {
-        let mut d = Diag::error(x.span, "this call returns no value", "pemanggilan ini tidak mengembalikan nilai");
+        let lenient = !self.strict && !self.cxr().env.is_std;
+        let mut d = match lenient {
+            true => Diag::warning(x.span, "this call returns no value, so there is only none here", "pemanggilan ini tidak mengembalikan nilai, jadi di sini hanya ada kosong"),
+            false => Diag::error(x.span, "this call returns no value", "pemanggilan ini tidak mengembalikan nilai"),
+        };
         let mut call = &x.kind;
         while let TK::Block(_, last) = call {
             call = &last.kind;
@@ -219,8 +223,16 @@ impl<'a> Checker<'a> {
                 _ => d,
             };
         }
-        self.diag(d);
-        TExpr::error(x.span)
+        if !lenient {
+            self.diag(d);
+            return TExpr::error(x.span);
+        }
+        // `[handler(x) for handler in handlers]`: nobody knows whether they return something.
+        if called.is_some() || !matches!(call, TK::CallClosure(..)) {
+            self.diag(d);
+        }
+        let span = x.span;
+        block(vec![TStmt { kind: TS::Expr(x), span }], TExpr::new(TK::None, NONE_T, span))
     }
 
     pub(super) fn expr_raw(&mut self, e: &'a Expr, want: Option<Ty>, wide: bool) -> TExpr {
