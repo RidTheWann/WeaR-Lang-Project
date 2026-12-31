@@ -1,0 +1,15 @@
+# What was printed is visible before a foreign function shows something, also when the output is no terminal.
+extern js def log(s: str) = "(s) => { console.log(s); }"
+extern js def line() = "() => { console.log('---'); }"
+extern js def count(s: str) -> int = "(s) => { console.log(s.length); return s.length; }"
+
+def noisy(s: str) -> str:
+    print("in the argument")
+    return s
+
+print("1 print")
+log("2 log")
+print("3 ", end="")
+line()
+log(noisy("4 log"))
+print("5", count("ab") + 1)

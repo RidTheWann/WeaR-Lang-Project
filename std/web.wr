@@ -1,5 +1,6 @@
 # web — the browser from WeaR: page elements, events, timers, storage, network.
-# Works on the js, wasm and web targets.
+# Works on the js, wasm and web targets. Elements need a page: open the program with `wear serve` or build it with
+# `--target web`. Timers, storage and the network also work in Node.
 #
 #   import web
 #
@@ -14,6 +15,7 @@
 #
 #   button.on("click", click)
 
+extern js def _has_page() -> bool = "() => typeof document === 'object'"
 extern js def _query(selector: str) -> jsval = "(s) => document.querySelector(s)"
 extern js def _query_all(selector: str) -> jsval = "(s) => [...document.querySelectorAll(s)]"
 extern js def _list_len(list: jsval) -> int = "(l) => l.length"
@@ -36,15 +38,20 @@ extern js def _submit(e: jsval, f: fn()) = "(e, f) => { e.addEventListener('subm
 extern js def _timeout(ms: float, f: fn()) -> int = "(ms, f) => Number(setTimeout(() => f(), ms))"
 extern js def _interval(ms: float, f: fn()) -> int = "(ms, f) => Number(setInterval(() => f(), ms))"
 extern js def _clear(id: int) = "(id) => { clearInterval(Number(id)); }"
-extern js def _store_get(key: str) -> str = "(k) => globalThis.localStorage?.getItem(k) ?? ''"
-extern js def _store_has(key: str) -> bool = "(k) => globalThis.localStorage?.getItem(k) != null"
-extern js def _store_set(key: str, value: str) = "(k, v) => { globalThis.localStorage?.setItem(k, v); }"
-extern js def _store_remove(key: str) = "(k) => { globalThis.localStorage?.removeItem(k); }"
+# A page without the right to storage, such as a frame with `sandbox`, cannot even read the name `localStorage`.
+extern js def _store_get(key: str) -> str = "(k) => { try { return localStorage.getItem(k) ?? ''; } catch { return ''; } }"
+extern js def _store_has(key: str) -> bool = "(k) => { try { return localStorage.getItem(k) !== null; } catch { return false; } }"
+extern js def _store_set(key: str, value: str) = "(k, v) => { try { localStorage.setItem(k, v); } catch { } }"
+extern js def _store_remove(key: str) = "(k) => { try { localStorage.removeItem(k); } catch { } }"
 extern js def _fetch(url: str, method: str, body: str, done: fn(int, str)) = "(url, method, body, done) => { fetch(url, method === 'GET' ? {} : { method, body, headers: { 'content-type': 'application/json' } }).then(async (r) => [r.status, await r.text()], (e) => [0, String(e.message ?? e)]).then(([s, t]) => done(s, t)); }"
 extern js def _log(text: str) = "(t) => { console.log(t); }"
 extern js def _location() -> str = "() => String(globalThis.location?.href ?? '')"
 extern js def _title(text: str) = "(t) => { document.title = t; }"
 
+
+def _page():
+    if not _has_page():
+        raise Error("web: there is no page; open the program with `wear serve` or build it with `--target web`")
 
 # One element of the page.
 class Element:
@@ -95,24 +102,33 @@ class Element:
 
 # First element that matches a CSS selector, or none.
 def query(selector: str) -> Element?:
+    _page()
     node = _query(selector)
     if _is_null(node): return none
     return Element(node)
 
 def query_all(selector: str) -> list[Element]:
+    _page()
     nodes = _query_all(selector)
     return [Element(_list_at(nodes, i)) for i in range(_list_len(nodes))]
 
-def body() -> Element: return Element(_body())
+def body() -> Element:
+    _page()
+    return Element(_body())
 
 # New element that is not on the page yet: `web.body().add(web.create("p", "Hello"))`.
 def create(tag: str, text: str = "") -> Element:
+    _page()
     e = Element(_create(tag))
     if text != "": e.set_text(text)
     return e
 
-def on_key(handler: fn(str)): _on_key("keydown", handler)
-def set_title(text: str): _title(text)
+def on_key(handler: fn(str)):
+    _page()
+    _on_key("keydown", handler)
+def set_title(text: str):
+    _page()
+    _title(text)
 def url() -> str: return _location()
 def log(text: str): _log(text)
 
@@ -121,7 +137,8 @@ def after(milliseconds: float, handler: fn()) -> int: return _timeout(millisecon
 def every(milliseconds: float, handler: fn()) -> int: return _interval(milliseconds, handler)
 def cancel(timer: int): _clear(timer)
 
-# Values kept by the browser between visits.
+# Values kept by the browser between visits. Where it keeps none (a private window, a frame with `sandbox`, no room
+# left), `load` gives none and `save` does nothing.
 def load(key: str) -> str?:
     if _store_has(key): return _store_get(key)
     return none

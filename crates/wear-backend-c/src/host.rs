@@ -454,7 +454,7 @@ impl Host<'_> {
         if g.needs_check { self.u.t.zero(g.ty) } else { self.natural(g.ty) }
     }
 
-    /// File names for panics, class names, and the message for errors that nobody handles.
+    /// File names for panics, class names, and the end of the program when an error leaves it.
     pub fn tables(&self, out: &mut String) {
         let files: Vec<String> = self.u.map.files.iter().map(|f| c_string(&f.path)).collect();
         let files = if files.is_empty() { "\"?\"".to_string() } else { files.join(", ") };
@@ -463,26 +463,14 @@ impl Host<'_> {
             .values()
             .map(|n| format!("(wr_str *)&{}_s", self.u.lits.borrow_mut().string(&Rc::from(n.as_str()))))
             .collect();
-        if names.is_empty() {
-            out.push_str("_Noreturn static void wr_uncaught(void) { wr_exit(1); }\n");
-            return;
+        if !names.is_empty() {
+            let _ = writeln!(out, "static wr_str *const wr_class_names[] = {{ {} }};", names.join(", "));
         }
-        let _ = writeln!(out, "static wr_str *const wr_class_names[] = {{ {} }};", names.join(", "));
-        let error = &self.p().classes[self.p().error_class.0 as usize];
-        let message = error.fields.first().filter(|f| f.ty == TypeTable::STR);
-        out.push_str(
-            "_Noreturn static WR_NOINLINE void wr_uncaught(void) {\n  wr_write(2, \"error: \", 7);\n  \
-             wr_write_str(2, wr_class_names[wr_err->cid]);\n",
-        );
-        if let Some(f) = message {
-            let _ = writeln!(
-                out,
-                "  const wr_str *m = ((struct C_{} *)wr_err)->{};\n  if (m->len) {{ wr_write(2, \": \", 2); wr_write_str(2, m); }}",
-                error.symbol,
-                crate::types::field_name(0, &f.name)
-            );
+        out.push_str("_Noreturn static WR_NOINLINE void wr_uncaught(void) {\n");
+        if let Some(report) = self.p().uncaught {
+            let _ = writeln!(out, "  wr_obj *e = wr_err;\n  wr_err = NULL;\n  {}(e);", func_name(self.p(), report));
         }
-        out.push_str("  wr_write(2, \"\\n\", 1);\n  wr_exit(1);\n}\n");
+        out.push_str("  wr_exit(1);\n}\n");
     }
 
     /// Method tables, indexed by class number, and functions used as values.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end test of std/http.wr on native and Node, plus the examples/v2/server program.
 
-    python3 tools/test_http.py [--targets native,debug,js]
+    python3 tools/test_http.py [--targets native,debug,js,wasm]
 """
 import argparse, errno, http.client, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.parse
 
@@ -126,7 +126,7 @@ def hostile(port, target, d):
     check("large body", request(port, "POST", "/size", big)[1], f"0 {len(big)}")
     if hasattr(os, "mkfifo"):
         os.mkfifo(d / "site/pipe")
-        if target != "js": check("named pipe", get("/public/pipe")[0].status, 404)
+        check("named pipe", get("/public/pipe")[0].status, 404)
     # Clients that never finish must not keep the others waiting.
     slow = [socket.create_connection(("127.0.0.1", port), 10) for _ in range(100)]
     for i, s in enumerate(slow): s.sendall(b"GET /json HTTP/1.1\r\nx: y"[:i % 27])
@@ -145,10 +145,11 @@ def hostile(port, target, d):
 
 def build(source, target, out):
     asan = "-fsanitize=address,undefined -fno-omit-frame-pointer -DWR_LIBC_MALLOC"
-    flags = {"native": [], "debug": ["--debug", "--cflags", asan], "js": ["--target", "js"]}[target]
-    exe = out / ("app.mjs" if target == "js" else "app")
+    flags = {"native": [], "debug": ["--debug", "--cflags", asan], "js": ["--target", "js"], "wasm": ["--target", "wasm"]}[target]
+    node = target in ("js", "wasm")
+    exe = out / ("app.mjs" if node else "app")
     subprocess.run([WEAR, "build", str(source), *flags, "-o", str(exe)], check=True)
-    return ["node", str(exe)] if target == "js" else [str(exe)]
+    return ["node", str(exe)] if node else [str(exe)]
 
 def run(target):
     with tempfile.TemporaryDirectory() as d:
@@ -160,7 +161,10 @@ def run(target):
         (d / "secret.txt").write_text("secret")
         (d / "site/.env").write_text("secret")
         port = free_port()
-        p = start(build(d / "app.wr", target, d) + [str(port)], port, d)
+        cmd = build(d / "app.wr", target, d) + [str(port)]
+        p = start(cmd, port, d)
+        busy = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        check("busy port", (busy.returncode, busy.stderr.splitlines()[:1]), (1, [f"error: OSError: http: cannot listen on 127.0.0.1:{port}"]))
         get = lambda t, **k: request(port, "GET", t, **k)
         r, b = get("/")
         check("html", (r.status, r.getheader("content-type"), b), (200, "text/html; charset=utf-8", "<h1>hi</h1>"))
@@ -217,7 +221,7 @@ def run(target):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--targets", default="native,js")
+    ap.add_argument("--targets", default="native,js,wasm")
     for t in ap.parse_args().targets.split(","): run(t)
     sys.exit(failed > 0)
 

@@ -80,6 +80,14 @@ pub fn emit(program: &Program, map: &SourceMap, options: &JsOptions) -> JsOutput
     Cx::new(program, map).module(options)
 }
 
+fn prints(p: &Program) -> bool {
+    let mut found = false;
+    for f in &p.funcs {
+        analysis::walk_block(&f.body, &mut |s| found |= matches!(s.kind, StmtKind::Print { stderr: false, .. }), &mut |_| {});
+    }
+    found
+}
+
 /// State shared by the whole module.
 struct Cx<'a> {
     p: &'a Program,
@@ -105,6 +113,8 @@ struct Cx<'a> {
     bare_throws: bool,
     /// Function values are compared somewhere, so they have to say what they are.
     compares_functions: bool,
+    /// The program prints, so foreign functions may have to flush first.
+    prints: bool,
     class_names: bool,
     /// Some literal contains a character outside the basic multilingual plane.
     astral: bool,
@@ -153,6 +163,7 @@ impl<'a> Cx<'a> {
             files: vec![p.funcs[p.main.0 as usize].span.file],
             bare_throws: p.funcs.iter().all(|f| f.export.is_none()),
             compares_functions: compares_functions(p),
+            prints: prints(p),
             class_names: false,
             astral: false,
             copied: BTreeSet::new(),
@@ -355,8 +366,7 @@ impl<'a> Cx<'a> {
             let flush = if self.used.contains("$print") { "$flush();\n" } else { "" };
             format!("{}({main});\n{flush}", self.rt("$runLibrary"))
         } else {
-            let root = self.error_root();
-            format!("{}({main}, {root});\n", self.rt("$run"))
+            format!("{}({main});\n", self.rt("$run"))
         };
         let classes = self.class_decls();
         let externs = self.extern_decls();

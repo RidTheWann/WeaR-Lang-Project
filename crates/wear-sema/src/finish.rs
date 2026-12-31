@@ -130,6 +130,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         externs: std::mem::take(&mut l.externs),
         slots,
         main,
+        uncaught: None,
         key_ops,
         error_class,
         any_closure_raises: false,
@@ -159,6 +160,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
             f.body = vec![st(StmtKind::Try { body, catches, finally: None }, Span::default())];
         }
     }
+    p.uncaught = uncaught.filter(|_| host_sees_errors(&p));
     prune(&mut p);
     if unused_globals(&mut p) {
         let empty: Vec<bool> = p.funcs.iter().map(|f| f.body.is_empty()).collect();
@@ -183,6 +185,12 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
     symbols(&mut p);
     let problems = quiet_functions(&p);
     if problems.is_empty() { Ok(p) } else { Err(problems) }
+}
+
+/// Errors can leave functions that the program gives to the host: callbacks and exports.
+fn host_sees_errors(p: &Program) -> bool {
+    let takes_function = |x: &Extern| x.params.iter().any(|t| matches!(p.types.get(*t), Type::Func { .. }));
+    p.any_closure_raises && p.externs.iter().any(takes_function) || p.funcs.iter().any(|f| f.raises && f.export.is_some())
 }
 
 fn text_op(s: Syn) -> Op {
@@ -488,6 +496,7 @@ pub fn prune(p: &mut Program) {
         todo: vec![],
     };
     r.func(p.main);
+    p.uncaught.into_iter().for_each(|f| r.func(f));
     for (i, f) in p.funcs.iter().enumerate() {
         if f.export.is_some() {
             r.func(FuncId(i as u32));
@@ -511,6 +520,7 @@ pub fn prune(p: &mut Program) {
     filter(&mut p.externs, &externs);
     filter(&mut p.globals, &globals);
     p.main.0 = n.funcs[p.main.0 as usize];
+    p.uncaught = p.uncaught.map(|f| FuncId(n.funcs[f.0 as usize]));
     for k in p.key_ops.values_mut() {
         k.hash.0 = n.funcs[k.hash.0 as usize];
         k.eq.0 = n.funcs[k.eq.0 as usize];

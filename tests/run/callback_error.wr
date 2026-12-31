@@ -1,0 +1,11 @@
+# An error that leaves a function which JavaScript calls later is reported like any other: with its class and position.
+extern js def later(ms: int, f: fn()) = "(ms, f) => { setTimeout(f, ms); }"
+
+class Lost(ValueError): pass
+
+def look(name: str):
+    raise Lost(f"no {name}")
+
+later(1, lambda: look("key"))
+later(30, lambda: print("too late"))
+print("started")

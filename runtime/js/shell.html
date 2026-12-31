@@ -56,7 +56,7 @@
   const byId = (id) => document.getElementById(id);
   const panel = byId("wear-console"), output = byId("wear-output"), status = byId("wear-status");
   const LIMIT = 2000000; // characters kept, so that a program that prints forever does not fill the memory
-  let queue = [], timer = 0, frame = 0, size = 0;
+  let queue = [], timer = 0, frame = 0, size = 0, unread = "";
 
   // Text is collected and added once per frame, one node per run of the same kind.
   const show = () => {
@@ -98,7 +98,16 @@
     const last = queue[queue.length - 1];
     if (last && last.fd === fd) last.text.push(text);
     else queue.push({ fd, text: [text] });
+    unread = (unread + text).slice(-2000);
     schedule();
+  };
+  // `input()`. The page is not drawn while the dialog is open, so the dialog shows what was printed since the last one.
+  globalThis.__wear_read = () => {
+    show();
+    const line = prompt(unread.split("\n").slice(-15).join("\n"));
+    __wear_write(1, `${line ?? ""}\n`);
+    unread = "";
+    return line;
   };
   globalThis.__wear_exit = (code) => {
     status.textContent = code === 0 ? "finished" : `stopped with status ${code}`;
