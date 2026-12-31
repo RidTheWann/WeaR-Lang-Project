@@ -1,0 +1,23 @@
+# The second worker does the first task, because the first worker takes long to start: it must not see what the program
+# has changed meanwhile.
+import time
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Queue
+
+def delay(q: Queue[float]):
+    time.sleep(q.get())
+
+def total(xs: list[int]) -> int:
+    return sum(xs)
+
+if __name__ == "__main__":
+    q: Queue[float] = Queue()
+    q.put(0.6)
+    q.put(0.0)
+    with ProcessPoolExecutor(2, initializer=delay, initargs=(q,)) as ex:
+        xs = [1]
+        a = ex.submit(total, xs)
+        time.sleep(0.2)
+        xs.append(10)
+        b = ex.submit(total, xs)
+        print(a.result(), b.result())
