@@ -1062,6 +1062,18 @@ impl<'a> Decls<'a> {
         None
     }
 
+    /// The class or one it is derived from has this method or field.
+    pub fn has_member(&self, d: DeclId, name: &str) -> bool {
+        let mut at = Some(d);
+        while let Some(t) = at.map(|d| self.ty(d)) {
+            if t.methods.contains_key(name) || t.fields.iter().any(|f| &*f.name == name) {
+                return true;
+            }
+            at = t.base_decl;
+        }
+        false
+    }
+
     /// Names visible in a module, for suggestions.
     pub fn visible_names(&self, m: ModId) -> Vec<Name> {
         let mut v: Vec<Name> = self.scopes[m.0 as usize].keys().cloned().collect();

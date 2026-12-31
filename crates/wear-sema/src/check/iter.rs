@@ -5,6 +5,7 @@
 
 use super::calls::{is_super, Av};
 use super::exprs::*;
+use super::infer::Why;
 use super::spread::Piece;
 use super::*;
 use wear_ir::{BinOp, Builtin};
@@ -108,7 +109,8 @@ impl<'a> Checker<'a> {
             if !plain || args.is_empty() || args.len() > 3 {
                 return None;
             }
-            let bounds = args.iter().map(|a| self.expr_to(&a.value, INT, &super::infer::Why::Value)).collect();
+            let why = |i: usize| if i == 2 { Why::Step } else { Why::Value };
+            let bounds = args.iter().enumerate().map(|(i, a)| self.expr_to(&a.value, INT, &why(i))).collect();
             return Some(Some(self.range_iter(bounds, span)));
         }
         let f = *en.funcs.first()?;

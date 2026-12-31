@@ -551,6 +551,23 @@ fn help_fits_the_mistake() {
 }
 
 #[test]
+fn help_for_calls_and_methods() {
+    helps("xs = [2, 1]\nxs = xs.sort()", "use `sorted(xs)`");
+    helps("xs = [2, 1]\nys: list[int] = xs.reverse()", "use `reversed(xs)`");
+    helps("xs = [2, 1]\nxs = xs.append(3)", "call it on a line of its own");
+    let class = "class A:\n    def __init__(self): self.n = 1\n    def step(self, k): return k\n    def go(self): return";
+    helps(&format!("{class} step(3)\nprint(A().go())"), "write `self.step(...)`");
+    helps(&format!("{class} n\nprint(A().go())"), "write `self.n`");
+    helps(&format!("{class} n\nprint(A().n)"), "write `self.n`");
+    helps("for x in range(0, 1, 0.1): print(x)", "count with whole numbers");
+}
+
+#[test]
+fn long_tuples_are_not_endless() {
+    good(&format!("t = ({})\nprint(len(t), t[5])", "1, ".repeat(3000)));
+}
+
+#[test]
 fn forgotten_super() {
     let animal = "class Animal:\n    def __init__(self, name):\n        self.name = name\n";
     let dog = format!("{animal}class Dog(Animal):\n    def __init__(self, name, age):\n        self.age = age\nd = Dog(\"Rex\", 3)\n");

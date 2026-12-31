@@ -149,6 +149,19 @@ fn compile_errors_are_status_1() {
 }
 
 #[test]
+fn an_unknown_name_is_one_error() {
+    let dir = Dir::new("unknown");
+    dir.write("a.wr", "print(width)\nprint(width + width)\nprint(height)\ny = width\n");
+    let got = dir.run(&["check", "a.wr"]);
+    let shown = text(&got.stderr);
+    assert!(shown.contains("a.wr:1:7") && shown.contains("note: also in lines 2, 4\n"), "{shown}");
+    assert!(shown.contains("unknown name `height`") && shown.ends_with("2 errors\n"), "{shown}");
+    // Editors mark every place.
+    let json = text(&dir.run(&["check", "a.wr", "--json"]).stdout);
+    assert_eq!(json.matches("\"en\":\"unknown name").count(), 5, "{json}");
+}
+
+#[test]
 fn exported_types_are_checked_for_every_c_target() {
     let dir = Dir::new("export");
     dir.write("lib.wr", "export def total(xs: list[int]) -> int: return sum(xs)\n");

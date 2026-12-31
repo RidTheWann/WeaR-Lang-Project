@@ -162,10 +162,45 @@ impl<'a> Checker<'a> {
 
     pub fn require_value(&mut self, x: TExpr) -> TExpr {
         if self.t.get(x.ty) == TyK::Unit {
-            self.err(x.span, "this call returns no value", "pemanggilan ini tidak mengembalikan nilai");
-            return TExpr::error(x.span);
+            return self.no_value(x);
         }
         x
+    }
+
+    /// The error for a call without a result where a value is needed.
+    pub(super) fn no_value(&mut self, x: TExpr) -> TExpr {
+        let mut d = Diag::error(x.span, "this call returns no value", "pemanggilan ini tidak mengembalikan nilai");
+        let mut call = &x.kind;
+        while let TK::Block(_, last) = call {
+            call = &last.kind;
+        }
+        let called = match call {
+            TK::Call(i, _) => match self.insts[i.ix()].kind {
+                InstKind::Fn(f) => Some(self.d.func(f)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(f) = called {
+            let name = f.name();
+            d = match &**name {
+                _ if !f.is_std => d.note(f.def.name.span, format!("`{name}` has no `return` with a value"), format!("`{name}` tidak punya `return` dengan nilai")),
+                "sort" | "reverse" if f.has_self() => {
+                    let other = if &**name == "sort" { "sorted" } else { "reversed" };
+                    d.help(
+                        format!("`{name}` changes the list itself: call it on a line of its own, or use `{other}(xs)`, which makes a new one"),
+                        format!("`{name}` mengubah list itu sendiri: panggil di baris tersendiri, atau pakai `{other}(xs)` yang membuat list baru"),
+                    )
+                }
+                _ if f.has_self() => d.help(
+                    format!("`{name}` changes the object itself: call it on a line of its own and use the object afterwards"),
+                    format!("`{name}` mengubah objek itu sendiri: panggil di baris tersendiri, lalu pakai objeknya"),
+                ),
+                _ => d,
+            };
+        }
+        self.diag(d);
+        TExpr::error(x.span)
     }
 
     pub(super) fn expr_raw(&mut self, e: &'a Expr, want: Option<Ty>, wide: bool) -> TExpr {
@@ -471,6 +506,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type is a class of the program with this method or field.
+    fn has_member(&self, ty: Ty, name: &str) -> bool {
+        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        self.d.has_member(d, name)
+    }
+
     pub fn unknown_name(&mut self, name: &str, span: Span, call: bool) -> TExpr {
         let mut names: Vec<Name> = self.d.visible_names(self.cxr().env.module);
         for f in &self.cxr().env.frames {
@@ -482,7 +523,10 @@ impl<'a> Checker<'a> {
             (format!("unknown name `{name}`"), format!("nama `{name}` tidak dikenal"))
         };
         let mut d = Diag::error(span, en, id);
-        if let Some(h) = python_only(name) {
+        let own = self.cxr().env.self_ty.is_some_and(|t| self.has_member(t, name));
+        if own {
+            d = needs_self(d, name, call);
+        } else if let Some(h) = python_only(name) {
             d = d.help(h.0, h.1);
         } else if let Some(b) = scan::best_match(name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
@@ -1310,6 +1354,10 @@ impl<'a> Checker<'a> {
             format!("`{shown}` has no field or method `{}`", name.name),
             format!("`{shown}` tidak punya atribut atau metode `{}`", name.name),
         );
+        if let Some(d) = self.misspelt_init(ty).filter(|_| self.changed_fields.contains(&name.name)) {
+            self.diag(d);
+            return TExpr::error(span);
+        }
         let mut names: Vec<Name> = self.fields(ty).into_iter().map(|f| f.0).collect();
         names.extend(self.method_names(ty));
         if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
@@ -2660,6 +2708,15 @@ impl<'a> Checker<'a> {
         }
         self.lambda(LamSrc::Name(e), want, e.span)
     }
+}
+
+/// `step(3)` in a method of a class with a method `step`.
+pub(super) fn needs_self(d: Diag, name: &str, call: bool) -> Diag {
+    let args = if call { "(...)" } else { "" };
+    d.help(
+        format!("methods and fields of the class need `self.`: write `self.{name}{args}`"),
+        format!("metode dan atribut kelas memerlukan `diri.`: tulis `diri.{name}{args}`"),
+    )
 }
 
 /// What to write instead of functions that need the program text or its names at run time.

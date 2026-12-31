@@ -670,7 +670,10 @@ impl Types {
             if depth == 0 || *left == 0 {
                 return true;
             }
-            *left -= 1;
+            // Only types with parts count: a long tuple of numbers is just a long line in the program.
+            if !matches!(s.kind_ref(t), TyK::Var(_) | TyK::Bool | TyK::Int(_) | TyK::Float(_) | TyK::Str) {
+                *left -= 1;
+            }
             let mut any = |ts: &[Ty]| ts.iter().any(|t| visit(s, *t, depth - 1, left));
             match s.kind_ref(t) {
                 TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => any(&[*a]),
