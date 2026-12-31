@@ -2,6 +2,8 @@
 
 use crate::{compile, Loader, Options, Target};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use wear_ir::{FuncId, Program};
 use wear_syntax::diag::Diag;
 use wear_syntax::source::SourceMap;
@@ -55,7 +57,7 @@ fn messages(map: &SourceMap, diags: &[Diag]) -> Vec<Message> {
 fn run(path: &str, text: &str, loader: &dyn Loader, target: Target) -> (Option<Program>, Vec<Message>) {
     let mut map = SourceMap::default();
     let main = map.add(path, text);
-    let options = Options { target, dialect: None, strict: false };
+    let options = Options { target, dialect: None, strict: text.starts_with("# strict") };
     match compile(&mut map, main, loader, &options) {
         Ok(out) => {
             if let Err(e) = wear_ir::verify::verify(&out.program) {
@@ -172,31 +174,47 @@ fn compile_file(path: &str, target: Target) -> (Option<Program>, Vec<Message>) {
     run(path, &String::from_utf8_lossy(&text), &Disk, target)
 }
 
+/// Every program compiles for every target. The threads take the programs one after the other.
 fn all_compile(dirs: &[&str], targets: &[Target], at_least: usize) {
-    let mut n = 0;
-    let mut bad = vec![];
     let library = |p: &str| p.starts_with("tests/run/") && p.matches('/').count() > 2;
-    for path in dirs.iter().flat_map(|d| programs(d)).filter(|p| !library(p)) {
-        n += 1;
-        for t in targets {
-            // Programs for the browser use functions that only exist there.
-            if *t != Target::Js && path.contains("/web/") {
-                continue;
-            }
-            // So do those that the test runner skips on every native system, see `skip_reason` there.
-            let skip = std::fs::read_to_string(root().join(path.replace(".wr", ".skip"))).unwrap_or_default();
-            if *t == Target::Native && skip.lines().any(|l| l.starts_with("native ")) {
-                continue;
-            }
-            let (p, ms) = compile_file(&path, *t);
-            if p.is_none() {
-                let first = ms.iter().find(|m| m.error).map(|m| format!("{}:{}: {}", m.file, m.line, m.text));
-                bad.push(format!("{path} ({t:?}): {}", first.unwrap_or_default()));
+    let paths: Vec<String> = dirs.iter().flat_map(|d| programs(d)).filter(|p| !library(p)).collect();
+    assert!(paths.len() >= at_least, "only {} programs found in {dirs:?}", paths.len());
+    let next = AtomicUsize::new(0);
+    let bad = Mutex::new(vec![]);
+    let work = || {
+        while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
+            for t in targets {
+                if let Some(e) = fails_to_compile(path, *t) {
+                    bad.lock().unwrap().push(e);
+                }
             }
         }
-    }
+    };
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+            s.spawn(work);
+        }
+    });
+    let bad = bad.into_inner().unwrap();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
-    assert!(n >= at_least, "only {n} programs found in {dirs:?}");
+}
+
+fn fails_to_compile(path: &str, t: Target) -> Option<String> {
+    // Programs for the browser use functions that only exist there.
+    if t != Target::Js && path.contains("/web/") {
+        return None;
+    }
+    // So do those that the test runner skips on every native system, see `skip_reason` there.
+    let skip = std::fs::read_to_string(root().join(path.replace(".wr", ".skip"))).unwrap_or_default();
+    if t == Target::Native && skip.lines().any(|l| l.starts_with("native ")) {
+        return None;
+    }
+    let (p, ms) = compile_file(path, t);
+    if p.is_some() {
+        return None;
+    }
+    let first = ms.iter().find(|m| m.error).map(|m| format!("{}:{}: {}", m.file, m.line, m.text));
+    Some(format!("{path} ({t:?}): {}", first.unwrap_or_default()))
 }
 
 #[test]
