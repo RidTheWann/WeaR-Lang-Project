@@ -1,0 +1,42 @@
+# `imap` gives an iterator that goes on after the error of one task, and that can wait for a limited time.
+import time
+from multiprocessing import Pool, TimeoutError
+
+def check(x: int) -> int:
+    if x == 3:
+        raise ValueError("three")
+    return x * x
+
+def odd(x: int) -> int?:
+    return x if x % 2 == 1 else none
+
+def slow(x: int) -> int:
+    time.sleep(0.2)
+    return x
+
+if __name__ == "__main__":
+    with Pool(2) as pool:
+        it = pool.imap(check, range(5))
+        while True:
+            try:
+                print(next(it))
+            except StopIteration:
+                break
+            except ValueError as e:
+                print("ValueError:", e)
+        print(list(pool.imap(odd, range(5))))
+        found = pool.imap(odd, range(3))
+        print(next(found), next(found), found.next(timeout=5), next(found, 7))
+        for i, x in enumerate(pool.imap(check, [5, 6], chunksize=2)):
+            print(i, x)
+        total = 0
+        late = pool.imap_unordered(slow, range(4))
+        for x in late:
+            total += x
+            break
+        print(total + sum(late))
+        late = pool.imap(slow, [8])
+        try:
+            print(late.next(timeout=0.01))
+        except TimeoutError:
+            print(late.next())

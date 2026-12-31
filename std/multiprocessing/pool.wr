@@ -1,0 +1,67 @@
+# `Pool` with the types that belong to it, and `ThreadPool`, which does each task at once: a program has one thread.
+
+import _process
+from multiprocessing import Pool, AsyncResult, IMapIterator, _Part, _Parts, _tell, _together
+
+class ThreadPool:
+    # 0 = open, 1 = closed, 2 = ended
+    _state: int = 0
+
+    def __init__(self, processes: int? = none, initializer=none, initargs=()):
+        if (processes ?? 1) < 1:
+            raise ValueError("Number of processes must be at least 1")
+        _process.setup(initializer, initargs)()
+
+    def _spread[T, R](self, xs: list[T], f: fn(T) -> list[R]) -> _Parts[R]:
+        if self._state != 0:
+            raise ValueError("Pool not running")
+        all: _Parts[R] = _Parts()
+        for x in xs:
+            p: _Part[R] = _Part()
+            all.parts.append(p)
+            try:
+                p.values = f(x)
+            except BaseException as e:
+                p.error = e
+                p.at = _process.place()
+            all.finished(p)
+        return all
+
+    def map(self, func, iterable, chunksize: int? = none): return self.map_async(func, iterable, chunksize).get()
+    def starmap(self, func, iterable, chunksize: int? = none): return self.starmap_async(func, iterable, chunksize).get()
+
+    def map_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none):
+        return _together(self._spread([x for x in iterable], (x) => [func(x) for _ in "1"]), callback, error_callback)
+
+    def starmap_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none):
+        return _together(self._spread([x for x in iterable], (x) => [func(*x) for _ in "1"]), callback, error_callback)
+
+    def imap(self, func, iterable, chunksize: int = 1):
+        return IMapIterator(self._spread([x for x in iterable], (x) => [func(x) for _ in "1"]), true)
+    def imap_unordered(self, func, iterable, chunksize: int = 1): return self.imap(func, iterable, chunksize)
+
+    def apply(self, func, args=()): return self.apply_async(func, args).get()
+
+    def apply_async(self, func, args=(), callback=none, error_callback=none):
+        if self._state != 0:
+            raise ValueError("Pool not running")
+        result = AsyncResult()
+        try:
+            result._give(func(*args))
+        except BaseException as e:
+            result._fail(e, _process.place())
+        e = result._error
+        if e is none:
+            _tell(callback, result._value[0])
+        else:
+            _tell(error_callback, e)
+        return result
+
+    def close(self): self._state = max(self._state, 1)
+    def terminate(self): self._state = 2
+    def join(self):
+        if self._state == 0:
+            raise ValueError("Pool is still running")
+
+    def __enter__(self) -> ThreadPool: return self
+    def __exit__(self, kind, error, trace): self.terminate()
