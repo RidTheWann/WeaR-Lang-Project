@@ -1024,6 +1024,11 @@ fn exports() {
     add.f.export = Some("add".into());
     add.add(ret(bin(B::Add, l(0, INT), l(1, INT))));
     p.func(add);
+    let mut scale = Body::new("scale", &[("new", INT), ("by", INT)], INT);
+    scale.f.export = Some("scale".into());
+    scale.f.defaults = vec![None, Some(E::Int(3))];
+    scale.add(ret(bin(B::Mul, l(0, INT), l(1, INT))));
+    p.func(scale);
     let mut push = Body::new("push", &[("xs", ints), ("names", table)], ints);
     push.f.export = Some("push".into());
     push.add(run(call(F::ListPush, vec![l(0, ints), call(F::DictLen, vec![l(1, table)], INT)], UNIT)));
@@ -1046,6 +1051,7 @@ fn exports() {
     let out = p.compile(true);
     let dts = out.dts.unwrap();
     assert!(dts.contains("export function add(a: number, b: number): number;"), "{dts}");
+    assert!(dts.contains("export function scale(new_: number, by?: number): number;"), "{dts}");
     assert!(dts.contains("export function flip(v: Vec): Vec;"), "{dts}");
     assert!(dts.contains("export interface Vec {\n  x: number;\n  class: number;\n}"), "{dts}");
     assert!(dts.contains("Record<string, Iterable<number>>"), "{dts}");
@@ -1054,7 +1060,7 @@ fn exports() {
     let ran = node(&format!(
         r#"import * as m from {:?};
 const xs = [1, 2];
-console.log(m.add(2, 3.7), m.push(xs, {{ a: [1] }}), xs, m.flip({{ x: 1, class: 7 }}));
+console.log(m.scale(2), m.scale(2, 5), m.add(2, 3.7), m.push(xs, {{ a: [1] }}), xs, m.flip({{ x: 1, class: 7 }}));
 try {{ m.delete_(); }} catch (e) {{ console.log(e instanceof Error, e.name, e.message, e.stack.split("\n")[0]); }}
 try {{ m.add(2 ** 53 - 1, 1); }} catch (e) {{ console.log(e.name, e.message.split(":")[0]); }}
 "#,
@@ -1064,7 +1070,7 @@ try {{ m.add(2 ** 53 - 1, 1); }} catch (e) {{ console.log(e.name, e.message.spli
     assert_eq!(ran.err, "");
     assert_eq!(
         ran.out,
-        "top level\n5 [ 1, 2, 1 ] [ 1, 2 ] { x: -1, class: 7 }\ntrue ValueError bad ValueError: bad\nWearPanic integer overflow\n"
+        "top level\n6 10 5 [ 1, 2, 1 ] [ 1, 2 ] { x: -1, class: 7 }\ntrue ValueError bad ValueError: bad\nWearPanic integer overflow\n"
     );
 }
 
