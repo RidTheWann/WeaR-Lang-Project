@@ -40,16 +40,8 @@ struct _FloatInfo:
     mant_dig: int
 float_info = _FloatInfo(1.7976931348623157e308, 2.2250738585072014e-308, 2.220446049250313e-16, 15, 53)
 
-# `exit("text")` reports an error, as in Python.
-def exit(code = 0):
-    __close_files()
-    if code is str:
-        eprint(code)
-        __exit(1)
-    elif code is none:
-        __exit(0)
-    else:
-        __exit(code)
+# Ends the program unless somebody catches the SystemExit. `exit("text")` reports an error, as in Python.
+def exit(code = none): raise SystemExit(code)
 
 # Recursion is limited by the stack only.
 def setrecursionlimit(limit: int): pass

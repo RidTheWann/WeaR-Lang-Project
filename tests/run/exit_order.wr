@@ -1,0 +1,50 @@
+import sys
+def a(f):
+    try:
+        f()
+    except ValueError as e:
+        print("value", e)
+    except Exception as e:
+        print("exception", type(e).__name__)
+    except:
+        print("bare")
+        raise
+def b(f):
+    try:
+        f()
+    except (ValueError, OSError) as e:
+        print("two", type(e).__name__)
+    except Exception:
+        print("exception")
+    except BaseException as e:
+        print("base", type(e).__name__, isinstance(e, SystemExit))
+def c(f):
+    try:
+        f()
+    except Exception:
+        print("exception")
+    except (SystemExit, OSError) as e:
+        print("tuple", type(e).__name__)
+    finally:
+        print("finally")
+def d(f):
+    for i in range(3):
+        try:
+            f()
+        except Exception:
+            print("go on", i)
+            continue
+        except SystemExit as e:
+            print("leave", i, e.code)
+            break
+def leave(): sys.exit(2)
+def value(): raise ValueError("v")
+def system(): raise OSError(5, "io")
+def key(): raise RuntimeError("k")
+def fine(): pass
+for f in [value, system, key, fine, leave]:
+    b(f)
+    c(f)
+    d(f)
+for f in [value, system, key, fine, leave]:
+    a(f)

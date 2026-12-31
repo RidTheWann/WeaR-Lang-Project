@@ -130,6 +130,8 @@ class SyntaxError(Error):
     pass
 
 alias Exception = Error
+# `except BaseException` also catches SystemExit, `except Exception` does not.
+alias BaseException = Error
 alias IOError = OSError
 alias EnvironmentError = OSError
 
@@ -250,23 +252,29 @@ def __int_base(text: str, base: int) -> int:
         raise ParseError(f"invalid integer for base {base}: {repr(text)}")
     return value
 
-# `raise SystemExit(2)` ends the program with this status if nobody catches it. `exit` ends it at once, without this error.
+# `raise SystemExit(2)` and `sys.exit(2)` end the program with this status if nobody catches it. `except Exception` does not
+# (`exit_class` in check/stmts.rs), and `exit(2)` ends the program at once, without this error.
 class SystemExit(Error):
-    code: int
-    def __init__(self, code = 0):
+    code: int       # 1 for a text
+    __said: bool = false
+    def __init__(self, code = none):
         if code is str:
             self.message = code
             self.code = 1
+            self.__said = true
         elif code is none:
             self.message = ""
             self.code = 0
+        elif code is bool:
+            self.message = str(code)
+            self.code = 1 if code else 0
         else:
             self.message = str(code)
             self.code = code
 
 def __uncaught(e: Error):
     if isinstance(e, SystemExit):
-        if e.code == 1 and e.message != "1":
+        if e.__said:
             eprint(e.message)
         __exit(e.code)
     if e.message == "":
