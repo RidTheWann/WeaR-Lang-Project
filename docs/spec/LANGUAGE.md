@@ -633,7 +633,7 @@ Where these modules differ from Python:
   and `\N{...}` does not exist.
 * `csv` ends lines with `\n` unless `lineterminator` says otherwise. A dialect is a class derived from `csv.Dialect`, an object or a name. `DictReader` ignores fields without a name, and `QUOTE_NONNUMERIC` does not make numbers when it reads.
 * `traceback` knows the line of the last `raise`, not the calls that led to it. `format_exc` and `print_exc` belong inside `except`. `warnings` do not say where they come from; `category` of a recorded one is a name.
-* `timeit` takes functions, not program texts.
+* `timeit` takes functions, not program texts. The nodes in `e.args[1]` of a `graphlib.CycleError` are texts.
 * `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
