@@ -60,6 +60,21 @@ class Client {
   notify(method, params) { this.send({ method, params }); }
 }
 
+// One line for the shell of the terminal. File names may hold spaces, quotes, `$` and backticks; none of them may do
+// anything there.
+function commandLine(words, shell) {
+  const name = (shell ?? "").split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  if (name === "cmd") {
+    return words.map((w) => (/^[\w./\\:-]+$/.test(w) ? w : `"${w}"`)).join(" ");
+  }
+  if (name === "powershell" || name === "pwsh") {
+    // PowerShell takes curly quotes for straight ones. A quoted program needs `&`.
+    const line = words.map((w) => (/^[\w./\\:-]+$/.test(w) ? w : `'${w.replace(/['\u2018-\u201b]/g, "$&$&")}'`)).join(" ");
+    return line.startsWith("'") ? `& ${line}` : line;
+  }
+  return words.map((w) => (/^[\w./:-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(" ");
+}
+
 const toRange = (r) => new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
 
 async function activate(context) {
@@ -68,7 +83,6 @@ async function activate(context) {
   const diagnostics = vscode.languages.createDiagnosticCollection("wear");
   context.subscriptions.push(diagnostics);
 
-  const quote = (s) => (/^[\w./\\:-]+$/.test(s) ? s : JSON.stringify(s));
   const inTerminal = (args) => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) return;
@@ -76,7 +90,7 @@ async function activate(context) {
       const terminal = vscode.window.terminals.find((t) => t.name === "WeaR") ?? vscode.window.createTerminal("WeaR");
       terminal.show(true);
       const file = editor.document.fileName;
-      terminal.sendText([executable(), ...args(file)].map(quote).join(" "));
+      terminal.sendText(commandLine([executable(), ...args(file)], vscode.env.shell));
     });
   };
   context.subscriptions.push(
@@ -101,7 +115,13 @@ async function activate(context) {
         ? `WeaR: cannot find "${executable()}". Install WeaR or set "wear.path".`
         : `WeaR: ${error.message}`);
   });
-  context.subscriptions.push({ dispose: () => { client.notify("exit"); client.child.kill(); } });
+  context.subscriptions.push({
+    dispose: () => {
+      client.notify("exit");
+      client.alive = false; // this end is no failure
+      client.child.kill();
+    },
+  });
 
   try {
     await client.request("initialize", { processId: process.pid, rootUri: null, capabilities: {} });
@@ -123,6 +143,8 @@ async function activate(context) {
       textDocument: { uri: e.document.uri.toString(), version: e.document.version },
       contentChanges: [{ text: e.document.getText() }],
     })),
+    // The server then checks the other open files again: they may import this one.
+    vscode.workspace.onDidSaveTextDocument((doc) => doc.languageId === "wear" && client.notify("textDocument/didSave", id(doc))),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       if (doc.languageId !== "wear") return;
       client.notify("textDocument/didClose", id(doc));
@@ -144,6 +166,12 @@ async function activate(context) {
           item.documentation = i.documentation?.value ?? i.documentation;
           return item;
         });
+      },
+    }, "."),
+    vscode.languages.registerDefinitionProvider("wear", {
+      provideDefinition: async (doc, pos) => {
+        const place = await quietly(client.request("textDocument/definition", at(doc, pos)));
+        return place ? new vscode.Location(vscode.Uri.parse(place.uri), toRange(place.range)) : null;
       },
     }),
     vscode.languages.registerHoverProvider("wear", {
@@ -168,4 +196,4 @@ async function activate(context) {
   );
 }
 
-module.exports = { activate, deactivate() {} };
+module.exports = { activate, deactivate() {}, commandLine };

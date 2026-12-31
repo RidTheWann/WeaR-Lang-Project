@@ -89,7 +89,7 @@ pub static TYPES: &[&str] = &[
     "daftar", "kamus", "himpunan", "logika",
 ];
 
-/// Offered after a dot. The language server does not know the type there, so all are listed.
+/// Offered after a dot when the type of the object is not known.
 pub static METHODS: &[Doc] = &[
     d("append", "xs.append(x)", "Adds an element at the end.", "Menambah elemen di akhir."),
     d("push", "xs.push(x)", "Same as append.", "Sama dengan append."),

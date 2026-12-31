@@ -9,6 +9,8 @@ mod doc;
 mod front;
 mod json;
 mod lsp;
+mod members;
+mod names;
 mod proc;
 mod project;
 mod repl;
