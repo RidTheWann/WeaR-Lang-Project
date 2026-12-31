@@ -8,10 +8,10 @@ use wear_syntax::ast::*;
 /// Names that take types in brackets.
 const GENERIC: &[&str] = &[
     "list", "dict", "set", "tuple", "List", "Dict", "Set", "Tuple", "Optional", "Union", "Callable", "Iterable", "Iterator", "Generator",
-    "Sequence", "Mapping",
+    "Sequence", "Mapping", "daftar", "kamus", "himpunan",
 ];
 
-const BASIC: &[&str] = &["int", "float", "str", "bool"];
+const BASIC: &[&str] = &["int", "float", "str", "bool", "bulat", "desimal", "teks", "logika"];
 
 pub fn aliases(body: &mut Block) {
     let mut types: HashSet<&str> = HashSet::new();
