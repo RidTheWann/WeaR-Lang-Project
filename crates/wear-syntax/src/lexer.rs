@@ -797,6 +797,8 @@ impl<'a> Lexer<'a> {
                     text.push('\\');
                     self.pos += 1;
                     match self.peek() {
+                        // `rf"C:\{folder}"`
+                        Some('{' | '}') if fmt => {}
                         Some(n) if n != '\n' && n != '\r' => {
                             text.push(n);
                             self.pos += n.len_utf8();
