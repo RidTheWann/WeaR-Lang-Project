@@ -1,0 +1,36 @@
+import textwrap
+from textwrap import dedent, indent, fill, wrap, shorten, TextWrapper
+long = """Hello there -- you goof-ball, use the -b option! This is a well-known fact: state-of-the-art e-mail,
+	tabs	here and "quoted." Text. End?  Two  spaces. a--b x---y -- z well--known foo-1 1-foo ab-cd-ef a-b-c-d -x- --long-option=value-here http://example.com/some-very-long/path_that_goes-on"""
+for w in (1, 5, 8, 13, 20, 40, 70, 200):
+    print(wrap(long, w))
+    print(wrap(long, width=w, break_long_words=False))
+    print(wrap(long, w, break_on_hyphens=False, drop_whitespace=False))
+    print(wrap(long, w, fix_sentence_endings=True, replace_whitespace=False, expand_tabs=False))
+    if w > 8:
+        print(wrap(long, w, max_lines=2, subsequent_indent="  "), wrap(long, w, max_lines=1), wrap(long, w, initial_indent="* ", subsequent_indent="   ", tabsize=3))
+        print(repr(shorten(long, w)), repr(shorten(long, w, placeholder="...")), repr(fill(long, w, max_lines=3, placeholder="~")))
+for t in ["", " ", "a", " a b ", "\n\n", "word", "-", "--", "a-", "a-b", "ab-cd", "ab-c", "ab--cd", "über-groß x", "a_b-c_d"]:
+    print(repr(t), wrap(t, 3), wrap(t, 3, drop_whitespace=False), repr(fill(t, 4)), repr(shorten(t, 10)))
+def fails(f):
+    try: print(f())
+    except ValueError as e: print("ValueError", e)
+fails(lambda: wrap("a b", 0)); fails(lambda: shorten("hello world", 4)); fails(lambda: wrap("abc def", 5, max_lines=1)); fails(lambda: shorten("hello", 5))
+w = TextWrapper(width=30, initial_indent="> ", subsequent_indent="  ")
+print(w.fill("The quick brown fox jumps over the lazy dog and runs away")); w.width = 20; print(w.wrap("The quick brown fox jumps over the lazy dog")); print(w.width, w.initial_indent)
+print(repr(dedent("""
+    def f():
+        return 1
+
+      x
+    """)), repr(dedent("  a\n\tb\n")), repr(dedent("\t a\n\t  b\n   \n\t c")), repr(dedent("  a\r\n  b\r\n\r\n")), repr(dedent("")), repr(dedent("a\n  b")))
+print(repr(indent("a\n\n  \nb\r\nc", "> ")), repr(indent("a\n\nb\n", "+ ", lambda line: True)), repr(indent("a\nbb\n", "* ", predicate=lambda l: len(l) > 2)), repr(indent("", "x")))
+seed = 7
+def rnd(n):
+    global seed
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed // 65536 % n
+for k in range(60):
+    t = "".join("abA. -!1_'é\n"[rnd(12)] for _ in range(rnd(60)))
+    v = 1 + rnd(20)
+    print(wrap(t, v), wrap(t, v, break_long_words=False, break_on_hyphens=False), wrap(t, v + 6, max_lines=1 + rnd(3), initial_indent=" " * rnd(3), fix_sentence_endings=True), repr(shorten(t, v + 6)))
