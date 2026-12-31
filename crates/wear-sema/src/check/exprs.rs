@@ -323,23 +323,18 @@ impl<'a> Checker<'a> {
     /// Operands of `+` when one is a list literal: its elements take the type of the other list, so
     /// that `names + [none]` and `[1] + scores` work.
     fn list_operands(&mut self, a: &'a Expr, b: &'a Expr) -> (TExpr, TExpr) {
-        let start = (self.snapshot(), self.cxr().flow.clone(), self.cxr().diags.len());
-        let undo = |s: &mut Self, (snap, flow, diags): &(Snapshot, Flow, usize)| {
-            s.rollback(snap);
-            s.cx().flow = flow.clone();
-            s.cx().diags.truncate(*diags);
-        };
+        let start = self.moment();
         let x = self.value(a, None);
         let TyK::List(l) = self.t.get(x.ty) else {
             let y = self.value(b, None);
             return (x, y);
         };
-        let middle = (self.snapshot(), self.cxr().flow.clone(), self.cxr().diags.len());
+        let middle = self.moment();
         let y = self.value(b, Some(x.ty));
         if self.cxr().diags.len() == middle.2 && self.t.shallow(y.ty) == self.t.shallow(x.ty) {
             return (x, y);
         }
-        undo(self, &middle);
+        self.go_back(&middle);
         let y = self.value(b, None);
         let TyK::List(r) = self.t.get(y.ty) else { return (x, y) };
         let (TyK::Optional(inner), false) = (self.t.get(r), matches!(self.t.get(l), TyK::Optional(_))) else {
@@ -352,8 +347,35 @@ impl<'a> Checker<'a> {
         if self.t.has_vars(ty) || self.t.has_error(ty) {
             return (x, y);
         }
-        undo(self, &start);
+        self.go_back(&start);
         (self.value(a, Some(ty)), self.value(b, Some(ty)))
+    }
+
+    fn moment(&self) -> (Snapshot, Flow, usize) {
+        (self.snapshot(), self.cxr().flow.clone(), self.cxr().diags.len())
+    }
+
+    /// Forgets everything that was checked since then.
+    fn go_back(&mut self, (snap, flow, diags): &(Snapshot, Flow, usize)) {
+        self.rollback(snap);
+        self.cx().flow = flow.clone();
+        self.cx().diags.truncate(*diags);
+    }
+
+    /// An element after others of the type `common`. Where a literal may mix types, a list or dict inside that
+    /// does not fit gets a type of its own: `{"sizes": [1, 2], "names": ["x"]}`.
+    fn next_part(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
+        let is_literal = matches!(x.kind, ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::Tuple(_));
+        if fixed || common.is_none() || !is_literal || self.mixed_type().is_none() {
+            return self.value(x, common);
+        }
+        let before = self.moment();
+        let v = self.value(x, common);
+        if !self.cxr().diags[before.2..].iter().any(Diag::is_error) {
+            return v;
+        }
+        self.go_back(&before);
+        self.value(x, None)
     }
 
     /// What a container literal should become where a type with `__from__` is expected: the type of
@@ -1429,7 +1451,7 @@ impl<'a> Checker<'a> {
         let mut items: Vec<TExpr> = vec![];
         let mut common: Option<Ty> = known;
         for x in xs {
-            let v = self.value(x, common);
+            let v = self.next_part(x, common, known.is_some());
             if known.is_none() {
                 common = match common {
                     None => Some(v.ty),
@@ -1482,7 +1504,7 @@ impl<'a> Checker<'a> {
         for (k, v) in kvs {
             let Some(k) = k else { continue };
             let k = self.value(k, kt);
-            let v = self.value(v, vt);
+            let v = self.next_part(v, vt, fixed_v);
             for (x, common, fixed) in [(&k, &mut kt, fixed_k), (&v, &mut vt, fixed_v)] {
                 if fixed {
                     continue;

@@ -65,13 +65,13 @@ class StringIO(File):
         self._more.append(text)
         return len(text)
 
-    def read(self, size: int? = none) -> str:
+    def read(self, size: int = -1) -> str:
         self._check()
         self._settle()
         if self._at < 0:
             return ""
         start = self._at
-        if size is none or size < 0 or size >= len(self._text) - start:
+        if size < 0 or size >= len(self._text) - start:
             self._at = -1
             return self._text[start:]
         self._at = start + size
