@@ -4,7 +4,6 @@ a, *b, *c = xs          # error: only one name can have a `*`
 def f(*a, *b): pass     # error: only one parameter can have a `*`
 def g(*a, a): pass      # error: the parameter `a` appears twice
 def h(**options): pass  # error: there is no `**options`: the names of all arguments are fixed when the program is compiled
-f(**{"a": 1})           # error: arguments cannot be unpacked from a dict
 n = [**{1: 2}]          # error: `**` cannot unpack values here
 def p(a, /, b): pass    # error: parameters with `/` do not exist
 s = lambda *v: v        # error: a lambda cannot have a `*` parameter

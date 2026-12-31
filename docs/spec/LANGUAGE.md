@@ -107,7 +107,7 @@ Aliases in annotations: `string` `teks` = `str`; `bulat` = `int`; `desimal` = `f
 
 `tuple[T, ...]` is a tuple of any length whose elements have one type; `tuple(xs)` makes one, and where it is expected `(1, 2)` is one too. It has an index, slices, `+`, `*`, an
 order and a hash. `Grid = list[list[int]]` at the top of a module, `Grid: TypeAlias = ...` and `type Grid = ...` give a type another name. `x: dict[K, V] = defaultdict(...)` and `= Counter(...)` keep the special dict.
-`T | None`, `None | T` and `Optional[T]` are `T?`. A type may stand in quotes: `next: "Node?"`. `Callable[[A, B], R]` is `fn(A, B) -> R`.
+`T | None`, `None | T` and `Optional[T]` are `T?`, and so is `T` where the default is none: `def f(note: str = None)`, `x: int = None`. A type may stand in quotes: `next: "Node?"`. `Callable[[A, B], R]` is `fn(A, B) -> R`.
 A function whose parameters or result only need a conversion also fits: one with a result where `fn(A)` is expected (the result is dropped), one that takes the base class, one that returns `T`
 where `T?` is expected.
 
@@ -244,12 +244,14 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Calls: positional then `name=value` arguments; defaults are evaluated at each call.
 * `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
   It is printed, compared, joined and returned as a tuple.
-  What follows is passed by name only, also after a bare `*`. One type for all values: there is no list of different types.
+  What follows is passed by name only, also after a bare `*`. If the parameter has no type, a call may give it values of different types, `log("total", 3, 2.5)`: then it is a tuple.
 * `f(*xs)`, `f(a, *xs, b)`: the elements of a list, tuple or anything `for` accepts become positional arguments. For parameters without a star the number of
   elements is checked when the call runs (a panic); defaults fill what is missing. Built-in functions take `*xs` where they take any number of
   arguments: `print(*xs, sep=", ")`, `max(*xs)`, `zip(*rows)`. `zip(*rows)` gives `tuple[T, ...]`, or fixed tuples if the rows are fixed tuples.
 * `dict(a=1, b=2)` and `d.update(a=1)` make the keys from the names.
-* No `**kwargs` and no `f(**d)`: names of arguments are fixed when the program is compiled. Write the options with their default values, `def show(size=1, color="red")`. A lambda, `extern` or `export` function has no `*args`.
+* `f(x, **d)`, `Item(**row)`: every parameter without an argument of its own gets the value of its name in the dict or in the JSON object `d`. A missing name without a default and a
+  name that is no parameter raise TypeError. All values of a `dict[str, T]` have the type `T`, so for parameters of different types `d` is a JSON object. One `**d` per call, and no `*xs` next to it.
+* No `def f(**options)` for any names: they are fixed when the program is compiled. Write the options with their default values, `def show(size=1, color="red")`. A lambda, `extern` or `export` function has no `*args`.
 * `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program are translated to the f-string machinery;
   the result is Python's. The number of values and their types are checked by the compiler. A format that is a variable is an error: use an f-string.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
@@ -521,11 +523,12 @@ implementation for is a compile error at the call.
 | `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
-| `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
+| `io` | files in memory: `StringIO`, `BytesIO` |
+| `contextlib` | `closing nullcontext redirect_stdout`; `suppress` and `@contextmanager` are part of the language |
 | `collections` `heapq` `bisect` `itertools` `functools` | collections and iteration, see 8.10 |
 | `copy` | `copy(x)`: a new object with the same parts; `deepcopy(x)`: copies the parts too and keeps what is shared or cyclic. A class can define `__copy__(self)` and `__deepcopy__(self, memo)` |
 | `operator` | the operators as functions: `itemgetter(0)`, `attrgetter("name")`, `methodcaller("strip")`, `add mul lt eq not_ ...` |
-| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
+| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter` with their options; lines end with `\n` unless `lineterminator` says otherwise), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
 | `sys` `platform` `errno` `subprocess` | the process, the system, other programs, see 8.5 |
 | `time` `datetime` `calendar` | clocks, dates, months as text, see 8.6 |
@@ -546,10 +549,16 @@ Where these modules differ from Python:
 
 ### 8.3 JSON
 
-`json.loads(text)` gives a `Json`: `j["name"]`, `j[0]`, `j.get(name, default)`, `for x in j`, `x in j`, `len(j)`, assignment to a field, comparison with
-plain values. Arithmetic needs a plain type: `int(j["age"]) + 1`, also `float(...)`, `str(...)`, `bool(...)`; `as_int()`, `as_str()`, `as_list()` ... check the
-kind strictly. A missing name raises KeyError, the wrong kind ValueError. `del j["name"]`, `j is None`, `isinstance(j, dict)` and `match` (5) look at the kind of the value.
-A `Json` counts as true if the value inside does.
+`json.loads(text)` gives a `Json`. Its kind is only known when the program runs, and it behaves as the value inside does: `j["name"]`, `j[0]`, `j[1:]`,
+`j.get(name, default)`, `for x in j`, `x in j`, `len(j)`, `j["n"] += 1`, `j["name"].upper()`, `j["tags"].append("x")`, `f"{j['price']:.2f}"`, comparison, use as a key.
+
+* Where a `str`, `int`, `float`, `bool` or an optional one of these is needed a `Json` can stand: `name: str = j["name"]`, `math.sqrt(j["x"])`, `", ".join(j["tags"])`. The value
+  is checked: another kind raises TypeError, and only a `T?` accepts null. An `int` fits a `float`, and a `float` without a fraction an `int`.
+* An operator with a `str` or `float` on the other side gives that type, otherwise a `Json`. `total = 0` with `total += j["n"]` later is a `Json`, too, so that a float can be added.
+* A list or dict inside does not turn into a `list[str]` by itself, for changes to the copy would be lost: write `list(j["tags"])`, `dict(j["sizes"])`, `set(...)`, `sorted(...)`.
+* `Item(**j)` hands the names of an object on as arguments (6).
+* `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError.
+* `del j["name"]`, `j is None`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
 
 `loads` raises `JSONDecodeError` with Python's text and `msg`, `pos`, `lineno`, `colno`, and reads `NaN` and `Infinity`; `parse` says what it expected and takes only what the JSON standard allows.
 `dumps` has `indent` (a number or a text), `sort_keys`, `separators` and `ensure_ascii`. `default=` does not exist: give the class a method `to_json`.
@@ -562,7 +571,7 @@ person = {"name": "Budi", "age": 20, "tags": ["a", "b"]}     # dict[str, Json]
 print(json.dumps(person))
 ```
 
-In a module that imports `json` (or `Json` from it), `logging`, `pprint` or `unittest`, the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
+In a module that imports `json` (or `Json` from it), `csv`, `logging`, `pprint` or `unittest`, the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
 is an error.
 
 ### 8.4 Files and folders

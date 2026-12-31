@@ -923,6 +923,8 @@ impl<'a> Checker<'a> {
         self.forget(&p);
         if let TyK::Optional(t) = self.t.get(place.ty) {
             let unknown = matches!(self.t.get(from), TyK::Optional(_) | TyK::NoneT | TyK::Weak(_) | TyK::Error | TyK::Var(_));
+            // null in a `Json` becomes none.
+            let unknown = unknown || self.is_json(from) && !self.is_json(t);
             if !unknown || self.t.open_lit(from) {
                 self.set_narrow(p, t);
             }

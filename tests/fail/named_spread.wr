@@ -1,0 +1,12 @@
+def f(a: int, b: int = 2) -> int: return a + b
+d = {"a": 1}
+n = {1: 2}
+xs = [1, 2]
+f(**n)                  # error: `**` in a call needs a dict with names as keys, not `dict[int, int]`
+f(**5)                  # error: `**` in a call needs a dict with names as keys, not `int`
+f(*xs, **d)             # error: a call can have only one `**d`, and no `*xs` next to it
+f(**d, **d)             # error: a call can have only one `**d`, and no `*xs` next to it
+f(1, 2, 3, **d)         # error: `f` takes 1 to 2 arguments, found 3
+f(5, **{"b": "x"})      # error: argument `b` of `f` must be `int`, not `str`
+f(c=1, **d)             # error: `f` has no parameter `c`
+print(1, **d)           # error: `**` cannot give the arguments of `print`

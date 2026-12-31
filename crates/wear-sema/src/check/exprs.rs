@@ -424,6 +424,11 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         }
+        if self.cxr().promos.dynamic.contains(&span) || self.global_dynamic.contains(&span) {
+            if let Some(json) = self.json_type() {
+                return self.coerce(TExpr::new(TK::Int(v), INT, span), json, &Why::Value);
+            }
+        }
         let owner = Owner::Inst(self.cxr().inst.0);
         let ty = self.t.fresh_lit(Origin { span, owner });
         TExpr::new(TK::Int(v), ty, span)
@@ -897,7 +902,7 @@ impl<'a> Checker<'a> {
                 let x = self.value(x, None);
                 let x = self.require_value(x);
                 self.concrete(x.ty);
-                return TExpr::new(TK::TypeName(x.boxed()), STR, span);
+                return if self.is_json(x.ty) { self.name_of_type(x, span) } else { TExpr::new(TK::TypeName(x.boxed()), STR, span) };
             }
             if let Some(t) = self.basic_type(obj) {
                 if self.find_method(t, &name.name, None).is_some() {

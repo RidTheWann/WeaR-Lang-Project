@@ -476,9 +476,14 @@ impl<'a> Checker<'a> {
         let mut out: Vec<CallArg<'a>> = vec![];
         let mut ok = true;
         for a in args {
-            let ExprKind::Star(e) = &a.value.kind else {
-                out.push(CallArg { name: a.name.as_ref(), value: Av::E(&a.value) });
-                continue;
+            let named = a.name.as_ref().filter(|n| &*n.name == "**");
+            let e = match &a.value.kind {
+                _ if named.is_some() => &a.value,
+                ExprKind::Star(e) => &**e,
+                _ => {
+                    out.push(CallArg { name: a.name.as_ref(), value: Av::E(&a.value) });
+                    continue;
+                }
             };
             if !inert(e) {
                 // The arguments before it are evaluated first.
@@ -494,6 +499,30 @@ impl<'a> Checker<'a> {
                 }
             }
             let x = self.value(e, None);
+            if named.is_some() {
+                let x = if self.is_json(x.ty) { self.method_call_typed(x, "as_dict", vec![], e.span) } else { x };
+                match self.kind(x.ty) {
+                    TyK::Dict(k, _) if self.t.get(k) == TyK::Str => {}
+                    TyK::Error => {
+                        ok = false;
+                        continue;
+                    }
+                    _ => {
+                        let shown = self.show(x.ty);
+                        self.err(
+                            e.span,
+                            format!("`**` in a call needs a dict with names as keys, not `{shown}`"),
+                            format!("`**` dalam pemanggilan memerlukan dict dengan nama sebagai kunci, bukan `{shown}`"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                }
+                let (s, r) = if x.is_simple() { (vec![], x) } else { self.hoist(x, "named") };
+                ss.extend(s);
+                out.push(CallArg { name: named, value: Av::T(r) });
+                continue;
+            }
             let x = self.plain_tuple(x);
             match self.kind(x.ty) {
                 TyK::Error => ok = false,
@@ -525,9 +554,57 @@ impl<'a> Checker<'a> {
         Some((ss, out))
     }
 
+    /// `f(1, **d)`: every parameter that has no argument gets its value from the dict, by its name.
+    pub(super) fn spread_names(&mut self, name: &str, params: &[Shape<'a>], args: Vec<CallArg<'a>>, setup: &mut TBlock, span: Span) -> Option<Vec<CallArg<'a>>> {
+        let (mut rest, args): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.is_named_rest());
+        let (plain, mut named): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_none());
+        let first = rest.pop()?;
+        if !rest.is_empty() || plain.iter().any(|a| matches!(a.value, Av::Rest(..))) {
+            self.err(
+                first.span(),
+                "a call can have only one `**d`, and no `*xs` next to it",
+                "satu pemanggilan hanya boleh punya satu `**d`, tanpa `*xs` di sampingnya",
+            );
+            return None;
+        }
+        let Av::T(d) = first.value else { return None };
+        let at = d.span;
+        let TyK::Dict(_, v) = self.kind(d.ty) else { return None };
+        let given = plain.len();
+        let fixed = params.iter().filter(|p| !p.star);
+        let (mut out, mut names, mut needed) = (vec![], vec![], vec![]);
+        let mut plain = plain.into_iter();
+        for (i, p) in fixed.enumerate() {
+            let to = p.ident.filter(|_| p.named);
+            if i < given && !p.named {
+                out.extend(plain.next());
+            } else if let Some(k) = named.iter().position(|a| a.name.is_some_and(|n| n.name == p.name)) {
+                out.push(CallArg { name: to, value: named.remove(k).value });
+            } else {
+                let key = str_lit(&p.name, at);
+                let x = TExpr::new(TK::DictIndex(d.clone().boxed(), key.clone().boxed()), v, at);
+                let value = if p.optional {
+                    Av::Maybe(builtin(Builtin::DictHas, vec![d.clone(), key.clone()], BOOL, at), x)
+                } else {
+                    needed.push(key.clone());
+                    Av::T(x)
+                };
+                names.push(key);
+                out.push(CallArg { name: to, value });
+            }
+        }
+        out.extend(plain);
+        out.extend(named);
+        let texts = self.t.list(STR);
+        let [needed, names] = [needed, names].map(|xs| TExpr::new(TK::ListLit(xs), texts, at));
+        let check = self.prelude_call("__check_names", vec![d, str_lit(name, at), needed, names], span);
+        setup.push(st(TS::Expr(check), span));
+        Some(out)
+    }
+
     /// Number of arguments, unless a list among them hides it.
     pub(super) fn arg_count(args: &[CallArg<'a>]) -> Option<usize> {
-        (!args.iter().any(|a| matches!(a.value, Av::Rest(..)))).then_some(args.len())
+        (!args.iter().any(|a| matches!(a.value, Av::Rest(..)) || a.is_named_rest())).then_some(args.len())
     }
 
     /// Chooses among functions with the same name; one with `*args` takes a list of any length.
@@ -539,7 +616,7 @@ impl<'a> Checker<'a> {
         let places = args.iter().filter(|a| a.name.is_none()).count();
         let knows = |f: &FnId| {
             let ps = self.d.func(*f).params();
-            args.iter().filter_map(|a| a.name).all(|n| ps.iter().any(|p| p.name.name == n.name))
+            args.iter().filter(|a| !a.is_named_rest()).filter_map(|a| a.name).all(|n| ps.iter().any(|p| p.name.name == n.name))
                 && (ps.iter().any(|p| p.star) || places <= ps.iter().filter(|p| !p.named).count())
         };
         let fitting: Vec<FnId> = fs.iter().copied().filter(knows).collect();

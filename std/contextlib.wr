@@ -12,3 +12,14 @@ class _Null[T]:
 # Does nothing at the end.
 def nullcontext(): return _Null(false)
 def nullcontext(enter_result): return _Null(enter_result)
+
+# `with redirect_stdout(io.StringIO()) as out:`: until the end of the block `print` writes there.
+class redirect_stdout[T]:
+    _target: T
+    def __init__(self, new_target: T):
+        self._target = new_target
+    def __enter__(self) -> T:
+        target = self._target
+        __redirected.append((text: str) => { target.write(text) })
+        return target
+    def __exit__(self, kind, error, trace): __redirected.pop()

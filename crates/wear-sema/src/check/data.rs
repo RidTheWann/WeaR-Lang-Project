@@ -95,8 +95,22 @@ impl<'a> Checker<'a> {
         let (named, mut args): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_some());
         let mut items = vec![];
         let mut common: Option<Ty> = None;
+        let mut parts: Vec<TExpr> = vec![];
         for a in named {
             let Some(n) = a.name else { continue };
+            if a.is_named_rest() {
+                // `dict(a=1, **d)`
+                let own = common.unwrap_or(ERROR);
+                let items = std::mem::take(&mut items);
+                if let Some(c) = common {
+                    let items = self.entries(items, c);
+                    let ty = self.t.dict(STR, own);
+                    parts.push(TExpr::new(TK::DictLit(items), ty, span));
+                }
+                parts.extend(if let Av::T(d) = a.value { Some(d) } else { None });
+                common = None;
+                continue;
+            }
             let v = self.av(&a.value, common);
             let v = self.require_value(v);
             let joined = match common {
@@ -115,11 +129,22 @@ impl<'a> Checker<'a> {
             common = Some(joined);
             items.push((str_lit(&n.name, n.span), v));
         }
-        let common = common.unwrap_or(INT);
-        let items = items.into_iter().map(|(k, v)| (k, self.coerce(v, common, &Why::Element))).collect();
-        let ty = self.t.dict(STR, common);
-        args.push(CallArg { name: None, value: Av::T(TExpr::new(TK::DictLit(items), ty, span)) });
+        if common.is_some() || parts.is_empty() {
+            let common = common.unwrap_or(INT);
+            let items = self.entries(items, common);
+            let ty = self.t.dict(STR, common);
+            parts.push(TExpr::new(TK::DictLit(items), ty, span));
+        }
+        // `d | e` gives a new dict, a single one is copied.
+        let first = parts.remove(0);
+        let first = if matches!(first.kind, TK::DictLit(_)) { first } else { self.prelude_call("dict", vec![first], span) };
+        let all = parts.into_iter().fold(first, |a, b| self.binary(ast::BinOp::BitOr, a, b, span));
+        args.push(CallArg { name: None, value: Av::T(all) });
         args
+    }
+
+    fn entries(&mut self, items: Vec<(TExpr, TExpr)>, ty: Ty) -> Vec<(TExpr, TExpr)> {
+        items.into_iter().map(|(k, v)| (k, self.coerce(v, ty, &Why::Element))).collect()
     }
 
     /// A class of the library that takes the names of arguments as keys, as `dict` does.

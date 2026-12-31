@@ -1,0 +1,25 @@
+2 ani true - ['a', 'b'] ['a', 'b']
+3 budi false b@x.id ['b'] ['b']
+['Ani']
+[('b', 2)]
+{'adult': ['Ani'], 'minor': ['Budi']}
+86.25 1994 20.99
+0 2007 6
+[[2, 4], [6, 8]] 10
+x false 1 0 -1 1
+yy true 4 1 -2 2
+10.0 2.2 75.0 7 75.0% 00100 100
+0 1 2 3 4 ===== [0, 0, 0, 0, 0]
+3 true 2 3 true true true
+Eni A i inA true Ani! Ani-1 Ani    2
+3 Cici none given none
+[3, 4] 100 [[0], [1, 2, 7, 8]] {'ratio': 0.75, 'min': 1}
+{"min": 1, "ratio": 0.75}
+17
+{'Ani': 30, 'Budi': 17, 'Cici': 40} 29.0 Cici ('Cici', 40)
+87 3 29.0 Budi 29 29.00
+Cici
+true str true 1x 20
+TypeError
+KeyError
+not a dict

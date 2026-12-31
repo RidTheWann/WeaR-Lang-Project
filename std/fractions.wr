@@ -22,6 +22,12 @@ struct Fraction:
                 n, d = _parse(numerator)
             elif numerator is float:
                 n, d = _parts_of_float(numerator)
+            elif __has_method(numerator, "__as_text"):
+                # A value from JSON
+                if numerator.__is_kind__("str"):
+                    n, d = _parse(numerator.__as_str())
+                else:
+                    n, d = _parts_of_float(numerator.__as_float())
             elif __has_method(numerator, "as_integer_ratio"):
                 n, d = numerator.as_integer_ratio()
             else:

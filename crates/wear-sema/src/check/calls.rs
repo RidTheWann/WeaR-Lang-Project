@@ -28,8 +28,17 @@ pub struct CallArg<'a> {
     pub value: Av<'a>,
 }
 
+/// `**d` in a call is an argument with this name.
+fn is_named_rest(name: &Ident) -> bool {
+    &*name.name == "**"
+}
+
 impl CallArg<'_> {
-    fn span(&self) -> Span {
+    pub fn is_named_rest(&self) -> bool {
+        self.name.is_some_and(is_named_rest)
+    }
+
+    pub fn span(&self) -> Span {
         match &self.value {
             Av::E(e) => e.span,
             Av::T(e) | Av::Rest(e, _) | Av::Maybe(_, e) => e.span,
@@ -99,7 +108,7 @@ impl<'a> Checker<'a> {
                 return c.expr;
             }
         }
-        let r = if args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
+        let r = if args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_)) || a.name.as_ref().is_some_and(is_named_rest)) {
             match self.star_args(args) {
                 Some((setup, args)) => {
                     let r = self.call_args(e.span, callee, args, want);
@@ -706,7 +715,10 @@ impl<'a> Checker<'a> {
         sig: &str,
         def: Option<Span>,
     ) -> Option<Vec<Option<usize>>> {
-        let given = args.len();
+        let given = args.iter().filter(|a| !a.is_named_rest()).count();
+        if args.iter().any(CallArg::is_named_rest) {
+            *args = self.spread_names(name, params, std::mem::take(args), setup, span)?;
+        }
         let (ss, all) = self.spread(name, params, std::mem::take(args), defaults, span)?;
         *args = all;
         setup.extend(ss);
@@ -1350,10 +1362,10 @@ impl<'a> Checker<'a> {
                 return x;
             }
         }
-        let o = match self.tuple_method(o.clone(), name) {
-            Some(o) => return self.method_call(o, name, at, args, want, span),
-            None => o,
-        };
+        let inside = self.tuple_method(o.clone(), name).or_else(|| self.json_inside(&o, name));
+        if let Some(o) = inside {
+            return self.method_call(o, name, at, args, want, span);
+        }
         // `Method.GET.lower()` where `class Method(StrEnum)`
         if self.is_plain_enum(ty) {
             let value = self.plain_value(o);
@@ -1958,6 +1970,11 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------- builtins
 
     fn call_builtin(&mut self, b: Bi, name: &str, mut args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+        if let Some(a) = args.iter().find(|a| a.is_named_rest()) {
+            let at = a.span();
+            self.err(at, format!("`**` cannot give the arguments of `{name}`"), format!("`**` tidak bisa memberi argumen untuk `{name}`"));
+            return TExpr::error(span);
+        }
         if matches!(b, Bi::Print | Bi::Eprint) {
             return self.print(name, args, b == Bi::Eprint, span);
         }
@@ -2123,7 +2140,7 @@ impl<'a> Checker<'a> {
                     }
                     Bi::Type => {
                         self.concrete(x.ty);
-                        TExpr::new(TK::TypeName(x.boxed()), STR, span)
+                        if self.is_json(x.ty) { self.name_of_type(x, span) } else { TExpr::new(TK::TypeName(x.boxed()), STR, span) }
                     }
                     Bi::Bool => {
                         let r = self.truthy(x);
@@ -2204,6 +2221,11 @@ impl<'a> Checker<'a> {
                 TExpr::error(span)
             }
         }
+    }
+
+    /// This is `__put` itself, which `print` calls when it may be redirected.
+    fn writes_out(&self) -> bool {
+        matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).is_std && &**self.d.func(f).name() == "__put")
     }
 
     fn print(&mut self, name: &str, args: Vec<CallArg<'a>>, stderr: bool, span: Span) -> TExpr {
@@ -2332,6 +2354,12 @@ impl<'a> Checker<'a> {
         }
         add(end);
         let p = match file.clone() {
+            // `contextlib.redirect_stdout`
+            None if !stderr && self.loaded.redirects && !self.writes_out() => {
+                let parts = out.into_iter().map(|x| if self.t.get(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
+                let text = TExpr::new(TK::Concat(parts), STR, span);
+                self.prelude_call("__put", vec![text], span)
+            }
             None => TExpr::new(TK::Print(out, stderr), UNIT, span),
             // Everything that has a method `write` can be the file.
             Some(file) => {

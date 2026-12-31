@@ -1,0 +1,194 @@
+//! `Json`, the type whose values are of any kind, as Python's all are: where a plain type is needed
+//! the value inside is taken, and the running program checks that it is one.
+
+use super::exprs::*;
+use super::iter::{IterSrc, Src};
+use super::*;
+use wear_ir::Builtin;
+use wear_syntax::ast::BinOp;
+
+impl<'a> Checker<'a> {
+    fn json_decl(&self) -> Option<DeclId> {
+        self.d.json.iter().copied().flatten().next()
+    }
+
+    pub(super) fn json_type(&mut self) -> Option<Ty> {
+        let d = self.json_decl()?;
+        Some(self.t.mk(TyK::Nom(d, Rc::from([]))))
+    }
+
+    pub(super) fn is_json(&self, t: Ty) -> bool {
+        matches!(self.t.kind_ref(t), TyK::Nom(d, _) if Some(*d) == self.json_decl())
+    }
+
+    /// A `Json`, or a list, set or dict of them.
+    pub(super) fn holds_json(&self, t: Ty) -> bool {
+        match self.t.get(t) {
+            TyK::List(t) | TyK::Set(t) | TyK::Dict(_, t) => self.is_json(t),
+            _ => self.is_json(t),
+        }
+    }
+
+    /// The method that takes a value of a plain type out of a `Json`.
+    fn plain_reader(&self, to: Ty) -> Option<&'static str> {
+        Some(match self.t.kind_ref(to) {
+            TyK::Str => "__as_str",
+            TyK::Int(_) => "__as_int",
+            TyK::Float(_) => "__as_float",
+            TyK::Bool => "__as_bool",
+            _ => return None,
+        })
+    }
+
+    /// `name: str = j["name"]`. `Err`: `e` is no `Json`, or `to` is not a plain type. Lists and dicts stay as they
+    /// are: a list of another type would be a copy, and changes to it would be lost.
+    pub(super) fn from_json(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
+        let span = e.span;
+        let optional = |s: &Self, t: Ty| match s.t.get(t) {
+            TyK::Optional(t) => Some(t),
+            _ => None,
+        };
+        if let Some(inner) = optional(self, e.ty).filter(|t| self.is_json(*t)) {
+            // `note: str? = j.get("note")`
+            if optional(self, to).and_then(|t| self.plain_reader(t)).is_none() {
+                return Err(e);
+            }
+            let (s, o) = self.temp("j", e);
+            let x = self.from_json(unwrap(o.clone(), inner, false), to)?;
+            let none = TExpr::new(TK::None, to, span);
+            return Ok(block(vec![s], TExpr::new(TK::Cond(is_none(o).boxed(), none.boxed(), x.boxed()), to, span)));
+        }
+        if !self.is_json(e.ty) {
+            return if self.is_new(&e) { self.json_elements(e, to) } else { Err(e) };
+        }
+        if let Some(inner) = optional(self, to) {
+            if self.plain_reader(inner).is_none() {
+                return Err(e);
+            }
+            let (s, j) = self.temp("j", e);
+            let null = self.method_call_typed(j.clone(), "is_null", vec![], span);
+            let x = self.from_json(j, inner)?;
+            let none = TExpr::new(TK::None, to, span);
+            let some = TExpr::new(TK::Some(x.boxed()), to, span);
+            return Ok(block(vec![s], TExpr::new(TK::Cond(null.boxed(), none.boxed(), some.boxed()), to, span)));
+        }
+        if self.t.open_var(to).is_some() && !self.t.open_lit(to) {
+            return Err(e);
+        }
+        // `total = 0` and later `total += j["price"]`: the 0 has to be a `Json`, too.
+        if self.t.dynamic_literal(to) {
+            let ty = self.concrete(to);
+            return Ok(TExpr { ty, ..TExpr::new(TK::Zero, ty, span) });
+        }
+        let Some(reader) = self.plain_reader(to) else { return Err(e) };
+        let x = self.method_call_typed(e, reader, vec![], span);
+        self.try_coerce(x, to)
+    }
+
+    /// `list(j["tags"])` and the like: nobody else has this list.
+    fn is_new(&self, e: &TExpr) -> bool {
+        match &e.kind {
+            TK::Block(_, x) => self.is_new(x),
+            TK::Call(i, _) => match self.insts[i.ix()].kind {
+                InstKind::Fn(f) => {
+                    let d = self.d.func(f);
+                    d.module == crate::modules::PRELUDE && matches!(&**d.name(), "list" | "set" | "dict" | "tuple" | "sorted" | "reversed")
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// `tags: list[str] = list(j["tags"])`: takes the plain value out of every element.
+    fn json_elements(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
+        let span = e.span;
+        let plain = |s: &Self, t: Ty| match s.t.get(t) {
+            TyK::Optional(t) => s.plain_reader(t).is_some(),
+            _ => s.plain_reader(t).is_some(),
+        };
+        let long = |s: &Self, t: Ty| s.long_tuple(t);
+        let (from, item) = match (self.t.get(e.ty), self.t.get(to)) {
+            (TyK::List(a), TyK::List(b)) | (TyK::Set(a), TyK::Set(b)) => (a, b),
+            (TyK::Dict(k, a), TyK::Dict(l, b)) if self.t.get(k) == TyK::Str && self.t.get(l) == TyK::Str => (a, b),
+            (TyK::Nom(..), TyK::Nom(..)) => match (long(self, e.ty), long(self, to)) {
+                (Some(a), Some(b)) => (a, b),
+                _ => return Err(e),
+            },
+            _ => return Err(e),
+        };
+        if !self.is_json(from) || !plain(self, item) {
+            return Err(e);
+        }
+        let item = self.t.zonk(item);
+        let empty = match self.t.get(to) {
+            TyK::Set(_) => TExpr::new(TK::SetLit(vec![]), to, span),
+            TyK::Dict(..) => TExpr::new(TK::DictLit(vec![]), to, span),
+            _ => {
+                let list = self.t.list(item);
+                TExpr::new(TK::ListLit(vec![]), list, span)
+            }
+        };
+        let (s, out) = self.temp("out", empty);
+        let mut ss = vec![s];
+        let src = match self.t.get(e.ty) {
+            TyK::Dict(k, v) => Some(self.dict_walk(e, k, v, "items", span)),
+            _ => self.iter_value(e),
+        };
+        let Some(IterSrc { setup, src: Src::Walk { cond, elem, step, .. }, .. }) = src else { return Ok(TExpr::error(span)) };
+        ss.extend(setup);
+        let act = |kind| TStmt { kind, span };
+        let put = match (self.t.get(to), elem.kind) {
+            (TyK::Dict(..), TK::TupleLit(mut kv)) => {
+                let (Some(v), Some(k)) = (kv.pop(), kv.pop()) else { return Ok(TExpr::error(span)) };
+                let v = self.coerce(v, item, &Why::Part);
+                TS::Assign(TExpr::new(TK::DictIndex(out.clone().boxed(), k.boxed()), item, span), v)
+            }
+            (k, kind) => {
+                let x = self.coerce(TExpr { kind, ..elem }, item, &Why::Part);
+                let f = if matches!(k, TyK::Set(_)) { Builtin::SetAdd } else { Builtin::ListPush };
+                TS::Expr(builtin(f, vec![out.clone(), x], UNIT, span))
+            }
+        };
+        ss.push(act(TS::Loop { cond, body: vec![act(put)], step }));
+        let out = if self.long_tuple(to).is_some() { self.prelude_call("tuple", vec![out], span) } else { out };
+        Ok(block(ss, out))
+    }
+
+    /// `"Shop " + j["name"]`, `2.5 * j["count"]`: where the other side decides, the result has a plain type.
+    /// Otherwise `Json` has the operators itself.
+    pub(super) fn json_operand(&mut self, op: BinOp, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
+        let (ja, jb) = (self.is_json(a.ty), self.is_json(b.ty));
+        if ja == jb {
+            return (a, b);
+        }
+        let plain = if ja { &b } else { &a };
+        let want = match (op, self.t.kind_ref(plain.ty)) {
+            (BinOp::Add, TyK::Str) => ("__as_text", STR),
+            (BinOp::Mul, TyK::Str | TyK::List(_)) => ("__as_int", INT),
+            (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow, TyK::Float(_)) => ("__as_float", FLOAT),
+            _ => return (a, b),
+        };
+        let mut read = |j: TExpr| {
+            let span = j.span;
+            TExpr { ty: want.1, ..self.method_call_typed(j, want.0, vec![], span) }
+        };
+        if ja { (read(a), b) } else { (a, read(b)) }
+    }
+
+    /// `j["name"].upper()`, `j["tags"].sort()`: the methods of the value inside. Those that several types have are
+    /// methods of `Json`.
+    pub(super) fn json_inside(&mut self, o: &TExpr, name: &str) -> Option<TExpr> {
+        if !self.is_json(o.ty) || name.starts_with("__") {
+            return None;
+        }
+        let json = self.json_type()?;
+        let (list, dict) = (self.t.list(json), self.t.dict(STR, json));
+        for (ty, reader) in [(STR, "__as_str"), (list, "as_list"), (dict, "as_dict")] {
+            if self.find_method(ty, name, None).is_some() {
+                return Some(self.method_call_typed(o.clone(), reader, vec![], o.span));
+            }
+        }
+        None
+    }
+}

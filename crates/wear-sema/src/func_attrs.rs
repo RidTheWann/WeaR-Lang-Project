@@ -37,6 +37,7 @@ fn named(e: &mut Expr, update: bool) {
         return;
     }
     let items = std::mem::take(args).into_iter().map(|a| match a.name {
+        Some(n) if &*n.name == "**" => (None, a.value),
         Some(n) => (Some(Expr { kind: ExprKind::Str(n.name), span: n.span }), a.value),
         None if call => (None, a.value),
         None => (None, crate::decorate::call(crate::decorate::name("dict", span), vec![a.value], span)),

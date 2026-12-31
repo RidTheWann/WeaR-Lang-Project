@@ -469,6 +469,18 @@ impl<'a> Checker<'a> {
             (TyK::Nom(..), TyK::List(_)) if self.iter_elem(from).is_some() => {
                 d.help("`list(g)` collects all elements of a generator", "`list(g)` mengumpulkan semua elemen generator")
             }
+            (_, TyK::List(_) | TyK::Set(_) | TyK::Dict(..)) if self.holds_json(from) => {
+                let f = match self.t.get(to) {
+                    TyK::List(_) => "list",
+                    TyK::Set(_) => "set",
+                    _ => "dict",
+                };
+                d.help = None;
+                d.help(
+                    format!("`{f}(x)` makes a copy whose elements have the type that is needed"),
+                    format!("`{f}(x)` membuat salinan yang elemennya bertipe seperti yang diperlukan"),
+                )
+            }
             (TyK::Str, TyK::Int(_)) => d.help("convert it with `int(x)`", "ubah dengan `int(x)`"),
             (TyK::Str, TyK::Float(_)) => d.help("convert it with `float(x)`", "ubah dengan `float(x)`"),
             (TyK::Nom(n, _), TyK::Str) if self.is_bytes(*n) => d.help("turn bytes into text with `x.decode()`", "ubah byte menjadi teks dengan `x.decode()`"),
@@ -683,11 +695,14 @@ impl<'a> Checker<'a> {
     }
 
     fn try_coerce_known(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
-        let e = match self.try_coerce_plain(e, to) {
+        // null as a `str?` is none.
+        let opens = matches!(self.t.kind_ref(to), TyK::Optional(_)) && self.is_json(e.ty);
+        let e = if opens { self.from_json(e, to) } else { Err(e) };
+        let e = match e.or_else(|e| self.try_coerce_plain(e, to)) {
             Err(e) if !matches!(e.kind, TK::Error) => e,
             done => return done,
         };
-        let Some((f, owner)) = self.from_hook(to) else { return Err(e) };
+        let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
         // In the library `__from_tuple__` tells a tuple from a list.
         let of_tuple = match (self.t.get(e.ty), self.t.get(to)) {

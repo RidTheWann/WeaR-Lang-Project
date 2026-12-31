@@ -2,8 +2,17 @@
 # `DictReader` and `DictWriter` work as in Python, but end lines with "\n".
 from json import Json
 
+const QUOTE_MINIMAL = 0
+const QUOTE_ALL = 1
+const QUOTE_NONNUMERIC = 2
+const QUOTE_NONE = 3
+
 # Rows of fields. Empty lines are skipped. ParseError when a quote is not closed.
-def parse(text: str, separator: str = ",") -> list[list[str]]:
+def parse(text: str, separator: str = ",") -> list[list[str]]: return _parse(text, separator, "\"", false, false)
+
+def _parse(text: str, separator: str, mark: str, skip_space: bool, blanks: bool) -> list[list[str]]:
+    if len(separator) != 1:
+        raise TypeError("delimiter must be a 1-character string")
     rows: list[list[str]] = []
     row: list[str] = []
     var field = ""
@@ -12,11 +21,13 @@ def parse(text: str, separator: str = ",") -> list[list[str]]:
     var pending = false
     # Something of the current line was seen, so that "" at the end of a line counts as a field.
     var started = false
+    # Nothing of the current field was seen.
+    var fresh = true
     var line = 1
     var quote_line = 0
     for c in text:
         if quoted and not pending:
-            if c == "\"":
+            if c == mark:
                 pending = true
             else:
                 if c == "\n":
@@ -25,7 +36,7 @@ def parse(text: str, separator: str = ",") -> list[list[str]]:
             continue
         if pending:
             pending = false
-            if c == "\"":
+            if c == mark:
                 field += c
                 continue
             quoted = false
@@ -33,22 +44,30 @@ def parse(text: str, separator: str = ",") -> list[list[str]]:
             row.append(field)
             field = ""
             started = true
+            fresh = true
         elif c == "\n":
             if started or field != "":
                 row.append(field)
                 rows.append(row)
+            elif blanks:
+                rows.append(row)
             row = []
             field = ""
             started = false
+            fresh = true
             line += 1
         elif c == "\r":
             pass
-        elif c == "\"" and field == "":
+        elif c == mark and fresh:
             quoted = true
             started = true
+            fresh = false
             quote_line = line
+        elif skip_space and fresh and c == " ":
+            started = true
         else:
             field += c
+            fresh = false
     if quoted and not pending:
         raise ParseError(f"the quote opened in line {quote_line} is not closed")
     if started or field != "":
@@ -70,16 +89,16 @@ def parse_dicts(text: str, separator: str = ",") -> list[dict[str, str]]:
         out.append(entry)
     return out
 
-def _quote(field: str, separator: str) -> str:
-    if separator in field or "\"" in field or "\n" in field or "\r" in field:
-        return "\"" + field.replace("\"", "\"\"") + "\""
+def _quote(field: str, separator: str, mark: str) -> str:
+    if separator in field or mark in field or "\n" in field or "\r" in field:
+        return mark + field.replace(mark, mark + mark) + mark
     return field
 
 # Every row ends with a line end. The cells may have any type that str() accepts.
 def stringify(rows, separator: str = ",") -> str:
     var out = ""
     for row in rows:
-        cells = [_quote(str(cell), separator) for cell in row]
+        cells = [_quote(str(cell), separator, "\"") for cell in row]
         line = separator.join(cells)
         # A row with one empty field would look like an empty line.
         out += "\"\"" if line == "" and len(cells) == 1 else line
@@ -90,7 +109,8 @@ def stringify(rows, separator: str = ",") -> str:
 class reader:
     _rows: list[list[str]]
     line_num: int = 0
-    def __init__(self, lines, delimiter: str = ","): self._rows = parse(_text(lines), delimiter)
+    def __init__(self, lines, delimiter: str = ",", quotechar: str = "\"", skipinitialspace: bool = false):
+        self._rows = _parse(_text(lines), delimiter, quotechar, skipinitialspace, true)
     def __iter__(self) -> reader: return self
     def __next__(self) -> list[str]?:
         if self.line_num >= len(self._rows):
@@ -98,53 +118,91 @@ class reader:
         self.line_num += 1
         return self._rows[self.line_num - 1]
 
-# Rows as dicts. Without `fieldnames` the first row holds the names.
+# Rows as dicts. Without `fieldnames` the first row holds the names. Missing fields are `restval`.
 class DictReader:
     _rows: reader
+    _rest: str
     fieldnames: list[str]
-    def __init__(self, lines, fieldnames: list[str]? = none, delimiter: str = ","):
-        self._rows = reader(lines, delimiter)
+    def __init__(self, lines, fieldnames: list[str]? = none, restval: str = "", delimiter: str = ",", quotechar: str = "\"", skipinitialspace: bool = false):
+        self._rows = reader(lines, delimiter, quotechar, skipinitialspace)
+        self._rest = restval
         self.fieldnames = fieldnames ?? self._rows.__next__() ?? []
     def __iter__(self) -> DictReader: return self
     def __next__(self) -> dict[str, str]?:
-        row = self._rows.__next__()
+        var row = self._rows.__next__()
+        while row is not none and len(row) == 0:
+            row = self._rows.__next__()
         if row is none:
             return none
         entry: dict[str, str] = {}
         for i, name in enumerate(self.fieldnames):
-            entry[name] = row[i] if i < len(row) else ""
+            entry[name] = row[i] if i < len(row) else self._rest
         return entry
 
 # The cells of a row may have different types: `w.writerow(["Budi", 20, 1.5])`; none gives an empty cell.
 class writer:
-    _file: File
+    _write: fn(str)
     _delimiter: str
-    def __init__(self, file: File, delimiter: str = ","):
-        self._file = file
+    _end: str
+    _mark: str
+    _quoting: int
+    # `file`: any object with a method `write`.
+    def __init__(self, file, delimiter: str = ",", quotechar: str = "\"", lineterminator: str = "\n", quoting: int = QUOTE_MINIMAL):
+        self._write = (text: str) => { file.write(text) }
         self._delimiter = delimiter
-    def writerow(self, row: Json): self._file.write(stringify([[_cell(x) for x in row]], self._delimiter))
+        self._end = lineterminator
+        self._mark = quotechar
+        self._quoting = quoting
+    def _cell(self, x: Json) -> str:
+        text = "" if x.is_null() else str(x)
+        kind = self._quoting
+        if kind == QUOTE_ALL or kind == QUOTE_NONNUMERIC and x.kind() not in ("int", "float"):
+            return self._always(text)
+        elif kind == QUOTE_NONNUMERIC:
+            return text
+        elif kind == QUOTE_NONE:
+            if self._delimiter in text or "\n" in text or self._mark in text:
+                raise ValueError("need to escape, but no escapechar set")
+            return text
+        else:
+            return _quote(text, self._delimiter, self._mark)
+    def _always(self, text: str) -> str: return self._mark + text.replace(self._mark, self._mark * 2) + self._mark
+    # Gives the number of characters.
+    def writerow(self, row: Json) -> int:
+        cells = [self._cell(x) for x in row]
+        var line = self._delimiter.join(cells)
+        # A row with one empty field would look like an empty line.
+        if line == "" and len(cells) == 1:
+            line = self._mark * 2
+        line += self._end
+        self._write(line)
+        return len(line)
     def writerows(self, rows: Json):
         for row in rows:
             self.writerow(row)
 
-# ValueError when a row has a field that is not in `fieldnames`.
+# ValueError when a row has a field that is not in `fieldnames`, unless `extrasaction` is "ignore".
 class DictWriter:
     _writer: writer
+    _rest: str
+    _strict: bool
     fieldnames: list[str]
-    def __init__(self, file: File, fieldnames: list[str], delimiter: str = ","):
-        self._writer = writer(file, delimiter)
+    def __init__(self, file, fieldnames: list[str], restval: str = "", extrasaction: str = "raise", delimiter: str = ",", quotechar: str = "\"", lineterminator: str = "\n", quoting: int = QUOTE_MINIMAL):
+        self._writer = writer(file, delimiter, quotechar, lineterminator, quoting)
+        self._rest = restval
+        self._strict = extrasaction == "raise"
         self.fieldnames = fieldnames
-    def writeheader(self): self._writer.writerow(self.fieldnames)
-    def writerow(self, row: Json):
-        for name in row.keys():
-            if name not in self.fieldnames:
-                raise ValueError("the row has a field that is not in fieldnames: " + repr(name))
-        self._writer.writerow([row.get(name, "") for name in self.fieldnames])
+    def writeheader(self) -> int: return self._writer.writerow(self.fieldnames)
+    def writerow(self, row: Json) -> int:
+        if self._strict:
+            extra = [repr(name) for name in row.keys() if name not in self.fieldnames]
+            if len(extra) > 0:
+                raise ValueError("dict contains fields not in fieldnames: " + ", ".join(extra))
+        return self._writer.writerow([row.get(name, self._rest) for name in self.fieldnames])
     def writerows(self, rows: Json):
         for row in rows:
             self.writerow(row)
 
-def _cell(x: Json) -> str: return "" if x.is_null() else str(x)
 def _text(lines) -> str:
     if lines is File:
         return lines.read()
