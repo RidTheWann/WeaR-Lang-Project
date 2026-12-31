@@ -447,6 +447,8 @@ impl<'a> Collector<'a, '_> {
                         .find(|b| *b.0 == *target.name)
                         .map(|b| Entry { builtin: Some(b.1), ..Entry::default() })
                 });
+                let prelude = self.d.scopes.get(PRELUDE.0 as usize);
+                let e = e.or_else(|| prelude?.get(&target.name).cloned().filter(|e| e.is_callable()));
                 match e {
                     Some(mut e) => {
                         e.var = None;
