@@ -2071,8 +2071,7 @@ impl<'a> Checker<'a> {
             None if args.is_empty() && self.d_of(base).is_some_and(|d| !self.d.is_method(d, "__is_data")) => nothing(span),
             None => {
                 // The constructor the base class gets by itself: one parameter per field.
-                // In the line of `class D(A, B)` the fields of `B` stand above `A`, which knows nothing of them.
-                let own = self.real_type(base);
+                let own = self.constructor_of(base);
                 let all: Vec<Name> = self.fields(base).into_iter().map(|f| f.0).collect();
                 let at: Vec<u32> = self.fields(own).iter().filter_map(|f| all.iter().position(|n| *n == f.0)).map(|i| i as u32).collect();
                 let Some((mut ss, values)) = self.field_args(own, args, span) else { return TExpr::error(span) };
@@ -2084,6 +2083,21 @@ impl<'a> Checker<'a> {
                 TExpr::new(TK::Block(ss, nothing(span).boxed()), UNIT, span)
             }
         }
+    }
+
+    /// The class whose constructor `super().__init__(...)` calls when no class from `base` on has an `__init__`:
+    /// that of a data class takes its own fields, not those that stand above it in the line of `class D(A, B)`.
+    fn constructor_of(&mut self, base: Ty) -> Ty {
+        let mut at = Some(base);
+        while let Some(t) = at {
+            let real = self.real_type(t);
+            let Some(d) = self.d_of(real) else { break };
+            if self.d.is_method(d, "__is_data") || self.d.error_class.is_some_and(|e| self.d.is_a(d, e)) {
+                return real;
+            }
+            at = self.base_type(t);
+        }
+        base
     }
 
     /// Calls the method itself, even if a subclass overrides it.

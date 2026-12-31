@@ -494,7 +494,8 @@ enum Shape:
   and `match`. `ABC`, `object`, `Generic[T]` and `Protocol` may stand among them. A class that is only meant as a part of others may use what they have; its methods are checked there,
   and `if hasattr(super(), "save"):` asks whether another class follows that has the method.
   `def __init__(self, a, **kw): super().__init__(**kw)` works, with arguments of any types, and what is left over at the end is an error. A new object must run the
-  `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own. Enums, structs and named tuples have no other base class.
+  `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own.
+  A class with a method that `Exception` has, too (`__init__`, `__str__`), stands before the exception class: `class NotFound(Tagged, AppError)`. Enums, structs and named tuples have no other base class.
   A field or a method of an object whose static type is a further base class costs a test of its class; everything else is as fast as with one base class.
 * `D.__mro__`, `D.mro()` and `D.__bases__` list the classes, for `[c.__name__ for c in D.__mro__]` or to print them. They cannot be called or compared, and `type(x).__mro__` does not exist.
 * `ABC`, `object`, `Generic[T]` and `Protocol` beside a base class mean nothing,
