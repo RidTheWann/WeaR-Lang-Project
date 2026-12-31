@@ -29,6 +29,10 @@ pub fn sites(p: &mut Program, map: &SourceMap) {
     }
 }
 
+/// The library raises an error of type `Error?`, which it has kept from before, such as that of a task: its position stays
+/// if it is still known.
+const KEEP: i128 = -(1 << 40);
+
 /// `file << 20 | line`, the form in which the runtimes keep positions.
 fn position(map: &SourceMap, span: Span) -> i128 {
     if span.file.0 as usize >= map.files.len() {
@@ -286,7 +290,8 @@ impl Marker<'_> {
         let at = if self.in_std { 0 } else { position(self.map, span) };
         // Raising a caught error again: where it came from says more.
         let again = matches!(x.kind, ExprKind::Local(l) if self.caught.contains(&l));
-        let at = number(if again { -at } else { at }, span);
+        let kept = self.in_std && matches!(&x.kind, ExprKind::Unwrap { expr, .. } if matches!(expr.kind, ExprKind::Local(_)));
+        let at = number(if again { -at } else if kept { KEEP } else { at }, span);
         let ty = x.ty;
         if again && self.in_std {
             out.push(Stmt { kind: StmtKind::Raise(x), span });

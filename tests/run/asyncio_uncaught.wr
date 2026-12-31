@@ -1,0 +1,15 @@
+# The report names the line that raised the error, although the event loop has kept it in between.
+import asyncio
+
+async def work(n):
+    await asyncio.sleep(0.001)
+    if n > 1:
+        raise KeyError(f"job {n}")
+    return n
+
+async def main():
+    print(await work(1))
+    results = await asyncio.gather(work(1), work(2), asyncio.sleep(0.001))
+    print(results)
+
+asyncio.run(main())

@@ -619,7 +619,8 @@ pub enum Builtin {
     /// shows this one instead.
     SiteSet,
     /// (C error, i position): the error is about to be raised there; 0 = at the last `SiteSet`.
-    /// Negative: keeps the position if this error was the last one given to `SiteRaise`.
+    /// Negative: keeps the position if this error was the last one given to `SiteRaise`. Only the low 32 bits are a
+    /// position; if they are 0 it is that of the current call into the library.
     SiteRaise,
     /// (C error) -> s: "path:line" if this error was the last one given to `SiteRaise`, otherwise ""
     SiteOf,

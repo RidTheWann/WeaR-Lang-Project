@@ -85,8 +85,9 @@ static struct { const void *error; wr_loc at; } wr_raised;
 WR_INLINE void wr_site_set(int64_t at) { wr_site = (wr_loc)at; }
 WR_INLINE void wr_site_raise(const void *error, int64_t at) {
     if (at < 0 && wr_raised.error == error) return;
+    wr_loc own = (wr_loc)(at < 0 ? -at : at);
     wr_raised.error = error;
-    wr_raised.at = at ? (wr_loc)(at < 0 ? -at : at) : wr_site;
+    wr_raised.at = own ? own : wr_site;
 }
 struct wr_str;
 static struct wr_str *wr_site_of(const void *error);
