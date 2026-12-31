@@ -1,0 +1,34 @@
+# Checking took twice as long for every level: 30 of them never ended.
+c = 0
+for i0 in [0, 1]:
+    for i1 in range(1):
+        for i2 in range(1):
+            while c < 3:
+                for i4 in range(1):
+                    for i5 in range(1):
+                        while c < 6:
+                            for i7 in range(1):
+                                for i8 in range(1):
+                                    while c < 9:
+                                        for i10 in range(1):
+                                            for i11 in range(1):
+                                                while c < 12:
+                                                    for i13 in range(1):
+                                                        for i14 in range(1):
+                                                            while c < 15:
+                                                                for i16 in range(1):
+                                                                    for i17 in range(1):
+                                                                        while c < 18:
+                                                                            for i19 in range(1):
+                                                                                for i20 in range(1):
+                                                                                    while c < 21:
+                                                                                        for i22 in range(1):
+                                                                                            for i23 in range(1):
+                                                                                                while c < 24:
+                                                                                                    for i25 in range(1):
+                                                                                                        for i26 in range(1):
+                                                                                                            while c < 27:
+                                                                                                                for i28 in range(1):
+                                                                                                                    for i29 in range(2):
+                                                                                                                        c += 1
+print(c)
