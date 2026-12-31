@@ -1,0 +1,27 @@
+# The truth value of an object of a base class is the one that its class gives.
+class Node: pass
+class Leaf(Node):
+    def __init__(self, v): self.v = v
+    def __bool__(self): return self.v != 0
+class Group(Node):
+    def __init__(self, xs): self.xs = xs
+    def __len__(self): return len(self.xs)
+nodes = [Leaf(0), Leaf(1), Group([]), Group([1]), Node()]
+print([bool(n) for n in nodes])
+for n in nodes:
+    if n: print("yes")
+    else: print("no")
+print(len([n for n in nodes if not n]), any(nodes), all(nodes))
+class A:
+    def __init__(self, v): self.v = v
+class B:
+    def __init__(self, w=0): self.w = w
+class D(A, B):
+    def __init__(self, v): A.__init__(self, v); B.__init__(self, v)
+    def __eq__(self, o): return isinstance(o, D) and self.v == o.v
+    def __hash__(self): return hash(self.v)
+    def __len__(self): return self.v
+xs = [D(1), D(1), D(0), A(1)]
+print(xs[0] == xs[1], xs[0] == xs[2], xs[0] == xs[3], xs[3] == xs[0], xs.index(xs[2]), [bool(x) for x in xs])
+ys = [D(1), D(1), D(0), B(1)]
+print(ys[0] == ys[1], ys[0] == ys[2], ys[0] == ys[3], ys[3] == ys[0], ys.index(ys[2]), [bool(x) for x in ys])

@@ -1,0 +1,15 @@
+5.0 7.0 V2(2.0, 3.0) V2(0.6000000000000001, 0.8)
+false true true
+6 7
+10 20
+false
+2 1 2 true
+6 2
+enter
+[1, 2, 3] true false 2 [1, 2, 3, 1, 2] true
+exit false
+false 6 3 [3, 2, 1] [1, 2, 3, 0]
+enter
+exit true
+caught 'k'
+1 2 3 {0: 1, 1: 2, 2: 3}
