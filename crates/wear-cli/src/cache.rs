@@ -53,11 +53,12 @@ fn private_dir(dir: &Path) -> Option<PathBuf> {
     Some(dir.to_path_buf())
 }
 
-/// Marks an entry as recently used.
-pub fn touch(path: &Path) {
-    if let Ok(file) = fs::File::options().append(true).open(path) {
-        let _ = file.set_modified(SystemTime::now());
-    }
+/// Whether the entry exists. It counts as recently used from now on, so that no other process removes it before it
+/// has started.
+pub fn claim(path: &Path) -> bool {
+    let Ok(file) = fs::File::options().append(true).open(path) else { return path.is_file() };
+    let _ = file.set_modified(SystemTime::now());
+    path.is_file()
 }
 
 /// Removes the entries that were not used for the longest time. Called only after a new entry was written.
@@ -83,7 +84,9 @@ fn trim_to(dir: &Path, limit: u64, in_use: Duration) {
         if total <= limit / 4 * 3 || time.elapsed().is_ok_and(|age| age < in_use) {
             break;
         }
-        if fs::remove_file(path).is_ok() {
+        // Another process may have claimed it since the list was made.
+        let claimed = fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|now| now != time);
+        if !claimed && fs::remove_file(path).is_ok() {
             total -= size;
         }
     }
@@ -173,9 +176,10 @@ mod tests {
         assert_eq!(left(), 10);
         trim_to(&dir, 400, Duration::from_secs(550));
         assert_eq!(left(), 5, "entries in use stay");
+        assert!(claim(&dir.join("5")) && !claim(&dir.join("0")));
         trim_to(&dir, 400, Duration::ZERO);
         assert_eq!(left(), 3);
-        assert!(dir.join("9").exists());
+        assert!(dir.join("9").exists() && dir.join("5").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

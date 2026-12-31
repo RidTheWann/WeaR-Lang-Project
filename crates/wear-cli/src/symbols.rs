@@ -26,7 +26,6 @@ pub struct Symbol {
     pub span: Span,
     /// Just the name.
     pub name_span: Span,
-    pub doc: Option<String>,
     pub children: Vec<Symbol>,
 }
 
@@ -37,18 +36,17 @@ pub fn of_module(module: &Module) -> Vec<Symbol> {
 fn of_block(body: &Block) -> Vec<Symbol> {
     let mut out: Vec<Symbol> = vec![];
     for stmt in body {
-        let mut add = |name: &wear_syntax::ast::Ident, kind, doc: &Option<String>, children| {
+        let mut add = |name: &wear_syntax::ast::Ident, kind, children| {
             out.push(Symbol {
                 name: name.name.to_string(),
                 kind,
                 span: stmt.span,
                 name_span: name.span,
-                doc: doc.clone(),
                 children,
             })
         };
         match &stmt.kind {
-            StmtKind::Func(f) => add(&f.name, Kind::Function, &f.doc, vec![]),
+            StmtKind::Func(f) => add(&f.name, Kind::Function, vec![]),
             StmtKind::Class(c) => {
                 let mut children: Vec<Symbol> = c
                     .fields
@@ -57,16 +55,16 @@ fn of_block(body: &Block) -> Vec<Symbol> {
                     .chain(c.consts.iter().map(|(name, ..)| leaf(&name.name, Kind::Constant, name.span)))
                     .collect();
                 children.extend(c.methods.iter().map(|m| method(m)));
-                add(&c.name, if c.is_struct { Kind::Struct } else { Kind::Class }, &c.doc, children);
+                add(&c.name, if c.is_struct { Kind::Struct } else { Kind::Class }, children);
             }
             StmtKind::Enum(e) => {
                 let mut children: Vec<Symbol> =
                     e.variants.iter().map(|v| leaf(&v.name.name, Kind::Variant, v.name.span)).collect();
                 children.extend(e.methods.iter().map(|m| method(m)));
-                add(&e.name, Kind::Enum, &e.doc, children);
+                add(&e.name, Kind::Enum, children);
             }
-            StmtKind::Extern(e) => add(&e.name, Kind::Function, &None, vec![]),
-            StmtKind::TypeAlias { name, .. } => add(name, Kind::TypeAlias, &None, vec![]),
+            StmtKind::Extern(e) => add(&e.name, Kind::Function, vec![]),
+            StmtKind::TypeAlias { name, .. } => add(name, Kind::TypeAlias, vec![]),
             StmtKind::Extend(e) => out.extend(e.methods.iter().map(|m| method(m))),
             StmtKind::Decl { target, kind, .. } => {
                 let is_const = *kind == wear_syntax::ast::DeclKind::Const;
@@ -84,11 +82,11 @@ fn of_block(body: &Block) -> Vec<Symbol> {
 }
 
 fn leaf(name: &str, kind: Kind, span: Span) -> Symbol {
-    Symbol { name: name.to_string(), kind, span, name_span: span, doc: None, children: vec![] }
+    Symbol { name: name.to_string(), kind, span, name_span: span, children: vec![] }
 }
 
 fn method(f: &FuncDef) -> Symbol {
-    Symbol { span: f.span, doc: f.doc.clone(), ..leaf(&f.name.name, Kind::Method, f.name.span) }
+    Symbol { span: f.span, ..leaf(&f.name.name, Kind::Method, f.name.span) }
 }
 
 /// Only the first assignment of a name counts as its declaration.
