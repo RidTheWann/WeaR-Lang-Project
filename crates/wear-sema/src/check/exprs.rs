@@ -501,13 +501,18 @@ impl<'a> Checker<'a> {
             format!("`{name}` may not have a value here"),
             format!("`{name}` mungkin belum bernilai di sini"),
         );
-        if let Some(at) = at {
-            if at != span {
-                d = d.note(at, "it is assigned here", "variabel ini diisi di sini");
-            }
+        let declared = at.is_some_and(|at| self.only_declared(at));
+        if let Some(at) = at.filter(|at| *at != span) {
+            d = match declared {
+                true => d.note(at, "it is declared here, without a value", "variabel ini dideklarasikan di sini, tanpa nilai"),
+                false => d.note(at, "it is assigned here", "variabel ini diisi di sini"),
+            };
         }
+        // In a loop the line further down may have run in the round before.
+        let later = at.is_some_and(|at| at.file == span.file && at.lo > span.lo) && self.cxr().loops.is_empty();
         let first = ty.and_then(|t| match self.t.get(t) {
             TyK::Int(_) => Some("0"),
+            TyK::Var(_) if self.t.open_lit(t) => Some("0"),
             TyK::Float(_) => Some("0.0"),
             TyK::Bool => Some("False"),
             TyK::Str => Some("\"\""),
@@ -516,6 +521,11 @@ impl<'a> Checker<'a> {
             _ => None,
         });
         d = match first {
+            _ if later => d.help(
+                format!("`{name}` gets its value only further down: move that line above this one"),
+                format!("`{name}` baru diisi di bawah: pindahkan baris itu ke atas baris ini"),
+            ),
+            Some(v) if declared => d.help(format!("give it a value there, for example `= {v}`"), format!("beri nilai di sana, misalnya `= {v}`")),
             Some(v) => d.help(
                 format!("write `{name} = {v}` above the `if` or the loop that assigns it, so that it has a value on every path"),
                 format!("tulis `{name} = {v}` di atas `if` atau perulangan yang mengisinya, supaya selalu bernilai"),
@@ -524,6 +534,19 @@ impl<'a> Checker<'a> {
         };
         self.diag(d);
         TExpr::error(span)
+    }
+
+    /// The statement at `at` is `x: int`.
+    fn only_declared(&self, at: Span) -> bool {
+        fn search(b: &ast::Block, at: Span) -> bool {
+            b.iter().any(|s| match &s.kind {
+                ast::StmtKind::Decl { target, value: None, .. } => target.span == at,
+                ast::StmtKind::Func(f) => search(&f.body, at),
+                ast::StmtKind::Class(c) => c.methods.iter().any(|m| search(&m.body, at)),
+                _ => scan::child_blocks(s).into_iter().any(|b| search(b, at)),
+            })
+        }
+        search(&self.loaded.mods[self.cxr().env.module.0 as usize].ast.body, at)
     }
 
     /// Reads a variable, checking that it has a value.
@@ -1180,6 +1203,10 @@ impl<'a> Checker<'a> {
                     }
                     if self.t.open_var(fty).is_some() {
                         if self.put_off(fty, span) {
+                            return TExpr::error(span);
+                        }
+                        if let Some(d) = self.skipped_init(ty, &name.name) {
+                            self.diag(d);
                             return TExpr::error(span);
                         }
                         let (at, own) = match self.field_decl(ty, i) {

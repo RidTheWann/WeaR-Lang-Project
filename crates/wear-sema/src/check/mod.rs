@@ -1109,11 +1109,20 @@ impl<'a> Checker<'a> {
                     at,
                     format!("not every path of `{name}` returns a value (expected `{shown}`)"),
                     format!("tidak semua jalur `{name}` mengembalikan nilai (seharusnya `{shown}`)"),
-                )
-                .help(
-                    "add a `return` at the end, or `return none` to make the result optional",
-                    "tambahkan `return` di akhir, atau `return none` agar hasilnya opsional",
                 );
+                d = if ret.inferred {
+                    d.help(
+                        "add a `return` at the end, or `return none` to make the result optional",
+                        "tambahkan `return` di akhir, atau `return none` agar hasilnya opsional",
+                    )
+                } else {
+                    let maybe = self.t.optional(rt);
+                    let maybe = self.show(maybe);
+                    d.help(
+                        format!("add a `return` with a value at the end, or write `-> {maybe}` if there may be no result"),
+                        format!("tambahkan `return` dengan nilai di akhir, atau tulis `-> {maybe}` jika hasilnya boleh tidak ada"),
+                    )
+                };
                 if let Some(s) = ret.first {
                     d = d.note(s, "a value is returned here", "nilai dikembalikan di sini");
                 }
