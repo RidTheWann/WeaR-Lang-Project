@@ -1145,6 +1145,9 @@ impl<'a> Checker<'a> {
             }
         } else if !scan_has_return(&def.body) {
             self.insts[id.ix()].never_returns = true;
+        } else if self.insts[id.ix()].only_raises && self.is_hook(id) {
+            // `return getattr(self.target, name)`, and the target has nothing of that name.
+            self.insts[id.ix()].never_returns = true;
         }
         (params, body)
     }

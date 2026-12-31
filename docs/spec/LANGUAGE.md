@@ -440,8 +440,10 @@ enum Shape:
   take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so
   `Rect.area` returning an int gives a float when `Circle.area` does. `super().m(...)` calls the base version.
 * A method that every subclass has with the same number of parameters can be called on the base class without a declaration there
-  (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. `__lt__` counts too: `sorted(shapes)`. On an object of the base class
+  (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. The methods behind operators, loops, calls and `with` count too:
+  `sorted(shapes)`, `len(self)` and `self[i]` in a mixin. On an object of the base class
   itself that panics with `NotImplementedError`. The same holds for a method of the base class with nothing but `pass`, `...` or a text in it, when the subclasses return a value.
+  An object of a class without `__bool__` and `__len__` counts as true, also when subclasses have them.
 * `shapes[2].side = 5` where only one subclass of the element type has `side` gets a warning, and the running program raises an `AttributeError` for other objects;
   from there on the variable has the type of the subclass. When several subclasses have the member but not all, it is an error: test with `isinstance` first.
 * A class, an enum or an import inside a function belongs to the whole file. Such a class cannot use the variables of the function.
@@ -463,7 +465,8 @@ enum Shape:
 * `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` too;
   `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. Both are compiled once for every name in the program:
   `name == "size"`, `name.startswith("_")` and `name in FIELDS` are known then, and `return getattr(self._target, name)` hands every attribute on with its own type and every method with
-  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
+  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. A name that `self._target` does not have raises an `AttributeError`
+  where `hasattr`, a default or an `except` waits for it, elsewhere it is an error of the compiler. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
 * `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
 * `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
