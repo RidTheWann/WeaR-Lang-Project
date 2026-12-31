@@ -1,0 +1,25 @@
+tick 0
+tick 1
+tick 2
+[0, 1, 4, 9, 16]
+{0: '0', 1: '1', 2: '2'}
+20
+3
+2
+1
+lift off
+acquire
+one
+two
+release
+closed
+nothing left
+default
+acquire
+one
+two
+release
+10 11
+20 21
+30 31
+[0, 0, 1]

@@ -36,7 +36,11 @@ pub(super) struct Setter {
 
 /// The value that `with x as y` gives to `y`, as the parser writes it.
 fn is_with(value: &Expr) -> bool {
-    matches!(&value.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "__enter"))
+    match &value.kind {
+        ExprKind::Await(x) => is_with(x),
+        ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Attr { name, .. } if matches!(&*name.name, "__enter" | "__aenter")),
+        _ => false,
+    }
 }
 
 /// `except:` and `except BaseException:` catch `SystemExit` and `KeyboardInterrupt`, too.
@@ -1724,6 +1728,9 @@ impl<'a> Checker<'a> {
             return vec![st(TS::Expr(x), span)];
         }
         let from = self.concrete_unless_literal(x.ty);
+        if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async && self.is_nothing(from) {
+            return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
+        }
         match self.t.get(from) {
             TyK::Never => return vec![st(TS::Expr(x), span)],
             // `return await done()` where `done` gives nothing back
@@ -1760,6 +1767,11 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         if self.t.open_var(rt).is_some() {
+            if self.frame().ret.is_async && self.t.get(from) == TyK::NoneT && !matches!(x.kind, TK::None) {
+                // `return await done()`: the result of `done`, which has none.
+                let nothing = self.nothing_type();
+                self.t.unify(rt, nothing);
+            }
             let x = self.none_is_optional(x);
             let x = self.coerce(x, ret.ty, &Why::Return(name));
             return vec![st(TS::Return(Some(x)), span)];
@@ -1922,32 +1934,35 @@ impl<'a> Checker<'a> {
         let plain = || handlers.iter().map(|h| (h, &h.body)).collect();
         let Some(w) = With::of(handlers, finally) else { return self.try_blocks(body, plain(), orelse, finally, span) };
         let ty = self.value(w.object, None).ty;
-        if self.find_method(ty, "__exit__", None).is_none() {
-            return self.try_blocks(body, vec![], None, Some(w.close), span);
+        let name = if w.close.is_some() { "__exit__" } else { "__aexit__" };
+        if self.find_method(ty, name, None).is_none() {
+            return self.try_blocks(body, vec![], None, w.close, span);
         }
-        let answer = if self.may_swallow(ty) { w.maybe } else { w.never };
-        if self.may_swallow(ty) && matches!(body.last().map(|s| &s.kind), Some(StmtKind::Return(_) | StmtKind::Raise(..))) {
+        let swallows = self.may_swallow(ty, name);
+        let answer = if swallows { w.maybe } else { w.never };
+        if swallows && matches!(body.last().map(|s| &s.kind), Some(StmtKind::Return(_) | StmtKind::Raise(..))) {
             self.frame().ret.ended = Some(span);
         }
         self.try_blocks(body, vec![(&handlers[0], answer)], None, Some(w.exit), span)
     }
 
-    /// `__exit__` of this type or of a class derived from it can return something that is not false.
-    fn may_swallow(&mut self, ty: Ty) -> bool {
+    /// The method `__exit__` or `__aexit__` of this type or of a class derived from it can return something that is not
+    /// false.
+    fn may_swallow(&mut self, ty: Ty, name: &str) -> bool {
         fn answers(b: &Block) -> bool {
             b.iter().any(|s| match &s.kind {
                 StmtKind::Return(Some(e)) => !matches!(e.kind, ExprKind::None | ExprKind::Bool(false)),
                 _ => scan::child_blocks(s).into_iter().any(answers),
             })
         }
-        if self.find_method(ty, "__exit__", None).is_some_and(|(f, _)| answers(&self.d.func(f).def.body)) {
+        if self.find_method(ty, name, None).is_some_and(|(f, _)| answers(&self.d.func(f).def.body)) {
             return true;
         }
         let TyK::Nom(d, _) = self.kind(ty) else { return false };
         let mut todo = self.d.ty(d).children.clone();
         while let Some(c) = todo.pop() {
             let t = self.d.ty(c);
-            if t.methods.get("__exit__").is_some_and(|fs| fs.iter().any(|f| answers(&self.d.func(*f).def.body))) {
+            if t.methods.get(name).is_some_and(|fs| fs.iter().any(|f| answers(&self.d.func(*f).def.body))) {
                 return true;
             }
             todo.extend(&t.children);
@@ -2000,7 +2015,7 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
-                if !self.cxr().env.is_std && &*self.show(t) == "GeneratorExit" {
+                if !self.cxr().env.is_std && !self.frame().ret.is_async && &*self.show(t) == "GeneratorExit" {
                     self.diag(
                         Diag::error(
                             te.span,
@@ -2405,7 +2420,8 @@ struct With<'a> {
     maybe: &'a Block,
     never: &'a Block,
     exit: &'a Block,
-    close: &'a Block,
+    /// None for `async with`.
+    close: Option<&'a Block>,
 }
 
 impl<'a> With<'a> {
@@ -2419,7 +2435,8 @@ impl<'a> With<'a> {
             _ => None,
         };
         let (object, maybe, never) = two(body)?;
-        let (_, exit, close) = two(finally?)?;
+        let finally = finally?;
+        let (exit, close) = two(finally).map_or((finally, None), |(_, exit, close)| (exit, Some(close)));
         Some(With { object, maybe, never, exit, close })
     }
 }

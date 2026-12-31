@@ -237,6 +237,21 @@ alias Exception = Error
 alias BaseException = Error
 alias IOError = OSError
 alias EnvironmentError = OSError
+# For modules that have the same names.
+alias __TimeoutError = TimeoutError
+alias __CancelledError = CancelledError
+
+# Several errors at once, as from `asyncio.TaskGroup`.
+class ExceptionGroup(Error):
+    exceptions: list[Error]
+
+    def __init__(self, message: str, exceptions: list[Error]):
+        n = len(exceptions)
+        if n == 0:
+            raise ValueError("second argument (exceptions) must be a non-empty sequence")
+        self.message = f"{message} ({n} sub-exception{'' if n == 1 else 's'})"
+        self.exceptions = exceptions
+alias BaseExceptionGroup = ExceptionGroup
 
 def __errno_text(code: int) -> str:
     match code:
@@ -354,6 +369,10 @@ def __int_base(text: str, base: int) -> int:
     if not ok:
         raise ParseError(f"invalid integer for base {base}: {repr(text)}")
     return value
+
+# What `asyncio` raises where a cancelled task waits. `except Exception` does not catch it.
+class CancelledError(Error):
+    pass
 
 # Ctrl-C ends the program without it. `except Exception` does not catch it (`exit_classes` in check/stmts.rs).
 class KeyboardInterrupt(Error):
@@ -1103,6 +1122,42 @@ class async_iter[T]:
     def __str__(self) -> str:
         return "<async_generator>"
 
+# Generators that an `async for` left early. `asyncio` runs these.
+var __closers: list[coroutine[none]] = []
+
+def __take_closers() -> list[coroutine[none]]:
+    global __closers
+    all = __closers
+    if len(all) > 0:
+        __closers = []
+    return all
+
+# What became of a coroutine: `gather(..., return_exceptions=True)` gives such.
+class __Outcome[T]:
+    __error: Error?
+    __value: __Step[T]
+
+    def __failed(self) -> bool: return self.__error is not none
+    def __failure(self) -> Error: return self.__error!!
+    def __got(self) -> T: return __unstep(self.__value)
+
+    def __need(self) -> T:
+        e = self.__error
+        if e is not none:
+            raise TypeError(f"expected a result, not the error {e!r}")
+        return self.__got()
+
+    def __type_name(self) -> str:
+        e = self.__error
+        return type(self.__got()).__name__ if e is none else type(e).__name__
+
+    def __str__(self) -> str:
+        e = self.__error
+        return str(self.__got()) if e is none else str(e)
+    def __repr__(self) -> str:
+        e = self.__error
+        return repr(self.__got()) if e is none else repr(e)
+
 def aiter(xs):
     return xs.__aiter__()
 
@@ -1458,6 +1513,35 @@ class __Context[T](__Steps[T]):
 class __Passing[T](__Steps[T]):
     def __exit__(self, kind: str?, error: Error?, trace: str?):
         self.leave(error)
+
+# The same for `@asynccontextmanager`.
+class __AsyncSteps[T]:
+    steps: async_iter[T]
+    thrown: __Thrown
+
+    async def __aenter__(self) -> T:
+        try:
+            return await self.steps.__anext__()
+        except StopAsyncIteration:
+            raise RuntimeError("generator didn't yield")
+
+    async def leave(self, error: Error?) -> bool:
+        self.thrown.error = error
+        try:
+            async for _ in self.steps:
+                raise RuntimeError("generator didn't stop")
+        except Error as e:
+            if error is not none and e is error:
+                return false
+            raise
+        return error is not none
+
+class __AsyncContext[T](__AsyncSteps[T]):
+    async def __aexit__(self, kind: str?, error: Error?, trace: str?) -> bool: return await self.leave(error)
+
+class __AsyncPassing[T](__AsyncSteps[T]):
+    async def __aexit__(self, kind: str?, error: Error?, trace: str?):
+        await self.leave(error)
 
 # ------------------------------------------------------------------- files
 

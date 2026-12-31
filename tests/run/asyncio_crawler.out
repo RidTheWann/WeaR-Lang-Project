@@ -1,0 +1,10 @@
+fetched 6
+errors ['404 /missing']
+/ 2
+/about 2
+/blog 1
+/blog/1 2
+/blog/2 2
+/missing 1
+/team 1
+['/', '/about', '/blog', '/blog/1', '/blog/2', '/missing', '/team']

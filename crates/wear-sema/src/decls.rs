@@ -56,6 +56,11 @@ pub enum Bi {
     Ended,
     /// Library: what a coroutine has put into its field for the result.
     Handed,
+    /// Library: `__Step[T]` of a `T` and back.
+    Step,
+    Unstep,
+    /// Library: `(f(x[0]), f(x[1]), ...)` for a tuple of different types.
+    EachPart,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -94,6 +99,9 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__refill", Bi::Refill),
     ("__ended", Bi::Ended),
     ("__handed", Bi::Handed),
+    ("__step", Bi::Step),
+    ("__unstep", Bi::Unstep),
+    ("__each_part", Bi::EachPart),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -317,6 +325,7 @@ pub struct Decls<'a> {
     pub coro_class: Option<DeclId>,
     pub async_iter_class: Option<DeclId>,
     pub nothing_class: Option<DeclId>,
+    pub outcome_class: Option<DeclId>,
 }
 
 pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
@@ -340,6 +349,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             coro_class: None,
             async_iter_class: None,
             nothing_class: None,
+            outcome_class: None,
         },
     };
     for m in 0..l.mods.len() {
@@ -347,7 +357,8 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
         if m == PRELUDE.0 as usize {
             let class = |name: &str| c.d.scopes[m].get(name).and_then(|e| e.ty);
             (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
-            (c.d.coro_class, c.d.async_iter_class, c.d.nothing_class) = (class("coroutine"), class("async_iter"), class("__Nothing"));
+            (c.d.coro_class, c.d.async_iter_class) = (class("coroutine"), class("async_iter"));
+            (c.d.nothing_class, c.d.outcome_class) = (class("__Nothing"), class("__Outcome"));
         }
     }
     let mut d = c.d;

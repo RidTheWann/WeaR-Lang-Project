@@ -1,0 +1,70 @@
+import asyncio
+
+class Account:
+    def __init__(self, balance):
+        self.balance = balance
+        self.lock = asyncio.Lock()
+
+    async def withdraw(self, amount):
+        async with self.lock:
+            print(f"checking {amount}")
+            if self.balance < amount:
+                print("not enough")
+                return False
+            await asyncio.sleep(0.001)
+            self.balance -= amount
+            print(f"left {self.balance}")
+            return True
+
+async def limited(sem, i, active):
+    async with sem:
+        active.append(i)
+        print("running", len(active))
+        await asyncio.sleep(0.005)
+        active.remove(i)
+
+async def waiter(event, name):
+    print(name, "waits")
+    await event.wait()
+    print(name, "goes")
+
+async def main():
+    acc = Account(100)
+    print(await asyncio.gather(acc.withdraw(70), acc.withdraw(50), acc.withdraw(30)))
+    sem = asyncio.Semaphore(2)
+    active = []
+    await asyncio.gather(*(limited(sem, i, active) for i in range(5)))
+    event = asyncio.Event()
+    ts = [asyncio.create_task(waiter(event, n)) for n in ("x", "y")]
+    await asyncio.sleep(0)
+    print("set")
+    event.set()
+    await asyncio.gather(*ts)
+    print(event.is_set())
+    cond = asyncio.Condition()
+    items = []
+    async def consume():
+        async with cond:
+            await cond.wait_for(lambda: len(items) > 0)
+            print("got", items.pop())
+    c = asyncio.create_task(consume())
+    await asyncio.sleep(0.001)
+    async with cond:
+        items.append(42)
+        cond.notify()
+    await c
+    b = asyncio.BoundedSemaphore(1)
+    await b.acquire()
+    b.release()
+    try:
+        b.release()
+    except ValueError as e:
+        print(e)
+    lock = asyncio.Lock()
+    try:
+        lock.release()
+    except RuntimeError as e:
+        print(e)
+    print(lock.locked())
+
+asyncio.run(main())

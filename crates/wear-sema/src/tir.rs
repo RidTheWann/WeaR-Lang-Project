@@ -164,6 +164,8 @@ pub enum TK {
     GenStep(Box<TExpr>),
     /// The element in a step that has one.
     StepValue(Box<TExpr>),
+    /// A step with this element.
+    Step(Box<TExpr>),
     /// `await c` on a coroutine: runs it to its end, with a pause of the function whenever it pauses.
     Await(Box<TExpr>),
 }
@@ -240,6 +242,7 @@ pub fn walk_expr<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnM
         | TK::TypeName(a)
         | TK::GenStep(a)
         | TK::StepValue(a)
+        | TK::Step(a)
         | TK::Await(a) => f(a),
         TK::Binary(_, a, b)
         | TK::And(a, b)

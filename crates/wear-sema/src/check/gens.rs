@@ -221,7 +221,13 @@ impl<'a> Checker<'a> {
         };
         // Other code runs before this function goes on.
         self.after_call();
-        vec![st(TS::Yield(x), span)]
+        let mut out = vec![st(TS::Yield(x), span)];
+        if self.frame().ret.is_async {
+            let closing = self.prelude_call("__closing", vec![], span);
+            let exit = self.construct_std("GeneratorExit", vec![], span);
+            out.push(st(TS::If(closing, vec![st(TS::Raise(exit), span)], vec![]), span));
+        }
+        out
     }
 
     /// `yield from xs` is a loop that sends every element out.

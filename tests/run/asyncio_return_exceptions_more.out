@@ -1,0 +1,21 @@
+ana 3 User(name='ana', age=3)
+x lookup no user x
+budi 4 User(name='budi', age=4)
+t other TimeoutError
+budi
+[true, false, true, false]
+ana
+7
+fine
+error not ok
+42 OSError('disk')
+43
+os disk
+2
+[42, 42] 84 84
+42
+raised no user x
+task ana
+task error no user x
+task budi
+task error 

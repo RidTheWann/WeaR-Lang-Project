@@ -789,6 +789,9 @@ impl<'a> Checker<'a> {
             Err(e) if !matches!(e.kind, TK::Error) => e,
             done => return done,
         };
+        if self.outcome(e.ty).is_some_and(|t| self.t.zonk(t) == self.t.zonk(to)) {
+            return Ok(self.settled(e));
+        }
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
         // In the library `__from_tuple__` tells a tuple from a list.
@@ -832,12 +835,11 @@ impl<'a> Checker<'a> {
         }
         let (kf, kt) = (self.t.get(sfrom), self.t.get(sto));
         match (&kf, &kt) {
-            (TyK::NoneT, TyK::Optional(_)) => Ok(TExpr::new(TK::None, to, span)),
-            (TyK::NoneT, TyK::Weak(_)) => Ok(TExpr::new(TK::None, to, span)),
+            (TyK::NoneT, TyK::Optional(_) | TyK::Step(_) | TyK::Weak(_)) => Ok(none_as(e, to)),
             (TyK::NoneT, TyK::Var(_)) => {
                 let v = self.open(span, 0);
                 let o = self.t.optional(v);
-                if self.t.unify(sto, o) { Ok(TExpr::new(TK::None, to, span)) } else { Err(e) }
+                if self.t.unify(sto, o) { Ok(none_as(e, to)) } else { Err(e) }
             }
             (_, TyK::Weak(c)) => {
                 let target = self.t.optional(*c);
@@ -1377,5 +1379,15 @@ impl<'a> Checker<'a> {
             return Some(i);
         }
         None
+    }
+}
+
+/// `none` as a value of the type `to`. `await done()` is none too, but it has to run.
+fn none_as(e: TExpr, to: Ty) -> TExpr {
+    let span = e.span;
+    match e.kind {
+        TK::Block(st, x) => block(st, none_as(*x, to)),
+        _ if e.is_simple() || matches!(e.kind, TK::None) => TExpr::new(TK::None, to, span),
+        _ => block(vec![TStmt { kind: TS::Expr(e), span }], TExpr::new(TK::None, to, span)),
     }
 }

@@ -5,6 +5,7 @@
 //! step. Whenever `c` pauses, the function that awaits it pauses as well, up to the loop of
 //! `asyncio` that runs the outermost one.
 
+use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::iter::{IterSrc, Src};
 use super::*;
@@ -124,8 +125,7 @@ impl<'a> Checker<'a> {
         let at = x.span;
         let coro = if self.coro_result(ty).is_some() {
             // Only a coroutine that somebody else has seen may have run before.
-            let fresh = matches!(x.kind, TK::Call(..) | TK::CallMethod(..) | TK::CallClosure(..));
-            if fresh { x } else { self.prelude_call("__unused", vec![x], at) }
+            if self.is_fresh(&x) { x } else { self.prelude_call("__unused", vec![x], at) }
         } else if self.find_method(ty, "__await__", Some(0)).is_some() {
             self.method_call_typed(x, "__await__", vec![], at)
         } else {
@@ -145,6 +145,18 @@ impl<'a> Checker<'a> {
             return r;
         }
         block(vec![st(TS::Expr(r), span)], TExpr::new(TK::None, NONE_T, span))
+    }
+
+    /// The call of an `async` function.
+    fn is_fresh(&self, x: &TExpr) -> bool {
+        match &x.kind {
+            TK::Call(i, _) | TK::CallMethod(i, _) => match self.insts[i.ix()].kind {
+                InstKind::Fn(f) => self.d.func(f).def.is_async,
+                _ => false,
+            },
+            TK::Block(_, x) => self.is_fresh(x),
+            _ => false,
+        }
     }
 
     fn not_awaitable(&mut self, ty: Ty, span: Span) -> TExpr {
@@ -286,6 +298,36 @@ impl<'a> Checker<'a> {
         let place = self.t.mk(TyK::Step(ty));
         let place = TExpr::new(TK::Field(c.boxed(), 1), place, span);
         TExpr::new(TK::StepValue(place.boxed()), ty, span)
+    }
+
+    /// `__step(x)`, `__unstep(s)`
+    pub fn step_or_value(&mut self, x: TExpr, span: Span) -> TExpr {
+        let ty = self.concrete(x.ty);
+        match self.t.get(ty) {
+            TyK::Error => TExpr::error(span),
+            TyK::Step(t) => TExpr::new(TK::StepValue(x.boxed()), t, span),
+            _ => {
+                let step = self.t.mk(TyK::Step(ty));
+                TExpr::new(TK::Step(x.boxed()), step, span)
+            }
+        }
+    }
+
+    /// `__each_part(t, f)` where `f` is a function of the library.
+    pub fn each_part(&mut self, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let [CallArg { value: x, .. }, CallArg { value: Av::E(f), .. }] = &args[..] else { return TExpr::error(span) };
+        let fs = self.static_entry(f).map(|e| e.funcs.clone()).unwrap_or_default();
+        let x = self.av(x, None);
+        let ty = self.concrete(x.ty);
+        let (TyK::Tuple(ts), false) = (self.t.get(ty), fs.is_empty()) else { return TExpr::error(span) };
+        let (set, x) = self.temp("t", x);
+        let mut parts = vec![];
+        for (i, t) in ts.iter().enumerate() {
+            let part = TExpr::new(TK::TupleField(x.clone().boxed(), i as u32), *t, span);
+            parts.push(self.call_fns(&fs, None, &[], vec![CallArg { name: None, value: Av::T(part) }], None, span));
+        }
+        let ty = self.t.mk(TyK::Tuple(parts.iter().map(|p| p.ty).collect()));
+        block(vec![set], TExpr::new(TK::TupleLit(parts), ty, span))
     }
 
     /// Runs a coroutine up to its next pause; the value tells whether it has ended.

@@ -1,0 +1,74 @@
+import asyncio
+
+def note(x):
+    print("eval", x)
+    return x
+
+async def later(x):
+    print("begin", x)
+    await asyncio.sleep(0)
+    print("end", x)
+    return x
+
+def show(a, b, c, d=0):
+    print("show", a, b, c, d)
+    return a + b + c + d
+
+class Box:
+    def __init__(self):
+        self.items = [1, 2, 3]
+        self.total = 10
+        self.name = "box"
+    async def get(self, i):
+        await asyncio.sleep(0)
+        self.total += 100
+        return self.items[i]
+
+async def main():
+    print(show(note(1), await later(2), note(3), d=await later(4)))
+    print(note(5) + await later(6) * note(7))
+    print([note(1), await later(2), note(3)])
+    print({"a": await later(1), note("b"): await later(2)})
+    print((await later(1), note(2)))
+    if note(False) and await later(1):
+        print("no")
+    if note(0) or await later(1):
+        print("yes")
+    x = await later(5) if note(True) else await later(6)
+    print(x)
+    y = 1 < await later(2) < await later(3) < note(3) < await later(99)
+    print(y)
+    box = Box()
+    box.total += await box.get(1)
+    print(box.total)
+    box.items[note(0)] = await later(9)
+    box.items[await later(1)] += await later(10)
+    print(box.items)
+    box.name += str(await later(1))
+    print(box.name)
+    print(f"{note('a')}-{await later('b')}-{note('c'):>3}")
+    i = 0
+    while await later(i) < 2:
+        i += 1
+    for k in range(await later(2)):
+        print("k", k)
+    print(len(await later("four")), (await later("up")).upper())
+    n = [await later(i) for i in range(3) if await later(i % 2 == 0)]
+    print(n)
+    total = 0
+    total += await later(3)
+    print(total)
+    assert await later(True), "message"
+    a, b = await later((1, 2))
+    print(a, b)
+    d = {"k": [1, 2]}
+    d["k"].append(await later(3))
+    print(d, not await later(False), -await later(4))
+    print(*[await later(1), 2], sep=",")
+    print("x" in await later(["x"]), (await later([1, 2, 3]))[1:])
+    s = "a"
+    s += await later("b")
+    print(s)
+    print(max(await later(3), await later(8)), await later(2) ** 3)
+
+asyncio.run(main())

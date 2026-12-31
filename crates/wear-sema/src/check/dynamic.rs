@@ -190,6 +190,7 @@ impl<'a> Checker<'a> {
     /// `"Shop " + j["name"]`, `2.5 * j["count"]`: where the other side decides, the result has a plain type.
     /// Otherwise `Json` has the operators itself.
     pub(super) fn json_operand(&mut self, op: BinOp, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
+        let (a, b) = (self.settled(a), self.settled(b));
         let (ja, jb) = (self.is_json(a.ty), self.is_json(b.ty));
         if ja == jb {
             return (a, b);
@@ -211,6 +212,9 @@ impl<'a> Checker<'a> {
     /// `j["name"].upper()`, `j["tags"].sort()`: the methods of the value inside. Those that several types have are
     /// methods of `Json`.
     pub(super) fn json_inside(&mut self, o: &TExpr, name: &str) -> Option<TExpr> {
+        if self.outcome(o.ty).is_some() && !name.starts_with("__") && !self.cxr().env.is_std {
+            return Some(self.settled(o.clone()));
+        }
         if !self.is_json(o.ty) || name.starts_with("__") {
             return None;
         }

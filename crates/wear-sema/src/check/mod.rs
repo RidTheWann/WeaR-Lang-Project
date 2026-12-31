@@ -27,6 +27,7 @@ mod late;
 mod mixed;
 mod ops;
 mod order;
+mod outcomes;
 mod patterns;
 mod spread;
 mod stmts;
@@ -1149,7 +1150,7 @@ impl<'a> Checker<'a> {
                 body.push(TStmt { kind: TS::Return(Some(TExpr::new(TK::None, rt, at))), span: at });
             }
             // As in Python an `__exit__` without an answer lets the error go on.
-            TyK::Bool if name == "__exit__" => {
+            TyK::Bool if matches!(name, "__exit__" | "__aexit__") => {
                 body.push(TStmt { kind: TS::Return(Some(exprs::boolean(false, at))), span: at });
             }
             _ => {
