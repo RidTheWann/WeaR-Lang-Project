@@ -113,6 +113,8 @@ Functions of `wear_rt.c` in `env`, all provided by the loader:
 
 The runtime exports `wr_rt_flush()`. Standard output is buffered in wasm, so the loader calls it before every `extern js` function and after every call
 from JavaScript. Output goes to `options.write`, else to `globalThis.__wear_write(fd, text)`, else to the process or the browser console.
+A page with its own `__wear_write` should define `globalThis.__wear_read()` as well (a line for `input()`, or `null`): without it the loader calls
+`prompt` with the last line only.
 
 Life after `run()`: event handlers and timers may call closures as long as the page or process lives, therefore generated code must not release
 global variables at the end of `wr_main`. After a panic, a trap or `exit()` the program is dead and later calls fail with the same error.

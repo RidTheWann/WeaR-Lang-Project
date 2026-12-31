@@ -490,6 +490,8 @@ The names below need no import; importing them as in Python is fine.
   object, `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. `raise A from b` is accepted; the cause is not kept.
 * `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
   while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program.
+* The same holds in functions that the host calls (events, timers, the frames of a game, handlers of `extern js`): an uncaught error is printed with its position and ends the program with status 1,
+  `sys.exit(status)` ends it. After that no other event, timer or frame runs, also on a page.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
   NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
@@ -553,9 +555,21 @@ implementation for is a compile error at the call.
 | `time` `datetime` `calendar` | clocks, dates, months as text, see 8.6 |
 | `argparse` `configparser` `logging` `pprint` | command lines, INI files, log messages, large values in lines |
 | `testing` `unittest` `typing` | assertions and test suites; names that Python programs import, without effect |
-| `http` | a small HTTP server (native, js) |
+| `http` | a small HTTP server (native, js and wasm in Node) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
 | `web` | elements, events, timers, `fetch`, `localStorage` (js, web) |
+
+Where `game`, `web` and `http` differ between the hosts:
+
+* On a page, `input` opens a dialog. It shows the question with what was printed since the last one, because the page is not drawn meanwhile.
+* Keys of `game` are places on a US keyboard, with the same names everywhere: `"w"` and `"W"` are one key, so are `"="` and `"+"`. A name without a key raises `ValueError`.
+* The pixels of a `game.Image` are released with its last reference in native programs, and some time later, by the garbage collector of the browser, on a page.
+* `game.text` of native programs knows ASCII only and has its own letters; a page uses a font of the browser.
+* A browser plays no sound before the first click or key on the page. Sounds from before that are lost, except those of the last tenth of a second.
+* `web.load` gives `none` and `web.save` does nothing where the browser keeps no data (a frame with `sandbox`, no room left).
+* Without a page, that is in Node, `game.window` and the functions of `web` for elements raise an error that says so.
+* `http.serve` waits until the program is stopped, and raises `OSError` when it cannot listen. In Node it blocks the timers and other callbacks of the program as well. Native programs refuse
+  a request body of unknown length (`transfer-encoding: chunked`) with status 411, Node takes it.
 
 Where these modules differ from Python:
 

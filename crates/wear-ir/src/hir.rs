@@ -62,6 +62,9 @@ pub struct Program {
     pub slots: Vec<Slot>,
     /// Runs the top-level statements of all modules in dependency order. No parameters, returns Unit.
     pub main: FuncId,
+    /// `fn(Error)`: reports an error that left a function which the host called, and ends the program.
+    /// `None` when no such function raises. `main` handles its own errors.
+    pub uncaught: Option<FuncId>,
     /// Hash and equality functions for every type used as a dict key or set element that is not
     /// Int, Float, Bool or Str (those are built into the backends).
     pub key_ops: BTreeMap<TypeId, KeyOps>,

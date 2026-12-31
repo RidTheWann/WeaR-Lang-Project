@@ -395,7 +395,17 @@ fn guess_target(text: &str) -> Target {
     let has = |words: &[&str]| {
         text.lines().any(|l| words.iter().any(|w| l.trim_start().starts_with(w)))
     };
-    if has(&["extern js", "luar js", "import web", "impor web", "from web", "dari web"]) && !has(&["extern c", "luar c"]) {
+    // `import json, web`: the module can stand anywhere in the list.
+    let imports_web = text.lines().any(|l| {
+        let code = l.split('#').next().unwrap_or(l);
+        let mut words = code.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
+        match words.next() {
+            Some("import" | "impor") => words.any(|w| w == "web"),
+            Some("from" | "dari") => words.next() == Some("web"),
+            _ => false,
+        }
+    });
+    if (imports_web || has(&["extern js", "luar js"])) && !has(&["extern c", "luar c"]) {
         Target::Js
     } else {
         Target::Native
@@ -609,6 +619,16 @@ mod tests {
         assert_eq!(position_of(text, 5), pos(0, 3));
         assert_eq!(position_of(text, 10), pos(1, 1));
         assert_eq!(position_of(text, 9), pos(1, 0), "inside a character");
+    }
+
+    #[test]
+    fn web_programs_are_checked_for_javascript() {
+        for text in ["import web", "x = 1\nimport json, web as w", "dari web impor body", "extern js def f() = \"f\""] {
+            assert_eq!(guess_target(text), Target::Js, "{text}");
+        }
+        for text in ["import json  # not web", "from game import web", "web = 1", "extern c def f()\nimport web"] {
+            assert_eq!(guess_target(text), Target::Native, "{text}");
+        }
     }
 
     #[test]

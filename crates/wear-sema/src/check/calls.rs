@@ -2053,7 +2053,10 @@ impl<'a> Checker<'a> {
             )
             .note(def.name.span, "declared here", "dideklarasikan di sini");
             if self.target == Target::Native && def.js.is_some() {
-                d = d.help("build with `--target web` or `--target js`", "bangun dengan `--target web` atau `--target js`");
+                d = d.help(
+                    "it needs JavaScript: use `wear serve` or `wear build --target web` for a page, `--target js` for a program without one",
+                    "ia butuh JavaScript: pakai `wear serve` atau `wear build --target web` untuk halaman, `--target js` untuk program tanpa halaman",
+                );
             }
             self.diag(d);
         }
