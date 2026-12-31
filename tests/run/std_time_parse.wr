@@ -16,6 +16,10 @@ def o(f):
     except ValueError as e:
         print("ValueError", e)
 a("29 Feb", "%d %b")
+# the weekday of the text stays, even a wrong one
+a("5", "%w")
+a("Tue-April, 09", "%a-%B, %d")
+a("2024-02-29 Mon", "%Y-%m-%d %a")
 a("12", "%I")
 a("12 AM", "%I %p")
 a("PM 3", "%p %I")
