@@ -17,6 +17,10 @@ pub const HAS: &str = "__hasattr";
 /// `getattr(self, name)` with the methods in a dict
 pub const FROM_TABLE: &str = "__attr_of";
 
+/// Names in the functions made here.
+const KEY: &str = "__key";
+const ARGS: &str = "__args";
+
 struct Class {
     bases: Vec<Name>,
     methods: Vec<Rc<FuncDef>>,
@@ -31,13 +35,13 @@ pub fn module(body: &mut Block) {
         return;
     }
     let classes = classes(body);
-    block(body, &Pass { classes: Rc::new(classes), class: None, body: vec![] });
+    block(body, &Pass { classes: Rc::new(classes), class: None, body: vec![], spread: vec![] });
 }
 
 /// The same for the body of one method of `class`.
 pub fn body(module: &Block, class: &Name, b: &mut Block) {
     if uses(b) {
-        block(b, &Pass { classes: Rc::new(classes(module)), class: Some(class.clone()), body: b.clone() });
+        block(b, &Pass::new(Rc::new(classes(module)), class, b));
     }
 }
 
@@ -60,6 +64,9 @@ struct Pass {
     class: Option<Name>,
     /// The function around the call.
     body: Block,
+    /// `method = getattr(self, "op_" + op)` with methods of different kinds, where the only calls are `method(*args)`:
+    /// the variable, and the place of the `getattr`. The methods get the arguments as one list.
+    spread: Vec<(Name, Span)>,
 }
 
 fn block(b: &mut Block, p: &Pass) {
@@ -69,7 +76,7 @@ fn block(b: &mut Block, p: &Pass) {
                 let c = Rc::make_mut(c);
                 for m in c.methods.iter_mut().filter(|m| uses(&m.body)) {
                     let m = Rc::make_mut(m);
-                    let p = Pass { classes: p.classes.clone(), class: Some(c.name.name.clone()), body: m.body.clone() };
+                    let p = Pass::new(p.classes.clone(), &c.name.name, &m.body);
                     block(&mut m.body, &p);
                 }
             }
@@ -116,7 +123,56 @@ enum Rest<'a> {
 }
 
 impl Pass {
+    fn new(classes: Rc<HashMap<Name, Class>>, class: &Name, body: &Block) -> Pass {
+        let mut p = Pass { classes, class: Some(class.clone()), body: body.clone(), spread: vec![] };
+        let mut names = vec![];
+        held(body, &mut names);
+        for n in names {
+            let (mut values, mut calls) = (vec![], vec![]);
+            assigned(body, &n, &mut values);
+            calls_of(body, &n, &mut calls);
+            if let ([Some(v)], false, true) = (&values[..], calls.is_empty(), calls.iter().all(|a| star_only(a))) {
+                if p.differ(v) {
+                    p.spread.push((n, v.span));
+                }
+            }
+        }
+        p
+    }
+
+    /// `getattr(self, "op_" + op)` finds methods that take different numbers of arguments.
+    fn differ(&self, e: &Expr) -> bool {
+        let ExprKind::Call { callee, args } = &e.kind else { return false };
+        let [Arg { value: o, .. }, Arg { value: key, .. }, ..] = &args[..] else { return false };
+        if !is(callee, "getattr") || !is(o, "self") {
+            return false;
+        }
+        let Some((begin, Rest::Other)) = self.split(key) else { return false };
+        let methods = self.methods(&begin);
+        let count = |m: &Rc<FuncDef>| (m.params.len(), m.params.iter().any(|p| p.star || p.default.is_some()));
+        methods.first().is_some_and(|f| methods.iter().any(|m| count(m) != count(f) || count(m).1))
+    }
+
     fn expr(&self, e: &mut Expr) {
+        let mut spread = self.spread.iter().any(|s| s.1 == e.span);
+        if let ExprKind::Call { callee, args } = &mut e.kind {
+            let direct = star_only(args) && self.differ(callee);
+            if direct || matches!(&callee.kind, ExprKind::Name(n) if self.spread.iter().any(|s| s.0 == *n)) {
+                let list = Expr { span: args[0].value.span, kind: ExprKind::List(vec![args[0].value.clone()]) };
+                args[0].value = list;
+            }
+            if direct {
+                self.get(callee, true);
+                return;
+            }
+        } else {
+            spread = false;
+        }
+        self.get(e, spread);
+    }
+
+    /// Replaces a `getattr` or `hasattr`.
+    fn get(&self, e: &mut Expr, spread: bool) {
         let ExprKind::Call { callee, args } = &e.kind else { return };
         let span = e.span;
         let (get, has) = (is(callee, "getattr"), is(callee, "hasattr"));
@@ -149,6 +205,10 @@ impl Pass {
             }
             _ if methods.is_empty() => None,
             _ => {
+                let silent = no_result(&methods[0]);
+                if spread || methods.iter().any(|m| no_result(m) != silent) {
+                    return *e = self.choice(key, default, &methods, spread, span);
+                }
                 let entry = |m: &Rc<FuncDef>| (Some(Expr { kind: ExprKind::Str(m.name.name.clone()), span }), attr("self", &m.name, span));
                 let table = Expr { kind: ExprKind::Dict(methods.iter().map(entry).collect()), span };
                 Some(match default {
@@ -164,6 +224,105 @@ impl Pass {
         if let Some(new) = new {
             *e = new;
         }
+    }
+
+    /// One function that calls the method with the name `key`, for methods that do not have the same type. With `spread`
+    /// it takes the arguments as a list.
+    fn choice(&self, key: &Expr, default: Option<&Expr>, methods: &[Rc<FuncDef>], spread: bool, span: Span) -> Expr {
+        let text = |s: &str| Expr { kind: ExprKind::Str(s.into()), span };
+        let plain = methods[0].params.len().saturating_sub(1);
+        let names: Vec<Name> = if spread { vec![ARGS.into()] } else { (0..plain).map(|i| format!("__arg{i}").into()).collect() };
+        let given = || names.iter().map(|n| name(n, span)).collect::<Vec<_>>();
+        let own = |d: &Expr| match &d.kind {
+            ExprKind::Attr { obj, name, .. } if is(obj, "self") => self.methods("").into_iter().find(|m| m.name.name == name.name),
+            _ => None,
+        };
+        let other = default.and_then(own);
+        let silent = methods.iter().chain(&other).all(|m| no_result(m));
+        let run = |m: &Rc<FuncDef>| if spread { self.over_list(m, silent, span) } else { self_call(m, given(), silent, span) };
+        let is_name = |m: &Rc<FuncDef>| Expr { kind: ExprKind::Compare(Box::new(name(KEY, span)), vec![(CmpOp::Eq, text(&m.name.name))]), span };
+        let mut branches: Vec<_> = methods.iter().map(|m| (is_name(m), run(m))).collect();
+        let last = match (default, &other) {
+            (Some(d), None) if !matches!(d.kind, ExprKind::None) => {
+                let args = match spread {
+                    true => vec![Expr { kind: ExprKind::Star(Box::new(name(ARGS, span))), span }],
+                    false => given(),
+                };
+                vec![stmt(StmtKind::Return(Some(call(d.clone(), args, span))), span)]
+            }
+            (_, Some(m)) => run(m),
+            // Only these names get here.
+            _ => branches.pop().map(|b| b.1).unwrap_or_default(),
+        };
+        let body = if branches.is_empty() { last } else { vec![stmt(StmtKind::If { branches, orelse: Some(last) }, span)] };
+        let inner = lambda(names.iter().map(|n| param(n.clone(), None, span)).collect(), body, span);
+        // The name is the one of now, also when the function is called later.
+        let outer = lambda(vec![param(KEY, None, span)], vec![stmt(StmtKind::Return(Some(inner)), span)], span);
+        let known = || methods.iter().map(|m| text(&m.name.name));
+        match default {
+            None => {
+                let table = Expr { kind: ExprKind::Dict(known().map(|n| (Some(n.clone()), n)).collect()), span };
+                call(outer, vec![call(name(FROM_TABLE, span), vec![table, key.clone()], span)], span)
+            }
+            Some(Expr { kind: ExprKind::None, .. }) => {
+                let names = Expr { kind: ExprKind::List(known().collect()), span };
+                let test = Expr { kind: ExprKind::Compare(Box::new(key.clone()), vec![(CmpOp::In, names)]), span };
+                let none = Expr { kind: ExprKind::None, span };
+                Expr { kind: ExprKind::Cond { cond: Box::new(test), then: Box::new(call(outer, vec![key.clone()], span)), other: Box::new(none) }, span }
+            }
+            Some(_) => call(outer, vec![key.clone()], span),
+        }
+    }
+
+    /// `self.op_add(args[0], args[1])`, after a look at the length of the list.
+    fn over_list(&self, m: &Rc<FuncDef>, silent: bool, span: Span) -> Block {
+        let of_class = |d: &Decorator| matches!(&d.expr.kind, ExprKind::Name(n) if matches!(&**n, "static" | "staticmethod"));
+        let me = usize::from(!m.decorators.iter().any(of_class));
+        let params = &m.params[me.min(m.params.len())..];
+        let star = params.iter().any(|p| p.star);
+        let plain: Vec<&Param> = params.iter().filter(|p| !p.star && !p.named && !p.rest).collect();
+        let least = plain.iter().filter(|p| p.default.is_none()).count();
+        let number = |n: usize| Expr { kind: ExprKind::Int(n as u64), span };
+        let text = |s: String| Expr { kind: ExprKind::Str(s.into()), span };
+        let length = || call(name("len", span), vec![name(ARGS, span)], span);
+        let is_len = |n: usize| Expr { kind: ExprKind::Compare(Box::new(length()), vec![(CmpOp::Eq, number(n))]), span };
+        let fail = |e: Expr| stmt(StmtKind::Raise(Some(call(name("TypeError", span), vec![e], span)), None), span);
+        let owner = self.classes.iter().filter(|c| c.1.methods.iter().any(|o| Rc::ptr_eq(o, m))).map(|c| &**c.0).min().unwrap_or("");
+        let title = format!("{owner}.{}()", m.name.name);
+        let run = |n: usize, rest: bool| {
+            let at = |i: usize| Expr { kind: ExprKind::Index { obj: Box::new(name(ARGS, span)), index: Box::new(number(i)) }, span };
+            let mut given: Vec<Expr> = (0..n).map(at).collect();
+            if rest {
+                let from = Expr { kind: ExprKind::Slice { obj: Box::new(name(ARGS, span)), lo: Some(Box::new(number(n))), hi: None, step: None }, span };
+                given.push(Expr { kind: ExprKind::Star(Box::new(from)), span });
+            }
+            self_call(m, given, silent, span)
+        };
+        let mut branches = vec![];
+        for n in 0..least {
+            let missing: Vec<String> = plain[n..least].iter().map(|p| format!("'{}'", p.name.name)).collect();
+            let s = if missing.len() == 1 { "" } else { "s" };
+            let list = match &missing[..] {
+                [a, b] => format!("{a} and {b}"),
+                [first @ .., last] if !first.is_empty() => format!("{}, and {last}", first.join(", ")),
+                all => all.join(", "),
+            };
+            branches.push((is_len(n), vec![fail(text(format!("{title} missing {} required positional argument{s}: {list}", missing.len())))]));
+        }
+        branches.extend((least..plain.len()).map(|n| (is_len(n), run(n, false))));
+        let last = if star {
+            run(plain.len(), true)
+        } else {
+            branches.push((is_len(plain.len()), run(plain.len(), false)));
+            let (lo, hi) = (least + me, plain.len() + me);
+            let takes = if lo == hi { hi.to_string() } else { format!("from {lo} to {hi}") };
+            let s = if lo == 1 && hi == 1 { "" } else { "s" };
+            let given = Expr { kind: ExprKind::Binary(BinOp::Add, Box::new(length()), Box::new(number(me))), span };
+            let parts = [text(format!("{title} takes {takes} positional argument{s} but ")), call(name("str", span), vec![given], span), text(" were given".into())];
+            let whole = parts.into_iter().reduce(|a, b| Expr { kind: ExprKind::Binary(BinOp::Add, Box::new(a), Box::new(b)), span });
+            vec![fail(whole.unwrap_or_else(|| text(title.clone())))]
+        };
+        if branches.is_empty() { last } else { vec![stmt(StmtKind::If { branches, orelse: Some(last) }, span)] }
     }
 
     /// `"visit_" + rest`, `f"visit_{rest}"`, or a variable that holds it.
@@ -299,6 +458,55 @@ impl Pass {
             return Some(Expr { kind: ExprKind::Cond { cond: Box::new(test), then: Box::new(f), other: Box::new(none) }, span });
         }
         Some(f)
+    }
+}
+
+fn lambda(params: Vec<Param>, body: Block, span: Span) -> Expr {
+    Expr { kind: ExprKind::Lambda { params, body: LambdaBody::Block(Rc::new(body)) }, span }
+}
+
+/// `return self.m(...)`; other methods have a result, so one without returns none.
+fn self_call(m: &FuncDef, args: Vec<Expr>, silent: bool, span: Span) -> Block {
+    let run = call(attr("self", &m.name, span), args, span);
+    match (no_result(m), silent) {
+        (true, true) => vec![stmt(StmtKind::Expr(run), span)],
+        (true, false) => vec![stmt(StmtKind::Expr(run), span), stmt(StmtKind::Return(Some(Expr { kind: ExprKind::None, span })), span)],
+        _ => vec![stmt(StmtKind::Return(Some(run)), span)],
+    }
+}
+
+/// `f(*args)`
+fn star_only(args: &[Arg]) -> bool {
+    matches!(args, [Arg { name: None, value: Expr { kind: ExprKind::Star(_), .. } }])
+}
+
+/// Variables that hold what a `getattr` found.
+fn held(b: &Block, out: &mut Vec<Name>) {
+    for s in b {
+        if let StmtKind::Assign { targets, value: Expr { kind: ExprKind::Call { callee, .. }, .. } } = &s.kind {
+            if let ([Expr { kind: ExprKind::Name(n), .. }], true) = (&targets[..], is(callee, "getattr")) {
+                if !out.contains(n) {
+                    out.push(n.clone());
+                }
+            }
+        }
+        scan::child_blocks(s).into_iter().for_each(|b| held(b, out));
+    }
+}
+
+/// The arguments of all calls `n(...)`.
+fn calls_of<'a>(b: &'a Block, n: &Name, out: &mut Vec<&'a [Arg]>) {
+    fn look<'a>(e: &'a Expr, n: &Name, out: &mut Vec<&'a [Arg]>) {
+        if let ExprKind::Call { callee, args } = &e.kind {
+            if is(callee, n) {
+                out.push(args);
+            }
+        }
+        scan::each_child(e, &mut |x| look(x, n, out));
+    }
+    for s in b {
+        scan::stmt_exprs(s).into_iter().for_each(|e| look(e, n, out));
+        scan::child_blocks(s).into_iter().for_each(|b| calls_of(b, n, out));
     }
 }
 

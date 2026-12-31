@@ -1,0 +1,45 @@
+class Shape:
+    def __init__(self, name): self.name = name
+class Circle(Shape):
+    def __init__(self, r):
+        super().__init__("circle")
+        self.r = r
+class Square(Shape):
+    def __init__(self, a):
+        super().__init__("square")
+        self.a = a
+        self.count = 0
+    @property
+    def side(self): return self.a
+    @side.setter
+    def side(self, v):
+        if v <= 0: raise ValueError("no")
+        self.a = v
+    def corners(self): return 4
+class Small(Square): pass
+shapes = [Circle(1), Square(2), Small(3)]
+sq = shapes[1]
+sq.side = 5
+print(sq.side, sq.name, sq.a)
+sq.count += 2
+sq.count += 1
+print(sq.count, shapes[2].corners())
+shapes[2].count += 7
+print(shapes[2].count)
+for s in shapes:
+    try:
+        print(s.name, s.corners(), s.a)
+    except AttributeError as e:
+        print("no corners:", e)
+for s in shapes:
+    if s.name == "circle":
+        print("r =", s.r)
+    elif s.name == "square":
+        print("a =", s.a, s.side)
+def total(xs):
+    return sum(x.a for x in xs if x.name == "square")
+print(total(shapes))
+try:
+    print(shapes[0].side)
+except AttributeError as e:
+    print(e)
