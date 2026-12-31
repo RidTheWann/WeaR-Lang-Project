@@ -290,7 +290,7 @@ Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, 
 ## 11. Bagi yang sudah kenal Python
 
 Banyak hal dari Python bisa langsung dipakai: generator (`hasilkan`), `*args`, `:=`, `dengan`, dekorator seperti `@cache` dan `@dataclass`,
-serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`,
+beberapa kelas induk, `__getattr__`, serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`,
 `argparse`, `logging` dan `unittest`.
 
 ```wear
@@ -325,7 +325,7 @@ Yang berbeda:
 | Isi list boleh campur | Angka, teks, `None`, daftar, dan kamus boleh campur; compiler memberi peringatan karena kesalahannya baru terlihat saat program berjalan. Objek dari kelas Anda perlu kelas induk yang sama, dan `list[int]` yang dideklarasikan tetap berisi `int`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `eval`, `async` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
+| `eval`, `async` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr(self, "visit_" + nama)` memilih di antara metode kelas itu; nama lain ditulis langsung: `setattr(p, "x", 1)`. |
 | Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Berkas dan JSON

@@ -134,6 +134,23 @@ impl<'a> Checker<'a> {
         done
     }
 
+    /// `return deco` where `deco` was checked for the class `Square`, and other calls use it for all kinds of `Shape`:
+    /// it has to take what they give, and they get what it returns.
+    fn widen_takers(&mut self, from: Ty, to: Ty, span: Span) -> bool {
+        let (TyK::Func(ps, r), TyK::Func(qs, s)) = (self.t.get(from), self.t.get(to)) else { return false };
+        if ps.is_empty() || ps.len() != qs.len() {
+            return false;
+        }
+        let mut done = false;
+        for (from, to) in qs.iter().copied().zip(ps.iter().copied()).chain([(r, s)]) {
+            let of_class = |s: &Self, t: Ty| s.is_class(if let TyK::Func(_, r) = s.t.get(t) { r } else { t });
+            if self.t.zonk(from) != self.t.zonk(to) && of_class(self, from) && of_class(self, to) {
+                done |= self.widen(from, to, &Why::Element, span);
+            }
+        }
+        done
+    }
+
     /// `return s[0]` with an int and `return (s[0] + s[1]) / 2`: Python would show the int without a fraction.
     fn note_floats(&mut self, name: &str, from: Ty, span: Span) {
         if self.cxr().env.is_std {
@@ -177,6 +194,9 @@ impl<'a> Checker<'a> {
         }
         let pairs = self.parts_of_both(from, to);
         if pairs.as_ref().is_some_and(|p| self.widen_parts(p, span)) {
+            return true;
+        }
+        if self.widen_takers(from, to, span) {
             return true;
         }
         let Some(root) = self.t.root(to) else { return false };
