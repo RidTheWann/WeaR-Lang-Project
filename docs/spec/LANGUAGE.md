@@ -282,7 +282,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
-  `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`, which must have the same parameters then. Other names that the program makes up are an error.
+  `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`. They must have the same parameters then, or all calls are `method(*args)` with one list:
+  its length is checked when the program runs. Other names that the program makes up are an error.
   `self.__dict__["x"]` is the field `x`.
 
 ### 4.1 Evaluation order
@@ -439,6 +440,8 @@ enum Shape:
 * A method that every subclass has with the same number of parameters can be called on the base class without a declaration there
   (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. On an object of the base class
   itself that panics with `NotImplementedError`. The same holds for a method of the base class with nothing but `pass`, `...` or a text in it, when the subclasses return a value.
+* `shapes[2].side = 5` where only one subclass of the element type has `side` gets a warning, and the running program raises an `AttributeError` for other objects;
+  from there on the variable has the type of the subclass. When several subclasses have the member but not all, it is an error: test with `isinstance` first.
 * A class, an enum or an import inside a function belongs to the whole file. Such a class cannot use the variables of the function.
 * `f.calls = 0` next to `def f` keeps a value with the function, and `f.calls += 1` inside it changes it. Only the name in the `def` knows it.
 * `a == b` with objects of a base class calls the `__eq__` of the class they have, also that of a data class.
@@ -595,7 +598,7 @@ implementation for is a compile error at the call.
 | `collections` `heapq` `bisect` `itertools` `functools` | collections and iteration, see 8.10 |
 | `copy` | `copy(x)`: a new object with the same parts; `deepcopy(x)`: copies the parts too and keeps what is shared or cyclic. A class can define `__copy__(self)` and `__deepcopy__(self, memo)` |
 | `operator` | the operators as functions: `itemgetter(0)`, `attrgetter("name")`, `methodcaller("strip")`, `add mul lt eq not_ ...` |
-| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter` with their options; lines end with `\n` unless `lineterminator` says otherwise), base64, hex, URL encoding, `sha256`, `crc32` |
+| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter` with their options; the rows of a `DictReader` are `dict[str, str]`, or `dict[str, Json]` when the program stores other values in them; lines end with `\n` unless `lineterminator` says otherwise), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
 | `sys` `platform` `errno` `subprocess` | the process, the system, other programs, see 8.5 |
 | `time` `datetime` `calendar` | clocks, dates, months as text, see 8.6 |

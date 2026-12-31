@@ -7,7 +7,8 @@
 //!
 //! An assignment to the place itself in the program text still ends the narrowing.
 
-use super::exprs::unwrap;
+use super::exprs::{block, not, str_lit, unwrap};
+use crate::attr_hooks::{hook, GET, SET};
 use super::*;
 use crate::scan::Writes;
 
@@ -93,7 +94,7 @@ impl<'a> Checker<'a> {
     /// The same if `e` may be none, or has a class without the member `name`.
     pub(super) fn hoped_object(&mut self, e: TExpr, name: &str) -> TExpr {
         if self.cxr().flow.doubts.is_empty() {
-            return e;
+            return self.of_subclass(e, name);
         }
         let ty = self.concrete(e.ty);
         let lacks = match self.t.get(ty) {
@@ -101,7 +102,72 @@ impl<'a> Checker<'a> {
             TyK::Nom(..) if self.is_class(ty) => self.find_method(ty, name, None).is_none() && self.field(ty, name).is_none(),
             _ => false,
         };
-        if lacks { self.hoped(e) } else { e }
+        let e = if lacks { self.hoped(e) } else { e };
+        self.of_subclass(e, name)
+    }
+
+    /// `shapes[2].side = 5` where one subclass of `Shape` has a `side`: the running program tests that it is one.
+    fn of_subclass(&mut self, e: TExpr, name: &str) -> TExpr {
+        let ty = self.concrete(e.ty);
+        let TyK::Nom(d, _) = self.t.get(ty) else { return e };
+        if self.d.ty(d).children.is_empty() || !self.is_class(ty) || self.cxr().env.is_std || name.starts_with("__") {
+            return e;
+        }
+        let known = |s: &mut Self, n: &str| s.find_method(ty, n, None).is_some();
+        let is_const = std::iter::successors(Some(d), |c| self.d.ty(*c).base_decl).any(|c| self.d.ty(c).consts.iter().any(|x| &*x.0 == name));
+        if self.field(ty, name).is_some() || is_const || known(self, name) || known(self, &format!("{}{name}", crate::implied::GET)) {
+            return e;
+        }
+        if known(self, &hook(GET, name)) || known(self, &hook(SET, name)) || matches!(e.kind, TK::Error) || self.is_mistake(&e) {
+            return e;
+        }
+        let mut found = vec![];
+        let mut todo = self.d.real_children(d);
+        while let Some(c) = todo.pop() {
+            if !self.d.has_member(c, name) {
+                todo.extend(self.d.real_children(c));
+            } else if !found.contains(&c) {
+                found.push(c);
+            }
+        }
+        let [c] = found[..] else { return e };
+        if !self.d.ty(c).generics.is_empty() {
+            return e;
+        }
+        let span = e.span;
+        let (class, shown) = (self.d.ty(c).name.clone(), self.show(ty));
+        self.diag(
+            Diag::warning(
+                span,
+                format!("only a `{class}` has `{name}`, not every `{shown}`: other objects raise an AttributeError here"),
+                format!("hanya `{class}` yang punya `{name}`, tidak semua `{shown}`: objek lain melempar AttributeError di sini"),
+            )
+            .help(
+                format!("test with `isinstance(x, {class})` first, or define it in `{shown}`"),
+                format!("periksa dulu dengan `isinstance(x, {class})`, atau definisikan di `{shown}`"),
+            ),
+        );
+        let to = self.t.mk(TyK::Nom(c, Rc::from([])));
+        let path = self.test_path(&e);
+        let mut out = vec![];
+        let r = if e.is_simple() {
+            e
+        } else {
+            let (st, r) = self.temp("o", e);
+            out.push(st);
+            r
+        };
+        let kind = TExpr::new(TK::TypeName(r.clone().boxed()), STR, span);
+        let text = [str_lit("'", span), kind, str_lit(&format!("' object has no attribute '{name}'"), span)];
+        let text = TExpr::new(TK::Concat(text.into()), STR, span);
+        let stop = self.prelude_call("__raise_attribute", vec![text], span);
+        let test = not(TExpr::new(TK::IsInstance(r.clone().boxed(), to), BOOL, span));
+        out.push(TStmt { kind: TS::If(test, vec![TStmt { kind: TS::Expr(TExpr { ty: NEVER, ..stop }), span }], vec![]), span });
+        // From here on it is one.
+        if let Some(p) = path {
+            self.set_narrow(p, to);
+        }
+        block(out, TExpr::new(TK::Downcast(r.boxed()), to, span))
     }
 
     /// The program assigns one of the fields on the way to this place in `w`.

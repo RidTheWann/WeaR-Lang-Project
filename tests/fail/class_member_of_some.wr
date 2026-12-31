@@ -9,5 +9,6 @@ class Square(Shape):
     def corners(self): return 4
 shapes = [Circle(), Square()]
 for s in shapes:
-    print(s.corners())   # error: `Shape` has no field or method `corners`
+    print(s.sides)       # error: `Shape` has no field or method `sides`
+    print(s.corners())   # warning: only a `Square` has `corners`, not every `Shape`: other objects raise an AttributeError here
 print(shapes[0] == shapes[1])   # warning: this asks whether both are the same object

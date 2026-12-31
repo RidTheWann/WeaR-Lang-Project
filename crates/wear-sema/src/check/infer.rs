@@ -205,7 +205,10 @@ impl<'a> Checker<'a> {
             let t = self.lower_te(&args[0], m, generics, depth);
             return self.class_value(t, te.span);
         }
-        if &**name == crate::typing::MIXED {
+        if &**name == "__Cell" && !self.loaded.mods[m.0 as usize].mixes {
+            return STR;
+        }
+        if matches!(&**name, crate::typing::MIXED | "__Cell") {
             if let Some(json) = self.d.json[m.0 as usize] {
                 return self.t.mk(TyK::Nom(json, Rc::from([])));
             }
@@ -412,6 +415,9 @@ impl<'a> Checker<'a> {
             return;
         }
         self.note_apart(from, to);
+        if matches!(why, Why::Element) && self.t.get(to) == TyK::Str && self.is_data(from) {
+            self.want_cells();
+        }
         let (f, t) = (self.show(from), self.show(to));
         let mut d = match why {
             Why::Value => Diag::error(span, format!("expected `{t}`, found `{f}`"), format!("seharusnya `{t}`, ditemukan `{f}`")),

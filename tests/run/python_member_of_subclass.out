@@ -1,0 +1,11 @@
+5 square 5
+3 4
+7
+no corners: 'Circle' object has no attribute 'corners'
+square 4 5
+square 4 3
+r = 1
+a = 5 5
+a = 3 3
+8
+'Circle' object has no attribute 'side'
