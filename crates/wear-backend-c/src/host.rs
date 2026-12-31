@@ -490,13 +490,14 @@ impl Host<'_> {
             );
         }
         let mut seen = crate::bits::BitSet::default();
-        let mut compared = false;
+        let (mut compared, mut numbered) = (false, false);
         for f in &self.p().funcs {
             walk::each_expr(Node::Block(&f.body), &mut |e| match &e.kind {
                 ExprKind::FuncRef(g) => {
                     seen.insert(g.0 as usize);
                 }
                 ExprKind::Builtin(Builtin::SameFn, _) => compared = true,
+                ExprKind::Builtin(Builtin::FnId | Builtin::FnOf, _) => numbered = true,
                 _ => {}
             });
         }
@@ -523,6 +524,29 @@ impl Host<'_> {
         if compared {
             self.same_function(&seen, out);
         }
+        if numbered {
+            self.function_numbers(&seen, out);
+        }
+    }
+
+    /// Functions that need nothing but their code: `named` ones and closures without captured variables.
+    fn function_numbers(&self, named: &crate::bits::BitSet, out: &mut String) {
+        let (mut ids, mut makers) = (String::new(), String::new());
+        for (i, f) in self.p().funcs.iter().enumerate() {
+            let s = &f.symbol;
+            let (test, new) = match named.contains(i) {
+                true => (format!("c == &Q_{s}"), format!("&Q_{s}")),
+                false if f.is_closure && f.captures.is_empty() => (format!("c->drop == V_{s}_drop"), format!("V_{s}_new()")),
+                false => continue,
+            };
+            let _ = writeln!(ids, "  if ({test}) return {};", i + 1);
+            let _ = writeln!(makers, "  case {}: return {new};", i + 1);
+        }
+        let _ = writeln!(
+            out,
+            "static int64_t wr_fn_id(const wr_closure *c) {{\n  (void)c;\n{ids}  return 0;\n}}\n\
+             static wr_closure *wr_fn_of(int64_t id) {{\n  switch (id) {{\n{makers}  default: wr_panic(\"no such function\", 0);\n  }}\n}}"
+        );
     }
 
     /// Compares two function values. Closures for the same function or method have the same number.

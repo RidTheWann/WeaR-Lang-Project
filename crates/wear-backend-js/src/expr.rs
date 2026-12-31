@@ -1116,6 +1116,10 @@ impl<'c, 'a> Fx<'c, 'a> {
                 let same = self.cx.rt("$sameFn");
                 call(format!("{same}({}, {})", v[0].text, v[1].text), Kind::Pure)
             }
+            // Nothing here has other processes.
+            FnId => Js::new("0", prec::ATOM, Kind::Pure),
+            FnOf => Js::new("null", prec::ATOM, Kind::Pure),
+            RefShared => Js::new("true", prec::ATOM, Kind::Pure),
             // The object stays alive for JavaScript's collector to decide about.
             WeakNew | WeakGet => v.swap_remove(0),
             ClassName => {

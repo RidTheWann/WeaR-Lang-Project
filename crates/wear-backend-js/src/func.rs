@@ -1602,6 +1602,7 @@ pub fn builtin_range(b: Builtin) -> Option<Range> {
         HashInt | HashStr | HashFloat | HashRef | HashCombine => (0, u32::MAX as i128),
         Entropy => (-1, u32::MAX as i128),
         RefId => (1, 1 << 52),
+        FnId => (0, 0),
         _ => return None,
     })
 }

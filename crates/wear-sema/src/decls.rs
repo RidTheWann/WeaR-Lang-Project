@@ -52,6 +52,10 @@ pub enum Bi {
     Clone,
     Parts,
     Refill,
+    /// Library: values for other processes, see check/sending.rs.
+    Sendable,
+    Send,
+    Receive,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -88,6 +92,9 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__clone", Bi::Clone),
     ("__parts", Bi::Parts),
     ("__refill", Bi::Refill),
+    ("__sendable", Bi::Sendable),
+    ("__send", Bi::Send),
+    ("__receive", Bi::Receive),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -1152,6 +1159,22 @@ pub fn instead(module: &str, name: &str) -> Option<(&'static str, &'static str)>
         ("random", "randbytes") => (
             "take a list of numbers: `[random.randrange(256) for i in range(n)]`",
             "ambil list angka: `[random.randrange(256) for i in range(n)]`",
+        ),
+        (
+            "threading",
+            "Thread" | "Timer" | "Event" | "Condition" | "Semaphore" | "BoundedSemaphore" | "Barrier" | "local" | "current_thread"
+            | "main_thread" | "active_count" | "enumerate" | "get_ident" | "get_native_id",
+        ) => (
+            "a program has one thread: use `multiprocessing` or `concurrent.futures` to work on several cores, and `asyncio` for tasks that wait",
+            "program punya satu thread: pakai `multiprocessing` atau `concurrent.futures` untuk bekerja di beberapa core, dan `asyncio` untuk tugas yang menunggu",
+        ),
+        (
+            "multiprocessing",
+            "Value" | "Array" | "RawValue" | "RawArray" | "Manager" | "shared_memory" | "JoinableQueue" | "Semaphore" | "BoundedSemaphore"
+            | "Event" | "Condition" | "Barrier" | "get_context",
+        ) => (
+            "processes share nothing: return the result from `Pool.map`, or send it through a `Queue` or a `Pipe`",
+            "proses tidak berbagi apa pun: kembalikan hasilnya dari `Pool.map`, atau kirim lewat `Queue` atau `Pipe`",
         ),
         _ => return None,
     })

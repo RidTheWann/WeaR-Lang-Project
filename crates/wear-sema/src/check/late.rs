@@ -9,6 +9,7 @@
 
 use super::*;
 use std::collections::hash_map::DefaultHasher;
+use std::fmt::Write;
 use std::hash::{Hash, Hasher};
 
 /// A place that creates a type variable: the instance (`Inst::trace`), the place in the source
@@ -97,6 +98,18 @@ const MAX_ROUNDS: u32 = 24;
 impl<'a> Checker<'a> {
     pub(super) fn trace(&self) -> u64 {
         self.ctxs.get(self.cur).map_or(0, |c| self.insts[c.inst.ix()].trace)
+    }
+
+    /// The name of an instance does not show the types that stand for its type parameters. Classes of two modules
+    /// may have the same name.
+    pub(super) fn told_apart(&self, name: &str, generics: &[(Name, Ty)]) -> String {
+        let mut out = name.to_string();
+        for (_, t) in generics {
+            let mut decls = vec![];
+            self.t.decls(*t, &mut decls);
+            _ = write!(out, "[{} {decls:?}]", self.show(*t));
+        }
+        out
     }
 
     /// Identifies an instance in the same way in every round. Types that are not known yet do not

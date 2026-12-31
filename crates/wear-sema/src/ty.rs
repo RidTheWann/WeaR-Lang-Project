@@ -624,6 +624,21 @@ impl Types {
         }
     }
 
+    /// The classes, structs and enums in a type.
+    pub fn decls(&self, t: Ty, out: &mut Vec<u32>) {
+        match self.kind_ref(t) {
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.decls(*a, out),
+            TyK::Dict(a, b) => [a, b].into_iter().for_each(|t| self.decls(*t, out)),
+            TyK::Tuple(ts) => ts.iter().for_each(|t| self.decls(*t, out)),
+            TyK::Func(ps, r) => ps.iter().chain([r]).for_each(|t| self.decls(*t, out)),
+            TyK::Nom(d, ts) => {
+                out.push(d.0);
+                ts.iter().for_each(|t| self.decls(*t, out));
+            }
+            _ => {}
+        }
+    }
+
     /// Unbound variables inside `t`, in order of appearance.
     pub fn free_vars(&self, t: Ty, out: &mut Vec<u32>) {
         match self.kind_ref(t) {
