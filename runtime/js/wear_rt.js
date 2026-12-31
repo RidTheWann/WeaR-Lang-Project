@@ -573,11 +573,17 @@ class $Set {
     this.index.delete(k);
     this.size--;
     this.drop(i);
-    if (i === this.head) while (this.head < this.keys.length && this.keys[this.head] === undefined) this.head++;
+    // No holes at the end, so that `popitem` finds the last entry at once.
+    if (i === this.keys.length - 1) do this.pop(); while (this.keys.length > 0 && this.keys[this.keys.length - 1] === undefined);
+    if (this.size === 0) this.head = 0;
+    else if (i === this.head) while (this.keys[this.head] === undefined) this.head++;
     return true;
   }
   drop(i) {
     this.keys[i] = undefined;
+  }
+  pop() {
+    this.keys.pop();
   }
   // Position of the first entry at or after i, or -1.
   next(i) {
@@ -634,6 +640,10 @@ class $Dict extends $Set {
     this.keys.push(k);
     this.vals.push(v);
     this.size++;
+  }
+  pop() {
+    this.keys.pop();
+    this.vals.pop();
   }
   drop(i) {
     this.keys[i] = undefined;

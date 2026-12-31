@@ -94,12 +94,21 @@ class Deque[T]:
         self._replace(items, -1)
 
     def extend(self, items):
-        for x in items:
-            self.append(x)
+        if items is Deque:
+            # It may be this one.
+            for x in items.to_list():
+                self.append(x)
+        else:
+            for x in items:
+                self.append(x)
     # The last element comes first afterwards, as in Python.
     def extendleft(self, items):
-        for x in items:
-            self.appendleft(x)
+        if items is Deque:
+            for x in items.to_list():
+                self.appendleft(x)
+        else:
+            for x in items:
+                self.appendleft(x)
 
     def count(self, x: T) -> int: return self.to_list().count(x)
     # ValueError when x is missing.
@@ -188,6 +197,10 @@ class Counter[K]:
     def __init__(self, items = none):
         if items is not none:
             self.update(items)
+    # Counter("abc", a=3)
+    def __init__(self, items, named: dict[K, int]):
+        self.update(items)
+        self.update(named)
 
     def add(self, x: K, n: int = 1):
         self.counts[x] = self.counts.get(x, 0) + n
@@ -242,7 +255,11 @@ class Counter[K]:
     def get(self, x: K) -> int?: return self.counts.get(x)
     def get(self, x: K, default: int) -> int: return self.counts.get(x, default)
     def setdefault(self, x: K, default: int = 0) -> int: return self.counts.setdefault(x, default)
-    def pop(self, x: K, default: int = 0) -> int: return self.counts.pop(x, default)
+    def pop(self, x: K) -> int:
+        if x not in self.counts:
+            raise KeyError(repr(x))
+        return self.counts.pop(x, 0)
+    def pop(self, x: K, default: int) -> int: return self.counts.pop(x, default)
     def popitem(self) -> (K, int): return self.counts.popitem()
     def clear(self): self.counts.clear()
     def copy(self) -> Counter[K]: return self._where(self.counts, 0)
@@ -299,8 +316,8 @@ class Counter[K]:
     # Highest count first; equal counts in the order of their first appearance.
     def most_common(self) -> list[(K, int)]:
         return sorted(self.counts.items(), key=(p: (K, int)) => p[1], reverse=true)
-    def most_common(self, n: int) -> list[(K, int)]:
-        return self.most_common()[:n]
+    def most_common(self, n: int?) -> list[(K, int)]:
+        return self.most_common()[:max(n ?? len(self.counts), 0)]
 
     def total(self) -> int: return self.counts.values().sum()
     def keys(self) -> list[K]: return self.counts.keys()
@@ -444,6 +461,10 @@ class DefaultDict[K, V]:
         out = self.copy()
         out.update(o)
         return out
+    def __ror__(self, o) -> DefaultDict[K, V]:
+        out: DefaultDict[K, V] = DefaultDict(self.default_factory, o)
+        out.update(self)
+        return out
     def __ior__(self, o) -> DefaultDict[K, V]:
         self.update(o)
         return self
@@ -500,16 +521,12 @@ class OrderedDict[K, V]:
         self.items_.update(rest)
     # Removes and returns the last entry, or the first one.
     def popitem(self, last: bool = true) -> (K, V):
-        var found: K? = none
-        for k in self.items_:
-            found = k
-            if not last:
-                break
-        if found is none:
-            raise KeyError("the dictionary is empty")
-        v = self.items_[found]
-        self.items_.remove(found)
-        return (found, v)
+        if last and len(self.items_) > 0:
+            return self.items_.popitem()
+        for k, v in self.items_.items():
+            self.items_.remove(k)
+            return (k, v)
+        raise KeyError("'dictionary is empty'")
 
     def __getitem__(self, k: K) -> V: return self.items_[k]
     def __setitem__(self, k: K, v: V):
@@ -530,6 +547,11 @@ class OrderedDict[K, V]:
         out = self.copy()
         out.update(o)
         return out
+    def __ror__(self, o) -> OrderedDict[K, V]:
+        out: OrderedDict[K, V] = OrderedDict()
+        out.update(o)
+        out.update(self)
+        return out
     def __ior__(self, o) -> OrderedDict[K, V]:
         self.update(o)
         return self
@@ -546,7 +568,7 @@ class OrderedDict[K, V]:
     def keys(self) -> list[K]: return self.items_.keys()
     def values(self) -> list[V]: return self.items_.values()
     def items(self) -> list[(K, V)]: return self.items_.items()
-    def __repr__(self) -> str: return "OrderedDict(" + repr(self.items_) + ")"
+    def __repr__(self) -> str: return "OrderedDict(" + repr(self.items_) + ")" if len(self.items_) > 0 else "OrderedDict()"
 
 # Several dicts that are read as one: the first that has a key counts. Changes go to the first dict.
 class ChainMap[K, V]:

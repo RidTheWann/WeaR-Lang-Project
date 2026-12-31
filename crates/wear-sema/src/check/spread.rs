@@ -374,6 +374,7 @@ impl<'a> Checker<'a> {
                 None => {
                     let hint = common.map(|c| self.t.dict(c.0, c.1));
                     let d = self.value(v, hint);
+                    let d = if matches!(self.kind(d.ty), TyK::Nom(..)) { self.as_dict(d, false) } else { d };
                     match self.kind(d.ty) {
                         TyK::Dict(a, b) => {
                             let part = |t: Ty| TExpr { ty: t, ..TExpr::error(v.span) };

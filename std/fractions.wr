@@ -4,9 +4,9 @@
 
 import math
 
-_LIMIT = 9007199254740991 if __is_js_host() else 9223372036854775807
+_LIMIT = 9007199254740991 if __is_js() else 9223372036854775807
 # Products of two numbers up to here, and the sum of two of them, always fit.
-_SMALL = 33554432 if __is_js_host() else 1073741824
+_SMALL = 33554432 if __is_js() else 1073741824
 
 struct Fraction:
     numerator: int
@@ -168,7 +168,7 @@ def _operand(x: Fraction) -> Fraction: return x
 # ---- whole numbers that do not overflow
 
 def _too_large() -> OverflowError:
-    return OverflowError("a fraction needs numbers of at most " + ("2**53 - 1 here" if __is_js_host() else "64 bits"))
+    return OverflowError("a fraction needs numbers of at most " + ("2**53 - 1 here" if __is_js() else "64 bits"))
 
 def _checked(n: int) -> int:
     if n < -_LIMIT:
@@ -333,7 +333,7 @@ def _compare(a: Fraction, b: Fraction) -> int:
 def _compare_float(a: Fraction, x: float) -> float:
     if x != x:
         return x
-    if x > (9007199254740991.0 if __is_js_host() else 9223372036854774784.0):
+    if x > (9007199254740991.0 if __is_js() else 9223372036854774784.0):
         return -1.0
     if x <= 0.0:
         if a.numerator < 0:
@@ -372,7 +372,7 @@ def _parts_of_float(x: float) -> (int, int):
     while k < 0 and n % 2.0 == 0.0:
         n /= 2.0
         k += 1
-    if abs(k) > 62 or abs(n) > 9007199254740991.0 and __is_js_host():
+    if abs(k) > 62 or abs(n) > 9007199254740991.0 and __is_js():
         raise _no_fraction(x)
     var power = 1
     for _ in range(abs(k)):

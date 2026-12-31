@@ -110,7 +110,7 @@ def __int_base(text: str, base: int) -> int:
     var ok = i < n
     var gap = true
     # Counted downwards, because the smallest integer has no positive counterpart.
-    limit = 9223372036854775807 if not __is_js_host() else 9007199254740990
+    limit = 9223372036854775807 if not __is_js() else 9007199254740990
     var value = 0
     while i < n and ok:
         c = __str_ord(s[i])
@@ -401,7 +401,12 @@ def __mul_mod(a: int, b: int, m: int) -> int:
     return result
 
 def divmod(a, b):
-    return (a div b, a % b)
+    if __has_method(a, "__divmod__"):
+        return a.__divmod__(b)
+    elif __has_method(b, "__rdivmod__"):
+        return b.__rdivmod__(a)
+    else:
+        return (a div b, a % b)
 
 def floor(x) -> int:
     return x.floor()
@@ -546,6 +551,15 @@ def set(xs):
         return __set_copy(xs)
     else:
         return {x for x in xs}
+
+# Where the last entry is, or -1. The place len - 1 is never behind it.
+def __dict_last(d) -> int:
+    var last = -1
+    var at = __dict_next(d, max(__dict_len(d) - 1, 0))
+    while at >= 0:
+        last = at
+        at = __dict_next(d, at + 1)
+    return last
 
 def dict(pairs):
     if pairs is dict:
@@ -1386,6 +1400,7 @@ struct __Spec:
     align: str = ""
     sign: str = "-"
     alt: bool = false
+    zero: bool = false
     width: int = 0
     group: str = ""
     precision: int = -1
@@ -1445,6 +1460,10 @@ def __parse_spec(spec: str) -> __Spec:
     if i < n and (spec[i] == "+" or spec[i] == "-" or spec[i] == " "):
         s.sign = spec[i]
         i += 1
+    # No minus sign in front of a zero.
+    if i < n and spec[i] == "z":
+        s.zero = true
+        i += 1
     if i < n and spec[i] == "#":
         s.alt = true
         i += 1
@@ -1492,8 +1511,8 @@ def __format_text(text: str, s: __Spec) -> str:
         raise __bad_kind(s.kind, "str")
     if s.align == "=":
         raise ValueError("'=' alignment is only for numbers")
-    if s.sign != "-" or s.alt or s.group != "":
-        raise ValueError("sign, '#' and ',' are only for numbers in a format specifier")
+    if s.sign != "-" or s.alt or s.zero or s.group != "":
+        raise ValueError("sign, 'z', '#' and ',' are only for numbers in a format specifier")
     var body = text
     if s.precision >= 0 and s.precision < __str_len(text):
         body = __str_slice(text, 0, s.precision)
@@ -1509,7 +1528,9 @@ def __format_text(text: str, s: __Spec) -> str:
 # sign, prefix ("0x"), integer digits and the rest (fraction, exponent, "%") of a number.
 def __format_number(negative: bool, prefix: str, digits: str, rest: str, s: __Spec) -> str:
     var sign = ""
-    if negative:
+    if s.zero and s.kind != "" and s.kind in "bcdoxX":
+        raise ValueError("Negative zero coercion (z) not allowed in integer format code")
+    if negative and not (s.zero and __all_zero(digits) and __all_zero(rest)):
         sign = "-"
     elif s.sign != "-":
         sign = s.sign
@@ -1529,6 +1550,15 @@ def __format_number(negative: bool, prefix: str, digits: str, rest: str, s: __Sp
         return sign + prefix + body + rest + __str_repeat(s.fill, pad)
     left = pad div 2 if s.align == "^" else pad
     return __str_repeat(s.fill, left) + sign + prefix + body + rest + __str_repeat(s.fill, pad - left)
+
+# Whether there are only zeros in front of an exponent.
+def __all_zero(text: str) -> bool:
+    for c in text:
+        if c == "e" or c == "E" or c == "%":
+            break
+        if c != "0" and c != ".":
+            return false
+    return true
 
 def __group_digits(digits: str, sep: str, size: int, min_width: int) -> str:
     var text = digits
@@ -2566,14 +2596,12 @@ extend dict[K, V]:
         return default
     # The entry that was added last.
     def popitem(self) -> (K, V):
-        var last: K? = none
-        for k in self:
-            last = k
-        if last is none:
-            raise KeyError("the dict is empty")
-        v = self[last]
-        __dict_remove(self, last)
-        return (last, v)
+        at = __dict_last(self)
+        if at < 0:
+            raise KeyError("'popitem(): dictionary is empty'")
+        found = (__dict_key_at(self, at), __dict_value_at(self, at))
+        __dict_remove(self, found[0])
+        return found
 
     def update(self, o: dict[K, V]):
         for k, v in o.items():

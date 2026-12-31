@@ -90,7 +90,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => en.builtin == Some(Bi::IsInstance) && args.len() == 2,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__has_method"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method"),
                 _ => false,
             };
             if is_test {
@@ -896,7 +896,11 @@ impl<'a> Checker<'a> {
             };
             let x = match types[p] {
                 Some(t) => {
-                    let x = if collects { self.collected(x, t) } else { x };
+                    let x = match self.t.get(t) {
+                        TyK::Dict(..) if module == crate::modules::PRELUDE => self.as_dict(x, name == "update"),
+                        _ if collects => self.collected(x, t),
+                        _ => x,
+                    };
                     self.coerce(x, t, &why)
                 }
                 None => {

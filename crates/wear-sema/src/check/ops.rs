@@ -655,6 +655,17 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        // `{"x": 1} == OrderedDict(x=1)`: the object on the right side knows how.
+        if let (true, TyK::Dict(..), TyK::Nom(..)) = (equality, &ka, &kb) {
+            let any = |c: &Self, f| c.d.func(f).params()[0].ty.is_none();
+            if self.find_method(b.ty, "__eq__", Some(1)).is_some_and(|(f, _)| any(self, f)) {
+                let mut out = vec![];
+                let a = self.hold(a, &mut out);
+                let r = self.method_call_typed(b, "__eq__", vec![a], span);
+                let r = self.coerce(r, BOOL, &Why::Value);
+                return block(out, if op == CmpOp::Ne { TExpr { span, ..not(r) } } else { r });
+            }
+        }
         let mark = self.t.mark();
         let Some(common) = self.join_types(a.ty, b.ty) else {
             self.t.rollback(mark);

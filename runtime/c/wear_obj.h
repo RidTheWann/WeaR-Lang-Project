@@ -524,7 +524,7 @@ WR_INLINE wr_len wr_clamp(int64_t i, wr_len len) {
 
 /* Entries live in one array in insertion order; a removed entry has hash 0. The index is an open
  * addressing table (linear probing, no tombstones) of {hash, entry number + 1}. Up to WR_TABLE_SMALL
- * entries there is no index, a scan over the hashes is faster. */
+ * entries there is no index, a scan over the hashes is faster. Before `head` all entries are removed ones. */
 typedef struct { uint32_t hash; uint32_t pos; } wr_slot;
 static uint64_t wr_table_changes; /* counts only tables whose keys run code of the program */
 #define WR_TABLE_SMALL 8
@@ -580,7 +580,7 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
 }
 
 #define WR_TABLE_STRUCT(D, E) \
-    struct D { uint32_t rc; uint32_t shift; wr_len len; wr_len used; wr_len cap; wr_len last; E *ent; wr_slot *idx; };
+    struct D { uint32_t rc; uint32_t shift; wr_len len; wr_len used; wr_len cap; wr_len last; wr_len head; E *ent; wr_slot *idx; };
 
 /* D: struct name, E: entry struct {uint32_t hash; K key; ...}, HASH(k), EQ(a, b), RETK(k): retain a key
  * and return it, RCE: 1 when entries hold references, RETE/RELE(E *): retain/release a whole entry.
@@ -591,7 +591,7 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
         D *d = (D *)wr_alloc(sizeof(D)); \
         d->rc = 1; \
         d->shift = 32; \
-        d->len = d->used = d->cap = d->last = 0; \
+        d->len = d->used = d->cap = d->last = d->head = 0; \
         d->ent = NULL; \
         d->idx = NULL; \
         return d; \
@@ -622,6 +622,7 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
             wr_free(d->ent, (size_t)d->cap * sizeof(E)); \
             d->ent = ent; \
             d->used = n; \
+            d->head = 0; \
         } \
         d->cap = cap; \
         d->shift = shift; \
@@ -699,6 +700,8 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
         d->len--; \
         if (d->idx) wr_index_remove(d->idx, d->shift, h, i); \
         while (d->used > 0 && d->ent[d->used - 1].hash == 0) d->used--; \
+        if (d->len == 0) d->head = 0; \
+        else while (d->ent[d->head].hash == 0) d->head++; \
         RELE(&e); \
         return true; \
     } \
@@ -710,7 +713,7 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
         uint32_t shift = d->shift; \
         d->ent = NULL; \
         d->idx = NULL; \
-        d->len = d->used = d->cap = d->last = 0; \
+        d->len = d->used = d->cap = d->last = d->head = 0; \
         d->shift = 32; \
         D##_free_storage(ent, used, cap, idx, shift); \
     } \
@@ -731,7 +734,10 @@ static void wr_index_remove(wr_slot *idx, uint32_t shift, uint32_t hash, wr_len 
         return r; \
     } \
     WR_INLINE int64_t D##_next(const D *d, int64_t pos) { \
-        for (; pos < d->used; pos++) if (d->ent[pos].hash) return pos; \
+        for (; pos < d->used; pos++) { \
+            if (d->ent[pos].hash) return pos; \
+            if (pos < d->head) pos = d->head - 1; \
+        } \
         return -1; \
     } \
     WR_INLINE E *D##_entry(const D *d, int64_t pos, wr_loc loc) { \
