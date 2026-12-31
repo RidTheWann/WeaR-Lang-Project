@@ -1007,9 +1007,8 @@ impl<'a> Checker<'a> {
             return x;
         }
         let x = self.none_is_optional(x);
-        let ty = x.ty;
-        self.t.unify(t, ty);
-        x
+        // In a loop over `(1, "a")` the element is checked once for every type (`mixed.rs`).
+        self.coerce(x, t, &Why::Mixed)
     }
 
     /// `map(print, xs)`: for the library a call without a result gives none.
