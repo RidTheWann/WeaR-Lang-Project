@@ -368,7 +368,9 @@ fn f_strings() {
     same! {
         "f'a{x}b{y:>10}'" => "(f \"a\" x \"b\" y:>10)",
         "f'{{{x}}}'" => "(f \"{\" x \"}\")",
-        "f'{x=}{ y + 1 = :.2f}'" => "(f \"x=\" x \" y + 1 = \" (Add y 1):.2f)",
+        // `{x=}` shows a text with its quotes, `{x=!s}` and `{x=:>5}` do not.
+        "f'{x=}{ y + 1 = :.2f}'" => "(f \"x=\" (call repr x) \" y + 1 = \" (Add y 1):.2f)",
+        "f'{x=!s}{x=:>5}'" => "(f \"x=\" (call str x) \"x=\" x:>5)",
         "f\"{d[\"a\"]} {'b'} {f'{1}'}\"" => "(f (index d \"a\") \" \" \"b\" \" \" (f 1))",
         "f'{ {1: 2}[1] }'" => "(f (index (dict 1:2) 1))",
         "f'{(lambda x: x)(1):x}'" => "(f (call (lambda (x) x) 1):x)",
