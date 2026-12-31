@@ -576,6 +576,9 @@ impl<'a> Checker<'a> {
     /// Forgets what the body of a loop may change: at its start nothing of that is known in the
     /// second round.
     pub fn enter_loop(&mut self, w: &Writes) {
+        for n in &w.dels {
+            self.forget_value(n);
+        }
         if self.cxr().flow.narrow.is_empty() && self.cxr().flow.doubts.is_empty() {
             return;
         }
