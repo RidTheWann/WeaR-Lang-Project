@@ -1,0 +1,35 @@
+from functools import wraps
+
+def debug(f):
+    @wraps(f)
+    def wrapper(*args):
+        print("call")
+        return f(*args)
+    return wrapper
+    # The line and its function are indented one level too far.
+    @debug  # error: `debug` decorates a function in its own body
+    def add(a: int, b: int) -> int:
+        return a + b
+
+def one(f):
+    @two  # error: `two` decorates a function in a decorator that `two` uses itself
+    def g(): f()
+    return g
+
+def two(f):
+    @one  # error: `one` decorates a function in a decorator that `one` uses itself
+    def g(): f()
+    return g
+
+def local(ys):
+    class A:
+        @local  # error: `local` decorates a function in its own body
+        def m(self): return ys
+    return A
+
+@local
+def f() -> int: return 1
+
+@debug
+def twice(n: int) -> int: return 2 * n
+print(twice(3))
