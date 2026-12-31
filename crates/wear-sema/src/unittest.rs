@@ -311,6 +311,7 @@ impl Pass<'_> {
                         is_struct: false,
                         base: None,
                         more: vec![],
+                        unsaid: vec![],
                         options: vec![],
                         fields: vec![],
                         consts: vec![],

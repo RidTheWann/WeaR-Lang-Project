@@ -1,0 +1,9 @@
+[ ] 3. ship (p3) #dev #ops
+[ ] 1. write tests (p2) #dev
+[x] 2. buy milk (p1)
+[1, 3]
+['buy milk']
+true true
+2
+{'dev': 2, 'ops': 1}
+['buy milk', 'ship']

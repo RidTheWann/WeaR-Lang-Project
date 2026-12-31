@@ -3,8 +3,9 @@
 
 use super::exprs::*;
 use super::infer::Why;
+use super::iter::{IterSrc, Src};
 use super::*;
-use wear_ir::{BinOp as Op2, IntKind};
+use wear_ir::{BinOp as Op2, Builtin, IntKind};
 use wear_syntax::ast::BinOp;
 
 /// Longer ones are built as a list first.
@@ -71,6 +72,18 @@ impl<'a> Checker<'a> {
         let items = items.into_iter().map(|i| self.coerce(i, elem, &Why::Element)).collect();
         let ty = self.t.list(elem);
         block(out, TExpr::new(TK::ListLit(items), ty, span))
+    }
+
+    /// The parts of a `tuple[T, ...]` as a list of another type.
+    pub(super) fn long_items(&mut self, x: TExpr, elem: Ty) -> TExpr {
+        let span = x.span;
+        let ty = self.t.list(elem);
+        let (s, out) = self.temp("items", TExpr::new(TK::ListLit(vec![]), ty, span));
+        let Some(IterSrc { setup, src: Src::Walk { cond, elem: part, step, .. }, .. }) = self.iter_value(x) else { return TExpr::error(span) };
+        let part = self.coerce(part, elem, &Why::Element);
+        let push = TStmt { kind: TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), part], UNIT, span)), span };
+        let walk = TStmt { kind: TS::Loop { cond, body: vec![push], step }, span };
+        block([s].into_iter().chain(setup).chain([walk]).collect(), out)
     }
 
     /// The parts of a tuple as separate values, after statements that compute them.

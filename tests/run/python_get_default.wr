@@ -1,0 +1,24 @@
+d = {"a": 1, "b": 2}
+print(d.get("a", "none"), d.get("z", "none"), d.get("a", 0.5), d.get("z", 0.5))
+v = d.get("a", "none")
+w = d.get("z", "none")
+print(v, w, type(v).__name__, type(w).__name__)
+dist = {"x": 0}
+best = float("inf")
+for n in ["x", "y"]:
+    if 3 < dist.get(n, float("inf")):
+        dist[n] = 3
+print(dist, f"{dist.get('q', best)} {dist.get('y', best)}")
+print(sorted(dist))
+names = {1: "one"}
+print(names.get(1, 1), names.get(2, 2))
+for i in range(1, 16):
+    print({3: "Fizz", 5: "Buzz"}.get(i, i), end=" ")
+print()
+def fizz(i):
+    return {3: "Fizz", 5: "Buzz", 15: "FizzBuzz"}.get(i, i)
+print([fizz(i) for i in (1, 3, 5, 15)])
+row = {"id": "x", "n": 1.5 if v == 1 else 2, "m": 3 if v == 1 else 4.5, "k": 0 or 7}
+print(row)
+print([ "a", 1 if v == 1 else 2.5, None if v else 3])
+print(d)

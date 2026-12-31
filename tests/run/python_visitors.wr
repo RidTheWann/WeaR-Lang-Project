@@ -1,0 +1,53 @@
+class Shell:
+    def __init__(self): self.out = []
+    def run(self, line):
+        name, *args = line.split()
+        fn = getattr(self, "do_" + name, None)
+        if fn is None:
+            return self.unknown(name)
+        return fn(*args)
+    def simple(self, name):
+        return getattr(self, "say_" + name)("x")
+    def knows(self, name):
+        return hasattr(self, "do_" + name)
+    def unknown(self, name): return f"? {name}"
+    def do_help(self): return "help"
+class Files(Shell):
+    def do_ls(self): return "a b"
+    def do_cat(self, f): return f"<{f}>"
+    def say_hi(self, who): return "hi " + who
+class Math(Shell):
+    def do_add(self, a, b): return str(int(a) + int(b))
+    def do_ls(self): return "math has no files"
+    def say_yo(self, who): return "yo " + who
+class BigMath(Math):
+    def do_add(self, a, b): return "big " + super().do_add(a, b)
+for s in [Shell(), Files(), Math(), BigMath()]:
+    print(type(s).__name__, [s.run(l) for l in ["help", "ls", "cat x", "add 1 2"]], s.knows("add"), s.knows("help"))
+    for n in ["hi", "yo"]:
+        try:
+            print(s.simple(n))
+        except AttributeError as e:
+            print(e)
+class A: pass
+class B: pass
+class C: pass
+class V:
+    def visit(self, n):
+        return getattr(self, "visit_" + type(n).__name__, self.other)(n)
+    def has(self, n):
+        return hasattr(self, "visit_" + type(n).__name__)
+    def maybe(self, n):
+        m = getattr(self, f"visit_{type(n).__name__}", None)
+        return m(n) if m else "-"
+    def other(self, n): return "other"
+    def visit_A(self, n): return "A"
+class V1(V):
+    def visit_B(self, n): return "V1.B"
+class V2(V):
+    def visit_C(self, n): return "V2.C"
+    def visit_A(self, n): return "V2.A"
+class V3(V):
+    def visit_C(self, n): return "V3.C"
+for v in [V(), V1(), V2(), V3()]:
+    print([v.visit(n) for n in [A(), B(), C()]], [v.has(n) for n in [A(), B(), C()]], [v.maybe(n) for n in [A(), B(), C()]])

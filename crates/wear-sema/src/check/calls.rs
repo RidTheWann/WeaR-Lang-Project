@@ -1156,6 +1156,7 @@ impl<'a> Checker<'a> {
         } else if let Some(p) = params.last().filter(|p| p.rest) {
             let typed = p.ty.as_ref().filter(|t| matches!(&t.kind, TypeExprKind::Name { args, .. } if !args.is_empty()));
             let ty = typed.map(|t| self.lower_type_in(t, module, &full));
+            let ty = ty.or_else(|| self.json_type().filter(|_| self.any_kind.contains(&p.name.span)).map(|t| self.t.dict(STR, t)));
             if ty.is_some() || !self.hand_on(def, &mut args, span) {
                 self.pack_options(params, ty, &mut args, span);
             }
@@ -1191,6 +1192,9 @@ impl<'a> Checker<'a> {
         let mut failed = false;
         for (i, a) in args.iter().enumerate() {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
+            if types[p].is_none() && self.any_kind.contains(&params[p].name.span) {
+                types[p] = self.any_values_of(&a.value);
+            }
             let x = match a.value {
                 Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) if types[p].is_none() && self.takes_all(f, owner) => {
                     self.list_comp(elt, clauses, None, *span)
@@ -1238,8 +1242,13 @@ impl<'a> Checker<'a> {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
                     } else {
-                        types[p] = Some(self.settle(x.ty));
-                        x
+                        let t = self.settle(x.ty);
+                        let any = if self.any_kind.contains(&params[p].name.span) { self.any_values(t) } else { None };
+                        if !is_std {
+                            self.note_kind(params[p].name.span, t);
+                        }
+                        types[p] = Some(any.unwrap_or(t));
+                        if let Some(t) = any { self.coerce(x, t, &why) } else { x }
                     }
                 }
             };
@@ -1432,6 +1441,11 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             }
             TyK::Func(ps, r) => (ps.to_vec(), r),
+            // `f(*args)` does not tell how many parameters `f` has.
+            TyK::Var(_) if Self::arg_count(&args).is_none() && self.put_off(ty, f.span) => {
+                self.check_only(&args);
+                return TExpr::error(span);
+            }
             TyK::Var(_) => {
                 let ps: Vec<Ty> = args.iter().map(|_| self.t.fresh()).collect();
                 let r = self.t.fresh();
@@ -1604,6 +1618,10 @@ impl<'a> Checker<'a> {
             Err(args) => args,
         };
         let (name, args) = self.none_default(ty, name, args);
+        let args = match self.other_default(&o, ty, name, args, want, span) {
+            Ok(x) => return x,
+            Err(args) => args,
+        };
         let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
@@ -1753,6 +1771,50 @@ impl<'a> Checker<'a> {
         // `pop` raises an error without a default.
         let quiet = name == "pop" && self.find_method(ty, "__pop_quiet", Some(1)).is_some();
         (if quiet { "__pop_quiet" } else { name }, args)
+    }
+
+    /// `dist.get(node, float("inf"))`, `ages.get(name, "unknown")`: the default has another type than the values of
+    /// the dict, which keep theirs.
+    fn other_default(&mut self, o: &TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Result<TExpr, Vec<CallArg<'a>>> {
+        let TyK::Dict(_, v) = self.t.get(ty) else { return Err(args) };
+        let [CallArg { name: None, value: Av::E(key) }, CallArg { name: None, value: Av::E(e) }] = args[..] else { return Err(args) };
+        let is_float = |e: &Expr| matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "float"));
+        let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. });
+        let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
+        if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) {
+            return Err(args);
+        }
+        let as_text = self.cxr().as_text == Some(span);
+        let before = self.moment();
+        let x = self.value(e, None);
+        let is_number = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_));
+        let is_real = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Float(_));
+        let fits = match (is_number(self, v), is_number(self, x.ty)) {
+            (true, true) => true,
+            (true, false) => false,
+            (false, true) => is_real(self, v),
+            _ => self.t.get(v) == self.t.get(x.ty) || is_real(self, v) && is_real(self, x.ty),
+        };
+        if fits || !scalar(self, x.ty) {
+            self.go_back(&before);
+            return Err(args);
+        }
+        let v = self.settle(v);
+        let common = match want.filter(|w| self.is_json(*w)) {
+            Some(w) => Some(w),
+            None if as_text => Some(STR),
+            None => self.join_types(v, x.ty).or_else(|| self.mixed(v, x.ty, span)),
+        };
+        let Some(common) = common else {
+            self.go_back(&before);
+            return Err(args);
+        };
+        let key = CallArg { name: None, value: Av::E(key) };
+        let got = self.method_call(o.clone(), "get", span, vec![key], None, span);
+        let (st, got) = self.temp("got", got);
+        let found = unwrap(got.clone(), v, false);
+        let [found, x] = [found, x].map(|x| if as_text { self.to_str(x) } else { self.coerce(x, common, &Why::Value) });
+        Ok(block(vec![st], TExpr::new(TK::Cond(is_none(got).boxed(), x.boxed(), found.boxed()), common, span)))
     }
 
     /// What `with` calls at the start and at the end of its block.
@@ -1991,6 +2053,9 @@ impl<'a> Checker<'a> {
         }
         if self.d.ty(d).kind == TypeKind::Enum && &*name.name == "values" && args.is_empty() {
             return self.enum_values(d, span);
+        }
+        if self.d.ty(d).kind == TypeKind::Class && &*name.name == "mro" && args.is_empty() {
+            return self.class_line(d, false, span);
         }
         self.check_only(&args);
         // Constants that hold a function, and the error message for unknown names.

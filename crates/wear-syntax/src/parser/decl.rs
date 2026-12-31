@@ -7,6 +7,7 @@ struct Header {
     generics: Vec<Ident>,
     base: Option<TypeExpr>,
     more: Vec<TypeExpr>,
+    unsaid: Vec<(usize, Rc<str>)>,
     options: Vec<Arg>,
     is_protocol: bool,
     /// Fields that the header itself names.
@@ -477,7 +478,7 @@ impl Parser<'_> {
             }
             p.field(&mut fields, &mut consts)
         })?;
-        let Header { name, generics, base, more, options, is_protocol, fields: parts } = header?;
+        let Header { name, generics, base, more, unsaid, options, is_protocol, fields: parts } = header?;
         fields.splice(0..0, parts);
         if is_protocol {
             // `def draw(self) -> str: ...` says what other classes must have.
@@ -499,7 +500,7 @@ impl Parser<'_> {
             self.error(n.span, format!("the field `{}` is defined twice", n.name), format!("field `{}` didefinisikan dua kali", n.name));
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
-        Ok(ClassDef { name, generics, is_struct, base, more, options, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
+        Ok(ClassDef { name, generics, is_struct, base, more, unsaid, options, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
     /// `namedtuple("Point", "x y")` or `namedtuple("Point", ["x", "y"], defaults=[0])`. The types of the
@@ -567,6 +568,7 @@ impl Parser<'_> {
             is_struct: false,
             base: Some(base),
             more: vec![],
+            unsaid: vec![],
             options: vec![],
             protocol: false,
             fields,
@@ -582,7 +584,7 @@ impl Parser<'_> {
         let name = self.decl_name(what.0, what.1)?;
         let mut generics = self.generics()?;
         let mut base: Option<TypeExpr> = None;
-        let (mut fields, mut options, mut more) = (vec![], vec![], vec![]);
+        let (mut fields, mut options, mut more, mut unsaid) = (vec![], vec![], vec![], vec![]);
         let mut is_protocol = false;
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
@@ -648,6 +650,9 @@ impl Parser<'_> {
                         _ => false,
                     };
                     if skip {
+                        if last != "object" {
+                            unsaid.push((base.iter().len() + more.len(), last.into()));
+                        }
                         if !self.more(b.0) {
                             break;
                         }
@@ -689,7 +694,7 @@ impl Parser<'_> {
             self.help(format!("write `class {}({parent})`", name.name), format!("tulis `kelas {}({parent})`", name.name));
             return Err(Reported);
         }
-        Ok(Header { name, generics, base, more, options, is_protocol, fields })
+        Ok(Header { name, generics, base, more, unsaid, options, is_protocol, fields })
     }
 
     /// `x: int = 0`, `x = 0` or `const X = 0` in a class body.

@@ -1,0 +1,28 @@
+handlers = {}
+def on(name, fn):
+    handlers.setdefault(name, []).append(fn)
+def emit(name, payload):
+    for h in handlers.get(name, []):
+        h(payload)
+def login(d): print("hello", d["user"])
+def buy(d): print(d["user"], d["price"] * d["n"])
+on("login", login)
+on("buy", buy)
+emit("login", {"user": "ana"})
+emit("buy", {"user": "bo", "price": 2.5, "n": 4})
+p = {"user": "cy"}
+p["last"] = "z"
+emit("login", p)
+q = {"user": "di", "price": 3, "n": 2}
+emit("buy", q)
+hooks = []
+def hook(f):
+    hooks.append(f)
+    return f
+def fire(items):
+    return [h(items) for h in hooks]
+@hook
+def count(xs): return len(xs)
+@hook
+def show(xs): return len(str(xs))
+print(fire([1, 2]), fire([1, "a", None]), fire([]))

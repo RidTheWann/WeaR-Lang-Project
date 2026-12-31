@@ -424,6 +424,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.note_apart(from, to);
+        self.same_kinds(from, to);
         if matches!(why, Why::Element) && self.t.get(to) == TyK::Str && self.is_data(from) {
             self.want_cells();
         }
@@ -902,7 +903,16 @@ impl<'a> Checker<'a> {
                 let ty = self.t.list(long.unwrap_or(to));
                 TExpr::new(TK::Block(vec![st], TExpr::new(TK::ListLit(items), ty, span).boxed()), ty, span)
             }
-            _ => e,
+            _ => match (long, self.long_tuple(e.ty)) {
+                (Some(to), Some(from)) if self.t.zonk(from) != self.t.zonk(to) && !self.t.has_vars(to) && !self.t.has_vars(from) => {
+                    let fits = self.is_json(to) && self.is_data(from) || self.join_types(from, to).is_some_and(|t| self.t.zonk(t) == self.t.zonk(to));
+                    if !fits {
+                        return Err(e);
+                    }
+                    self.long_items(e, to)
+                }
+                _ => e,
+            },
         };
         // The error names the type that is wanted here, not the parameter of `__from__`.
         let e = match self.hook_param(f, owner) {
@@ -1140,6 +1150,9 @@ impl<'a> Checker<'a> {
             let Some(elem) = self.long_tuple(x) else { continue };
             let fits = match self.t.get(y) {
                 TyK::Tuple(ts) => ts.is_empty() || self.all_fit(&ts, elem),
+                // The columns of a table: `("Name", "Apple")` and `("Qty", 3)`.
+                TyK::Nom(..) if self.is_json(elem) => self.long_tuple(y).is_some_and(|t| self.is_data(t)),
+                TyK::Nom(..) if self.long_tuple(y).is_some_and(|t| self.is_json(t) && self.is_data(elem)) => continue,
                 _ => false,
             };
             return fits.then_some(x);
