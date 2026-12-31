@@ -325,10 +325,44 @@ Yang berbeda:
 | Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
+| `eval`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
 | Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
-## 12. Berkas dan JSON
+## 12. Menunggu beberapa hal sekaligus
+
+`asinkron fungsi` (`async def`), `tunggu` (`await`), dan modul `asyncio` bekerja seperti di Python: di program native, di Node,
+dan di halaman web. Selagi satu tugas menunggu, tugas lain tetap jalan:
+
+```wear
+impor asyncio
+
+asinkron fungsi masak(menu, menit):
+    tunggu asyncio.sleep(menit / 200)
+    cetak menu, "matang"
+    kembalikan menit
+
+asinkron fungsi utama():
+    lama = tunggu asyncio.gather(masak("sup", 30), masak("nasi", 10), masak("teh", 1))
+    cetak "selesai dalam", max(lama), "menit, bukan", jumlah(lama)
+    coba:
+        tunggu asyncio.wait_for(masak("rendang", 1000), timeout=0.01)
+    tangkap TimeoutError:
+        cetak "rendangnya terlalu lama"
+
+asyncio.run(utama())
+```
+```hasil
+teh matang
+nasi matang
+sup matang
+selesai dalam 30 menit, bukan 41
+rendangnya terlalu lama
+```
+
+Ada juga `asinkron dengan`, `asinkron untuk`, antrean (`asyncio.Queue`), kunci (`Lock`, `Semaphore`), dan `TaskGroup`. Kalau `tunggu` di
+depan `masak(...)` terlupa, compiler memberi tahu. `tunggu asyncio.fetch(url)` meminta data dari server web tanpa membuat halaman macet.
+
+## 13. Berkas dan JSON
 
 Kamus yang isinya bermacam-macam tipe menjadi data JSON, dan hasil `json.load` bisa dipakai seperti kamus, daftar, dan angka biasa.
 `**nama` di akhir parameter menampung argumen bernama yang tidak dikenal fungsi itu.
@@ -362,7 +396,7 @@ Budi 20,500 true
 tidak ada: 'alamat'
 ```
 
-## 13. Ke mana saja
+## 14. Ke mana saja
 
 | Perintah | Hasil |
 |---|---|

@@ -117,7 +117,7 @@ fn select(entries: &str, name: &str) -> Option<String> {
 /// The name in the header of a declaration.
 fn declared(header: &str) -> Option<&str> {
     let words = header.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
-    words.skip_while(|w| matches!(*w, "extern" | "js" | "c" | "def" | "class" | "struct" | "enum" | "const" | "alias" | "extend" | "static")).next()
+    words.skip_while(|w| matches!(*w, "extern" | "js" | "c" | "async" | "def" | "class" | "struct" | "enum" | "const" | "alias" | "extend" | "static")).next()
 }
 
 /// Methods from the `extend` blocks and classes of the prelude.
@@ -195,7 +195,7 @@ pub fn about<'a>(lines: &[&'a str], i: usize) -> Vec<&'a str> {
 
 /// A declaration without its body.
 fn header(line: &str) -> Option<&str> {
-    let word = line.split([' ', '(']).next()?;
+    let word = line.strip_prefix("async ").unwrap_or(line).split([' ', '(']).next()?;
     match word {
         "def" | "class" | "struct" | "enum" | "extend" => {
             let mut depth = 0;
@@ -268,6 +268,7 @@ mod tests {
             ("os.join", "def join("),
             ("math.pi", "const pi = 3.14"),
             ("str.upper", "def upper(self) -> str\n"),
+            ("asyncio.wait_for", "async def wait_for(aw, timeout: float?)\n"),
             ("pathlib.Path", "class Path"),
         ] {
             assert!(member(name).unwrap_or_default().starts_with(first), "{name}: {:?}", member(name));

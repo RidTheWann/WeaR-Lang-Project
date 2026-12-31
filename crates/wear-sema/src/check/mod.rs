@@ -806,12 +806,12 @@ impl<'a> Checker<'a> {
 
     pub fn new_inst(&mut self, mut inst: Inst<'a>) -> InstId {
         let id = InstId(self.insts.len() as u32);
-        let (name, def) = match &inst.kind {
-            InstKind::Fn(f) => (inst.name.clone(), self.d.func(*f).def.name.span),
-            InstKind::Ctor { .. } => (format!("new {}({})", inst.name, self.t.show_all(&inst.params)), Span::default()),
-            InstKind::Module(m) => (format!("module {}", m.0), Span::default()),
+        let whole = Span::default();
+        inst.trace = match &inst.kind {
+            InstKind::Fn(f) => self.trace_of_func(&inst.name, self.d.func(*f).def, inst.at),
+            InstKind::Ctor { .. } => self.trace_of(&format!("new {}({})", inst.name, self.t.show_all(&inst.params)), whole, inst.at),
+            InstKind::Module(m) => self.trace_of(&format!("module {}", m.0), whole, inst.at),
         };
-        inst.trace = self.trace_of(&name, def, inst.at);
         if let Some(k) = &inst.key {
             self.keys.insert(k.clone(), id);
         }

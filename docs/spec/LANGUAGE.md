@@ -70,10 +70,11 @@ Indonesian are always active, and may be mixed. A first line `#lang es` (or `# b
 | div | `div`, `//` | `div`, `//` |
 | with / nonlocal | `with` / `nonlocal` | `dengan` / `nonlocal` |
 | yield / yield from | `yield` / `yield from` | `hasilkan` / `hasilkan dari` |
+| async / await | `async` / `await` | `asinkron` / `tunggu` `nantikan` |
 
 Between two operands `bukan` means `is not`: `jika x bukan kosong:`. `else if` and `lainnya jika` equal `elif`. These are **soft** keywords, ordinary identifiers anywhere the
 keyword reading does not fit: `match case type extern export extend weak struct enum global nonlocal with dengan fn div del assert
-yield hasilkan pass const ubah tetap pilihan struktur tipe luar ekspor perluas lemah hapus pastikan lewati kembali dalam dari
+yield hasilkan async asinkron await tunggu nantikan pass const ubah tetap pilihan struktur tipe luar ekspor perluas lemah hapus pastikan lewati kembali dalam dari
 sebagai adalah jikalau lanjut` and `self`/`diri` outside methods. After `.` every word is a plain name.
 
 Library names may also have localized aliases (`cetak` = `print`, `panjang` = `len`, ...; section 9). Those are
@@ -94,6 +95,7 @@ ordinary functions, not keywords.
 | `(A, B)` | tuple, immutable value. `tuple[A, B]` is the same type, `()` the empty one |
 | `tuple[T, ...]` | tuple whose length is known when the program runs |
 | `iter[T]` | generator or other iterator over elements `T`, reference type (5.1) |
+| `coroutine[T]`, `async_iter[T]` | what calls of `async def` functions give, reference types (5.2) |
 | `T?` | optional: a `T` or `none`. `T??` is `T?` |
 | `fn(A, B) -> R` | function value; `fn(A)` returns nothing |
 | `class` | reference type, single inheritance, identity |
@@ -374,7 +376,41 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   `enumerate` and `zip` of a generator are generators; of other things they are lists.
 * A generator is compiled to a class whose fields are the variables that live across a `yield`. In a `for` that makes it itself
   it needs no memory allocation and costs about as much as the loop written by hand.
-* The functions of `itertools` (8.4) give generators, as in Python.
+* The functions of `itertools` (8.10) give generators, as in Python.
+
+### 5.2 Coroutines
+
+The call of an `async def` function only makes a `coroutine[T]`, where `T` is the type of its result. `await c` runs it and is
+the result; while `c` waits, other tasks run. `asyncio` (8.12) starts the first coroutine and lets several run side by side.
+
+```
+import asyncio
+
+async def price(name: str, delay: float):
+    await asyncio.sleep(delay)
+    return len(name) * 10
+
+async def main():
+    tea = await price("tea", 0.1)
+    print(tea, await asyncio.gather(price("rice", 0.2), price("soup", 0.1)))
+
+asyncio.run(main())
+```
+
+* `await` is an expression with the precedence it has in Python and may stand anywhere in the body of an `async def`: in arguments, conditions, f-strings,
+  list, set and dict comprehensions. The order of evaluation stays left to right. It takes coroutines, tasks, futures and objects whose `__await__` returns
+  that of one of these: `def __await__(self): return self.load().__await__()`. In other functions, lambdas and generator expressions it is an error.
+* `async for x in it` walks over an asynchronous generator or an object with `__aiter__` and `async def __anext__` (which ends with `raise StopAsyncIteration`), also in comprehensions.
+  `async with` calls `async def __aenter__` and `__aexit__`. `@asynccontextmanager`, `aclosing(x)`, `aiter(x)` and `anext(x)` exist.
+* An `async def` with `yield` is an asynchronous generator, `async_iter[T]`. When a loop leaves it early, `asyncio` closes it a little later, as in Python; `await g.aclose()` closes it at once.
+  Its `except GeneratorExit` sees that. It cannot be sent values (`asend`, `athrow`).
+* Errors go through `await` to the caller like through a call. A cancelled task finds `asyncio.CancelledError` at its `await`; its `finally` blocks run and may await something. `except Exception` lets it pass.
+* The result type is inferred as for other functions, or given: `async def f() -> int` gives an `int` to those who await it. `Coroutine[Any, Any, T]` and `Awaitable[T]` are `coroutine[T]`,
+  `AsyncIterator[T]`, `AsyncIterable[T]` and `AsyncGenerator[T, None]` are `async_iter[T]`; as the type of a parameter they also accept everything else that can be awaited or walked over.
+* A coroutine that is neither awaited nor given to anybody gets the warning `this coroutine never runs`, and so does an `async` function that is passed on as a callback without a result. A
+  coroutine used as if it was its result is an error whose help says `await`. Awaiting one twice raises `RuntimeError`.
+* Decorators (6.1) work on `async def` functions; `wrapper` is `async` or returns the coroutine. Methods, static methods, class methods, properties and functions inside other functions can be `async`.
+* Like a generator, a coroutine is compiled to a class that remembers where it stopped. Programs without `async` contain nothing of all this.
 
 `match`:
 
@@ -491,7 +527,7 @@ The names below need no import; importing them as in Python is fine.
 * `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
 * `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it at the top of a file (`g = partial(f, 1, end="!")`) keeps
   their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
-* `@contextmanager`: a function with one `yield` becomes something for `with`. The block runs where the function waits at its `yield`, and an error of the block is raised there.
+* `@contextmanager` (`@asynccontextmanager` for an `async def`): a function with one `yield` becomes something for `with` (`async with`). The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
   `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `args` is a tuple of all of them, with the defaults filled in;
@@ -503,6 +539,8 @@ The names below need no import; importing them as in Python is fine.
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
   object, `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. `raise A from b` is accepted; the cause is not kept.
+  `except* A as group` takes the errors that are an `A` out of an `ExceptionGroup` (or a single error, as a group of one); what no handler takes is raised again. An error raised in such a handler goes on alone, without the rest.
+  `ExceptionGroup(text, errors)` has `message`, `exceptions`, `split(test)` and `subgroup(test)`, where `test` is a function.
 * `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
   while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program. `KeyboardInterrupt` is caught in the same way.
 * The same holds in functions that the host calls (events, timers, the frames of a game, handlers of `extern js`): an uncaught error is printed with its position and ends the program with status 1,
@@ -513,7 +551,7 @@ The names below need no import; importing them as in Python is fine.
 * `input()` raises `EOFError` at the end of the input.
 * These exist so that programs can name them in `except` or raise them themselves; WeaR never raises them: `KeyboardInterrupt` (Ctrl-C ends the program at once, without `finally`),
   `ImportError ModuleNotFoundError(ImportError)` (a missing module is a compile error), `MemoryError`, `RecursionError(RuntimeError)`, `BufferError ReferenceError SystemError FloatingPointError
-  StopAsyncIteration UnboundLocalError IndentationError`, the subclasses `BlockingIOError ChildProcessError InterruptedError ProcessLookupError` of `OSError` and `ConnectionAbortedError
+  UnboundLocalError IndentationError`, the subclasses `BlockingIOError ChildProcessError InterruptedError ProcessLookupError` of `OSError` and `ConnectionAbortedError
   ConnectionRefusedError ConnectionResetError` of `ConnectionError`, and `Warning UserWarning DeprecationWarning RuntimeWarning FutureWarning`.
 * `e.args` is `(message,)`, or `()` without a message; other arguments are not kept. The message of a `KeyError` is the key: `str(e)` and `print(e)` show its `repr`, `'pen'`, as in Python.
   Only for keys that are no text is `e.args[0]` the text of the key and not the key.
@@ -575,7 +613,8 @@ implementation for is a compile error at the call.
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `io` | files in memory: `StringIO`, `BytesIO` |
-| `contextlib` | `closing nullcontext redirect_stdout`; `suppress` and `@contextmanager` are part of the language |
+| `contextlib` | `closing aclosing nullcontext redirect_stdout`; `suppress`, `@contextmanager` and `@asynccontextmanager` are part of the language |
+| `asyncio` | tasks that wait side by side in one thread: `run sleep gather create_task wait_for`, queues, locks, `fetch`, see 8.12 |
 | `collections` `heapq` `bisect` `itertools` `functools` | collections and iteration, see 8.10 |
 | `copy` | `copy(x)`: a new object with the same parts; `deepcopy(x)`: copies the parts too and keeps what is shared or cyclic. A class can define `__copy__(self)` and `__deepcopy__(self, memo)` |
 | `operator` | the operators as functions: `itemgetter(0)`, `attrgetter("name")`, `methodcaller("strip")`, `add mul lt eq not_ ...` |
@@ -739,7 +778,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 * `assertRaises` and `subTest` are used with `with` and the names of the errors, or as `assertRaises(ValueError, f, 1)`.
 * A comparison that can never be true, like `assertIsInstance("a", int)`, is a compile error, as elsewhere.
 * `assert` in the module raises `AssertionError`. Every other panic (an index out of range, `x!` of none) ends the whole run.
-* There are no `assertWarns`, `mock`, test discovery or async tests.
+* There are no `assertWarns`, `mock`, test discovery or async tests (`IsolatedAsyncioTestCase`); call `asyncio.run` in the test.
 
 ### 8.10 Collections and iteration
 
@@ -766,6 +805,30 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 * `decimal`: `Decimal("1.10")` with exact decimal digits, `getcontext().prec`, `localcontext(prec=50)`, `quantize`, all rounding modes, `sqrt exp ln log10`. Results are those of CPython, digit for digit.
   Ints mix with Decimals, floats only in comparisons. There are no `logical_and` ..., `rotate`, `shift` and no `flags` and `traps`: invalid operations, division by zero and overflow always raise, and rounding never does. `DivisionByZero` is a
   `ZeroDivisionError`, not a `DecimalException`. `int(d)` raises `OverflowError` beyond 64 bits. `as_tuple().exponent` of NaN and Infinity is 0.
+
+### 8.12 `asyncio`
+
+One thread runs all tasks. A task runs until its next `await` that has to wait; then the task goes on that has been ready for the longest time. Timers fire in the order of their time. The order is
+the one of CPython, and the same on all targets.
+
+* `run Runner sleep gather create_task ensure_future wait wait_for timeout timeout_at as_completed shield to_thread current_task all_tasks iscoroutine isfuture`, the classes `Task Future TaskGroup Queue PriorityQueue
+  LifoQueue Lock Event Condition Semaphore BoundedSemaphore Barrier Timeout Handle` and the errors `CancelledError TimeoutError InvalidStateError QueueEmpty QueueFull QueueShutDown BrokenBarrierError` work as in Python.
+* `get_running_loop()`, `get_event_loop()` and `new_event_loop()` give the loop with `time call_soon call_later call_at create_task create_future run_until_complete run_forever stop close is_running is_closed`.
+  There are no sockets, streams, signals and subprocesses of `asyncio`. `to_thread(f, x)` and `loop.run_in_executor(none, f, x)` call `f` at once, and nobody else runs meanwhile.
+* `gather` of coroutines with one result type gives a list; if the types differ, it gives a tuple, which `a, b = await asyncio.gather(f(), g())` unpacks. With `return_exceptions=True` an element is a result or an error:
+  `isinstance(r, Exception)`, `r is None` and `type(r).__name__` tell which; used as a result without such a test, an error stops the program. `gather()` gives an empty list; in `gather(*xs)` something must say
+  what `xs` holds, also when it is empty.
+* `t: asyncio.Task` leaves the type of the result to be inferred, `asyncio.Task[int]` gives it; the same holds for `Queue`, `Future`. All elements of a queue have one type.
+* An error in a task that nobody awaits is reported on stderr at the end: `Task exception was never retrieved: Task-3: ValueError: text`. `wear run --debug` also finds tasks that keep each other alive.
+* If all tasks wait and nothing can wake one of them, `run` raises `RuntimeError`; Python hangs there.
+* Ctrl-C ends the program at once, without `finally`.
+* `await asyncio.fetch(url, method="GET", body="", headers={})` is an addition of WeaR: it asks a web server and gives a `Response` with `status`, `ok` (200 to 299), `headers` (names in lower case), `text` and `json()`. It raises
+  `ConnectionError` if there is no answer. Many requests run side by side on JavaScript, in Node (js, wasm) and on pages, where the rules of the browser for other origins hold. Native programs use the program `curl` and make one request at a time;
+  the other tasks and timeouts wait meanwhile.
+
+On a web page nothing may block, so there the statement `asyncio.run(main())` returns at once, and `main` starts when the top of the program has ended. The page goes on with the tasks between its events, and
+event handlers can start more: `button.on("click", lambda: asyncio.create_task(save()))`. When `main` has ended, the other tasks are cancelled, as after `run` elsewhere, but tasks that handlers start later run on. An error of `main` ends
+the program with status 1. `run` as an expression (`x = asyncio.run(f())`) raises `RuntimeError` on a page, because its result would come too late.
 
 ## 9. Built-in functions and methods
 

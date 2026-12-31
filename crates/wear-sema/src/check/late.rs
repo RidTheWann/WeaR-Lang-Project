@@ -110,6 +110,11 @@ impl<'a> Checker<'a> {
         h.finish()
     }
 
+    /// The names made by `decorate.rs`, such as `f.raw`, stand at the same place as `f` and are shown like it.
+    pub(super) fn trace_of_func(&self, name: &str, def: &ast::FuncDef, at: Span) -> u64 {
+        self.trace_of(&format!("{name} {}", def.name.name), def.name.span, at)
+    }
+
     /// A type that is not known at this place, unless an earlier round has found it out.
     pub fn open(&mut self, span: Span, slot: u32) -> Ty {
         self.open_at((self.trace(), span, slot))
