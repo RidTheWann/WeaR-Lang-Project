@@ -176,10 +176,7 @@ impl Live {
                     None => live,
                 };
                 head |= self.reads(cond);
-                for _ in 0..2 {
-                    head |= self.round(body, head, live);
-                }
-                head
+                self.rounds(body, head, live)
             }
             StmtKind::For { target, iter, body, orelse } => {
                 let mut head = match orelse {
@@ -190,9 +187,10 @@ impl Live {
                 if own && (head || (live && breaks(body))) {
                     self.found.insert(s.span);
                 }
-                for _ in 0..2 {
-                    let first = self.round(body, head, live);
-                    head |= first && !own;
+                if own {
+                    self.round(body, head, live);
+                } else {
+                    head = self.rounds(body, head, live);
                 }
                 let full = match &iter.kind {
                     ExprKind::Str(s) => !s.is_empty(),
@@ -231,6 +229,16 @@ impl Live {
             StmtKind::Func(f) => live || scan::unbound_names(&f.params, &f.body).iter().any(|n| n.0 == self.name),
             _ => live || scan::stmt_exprs(s).into_iter().any(|e| self.reads(e)),
         }
+    }
+
+    /// Whether the name may be read at the start of a round. What one round reads, the one before it leaves; the body
+    /// is looked at again only if that is news, because it may contain more loops.
+    fn rounds(&mut self, body: &Block, head: bool, stop: bool) -> bool {
+        let first = self.round(body, head, stop);
+        if first && !head {
+            self.round(body, true, stop);
+        }
+        head || first
     }
 
     fn round(&mut self, body: &Block, next: bool, stop: bool) -> bool {
