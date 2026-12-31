@@ -11,6 +11,7 @@ mod json;
 mod lsp;
 mod members;
 mod names;
+mod packages;
 mod proc;
 mod project;
 mod repl;
@@ -61,6 +62,11 @@ const COMMANDS: &[Command] = &[
     Command { name: "translate", options: &["--to", "--out"], shape: Shape::Files, run: commands::translate },
     Command { name: "doc", options: &[], shape: Shape::Files, run: doc::doc },
     Command { name: "new", options: &[], shape: Shape::Files, run: project::new },
+    Command { name: "add", options: &[], shape: Shape::Files, run: packages::add },
+    Command { name: "remove", options: &[], shape: Shape::Files, run: packages::remove },
+    Command { name: "install", options: &[], shape: Shape::Files, run: packages::install },
+    Command { name: "update", options: &[], shape: Shape::Files, run: packages::update },
+    Command { name: "list", options: &[], shape: Shape::Files, run: packages::list },
     Command { name: "repl", options: &["--target", "--release", "--debug", "--cc"], shape: Shape::Files, run: repl::repl },
     Command { name: "watch", options: RUN_OPTIONS, shape: Shape::Program, run: run::watch },
     Command {
@@ -227,6 +233,11 @@ commands
   translate file --to id   rewrite keywords in another language (-o <path>)
   doc [name]               the standard library: json, str, sorted, math.sqrt, str.split
   new name                 create a project
+  add <what>[@version]     use a package: a git address, owner/repo on GitHub, or a folder
+  remove <name>            stop using a package
+  install                  get exactly the packages that wear.lock describes
+  update [name]            newest compatible versions
+  list                     the packages of this project
   repl                     interactive session
   watch [file] [args...]   run again after every change
   serve [file]             web page with live reload (--port <n>, --wasm)
@@ -269,6 +280,11 @@ perintah
   translate berkas --to id ganti kata kunci ke bahasa lain (-o <path>)
   doc [nama]               pustaka standar: json, str, sorted, math.sqrt, str.split
   new nama                 buat proyek
+  add <apa>[@versi]        pakai paket: alamat git, pemilik/repo di GitHub, atau folder
+  remove <nama>            berhenti memakai paket
+  install                  ambil persis paket yang dicatat di wear.lock
+  update [nama]            versi terbaru yang masih cocok
+  list                     paket proyek ini
   repl                     sesi interaktif
   watch [berkas] [argumen...]  jalankan lagi setiap ada perubahan
   serve [berkas]           halaman web yang memuat ulang sendiri (--port <n>, --wasm)

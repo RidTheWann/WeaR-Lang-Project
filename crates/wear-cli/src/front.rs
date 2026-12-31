@@ -1,12 +1,13 @@
 //! Runs the compiler front end on a file and reports what it says.
 
 use crate::json::Json;
+use crate::packages::lookup::Lookup;
 use crate::ui::{self, tr};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use wear_ir::Program;
-use wear_sema::{Loader, Options, Target};
+use wear_sema::{Home, Loader, Options, Target};
 use wear_syntax::diag::{Diag, Severity};
 use wear_syntax::ast::Module;
 use wear_syntax::source::{FileId, SourceMap, Span};
@@ -22,13 +23,44 @@ pub const EXIT_INTERNAL: i32 = 70;
 #[derive(Default)]
 pub struct DiskLoader {
     pub overlay: HashMap<PathBuf, String>,
+    /// The main file, which tells where to look for packages.
+    pub main: PathBuf,
+    pub lookup: OnceCell<Lookup>,
     /// Every path that was asked for, found or not: `wear watch` waits for changes of these.
     pub requested: RefCell<Vec<PathBuf>>,
     /// Modules that are not UTF-8, with the byte offset where that starts.
     pub broken: RefCell<Vec<(PathBuf, usize)>>,
 }
 
+impl DiskLoader {
+    /// Whether the file belongs to a package that was downloaded, and is not the one that is being looked at.
+    fn is_foreign(&self, map: &SourceMap, file: FileId, main: FileId) -> bool {
+        file != main && map.files.get(file.0 as usize).is_some_and(|f| self.lookup().is_installed(&f.path))
+    }
+
+    fn lookup(&self) -> &Lookup {
+        self.lookup.get_or_init(|| Lookup::new(&self.main))
+    }
+}
+
 impl Loader for DiskLoader {
+    fn home(&self, path: &str) -> Home {
+        self.lookup().home(path)
+    }
+
+    fn package(&self, name: &str) -> Option<String> {
+        self.requested.borrow_mut().append(&mut self.lookup().inputs.borrow_mut());
+        self.lookup().package(name)
+    }
+
+    fn tidy(&self, path: String) -> String {
+        if path.starts_with("../") { self.lookup().tidy(path) } else { path }
+    }
+
+    fn advice(&self, name: &str) -> Option<(String, String)> {
+        self.lookup().advice(name)
+    }
+
     fn load(&self, path: &str) -> Option<String> {
         let path = PathBuf::from(path);
         self.requested.borrow_mut().push(path.clone());
@@ -99,11 +131,15 @@ impl Unit {
 }
 
 /// Compiles `text`, the contents of `path`, up to the typed IR.
-pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, loader: DiskLoader) -> Unit {
+pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, mut loader: DiskLoader) -> Unit {
+    loader.main = path.to_path_buf();
     let mut map = SourceMap::new();
     let main = map.add(path.to_string_lossy(), text);
     let options = Options { target, dialect: dialect.map(String::from) };
-    let result = wear_sema::compile(&mut map, main, &loader, &options);
+    let mut result = wear_sema::compile(&mut map, main, &loader, &options);
+    // Nobody can repair the code of an installed package here.
+    let (Ok(wear_sema::Output { warnings: diags, .. }) | Err(diags)) = &mut result;
+    diags.retain(|d| d.is_error() || !loader.is_foreign(&map, d.span.file, main));
     let broken = loader.broken.into_inner();
     let mut inputs = vec![path.to_path_buf()];
     for file in loader.requested.into_inner() {
