@@ -1,0 +1,77 @@
+# Pool: `map` and its relatives.
+import multiprocessing
+import os
+from multiprocessing import Pool, cpu_count
+
+factor = 3
+
+def times(x: int) -> int:
+    return x * factor
+
+def pair(a, b):
+    return (a + b, a * b, f"{a}-{b}")
+
+def nothing(x: int):
+    pass
+
+def halves(x: int) -> float:
+    return x / 2
+
+def change(xs):
+    xs.append(0)
+    xs.sort()
+    return xs
+
+base = 0
+
+def set_up(n: int, extra: int):
+    global base
+    base = n + extra
+
+def based(x: int) -> int:
+    return base + x
+
+if __name__ == "__main__":
+    print(cpu_count() >= 1, cpu_count() == os.cpu_count())
+    with Pool(3) as pool:
+        print(pool.map(times, range(10)))
+        print(pool.map(times, []))
+        print(pool.starmap(pair, [(1, 2), (3, 4), (5, 6)]))
+        print(pool.starmap(pow, [(2, 3), (3, 2)]))
+        print(pool.map(nothing, [1, 2]))
+        print(pool.map(halves, [1, 2, 3], chunksize=2))
+        print(pool.apply(pair, (7, 8)))
+        print(pool.apply(max, ([4, 9, 2],)))
+        # A task does not see what another one did with the same argument.
+        data = [3, 1, 2]
+        print(pool.map(change, [data, data, data], 3), data)
+        print(pool.apply(change, (data,)), data)
+        later = pool.apply_async(times, (5,))
+        print(later.get(), later.ready(), later.successful())
+        print(pool.map_async(times, [1, 2, 3]).get(timeout=60))
+        said = []
+        r = pool.apply_async(times, (6,), callback=said.append)
+        r.wait()
+        print(said)
+        pool.map_async(times, [1, 2], callback=lambda xs: said.extend(xs)).wait()
+        print(said)
+        for x in pool.imap(times, [5, 6, 7]):
+            print("imap", x)
+        print(sorted(pool.imap_unordered(times, range(6), 2)))
+        print(list(pool.imap(len, ["a", "bcd"])))
+        print(sum(pool.map(times, range(100_000))))
+    with Pool(2, set_up, (4, 1)) as pool:
+        print(pool.map(based, [1, 2, 3]))
+    pool = multiprocessing.Pool(processes=2)
+    fours = pool.map_async(times, range(4))
+    pool.close()
+    pool.join()
+    print(fours.get())
+    try:
+        pool.map(times, [1])
+    except ValueError as e:
+        print(e)
+    try:
+        Pool(0)
+    except ValueError as e:
+        print(e)

@@ -286,7 +286,7 @@ mod tests {
             assert!(type_methods(t).is_some(), "{t}");
         }
         // These only make an import work, a comment says so.
-        let import_only = ["abc", "collections/abc", "dataclasses", "enum", "urllib"];
+        let import_only = ["abc", "collections/abc", "concurrent", "concurrent/futures/process", "dataclasses", "enum", "urllib"];
         for m in std_module_names() {
             let source = std_source(m).unwrap();
             assert_eq!(entries(source).is_empty(), import_only.contains(&m), "{m}");

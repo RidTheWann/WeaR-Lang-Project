@@ -1,0 +1,87 @@
+# Errors of a worker arrive as objects of the same class. A worker that dies is an error too.
+from multiprocessing import Pool
+from concurrent.futures import ProcessPoolExecutor
+
+class TooBig(Exception):
+    pass
+
+class Limit(Exception):
+    def __init__(self, value: int, limit: int):
+        super().__init__(f"{value} is over {limit}")
+        self.value = value
+        self.limit = limit
+
+class HardLimit(Limit):
+    pass
+
+def check(x: int) -> int:
+    if x == 3:
+        raise TooBig(f"{x} is too big")
+    if x == 4:
+        raise Limit(x, 3)
+    if x == 5:
+        raise HardLimit(x, 2)
+    return x * 2
+
+def broken(kind: str) -> int:
+    if kind == "index":
+        return [1, 2][int("5")]
+    if kind == "key":
+        d = {"a": 1}
+        return d["b"]
+    if kind == "zero":
+        return 1 // int("0")
+    if kind == "file":
+        return len(open("/no/such/file").read())
+    if kind == "assert":
+        assert kind == "", "not empty"
+    return 0
+
+if __name__ == "__main__":
+    with Pool(2) as pool:
+        print(pool.map(check, [0, 1, 2]))
+        try:
+            pool.map(check, [1, 2, 3])
+        except TooBig as e:
+            print("TooBig:", e)
+        try:
+            pool.map(check, [4])
+        except Limit as e:
+            print("Limit:", e, e.value, e.limit, type(e).__name__)
+        try:
+            pool.apply(check, (5,))
+        except Limit as e:
+            print("Limit:", e, e.value, e.limit, type(e).__name__)
+        for kind in ["index", "key", "zero", "file", "assert", ""]:
+            try:
+                print(pool.apply(broken, (kind,)))
+            except IndexError as e:
+                print("IndexError:", e)
+            except KeyError as e:
+                print("KeyError:", e)
+            except ZeroDivisionError as e:
+                print("ZeroDivisionError:", e)
+            except FileNotFoundError as e:
+                print("FileNotFoundError:", e, e.errno, e.filename)
+            except AssertionError as e:
+                print("AssertionError:", e)
+        done = []
+        try:
+            for x in pool.imap(check, [1, 2, 3, 0]):
+                done.append(x)
+        except TooBig as e:
+            print(done, e)
+        print(pool.map(check, [0]))
+    with ProcessPoolExecutor(2) as ex:
+        fs = [ex.submit(check, i) for i in range(5)]
+        for f in fs:
+            e = f.exception()
+            if e is None:
+                print("fine", f.result())
+            else:
+                print(type(e).__name__, e)
+        try:
+            for x in ex.map(check, range(9)):
+                print(x)
+        except TooBig as e:
+            print("map:", e)

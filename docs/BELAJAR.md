@@ -362,7 +362,35 @@ Budi 20,500 true
 tidak ada: 'alamat'
 ```
 
-## 13. Ke mana saja
+## 13. Memakai semua core
+
+Program WeaR punya satu thread. Pekerjaan berat dibagi ke beberapa proses, dengan nama yang sama seperti di Python:
+
+```wear
+dari concurrent.futures impor ProcessPoolExecutor
+
+fungsi hitung_prima(awal: int, akhir: int) -> int:
+    n = 0
+    untuk x dalam rentang(max(awal, 2), akhir):
+        jika all(x % d != 0 untuk d dalam rentang(2, int(x ** 0.5) + 1)):
+            n += 1
+    kembalikan n
+
+jika __name__ == "__main__":
+    bagian = rentang(0, 20_000, 1000)
+    dengan ProcessPoolExecutor() sebagai ex:
+        hasil = ex.map(hitung_prima, bagian, [b + 1000 untuk b dalam bagian])
+        cetak(jumlah(hasil))
+```
+```hasil
+2262
+```
+
+`multiprocessing` punya `Pool`, `Process`, `Queue`, dan `Pipe`. Proses-proses itu tidak berbagi apa pun: tugas menerima nilai dan mengembalikan nilai, dan
+variabel global yang diubah di dalam tugas tidak berubah di program. Berikan tugas yang butuh beberapa milidetik atau lebih, bukan satu penjumlahan. Di Windows, di
+browser, dan di Node program yang sama tetap jalan, hanya di satu core. `examples/v2/parallel.wr` mengukur berapa kali lebih cepat beberapa proses.
+
+## 14. Ke mana saja
 
 | Perintah | Hasil |
 |---|---|

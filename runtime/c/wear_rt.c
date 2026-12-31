@@ -2586,6 +2586,9 @@ WR_INLINE bool wr_path_ok(const wr_str *path) {
     return false;
 }
 
+/* What `atexit` would do, for the end below that skips it. */
+static void (*wr_at_end)(void);
+
 _Noreturn static void wr_sys_exit(int code) {
 #if defined(__SANITIZE_ADDRESS__)
 #define WR_ASAN 1
@@ -2595,6 +2598,7 @@ _Noreturn static void wr_sys_exit(int code) {
 #endif
 #endif
 #if defined(WR_ASAN)
+    if (wr_at_end) wr_at_end();
     fflush(NULL); /* ending in the middle of a program is no leak */
     _Exit(code);
 #else

@@ -1,0 +1,11 @@
+[5, 30]
+[0.01, 0.4]
+1 1 true
+0 2
+KeyError('k1')
+TimeoutError: 1 (of 1) futures unfinished
+true true true
+CancelledError
+0.2 true
+false
+[0.3, 0.3] true

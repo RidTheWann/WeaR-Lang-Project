@@ -1,0 +1,81 @@
+# Queue and one-way pipes between processes.
+import queue
+from multiprocessing import Pipe, Process, Queue
+
+def squares(numbers, out):
+    for n in numbers:
+        out.put((n, n * n))
+
+def worker(tasks, results):
+    while True:
+        task = tasks.get()
+        if task is None:
+            break
+        results.put(task * 10)
+
+def produce(conn):
+    with conn:
+        for i in range(3):
+            conn.send((i, [str(i)] * i))
+
+def many(out):
+    out.put("x" * 1_000_000)
+    out.put("end")
+
+if __name__ == "__main__":
+    q = Queue()
+    ps = [Process(target=squares, args=([i, i + 1], q)) for i in range(3)]
+    for p in ps:
+        p.start()
+    pairs = [q.get() for _ in range(6)]
+    for p in ps:
+        p.join()
+    print(sorted(pairs), q.empty())
+
+    tasks = Queue()
+    results = Queue()
+    ps = [Process(target=worker, args=(tasks, results)) for _ in range(3)]
+    for p in ps:
+        p.start()
+    for i in range(20):
+        tasks.put(i)
+    for _ in ps:
+        tasks.put(None)
+    print(sorted([results.get() for _ in range(20)]))
+    for p in ps:
+        p.join()
+    print([p.exitcode for p in ps])
+
+    reader, writer = Pipe(duplex=False)
+    p = Process(target=produce, args=(writer,))
+    p.start()
+    writer.close()
+    try:
+        while True:
+            print(reader.recv())
+    except EOFError:
+        print("end")
+    p.join()
+    try:
+        writer.send((1, ["a"]))
+    except OSError as e:
+        print("OSError:", e)
+
+    big = Queue()
+    p = Process(target=many, args=(big,))
+    p.start()
+    print(len(big.get()), big.get())
+    p.join()
+    try:
+        big.get(timeout=0.01)
+    except queue.Empty:
+        print("empty")
+    try:
+        big.get_nowait()
+    except queue.Empty:
+        print("empty")
+    big.close()
+    try:
+        big.put("more")
+    except ValueError as e:
+        print("closed")

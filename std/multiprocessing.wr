@@ -1,0 +1,608 @@
+# Processes with memory of their own, as in Python. Results, errors and what goes through a queue or a pipe are copied.
+# On Linux and macOS a new process is a copy of the program (`fork`); elsewhere the work is done here, one after the other.
+
+import _host
+import _process
+from _process import ProcessError
+from queue import Empty, Full
+
+class TimeoutError(_process.ProcessError): pass
+
+def cpu_count() -> int: return _host.cpus()
+
+# Accepted for Python programs.
+def set_start_method(method: str?, force: bool = false): pass
+def get_start_method(allow_none: bool = false) -> str: return "fork"
+def freeze_support(): pass
+
+def _forks() -> bool:
+    if __is_js_host():
+        return false
+    else:
+        return _process.can_fork()
+
+# ---- processes
+
+_names = 0
+_current: Process? = none
+_active: list[Process] = []
+# Without fork: the ones that have been started and not run. They run when somebody waits for them.
+_later: list[Process] = []
+_given: list[fn()] = []
+
+class Process:
+    name: str
+    daemon: bool
+    _body: fn()
+    # The body with copies of its arguments.
+    _bind: fn() -> fn()
+    # Without fork: closes the pipes among the arguments.
+    _ends: list[fn()] = []
+    _child: int = 0
+    # 0 = new, 1 = started, 2 = ended
+    _state: int = 0
+    _pid: int = 0
+    _code: int = 0
+    _home: int
+
+    # `target(*args)` is what the process does; a subclass can define `run` instead.
+    # The compiler gives `target` the arguments in `kwargs`.
+    def __init__(self, group=none, target=none, name: str? = none, args=(), *, daemon: bool = false):
+        global _names
+        if name is none:
+            _names += 1
+        self.name = name ?? f"Process-{_names}"
+        self.daemon = daemon
+        self._home = _process.depth()
+        if target is none:
+            self._body = () => {}
+            self._bind = () => () => {}
+        else:
+            self._body = () => { target(*args) }
+            self._bind = () => _bound(target, _process.copied(args))
+
+    def run(self): self._body()
+
+    def start(self):
+        if self._state != 0:
+            raise AssertionError("cannot start a process twice")
+        self._state = 1
+        _active.append(self)
+        if _forks():
+            self._child, self._pid = _process.launch(self.daemon, () => _main(self))
+        else:
+            _given.clear()
+            self._body = self._bind()
+            self._ends = _given[:]
+            self._pid = _host.pid()
+            if len(_later) == 0:
+                _process.at_end(_run_all)
+            _later.append(self)
+
+    # `timeout` in seconds
+    def join(self, timeout: float? = none):
+        if self._home != _process.depth():
+            raise AssertionError("can only join a child process")
+        if self._state == 0:
+            raise AssertionError("can only join a started process")
+        self._look(timeout ?? -1.0)
+
+    def _look(self, timeout: float):
+        if self._state != 1:
+            return
+        if not _forks():
+            if timeout != 0.0:
+                _run(self)
+        elif self._home == _process.depth():
+            status = _process.ending(self._child, timeout)
+            if status is not none:
+                self._child = 0
+                self._end(status)
+
+    def _end(self, code: int):
+        self._state = 2
+        self._code = code
+        _active[:] = [p for p in _active if p is not self]
+
+    def is_alive(self) -> bool:
+        self._look(0.0)
+        return self._state == 1
+
+    @property
+    def pid(self) -> int?: return self._pid if self._state != 0 else none
+    @property
+    def ident(self) -> int?: return self.pid
+
+    # none while it runs, -n when signal n ended it
+    @property
+    def exitcode(self) -> int?:
+        self._look(0.0)
+        return self._code if self._state == 2 else none
+
+    def terminate(self): self._stop(false)
+    def kill(self): self._stop(true)
+    def _stop(self, hard: bool):
+        if self._state == 1:
+            if _forks():
+                _process.signal(self._child, hard)
+            else:
+                _later[:] = [p for p in _later if p is not self]
+                self._end(-9 if hard else -15)
+
+    def close(self): pass
+
+    def __del__(self):
+        if self._child != 0:
+            _process.release(self._child)
+
+    def __repr__(self) -> str:
+        pid = f" pid={self._pid}" if self._state != 0 else ""
+        code = self.exitcode
+        state = "initial" if self._state == 0 else ("started" if code is none else f"stopped exitcode={code}")
+        return f"<Process name={repr(self.name)}{pid} parent={_host.pid()} {state}>"
+
+def _bound(target, args) -> fn(): return () => { target(*args) }
+
+# What a process does from its start to its end. The result is its status.
+def _main(p: Process) -> int:
+    global _current
+    before = _current
+    _current = p
+    code = 0
+    try:
+        p.run()
+    except SystemExit as e:
+        code = e.code
+        if e.message != "" and e.message != str(code):
+            eprint(e.message)
+    except BaseException as e:
+        eprint(f"Process {p.name}:")
+        _process.report(e)
+        code = 1
+    _current = before
+    return code
+
+# Without fork
+def _run(p: Process):
+    _later[:] = [q for q in _later if q is not p]
+    code = _main(p)
+    for close in p._ends:
+        close()
+    p._end(code)
+
+class _Main:
+    name: str = "MainProcess"
+    daemon: bool = false
+    pid: int
+
+# The name is all that both kinds have in common.
+def current_process() -> _Main:
+    p = _current
+    if p is not none:
+        return _Main(p.name, p.daemon, _host.pid())
+    n = _process.worker()
+    return _Main(f"ForkPoolWorker-{n}", true, _host.pid()) if n > 0 else _Main("MainProcess", false, _host.pid())
+
+def active_children() -> list[Process]:
+    return [p for p in list(_active) if p._home == _process.depth() and p.is_alive()]
+
+def _run_all():
+    while len(_later) > 0:
+        _run(_later[0])
+
+# ---- workers for many tasks
+
+class AsyncResult[T]:
+    _value: list[T] = []
+    _error: Error? = none
+    _at: int = 0
+    _done: bool = false
+
+    def get(self, timeout: float? = none) -> T:
+        if not _process.until(() => self._done, timeout):
+            raise TimeoutError()
+        e = self._error
+        if e is not none:
+            _process.throw(e, self._at)
+        return self._value[0]
+    def wait(self, timeout: float? = none): _process.until(() => self._done, timeout)
+    def ready(self) -> bool: return _process.until(() => self._done, 0.0)
+    def successful(self) -> bool:
+        if not self.ready():
+            raise ValueError("the result is not ready")
+        return self._error is none
+
+    def _give(self, x: T):
+        self._value = [x]
+        self._done = true
+    def _fail(self, e: Error, at: int):
+        self._error = e
+        self._at = at
+        self._done = true
+
+# What one worker does of a `map`: some elements.
+class _Part[T]:
+    values: list[T] = []
+    error: Error? = none
+    at: int = 0
+    done: bool = false
+
+class _Parts[T]:
+    parts: list[_Part[T]] = []
+    # In the order in which they were done
+    ready: list[_Part[T]] = []
+    # Called with this object after the last one
+    end: fn(_Parts[T]) = (all) => {}
+
+    def is_done(self) -> bool: return len(self.ready) == len(self.parts)
+
+    # Waits until `n` parts are there and gives the last of them.
+    def reach(self, n: int, ordered: bool) -> list[T]:
+        if ordered:
+            _process.until(() => self.parts[n].done, none)
+        else:
+            _process.until(() => len(self.ready) > n, none)
+        p = self.parts[n] if ordered else self.ready[n]
+        e = p.error
+        if e is not none:
+            _process.throw(e, p.at)
+        return p.values
+
+    def one_by_one(self, ordered: bool):
+        for n in range(len(self.parts)):
+            for x in self.reach(n, ordered):
+                yield x
+
+    def collect(self, result: AsyncResult[list[T]]):
+        out: list[T] = []
+        for p in self.parts:
+            e = p.error
+            if e is not none:
+                result._fail(e, p.at)
+                return
+            out.extend(p.values)
+        result._give(out)
+
+    def finished(self, p: _Part[T]):
+        p.done = true
+        self.ready.append(p)
+        if self.is_done():
+            self.end(self)
+
+class Pool:
+    _team: _process.Team
+    _size: int
+    # 0 = open, 1 = closed, 2 = ended
+    _state: int = 0
+
+    # `maxtasksperchild` is accepted for Python programs.
+    def __init__(self, processes: int? = none, initializer=none, initargs=(), maxtasksperchild: int? = none):
+        n = processes ?? _host.cpus()
+        if n < 1:
+            raise ValueError("Number of processes must be at least 1")
+        self._size = n
+        self._team = _process.Team(n, _process.setup(initializer, initargs), false)
+
+    def _spread[T, R](self, xs: list[T], size: int?, f: fn(T) -> list[R]) -> _Parts[R]:
+        if self._state != 0:
+            raise ValueError("Pool not running")
+        if size is not none and size < 1:
+            raise ValueError(f"Chunksize must be 1+, not {size}")
+        all: _Parts[R] = _Parts()
+        chunks = _process.chunks(xs, size ?? max(1, (len(xs) + 4 * self._size - 1) div (4 * self._size)))
+        for c in chunks:
+            all.parts.append(_Part())
+        for i, c in enumerate(chunks):
+            _hand_out(self._team, all, all.parts[i], c, f)
+        self._team.flush(len(chunks))
+        return all
+
+    # `func(x)` for every x, `chunksize` of them in one task. Waits for all results.
+    def map(self, func, iterable, chunksize: int? = none): return self.map_async(func, iterable, chunksize).get()
+
+    # `func(a, b)` for every (a, b)
+    def starmap(self, func, iterable, chunksize: int? = none): return self.starmap_async(func, iterable, chunksize).get()
+
+    def map_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none):
+        return _together(self._spread([x for x in iterable], chunksize, (x) => [func(x) for _ in "1"]), callback, error_callback)
+
+    def starmap_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none):
+        return _together(self._spread([x for x in iterable], chunksize, (x) => [func(*x) for _ in "1"]), callback, error_callback)
+
+    # The results one by one, in order.
+    def imap(self, func, iterable, chunksize: int = 1):
+        return self._spread([x for x in iterable], chunksize, (x) => [func(x) for _ in "1"]).one_by_one(true)
+
+    # The results one by one, as they are done.
+    def imap_unordered(self, func, iterable, chunksize: int = 1):
+        return self._spread([x for x in iterable], chunksize, (x) => [func(x) for _ in "1"]).one_by_one(false)
+
+    def apply(self, func, args=()): return self.apply_async(func, args).get()
+
+    def apply_async(self, func, args=(), callback=none, error_callback=none):
+        if self._state != 0:
+            raise ValueError("Pool not running")
+        given = _process.copied(args)
+        result = _result_of(() => [func(*given) for _ in "1"])
+        self._team.add(() => [func(*given) for _ in "1"],
+            (xs) => { result._give(xs[0]); _tell(callback, xs[0]) },
+            (e, at) => { result._fail(e, at); _tell(error_callback, e) })
+        self._team.flush(1)
+        return result
+
+    # No more tasks; those that are there will be done.
+    def close(self):
+        if self._state == 0:
+            self._state = 1
+
+    # Ends the workers at once.
+    def terminate(self):
+        self._state = 2
+        self._team.stop()
+
+    # Waits for the end of all tasks, after `close` or `terminate`.
+    def join(self):
+        if self._state == 0:
+            raise ValueError("Pool is still running")
+        _process.until(() => self._team.is_idle(), none)
+
+    def __enter__(self) -> Pool: return self
+    def __exit__(self, kind, error, trace): self.terminate()
+    def __del__(self): self._team.stop()
+
+def _hand_out[T, R](team: _process.Team, all: _Parts[R], p: _Part[R], xs: list[T], f: fn(T) -> list[R]):
+    team.add(() => [y for x in _process.copied(xs) for y in f(x)],
+        (ys) => { p.values = ys; all.finished(p) },
+        (e, at) => { p.error = e; p.at = at; all.finished(p) })
+
+def _result_of[T](f: fn() -> list[T]) -> AsyncResult[T]: return AsyncResult()
+
+def _tell(callback, x):
+    if callback is not none:
+        callback(x)
+
+def _together[T](all: _Parts[T], callback, error_callback) -> AsyncResult[list[T]]:
+    result: AsyncResult[list[T]] = AsyncResult()
+    all.end = (all) => {
+        all.collect(result)
+        e = result._error
+        if e is none:
+            _tell(callback, result._value[0])
+        else:
+            _tell(error_callback, e)
+    }
+    if all.is_done():
+        all.end(all)
+    return result
+
+# ---- queues and pipes
+
+# Lets the others work that somebody waits for here, without fork. False when there is nobody.
+def _others() -> bool:
+    if len(_later) == 0:
+        return false
+    _run(_later[0])
+    return true
+
+# For errors about waiting
+def _in_turn() -> str: return "" if _forks() else " (on this target processes run one after the other)"
+
+# Values that wait until somebody takes them, in a file that all processes have or in this process.
+class _Channel[T]:
+    _items: list[T] = []
+    _file: int = 0
+    _room: int
+    # The ends that are closed here: 1 = nobody takes something, 2 = nobody puts something
+    _closed: int = 0
+    # Without a file: who has one of the ends
+    _takers: int = 1
+    _givers: int = 1
+
+    def __init__(self, room: int):
+        self._room = room
+        if _forks():
+            self._file = _process.new_channel(room)
+
+    # `timeout` < 0 is none. The result is 0 when the time was over, 2 when nobody is left who could take something out,
+    # 3 when the other end is closed.
+    def put(self, x: T, timeout: float) -> int:
+        if self._file != 0:
+            return _process.channel_put(self._file, x, timeout)
+        if self._takers == 0:
+            return 3
+        while self._room > 0 and len(self._items) >= self._room:
+            if not _others():
+                return 0 if timeout >= 0.0 else 2
+        self._items.append(_process.copied(x))
+        return 1
+
+    # Whether there is something for `take`, which must follow if `taking`; the numbers are the same.
+    def wait(self, timeout: float, taking: bool) -> int:
+        if self._file != 0:
+            return _process.channel_get(self._file, timeout, taking)
+        while len(self._items) == 0:
+            if self._givers == 0:
+                return 3
+            if not _others():
+                return 0 if timeout >= 0.0 else 2
+        return 1
+
+    def take(self) -> T:
+        if self._file != 0:
+            return _process.channel_take()
+        return self._items.pop(0)
+
+    def size(self) -> int: return _process.channel_len(self._file) if self._file != 0 else len(self._items)
+
+    def close(self, ends: int):
+        new = ends & ~self._closed
+        self._closed |= ends
+        if self._file == 0:
+            self.share(ends, -1)
+        elif new != 0:
+            _process.channel_close(self._file, new)
+            if self._closed == 3:
+                self._file = 0
+
+    def share(self, ends: int, n: int):
+        if ends & 1 != 0:
+            self._takers += n
+        if ends & 2 != 0:
+            self._givers += n
+
+# Between any processes. What is put there is copied; `put` only waits when `maxsize` things are in the queue.
+class Queue[T]:
+    _channel: _Channel[T]
+    _maxsize: int
+    _closed: bool = false
+
+    def __init__(self, maxsize: int = 0):
+        self._maxsize = maxsize
+        self._channel = _Channel(maxsize)
+
+    def put(self, obj: T, block: bool = true, timeout: float? = none):
+        __sendable(obj)
+        if self._closed:
+            raise ValueError("Queue is closed")
+        r = self._channel.put(obj, _limit(block, timeout))
+        if r == 0:
+            raise Full()
+        if r == 2:
+            raise RuntimeError("the queue is full and no other process is left that could take something out of it" + _in_turn())
+
+    def get(self, block: bool = true, timeout: float? = none) -> T:
+        if self._closed:
+            raise ValueError("Queue is closed")
+        r = self._channel.wait(_limit(block, timeout), true)
+        if r == 0:
+            raise Empty()
+        if r != 1:
+            raise RuntimeError("the queue is empty and no other process is left that could put something into it" + _in_turn())
+        return self._channel.take()
+
+    def put_nowait(self, obj: T): self.put(obj, false)
+    def get_nowait(self) -> T: return self.get(false)
+    def qsize(self) -> int: return self._channel.size()
+    def empty(self) -> bool: return self.qsize() == 0
+    def full(self) -> bool: return self._maxsize > 0 and self.qsize() >= self._maxsize
+
+    def close(self): self._closed = true
+    def join_thread(self): pass
+    def cancel_join_thread(self): pass
+    def __deepcopy__(self, memo) -> Queue[T]: return self
+    def __del__(self): self._channel.close(3)
+
+class SimpleQueue[T](Queue[T]):
+    def __deepcopy__(self, memo) -> SimpleQueue[T]: return self
+
+def _limit(block: bool, timeout: float?) -> float:
+    if not block:
+        return 0.0
+    return max(timeout, 0.0) if timeout is not none else -1.0
+
+# One end of a pipe: sends A, receives B.
+class Connection[A, B]:
+    _out: _Channel[A]
+    _in: _Channel[B]
+    readable: bool
+    writable: bool
+    closed: bool = false
+
+    def send(self, obj: A):
+        __sendable(obj)
+        self._check()
+        if not self.writable:
+            raise OSError("connection is read-only")
+        if self._out.put(obj, -1.0) == 3:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    # EOFError when nothing is left and the other end is closed.
+    def recv(self) -> B:
+        self._check()
+        if not self.readable:
+            raise OSError("connection is write-only")
+        r = self._in.wait(-1.0, true)
+        if r == 2:
+            raise EOFError("no other process is left that could send something" + _in_turn())
+        if r != 1:
+            raise EOFError()
+        return self._in.take()
+
+    # Whether `recv` would find something, or the end.
+    def poll(self, timeout: float? = 0.0) -> bool:
+        self._check()
+        return self._in.wait(_limit(true, timeout), false) != 0
+
+    def _check(self):
+        if self.closed:
+            raise OSError("handle is closed")
+
+    def close(self):
+        if not self.closed:
+            self.closed = true
+            self._out.close(2)
+            self._in.close(1)
+
+    def __enter__(self) -> Connection[A, B]: return self
+    def __exit__(self, kind, error, trace): self.close()
+    # Without fork a process gets an end of its own, which it closes at its end.
+    def __deepcopy__(self, memo) -> Connection[A, B]:
+        if _forks() or self.closed:
+            return self
+        self._out.share(2, 1)
+        self._in.share(1, 1)
+        c = Connection(self._out, self._in, self.readable, self.writable)
+        _given.append(() => c.close())
+        return c
+
+    def __del__(self): self.close()
+
+# Two ends that are connected. With duplex=False the first one only receives and the second one only sends.
+def Pipe[A, B](duplex: bool = true) -> (Connection[A, B], Connection[B, A]):
+    there: _Channel[A] = _Channel(0)
+    back: _Channel[B] = _Channel(0)
+    return (Connection(there, back, true, duplex), Connection(back, there, duplex, true))
+
+# ---- locks
+
+class Lock:
+    _file: int = 0
+    _count: int = 0
+    _home: int = 0
+    _again: bool
+
+    def __init__(self, again: bool = false):
+        self._again = again
+        if _forks():
+            self._file = _process.new_lock()
+
+    def acquire(self, block: bool = true, timeout: float? = none) -> bool:
+        here = _process.depth()
+        if self._home != here:
+            self._home = here
+            self._count = 0
+        if self._count > 0 and not self._again:
+            if block and timeout is none:
+                raise RuntimeError("this process has the lock already")
+            return false
+        if self._count == 0 and self._file != 0 and not _process.take_lock(self._file, _limit(block, timeout)):
+            return false
+        self._count += 1
+        return true
+
+    def release(self):
+        if self._home != _process.depth() or self._count == 0:
+            raise ValueError("semaphore or lock released too many times")
+        self._count -= 1
+        if self._count == 0 and self._file != 0:
+            _process.give_lock(self._file)
+
+    def __enter__(self) -> bool: return self.acquire()
+    def __exit__(self, kind, error, trace): self.release()
+    def __deepcopy__(self, memo) -> Lock: return self
+    def __del__(self):
+        if self._file != 0:
+            _process.end_lock(self._file)
+
+# The process that has it may take it again.
+def RLock() -> Lock: return Lock(true)

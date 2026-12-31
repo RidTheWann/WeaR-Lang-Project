@@ -15,6 +15,7 @@ use crate::modules::{ModId, Parsed};
 use crate::scan::{self, Name};
 mod counted;
 mod partial;
+mod tasks;
 mod second_name;
 pub use counted::{caches_name, count_all};
 pub use second_name::second_names;
@@ -176,9 +177,12 @@ pub const PYTHON_NAMES: &[&str] = &[
 /// Simplifies the decorators of a module that has been parsed and whose imports are loaded.
 pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, diags: &mut Vec<Diag>) {
     let mut own: HashMap<Name, What> = HashMap::new();
+    let mut tasks = false;
     for s in &ast.body {
         if let StmtKind::Import(i) = &s.kind {
             if let Some(&m) = imports.get(&s.span) {
+                let module = &mods[m.0 as usize];
+                tasks |= module.is_std && matches!(&*module.name, "multiprocessing" | "futures");
                 imported(mods, m, i, &mut own);
             }
         }
@@ -203,7 +207,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0 };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
@@ -265,6 +269,8 @@ struct Pass<'a> {
     /// Names of the functions whose bodies, or copies of them, are being worked on.
     inside: Vec<Span>,
     count: u32,
+    /// The module works with other processes.
+    tasks: bool,
 }
 
 /// The function a decorator names.
@@ -945,6 +951,9 @@ impl Pass<'_> {
     fn expr(&mut self, e: &mut Expr) {
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
             self.block(Rc::make_mut(b), false);
+        }
+        if self.tasks {
+            self.task_expr(e);
         }
         self.partial_expr(e);
         if let ExprKind::Call { callee, .. } = &mut e.kind {
