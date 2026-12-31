@@ -539,7 +539,8 @@ impl Host<'_> {
                 false if f.is_closure && f.captures.is_empty() => (format!("c->drop == V_{s}_drop"), format!("V_{s}_new()")),
                 false => continue,
             };
-            let _ = writeln!(ids, "  if ({test}) return {};", i + 1);
+            let sign = if f.is_closure && f.origin.is_none() && self.reads_variables(f, &mut vec![]) { "-" } else { "" };
+            let _ = writeln!(ids, "  if ({test}) return {sign}{};", i + 1);
             let _ = writeln!(makers, "  case {}: return {new};", i + 1);
         }
         let _ = writeln!(
@@ -547,6 +548,19 @@ impl Host<'_> {
             "static int64_t wr_fn_id(const wr_closure *c) {{\n  (void)c;\n{ids}  return 0;\n}}\n\
              static wr_closure *wr_fn_of(int64_t id) {{\n  switch (id) {{\n{makers}  default: wr_panic(\"no such function\", 0);\n  }}\n}}"
         );
+    }
+
+    /// The function or one in it uses a variable of the program.
+    fn reads_variables<'b>(&'b self, f: &'b Func, seen: &mut Vec<&'b str>) -> bool {
+        seen.push(&f.symbol);
+        let mut inner = vec![];
+        let mut found = false;
+        walk::each_expr(Node::Block(&f.body), &mut |e| match &e.kind {
+            ExprKind::Global(g) => found |= self.p().globals[g.0 as usize].varies,
+            ExprKind::Closure { func, .. } => inner.push(&self.p().funcs[func.0 as usize]),
+            _ => {}
+        });
+        found || inner.into_iter().any(|g| !seen.contains(&&*g.symbol) && self.reads_variables(g, seen))
     }
 
     /// Compares two function values. Closures for the same function or method have the same number.

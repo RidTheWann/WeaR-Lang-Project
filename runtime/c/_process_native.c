@@ -161,7 +161,8 @@ inline bool wr_proc_can_fork(void) { return false; }
 inline int64_t wr_proc_board(void) { return 0; }
 inline void wr_proc_board_end(int64_t board) { (void)board; }
 inline int64_t wr_proc_claim(int64_t board, int64_t known) { return (void)board, (void)known, -1; }
-inline int64_t wr_proc_claimed(int64_t board) { return (void)board, 0; }
+inline bool wr_proc_begin(int64_t board, int64_t task) { return (void)board, (void)task, false; }
+inline int64_t wr_proc_unclaimed(int64_t board, int64_t known) { return (void)board, (void)known, 0; }
 inline int64_t wr_proc_owner(int64_t board, int64_t task) { return (void)board, (void)task, 0; }
 inline bool wr_proc_cancel(int64_t board, int64_t task) { return (void)board, (void)task, false; }
 inline int64_t wr_proc_fork(int64_t group, bool daemon) { return (void)group, (void)daemon, -1; }
@@ -181,6 +182,7 @@ inline int64_t wr_proc_channel(int64_t room) { return (void)room, 0; }
 inline int64_t wr_proc_channel_put(int64_t c, double timeout) { return (void)c, (void)timeout, 0; }
 inline int64_t wr_proc_channel_get(int64_t c, double timeout, bool take) { return (void)c, (void)timeout, (void)take, 0; }
 inline int64_t wr_proc_channel_len(int64_t c) { return (void)c, 0; }
+inline void wr_proc_channel_end(int64_t c) { (void)c; }
 inline void wr_proc_channel_close(int64_t c, int64_t ends) { (void)c, (void)ends; }
 inline int64_t wr_proc_lock(void) { return 0; }
 inline bool wr_proc_lock_take(int64_t lock, double timeout) { return (void)lock, (void)timeout, true; }
@@ -218,8 +220,8 @@ static int wp_left(double end, int most) {
 
 /* ---- the tasks of a group of workers */
 
-/* Shared by all of them: the number of the next task and who has taken each one, -1 for a task that was
- * withdrawn. The system only uses memory for the part that has been written. */
+/* Shared by all of them: who has taken each task, -1 for a task that was withdrawn, and the number of the first one
+ * that may be free. The system only uses memory for the part that has been written. */
 enum { WP_TASKS = 1 << 24 };
 typedef struct { int64_t next; int32_t owner[WP_TASKS]; } wp_board;
 
@@ -232,28 +234,39 @@ inline int64_t wr_proc_board(void) {
 }
 inline void wr_proc_board_end(int64_t board) { munmap((void *)(uintptr_t)board, sizeof(wp_board)); }
 
-/* The next task below `known` for this process, -1 when there is none. */
-inline int64_t wr_proc_claim(int64_t board, int64_t known) {
-    wp_board *b = (wp_board *)(uintptr_t)board;
+/* Takes a task for `who` if it is free. */
+static bool wp_own(wp_board *b, int64_t task, int32_t who) {
+    int32_t nobody = 0;
+    return __atomic_compare_exchange_n(&b->owner[task], &nobody, who, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+/* The next free task below `known`, which belongs to this process then if it is to be taken. -1 when there is none.
+ * The owner is written first: a process may end after any step. */
+static int64_t wp_free(wp_board *b, int64_t known, bool take) {
     int64_t i = __atomic_load_n(&b->next, __ATOMIC_ACQUIRE);
     if (known > WP_TASKS) known = WP_TASKS;
     while (i < known) {
-        if (!__atomic_compare_exchange_n(&b->next, &i, i + 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
-        int32_t nobody = 0;
-        if (__atomic_compare_exchange_n(&b->owner[i], &nobody, (int32_t)getpid(), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return i;
-        i = __atomic_load_n(&b->next, __ATOMIC_ACQUIRE);
+        bool found = take ? wp_own(b, i, (int32_t)getpid()) : !__atomic_load_n(&b->owner[i], __ATOMIC_ACQUIRE);
+        if (found && !take) return i;
+        int64_t at = i;
+        bool moved = __atomic_compare_exchange_n(&b->next, &at, i + 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        if (found) return i;
+        i = moved ? i + 1 : at;
     }
     return -1;
 }
-inline int64_t wr_proc_claimed(int64_t board) { return __atomic_load_n(&((wp_board *)(uintptr_t)board)->next, __ATOMIC_ACQUIRE); }
+inline int64_t wr_proc_claim(int64_t board, int64_t known) { return wp_free((wp_board *)(uintptr_t)board, known, true); }
+/* The same for one task. */
+inline bool wr_proc_begin(int64_t board, int64_t task) { return wp_own((wp_board *)(uintptr_t)board, task, (int32_t)getpid()); }
+/* How many tasks from the first free one on there are. Some of them may be taken. */
+inline int64_t wr_proc_unclaimed(int64_t board, int64_t known) {
+    int64_t i = wp_free((wp_board *)(uintptr_t)board, known, false);
+    return i < 0 ? 0 : known - i;
+}
 inline int64_t wr_proc_owner(int64_t board, int64_t task) {
     return __atomic_load_n(&((wp_board *)(uintptr_t)board)->owner[task], __ATOMIC_ACQUIRE);
 }
 /* Whether nobody had started the task. */
-inline bool wr_proc_cancel(int64_t board, int64_t task) {
-    int32_t nobody = 0;
-    return __atomic_compare_exchange_n(&((wp_board *)(uintptr_t)board)->owner[task], &nobody, -1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-}
+inline bool wr_proc_cancel(int64_t board, int64_t task) { return wp_own((wp_board *)(uintptr_t)board, task, -1); }
 
 /* ---- processes */
 
@@ -539,7 +552,7 @@ static bool wp_lock(int fd, short kind, bool wait) {
 /* ---- channels: values that wait in a file until somebody takes them. Nobody has to wait to put one there, unless
  * the channel has room for a limited number. */
 
-typedef struct { int64_t room, count, from, to; int32_t takers, givers; } wp_head;
+typedef struct { int64_t room, count, from, to; int32_t takers, givers, ended; } wp_head;
 /* `filled` wakes those who wait for a value, `freed` those who wait for room. */
 typedef struct { wp_head *head; int fd, filled[2], freed[2]; } wp_channel;
 
@@ -571,13 +584,15 @@ static void wp_ring(int fd) {
     while (write(fd, "", 1) < 0 && errno == EINTR) {}
     sigaction(SIGPIPE, &before, NULL);
 }
-/* Waits with the lock open until somebody rings, for a moment at most. False when nobody has the other end. */
+/* Waits with the lock open until somebody rings, for some time at most: nobody rings when a process ends. False when
+ * nobody has the other end. */
 static bool wp_listen(wp_channel *c, int bell, int32_t *waiting, double end) {
     char one;
+    int most = wp_up >= 0 ? 1000 : 50;
     ++*waiting;
     wp_lock(c->fd, F_UNLCK, true);
     struct pollfd p = {.fd = bell, .events = POLLIN};
-    int ready = poll(&p, 1, wp_left(end, 50));
+    int ready = poll(&p, 1, wp_left(end, most));
     ssize_t n = ready > 0 ? read(bell, &one, 1) : -1;
     wp_lock(c->fd, F_WRLCK, true);
     --*waiting;
@@ -646,7 +661,7 @@ inline int64_t wr_proc_channel_get(int64_t channel, double timeout, bool take) {
     int64_t result = WP_DONE;
     bool closed = false;
     while (!h->count) {
-        if (closed) result = WP_CLOSED;
+        if (closed || h->ended) result = WP_CLOSED;
         else if (end != 0 && wr_time_mono() >= end) result = WP_LATE;
         else if (end == 0 && wp_alone()) result = WP_ALONE;
         else {
@@ -698,6 +713,15 @@ inline int64_t wr_proc_channel_get(int64_t channel, double timeout, bool take) {
 }
 
 inline int64_t wr_proc_channel_len(int64_t channel) { return __atomic_load_n(&((wp_channel *)(uintptr_t)channel)->head->count, __ATOMIC_ACQUIRE); }
+
+/* Nothing more will be put there: those who wait for something need not wait. */
+inline void wr_proc_channel_end(int64_t channel) {
+    wp_channel *c = (wp_channel *)(uintptr_t)channel;
+    wp_lock(c->fd, F_WRLCK, true);
+    c->head->ended = 1;
+    for (int32_t i = 0; i < c->head->takers; i++) wp_ring(c->filled[1]);
+    wp_lock(c->fd, F_UNLCK, true);
+}
 
 /* ends: 1 = nothing will be taken here, 2 = nothing will be put here. The last one closes everything. */
 inline void wr_proc_channel_close(int64_t channel, int64_t ends) {
