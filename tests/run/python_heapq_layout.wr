@@ -1,0 +1,45 @@
+# The list of a heap looks as in Python, also with equal elements, and equal priorities come out in the same order.
+import heapq
+
+a = [2, 2, 1, 3]
+heapq.heapify(a)
+print(a)
+b = [5, 7, 9, 1, 3, 1, 4, 4, 2]
+heapq.heapify(b)
+print(b)
+while len(b) > 1:
+    print(heapq.heappop(b), b)
+c: list[int] = []
+for x in [5, 3, 3, 8, 1, 1, 9, 2]:
+    heapq.heappush(c, x)
+    print(c)
+print(heapq.heappushpop(c, 3), c)
+print(heapq.heapreplace(c, 3), c)
+
+class Job:
+    def __init__(self, level: int, name: str):
+        self.level = level
+        self.name = name
+    def __lt__(self, other: "Job") -> bool:
+        return self.level < other.level
+
+jobs: list[Job] = []
+for i, level in enumerate([2, 1, 2, 1, 3, 1, 2, 2, 1, 3, 3, 1]):
+    heapq.heappush(jobs, Job(level, "job" + str(i)))
+print([j.name for j in jobs])
+print([heapq.heappop(jobs).name for i in range(12)])
+
+state = 7
+def rnd(n: int) -> int:
+    global state
+    state = (state * 1103515245 + 12345) % 2147483648
+    return (state >> 8) % n
+
+for size in [0, 1, 2, 3, 10, 31, 3000]:
+    h = [rnd(size // 2 + 1) for i in range(size)]
+    heapq.heapify(h)
+    print(size, h[:20], sum(i * x % 1009 for i, x in enumerate(h)))
+    for i in range(size // 3):
+        heapq.heappop(h)
+        heapq.heappush(h, rnd(size))
+    print(h[:12], sum(i * x % 1009 for i, x in enumerate(h)))
