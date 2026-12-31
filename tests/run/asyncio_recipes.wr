@@ -1,0 +1,134 @@
+import asyncio, random, heapq, json, functools, itertools, collections
+# LRU-cached async loader, event bus, rate limiter, pipeline, supervisor
+def acached(f):
+    store = {}
+    @functools.wraps(f)
+    async def w(k):
+        if k not in store:
+            store[k] = asyncio.ensure_future(f(k))
+        return await store[k]
+    w_store = store
+    return w
+
+loads = []
+@acached
+async def load(k):
+    loads.append(k)
+    await asyncio.sleep(0)
+    return k * k
+
+class Bus:
+    def __init__(self): self.subs = collections.defaultdict(list)
+    def on(self, name):
+        def deco(f):
+            self.subs[name].append(f)
+            return f
+        return deco
+    async def emit(self, name, x, y):
+        return await asyncio.gather(*(f(x, y) for f in self.subs[name]))
+
+bus = Bus()
+@bus.on("add")
+async def add1(x: int, y: int) -> int:
+    return x + y
+@bus.on("add")
+async def add2(x: int, y: int) -> int:
+    await asyncio.sleep(0)
+    return x * y
+
+async def stage(src, dst, f):
+    while (x := await src.get()) is not None:
+        await dst.put(f(x))
+    await dst.put(None)
+
+async def pipeline(xs):
+    a, b, c = asyncio.Queue(1), asyncio.Queue(1), asyncio.Queue()
+    async def feed():
+        for x in xs: await a.put(x)
+        await a.put(None)
+    async with asyncio.TaskGroup() as tg:
+        tg.create_task(feed())
+        tg.create_task(stage(a, b, lambda x: x + 1))
+        tg.create_task(stage(b, c, lambda x: x * 2))
+    out = []
+    while not c.empty():
+        x = c.get_nowait()
+        if x is not None: out.append(x)
+    return out
+
+async def supervisor(make, limit):
+    tries = 0
+    while True:
+        tries += 1
+        t = asyncio.create_task(make(tries))
+        try:
+            return await t, tries
+        except (ValueError, ZeroDivisionError) as e:
+            print("restart after", type(e).__name__, e)
+            if tries >= limit: raise RuntimeError("too many") from e
+            await asyncio.sleep(0)
+
+async def shaky(n):
+    if n == 1: raise ValueError("first")
+    if n == 2: return str(1 // 0)
+    return "up"
+
+async def never_up(n): raise ValueError(str(n))
+
+async def merge(*gens):
+    q = asyncio.Queue()
+    async def pump(g):
+        async for x in g: await q.put((True, x))
+        await q.put((False, 0))
+    ts = [asyncio.create_task(pump(g)) for g in gens]
+    left = len(ts)
+    while left:
+        more, x = await q.get()
+        if more: yield x
+        else: left -= 1
+
+async def count(a, b):
+    for i in range(a, b):
+        await asyncio.sleep(0)
+        yield i
+
+async def main():
+    print(await asyncio.gather(*[load(k) for k in [1, 2, 1, 3, 2]]), loads)
+    print(await bus.emit("add", 3, 4), await bus.emit("none", 1, 1))
+    print(await pipeline(range(6)))
+    print(await supervisor(shaky, 5))
+    try: await supervisor(never_up, 2)
+    except RuntimeError as e: print(e, "<-")
+    print(sorted([x async for x in merge(count(0, 3), count(10, 12))]))
+    best = min([await load(k) for k in (3, 2)], key=lambda x: -x)
+    print(best, json.dumps({"r": [await load(1), await load(2)]}))
+    done, pending = await asyncio.wait([asyncio.create_task(load(i)) for i in range(5)], return_when=asyncio.ALL_COMPLETED)
+    print(sorted(t.result() for t in done), pending)
+    first, rest = await asyncio.wait({asyncio.create_task(asyncio.sleep(0.2 * i, i)) for i in range(2)}, return_when=asyncio.FIRST_COMPLETED)
+    print([t.result() for t in first], len(rest))
+    for t in rest: t.cancel()
+    async def nested():
+        async def a():
+            async def b():
+                await asyncio.sleep(0)
+                return "b"
+            return await b() + "a"
+        return await a() + "n"
+    print(await nested())
+    d = {}
+    async def fill(k):
+        await asyncio.sleep(0)
+        d[k] = d.get(k, 0) + await load(k)
+        d[k] += await load(k)
+    await asyncio.gather(*(fill(k) for k in (1, 2, 1)))
+    print(d)
+    xs = [0] * 3
+    i = 0
+    async def nxt():
+        nonlocal i
+        i += 1
+        return i - 1
+    xs[await nxt()] += await load(5)
+    xs[await nxt()], xs[await nxt()] = await load(6), await load(7)
+    print(xs, i)
+asyncio.run(main())

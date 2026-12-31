@@ -492,7 +492,9 @@ impl Parser<'_> {
     /// `what` stands where nothing can wait.
     pub(super) fn outside_async(&mut self, span: Span, what: &str) {
         self.error(span, format!("`{what}` works only inside `async def`"), format!("`{what}` hanya bisa dipakai di dalam `async def` (`asinkron fungsi`)"));
-        if self.in_func {
+        if self.in_lambda {
+            self.help("a lambda cannot wait: write an `async def` and use its name", "lambda tidak bisa menunggu: tulis `asinkron fungsi` dan pakai namanya");
+        } else if self.in_func {
             self.help("write `async` before the `def` of this function", "tulis `asinkron` di depan `fungsi` yang memuatnya");
         } else {
             self.help(
@@ -947,15 +949,15 @@ impl Parser<'_> {
             self.expect(Op::FatArrow)?;
         }
         self.check_params(&params);
-        let saved = (self.in_func, self.in_async, self.in_loop, self.in_handler);
-        (self.in_func, self.in_async, self.in_loop, self.in_handler) = (true, false, false, false);
+        let saved = (self.in_func, self.in_lambda, self.in_async, self.in_loop, self.in_handler);
+        (self.in_func, self.in_lambda, self.in_async, self.in_loop, self.in_handler) = (true, true, false, false, false);
         let body = if self.at(Op::LBrace) && !self.brace_is_dict() {
             let at = self.pos;
             LambdaBody::Block(Rc::new(self.block(at)?))
         } else {
             LambdaBody::Expr(Box::new(self.lambda_value()?))
         };
-        (self.in_func, self.in_async, self.in_loop, self.in_handler) = saved;
+        (self.in_func, self.in_lambda, self.in_async, self.in_loop, self.in_handler) = saved;
         Ok(Expr { kind: ExprKind::Lambda { params, body }, span: self.span_from(start) })
     }
 

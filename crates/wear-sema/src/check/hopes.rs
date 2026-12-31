@@ -137,7 +137,7 @@ impl<'a> Checker<'a> {
 
     /// The same if `e` has an optional type.
     pub(super) fn hoped_value(&mut self, e: TExpr) -> TExpr {
-        if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.hoped(e) } else { e }
+        if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.hoped(e) } else { self.settled(e) }
     }
 
     /// `e` where none is of no use. A program that did not test it before stops as in Python, with an error that it can
@@ -305,7 +305,7 @@ impl<'a> Checker<'a> {
         let name = name.clone();
         let store = matches!(how, Use::SetAttr(_));
         let e = self.hoped_object(e, &name);
-        let e = self.needed(e, how);
+        let e = if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.needed(e, how) } else { e };
         // Any object can get a new field.
         let gets_field = |s: &Self| matches!(s.t.get(e.ty), TyK::Nom(d, _) if !defined_below(&s.d, d, &name));
         if self.strict || store && gets_field(self) { e } else { self.of_subclass(e, &name) }

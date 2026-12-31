@@ -267,6 +267,7 @@ impl Parser<'_> {
         self.nested = self.in_func;
         let outer = self.kwargs.len();
         self.in_func = true;
+        self.in_lambda = false;
         self.in_async = is_async;
         self.in_loop = false;
         self.in_handler = false;
@@ -427,6 +428,7 @@ impl Parser<'_> {
         let place = self.place();
         self.in_method = false;
         self.in_func = false;
+        self.in_lambda = false;
         self.in_async = false;
         self.in_loop = false;
         self.in_handler = false;

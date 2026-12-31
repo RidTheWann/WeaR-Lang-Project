@@ -21,7 +21,7 @@ async def pelayan(nama, pesanan, dapur, hasil):
 
 async def main():
     pesanan = asyncio.PriorityQueue()
-    for i, (menu, lama) in enumerate([("nasi goreng", 0.03), ("teh", 0.01), ("sate", 0.06), ("bakso", 0.02)]):
+    for i, (menu, lama) in enumerate([("nasi goreng", 0.18), ("teh", 0.04), ("sate", 0.25), ("bakso", 0.04)]):
         pesanan.put_nowait((i, menu, lama))
     dapur = Dapur(2)
     hasil = {}

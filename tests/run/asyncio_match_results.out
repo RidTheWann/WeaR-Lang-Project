@@ -1,0 +1,15 @@
+zero
+boom 7
+lookup KeyError 'k'
+item 3
+err or 0
+err or 0
+err or 0
+item 3
+fine
+bad n ('n',)
+x 0.0
+OSError
+none
+float 4.5
+isinstance 7

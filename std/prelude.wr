@@ -1275,6 +1275,10 @@ struct __Sends:
 
 # --------------------------------------------------------------- async
 
+# The event loop, for asynchronous generators.
+class __Keeper:
+    def __left(self, closing: coroutine[none]): pass
+
 # What the call of an `async def` function gives. The compiler makes a class of each such function, as it does with
 # generators. The function runs when somebody asks for its next step; `asyncio` does that, and `await`.
 class coroutine[T]:
@@ -1312,13 +1316,29 @@ def __unused(c):
 class __Nothing:
     pass
 
+# The result of a task in a variable that is used for tasks with results of different types. Only its end can be awaited.
+struct __Lost:
+    pass
+
 # An `async def` function with `yield`.
 class async_iter[T]:
+    # As in `iter`.
     __state: int = 0
     # The current element.
     __value: __Step[T]
     # The function has to end: it finds a GeneratorExit where it stopped.
     __closing: bool = false
+    # Who closes it when nobody needs it any more. Only set between its start and its end, and if it has a `finally`.
+    __keeper: __Keeper? = none
+    # Somebody waits for the next element.
+    __busy: bool = false
+
+    # Creating the coroutine keeps the object alive.
+    def __del__(self):
+        k = self.__keeper
+        if k is not none and self.__state > 0 and not self.__busy:
+            self.__keeper = none
+            k.__left(self.aclose())
 
     def __aiter__(self) -> async_iter[T]:
         return self
@@ -1328,8 +1348,17 @@ class async_iter[T]:
             return x
         raise StopAsyncIteration()
 
+    # A loop calls these around each step, if others may have the generator, too.
+    def __take_turn(self):
+        if self.__busy and self.__state > 0:
+            raise RuntimeError("anext(): asynchronous generator is already running")
+        self.__busy = true
+    def __end_turn(self): self.__busy = false
+
     async def aclose(self) -> none:
         if self.__state > 0:
+            if self.__busy:
+                raise RuntimeError("aclose(): asynchronous generator is already running")
             self.__closing = true
             try:
                 async for _ in self:
@@ -1365,7 +1394,10 @@ class __Outcome[T]:
         return str(self.__got()) if e is none else str(e)
     def __repr__(self) -> str:
         e = self.__error
-        return repr(self.__got()) if e is none else repr(e)
+        if e is none:
+            return repr(self.__got())
+        # `gather` of Python makes these with an empty message.
+        return "CancelledError('')" if e is CancelledError and e.message == "" else repr(e)
 
 def aiter(xs):
     return xs.__aiter__()

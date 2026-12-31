@@ -1,0 +1,38 @@
+import asyncio
+
+async def show(n):
+    await asyncio.sleep(0)
+    print("show", n)
+
+async def num(n):
+    await asyncio.sleep(0)
+    return n
+
+async def main():
+    print(await show(1), "after")
+    print(await show(1))
+    x = await show(2)
+    print(x)
+    print(x is None)
+    y = [await show(3), await show(4)]
+    print(y, len(y))
+    print(f"{await show(5)}")
+    s = str(await show(6))
+    print(s)
+    d = {"a": await show(7)}
+    print(d)
+    t = asyncio.create_task(show(8))
+    print(await t, t.done(), t.result())
+    if await show(9) is None:
+        print("is none")
+    if not await show(10):
+        print("falsy")
+    z = await show(11) or "dflt"
+    print(z)
+    print((await show(12), 1))
+    a, b = await show(13), 5
+    print(a, b)
+    r = await asyncio.gather(show(14), show(15))
+    print(r)
+
+asyncio.run(main())

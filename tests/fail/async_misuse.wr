@@ -13,3 +13,9 @@ def plain():
         print(x)
     async with asyncio.Lock():  # error: `async with` works only inside `async def`
         pass
+
+async def order(xs: list[int]):
+    xs.sort(key=lambda x: await twice(x))  # help: a lambda cannot wait: write an `async def` and use its name
+
+async def twice(x: int):
+    return x * 2

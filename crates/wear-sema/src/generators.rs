@@ -97,6 +97,7 @@ struct Expand<'p> {
     /// Some function uses this generator in that way.
     local: HashSet<FuncId>,
     coroutines: HashMap<FuncId, LocalId>,
+    coroutine_types: HashSet<TypeId>,
 }
 
 /// Takes all generator and `async` functions of the program apart.
@@ -157,7 +158,8 @@ pub fn expand(p: &mut Program, made: Generators, defaults: &mut Vec<FuncId>, js:
     }
     uses.resize_with(p.funcs.len(), Vec::new);
     let local = uses.iter().flatten().map(|c| c.gen).collect();
-    let mut x = Expand { p, slots, infos: HashMap::new(), begun: HashSet::new(), uses, local, coroutines };
+    let coroutine_types = asyncs.iter().map(|f| p.funcs[f.0 as usize].ret).collect();
+    let mut x = Expand { p, slots, infos: HashMap::new(), begun: HashSet::new(), uses, local, coroutines, coroutine_types };
     for g in generators.iter().chain(&asyncs) {
         x.declare(*g, guarded.contains(g));
     }
@@ -782,13 +784,13 @@ impl Expand<'_> {
         let id = ClassId(p.classes.len() as u32);
         let class = p.types.intern(Type::Class(id));
         let vtable = vec![None; p.slots.len()];
-        let fields = p.classes[base.0 as usize].fields.clone();
-        p.classes.push(Class { name: format!("generator {name}"), symbol: String::new(), base: Some(base), fields, vtable, del: None });
+        let Class { fields, del, .. } = p.classes[base.0 as usize].clone();
+        p.classes.push(Class { name: format!("generator {name}"), symbol: String::new(), base: Some(base), fields, vtable, del });
         let ret = p.slots[slot.0 as usize].ret;
         let step = stepper(p, &name, class, ret, false, span);
         p.classes[id.0 as usize].vtable[slot.0 as usize] = Some(step);
         let close = guarded.then(|| closer(p, step, class, ret, false, &name, span));
-        p.classes[id.0 as usize].del = close;
+        p.classes[id.0 as usize].del = close.or(del);
         self.infos.insert(f, Info { class, step, close, value: None });
     }
 
@@ -862,7 +864,8 @@ impl Expand<'_> {
         inputs.iter().chain(&me).filter(|l| start.has(**l)).for_each(|l| keep.add(*l));
         let mut watched = HashSet::new();
         for (i, l) in locals.iter().enumerate() {
-            if has_del(p, l.ty, &mut HashSet::new()) {
+            // What a coroutine holds is not known yet.
+            if self.coroutine_types.contains(&l.ty) || has_del(p, l.ty, &mut HashSet::new()) {
                 watched.insert(LocalId(i as u32));
             }
         }

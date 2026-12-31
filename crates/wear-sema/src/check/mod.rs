@@ -1216,6 +1216,7 @@ impl<'a> Checker<'a> {
             self.cx().init = Some(InitCx { class, escapes: vec![], early: vec![], leaks: false, struct_fields });
         }
         let mut body = self.block(&def.body);
+        body = self.known_to_loop(body, def);
         body.splice(0..0, start);
         let falls = !self.cxr().flow.dead;
         if is_init {
@@ -1641,7 +1642,7 @@ impl<'a> Checker<'a> {
                     let (en, id) = (d.msg.en.clone(), d.msg.id.clone());
                     let inner = d.span;
                     d.span = inst.at;
-                    let optional = inst.params.iter().find(|t| matches!(self.t.kind_ref(**t), TyK::Optional(_)));
+                    let optional = inst.params.iter().find(|t| matches!(self.t.kind_ref(**t), TyK::Optional(_)) && en.contains(&self.show(**t)));
                     if !d.is_error() && en.contains(MAY_BE_NONE) {
                         d.msg.en = format!("a value in `{}` {MAY_BE_NONE}", inst.name);
                         d.msg.id = format!("sebuah nilai di `{}` mungkin kosong di sini", inst.name);
@@ -1666,6 +1667,12 @@ impl<'a> Checker<'a> {
                         d.msg.en = format!("`{name}` does not work here: {en}");
                         d.msg.id = format!("`{name}` tidak bisa dipakai di sini: {id}");
                         d = d.note(inner, "inside the library", "di dalam pustaka");
+                        if en.contains(" | Exception`") {
+                            d = d.help(
+                                "results of `gather` with `return_exceptions` may be errors; take the others out first: `[r for r in rs if not isinstance(r, Exception)]`",
+                                "hasil `gather` dengan `return_exceptions` bisa berupa error; ambil dulu yang bukan: `[r for r in rs if not isinstance(r, Exception)]`",
+                            );
+                        }
                     }
                     at = inst.parent;
                     break;

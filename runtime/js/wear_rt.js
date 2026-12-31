@@ -32,6 +32,10 @@ function $raisedAt(error) {
   return $site.error === error ? $where($site.raised) : "";
 }
 
+function $siteAt(error) {
+  return $site.error === error ? $site.raised : 0;
+}
+
 // A bug in the WeaR program. No generated `catch` accepts it.
 class $Panic extends Error {
   constructor(text, at) {

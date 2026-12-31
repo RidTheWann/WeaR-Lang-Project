@@ -1,0 +1,23 @@
+--- 0
+got 1
+a closing
+a closed
+--- 1
+got 1
+b closing
+b closed
+--- 2
+got 1
+c closing
+c closing cancelled
+--- 3
+got 1
+wait forever
+let go
+--- 4
+five false
+got 1
+late done
+late closing
+late closed
+end

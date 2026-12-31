@@ -386,6 +386,8 @@ pub struct Decls<'a> {
     pub nothing_class: Option<DeclId>,
     /// `StopIteration`, `__StopWith` and `__Sending` for generators that return a value.
     pub stop_classes: Option<[DeclId; 3]>,
+    /// `__Lost`, the result of a task that may be of several types.
+    pub lost_class: Option<DeclId>,
     pub outcome_class: Option<DeclId>,
 }
 
@@ -413,6 +415,7 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
             async_iter_class: None,
             nothing_class: None,
             stop_classes: None,
+            lost_class: None,
             outcome_class: None,
         },
     };
@@ -424,6 +427,7 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
             (c.d.coro_class, c.d.async_iter_class) = (class("coroutine"), class("async_iter"));
             (c.d.nothing_class, c.d.outcome_class) = (class("__Nothing"), class("__Outcome"));
             c.d.stop_classes = class("StopIteration").zip(class("__StopWith")).zip(class("__Sending")).map(|((a, b), c)| [a, b, c]);
+            c.d.lost_class = class("__Lost");
         }
     }
     let mut d = c.d;

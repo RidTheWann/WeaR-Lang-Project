@@ -1879,6 +1879,10 @@ impl<'a> Checker<'a> {
             return vec![st(TS::Expr(x), span)];
         }
         let from = self.concrete_unless_literal(x.ty);
+        // What a decorated function gives is known when its wrapper has been checked. The callers do not decide it.
+        if let Some(r) = self.coro_result(from).or_else(|| self.async_elem(from)) {
+            self.concrete_unless_literal(r);
+        }
         if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async && self.is_nothing(from) {
             return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
         }
@@ -1988,7 +1992,13 @@ impl<'a> Checker<'a> {
 
     /// `SystemExit` and `KeyboardInterrupt`, if something in the program can raise them.
     fn exit_classes(&mut self) -> Vec<Ty> {
-        let known = self.loaded.exits.iter().filter_map(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty));
+        let mut names = self.loaded.exits.clone();
+        // It comes out of every `yield` of an asynchronous generator, without being named anywhere.
+        let ret = &self.frame().ret;
+        if ret.is_async && ret.gen.is_some() && !names.contains(&"GeneratorExit") {
+            names.push("GeneratorExit");
+        }
+        let known = names.iter().filter_map(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty));
         known.collect::<Vec<_>>().into_iter().map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
     }
 
@@ -2107,7 +2117,9 @@ impl<'a> Checker<'a> {
         let ty = self.value(w.object, None).ty;
         let name = if w.close.is_some() { "__exit__" } else { "__aexit__" };
         if self.find_method(ty, name, None).is_none() {
-            return self.try_blocks(body, vec![], None, w.close, span);
+            // `with lock:` for a lock that needs `async with`; reported where the block starts.
+            let close = w.close.filter(|_| self.find_method(ty, "__aexit__", None).is_none());
+            return self.try_blocks(body, vec![], None, close, span);
         }
         let swallows = self.may_swallow(ty, name);
         let answer = if swallows { w.maybe } else { w.never };

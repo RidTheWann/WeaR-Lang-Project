@@ -64,11 +64,14 @@ extend list[T]:
 
 * `coroutine[T]` is the type of what an `async def` gives, `async_iter[T]` that of an asynchronous generator. Sema finds both by name, and their first fields belong to the
   compiler: `__state` as in `iter[T]`, `__value` (the result or the current element), and `__closing` of `async_iter[T]` (it finds a `GeneratorExit` where it stopped).
+  `async_iter[T]` also has `__busy`, set while somebody waits for the next element (`__take_turn` and `__end_turn`, which `async for` calls if others may have the generator), and `__keeper`, the event loop
+  that closes it when it is dropped: `__del__` hands `aclose()` to `__Keeper.__left`.
 * The step function gives a `bool`: whether the end (or an element) is there. If not, the function that awaits it pauses as well, up to `Task` in `std/asyncio.wr`, which calls
   `c.__advance()`. The statement `__pause()` is the innermost of these stops; library only.
 * `await x` takes a `coroutine[T]` itself; of other things it awaits `x.__await__()`, or `x.__await_any()` for a task whose result type is not known.
 * `crates/wear-sema/src/hoist.rs` moves every `await` inside an expression in front of its statement and keeps the order of evaluation.
-* Names of `std/asyncio.wr` used by sema: `__leave(g)` stands behind an `async for` over a generator that this loop has made; the statement `run(...)` is `__run_only(...)`, which has no result and so
+* `__Lost` is the type of the results of tasks with different result types in one variable. Only sema makes it, and every use of such a result is an error.
+* Names of `std/asyncio.wr` used by sema: `__leave(g)` stands behind an `async for` over a generator that this loop has made; `__begun(g)` and `__over(g)` stand around the body of an asynchronous generator with a `finally`; the statement `run(...)` is `__run_only(...)`, which has no result and so
   works on a web page.
 
 ## Std-only language extensions

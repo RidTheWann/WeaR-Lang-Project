@@ -441,13 +441,14 @@ asyncio.run(main())
   that of one of these: `def __await__(self): return self.load().__await__()`. In other functions, lambdas and generator expressions it is an error.
 * `async for x in it` walks over an asynchronous generator or an object with `__aiter__` and `async def __anext__` (which ends with `raise StopAsyncIteration`), also in comprehensions.
   `async with` calls `async def __aenter__` and `__aexit__`. `@asynccontextmanager`, `aclosing(x)`, `aiter(x)` and `anext(x)` exist.
-* An `async def` with `yield` is an asynchronous generator, `async_iter[T]`. When a loop leaves it early, `asyncio` closes it a little later, as in Python; `await g.aclose()` closes it at once.
-  Its `except GeneratorExit` sees that. It cannot be sent values (`asend`, `athrow`).
+* An `async def` with `yield` is an asynchronous generator, `async_iter[T]`. When nobody needs it any more before its end, `asyncio` closes it a little later, as in Python, and at the latest when `run` ends
+  (on JavaScript mostly there, see 10); `await g.aclose()` closes it at once. It finds a `GeneratorExit` at its `yield`, which `except Exception` lets pass. Two tasks that ask the same generator for
+  an element at the same time get a `RuntimeError`. It cannot be sent values (`asend`, `athrow`).
 * Errors go through `await` to the caller like through a call. A cancelled task finds `asyncio.CancelledError` at its `await`; its `finally` blocks run and may await something. `except Exception` lets it pass.
 * The result type is inferred as for other functions, or given: `async def f() -> int` gives an `int` to those who await it. `Coroutine[Any, Any, T]` and `Awaitable[T]` are `coroutine[T]`,
   `AsyncIterator[T]`, `AsyncIterable[T]` and `AsyncGenerator[T, None]` are `async_iter[T]`; as the type of a parameter they also accept everything else that can be awaited or walked over.
 * A coroutine that is neither awaited nor given to anybody gets the warning `this coroutine never runs`, and so does an `async` function that is passed on as a callback without a result. A
-  coroutine used as if it was its result is an error whose help says `await`. Awaiting one twice raises `RuntimeError`.
+  coroutine used as if it was its result is an error whose help says `await`. One that is printed or made a text gets a warning. Awaiting one twice raises `RuntimeError`.
 * Decorators (6.1) work on `async def` functions; `wrapper` is `async` or returns the coroutine. Methods, static methods, class methods, properties and functions inside other functions can be `async`.
 * Like a generator, a coroutine is compiled to a class that remembers where it stopped. Programs without `async` contain nothing of all this.
 
@@ -984,13 +985,16 @@ the one of CPython, and the same on all targets.
 * `get_running_loop()`, `get_event_loop()` and `new_event_loop()` give the loop with `time call_soon call_later call_at create_task create_future run_until_complete run_forever stop close is_running is_closed`.
   There are no sockets, streams, signals and subprocesses of `asyncio`. `to_thread(f, x)` and `loop.run_in_executor(none, f, x)` call `f` at once, and nobody else runs meanwhile.
 * `gather` of coroutines with one result type gives a list; if the types differ, it gives a tuple, which `a, b = await asyncio.gather(f(), g())` unpacks. With `return_exceptions=True` an element is a result or an error:
-  `isinstance(r, Exception)`, `r is None` and `type(r).__name__` tell which; used as a result without such a test, an error stops the program. `gather()` gives an empty list; in `gather(*xs)` something must say
+  `isinstance(r, Exception)`, `r is None`, `match r:` and `type(r).__name__` tell which; used as a result without such a test, an error raises `TypeError`. `gather()` gives an empty list; in `gather(*xs)` something must say
   what `xs` holds, also when it is empty.
 * `t: asyncio.Task` leaves the type of the result to be inferred, `asyncio.Task[int]` gives it; the same holds for `Queue`, `Future`. All elements of a queue have one type.
+  A list may hold tasks with results of different types, but such a list only serves to wait for them or to cancel them: using one of the results is an error.
 * An error in a task that nobody awaits is reported on stderr at the end: `Task exception was never retrieved: Task-3: ValueError: text`. `wear run --debug` also finds tasks that keep each other alive.
+* An error in a function that the loop calls (`call_soon`, `call_later`, `add_done_callback`) is reported on stderr, `Exception in callback: ValueError: text`, and the loop goes on. Tasks that still wait when
+  the loop is closed for good are reported as well: `Task was destroyed but it is pending: Task-2`.
 * If all tasks wait and nothing can wake one of them, `run` raises `RuntimeError`; Python hangs there.
 * Ctrl-C ends the program at once, without `finally`.
-* `await asyncio.fetch(url, method="GET", body="", headers={})` is an addition of WeaR: it asks a web server and gives a `Response` with `status`, `ok` (200 to 299), `headers` (names in lower case), `text` and `json()`. It raises
+* `await asyncio.fetch(url, method="GET", body="", headers={})` is an addition of WeaR: it asks a web server and gives a `Response` with `status`, `ok` (200 to 299), `headers` (names in lower case; repeated ones are joined with `, `), `text` and `json()`. It follows redirects. It raises
   `ConnectionError` if there is no answer. Many requests run side by side on JavaScript, in Node (js, wasm) and on pages, where the rules of the browser for other origins hold. Native programs use the program `curl` and make one request at a time;
   the other tasks and timeouts wait meanwhile.
 
@@ -1055,6 +1059,8 @@ Built-in names are ordinary names in the outermost scope: user definitions shado
 * `__del__` and `weak` depend on deterministic release and are exact on native/wasm; on JavaScript `__del__` never runs and a weak reference stays valid.
 * For the same reason a generator that is dropped half way, without `close()` and outside of the `for` that made it, runs its `finally` blocks only on native/wasm. "Made it" includes calls of closures and methods, unless some function
   that could be meant returns a generator which a variable or a field holds.
+* An asynchronous generator that is dropped half way is closed a little later on native/wasm, and on JavaScript when `asyncio.run` ends. Only `async for x in rows():`, which calls the function or method `rows` itself, closes it
+  a little later there, too.
 * A method that changes `self` and appends to the list that holds `self` sees its own changes through the list at once on JavaScript, on
   native/wasm only after it returned.
 * Work for several cores runs one task after the other on Windows, JavaScript and WebAssembly, see 8.12.

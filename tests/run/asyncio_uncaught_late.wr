@@ -1,0 +1,21 @@
+import asyncio
+
+async def other():
+    await asyncio.sleep(10)
+
+async def fails(n):
+    await asyncio.sleep(0)
+    if n: raise KeyError(f"f{n}")
+
+async def main():
+    t = asyncio.create_task(other())
+    a = asyncio.create_task(fails(1))
+    b = asyncio.create_task(fails(2))
+    await asyncio.wait([a, b])
+    try:
+        await b
+    except KeyError:
+        print("b failed")
+    await a
+
+asyncio.run(main())
