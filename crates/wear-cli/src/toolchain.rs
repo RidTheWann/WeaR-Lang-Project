@@ -62,6 +62,8 @@ pub struct Cc {
     pub os: Os,
     /// Compiles for another system than this one.
     pub cross: bool,
+    /// clang that uses the linker and the C library of Visual Studio.
+    pub is_msvc: bool,
 }
 
 impl Cc {
@@ -73,7 +75,8 @@ impl Cc {
             && (name(&real).contains("gcc") || name(&program).contains("gcc"))
             && !(cfg!(target_os = "macos") && !cross);
         let is_clang = !is_gcc && (!prefix.is_empty() || name(&real).contains("clang") || cfg!(target_os = "macos"));
-        Cc { program, prefix: prefix.iter().map(|s| s.to_string()).collect(), is_gcc, is_clang, os, cross }
+        let is_msvc = cfg!(windows) && !cross && !is_gcc && version_line(&program, &["-dumpmachine"]).is_some_and(|t| t.contains("msvc"));
+        Cc { program, prefix: prefix.iter().map(|s| s.to_string()).collect(), is_gcc, is_clang, os, cross, is_msvc }
     }
 
     pub fn command(&self) -> Command {
@@ -87,6 +90,10 @@ impl Cc {
     }
 }
 
+/// Which of the usual compilers is taken. On Windows gcc is MinGW, which brings all it needs along, while clang
+/// needs Visual Studio.
+const NATIVE: [&str; 3] = if cfg!(windows) { ["gcc", "clang", "cc"] } else { ["clang", "gcc", "cc"] };
+
 /// The C compiler for this machine: `--cc`, `WEAR_CC`, `CC`, then clang, gcc, cc, zig.
 pub fn native_cc(requested: Option<&str>) -> Option<Cc> {
     let host = |p: PathBuf| Cc::new(p, &[], Os::host(), false);
@@ -95,7 +102,7 @@ pub fn native_cc(requested: Option<&str>) -> Option<Cc> {
     }
     let from_env = ["WEAR_CC", "CC"].iter().filter_map(|v| std::env::var(v).ok()).find_map(|v| find_program(&v));
     from_env
-        .or_else(|| ["clang", "gcc", "cc"].iter().find_map(|n| find_program(n)))
+        .or_else(|| NATIVE.iter().find_map(|n| find_program(n)))
         .map(host)
         .or_else(|| find_program("zig").map(|p| Cc::new(p, &["cc"], Os::host(), false)))
 }
