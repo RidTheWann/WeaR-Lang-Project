@@ -2510,6 +2510,9 @@ impl<'a> Checker<'a> {
             if let Some(p) = path {
                 self.rule_out(&mut no, p, ty, target);
             }
+            if self.t.has_vars(target) {
+                self.open_tests.insert(target);
+            }
             let test = |x: TExpr| TExpr::new(TK::IsInstance(x.boxed(), target), BOOL, span);
             let expr = if !optional {
                 test(x)
