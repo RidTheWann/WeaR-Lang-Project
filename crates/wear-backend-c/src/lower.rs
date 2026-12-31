@@ -197,9 +197,18 @@ struct Pad {
     release: String,
 }
 
+/// A variable with one character that never changes. The C code keeps the first byte of it in `byte`.
+struct Char {
+    name: String,
+    byte: String,
+    /// The text and the offset where a loop over the text found it.
+    at: Option<(String, String)>,
+}
+
 #[derive(Default)]
 struct CBlock {
     live: usize,
+    chars: usize,
     pins: usize,
     pads: Vec<Pad>,
 }
@@ -267,6 +276,7 @@ pub(crate) struct Lower<'a> {
     ctxs: Vec<Ctx>,
     /// Locals that must not be moved because a borrowed value still refers to them.
     pins: Vec<LocalId>,
+    chars: Vec<Char>,
     /// Fields of new objects that the next statements set for the first time.
     fresh: HashSet<(LocalId, u32)>,
     /// The current position cannot be reached.
@@ -314,6 +324,7 @@ impl<'a> Unit<'a> {
             handlers: vec![],
             ctxs: vec![],
             pins: vec![],
+            chars: vec![],
             fresh: HashSet::new(),
             dead: false,
             returning: false,
@@ -520,7 +531,7 @@ impl<'a> Lower<'a> {
     }
 
     fn open(&mut self) {
-        self.blocks.push(CBlock { live: self.live.len(), pins: self.pins.len(), pads: vec![] });
+        self.blocks.push(CBlock { live: self.live.len(), chars: self.chars.len(), pins: self.pins.len(), pads: vec![] });
     }
 
     /// Ends a C block: releases what it owns and places its pads.
@@ -549,6 +560,7 @@ impl<'a> Lower<'a> {
             }
         }
         let b = self.blocks.pop().unwrap();
+        self.chars.truncate(b.chars);
         self.pins.truncate(b.pins);
     }
 
@@ -1818,6 +1830,11 @@ impl<'a> Lower<'a> {
                 return self.let_new(l, *c, rest);
             }
         }
+        if let (false, false, Some(Expr { kind: ExprKind::Builtin(b, args), span, .. })) = (local.boxed, local.mutated, value) {
+            if matches!(b, Builtin::StrOffChar | Builtin::StrIndex) {
+                return self.let_char(l, *b, args, *span);
+            }
+        }
         let rc = self.t().is_rc(ty);
         if let Some(roots) = self.cursors.roots.get(&l) {
             self.pins.extend(roots); // the first value must not move them either
@@ -1864,6 +1881,40 @@ impl<'a> Lower<'a> {
         let uid = self.push_live(&name, ty);
         self.release_holds(&v.holds);
         self.locals[l.0 as usize] = Some(LocalInfo { c: name, kind: Kind::Owned(uid), block });
+    }
+
+    /// `ch = text[i]` and the variable of `for ch in text`.
+    fn let_char(&mut self, l: LocalId, b: Builtin, args: &'a [Expr], span: Span) {
+        let name = self.local_name(l);
+        let byte = format!("b_{}", l.0);
+        let vals = self.reads(args);
+        if self.dead {
+            return;
+        }
+        let (s, i) = (vals[0].op(), vals[1].op());
+        let at = match b {
+            Builtin::StrOffChar => {
+                self.line(format!("unsigned char {byte} = WR_CHAR_AT({s}, {i});"));
+                self.line(format!("wr_str *{name} = wr_str_char_at({s}, {i}, {byte});"));
+                Some((s, i))
+            }
+            _ => {
+                self.line(format!("wr_str *{name} = wr_str_index({s}, {i}, {});", self.loc(span)));
+                self.line(format!("unsigned char {byte} = WR_CHAR_AT({name}, 0);"));
+                None
+            }
+        };
+        let uid = self.push_release(format!("wr_char_release({byte}, {name});"));
+        for v in &vals {
+            self.release_holds(&v.holds);
+        }
+        self.chars.push(Char { name: name.clone(), byte, at });
+        self.locals[l.0 as usize] = Some(LocalInfo { c: name, kind: Kind::Owned(uid), block: self.blocks.len() });
+    }
+
+    /// The variable with the first byte of a character.
+    fn char_byte(&self, name: &str) -> Option<&str> {
+        self.chars.iter().rfind(|c| c.name == name).map(|c| c.byte.as_str())
     }
 
     /// Nothing in `rest` can end the life of the borrowed value.
@@ -2152,7 +2203,13 @@ impl<'a> Lower<'a> {
             }
         }
         self.ctxs.push(Ctx::Loop { id, live: self.live.len(), breaks: false, continues: false });
-        self.scope(body);
+        self.open();
+        self.stmts(body);
+        // The step may use the characters that the body declares before anything can jump there.
+        let first = body.iter().map_while(|s| if let StmtKind::Let(l, _) = &s.kind { Some(self.local_name(*l)) } else { None });
+        let first: HashSet<String> = first.collect();
+        let mut chars = self.chars.split_off(self.blocks.last().unwrap().chars);
+        self.close();
         let Some(Ctx::Loop { breaks, continues, .. }) = self.ctxs.pop() else { unreachable!() };
         if continues {
             self.line(format!("c{id}:;"));
@@ -2160,7 +2217,11 @@ impl<'a> Lower<'a> {
         }
         if !self.dead && !step.is_empty() {
             self.line("{");
+            let n = self.chars.len();
+            chars.retain(|c| first.contains(&c.name));
+            self.chars.append(&mut chars);
             self.scope(step);
+            self.chars.truncate(n);
             self.line("}");
         }
         self.close();

@@ -966,14 +966,14 @@ static wr_str *wr_str_concat_n(int n, const wr_str *const *parts) {
 }
 
 /* Gives `*place` room for `need` bytes and makes the caller its only owner. */
-static WR_NOINLINE void wr_str_grow(wr_str **place, int64_t need) {
-    wr_str *t = *place;
+/* Takes t and returns the text with more room. It does not take the address of a variable: that would keep
+ * the variable in memory, and every append would wait for it. */
+static WR_NOINLINE wr_str *wr_str_grow(wr_str *t, int64_t need) {
     if (t->rc != 1) { /* shared or static: the first append makes a copy without much reserve */
         wr_str *n = wr_str_reserve(t->len, t->cps, need);
         memcpy(n->data, t->data, (size_t)t->len);
-        *place = n;
         wr_str_release(t);
-        return;
+        return n;
     }
     if (need > (int64_t)(PTRDIFF_MAX - 64)) wr_oom();
     int64_t cap = t->cap, want = cap + (cap < (1 << 20) ? cap : cap / 2);
@@ -983,23 +983,20 @@ static WR_NOINLINE void wr_str_grow(wr_str **place, int64_t need) {
     if (wr_pos.s == t) wr_pos.s = NULL; /* the address may change */
     t = (wr_str *)wr_realloc(t, old_size, size);
     t->cap = (wr_len)(size - WR_STR_HDR - 1);
-    *place = t;
+    return t;
 }
 
-static void wr_str_append(wr_str **place, const wr_str *s) {
-    wr_str *t = *place;
+static wr_str *wr_str_appended(wr_str *t, const wr_str *s) { /* takes t */
     int64_t add = s->len, add_cps = s->cps, old = t->len;
-    if (!add) return;
+    if (!add) return t;
     if (!old && t->rc != 1) {
         wr_str *n = wr_str_same(s);
-        *place = n;
         wr_str_release(t);
-        return;
+        return n;
     }
     bool self = s == t;
     if (t->rc != 1 || add > t->cap - old) {
-        wr_str_grow(place, old + add);
-        t = *place;
+        t = wr_str_grow(t, old + add);
         if (self) s = t;
     }
     if (self) {
@@ -1011,6 +1008,7 @@ static void wr_str_append(wr_str **place, const wr_str *s) {
     t->cps += (wr_len)add_cps;
     t->hash = 0;
     t->data[old + add] = 0;
+    return t;
 }
 
 static bool wr_str_eq(const wr_str *a, const wr_str *b) {
@@ -1108,6 +1106,10 @@ static int64_t wr_str_seek(const wr_str *s, int64_t cp) {
 }
 
 WR_INLINE int64_t wr_str_offset(const wr_str *s, int64_t cp) { return wr_str_ascii(s) ? cp : wr_str_seek(s, cp); }
+
+static wr_str *wr_str_char_at(const wr_str *s, int64_t off, unsigned char b) {
+    return WR_LIKELY(b < 128) ? wr_ascii_str((char)b) : wr_str_off_char(s, off);
+}
 
 static int64_t wr_str_off_next(const wr_str *s, int64_t off) {
     if (off >= s->len) return s->len;
@@ -2403,14 +2405,14 @@ static wr_str *wr_read_line(bool keep) {
             return wr_str_from_bytes(p, (wr_len)(part + keep));
         }
         if (!line) line = wr_str_reserve(0, 0, part);
-        if (line->len + part > line->cap) wr_str_grow(&line, line->len + part);
+        if (line->len + part > line->cap) line = wr_str_grow(line, line->len + part);
         memcpy(line->data + line->len, p, (size_t)part);
         line->len += (wr_len)part;
         line->data[line->len] = 0;
         if (!nl) continue;
         if (line->len && line->data[line->len - 1] == '\r') line->len--;
         if (keep) {
-            if (line->len == line->cap) wr_str_grow(&line, (int64_t)line->len + 1);
+            if (line->len == line->cap) line = wr_str_grow(line, (int64_t)line->len + 1);
             line->data[line->len++] = '\n';
         }
         line->data[line->len] = 0;
@@ -2811,7 +2813,7 @@ static wr_str *wr_load_file(const wr_str *path) {
     wr_str *s = wr_str_reserve(0, 0, size.QuadPart + 1);
     for (;;) {
         DWORD n = 0;
-        if (s->len == s->cap) wr_str_grow(&s, (int64_t)s->len + 4096);
+        if (s->len == s->cap) s = wr_str_grow(s, (int64_t)s->len + 4096);
         int64_t room = s->cap - s->len;
         if (!ReadFile(h, s->data + s->len, room > 1 << 30 ? 1u << 30 : (DWORD)room, &n, NULL)) {
             if (GetLastError() == ERROR_BROKEN_PIPE) break;
@@ -3082,7 +3084,7 @@ static wr_str *wr_load_file(const wr_str *path) {
     int64_t size = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? (int64_t)st.st_size : 0;
     wr_str *s = wr_str_reserve(0, 0, size + 1);
     for (;;) {
-        if (s->len == s->cap) wr_str_grow(&s, (int64_t)s->len + 4096);
+        if (s->len == s->cap) s = wr_str_grow(s, (int64_t)s->len + 4096);
         int64_t room = s->cap - s->len;
         ssize_t n = read(fd, s->data + s->len, room > 1 << 30 ? 1u << 30 : (size_t)room);
         if (n < 0) {
