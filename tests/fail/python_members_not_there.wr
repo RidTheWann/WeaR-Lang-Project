@@ -1,9 +1,7 @@
 import random
 import functools
 from decimal import Decimal, getcontext
-from functools import cache
 
-@cache
 def twice(n: int) -> int: return 2 * n
 print(random.randbytes(3))            # error: module `random` has no `randbytes`
 print(twice(2), twice.cache_info())   # error: `fn(int) -> int` has no field or method `cache_info`

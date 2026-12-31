@@ -154,6 +154,9 @@ pub fn load(
     l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
     let main = l.module(main, path, false);
     l.out.main = main;
+    if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && ["cache_info", "cache_clear", "cache_parameters"].iter().any(|n| f.text.contains(n))) {
+        l.out.mods.iter_mut().filter(|m| !m.is_std).for_each(|m| decorate::count_all(&mut m.ast.body));
+    }
     l.out
 }
 
@@ -255,7 +258,7 @@ impl ModuleLoader<'_> {
             decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if argparse || has(&["@", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
+        if argparse || has(&["@", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {

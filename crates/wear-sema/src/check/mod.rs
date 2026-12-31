@@ -1002,7 +1002,14 @@ impl<'a> Checker<'a> {
                 assigned_in_funcs: true,
             });
             let (k, v) = (self.t.fresh(), self.t.fresh());
-            let ty = self.t.dict(k, v);
+            let counted = if self.d.func(f).marks.counted { self.d.scopes[0].get("__Cache").and_then(|e| e.ty) } else { None };
+            let ty = match counted {
+                Some(d) => {
+                    let ty = self.t.mk(TyK::Nom(d, Rc::from([k, v])));
+                    self.t.optional(ty)
+                }
+                None => self.t.dict(k, v),
+            };
             self.globals.push(GlobState { ty, literal: None });
             // The library fills it itself (`std/copy.wr`).
             let own = self.d.func(f).is_std;
@@ -1017,6 +1024,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let (n, shown) = (&def.name.name, self.show(ty));
+                self.t.unify(k, ERROR);
                 self.diag(
                     Diag::error(
                         p.name.span,
