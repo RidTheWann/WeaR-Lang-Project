@@ -260,7 +260,7 @@ What is different:
 | `xs[99]` and `d["x"]` raise an exception | They stop the program with file and line. Use `in`, `d.get(k)` or a test of the length. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
-| `**kwargs`, `eval`, `async`, several base classes, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
+| `eval`, `async`, several base classes, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
 | Packages from PyPI | Not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
 ## 9. Everywhere

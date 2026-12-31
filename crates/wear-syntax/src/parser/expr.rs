@@ -820,7 +820,7 @@ impl Parser<'_> {
                     self.bump();
                     default = Some(self.expr()?);
                 }
-                params.push(Param { name, ty: None, default, star: false, named: false });
+                params.push(Param { name, ty: None, default, star: false, named: false, rest: false });
                 if !self.eat(Op::Comma) {
                     break;
                 }
@@ -838,7 +838,7 @@ impl Parser<'_> {
                 self.fixed_params(&params, "a lambda", "lambda");
             } else {
                 let name = self.decl_name("a parameter", "parameter")?;
-                params.push(Param { name, ty: None, default: None, star: false, named: false });
+                params.push(Param { name, ty: None, default: None, star: false, named: false, rest: false });
             }
             self.expect(Op::FatArrow)?;
         }
@@ -1144,7 +1144,7 @@ impl Parser<'_> {
             }
         };
         let body = if parts.len() == 1 { parts.pop()? } else { Expr { kind: ExprKind::Tuple(parts), span } };
-        let param = Param { name: Ident { name: param.clone(), span }, ty: None, default: None, star: false, named: false };
+        let param = Param { name: Ident { name: param.clone(), span }, ty: None, default: None, star: false, named: false, rest: false };
         Some(ExprKind::Lambda { params: vec![param], body: LambdaBody::Expr(Box::new(body)) })
     }
 

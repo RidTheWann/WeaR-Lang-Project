@@ -296,7 +296,7 @@ Yang berbeda:
 | Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
 | `xs[99]` dan `d["x"]` melempar exception | Program berhenti dan menunjukkan berkas serta barisnya. Pakai `dalam`, `d.get(k)`, atau periksa panjangnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `**kwargs`, `setattr`, `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. |
+| `setattr`, `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. |
 | Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Ke mana saja

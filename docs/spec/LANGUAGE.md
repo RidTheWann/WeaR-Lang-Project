@@ -251,7 +251,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `dict(a=1, b=2)` and `d.update(a=1)` make the keys from the names.
 * `f(x, **d)`, `Item(**row)`: every parameter without an argument of its own gets the value of its name in the dict or in the JSON object `d`. A missing name without a default and a
   name that is no parameter raise TypeError. All values of a `dict[str, T]` have the type `T`, so for parameters of different types `d` is a JSON object. One `**d` per call, and no `*xs` next to it.
-* No `def f(**options)` for any names: they are fixed when the program is compiled. Write the options with their default values, `def show(size=1, color="red")`. A lambda, `extern` or `export` function has no `*args`.
+* `def f(x, **options)`: the arguments whose names are no parameters become the dict `options`, `f(1, size=2)` gives `{"size": 2}`; without any it is empty. `**options: float`
+  is a `dict[str, float]`; without a type the call decides it, and values of different types make it a JSON object. `**options` comes last. `f(1, **options)` passes the names on, and
+  `fn(*args, **options)` calls a function value, which has no names, so `options` must be empty then (TypeError). A lambda, `extern` or `export` function has neither `*args` nor `**options`.
 * `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program are translated to the f-string machinery;
   the result is Python's. The number of values and their types are checked by the compiler. A format that is a variable is an error: use an f-string.
 * Closures capture variables, not values: a change after the capture is visible on both sides.

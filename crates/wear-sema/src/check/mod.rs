@@ -1280,7 +1280,7 @@ impl<'a> Checker<'a> {
             }
             // `sort([])`: any type will do.
             vars.retain(|v| self.t.vars[*v as usize].bound.is_none());
-            if vars.iter().all(|v| !named.contains(v)) {
+            if vars.iter().all(|v| !named.contains(v) || self.is_unused_rest(*v)) {
                 for v in vars {
                     let v = self.t.mk(TyK::Var(v));
                     self.t.unify(v, INT);

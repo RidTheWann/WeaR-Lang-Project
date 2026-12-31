@@ -17,11 +17,13 @@ pub struct Shape<'a> {
     pub star: bool,
     /// Follows `*` or `*args`: only passed by name.
     pub named: bool,
+    /// `**options`
+    pub rest: bool,
 }
 
 impl<'a> Shape<'a> {
     pub fn plain(name: Name, optional: bool) -> Shape<'a> {
-        Shape { name, ident: None, optional, star: false, named: false }
+        Shape { name, ident: None, optional, star: false, named: false, rest: false }
     }
 
     pub fn of(params: &'a [ast::Param]) -> Vec<Shape<'a>> {
@@ -31,6 +33,7 @@ impl<'a> Shape<'a> {
             optional: p.default.is_some(),
             star: p.star,
             named: p.named,
+            rest: p.rest,
         };
         params.iter().map(shape).collect()
     }
@@ -571,33 +574,35 @@ impl<'a> Checker<'a> {
         let at = d.span;
         let TyK::Dict(_, v) = self.kind(d.ty) else { return None };
         let given = plain.len();
-        let fixed = params.iter().filter(|p| !p.star);
-        let (mut out, mut names, mut needed) = (vec![], vec![], vec![]);
+        let (mut out, mut names, mut needed, mut taken) = (vec![], vec![], vec![], vec![]);
         let mut plain = plain.into_iter();
-        for (i, p) in fixed.enumerate() {
+        for (i, p) in params.iter().filter(|p| !p.star).enumerate() {
             let to = p.ident.filter(|_| p.named);
+            let key = str_lit(&p.name, at);
             if i < given && !p.named {
                 out.extend(plain.next());
+                taken.push(key);
             } else if let Some(k) = named.iter().position(|a| a.name.is_some_and(|n| n.name == p.name)) {
                 out.push(CallArg { name: to, value: named.remove(k).value });
+                if !p.rest {
+                    taken.push(key);
+                }
             } else {
-                let key = str_lit(&p.name, at);
                 let x = TExpr::new(TK::DictIndex(d.clone().boxed(), key.clone().boxed()), v, at);
-                let value = if p.optional {
-                    Av::Maybe(builtin(Builtin::DictHas, vec![d.clone(), key.clone()], BOOL, at), x)
-                } else {
+                let test = p.optional.then(|| builtin(Builtin::DictHas, vec![d.clone(), key.clone()], BOOL, at));
+                if test.is_none() {
                     needed.push(key.clone());
-                    Av::T(x)
-                };
+                }
                 names.push(key);
-                out.push(CallArg { name: to, value });
+                out.push(CallArg { name: to, value: Av::Maybe(test, x) });
             }
         }
         out.extend(plain);
         out.extend(named);
         let texts = self.t.list(STR);
-        let [needed, names] = [needed, names].map(|xs| TExpr::new(TK::ListLit(xs), texts, at));
-        let check = self.prelude_call("__check_names", vec![d, str_lit(name, at), needed, names], span);
+        let [needed, names, taken] = [needed, names, taken].map(|xs| TExpr::new(TK::ListLit(xs), texts, at));
+        let rest = boolean(params.iter().any(|p| p.rest), at);
+        let check = self.prelude_call("__check_names", vec![d, str_lit(name, at), needed, names, taken, rest], span);
         setup.push(st(TS::Expr(check), span));
         Some(out)
     }
@@ -616,7 +621,7 @@ impl<'a> Checker<'a> {
         let places = args.iter().filter(|a| a.name.is_none()).count();
         let knows = |f: &FnId| {
             let ps = self.d.func(*f).params();
-            args.iter().filter(|a| !a.is_named_rest()).filter_map(|a| a.name).all(|n| ps.iter().any(|p| p.name.name == n.name))
+            args.iter().filter(|a| !a.is_named_rest()).filter_map(|a| a.name).all(|n| ps.iter().any(|p| p.rest || p.name.name == n.name))
                 && (ps.iter().any(|p| p.star) || places <= ps.iter().filter(|p| !p.named).count())
         };
         let fitting: Vec<FnId> = fs.iter().copied().filter(knows).collect();
@@ -706,7 +711,7 @@ impl<'a> Checker<'a> {
             let value = if i < need {
                 Av::T(x)
             } else {
-                Av::Maybe(binary(BinOp::Gt, len.clone(), int_lit(i as i128, at)), x)
+                Av::Maybe(Some(binary(BinOp::Gt, len.clone(), int_lit(i as i128, at))), x)
             };
             plain.push(CallArg { name: None, value });
         }

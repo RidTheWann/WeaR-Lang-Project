@@ -1,0 +1,87 @@
+# `def f(**options)`: all further arguments with names become a dict.
+import json
+from dataclasses import dataclass, field
+
+def tag(name, *children, **attrs):
+    text = "".join(f' {k.rstrip("_")}="{v}"' for k, v in attrs.items())
+    inner = "".join(children)
+    return f"<{name}{text}>{inner}</{name}>"
+print(tag("p", "hi", id="x", class_="big"), tag("br"), tag("a", tag("b", "1"), href="u"))
+
+def total(**prices: float) -> float:
+    return sum(prices.values())
+print(f"{total(a=1.5, b=2):.2f} {total():.2f}")
+
+def options(size=1, **rest):
+    rest["extra"] = size
+    return sorted(rest.items()), len(rest)
+print(options(), options(5, a=1), options(b=2, size=7, a=1))
+
+class Base:
+    def __init__(self, name: str = "base", size: int = 3):
+        self.name = name
+        self.size = size
+class Child(Base):
+    def __init__(self, extra: int, **kwargs):
+        super().__init__(**kwargs)
+        self.extra = extra
+    def show(self, **kw):
+        return f"{self.name} {self.size} {self.extra} {kw}"
+print(Child(1).show(), Child(2, size=9).show(a=1), Child(3, name="n").show(q="t"))
+
+@dataclass
+class Item:
+    name: str
+    price: float = 1.0
+    tags: list[str] = field(default_factory=list)
+    sizes: dict[str, int] = field(default_factory=dict)
+    grid: list[list[int]] = field(default_factory=list)
+
+def make(**fields) -> Item:
+    return Item(**fields)
+print(make(name="x"))
+data = json.loads('{"name": "y", "price": 2.5, "tags": ["a", "b"], "sizes": {"s": 1}, "grid": [[1, 2], [3]]}')
+it = Item(**data)
+it.tags.append("c")
+print(it, len(data["tags"]))
+
+def person(name: str, age: int = 3, city: str = "-") -> str:
+    return f"{name}/{age}/{city}"
+print(person("q", **{"age": 4}), person(**{"name": "z", "city": "w"}), person(**{"name": "only"}))
+for d in [{"name": "a", "zz": "b"}, {"city": "c"}, {"name": "a", "age": "b"}]:
+    try:
+        print(person(**d))
+    except TypeError as e:
+        print("TypeError")
+try:
+    person("a", **{"name": "b"})
+except TypeError as e:
+    print("twice")
+
+def log(*args, **kwargs):
+    print("[log]", *args, **kwargs)
+log("a", 1)
+log("a", "b", sep="-", end="!\n")
+
+def call(fn, *args, **kwargs):
+    return fn(*args, **kwargs)
+print(call(len, "four"), call(lambda a, b: a * b, 6, 7))
+
+def outer(prefix, **kw):
+    def inner(**more):
+        return sorted({**kw, **more}.items())
+    return prefix, inner(z=1), inner()
+print(outer("p", a=5))
+
+def mixed(**info):
+    for key, value in info.items():
+        print(key, "=", value, end="; ")
+    print(json.dumps(info))
+mixed(name="Budi", age=20, ok=None, tags=[1, "x"])
+
+config = {"host": "h", "port": 80}
+defaults = dict(config, debug=False)
+print({**defaults, "port": 81})
+def merge(a, **changes):
+    return {**a, **changes}
+print(merge(config, port=99), config["port"])

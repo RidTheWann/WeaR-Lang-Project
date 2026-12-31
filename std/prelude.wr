@@ -281,14 +281,20 @@ def __put(text: str):
     else:
         print(text, end="")
 
-# `f(**d)`: the names in `d` must be parameters, and those without a default must be there.
-def __check_names(d, name: str, needed: list[str], names: list[str]):
+# `f(**d)`: the names in `d` must be parameters without another argument, and those without a default must be there.
+# `rest`: there is a parameter `**options` for all other names.
+def __check_names(d, name: str, needed: list[str], names: list[str], taken: list[str], rest: bool):
     for k in needed:
         if k not in d:
             raise TypeError(name + "() missing a required argument: '" + k + "'")
     for k in d:
-        if k not in names:
+        if k in taken:
+            raise TypeError(name + "() got multiple values for argument '" + k + "'")
+        if not rest and k not in names:
             raise TypeError(name + "() got an unexpected keyword argument '" + k + "'")
+def __other_names(d, names: list[str]): return {k: v for k, v in d.items() if k not in names}
+def __option(d, name: str, value: str) -> str: return d[name] if name in d else value
+def __wrong_argument(text: str): raise TypeError(text)
 
 def abs(x):
     if __has_method(x, "__abs__"): return x.__abs__()

@@ -1,0 +1,10 @@
+def a(x, **options: int): return options
+a(1, 2)                     # error: `a` takes 1 argument, found 2
+a(1, y="b")                 # error: argument `y` of `options` must be `int`, not `str`
+a()                         # error: `a` is missing the argument `x`
+a(1, x=2)                   # error: argument `x` of `a` is given twice
+def show(**kw): return kw
+show(1)                     # error: `show` takes no arguments, found 1
+class P:
+    def __init__(self, **kw): self.kw = kw
+P(3)                        # error: `P` takes no arguments, found 1

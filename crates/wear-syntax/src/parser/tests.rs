@@ -90,7 +90,7 @@ fn comp(clauses: &[CompClause]) -> String {
 fn param(p: &Param) -> String {
     let ty = p.ty.as_ref().map_or(String::new(), |t| format!(":{}", ty(t)));
     let default = p.default.as_ref().map_or(String::new(), |d| format!("={}", e(d)));
-    let star = if p.star { "*" } else { "" };
+    let star = if p.star { "*" } else if p.rest { "**" } else { "" };
     let named = if p.named { "~" } else { "" };
     format!("{star}{named}{}{ty}{default}", p.name.name)
 }
@@ -221,14 +221,14 @@ fn s(st: &Stmt) -> String {
         StmtKind::Func(f) => func(f),
         StmtKind::Class(c) => {
             let field = |f: &FieldDef| {
-                param(&Param { name: f.name.clone(), ty: f.ty.clone(), default: f.default.clone(), star: false, named: false })
+                param(&Param { name: f.name.clone(), ty: f.ty.clone(), default: f.default.clone(), star: false, named: false, rest: false })
             };
             let fields: String = c.fields.iter().map(|f| format!(" {}", field(f))).collect();
             let consts: String = c
                 .consts
                 .iter()
                 .map(|(n, t, v)| {
-                    let p = Param { name: n.clone(), ty: t.clone(), default: Some(v.clone()), star: false, named: false };
+                    let p = Param { name: n.clone(), ty: t.clone(), default: Some(v.clone()), star: false, named: false, rest: false };
                     format!(" const {}", param(&p))
                 })
                 .collect();

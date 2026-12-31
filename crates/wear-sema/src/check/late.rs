@@ -364,8 +364,12 @@ impl<'a> Checker<'a> {
         for g in &self.globals {
             self.t.free_vars(g.ty, &mut named);
         }
-        for f in self.noms.iter().flatten().flat_map(|n| &n.fields) {
-            self.t.free_vars(f.1, &mut named);
+        for n in self.noms.iter().flatten() {
+            // `Box[?]` has a `list[?]` because of its own type argument, which stands somewhere else, too.
+            let (mut inside, mut given) = (vec![], vec![]);
+            n.fields.iter().for_each(|f| self.t.free_vars(f.1, &mut inside));
+            n.args.iter().for_each(|a| self.t.free_vars(*a, &mut given));
+            named.extend(inside.into_iter().filter(|v| !given.contains(v)));
         }
         named
     }
@@ -375,7 +379,7 @@ impl<'a> Checker<'a> {
         let named = self.named_vars(s.insts);
         let mut sites = vec![];
         for o in &self.put_off[s.put_off..] {
-            let v = o.var().filter(|v| self.t.vars[*v as usize].bound.is_none() && !named.contains(v));
+            let v = o.var().filter(|v| self.t.vars[*v as usize].bound.is_none() && (!named.contains(v) || self.is_unused_rest(*v)));
             let Some(v) = v else { continue };
             sites.extend(self.sites[s.sites..].iter().filter(|x| self.t.open_var(x.1) == Some(v)).map(|x| x.0));
         }
@@ -385,6 +389,11 @@ impl<'a> Checker<'a> {
         self.set_guess(&sites, true);
         r.guess = Guess::Tried { sites, uses: self.put_off[s.put_off..].iter().map(|o| o.at).collect() };
         true
+    }
+
+    /// The type of the elements of `*args` or `**options` in a call without any.
+    pub(super) fn is_unused_rest(&self, v: u32) -> bool {
+        self.sites.iter().any(|x| x.0 .2 == super::calls::REST_SLOT && self.t.open_var(x.1) == Some(v))
     }
 
     fn set_guess(&mut self, sites: &[Site], on: bool) {

@@ -59,7 +59,7 @@ impl<'a> Checker<'a> {
             return Ok(block(vec![s], TExpr::new(TK::Cond(is_none(o).boxed(), none.boxed(), x.boxed()), to, span)));
         }
         if !self.is_json(e.ty) {
-            return if self.is_new(&e) { self.json_elements(e, to) } else { Err(e) };
+            return if self.is_new(&e) { self.json_elements(e, to, false) } else { Err(e) };
         }
         if let Some(inner) = optional(self, to) {
             if self.plain_reader(inner).is_none() {
@@ -92,7 +92,7 @@ impl<'a> Checker<'a> {
             TK::Call(i, _) => match self.insts[i.ix()].kind {
                 InstKind::Fn(f) => {
                     let d = self.d.func(f);
-                    d.module == crate::modules::PRELUDE && matches!(&**d.name(), "list" | "set" | "dict" | "tuple" | "sorted" | "reversed")
+                    d.module == crate::modules::PRELUDE && matches!(&**d.name(), "list" | "set" | "dict" | "tuple" | "sorted" | "reversed" | "__other_names")
                 }
                 _ => false,
             },
@@ -100,13 +100,33 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `tags: list[str] = list(j["tags"])`: takes the plain value out of every element.
-    fn json_elements(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
-        let span = e.span;
-        let plain = |s: &Self, t: Ty| match s.t.get(t) {
-            TyK::Optional(t) => s.plain_reader(t).is_some(),
-            _ => s.plain_reader(t).is_some(),
+    /// Like `from_json`, but lists and dicts are copied, with everything in them.
+    pub(super) fn json_copy(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
+        let e = match self.from_json(e, to) {
+            Err(e) if self.is_json(e.ty) => e,
+            r => return r,
         };
+        let span = e.span;
+        match self.t.get(to) {
+            TyK::Optional(inner) if matches!(self.t.get(inner), TyK::List(_) | TyK::Dict(..)) => {
+                let (s, j) = self.temp("j", e);
+                let null = self.method_call_typed(j.clone(), "is_null", vec![], span);
+                let x = self.json_copy(j, inner)?;
+                let [none, some] = [TK::None, TK::Some(x.boxed())].map(|k| TExpr::new(k, to, span));
+                Ok(block(vec![s], TExpr::new(TK::Cond(null.boxed(), none.boxed(), some.boxed()), to, span)))
+            }
+            k @ (TyK::List(_) | TyK::Dict(..)) => {
+                let kind = if matches!(k, TyK::List(_)) { "as_list" } else { "as_dict" };
+                let x = self.method_call_typed(e, kind, vec![], span);
+                self.json_elements(x, to, true)
+            }
+            _ => Err(e),
+        }
+    }
+
+    /// `tags: list[str] = list(j["tags"])`: takes the plain value out of every element.
+    fn json_elements(&mut self, e: TExpr, to: Ty, deep: bool) -> Result<TExpr, TExpr> {
+        let span = e.span;
         let long = |s: &Self, t: Ty| s.long_tuple(t);
         let (from, item) = match (self.t.get(e.ty), self.t.get(to)) {
             (TyK::List(a), TyK::List(b)) | (TyK::Set(a), TyK::Set(b)) => (a, b),
@@ -117,7 +137,7 @@ impl<'a> Checker<'a> {
             },
             _ => return Err(e),
         };
-        if !self.is_json(from) || !plain(self, item) {
+        if !self.is_json(from) || !self.reads(item, deep) {
             return Err(e);
         }
         let item = self.t.zonk(item);
@@ -141,11 +161,13 @@ impl<'a> Checker<'a> {
         let put = match (self.t.get(to), elem.kind) {
             (TyK::Dict(..), TK::TupleLit(mut kv)) => {
                 let (Some(v), Some(k)) = (kv.pop(), kv.pop()) else { return Ok(TExpr::error(span)) };
+                let v = self.json_copy(v, item).unwrap_or_else(|x| x);
                 let v = self.coerce(v, item, &Why::Part);
                 TS::Assign(TExpr::new(TK::DictIndex(out.clone().boxed(), k.boxed()), item, span), v)
             }
             (k, kind) => {
-                let x = self.coerce(TExpr { kind, ..elem }, item, &Why::Part);
+                let x = self.json_copy(TExpr { kind, ..elem }, item).unwrap_or_else(|x| x);
+                let x = self.coerce(x, item, &Why::Part);
                 let f = if matches!(k, TyK::Set(_)) { Builtin::SetAdd } else { Builtin::ListPush };
                 TS::Expr(builtin(f, vec![out.clone(), x], UNIT, span))
             }
@@ -153,6 +175,16 @@ impl<'a> Checker<'a> {
         ss.push(act(TS::Loop { cond, body: vec![act(put)], step }));
         let out = if self.long_tuple(to).is_some() { self.prelude_call("tuple", vec![out], span) } else { out };
         Ok(block(ss, out))
+    }
+
+    /// The elements can get this type.
+    fn reads(&self, t: Ty, deep: bool) -> bool {
+        match self.t.get(t) {
+            TyK::Optional(t) => self.reads(t, deep),
+            TyK::List(t) if deep => self.reads(t, deep),
+            TyK::Dict(k, t) if deep => self.t.get(k) == TyK::Str && self.reads(t, deep),
+            _ => self.plain_reader(t).is_some() || self.is_json(t),
+        }
     }
 
     /// `"Shop " + j["name"]`, `2.5 * j["count"]`: where the other side decides, the result has a plain type.
