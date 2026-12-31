@@ -1,6 +1,6 @@
 //! `wear run`, `wear watch` and `wear bench`.
 
-use crate::args::{Mode, Opts};
+use crate::args::{self, Mode, Opts};
 use crate::build::{self, Kind};
 use crate::front::{self, Unit, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::toolchain::{self, JsEngine};
@@ -114,9 +114,10 @@ pub fn wasm_binary(unit: &Unit, mode: Mode, opts: &Opts) -> Result<(PathBuf, Opt
     let output = build::emit_c(unit.program()?, &unit.map, CTarget::Wasm, mode, false)?;
     let cc = build::need_cc(&Kind::Wasm, opts)?;
     let flags = build::wasm_flags(mode, opts);
-    let binary = entry(&dir, &[&output.source, &flags.join("\0"), &cc.fingerprint(), VERSION], ".wasm");
+    let foreign = build::foreign_inputs(&cc, &flags, opts);
+    let binary = entry(&dir, &[&output.source, &flags.join("\0"), &cc.fingerprint(), &foreign, VERSION], ".wasm");
     if !binary.is_file() {
-        build::compile_c(&cc, &output.source, &flags, &[], &binary)?;
+        build::compile_c(&cc, &output.source, &flags, &[], &binary, opts)?;
         cache::trim(&dir);
     }
     cache::touch(&binary);
@@ -155,10 +156,11 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, false)?;
             let cc = build::need_cc(kind, opts)?;
             let (before, after) = build::cc_flags(&cc, mode, opts, &program.std_modules);
-            let parts = [output.source.as_str(), &before.join("\0"), &after.join("\0"), &cc.fingerprint(), VERSION];
+            let foreign = build::foreign_inputs(&cc, &before, opts);
+            let parts = [output.source.as_str(), &before.join("\0"), &after.join("\0"), &cc.fingerprint(), &foreign, VERSION];
             let file = entry(&dir, &parts, std::env::consts::EXE_SUFFIX);
             if !file.is_file() {
-                build::compile_c(&cc, &output.source, &before, &after, &file)?;
+                build::compile_c(&cc, &output.source, &before, &after, &file, opts)?;
                 cache::trim(&dir);
             }
             cache::touch(&file);
@@ -184,12 +186,26 @@ fn cannot_start(program: &Path, e: &std::io::Error) -> i32 {
     EXIT_COMPILE_ERROR
 }
 
+/// `wear run game.wr --release` gives `--release` to the program. When the program never reads its arguments, it
+/// was meant for wear.
+fn warn_about_misplaced_options(opts: &Opts, unit: &Unit) {
+    let known: Vec<&str> = opts.args.iter().map(String::as_str).filter(|a| args::is_known(a)).collect();
+    if !known.is_empty() && unit.program().is_ok_and(|p| !p.dump().contains("args()")) {
+        let options = known.join(" ");
+        ui::note(&tr!(
+            "{options} went to the program, which does not read its arguments; options of wear go before the file name",
+            "{options} masuk ke program, yang tidak membaca argumennya; opsi wear ditulis sebelum nama berkas"
+        ));
+    }
+}
+
 pub fn run(opts: &Opts) -> Result<i32, i32> {
     let path = main_file(opts)?;
     let kind = run_kind(opts)?;
     let start = Instant::now();
     let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
     let front_time = start.elapsed();
+    warn_about_misplaced_options(opts, &unit);
     let runnable = prepare(&unit, &kind, opts.mode.unwrap_or_default(), opts)?;
     if opts.verbose {
         let (total, file) = (start.elapsed(), runnable.file.display());
@@ -222,6 +238,7 @@ pub fn watch(opts: &Opts) -> Result<i32, i32> {
         match front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref()) {
             Err(_) => {}
             Ok(unit) => {
+                warn_about_misplaced_options(opts, &unit);
                 let first = before[0];
                 inputs = unit.inputs.clone();
                 before = stamps(&inputs);

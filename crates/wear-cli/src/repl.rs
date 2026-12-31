@@ -254,7 +254,15 @@ impl Session {
     fn compile(&self, before: &str, entry: &str) -> Unit {
         let text = format!("{before}{}{entry}", marker_code());
         let target = self.kind.sema_target(&self.opts);
-        front::analyse(Path::new("<repl>"), text, target, self.opts.dialect.as_deref(), DiskLoader::default())
+        let analyse = |text| front::analyse(Path::new("<repl>"), text, target, self.opts.dialect.as_deref(), DiskLoader::default());
+        let mut unit = analyse(text.clone());
+        if let Some(text) = with_types(text, &unit.diags) {
+            unit.program = analyse(text).program;
+            if unit.program.is_some() {
+                unit.diags.retain(|d| !d.is_error());
+            }
+        }
+        unit
     }
 
     /// Runs the session and passes on what comes after the marker. Returns the exit status.
@@ -282,6 +290,26 @@ impl Session {
         }
         child.wait().ok().map(proc::status_code)
     }
+}
+
+/// After `xs = []` alone the type of the elements is open. A later entry will tell; until then the type that the error
+/// message proposes does. None when there are other errors.
+fn with_types(mut text: String, diags: &[Diag]) -> Option<String> {
+    let mut found = vec![];
+    for d in diags.iter().filter(|d| d.is_error()) {
+        // `xs: list[int] = []`
+        let example = d.help.as_ref().filter(|_| d.msg.en.contains("is not known (`"))?.en.split('`').nth(1)?;
+        let ty = example.split_once(": ")?.1.split(" = ").next()?;
+        found.push((d.span, ty));
+    }
+    found.sort_by_key(|(span, _)| std::cmp::Reverse(span.lo));
+    for (span, ty) in &found {
+        if span.file != FileId(0) || !text.is_char_boundary(span.hi as usize) {
+            return None;
+        }
+        text.insert_str(span.hi as usize, &format!(": {ty}"));
+    }
+    (!found.is_empty()).then_some(text)
 }
 
 fn marker_code() -> String {

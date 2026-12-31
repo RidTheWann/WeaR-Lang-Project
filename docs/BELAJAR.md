@@ -337,7 +337,7 @@ tidak ada: 'alamat'
 
 | Perintah | Hasil |
 |---|---|
-| `wear run app.wr` | kompilasi lalu jalankan |
+| `wear run app.wr` | kompilasi lalu jalankan; `wear run app.wr -v x` memberikan `-v x` kepada program |
 | `wear build app.wr` | program native tanpa ketergantungan |
 | `wear build app.wr --target web` | satu berkas HTML yang bisa dibuka di browser |
 | `wear build app.wr --target js` | modul JavaScript untuk Node, Deno, Bun, browser |

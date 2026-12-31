@@ -40,6 +40,7 @@ pub struct Opts {
     pub no_run: bool,
     pub quiet: bool,
     pub verbose: bool,
+    pub help: bool,
 }
 
 /// Options that are accepted everywhere.
@@ -56,8 +57,37 @@ const ALL: &[&str] = &[
 pub enum Shape {
     /// Any number of files.
     Files,
-    /// One file; what follows belongs to the program (`wear run`).
+    /// One file; everything after it belongs to the program, as in `python3 file.py -v` (`wear run`).
     Program,
+    /// One file with options on both sides; the program gets what follows `--` or another word (`wear bench`).
+    Measured,
+}
+
+/// The full name of an option, and the value that is part of the word.
+fn split(word: &str) -> (&str, Option<String>) {
+    let (name, inline) = match word.split_once('=') {
+        Some((name, value)) if word.starts_with("--") => (name, Some(value.to_string())),
+        _ => (word, None),
+    };
+    match name {
+        "-h" => ("--help", inline),
+        "-o" | "--output" => ("--out", inline),
+        "-n" => ("--count", inline),
+        "-p" => ("--port", inline),
+        "-q" => ("--quiet", inline),
+        "-v" => ("--verbose", inline),
+        "-O" => ("--release", inline),
+        "-g" => ("--debug", inline),
+        "-t" => ("--target", inline),
+        "-l" => ("--link", inline),
+        _ if name.starts_with("-l") && !name.starts_with("--") => ("--link", Some(name[2..].to_string())),
+        _ => (name, inline),
+    }
+}
+
+/// Whether `word` is an option of one of the commands.
+pub fn is_known(word: &str) -> bool {
+    word.starts_with('-') && ALL.contains(&split(word).0)
 }
 
 pub fn parse(words: &[String], allowed: &[&str], shape: Shape) -> Result<Opts, String> {
@@ -66,39 +96,31 @@ pub fn parse(words: &[String], allowed: &[&str], shape: Shape) -> Result<Opts, S
     while i < words.len() {
         let word = &words[i];
         i += 1;
-        let program_started = shape == Shape::Program && !opts.files.is_empty();
-        if word == "--" {
-            let rest = words[i..].to_vec();
-            if program_started { opts.args = rest } else { opts.files.extend(rest) }
+        let is_option = word.starts_with('-') && word != "-";
+        let program_started = shape != Shape::Files && !opts.files.is_empty();
+        if program_started && (shape == Shape::Program || word == "--" || !is_option) {
+            // A `--` that separates the file from the arguments is not one of them.
+            opts.args = words[i - (word != "--") as usize..].to_vec();
             return Ok(opts);
         }
-        if !word.starts_with('-') || word == "-" {
-            if program_started {
-                opts.args = words[i - 1..].to_vec();
-                return Ok(opts);
-            }
+        if word == "--" {
+            let rest = &words[i..];
+            let files = if shape == Shape::Files { rest.len() } else { rest.len().min(1) };
+            opts.files.extend_from_slice(&rest[..files]);
+            opts.args = rest[files..].to_vec();
+            return Ok(opts);
+        }
+        if !is_option {
             opts.files.push(word.clone());
             continue;
         }
-        let (name, inline) = match word.split_once('=') {
-            Some((name, value)) if word.starts_with("--") => (name, Some(value.to_string())),
-            _ => (word.as_str(), None),
-        };
-        let (name, inline) = match name {
-            "-o" | "--output" => ("--out", inline),
-            "-n" => ("--count", inline),
-            "-p" => ("--port", inline),
-            "-q" => ("--quiet", inline),
-            "-v" => ("--verbose", inline),
-            "-O" => ("--release", inline),
-            "-g" => ("--debug", inline),
-            "-t" => ("--target", inline),
-            "-l" => ("--link", inline),
-            _ if name.starts_with("-l") && !name.starts_with("--") => ("--link", Some(name[2..].to_string())),
-            _ => (name, inline),
-        };
+        let (name, inline) = split(word);
+        if name == "--help" {
+            opts.help = true;
+            return Ok(opts);
+        }
         if !GLOBAL.contains(&name) && !allowed.contains(&name) {
-            // After the file name an unknown option is meant for the program.
+            // Behind the file name an unknown option is meant for the program.
             if program_started {
                 opts.args = words[i - 1..].to_vec();
                 return Ok(opts);
@@ -227,19 +249,38 @@ mod tests {
 
     #[test]
     fn options_before_and_after_the_file() {
-        let o = parse(&words("--release a.wr --target js x --target y"), RUN, Shape::Program).unwrap();
+        let o = parse(&words("--release a.wr --target js x --target y"), RUN, Shape::Measured).unwrap();
         assert_eq!(o.files, ["a.wr"]);
         assert_eq!((o.mode, o.target.as_deref()), (Some(Mode::Release), Some("js")));
         assert_eq!(o.args, ["x", "--target", "y"]);
+        let o = parse(&words("-O --target=js a.wr -v -l file -O"), RUN, Shape::Program).unwrap();
+        assert_eq!((o.mode, o.target.as_deref(), o.verbose), (Some(Mode::Release), Some("js"), false));
+        assert_eq!(o.args, ["-v", "-l", "file", "-O"]);
+        assert!(o.libs.is_empty());
+        let o = parse(&words("a.wr --target js b.wr"), RUN, Shape::Files).unwrap();
+        assert_eq!((o.files.len(), o.target.as_deref()), (2, Some("js")));
+    }
+
+    #[test]
+    fn help_is_for_wear_until_the_program_starts() {
+        assert!(parse(&words("--help"), RUN, Shape::Program).unwrap().help);
+        assert!(parse(&words("a.wr -h"), RUN, Shape::Files).unwrap().help);
+        let o = parse(&words("a.wr --help"), RUN, Shape::Program).unwrap();
+        assert_eq!((o.help, o.args.len()), (false, 1));
+        assert!(is_known("-lm") && is_known("--target=js") && !is_known("--help") && !is_known("--size") && !is_known("l"));
     }
 
     #[test]
     fn double_dash_and_unknown_options_start_program_arguments() {
-        let o = parse(&words("a.wr -- --release"), RUN, Shape::Program).unwrap();
-        assert_eq!((o.mode, o.args.len()), (None, 1));
-        let o = parse(&words("a.wr --size 3 --release"), RUN, Shape::Program).unwrap();
-        assert_eq!(o.args, ["--size", "3", "--release"]);
-        assert!(parse(&words("--size a.wr"), RUN, Shape::Program).is_err());
+        for shape in [Shape::Program, Shape::Measured] {
+            let o = parse(&words("a.wr -- --release"), RUN, shape).unwrap();
+            assert_eq!((o.mode, o.args.len()), (None, 1));
+            let o = parse(&words("a.wr --size 3 --release"), RUN, shape).unwrap();
+            assert_eq!(o.args, ["--size", "3", "--release"]);
+            let o = parse(&words("-- -a.wr -- x"), RUN, shape).unwrap();
+            assert_eq!((o.files, o.args), (words("-a.wr"), words("-- x")));
+            assert!(parse(&words("--size a.wr"), RUN, shape).is_err());
+        }
     }
 
     #[test]

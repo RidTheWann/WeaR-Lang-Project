@@ -96,6 +96,7 @@ impl Body {
                 is_closure: false,
                 origin: None,
                 export: None,
+                defaults: vec![],
                 span: span(1),
             },
         };

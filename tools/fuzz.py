@@ -848,7 +848,7 @@ def check(prog, main, targets, d, infer):
     if code != 0: return "skip", err.strip().splitlines()[-1] if err.strip() else "?", None
     for t in targets:
         if t == "js" and "# drops" in src: continue
-        c, got, e = run([WEAR, "run", str(wr), *flags(t)])
+        c, got, e = run([WEAR, "run", *flags(t), str(wr)])
         if c != 0 or got != want or "leak:" in e:
             return t, f"status {c}\n{first_diff(want, got)}\n{e[-1500:]}", wr.read_text(encoding="utf-8")
     return None

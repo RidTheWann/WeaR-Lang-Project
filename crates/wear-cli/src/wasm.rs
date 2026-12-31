@@ -37,9 +37,16 @@ pub fn module(glue: Option<&str>, source: &Source, program: &Program, lib: bool)
     );
     if lib {
         // Every name can be exported this way, also reserved words.
-        for (i, name) in program.funcs.iter().filter_map(|f| f.export.as_ref()).enumerate() {
-            let key = quote(name);
-            out += &format!("const wear_export_{i} = wear_app.exports[{key}];\nexport {{ wear_export_{i} as {name} }};\n");
+        for (i, (f, name)) in program.funcs.iter().filter_map(|f| Some((f, f.export.as_ref()?))).enumerate() {
+            let mut value = format!("wear_app.exports[{}]", quote(name));
+            let defaults = wear_backend_js::default_values(f);
+            if defaults.iter().any(Option::is_some) {
+                let args: Vec<String> = (0..defaults.len()).map(|i| format!("a{i}")).collect();
+                let with_default = |(a, d): (&String, &Option<String>)| d.as_ref().map_or(a.clone(), |d| format!("{a} = {d}"));
+                let params: Vec<String> = args.iter().zip(&defaults).map(with_default).collect();
+                value = format!("({}) => {value}({})", params.join(", "), args.join(", "));
+            }
+            out += &format!("const wear_export_{i} = {value};\nexport {{ wear_export_{i} as {name} }};\n");
         }
     }
     // `extern js` functions of standard modules use their support code.

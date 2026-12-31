@@ -70,7 +70,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "bench",
         options: &["--target", "--release", "--debug", "--cc", "--cflags", "--link", "--native-cpu", "--count"],
-        shape: Shape::Program,
+        shape: Shape::Measured,
         run: run::bench,
     },
     Command {
@@ -154,8 +154,10 @@ fn dispatch(words: &[String]) -> Result<i32, i32> {
     let command = COMMANDS.iter().find(|c| c.name == name);
     let (command, rest) = match command {
         Some(command) => (command, &words[1..]),
-        // `wear file.wr` runs the file.
-        None if first.ends_with(".wr") || std::path::Path::new(&first).is_file() => (&COMMANDS[0], &words[..]),
+        // `wear file.wr` and `wear --release file.wr` run the file.
+        None if first.starts_with('-') || first.ends_with(".wr") || std::path::Path::new(&first).is_file() => {
+            (&COMMANDS[0], &words[..])
+        }
         None => {
             parse(&leading, &[], Shape::Files).map_err(usage_error)?;
             let mut text = tr!("unknown command '{first}'", "perintah '{first}' tidak dikenal");
@@ -165,13 +167,18 @@ fn dispatch(words: &[String]) -> Result<i32, i32> {
             return Err(usage_error(text));
         }
     };
-    if rest.iter().take_while(|w| *w != "--").any(|w| w == "--help" || w == "-h") && command.shape == Shape::Files {
-        parse(&leading, &[], Shape::Files).map_err(usage_error)?;
+    leading.extend_from_slice(rest);
+    let opts = parse(&leading, command.options, command.shape).map_err(usage_error)?;
+    if opts.help {
         ui::out(&help());
         return Ok(0);
     }
-    leading.extend_from_slice(rest);
-    let opts = parse(&leading, command.options, command.shape).map_err(usage_error)?;
+    if let Some(name) = opts.files.first().filter(|f| first.starts_with('-') && COMMANDS.iter().any(|c| c.name == *f)) {
+        return Err(usage_error(tr!(
+            "options go after the command: wear {name} {first} ...",
+            "opsi ditulis setelah perintah: wear {name} {first} ..."
+        )));
+    }
     if let Some(name) = opts.dialect.as_deref().filter(|name| wear_syntax::dialect::find(name).is_none()) {
         let known = wear_syntax::dialect::codes();
         return Err(usage_error(tr!("unknown dialect '{name}'; known: {known}", "dialek '{name}' tidak dikenal; yang ada: {known}")));
@@ -194,11 +201,12 @@ fn help() -> String {
 }
 
 const HELP_EN: &str = r#"
-usage: wear <command> [options]        wear file.wr [args...]
+usage: wear <command> [options]        wear [options] file.wr [args...]
 
 commands
   run [file] [args...]     compile and run; without a file: main.wr
       --target native|js|wasm   --release   --debug   --no-run
+                           before the file: everything after it belongs to the program
   build file               make a program or library
       -o <path>            output path
       --target native      native program for this machine (default)
@@ -215,12 +223,12 @@ commands
   check files...           report errors only (--json for editors, --target)
   fmt files...             format in place (--check: only report)
   translate file --to id   rewrite keywords in another language (-o <path>)
-  doc [name]               the standard library: a module, a type or a function
+  doc [name]               the standard library: json, str, sorted, math.sqrt, str.split
   new name                 create a project
   repl                     interactive session
-  watch [file]             run again after every change
+  watch [file] [args...]   run again after every change
   serve [file]             web page with live reload (--port <n>, --wasm)
-  bench [file]             measure run time (-n <runs>)
+  bench [file]             measure run time (-n <runs>, -- <args of the program>)
   emit file                print --hir, --ast, --c or --js
   lsp                      language server for editors
   selftest [dir] [filter]  run the test suite (--target native,native-debug,js,wasm)
@@ -235,11 +243,12 @@ exit status: 0 success, 1 compile error, 2 wrong usage, 70 internal error; `run`
 "#;
 
 const HELP_ID: &str = r#"
-pemakaian: wear <perintah> [opsi]      wear berkas.wr [argumen...]
+pemakaian: wear <perintah> [opsi]      wear [opsi] berkas.wr [argumen...]
 
 perintah
   run [berkas] [argumen...]  kompilasi dan jalankan; tanpa berkas: main.wr
       --target native|js|wasm   --release   --debug   --no-run
+                           sebelum berkas: semua yang ada setelahnya milik program
   build berkas             buat program atau pustaka
       -o <path>            letak hasil
       --target native      program native untuk mesin ini (bawaan)
@@ -256,12 +265,12 @@ perintah
   check berkas...          hanya laporkan galat (--json untuk editor, --target)
   fmt berkas...            rapikan di tempat (--check: hanya laporkan)
   translate berkas --to id ganti kata kunci ke bahasa lain (-o <path>)
-  doc [nama]               pustaka standar: modul, tipe, atau fungsi
+  doc [nama]               pustaka standar: json, str, sorted, math.sqrt, str.split
   new nama                 buat proyek
   repl                     sesi interaktif
-  watch [berkas]           jalankan lagi setiap ada perubahan
+  watch [berkas] [argumen...]  jalankan lagi setiap ada perubahan
   serve [berkas]           halaman web yang memuat ulang sendiri (--port <n>, --wasm)
-  bench [berkas]           ukur waktu jalan (-n <kali>)
+  bench [berkas]           ukur waktu jalan (-n <kali>, -- <argumen program>)
   emit berkas              cetak --hir, --ast, --c, atau --js
   lsp                      server bahasa untuk editor
   selftest [dir] [saring]  jalankan semua uji (--target native,native-debug,js,wasm)

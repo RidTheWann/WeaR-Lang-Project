@@ -2,7 +2,7 @@
 
 use crate::{decorate, Loader, Options};
 use std::collections::HashMap;
-use wear_syntax::ast::{Block, Import, Module, StmtKind};
+use wear_syntax::ast::{Block, Ident, Import, Module, StmtKind};
 use wear_syntax::diag::Diag;
 use wear_syntax::source::{FileId, SourceMap, Span};
 use wear_syntax::{parse_module, ParseOptions};
@@ -102,6 +102,8 @@ pub struct Loaded {
     pub imports: HashMap<Span, ModId>,
     /// For `import os.path` the module `os`, which Python loads too.
     pub parents: HashMap<Span, ModId>,
+    /// Names in `from pkg import part` that are files in the folder of the package.
+    pub parts: Vec<Span>,
     pub std_modules: Vec<String>,
     /// `print` may have to write to an object.
     pub redirects: bool,
@@ -134,6 +136,7 @@ pub fn load(
             mods: vec![],
             imports: HashMap::new(),
             parents: HashMap::new(),
+            parts: vec![],
             std_modules: vec![],
             main: ModId(0),
             syntax_ok: true,
@@ -291,6 +294,10 @@ impl ModuleLoader<'_> {
         };
         let entry = *self.entry.get_or_insert(span);
         for path in &candidates {
+            if let (Import::From { names, .. }, Some(folder)) = (import, path.strip_suffix("mod.wr")) {
+                let is_part = |n: &&(Ident, Option<Ident>)| self.loader.load(&format!("{folder}{}.wr", n.0.name)).is_some();
+                self.out.parts.extend(names.iter().filter(is_part).map(|n| n.0.span));
+            }
             // The file `re.wr` that says `import re` means the standard module.
             if self.stack.last() == Some(path) && std_name.as_ref().is_some_and(|n| std_module_names().any(|m| m == n)) {
                 continue;

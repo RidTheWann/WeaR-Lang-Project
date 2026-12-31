@@ -104,7 +104,7 @@ fn unsupported_signatures_are_reported() {
     let js = extern_(&mut b, "alert", &[STR], UNIT, None, Some("alert"));
     b.main(|_| vec![run(ex(ExprKind::CallExtern(js, vec![text("x")]), UNIT))]);
     let map = wear_syntax::source::SourceMap::new();
-    let options = |target, lib| crate::COptions { target, debug: false, lib };
+    let options = |target, lib| crate::COptions { target, debug: false, lib, portable: false };
     assert_eq!(crate::check(&b.p, &map, &options(CTarget::Native, false)).len(), 1);
     assert_eq!(crate::check(&b.p, &map, &options(CTarget::Native, true)).len(), 2);
     assert_eq!(crate::check(&b.p, &map, &options(CTarget::Wasm, false)).len(), 1);
