@@ -81,6 +81,7 @@ impl Closers {
                 self_inout: false,
                 is_closure: false,
                 origin: None,
+                called: None,
                 defaults: vec![],
                 export: None,
                 span: Span::default(),

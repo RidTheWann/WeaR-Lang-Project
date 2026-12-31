@@ -397,6 +397,8 @@ pub struct Lam<'a> {
     pub arity: Option<(usize, usize)>,
     /// The function or method that it calls, for comparing function values.
     pub origin: Option<String>,
+    /// `__qualname__`
+    pub called: String,
 }
 
 impl Lam<'_> {

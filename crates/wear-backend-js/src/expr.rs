@@ -280,8 +280,15 @@ impl<'c, 'a> Fx<'c, 'a> {
 
     // ------------------------------------------------------------- closures
 
-    /// The function value `f`, marked for `$sameFn`.
+    /// The function value `f`, marked for `$sameFn` and `$fnName`.
     fn with_origin(&mut self, func: FuncId, f: Js, object: &str) -> Js {
+        let f = match &self.cx.p.funcs[func.0 as usize].called {
+            Some(name) if self.cx.names_functions => {
+                let name = js::quote(name);
+                Js::call(format!("{}({}, {name})", self.cx.rt("$called"), f.text), Kind::Pure)
+            }
+            _ => f,
+        };
         let origin = match &self.cx.p.funcs[func.0 as usize].origin {
             Some(o) if self.cx.compares_functions => o,
             _ => return f,
@@ -1116,6 +1123,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 let same = self.cx.rt("$sameFn");
                 call(format!("{same}({}, {})", v[0].text, v[1].text), Kind::Pure)
             }
+            FnName => rt!("$fnName", pure),
             // The object stays alive for JavaScript's collector to decide about.
             WeakNew | WeakGet => v.swap_remove(0),
             ClassName => {

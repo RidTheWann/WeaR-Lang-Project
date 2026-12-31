@@ -176,7 +176,8 @@ impl<'a> Checker<'a> {
             if !closes[i] {
                 let id = FnId(self.d.fns.len() as u32);
                 let nested = Some(nested.clone());
-                let marks = Marks { cache: has_mark(f, "cache"), ..Marks::default() };
+                let called = crate::decls::called_mark(f).unwrap_or_else(|| self.called_here(names[i].split(['.', '@']).next().unwrap_or_default()).into());
+                let marks = Marks { cache: has_mark(f, "cache"), called: Some(called), ..Marks::default() };
                 self.d.fns.push(FnDecl { module, owner: FnOwner::None, def: f, is_static: false, marks, is_std, nested });
                 self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
             }

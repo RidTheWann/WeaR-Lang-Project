@@ -9,7 +9,7 @@ use std::fmt::Write;
 ///
 /// `s i f b` = str, int, float, bool; `n` any int kind or bool; `x` any float kind; `L` list[T];
 /// `Z` list[str]; `B` list[u8]; `D` dict[K, V]; `S` set[T]; `T K V` elements of those; `R` any reference;
-/// `C` class instance; `W` weak reference to `C`; `*` repeats the previous code one or more times;
+/// `F` a function; `C` class instance; `W` weak reference to `C`; `*` repeats the previous code one or more times;
 /// `?` makes the previous code optional; results also `-` (nothing) and `!` (does not return).
 pub const BUILTINS: &[(Builtin, &str, &str, &str)] = {
     use Builtin::*;
@@ -76,6 +76,7 @@ pub const BUILTINS: &[(Builtin, &str, &str, &str)] = {
         (SetAt, "set_at", "Si", "T"),
         (RefEq, "ref_eq", "RR", "b"),
         (SameFn, "same_fn", "FF", "b"),
+        (FnName, "fn_name", "F", "s"),
         (WeakNew, "weak_new", "C", "W"),
         (WeakGet, "weak_get", "W", "C?"),
         (ClassName, "class_name", "C", "s"),

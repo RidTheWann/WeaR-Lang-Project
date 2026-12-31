@@ -1536,10 +1536,11 @@ impl Pass<'_> {
         let mut result = true;
         let mut object = false;
         let mut shown = n.clone();
+        let mut called: Option<String> = None;
         let mut changed = None;
         for (d, target) in calls.into_iter().rev() {
             let renamed = match &target {
-                Target::Func(def, ..) => wrapper_name(&def.body),
+                Target::Func(def, ..) => wrapper_name(def),
                 _ => None,
             };
             let sig = Signature { params: types.clone(), ret: f.ret.clone(), name: shown.clone() };
@@ -1560,7 +1561,10 @@ impl Pass<'_> {
                 types = ps.iter().filter_map(|p| p.ty.clone()).collect();
                 changed = Some(ps);
             }
-            shown = renamed.unwrap_or(shown);
+            if let Some(long) = renamed {
+                shown = long.rsplit('.').next().unwrap_or(&long).into();
+                called = Some(long);
+            }
         }
         silent |= !result;
         if object && method.is_none() {
@@ -1592,6 +1596,10 @@ impl Pass<'_> {
             return self.cached(front, outer, place, span, out);
         }
         front.decorators = outer;
+        if let Some(long) = called {
+            let mark = call(name("called", at), vec![Expr { kind: ExprKind::Str(long.into()), span: at }], at);
+            front.decorators.push(Decorator { expr: mark, span: at });
+        }
         out.push(stmt(StmtKind::Func(Rc::new(front)), span));
     }
 
@@ -1754,8 +1762,9 @@ fn is_decorator(f: &FuncDef, outer: &[Param]) -> bool {
         })
 }
 
-/// `__name__` of what a decorator returns, unless it is still the one of the decorated function.
-fn wrapper_name(b: &Block) -> Option<Name> {
+/// `__qualname__` of what a decorator returns, unless it is still the one of the decorated function.
+fn wrapper_name(deco: &FuncDef) -> Option<String> {
+    let b = &deco.body;
     let defs = || b.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some(f) } else { None });
     if defs().any(|f| f.decorators.iter().any(|d| d.path().ends_with("wraps"))) {
         return None;
@@ -1766,10 +1775,11 @@ fn wrapper_name(b: &Block) -> Option<Name> {
     })?;
     let def = defs().find(|f| f.name.name == *name)?;
     // `return deco` of a decorator with arguments: what matters is what `deco` returns.
-    match def.params.len() == 1 && !def.params[0].star && returns_function(&def.body) {
-        true => wrapper_name(&def.body),
-        false => Some(name.clone()),
-    }
+    let inner = match def.params.len() == 1 && !def.params[0].star && returns_function(&def.body) {
+        true => wrapper_name(def)?,
+        false => name.to_string(),
+    };
+    Some(format!("{}.<locals>.{inner}", deco.name.name))
 }
 
 fn returns_function(b: &Block) -> bool {

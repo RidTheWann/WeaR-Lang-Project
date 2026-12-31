@@ -278,7 +278,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
-  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments), `T.__doc__` and `f.__doc__` the description or none. `issubclass(A, B)` takes names of classes. Where the static type decides, the answer is known to the compiler and only
+  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
+  a function value knows its name too: `for f in [bubble, quick]: print(f.__name__)`, `<lambda>` for a lambda; `__qualname__` is `Stack.push` or `outer.<locals>.inner`. `T.__doc__` and `f.__doc__` are the description or none, `f` being the name of a function. `issubclass(A, B)` takes names of classes. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and

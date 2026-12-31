@@ -483,7 +483,7 @@ pub fn builtin_flags(b: Builtin) -> u8 {
     match b {
         StrLen | StrConcat | StrEq | StrCmp | StrSlice | StrFind | StrRFind | StrReplace | StrSplitWs | StrUpper
         | StrLower | StrStrip | StrStartsWith | StrEndsWith | StrRepeat | StrOffEnd | StrOffNext | StrOffChar
-        | StrParseInt | StrParseFloat | IntToStr | FloatToStr | FloatToFixed | BoolToStr | RefEq | SameFn | ClassName | HashInt
+        | StrParseInt | StrParseFloat | IntToStr | FloatToStr | FloatToFixed | BoolToStr | RefEq | SameFn | FnName | ClassName | HashInt
         | HashFloat | HashStr | HashRef | RefId | HashCombine | Sqrt | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh | Cosh
         | Tanh | Exp | Log | Log2 | Log10 | Pow | Floor | Ceil | Trunc | RoundEven | Abs | Args => 0,
         SiteSet | SiteRaise | SiteOf => 0,

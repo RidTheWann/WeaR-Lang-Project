@@ -304,8 +304,8 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// `type(x).__name__`, `Dog.__name__`, `f.__name__`
-    pub(super) fn type_name(&mut self, obj: &'a Expr, span: Span) -> Option<TExpr> {
+    /// `type(x).__name__`, `Dog.__name__`, `f.__name__`; `long`: `__qualname__`
+    pub(super) fn type_name(&mut self, obj: &'a Expr, long: bool, span: Span) -> Option<TExpr> {
         if let Some(x) = self.type_of(obj) {
             // The class of `self` is known before its fields have values.
             let whole = matches!(&x.kind, ExprKind::Name(n) if &**n == "self");
@@ -328,15 +328,31 @@ impl<'a> Checker<'a> {
             ExprKind::Name(n) => match self.resolve(n) {
                 Res::Fn(f) => Some(f),
                 Res::Var(v) => {
-                    let def = self.cxr().vars[v.ix()].def?;
-                    return Some(str_lit(&def.name.name, span));
+                    let def = self.cxr().vars[v.ix()].def.filter(|_| !long)?;
+                    let mark = crate::decls::called_mark(def);
+                    let name = mark.as_deref().map_or(&*def.name.name, |m| m.rsplit('.').next().unwrap_or(m));
+                    return Some(str_lit(name, span));
                 }
                 Res::Entry(en) if en.var.is_none() => en.funcs.first().copied(),
                 _ => None,
             },
+            ExprKind::Attr { obj: of, name, .. } => match (self.static_entry(obj), &of.kind) {
+                (Some(en), _) => en.funcs.first().copied(),
+                // `Dog.speak`, `dog.speak`: the types of its parameters do not matter.
+                (None, ExprKind::Name(n)) => {
+                    let ty = match self.resolve(n) {
+                        Res::Var(v) => Some(self.var_ty(v)),
+                        _ => self.basic_type(of),
+                    };
+                    let inherited = |s: &Self| s.d.find_method(s.static_entry(of)?.ty?, &name.name).map(|(_, fs)| fs[0]);
+                    let f = ty.and_then(|t| self.find_method(t, &name.name, None)).map(|(f, _)| f);
+                    f.or_else(|| inherited(self)).filter(|f| !self.d.func(*f).marks.getter)
+                }
+                _ => None,
+            },
             _ => self.static_entry(obj).and_then(|en| en.funcs.first().copied()),
         };
-        let name = self.d.func(func?).name().clone();
-        Some(str_lit(name.split(['.', '@']).next().unwrap_or(&name), span))
+        let name = self.called(func?);
+        Some(str_lit(if long { &name } else { name.rsplit('.').next().unwrap_or(&name) }, span))
     }
 }

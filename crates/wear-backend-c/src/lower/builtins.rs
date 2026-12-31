@@ -404,6 +404,13 @@ impl<'a> Lower<'a> {
                 let vals = self.reads(args);
                 return self.combine(e.ty, format!("wr_fn_same({}, {})", vals[0].code, vals[1].code), 0, &vals);
             }
+            FnName => {
+                let v = self.expr(&args[0]);
+                let v = self.read(v);
+                let code = format!("wr_fn_name({})", v.code);
+                let v = self.combine(e.ty, code, 0, &[v]);
+                return Val { own: Own::Borrowed, fixed: true, ..v };
+            }
             WeakNew => "wr_weak_new",
             WeakGet => "wr_weak_get",
             ClassName => {
