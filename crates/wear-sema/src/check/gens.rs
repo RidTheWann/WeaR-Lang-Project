@@ -257,7 +257,7 @@ impl<'a> Checker<'a> {
     pub fn gen_walk(&mut self, g: TExpr, elem: Ty, span: Span) -> IterSrc {
         let (s1, g) = self.temp("it", g);
         let ty = self.t.mk(TyK::Step(elem));
-        let (s2, o) = self.temp("next", TExpr::new(TK::None, ty, span));
+        let (s2, o) = self.next_var(ty, span);
         let fetch = st(TS::Assign(o.clone(), TExpr::new(TK::GenStep(g.boxed()), ty, span)), span);
         let cond = block(vec![fetch], not(is_none(o.clone())));
         let elem = TExpr::new(TK::StepValue(o.boxed()), elem, span);

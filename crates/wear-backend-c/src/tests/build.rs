@@ -29,7 +29,7 @@ pub struct F {
 
 impl F {
     fn add(&mut self, name: &str, ty: TypeId, mutated: bool, boxed: bool) -> V {
-        self.locals.push(Local { name: name.into(), ty, boxed, mutated });
+        self.locals.push(Local { name: name.into(), ty, boxed, mutated, hidden: false });
         V(LocalId(self.locals.len() as u32 - 1), ty)
     }
     pub fn var(&mut self, name: &str, ty: TypeId) -> V {
@@ -133,7 +133,7 @@ impl B {
 
     pub fn declare(&mut self, name: &str, params: &[(&str, TypeId)], ret: TypeId, raises: bool) -> FuncId {
         let locals: Vec<Local> =
-            params.iter().map(|(n, t)| Local { name: n.to_string(), ty: *t, boxed: false, mutated: false }).collect();
+            params.iter().map(|(n, t)| Local { name: n.to_string(), ty: *t, boxed: false, mutated: false, hidden: false }).collect();
         self.p.funcs.push(Func {
             name: name.into(),
             symbol: name.replace('.', "_"),
@@ -189,7 +189,7 @@ impl B {
         f.is_closure = true;
         for (n, t, boxed) in captures {
             f.captures.push(LocalId(f.locals.len() as u32));
-            f.locals.push(Local { name: n.to_string(), ty: *t, boxed: *boxed, mutated: *boxed });
+            f.locals.push(Local { name: n.to_string(), ty: *t, boxed: *boxed, mutated: *boxed, hidden: false });
         }
         let caps: Vec<V> = f.captures.iter().map(|l| V(*l, f.locals[l.0 as usize].ty)).collect();
         self.define(id, |f, p| body(f, p, &caps));

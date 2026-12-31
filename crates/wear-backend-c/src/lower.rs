@@ -14,6 +14,7 @@ mod builtins;
 use crate::bits::BitSet;
 use crate::cursor::Cursors;
 use crate::effects::{self, conflict, Effects, Sum, P, R, RL, W, WL};
+use crate::ends::{self, Ends};
 use crate::live::LastUse;
 use crate::types::{field_name, ident, kind_name, Types};
 use crate::walk::{self, Node};
@@ -254,6 +255,7 @@ pub(crate) struct Lower<'a> {
     pub f: &'a Func,
     last: &'a LastUse,
     cursors: &'a Cursors,
+    ends: Ends,
     pub out: String,
     counter: u32,
     locals: Vec<Option<LocalInfo>>,
@@ -301,6 +303,7 @@ impl<'a> Unit<'a> {
             f,
             last: &self.last[id.0 as usize],
             cursors: &self.cursors[id.0 as usize],
+            ends: ends::ends(f),
             out: String::new(),
             counter: 0,
             locals: vec![None; f.locals.len()],
@@ -630,7 +633,8 @@ impl<'a> Lower<'a> {
         let info = self.info(l);
         let Kind::Owned(uid) = info.kind else { return None };
         let local = &self.f.locals[l.0 as usize];
-        if self.pins.contains(&l) || !v.holds.is_empty() || (!self.returning && self.t().is_observable(local.ty)) {
+        let seen = self.t().is_observable(local.ty) && !local.hidden;
+        if self.pins.contains(&l) || !v.holds.is_empty() || (!self.returning && seen) {
             return None;
         }
         let mut r = Val::new(v.ty, v.code.clone(), v.flags);
@@ -1715,6 +1719,18 @@ impl<'a> Lower<'a> {
             }
             self.mark(s.span);
             self.stmt(s, &b[i + 1..]);
+            if !self.dead {
+                self.end_hidden(s);
+            }
+        }
+    }
+
+    /// Releases the hidden variables that are not used after the statement.
+    fn end_hidden(&mut self, s: &Stmt) {
+        for l in self.ends.after(s) {
+            if let (Kind::Owned(uid), false) = (self.info(l).kind, self.pins.contains(&l)) {
+                self.release_holds(&[uid]);
+            }
         }
     }
 
@@ -1852,8 +1868,13 @@ impl<'a> Lower<'a> {
         if v.slots.iter().any(|t| self.u.fx.del_sum().kills.contains(t.0 as usize)) {
             return false;
         }
-        if v.movable.is_some_and(|l| !self.pins.contains(&l) && !self.t().is_observable(v.ty)) {
+        let hidden = |l: LocalId| self.f.locals[l.0 as usize].hidden;
+        let observable = self.t().is_observable(v.ty);
+        if v.movable.is_some_and(|l| !self.pins.contains(&l) && (!observable || hidden(l))) {
             return false; // moving is as cheap and lets the new variable be moved on
+        }
+        if observable && v.uses.iter().any(|l| hidden(*l)) {
+            return false; // the hidden variable must not outlive its last use
         }
         for s in rest {
             if !v.slots.is_empty() {

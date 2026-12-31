@@ -4315,16 +4315,16 @@ extend list[T]:
             return
         if gone[0] > gone[-1]:
             __list_reverse(gone)
+        # Released at the end: the `__del__` of an element finds the list in order.
+        old = __list_copy(self)
+        __list_clear(self)
+        __list_reserve(self, __list_len(old))
         var next = 0
-        var to = gone[0]
-        for i in range(gone[0], __list_len(self)):
+        for i in range(__list_len(old)):
             if next < __list_len(gone) and gone[next] == i:
                 next += 1
             else:
-                self[to] = __index_unchecked(self, i)
-                to += 1
-        while __list_len(self) > to:
-            __list_pop(self)
+                __list_push(self, __index_unchecked(old, i))
 
     def append(self, x: T): __list_push(self, x)
     def push(self, x: T): __list_push(self, x)
@@ -4380,6 +4380,9 @@ extend list[T]:
     def sort(self, key=none, reverse: bool = false):
         n = __list_len(self)
         if n < 2:
+            if key is not none:
+                for x in self:
+                    key(x)
             return
         if key is none:
             sample = self[0]

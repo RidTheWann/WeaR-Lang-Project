@@ -306,7 +306,7 @@ impl Marker<'_> {
     }
 
     fn new_local(&mut self, name: &str, ty: TypeId) -> LocalId {
-        self.locals.push(Local { name: name.into(), ty, boxed: false, mutated: false });
+        self.locals.push(Local { name: name.into(), ty, boxed: false, mutated: false, hidden: true });
         LocalId(self.locals.len() as u32 - 1)
     }
 }

@@ -5,9 +5,11 @@
 //! unresolved names left. Backends only translate; they never decide semantics.
 
 pub mod dump;
+pub mod errors;
 pub mod hir;
 pub mod types;
 pub mod verify;
+pub mod walk;
 
 pub use hir::*;
 pub use types::*;

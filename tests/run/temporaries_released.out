@@ -1,0 +1,32 @@
+del 1
+replaced
+del 2
+del 3
+both replaced
+del 10
+local replaced 10
+del 12
+first of a list replaced 1
+del 16
+swapped 15
+del 18
+del 19
+in a dict
+del 21
+del 20
+del 15
+del 17
+del 13
+del 14
+del 11
+one two
+one two
+["bad: invalid integer: 'x'", "bad: invalid integer: 'y'"]
+[1]
+key x
+ValueError
+key 7
+['7']
+end
+del 5
+del 4

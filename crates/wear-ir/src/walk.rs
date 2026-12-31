@@ -1,6 +1,6 @@
 //! Generic traversal of the IR in evaluation order.
 
-use wear_ir::*;
+use crate::hir::*;
 
 pub enum Node<'a> {
     Expr(&'a Expr),

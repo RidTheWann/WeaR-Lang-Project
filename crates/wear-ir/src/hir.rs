@@ -204,6 +204,8 @@ pub struct Local {
     pub boxed: bool,
     /// Assigned (or modified in place, for structs) after its initialisation.
     pub mutated: bool,
+    /// Made by the compiler; the program cannot see how long it lives.
+    pub hidden: bool,
 }
 
 pub type Block = Vec<Stmt>;

@@ -8,11 +8,12 @@
 mod bits;
 mod cursor;
 mod effects;
+mod ends;
 mod host;
 mod live;
 mod lower;
 mod types;
-mod walk;
+use wear_ir::walk;
 
 #[cfg(test)]
 mod tests;

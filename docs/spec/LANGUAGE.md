@@ -222,7 +222,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Sets compare with `<=`, `<`, `>=`, `>`, and with a `frozenset`. `a.union(xs, ys)`, `intersection`, `difference`, `update`, `issubset`, `issuperset` and `isdisjoint` take
   anything that can be iterated; `set().union(*groups)` works.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
-  not empty; optionals not none (and narrows); other types are an error. `a and b` / `a or b` give a bool, except that when both operands have the
+  not empty; optionals not none (and narrows); objects ask `__bool__`, else `__len__`; functions and objects without
+  either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give a bool, except that when both operands have the
   same non-bool type, they give one of the operands as in Python. `a or b` with `a: T?` and `b: T` gives a `T`. Unlike in Python a `0` or `""` in a `T?` is
   there, so `n or 5` gives 0 for `n: int? = 0`. As an argument of `print` and in an f-string without a format, the
   operands and the two branches of `a if c else b` may have different types: `print(x if x is not none else "-")`.

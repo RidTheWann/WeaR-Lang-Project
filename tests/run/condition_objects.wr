@@ -1,0 +1,35 @@
+# Objects as conditions: `__bool__`, `__len__`, else always true.
+class A:
+    def __init__(self, n=0): self.n = n
+class Box:
+    def __init__(self, items): self.items = items
+    def __len__(self): return len(self.items)
+class Flag:
+    def __init__(self, on): self.on = on
+    def __bool__(self): return self.on
+
+if A(): print("object")
+print("empty" if not Box([]) else "full", "full" if Box([1]) else "empty")
+print([bool(Flag(b)) for b in (True, False)] == [True, False])
+
+class Button:
+    def __init__(self, action): self.action = action
+    def press(self):
+        if self.action:
+            self.action()
+Button(lambda: print("pressed")).press()
+
+# Known not to be none any more.
+def pick(o: A | None, d: A):
+    if o is None:
+        o = d
+    x = o or d
+    print(x.n, (o and d).n, bool(o))
+    if not o: print("none")
+pick(None, A(1))
+pick(A(2), A(3))
+found = None
+for i in range(3):
+    found = A(i)
+if found is not None:
+    print((found or A(9)).n)
