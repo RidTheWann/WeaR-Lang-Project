@@ -1,0 +1,7 @@
+ProcessError: a worker process ended in the middle of its task (status 4)
+[6, 7]
+TimeoutError
+true
+BrokenProcessPool - A process in the process pool was terminated abruptly while the future was running or pending.
+BrokenProcessPool - A child process terminated abruptly, the process pool is not usable anymore
+no worker began

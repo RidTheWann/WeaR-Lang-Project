@@ -1,0 +1,76 @@
+# Workers that end in the middle of a task, and what is left of processes afterwards.
+import os
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from multiprocessing import Pool, Process, Queue, active_children
+
+def die(how: str) -> int:
+    if how == "exit":
+        os._exit(3)
+    if how == "kill":
+        os.system(f"kill -9 {os.getpid()}")
+    return 1
+
+def files() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+def children() -> int:
+    me = str(os.getpid())
+    n = 0
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            try:
+                with open(f"/proc/{name}/stat") as f:
+                    if f.read().split()[3] == me:
+                        n += 1
+            except OSError:
+                pass
+    return n
+
+def wait_long():
+    time.sleep(100)
+
+def noise(x: int) -> int:
+    print("worker", x)
+    return x
+
+if __name__ == "__main__":
+    print("before", end="")
+    with Pool(1) as pool:
+        print(pool.map(noise, [1, 2]))
+    before = files()
+    for how in ["exit", "kill"]:
+        with ProcessPoolExecutor(2) as ex:
+            f = ex.submit(die, how)
+            try:
+                f.result()
+            except BrokenProcessPool as e:
+                print("BrokenProcessPool:", e)
+            try:
+                ex.submit(die, "")
+            except BrokenProcessPool as e:
+                print("BrokenProcessPool:", e)
+    p = Process(target=wait_long)
+    p.start()
+    p.join(0.01)
+    print(p.is_alive(), len(active_children()))
+    p.terminate()
+    p.join()
+    print(p.is_alive(), p.exitcode, len(active_children()))
+    p = Process(target=wait_long)
+    p.start()
+    p.kill()
+    p.join()
+    print(p.exitcode)
+    for _ in range(3):
+        with Pool(3) as pool:
+            pool.map(noise, [])
+            pool.apply(len, ("a",))
+            pool.map_async(time.sleep, [100])
+        q = Queue()
+        q.put(1)
+        q.get()
+    print(files() == before)
+    print(children())

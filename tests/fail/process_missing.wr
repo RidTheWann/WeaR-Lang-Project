@@ -1,0 +1,10 @@
+# What needs memory that several threads or processes see.
+import multiprocessing as mp
+import threading
+from multiprocessing import Queue, Value  # error: module `multiprocessing` has no `Value`
+from threading import Lock, Thread  # error: module `threading` has no `Thread`
+
+m = mp.Manager()  # error: module `multiprocessing` has no `Manager`
+e = threading.Event()  # error: module `threading` has no `Event`
+with threading.Lock():
+    pass

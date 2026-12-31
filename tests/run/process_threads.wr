@@ -1,0 +1,62 @@
+# Threads would share memory: ThreadPoolExecutor does the tasks one after the other, and locks are always free.
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED, Future, CancelledError
+from threading import Lock
+
+total = 0
+lock = Lock()
+
+def add(n: int) -> int:
+    global total
+    with lock:
+        total += n
+    return total
+
+def fail(x: int) -> int:
+    if x == 2:
+        raise ValueError(f"no {x}")
+    return x
+
+if __name__ == "__main__":
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        fs = [ex.submit(add, i) for i in range(5)]
+        print(sorted([f.result() for f in as_completed(fs)])[-1], total)
+        print(list(ex.map(lambda a, b: a * b, [1, 2, 3], [4, 5, 6])))
+        done, rest = wait(fs, return_when=FIRST_COMPLETED)
+        print(len(done) >= 1, len(done) + len(rest))
+        f = ex.submit(fail, 2)
+        e = f.exception()
+        print(type(e).__name__, e, f.done(), f.cancel(), f.cancelled())
+        try:
+            f.result()
+        except ValueError as e:
+            print("ValueError:", e)
+        try:
+            for x in ex.map(fail, [1, 2, 3]):
+                print(x)
+        except ValueError as e:
+            print("ValueError:", e)
+        words = {}
+        futures = {ex.submit(len, w): w for w in ["one", "three", "eleven"]}
+        for f in as_completed(futures):
+            words[futures[f]] = f.result()
+        print(sorted(words.items()))
+    try:
+        ex.submit(add, 1)
+    except RuntimeError as e:
+        print("RuntimeError:", e)
+    f = Future()
+    print(f.done())
+    said = []
+    f.add_done_callback(lambda f: said.append(f.result() + 1))
+    f.set_result(41)
+    print(f.done(), f.result(), said)
+    print(lock.locked(), lock.acquire(), lock.locked(), lock.acquire(False))
+    lock.release()
+    try:
+        lock.release()
+    except RuntimeError as e:
+        print("RuntimeError:", e)
+    r = threading.RLock()
+    with r, r:
+        print("twice")
