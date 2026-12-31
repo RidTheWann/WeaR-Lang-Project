@@ -146,6 +146,34 @@ tahun depan 18
 -1
 ```
 
+Cukup sekali periksa: `jika`, `selama`, `pastikan`, `dan`, serta `kembalikan` lebih awal semuanya dihitung, juga untuk atribut seperti
+`simpul.lanjut`. Variabel yang dimulai dengan `kosong` otomatis bertipe `T?`, dan satu list boleh berisi objek dari beberapa kelas turunan.
+
+```wear
+kelas Bentuk:
+    fungsi luas(diri): lempar NotImplementedError
+kelas Persegi(Bentuk):
+    fungsi __init__(diri, sisi): diri.sisi = sisi
+    fungsi luas(diri): kembalikan diri.sisi ** 2
+kelas Lingkaran(Bentuk):
+    fungsi __init__(diri, r): diri.r = r
+    fungsi luas(diri): kembalikan 3 * diri.r ** 2
+
+fungsi terbesar(semua_bentuk):
+    juara = kosong
+    untuk b dalam semua_bentuk:
+        jika juara adalah kosong atau b.luas() > juara.luas(): juara = b
+    kembalikan juara
+
+juara = terbesar([Persegi(3), Lingkaran(2), Persegi(1)])
+jika juara bukan kosong: cetak juara.luas()
+jika isinstance(juara, Lingkaran): cetak "jari-jari", juara.r
+```
+```hasil
+12
+jari-jari 2
+```
+
 ## 7. Struktur, kelas, dan pilihan
 
 `struktur` adalah nilai (disalin saat ditugaskan, sangat cepat). `kelas` adalah objek yang dipakai bersama dan bisa diwarisi.
@@ -293,6 +321,7 @@ Yang berbeda:
 | Di Python | Di WeaR |
 |---|---|
 | Apa saja bisa `None` | Hanya `T?` yang bisa kosong, dan harus diperiksa dulu. `simpul.kiri!` berarti "pasti ada"; kalau ternyata kosong, program berhenti. |
+| Fungsi tanpa `return` menghasilkan `None` | Fungsi yang mengembalikan nilai di satu jalur harus melakukannya di semua jalur; tulis `kembalikan kosong` di jalur yang tidak punya hasil. |
 | Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
@@ -343,5 +372,5 @@ tidak ada: 'alamat'
 | `wear build app.wr --target js` | modul JavaScript untuk Node, Deno, Bun, browser |
 | `wear build app.wr --target wasm` | WebAssembly |
 
-Untuk game lihat `examples/v2/games/ular.wr`, untuk halaman web lihat `examples/v2/web/todo.wr`. Aturan lengkap bahasa ada di
-[spesifikasi](spec/LANGUAGE.md).
+Untuk game lihat `examples/v2/games/ular.wr`, untuk halaman web lihat `examples/v2/web/todo.wr`. Semua fungsi pustaka ada di
+[LIBRARY.md](LIBRARY.md), aturan lengkap bahasa di [spesifikasi](spec/LANGUAGE.md).

@@ -97,6 +97,36 @@ Bob: unknown
 0
 ```
 
+One check is enough: `if`, `while`, `assert`, `and` and an early `return` count, also for fields such as `node.next`.
+A variable that starts with `None` becomes a `T?` by itself, and a list may hold objects of different subclasses.
+
+```wear
+class Shape:
+    def area(self): raise NotImplementedError
+class Square(Shape):
+    def __init__(self, side): self.side = side
+    def area(self): return self.side ** 2
+class Circle(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return 3 * self.r ** 2
+
+def biggest(shapes):
+    best = None
+    for s in shapes:
+        if best is None or s.area() > best.area(): best = s
+    return best
+
+winner = biggest([Square(3), Circle(2), Square(1)])
+if winner is not None: print(type(winner).__name__, winner.area())
+if isinstance(winner, Circle): print("radius", winner.r)
+print(biggest([]) is None)
+```
+```output
+Circle 12
+radius 2
+true
+```
+
 ## 5. Structs, classes, enums
 
 A `struct` is a value stored inline, a `class` is a shared object with inheritance, an `enum` can carry data.
@@ -256,6 +286,7 @@ What is different:
 | In Python | In WeaR |
 |---|---|
 | Anything can be `None` | Only `T?` can be none, and it must be checked. `node.left!` says "I know it is there" and stops the program if it is not. |
+| A function without `return` gives `None` | A function that returns a value somewhere must do so on every path; write `return None` where there is none. |
 | A list holds anything | All elements have one type. Use a class hierarchy, an `enum` or `json.Json` for mixed data. |
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
@@ -313,4 +344,5 @@ missing: 'nothing'
 | `wear build app.wr --target js` | JavaScript module for Node, Deno, Bun, browsers |
 | `wear build app.wr --target wasm` | WebAssembly |
 
-Games: `examples/v2/games/breakout.wr`. Web pages: `examples/v2/web/todo.wr`. Full rules: [language specification](spec/LANGUAGE.md).
+Games: `examples/v2/games/breakout.wr`. Web pages: `examples/v2/web/todo.wr`. Every function of the library: [LIBRARY.md](LIBRARY.md).
+Full rules: [language specification](spec/LANGUAGE.md).
