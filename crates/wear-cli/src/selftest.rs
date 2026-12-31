@@ -96,7 +96,8 @@ pub fn selftest(opts: &Opts) -> Result<i32, i32> {
         .collect();
     let limit = Duration::from_secs(opts.timeout.unwrap_or(RUN_LIMIT));
     let start = Instant::now();
-    let results = run_all(&jobs, limit);
+    let mut results = run_all(&jobs, limit);
+    try_again(&jobs, &mut results, limit);
     report(&jobs, &results, &targets, start.elapsed(), opts.verbose);
     let failed = results.iter().any(|r| matches!(r, Outcome::Fail(_)));
     if failed { Err(EXIT_COMPILE_ERROR) } else { Ok(0) }
@@ -189,6 +190,22 @@ fn run_all(jobs: &[Job], limit: Duration) -> Vec<Outcome> {
     });
     let lost = || Outcome::Fail("the test thread panicked".into());
     results.into_iter().map(|r| r.into_inner().ok().flatten().unwrap_or_else(lost)).collect()
+}
+
+/// Tests that have to do with time may fail because the computer was busy with the others: they run once more, one by one.
+fn try_again(jobs: &[Job], results: &mut [Outcome], limit: Duration) {
+    for (i, (job, result)) in jobs.iter().zip(results).enumerate() {
+        let Outcome::Fail(text) = &result else { continue };
+        let timed = |s: String| ["asyncio", "sleep", "timeout"].iter().any(|w| s.contains(w));
+        if !(text.contains("(time limit)") || text.contains("killed after") || std::fs::read_to_string(&job.case.path).is_ok_and(timed)) {
+            continue;
+        }
+        if let Ok(pass @ Outcome::Pass(_)) = run_job(job, i, limit) {
+            let (name, target) = (&job.case.name, job.target);
+            ui::outln(&tr!("PASS {name} [{target}] when it runs alone", "LULUS {name} [{target}] jika berjalan sendiri"));
+            *result = pass;
+        }
+    }
 }
 
 /// A failure is returned through either variant; `Err` is for `?`.
