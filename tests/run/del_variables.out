@@ -1,0 +1,12 @@
+cannot access local variable 'x' where it is not associated with a value
+[3] 1
+cannot access local variable 'b' where it is not associated with a value
+0
+2
+no w
+q
+name 'big' is not defined
+{'z': 2}
+1
+name 'r' is not defined
+[2]

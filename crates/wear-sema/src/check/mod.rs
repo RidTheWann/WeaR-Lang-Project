@@ -18,6 +18,7 @@ pub(crate) mod exprs;
 mod format;
 mod gens;
 mod hopes;
+mod unset;
 mod infer;
 mod iter;
 mod lambdas;
@@ -190,6 +191,14 @@ impl Flow {
         }
         self.assigned[i] |= 1 << (v.ix() % 64);
     }
+    pub fn unset_var(&mut self, v: VarId) {
+        if let Some(w) = self.assigned.get_mut(v.ix() / 64) {
+            *w &= !(1 << (v.ix() % 64));
+        }
+    }
+    pub fn unset_glob(&mut self, g: GlobId) {
+        self.globs.retain(|x| *x != g);
+    }
     pub fn has_var(&self, v: VarId) -> bool {
         self.dead || self.assigned.get(v.ix() / 64).is_some_and(|w| w >> (v.ix() % 64) & 1 == 1)
     }
@@ -294,6 +303,8 @@ pub struct Ctx<'a> {
     pub quiet: bool,
     /// Inside a statement that is never reached and not compiled.
     pub skipping: bool,
+    /// See `unset.rs`.
+    pub tested: Vec<unset::Tested>,
     /// Only the text of the expression at this place matters: `a if c else b` may mix types.
     pub as_text: Option<Span>,
     /// The next expression is the result of this function, whose return type is not known yet.
@@ -868,6 +879,7 @@ impl<'a> Checker<'a> {
                 in_finally: false,
                 quiet: false,
                 skipping: false,
+                tested: vec![],
                 as_text: None,
                 result: None,
                 first_var: self.t.vars.len(),
@@ -876,8 +888,9 @@ impl<'a> Checker<'a> {
             });
             self.cur = self.ctxs.len() - 1;
             self.apply_early(&snap, &rounds);
-            let (params, stmts) = self.inst_body(id);
+            let (params, mut stmts) = self.inst_body(id);
             self.finish_lambdas();
+            self.mark_tested(&mut stmts);
             let next = self.next_round(id, &snap, &mut rounds);
             self.default_literals(id);
             let Some(ctx) = self.ctxs.pop() else { return };

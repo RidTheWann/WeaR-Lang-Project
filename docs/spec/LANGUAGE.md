@@ -180,11 +180,13 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
 
 * `x = v` assigns to the visible local `x` or creates it. Such a variable belongs to the whole function, as in
   Python: it can be created in both branches of an `if` and used after. Reading it where some path did not
-  assign it is a compile-time error ("`x` may not have a value here").
+  assign it gives a warning ("`x` may not have a value here"), and an `UnboundLocalError` (outside functions a `NameError`)
+  when the program gets there without a value, as in Python. Where no assignment comes before the use, and with `--strict`, it
+  is a compile-time error. `del x` takes the value of a variable away again.
 * `var x = v` (`let`) always creates a new variable that lives until the end of the block; it may shadow, also with
   another type. `const` likewise and cannot be assigned again.
 * The variables of a comprehension, an `except ... as` and a `case` pattern live only in that block/expression. The variable of a `for` can be read behind the loop,
-  as in Python, if the loop is certain to have run or the variable had a value before. Otherwise every round has its own:
+  as in Python; it may have no value there if the loop never ran. Where nothing reads it, every round has its own:
   `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
 * `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
 * A name may get a value of another type, as in Python: `n = input()`, then `n = int(n)`. From there on it is another variable with the same name. That needs no place that may see both values:
@@ -326,7 +328,7 @@ counts as abstract: `class Node: pass` with the subclasses `Num` and `Add` is an
 
 ## 5. Statements
 
-`if/elif/else`, `while`, `for x in it`, `break`, `continue`, `pass`, `return`, `del d[k]` / `del xs[i]` / `del xs[a:b]`, `assert c, "msg"` (stops with
+`if/elif/else`, `while`, `for x in it`, `break`, `continue`, `pass`, `return`, `del d[k]` / `del xs[i]` / `del xs[a:b]` / `del x`, `assert c, "msg"` (stops with
 `assertion failed: msg`, kept in release builds; see section 7).
 
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every

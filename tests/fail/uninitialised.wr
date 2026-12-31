@@ -1,6 +1,6 @@
 def f(flag: bool):
     if flag: x = 1
-    print(x)      # error: `x` may not have a value here
+    print(x)      # warning: `x` may not have a value here
 f(true)
 def g():
     print(y)      # error: `y` may not have a value here

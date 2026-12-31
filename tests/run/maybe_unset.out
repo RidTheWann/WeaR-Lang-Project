@@ -1,0 +1,20 @@
+2 c [2, 3]
+UnboundLocalError cannot access local variable 'x' where it is not associated with a value
+UnboundLocalError cannot access local variable 'x' where it is not associated with a value
+P(12)
+name error: cannot access local variable 'found' where it is not associated with a value
+[('a', ['x', 'yy'], 3, 'x;yy;'), ('b', [], 0, ''), ('c', ['z'], 1, 'z;')]
+cannot access local variable 'items' where it is not associated with a value
+42
+bad x
+cannot access local variable 'n' where it is not associated with a value
+[1, 2, 20]
+gen: cannot access local variable 'x' where it is not associated with a value
+setbb latebb
+none
+cannot access local variable 'r' where it is not associated with a value
+3
+cannot access local variable 'a' where it is not associated with a value
+true true
+NameError name 'missing' is not defined
+b 1
