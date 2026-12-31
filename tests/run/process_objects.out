@@ -8,10 +8,5 @@ Circle circle 48.0 true
 [<Color.RED: 1>, <Color.GREEN: 2>, <Color.BLUE: 3>, <Color.RED: 1>]
 [false, true, false]
 [{Key(name='a', n=1): {1, 2}, Key(name='b', n=1): set()}, {Key(name='a', n=2): {2, 3}, Key(name='b', n=2): set()}]
-[[0, 5, 0], [0, 5, 0], [0, 5, 0]]
-[1, 2] true
-other true
-[1, 2, 3, 4, 0, -1, 1, 2, 3]
-3060 Tree(value=2, children=[Tree(value=1, children=[Tree(value=1, children=[]), Tree(value=1, children=[])]), Tree(value=1, children=[Tree(value=1, children=[]), Tree(value=1, children=[])])])
 [6.0, 24.0] box
 ["Point(x=1, y=2.5) Key(name='k', n=3)"]

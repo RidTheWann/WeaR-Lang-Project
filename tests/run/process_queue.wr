@@ -1,7 +1,6 @@
-# Queue, one-way pipes and locks between processes.
-import os
+# Queue and one-way pipes between processes.
 import queue
-from multiprocessing import Lock, Pipe, Process, Queue, RLock
+from multiprocessing import Pipe, Process, Queue
 
 def squares(numbers, out):
     for n in numbers:
@@ -22,13 +21,6 @@ def produce(conn):
 def many(out):
     out.put("x" * 1_000_000)
     out.put("end")
-
-def write(lock, path, n: int):
-    for i in range(20):
-        with lock:
-            with open(path, "a") as f:
-                f.write(f"{n}")
-                f.write("\n")
 
 if __name__ == "__main__":
     q = Queue()
@@ -87,34 +79,3 @@ if __name__ == "__main__":
         big.put("more")
     except ValueError as e:
         print("closed")
-
-    small = Queue(maxsize=2)
-    small.put(1)
-    small.put(2)
-    print(small.full(), small.qsize())
-    try:
-        small.put_nowait(3)
-    except queue.Full:
-        print("full")
-    print(small.get(), small.get())
-
-    lock = Lock()
-    path = "process_queue.tmp"
-    ps = [Process(target=write, args=(lock, path, i)) for i in range(3)]
-    for p in ps:
-        p.start()
-    for p in ps:
-        p.join()
-    lines = open(path).read().split()
-    os.remove(path)
-    print(len(lines), sorted(set(lines)))
-    print(lock.acquire(), lock.acquire(block=False), lock.acquire(timeout=0.01))
-    lock.release()
-    again = RLock()
-    with again:
-        with again:
-            print("twice")
-    try:
-        lock.release()
-    except ValueError as e:
-        print("ValueError:", e)

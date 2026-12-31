@@ -582,6 +582,7 @@ implementation for is a compile error at the call.
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter` with their options; lines end with `\n` unless `lineterminator` says otherwise), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
 | `sys` `platform` `errno` `subprocess` | the process, the system, other programs, see 8.5 |
+| `multiprocessing` `concurrent.futures` `queue` `threading` | work on several cores, see 8.12 |
 | `time` `datetime` `calendar` | clocks, dates, months as text, see 8.6 |
 | `argparse` `configparser` `logging` `pprint` | command lines, INI files, log messages, large values in lines |
 | `testing` `unittest` `typing` | assertions and test suites; names that Python programs import, without effect |
@@ -767,6 +768,44 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
   Ints mix with Decimals, floats only in comparisons. There are no `logical_and` ..., `rotate`, `shift` and no `flags` and `traps`: invalid operations, division by zero and overflow always raise, and rounding never does. `DivisionByZero` is a
   `ZeroDivisionError`, not a `DecimalException`. `int(d)` raises `OverflowError` beyond 64 bits. `as_tuple().exponent` of NaN and Infinity is 0.
 
+### 8.12 Work on several cores
+
+A program has one thread. Work for several cores is done by processes with memory of their own, as with Python's `multiprocessing`:
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+def work(n: int) -> int: return sum(i * i for i in range(n))
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor() as ex:              # as many workers as `os.cpu_count()` says
+        print(list(ex.map(work, [10, 100, 1000])))
+        f = ex.submit(work, 5)
+        print(f.result())
+```
+
+On Linux and macOS a worker is a copy of the program at the moment when it starts (`fork`). It sees all functions, closures, variables and arguments; what it changes there is changed for itself only.
+Only results come back, as bytes.
+
+* **`multiprocessing`**: `Pool(n, initializer, initargs)` with `map starmap imap imap_unordered map_async starmap_async apply apply_async close terminate join`; `Process(target=f, args=(1,), kwargs={"b": 2}, name=, daemon=)` or a
+  class derived from it that defines `run`, with `start join is_alive exitcode pid terminate kill`; `Queue SimpleQueue Pipe Lock RLock`, `cpu_count current_process active_children`.
+* **`concurrent.futures`**: `ProcessPoolExecutor(n)` with `submit map shutdown`, `Future`, `as_completed`, `wait`.
+* **What can travel**: numbers, texts, bytes, lists, dicts, sets, tuples, optionals, structs, enums, and objects with their class and fields. An object that is met twice arrives as one object, and a weak reference finds its
+  object if that arrives too. A function can travel if it uses no variables of another function; for other closures the task raises `TypeError`. Files, generators, locks and pools cannot travel: with these types the program does not compile.
+* **Errors** of a task arrive with their class, their fields and the place where they were raised; one that cannot travel becomes a `RuntimeError` with the same text. When a worker dies in the middle of a task, `ProcessPoolExecutor` raises
+  `BrokenProcessPool` as in Python; a `Pool` raises `ProcessError` for the tasks of this worker, where Python waits for ever.
+* **The end of the program** waits for the tasks of an executor and for processes that are not `daemon`; a `Pool` that is still open is stopped. `os._exit` waits for nothing.
+* The names of the arguments in `kwargs` have to be written in the call. There are no `Value`, `Array`, `Manager`, `Event` and `Semaphore`: processes share nothing.
+* A worker ends when there is nothing left to do, so a program that gives one task, waits for it and gives the next one starts a process for each: 0.3 ms in a small program, some ms in one with much memory. `map` over many tasks does not.
+
+**On Windows, JavaScript and WebAssembly** there are no such copies. The same programs run and give the same results, but the tasks run one after the other in the program itself: those of a pool when they are given, a `Process` when somebody
+waits for it or for a queue. Arguments and results are still copied, but global variables that a task changes stay changed. Two processes that answer each other cannot work there (the one that waits raises `RuntimeError`), `timeout` does not stop a
+task, `terminate` and `daemon` have no effect on one that runs, and `os._exit` in a task ends the program. `cpu_count` still gives the number of cores.
+
+**`threading`** has only `Lock` and `RLock`, which are always free, and `concurrent.futures` has a `ThreadPoolExecutor` that does each task at `submit` or `map`. That is one of the orders that Python allows for tasks that do not wait for each other.
+Threads that share memory do not exist: every reference would cost more, also in programs without threads. For tasks that wait, not calculate, there is nothing to gain from `ThreadPoolExecutor`. **`queue`** has `Queue LifoQueue PriorityQueue
+SimpleQueue Empty Full`; `get` on an empty queue raises `RuntimeError`, because nobody else could put something into it.
+
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` (`EOFError` at the end of the input),
@@ -826,4 +865,5 @@ Built-in names are ordinary names in the outermost scope: user definitions shado
   that could be meant returns a generator which a variable or a field holds.
 * A method that changes `self` and appends to the list that holds `self` sees its own changes through the list at once on JavaScript, on
   native/wasm only after it returned.
+* Work for several cores runs one task after the other on Windows, JavaScript and WebAssembly, see 8.12.
 * Results of `sin`, `exp`, ... may differ in the last digit between math libraries.

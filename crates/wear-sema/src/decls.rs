@@ -1171,10 +1171,14 @@ pub fn instead(module: &str, name: &str) -> Option<(&'static str, &'static str)>
         (
             "multiprocessing",
             "Value" | "Array" | "RawValue" | "RawArray" | "Manager" | "shared_memory" | "JoinableQueue" | "Semaphore" | "BoundedSemaphore"
-            | "Event" | "Condition" | "Barrier" | "get_context",
+            | "Event" | "Condition" | "Barrier",
         ) => (
             "processes share nothing: return the result from `Pool.map`, or send it through a `Queue` or a `Pipe`",
             "proses tidak berbagi apa pun: kembalikan hasilnya dari `Pool.map`, atau kirim lewat `Queue` atau `Pipe`",
+        ),
+        ("multiprocessing", "get_context") => (
+            "there is one kind of process: call `multiprocessing.Pool(...)` or `multiprocessing.Process(...)`",
+            "hanya ada satu jenis proses: panggil `multiprocessing.Pool(...)` atau `multiprocessing.Process(...)`",
         ),
         _ => return None,
     })
