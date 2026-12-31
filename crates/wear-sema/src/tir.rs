@@ -43,6 +43,8 @@ pub enum TS {
     Continue,
     Return(Option<TExpr>),
     Yield(TExpr),
+    /// Only inside coroutines: gives control back to the loop that runs them.
+    Pause,
     Raise(TExpr),
     Try { body: TBlock, catches: Vec<TCatch>, finally: Option<TBlock> },
     Block(TBlock),
@@ -162,6 +164,8 @@ pub enum TK {
     GenStep(Box<TExpr>),
     /// The element in a step that has one.
     StepValue(Box<TExpr>),
+    /// `await c` on a coroutine: runs it to its end, with a pause of the function whenever it pauses.
+    Await(Box<TExpr>),
 }
 
 impl TExpr {
@@ -235,7 +239,8 @@ pub fn walk_expr<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnM
         | TK::WeakMake(a)
         | TK::TypeName(a)
         | TK::GenStep(a)
-        | TK::StepValue(a) => f(a),
+        | TK::StepValue(a)
+        | TK::Await(a) => f(a),
         TK::Binary(_, a, b)
         | TK::And(a, b)
         | TK::Or(a, b)
@@ -300,7 +305,7 @@ pub fn walk_stmt<'t>(s: &'t TStmt, f: &mut dyn FnMut(&'t TExpr), b: &mut dyn FnM
             f(end);
             b(body);
         }
-        TS::Break | TS::Continue => {}
+        TS::Break | TS::Continue | TS::Pause => {}
         TS::Return(e) => e.iter().for_each(f),
         TS::Yield(e) => f(e),
         TS::Try { body, catches, finally } => {

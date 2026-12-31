@@ -435,7 +435,7 @@ impl Parser<'_> {
 
     fn power(&mut self) -> P<Expr> {
         let start = self.pos;
-        let base = self.postfix()?;
+        let base = if self.at_await() { self.awaited()? } else { self.postfix()? };
         if !self.here(Op::StarStar) {
             return Ok(base);
         }
@@ -445,6 +445,47 @@ impl Parser<'_> {
         self.leave();
         let kind = ExprKind::Binary(BinOp::Pow, Box::new(base), Box::new(exp));
         Ok(Expr { kind, span: self.span_from(start) })
+    }
+
+    /// `await` in front of a value. The word is an ordinary name where it cannot mean that, and where the file
+    /// has a function with this name.
+    fn at_await(&self) -> bool {
+        let (t, next) = (self.tok(), self.ahead(1));
+        let Some(word) = t.word().filter(|_| t.kw() == Some(Kw::Await)) else { return false };
+        if next.is_eof() || (self.nl && next.first) {
+            return false;
+        }
+        if !matches!(next.op(), Some(Op::LParen | Op::LBracket)) {
+            let infix = matches!(next.kw(), Some(Kw::In | Kw::Is | Kw::As | Kw::From | Kw::Div));
+            return starts_value(next) || (next.name().is_some() && !infix);
+        }
+        let own = self.defs.contains(word) || self.params.contains(word);
+        !own && (self.in_async || (&**word == "await" && next.is(Op::LParen)))
+    }
+
+    /// `await f(x)`
+    fn awaited(&mut self) -> P<Expr> {
+        let start = self.bump_kw();
+        if !self.in_async {
+            self.outside_async(self.span_of(start), &self.word_text(start));
+        }
+        self.enter()?;
+        let e = if self.at_await() { self.awaited()? } else { self.postfix()? };
+        self.leave();
+        Ok(Expr { kind: ExprKind::Await(Box::new(e)), span: self.span_from(start) })
+    }
+
+    /// `what` stands where nothing can wait.
+    pub(super) fn outside_async(&mut self, span: Span, what: &str) {
+        self.error(span, format!("`{what}` works only inside `async def`"), format!("`{what}` hanya bisa dipakai di dalam `async def` (`asinkron fungsi`)"));
+        if self.in_func {
+            self.help("write `async` before the `def` of this function", "tulis `asinkron` di depan `fungsi` yang memuatnya");
+        } else {
+            self.help(
+                "put it into `async def main():` and start that with `asyncio.run(main())`",
+                "letakkan di dalam `asinkron fungsi utama():` lalu mulai dengan `asyncio.run(utama())`",
+            );
+        }
     }
 
     /// Calls, indices, attributes and `!`.
@@ -582,7 +623,7 @@ impl Parser<'_> {
                 // Unlike in a list, `*` takes a whole expression here: `f(*xs or [0])`.
                 let mut value = self.starred_with(true, Self::expr)?;
                 let starred = matches!(value.kind, ExprKind::Star(_));
-                if self.at_kw(Kw::For) && !starred {
+                if self.at_clauses() && !starred {
                     let clauses = self.clauses()?;
                     let kind = ExprKind::GenExp { elt: Box::new(value), clauses };
                     value = Expr { kind, span: self.span_from(at) };
@@ -670,15 +711,32 @@ impl Parser<'_> {
         Ok(ExprKind::Index { obj, index })
     }
 
+    /// `for` or `async for` of a comprehension stands here.
+    fn at_clauses(&self) -> bool {
+        self.at_kw(Kw::For) || self.at_async(Kw::For)
+    }
+
     /// `for x in xs if c for ...` of a comprehension.
     fn clauses(&mut self) -> P<Vec<CompClause>> {
         let mut out = vec![];
         loop {
-            if self.at_kw(Kw::For) {
+            if self.at_clauses() {
+                let at = self.pos;
+                let is_async = self.at_kw(Kw::Async);
+                if is_async {
+                    self.bump_kw();
+                    if !self.in_async {
+                        let words = format!("{} {}", self.word_text(at), self.word_text(self.pos));
+                        self.outside_async(self.span_of(at).to(self.span()), &words);
+                    }
+                }
                 self.bump_kw();
                 let target = self.loop_target()?;
                 self.expect_in()?;
-                let iter = self.binary(level::COALESCE)?;
+                let mut iter = self.binary(level::COALESCE)?;
+                if is_async {
+                    iter = Expr { span: iter.span, kind: ExprKind::AsyncIter(Box::new(iter)) };
+                }
                 out.push(CompClause::For { target, iter });
             } else if self.at_kw(Kw::If) && !out.is_empty() {
                 self.bump_kw();
@@ -855,15 +913,15 @@ impl Parser<'_> {
             self.expect(Op::FatArrow)?;
         }
         self.check_params(&params);
-        let saved = (self.in_func, self.in_loop, self.in_handler);
-        (self.in_func, self.in_loop, self.in_handler) = (true, false, false);
+        let saved = (self.in_func, self.in_async, self.in_loop, self.in_handler);
+        (self.in_func, self.in_async, self.in_loop, self.in_handler) = (true, false, false, false);
         let body = if self.at(Op::LBrace) && !self.brace_is_dict() {
             let at = self.pos;
             LambdaBody::Block(Rc::new(self.block(at)?))
         } else {
             LambdaBody::Expr(Box::new(self.lambda_value()?))
         };
-        (self.in_func, self.in_loop, self.in_handler) = saved;
+        (self.in_func, self.in_async, self.in_loop, self.in_handler) = saved;
         Ok(Expr { kind: ExprKind::Lambda { params, body }, span: self.span_from(start) })
     }
 
@@ -999,10 +1057,6 @@ impl Parser<'_> {
                     self.help(format!("write `{class}(...)`"), format!("tulis `{class}(...)`"));
                     self.bump();
                     return self.primary();
-                }
-                "await" => {
-                    self.error(span, format!("WeaR has no `{text}`"), format!("WeaR tidak mengenal `{text}`"));
-                    return Err(Reported);
                 }
                 "typeof" => {
                     self.error(span, "WeaR has no `typeof`", "WeaR tidak mengenal `typeof`");
@@ -1196,7 +1250,7 @@ impl Parser<'_> {
         if self.at(Op::Eq) {
             self.assign_in_condition()?;
         }
-        if self.at_kw(Kw::For) {
+        if self.at_clauses() {
             let clauses = self.clauses()?;
             self.close(b, "", "")?;
             return Ok(Expr { kind: ExprKind::GenExp { elt: Box::new(e), clauses }, span: self.span_from(start) });
@@ -1238,7 +1292,7 @@ impl Parser<'_> {
         let mut items = vec![];
         while self.pair(b.0) != Some(self.pos) {
             let e = self.starred(true)?;
-            if items.is_empty() && self.at_kw(Kw::For) {
+            if items.is_empty() && self.at_clauses() {
                 self.plain_element(&e)?;
                 let clauses = self.clauses()?;
                 self.close(b, "", "")?;
@@ -1265,7 +1319,7 @@ impl Parser<'_> {
         }
         let first = self.starred(true)?;
         if !self.at(Op::Colon) {
-            if self.at_kw(Kw::For) {
+            if self.at_clauses() {
                 self.plain_element(&first)?;
                 let clauses = self.clauses()?;
                 self.close(b, "", "")?;
@@ -1280,7 +1334,7 @@ impl Parser<'_> {
         }
         self.bump();
         let value = self.expr()?;
-        if self.at_kw(Kw::For) {
+        if self.at_clauses() {
             let clauses = self.clauses()?;
             self.close(b, "", "")?;
             return Ok(ExprKind::DictComp { key: Box::new(first), value: Box::new(value), clauses });

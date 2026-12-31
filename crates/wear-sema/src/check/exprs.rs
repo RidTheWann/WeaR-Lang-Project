@@ -352,6 +352,9 @@ impl<'a> Checker<'a> {
                 self.slice_expr(obj, [lo, hi, step].map(|x| x.as_deref()), want, span)
             }
             ExprKind::Lambda { params, body } => self.lambda(LamSrc::Lambda { params, body }, want, span),
+            ExprKind::Await(a) => self.await_expr(a, want, span),
+            // The parser lets it stand only where a loop is made.
+            ExprKind::AsyncIter(_) => TExpr::error(span),
         }
     }
 

@@ -241,7 +241,7 @@ impl<'a> Checker<'a> {
     /// Runs `f` with names looked up at the top level of a module.
     pub fn in_module<R>(&mut self, module: ModId, generics: Vec<(Name, Ty)>, f: impl FnOnce(&mut Self) -> R) -> R {
         let is_std = self.is_std_mod(module);
-        let ret = Ret { ty: UNIT, inferred: false, first: None, ended: None, gen: None, undecided: false };
+        let ret = Ret { ty: UNIT, inferred: false, first: None, ended: None, gen: None, is_async: false, undecided: false };
         let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
         let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
@@ -572,7 +572,7 @@ impl<'a> Checker<'a> {
         } else if yields {
             (self.generator_ret(def, module, &env), def.ret.is_none())
         } else {
-            match &def.ret {
+            let (ret, inferred) = match &def.ret {
                 Some(te) => (self.lower_ret_in(te, module, &env), false),
                 None if scan::returns_none(&def.body) => {
                     let v = self.open_at((trace, def.name.span, 0));
@@ -580,7 +580,8 @@ impl<'a> Checker<'a> {
                 }
                 None if returns || self.is_abstract(f) => (self.open_at((trace, def.name.span, 0)), true),
                 None => (UNIT, true),
-            }
+            };
+            (if def.is_async { self.coro_type(ret) } else { ret }, inferred)
         };
         let parent = self.ctxs.get(self.cur).map(|c| c.inst);
         let id = self.new_inst(Inst {

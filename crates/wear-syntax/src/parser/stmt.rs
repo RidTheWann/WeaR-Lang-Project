@@ -101,6 +101,7 @@ impl Parser<'_> {
             Kw::Extern | Kw::Export => same_line && next.word().is_some(),
             Kw::Extend | Kw::Struct | Kw::Enum | Kw::Global | Kw::Nonlocal => word,
             Kw::With => operand && !calls && self.block_follows(self.pos + 1),
+            Kw::Async => [Kw::Def, Kw::For, Kw::With].iter().any(|k| self.at_async(*k)),
             Kw::Pass | Kw::Break | Kw::Continue => alone && !defined,
             Kw::Del | Kw::Assert => operand && !calls,
             Kw::Return => alone || (operand && !calls),
@@ -159,7 +160,7 @@ impl Parser<'_> {
         let kind = match kw {
             Kw::If => self.if_stmt()?,
             Kw::While => self.while_stmt()?,
-            Kw::For => self.for_stmt()?,
+            Kw::For => self.for_stmt(false)?,
             Kw::Match => self.match_stmt()?,
             Kw::Try => self.try_stmt()?,
             Kw::Def => {
@@ -169,13 +170,30 @@ impl Parser<'_> {
             }
             Kw::Export => {
                 self.bump_kw();
-                if !self.at_kw(Kw::Def) {
+                if !self.at_def() {
                     self.error(self.span(), "only functions can be exported", "hanya fungsi yang bisa diekspor");
                     self.help("write `export def name(...):`", "tulis `ekspor fungsi nama(...):`");
                     return Err(Reported);
                 }
                 let f = self.func(at, true, vec![], false)?;
                 StmtKind::Func(Rc::new(f))
+            }
+            Kw::Async => {
+                if self.at_async(Kw::Def) {
+                    let f = self.func(at, false, vec![], false)?;
+                    self.reject_self(&f);
+                    return Ok(Some(StmtKind::Func(Rc::new(f))));
+                }
+                self.bump_kw();
+                if !self.in_async {
+                    let what = self.word_text(self.pos);
+                    self.outside_async(self.span_of(at).to(self.span()), &format!("{} {what}", self.word_text(at)));
+                }
+                if self.at_kw(Kw::With) {
+                    self.with_stmt(out, true)?;
+                    return Ok(None);
+                }
+                self.for_stmt(true)?
             }
             Kw::Class => StmtKind::Class(Rc::new(self.class(false, at, vec![])?)),
             Kw::Struct => StmtKind::Class(Rc::new(self.class(true, at, vec![])?)),
@@ -290,7 +308,7 @@ impl Parser<'_> {
                 StmtKind::Pass
             }
             Kw::With => {
-                self.with_stmt(out)?;
+                self.with_stmt(out, false)?;
                 return Ok(None);
             }
             Kw::Import => {
@@ -480,7 +498,7 @@ impl Parser<'_> {
         Ok(StmtKind::While { cond, body, orelse })
     }
 
-    fn for_stmt(&mut self) -> P<StmtKind> {
+    fn for_stmt(&mut self, is_async: bool) -> P<StmtKind> {
         let at = self.bump_kw();
         let place = self.place();
         let header = self.for_header();
@@ -497,6 +515,7 @@ impl Parser<'_> {
                 (dummy.clone(), dummy)
             }
         };
+        let iter = if is_async { Expr { span: iter.span, kind: ExprKind::AsyncIter(Box::new(iter)) } } else { iter };
         let (body, orelse) = self.loop_body(at)?;
         Ok(StmtKind::For { target, iter, body, orelse })
     }
@@ -613,7 +632,9 @@ impl Parser<'_> {
     /// The checker knows the type of `w`. It takes the `except` only for a class with `__exit__`, there
     /// the first branch if that method can answer that the error is dealt with, and one of the
     /// branches in `finally`.
-    fn with_stmt(&mut self, out: &mut Block) -> P<()> {
+    ///
+    /// `async with` awaits `__aenter` and `__aexit` instead and has no second branch in `finally`.
+    fn with_stmt(&mut self, out: &mut Block, is_async: bool) -> P<()> {
         let start = self.bump_kw();
         let place = self.place();
         let items = match self.with_items() {
@@ -632,7 +653,7 @@ impl Parser<'_> {
         self.withs += 1;
         let number = self.withs;
         for (n, (target, value)) in items.into_iter().enumerate().rev() {
-            if let Some(types) = self.suppressed(&value) {
+            if let Some(types) = self.suppressed(&value).filter(|_| !is_async) {
                 let handlers = vec![Handler { types, name: None, body: vec![], span: value.span }];
                 body = vec![Stmt { kind: StmtKind::Try { body, handlers, orelse: None, finally: None }, span: whole }];
                 continue;
@@ -651,22 +672,24 @@ impl Parser<'_> {
             let assign = |target: Expr, value: Expr| st(StmtKind::Assign { targets: vec![target], value });
             let truth = |b: bool| Expr { kind: ExprKind::Bool(b), span };
             let left = || assign(var("left"), truth(true));
-            let exit = || call(var("with"), "__exit", vec![var("error")]);
+            let (enter, leave) = if is_async { ("__aenter", "__aexit") } else { ("__enter", "__exit") };
+            let wait = |e: Expr| if is_async { Expr { kind: ExprKind::Await(Box::new(e)), span } } else { e };
+            let exit = || wait(call(var("with"), leave, vec![var("error")]));
             let raise = || st(StmtKind::Raise(None, None));
 
             let maybe = vec![left(), when(not(exit()), vec![raise()], None)];
             let never = vec![left(), st(StmtKind::Expr(exit())), raise()];
             let error = Ident { name: name("error"), span };
             let handler = Handler { types: vec![], name: Some(error), body: vec![when(var("with"), maybe, Some(never))], span };
-            let done = call(var("with"), "__exit", vec![Expr { kind: ExprKind::None, span }]);
+            let done = wait(call(var("with"), leave, vec![Expr { kind: ExprKind::None, span }]));
             let done = when(not(var("left")), vec![st(StmtKind::Expr(done))], None);
             let entered = match &target {
                 Some(t) if matches!(t.kind, ExprKind::Name(_)) => t.clone(),
                 _ => var("with"),
             };
             let close = vec![st(StmtKind::Expr(call(entered, "close", vec![])))];
-            let finally = Some(vec![when(var("with"), vec![done], Some(close))]);
-            let enter = call(var("with"), "__enter", vec![]);
+            let finally = Some(vec![if is_async { done } else { when(var("with"), vec![done], Some(close)) }]);
+            let enter = wait(call(var("with"), enter, vec![]));
             body = vec![
                 assign(var("with"), value),
                 match target {
@@ -1347,7 +1370,7 @@ impl Parser<'_> {
                 let is_struct = self.at_kw(Kw::Struct);
                 return Ok(StmtKind::Class(Rc::new(self.class(is_struct, start, decorators)?)));
             }
-            if !self.at_kw(Kw::Def) {
+            if !self.at_def() {
                 return self.expected("`def` or `class` after a decorator", "`def` (`fungsi`) atau `class` (`kelas`) setelah dekorator");
             }
             return Ok(StmtKind::Func(Rc::new(self.func(start, false, decorators, false)?)));

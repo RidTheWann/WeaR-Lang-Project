@@ -44,6 +44,8 @@ struct FnState {
     captures: Vec<LocalId>,
     /// What stops the program elsewhere but raises an error at this place.
     raises: Kinds,
+    /// The object of an `async` function; `generators` gives it its value.
+    object: Option<Expr>,
 }
 
 /// The checked instance whose code is being translated.
@@ -75,6 +77,8 @@ pub struct Lower<'c, 'a> {
     /// Functions with `yield`, and the functions that stand for the next step of an `iter[T]`.
     pub generators: Vec<FuncId>,
     pub steppers: Vec<(ClassId, FuncId)>,
+    /// Functions with `async`, with the variable that stands for the object made of them.
+    pub coroutines: HashMap<FuncId, LocalId>,
     /// Checker type of every IR type, for functions written by the compiler.
     ty_of: HashMap<TypeId, Ty>,
     ids: HashMap<Ty, TypeId>,
@@ -241,6 +245,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             diags: vec![],
             generators: vec![],
             steppers: vec![],
+            coroutines: HashMap::new(),
             ty_of: HashMap::new(),
             ids: HashMap::new(),
             class_ids: HashMap::new(),
@@ -468,11 +473,14 @@ impl<'c, 'a> Lower<'c, 'a> {
         let ret = self.ty(ret);
         let f = self.reserve(name, vec![], ret, span);
         self.func_ids.insert(i, f);
+        let mut is_async = false;
         if let InstKind::Fn(d) = kind {
             self.funcs[f.0 as usize].origin = Some(wear_ir::Origin { name: crate::check::origin_of(d), bound: false });
-            if scan::yields(&self.c.d.func(d).def.body) {
+            let def = self.c.d.func(d).def;
+            if def.is_async || scan::yields(&def.body) {
                 self.generators.push(f);
             }
+            is_async = def.is_async;
         }
         self.funcs[f.0 as usize].self_inout = self.changes.contains(&i);
         if let InstKind::Ctor { class, .. } = kind {
@@ -485,6 +493,9 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
         }
         self.queue.push_back((i, f));
+        if is_async {
+            self.coroutines.insert(f, LocalId(0));
+        }
         f
     }
 
@@ -551,10 +562,16 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn function(&mut self, f: FuncId, lam: Option<LamId>, raises: Kinds, params: &[VarId], body: &TBlock) {
         let uses = self.src.uses.clone();
         let span = self.funcs[f.0 as usize].span;
-        self.fns.push(FnState { lam, locals: vec![], map: HashMap::new(), captures: vec![], raises });
+        self.fns.push(FnState { lam, locals: vec![], map: HashMap::new(), captures: vec![], raises, object: None });
         for v in params {
             let l = self.local(*v, false);
             self.f().map.insert(*v, l);
+        }
+        let ret = self.funcs[f.0 as usize].ret;
+        if self.is_class(ret) && self.coroutines.contains_key(&f) {
+            let l = self.new_local("coroutine", ret);
+            self.coroutines.insert(f, l);
+            self.f().object = Some(ex(ExprKind::Local(l), ret, span));
         }
         let mut out = vec![];
         if let Some(l) = lam {
@@ -741,6 +758,36 @@ impl<'c, 'a> Lower<'c, 'a> {
         out.push(st(StmtKind::Let(l, value), span));
     }
 
+    /// Puts the result of a coroutine, or an element, into its object.
+    fn hand_over(&mut self, e: &TExpr, span: Span, out: &mut Block) {
+        let e = self.expr(e);
+        let Some(object) = self.f().object.clone() else { return };
+        let place = self.handed_over(object);
+        let step = place.ty;
+        let Type::Optional(inner) = *self.types.get(step) else { return self.bug(span, "a coroutine without a place for its result") };
+        self.peeled(e, span, out, |e| {
+            let e = if e.ty == inner { e } else { ex(ExprKind::TupleLit(vec![e]), inner, span) };
+            StmtKind::Assign(place, ex(ExprKind::Some(Box::new(e)), step, span))
+        });
+    }
+
+    /// The field `__value` of a coroutine.
+    fn handed_over(&mut self, object: Expr) -> Expr {
+        let span = object.span;
+        let ty = match self.types.get(object.ty) {
+            Type::Class(c) => self.classes[c.0 as usize].fields[1].ty,
+            _ => object.ty,
+        };
+        ex(ExprKind::Field(Box::new(object), 1), ty, span)
+    }
+
+    /// Leaves an `async` function for a while, with or without an element.
+    fn pause(&mut self, element: bool, span: Span, out: &mut Block) {
+        let step = self.types.intern(Type::Optional(BOOL_T));
+        let e = ex(ExprKind::Some(Box::new(boolean(element, span))), step, span);
+        out.push(st(StmtKind::Return(Some(e)), span));
+    }
+
     /// Emits `make(value)` with the statements inside `value` moved in front of it.
     fn peeled(&mut self, e: Expr, span: Span, out: &mut Block, make: impl FnOnce(Expr) -> StmtKind) {
         match e.kind {
@@ -844,10 +891,19 @@ impl<'c, 'a> Lower<'c, 'a> {
             TS::Break => out.push(st(StmtKind::Break, span)),
             TS::Continue => out.push(st(StmtKind::Continue, span)),
             TS::Return(None) => out.push(st(StmtKind::Return(None), span)),
+            TS::Return(Some(e)) if self.f().object.is_some() => {
+                self.hand_over(e, span, out);
+                out.push(st(StmtKind::Return(None), span));
+            }
             TS::Return(Some(e)) => {
                 let e = self.expr(e);
                 self.peeled(e, span, out, |e| StmtKind::Return(Some(e)));
             }
+            TS::Yield(e) if self.f().object.is_some() => {
+                self.hand_over(e, span, out);
+                self.pause(true, span, out);
+            }
+            TS::Pause => self.pause(false, span, out),
             // Until `generators` takes the function apart, a value that is returned is one that is
             // sent out, and a plain `return` ends the generator.
             TS::Yield(e) => {
@@ -1367,27 +1423,28 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             TK::GenStep(a) => {
                 let a = self.expr(a);
-                let Type::Class(c) = *self.types.get(a.ty) else { return a };
-                let f = match self.steppers.iter().find(|s| s.0 == c) {
-                    Some(s) => s.1,
-                    None => {
-                        let f = self.reserve("next element".into(), vec![("it".into(), a.ty)], ty, Span::default());
-                        self.funcs[f.0 as usize].body =
-                            vec![st(StmtKind::Return(Some(ex(ExprKind::None, ty, Span::default()))), Span::default())];
-                        self.steppers.push((c, f));
-                        f
-                    }
-                };
-                ExprKind::Call(f, vec![a])
+                return self.next_step(a, ty);
             }
             TK::StepValue(a) => {
                 let a = self.expr(a);
-                let Type::Optional(inner) = *self.types.get(a.ty) else { return a };
-                let x = ex(ExprKind::Unwrap { expr: Box::new(a), checked: false }, inner, span);
-                if inner == ty {
-                    return x;
-                }
-                ExprKind::TupleField(Box::new(x), 0)
+                return self.step_value(a, ty);
+            }
+            TK::Await(a) => {
+                let a = self.expr(a);
+                let l = self.new_local("awaited", a.ty);
+                let c = ex(ExprKind::Local(l), a.ty, span);
+                let step = self.types.intern(Type::Optional(BOOL_T));
+                let step = self.next_step(c.clone(), step);
+                let goes_on = not(ex(ExprKind::IsNone(Box::new(step)), BOOL_T, span));
+                let mut body = vec![];
+                self.pause(false, span, &mut body);
+                let run = vec![
+                    st(StmtKind::Let(l, Some(a)), span),
+                    st(StmtKind::Loop { cond: goes_on, body, step: vec![] }, span),
+                ];
+                let value = self.handed_over(c);
+                let value = self.step_value(value, ty);
+                return self.with(run, value);
             }
             TK::TypeName(a) => {
                 let shown = self.c.show(a.ty);
@@ -1601,12 +1658,15 @@ impl<'c, 'a> Lower<'c, 'a> {
             None => {
                 let lam = &self.c.lambdas[l.ix()];
                 let (name, ret, params, at) = (lam.name.clone(), lam.ret, lam.param_vars.clone(), lam.span);
-                let (yields, origin) = (lam.yields(), lam.origin.clone());
+                let (yields, is_async, origin) = (lam.yields(), lam.is_async(), lam.origin.clone());
                 let ret = self.ty(ret);
                 let f = self.reserve(name, vec![], ret, at);
                 self.funcs[f.0 as usize].is_closure = true;
-                if yields {
+                if yields || is_async {
                     self.generators.push(f);
+                }
+                if is_async {
+                    self.coroutines.insert(f, LocalId(0));
                 }
                 self.src.lam_funcs.insert(l, f);
                 match self.lams.get(&l).cloned() {
@@ -1621,6 +1681,30 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
         };
         ex(ExprKind::Closure { func, captures: from }, ty, span)
+    }
+
+    /// Runs a generator or coroutine up to its next stop.
+    fn next_step(&mut self, a: Expr, step: TypeId) -> Expr {
+        let Type::Class(c) = *self.types.get(a.ty) else { return a };
+        let span = a.span;
+        let f = match self.steppers.iter().find(|s| s.0 == c) {
+            Some(s) => s.1,
+            None => {
+                let f = self.reserve("next element".into(), vec![("it".into(), a.ty)], step, Span::default());
+                self.funcs[f.0 as usize].body =
+                    vec![st(StmtKind::Return(Some(ex(ExprKind::None, step, Span::default()))), Span::default())];
+                self.steppers.push((c, f));
+                f
+            }
+        };
+        ex(ExprKind::Call(f, vec![a]), step, span)
+    }
+
+    fn step_value(&mut self, a: Expr, ty: TypeId) -> Expr {
+        let span = a.span;
+        let Type::Optional(inner) = *self.types.get(a.ty) else { return a };
+        let x = ex(ExprKind::Unwrap { expr: Box::new(a), checked: false }, inner, span);
+        if inner == ty { x } else { ex(ExprKind::TupleField(Box::new(x), 0), ty, span) }
     }
 
     // -------------------------------------------------------- method calls
@@ -1761,7 +1845,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             return f;
         }
         let locals = std::mem::take(&mut self.funcs[f.0 as usize].locals);
-        self.fns.push(FnState { lam: None, locals, map: HashMap::new(), captures: vec![], raises: 0 });
+        self.fns.push(FnState { lam: None, locals, map: HashMap::new(), captures: vec![], raises: 0, object: None });
         let a = ex(ExprKind::Local(LocalId(0)), ty, span);
         let b = ex(ExprKind::Local(LocalId(1)), ty, span);
         let body = match s {

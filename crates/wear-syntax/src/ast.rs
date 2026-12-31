@@ -51,7 +51,7 @@ pub enum StmtKind {
     If { branches: Vec<(Expr, Block)>, orelse: Option<Block> },
     /// `orelse` runs when the loop ends without `break`.
     While { cond: Expr, body: Block, orelse: Option<Block> },
-    /// `target` is a Name or a Tuple of names (possibly nested).
+    /// `target` is a Name or a Tuple of names (possibly nested). In an `async for`, `iter` is an `AsyncIter`.
     For { target: Expr, iter: Expr, body: Block, orelse: Option<Block> },
     Match { subject: Expr, arms: Vec<MatchArm> },
     Return(Option<Expr>),
@@ -162,6 +162,8 @@ pub struct FuncDef {
     pub decorators: Vec<Decorator>,
     /// Name of the class parameter of a `@classmethod`; it is not among `params`.
     pub cls: Option<Ident>,
+    /// `async def`
+    pub is_async: bool,
     pub doc: Option<String>,
     pub span: Span,
 }
@@ -360,6 +362,10 @@ pub enum ExprKind {
     Slice { obj: Box<Expr>, lo: Option<Box<Expr>>, hi: Option<Box<Expr>>, step: Option<Box<Expr>> },
     /// `lambda x, y: x + y`, `x => x + 1`, `(x: int, y) => { ... }`
     Lambda { params: Vec<Param>, body: LambdaBody },
+    /// `await e`
+    Await(Box<Expr>),
+    /// What an `async for` runs through; stands only behind `in`.
+    AsyncIter(Box<Expr>),
 }
 
 #[derive(Clone, Debug)]

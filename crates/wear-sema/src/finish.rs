@@ -162,8 +162,12 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         .map(|f| st(StmtKind::Expr(call(*f, vec![])), Span::default()))
         .collect();
     p.funcs[main.0 as usize].body = start;
-    let (generators, steppers) = (std::mem::take(&mut l.generators), std::mem::take(&mut l.steppers));
-    crate::generators::expand(&mut p, generators, steppers, &mut defaults, l.c.target == crate::Target::Js);
+    let made = crate::generators::Generators {
+        all: std::mem::take(&mut l.generators),
+        steppers: std::mem::take(&mut l.steppers),
+        coroutines: std::mem::take(&mut l.coroutines),
+    };
+    crate::generators::expand(&mut p, made, &mut defaults, l.c.target == crate::Target::Js);
     direct_calls(&mut p, &defaults);
     exit_handlers(&mut p);
     raising(&mut p);

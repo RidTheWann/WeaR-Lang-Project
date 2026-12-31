@@ -307,6 +307,7 @@ pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span:
         ret: ret.map(|r| named_type(r, span)),
         body,
         export: false,
+        is_async: false,
         decorators: vec![],
         cls: None,
         doc: None,
@@ -560,7 +561,7 @@ pub fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 f(v);
             }
         }
-        ExprKind::Star(a) | ExprKind::Walrus { value: a, .. } | ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) => f(a),
+        ExprKind::Star(a) | ExprKind::Walrus { value: a, .. } | ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) | ExprKind::Await(a) | ExprKind::AsyncIter(a) => f(a),
         ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } | ExprKind::GenExp { elt, clauses } => {
             clauses.iter_mut().for_each(|c| clause(c, f));
             f(elt);

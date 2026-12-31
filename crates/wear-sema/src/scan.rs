@@ -43,7 +43,7 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             f(key);
             f(value);
         }
-        ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) | ExprKind::Star(a) => f(a),
+        ExprKind::Unary(_, a) | ExprKind::Not(a) | ExprKind::Unwrap(a) | ExprKind::Star(a) | ExprKind::Await(a) | ExprKind::AsyncIter(a) => f(a),
         ExprKind::Walrus { value, .. } => f(value),
         ExprKind::Binary(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Coalesce(a, b) => {
             f(a);
@@ -435,7 +435,7 @@ pub fn writes_expr(e: &Expr, w: &mut Writes) {
 fn writes_in(e: &Expr, w: &mut Writes, nested: bool) {
     let mut nested = nested;
     match &e.kind {
-        ExprKind::Call { .. } => w.fields = true,
+        ExprKind::Call { .. } | ExprKind::Await(_) | ExprKind::AsyncIter(_) => w.fields = true,
         ExprKind::GenExp { .. } => {
             let mut names = vec![];
             walrus_names(e, &mut names);

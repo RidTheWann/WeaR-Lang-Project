@@ -707,6 +707,7 @@ impl Types {
             TyK::Tuple(ts) if ts.len() == 1 => format!("({},)", self.show(ts[0])),
             TyK::Tuple(ts) => format!("({})", self.show_all(ts)),
             TyK::Optional(a) => match self.kind_ref(*a) {
+                TyK::Nom(d, _) if &*self.decl_names[d.0 as usize] == "__Nothing" => "none".into(),
                 TyK::Func(..) => format!("({})?", self.show(*a)),
                 // Only `none` is known so far; `??` would say nothing.
                 TyK::Var(v) if self.vars[*v as usize].origins.is_empty() => "none".into(),
