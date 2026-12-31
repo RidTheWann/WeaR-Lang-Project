@@ -610,7 +610,8 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 `struct_time`. On JavaScript `time_ns()` is too large for an `int`.
 
 `datetime` has `date time datetime timedelta timezone UTC` with all operators and format codes of Python. A time zone is a fixed offset
-(`timezone(timedelta(hours=7))`, `timezone.utc`); there is no `zoneinfo`, no class derived from `tzinfo`, and no `fold`. `time.replace(tzinfo=none)` keeps the zone.
+(`timezone(timedelta(hours=7))`, `timezone.utc`); there is no `zoneinfo`, no class derived from `tzinfo`, and no `fold`.
+A `datetime` is not a kind of `date`: `isinstance(x, date)` is false for it. On JavaScript the local zone may be called `GMT+7` instead of `WIB`.
 
 `calendar` has `isleap leapdays weekday monthrange monthcalendar timegm`, the names of days and months, `month prmonth calendar prcal` and the classes
 `Calendar` and `TextCalendar`. Days of the week are plain numbers; there is no `HTMLCalendar`.
@@ -633,7 +634,9 @@ print(args.source.upper(), args.times + 1)
 The compiler reads the calls of `add_argument` for this, so the names must be literals. Parsers may be stored in variables and fields and given to
 functions; those that can meet, also a parser and its subcommands, share one class for their results. A field that only some subcommands have is
 an error when it is read after another command, as in Python; `hasattr`, `getattr`, `vars` and `in` tell what is there. The type of the result is
-`argparse.Namespace` in annotations. Left out: classes derived from `Action`, `parse_args(namespace=...)`, `get_default`. The help uses `COLUMNS` or 80 columns.
+`argparse.Namespace` in annotations. `argparse.Namespace(source="a", times=2)` makes one by hand, for example for a test.
+If some functions of `set_defaults(func=...)` return a value and others do not, `args.func(args)` gives an optional. Left out: classes derived from `Action`,
+`parse_args(namespace=...)`, `get_default`, and `argument_default` with another value than `SUPPRESS`. The help uses `COLUMNS` or 80 columns.
 
 ### 8.8 Settings, log messages, large values
 

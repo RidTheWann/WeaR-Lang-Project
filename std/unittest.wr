@@ -97,9 +97,9 @@ class TestCase:
         return self.__with(text, "\n" + "\n".join(_ndiff(pprint._shown(a), pprint._shown(b))))
 
     def assertIs(self, expr1, expr2, msg: str? = none):
-        if not (expr1 is expr2): self.__wrong(f"{repr(expr1)} is not {repr(expr2)}", msg)
+        if not _same(expr1, expr2): self.__wrong(f"{repr(expr1)} is not {repr(expr2)}", msg)
     def assertIsNot(self, expr1, expr2, msg: str? = none):
-        if expr1 is expr2: self.__wrong(f"unexpectedly identical: {repr(expr1)}", msg)
+        if _same(expr1, expr2): self.__wrong(f"unexpectedly identical: {repr(expr1)}", msg)
     def assertIsNone(self, obj, msg: str? = none):
         if obj is not none: self.__wrong(f"{repr(obj)} is not none", msg)
     def assertIsNotNone(self, obj, msg: str? = none):
@@ -164,6 +164,16 @@ class TestCase:
         place = __site_of(e)
         if e is SkipTest: raise e
         _now.subs.append((_sub_text(params), e, place))
+
+# `is`; of numbers and texts there is only one with the same value.
+def _same(a, b) -> bool:
+    if a is none: return b is none
+    if b is none: return false
+    if a is bool: return a == b
+    elif a is int: return a == b
+    elif a is float: return a == b
+    elif a is str: return a == b
+    else: return a is b
 
 def _pattern(p) -> str:
     if p is str: return p
@@ -690,7 +700,13 @@ def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? =
     var fast = failfast
     names: list[str] = []
     patterns: list[str] = []
-    words = (argv ?? sys.argv)[1:]
+    usage = "usage: [-h] [-v] [-q] [-f] [-k PATTERN] [tests ...]"
+    words: list[str] = []
+    for w in (argv ?? sys.argv)[1:]:
+        # `-vf` and `-kname`
+        if len(w) > 2 and w.startswith("-k"): words.extend(["-k", w[2:].removeprefix("=")])
+        elif re.fullmatch("-[vqfbc]{2,}", w) is not none: words.extend(["-" + c for c in w[1:]])
+        else: words.append(w)
     var i = 0
     while i < len(words):
         w = words[i]
@@ -703,10 +719,11 @@ def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? =
             patterns.append(words[i])
             i += 1
         elif w == "-h" or w == "--help":
-            print("usage: [-h] [-v] [-q] [-f] [-k PATTERN] [tests ...]\n\ntests: names of test classes or `Class.method`; without names all tests run")
+            print(usage + "\n\ntests: names of test classes or `Class.method`; without names all tests run")
             __exit(0)
         elif w.startswith("-"):
-            eprint(f"error: unrecognized arguments: {w}")
+            eprint(usage)
+            eprint("error: argument -k: expected one argument" if w == "-k" else f"error: unrecognized arguments: {w}")
             __exit(2)
         else: names.append(w)
     if len(names) == 0 and defaultTest is not none: names.append(defaultTest)

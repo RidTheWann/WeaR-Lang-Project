@@ -17,52 +17,21 @@ struct timedelta:
 
     # Every argument may be an int or a float.
     def __init__(self, days = 0, seconds = 0, microseconds = 0, milliseconds = 0, minutes = 0, hours = 0, weeks = 0):
-        # The whole numbers are added exactly, the fractions as microseconds.
-        var d = 0
-        var s = 0
-        var us = 0
-        var rest = 0.0
-        if days is float:
-            d += _floor(days)
-            part = (days - _whole(days)) * 86400.0
-            s += _floor(part)
-            rest += (part - _whole(part)) * 1e6
-        else: d += days
-        if weeks is float:
-            part = weeks * 7.0
-            d += _floor(part)
-            more = (part - _whole(part)) * 86400.0
-            s += _floor(more)
-            rest += (more - _whole(more)) * 1e6
-        else: d += weeks * 7
-        if hours is float:
-            part = hours * 3600.0
-            s += _floor(part)
-            rest += (part - _whole(part)) * 1e6
-        else:
-            d += hours div 24
-            s += hours % 24 * 3600
-        if minutes is float:
-            part = minutes * 60.0
-            s += _floor(part)
-            rest += (part - _whole(part)) * 1e6
-        else:
-            d += minutes div 1440
-            s += minutes % 1440 * 60
-        if seconds is float:
-            s += _floor(seconds)
-            rest += (seconds - _whole(seconds)) * 1e6
-        else: s += seconds
-        if milliseconds is float: rest += milliseconds * 1000.0
-        else:
-            s += milliseconds div 1000
-            us += milliseconds % 1000 * 1000
-        if microseconds is float: rest += microseconds
-        else:
-            s += microseconds div 1000000
-            us += microseconds % 1000000
+        # The whole numbers are added exactly, as in CPython: each fraction in microseconds, and what is left of that at last.
+        us0, us1, us2 = _parts(microseconds, 1.0)
+        ms0, ms1, ms2 = _parts(milliseconds, 1000.0)
+        s0, s1, s2 = _parts(seconds, 1000000.0)
+        m0, m1, m2 = _parts(minutes, 60000000.0)
+        h0, h1, h2 = _parts(hours, 3600000000.0)
+        d0, d1, d2 = _parts(days, 86400000000.0)
+        w0, w1, w2 = _parts(weeks, 604800000000.0)
+        var us = us0 % 1000000 + ms0 % 1000 * 1000 + us1 + ms1 + s1 + m1 + h1 + d1 + w1
+        rest = us2 + ms2 + s2 + m2 + h2 + d2 + w2
+        # The even one of two that are equally near.
         if rest != 0.0:
-            us += round(rest)
+            us += round(rest + float(us % 2)) - us % 2
+        d = d0 + w0 * 7 + h0 div 24 + m0 div 1440
+        var s = s0 + h0 % 24 * 3600 + m0 % 1440 * 60 + ms0 div 1000 + us0 div 1000000
         s += us div 1000000
         self.microseconds = us % 1000000
         self.days = d + s div 86400
@@ -86,18 +55,26 @@ struct timedelta:
     def __neg__(self) -> timedelta: return timedelta(-self.days, -self.seconds, -self.microseconds)
     def __abs__(self) -> timedelta: return -self if self.days < 0 else self
     def __mul__(self, n) -> timedelta:
-        if n is float: return timedelta(float(self.days) * n, float(self.seconds) * n, float(self.microseconds) * n)
-        else: return timedelta(self.days * n, self.seconds * n, self.microseconds * n)
+        if n is float: return self.__scaled(n, _product)
+        elif self.days < 0: return -(-self * n)
+        else:
+            if float(self.days) * abs(float(n)) > 1e12: raise OverflowError("the timedelta is too large")
+            # In parts that fit, also on JavaScript.
+            return timedelta(self.days * n + self.seconds * (n div 86400), self.seconds * (n % 86400) + self.microseconds * (n div 1000000), self.microseconds * (n % 1000000))
     def __rmul__(self, n) -> timedelta: return self * n
 
     # By another timedelta: how often it fits.
     def __truediv__(self, o):
         if o is timedelta:
             if not o: raise ZeroDivisionError("division by zero")
-            return self.__count() / o.__count()
+            a, a_rest = self.__count()
+            b, b_rest = o.__count()
+            q = a / b
+            p, e = _product(q, b)
+            return q + (a - p - e + a_rest - q * b_rest) / b
         elif o is float:
             if o == 0.0: raise ZeroDivisionError("float division by zero")
-            return timedelta(0, 0, self.__count() / o)
+            return self.__scaled(o, _quotient)
         else:
             q, r = self.__divided(o)
             # To the nearest microsecond, and to the even one from the middle.
@@ -114,21 +91,44 @@ struct timedelta:
         return self - o * self.__times(o)
     def __divmod__(self, o: timedelta) -> (int, timedelta): return (self // o, self % o)
 
-    # In microseconds.
-    def __count(self) -> float:
-        return float(self.days) * 86400000000.0 + float(self.seconds) * 1000000.0 + float(self.microseconds)
+    # `f` gives a result and what is missing from it, so that long times stay exact to the microsecond.
+    def __scaled(self, n: float, f: fn(float, float) -> (float, float)) -> timedelta:
+        d, d_rest = f(float(self.days), n)
+        s, s_rest = f(float(self.seconds), n)
+        us, us_rest = f(float(self.microseconds), n)
+        if not (abs(d) < 1e15 and abs(s) < 1e15 and abs(us) < 1e15): raise OverflowError("the timedelta is too large")
+        var sum = 0.0
+        var lost = 0.0
+        for x, size in [(d - _whole(d), 86400000000.0), (d_rest, 86400000000.0), (s - _whole(s), 1e6), (s_rest, 1e6), (us, 1.0), (us_rest, 1.0)]:
+            part, small = _product(x, size)
+            sum, error = _sum(sum, part)
+            lost += small + error
+        rest, tiny = _sum(sum - _whole(sum), lost)
+        var n_us = _floor(sum)
+        if abs(rest) != 0.5: n_us += round(rest)
+        # Exactly between two: the even one, unless something tiny is left.
+        elif tiny * rest > 0.0 or tiny == 0.0 and n_us % 2 == 1: n_us += 1 if rest > 0.0 else -1
+        return timedelta(_floor(d), _floor(s), n_us)
+    # In microseconds, and what that float cannot hold.
+    def __count(self) -> (float, float):
+        days, small = _product(float(self.days), 86400000000.0)
+        all, rest = _sum(days, float(self.seconds * 1000000 + self.microseconds))
+        return (all, small + rest)
     def __times(self, o: timedelta) -> int:
-        var n = int(floor(self.__count() / o.__count()))
         zero = timedelta(0)
-        back = o < zero
-        # The float may be off by a little.
-        while (self - o * n < zero) != back and self != o * n:
+        # First a little too few, so that nothing overflows, and then the last ones.
+        var n = int(self / o * 0.999999999999999)
+        var rest = self - o * n
+        more = int(floor(rest / o))
+        n += more
+        rest -= o * more
+        while rest < zero if o > zero else rest > zero:
             n -= 1
-        while true:
-            rest = self - o * (n + 1)
-            if (rest < zero) != back and rest != zero:
-                return n
+            rest += o
+        while rest >= o if o > zero else rest <= o:
             n += 1
+            rest -= o
+        return n
     # Rounded down, and the rest in microseconds.
     def __divided(self, n: int) -> (timedelta, int):
         if n == 0: raise ZeroDivisionError("integer division or modulo by zero")
@@ -155,6 +155,32 @@ struct timedelta:
     const min = timedelta(-999999999)
     const max = timedelta(999999999, 86399, 999999)
     const resolution = timedelta(0, 0, 1)
+
+# a * b and its rounding error: the products of the halves of a and b are exact.
+def _product(a: float, b: float) -> (float, float):
+    p = a * b
+    c = 134217729.0 * a
+    a1 = c - (c - a)
+    a2 = a - a1
+    d = 134217729.0 * b
+    b1 = d - (d - b)
+    b2 = b - b1
+    return (p, a2 * b2 - (p - a1 * b1 - a2 * b1 - a1 * b2))
+def _sum(a: float, b: float) -> (float, float):
+    s = a + b
+    c = s - a
+    return (s, a - (s - c) + (b - c))
+def _quotient(a: float, b: float) -> (float, float):
+    q = a / b
+    p, e = _product(q, b)
+    return (q, (a - p - e) / b)
+
+# `x` units of `size` microseconds: the whole units, the whole microseconds of the rest and what is left.
+def _parts(x, size: float) -> (int, int, float):
+    if x is float:
+        rest = (x - _whole(x)) * size
+        return (_floor(x), _floor(rest), rest - _whole(rest))
+    else: return (x, 0, 0.0)
 
 # Toward zero, as a float and as an int.
 def _whole(x: float) -> float: return float(int(x))
@@ -187,14 +213,19 @@ struct timezone:
         return f"datetime.timezone({repr(self.offset)})" if self.offset else "datetime.timezone.utc"
 
     const utc = timezone(timedelta(0))
+    const min = timezone(-timedelta(0, 86340))
+    const max = timezone(timedelta(0, 86340))
 
 const UTC = timezone(timedelta(0))
 type tzinfo = timezone
 
 def _offset_text(d: timedelta) -> str:
     seconds = d.days * 86400 + d.seconds
-    text = clock._offset_text(seconds, ":")
-    return text if d.microseconds == 0 else f"{text}.{d.microseconds:06d}"
+    if d.microseconds == 0: return clock._offset_text(seconds, ":")
+    back = seconds < 0
+    n = -seconds - 1 if back else seconds
+    us = 1000000 - d.microseconds if back else d.microseconds
+    return f"{'-' if back else '+'}{n div 3600:02d}:{n div 60 % 60:02d}:{n % 60:02d}.{us:06d}"
 
 struct IsoCalendarDate:
     year: int
@@ -225,7 +256,7 @@ struct date:
     @static
     def fromordinal(n: int) -> date:
         if n < 1: raise ValueError("ordinal must be >= 1")
-        if n > 3652059: raise ValueError(f"year is out of range")
+        if n > 3652059: raise ValueError(f"year {clock.civil_from_days(n - _epoch)[0]} is out of range")
         return _date_at(n)
     @static
     def fromisoformat(text: str) -> date:
@@ -238,7 +269,7 @@ struct date:
     def fromisocalendar(year: int, week: int, day: int) -> date:
         if year < 1 or year > 9999: raise ValueError(f"Year is out of range: {year}")
         if week < 1 or week > clock._iso_weeks(year): raise ValueError(f"Invalid week: {week}")
-        if day < 1 or day > 7: raise ValueError(f"Invalid weekday: {day} (range is [1, 7])")
+        if day < 1 or day > 7: raise ValueError(f"Invalid day: {day} (range is [1, 7])")
         jan4 = _ordinal(year, 1, 4)
         return _date_at(jan4 - (jan4 + 6) % 7 + (week - 1) * 7 + day - 1)
 
@@ -304,9 +335,12 @@ struct time:
         z = self.tzinfo
         return none if z is none else z.tzname()
     def strftime(self, format: str) -> str: return datetime.combine(date(1900, 1, 1), self).strftime(format)
-    # A zone stays; `replace(tzinfo=none)` of Python has no equal here.
-    def replace(self, hour: int? = none, minute: int? = none, second: int? = none, microsecond: int? = none, tzinfo: timezone? = none) -> time:
-        return time(hour ?? self.hour, minute ?? self.minute, second ?? self.second, microsecond ?? self.microsecond, tzinfo if tzinfo is not none else self.tzinfo)
+    def replace(self, hour: int? = none, minute: int? = none, second: int? = none, microsecond: int? = none, tzinfo = 0) -> time:
+        t = time(hour ?? self.hour, minute ?? self.minute, second ?? self.second, microsecond ?? self.microsecond)
+        # `tzinfo=none` takes the zone away.
+        if tzinfo is int: t.tzinfo = self.tzinfo
+        else: t.tzinfo = tzinfo
+        return t
     def __place(self) -> (int, int):
         z = self.tzinfo
         seconds = self.hour * 3600 + self.minute * 60 + self.second
@@ -357,13 +391,15 @@ struct datetime:
     # The local time, or the one of `tz`.
     @static
     def fromtimestamp(seconds: float, tz: timezone? = none) -> datetime:
-        var whole = floor(seconds)
+        var whole = floor(clock._in_range(seconds))
         var micro = round((seconds - float(whole)) * 1e6)
         if micro == 1000000:
             whole += 1
             micro = 0
-        offset = clock._zone_offset(seconds) if tz is none else tz.offset.days * 86400 + tz.offset.seconds
-        return _datetime_at(whole + offset, micro, tz)
+        if tz is none: whole += clock._zone_offset(seconds)
+        year = clock.civil_from_days(whole div 86400)[0]
+        if year < 1 or year > 9999: raise ValueError(f"year {year} is out of range")
+        return _datetime_at(whole, micro, none) if tz is none else _in_zone(whole, micro, tz)
     @static
     def utcfromtimestamp(seconds: float) -> datetime:
         t = datetime.fromtimestamp(seconds, UTC)
@@ -389,7 +425,7 @@ struct datetime:
         offset = p.offset
         var zone: timezone? = none
         if offset is not none:
-            zone = timezone(timedelta(0, offset), p.zone) if p.zone != "" else timezone(timedelta(0, offset))
+            zone = timezone(timedelta(0, offset, p.offset_micro), p.zone) if p.zone != "" else timezone(timedelta(0, offset, p.offset_micro))
         if t.tm_sec > 59: raise ValueError("second must be in 0..59")
         return datetime(t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, p.micro, zone)
     @static
@@ -406,15 +442,17 @@ struct datetime:
 
     # Seconds since 1970 on this clock, whatever its zone.
     def __seconds(self) -> int: return (self.toordinal() - _epoch) * 86400 + self.hour * 3600 + self.minute * 60 + self.second
-    # The same in UTC if there is a zone.
-    def __utc(self) -> int:
+    # The same in UTC if there is a zone, and the microseconds.
+    def __utc(self) -> (int, int):
         z = self.tzinfo
-        return self.__seconds() if z is none else self.__seconds() - z.offset.days * 86400 - z.offset.seconds
+        if z is none: return (self.__seconds(), self.microsecond)
+        us = self.microsecond - z.offset.microseconds
+        return (self.__seconds() - z.offset.days * 86400 - z.offset.seconds + us div 1000000, us % 1000000)
 
     # Without a zone it is a local time.
     def timestamp(self) -> float:
-        whole = clock._from_local(self.__seconds()) if self.tzinfo is none else self.__utc()
-        return timedelta(0, whole, self.microsecond).total_seconds()
+        whole, us = self.__utc()
+        return timedelta(0, clock._from_local(whole) if self.tzinfo is none else whole, us).total_seconds()
     def utcoffset(self) -> timedelta?:
         z = self.tzinfo
         return none if z is none else z.offset
@@ -423,13 +461,14 @@ struct datetime:
         z = self.tzinfo
         return none if z is none else z.tzname()
     def astimezone(self, tz: timezone? = none) -> datetime:
-        at = clock._from_local(self.__seconds()) if self.tzinfo is none else self.__utc()
+        whole, us = self.__utc()
+        at = clock._from_local(whole) if self.tzinfo is none else whole
         zone = tz ?? timezone(timedelta(0, clock._zone_offset(float(at))), clock._zone_name(float(at)))
-        return _datetime_at(at + zone.offset.days * 86400 + zone.offset.seconds, self.microsecond, zone)
+        return _in_zone(at, us, zone)
     def timetuple(self) -> clock.struct_time:
         return _time_tuple(self.date(), self.hour, self.minute, self.second, -1)
     def utctimetuple(self) -> clock.struct_time:
-        t = _datetime_at(self.__utc(), 0, none)
+        t = _datetime_at(self.__utc()[0], 0, none)
         return _time_tuple(t.date(), t.hour, t.minute, t.second, 0)
     def replace(self, year: int? = none, month: int? = none, day: int? = none, hour: int? = none, minute: int? = none, second: int? = none,
             microsecond: int? = none, tzinfo = 0) -> datetime:
@@ -455,14 +494,15 @@ struct datetime:
     def __sub__(self, o):
         if o is datetime:
             if (self.tzinfo is none) != (o.tzinfo is none): raise TypeError("can't subtract offset-naive and offset-aware datetimes")
-            return timedelta(0, self.__utc() - o.__utc(), self.microsecond - o.microsecond)
+            a, b = self.__utc(), o.__utc()
+            return timedelta(0, a[0] - b[0], a[1] - b[1])
         else: return self + -o
     def __eq__(self, o: datetime) -> bool:
-        return (self.tzinfo is none) == (o.tzinfo is none) and self.__utc() == o.__utc() and self.microsecond == o.microsecond
+        return (self.tzinfo is none) == (o.tzinfo is none) and self.__utc() == o.__utc()
     def __lt__(self, o: datetime) -> bool:
         if (self.tzinfo is none) != (o.tzinfo is none): raise TypeError("can't compare offset-naive and offset-aware datetimes")
-        return (self.__utc(), self.microsecond) < (o.__utc(), o.microsecond)
-    def __hash__(self) -> int: return hash((self.__utc(), self.microsecond))
+        return self.__utc() < o.__utc()
+    def __hash__(self) -> int: return hash(self.__utc())
     def __format__(self, spec: str) -> str: return str(self) if spec == "" else self.strftime(spec)
     def __str__(self) -> str: return self.isoformat(" ")
     def __repr__(self) -> str:
@@ -504,6 +544,11 @@ def _datetime_at(seconds: int, micro: int, zone: timezone?) -> datetime:
     d = _date_checked(seconds div 86400 + _epoch)
     s = seconds % 86400
     return datetime(d.year, d.month, d.day, s div 3600, s div 60 % 60, s % 60, micro, zone)
+
+# What a clock in `zone` shows so many seconds after 1970 in UTC.
+def _in_zone(seconds: int, micro: int, zone: timezone) -> datetime:
+    us = micro + zone.offset.microseconds
+    return _datetime_at(seconds + zone.offset.days * 86400 + zone.offset.seconds + us div 1000000, us % 1000000, zone)
 
 def _time_tuple(d: date, hour: int, minute: int, second: int, summer: int) -> clock.struct_time:
     return clock.struct_time((d.year, d.month, d.day, hour, minute, second, d.weekday(), d.toordinal() - _ordinal(d.year, 1, 1) + 1, summer))
@@ -554,6 +599,8 @@ class _IsoText:
             var day = 1
             if self.at < len(self.text) and (self.skip("-") if dash else self.text[self.at].isdigit()):
                 day = self.digits(1)
+            if self.year < 1 or week < 1 or week > clock._iso_weeks(self.year) or day < 1 or day > 7:
+                raise self.wrong()
             d = date.fromisocalendar(self.year, week, day)
             self.year = d.year
             self.month = d.month

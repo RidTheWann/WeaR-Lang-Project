@@ -414,7 +414,7 @@ class ConfigParser:
             clean = self.__clean(line)
             if clean == "":
                 if not self.__empty_lines:
-                    indent = 1 << 60
+                    indent = 1000000000
                 elif line.strip() == "" and values is not none and option != "":
                     old = values[option]
                     if old is not none:

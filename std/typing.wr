@@ -2,6 +2,7 @@
 # and `iter[int]`. A parameter that is `Iterable[...]` takes everything that can be iterated.
 
 from collections import Counter, DefaultDict, Deque, OrderedDict
+from sys import TextIO
 
 type List[T] = list[T]
 type Dict[K, V] = dict[K, V]

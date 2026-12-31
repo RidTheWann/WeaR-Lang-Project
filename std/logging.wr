@@ -232,7 +232,7 @@ class LogRecord:
     filename: str
     module: str
     lineno: int
-    # Not known in WeaR.
+    # The library does not know it.
     funcName: str = "?"
     process: int
     processName: str = "MainProcess"
@@ -242,26 +242,27 @@ class LogRecord:
     asctime: str = ""
     exc_info: _Caught?
     exc_text: str? = none
-    __extra: dict[str, _Arg]
+    stack_info: str? = none
+    __extra: dict[str, _Arg] = {}
 
-    def __init__(self, name: str, level: int, place: str, msg: str, args: list[_Arg], exc_info: _Caught? = none, extra: dict[str, _Arg] = {}):
+    def __init__(self, name: str, level: int, pathname: str, lineno: int, msg, args: _Arg?, exc_info: _Caught? = none, func: str? = none, sinfo: str? = none):
         self.name = name
         self.levelno = level
         self.levelname = getLevelName(level)
-        self.msg = msg
-        self.args = args
+        self.msg = str(msg)
+        self.args = _listed(args)
         self.created = time.time()
         self.msecs = float(int((self.created - floor(self.created)) * 1000.0))
         self.relativeCreated = (self.created - _start) * 1000.0
-        colon = place.rfind(":")
-        self.pathname = place[:colon] if colon > 0 else "?"
-        self.lineno = int(place[colon + 1:]) if colon > 0 else 0
-        self.filename = self.pathname.split("/")[-1]
+        self.pathname = pathname
+        self.lineno = lineno
+        self.filename = pathname.split("/")[-1]
         dot = self.filename.rfind(".")
         self.module = self.filename[:dot] if dot > 0 else self.filename
         self.process = time._process_id()
         self.exc_info = exc_info
-        self.__extra = extra
+        self.stack_info = sinfo
+        if func is not none: self.funcName = func
 
     def getMessage(self) -> str:
         if len(self.args) == 0:
@@ -302,6 +303,14 @@ class LogRecord:
 
     def __repr__(self) -> str:
         return f"<LogRecord: {self.name}, {self.levelno}, {self.pathname}, {self.lineno}, \"{self.msg}\">"
+
+# The values of a tuple; one value alone is a list of one, as `args` of a record may be a dict.
+def _listed(a: _Arg?) -> list[_Arg]:
+    if a is none: return []
+    match a:
+        case Tuple(items): return items
+        case Nothing: return []
+        case _: return [a]
 
 def _member(values: dict[str, _Arg], name: str) -> _Arg:
     found = values.get(name)
@@ -368,9 +377,9 @@ class Formatter:
         caught = record.exc_info
         if caught is not none and caught.wanted and record.exc_text is none:
             record.exc_text = self.formatException(caught)
-        text = record.exc_text
-        if text is not none and text != "":
-            s += ("" if s.endswith("\n") else "\n") + text
+        for text in [record.exc_text, record.stack_info]:
+            if text is not none and text != "":
+                s += ("" if s.endswith("\n") else "\n") + text
         return s
 
 # `{name:<8}`
@@ -573,7 +582,11 @@ class Logger(Filterer):
         if self.isEnabledFor(level): self.__log(level, str(msg), args, exc_info, extra)
 
     def __log(self, level: int, msg: str, args: list[_Arg], caught: _Caught?, extra: _Arg?):
-        self.handle(LogRecord(self.name, level, _here(), msg, args, caught, _entries(extra)))
+        place = _here()
+        colon = place.rfind(":")
+        record = LogRecord(self.name, level, place[:colon] if colon > 0 else "?", int(place[colon + 1:]) if colon > 0 else 0, msg, _Arg.Tuple(args), caught)
+        record.__extra = _entries(extra)
+        self.handle(record)
     def handle(self, record: LogRecord):
         if not self.disabled and self.__passes(record): self.callHandlers(record)
     def callHandlers(self, record: LogRecord):
