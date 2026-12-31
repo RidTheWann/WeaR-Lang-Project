@@ -706,6 +706,8 @@ class _AllDone(_Flag):
         if self._left == 0:
             self._set()
 
+def gather() -> _Gathering[list[str]]: return _Gathering([], () => [], false)
+
 # Runs coroutines side by side and gives their results in the order of the arguments: a list, or a tuple if they have different
 # types. The first error is raised here at once; the others go on. With `return_exceptions` the errors stand among the results.
 def gather(*aws):
@@ -715,8 +717,6 @@ def gather(*aws):
     else:
         all = _each_once(aws)
         return _Gathering(_waitables(all), () => [f.result() for f in all], false)
-
-def gather() -> _Gathering[list[str]]: return _Gathering([], () => [], false)
 
 def gather(*aws, return_exceptions: bool = false):
     if __is_parts(aws):
