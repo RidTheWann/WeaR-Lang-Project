@@ -75,6 +75,7 @@ pub const BUILTINS: &[(Builtin, &str, &str, &str)] = {
         (SetNext, "set_next", "Si", "i"),
         (SetAt, "set_at", "Si", "T"),
         (RefEq, "ref_eq", "RR", "b"),
+        (SameFn, "same_fn", "FF", "b"),
         (WeakNew, "weak_new", "C", "W"),
         (WeakGet, "weak_get", "W", "C?"),
         (ClassName, "class_name", "C", "s"),

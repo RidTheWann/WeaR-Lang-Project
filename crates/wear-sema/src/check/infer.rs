@@ -1095,7 +1095,8 @@ impl<'a> Checker<'a> {
                 true
             }
             TyK::NoneT | TyK::Unit => matches!(op, Op::Str | Op::Repr),
-            TyK::Func(..) | TyK::Ptr | TyK::JsVal => matches!(op, Op::Str | Op::Repr),
+            TyK::Func(..) => matches!(op, Op::Str | Op::Repr | Op::Eq),
+            TyK::Ptr | TyK::JsVal => matches!(op, Op::Str | Op::Repr),
             TyK::Weak(c) => {
                 let o = self.t.optional(c);
                 inner_ok &= self.check_op(op, o, span);

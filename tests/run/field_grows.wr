@@ -1,0 +1,21 @@
+# A variable that remembers a field keeps up with the type of the field.
+class Account:
+    def __init__(self, balance):
+        self.balance = balance
+        self.label = "a"
+    def get(self): return self.balance
+    def interest(self, rate):
+        old = self.balance
+        self.balance += self.balance * rate
+        return old
+def main():
+    a = Account(100)
+    before = a.balance
+    then = a.get()
+    a.balance *= 1.5
+    old = a.interest(0.5)
+    print(before == 100, then == 100, old == 150, a.balance == 225)
+    text = a.label
+    a.label = None
+    print(text, a.label is None)
+main()

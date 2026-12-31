@@ -145,6 +145,7 @@ impl B {
             raises,
             self_inout: false,
             is_closure: false,
+            origin: None,
             export: None,
             span: Span::default(),
         });

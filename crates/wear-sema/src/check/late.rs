@@ -87,7 +87,7 @@ pub enum Next {
 const MAX_ROUNDS: u32 = 24;
 
 impl<'a> Checker<'a> {
-    fn trace(&self) -> u64 {
+    pub(super) fn trace(&self) -> u64 {
         self.ctxs.get(self.cur).map_or(0, |c| self.insts[c.inst.ix()].trace)
     }
 

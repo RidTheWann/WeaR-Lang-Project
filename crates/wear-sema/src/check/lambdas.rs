@@ -14,6 +14,11 @@ fn least_count(params: &[ast::Param]) -> usize {
     params.iter().rposition(|p| p.default.is_none()).map_or(0, |i| i + 1)
 }
 
+/// Name of a declared function that no other one has.
+pub fn origin_of(f: FnId) -> String {
+    format!("def {}", f.0)
+}
+
 impl<'a> Checker<'a> {
     /// Creates a closure. `want` is the expected type, if there is one.
     pub fn lambda(&mut self, src: LamSrc<'a>, want: Option<Ty>, span: Span) -> TExpr {
@@ -116,6 +121,26 @@ impl<'a> Checker<'a> {
         if fixed.is_empty() { r } else { TExpr::new(TK::Block(fixed, r.boxed()), ty, span) }
     }
 
+    /// Which function, class or builtin of the program `e` names.
+    fn named_origin(&self, e: &ast::Expr) -> Option<String> {
+        if let ast::ExprKind::Name(n) = &e.kind {
+            if let super::exprs::Res::Fn(f) = self.resolve(n) {
+                return Some(origin_of(f));
+            }
+        }
+        if let (ast::ExprKind::Attr { obj, name, .. }, None) = (&e.kind, self.static_entry(e)) {
+            // `Dog.speak`
+            let d = self.static_entry(obj)?.ty?;
+            return self.d.find_method(d, &name.name).map(|(_, fs)| origin_of(fs[0]));
+        }
+        let en = self.static_entry(e)?;
+        if let Some(f) = en.funcs.first() {
+            return Some(origin_of(*f));
+        }
+        let class = en.ty.map(|d| format!("class {}", d.0));
+        class.or(en.ext.map(|x| format!("extern {}", x.0))).or(en.builtin.map(|_| super::calls::callee_name(e)))
+    }
+
     /// `e` names a class without type parameters: the type of its objects, unless they can be
     /// returned as `want`.
     fn other_class(&mut self, e: &ast::Expr, want: Option<Ty>) -> Option<Ty> {
@@ -178,6 +203,11 @@ impl<'a> Checker<'a> {
         });
         let flow = std::mem::replace(self.flow(), now);
         let ty = self.t.func(params.clone(), ret);
+        let origin = match &src {
+            LamSrc::Method(_, n) => Some(format!(".{n}")),
+            LamSrc::Name(e) => self.named_origin(e),
+            _ => None,
+        };
         let env = Rc::new((self.cxr().env.clone(), flow));
         let id = LamId(self.lambdas.len() as u32);
         self.lambdas.push(Lam {
@@ -193,6 +223,7 @@ impl<'a> Checker<'a> {
             span,
             name,
             arity: None,
+            origin,
         });
         TExpr::new(TK::Lambda(id), ty, span)
     }
@@ -241,8 +272,14 @@ impl<'a> Checker<'a> {
             all.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((1, 1))
         };
         if let ast::ExprKind::Name(n) = &e.kind {
-            if let super::exprs::Res::Fn(f) = self.resolve(n) {
-                return of(self, &[f]);
+            match self.resolve(n) {
+                super::exprs::Res::Fn(f) => return of(self, &[f]),
+                super::exprs::Res::Var(v) => {
+                    if let Some(d) = self.cxr().vars[v.ix()].def {
+                        return (d.params.iter().filter(|p| p.default.is_none()).count(), d.params.len());
+                    }
+                }
+                _ => {}
             }
         }
         let obj = match &e.kind {
@@ -469,6 +506,12 @@ impl<'a> Checker<'a> {
             vars.iter().zip(&params).map(|(v, t)| CallArg { name: None, value: Av::T(TExpr::new(TK::Var(*v), s.t.shallow(*t), span)) }).collect()
         };
         let body = match &src {
+            // `lambda: start() if on else None`
+            LamSrc::Lambda { body: LambdaBody::Expr(e), .. }
+                if self.t.get(ret) == TyK::Unit && matches!(e.kind, ast::ExprKind::Cond { .. } | ast::ExprKind::Tuple(_) | ast::ExprKind::List(_)) =>
+            {
+                self.expr_stmt(e, e.span)
+            }
             LamSrc::Lambda { body: LambdaBody::Expr(e), .. } => {
                 let want = (self.t.open_var(ret).is_none() && ret != UNIT).then_some(ret);
                 let x = self.expr(e, want);

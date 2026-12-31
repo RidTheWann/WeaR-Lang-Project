@@ -297,6 +297,12 @@ impl<'a> Checker<'a> {
             return if set { self.prelude_call("set", vec![items], span) } else { items };
         }
         if let (TyK::List(e), false) = (self.t.get(t), set) {
+            // `shapes.extend(circles)`
+            let (e, elem) = (self.concrete(e), self.concrete(elem));
+            if e != elem && self.is_class(e) && self.is_class(elem) && self.upcast_path(e, elem).is_some() {
+                let empty = TExpr::new(TK::ListLit(vec![]), want, span);
+                return self.prelude_call("__as_items_of", vec![x, empty], span);
+            }
             // `", ".join(Method)` where `class Method(StrEnum)`
             let plain = matches!(self.t.get(elem), TyK::Int(_) | TyK::Float(_) | TyK::Str) && self.is_plain_enum(e);
             return if plain { self.prelude_call("__plain_items", vec![x], span) } else { x };

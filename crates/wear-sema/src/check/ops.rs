@@ -303,7 +303,16 @@ impl<'a> Checker<'a> {
             let a = self.coerce(a, b.ty, &Why::Value);
             return self.binary(op, a, b, span);
         }
-        if let (BinOp::Add, TyK::List(_), TyK::List(_)) = (op, &ka, &kb) {
+        if let (BinOp::Add, TyK::List(x), TyK::List(y)) = (op, &ka, &kb) {
+            // `circles + squares`
+            let all = if self.is_class(*x) && self.is_class(*y) { self.join_types(*x, *y) } else { None };
+            let (a, b) = match all {
+                Some(t) => {
+                    let ty = self.t.list(t);
+                    (self.collected(a, ty), self.collected(b, ty))
+                }
+                None => (a, b),
+            };
             if self.t.unify(a.ty, b.ty) {
                 let ty = a.ty;
                 return builtin(Builtin::ListConcat, vec![a, b], ty, span);
@@ -547,6 +556,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Any object may be compared with one of a class without type parameters: that says nothing
+    /// about the type of `b` in `a is (b if c else d)`.
+    fn is_plain_class(&self, t: Ty) -> bool {
+        self.is_class(t) && matches!(self.t.kind_ref(t), TyK::Nom(_, ts) if ts.is_empty())
+    }
+
     pub fn compare(&mut self, e: &'a Expr, a: &'a Expr, rest: &'a [(CmpOp, Expr)]) -> TExpr {
         let span = e.span;
         if let [(op, b)] = rest {
@@ -561,7 +576,7 @@ impl<'a> Checker<'a> {
             }
             let x = self.value(a, None);
             // `level == Level.Low` and `level == Low` alike.
-            let hint = (!x.is_literal_int()).then_some(x.ty);
+            let hint = (!x.is_literal_int() && !self.is_plain_class(x.ty)).then_some(x.ty);
             let y = self.value(b, hint);
             let (x, y) = if is_view(a) || is_view(b) { self.views(a, x, b, y, Some(*op)) } else { (x, y) };
             return self.cmp_typed(*op, x, y, span);
@@ -917,6 +932,9 @@ impl<'a> Checker<'a> {
             if t.kind == TypeKind::Enum && t.variants.iter().all(|v| v.fields.is_empty()) {
                 return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
             }
+        }
+        if matches!(inner.map(|t| self.kind(t)), Some(TyK::Func(..))) {
+            return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
         }
         let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || inner.is_some_and(|t| self.is_class(t)));
         let (Some(c), true) = (common, reference) else {

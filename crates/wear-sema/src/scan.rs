@@ -547,6 +547,13 @@ pub fn free_names(params: &[Param], body: &Block) -> HashSet<Name> {
     w.free
 }
 
+/// The same for an expression.
+pub fn free_in_expr(e: &Expr) -> HashSet<Name> {
+    let mut w = Free::default();
+    w.expr(e);
+    w.free
+}
+
 /// The same for a lambda.
 pub fn free_in_lambda(params: &[Param], body: &LambdaBody) -> HashSet<Name> {
     let mut w = Free::default();

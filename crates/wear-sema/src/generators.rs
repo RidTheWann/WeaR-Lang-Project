@@ -25,6 +25,7 @@
 //! ```
 
 use crate::finish::natural;
+use crate::gen_close::Closers;
 use crate::gen_use::{self, Consumer, Renumber};
 use crate::lower::{ex, st};
 use crate::walk::{walk_expr, walk_stmt, Visit};
@@ -81,7 +82,7 @@ struct Expand<'p> {
 
 /// Takes all generator functions of the program apart. `steppers` are the functions that lowering
 /// calls for the next element, one for every `iter[T]`; they become virtual methods.
-pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(ClassId, FuncId)>, defaults: &mut Vec<FuncId>) {
+pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(ClassId, FuncId)>, defaults: &mut Vec<FuncId>, js: bool) {
     if steppers.is_empty() && generators.is_empty() {
         return;
     }
@@ -108,6 +109,7 @@ pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(Class
     let mut uses: Vec<Vec<Consumer>> = p.funcs.iter_mut().map(|f| gen_use::consumers(f, &all, &steps)).collect();
     // Generators that have something to do when they are left half way.
     let mut guarded: HashSet<FuncId> = HashSet::new();
+    let mut closing = Closers::new();
     loop {
         let before = guarded.len();
         for g in &generators {
@@ -117,14 +119,20 @@ pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(Class
                 guarded.insert(*g);
             }
         }
-        if guarded.len() == before {
+        if guarded.len() != before {
+            continue;
+        }
+        // Everywhere else the last reference ends a generator.
+        let types = guarded.iter().map(|g| p.funcs[g.0 as usize].ret).collect();
+        for found in &mut uses {
+            // The statements behind it go into a `try`.
+            found.retain(|c| !(c.in_expr && guarded.contains(&c.gen)));
+        }
+        if !js || !closing.guard(p, &all, &steps, &types, &uses) {
             break;
         }
     }
-    for found in &mut uses {
-        // The statements behind it go into a `try`.
-        found.retain(|c| !(c.in_expr && guarded.contains(&c.gen)));
-    }
+    uses.resize_with(p.funcs.len(), Vec::new);
     let local = uses.iter().flatten().map(|c| c.gen).collect();
     let mut x = Expand { p, slots, infos: HashMap::new(), begun: HashSet::new(), uses, local };
     for g in &generators {
@@ -135,6 +143,17 @@ pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(Class
     }
     for f in (0..x.uses.len() as u32).map(FuncId).filter(|f| !all.contains(f)) {
         x.consume(f);
+    }
+    let mut closed: Vec<(TypeId, TypeId, FuncId)> = vec![];
+    for g in &generators {
+        let Some(info) = x.infos.get(g) else { continue };
+        let Type::Class(c) = *x.p.types.get(info.class) else { continue };
+        let base = x.p.classes[c.0 as usize].base.map(|b| x.p.types.intern(Type::Class(b)));
+        closed.extend(base.zip(info.close).map(|(b, close)| (b, info.class, close)));
+    }
+    for (ty, f) in closing.closers {
+        let all: Vec<_> = closed.iter().filter(|c| c.0 == ty).map(|c| (c.1, c.2)).collect();
+        p.funcs[f.0 as usize].body = crate::gen_close::choose(ty, &all, &p.types);
     }
     gen_use::all_bodies(p, &mut Virtual { calls });
 }
@@ -1001,6 +1020,7 @@ fn stepper(p: &mut Program, name: &str, this: TypeId, ret: TypeId, inout: bool, 
         raises: false,
         self_inout: inout,
         is_closure: false,
+        origin: None,
         export: None,
         span,
     });
@@ -1150,6 +1170,7 @@ fn closer(p: &mut Program, step: FuncId, this_ty: TypeId, step_ty: TypeId, inout
         raises: false,
         self_inout: inout,
         is_closure: false,
+        origin: None,
         export: None,
         span,
     });

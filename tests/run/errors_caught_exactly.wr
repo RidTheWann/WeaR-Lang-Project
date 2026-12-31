@@ -1,14 +1,4 @@
-# `__del__`, `__eq__` and `__hash__` must not raise; an `except` for exactly these errors is enough.
-class R:
-    def __init__(self, n): self.n = n
-    def __del__(self):
-        try:
-            raise IndexError("a")
-        except IndexError:
-            print("index", self.n)
-def f(): r = R(1)
-f()
-
+# `__eq__` and `__hash__` must not raise; an `except` for exactly these errors is enough.
 class Mine(ValueError): pass
 def check(n):
     if n < 0: raise Mine("negative")

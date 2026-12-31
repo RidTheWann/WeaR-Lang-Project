@@ -143,7 +143,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         .collect();
     p.funcs[main.0 as usize].body = start;
     let (generators, steppers) = (std::mem::take(&mut l.generators), std::mem::take(&mut l.steppers));
-    crate::generators::expand(&mut p, generators, steppers, &mut defaults);
+    crate::generators::expand(&mut p, generators, steppers, &mut defaults, l.c.target == crate::Target::Js);
     direct_calls(&mut p, &defaults);
     exit_handlers(&mut p);
     raising(&mut p);

@@ -55,6 +55,17 @@ function $none(at) {
   throw new $Panic("value is none", at);
 }
 
+/** What a function value stands for: every `button.onClick` of one button is the same method. */
+function $origin(f, name, object) {
+  f.$name = name;
+  f.$object = object;
+  return f;
+}
+
+function $sameFn(a, b) {
+  return a === b || a.$name !== undefined && a.$name === b.$name && a.$object === b.$object;
+}
+
 function $unset(name, at) {
   throw new $Panic(`global '${name}' used before it was initialised`, at);
 }

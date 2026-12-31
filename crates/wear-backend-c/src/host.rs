@@ -502,11 +502,14 @@ impl Host<'_> {
             );
         }
         let mut seen = crate::bits::BitSet::default();
+        let mut compared = false;
         for f in &self.p().funcs {
-            walk::each_expr(Node::Block(&f.body), &mut |e| {
-                if let ExprKind::FuncRef(g) = &e.kind {
+            walk::each_expr(Node::Block(&f.body), &mut |e| match &e.kind {
+                ExprKind::FuncRef(g) => {
                     seen.insert(g.0 as usize);
                 }
+                ExprKind::Builtin(Builtin::SameFn, _) => compared = true,
+                _ => {}
             });
         }
         for i in seen.iter() {
@@ -529,6 +532,37 @@ impl Host<'_> {
                 if f.ret == TypeTable::UNIT { "" } else { "return " }
             );
         }
+        if compared {
+            self.same_function(&seen, out);
+        }
+    }
+
+    /// Compares two function values. Closures for the same function or method have the same number.
+    fn same_function(&self, named: &crate::bits::BitSet, out: &mut String) {
+        let mut origins: Vec<&Origin> = vec![];
+        out.push_str("static int wr_fn_origin(const wr_closure *c, const void **object) {\n");
+        for (i, f) in self.p().funcs.iter().enumerate() {
+            let Some(o) = &f.origin else { continue };
+            let s = &f.symbol;
+            let test = match f.is_closure {
+                true => format!("c->drop == V_{s}_drop"),
+                false if named.contains(i) => format!("c == &Q_{s}"),
+                false => continue,
+            };
+            let n = origins.iter().position(|x| *x == o).unwrap_or_else(|| {
+                origins.push(o);
+                origins.len() - 1
+            });
+            let object = if o.bound { format!("*object = ((const V_{s} *)c)->c0; ") } else { String::new() };
+            let _ = writeln!(out, "  if ({test}) {{ {object}return {}; }}", n + 1);
+        }
+        out.push_str(
+            "  return 0;\n}\nstatic bool wr_fn_same(const wr_closure *a, const wr_closure *b) {\n  \
+             const void *x = NULL, *y = NULL;\n  \
+             if (a == b) return true;\n  \
+             int n = wr_fn_origin(a, &x);\n  \
+             return n && n == wr_fn_origin(b, &y) && x == y;\n}\n",
+        );
     }
 
     // ---------------------------------------------------------- companion files

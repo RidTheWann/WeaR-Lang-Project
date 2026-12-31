@@ -103,6 +103,8 @@ struct Cx<'a> {
     files: Vec<FileId>,
     /// An overflow in a loop may throw the bare position. Not when JavaScript calls in from outside.
     bare_throws: bool,
+    /// Function values are compared somewhere, so they have to say what they are.
+    compares_functions: bool,
     class_names: bool,
     /// Some literal contains a character outside the basic multilingual plane.
     astral: bool,
@@ -115,6 +117,14 @@ struct Cx<'a> {
     /// Module level constants that generated code asked for.
     constants: Vec<String>,
     adapters: BTreeMap<TypeId, String>,
+}
+
+fn compares_functions(p: &Program) -> bool {
+    let mut found = false;
+    for f in &p.funcs {
+        analysis::walk_block(&f.body, &mut |_| {}, &mut |e| found |= matches!(e.kind, ExprKind::Builtin(Builtin::SameFn, _)));
+    }
+    found
 }
 
 impl<'a> Cx<'a> {
@@ -142,6 +152,7 @@ impl<'a> Cx<'a> {
             used: BTreeSet::new(),
             files: vec![p.funcs[p.main.0 as usize].span.file],
             bare_throws: p.funcs.iter().all(|f| f.export.is_none()),
+            compares_functions: compares_functions(p),
             class_names: false,
             astral: false,
             copied: BTreeSet::new(),
