@@ -16,6 +16,7 @@ pub const PRELUDE: ModId = ModId(0);
 const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
     ("_host", include_str!("../../../std/_host.wr")),
+    ("_pack", include_str!("../../../std/_pack.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
     ("argparse", include_str!("../../../std/argparse.wr")),
     ("array", include_str!("../../../std/array.wr")),
