@@ -1,0 +1,57 @@
+error "delimiter" must be a 1-character string
+error "delimiter" must be a 1-character string
+error "quotechar" must be a 1-character string
+error unknown dialect
+error ',' expected after '"'
+error unexpected end of data
+[['ab']]
+error need to escape, but no escapechar set
+error single empty field record must be quoted
+error need to escape, but no escapechar set
+error bad "quoting" value
+['excel', 'excel-tab', 'unix']
+,
+error unknown dialect
+'"a,b","c""d",,1,2.5,,\\\\, x\n"a,b","c""d",,1,2.5,,\\\\\n'
+'"a,b",c\\"d,,1,2.5,,\\\\, x\n"a,b",c\\"d,,1,2.5,,\\\\\n'
+'a\\,b,c\\"d,,1,2.5,,\\\\, x\na\\,b,c\\"d,,1,2.5,,x\\\ny\n'
+'"a,b",,1,2.5,,true,"x\ry"\r\n""\r\n""\r\n'
+'"a,b","","1","2.5","","true","x\ry"\r\n""\r\n""\r\n'
+'"a,b","",1,2.5,"",true,"x\ry"\r\n""\r\n""\r\n'
+csv.Error single empty field record must be quoted
+'"a,b",,1,2.5,"",true,"x\ry"\r\n""\r\n'
+csv.Error single empty field record must be quoted
+'"a,b",,"1","2.5","","true","x\ry"\r\n""\r\n'
+[['a,b', 'c"d', 'e\n']]
+[(['a', 'b\nc'], 2), ([], 3), (['d'], 4)]
+[["a'b", 'c;d'], ['x', 'y']]
+[["a'b'", 'c;d'], ['x', 'y']]
+[['"a"', 'b"c']]
+['excel', 'excel-tab', 'unix', 'pipes', 'colon']
+'1;"a;b"\n1|\'a|\'\'b\'\n1:"a:b"\n1\t"a\tb"\n1;a\tb\n'
+[['1', 'a|b', 'c']] [['1', '2']] [['1', '2']]
+error unknown dialect
+{'a': '1', 'b': '2'} 2 ['a', 'b']
+{'a': '3', 'b': '4;5'} 4 ['a', 'b']
+'a\tb\n1\tx\n'
+error extrasaction (foo) must be 'raise' or 'ignore'
+';' '"' false false true
+',' '"' false false true
+'\t' '"' false false true
+',' "'" false true true
+';' '"' true false true
+' ' '"' false false true
+':' '"' false false true
+'|' '"' false false true
+',' '"' false true true
+csv.Error Could not determine delimiter
+csv.Error Could not determine delimiter
+';' '"' false false false
+',' '"' false false true
+',' '"' false false false
+',' '"' false false false
+; ,
+error bad delimiter value
+error bad quotechar value
+error bad delimiter or quotechar value
+error bad delimiter or escapechar value
