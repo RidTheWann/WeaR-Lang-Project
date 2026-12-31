@@ -327,15 +327,11 @@ class Team:
                 self._renew()
             i = self._count
             self._count += 1
-            given = data
-            if self._busy() > 0:
-                known = self._post(i, f, data)
-                if not known:
-                    self._strange += 1
-                if not known or self._busy() < self.limit:
-                    # A worker that starts later would see what the program has changed in it meanwhile.
-                    given = copied(data)
-            self._tasks[i] = _Task((n) => _perform(n, () => f(copied(given))), () => done(_read()), fail)
+            if self._busy() > 0 and not self._post(i, f, data):
+                self._strange += 1
+            # A worker that starts later would see what the program has changed in `data` meanwhile.
+            given = copied(data)
+            self._tasks[i] = _Task((n) => _perform(n, () => f(given)), () => done(_read()), fail)
             return i
 
     def _do_here[D, T](self, f: fn(D) -> list[T], data: D, done: fn(list[T]), fail: fn(Error, int)):
