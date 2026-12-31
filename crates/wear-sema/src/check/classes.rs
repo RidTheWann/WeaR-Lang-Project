@@ -601,6 +601,7 @@ impl<'a> Checker<'a> {
             generic,
             never_returns: false,
             leaks_self: false,
+            idle: false,
         });
         if params.iter().any(|p| self.t.oversized(*p)) {
             self.report_runaway(&def.name.name, at, None);
@@ -1102,6 +1103,7 @@ impl<'a> Checker<'a> {
             generic: false,
             never_returns: false,
             leaks_self: false,
+            idle: false,
         });
         if self.is_runaway(id) {
             let name = self.show(class);

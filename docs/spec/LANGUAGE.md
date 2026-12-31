@@ -132,8 +132,9 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * A variable gets the type of its first value. `x = []`, `{}` and `none` start with an open type that another use fixes
   (`x.append(1)`, `d[k] = 1`, passing it to a typed parameter, returning it). That use may come later than others, in another
   branch, in a function that gets the value, for a field in any method, for a global in any function that is called: in
-  `if w in counts: counts[w] += 1` / `else: counts[w] = 1` both branches see `dict[str, int]`. If nothing fixes the type, that is an
-  error that asks for an annotation.
+  `if w in counts: counts[w] += 1` / `else: counts[w] = 1` both branches see `dict[str, int]`. If nothing fixes the type, the variable
+  stays empty: it can be printed, compared and iterated, and the body of `for x in xs: x.run()`, which never runs, may do anything.
+  Other uses that need the type (`xs[0].name`) are errors that ask for an annotation.
 * `{}` is an empty dict; `set()` an empty set; when the expected type is a set, `{}` is a set.
 * Function parameters without a type make the function generic: it is compiled once for every
   combination of argument types it is called with, and is checked then. Return types are inferred when
@@ -241,7 +242,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `(x * x for x in xs)` is a generator (5.1): it computes an element when it is asked for one. As the only argument of a call it
   needs no parentheses of its own: `sum(x * x for x in xs)`. Where a `list[T]` is expected it builds the list.
 * Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Parameter types come from the
-  context; without context the lambda is an error unless annotated: `(x: int) => x + 1`.
+  context. In a lambda or inner function that nobody calls, also one that a decorator replaces, only the names are checked.
   The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
   `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.

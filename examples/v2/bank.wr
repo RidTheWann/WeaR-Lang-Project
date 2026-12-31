@@ -42,7 +42,7 @@ class Bank:
     accounts: dict[str, Account] = {}
 
     def open(self, account: Account) -> Account:
-        if account.owner in self.accounts: raise KeyError(f"{account.owner} already has an account")
+        if account.owner in self.accounts: raise LookupError(f"{account.owner} already has an account")
         self.accounts[account.owner] = account
         return account
 
@@ -56,7 +56,7 @@ class Bank:
 
     def find(self, owner: str) -> Account:
         account = self.accounts.get(owner)
-        if account is none: raise KeyError(f"no account for {owner}")
+        if account is none: raise LookupError(f"no account for {owner}")
         return account
 
 bank = Bank()
@@ -70,7 +70,7 @@ for source, target, amount in plan:
         bank.transfer(source, target, amount)
     except InsufficientFunds as e:
         print(f"refused: {e} (missing {e.missing:.2f})")
-    except KeyError, ValueError as e:
+    except LookupError, ValueError as e:
         print(f"failed: {e}")
 
 print("\nAfter the end of the month")

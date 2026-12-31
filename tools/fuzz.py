@@ -683,7 +683,7 @@ class Gen:
         raises = r.random() < 0.25
         names = [self.name("a") for _ in params]
         env = dict(zip(names, params))
-        ctx = {"loop": False, "ret": "stop", "fixed": frozenset(), "yield": t}
+        ctx = {"loop": False, "ret": "stop", "fixed": frozenset(), "known": frozenset(), "yield": t}
         self.depth = 1
         body = self.block(env, r.randint(2, 5), ctx)
         if r.random() < 0.4:

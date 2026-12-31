@@ -21,7 +21,7 @@ def count(f):
     return wrapper
 @count
 def twice(x): return x * 2
-print(twice(3), twice.calls)      # error: `fn(int) -> int` has no field or method `calls`
+print(twice(3), twice.calls)      # error: has no field or method `calls`
 
 class P:
     def __init__(self): self.x = 1

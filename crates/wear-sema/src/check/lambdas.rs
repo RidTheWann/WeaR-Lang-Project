@@ -384,46 +384,14 @@ impl<'a> Checker<'a> {
         self.pending = rest;
         for id in stuck {
             let lam = &self.lambdas[id.ix()];
-            let open = lam.params.iter().position(|p| self.t.open_var(*p).is_some()).unwrap_or(0);
-            let (span, name, src) = (lam.span, lam.name.clone(), lam.src.clone());
-            let ty = lam.params.get(open).copied();
-            if ty.is_some_and(|t| self.put_off(t, span)) {
+            let (span, ty) = (lam.span, lam.params.iter().copied().find(|p| self.t.open_var(*p).is_some()));
+            let idle = ty.is_some_and(|t| self.is_idle(t, self.cur, span));
+            if !idle && ty.is_some_and(|t| self.put_off(t, span)) {
                 self.lambdas[id.ix()].state = LamState::Done(vec![]);
                 continue;
             }
-            let d = match src {
-                LamSrc::Lambda { params, .. } => {
-                    let p = &params[open].name;
-                    Diag::error(
-                        p.span,
-                        format!("the type of parameter `{}` is not known", p.name),
-                        format!("tipe parameter `{}` tidak diketahui", p.name),
-                    )
-                    .help(format!("annotate it: `({}: int) => ...`", p.name), format!("beri anotasi: `({}: int) => ...`", p.name))
-                }
-                LamSrc::Def(d) => {
-                    let p = &d.params[open].name;
-                    Diag::error(
-                        p.span,
-                        format!("the type of parameter `{}` is not known: `{name}` is never called here", p.name),
-                        format!("tipe parameter `{}` tidak diketahui: `{name}` tidak pernah dipanggil di sini", p.name),
-                    )
-                    .help("add a type annotation", "tambahkan anotasi tipe")
-                }
-                _ => Diag::error(
-                    span,
-                    format!("the types `{name}` is used with are not known here"),
-                    format!("tipe-tipe yang dipakai untuk `{name}` tidak diketahui di sini"),
-                )
-                .help("give the variable a type such as `fn(int) -> int`", "beri variabelnya tipe seperti `fn(int) -> int`"),
-            };
-            self.diag(d);
-            self.lambdas[id.ix()].state = LamState::Done(vec![]);
-            // Reported; the closure must not cause further messages.
-            let lam = &self.lambdas[id.ix()];
-            for t in lam.params.iter().copied().chain([lam.ret]).collect::<Vec<_>>() {
-                self.t.unify(t, ERROR);
-            }
+            // No call ever gave it an argument, so it never runs.
+            self.check_closure(id, true);
         }
         let mut diags = vec![];
         for i in self.cxr().first_lam..self.lambdas.len() {
@@ -435,6 +403,15 @@ impl<'a> Checker<'a> {
     }
 
     fn check_lambda(&mut self, id: LamId) {
+        let lam = &self.lambdas[id.ix()];
+        let (ctx, span, ty) = (lam.ctx, lam.span, lam.params.first().copied());
+        let idle = ty.is_some_and(|t| self.is_idle(t, ctx, span));
+        self.check_closure(id, idle);
+    }
+
+    /// `idle`: nobody calls it, so the types of its parameters stay unknown. Like in a function that
+    /// nobody calls only the names are looked up.
+    fn check_closure(&mut self, id: LamId, idle: bool) {
         let lam = &mut self.lambdas[id.ix()];
         lam.state = LamState::Checking;
         self.lam_log.push(id);
@@ -518,6 +495,18 @@ impl<'a> Checker<'a> {
             vars.iter().zip(&params).map(|(v, t)| CallArg { name: None, value: Av::T(TExpr::new(TK::Var(*v), s.t.shallow(*t), span)) }).collect()
         };
         let body = match &src {
+            _ if idle => {
+                self.check_closure_names(&src);
+                let text = super::exprs::str_lit("a function was called that nobody calls", span).boxed();
+                let mut out = vec![TStmt { kind: TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text), NEVER, span)), span }];
+                if let LamSrc::Method(v, _) = &src {
+                    // Comparing it needs the object.
+                    let object = self.read_var(*v, span, false);
+                    let v = self.declare(&"object".into(), object.ty, span, VarKind::Temp);
+                    out.insert(0, TStmt { kind: TS::Let(v, Some(object)), span });
+                }
+                out
+            }
             // `lambda: start() if on else None`
             LamSrc::Lambda { body: LambdaBody::Expr(e), .. }
                 if self.t.get(ret) == TyK::Unit && matches!(e.kind, ast::ExprKind::Cond { .. } | ast::ExprKind::Tuple(_) | ast::ExprKind::List(_)) =>
@@ -567,6 +556,21 @@ impl<'a> Checker<'a> {
         let lam = &mut self.lambdas[id.ix()];
         lam.diags = diags;
         lam.state = LamState::Done(body);
+    }
+
+    fn check_closure_names(&mut self, src: &LamSrc<'a>) {
+        let free = match src {
+            LamSrc::Def(d) => scan::unbound_names(&d.params, &d.body),
+            LamSrc::Lambda { params, body: LambdaBody::Block(b) } => scan::unbound_names(params, b),
+            LamSrc::Lambda { params, body: LambdaBody::Expr(e) } => scan::unbound_in_expr(params, e),
+            _ => return,
+        };
+        let module = self.cxr().env.module;
+        for (name, span) in free {
+            if !self.is_name_of(&name, module) && matches!(self.resolve(&name), super::exprs::Res::None) {
+                self.unknown_name(&name, span, false);
+            }
+        }
     }
 
     /// Names that the body of a local function creates; names of the enclosing function are not

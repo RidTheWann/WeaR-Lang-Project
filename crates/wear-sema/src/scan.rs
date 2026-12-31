@@ -577,6 +577,16 @@ pub fn unbound_names(params: &[Param], body: &Block) -> Vec<(Name, Span)> {
     v
 }
 
+/// The same for a lambda with an expression.
+pub fn unbound_in_expr(params: &[Param], e: &Expr) -> Vec<(Name, Span)> {
+    let mut w = Free { own_plain: true, ..Free::default() };
+    w.scopes.push(params.iter().map(|p| p.name.name.clone()).collect());
+    w.expr(e);
+    let mut v: Vec<(Name, Span)> = w.at.into_iter().collect();
+    v.sort_by_key(|n| n.1);
+    v
+}
+
 #[derive(Default)]
 struct Free {
     scopes: Vec<HashSet<Name>>,

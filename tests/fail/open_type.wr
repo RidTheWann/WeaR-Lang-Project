@@ -1,4 +1,0 @@
-def f():
-    xs = []       # error: the type of `xs` is not known
-    print(len(xs))
-f()

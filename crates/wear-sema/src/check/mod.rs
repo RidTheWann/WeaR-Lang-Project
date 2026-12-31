@@ -352,6 +352,8 @@ pub struct Inst<'a> {
     pub generic: bool,
     pub never_returns: bool,
     pub leaks_self: bool,
+    /// Leaves out code that never runs with these arguments, see `is_idle`.
+    pub idle: bool,
 }
 
 #[derive(Clone)]
@@ -445,6 +447,8 @@ pub struct Snapshot {
     dynamic: usize,
     fns: usize,
     put_off: usize,
+    open_code: usize,
+    skipped: usize,
     sites: usize,
     /// Number of type variables.
     vars_total: usize,
@@ -524,6 +528,13 @@ pub struct Checker<'a> {
     put_off: Vec<late::Open>,
     /// Uses that are errors: their type never becomes known.
     hopeless: HashSet<(u64, Span)>,
+    /// Loops over elements of unknown type and closures with such a parameter, with that type.
+    open_code: Vec<(Ty, (u64, Span))>,
+    /// Those of them that never run, because nothing ever puts an element there or calls them.
+    /// The flag: also with a type that was only guessed.
+    idle: HashMap<(u64, Span), bool>,
+    /// Types of values that skipped code would have needed: they have to stay unknown.
+    skipped: Vec<(Ty, Span)>,
     /// Places that created an unknown type, with the type.
     sites: Vec<(late::Site, Ty, std::ops::Range<u32>)>,
     /// Types that earlier rounds have found out for such places. Never undone.
@@ -618,6 +629,9 @@ impl<'a> Checker<'a> {
             read_in_fns: HashSet::new(),
             put_off: vec![],
             hopeless: HashSet::new(),
+            open_code: vec![],
+            idle: HashMap::new(),
+            skipped: vec![],
             sites: vec![],
             hints: HashMap::new(),
             arities: HashMap::new(),
@@ -718,6 +732,8 @@ impl<'a> Checker<'a> {
             dynamic: self.t.dynamic.len(),
             fns: self.d.fns.len(),
             put_off: self.put_off.len(),
+            open_code: self.open_code.len(),
+            skipped: self.skipped.len(),
             sites: self.sites.len(),
             vars_total: self.t.vars.len(),
             globals: self.globals.len(),
@@ -758,6 +774,8 @@ impl<'a> Checker<'a> {
         self.d.fns.truncate(s.fns);
         self.inst_acts.retain(|i, _| i.ix() < s.insts);
         self.put_off.truncate(s.put_off);
+        self.open_code.truncate(s.open_code);
+        self.skipped.truncate(s.skipped);
         self.t.loose = !self.put_off.is_empty();
         self.sites.truncate(s.sites);
         self.d.globals.truncate(s.globals);
@@ -802,6 +820,7 @@ impl<'a> Checker<'a> {
                 self.insts[id.ix()].ret = ret;
             }
             self.share_cached_ret(id);
+            self.insts[id.ix()].idle = false;
             let env = self.inst_env(id);
             let cur = self.cur;
             self.ctxs.push(Ctx {
@@ -1211,6 +1230,7 @@ impl<'a> Checker<'a> {
                 generic: false,
                 never_returns: false,
                 leaks_self: false,
+                idle: false,
             });
             self.module_insts.push(id);
             self.check_inst(id);
@@ -1234,7 +1254,7 @@ impl<'a> Checker<'a> {
         if let (true, Some(f)) = (self.opens_files(), self.prelude_fn("__close_files")) {
             self.close_files = Some(self.instantiate(f, None, vec![], vec![], Span::default()));
         }
-        self.report_open();
+        self.settle_open();
         self.drain(true);
         self.check_value_cycles();
         !self.start_again && !self.t.restarts.iter().chain(&self.t.dynamic).any(|o| o.owner == Owner::Program)
@@ -1298,63 +1318,35 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Reports variables whose type nothing has fixed.
-    fn report_open(&mut self) {
-        let mut found: Vec<(Option<usize>, Span, Name, Ty)> = vec![];
-        for (i, inst) in self.insts.iter().enumerate() {
-            let Some(b) = &inst.body else { continue };
-            if self.is_std_inst(inst) {
-                continue;
-            }
-            for v in &b.vars {
-                if !matches!(v.kind, VarKind::Temp | VarKind::Param) && self.t.has_vars(v.ty) && !self.t.has_error(v.ty) {
-                    found.push((Some(i), v.span, v.name.clone(), v.ty));
-                }
-            }
+    /// Gives variables a type that nothing has fixed: `xs = []` that stays empty.
+    fn settle_open(&mut self) {
+        let mut found: Vec<(Span, Ty)> = vec![];
+        for inst in self.insts.iter().filter(|i| !self.is_std_inst(i)) {
+            let vars = inst.body.iter().flat_map(|b| &b.vars);
+            found.extend(vars.filter(|v| !matches!(v.kind, VarKind::Temp | VarKind::Param)).map(|v| (v.span, v.ty)));
         }
-        for (g, s) in self.d.globals.iter().zip(&self.globals) {
-            if self.t.has_vars(s.ty) && !self.t.has_error(s.ty) {
-                found.push((None, g.span, g.name.clone(), s.ty));
+        found.extend(self.d.globals.iter().zip(&self.globals).map(|(g, s)| (g.span, s.ty)));
+        found.retain(|(span, ty)| self.t.has_vars(*ty) && !self.t.has_error(*ty) && !self.valueless.contains(span));
+        for (ty, span) in std::mem::take(&mut self.skipped) {
+            if self.missing_value(ty).is_none() && !self.t.has_error(ty) {
+                self.diags.push(
+                    Diag::error(span, "the type of this value is known too late", "tipe nilai ini baru diketahui belakangan")
+                        .help("add a type annotation where the value is created", "beri anotasi tipe di tempat nilai ini dibuat"),
+                );
             }
         }
         let mut lits = vec![];
-        let named = if found.is_empty() { vec![] } else { self.named_vars(0) };
-        for (inst, span, name, ty) in found {
-            if self.valueless.contains(&span) {
-                continue;
-            }
+        for (_, ty) in found {
             let mut vars = vec![];
             self.t.free_vars(ty, &mut vars);
             if vars.iter().all(|v| !self.t.vars[*v as usize].origins.is_empty()) {
                 lits.push(ty);
                 continue;
             }
-            // `sort([])`: any type will do.
-            vars.retain(|v| self.t.vars[*v as usize].bound.is_none());
-            if vars.iter().all(|v| !named.contains(v) || self.is_unused_rest(*v)) {
-                for v in vars {
-                    let v = self.t.mk(TyK::Var(v));
-                    self.t.unify(v, INT);
-                }
-                continue;
-            }
-            let shown = self.show(ty);
-            let example = match self.t.get(ty) {
-                TyK::List(_) => format!("{name}: list[int] = []"),
-                TyK::Dict(..) => format!("{name}: dict[str, int] = {{}}"),
-                TyK::Set(_) => format!("{name}: set[int] = set()"),
-                TyK::Optional(_) => format!("{name}: int? = none"),
-                _ => format!("{name}: int"),
-            };
-            let d = Diag::error(
-                span,
-                format!("the type of `{name}` is not known (`{shown}`)"),
-                format!("tipe `{name}` tidak diketahui (`{shown}`)"),
-            )
-            .help(format!("add an annotation, for example `{example}`"), format!("beri anotasi, misalnya `{example}`"));
-            match inst {
-                Some(i) => self.insts[i].diags.push(d),
-                None => self.diags.push(d),
+            // The variable never gets a value of that type, so any will do.
+            for v in vars.into_iter().filter(|v| self.t.vars[*v as usize].bound.is_none()).collect::<Vec<_>>() {
+                let v = self.t.mk(TyK::Var(v));
+                self.t.unify(v, INT);
             }
         }
         for t in lits {

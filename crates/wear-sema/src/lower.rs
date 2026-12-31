@@ -210,6 +210,16 @@ impl<'c, 'a> Lower<'c, 'a> {
             c.keys.entry(k).or_insert(first);
             canon.push(first);
         }
+        // One of them may leave out loops, because its list stays empty.
+        let mut whole: HashMap<InstId, InstId> = HashMap::new();
+        for (i, first) in canon.iter().enumerate() {
+            if c.insts[first.ix()].idle && !c.insts[i].idle {
+                whole.entry(*first).or_insert(InstId(i as u32));
+            }
+        }
+        for id in canon.iter_mut().chain(c.keys.values_mut()) {
+            *id = whole.get(id).copied().unwrap_or(*id);
+        }
         let lams = uses::take_lambdas(c);
         let changes = uses::self_changes(c, &lams);
         let raising = raising::analyse(c, &lams, &canon);
