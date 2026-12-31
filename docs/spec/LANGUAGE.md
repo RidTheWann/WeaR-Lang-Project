@@ -368,6 +368,7 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   when the loop that made it ends (`for x in gen()`, also in `yield from`), on `it.close()`, and otherwise with its
   last reference; the last case not on JavaScript (section 10). An error raised there cannot reach anybody and
   is written to stderr, except by `close()` and the end of a loop, which raise it. `yield` inside `finally` is an error.
+  No `except` sees that the generator is left: Python raises `GeneratorExit` there, which a bare `except:` around the `yield` catches.
 * Functions of the library that take a list or an iterable also take a generator and do not store its elements if the task does not
   need it: `sum min max any all in` run in constant memory, `any all in next` stop as soon as the answer is known. `map`, `filter`,
   `enumerate` and `zip` of a generator are generators; of other things they are lists.

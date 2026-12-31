@@ -448,7 +448,8 @@ class Gen:
                 out = ["try:", body]
                 if r.random() < 0.6: out += [f"except Custom as {e}:", [self.show(f'"custom", {e}.message')]]
                 k = r.random()
-                if k < 0.15: out += ["except:", [self.show('"anything"')] + self.block(env, 1, ctx)]
+                # In a generator that is left early, Python's bare `except` catches GeneratorExit.
+                if k < 0.15 and not ctx.get("yield"): out += ["except:", [self.show('"anything"')] + self.block(env, 1, ctx)]
                 elif k < 0.3: out += [f"except (Custom, Error) as {e}:", [self.show(f'"both", {e}.message')]]
                 else: out += [f"except Error as {e}:", [self.show(f'"error", {e}.message')] + self.block(env, 1, ctx)]
                 if r.random() < 0.3: out += ["else:", self.block(env, 1, ctx)]

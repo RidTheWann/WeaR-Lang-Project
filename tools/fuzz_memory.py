@@ -412,12 +412,12 @@ class Gen:
         return say(*self.join("print(" + f + ")", e))
 
     def assign(self, p, v, op="="):
-        """Assignment in the order that WeaR defines: target, value, store."""
+        """Assignment in the order of WeaR and Python: value, target, store."""
         w = f"{p.text()} {op} {v[0]}"
-        lines = [f"r_ = {p.root}"] if p.root else []
+        root = [f"r_ = {p.root}"] if p.root else []
         if op == "+=": lines = [f"{p.text()} += {v[1]}"]
-        elif p.t in STRUCTS: lines += [f"v_ = {v[1]}", f"{p.store()}.set(v_)"]
-        else: lines += [f"v_ = {v[1]}", f"{p.store()} = v_"]
+        elif p.t in STRUCTS: lines = [f"v_ = {v[1]}", *root, f"{p.store()}.set(v_)"]
+        else: lines = [f"v_ = {v[1]}", *root, f"{p.store()} = v_"]
         out = [Node([w], lines)]
         # Text must not double for ever.
         if p.t == STR:
