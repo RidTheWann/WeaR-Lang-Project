@@ -73,6 +73,11 @@ pub trait Loader {
         None
     }
 
+    /// Names of all packages, for messages.
+    fn packages(&self) -> Vec<String> {
+        vec![]
+    }
+
     /// The one name of a file that can be reached in several ways.
     fn tidy(&self, path: String) -> String {
         path

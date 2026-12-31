@@ -8,7 +8,7 @@ use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use wear_sema::{module_files, normalize, std_module_names, std_source, Loader};
+use wear_sema::{module_files, normalize, std_module_names, std_source, Home, Loader};
 use wear_syntax::ast::*;
 use wear_syntax::source::SourceMap;
 
@@ -83,6 +83,27 @@ impl Files {
         files
     }
 
+    /// The number of the first of these files that exists and is not `other_than`.
+    fn first_of(&mut self, paths: &[String], other_than: Option<usize>, dialect: Option<&str>, loader: &DiskLoader) -> Option<usize> {
+        for name in paths {
+            let path = PathBuf::from(name);
+            let Some(text) = loader.load(name) else { continue };
+            let full = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let same = |f: &Rc<File>| f.std.is_none() && f.path.canonicalize().is_ok_and(|p| p == full);
+            let known = self.list.iter().position(same);
+            if known.is_some() && known == other_than {
+                continue;
+            }
+            if known.is_none() {
+                // The option is not for packages, see `wear_sema::modules`.
+                let dialect = dialect.filter(|_| !matches!(loader.home(name), Home::Package(_)));
+                self.list.push(Rc::new(File::new(path, None, &text, dialect)));
+            }
+            return Some(known.unwrap_or(self.list.len() - 1));
+        }
+        None
+    }
+
     fn follow(&mut self, from: usize, import: &Import, dialect: Option<&str>, loader: &DiskLoader, library: &mut Library) {
         let key = import_key(import);
         if self.imports.contains_key(&(from, key.clone())) {
@@ -101,20 +122,21 @@ impl Files {
                 let root = normalize(&folder(MAIN).join("x").to_string_lossy());
                 module_files(loader, &file, root.trim_end_matches('x'), &relative)
             };
+            // The file `re.wr` that says `import re` means the standard module.
+            let is_std = std_source(&relative).is_some();
+            if let Some(at) = self.first_of(&own, is_std.then_some(from), dialect, loader) {
+                self.imports.insert((from, key), at);
+                return;
+            }
             // A standard module comes before a package.
-            let packages = if std_source(&relative).is_some() { vec![] } else { packages };
-            for path in own.iter().chain(&packages).map(PathBuf::from) {
-                let Some(text) = loader.load(&path.to_string_lossy()) else { continue };
-                let full = path.canonicalize().unwrap_or_else(|_| path.clone());
-                let same = |f: &Rc<File>| f.std.is_none() && f.path.canonicalize().is_ok_and(|p| p == full);
-                let known = self.list.iter().position(same);
-                // The file `re.wr` that says `import re` means the standard module.
-                if known == Some(from) && std_source(&relative).is_some() {
-                    continue;
-                }
-                let at = known.unwrap_or(self.list.len());
-                if known.is_none() {
-                    self.list.push(Rc::new(File::new(path, None, &text, dialect)));
+            let packages = if is_std { vec![] } else { packages };
+            if let Some(at) = self.first_of(&packages, None, dialect, loader) {
+                // `import colors.codes` makes `colors` known as well.
+                if let Some((name, _)) = relative.split_once('/') {
+                    let files = loader.package(name).map(|dir| ["mod.wr", "main.wr"].map(|f| format!("{dir}{f}")));
+                    if let Some(at) = files.and_then(|f| self.first_of(&f, None, dialect, loader)) {
+                        self.imports.entry((from, name.to_string())).or_insert(at);
+                    }
                 }
                 self.imports.insert((from, key), at);
                 return;

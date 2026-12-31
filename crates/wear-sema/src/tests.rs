@@ -663,6 +663,13 @@ fn modules() {
     assert!(p.is_none());
     assert_eq!((ms.len(), ms[0].line, ms[0].file.as_str()), (1, 2, "main.wr"));
     assert!(ms[0].text.contains("a.wr -> b.wr -> a.wr"), "{}", ms[0].text);
+    // Every backend writes the exported functions under their own name.
+    let files = Files(vec![("a.wr", "export def go(x: int) -> int: return x\n"), ("pkg/mod.wr", ""), ("pkg/part.wr", "export def go() -> int: return 1\n")]);
+    let run = |text: &str| run("main.wr", text, &files, Target::Native);
+    let (p, ms) = run("import a, pkg.part");
+    assert!(p.is_none() && ms[0].text.contains("two functions with the name `go`"), "{}", ms[0].text);
+    let (p, ms) = run("import pkg.part\npkg.go()");
+    assert!(p.is_none() && ms[0].text.contains("`pkg` itself is not imported") && ms[0].help.contains("import pkg"), "{}", ms[0].text);
 }
 
 /// A program with the package `colors` in the folder `p/wear-colors`.
@@ -679,6 +686,9 @@ impl Loader for WithPackage {
     fn package(&self, name: &str) -> Option<String> {
         ["colors", "json", "util"].contains(&name).then(|| "p/wear-colors/".to_string())
     }
+    fn packages(&self) -> Vec<String> {
+        vec!["colors".into()]
+    }
     fn advice(&self, name: &str) -> Option<(String, String)> {
         (name == "gone").then(|| ("get it".to_string(), "ambil".to_string()))
     }
@@ -691,6 +701,8 @@ fn packages() {
         ("p/wear-colors/util.wr", "def who() -> str: return \"package\"\n"),
         ("p/wear-colors/peek.wr", "import own\n"),
         ("p/wear-colors/leave.wr", "import \"../../own.wr\"\n"),
+        ("p/wear-colors/codes.wr", "import colors.util\nexport def code() -> str: return __name__\n"),
+        ("p/wear-colors/indo.wr", "import colors.codes\nfungsi nama() -> teks: kembalikan colors.codes.code()\n"),
         ("util.wr", "def who() -> str: return \"program\"\n"),
         ("own.wr", "x = 1\n"),
     ]));
@@ -698,12 +710,24 @@ fn packages() {
     let (p, ms) = run("import colors, util, json\nimport colors.util as inner\nprint(colors.name(), util.who(), inner.who(), json.dumps(1))");
     let p = p.unwrap_or_else(|| panic!("{:?}", ms.iter().map(|m| &m.text).collect::<Vec<_>>())).dump();
     assert!(p.contains("\"colors\"") && p.contains("\"program\"") && p.contains("\"package\""), "{p}");
+    // `import colors.codes` reads the package itself as well, before the part. What a package exports is not for the host of
+    // the program, and the language that the program is written in says nothing about the package.
+    let source = "import colors.indo\nexport def code() -> str: return colors.name() + colors.indo.nama()";
+    let mut map = wear_syntax::source::SourceMap::new();
+    let main = map.add("a/main.wr", source);
+    let p = compile(&mut map, main, &files, &Options { target: Target::Js, dialect: Some("en".into()) });
+    let p = p.unwrap_or_else(|ds| panic!("{}", ds[0].msg.en)).program;
+    assert_eq!(p.funcs.iter().filter(|f| f.export.is_some()).count(), 1);
+    let p = p.dump();
+    assert!(p.contains("\"colors.codes\"") && p.contains("\"colors\"") && !p.contains("\"colors.indo\""), "{p}");
     for (text, message, help) in [
         ("import colors.peek", "module `own` not found", ""),
         ("import colors.leave", "file \"../../own.wr\" not found", "own folder"),
         ("import gone", "module `gone` not found", "get it"),
         ("import gone.part", "module `gone.part` not found", "get it"),
         ("import colors.none", "module `colors.none` not found", "p/wear-colors/none.wr"),
+        ("import colours", "module `colours` not found", "did you mean `colors`?"),
+        ("import colors.jso", "module `colors.jso` not found", "p/wear-colors/jso.wr"),
     ] {
         let (p, ms) = run(text);
         assert!(p.is_none() && ms[0].text.contains(message) && ms[0].help.contains(help), "{text}: {} ({})", ms[0].text, ms[0].help);

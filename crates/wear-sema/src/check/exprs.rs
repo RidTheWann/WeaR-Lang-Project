@@ -761,6 +761,12 @@ impl<'a> Checker<'a> {
         }
         if en.module.is_some() {
             self.err(e.span, "a module is not a value", "modul bukan sebuah nilai");
+        } else if let (Some(_), ExprKind::Name(name)) = (&en.package, &e.kind) {
+            // `import a.b` alone.
+            self.diags.push(
+                Diag::error(e.span, format!("the module `{name}` itself is not imported"), format!("modul `{name}` sendiri tidak diimpor"))
+                    .help(format!("write `import {name}` as well"), format!("tulis `impor {name}` juga")),
+            );
         } else {
             self.err(e.span, "a type is not a value here", "tipe bukan sebuah nilai di sini");
         }
