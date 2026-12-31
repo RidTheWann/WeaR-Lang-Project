@@ -301,14 +301,8 @@ class _Run:
     def take(self, a: _Action, args: list[str]):
         self.seen.append(a)
         values = self.checked(a, args)
-        if len(a.option_strings) > 0 or len(args) > 0:
-            self.given.append(a)
-            for g in self.reg.exclusive:
-                if a in g.actions:
-                    for other in g.actions:
-                        if other is not a and other in self.given:
-                            raise a.fail("not allowed with argument " + (other.name() ?? ""))
         if a.kind == "help" or a.kind == "version":
+            self.alone(a, args)
             raise _Stop("", a.version if a.kind == "version" else none)
         if a.dest != SUPPRESS:
             self.ns.__add_name(a.dest)
@@ -324,6 +318,17 @@ class _Run:
             given = a.given
             if given is not none:
                 given(a, values)
+        # As in Python a value of the wrong kind is reported first.
+        self.alone(a, args)
+
+    def alone(self, a: _Action, args: list[str]):
+        if len(a.option_strings) == 0 and len(args) == 0: return
+        self.given.append(a)
+        for g in self.reg.exclusive:
+            if a in g.actions:
+                for other in g.actions:
+                    if other is not a and other in self.given:
+                        raise a.fail("not allowed with argument " + (other.name() ?? ""))
 
     def checked(self, a: _Action, args: list[str]) -> list[str]:
         choices = a.choices
@@ -502,6 +507,11 @@ class _Adder[N]:
             a.late = (a) => { set(box.result!, _converted(a, value, convert)) }
         else:
             a.start = () => { set(box.result!, value) }
+        return self
+
+    # The default was not in the program, so the help does not show it.
+    def implied(self) -> _Adder[N]:
+        self.action.default = "none"
         return self
 
     def suppressed(self) -> _Adder[N]:
@@ -1004,7 +1014,7 @@ class HelpFormatter:
         var text = a.help ?? ""
         if self.__defaults and "%(default)" not in text and not a.required and not a.suppressed and a.dest != SUPPRESS and a.kind != "parsers":
             if len(a.option_strings) > 0 or a.nargs == "?" or a.nargs == "*":
-                if a.help is not none:
+                if text.strip() != "":
                     text += " (default: %(default)s)"
         if "%" not in text:
             return text

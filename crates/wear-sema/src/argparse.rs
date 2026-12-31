@@ -741,6 +741,9 @@ impl Pass<'_> {
             let span = d.span;
             let whole = if a.depth > 0 { converter(&plain("str"), at) } else { convert.clone() };
             made = method_call(made, "preset", vec![d, whole, store(self, span)], span);
+            if default.is_none() && a.depth > 0 {
+                made = method_call(made, "implied", vec![], span);
+            }
         }
         if let (Some(c), Kind::One) = (get(args, "const"), a.kind) {
             made = method_call(made, "const", vec![c.clone(), store(self, c.span)], at);
