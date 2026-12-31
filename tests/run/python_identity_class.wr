@@ -14,3 +14,5 @@ print(a.next is a, a is a.next, b.next is a, b is not a.next)
 x: Eq | None = Eq(5)
 y = Eq(5)
 print(x is y, x is not y, x == y)
+# no cycle at the end
+a.next = None
