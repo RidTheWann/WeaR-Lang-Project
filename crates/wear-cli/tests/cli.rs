@@ -647,6 +647,16 @@ fn language_server_knows_scopes_and_types() {
 }
 
 #[test]
+fn vscode_extension_uses_the_server() {
+    if !has("node") {
+        return;
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/test_vscode.mjs");
+    let got = Command::new("node").arg(script).env("WEAR", env!("CARGO_BIN_EXE_wear")).output().unwrap();
+    assert!(got.status.success(), "{}{}", text(&got.stdout), text(&got.stderr));
+}
+
+#[test]
 fn generated_c_that_does_not_compile_is_an_internal_error() {
     if !has_cc() {
         return;
