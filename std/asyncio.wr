@@ -1755,30 +1755,34 @@ async def fetch(url: str, method: str = "GET", body: str = "", headers: dict[str
     for name, value in headers.items():
         if any(c in "\r\n\0" for c in name + value) or name.startswith("@"):
             raise ValueError(f"invalid header: {name!r}")
+    verb = method.upper()
     if not __is_js_host():
-        return _curl(url, method, body, headers)
+        return _curl(url, verb, body, headers)
     _net_count += 1
     id = _net_count
     f: Future[Response] = Future()
     _net_open[id] = f
     try:
-        _net_start(id, url, method, _stringify(headers), body, _net_done)
+        _net_start(id, url, verb, _stringify(headers), body, _net_done)
         return await f
     finally:
         del _net_open[id]
 
 def _curl(url: str, method: str, body: str, headers: dict[str, str]) -> Response:
     words = ["curl", "--silent", "--show-error", "--include", "--suppress-connect-headers", "--location", "--proto", "=http,https"]
+    # Brackets in the address are no patterns.
+    words.append("--globoff")
     if method == "HEAD":
         words.append("--head")
-    else:
+    elif method != "POST":
         words += ["--request", method]
     for name, value in headers.items():
         words += ["--header", f"{name}: {value}"]
-    if body != "":
+    # With data and without `--request` it is a POST, and becomes a GET when the answer sends it to another address.
+    if body != "" or method == "POST":
         words += ["--data-binary", "@-"]
         if "content-type" not in {name.lower() for name in headers}:
-            words += ["--header", "content-type: text/plain;charset=UTF-8"]
+            words += ["--header", "content-type:" if body == "" else "content-type: text/plain;charset=UTF-8"]
     words += ["--url", url]
     for w in words:
         if "\0" in w:
@@ -1793,13 +1797,20 @@ def _curl(url: str, method: str, body: str, headers: dict[str, str]) -> Response
     found: dict[str, str] = {}
     # A redirection has headers of its own in front.
     while rest.startswith("HTTP/"):
-        head, _, after = rest.partition("\r\n\r\n")
-        lines = head.split("\r\n")
-        status = int(lines[0].split(" ")[1])
+        # Some servers end their lines without `\r`.
+        end, short = rest.find("\r\n\r\n"), rest.find("\n\n")
+        plain = short >= 0 and (end < 0 or short < end)
+        head, _, after = rest.partition("\n\n" if plain else "\r\n\r\n")
+        lines = head.splitlines()
+        words = lines[0].split()
+        if len(words) < 2 or not words[1].isdigit():
+            raise ConnectionError(f"the answer of the server is not HTTP: {lines[0]!r}")
+        status = int(words[1])
         found.clear()
         for line in lines[1:]:
-            name, _, value = line.partition(":")
-            found[name.strip().lower()] = value.strip()
+            title, _, value = line.partition(":")
+            name = title.strip().lower()
+            found[name] = f"{found[name]}, {value.strip()}" if name in found and name != "set-cookie" else value.strip()
         rest = after
         if not (status < 200 or 300 <= status < 400):
             break
