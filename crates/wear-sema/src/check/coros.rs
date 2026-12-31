@@ -318,9 +318,12 @@ impl<'a> Checker<'a> {
         if self.cxr().env.is_std || !def.is_async || !scan::yields(&def.body) || !scan::cleans_up(&def.body) {
             return None;
         }
+        // Without `asyncio` there is no loop that could close it.
+        let mut found = self.d.scopes.iter().filter_map(|s| s.get("__leave")?.funcs.first().copied());
+        let leave = found.find(|f| self.d.func(*f).is_std)?;
         let g = TExpr::new(TK::Var(*v), x.ty, x.span);
         let first = i.setup.remove(0);
-        let leave = self.prelude_call("__leave", vec![g], first.span);
+        let leave = self.call_fns(&[leave], None, &[], vec![CallArg { name: None, value: Av::T(g) }], None, first.span);
         let last = st(TS::Expr(leave), first.span);
         Some((first, last))
     }

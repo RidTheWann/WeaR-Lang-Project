@@ -1178,20 +1178,6 @@ class async_iter[T]:
     def __str__(self) -> str:
         return "<async_generator>"
 
-# Generators that an `async for` left early. `asyncio` runs these.
-var __closers: list[coroutine[none]] = []
-
-def __leave(g):
-    if g.__state > 0:
-        __closers.append(g.aclose())
-
-def __take_closers() -> list[coroutine[none]]:
-    global __closers
-    all = __closers
-    if len(all) > 0:
-        __closers = []
-    return all
-
 # What became of a coroutine: `gather(..., return_exceptions=True)` gives such.
 class __Outcome[T]:
     __error: Error?
