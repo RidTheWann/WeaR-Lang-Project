@@ -300,7 +300,8 @@ f-string and `+` one after the other.
 
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
 opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned a value that may be none.
-`isinstance(obj, Dog)`, also written `obj is Dog`, narrows it to `Dog` the same way.
+`isinstance(obj, Dog)`, also written `obj is Dog`, narrows it to `Dog` the same way. For a class with type parameters, `isinstance(obj, Box)` is true for a `Box` of anything; to use the object as a `Box`
+then, the program must have only one of them, or the test names it: `isinstance(obj, Box[int])`.
 An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it
 is assigned. A part of a tuple (`p[1]`) is narrowed like the variable.
 

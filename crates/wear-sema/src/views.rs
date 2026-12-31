@@ -15,6 +15,8 @@ use wear_syntax::source::Span;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Access {
     Test,
+    /// A generic class whatever its types are, for values of this IR type.
+    Kind(TypeId),
     Get(u32),
     Set(u32),
 }
@@ -29,6 +31,8 @@ pub struct Views {
     /// Functions that look at the class of the object. Written last, when all classes are known.
     pub made: Vec<(Ty, Access, FuncId)>,
     ids: HashMap<(Ty, Access), FuncId>,
+    /// Generic classes that a test without their types has found, see `use_kind`.
+    used: HashSet<Ty>,
 }
 
 impl Views {
@@ -167,7 +171,7 @@ impl<'a> Lower<'_, 'a> {
             (format!(".{name}"), s.ty(ty))
         };
         let (name, ret, more) = match what {
-            Access::Test => ("is ".to_string(), TypeTable::BOOL, None),
+            Access::Test | Access::Kind(_) => ("is ".to_string(), TypeTable::BOOL, None),
             Access::Get(i) => {
                 let (name, ty) = field(self, i);
                 (format!("get{name} "), ty, None)
@@ -194,6 +198,35 @@ impl<'a> Lower<'_, 'a> {
         ex(ExprKind::Call(f, args), ret, span)
     }
 
+    fn is_meant(&mut self, sub: Ty, t: Ty, what: Access) -> bool {
+        let Access::Kind(_) = what else { return self.c.is_subtype(sub, t) };
+        let TyK::Nom(d, _) = self.c.t.get(t) else { return false };
+        self.c.in_line(sub, d).is_some()
+    }
+
+    /// The object is used as a `Box` although only `isinstance(x, Box)` says so.
+    pub fn use_kind(&mut self, t: Ty) {
+        if self.c.loose_tests.contains(&t) {
+            let t = self.c.t.zonk(t);
+            self.views.used.insert(t);
+        }
+    }
+
+    /// `isinstance(x, Box)` where `class Box(Generic[T])`: a `Box` of anything.
+    fn any_kind(&mut self, a: Expr, t: Ty, span: Span) -> Expr {
+        let what = Access::Kind(a.ty);
+        let f = match self.views.ids.get(&(t, what)) {
+            Some(f) => *f,
+            None => {
+                let f = self.reserve(format!("is {}", self.c.show(t)), vec![("a".to_string(), a.ty)], TypeTable::BOOL, span);
+                self.views.ids.insert((t, what), f);
+                self.views.made.push((t, what, f));
+                f
+            }
+        };
+        ex(ExprKind::Call(f, vec![a]), TypeTable::BOOL, span)
+    }
+
     /// The body of such a function: a test for every class that is enough to tell the objects apart.
     pub fn answer(&mut self, t: Ty, what: Access, f: FuncId) -> Block {
         let span = self.funcs[f.0 as usize].span;
@@ -201,14 +234,14 @@ impl<'a> Lower<'_, 'a> {
         let mut classes: Vec<ClassId> = vec![];
         for c in self.made.clone() {
             let ty = self.class_ty[c.0 as usize];
-            if !self.c.is_subtype(ty, t) {
+            if !self.is_meant(ty, t, what) {
                 continue;
             }
             // The topmost class of this line whose objects are all of type `t`.
             let mut top = c;
             while let Some(b) = self.classes[top.0 as usize].base {
                 let ty = self.class_ty[b.0 as usize];
-                if ty == ERROR || !self.c.is_subtype(ty, t) {
+                if ty == ERROR || !self.is_meant(ty, t, what) {
                     break;
                 }
                 top = b;
@@ -218,11 +251,24 @@ impl<'a> Lower<'_, 'a> {
             }
         }
         classes.sort();
+        if matches!(what, Access::Kind(_)) && self.views.used.contains(&t) {
+            if let Some(other) = classes.iter().map(|c| self.class_ty[c.0 as usize]).find(|c| !self.c.is_subtype(*c, t)) {
+                let (name, one) = (self.c.show(other), self.c.show(t));
+                self.diags.push(
+                    Diag::error(
+                        span,
+                        format!("which `{}` this object is stays open: the program has `{name}`, too", name.split('[').next().unwrap_or(&name)),
+                        format!("tidak jelas `{}` yang mana objek ini: program juga punya `{name}`", name.split('[').next().unwrap_or(&name)),
+                    )
+                    .help(format!("ask for one of them, `isinstance(x, {one})`"), format!("tanyakan salah satunya, `isinstance(x, {one})`")),
+                );
+            }
+        }
         let a = local(self, 0);
         let test = |c: ClassId| ex(ExprKind::IsInstance(Box::new(a.clone()), c), TypeTable::BOOL, span);
         let end = |e: Option<Expr>| st(StmtKind::Return(e), span);
         let index = match what {
-            Access::Test => {
+            Access::Test | Access::Kind(_) => {
                 let any = classes.into_iter().map(test).reduce(|a, b| ex(ExprKind::Or(Box::new(a), Box::new(b)), TypeTable::BOOL, span));
                 return vec![end(Some(any.unwrap_or_else(|| ex(ExprKind::Bool(false), TypeTable::BOOL, span))))];
             }
@@ -330,6 +376,10 @@ impl<'a> Lower<'_, 'a> {
     }
 
     pub fn class_test(&mut self, a: Expr, t: Ty, span: Span) -> Expr {
+        if self.c.loose_tests.contains(&t) {
+            let t = self.c.t.zonk(t);
+            return self.any_kind(a, t, span);
+        }
         let t = self.c.t.zonk(t);
         if self.is_viewed(t) {
             return self.ask(t, Access::Test, a, None, span);
