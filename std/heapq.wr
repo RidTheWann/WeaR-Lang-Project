@@ -68,6 +68,7 @@ def nsmallest(n: int, iterable, key = none): return sorted(iterable, key=key)[:m
 def nlargest(n: int, iterable, key = none): return sorted(iterable, key=key, reverse=true)[:max(n, 0)]
 
 # One sorted sequence out of several, element by element.
+def merge(*, key = none, reverse: bool = false): return iter([0][:0])
 def merge(a, b, *, key = none, reverse: bool = false): return _merge([iter(a), iter(b)], key, reverse)
 def merge(*iterables, key = none, reverse: bool = false):
     return _merge([iter(xs) for xs in iterables], key, reverse)
