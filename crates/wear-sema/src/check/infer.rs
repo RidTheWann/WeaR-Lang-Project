@@ -458,6 +458,14 @@ impl<'a> Checker<'a> {
                 "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
                 "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
             ),
+            (TyK::Float(_), TyK::Int(_)) if self.is_param(why).is_some() => {
+                let n = self.is_param(why).unwrap_or_default();
+                d.help = None;
+                d.help(
+                    format!("the parameter has the type of the value that the call gives; write `{n}: float` in the list of parameters"),
+                    format!("tipe parameter ini mengikuti nilai yang diberikan pemanggilannya; tulis `{n}: float` di daftar parameter"),
+                )
+            }
             (TyK::Float(_), TyK::Int(_)) => d.help(
                 "convert it explicitly: `int(x)` drops the fraction, `round(x)` rounds",
                 "ubah secara eksplisit: `int(x)` membuang pecahan, `round(x)` membulatkan",
@@ -504,6 +512,13 @@ impl<'a> Checker<'a> {
             _ => d,
         };
         self.diag(d);
+    }
+
+    /// The name of the parameter that gets a new value.
+    fn is_param(&mut self, why: &Why) -> Option<Name> {
+        let Why::Assign(n) = why else { return None };
+        let super::exprs::Res::Var(v) = self.resolve(n) else { return None };
+        (self.cxr().vars[v.ix()].kind == VarKind::Param).then(|| n.clone().into())
     }
 
     /// Class `a` has all methods that the abstract class or protocol `b` asks for.
@@ -591,11 +606,26 @@ impl<'a> Checker<'a> {
                 let span = e.span;
                 self.try_coerce(e, to).unwrap_or(TExpr::error(span))
             }
+            Err(e) if to == INT && self.stands_for_index(e.ty, why) => {
+                let span = e.span;
+                let n = self.method_call_typed(e, "__index__", vec![], span);
+                self.coerce(n, INT, &Why::Value)
+            }
             Err(e) => {
                 self.mismatch(e.span, e.ty, to, why);
                 TExpr::error(e.span)
             }
         }
+    }
+
+    /// `xs[n]`, `range(n)` where the class of `n` has `__index__`.
+    fn stands_for_index(&mut self, ty: Ty, why: &Why) -> bool {
+        let place = match why {
+            Why::Index => true,
+            Why::Arg { func, .. } => matches!(&**func, "range" | "chr"),
+            _ => false,
+        };
+        place && self.find_method(ty, "__index__", Some(0)).is_some()
     }
 
     pub fn try_coerce(&mut self, mut e: TExpr, to: Ty) -> Result<TExpr, TExpr> {

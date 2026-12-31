@@ -20,7 +20,7 @@ This document is normative. When an implementation and this text disagree, one o
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}`, one to three octal digits (`\033`) and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
 * Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte. Also a pattern: `case b"GET":`.
-* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
+* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=` and the `repr` of the value (`{x=!s}`: its `str`), `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
 ### 1.1 Blocks
@@ -323,7 +323,8 @@ caught by the same `try`.
 list, str (characters), dict (keys), set, tuple with equal element types, `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
 `d.items()`, `d.keys()`, `d.values()` generators, and any object with `__iter__`; an iterator is an object with
 `def __next__(self) -> T?` that returns none at the end. The way of Python works too: `__next__` returns a `T` and does
-`raise StopIteration` at the end. None of the built-in forms allocates an intermediate list.
+`raise StopIteration` at the end. A class with only `__getitem__` gives the elements 0, 1, 2, ... up to the first `IndexError`, and `reversed` uses `__reversed__` if there is one. None of the built-in forms allocates an intermediate list.
+As a value `range(...)` is the list of its numbers: `r = range(3)` and then `print(r)` shows `[0, 1, 2]`; only `print(range(3))` itself shows `range(0, 3)`.
 Changing a list while iterating is allowed: the loop checks the current length before every step.
 Adding or removing entries of a dict or set in a loop over it panics before the next round, as in Python; new values
 for existing keys are fine. `zip` takes the elements from left to right, each before the next iterator runs.
@@ -436,7 +437,8 @@ enum Shape:
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
   of the base class is. `__new__`, `__setattr__`, `__delattr__`, `__getattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
-* `int(x)` and `float(x)` call `__int__` and `__float__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
+* `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
+* `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
   At the end of the program, globals that reach a class with `__del__` are released first, the newest first; using one of
@@ -620,7 +622,7 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 ### 8.5 The process and other programs
 
 * **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read(size) readline(size) readlines`,
-  `for line in sys.stdin`; `\r\n` is read as `\n`), `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `sys.exit` raises `SystemExit` (section 7), so `finally` blocks and
+  `for line in sys.stdin`; `\r\n` is read as `\n`), `stdout` and `stderr` (`write writelines flush`; `sys.stdout = out` sends the output of `print` to any object with `write`, until `sys.stdout = sys.__stdout__`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `sys.exit` raises `SystemExit` (section 7), so `finally` blocks and
   `with` run; `e.code` is an int, 1 when the status was a text. The built-in `exit` and `os._exit` end the program at once.
 * **`platform`**: `system machine node release version python_version`. **`errno`**: the usual constants and `errorcode`.
 * **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list or tuple of texts goes to the program as it is (write `str(path)` for

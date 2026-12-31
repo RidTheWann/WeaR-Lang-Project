@@ -2162,6 +2162,7 @@ impl<'a> Checker<'a> {
         let (params, sig): (&[(&str, bool)], String) = match b {
             Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], format!("{name}(x)")),
             Bi::Range => {
+                let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
                 let n = args.len();
                 if args.iter().any(|a| a.name.is_some()) || n == 0 || n > 3 {
                     self.check_only(&args);
@@ -2179,6 +2180,19 @@ impl<'a> Checker<'a> {
                 for a in &args {
                     let x = self.av(&a.value, Some(INT));
                     bounds.push(self.coerce(x, INT, &Why::Arg { func: name.into(), param: "bound".into() }));
+                }
+                if as_text {
+                    // `print(range(3))` shows the range itself, as in Python.
+                    if bounds.len() == 1 {
+                        bounds.insert(0, int_lit(0, span));
+                    }
+                    let mut parts = vec![str_lit(&format!("{name}("), span)];
+                    for (i, b) in bounds.into_iter().enumerate() {
+                        parts.push(str_lit(if i == 0 { "" } else { ", " }, span));
+                        parts.push(self.to_str(b));
+                    }
+                    parts.push(str_lit(")", span));
+                    return TExpr::new(TK::Concat(parts), STR, span);
                 }
                 let mut src = self.range_iter(bounds, span);
                 return self.collect_list(&mut src, span);
@@ -2259,6 +2273,9 @@ impl<'a> Checker<'a> {
                 };
                 // Only numbers profit from the hint: `u64(18446744073709551615)`.
                 let hint = hint.filter(|_| matches!(&arg, Some(Av::E(e)) if matches!(e.kind, ExprKind::Int(_))));
+                if let (Bi::Str, Some(Av::E(e))) = (b, &arg) {
+                    self.cx().as_text = Some(e.span);
+                }
                 let x = arg.map_or(TExpr::error(span), |a| self.av(&a, hint));
                 let x = self.require_value(x);
                 let _ = want;
@@ -2340,6 +2357,10 @@ impl<'a> Checker<'a> {
                 let r = self.coerce(r, base, &Why::Value);
                 if base == to { r } else { self.cast(r, to) }
             }
+            TyK::Nom(..) if whole && self.find_method(ty, "__index__", Some(0)).is_some() => {
+                let r = self.method_call_typed(x, "__index__", vec![], span);
+                self.coerce(r, to, &Why::Value)
+            }
             TyK::Nom(d, _) if whole && self.d.ty(d).kind == TypeKind::Enum && self.d.ty(d).variants.iter().all(|v| v.fields.is_empty()) => {
                 let tag = TExpr::new(TK::EnumTag(x.boxed()), INT, span);
                 if to == INT { tag } else { self.cast(tag, to) }
@@ -2365,9 +2386,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// This is `__put` itself, which `print` calls when it may be redirected.
+    /// This is what `print` calls when it may be redirected.
     fn writes_out(&self) -> bool {
-        matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).is_std && &**self.d.func(f).name() == "__put")
+        matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).is_std && &**self.d.func(f).name() == "__put_out")
     }
 
     fn print(&mut self, name: &str, args: Vec<CallArg<'a>>, stderr: bool, span: Span) -> TExpr {
