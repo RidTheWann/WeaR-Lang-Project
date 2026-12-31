@@ -635,6 +635,9 @@ impl<'a> Checker<'a> {
 
     /// Converts `e` to type `to` where the language allows it, else reports an error.
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
+        if self.is_json(to) {
+            self.share(&e, to);
+        }
         let e = match self.try_coerce(e, to) {
             // Only the type that a test found out fits.
             Err(e) if self.hope(&e).is_some() => self.hoped(e),

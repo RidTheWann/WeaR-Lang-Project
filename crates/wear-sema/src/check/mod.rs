@@ -29,6 +29,7 @@ mod mixed;
 mod ops;
 mod order;
 mod patterns;
+mod sharing;
 mod spread;
 mod stmts;
 mod tuples;
