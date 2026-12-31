@@ -1,0 +1,14 @@
+net [5] a A true false false
+other [1] 'c' true
+net [6] d D true false true
+net [6] ef E true 1 true
+net fw F false false false
+other v false
+A 5
+E C true
+A 6
+A 6
+F w fw
+E ValueError false
+[3, 3, 3] [true, true, false]
+[6] pq

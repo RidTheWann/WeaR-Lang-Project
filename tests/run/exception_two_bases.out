@@ -1,0 +1,11 @@
+app Missing true false
+app Bad false true
+attr Both
+app G false false
+key 'k'
+val age: neg
+key 'b'
+w 2 gw
+age ('age: neg',)
+os n
+slow 5 s
