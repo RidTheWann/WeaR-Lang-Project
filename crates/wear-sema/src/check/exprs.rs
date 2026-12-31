@@ -351,12 +351,12 @@ impl<'a> Checker<'a> {
         (self.value(a, Some(ty)), self.value(b, Some(ty)))
     }
 
-    fn moment(&self) -> (Snapshot, Flow, usize) {
+    pub(super) fn moment(&self) -> (Snapshot, Flow, usize) {
         (self.snapshot(), self.cxr().flow.clone(), self.cxr().diags.len())
     }
 
     /// Forgets everything that was checked since then.
-    fn go_back(&mut self, (snap, flow, diags): &(Snapshot, Flow, usize)) {
+    pub(super) fn go_back(&mut self, (snap, flow, diags): &(Snapshot, Flow, usize)) {
         self.rollback(snap);
         self.cx().flow = flow.clone();
         self.cx().diags.truncate(*diags);
@@ -369,8 +369,13 @@ impl<'a> Checker<'a> {
         if fixed || common.is_none() || !is_literal || self.mixed_type().is_none() {
             return self.value(x, common);
         }
+        self.value_or_other(x, common)
+    }
+
+    /// The value as a `want`, or with its own type if it is none.
+    pub(super) fn value_or_other(&mut self, x: &'a Expr, want: Option<Ty>) -> TExpr {
         let before = self.moment();
-        let v = self.value(x, common);
+        let v = self.value(x, want);
         if !self.cxr().diags[before.2..].iter().any(Diag::is_error) {
             return v;
         }
@@ -934,6 +939,11 @@ impl<'a> Checker<'a> {
             if matches!(&*name.name, "__name__" | "__qualname__") {
                 if let Some(x) = self.type_name(obj, span) {
                     return x;
+                }
+            }
+            if &*name.name == "__doc__" {
+                if let Some(doc) = self.doc_of(obj) {
+                    return doc.map_or(TExpr::new(TK::None, NONE_T, span), |d| str_lit(d, span));
                 }
             }
             if let Some(x) = self.type_of(e) {
@@ -2375,6 +2385,21 @@ impl<'a> Checker<'a> {
         Some(self.lower_type(&te))
     }
 
+    /// `cells or []` where `cells` is a set or dict: the type of the empty value that stands for `[]`.
+    fn other_empty(&mut self, e: &Expr, ty: Ty) -> Option<Ty> {
+        let ty = match self.t.get(ty) {
+            TyK::Optional(t) => t,
+            _ => ty,
+        };
+        let fits = match (&e.kind, self.t.get(ty)) {
+            (ExprKind::List(xs) | ExprKind::Tuple(xs), TyK::Set(_) | TyK::Dict(..)) => xs.is_empty(),
+            (ExprKind::Tuple(xs), TyK::List(_)) => xs.is_empty(),
+            (ExprKind::Dict(xs), TyK::Set(_) | TyK::List(_)) => xs.is_empty(),
+            _ => false,
+        };
+        fits.then_some(ty)
+    }
+
     /// `a and b` / `a or b` as a value.
     fn and_or(&mut self, e: &'a Expr, a: &'a Expr, b: &'a Expr, is_and: bool, want: Option<Ty>) -> TExpr {
         let span = e.span;
@@ -2419,7 +2444,10 @@ impl<'a> Checker<'a> {
         }
         let before = std::mem::take(self.flow());
         self.cx().flow = if is_and { first.yes } else { first.no };
-        let y = self.expr(b, want);
+        let y = match self.other_empty(b, tx).filter(|_| !is_and) {
+            Some(ty) => self.empty_container(ty, b.span),
+            None => self.expr(b, want),
+        };
         let after = std::mem::take(self.flow());
         self.cx().flow = after.join(before);
         if matches!(x.kind, TK::Unwrap(..)) && self.always_true(tx) {

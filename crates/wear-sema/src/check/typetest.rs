@@ -1,10 +1,11 @@
 //! Questions about types that Python answers when the program runs: `isinstance(x, (A, B))`,
 //! `type(x) == A`, `type(x) in (int, float)`, `A.__name__`.
 
+use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::*;
 use wear_ir::{Builtin, IntKind};
-use wear_syntax::ast::{Arg, CmpOp, Expr, ExprKind};
+use wear_syntax::ast::{Arg, CmpOp, Expr, ExprKind, StmtKind};
 
 /// The name of a type of JSON data.
 fn basic_kind(k: &TyK) -> Option<&'static str> {
@@ -258,6 +259,49 @@ impl<'a> Checker<'a> {
         };
         let name = str_lit(name, span);
         if x.is_simple() { name } else { block(vec![TStmt { kind: TS::Expr(x), span }], name) }
+    }
+
+    /// `issubclass(Dog, Animal)`, `issubclass(cls, (A, B))`: known when the program is compiled.
+    pub(super) fn is_subclass_call(&mut self, args: &[CallArg<'a>], span: Span) -> Option<TExpr> {
+        let [CallArg { name: None, value: Av::E(sub) }, CallArg { name: None, value: Av::E(base) }] = args else { return None };
+        let bases: Vec<&Expr> = match &base.kind {
+            ExprKind::Tuple(xs) => xs.iter().collect(),
+            _ => vec![*base],
+        };
+        if !self.names_type(sub) || !bases.iter().all(|b| self.names_type(b)) {
+            return None;
+        }
+        let sub = self.expr_type(sub)?;
+        let mut found = false;
+        for b in bases {
+            let b = self.expr_type(b)?;
+            found |= self.t.shallow(sub) == self.t.shallow(b) || self.is_subtype(sub, b);
+        }
+        Some(boolean(found, span))
+    }
+
+    /// `Dog.__doc__`, `f.__doc__`, `Dog.bark.__doc__`: the text at the start of the body, if there is one.
+    pub(super) fn doc_of(&mut self, obj: &'a Expr) -> Option<Option<&'a str>> {
+        let en = match &obj.kind {
+            ExprKind::Name(n) => match self.resolve(n) {
+                Res::Entry(en) if en.var.is_none() => en,
+                _ => return None,
+            },
+            ExprKind::Attr { obj: class, name, .. } => match self.static_entry(obj) {
+                Some(en) => en,
+                None => {
+                    let (_, found) = self.d.find_method(self.static_entry(class)?.ty?, &name.name)?;
+                    return Some(self.d.func(*found.first()?).def.doc.as_deref());
+                }
+            },
+            _ => return None,
+        };
+        let Some(d) = en.ty else { return Some(self.d.func(*en.funcs.first()?).def.doc.as_deref()) };
+        let (module, at) = (self.d.ty(d).module, self.d.ty(d).span);
+        self.loaded.mods[module.0 as usize].ast.body.iter().find_map(|s| match &s.kind {
+            StmtKind::Class(c) if c.name.span == at => Some(c.doc.as_deref()),
+            _ => None,
+        })
     }
 
     /// `type(x).__name__`, `Dog.__name__`, `f.__name__`

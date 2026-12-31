@@ -265,7 +265,7 @@ impl ModuleLoader<'_> {
             crate::star_args::block(&mut ast.body);
         }
         let unions = has(&["Union", "|"]);
-        self.out.redirects |= has(&["redirect_stdout"]);
+        self.out.redirects |= has(&["redirect_stdout"]) || has(&["sys.stdout"]) && decorate::replaced_stdout(&mut ast.body);
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
         self.out.mods.push(Parsed { ast, name, is_std, unions });

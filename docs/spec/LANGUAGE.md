@@ -20,7 +20,7 @@ This document is normative. When an implementation and this text disagree, one o
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}`, one to three octal digits (`\033`) and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
 * Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte. Also a pattern: `case b"GET":`.
-* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
+* f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=` and the `repr` of the value (`{x=!s}`: its `str`), `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
 ### 1.1 Blocks
@@ -141,6 +141,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   omitted. A recursive function whose return type cannot be found from the first `return` that is reached
   needs an annotation. In a recursive call, `[]`, `{}` and lambda parameters without a type have the types of the call that is
   running. A function that calls itself with ever new types (`f([x])` inside `f(x)`) is an error.
+* A function that returns a value on one path does so on every path: one that can reach its end without `return` is an error. `return none` there
+  makes the result a `T?`; `raise` or `assert false` says that the end is never reached.
 * Functions whose parameters all have types are checked even if nothing calls them. Others are only
   parsed and name-checked.
 * An int **literal** adapts to the expected numeric type (`x: float = 1`, `b: u8 = 200`); out of range is an error.
@@ -184,6 +186,8 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
 * `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
 * Assigning a value of another type to a variable is an error, unless its inferred type can grow (2.1); suggest `var` to shadow.
+  A parameter without a type is freer, because the call chose its type: an int parameter that gets a float somewhere is a float from the start, like `x = 0` (2.1), and `words = set(words)`
+  directly in the body of the function (not in a branch or loop) gives the name a new type.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
   creates a local unless the function says `global x`. `x += 1` on an undeclared global is an error with that
   hint. Modifying (`items.append`, `state.hp = 1`) needs no `global`. A lambda in top-level code is part of that code:
@@ -226,7 +230,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
   not empty; optionals not none (and narrows); objects ask `__bool__`, else `__len__`; functions and objects without
   either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give a bool, except that when both operands have the
-  same non-bool type, they give one of the operands as in Python. `a or b` with `a: T?` and `b: T` gives a `T`. Unlike in Python a `0` or `""` in a `T?` is
+  same non-bool type, they give one of the operands as in Python. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. Unlike in Python a `0` or `""` in a `T?` is
   there, so `n or 5` gives 0 for `n: int? = 0`. As an argument of `print` and in an f-string without a format, the
   operands and the two branches of `a if c else b` may have different types: `print(x if x is not none else "-")`.
 * `a ?? b`: `a` if it is not none, else `b`. `a?.b`, `a?.m(x)`: none if `a` is none. `a!`: value or panic.
@@ -270,7 +274,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
-  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments). Where the static type decides, the answer is known to the compiler and only
+  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments), `T.__doc__` and `f.__doc__` the description or none. `issubclass(A, B)` takes names of classes. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
@@ -314,7 +318,7 @@ counts as abstract: `class Node: pass` with the subclasses `Num` and `Add` is an
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
 object that has a method `close`, and with Python's protocol: `__enter__(self)` gives the value for `as`; `__exit__(self, kind, error, trace)` runs at the
 end, also when the generator around it is closed (`kind is GeneratorExit`, no error object). If the block raised an error, `error` is that error, `kind` its class (`kind is ValueError`, `issubclass(kind, LookupError)`, `kind.__name__`; as a plain
-value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block. The variables
+value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block; at its end without a `return` the answer is false. The variables
 assigned in the block may then have no value; if every `return` in `__exit__` gives `False` or nothing, they do. Several items are separated by commas and may stand in brackets; `as` also takes `(a, b)` and `self.x`.
 `@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic (section 7) does not run `__exit__`.
 `nonlocal x` is accepted for the sake of Python programs and does nothing:
@@ -328,7 +332,8 @@ caught by the same `try`.
 list, str (characters), dict (keys), set, tuple with equal element types, `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
 `d.items()`, `d.keys()`, `d.values()` generators, and any object with `__iter__`; an iterator is an object with
 `def __next__(self) -> T?` that returns none at the end. The way of Python works too: `__next__` returns a `T` and does
-`raise StopIteration` at the end. None of the built-in forms allocates an intermediate list.
+`raise StopIteration` at the end. A class with only `__getitem__` gives the elements 0, 1, 2, ... up to the first `IndexError`, and `reversed` uses `__reversed__` if there is one. None of the built-in forms allocates an intermediate list.
+As a value `range(...)` is the list of its numbers: `r = range(3)` and then `print(r)` shows `[0, 1, 2]`; only `print(range(3))` itself shows `range(0, 3)`.
 Changing a list while iterating is allowed: the loop checks the current length before every step.
 Adding or removing entries of a dict or set in a loop over it panics before the next round, as in Python; new values
 for existing keys are fine. `zip` takes the elements from left to right, each before the next iterator runs.
@@ -442,7 +447,8 @@ enum Shape:
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
   of the base class is. `__new__`, `__setattr__`, `__delattr__`, `__getattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
-* `int(x)` and `float(x)` call `__int__` and `__float__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
+* `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
+* `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
   At the end of the program, globals that reach a class with `__del__` are released first, the newest first; using one of
@@ -478,7 +484,7 @@ The names below need no import; importing them as in Python is fine.
   to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`, `kw_only`; `_: KW_ONLY` too. `slots` means nothing. `object.__setattr__(self, "x", 1)` sets a field of a frozen object. A subclass may repeat a field to give it another default. Fields of a base
   class that is no data class are no parameters of the constructor.
 * `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)`. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` does not exist.
-* `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored). Parameters must be hashable; a method also remembers its object.
+* `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored; `cache_info` and `cache_clear` do not exist). Parameters must be hashable; a method also remembers its object.
 * `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
 * `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it at the top of a file (`g = partial(f, 1, end="!")`) keeps
   their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
@@ -646,7 +652,7 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 ### 8.5 The process and other programs
 
 * **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read(size) readline(size) readlines`,
-  `for line in sys.stdin`; `\r\n` is read as `\n`), `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `sys.exit` raises `SystemExit` (section 7), so `finally` blocks and
+  `for line in sys.stdin`; `\r\n` is read as `\n`), `stdout` and `stderr` (`write writelines flush`; `sys.stdout = out` sends the output of `print` to any object with `write`, until `sys.stdout = sys.__stdout__`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `sys.exit` raises `SystemExit` (section 7), so `finally` blocks and
   `with` run; `e.code` is an int, 1 when the status was a text. The built-in `exit` and `os._exit` end the program at once.
 * **`platform`**: `system machine node release version python_version`. **`errno`**: the usual constants and `errorcode`.
 * **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list or tuple of texts goes to the program as it is (write `str(path)` for

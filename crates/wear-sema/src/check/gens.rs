@@ -352,7 +352,7 @@ impl<'a> Checker<'a> {
             TyK::Set(_) => !set,
             TyK::Dict(..) | TyK::Str => true,
             TyK::Tuple(ts) => ts.first().is_some_and(|t| ts.iter().all(|u| self.t.zonk(*u) == self.t.zonk(*t))),
-            TyK::Nom(..) => ["__iter__", "__next__"].iter().any(|m| self.find_method(t, m, Some(0)).is_some()),
+            TyK::Nom(..) => ["__iter__", "__next__"].iter().any(|m| self.find_method(t, m, Some(0)).is_some()) || self.counts_up(t),
             _ => false,
         }
     }

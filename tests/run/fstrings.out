@@ -1,6 +1,6 @@
 hello Wear, 43, WEAR!
 {literal} 42%  Wear
-n=42 n + 1=43 name=Wear
+n=42 n + 1=43 name='Wear'
 nested quotes 1 1
 3.14|   3.142|3.1     |  3.14   |+3|3.141593e+00|3.14
    42|42   |  42  |00042|+42|2a|0x2a|101010|52|0b101010

@@ -716,6 +716,24 @@ pub fn rewrite_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     parts_mut(e, &mut |x| rewrite_expr(x, f));
 }
 
+/// `__rmul__ = __mul__` in a class body: the same method under another name.
+fn method_aliases(c: &mut Rc<ClassDef>) {
+    let named = |c: &ClassDef, f: &FieldDef| match f.default.as_ref().map(|d| &d.kind) {
+        Some(ExprKind::Name(n)) if f.ty.is_none() => c.methods.iter().find(|m| m.name.name == *n && m.name.span.lo < f.name.span.lo).cloned(),
+        _ => None,
+    };
+    if !c.fields.iter().any(|f| named(c, f).is_some()) {
+        return;
+    }
+    let c = Rc::make_mut(c);
+    for f in std::mem::take(&mut c.fields) {
+        match named(c, &f) {
+            Some(m) => c.methods.push(Rc::new(FuncDef { name: f.name, ..(*m).clone() })),
+            None => c.fields.push(f),
+        }
+    }
+}
+
 /// Names of a class body are known in the rest of it: `SIZE = LIMIT * 2` and `def f(self, n=LIMIT)`
 /// become `Dog.LIMIT`. `__slots__` says nothing new here.
 pub fn class_bodies(b: &mut Block) {
@@ -724,6 +742,7 @@ pub fn class_bodies(b: &mut Block) {
         if c.fields.iter().any(|f| &*f.name.name == "__slots__") {
             Rc::make_mut(c).fields.retain(|f| &*f.name.name != "__slots__");
         }
+        method_aliases(c);
         // `width = width + 1` still means the `width` of the module, so a name counts from the end of its value on.
         let mut known: Vec<(Name, u32)> = c.fields.iter().filter_map(|f| Some((f.name.name.clone(), f.default.as_ref()?.span.hi))).collect();
         known.extend(c.consts.iter().map(|c| (c.0.name.clone(), c.2.span.hi)));
@@ -789,6 +808,30 @@ pub fn set_attributes(b: &mut Block) {
             _ => {}
         }
     }
+}
+
+/// `sys.stdout = out` becomes `sys._set_stdout(out)`. Tells whether there was one.
+pub fn replaced_stdout(b: &mut Block) -> bool {
+    let mut any = false;
+    for s in b {
+        blocks_mut(s, &mut |b| any |= replaced_stdout(b));
+        let span = s.span;
+        match &mut s.kind {
+            StmtKind::Func(f) => any |= replaced_stdout(&mut Rc::make_mut(f).body),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| any |= replaced_stdout(&mut Rc::make_mut(m).body)),
+            StmtKind::Assign { targets, value } => {
+                let [Expr { kind: ExprKind::Attr { obj, name: field, .. }, .. }] = &targets[..] else { continue };
+                if &*field.name != "stdout" || !matches!(&obj.kind, ExprKind::Name(n) if &**n == "sys") {
+                    continue;
+                }
+                let set = attr("sys", &ident("_set_stdout", field.span), field.span);
+                s.kind = StmtKind::Expr(call(set, vec![value.clone()], span));
+                any = true;
+            }
+            _ => {}
+        }
+    }
+    any
 }
 
 // ------------------------------------------------------- finding decorators
