@@ -134,8 +134,8 @@ impl<'a> Checker<'a> {
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
     /// place without a declared type and can be one that both fit.
     pub(super) fn widen(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
-        // A plain variable does not become a float because of a later value, and optional only if
-        // the function tests it for none.
+        // A plain variable becomes a float because of a later value only if nothing else helps (`Checker::grow`),
+        // and optional only if the function tests it for none.
         let any = match why {
             Why::Field(_) | Why::Element | Why::Arg { .. } => true,
             Why::Assign(_) | Why::Return(_) | Why::Part | Why::Mixed => false,
@@ -151,7 +151,19 @@ impl<'a> Checker<'a> {
             }
             (TyK::Optional(a), TyK::Optional(b)) => return self.widen(a, b, why, span),
             (_, TyK::Optional(b)) => return self.widen(from, b, why, span),
-            (TyK::Int(_) | TyK::Float(_), TyK::Int(_) | TyK::Float(_)) if !any => return false,
+            (TyK::Int(_) | TyK::Float(_), TyK::Int(_) | TyK::Float(_)) if !any => {
+                let grows = match why {
+                    Why::Return(_) => !self.strict,
+                    Why::Assign(_) => {
+                        self.may_grow |= !self.strict && self.t.shallow(from) == FLOAT;
+                        self.grow
+                    }
+                    _ => false,
+                };
+                if !grows {
+                    return false;
+                }
+            }
             _ => {}
         }
         let pairs = self.parts_of_both(from, to);

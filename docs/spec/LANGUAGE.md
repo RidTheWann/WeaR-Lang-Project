@@ -155,6 +155,9 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   of int literals) becomes `float` when a later assignment in its scope is a float. The same holds for lists of int literals
   that receive floats, for class fields initialised by literals inside the class, and for conditional
   expressions mixing both.
+* A function that gives an int on one path and a float on another gives floats: `median` returns `xs[1]` or `(xs[0] + xs[1]) / 2`. So does a variable
+  whose first value is any other int (`x = n`) and that gets a float in a branch or a loop, where it cannot become another variable (3). Declared types do
+  not change, and `--strict` makes both errors.
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
   float mix to float. Otherwise mixed element types are an error.
 * A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:

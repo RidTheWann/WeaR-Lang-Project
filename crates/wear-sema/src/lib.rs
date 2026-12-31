@@ -136,9 +136,10 @@ pub fn compile(
     let mut unions = unite::Unions::new(&mut loaded);
     let mut worst: Option<Vec<Diag>> = None;
     let mut split = false;
+    let mut grow = Grow::default();
     let result = loop {
         let (mut apart, mut rebinds) = (vec![], vec![]);
-        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut apart, &mut rebinds)) {
+        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut apart, &mut rebinds, &mut grow)) {
             Ok(r) => break Ok(r),
             Err(more) => more,
         };
@@ -149,6 +150,10 @@ pub fn compile(
         }
         split = !options.strict && unions.split(&mut loaded, &rebinds);
         if !split && !unions.learn(&mut loaded, &apart) {
+            if grow.wanted && !grow.on {
+                grow.on = true;
+                continue;
+            }
             break Err(worst.unwrap_or_default());
         }
     };
@@ -209,7 +214,22 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
     f(700 << 10)
 }
 
-fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mut Vec<unite::Pair>, rebinds: &mut Vec<rebind::Site>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+/// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
+/// assignment does not make a new variable, see `rebind.rs`.
+#[derive(Default)]
+struct Grow {
+    on: bool,
+    wanted: bool,
+}
+
+fn analyze(
+    loaded: &modules::Loaded,
+    options: &Options,
+    stack: usize,
+    apart: &mut Vec<unite::Pair>,
+    rebinds: &mut Vec<rebind::Site>,
+    grow: &mut Grow,
+) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut floats = std::collections::HashSet::new();
     let mut dynamic = std::collections::HashSet::new();
     let mut last: Option<check::Checker> = None;
@@ -220,6 +240,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mu
         let mut c = check::Checker::new(loaded, decls, options.target, stack);
         c.endless_defaults = endless;
         c.strict = options.strict;
+        c.grow = grow.on;
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {
@@ -239,6 +260,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mu
         if diags.iter().any(Diag::is_error) {
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             rebinds.append(&mut c.rebinds);
+            grow.wanted |= c.may_grow;
             apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
             return Err(diags);
         }

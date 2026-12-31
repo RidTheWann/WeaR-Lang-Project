@@ -1,3 +1,4 @@
+# strict
 # An int parameter that becomes a float, and a function with both as results.
 def compound(amount: int, rate, years):
     for _ in range(years):
