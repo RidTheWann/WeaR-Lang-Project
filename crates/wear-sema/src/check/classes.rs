@@ -1037,6 +1037,17 @@ impl<'a> Checker<'a> {
 
     /// An abstract method (`@abstractmethod`) that objects of this class would lack.
     pub fn missing_method(&self, class: DeclId) -> Option<FnId> {
+        self.all_missing(class).next()
+    }
+
+    /// The names of all of them in alphabetical order.
+    pub fn missing_methods(&self, class: DeclId) -> Vec<String> {
+        let names: std::collections::BTreeSet<_> = self.all_missing(class).map(|f| self.d.func(f).def.name.name.to_string()).collect();
+        names.into_iter().collect()
+    }
+
+    fn all_missing(&self, class: DeclId) -> impl Iterator<Item = FnId> + '_ {
+        let mut found = vec![];
         let mut at = Some(class);
         while let Some(d) = at {
             for f in &self.d.ty(d).method_list {
@@ -1045,12 +1056,12 @@ impl<'a> Checker<'a> {
                 }
                 let own = self.d.find_method(class, &self.d.func(*f).key());
                 if own.is_some_and(|(_, fs)| self.d.func(fs[0]).marks.is_abstract) {
-                    return Some(*f);
+                    found.push(*f);
                 }
             }
             at = self.d.ty(d).base_decl;
         }
-        None
+        found.into_iter()
     }
 
     /// The default of a field, which a subclass may have changed, and the class that gives it.
