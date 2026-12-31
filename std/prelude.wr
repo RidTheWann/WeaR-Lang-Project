@@ -435,10 +435,8 @@ def input(prompt: str = "") -> str:
     if prompt != "":
         print(prompt, end="")
     line = __input_line(false)
-    if __wants_eof():
-        if line is none:
-            raise EOFError("EOF when reading a line")
-    return line ?? ""
+    if line is none: raise EOFError("EOF when reading a line")
+    return line
 
 # The end of a line of which `sys.stdin.read(n)` took the start.
 __input_rest = ""

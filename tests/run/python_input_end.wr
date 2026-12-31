@@ -1,4 +1,4 @@
-# A program that names EOFError gets it at the end of the input. Nothing here raises the others by itself.
+# EOFError at the end of the input. Nothing here raises the others by itself.
 def numbers():
     out = []
     while True:

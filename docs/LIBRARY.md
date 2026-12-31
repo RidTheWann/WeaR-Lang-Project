@@ -14,7 +14,7 @@ print(a, b, ..., sep=" ", end="\n", file=sys.stdout, flush=false)
 eprint(a, b, ..., sep=" ", end="\n")
     Writes values to standard error.
 input(prompt="") -> str
-    Reads one line; "" at the end of the input.
+    Reads one line; `EOFError` at the end of the input.
 len(x) -> int
     Number of characters or elements.
 repr(x) -> str

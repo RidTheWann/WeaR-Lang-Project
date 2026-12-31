@@ -14,7 +14,7 @@ const fn d(name: &'static str, signature: &'static str, en: &'static str, id: &'
 pub static FUNCTIONS: &[Doc] = &[
     d("print", "print(a, b, ..., sep=\" \", end=\"\\n\", file=sys.stdout, flush=false)", "Writes values to standard output or to a file.", "Menulis nilai ke keluaran standar atau ke berkas."),
     d("eprint", "eprint(a, b, ..., sep=\" \", end=\"\\n\")", "Writes values to standard error.", "Menulis nilai ke keluaran galat."),
-    d("input", "input(prompt=\"\") -> str", "Reads one line; \"\" at the end of the input.", "Membaca satu baris; \"\" di akhir masukan."),
+    d("input", "input(prompt=\"\") -> str", "Reads one line; `EOFError` at the end of the input.", "Membaca satu baris; `EOFError` di akhir masukan."),
     d("len", "len(x) -> int", "Number of characters or elements.", "Banyaknya karakter atau elemen."),
     d("str", "str(x) -> str", "Text form of a value.", "Bentuk teks sebuah nilai."),
     d("repr", "repr(x) -> str", "Text form with strings in quotes.", "Bentuk teks dengan string dalam tanda kutip."),

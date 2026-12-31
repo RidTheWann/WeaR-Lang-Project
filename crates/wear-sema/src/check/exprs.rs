@@ -2141,7 +2141,6 @@ impl<'a> Checker<'a> {
             ("__is_js_host", []) => Some(self.target != Target::Native),
             // Ints have 53 bits.
             ("__is_js", []) => Some(self.target == Target::Js),
-            ("__wants_eof", []) => Some(self.loaded.wants_eof),
             ("__has_method", [x, m]) => {
                 let ExprKind::Str(m) = &m.value.kind else { return None };
                 let x = self.expr(&x.value, None);
