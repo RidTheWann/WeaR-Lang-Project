@@ -70,8 +70,8 @@ async def main():
     try:
         async with asyncio.TaskGroup() as tg:
             t = tg.create_task(ok())
-            tg.create_task(fail(ValueError("v"), 0.001))
-            tg.create_task(fail(NetError("n"), 0.001))
+            tg.create_task(fail(ValueError("v"), 0))
+            tg.create_task(fail(NetError("n"), 0))
             tg.create_task(asyncio.sleep(10))
     except* ValueError as eg:
         await asyncio.sleep(0)
