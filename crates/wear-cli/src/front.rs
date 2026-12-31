@@ -164,16 +164,49 @@ pub fn note_language(text: &str) {
 
 /// All diagnostics and a line that counts them.
 pub fn render_all(map: &SourceMap, diags: &[Diag], color: bool) -> String {
+    let mut lines: HashMap<(FileId, &str), Vec<usize>> = HashMap::new();
+    for d in diags.iter().filter(|d| is_repeated(d)) {
+        lines.entry((d.span.file, &d.msg.en)).or_default().push(map.line_col(d.span.file, d.span.lo).0);
+    }
     let mut out = String::new();
+    let mut errors = 0;
     for diag in diags {
+        let mut others = vec![];
+        if is_repeated(diag) {
+            // The first one stands for all of them.
+            let Some(all) = lines.remove(&(diag.span.file, diag.msg.en.as_str())) else { continue };
+            others = all;
+            let here = others[0];
+            others.retain(|l| *l != here);
+            others.sort();
+            others.dedup();
+        }
+        errors += diag.is_error() as usize;
         out.push_str(&diag.render(map, ui::lang(), color));
+        if !others.is_empty() {
+            out.push_str(&same_in(&others));
+        }
         out.push('\n');
     }
-    let errors = diags.iter().filter(|d| d.is_error()).count();
     if errors > 1 {
         out.push_str(&tr!("{errors} errors\n", "{errors} galat\n"));
     }
     out
+}
+
+/// One missing line makes a name unknown wherever it is used: that is one mistake.
+fn is_repeated(d: &Diag) -> bool {
+    ["unknown name `", "unknown function `", "unknown type `"].iter().any(|s| d.msg.en.starts_with(s))
+}
+
+fn same_in(lines: &[usize]) -> String {
+    const MOST: usize = 10;
+    let shown = lines.iter().take(MOST).map(usize::to_string).collect::<Vec<_>>().join(", ");
+    match lines.len().saturating_sub(MOST) {
+        0 if lines.len() == 1 => tr!("note: also in line {shown}\n", "catatan: juga di baris {shown}\n"),
+        0 => tr!("note: also in lines {shown}\n", "catatan: juga di baris {shown}\n"),
+        more => tr!("note: also in lines {shown} and {more} more\n", "catatan: juga di baris {shown} dan {more} lagi\n"),
+    }
 }
 
 fn position(map: &SourceMap, span: Span) -> [(&'static str, Json); 5] {

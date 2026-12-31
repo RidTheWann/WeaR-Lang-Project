@@ -19,17 +19,30 @@ pub fn module(body: &mut Block) {
         StmtKind::Class(c) => c.methods.iter().any(|m| &*m.name.name == "update"),
         _ => false,
     });
-    let mut f = |e: &mut Expr| named(e, !update);
+    let dicts: Vec<&str> = ["dict", "kamus"].into_iter().filter(|n| !defines(body, n)).collect();
+    let mut f = |e: &mut Expr| named(e, &dicts, !update);
     rewrite(body, &mut f);
     methods(body, &mut |m| rewrite(&mut m.body, &mut f));
 }
 
-/// `dict(a=1)` is `{"a": 1}`, and `d.update(a=1)` is `d.update({"a": 1})`.
-fn named(e: &mut Expr, update: bool) {
+/// The file has a function, class, variable or import with this name.
+pub fn defines(b: &Block, name: &str) -> bool {
+    let is = |n: &Ident| &*n.name == name;
+    scan::plain_locals(b, &[], true).contains_key(name)
+        || b.iter().any(|s| match &s.kind {
+            StmtKind::Func(f) => is(&f.name),
+            StmtKind::Class(c) => is(&c.name),
+            StmtKind::Import(Import::From { names, .. }) => names.iter().any(|(n, alias)| is(alias.as_ref().unwrap_or(n))),
+            _ => false,
+        })
+}
+
+/// `dict(a=1)` is `{"a": 1}`, and `d.update(a=1)` is `d.update({"a": 1})`. `dicts` are the names of `dict`.
+fn named(e: &mut Expr, dicts: &[&str], update: bool) {
     let span = e.span;
     let ExprKind::Call { callee, args } = &mut e.kind else { return };
     let call = match &callee.kind {
-        ExprKind::Name(n) if &**n == "dict" => false,
+        ExprKind::Name(n) if dicts.contains(&&**n) => false,
         ExprKind::Attr { name, .. } if update && &*name.name == "update" => true,
         _ => return,
     };
@@ -126,7 +139,7 @@ fn functions(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
     }
 }
 
-fn methods(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
+pub fn methods(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
     for s in b {
         if let StmtKind::Class(c) = &mut s.kind {
             Rc::make_mut(c).methods.iter_mut().for_each(|m| f(Rc::make_mut(m)));

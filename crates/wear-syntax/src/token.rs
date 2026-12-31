@@ -203,8 +203,8 @@ pub enum Tok {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FTok {
     Lit(Rc<str>),
-    /// Tokens of `{expr}` without the braces, ended by `Eof`.
-    Expr { tokens: Vec<Token>, spec: Spec },
+    /// Tokens of `{expr}` without the braces, ended by `Eof`. `shown`: `{expr=}`, its source is part of the text.
+    Expr { tokens: Vec<Token>, spec: Spec, shown: bool },
 }
 
 /// What follows the `:` of an f-string value.

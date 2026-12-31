@@ -2001,6 +2001,11 @@ impl<'a> Checker<'a> {
                 block(b.setup, TExpr::new(call, ty, span))
             }
             None => {
+                if let Some(d) = self.misspelt_init(ty).filter(|_| !args.is_empty() && self.fields(ty).is_empty()) {
+                    self.check_only(&args);
+                    self.diag(d);
+                    return TExpr::error(span);
+                }
                 let Some((setup, values)) = self.field_args(ty, args, span) else { return failed };
                 if kind == TypeKind::Struct {
                     return block(setup, TExpr::new(TK::StructLit(values), ty, span));
@@ -2206,9 +2211,10 @@ impl<'a> Checker<'a> {
                     return TExpr::error(span);
                 }
                 let mut bounds = vec![];
-                for a in &args {
+                for (i, a) in args.iter().enumerate() {
                     let x = self.av(&a.value, Some(INT));
-                    bounds.push(self.coerce(x, INT, &Why::Arg { func: name.into(), param: "bound".into() }));
+                    let why = if i == 2 { Why::Step } else { Why::Arg { func: name.into(), param: "bound".into() } };
+                    bounds.push(self.coerce(x, INT, &why));
                 }
                 if as_text {
                     // `print(range(3))` shows the range itself, as in Python.

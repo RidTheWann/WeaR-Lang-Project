@@ -2340,7 +2340,9 @@ impl<'a> Checker<'a> {
             }
             let mut d = Diag::error(span, format!("unknown name `{name}`"), format!("nama `{name}` tidak dikenal"));
             let names = self.d.visible_names(module);
-            if let Some(b) = scan::best_match(&name, names.iter().map(|n| &**n)) {
+            if matches!(owner, FnOwner::Type(t) if self.d.has_member(t, &name)) {
+                d = super::exprs::needs_self(d, &name, false);
+            } else if let Some(b) = scan::best_match(&name, names.iter().map(|n| &**n)) {
                 d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
             }
             self.diags.push(d);

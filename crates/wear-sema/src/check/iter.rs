@@ -5,6 +5,7 @@
 
 use super::calls::{is_super, Av};
 use super::exprs::*;
+use super::infer::Why;
 use super::spread::Piece;
 use super::*;
 use wear_ir::{BinOp, Builtin};
@@ -108,7 +109,8 @@ impl<'a> Checker<'a> {
             if !plain || args.is_empty() || args.len() > 3 {
                 return None;
             }
-            let bounds = args.iter().map(|a| self.expr_to(&a.value, INT, &super::infer::Why::Value)).collect();
+            let why = |i: usize| if i == 2 { Why::Step } else { Why::Value };
+            let bounds = args.iter().enumerate().map(|(i, a)| self.expr_to(&a.value, INT, &why(i))).collect();
             return Some(Some(self.range_iter(bounds, span)));
         }
         let f = *en.funcs.first()?;
@@ -908,11 +910,17 @@ impl<'a> Checker<'a> {
             ExprKind::Call { callee, args } => {
                 let ExprKind::Name(n) = &callee.kind else { return false };
                 let Some(first) = args.first().filter(|a| a.name.is_none()) else { return false };
-                if !matches!(self.resolve(n), Res::Entry(e) if e.builtin.is_some() || e.funcs.iter().any(|f| self.d.func(*f).is_std)) {
-                    return false;
-                }
+                // The name of the function itself: `rentang` is `range`.
+                let name = match self.resolve(n) {
+                    Res::Entry(e) if e.builtin == Some(Bi::Range) => "range",
+                    Res::Entry(e) => match e.funcs.first().map(|f| self.d.func(*f)) {
+                        Some(f) if f.is_std => f.name(),
+                        _ => return false,
+                    },
+                    _ => return false,
+                };
                 let int = |i: usize| args.get(i).and_then(|a| self.fixed_int(&a.value));
-                match (&**n, args.len()) {
+                match (name, args.len()) {
                     ("range", 1) => int(0).is_some_and(|n| n > 0),
                     ("range", 2) => int(0).zip(int(1)).is_some_and(|(a, b)| a < b),
                     ("range", 3) => int(0).zip(int(1)).zip(int(2)).is_some_and(|((a, b), s)| if s > 0 { a < b } else { a > b }),

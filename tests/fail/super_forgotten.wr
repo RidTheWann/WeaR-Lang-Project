@@ -1,0 +1,24 @@
+class Engine:
+    def __init__(self, power: int): self.power = power
+
+class Car:
+    def __init__(self, engine: Engine, name: str):
+        self.engine = engine
+        self.name = name
+
+# One message, although two fields are missing.
+class Fast(Car):
+    def __init__(self, engine: Engine):   # error: `__init__` of `Fast` does not call the one of its base class
+        self.turbo = true
+
+print(Fast(Engine(3)).engine.power)
+
+class Point:
+    def __init__(self, x):
+        self.x = x
+
+class Pixel(Point):
+    def __init__(self):                   # error: the field `x` of `Point` gets no value
+        self.color = 1
+
+print(Pixel().x)

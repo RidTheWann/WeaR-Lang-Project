@@ -1980,6 +1980,15 @@ impl Pass<'_> {
     /// Writes the methods a `@dataclass` has.
     fn data_class(&mut self, c: &mut ClassDef, d: &Decorator) {
         let at = c.name.span;
+        if c.methods.iter().any(|m| &*m.name.name == "__is_data") {
+            let class = &c.name.name;
+            return self.error(
+                d.span,
+                format!("`{class}` is a data class already"),
+                format!("`{class}` sudah menjadi dataclass"),
+                ("remove this `@dataclass`", "hapus `@dataclass` ini"),
+            );
+        }
         let mut on: HashMap<&str, bool> = HashMap::from([("eq", true), ("repr", true)]);
         const FLAGS: &[&str] = &["init", "repr", "eq", "order", "unsafe_hash", "frozen", "match_args", "kw_only", "slots", "weakref_slot"];
         for a in d.args() {
