@@ -138,7 +138,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * Function parameters without a type make the function generic: it is compiled once for every
   combination of argument types it is called with, and is checked then. Return types are inferred when
   omitted. A recursive function whose return type cannot be found from the first `return` that is reached
-  needs an annotation.
+  needs an annotation. In a recursive call, `[]`, `{}` and lambda parameters without a type have the types of the call that is
+  running. A function that calls itself with ever new types (`f([x])` inside `f(x)`) is an error.
 * Functions whose parameters all have types are checked even if nothing calls them. Others are only
   parsed and name-checked.
 * An int **literal** adapts to the expected numeric type (`x: float = 1`, `b: u8 = 200`); out of range is an error.
