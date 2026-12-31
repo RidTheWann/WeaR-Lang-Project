@@ -1,7 +1,7 @@
 {
   "name": "wear-lang",
   "displayName": "WeaR Lang",
-  "description": "WeaR language support: highlighting, diagnostics, completion, formatting and run commands.",
+  "description": "WeaR language support: highlighting, diagnostics, completion, go to definition, formatting and run commands.",
   "version": "2.0.0",
   "publisher": "wear-lang",
   "license": "MIT",
