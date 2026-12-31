@@ -334,11 +334,8 @@ fn packages_need_packages() {
 /// What a version asks for that is replaced in the end must not count, whatever the packages are called.
 #[test]
 fn replaced_versions_ask_for_nothing() {
-    let Some(w) = World::new("replaced") else { return };
     for (from, with) in [("base", "chart"), ("chart", "base")] {
-        for old in ["base", "chart", "menu", "app"] {
-            let _ = std::fs::remove_dir_all(w.0.join(old));
-        }
+        let Some(w) = World::new(&format!("replaced-{from}")) else { return };
         w.release(from, Some("v1.0.0"), "", &says(100));
         w.release(from, Some("v2.0.0"), "", &says(200));
         w.release(with, Some("v1.2.0"), &w.needs(from, "version = \"1.0\""), "");

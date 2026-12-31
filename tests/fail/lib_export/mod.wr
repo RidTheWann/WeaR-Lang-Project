@@ -1,0 +1,1 @@
+export def go(x: int) -> int: return x
