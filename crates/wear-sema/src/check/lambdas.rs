@@ -56,7 +56,7 @@ impl<'a> Checker<'a> {
             }
         }
         let hint = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, r) = k { Some((ps.to_vec(), r)) } else { None }));
-        let mut arity = None;
+        let (mut arity, mut or_none) = (None, false);
         let count = match (&src, &hint) {
             (LamSrc::Lambda { params, .. }, Some((ps, _))) => ps.len().clamp(least_count(params), params.len()),
             (LamSrc::Def(d), _) => d.params.len(),
@@ -74,6 +74,7 @@ impl<'a> Checker<'a> {
                         _ => (0, 0),
                     };
                     arity = (most > least).then_some((least, most));
+                    or_none = least == 1 && matches!(&src, LamSrc::Name(e) if self.makes_empty(e));
                     least
                 }
             },
@@ -147,6 +148,7 @@ impl<'a> Checker<'a> {
         self.frame().scopes.pop();
         let TK::Lambda(id) = r.kind else { return r };
         self.lambdas[id.ix()].arity = arity;
+        self.lambdas[id.ix()].or_none = or_none;
         self.check_ready(id);
         let ty = r.ty;
         if fixed.is_empty() { r } else { TExpr::new(TK::Block(fixed, r.boxed()), ty, span) }
@@ -319,6 +321,7 @@ impl<'a> Checker<'a> {
             span,
             name,
             arity: None,
+            or_none: false,
             origin,
             called,
         });
@@ -441,6 +444,15 @@ impl<'a> Checker<'a> {
             }
         }
         (1, 1)
+    }
+
+    /// A type of the language that can be called without an argument: `list`, `int`.
+    fn makes_empty(&self, e: &ast::Expr) -> bool {
+        use crate::decls::Bi;
+        let ast::ExprKind::Name(n) = &e.kind else { return false };
+        let Some(en) = self.static_entry(e) else { return false };
+        let library = |f: &FnId| self.d.func(*f).module == crate::modules::PRELUDE;
+        matches!(en.builtin, Some(Bi::Str | Bi::Int(_) | Bi::Float | Bi::Bool)) || matches!(&**n, "list" | "dict" | "set" | "tuple") && en.funcs.iter().all(library)
     }
 
     fn is_ready(&self, id: LamId) -> bool {

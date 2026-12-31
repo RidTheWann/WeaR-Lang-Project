@@ -3,6 +3,7 @@
 use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::*;
+use wear_ir::{BinOp as Op2, Builtin};
 use wear_syntax::ast::Ident;
 
 impl<'a> Checker<'a> {
@@ -96,6 +97,24 @@ impl<'a> Checker<'a> {
         let mut items = vec![];
         let mut common: Option<Ty> = None;
         let mut parts: Vec<TExpr> = vec![];
+        // `super().__init__(*args, **kwargs)`: a dict or pairs, or nothing.
+        if let [CallArg { value: Av::Rest(xs, _), .. }] = &args[..] {
+            let xs = xs.clone();
+            let TyK::List(item) = self.kind(xs.ty) else { return args.into_iter().chain(named).collect() };
+            let empty = match self.kind(item) {
+                TyK::Var(_) => None,
+                TyK::List(_) => Some(TK::ListLit(vec![])),
+                TyK::Dict(..) => Some(TK::DictLit(vec![])),
+                _ => return args.into_iter().chain(named).collect(),
+            };
+            args.clear();
+            if let Some(empty) = empty {
+                let first = TExpr::new(TK::Index(xs.clone().boxed(), int_lit(0, span).boxed(), false), item, span);
+                let none = binary(Op2::Eq, builtin(Builtin::ListLen, vec![xs], INT, span), int_lit(0, span));
+                let value = TExpr::new(TK::Cond(none.boxed(), TExpr::new(empty, item, span).boxed(), first.boxed()), item, span);
+                args.push(CallArg { name: None, value: Av::T(value) });
+            }
+        }
         for a in named {
             let Some(n) = a.name else { continue };
             if a.is_named_rest() {
@@ -148,12 +167,15 @@ impl<'a> Checker<'a> {
     }
 
     /// A class of the library that takes the names of arguments as keys, as `dict` does.
-    pub(super) fn takes_names(&mut self, ty: Ty) -> bool {
+    pub(super) fn takes_names(&mut self, ty: Ty, method: &str) -> bool {
         match self.t.get(ty) {
             TyK::Dict(..) => true,
-            TyK::Nom(d, _) => {
+            TyK::Nom(..) => {
+                // `class Settings(dict)` has the method of its base class.
+                let owner = self.find_method(ty, method, None).map_or(ty, |f| f.1);
+                let TyK::Nom(d, _) = self.t.get(owner) else { return false };
                 let t = self.d.ty(d);
-                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict" | "ChainMap") && self.loaded.mods[t.module.0 as usize].is_std
+                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict" | "ChainMap" | "UserDict") && self.loaded.mods[t.module.0 as usize].is_std
             }
             _ => false,
         }

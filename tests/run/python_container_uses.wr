@@ -1,0 +1,46 @@
+# objects of such classes where the program wants a dict or a list
+from collections import OrderedDict
+class C(dict): pass
+class L(list): pass
+c = C(a=1); d = {"b": 2}
+print(d | c, c | d, c | c, {**d, **c}, d == c, c == d, c != {"a": 1})
+d.update(c); print(d, dict(c), list(c), sorted(c.items()))
+l = L([3, 1, 2]); m = [9]
+print(l + m, m + l, l * 2, 2 * l, l == [3, 1, 2], [3, 1, 2] == l, l < [4], sorted(l), l + l)
+m += l; print(m); m.extend(l); print(m, [*l], sorted(set(l)), tuple(l), L(range(3)))
+l += [7]; l.extend((8, 9)); l.sort(reverse=True); print(l, type(l).__name__, isinstance(l, L), isinstance(l, (list, tuple)), bool(L()), len(L()))
+a, *b = l; print(a, b, l.index(7), l.pop(0), l.count(7), l[1:3], l[::-1], list(reversed(l)))
+def total(xs: list[int]) -> int: return sum(xs)
+print(total(l), max(l), ",".join(str(x) for x in l), list(zip(l, "abc")), dict(zip("ab", l)))
+import copy, json
+k = copy.copy(c); k["z"] = 5; e = copy.deepcopy(c); e["a"] = 100; print(c, k, e, type(k).__name__)
+print(json.dumps({"c": c, "l": l}), json.dumps(l), str(c), f"{c} {l}", repr(l))
+try: c["nope"]
+except KeyError as x: print("KeyError", x)
+try: l[99]
+except IndexError as x: print("IndexError")
+print(c.get("nope"), c.get("a", 0), c.setdefault("q", 7), c.pop("q"), "q" in c, c.pop("q", None))
+for k2, v in c.items(): print(k2, v)
+rows = [C(id=1), C(id=2)]; print([r["id"] for r in rows], rows)
+class Node(list):
+    def __init__(self, name, *kids): super().__init__(kids); self.name = name
+    def show(self, depth=0):
+        print("  " * depth + self.name)
+        for k in self: k.show(depth + 1)
+Node("root", Node("a", Node("b")), Node("c")).show()
+class Graph(dict):
+    def edge(self, a, b): self.setdefault(a, set()).add(b); self.setdefault(b, set()).add(a)
+    def reach(self, a, seen=None):
+        seen = seen or set(); seen.add(a)
+        for b in sorted(self[a]):
+            if b not in seen: self.reach(b, seen)
+        return seen
+g = Graph(); g.edge(1, 2); g.edge(2, 3); g.edge(4, 5); print(sorted(g.reach(1)), len(g))
+from collections import OrderedDict, defaultdict
+import json
+a = OrderedDict(x=1, y=2); print(a, isinstance(a, dict), json.dumps(a), dict(a), {**a, "z": 3})
+b = OrderedDict({"q": 1}, w=5); print(b)
+def f(**kw): return kw
+print(f(**a), a == {"x": 1, "y": 2}, len(a), [k for k in a], sorted(a))
+def g(d: dict): return sum(d.values())
+print(g(a))

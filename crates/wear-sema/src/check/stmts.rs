@@ -1181,8 +1181,42 @@ impl<'a> Checker<'a> {
         let out = self.assignments(targets, value, span);
         if let [t] = targets {
             self.note_rebind(t, before, joined);
+            if self.mistakes() > before {
+                self.note_float_list(t, value);
+            }
         }
         out
+    }
+
+    /// `xs = [x / 2 for x in xs]` in a loop, where the caller has given a list of ints: the variable needs one of floats.
+    fn note_float_list(&mut self, t: &'a Expr, value: &'a Expr) {
+        if self.strict || self.cxr().env.is_std || !matches!(t.kind, ExprKind::Name(_) | ExprKind::Index { .. }) {
+            return;
+        }
+        let at = self.moment();
+        let d = self.dest(t);
+        let own = self.dest_type(&d);
+        let new = self.value(value, None).ty;
+        let new = self.concrete(new);
+        let floats = own.is_some_and(|own| self.floats_for_ints(own, new));
+        self.go_back(&at);
+        match &t.kind {
+            _ if !floats => {}
+            ExprKind::Name(n) => self.float_lists.push((self.cxr().env.module, n.clone(), t.span)),
+            // `rows[i] = [x / 2 for x in rows[i]]`: the caller has made the list.
+            _ => self.ask_caller(FLOAT, INT),
+        }
+    }
+
+    /// `new` is `old` with floats in the place of ints, inside lists or dicts.
+    fn floats_for_ints(&mut self, old: Ty, new: Ty) -> bool {
+        match (self.t.get(old), self.t.get(new)) {
+            (TyK::List(a), TyK::List(b)) => matches!((self.t.get(a), self.t.get(b)), (TyK::Int(_), TyK::Float(_))) || self.floats_for_ints(a, b),
+            (TyK::Dict(k, a), TyK::Dict(l, b)) => {
+                self.t.zonk(k) == self.t.zonk(l) && (matches!((self.t.get(a), self.t.get(b)), (TyK::Int(_), TyK::Float(_))) || self.floats_for_ints(a, b))
+            }
+            _ => false,
+        }
     }
 
     fn assignments(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {

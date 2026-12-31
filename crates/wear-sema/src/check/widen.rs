@@ -262,7 +262,7 @@ impl<'a> Checker<'a> {
         true
     }
 
-    fn ask_caller(&mut self, from: Ty, to: Ty) {
+    pub(super) fn ask_caller(&mut self, from: Ty, to: Ty) {
         let id = self.cxr().inst;
         let wish = (self.t.zonk(to), self.t.zonk(from));
         let inst = &mut self.insts[id.ix()];

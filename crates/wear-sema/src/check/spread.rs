@@ -504,7 +504,13 @@ impl<'a> Checker<'a> {
             }
             let x = self.value(e, None);
             if named.is_some() {
-                let x = if self.is_json(x.ty) { self.method_call_typed(x, "as_dict", vec![], e.span) } else { x };
+                let x = if self.is_json(x.ty) {
+                    self.method_call_typed(x, "as_dict", vec![], e.span)
+                } else if self.container_in(x.ty).is_some_and(|t| matches!(self.t.get(t), TyK::Dict(..))) {
+                    self.method_call_typed(x, "__held__", vec![], e.span)
+                } else {
+                    x
+                };
                 match self.kind(x.ty) {
                     // `**{}`, or a parameter that gets only such a dict: nobody has told what its keys are.
                     TyK::Dict(k, _) if matches!(self.t.get(k), TyK::Var(_)) && self.t.unify(k, STR) => {}

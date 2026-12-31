@@ -846,6 +846,21 @@ impl<'a> Checker<'a> {
         d.help("convert it with `int(...)`, `float(...)` or `str(...)`", "ubah dengan `int(...)`, `float(...)`, atau `str(...)`")
     }
 
+    /// The type of the dict or list that an object of a class like `OrderedDict` or `class Stack(list)` keeps.
+    pub fn container_in(&mut self, ty: Ty) -> Option<Ty> {
+        if self.cxr().env.is_std {
+            return None;
+        }
+        let (f, owner) = self.find_method(ty, "__held__", Some(0))?;
+        let decl = self.d.func(f);
+        if !self.loaded.mods[decl.module.0 as usize].is_std {
+            return None;
+        }
+        let (te, module) = (decl.def.ret.clone()?, decl.module);
+        let env = self.owner_generics(f, owner);
+        Some(self.lower_type_in(&te, module, &env))
+    }
+
     /// The static method `__from__` of a type, which makes it accept values of other types.
     pub fn from_hook(&mut self, to: Ty) -> Option<(FnId, Ty)> {
         let TyK::Nom(d, _) = self.t.get(to) else { return None };
@@ -1003,6 +1018,10 @@ impl<'a> Checker<'a> {
             }
             (TyK::Nom(..), TyK::Int(_) | TyK::Float(_) | TyK::Str) if self.is_plain_enum(e.ty) => {
                 let e = self.method_call_typed(e, "__plain__", vec![], span);
+                self.try_coerce(e, to)
+            }
+            (TyK::Nom(..), TyK::Dict(..) | TyK::List(_)) if self.container_in(e.ty).is_some_and(|t| self.t.unify(t, sto)) => {
+                let e = self.method_call_typed(e, "__held__", vec![], span);
                 self.try_coerce(e, to)
             }
             (TyK::Int(a), TyK::Int(b)) if Self::int_fits(*a, *b) => Ok(self.cast(e, to)),

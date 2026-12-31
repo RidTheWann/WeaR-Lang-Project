@@ -266,7 +266,17 @@ impl<'a> Checker<'a> {
                 return if endless { TExpr::error(span) } else { self.half_known(op, [&ka, &kb], span) };
             }
         }
-        let (_, method, _) = op_name(op);
+        let (_, method, other) = op_name(op);
+        // `stack + [1]` for `class Stack(list)`: the list inside knows how, unless the class does.
+        if matches!(ka, TyK::Nom(..)) || matches!(kb, TyK::Nom(..)) {
+            let own = [(&ka, a.ty, method), (&kb, b.ty, other)].map(|(k, t, m)| matches!(k, TyK::Nom(..)) && self.find_method(t, m, Some(1)).is_some());
+            let holds = [self.container_in(a.ty).is_some(), self.container_in(b.ty).is_some()];
+            if own == [false; 2] && holds != [false; 2] {
+                let a = if holds[0] { self.method_call_typed(a, "__held__", vec![], span) } else { a };
+                let b = if holds[1] { self.method_call_typed(b, "__held__", vec![], span) } else { b };
+                return self.binary(op, a, b, span);
+            }
+        }
         let mut enums = false;
         for x in [&a, &b] {
             enums |= self.is_plain_enum(x.ty) && self.find_method(x.ty, method, Some(1)).is_none();
@@ -482,6 +492,10 @@ impl<'a> Checker<'a> {
         let env = self.owner_generics(f, owner);
         let want = self.lower_type_in(&te, module, &env);
         // `__from__` of the parameter may call functions that nobody has called before.
+        if matches!(self.t.get(want), TyK::Dict(..) | TyK::List(_)) && self.container_in(arg.ty).is_some() {
+            // `{} | OrderedDict()`: the class of the other side decides.
+            return false;
+        }
         let (start, n) = (self.snapshot(), self.cxr().diags.len());
         let ok = self.try_coerce(arg.clone(), want).is_ok();
         self.rollback(&start);
@@ -826,7 +840,13 @@ impl<'a> Checker<'a> {
     /// The result of a method of a dict.
     fn is_dict_part(&mut self, x: &TExpr) -> bool {
         let (TK::Call(_, args) | TK::CallMethod(_, args) | TK::Builtin(_, args)) = &x.kind else { return false };
-        let is_dict = args.first().is_some_and(|o| matches!(self.kind(o.ty), TyK::Dict(..)));
+        let of = args.first().map(|o| o.ty);
+        // Python writes `odict_keys(` for an `OrderedDict`.
+        let is_dict = of.is_some_and(|t| match self.kind(t) {
+            TyK::Dict(..) => true,
+            TyK::Nom(d, _) => &*self.d.ty(d).name != "OrderedDict" && self.container_in(t).is_some_and(|t| matches!(self.t.get(t), TyK::Dict(..))),
+            _ => false,
+        });
         is_dict && matches!(self.kind(x.ty), TyK::List(_))
     }
 
@@ -986,7 +1006,7 @@ impl<'a> Checker<'a> {
             }
         }
         // `{"x": 1} == OrderedDict(x=1)`: the object on the right side knows how.
-        if let (true, TyK::Dict(..), TyK::Nom(..)) = (equality, &ka, &kb) {
+        if let (true, TyK::Dict(..) | TyK::List(_), TyK::Nom(..)) = (equality, &ka, &kb) {
             let any = |c: &Self, f| c.d.func(f).params()[0].ty.is_none();
             if self.find_method(b.ty, "__eq__", Some(1)).is_some_and(|(f, _)| any(self, f)) {
                 let mut out = vec![];

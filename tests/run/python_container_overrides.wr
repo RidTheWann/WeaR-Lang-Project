@@ -1,0 +1,59 @@
+# operators, methods that the class has itself, and self.__dict__ = self
+from collections import OrderedDict
+import json
+class Vector(list):
+    def __add__(self, o): return Vector([a + b for a, b in zip(self, o)])
+    def __sub__(self, o): return Vector(a - b for a, b in zip(self, o))
+    def __mul__(self, k): return Vector([a * k for a in self])
+    __rmul__ = __mul__
+    def dot(self, o): return sum(a * b for a, b in zip(self, o))
+    def copy(self): return Vector(self)
+v, w = Vector([1, 2, 3]), Vector((4, 5, 6))
+print(v + w, w - v, v * 2, 3 * v, v.dot(w), v.copy(), type(v).__name__, v == [1, 2, 3], v != w, v < w)
+class Config(dict):
+    defaults = {"debug": False, "level": 1}
+    def __init__(self, path=None, **kw):
+        super().__init__(self.defaults)
+        self.path = path
+        self.update(kw)
+    def get(self, key, default=None):
+        return super().get(key, default)
+    def copy(self): return Config(self.path, **self)
+c = Config("x.ini", level=3); d = c.copy(); d["level"] = 9
+print(c, d, c.get("nope"), c.get("nope", 7), c.path, c.keys(), "debug" in c)
+class LRU(OrderedDict):
+    def __init__(self, size=2): super().__init__(); self.size = size
+    def __getitem__(self, k): v = super().__getitem__(k); self.move_to_end(k); return v
+    def __setitem__(self, k, v):
+        super().__setitem__(k, v)
+        if len(self) > self.size: del self[next(iter(self))]
+l = LRU(); l["a"] = 1; l["b"] = 2; l["a"]; l["c"] = 3; print(list(l))
+class Inventory(dict):
+    def add(self, item, n=1): self[item] = self.get(item, 0) + n; return self
+    def total(self): return sum(self.values())
+    def __str__(self): return ", ".join(f"{k} x{v}" for k, v in sorted(self.items()))
+inv = Inventory(apple=2); inv.add("pear").add("apple", 3); print(inv, inv.total(), len(inv), repr(inv)); del inv["pear"]; print(inv)
+for k in inv: print(k, inv[k])
+class Person(dict):
+    def __init__(self, name, age): super().__init__(name=name, age=age)
+    def greet(self): return f"hi {self['name']} ({self['age']})"
+p = Person("Ann", 5); print(p.greet(), p, json.dumps(p), json.dumps([p]))
+class Obj(dict):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.__dict__ = self
+o = Obj(a=1, b="x"); o.c = 3; print(o.a, o["b"], o["c"], o)
+class Hist(list):
+    def __init__(self, limit): super().__init__(); self.limit = limit
+    def append(self, x):
+        super().append(x)
+        while len(self) > self.limit: self.pop(0)
+h = Hist(3)
+for i in range(6): h.append(i * i)
+print(h, h[-1], h[:2], h.index(16), 9 in h, h.limit)
+def first(xs: list): return xs[0]
+print(first(h), "-".join(map(str, h)), [*h, 1], sorted(h, key=lambda x: -x), tuple(h), set(h) == {9, 16, 25})
+class Grid(list):
+    def __init__(self, w, h, fill=0): super().__init__([fill] * w for _ in range(h)); self.w, self.h = w, h
+    def __str__(self): return "\n".join("".join(map(str, r)) for r in self)
+g = Grid(3, 2); g[1][2] = 7; print(g, g.w)

@@ -437,6 +437,8 @@ pub struct Lam<'a> {
     pub name: String,
     /// Smallest and largest number of arguments of a named function, until a call decides.
     pub arity: Option<(usize, usize)>,
+    /// `list` or `int` with one argument, until a call has none: `factory = list` and then `factory()`.
+    pub or_none: bool,
     /// The function or method that it calls, for comparing function values.
     pub origin: Option<String>,
     /// `__qualname__`
@@ -617,6 +619,8 @@ pub struct Checker<'a> {
     pub apart: Vec<(DeclId, DeclId)>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     pub rebinds: Vec<crate::rebind::Site>,
+    /// `xs = [x / 2 for x in xs]` where `xs` holds ints.
+    pub float_lists: Vec<crate::rebind::Site>,
     /// How often the type of a variable became the common base class of two values.
     joined: u32,
     /// Modules where values of several types meet, see `modules::mix`.
@@ -780,6 +784,7 @@ impl<'a> Checker<'a> {
             mixed_loop: false,
             apart: vec![],
             rebinds: vec![],
+            float_lists: vec![],
             joined: 0,
             wants_mix: Default::default(),
             kinds: HashMap::new(),
