@@ -47,23 +47,36 @@ impl<'a> Checker<'a> {
         self.runs_unset(at, span).then(|| self.tested(Root::Glob(g), span))
     }
 
+    /// `del x` may have run.
+    pub(super) fn forget_value(&mut self, name: &str) {
+        match self.resolve(name) {
+            Res::Var(v) => self.flow().unset_var(v),
+            Res::Entry(Entry { var: Some(g), .. }) => self.flow().unset_glob(g),
+            _ => {}
+        }
+    }
+
     /// `del x`: from here on `x` has no value.
     pub(super) fn del_var(&mut self, name: &str, span: Span) -> Option<TBlock> {
+        let mut out = vec![];
         let place = match self.resolve(name) {
             Res::Var(v) if self.is_own(v) => {
-                self.read_var(v, span, true);
+                let old = self.read_var(v, span, true);
+                tested_first(old, &mut out);
                 self.flow().unset_var(v);
                 TExpr::new(TK::Var(v), self.var_ty(v), span)
             }
             Res::Entry(Entry { var: Some(g), .. }) if self.at_top_level(g) && self.globals[g.ix()].literal.is_none() => {
-                self.read_global(g, span, true);
+                let old = self.read_global(g, span, true);
+                tested_first(old, &mut out);
                 self.flow().unset_glob(g);
                 TExpr::new(TK::Global(g), self.globals[g.ix()].ty, span)
             }
             _ => return None,
         };
         let zero = TExpr::new(TK::Zero, place.ty, span);
-        Some(vec![st(TS::Assign(place, zero), span)])
+        out.push(st(TS::Assign(place, zero), span));
+        Some(out)
     }
 
     fn runs_unset(&self, at: Span, span: Span) -> bool {

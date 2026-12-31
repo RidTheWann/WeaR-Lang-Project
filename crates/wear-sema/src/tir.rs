@@ -346,3 +346,13 @@ pub fn behind_test(e: &TExpr) -> Option<&TExpr> {
     let test = matches!(set.kind, TK::Var(_)) && matches!(then[..], [TStmt { kind: TS::Raise(_), .. }]);
     (test && matches!(x.kind, TK::Var(_) | TK::Global(_))).then_some(x)
 }
+
+/// The variable itself; the test whether it has a value goes to `out`.
+pub fn tested_first(e: TExpr, out: &mut TBlock) -> TExpr {
+    if behind_test(&e).is_none() {
+        return e;
+    }
+    let TK::Block(ss, x) = e.kind else { unreachable!() };
+    out.extend(ss);
+    *x
+}

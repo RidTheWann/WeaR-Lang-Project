@@ -372,6 +372,8 @@ pub struct Writes {
     pub none_tests: HashSet<Name>,
     /// Names that are conditions by themselves.
     pub conditions: HashSet<Name>,
+    /// Names whose value `del` takes away.
+    pub dels: HashSet<Name>,
     inside_generator: bool,
 }
 
@@ -421,6 +423,7 @@ fn writes_block(b: &Block, w: &mut Writes, nested: bool) {
             StmtKind::AugAssign { target, .. } => note_write(target, w, nested),
             StmtKind::For { target, .. } => note_write(target, w, nested),
             StmtKind::Func(f) => writes_block(&f.body, w, true),
+            StmtKind::Del(Expr { kind: ExprKind::Name(n), .. }) if !nested => drop(w.dels.insert(n.clone())),
             _ => {}
         }
         stmt_exprs(s).into_iter().for_each(|e| writes_in(e, w, nested));

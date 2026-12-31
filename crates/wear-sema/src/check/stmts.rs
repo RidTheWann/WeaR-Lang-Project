@@ -1497,6 +1497,7 @@ impl<'a> Checker<'a> {
                         self.late_read(read)
                     }
                 };
+                let read = tested_first(read, &mut out);
                 // Only what a test found out before some call allows the calculation, see `hopes.rs`.
                 let hope = if matches!(self.t.get(read.ty), TyK::Optional(_)) { self.hope(&read) } else { None };
                 let read = match hope {
@@ -1569,7 +1570,8 @@ impl<'a> Checker<'a> {
                             && !m.is_comparison()
                             && (local || !crate::uses::mentions(&b, old_var, &HashMap::new())) =>
                     {
-                        return vec![st(TS::OpAssign(place, m, *b), span)];
+                        out.push(st(TS::OpAssign(place, m, *b), span));
+                        return out;
                     }
                     kind => TExpr { kind, ..r },
                 };
@@ -2121,11 +2123,13 @@ impl<'a> Checker<'a> {
             for (_, block) in &handlers {
                 let more = scan::writes(block);
                 w.names.extend(more.names);
+                w.dels.extend(more.dels);
                 w.fields |= more.fields;
             }
             if let Some(b) = orelse {
                 let more = scan::writes(b);
                 w.names.extend(more.names);
+                w.dels.extend(more.dels);
                 w.fields |= more.fields;
             }
             self.cx().flow = middle;
