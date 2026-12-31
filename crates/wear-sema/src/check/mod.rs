@@ -1057,6 +1057,7 @@ impl<'a> Checker<'a> {
         (params, body)
     }
 
+    /// Parameters that need a variable of their own: a float where the call gives an int, see `grows_to_float`, and
     /// `while node: node = node.next` where `node` is a parameter without a type: the function gets
     /// a node, but needs a variable that can be none.
     fn none_later(&mut self, def: &'a ast::FuncDef, params: &[VarId], out: &mut TBlock) {
@@ -1064,6 +1065,13 @@ impl<'a> Checker<'a> {
             let (name, at) = (&p.name.name, p.name.span);
             let Some(v) = params.iter().copied().find(|v| self.cxr().vars[v.ix()].span == at) else { continue };
             let ty = self.var_ty(v);
+            if self.cxr().promos.lits.contains(&at) {
+                let x = self.coerce(TExpr::new(TK::Var(v), ty, at), FLOAT, &Why::Value);
+                let v = self.declare(name, FLOAT, at, VarKind::Block);
+                self.flow().set_var(v);
+                out.push(TStmt { kind: TS::Let(v, Some(x)), span: at });
+                continue;
+            }
             if !self.cxr().writes.names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
                 continue;
             }

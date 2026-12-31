@@ -301,7 +301,8 @@ pub fn convert(c: ClassDef, kind: Kind, more: Vec<Rc<FuncDef>>, diags: &mut Vec<
     };
     let by_name = || -> Block {
         let mut body: Block = names().map(|(n, m)| find(text(&n.name, n.span), m)).collect();
-        body.push(raise("KeyError", vec![shown_value()]));
+        // The key itself: `KeyError` shows it with quotes.
+        body.push(stmt(StmtKind::Raise(Some(call(name("KeyError", at), vec![name("value", at)], at)), None), at));
         body
     };
     let by_value = |missing: bool| -> Block {
