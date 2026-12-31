@@ -18,6 +18,8 @@ def first(x: int) -> str:
 def show(name, greeting="Hello", punct="!"):
     print(f"{greeting}, {name}{punct}", flush=True)
 
+def scaled(n: int, by: float) -> str: return f"{n} {n * by}"
+
 if __name__ == "__main__":
     with ProcessPoolExecutor(2) as ex:
         print(ex.submit(greet, "a").result())
@@ -34,6 +36,9 @@ if __name__ == "__main__":
         print(p.starmap(greet, [("a", "b")]))
         print(p.starmap(greet, [("a", )]))
         print(p.apply(pair, [2, "ab"]), p.apply_async(pair, args=[3, "x"]).get())
+    base = 1.5
+    with ProcessPoolExecutor(1) as ex:
+        print(list(ex.map(scaled, [6] * 2, [base] * 2)))
     with Pool(1, initializer=ready, initargs=[1, "x"]) as p:
         print(p.map(first, [5]))
     with ProcessPoolExecutor(1, initializer=ready, initargs=[1, "y"]) as ex:
