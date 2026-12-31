@@ -74,6 +74,14 @@ enum Guess {
     Settled,
 }
 
+/// Code that was left out because it seemed to get no values.
+pub struct Skipped {
+    pub ty: Ty,
+    at: (u64, Span),
+    /// Where the unknown type comes from.
+    sites: Vec<(Site, Ty)>,
+}
+
 pub enum Next {
     /// The result counts (or the caller decides).
     Done,
@@ -200,8 +208,10 @@ impl<'a> Checker<'a> {
         let inst = self.ctxs[ctx].inst.ix();
         let at = (self.insts[inst].trace, span);
         let idle = match (self.idle.get(&at), self.missing_value(ty)) {
-            (Some(_), Some(_)) => {
-                self.skipped.push((ty, span));
+            _ if self.awake.contains(&at) => false,
+            (Some(_), Some(v)) => {
+                let sites = self.sites.iter().filter(|s| self.t.mentions(s.1, v)).map(|s| (s.0, s.1)).collect();
+                self.skipped.push(Skipped { ty, at, sites });
                 true
             }
             (Some(guess), None) => *guess && self.may_be_guess(ty),
@@ -213,6 +223,30 @@ impl<'a> Checker<'a> {
         };
         self.insts[inst].idle |= idle;
         idle
+    }
+
+    /// Skipped code whose values have got a type after all, from code that was checked later: everything
+    /// starts again with these types.
+    pub(super) fn wake_skipped(&mut self) {
+        for s in std::mem::take(&mut self.skipped) {
+            if self.missing_value(s.ty).is_some() || self.t.has_error(s.ty) {
+                continue;
+            }
+            if self.pass > widen::MAX_PASSES {
+                self.diags.push(
+                    Diag::error(s.at.1, "the type of this value is known too late", "tipe nilai ini baru diketahui belakangan")
+                        .help("add a type annotation where the value is created", "beri anotasi tipe di tempat nilai ini dibuat"),
+                );
+                continue;
+            }
+            self.awake.insert(s.at);
+            self.start_again = true;
+            for (site, ty) in s.sites {
+                if let Some(k) = self.learned(ty) {
+                    self.widened.insert(site, k);
+                }
+            }
+        }
     }
 
     fn may_be_guess(&self, ty: Ty) -> bool {

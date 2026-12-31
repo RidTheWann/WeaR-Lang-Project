@@ -1872,6 +1872,8 @@ Operators as functions, as in Python: `reduce(mul, xs)`, `map(neg, xs)`. `itemge
 
 ```
 def add(a, b)
+    Operators as functions, as in Python: `reduce(mul, xs)`, `map(neg, xs)`. `itemgetter(1)`,
+    `attrgetter("name")` and `methodcaller("strip")` are part of the language: they become lambdas.
 def sub(a, b)
 def mul(a, b)
 def truediv(a, b)
@@ -2490,7 +2492,6 @@ def getrecursionlimit() -> int
 struct TextIO
     What a function takes that writes to any object with a method `write`.
 stdin
-stdout
 stderr
 ```
 
