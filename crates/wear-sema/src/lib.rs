@@ -23,6 +23,7 @@ mod modules;
 mod nested;
 mod outlive;
 mod raising;
+mod rebind;
 mod reflect;
 mod regex;
 mod scan;
@@ -89,35 +90,43 @@ pub fn compile(
             decls::collect(&loaded, (!options.strict).then_some(&[]), &mut diags);
         }
         // Half-parsed code would only cause misleading follow-up errors.
+        diags.iter_mut().for_each(rebind::plain_names);
         return Err(diags);
     }
+    diags.iter_mut().for_each(rebind::plain_names);
     let mut unions = unite::Unions::new(&mut loaded);
     let mut worst: Option<Vec<Diag>> = None;
+    let mut split = false;
     let result = loop {
-        let mut apart = vec![];
-        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut apart)) {
+        let (mut apart, mut rebinds) = (vec![], vec![]);
+        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut apart, &mut rebinds)) {
             Ok(r) => break Ok(r),
             Err(more) => more,
         };
         // A common base class that solves nothing would only make the messages harder to read.
         let count = |ds: &[Diag]| ds.iter().filter(|d| d.is_error()).count();
-        if worst.as_ref().is_none_or(|w| count(&more) < count(w)) {
+        if worst.as_ref().is_none_or(|w| count(&more) < count(w) + split as usize) {
             worst = Some(more);
         }
-        if !unions.learn(&mut loaded, &apart) {
+        split = !options.strict && unions.split(&mut loaded, &rebinds);
+        if !split && !unions.learn(&mut loaded, &apart) {
             break Err(worst.unwrap_or_default());
         }
+    };
+    let shown = |mut ds: Vec<Diag>| {
+        ds.iter_mut().for_each(rebind::plain_names);
+        ds
     };
     match result {
         Ok((mut program, warnings)) => {
             inline::inline(&mut program, &|f| sites::is_std(map, f));
             finish::prune(&mut program);
             sites::sites(&mut program, map);
-            diags.extend(warnings);
+            diags.extend(shown(warnings));
             Ok(Output { program, warnings: diags })
         }
         Err(more) => {
-            diags.extend(more);
+            diags.extend(shown(more));
             Err(diags)
         }
     }
@@ -161,7 +170,7 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
     f(700 << 10)
 }
 
-fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mut Vec<unite::Pair>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mut Vec<unite::Pair>, rebinds: &mut Vec<rebind::Site>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut floats = std::collections::HashSet::new();
     let mut dynamic = std::collections::HashSet::new();
     let mut last: Option<check::Checker> = None;
@@ -190,6 +199,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mu
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
+            rebinds.append(&mut c.rebinds);
             apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
             return Err(diags);
         }

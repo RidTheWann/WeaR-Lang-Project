@@ -25,7 +25,7 @@ for k, v in j["nested"].as_dict().items(): print(k, v)
 print([x.kind() for x in json.parse("[null, false, 1, 1.0, \"\", [], {}, -0, 123456789012345678901234567890]").as_list()])
 for bad in ["", "{", "[1,]", "{\"a\" 1}", "[1 2]", "tru", "01", "\"abc", "[1]x", "{\"a\":\n  .5}", "\"\\q\"", "nul", "-", "1e", "\"\\u12g4\""]:
     try: print("parsed?", json.parse(bad))
-    except ParseError as e: print(e)
+    except ValueError as e: print(e)
 for path in ["version", "nope"]:
     try: print(j[path].as_str())
     except ValueError as e: print(e)
@@ -34,4 +34,4 @@ try: print(j["tags"][9])
 except ValueError as e: print(e)
 deep = "[" * 100000
 try: json.parse(deep)
-except ParseError as e: print(e)
+except ValueError as e: print(e)

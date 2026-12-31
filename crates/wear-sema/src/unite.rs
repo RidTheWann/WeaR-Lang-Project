@@ -5,6 +5,7 @@
 //! that did not go together, and the program is checked once more with the new base class.
 
 use crate::modules::{Loaded, ModId};
+use crate::rebind::{self, Site};
 use crate::scan::Name;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -18,12 +19,14 @@ pub struct Unions {
     /// The modules as they were written.
     plain: Vec<Option<Block>>,
     groups: Vec<Vec<BTreeSet<Name>>>,
+    /// Number of variables made by `split`.
+    variables: usize,
 }
 
 impl Unions {
     pub fn new(l: &mut Loaded) -> Unions {
         let plain = l.mods.iter().map(|m| (!m.is_std).then(|| m.ast.body.clone())).collect();
-        let mut u = Unions { plain, groups: vec![vec![]; l.mods.len()] };
+        let mut u = Unions { plain, groups: vec![vec![]; l.mods.len()], variables: 0 };
         for m in 0..l.mods.len() {
             let Some(body) = u.plain[m].as_ref().filter(|_| l.mods[m].unions) else { continue };
             let (classes, short) = (classes(body), shorts(body));
@@ -49,6 +52,22 @@ impl Unions {
         for (m, a, n, b) in pairs {
             let m = m.0 as usize;
             if m == n.0 as usize && self.plain[m].is_some() && self.add(m, a, b) {
+                new.insert(m);
+            }
+        }
+        for m in &new {
+            self.rebuild(l, *m);
+        }
+        l.implied = Default::default();
+        !new.is_empty()
+    }
+
+    /// Assignments that did not fit: values that never meet get variables of their own. False: there are none.
+    pub fn split(&mut self, l: &mut Loaded, sites: &[Site]) -> bool {
+        let mut new = BTreeSet::new();
+        for (m, name, at) in sites {
+            let m = m.0 as usize;
+            if self.plain[m].as_mut().is_some_and(|b| rebind::split(b, name, *at, &mut self.variables)) {
                 new.insert(m);
             }
         }

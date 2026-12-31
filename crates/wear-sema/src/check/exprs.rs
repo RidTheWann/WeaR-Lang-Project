@@ -2085,6 +2085,11 @@ impl<'a> Checker<'a> {
                     if let (Some(Bi::HasAttr), [x, ast::Arg { value: Expr { kind: ExprKind::Str(m), .. }, .. }]) = (builtin, &args[..]) {
                         return self.has_attr(&x.value, m, span);
                     }
+                    if let ("callable", Res::None, [x]) = (&**n, self.resolve(n), &args[..]) {
+                        let k = self.callable(&x.value);
+                        let here = self.cxr().flow.clone();
+                        return Cond { expr: boolean(k, span), yes: here.clone(), no: here, known: Some(k) };
+                    }
                     if self.cxr().env.is_std {
                         if let Some(k) = self.static_call(n, args) {
                             let here = self.cxr().flow.clone();
@@ -2107,12 +2112,25 @@ impl<'a> Checker<'a> {
     /// `hasattr(x, "name")`: known now, unless only some subclasses have it.
     fn has_attr(&mut self, x: &'a Expr, m: &str, span: Span) -> Cond {
         let v = self.expr_wide(x);
+        if v.is_simple() || matches!(v.kind, TK::Error) {
+            return self.has_attr_of(v, x.span, m, span);
+        }
+        // `hasattr(shapes[0], "side")`: its class may have to be tested.
+        let (first, v) = self.temp("v", v);
+        let c = self.has_attr_of(v, x.span, m, span);
+        if c.known.is_some() {
+            return c;
+        }
+        Cond { expr: block(vec![first], c.expr), ..c }
+    }
+
+    fn has_attr_of(&mut self, v: TExpr, at: Span, m: &str, span: Span) -> Cond {
         let ty = self.concrete(v.ty);
         let plain = match self.t.get(ty) {
             TyK::Optional(p) => p,
             _ => ty,
         };
-        if self.t.open_var(ty).is_some() && self.put_off(ty, x.span) {
+        if self.t.open_var(ty).is_some() && self.put_off(ty, at) {
             let here = std::mem::take(self.flow());
             return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
         }

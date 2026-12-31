@@ -51,7 +51,7 @@ class Request:
     # Fields of a submitted HTML form.
     def form(self) -> dict[str, str]: return parse_query(self.body)
 
-    # The body as JSON; raises ParseError.
+    # The body as JSON; raises ValueError.
     def json(self) -> Json: return _parse_json(self.body)
 
 

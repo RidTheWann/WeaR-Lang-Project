@@ -134,8 +134,8 @@ class GeneratorExit(Error):
 class NotImplementedError(RuntimeError):
     pass
 
-class ParseError(ValueError):
-    pass
+# The name of older programs
+type ParseError = ValueError
 
 class UnicodeError(ValueError):
     pass
@@ -351,7 +351,7 @@ def __int_base(text: str, base: int) -> int:
         if ok:
             value = -value
     if not ok:
-        raise ParseError(f"invalid integer for base {base}: {repr(text)}")
+        raise ValueError(f"invalid literal for int() with base {base}: {repr(text)}")
     return value
 
 # Ctrl-C ends the program without it. `except Exception` does not catch it (`exit_classes` in check/stmts.rs).
@@ -399,8 +399,24 @@ def __uncaught(e: Error):
 def len(x) -> int:
     return x.__len__()
 
+# The hash of a number is the number, as in Python. The keys of a dict are mixed once more.
 def hash(x) -> int:
+    if __has_method(x, "__plain_hash"):
+        return x.__plain_hash()
     return x.__hash__()
+
+# `repr(x)` with ASCII letters only
+def ascii(x) -> str:
+    text = repr(x)
+    if text.isascii(): return text
+    parts: list[str] = []
+    for c in text:
+        n = ord(c)
+        if n < 128: parts.append(c)
+        elif n < 256: parts.append("\\x" + hex(n)[2:])
+        elif n < 65536: parts.append("\\u" + hex(n)[2:].zfill(4))
+        else: parts.append("\\U" + hex(n)[2:].zfill(8))
+    return "".join(parts)
 
 # In a program that uses `contextlib.redirect_stdout` or assigns to `sys.stdout`, `print` calls `__put`; the last function here takes the text.
 var __redirected: list[fn(str)] = []
@@ -2445,6 +2461,13 @@ extend int:
     def ceil(self) -> int: return self
     def round(self) -> int: return self
     def __hash__(self) -> int: return __hash_int(self)
+    def __plain_hash(self) -> int:
+        n = self
+        if not __is_js():
+            m = 2305843009213693951
+            if n >= m: n = n % m
+            elif n <= -m: n = -(-(n + m) % m)
+        return -2 if n == -1 else n
     def __format__(self, spec: str) -> str: return __format_int(self, spec)
 
     # `byteorder` is "big" or "little". A number that needs more than `length` bytes raises OverflowError.
@@ -2583,6 +2606,7 @@ extend bool:
     def abs(self) -> int: return 1 if self else 0
     def round(self) -> int: return 1 if self else 0
     def __hash__(self) -> int: return __hash_int(self)
+    def __plain_hash(self) -> int: return 1 if self else 0
     def __format__(self, spec: str) -> str:
         s = __parse_spec(spec)
         if s.kind == "" or s.kind == "s":
@@ -2598,6 +2622,9 @@ extend float:
     def round(self) -> int: return int(__round_even(self))
     def is_integer(self) -> bool: return __floor(self) == self and self - self == 0.0
     def __hash__(self) -> int: return __hash_float(self)
+    def __plain_hash(self) -> int:
+        if __floor(self) == self and __abs(self) < 9007199254740992.0: return int(self).__plain_hash()
+        return __hash_float(self)
     def __format__(self, spec: str) -> str: return __format_float(self, spec, false)
 
 extend f32:

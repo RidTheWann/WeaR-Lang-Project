@@ -186,7 +186,9 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   as in Python, if the loop is certain to have run or the variable had a value before. Otherwise every round has its own:
   `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
 * `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
-* Assigning a value of another type to a variable is an error, unless its inferred type can grow (2.1); suggest `var` to shadow.
+* A name may get a value of another type, as in Python: `n = input()`, then `n = int(n)`. From there on it is another variable with the same name. That needs no place that may see both values:
+  with `n = "a"`, `if test: n = 1`, `print(n)` the assignment is an error, unless the inferred type can grow (2.1), and so it is if a function defined before reads the name. The message suggests `var`
+  or another name. A variable declared with a type (`n: int = 1`) keeps it, a parameter may change it. With `--strict` a variable has one type.
   A parameter without a type is freer, because the call chose its type: an int parameter that gets a float somewhere is a float from the start, like `x = 0` (2.1), and `words = set(words)`
   directly in the body of the function (not in a branch or loop) gives the name a new type.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
@@ -220,7 +222,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `+` on two strings concatenates. If exactly one side is a `str` and the other a number or bool, the other side is converted
   (`"n = " + 5`). `str * int`, `list + list`, `list * int` work as in Python.
 * `==` compares by value for numbers, strings, tuples, structs, enums, lists, dicts, sets and optionals; classes
-  compare by identity unless they define `__eq__`. Comparing unrelated types is an error. `<` works on numbers, strings, bools,
+  compare by identity unless they define `__eq__`. Next to a number a bool is 1 or 0 (`true == 1`). Comparing unrelated types is an error. `<` works on numbers, strings, bools,
   tuples, lists, and types with `__lt__`; `>`, `<=`, `>=` are derived from `__lt__` and `__eq__`.
   A tuple may end with parts that have no order (`sorted(d.items())` with sets as values): the parts before decide, and
   it panics if they are equal.
@@ -330,8 +332,10 @@ end, also when the generator around it is closed (`kind is GeneratorExit`, no er
 value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block; at its end without a `return` the answer is false. The variables
 assigned in the block may then have no value; if every `return` in `__exit__` gives `False` or nothing, they do. Several items are separated by commas and may stand in brackets; `as` also takes `(a, b)` and `self.x`.
 `@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic (section 7) does not run `__exit__`.
-`nonlocal x` is accepted for the sake of Python programs and does nothing:
-closures share the variables of the surrounding function anyway. A local function may call one that is defined after it, provided that no
+
+A function inside another one sees the variables of the outer one. `x = 1` in it makes a variable of its own, as in Python, unless there is a `nonlocal x`. If nothing
+reads that new variable, a warning says so. Where the function reads the outer variable first (`count += 1`, `best = max(best, n)`), Python stops with an error; here
+it means the outer variable, also without `nonlocal`. A lambda with a block (`x => { total = total + x }`) always changes the variables around it. A local function may call one that is defined after it, provided that no
 statement between the two uses a function of that block.
 
 `else` after a `for` or `while` loop runs when the loop was not left by `break`; `else` after `try ... except` runs when nothing was raised, and its errors are not
@@ -521,7 +525,7 @@ The names below need no import; importing them as in Python is fine.
   `sys.exit(status)` ends it. After that no other event, timer or frame runs, also on a page.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
-  NotImplementedError(RuntimeError) ParseError(ValueError) EOFError`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
+  NotImplementedError(RuntimeError) EOFError` (`ParseError` is an older name of `ValueError`). User code raises them; the library raises `ValueError`, `OSError`, and `next(it)` raises `StopIteration`.
 * `input()` raises `EOFError` at the end of the input.
 * These exist so that programs can name them in `except` or raise them themselves; WeaR never raises them: `KeyboardInterrupt` (Ctrl-C ends the program at once, without `finally`),
   `ImportError ModuleNotFoundError(ImportError)` (a missing module is a compile error), `MemoryError`, `RecursionError(RuntimeError)`, `BufferError ReferenceError SystemError FloatingPointError
@@ -782,9 +786,9 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` (`EOFError` at the end of the input),
-`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
+`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ValueError with the text of Python; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
-`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`, `id`,
+`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash` (of ints and whole floats as in Python; the hash of a text is the same in every run), `id`, `ascii`, `callable(x)` (known when the program is compiled),
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
 **str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex
@@ -792,7 +796,7 @@ count startswith endswith removeprefix removesuffix center ljust rjust zfill exp
 istitle isascii isidentifier isprintable`, `str.maketrans`. Only here: `repeat reverse chars bytes contains is_empty to_int -> int? to_float -> float?`. `find`, `index`, `count`,
 `startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from code points to texts, code points or none, as
 `str.maketrans` makes it; its values have one type. Case and character classes follow Unicode 15.1 (`"ß".upper()` is `"SS"`); only `isprintable` and `repr` take code points without a character for printable.
-The fields of `format_map` are names, without `.attribute` and `[index]`. `int("٣")` is a ParseError: numbers in text have ASCII digits.
+The fields of `format_map` are names, without `.attribute` and `[index]`. `int("٣")` is a ValueError: numbers in text have ASCII digits.
 
 **bytes**: `b"..."`, `bytes(n)`, `bytes([1, 2])`, `bytes(text, "utf-8")`, `text.encode(encoding="utf-8", errors="strict")`, `data.decode(encoding, errors)`, `str(data, encoding)`,
 `bytes.fromhex(text)`, `data.hex(sep, bytes_per_sep)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that

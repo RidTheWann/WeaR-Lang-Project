@@ -275,9 +275,33 @@ impl<'a> Checker<'a> {
         let mut found = false;
         for b in bases {
             let b = self.expr_type(b)?;
-            found |= self.t.shallow(sub) == self.t.shallow(b) || self.is_subtype(sub, b);
+            // `bool` is a kind of `int` in Python.
+            let truth = self.t.get(sub) == TyK::Bool && b == INT;
+            found |= truth || self.t.shallow(sub) == self.t.shallow(b) || self.is_subtype(sub, b);
         }
         Some(boolean(found, span))
+    }
+
+    /// `callable(x)`: the type tells.
+    pub(super) fn callable(&mut self, x: &'a Expr) -> bool {
+        if self.names_type(x) || matches!(&x.kind, ExprKind::Name(n) if matches!(self.resolve(n), Res::Fn(_))) {
+            return true;
+        }
+        if self.static_entry(x).is_some_and(|en| en.var.is_none() && !en.funcs.is_empty()) {
+            return true;
+        }
+        if let ExprKind::Attr { obj, name, optional: false } = &x.kind {
+            if self.static_entry(obj).is_none() {
+                let o = self.expr_wide(obj);
+                let ty = self.concrete(o.ty);
+                if self.field(ty, &name.name).is_none() {
+                    return self.find_method(ty, &name.name, None).is_some_and(|f| !self.d.func(f.0).marks.getter);
+                }
+            }
+        }
+        let v = self.expr(x, None);
+        let ty = self.concrete(v.ty);
+        matches!(self.t.get(ty), TyK::Func(..)) || self.find_method(ty, "__call__", None).is_some()
     }
 
     /// `Dog.__doc__`, `f.__doc__`, `Dog.bark.__doc__`: the text at the start of the body, if there is one.

@@ -9,6 +9,7 @@
 
 use super::exprs::{and, block, is_none, str_lit, unwrap};
 use super::*;
+use crate::late_fields::defined_below;
 use crate::scan::Writes;
 
 /// What the program does with a value, for the error that Python raises if it is none.
@@ -260,7 +261,7 @@ impl<'a> Checker<'a> {
         if !open || self.field(of, &name.name).is_some() || self.find_method(of, &name.name, None).is_some() {
             return false;
         }
-        if self.outside.iter().any(|o| o.0 == d && o.1 == name.name) || self.misspelt_init(of).is_some() {
+        if self.outside.iter().any(|o| o.0 == d && o.1 == name.name) || self.misspelt_init(of).is_some() || defined_below(&self.d, d, &name.name) {
             return false;
         }
         self.outside.push((d, name.name.clone(), name.span));

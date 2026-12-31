@@ -322,6 +322,7 @@ Yang berbeda:
 |---|---|
 | Apa saja bisa `None` | Hanya `T?` yang bisa kosong. Tanpa pemeriksaan ada peringatan, dan jika ternyata kosong program menimbulkan `TypeError` atau `AttributeError` seperti Python; dengan `--strict` pemeriksaan wajib. `simpul.kiri!` berarti "pasti ada". |
 | Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
+| Variabel boleh berisi apa saja | `n = int(n)` boleh: sejak baris itu `n` adalah angka. Yang tidak boleh: satu tempat yang bisa melihat dua tipe, misalnya `n = "a"`, lalu `jika ok: n = 1`, lalu `cetak(n)`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
 | `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |

@@ -265,6 +265,10 @@ impl<'a> Checker<'a> {
                     if let Some((ty, v)) = self.variant_by_name(n, want, callee.span) {
                         return self.construct_variant(ty, v, args, span);
                     }
+                    if let ("callable", [CallArg { name: None, value: Av::E(x) }]) = (&**n, &args[..]) {
+                        let k = self.callable(x);
+                        return boolean(k, span);
+                    }
                     if &**n == "issubclass" {
                         if let Some(x) = self.is_subclass_call(&args, span) {
                             return x;
@@ -2372,16 +2376,16 @@ impl<'a> Checker<'a> {
                 self.cast(TExpr { ty, ..x }, to)
             }
             TyK::Str => {
-                // Text that is not a number raises ParseError.
+                // Text that is not a number raises ValueError with the text of Python.
                 let base = if whole { INT } else { FLOAT };
                 let (st, s) = self.temp("s", x);
                 let opt = self.t.optional(base);
                 let op = if whole { Builtin::StrParseInt } else { Builtin::StrParseFloat };
                 let (st2, r) = self.temp("n", builtin(op, vec![s.clone()], opt, span));
                 self.need(Op::Repr, STR, span);
-                let text = if whole { "invalid integer: " } else { "invalid number: " };
+                let text = if whole { "invalid literal for int() with base 10: " } else { "could not convert string to float: " };
                 let msg = TExpr::new(TK::Concat(vec![str_lit(text, span), TExpr::new(TK::Repr(s.boxed()), STR, span)]), STR, span);
-                let error = self.construct_std("ParseError", vec![msg], span);
+                let error = self.construct_std("ValueError", vec![msg], span);
                 let raise = TStmt { kind: TS::Raise(error), span };
                 let test = TStmt { kind: TS::If(is_none(r.clone()), vec![raise], vec![]), span };
                 let v = unwrap(r, base, false);

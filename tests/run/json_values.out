@@ -32,6 +32,6 @@ KeyError: 'zz'
 ValueError: JSON string has no field 'x'
 ValueError: JSON list index out of range: index 7, length 3
 ValueError: JSON int is not a list
-invalid integer: 'Budi'
+invalid literal for int() with base 10: 'Budi'
 JSON list is not a number
 true true false true 2 1.5
