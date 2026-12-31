@@ -1,0 +1,57 @@
+# A program that names EOFError gets it at the end of the input. Nothing here raises the others by itself.
+def numbers():
+    out = []
+    while True:
+        try:
+            line = input()
+        except EOFError as e:
+            print(type(e).__name__, e)
+            return out
+        try:
+            out.append(int(line))
+        except ValueError:
+            print("skipped", line)
+print(numbers())
+
+def main():
+    print("running")
+def run(job):
+    try:
+        job()
+    except (ImportError, RecursionError, MemoryError) as e:
+        print("never", e)
+    except KeyboardInterrupt:
+        print("bye")
+if __name__ == "__main__":
+    run(main)
+
+def stop(how):
+    if how == 1:
+        raise KeyboardInterrupt
+    if how == 2:
+        raise SystemExit(3)
+    raise ModuleNotFoundError("No module named 'x'")
+def careful(how):
+    try:
+        stop(how)
+    except Exception as e:
+        print("exception", repr(e))
+    except KeyboardInterrupt as e:
+        print("interrupted", repr(e))
+for how in range(3):
+    try:
+        careful(how)
+    except BaseException as e:
+        print("base", type(e).__name__, e)
+def both(how):
+    try:
+        try:
+            stop(how)
+        except Exception as e:
+            print("inner", type(e).__name__)
+    except (SystemExit, KeyboardInterrupt) as e:
+        print("outer", type(e).__name__)
+    else:
+        print("fine")
+for how in range(3): both(how)
+print("end")

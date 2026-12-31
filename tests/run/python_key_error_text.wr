@@ -1,0 +1,54 @@
+# The text of a KeyError is the repr of the key; `args` has the key itself.
+stock = {"a": 1}
+sizes = {1: "one"}
+
+def take(name):
+    if name not in stock:
+        raise KeyError(name)
+    return stock[name]
+
+for name in ["a", "pen", "it's"]:
+    try:
+        print(take(name))
+    except KeyError as e:
+        print("missing:", e, repr(e), e.args, e.args[0] == name, f"{e}|{e!r}")
+try:
+    print(stock["pen"])
+except KeyError as e:
+    print("missing:", e, repr(e), e.args, len(e.args[0]))
+try:
+    del stock["pen"]
+except LookupError as e:
+    print("missing:", e)
+try:
+    print(sizes[7])
+except KeyError as e:
+    print("missing:", e, repr(e), str(e) + "!")
+
+class NoUser(KeyError):
+    pass
+class NoItem(KeyError):
+    def __init__(self, number):
+        super().__init__(f"item {number}")
+        self.number = number
+class NoRoom(KeyError):
+    def __str__(self):
+        return "no room left"
+for e in [KeyError("a"), KeyError(5), KeyError(), NoUser("b"), NoItem(3), NoRoom("c")]:
+    try:
+        raise e
+    except LookupError as x:
+        print(x, "|", repr(x))
+print(repr(ValueError()), repr(ValueError("x")), ValueError().args, ValueError("x").args, len(ValueError().args))
+
+from collections import OrderedDict, deque
+try:
+    OrderedDict().popitem()
+except KeyError as e:
+    print(e)
+class Short(Exception):
+    def __init__(self, need):
+        self.need = need
+    def __str__(self):
+        return f"{self.need} more"
+raise Short(5)

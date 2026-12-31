@@ -314,7 +314,7 @@ def _listed(a: _Arg?) -> list[_Arg]:
 
 def _member(values: dict[str, _Arg], name: str) -> _Arg:
     found = values.get(name)
-    if found is none: raise KeyError(repr(name))
+    if found is none: raise KeyError(name)
     return found
 
 class Formatter:

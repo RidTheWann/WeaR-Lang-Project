@@ -109,7 +109,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__wants_eof" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat"),
                 _ => false,
             };
             if is_test {
@@ -1086,7 +1086,10 @@ impl<'a> Checker<'a> {
             let x = match types[p] {
                 Some(t) => {
                     let x = match self.t.get(t) {
-                        TyK::Dict(..) if module == crate::modules::PRELUDE => self.as_dict(x, name == "update"),
+                        TyK::Dict(..) if module == crate::modules::PRELUDE => {
+                            let x = self.as_dict(x, name == "update");
+                            if matches!(&*name, "update" | "__or__") { self.wider_values(x, t) } else { x }
+                        }
                         _ if collects => self.collected(x, t),
                         _ => x,
                     };
@@ -1451,6 +1454,7 @@ impl<'a> Checker<'a> {
             Ok(r) => return r,
             Err(args) => args,
         };
+        let (name, args) = self.none_default(ty, name, args);
         let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
@@ -1509,6 +1513,27 @@ impl<'a> Checker<'a> {
         }
         let f = self.narrowed(place);
         self.call_value(f, name, args, span)
+    }
+
+    /// `d.pop(key, none)` and `d.get(key, none)` give a `V?` and leave the type of the values alone: they
+    /// are the methods without a default.
+    fn none_default<'n>(&mut self, ty: Ty, name: &'n str, mut args: Vec<CallArg<'a>>) -> (&'n str, Vec<CallArg<'a>>) {
+        let given = matches!(&args[..], [_, CallArg { name: None, value: Av::E(Expr { kind: ExprKind::None, .. }) }]);
+        if !given || !matches!(name, "get" | "pop") {
+            return (name, args);
+        }
+        let Some((f, owner)) = self.method_for(ty, name, &args) else { return (name, args) };
+        let (def, module, is_std) = (self.d.func(f).def, self.d.func(f).module, self.d.func(f).is_std);
+        let (true, Some(te)) = (is_std, def.params.last().and_then(|p| p.ty.as_ref())) else { return (name, args) };
+        let env = self.owner_generics(f, owner);
+        let want = self.lower_type_in(te, module, &env);
+        if matches!(self.t.get(want), TyK::Optional(_)) || self.from_hook(want).is_some() {
+            return (name, args);
+        }
+        args.pop();
+        // `pop` of a Counter raises an error without a default.
+        let quiet = name == "pop" && self.find_method(ty, "__pop_quiet", Some(1)).is_some();
+        (if quiet { "__pop_quiet" } else { name }, args)
     }
 
     /// What `with` calls at the start and at the end of its block.
@@ -1764,6 +1789,13 @@ impl<'a> Checker<'a> {
     fn super_call(&mut self, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         let class = self.cxr().env.self_ty.filter(|_| self.cxr().env.owner.is_some());
         let base = class.and_then(|c| self.base_type(c));
+        if &*name.name == "__init_subclass__" {
+            // `object` has one that does nothing.
+            let found = base.and_then(|b| self.method_for(b, &name.name, &args));
+            let Some((f, owner)) = found else { return nothing(span) };
+            self.cls = self.cxr().env.generics.iter().find(|g| self.d.cls_names.contains(&g.0)).map(|g| g.1).or(class);
+            return self.call_fn(f, Some(owner), None, &[], args, want, span);
+        }
         let me = match self.resolve("self") {
             Res::Var(v) => Some(v),
             _ => None,

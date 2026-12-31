@@ -436,6 +436,9 @@ enum Shape:
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
   else `a = a + b`.
+* `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
+  of the base class is. `__new__`, `__setattr__`, `__delattr__`, `__getattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
+  that names the way to do it.
 * `int(x)` and `float(x)` call `__int__` and `__float__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
@@ -489,12 +492,19 @@ The names below need no import; importing them as in Python is fine.
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
   object, `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. `raise A from b` is accepted; the cause is not kept.
 * `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
-  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program.
+  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program. `KeyboardInterrupt` is caught in the same way.
 * The same holds in functions that the host calls (events, timers, the frames of a game, handlers of `extern js`): an uncaught error is printed with its position and ends the program with status 1,
   `sys.exit(status)` ends it. After that no other event, timer or frame runs, also on a page.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
-  NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
+  NotImplementedError(RuntimeError) ParseError(ValueError) EOFError`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
+* `input()` raises `EOFError` at the end of the input in a program that names `EOFError` somewhere (in any of its files, also in a comment); in all others it returns `""`.
+* These exist so that programs can name them in `except` or raise them themselves; WeaR never raises them: `KeyboardInterrupt` (Ctrl-C ends the program at once, without `finally`),
+  `ImportError ModuleNotFoundError(ImportError)` (a missing module is a compile error), `MemoryError`, `RecursionError(RuntimeError)`, `BufferError ReferenceError SystemError FloatingPointError
+  StopAsyncIteration UnboundLocalError IndentationError`, the subclasses `BlockingIOError ChildProcessError InterruptedError ProcessLookupError` of `OSError` and `ConnectionAbortedError
+  ConnectionRefusedError ConnectionResetError` of `ConnectionError`, and `Warning UserWarning DeprecationWarning RuntimeWarning FutureWarning`.
+* `e.args` is `(message,)`, or `()` without a message; other arguments are not kept. The message of a `KeyError` is the key: `str(e)` and `print(e)` show its `repr`, `'pen'`, as in Python.
+  Only for keys that are no text is `e.args[0]` the text of the key and not the key.
 * The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
   (0 and `""` where Python has `None`; `errno` has the numbers of Linux everywhere, see the module `errno`). A NUL in a path is a `ValueError`. Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
   PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
@@ -546,7 +556,7 @@ implementation for is a compile error at the call.
 | module | contents |
 |---|---|
 | `math` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
-| `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...` |
+| `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...`; a group without a part in the match is `""` in `m[1]` and `re.split`, none in `m.groups()` |
 | `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
@@ -745,7 +755,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 
 ## 9. Built-in functions and methods
 
-`print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input),
+`print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input, or `EOFError`, see section 7),
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`, `id`,

@@ -39,7 +39,7 @@ fn is_with(value: &Expr) -> bool {
     matches!(&value.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "__enter"))
 }
 
-/// `except:` and `except BaseException:` catch `SystemExit`, too.
+/// `except:` and `except BaseException:` catch `SystemExit` and `KeyboardInterrupt`, too.
 fn takes_all(h: &Handler) -> bool {
     let is_base = |t: &ast::TypeExpr| matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "BaseException"));
     h.types.is_empty() || h.types.iter().any(is_base)
@@ -355,7 +355,31 @@ impl<'a> Checker<'a> {
                 out.extend(assign);
             }
         }
+        out.extend(self.announce(c, d));
         out
+    }
+
+    /// Python calls `__init_subclass__` of the base for every class that inherits from it.
+    fn announce(&mut self, c: &'a ast::ClassDef, d: DeclId) -> Option<TStmt> {
+        let span = c.name.span;
+        let ty = self.t.mk(TyK::Nom(d, vec![].into()));
+        let base = if c.generics.is_empty() { self.base_type(ty) } else { None };
+        let args: Vec<_> = c.options.iter().map(|a| CallArg { name: a.name.as_ref(), value: Av::E(&a.value) }).collect();
+        let hook = base.and_then(|b| self.method_for(b, "__init_subclass__", &args)).filter(|(f, _)| self.d.func(*f).def.cls.is_some());
+        let Some((f, owner)) = hook else {
+            if let (Some(a), Some(_)) = (c.options.first().and_then(|a| a.name.as_ref()), self.d.ty(d).base_decl) {
+                self.diag(
+                    Diag::error(a.span, format!("no `__init_subclass__` takes the option `{}`", a.name), format!("tidak ada `__init_subclass__` yang menerima opsi `{}`", a.name)).help(
+                        "options after the base class are the arguments of its method `__init_subclass__(cls, ...)`",
+                        "opsi setelah kelas induk adalah argumen metode `__init_subclass__(cls, ...)` milik kelas itu",
+                    ),
+                );
+            }
+            return None;
+        };
+        self.cls = Some(ty);
+        let call = self.call_fn(f, Some(owner), None, &[], args, None, span);
+        Some(st(TS::Expr(call), span))
     }
 
     /// `def add(x, i=i)` in a function: the default is the value that `i` has now.
@@ -1733,10 +1757,10 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `SystemExit`, if something in the program can raise it.
-    fn exit_class(&mut self) -> Option<Ty> {
-        let class = self.d.scopes[0].get("SystemExit").and_then(|e| e.ty).filter(|_| self.loaded.exits)?;
-        Some(self.t.mk(TyK::Nom(class, Rc::from([]))))
+    /// `SystemExit` and `KeyboardInterrupt`, if something in the program can raise them.
+    fn exit_classes(&mut self) -> Vec<Ty> {
+        let known = self.loaded.exits.iter().filter_map(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty));
+        known.collect::<Vec<_>>().into_iter().map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
     }
 
     fn raise_stmt(&mut self, e: Option<&'a Expr>, cause: Option<&'a Expr>, span: Span) -> TBlock {
@@ -1892,9 +1916,9 @@ impl<'a> Checker<'a> {
         let base = self.error_type();
         let mut parts: Vec<(Vec<Ty>, VarId, TBlock)> = vec![];
         let mut covered: Vec<Ty> = vec![];
-        let exit = self.exit_class();
-        // An `except Exception` did not take `exit`; a handler that does can stand before all others.
-        let mut left_out = false;
+        let exits = self.exit_classes();
+        // An `except Exception` did not take these; a handler that does can stand before all others.
+        let mut left_out: Vec<Ty> = vec![];
         for (h, block) in &handlers {
             self.cx().flow = middle.clone();
             let mut types = vec![];
@@ -1937,7 +1961,7 @@ impl<'a> Checker<'a> {
                 for c in &covered {
                     known |= self.is_subtype(*t, *c);
                 }
-                known &= !(left_out && exit.is_some_and(|x| self.is_subtype(x, *t)));
+                known &= !left_out.iter().any(|x| self.is_subtype(*x, *t));
                 if !known {
                     fresh.push(*t);
                 }
@@ -1949,11 +1973,12 @@ impl<'a> Checker<'a> {
                     "`except` ini tidak pernah tercapai: galatnya sudah ditangkap yang sebelumnya",
                 ));
             }
-            let late = exit.filter(|x| left_out && fresh.iter().any(|t| self.is_subtype(*x, *t)));
-            if let (Some(x), None, true) = (exit, late, types.contains(&base) && !takes_all(h)) {
-                left_out |= !covered.iter().any(|c| self.is_subtype(x, *c));
+            let mut is_late = |x: &Ty| fresh.iter().any(|t| self.is_subtype(*x, *t));
+            let (late, rest): (Vec<Ty>, Vec<Ty>) = left_out.iter().partition(|x| is_late(x));
+            left_out = rest;
+            if late.is_empty() && types.contains(&base) && !takes_all(h) {
+                left_out = exits.iter().copied().filter(|x| !covered.iter().any(|c| self.is_subtype(*x, *c))).collect();
             }
-            left_out &= late.is_none();
             covered.extend(&fresh);
             let ty = match &types[..] {
                 [] => ERROR,
@@ -1980,9 +2005,9 @@ impl<'a> Checker<'a> {
             let end = std::mem::take(self.flow());
             after = after.join(end);
             if !fresh.is_empty() {
-                match late {
-                    Some(x) => parts.insert(0, (vec![x], v, b)),
-                    None => parts.push((types, v, b)),
+                match late[..] {
+                    [] => parts.push((types, v, b)),
+                    _ => parts.insert(0, (late, v, b)),
                 }
             }
         }
@@ -1993,7 +2018,7 @@ impl<'a> Checker<'a> {
         } else {
             parts.into_iter().map(|(t, v, body)| TCatch { class: t[0], var: Some(v), body }).collect()
         };
-        if let (Some(x), true) = (exit, left_out) {
+        for x in left_out {
             let v = self.new_var("e", x, span, VarKind::Temp);
             let again = st(TS::Raise(TExpr::new(TK::Var(v), x, span)), span);
             catches.insert(0, TCatch { class: x, var: Some(v), body: vec![again] });

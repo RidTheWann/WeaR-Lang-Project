@@ -66,7 +66,7 @@ extend list[T]:
   positional arguments fold over the two-argument version.
 * **Static type tests** (also available to user code in generic functions): `x is int`, `x is str`, `x is list`, `x is dict`, `x is float`, ... on a value whose static type is
   not a class is decided at compile time; the branch that is not taken is not type-checked. `x is list` matches every `list[...]`. Likewise
-  `__has_method(x, "name")` and `__is_object(x)` (a class or struct) are compile-time bools.
+  `__has_method(x, "name")` and `__is_object(x)` (a class or struct) are compile-time bools, and so is `__wants_eof()` (a file of the program names `EOFError`).
 * Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`,
   `a.union(...)` with other things than one set is `__union_all(a, [...])` (also `__intersection_all`, `__difference_all`, `__update_all`), `type(x).__name__` of a generic class is `__short_name(...)`.
 * `struct __Tuple[T]` is `tuple[T, ...]`, `struct frozenset[T]` holds a set. Both have `__from__`, so that fixed tuples and sets fit where they are expected.

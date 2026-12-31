@@ -95,6 +95,9 @@ pub struct Parsed {
     pub unions: bool,
 }
 
+/// Errors that `except Exception` does not catch.
+pub const EXITS: [&str; 2] = ["SystemExit", "KeyboardInterrupt"];
+
 pub struct Loaded {
     /// Every module after the modules it imports; the prelude comes first.
     pub mods: Vec<Parsed>,
@@ -110,8 +113,10 @@ pub struct Loaded {
     pub main: ModId,
     /// Every file could be parsed.
     pub syntax_ok: bool,
-    /// Some module can raise `SystemExit`, which `except Exception` does not catch.
-    pub exits: bool,
+    /// Those of [`EXITS`] that some module names.
+    pub exits: Vec<&'static str>,
+    /// The program names `EOFError`, so `input()` raises it.
+    pub wants_eof: bool,
     /// Methods of base classes that only their subclasses define.
     pub implied: std::cell::OnceCell<Vec<(crate::ty::DeclId, wear_syntax::ast::FuncDef)>>,
 }
@@ -141,7 +146,8 @@ pub fn load(
             main: ModId(0),
             syntax_ok: true,
             redirects: false,
-            exits: false,
+            exits: vec![],
+            wants_eof: false,
             implied: Default::default(),
         },
     };
@@ -198,7 +204,11 @@ impl ModuleLoader<'_> {
             crate::regex::module(&mut ast.body);
         }
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
-        self.out.exits |= path != "<std>/prelude.wr" && self.map.file(file).text.contains("SystemExit");
+        let text = &self.map.file(file).text;
+        let here = EXITS.into_iter().filter(|e| path != "<std>/prelude.wr" && text.contains(e));
+        let more: Vec<_> = here.filter(|e| !self.out.exits.contains(e)).collect();
+        self.out.exits.extend(more);
+        self.out.wants_eof |= !is_std && text.contains("EOFError");
         self.diags.extend(diags);
         for s in &ast.body {
             if let StmtKind::Import(import) = &s.kind {

@@ -1,0 +1,43 @@
+# `none` as the default of `pop` and `get` does not change the type of the values.
+from collections import Counter, OrderedDict, defaultdict, ChainMap
+import json, os
+stock = {"apple": 3}
+stock.pop("pear", None)
+print(stock.get("pear", None), stock.pop("apple", None), sum(stock.values()))
+typed: dict[str, int] = {"a": 1}
+typed.pop("b", None)
+print(typed.get("a", None))
+c = Counter("hello")
+c.pop("z", None); print(c.pop("h", None), c.get("q", None), c["l"])
+dd = defaultdict(int)
+dd["a"] += 1
+dd.pop("b", None)
+dd["a"] += 1
+print(dict(dd), dd.get("zz", None))
+o = OrderedDict(a=1)
+print(o.pop("x", None), o.pop("a", None), o)
+ch = ChainMap({"a": 1}, {"b": 2})
+print(ch.pop("b", None), ch.get("b", None), ch.pop("a", None))
+def clean(d, k):
+    old = d.pop(k, None)
+    if old is None:
+        return "nothing"
+    return f"had {old}"
+print(clean({"x": 1.5}, "x"), clean({"x": 1.5}, "y"), clean({1: [1]}, 1))
+opt: dict[str, int | None] = {"a": None}
+print(opt.pop("a", None), opt.get("b", None))
+j = json.loads('{"a": 1}')
+print(j.get("b", None), j.pop("c", None), j.pop("a", None))
+print(os.environ.get("NO_SUCH_THING", None))
+seen = {}
+print(seen.get("a", None))
+seen["a"] = 1
+seen["a"] += 2
+print(seen)
+class Box:
+    def __init__(self): self.d = {}
+    def get(self, k, default): return self.d.get(k, default)
+    def pop(self, k, default=None): return self.d.pop(k, default)
+b = Box()
+b.d["a"] = 5
+print(b.get("a", 7))

@@ -8,7 +8,7 @@ body 2
 cleanup 2
 cleanup 3
 inner finally
-caught a
+caught 'a'
 outer finally
 got second
 log disk

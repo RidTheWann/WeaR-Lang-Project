@@ -1,0 +1,5 @@
+name ',n\n' ['ann,1\n', 'bob,2\n']
+x,y
+ '1,2\n' []
+true [['name', 'n'], ['ann', '1'], ['bob', '2']]
+'hidden 19\n'
