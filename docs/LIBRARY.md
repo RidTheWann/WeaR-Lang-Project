@@ -2611,9 +2611,20 @@ def getenv(name: str, default)
 def putenv(name: str, value: str)
 def unsetenv(name: str)
 environ
-def read(path) -> str
-def write(path, text: str)
+def read(path, size: int = -1)
+    With a number from `open` or `tempfile.mkstemp`: `read(fd, 100)` gives bytes, `write(fd, data)` how many were written.
+def write(path, data)
 def append(path, text: str)
+O_RDONLY = 0
+O_WRONLY = 1
+O_RDWR = 2
+O_CREAT = 0o100
+O_EXCL = 0o200
+O_TRUNC = 0o1000
+O_APPEND = 0o2000
+def open(path, flags: int, mode: int = 0o777) -> int
+def close(fd: int)
+def fdopen(fd: int, mode: str = "r", buffering: int = -1, encoding: str? = none, errors: str? = none, newline: str? = none) -> File
 def getcwd() -> str
 def chdir(path)
 def remove(path)
@@ -3275,6 +3286,8 @@ def gettempdir() -> str
 def gettempprefix() -> str
 def mkdtemp(suffix: str = "", prefix: str = "tmp", dir = "") -> str
     A new empty folder that only its owner can use. Nobody removes it.
+def mkstemp(suffix: str = "", prefix: str = "tmp", dir = "", text: bool = false) -> (int, str)
+    A new empty file that only its owner can use, and its number, see `os.fdopen` and `os.close`. Nobody removes it.
 class TemporaryDirectory
     `with TemporaryDirectory() as path:` removes the folder and everything in it at the end.
     def cleanup(self)

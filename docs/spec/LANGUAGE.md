@@ -769,7 +769,7 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
   and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`. `realpath(path, strict=True)` and `Path.resolve(strict=True)` raise for a part that does not exist.
 * **`shutil`**: `copy copy2 copyfile copyfileobj copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
 * **`glob`** and **`fnmatch`**: `glob(pattern, root_dir, recursive, include_hidden)`, `iglob`, `escape`; `fnmatch fnmatchcase filter translate`.
-* **`tempfile`**: `TemporaryDirectory` and `NamedTemporaryFile` for `with`, `mkdtemp gettempdir`. `NamedTemporaryFile()` is a file of text unless its mode has a `b`; Python's default is `"w+b"`.
+* **`tempfile`**: `TemporaryDirectory` and `NamedTemporaryFile` for `with`, `mkdtemp mkstemp gettempdir`; `os` has `open fdopen read write close` for the number that `mkstemp` gives. `NamedTemporaryFile()` is a file of text unless its mode has a `b`; Python's default is `"w+b"`.
 
 ### 8.5 The process and other programs
 
