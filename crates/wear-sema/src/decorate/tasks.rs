@@ -6,6 +6,8 @@
 //! ex.submit(shop.price, 1, tax=n)             =>   ex.submit(lambda o, x, v: o.price(x, tax=v), shop, 1, n)
 //! Process(target=f, args=t, kwargs={"b": 2})  =>   Process(target=lambda y, v: f(*y, b=v), args=(t, 2))
 //! ```
+//!
+//! Arguments in a list, `args=[1, "a"]`, become a tuple, for they may have different types.
 
 use super::*;
 
@@ -25,6 +27,21 @@ impl Pass<'_> {
             return;
         }
         let by_name = |args: &[Arg], n: &str| args.iter().position(|a| a.name.as_ref().is_some_and(|m| &*m.name == n));
+        // Where the arguments for a function are: by name, or else at this place.
+        let given = match (&*called, of_module) {
+            ("Process", true) => Some(("args", 3)),
+            ("apply" | "apply_async", false) => Some(("args", 1)),
+            ("Pool" | "ThreadPool", true) => Some(("initargs", 2)),
+            ("ProcessPoolExecutor" | "ThreadPoolExecutor", true) => Some(("initargs", 3)),
+            _ => None,
+        };
+        if let Some(i) = given.and_then(|(n, i)| by_name(args, n).or_else(|| by_place(args, i))) {
+            let x = &mut args[i].value;
+            match &mut x.kind {
+                ExprKind::List(xs) if !xs.iter().any(is_star) => x.kind = ExprKind::Tuple(std::mem::take(xs)),
+                _ => {}
+            }
+        }
         match (&*called, of_module) {
             ("submit", false) if args.iter().any(|a| a.name.is_some()) && args[0].name.is_none() && !is_star(&args[0].value) => {
                 let (named, places): (Vec<Arg>, Vec<Arg>) = std::mem::take(args).into_iter().partition(|a| a.name.is_some());
@@ -38,10 +55,9 @@ impl Pass<'_> {
                 self.names_in_dict(args, target, by_name(args, "args"), names);
             }
             ("apply" | "apply_async", false) if args.first().is_some_and(|a| a.name.is_none()) => {
-                let place = |i: usize| (args.len() > i && args[..=i].iter().all(|a| a.name.is_none())).then_some(i);
-                let dict = place(2).filter(|i| matches!(args[*i].value.kind, ExprKind::Dict(_)));
+                let dict = by_place(args, 2).filter(|i| matches!(args[*i].value.kind, ExprKind::Dict(_)));
                 let Some(names) = by_name(args, "kwds").or(dict) else { return };
-                self.names_in_dict(args, 0, by_name(args, "args").or_else(|| place(1)), names);
+                self.names_in_dict(args, 0, by_name(args, "args").or_else(|| by_place(args, 1)), names);
             }
             _ => {}
         }
@@ -132,6 +148,10 @@ impl Pass<'_> {
         let body = Expr { kind: ExprKind::Call { callee: Box::new(callee), args }, span };
         (Expr { kind: ExprKind::Lambda { params, body: LambdaBody::Expr(Box::new(body)) }, span }, values)
     }
+}
+
+fn by_place(args: &[Arg], i: usize) -> Option<usize> {
+    (args.len() > i && args[..=i].iter().all(|a| a.name.is_none())).then_some(i)
 }
 
 fn is_star(e: &Expr) -> bool {

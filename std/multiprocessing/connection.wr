@@ -1,0 +1,3 @@
+# The type of the ends of a `multiprocessing.Pipe`, for annotations.
+
+from multiprocessing import Connection

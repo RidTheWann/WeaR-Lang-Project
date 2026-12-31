@@ -1170,11 +1170,15 @@ pub fn instead(module: &str, name: &str) -> Option<(&'static str, &'static str)>
         ),
         (
             "multiprocessing",
-            "Value" | "Array" | "RawValue" | "RawArray" | "Manager" | "shared_memory" | "JoinableQueue" | "Semaphore" | "BoundedSemaphore"
-            | "Event" | "Condition" | "Barrier",
+            "Value" | "Array" | "RawValue" | "RawArray" | "Manager" | "managers" | "shared_memory" | "sharedctypes" | "JoinableQueue"
+            | "Semaphore" | "BoundedSemaphore" | "Event" | "Condition" | "Barrier",
         ) => (
             "processes share nothing: return the result from `Pool.map`, or send it through a `Queue` or a `Pipe`",
             "proses tidak berbagi apa pun: kembalikan hasilnya dari `Pool.map`, atau kirim lewat `Queue` atau `Pipe`",
+        ),
+        ("concurrent.futures", "Executor") => (
+            "write the type that you use: `ProcessPoolExecutor` or `ThreadPoolExecutor`",
+            "tulis tipe yang Anda pakai: `ProcessPoolExecutor` atau `ThreadPoolExecutor`",
         ),
         ("multiprocessing", "get_context") => (
             "there is one kind of process: call `multiprocessing.Pool(...)` or `multiprocessing.Process(...)`",
