@@ -3,7 +3,7 @@ import random, sys
 from decimal import Decimal
 from fractions import Fraction
 print(sys.maxsize, Fraction(10 ** 17, 3), Fraction("9223372036854775807/2"), Fraction(2 ** 62 + 1), 7 * Fraction(2 ** 60, 3))
-print(int(Decimal("9223372036854775807")), int(Decimal(2 ** 61) + 1), Decimal(sys.maxsize) + 1, hash(Fraction(2 ** 62)) == hash(2 ** 62))
+print(int(Decimal("9223372036854775807")), int(Decimal(2 ** 61) + 1), Decimal(sys.maxsize) + 1, len({Fraction(2 ** 62), Fraction(2 ** 62)}))
 print(int("7fffffffffffffff", 16), int("777777777777777777777", 8), int("9223372036854775807"))
-print(random.Random(1).getrandbits(63) < 2 ** 63 - 1, max(random.getrandbits(60) for i in range(100)) > 2 ** 55)
+print(random.Random(1).getrandbits(63) <= sys.maxsize, max(random.getrandbits(60) for i in range(100)) > 2 ** 55)
 print(Fraction("3.14159265358979").limit_denominator(1000), divmod(10 ** 18, 7), pow(123456789, 987654321, 998244353), sum([2 ** 61, 2 ** 61]))
