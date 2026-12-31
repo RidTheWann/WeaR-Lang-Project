@@ -8,7 +8,7 @@ use super::exprs::*;
 use super::spread::Piece;
 use super::*;
 use wear_ir::{BinOp, Builtin};
-use wear_syntax::ast::{CompClause, Expr, ExprKind};
+use wear_syntax::ast::{CompClause, Expr, ExprKind, TypeExpr, TypeExprKind};
 
 #[derive(Clone)]
 pub enum Src {
@@ -395,6 +395,10 @@ impl<'a> Checker<'a> {
                 if self.find_method(ty, "__next__", Some(0)).is_some() {
                     return self.next_walk(x, span);
                 }
+                if self.counts_up(ty) {
+                    let items = self.prelude_call("__each_index", vec![x], span);
+                    return self.iter_value(items);
+                }
                 if matches!(k, TyK::Var(_)) {
                     self.unknown_type(&x);
                     return None;
@@ -425,6 +429,16 @@ impl<'a> Checker<'a> {
                 None
             }
         }
+    }
+
+    /// A class without `__iter__` whose `__getitem__` takes a number is asked for the elements 0, 1, 2, ... until
+    /// it raises an IndexError.
+    pub(super) fn counts_up(&mut self, ty: Ty) -> bool {
+        let Some((f, _)) = self.find_method(ty, "__getitem__", Some(1)) else { return false };
+        let decl = self.d.func(f);
+        let key = decl.params().last().and_then(|p| p.ty.as_ref());
+        let is_int = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if matches!(&*path[path.len() - 1].name, "int" | "bulat"));
+        !decl.is_std && !decl.is_static && key.is_none_or(is_int)
     }
 
     /// The variable for the elements of an iterator. Declared without a value, so that it keeps each

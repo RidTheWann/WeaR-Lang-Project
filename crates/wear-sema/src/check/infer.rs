@@ -470,6 +470,14 @@ impl<'a> Checker<'a> {
                 "the value may be none: test it with `if x is not none`, or use `x ?? default` or `x!`",
                 "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x ?? bawaan` atau `x!`",
             ),
+            (TyK::Float(_), TyK::Int(_)) if self.is_param(why).is_some() => {
+                let n = self.is_param(why).unwrap_or_default().0;
+                d.help = None;
+                d.help(
+                    format!("write `{n}: float` in the list of parameters; calls may still give an int"),
+                    format!("tulis `{n}: float` di daftar parameter; pemanggilan tetap boleh memberi int"),
+                )
+            }
             (TyK::Float(_), TyK::Int(_)) => d.help(
                 "convert it explicitly: `int(x)` drops the fraction, `round(x)` rounds",
                 "ubah secara eksplisit: `int(x)` membuang pecahan, `round(x)` membulatkan",
@@ -516,6 +524,14 @@ impl<'a> Checker<'a> {
             _ => d,
         };
         self.diag(d);
+    }
+
+    /// The parameter that gets a new value, with its place.
+    fn is_param(&mut self, why: &Why) -> Option<(String, Span)> {
+        let Why::Assign(n) = why else { return None };
+        let super::exprs::Res::Var(v) = self.resolve(n) else { return None };
+        let info = &self.cxr().vars[v.ix()];
+        (info.kind == VarKind::Param).then(|| (n.clone(), info.span))
     }
 
     /// Class `a` has all methods that the abstract class or protocol `b` asks for.
@@ -599,15 +615,50 @@ impl<'a> Checker<'a> {
         };
         match self.try_coerce(e, to) {
             Ok(e) => e,
+            // Checked again later with the right type.
+            Err(e) if self.grows_to_float(e.ty, to, why) => TExpr { ty: to, ..e },
             Err(e) if self.widen(e.ty, to, why, e.span) => {
                 let span = e.span;
                 self.try_coerce(e, to).unwrap_or(TExpr::error(span))
+            }
+            Err(e) if to == INT && self.stands_for_index(e.ty, why) => {
+                let span = e.span;
+                let n = self.method_call_typed(e, "__index__", vec![], span);
+                self.coerce(n, INT, &Why::Value)
             }
             Err(e) => {
                 self.mismatch(e.span, e.ty, to, why);
                 TExpr::error(e.span)
             }
         }
+    }
+
+    /// `size /= 1024` where the call gave an int for the parameter `size`: it is a float from the start, like a
+    /// variable that begins with an int literal.
+    fn grows_to_float(&mut self, from: Ty, to: Ty, why: &Why) -> bool {
+        if !matches!(self.t.get(from), TyK::Float(FloatKind::F64)) || self.t.shallow(to) != INT {
+            return false;
+        }
+        let Some(at) = self.is_param(why).map(|p| p.1).filter(|at| self.is_untyped_param(*at)) else { return false };
+        self.t.restarts.push(Origin { span: at, owner: Owner::Inst(self.cxr().inst.0) });
+        true
+    }
+
+    /// The function being checked says nothing about the type of this parameter.
+    pub(super) fn is_untyped_param(&self, at: Span) -> bool {
+        let InstKind::Fn(f) = self.insts[self.cxr().inst.ix()].kind else { return false };
+        let d = self.d.func(f);
+        !d.is_std && d.def.params.iter().any(|p| p.name.span == at && p.ty.is_none() && !p.star && !p.rest)
+    }
+
+    /// `xs[n]`, `range(n)` where the class of `n` has `__index__`.
+    fn stands_for_index(&mut self, ty: Ty, why: &Why) -> bool {
+        let place = match why {
+            Why::Index => true,
+            Why::Arg { func, .. } => matches!(&**func, "range" | "chr"),
+            _ => false,
+        };
+        place && self.find_method(ty, "__index__", Some(0)).is_some()
     }
 
     pub fn try_coerce(&mut self, mut e: TExpr, to: Ty) -> Result<TExpr, TExpr> {

@@ -28,5 +28,5 @@ invalid regular expression '\q': unknown escape '\q' at position 2
 invalid regular expression 'a{3,2}': the counter ends before it starts at position 6
 invalid regular expression '(a)\2': reference to the unknown group 2 at position 5
 invalid regular expression '[z-a]': bad range in a character class at position 4
-invalid regular expression '(?x)': unknown flag 'x' at position 3
+invalid regular expression '(?q)': unknown flag 'q' at position 3
 invalid regular expression 'a\': unexpected end at position 2

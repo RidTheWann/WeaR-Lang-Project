@@ -977,6 +977,30 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `words = set(words)` directly in the body of a function whose parameter `words` has no type: from here on
+    /// the name may stand for a new variable. Not in branches and loops, where the old one may be met again, nor
+    /// behind a local function that may use it.
+    fn own_param(&self, d: &Dest) -> Option<Name> {
+        let Dest::Place { place: TExpr { kind: TK::Var(v), .. }, .. } = d else { return None };
+        let c = self.cxr();
+        let info = c.vars.get(v.ix())?;
+        let direct = c.env.frames.len() == 1 && c.env.frames[0].scopes.len() == 2 && self.lambdas.len() == c.first_lam;
+        (direct && info.kind == VarKind::Param && self.is_untyped_param(info.span)).then(|| info.name.clone())
+    }
+
+    /// The value fits no variable of the type `old`. A number changes the type of the parameter from the start.
+    fn is_new_type(&mut self, value: &TExpr, old: Ty) -> bool {
+        let number = |t: Ty| matches!(self.t.get(t), TyK::Int(_) | TyK::Float(_));
+        let is_value = !matches!(self.t.get(value.ty), TyK::NoneT | TyK::Unit | TyK::Never | TyK::Error | TyK::Var(_));
+        if !is_value || number(value.ty) && number(old) || self.hope(value).is_some() {
+            return false;
+        }
+        let before = self.moment();
+        let fits = self.try_coerce(value.clone(), old).is_ok();
+        self.go_back(&before);
+        !fits
+    }
+
     /// The assigned value is evaluated before the object it is given to.
     pub(super) fn hold(&mut self, value: TExpr, out: &mut TBlock) -> TExpr {
         if is_pure(&value) || matches!(value.kind, TK::Lambda(_) | TK::Error) {
@@ -1036,7 +1060,11 @@ impl<'a> Checker<'a> {
                 let d = self.dest(t);
                 let want = self.dest_type(&d);
                 self.note_fixed(t, value);
-                let x = self.value(value, want);
+                let own = self.own_param(&d);
+                let x = if own.is_some() { self.value_or_other(value, want) } else { self.value(value, want) };
+                if let Some(name) = own.filter(|_| want.is_some_and(|w| self.is_new_type(&x, w))) {
+                    return self.store(Dest::Rebind(name, t.span), x, span);
+                }
                 if let (Some(have), ExprKind::Name(n), true) = (want, &t.kind, is_with(value)) {
                     if self.unrelated(x.ty, have) {
                         return self.declare_with(n, t.span, None, Some(x), VarKind::Block, span);
@@ -1721,6 +1749,12 @@ impl<'a> Checker<'a> {
                 match ret.first.filter(|_| ret.inferred) {
                     Some(first) => {
                         let (a, b) = (self.show(ret.ty), self.show(x.ty));
+                        let number = |t: Ty| matches!(self.t.get(self.t.shallow(t)), TyK::Int(_) | TyK::Float(_));
+                        let help = if number(ret.ty) && number(x.ty) {
+                            ("write `-> float` behind the parameters: every result is a float then", "tulis `-> float` di belakang parameter: semua hasilnya menjadi float")
+                        } else {
+                            ("all results must have one type; an enum can hold different types", "semua hasil harus setipe; enum bisa memuat tipe yang berbeda")
+                        };
                         self.diag(
                             Diag::error(
                                 e.span,
@@ -1728,10 +1762,7 @@ impl<'a> Checker<'a> {
                                 format!("`{name}` mengembalikan `{b}` di sini tetapi `{a}` di tempat lain"),
                             )
                             .note(first, format!("`{a}` is returned here"), format!("`{a}` dikembalikan di sini"))
-                            .help(
-                                "all results must have one type; an enum can hold different types",
-                                "semua hasil harus setipe; enum bisa memuat tipe yang berbeda",
-                            ),
+                            .help(help.0, help.1),
                         );
                     }
                     None => {

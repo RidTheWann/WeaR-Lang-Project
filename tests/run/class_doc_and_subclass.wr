@@ -1,0 +1,17 @@
+# `Shape.__doc__` and `issubclass(Square, Shape)`.
+class Shape:
+    """A shape."""
+    def area(self):
+        """The area."""
+        return 0
+class Square(Shape):
+    pass
+class Other: pass
+def f():
+    """Says hi.
+
+    And more."""
+    return 1
+print(Shape.__doc__, issubclass(Square, Shape), issubclass(Shape, Square), issubclass(Square, (Other, Shape)), issubclass(Square, Square))
+print(f.__doc__)
+print(Other.__doc__, Shape.area.__doc__)
