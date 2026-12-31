@@ -1195,6 +1195,13 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
                 unclosed.push((o, None));
             }
         }
+        if t.first && !t.op().is_some_and(Op::is_closer) {
+            // After `xs = [1, 2)` a new statement begins: its `]` is not the missing one.
+            while let Some(&o) = stack.last().filter(|&&o| wrong.contains_key(&o) && t.col <= tokens[o].indent) {
+                stack.pop();
+                unclosed.push((o, None));
+            }
+        }
         let Some(op) = t.op() else { continue };
         if op.is_opener() {
             stack.push(i);
