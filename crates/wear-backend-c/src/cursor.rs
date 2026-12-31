@@ -155,6 +155,10 @@ impl<'a> Finder<'a> {
                     touched.assigned.insert(l.0 as usize);
                 }
             }
+            // The error is released at the end of its handler.
+            StmtKind::Try { catches, .. } => catches.iter().filter_map(|c| c.var).for_each(|v| {
+                touched.declared.insert(v.0 as usize);
+            }),
             _ => {}
         });
         let mut walk = Paths { finder: self, touched, seen: BitSet::default(), roots: vec![], slots: BitSet::default() };

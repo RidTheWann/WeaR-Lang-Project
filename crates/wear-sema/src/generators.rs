@@ -291,7 +291,7 @@ struct Cells<'a> {
 
 impl Cells<'_> {
     fn new(&mut self, name: &str, ty: TypeId) -> LocalId {
-        self.locals.push(Local { name: name.into(), ty, boxed: false, mutated: false });
+        self.locals.push(Local { name: name.into(), ty, boxed: false, mutated: false, hidden: false });
         LocalId(self.locals.len() as u32 - 1)
     }
 
@@ -797,7 +797,7 @@ impl Expand<'_> {
             let mut m = OwnClosure { to: LocalId(locals.len() as u32), ty: None };
             m.block(&mut body);
             m.ty.map(|ty| {
-                locals.push(Local { name: "this function".into(), ty, boxed: false, mutated: false });
+                locals.push(Local { name: "this function".into(), ty, boxed: false, mutated: false, hidden: false });
                 m.to
             })
         };
@@ -861,7 +861,7 @@ impl Expand<'_> {
         let place = |l: LocalId| inputs.iter().position(|x| *x == l).map(|i| LocalId(i as u32));
         let object = LocalId(own.len() as u32);
         let this = local(object, class, span);
-        own.push(Local { name: "g".into(), ty: class, boxed: false, mutated: false });
+        own.push(Local { name: "g".into(), ty: class, boxed: false, mutated: false, hidden: false });
         let field = |i: u32, ty: TypeId| ex(ExprKind::Field(Box::new(this.clone()), i), ty, span);
         let mut make = vec![
             st(StmtKind::Let(object, Some(ex(ExprKind::New(id), class, span))), span),
@@ -882,7 +882,7 @@ impl Expand<'_> {
         // The step function.
         let step = p.funcs[step_fn.0 as usize].ret;
         let mut new = |name: &str, ty: TypeId| {
-            locals.push(Local { name: name.into(), ty, boxed: false, mutated: false });
+            locals.push(Local { name: name.into(), ty, boxed: false, mutated: false, hidden: false });
             LocalId(locals.len() as u32 - 1)
         };
         let this = new("self", class);
@@ -996,7 +996,7 @@ fn stepper(p: &mut Program, name: &str, this: TypeId, ret: TypeId, inout: bool, 
         params: vec![LocalId(0)],
         captures: vec![],
         ret,
-        locals: vec![Local { name: "self".into(), ty: this, boxed: false, mutated: false }],
+        locals: vec![Local { name: "self".into(), ty: this, boxed: false, mutated: false, hidden: false }],
         body: vec![],
         raises: false,
         self_inout: inout,
@@ -1050,7 +1050,7 @@ impl Consume<'_> {
         } else {
             // An argument that is not needed may still do something.
             let mut keep = |a: Expr| {
-                self.locals.push(Local { name: "arg".into(), ty: a.ty, boxed: false, mutated: false });
+                self.locals.push(Local { name: "arg".into(), ty: a.ty, boxed: false, mutated: false, hidden: false });
                 let l = LocalId(self.locals.len() as u32 - 1);
                 let ty = a.ty;
                 ss.push(st(StmtKind::Let(l, Some(a)), span));
@@ -1138,7 +1138,7 @@ fn closer(p: &mut Program, step: FuncId, this_ty: TypeId, step_ty: TypeId, inout
     };
     let catches = vec![Catch { class: p.error_class, var: Some(LocalId(1)), body: vec![st(report, span)] }];
     let body = vec![when(cmp(BinOp::Gt, state, int(0, span)), vec![st(StmtKind::Try { body: run, catches, finally: None }, span)], span)];
-    let local = |name: &str, ty| Local { name: name.into(), ty, boxed: false, mutated: false };
+    let local = |name: &str, ty| Local { name: name.into(), ty, boxed: false, mutated: false, hidden: false };
     p.funcs.push(Func {
         name: format!("{name} close"),
         symbol: String::new(),
@@ -1195,7 +1195,7 @@ fn counting_loops(b: &mut Block, locals: &mut Vec<Local>) {
         let StmtKind::ForRange { var, start, end, step, body } = &mut s.kind else { continue };
         let (var, step) = (*var, *step);
         let mut new = |name: &str| {
-            locals.push(Local { name: name.into(), ty: INT, boxed: false, mutated: false });
+            locals.push(Local { name: name.into(), ty: INT, boxed: false, mutated: false, hidden: false });
             LocalId(locals.len() as u32 - 1)
         };
         let mut body = std::mem::take(body);
@@ -1374,7 +1374,7 @@ impl Gen<'_> {
                 let e = if matches!(&e.kind, ExprKind::Some(x) if is_plain(x)) {
                     e
                 } else {
-                    self.locals.push(Local { name: "value".into(), ty: self.step, boxed: false, mutated: false });
+                    self.locals.push(Local { name: "value".into(), ty: self.step, boxed: false, mutated: false, hidden: false });
                     let l = LocalId(self.locals.len() as u32 - 1);
                     stop.push(st(StmtKind::Let(l, Some(e)), span));
                     local(l, self.step, span)
@@ -1478,7 +1478,7 @@ impl Gen<'_> {
             }
             // The handler goes on after the `try`, where the function can come back to it.
             let w = *which.get_or_insert_with(|| {
-                self.locals.push(Local { name: "handler".into(), ty: INT, boxed: false, mutated: false });
+                self.locals.push(Local { name: "handler".into(), ty: INT, boxed: false, mutated: false, hidden: false });
                 LocalId(self.locals.len() as u32 - 1)
             });
             let n = i as i128 + 1;

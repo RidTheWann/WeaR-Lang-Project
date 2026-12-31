@@ -107,7 +107,7 @@ impl Body {
         b
     }
     pub fn local(&mut self, name: &str, ty: TypeId) -> Expr {
-        self.f.locals.push(Local { name: name.into(), ty, boxed: false, mutated: false });
+        self.f.locals.push(Local { name: name.into(), ty, boxed: false, mutated: false, hidden: false });
         e(E::Local(LocalId(self.f.locals.len() as u32 - 1)), ty)
     }
     /// Declares and returns the variable.

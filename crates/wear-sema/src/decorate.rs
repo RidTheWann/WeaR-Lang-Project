@@ -506,7 +506,7 @@ fn base_name(t: &TypeExpr) -> Option<&Name> {
 pub fn no_result(f: &FuncDef) -> bool {
     match &f.ret {
         Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
-        None => !scan::returns_value(&f.body),
+        None => !scan::returns_value(&f.body) && !scan::yields(&f.body),
     }
 }
 

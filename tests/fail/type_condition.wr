@@ -1,2 +1,0 @@
-class A: pass
-if A(): print("x")   # error: a value of type `A` is not a condition

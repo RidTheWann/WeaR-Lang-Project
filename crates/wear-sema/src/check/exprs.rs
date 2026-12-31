@@ -1818,6 +1818,17 @@ impl<'a> Checker<'a> {
                     return binary(BinOp::Ne, r, int_lit(0, span));
                 }
                 let shown = self.show(ty);
+                if self.always_true(ty) {
+                    // Known not to be none, like `o` after `if o is None: o = other`.
+                    if !matches!(x.kind, TK::Unwrap(..)) && self.has_one_form() {
+                        self.diag(Diag::warning(
+                            span,
+                            format!("this condition is always true: a `{shown}` is never none or empty"),
+                            format!("syarat ini selalu benar: `{shown}` tidak pernah none atau kosong"),
+                        ));
+                    }
+                    return block(vec![TStmt { kind: TS::Expr(x), span }], boolean(true, span));
+                }
                 self.diag(
                     Diag::error(
                         span,
@@ -1831,6 +1842,25 @@ impl<'a> Checker<'a> {
                 );
                 TExpr::error(span)
             }
+        }
+    }
+
+    /// Functions, and objects that do not define their truth value.
+    fn always_true(&mut self, ty: Ty) -> bool {
+        match self.t.get(ty) {
+            TyK::Func(..) => true,
+            TyK::Nom(d, _) if self.d.ty(d).kind != TypeKind::Enum => {
+                let mut todo = self.d.ty(d).children.clone();
+                while let Some(c) = todo.pop() {
+                    let c = self.d.ty(c);
+                    if ["__bool__", "__len__"].iter().any(|m| c.methods.contains_key(*m)) {
+                        return false;
+                    }
+                    todo.extend(&c.children);
+                }
+                !["__bool__", "__len__"].iter().any(|m| self.find_method(ty, m, None).is_some())
+            }
+            _ => false,
         }
     }
 
@@ -2282,17 +2312,21 @@ impl<'a> Checker<'a> {
         fixed(self, x, same)
     }
 
-    /// A test for a declared type that cannot succeed is a mistake, unless the function is
-    /// compiled for several types and the test chooses between them.
-    fn never_true(&mut self, ty: Ty, target: Ty, span: Span) {
+    /// The function is compiled only once, so its variables have one type.
+    fn has_one_form(&self) -> bool {
         let inst = &self.insts[self.cxr().inst.ix()];
         let fixed = match &inst.kind {
             InstKind::Fn(f) => self.d.func(*f).nested.is_none(),
             _ => true,
         };
-        let one = inst.self_ty.is_none_or(|t| !matches!(self.t.kind_ref(t), TyK::Nom(_, args) if !args.is_empty()));
+        fixed && !inst.generic && inst.self_ty.is_none_or(|t| !matches!(self.t.kind_ref(t), TyK::Nom(_, args) if !args.is_empty()))
+    }
+
+    /// A test for a declared type that cannot succeed is a mistake, unless the function is
+    /// compiled for several types and the test chooses between them.
+    fn never_true(&mut self, ty: Ty, target: Ty, span: Span) {
         let declared = matches!(self.t.get(target), TyK::Nom(..));
-        if inst.generic || !fixed || !one || !declared || self.t.has_vars(ty) || self.t.has_error(ty) || self.t.has_error(target) {
+        if !self.has_one_form() || !declared || self.t.has_vars(ty) || self.t.has_error(ty) || self.t.has_error(target) {
             return;
         }
         let (a, b) = (self.show(ty), self.show(target));
@@ -2362,6 +2396,10 @@ impl<'a> Checker<'a> {
         let y = self.expr(b, want);
         let after = std::mem::take(self.flow());
         self.cx().flow = after.join(before);
+        if matches!(x.kind, TK::Unwrap(..)) && self.always_true(tx) {
+            // Known not to be none.
+            return if is_and { y } else { x };
+        }
         let ty = self.concrete(y.ty);
         if self.t.has_error(y.ty) {
             // Reported already, or not known in this round: a bool would fix the wrong type.

@@ -427,6 +427,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The variable for the elements of an iterator. Declared without a value, so that it keeps each
+    /// element until the next one is there.
+    pub(super) fn next_var(&mut self, ty: Ty, span: Span) -> (TStmt, TExpr) {
+        let v = self.new_var("next", ty, span, VarKind::Temp);
+        self.flow().set_var(v);
+        (st(TS::Let(v, None), span), TExpr::new(TK::Var(v), ty, span))
+    }
+
     /// `while (o = it.__next__()) is not none`
     fn next_walk(&mut self, it: TExpr, span: Span) -> Option<IterSrc> {
         let def = self.find_method(it.ty, "__next__", Some(0)).map(|(f, _)| self.d.func(f).def);
@@ -455,7 +463,7 @@ impl<'a> Checker<'a> {
             );
             return None;
         };
-        let (s2, o) = self.temp("next", TExpr::new(TK::None, ty, span));
+        let (s2, o) = self.next_var(ty, span);
         let fetch = st(TS::Assign(o.clone(), call), span);
         let cond = block(vec![fetch], not(is_none(o.clone())));
         let elem = unwrap(o, t, false);
@@ -466,9 +474,7 @@ impl<'a> Checker<'a> {
     /// `more = true; try: o = it.__next__() except StopIteration: more = false`
     fn stop_walk(&mut self, first: TStmt, call: TExpr, ty: Ty, span: Span) -> IterSrc {
         let (s2, more) = self.temp("more", boolean(true, span));
-        let o = self.new_var("next", ty, span, VarKind::Temp);
-        self.flow().set_var(o);
-        let elem = TExpr::new(TK::Var(o), ty, span);
+        let (s3, elem) = self.next_var(ty, span);
         let end = match self.d.scopes[0].get("StopIteration").and_then(|e| e.ty) {
             Some(d) => self.t.mk(TyK::Nom(d, Rc::from([]))),
             None => ERROR,
@@ -477,7 +483,7 @@ impl<'a> Checker<'a> {
         let catches = vec![TCatch { class: end, var: None, body: stop }];
         let fetch = st(TS::Try { body: vec![st(TS::Assign(elem.clone(), call), span)], catches, finally: None }, span);
         let cond = block(vec![fetch], more);
-        let setup = vec![first, s2, st(TS::Let(o, None), span)];
+        let setup = vec![first, s2, s3];
         IterSrc { setup, src: Src::Walk { cond, elem, step: vec![], index: None }, len: None }
     }
 

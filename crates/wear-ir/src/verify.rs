@@ -3,6 +3,7 @@
 //! in the compiler, never in the user's program.
 
 use crate::dump::builtin_info;
+use crate::errors::Errors;
 use crate::hir::*;
 use crate::types::*;
 use std::collections::HashSet;
@@ -17,6 +18,11 @@ pub fn verify(p: &Program) -> Result<(), Vec<String>> {
             if errors.len() > 50 {
                 break;
             }
+        }
+        if errors.is_empty() {
+            let raises = Errors::new(p).funcs;
+            let missing = p.funcs.iter().zip(raises).filter(|(f, s)| *s != 0 && !f.raises);
+            errors.extend(missing.map(|(f, _)| format!("fn {}: may raise but is not marked", f.symbol)));
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors) }
@@ -176,7 +182,6 @@ struct Verifier<'p, 'e> {
     /// Inside the statements of a `Block` expression: `return` is not possible.
     in_expr: u32,
     /// Something that may raise occurs outside of a `Try` that catches every error.
-    raises: bool,
     /// Declared without a value and not assigned (yet).
     empty: Vec<bool>,
     read: Vec<bool>,
@@ -186,7 +191,7 @@ impl<'p, 'e> Verifier<'p, 'e> {
     fn new(p: &'p Program, id: FuncId, errors: &'e mut Vec<String>) -> Self {
         let f = &p.funcs[id.0 as usize];
         let n = f.locals.len();
-        Verifier { p, f, errors, visible: vec![false; n], declared: vec![false; n], empty: vec![false; n], read: vec![false; n], loops: 0, in_expr: 0, raises: false }
+        Verifier { p, f, errors, visible: vec![false; n], declared: vec![false; n], empty: vec![false; n], read: vec![false; n], loops: 0, in_expr: 0 }
     }
 
     fn bad(&mut self, text: impl Into<String>) {
@@ -219,9 +224,6 @@ impl<'p, 'e> Verifier<'p, 'e> {
         let ends = self.block(&self.f.body);
         if self.f.ret != TypeTable::UNIT && !ends {
             self.bad("the end of the body can be reached without a result");
-        }
-        if self.raises && !self.f.raises {
-            self.bad("may raise but is not marked");
         }
         for (i, l) in self.f.locals.iter().enumerate() {
             if self.empty[i] && self.read[i] {
@@ -412,15 +414,10 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 self.expr(e);
                 let ok = matches!(self.p.types.get(e.ty), Type::Class(c) if is_subclass(self.p, *c, self.p.error_class));
                 self.check(ok, "raise of something else than an error", e);
-                self.raises = true;
                 true
             }
             StmtKind::Try { body, catches, finally } => {
-                let outer = std::mem::replace(&mut self.raises, false);
                 let mut ends = self.block(body);
-                if catches.iter().any(|c| c.class == self.p.error_class) {
-                    self.raises = false;
-                }
                 for c in catches {
                     if c.class.0 as usize >= self.p.classes.len() || !is_subclass(self.p, c.class, self.p.error_class) {
                         self.bad("catch of something else than an error class");
@@ -440,7 +437,6 @@ impl<'p, 'e> Verifier<'p, 'e> {
                     ends |= self.block(f);
                     self.loops = loops;
                 }
-                self.raises |= outer;
                 ends
             }
             StmtKind::Print { parts, .. } => {
@@ -623,7 +619,6 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 let params: Vec<TypeId> = g.params.iter().map(|l| g.locals[l.0 as usize].ty).collect();
                 self.args(args, &params, &format!("call of {}", g.symbol));
                 self.check(g.ret == e.ty && !g.is_closure, "call result", e);
-                self.raises |= g.raises;
                 if g.self_inout {
                     if let Some(a) = args.first() {
                         self.place(a, true);
@@ -638,14 +633,12 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 self.check(ok, "receiver of a virtual call", recv);
                 self.args(rest, &slot.params, &format!("virtual call of {}", slot.name));
                 self.check(slot.ret == e.ty, "virtual call result", e);
-                self.raises |= slot.raises;
             }
             ExprKind::CallClosure(c, args) => {
                 self.expr(c);
                 let Type::Func { params, ret } = p.types.get(c.ty) else { return self.check(false, "call of a non-function", c) };
                 self.args(args, params, "closure call");
                 self.check(*ret == e.ty, "closure call result", e);
-                self.raises |= p.any_closure_raises;
             }
             ExprKind::CallExtern(x, args) => {
                 let Some(x) = p.externs.get(x.0 as usize) else { return self.bad("invalid extern id") };
@@ -866,7 +859,7 @@ mod tests {
 
     #[test]
     fn accepts_and_rejects() {
-        let local = Local { name: "x".into(), ty: TypeTable::INT, boxed: false, mutated: false };
+        let local = Local { name: "x".into(), ty: TypeTable::INT, boxed: false, mutated: false, hidden: false };
         let one = || expr(ExprKind::Int(1), TypeTable::INT);
         let x = || expr(ExprKind::Local(LocalId(0)), TypeTable::INT);
         let good = vec![

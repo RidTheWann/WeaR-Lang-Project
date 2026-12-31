@@ -419,7 +419,7 @@ impl<'c, 'a> Lower<'c, 'a> {
 
     pub fn reserve(&mut self, name: String, params: Vec<(String, TypeId)>, ret: TypeId, span: Span) -> FuncId {
         let id = FuncId(self.funcs.len() as u32);
-        let locals: Vec<Local> = params.into_iter().map(|(name, ty)| Local { name, ty, boxed: false, mutated: false }).collect();
+        let locals: Vec<Local> = params.into_iter().map(|(name, ty)| Local { name, ty, boxed: false, mutated: false, hidden: false }).collect();
         self.funcs.push(Func {
             name,
             symbol: String::new(),
@@ -578,7 +578,7 @@ impl<'c, 'a> Lower<'c, 'a> {
 
     pub fn new_local(&mut self, name: &str, ty: TypeId) -> LocalId {
         let f = self.f();
-        f.locals.push(Local { name: name.to_string(), ty, boxed: false, mutated: false });
+        f.locals.push(Local { name: name.to_string(), ty, boxed: false, mutated: false, hidden: true });
         LocalId(f.locals.len() as u32 - 1)
     }
 
@@ -587,7 +587,8 @@ impl<'c, 'a> Lower<'c, 'a> {
         let info = &vars[v.ix()];
         let ty = self.ty(info.ty);
         let id = self.new_local(&info.name, ty);
-        self.f().locals[id.0 as usize].boxed = boxed;
+        let local = &mut self.f().locals[id.0 as usize];
+        (local.boxed, local.hidden) = (boxed, info.kind == crate::check::VarKind::Temp);
         id
     }
 
@@ -720,6 +721,10 @@ impl<'c, 'a> Lower<'c, 'a> {
             None => None,
         };
         let l = self.declare(v);
+        if value.is_none() {
+            // The element of a `for` stays until the next one is there, as in Python.
+            self.f().locals[l.0 as usize].hidden = false;
+        }
         out.push(st(StmtKind::Let(l, value), span));
     }
 

@@ -6,7 +6,9 @@ use crate::lower::{bi, concat, ex, st, text, Lower, Syn};
 use crate::ty::*;
 use crate::walk::{walk_expr, walk_stmt, Visit};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use wear_ir::errors::{function_values, Errors};
 use wear_ir::verify::is_subclass;
+use wear_ir::walk::{each_expr, each_stmt, Node};
 use wear_ir::*;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
@@ -149,7 +151,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         // Nothing may escape: the prelude prints what is left over and ends the program.
         if let Some(handler) = uncaught {
             let f = &mut p.funcs[main.0 as usize];
-            f.locals.push(Local { name: "e".into(), ty: error, boxed: false, mutated: false });
+            f.locals.push(Local { name: "e".into(), ty: error, boxed: false, mutated: false, hidden: false });
             let e = ex(ExprKind::Local(LocalId(0)), error, Span::default());
             let report = st(StmtKind::Expr(call(handler, vec![e])), Span::default());
             let body = std::mem::take(&mut f.body);
@@ -300,207 +302,83 @@ fn direct_calls(p: &mut Program, defaults: &[FuncId]) {
 
 // --------------------------------------------------------------------- errors
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Callee {
-    Func(FuncId),
-    Slot(SlotId),
-    Closure,
-}
-
-/// What a body calls outside of a `try` that catches everything.
-struct Calls {
-    error: ClassId,
-    raises: bool,
-    callees: Vec<Callee>,
-    /// Functions whose address is taken.
-    values: Vec<FuncId>,
-    guarded: u32,
-}
-
-impl Calls {
-    fn add(&mut self, c: Callee) {
-        if self.guarded == 0 && !self.callees.contains(&c) {
-            self.callees.push(c);
-        }
+/// What `main` calls: the top-level code of the modules, in this order.
+fn module_starts(p: &Program) -> Vec<FuncId> {
+    let mut body = &p.funcs[p.main.0 as usize].body[..];
+    if let [Stmt { kind: StmtKind::Try { body: inner, .. }, .. }] = body {
+        body = inner;
     }
-}
-
-impl Visit for Calls {
-    fn expr(&mut self, e: &mut Expr) {
-        walk_expr(self, e);
-        match &e.kind {
-            ExprKind::Call(f, _) => self.add(Callee::Func(*f)),
-            ExprKind::CallVirtual(s, _) => self.add(Callee::Slot(*s)),
-            ExprKind::CallClosure(..) => self.add(Callee::Closure),
-            ExprKind::FuncRef(f) | ExprKind::Closure { func: f, .. } => self.values.push(*f),
-            _ => {}
-        }
-    }
-    fn stmt(&mut self, s: &mut Stmt) {
-        if let StmtKind::Try { body, catches, finally } = &mut s.kind {
-            let all = catches.iter().any(|c| c.class == self.error);
-            self.guarded += u32::from(all);
-            self.block(body);
-            self.guarded -= u32::from(all);
-            catches.iter_mut().for_each(|c| self.block(&mut c.body));
-            finally.iter_mut().for_each(|b| self.block(b));
-            return;
-        }
-        walk_stmt(self, s);
-        if matches!(s.kind, StmtKind::Raise(_)) && self.guarded == 0 {
-            self.raises = true;
-        }
-    }
+    let mut out = vec![];
+    each_expr(Node::Block(body), &mut |e| match e.kind {
+        ExprKind::Call(f, _) if !out.contains(&f) => out.push(f),
+        _ => {}
+    });
+    out
 }
 
 /// Finds the functions that may end with an error.
 fn raising(p: &mut Program) {
-    let mut calls = vec![];
-    let mut values: HashSet<FuncId> = HashSet::new();
-    for f in &mut p.funcs {
-        let mut c = Calls { error: p.error_class, raises: false, callees: vec![], values: vec![], guarded: 0 };
-        c.block(&mut f.body);
-        values.extend(&c.values);
-        f.raises = c.raises;
-        calls.push(c.callees);
-    }
-    let implementers: Vec<Vec<FuncId>> = (0..p.slots.len())
-        .map(|s| p.classes.iter().filter_map(|c| c.vtable[s]).collect())
-        .collect();
-    let mut closures = false;
-    p.slots.iter_mut().for_each(|s| s.raises = false);
-    loop {
-        let mut changed = false;
-        for (s, fs) in p.slots.iter_mut().zip(&implementers) {
-            if !s.raises && fs.iter().any(|f| p.funcs[f.0 as usize].raises) {
-                s.raises = true;
-                changed = true;
-            }
-        }
-        if !closures && values.iter().any(|f| p.funcs[f.0 as usize].raises) {
-            closures = true;
-            changed = true;
-        }
-        for i in 0..p.funcs.len() {
-            if p.funcs[i].raises {
-                continue;
-            }
-            let hit = calls[i].iter().any(|c| match c {
-                Callee::Func(f) => p.funcs[f.0 as usize].raises,
-                Callee::Slot(s) => p.slots[s.0 as usize].raises,
-                Callee::Closure => closures,
-            });
-            if hit {
-                p.funcs[i].raises = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    p.any_closure_raises = closures;
+    let e = Errors::new(p);
+    let (funcs, slots, closures) = (e.funcs, e.slots, e.closures);
+    p.funcs.iter_mut().zip(funcs).for_each(|(f, s)| f.raises = s != 0);
+    p.slots.iter_mut().zip(slots).for_each(|(x, s)| x.raises = s != 0);
+    p.any_closure_raises = closures != 0;
 }
 
-/// The checker puts `except SystemExit: raise` before every `except Exception`. Removes it where the body of the `try`
-/// neither creates a `SystemExit` nor raises a stored error that may be one.
+/// The checker puts `except SystemExit: raise` before every `except Exception`. Removes it where no
+/// `SystemExit` can leave the body of the `try`.
 fn exit_handlers(p: &mut Program) {
     let Some(exit) = p.classes.iter().position(|c| c.name == "SystemExit") else { return };
     let exit = ClassId(exit as u32);
-    let classes = || (0..p.classes.len()).map(|c| ClassId(c as u32));
-    let below: Vec<bool> = classes().map(|c| is_subclass(p, c, exit)).collect();
-    let related: Vec<bool> = classes().map(|c| is_subclass(p, c, exit) || is_subclass(p, exit, c)).collect();
-    let types = &p.types;
-    struct Find<'a> {
-        below: &'a [bool],
-        may_be: &'a dyn Fn(&Expr) -> bool,
-        calls: Calls,
-        /// Raising these again adds nothing: what they hold was raised in the `try`.
-        caught: Vec<LocalId>,
-    }
-    impl Visit for Find<'_> {
-        fn expr(&mut self, e: &mut Expr) {
-            self.calls.expr(e);
-            self.calls.raises |= matches!(e.kind, ExprKind::New(c) if self.below[c.0 as usize]);
-        }
-        fn stmt(&mut self, s: &mut Stmt) {
-            if let StmtKind::Try { catches, .. } = &s.kind {
-                self.caught.extend(catches.iter().filter_map(|c| c.var));
+    let again = |c: &Catch| matches!(&c.body[..], [Stmt { kind: StmtKind::Raise(e), .. }] if matches!(e.kind, ExprKind::Local(v) if Some(v) == c.var));
+    let mut useless: HashSet<*const Stmt> = HashSet::new();
+    let e = Errors::new(p);
+    for f in &p.funcs {
+        each_stmt(Node::Block(&f.body), &mut |s| {
+            if let StmtKind::Try { body, catches, .. } = &s.kind {
+                if catches.len() > 1 && catches[0].class == exit && again(&catches[0]) && e.block(body) & e.raised(exit) == 0 {
+                    useless.insert(s);
+                }
             }
-            walk_stmt(self, s);
-            let StmtKind::Raise(e) = &s.kind else { return };
-            self.calls.raises |= match e.kind {
-                ExprKind::Call(..) | ExprKind::New(_) => false,
-                ExprKind::Local(v) if self.caught.contains(&v) => false,
-                _ => (self.may_be)(e),
-            };
-        }
+        });
     }
-    let may_be = |e: &Expr| matches!(types.get(e.ty), Type::Class(c) if related[c.0 as usize]);
-    let error = p.error_class;
-    let find = |b: &mut Block| {
-        let calls = Calls { error, raises: false, callees: vec![], values: vec![], guarded: 0 };
-        let mut f = Find { below: &below, may_be: &may_be, calls, caught: vec![] };
-        f.block(b);
-        f.calls
-    };
-    let found: Vec<Calls> = p.funcs.iter_mut().map(|f| find(&mut f.body)).collect();
-    let mut funcs: Vec<bool> = found.iter().map(|c| c.raises).collect();
-    let mut closures = false;
-    let slot = |funcs: &[bool], s: SlotId| p.classes.iter().any(|c| c.vtable[s.0 as usize].is_some_and(|f| funcs[f.0 as usize]));
-    let exits = |funcs: &[bool], closures: bool, c: &Calls| {
-        c.raises
-            || c.callees.iter().any(|c| match c {
-                Callee::Func(f) => funcs[f.0 as usize],
-                Callee::Slot(s) => slot(funcs, *s),
-                Callee::Closure => closures,
-            })
-    };
-    loop {
-        let now: Vec<bool> = found.iter().map(|c| exits(&funcs, closures, c)).collect();
-        let any = found.iter().flat_map(|c| &c.values).any(|f| now[f.0 as usize]);
-        if now == funcs && any == closures {
-            break;
-        }
-        (funcs, closures) = (now, any);
-    }
-    struct Drop<'a> {
-        exit: ClassId,
-        exits: &'a dyn Fn(&mut Block) -> bool,
-    }
-    impl Visit for Drop<'_> {
+    struct Drop(HashSet<*const Stmt>);
+    impl Visit for Drop {
         fn stmt(&mut self, s: &mut Stmt) {
             walk_stmt(self, s);
-            let StmtKind::Try { body, catches, .. } = &mut s.kind else { return };
-            let again = |c: &Catch| matches!(&c.body[..], [Stmt { kind: StmtKind::Raise(e), .. }] if matches!(e.kind, ExprKind::Local(v) if Some(v) == c.var));
-            if catches.len() > 1 && catches[0].class == self.exit && again(&catches[0]) && !(self.exits)(body) {
+            let at: *const Stmt = s;
+            if let (true, StmtKind::Try { catches, .. }) = (self.0.contains(&at), &mut s.kind) {
                 catches.remove(0);
             }
         }
     }
-    let mut d = Drop { exit, exits: &|b| exits(&funcs, closures, &find(b)) };
+    let mut d = Drop(useless);
     p.funcs.iter_mut().for_each(|f| d.block(&mut f.body));
 }
 
 /// The runtime calls these where nobody could catch an error.
 fn quiet_functions(p: &Program) -> Vec<Diag> {
     let mut out: Vec<Diag> = vec![];
-    let mut report = |f: FuncId, en: &str, id: &str| {
-        let f = &p.funcs[f.0 as usize];
-        if f.raises {
+    let errors = Errors::new(p);
+    let mut report = |f: FuncId, name: &str, en: &str, id: &str| {
+        let (left, f) = (errors.funcs[f.0 as usize], &p.funcs[f.0 as usize]);
+        if left != 0 {
+            let which = errors.names(left).join("`, `");
             out.push(
-                Diag::error(f.span, format!("{en} must not raise errors: `{}`", f.name), format!("{id} tidak boleh melempar galat: `{}`", f.name))
+                Diag::error(f.span, format!("{en} must not raise errors: `{name}` can raise `{which}`"), format!("{id} tidak boleh melempar galat: `{name}` bisa melempar `{which}`"))
                     .help("catch the errors inside it", "tangkap galatnya di dalamnya"),
             );
         }
     };
     for k in p.key_ops.values() {
-        report(k.hash, "hashing a dict key or set element", "hash kunci dict atau elemen set");
-        report(k.eq, "comparing dict keys or set elements", "perbandingan kunci dict atau elemen set");
+        // `key_eq Point`
+        let class = |f: FuncId| p.funcs[f.0 as usize].name.split_once(' ').map_or("", |n| n.1).to_string();
+        report(k.hash, &format!("{}.__hash__", class(k.hash)), "hashing a dict key or set element", "hash kunci dict atau elemen set");
+        report(k.eq, &format!("{}.__eq__", class(k.eq)), "comparing dict keys or set elements", "perbandingan kunci dict atau elemen set");
     }
     for c in &p.classes {
         if let Some(d) = c.del {
-            report(d, "`__del__`", "`__del__`");
+            report(d, &p.funcs[d.0 as usize].name, "`__del__`", "`__del__`");
         }
     }
     out
@@ -737,16 +615,7 @@ fn local_globals(p: &mut Program) {
         g.0.iter().for_each(|g| users[g.0 as usize].push(i));
     }
     // Functions `main` calls without arguments: the top-level code of the modules.
-    let mut tops = Calls { error: p.error_class, raises: false, callees: vec![], values: vec![], guarded: 0 };
-    let main = p.main.0 as usize;
-    let mut body = std::mem::take(&mut p.funcs[main].body);
-    if let [Stmt { kind: StmtKind::Try { body, .. }, .. }] = &mut body[..] {
-        tops.block(body);
-    } else {
-        tops.block(&mut body);
-    }
-    p.funcs[main].body = body;
-    let once: HashSet<usize> = tops.callees.iter().filter_map(|c| if let Callee::Func(f) = c { Some(f.0 as usize) } else { None }).collect();
+    let once: HashSet<usize> = module_starts(p).into_iter().map(|f| f.0 as usize).collect();
     let mut called: HashMap<FuncId, u32> = HashMap::new();
     struct Count<'a>(&'a mut HashMap<FuncId, u32>);
     impl Visit for Count<'_> {
@@ -773,7 +642,7 @@ fn local_globals(p: &mut Program) {
             let info = &p.globals[g];
             let f = &mut p.funcs[i];
             let l = LocalId(f.locals.len() as u32);
-            f.locals.push(Local { name: info.name.clone(), ty: info.ty, boxed: false, mutated: false });
+            f.locals.push(Local { name: info.name.clone(), ty: info.ty, boxed: false, mutated: false, hidden: false });
             map.insert(id, l);
             let uses = |s: &mut Stmt| {
                 let mut u = Globals(HashSet::new());
@@ -853,12 +722,9 @@ fn checked_globals(p: &mut Program) {
         r
     };
     let mut refs = vec![];
-    let mut values: HashSet<FuncId> = HashSet::new();
+    let mut values = function_values(p);
     for f in &mut p.funcs {
         refs.push(collect(&mut |r| r.block(&mut f.body)));
-        let mut c = Calls { error: p.error_class, raises: false, callees: vec![], values: vec![], guarded: 0 };
-        c.block(&mut f.body);
-        values.extend(c.values);
     }
     values.extend(p.funcs.iter().enumerate().filter(|(_, f)| f.export.is_some()).map(|(i, _)| FuncId(i as u32)));
     // Functions the runtime may call at any time.
@@ -886,16 +752,7 @@ fn checked_globals(p: &mut Program) {
             }
         }
     };
-    let main = p.main.0 as usize;
-    let mut order = Calls { error: ClassId(u32::MAX), raises: false, callees: vec![], values: vec![], guarded: 0 };
-    let mut body = p.funcs[main].body.clone();
-    if let [Stmt { kind: StmtKind::Try { body, .. }, .. }] = &mut body[..] {
-        order.block(body);
-    } else {
-        order.block(&mut body);
-    }
-    for c in order.callees {
-        let Callee::Func(f) = c else { continue };
+    for f in module_starts(p) {
         let mut top = p.funcs[f.0 as usize].body.clone();
         for s in &mut top {
             if let StmtKind::Assign(Expr { kind: ExprKind::Global(g), .. }, v) = &mut s.kind {
