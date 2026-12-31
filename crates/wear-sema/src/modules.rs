@@ -43,6 +43,7 @@ const STD: &[(&str, &str)] = &[
     ("heapq", include_str!("../../../std/heapq.wr")),
     ("html", include_str!("../../../std/html.wr")),
     ("http", include_str!("../../../std/http.wr")),
+    ("io", include_str!("../../../std/io.wr")),
     ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
     ("logging", include_str!("../../../std/logging.wr")),
@@ -102,6 +103,8 @@ pub struct Loaded {
     /// For `import os.path` the module `os`, which Python loads too.
     pub parents: HashMap<Span, ModId>,
     pub std_modules: Vec<String>,
+    /// `print` may have to write to an object.
+    pub redirects: bool,
     pub main: ModId,
     /// Every file could be parsed.
     pub syntax_ok: bool,
@@ -125,7 +128,7 @@ pub fn load(
         stack: vec![],
         entry: None,
         root: String::new(),
-        out: Loaded { mods: vec![], imports: HashMap::new(), parents: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, implied: Default::default() },
+        out: Loaded { mods: vec![], imports: HashMap::new(), parents: HashMap::new(), std_modules: vec![], main: ModId(0), syntax_ok: true, redirects: false, implied: Default::default() },
     };
     l.std_module("prelude");
     let path = normalize(&l.map.file(main).path);
@@ -233,6 +236,7 @@ impl ModuleLoader<'_> {
             crate::star_args::block(&mut ast.body);
         }
         let unions = has(&["Union", "|"]);
+        self.out.redirects |= has(&["redirect_stdout"]);
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
         self.out.mods.push(Parsed { ast, name, is_std, unions });

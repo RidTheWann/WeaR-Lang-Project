@@ -1,0 +1,20 @@
+roti 2.5 4 true 4.0 none roti roti none
+a roti! n = 4 6.0 3.5 12
+int float NoneType true
+1.5
+4 6.5 10.5 [0, 10.5]
+['b', 'a', 'c'] ['a', 'b'] 2 true ('b', 'a')
+{'a': 1, 'b': 2} {'a': 1}
+['a', 'b', 'x', 5] 1 1 ['b', 'x'] oti r
+Roti ['ro', 'i'] a / roti 1
+1 2 true false
+  2.50|  roti|004|true -2.5 4 2 16 6 2 1 2.5
+true 7 2.5 nothing false
+{'a': 1, 'b': 10} true false false
+int: an int is needed here, not the JSON value 'roti'
+str: a str is needed here, not the JSON value 5
+half: an int is needed here, not the JSON value 2.5
+add: unsupported operand types for +: JSON string and int
+join: a str is needed here, not the JSON value 5
+cut: a JSON int cannot be sliced
+none: a str is needed here, not the JSON value none

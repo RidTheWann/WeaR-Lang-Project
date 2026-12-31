@@ -44,7 +44,7 @@ const ABILITIES: &[&str] = &[
 const CONTAINERS: [&str; 9] = ["list", "dict", "set", "daftar", "kamus", "himpunan", "List", "Dict", "Set"];
 
 pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) {
-    let mut t = Typing::default();
+    let mut t = Typing { is_std, ..Typing::default() };
     let own: HashSet<Name> = body.iter().filter_map(defined).collect();
     t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n) && !is_std).map(|n| (n.to_string(), n)));
     for s in body.iter() {
@@ -80,6 +80,7 @@ pub fn open_checks(body: &mut Block) {
 
 #[derive(Default)]
 struct Typing {
+    is_std: bool,
     /// How the program writes a name of `typing`, and that name.
     names: HashMap<String, &'static str>,
     /// `T = TypeVar("T")`
@@ -473,6 +474,32 @@ impl Typing {
         };
     }
 
+    /// `note: str = None` is a `str?`.
+    fn or_none(&self, ty: &mut Option<TypeExpr>, value: Option<&Expr>) {
+        let none = |e: &Expr| matches!(e.kind, ExprKind::None);
+        let given = match value {
+            // `field(default=None)`
+            Some(Expr { kind: ExprKind::Call { callee, args }, .. }) if dotted(callee).is_some_and(|n| n == "field" || n == "dataclasses.field") => {
+                args.iter().any(|a| a.name.as_ref().is_some_and(|n| &*n.name == "default") && none(&a.value))
+            }
+            e => e.is_some_and(none),
+        };
+        let Some(t) = ty.as_mut().filter(|_| given && !self.is_std) else { return };
+        match &mut t.kind {
+            TypeExprKind::Optional(_) | TypeExprKind::Weak(_) => {}
+            TypeExprKind::Name { path, args } => match &*path[path.len() - 1].name {
+                "Json" | "none" | "jsval" | OPEN => {}
+                "Union" => {
+                    if !args.iter().any(|a| is(a, "none")) {
+                        args.push(named("none", vec![], t.span));
+                    }
+                }
+                _ => *t = optional(t.clone()),
+            },
+            _ => *t = optional(t.clone()),
+        }
+    }
+
     /// `bound`: type parameters of the enclosing classes and functions.
     fn block(&mut self, b: &mut Block, bound: &[Ident], top: bool) {
         self.without_overloads(b);
@@ -502,6 +529,7 @@ impl Typing {
                             if had && f.ty.is_none() {
                                 f.ty = Some(named(OPEN, vec![], f.name.span));
                             }
+                            t.or_none(&mut f.ty, f.default.as_ref());
                         }
                         c.consts.iter_mut().for_each(|x| t.annotation(&mut x.1, false, false));
                         t.methods(&mut c.methods, &inner);
@@ -512,7 +540,10 @@ impl Typing {
                     self.methods(&mut e.methods, bound);
                 }
                 StmtKind::Extend(e) => self.methods(&mut Rc::make_mut(e).methods, bound),
-                StmtKind::Decl { ty, value, .. } => self.annotation(ty, false, value.is_none()),
+                StmtKind::Decl { ty, value, .. } => {
+                    self.annotation(ty, false, value.is_none());
+                    self.or_none(ty, value.as_ref());
+                }
                 _ => {}
             }
             blocks_mut(s, &mut |b| self.block(b, bound, false));
@@ -529,7 +560,10 @@ impl Typing {
         let f = Rc::make_mut(f);
         let inner: Vec<Ident> = bound.iter().chain(&f.generics).cloned().collect();
         self.within(&inner, |t| {
-            f.params.iter_mut().for_each(|p| t.annotation(&mut p.ty, true, false));
+            for p in &mut f.params {
+                t.annotation(&mut p.ty, true, false);
+                t.or_none(&mut p.ty, p.default.as_ref());
+            }
             t.annotation(&mut f.ret, false, false);
             t.block(&mut f.body, &inner, false);
         });

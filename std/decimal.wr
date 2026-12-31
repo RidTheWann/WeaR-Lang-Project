@@ -175,6 +175,14 @@ struct Decimal:
             d = _small(0, int(value), 0)
         elif __has_method(value, "bit_count"):
             d = _of_int(int(value))
+        elif __has_method(value, "__as_text"):
+            # A value from JSON
+            if value.__is_kind__("str"):
+                d = _parse(value.__as_str())
+            elif value.__is_kind__("int"):
+                d = _of_int(value.__as_int())
+            else:
+                d = _of_float(value.__as_float())
         else:
             d = _of_digits(value[0], list(value[1]), value[2])
         self._sign = d._sign

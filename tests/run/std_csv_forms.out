@@ -1,0 +1,35 @@
+['name', 'qty', 'note']
+['a, b', '2', ' x']
+[]
+['c', '3']
+['q"q', '4', "'z'"]
+a, b 4  x
+c 6 -
+q"q 8 'z'
+[['a', 'b', 'c;d'], ['1', '', '2']]
+['name', 'qty', 'note']
+5
+head
+"x, y",1,2.5,,"say ""hi"""
+,0,-1.25,t,"line
+break"
+
+7
+"head"
+"x, y","1","2.5","","say ""hi"""
+"","0","-1.25","t","line
+break"
+
+7
+"head"
+"x, y",1,2.5,"","say ""hi"""
+"",0,-1.25,"t","line
+break"
+
+a,b|
+1,?|
+0.5,two|
+,|
+dict contains fields not in fieldnames: 'b', 'c'
+fine,1
+Error need to escape, but no escapechar set

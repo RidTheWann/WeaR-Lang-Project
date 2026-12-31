@@ -25,15 +25,31 @@ enum Json:
                     raise KeyError("JSON object has no field '" + key + "'")
                 case _:
                     raise ValueError("JSON " + self.kind() + " has no field '" + key + "'")
+        elif key is Json:
+            match key:
+                case Str(name): return self[name]
+                case Int(i): return self[i]
+                case _: raise TypeError("a JSON " + key.kind() + " cannot be an index")
         else:
             match self:
                 case List(items): return items[_index(key, len(items))]
+                case Str(text): return Json.Str(text[_index(key, len(text))])
                 case _: raise ValueError("JSON " + self.kind() + " is not a list")
+
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> Json:
+        match self:
+            case List(items): return Json.List(items.__slice__(lo, hi, step))
+            case Str(text): return Json.Str(text.__slice__(lo, hi, step))
+            case _: raise TypeError("a JSON " + self.kind() + " cannot be sliced")
 
     # j["name"] = value and j[0] = value
     def __setitem__(self, key, value: Json):
         if key is str:
             self.as_dict()[key] = value
+        elif key is Json:
+            match key:
+                case Int(i): self[i] = value
+                case _: self[key.__as_str()] = value
         else:
             items = self.as_list()
             items[_index(key, len(items))] = value
@@ -44,6 +60,10 @@ enum Json:
             if key not in fields:
                 raise KeyError("JSON object has no field '" + key + "'")
             del fields[key]
+        elif key is Json:
+            match key:
+                case Int(i): del self[i]
+                case _: del self[key.__as_str()]
         else:
             items = self.as_list()
             del items[_index(key, len(items))]
@@ -56,7 +76,7 @@ enum Json:
     def get(self, name: str, default: Json) -> Json: return self.get(name) ?? default
     def has(self, name: str) -> bool: return self.get(name) is not none
 
-    # A field of an object, or an element of a list.
+    # A field of an object, an element of a list or a part of a text.
     def __contains__(self, value: Json) -> bool:
         match self:
             case Object(fields):
@@ -64,17 +84,46 @@ enum Json:
                     case Str(name): return name in fields
                     case _: return false
             case List(items): return any(x == value for x in items)
+            case Str(text): return value.__as_str() in text
             case _: raise ValueError("JSON " + self.kind() + " is not a list or an object")
 
-    # The elements of a list, or the names of the fields of an object.
+    # The elements of a list, the names of the fields of an object or the characters of a text.
     def __iter__(self) -> list[Json]:
         match self:
             case Object(fields): return [Json.Str(name) for name in fields]
+            case Str(text): return [Json.Str(c) for c in text]
             case _: return self.as_list()
     def keys(self) -> list[str]: return list(self.as_dict().keys())
     def values(self) -> list[Json]: return list(self.as_dict().values())
     def items(self) -> list[(str, Json)]: return list(self.as_dict().items())
     def append(self, value: Json): self.as_list().append(value)
+
+    # Methods that values of more than one kind have; the others go to the text, list or dict inside.
+    def pop(self) -> Json: return self.as_list().pop()
+    def pop(self, key) -> Json:
+        x = self[key]
+        del self[key]
+        return x
+    def pop(self, key: str, default: Json) -> Json:
+        return self.pop(key) if self.has(key) else default
+    def index(self, value: Json) -> int:
+        match self:
+            case Str(text): return text.index(value.__as_str())
+            case _: return self.as_list().index(value)
+    def count(self, value: Json) -> int:
+        match self:
+            case Str(text): return text.count(value.__as_str())
+            case _: return self.as_list().count(value)
+    def clear(self):
+        match self:
+            case Object(fields): fields.clear()
+            case _: self.as_list().clear()
+    def copy(self) -> Json:
+        match self:
+            case Object(fields): return Json.Object(fields.copy())
+            case _: return Json.List(self.as_list().copy())
+    def floor(self) -> int: return self.__as_float().floor()
+    def ceil(self) -> int: return self.__as_float().ceil()
 
     # Elements of a list, fields of an object or characters of a string; 0 for everything else.
     def __len__(self) -> int:
@@ -103,6 +152,14 @@ enum Json:
             case Str(_): return "string"
             case List(_): return "list"
             case Object(_): return "object"
+
+    # type(j).__name__
+    def __type_name(self) -> str:
+        match self:
+            case Null: return "NoneType"
+            case Str(_): return "str"
+            case Object(_): return "dict"
+            case _: return self.kind()
 
     # `isinstance(j, dict)`; a bool is an int too, but not for `type(j) is int`.
     def __is_kind__(self, name: str) -> bool:
@@ -150,6 +207,148 @@ enum Json:
 
     def _not(self, wanted: str) -> ValueError:
         return ValueError("JSON " + self.kind() + " is not " + wanted)
+
+    # The compiler calls these where a plain value is needed: `name: str = j["name"]`.
+    def __as_str(self) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise self._needs("a str")
+    def __as_int(self) -> int:
+        match self:
+            case Int(v): return v
+            case Bool(v): return int(v)
+            case _: raise self._needs("an int")
+    def __as_float(self) -> float:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case Bool(v): return float(v)
+            case _: raise self._needs("a number")
+    def __as_bool(self) -> bool:
+        match self:
+            case Bool(v): return v
+            case _: raise self._needs("a bool")
+    # For `"text" + j`, which takes numbers and bools as `"text" + 1` does.
+    def __as_text(self) -> str:
+        match self:
+            case Str(v): return v
+            case Int(v): return str(v)
+            case Float(v): return str(v)
+            case Bool(v): return str(v)
+            case _: raise self._needs("a str")
+    def _needs(self, wanted: str) -> TypeError:
+        return TypeError(wanted + " is needed here, not the JSON value " + repr(self))
+
+    # Operators work as on Python's values: ints stay ints, with a float the result is a float.
+    def _whole(self) -> int?:
+        match self:
+            case Int(v): return v
+            case Bool(v): return int(v)
+            case _: return none
+    def _real(self) -> float?:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case Bool(v): return float(v)
+            case _: return none
+
+    def __add__(self, o: Json) -> Json:
+        match (self, o):
+            case (Str(s), Str(t)): return Json.Str(s + t)
+            case (List(s), List(t)): return Json.List(s + t)
+            case _: pass
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a + b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x + y)
+        raise _unsupported("+", self, o)
+    def __sub__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a - b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x - y)
+        raise _unsupported("-", self, o)
+    def __mul__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a * b)
+        if b is not none:
+            match self:
+                case Str(s): return Json.Str(s * b)
+                case List(s): return Json.List(s * b)
+                case _: pass
+        if a is not none:
+            match o:
+                case Str(s): return Json.Str(s * a)
+                case List(s): return Json.List(s * a)
+                case _: pass
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x * y)
+        raise _unsupported("*", self, o)
+    def __div__(self, o: Json) -> Json:
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x / y)
+        raise _unsupported("/", self, o)
+    def __floordiv__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a div b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x div y)
+        raise _unsupported("//", self, o)
+    def __mod__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a % b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x % y)
+        raise _unsupported("%", self, o)
+    def __pow__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none and b >= 0:
+            return Json.Int(a ** b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x ** y)
+        raise _unsupported("**", self, o)
+    def __radd__(self, o: Json) -> Json: return o + self
+    def __rsub__(self, o: Json) -> Json: return o - self
+    def __rmul__(self, o: Json) -> Json: return o * self
+    def __rdiv__(self, o: Json) -> Json: return o / self
+    def __rfloordiv__(self, o: Json) -> Json: return o // self
+    def __rmod__(self, o: Json) -> Json: return o % self
+    def __rpow__(self, o: Json) -> Json: return o ** self
+    def __neg__(self) -> Json: return Json.Int(0) - self if self._whole() is not none else Json.Float(-self.__as_float())
+    def __abs__(self) -> Json: return -self if self.__as_float() < 0.0 else self
+    def __round__(self) -> int: return round(self.__as_float())
+    def __round__(self, digits: int) -> Json:
+        match self:
+            case Float(v): return Json.Float(round(v, digits))
+            case _: return Json.Int(round(self.__as_int(), digits))
+
+    def __hash__(self) -> int:
+        match self:
+            case Null: return 7
+            case Bool(v): return hash(v)
+            case Int(v): return hash(v)
+            case Float(v): return hash(int(v)) if v.is_integer() and v.abs() < 1e15 else hash(v)
+            case Str(v): return hash(v)
+            case _: panic("unhashable type: '" + ("dict" if self.kind() == "object" else "list") + "'")
+
+    def __format__(self, spec: str) -> str:
+        match self:
+            case Int(v): return __format(v, spec)
+            case Float(v): return __format(v, spec)
+            case Bool(v): return __format(v, spec)
+            case _: return __format(str(self), spec)
 
     # int(j) and float(j) also accept text that holds a number, as in Python.
     def __int__(self) -> int:
@@ -201,6 +400,9 @@ enum Json:
             case Str(v): return repr(v)
             case List(v): return repr(v)
             case Object(v): return repr(v)
+
+def _unsupported(sign: str, a: Json, b: Json) -> TypeError:
+    return TypeError("unsupported operand types for " + sign + ": JSON " + a.kind() + " and " + b.kind())
 
 def _index(i: int, n: int) -> int:
     at = i + n if i < 0 else i

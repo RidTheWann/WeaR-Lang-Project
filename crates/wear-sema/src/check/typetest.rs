@@ -210,6 +210,11 @@ impl<'a> Checker<'a> {
     fn same_class(&mut self, a: &'a Expr, b: &'a Expr, span: Span) -> Cond {
         let (x, y) = (self.value(a, None), self.value(b, None));
         let (s, t) = (self.concrete(x.ty), self.concrete(y.ty));
+        if self.is_json(s) || self.is_json(t) {
+            let names = [x, y].map(|v| self.name_of_type(v, span)).into();
+            let here = std::mem::take(self.flow());
+            return Cond { expr: builtin(Builtin::StrEq, names, BOOL, span), yes: here.clone(), no: here, known: None };
+        }
         let here = std::mem::take(self.flow());
         let open = |c: &Self, ty: Ty| match c.t.get(ty) {
             TyK::Nom(d, _) => c.is_class(ty) && !c.d.ty(d).children.is_empty(),
@@ -228,7 +233,10 @@ impl<'a> Checker<'a> {
     }
 
     /// The name of the class of `x` without its type arguments, as Python has it.
-    fn name_of_type(&mut self, x: TExpr, span: Span) -> TExpr {
+    pub(super) fn name_of_type(&mut self, x: TExpr, span: Span) -> TExpr {
+        if self.is_json(x.ty) {
+            return self.method_call_typed(x, "__type_name", vec![], span);
+        }
         let ty = self.concrete(x.ty);
         if let TyK::Optional(t) = self.t.get(ty) {
             let (st, r) = self.temp("o", x);

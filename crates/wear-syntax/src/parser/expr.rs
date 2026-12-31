@@ -540,12 +540,15 @@ impl Parser<'_> {
                 continue;
             }
             if self.at(Op::StarStar) {
-                self.error(self.span(), "arguments cannot be unpacked from a dict", "argumen tidak bisa dibongkar dari dict");
-                self.help(
-                    "the names of all arguments are fixed when the program is compiled: write them out, for example `f(name=d[\"name\"], age=d[\"age\"])`",
-                    "nama semua argumen sudah tetap saat program dikompilasi: tulis satu per satu, misalnya `f(nama=d[\"nama\"], umur=d[\"umur\"])`",
-                );
-                return Err(Reported);
+                // An argument with the name `**`.
+                let name = Ident { name: "**".into(), span: self.span() };
+                self.mark(self.pos, mark::UNARY);
+                self.bump();
+                args.push(Arg { name: Some(name), value: self.expr()? });
+                if !self.more(b.0) {
+                    break;
+                }
+                continue;
             }
             if self.at(Op::Ellipsis) {
                 self.error(self.span(), "`...` does not unpack values", "`...` tidak membongkar nilai");

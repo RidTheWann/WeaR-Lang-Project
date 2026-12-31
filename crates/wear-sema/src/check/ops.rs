@@ -188,6 +188,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn binary(&mut self, op: BinOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
+        let (a, b) = self.json_operand(op, a, b);
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
         let mut ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
         let mut kb = if lb { TyK::Int(IntKind::I64) } else { self.kind(b.ty) };

@@ -97,6 +97,8 @@ pub struct Types {
     trail: Vec<Undo>,
     /// Literal types that were fixed as int too early.
     pub restarts: Vec<Origin>,
+    /// Literals that must be a `Json`.
+    pub dynamic: Vec<Origin>,
     pub decl_names: Vec<Rc<str>>,
     /// Some use was put off, so everything is checked again: `ERROR` stands for a type that is not
     /// known yet and must not spoil the variables it meets.
@@ -121,6 +123,7 @@ impl Types {
         self.vars.clear();
         self.trail.clear();
         self.restarts.clear();
+        self.dynamic.clear();
         self.loose = false;
     }
 
@@ -131,6 +134,7 @@ impl Types {
             vars: vec![],
             trail: vec![],
             restarts: vec![],
+            dynamic: vec![],
             decl_names: vec![],
             loose: false,
         };
@@ -342,6 +346,14 @@ impl Types {
             let origins = self.vars[v as usize].origins.clone();
             self.restarts.extend(origins);
         }
+        true
+    }
+
+    /// The int literal behind `t`, if there is one, must be a `Json`.
+    pub fn dynamic_literal(&mut self, t: Ty) -> bool {
+        let Some(v) = self.lit_var(t) else { return false };
+        let origins = self.vars[v as usize].origins.clone();
+        self.dynamic.extend(origins);
         true
     }
 

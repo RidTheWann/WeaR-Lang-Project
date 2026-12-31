@@ -158,19 +158,23 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
 
 fn analyze(loaded: &modules::Loaded, target: Target, stack: usize, apart: &mut Vec<unite::Pair>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut floats = std::collections::HashSet::new();
+    let mut dynamic = std::collections::HashSet::new();
     let mut last: Option<check::Checker> = None;
     loop {
         let mut diags = vec![];
         let decls = decls::collect(loaded, &mut diags);
         let mut c = check::Checker::new(loaded, decls, target, stack);
         c.global_promos = floats.clone();
+        c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {
             c.resume(l);
         }
         if !c.run() {
-            let before = floats.len();
-            floats.extend(c.t.restarts.iter().filter(|o| o.owner == ty::Owner::Program).map(|o| o.span));
-            if floats.len() > before || c.start_again {
+            let before = floats.len() + dynamic.len();
+            let shared = |o: &&ty::Origin| o.owner == ty::Owner::Program;
+            floats.extend(c.t.restarts.iter().filter(shared).map(|o| o.span));
+            dynamic.extend(c.t.dynamic.iter().filter(shared).map(|o| o.span));
+            if floats.len() + dynamic.len() > before || c.start_again {
                 last = Some(c);
                 continue;
             }

@@ -121,12 +121,16 @@ impl<'a> Checker<'a> {
     }
 
     fn renewed(&mut self, k: &Learned) -> Ty {
-        let (ctxs, insts, global) = (&self.ctxs, &self.insts, &self.global_promos);
+        let json = self.json_type().unwrap_or(INT);
+        let (ctxs, insts, global, dynamic) = (&self.ctxs, &self.insts, &self.global_promos, &self.global_dynamic);
         self.t.renew(&k.known, &mut |t, origins| {
             let mut now = vec![];
             for o in origins {
                 match o.owner {
                     Owner::Program => {
+                        if dynamic.contains(&o.span) {
+                            return json;
+                        }
                         if global.contains(&o.span) {
                             return FLOAT;
                         }
@@ -135,6 +139,9 @@ impl<'a> Checker<'a> {
                     Owner::Inst(i) => {
                         let trace = k.owners.iter().find(|x| x.0 == i).map(|x| x.1);
                         let Some(c) = ctxs.iter().rev().find(|c| Some(insts[c.inst.ix()].trace) == trace) else { continue };
+                        if c.promos.dynamic.contains(&o.span) {
+                            return json;
+                        }
                         if c.promos.lits.contains(&o.span) {
                             return FLOAT;
                         }

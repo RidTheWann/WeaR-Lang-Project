@@ -12,6 +12,7 @@ mod classes;
 mod construct;
 mod copying;
 mod data;
+mod dynamic;
 mod direct;
 pub(crate) mod exprs;
 mod format;
@@ -210,6 +211,8 @@ impl Flow {
 pub struct Promos {
     /// Int literals that must be floats.
     pub lits: HashSet<Span>,
+    /// Int literals that must be a `Json`, because one is added to them.
+    pub dynamic: HashSet<Span>,
     /// The inferred return type must be optional because of a `return none`.
     pub ret_opt: bool,
     /// Loops, by position, that end a round with a variable that may be none again.
@@ -419,6 +422,7 @@ pub struct Snapshot {
     op_log: usize,
     nom_log: usize,
     restarts: usize,
+    dynamic: usize,
     fns: usize,
     put_off: usize,
     sites: usize,
@@ -457,6 +461,8 @@ pub struct Checker<'a> {
     op_log: Vec<(Op, Ty)>,
     promo_cache: HashMap<InstKey, Promos>,
     pub global_promos: HashSet<Span>,
+    /// The same for literals that must be a `Json`.
+    pub global_dynamic: HashSet<Span>,
     pub globals: Vec<GlobState>,
     /// Diagnostics that do not belong to an instance.
     pub diags: Vec<Diag>,
@@ -558,6 +564,7 @@ impl<'a> Checker<'a> {
             op_log: vec![],
             promo_cache: HashMap::new(),
             global_promos: HashSet::new(),
+            global_dynamic: HashSet::new(),
             globals: vec![],
             diags: vec![],
             stack_base: stack_here(),
@@ -673,6 +680,7 @@ impl<'a> Checker<'a> {
             op_log: self.op_log.len(),
             nom_log: self.nom_log.len(),
             restarts: self.t.restarts.len(),
+            dynamic: self.t.dynamic.len(),
             fns: self.d.fns.len(),
             put_off: self.put_off.len(),
             sites: self.sites.len(),
@@ -711,6 +719,7 @@ impl<'a> Checker<'a> {
             self.noms[d.0 as usize].pop();
         }
         self.t.restarts.truncate(s.restarts);
+        self.t.dynamic.truncate(s.dynamic);
         self.d.fns.truncate(s.fns);
         self.inst_acts.retain(|i, _| i.ix() < s.insts);
         self.put_off.truncate(s.put_off);
@@ -791,14 +800,19 @@ impl<'a> Checker<'a> {
             self.default_literals(id);
             let Some(ctx) = self.ctxs.pop() else { return };
             self.cur = cur;
-            let before = promos.lits.len() + promos.loops.len();
+            let before = promos.lits.len() + promos.loops.len() + promos.dynamic.len();
             promos.loops.extend(ctx.promos.loops);
             for o in &self.t.restarts[snap.restarts..] {
                 if o.owner == Owner::Inst(id.0) {
                     promos.lits.insert(o.span);
                 }
             }
-            if promos.lits.len() + promos.loops.len() > before || (ctx.want_ret_opt && !promos.ret_opt) || !matches!(next, late::Next::Done) {
+            for o in &self.t.dynamic[snap.dynamic..] {
+                if o.owner == Owner::Inst(id.0) {
+                    promos.dynamic.insert(o.span);
+                }
+            }
+            if promos.lits.len() + promos.loops.len() + promos.dynamic.len() > before || (ctx.want_ret_opt && !promos.ret_opt) || !matches!(next, late::Next::Done) {
                 promos.ret_opt |= ctx.want_ret_opt;
                 self.rollback(&snap);
                 if matches!(next, late::Next::Wait) {
@@ -810,7 +824,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if let Some(k) = key {
-                if !promos.lits.is_empty() || !promos.loops.is_empty() || promos.ret_opt {
+                if !promos.lits.is_empty() || !promos.loops.is_empty() || !promos.dynamic.is_empty() || promos.ret_opt {
                     self.promo_cache.insert(k, promos);
                 }
             }
@@ -1172,7 +1186,7 @@ impl<'a> Checker<'a> {
         self.report_open();
         self.drain(true);
         self.check_value_cycles();
-        !self.start_again && !self.t.restarts.iter().any(|o| o.owner == Owner::Program)
+        !self.start_again && !self.t.restarts.iter().chain(&self.t.dynamic).any(|o| o.owner == Owner::Program)
     }
 
     fn opens_files(&self) -> bool {

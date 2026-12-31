@@ -272,6 +272,24 @@ def len(x) -> int:
 def hash(x) -> int:
     return x.__hash__()
 
+# In a program that uses `contextlib.redirect_stdout`, `print` calls `__put`; the last function here takes the text.
+var __redirected: list[fn(str)] = []
+def __put(text: str):
+    n = __list_len(__redirected)
+    if n > 0:
+        __redirected[n - 1](text)
+    else:
+        print(text, end="")
+
+# `f(**d)`: the names in `d` must be parameters, and those without a default must be there.
+def __check_names(d, name: str, needed: list[str], names: list[str]):
+    for k in needed:
+        if k not in d:
+            raise TypeError(name + "() missing a required argument: '" + k + "'")
+    for k in d:
+        if k not in names:
+            raise TypeError(name + "() got an unexpected keyword argument '" + k + "'")
+
 def abs(x):
     if __has_method(x, "__abs__"): return x.__abs__()
     else: return x.abs()

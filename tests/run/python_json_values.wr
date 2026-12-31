@@ -1,0 +1,84 @@
+# Values from JSON behave as in Python: they are read, computed with and handed on without conversions.
+import json, math
+from dataclasses import dataclass, field, asdict
+from collections import Counter, defaultdict
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+data = json.loads('''{"users": [
+ {"id": 1, "name": "Ani", "age": 30, "email": null, "scores": [80, 92.5], "born": "1994-05-17", "tags": ["a", "b"], "price": "19.99"},
+ {"id": 2, "name": "Budi", "age": 17, "email": "b@x.id", "scores": [], "born": "2007-01-02", "tags": ["b"], "price": "5"}],
+ "limits": {"max": 100, "ratio": 0.75}, "matrix": [[1, 2], [3, 4]], "pairs": [["x", 1], ["y", 2]], "n": 5}''')
+
+@dataclass
+class User:
+    id: int
+    name: str
+    age: int
+    email: Optional[str] = None
+    tags: list[str] = field(default_factory=list)
+    kinds: set[str] = field(default_factory=set)
+
+users = [User(u["id"], u["name"], u["age"], u["email"], list(u["tags"]), set(u["tags"])) for u in data["users"]]
+for u in users:
+    print(u.id + 1, u.name.lower(), u.age >= 18, u.email or "-", u.tags, sorted(u.kinds))
+print([u["name"] for u in data["users"] if u["age"] >= 18])
+print(Counter(t for u in data["users"] for t in u["tags"]).most_common(1))
+groups = defaultdict(list)
+for u in data["users"]:
+    groups["adult" if u["age"] >= 18 else "minor"].append(u["name"])
+print(dict(groups))
+for u in data["users"]:
+    s = u["scores"]
+    print(sum(s) / len(s) if s else 0, date.fromisoformat(u["born"]).year, Decimal(u["price"]) + 1)
+print([[x * 2 for x in row] for row in data["matrix"]], sum(sum(row) for row in data["matrix"]))
+for name, n in data["pairs"]:
+    print(name * n, n % 2 == 0, n ** 2, n // 2, -n, abs(-n))
+lim = data["limits"]
+print(math.sqrt(lim["max"]), round(lim["ratio"] * 3, 1), lim["max"] * lim["ratio"], int(lim["ratio"] * 10), f"{lim['ratio']:.1%} {lim['max']:05d} {lim['max']:,}")
+for i in range(data["n"]):
+    print(i, end=" ")
+print("=" * data["n"], [0] * data["n"])
+a, b = data["matrix"][0]
+print(a + b, a < b, max(a, b), min(data["matrix"][1]), a == 1, a in [1, 5], a in data["matrix"][0])
+name = data["users"][0]["name"]
+print(name.replace("A", "E"), name[0], name[-1], name[::-1], "n" in name, name + "!", "%s-%d" % (name, a), "{} {:>4}".format(name, b))
+data["users"].append({"id": 3, "name": "Cici", "age": 40})
+print(len(data["users"]), data["users"][-1]["name"], data["users"][2].get("email", "none given"), data["users"][2].get("zz"))
+data["limits"].update({"min": 1})
+data["matrix"][0].extend([7, 8]); data["matrix"].insert(0, [0]); print(data["matrix"].pop(), data["limits"].pop("max"), data["matrix"], data["limits"])
+print(json.dumps(data["limits"], sort_keys=True))
+found = next((u for u in data["users"] if u["name"] == "Budi"), None)
+print(found["age"] if found else "nobody")
+ages = {u["name"]: u["age"] for u in data["users"]}
+print(ages, sum(ages.values()) / len(ages), max(ages, key=ages.get), sorted(ages.items(), key=lambda kv: -kv[1])[0])
+total = 0
+count = 0
+longest = ""
+for u in data["users"]:
+    total += u["age"]
+    count += 1
+    if len(u["name"]) > len(longest):
+        longest = u["name"]
+print(total, count, total / count, longest, total // count, f"{total / count:.2f}")
+def oldest(us):
+    best = None
+    for u in us:
+        if best is None or u["age"] > best["age"]:
+            best = u
+    return best["name"] if best else "-"
+print(oldest(data["users"]))
+print(isinstance(a, int), type(name).__name__, isinstance(data["limits"], dict), str(a) + "x", int(data["users"][0]["price"].split(".")[0]) + 1)
+try:
+    print(data["users"][0]["name"] + 5)
+except TypeError as e:
+    print("TypeError")
+try:
+    data["nope"]
+except KeyError as e:
+    print("KeyError")
+try:
+    print(data["n"]["x"])
+except (TypeError, ValueError):
+    print("not a dict")

@@ -5,4 +5,5 @@ class A:
     name = "a"
 a: A? = none
 print(a.name)     # error: this value may be none (`A?`)
-y: int = none     # error: cannot assign a value of type `none`
+y: int = 5
+y = none          # error: cannot assign a value of type `none`
