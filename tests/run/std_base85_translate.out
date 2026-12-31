@@ -1,0 +1,65 @@
+b'' b'' b'' b'' b'<~~>'
+true true true true
+b'A^' b'+o' b'a]' b'A^-pY' b'<~+ohTC~>'
+true true true true
+b'w~+' b'[ug' b'W#*' b'w~+t<' b'<~[ugXj~>'
+true true true true
+b'YVp_' b'C@Tp' b'yvP{' b'YVp_r' b'<~C@TpV~>'
+true true true true
+b'Fg{_;' b'0Krpi' b'fG@{&' b'Fg{_;' b'<~0Krpi~>'
+true true true true
+b'#Jh&W5C' b'`4LcA&-' b'-jH=w5c' b'#Jh&W5C8xG' b'<~`4LcA&-)\\1~>'
+true true true true
+b'JTy!}FCG' b'4>]_t0-1' b'jtY.$fcg' b'JTy!}FCG8@' b'<~4>]_t0-1)n~>'
+true true true true
+b'd)3r_Z_dI' b'He$VpDpH3' b'D!3R{z{Di' b'd)3r_Z_dI1' b'<~He$VpDpH3"~>'
+true true true true
+b'qu3F1VG!kb' b'UY$0"@1_OF' b'QU3f1vg.KB' b'qu3F1VG!kb' b'<~UY$0"@1_OF~>'
+true true true true
+b'8_dq8mUb>-$p' b')pHU)Q?FlhaT' b'8{DQ8MuB(?:P' b'8_dq8mUb>-$p8QV' b'<~)pHU)Q?FlhaT);@~>'
+true true true true
+b'Et$VHj4lTl<a_' b'/Xa@2N%P>PjEp' b'eT:vhJ4LtL<A{' b'Et$VHj4lTl<a_`C' b'<~/Xa@2N%P>PjEpq-~>'
+true true true true
+b'sK-GE=4`O!v-H&' b'W5h1/k%q9_Zh2c' b'Sk?ge>4}o.V?h=' b'sK-GE=4`O!v-H&f' b'<~W5h1/k%q9_Zh2cJ~>'
+true true true true
+b'je^Q!hSJGyb`F7?' b'NIo;_L=41]Fq0(m' b'JE]q.HsjgYB}f7)' b'je^Q!hSJGyb`F7?' b'<~NIo;_L=41]Fq0(m~>'
+true true true true
+b'g~=qtS#e~<rUi-svH' b'KukUX=`IujV?MhWZ2' b'G#>QTs-E#<RuI?SVh' b'g~=qtS#e~<rUi-svH$=8' b'<~KukUX=`IujV?MhWZ2a\nk)~>'
+true true true true
+b'E#(AqLp?4;{@Av-HGV|RF)5Hb!PHfkqC)-gACD^<IrGEjlMzEv+`iNY<L0&nxt@at-KR*V9s-(*KS5gpN)&AH*@~Fq&zY8C`DeYa-wty(LJSl5_0$h+;Ca!xhc|Br' b'/`d+U6Tm%irn+Zh21@s<0e&2F_:2JOU-ehK+-.oj3V1/NP7^/ZgqM8Cj6!cR\\XnEXh5<f@*Whdf5=&KT8ec+2fnu0Uc^C)-q.ICEh[X]d64=P&p!aLgi-E_\\LGs,V' b'e-^aQlP)4&@[aV?hgv%rf!5hB.phFKQc!?Gacd]<iRgeJLmZeV*}Iny<l0=NXT[AT?kr/v9S?^/ks5GPn!=ah/[#fQ=Zy8c}dEyA?WTY^ljsL5{0:H*&cA.XHC%bR' b'E#(AqLp?4;{@Av-HGV|RF)5Hb!PHfkqC)-gACD^<IrGEjlMzEv+`iNY<L0&nxt@at-KR*V9s-(*KS5gpN)&AH*@~Fq&zY8C`DeYa-wty(LJSl5_0$h+;Ca!xhc|Br' b'<~/`d+U6Tm%irn+Zh21@\ns<0e&2F_:2JOU-ehK+-.\noj3V1/NP7^/ZgqM8Cj6!\ncR\\XnEXh5<f@*Whdf5=&\nKT8ec+2fnu0Uc^C)-q.I\nCEh[X]d64=P&p!aLgi-E\n_\\LGs,V~>'
+true true true true
+b'zz+<VdL@:B3:' b'zz!!' b'yz@:E_W' b'\x00\x00\x00\x00\x00\x00\x00\x00 \xc0' b'    ' b'|NsC0' b'hello world!'
+ValueError bad base85 character at position 2
+ValueError base85 overflow in hunk starting at byte 0
+ValueError Non-Ascii85 digit found: ~
+ValueError z inside Ascii85 5-tuple
+ValueError Ascii85 overflow
+ValueError Ascii85 encoded byte sequences must end with b'~>'
+ValueError bad z85 character at position 2
+ValueError z85 overflow in hunk starting at byte 0
+'*.txt' (?s:.*\.txt)\Z
+'a?[!b-d]x' (?s:a.[^b-d]x)\Z
+'' (?s:)\Z
+'*' (?s:.*)\Z
+'**a**b' (?s:(?>.*?a).*b)\Z
+'[]a]' (?s:[]a])\Z
+'[!]a]' (?s:[^]a])\Z
+'[a' (?s:\[a)\Z
+'[a-]' (?s:[a\-])\Z
+'[-a]' (?s:[\-a])\Z
+'[z-a]' (?s:(?!))\Z
+'[!z-a]' (?s:.)\Z
+'[a-c-e]' (?s:[a-c\-e])\Z
+'[\\]' (?s:[\\])\Z
+'[^a]' (?s:[\^a])\Z
+'[[]' (?s:[\[])\Z
+'a&&[a&&b]' (?s:a\&\&[a\&\&b])\Z
+'[a--b]' (?s:[b])\Z
+'*a*b*c' (?s:(?>.*?a)(?>.*?b).*c)\Z
+'a*b*c' (?s:a(?>.*?b).*c)\Z
+'x.y+z(' (?s:x\.y\+z\()\Z
+'[~|]' (?s:[\~\|])\Z
+'[a-z0-9_]' (?s:[a-z0-9_])\Z
+'[!!a]' (?s:[^!a])\Z
+'[--a]' (?s:[\--a])\Z
+1114111 utf-8 abc sys.float_info(max=1.7976931348623157e+308, max_exp=1024, max_10_exp=308, min=2.2250738585072014e-308, min_exp=-1021, min_10_exp=-307, dig=15, mant_dig=53, epsilon=2.220446049250313e-16, radix=2, rounds=1) 1024 2 b'a/b' a 5 true 3 true 64bit

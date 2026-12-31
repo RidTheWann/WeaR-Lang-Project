@@ -4,7 +4,7 @@ Written by `tools/library_docs.py` from the source of the library; `wear doc <na
 The rules of the language are in [LANGUAGE.md](spec/LANGUAGE.md). Modules with the name of a Python module behave like Python's,
 except where section 8 of that document says otherwise.
 
-[abc](#abc) · [argparse](#argparse) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [collections](#collections) · [collections.abc](#collectionsabc) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [glob](#glob) · [hashlib](#hashlib) · [heapq](#heapq) · [html](#html) · [http](#http) · [io](#io) · [itertools](#itertools) · [json](#json) · [logging](#logging) · [math](#math) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [random](#random) · [re](#re) · [secrets](#secrets) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [time](#time) · [typing](#typing) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [unittest](#unittest) · [web](#web) · [zlib](#zlib)
+[abc](#abc) · [argparse](#argparse) · [array](#array) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [cmath](#cmath) · [collections](#collections) · [collections.abc](#collectionsabc) · [colorsys](#colorsys) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [difflib](#difflib) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [getopt](#getopt) · [getpass](#getpass) · [glob](#glob) · [graphlib](#graphlib) · [hashlib](#hashlib) · [heapq](#heapq) · [hmac](#hmac) · [html](#html) · [http](#http) · [io](#io) · [ipaddress](#ipaddress) · [itertools](#itertools) · [json](#json) · [keyword](#keyword) · [logging](#logging) · [math](#math) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [queue](#queue) · [random](#random) · [re](#re) · [sched](#sched) · [secrets](#secrets) · [shlex](#shlex) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [struct](#struct) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [time](#time) · [timeit](#timeit) · [tomllib](#tomllib) · [traceback](#traceback) · [types](#types) · [typing](#typing) · [unittest](#unittest) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [warnings](#warnings) · [web](#web) · [zlib](#zlib)
 
 ## Functions
 
@@ -75,6 +75,10 @@ bin(n) -> str
     Binary text, `0b101`.
 hash(x) -> int
     Hash value of a hashable value.
+ascii(x) -> str
+    `repr(x)` with ASCII letters only.
+callable(x) -> bool
+    Can `x` be called? Known when the program is compiled.
 type(x) -> str
     Name of the type of a value.
 args() -> list[str]
@@ -425,6 +429,14 @@ extend set[T]
 
 ```
 extend int
+    Every number has the parts of a complex one.
+    def real(self) -> int
+    def imag(self) -> int
+    def numerator(self) -> int
+    def denominator(self) -> int
+    def conjugate(self) -> int
+    def is_integer(self) -> bool
+    def as_integer_ratio(self) -> (int, int)
     def abs(self) -> int
     def to_str(self) -> str
     def clamp(self, lo: int, hi: int) -> int
@@ -444,6 +456,9 @@ extend int
 
 ```
 extend float
+    def real(self) -> float
+    def imag(self) -> float
+    def conjugate(self) -> float
     def abs(self) -> float
     def to_str(self) -> str
     def clamp(self, lo: float, hi: float) -> float
@@ -451,6 +466,16 @@ extend float
     def ceil(self) -> int
     def round(self) -> int
     def is_integer(self) -> bool
+    def as_integer_ratio(self) -> (int, int)
+    def hex(self) -> str
+    def fromhex(string: str) -> float
+```
+
+### `complex`
+
+```
+struct complex
+    def conjugate(self) -> complex
 ```
 
 ### `Error`
@@ -533,6 +558,31 @@ def ArgumentDefaultsHelpFormatter(prog: str, indent_increment: int = 2, max_help
 def MetavarTypeHelpFormatter(prog: str, indent_increment: int = 2, max_help_position: int = 24, width: int? = none) -> HelpFormatter
 ```
 
+### `array`
+
+Lists of numbers with a fixed size in bytes. The compiler reads the type code, which says what T is, so it has to
+stand in the program: `array("i", [1, 2])`.
+
+```
+class array[T]
+    def append(self, x: T)
+    def insert(self, i: int, x: T)
+    def extend(self, items)
+    def fromlist(self, items: list[T])
+    def pop(self, i: int = -1) -> T
+    def remove(self, x: T)
+    def index(self, x: T, start: int = 0, stop: int? = none) -> int
+    def count(self, x: T) -> int
+    def reverse(self)
+    def tolist(self) -> list[T]
+    def tobytes(self) -> bytes
+    def frombytes(self, data: bytes)
+    def byteswap(self)
+        The bytes of every element in the opposite order
+    def tounicode(self) -> str
+const typecodes = "bBuwhHiIlLqQfd"
+```
+
 ### `base64`
 
 Python's `base64`. The functions take and give `bytes`; what they decode may also be a str.
@@ -554,6 +604,12 @@ def b32encode(s: bytes) -> bytes
 def b32decode(s, casefold: bool = false) -> bytes
 def b16encode(s: bytes) -> bytes
 def b16decode(s, casefold: bool = false) -> bytes
+def b85encode(b: bytes, pad: bool = false) -> bytes
+def z85encode(s: bytes) -> bytes
+def b85decode(b) -> bytes
+def z85decode(s) -> bytes
+def a85encode(b: bytes, *, foldspaces: bool = false, wrapcol: int = 0, pad: bool = false, adobe: bool = false) -> bytes
+def a85decode(b, *, foldspaces: bool = false, adobe: bool = false, ignorechars: bytes = b" \t\n\r\v") -> bytes
 ```
 
 ### `binascii`
@@ -665,6 +721,48 @@ def calendar(theyear: int, w: int = 2, l: int = 1, c: int = 6, m: int = 3) -> st
 def prcal(theyear: int, w: int = 0, l: int = 0, c: int = 6, m: int = 3)
 def timegm(tuple) -> int
     Seconds since 1970 of a time in UTC: what `time.gmtime` gives, or a tuple that begins with year, month, day, hour, minute, second.
+```
+
+### `cmath`
+
+Functions for complex numbers, like the module `cmath` of Python. Unlike those of `math` they raise errors:
+ValueError outside the domain, OverflowError for a result that is too large.
+
+```
+const pi = 3.141592653589793
+const e = 2.718281828459045
+const tau = 6.283185307179586
+const inf = 1.0 / 0.0
+const nan = inf - inf
+infj
+nanj
+def phase(z: complex) -> float
+def polar(z: complex) -> (float, float)
+    Length and angle.
+def rect(r: float, phi: float) -> complex
+    The number with this length and angle.
+def isfinite(z: complex) -> bool
+def isnan(z: complex) -> bool
+def isinf(z: complex) -> bool
+def isclose(a: complex, b: complex, *, rel_tol: float = 1e-9, abs_tol: float = 0.0) -> bool
+def sqrt(z: complex) -> complex
+def exp(z: complex) -> complex
+def log(z: complex) -> complex
+def log(z: complex, base: complex) -> complex
+def log10(z: complex) -> complex
+def sinh(z: complex) -> complex
+def cosh(z: complex) -> complex
+def tanh(z: complex) -> complex
+def asinh(z: complex) -> complex
+def acosh(z: complex) -> complex
+def atanh(z: complex) -> complex
+def acos(z: complex) -> complex
+def sin(z: complex) -> complex
+    The functions of a circle are those of the hyperbola, turned by a right angle.
+def cos(z: complex) -> complex
+def tan(z: complex) -> complex
+def asin(z: complex) -> complex
+def atan(z: complex) -> complex
 ```
 
 ### `collections`
@@ -800,6 +898,19 @@ alias defaultdict = DefaultDict
 
 Names for type annotations in Python programs, see the module `typing`.
 
+### `colorsys`
+
+Conversions between RGB and YIQ, HLS, HSV. All parts are numbers from 0.0 to 1.0, except I and Q.
+
+```
+def rgb_to_yiq(r: float, g: float, b: float) -> Color
+def yiq_to_rgb(y: float, i: float, q: float) -> Color
+def rgb_to_hls(r: float, g: float, b: float) -> Color
+def hls_to_rgb(h: float, l: float, s: float) -> Color
+def rgb_to_hsv(r: float, g: float, b: float) -> Color
+def hsv_to_rgb(h: float, s: float, v: float) -> Color
+```
+
 ### `configparser`
 
 Python's `configparser`: files with [sections] of `key = value` lines.
@@ -905,6 +1016,18 @@ const QUOTE_MINIMAL = 0
 const QUOTE_ALL = 1
 const QUOTE_NONNUMERIC = 2
 const QUOTE_NONE = 3
+const QUOTE_STRINGS = 4
+const QUOTE_NOTNULL = 5
+class Error(Exception)
+class Dialect
+    A class that inherits from it, an object of it or a name like "excel-tab" is a `dialect`.
+class excel(Dialect)
+class excel_tab(excel)
+class unix_dialect(Dialect)
+def list_dialects() -> list[str]
+def get_dialect(name: str) -> Dialect
+def register_dialect(name: str, dialect = none, *, delimiter: str? = none, quotechar: str? = none, escapechar: str? = none, doublequote: bool? = none, skipinitialspace: bool? = none, lineterminator: str? = none, quoting: int? = none, strict: bool? = none)
+def unregister_dialect(name: str)
 def parse(text: str, separator: str = ",") -> list[list[str]]
     Rows of fields. Empty lines are skipped. ValueError when a quote is not closed.
 def parse_dicts(text: str, separator: str = ",") -> list[dict[str, str]]
@@ -913,8 +1036,10 @@ def stringify(rows, separator: str = ",") -> str
     Every row ends with a line end. The cells may have any type that str() accepts.
 class reader
     `lines`: an open file or a list of lines.
+    def line_num(self) -> int
 class DictReader
     Rows as dicts. Without `fieldnames` the first row holds the names. Missing fields are `restval`.
+    def line_num(self) -> int
 class writer
     The cells of a row may have different types: `w.writerow(["Budi", 20, 1.5])`; none gives an empty cell.
     def writerow(self, row: Json) -> int
@@ -925,6 +1050,11 @@ class DictWriter
     def writeheader(self) -> int
     def writerow(self, row: Json) -> int
     def writerows(self, rows: Json)
+class Sniffer
+    Guesses the dialect of a text.
+    def sniff(self, sample: str, delimiters: str? = none) -> Dialect
+    def has_header(self, sample: str) -> bool
+        Whether the first row has other types or lengths than the rest
 ```
 
 ### `dataclasses`
@@ -1144,6 +1274,44 @@ struct Decimal
         self * 10**other
 ```
 
+### `difflib`
+
+Comparing texts and lists: the results are those of Python's `difflib`.
+
+```
+struct Match
+class SequenceMatcher[E]
+    E is the type of the elements: `str` for texts.
+    def set_seqs(self, a, b)
+    def set_seq1(self, a)
+    def set_seq2(self, b)
+    def find_longest_match(self, alo: int = 0, ahi: int? = none, blo: int = 0, bhi: int? = none) -> Match
+        The first of the longest blocks that both have in a[alo:ahi] and b[blo:bhi].
+    def get_matching_blocks(self) -> list[Match]
+        All blocks from left to right; the last one is empty and stands at the end of both.
+    def get_opcodes(self) -> list[Opcode]
+        How `a` becomes `b`: ("replace" | "delete" | "insert" | "equal", i1, i2, j1, j2)
+    def get_grouped_opcodes(self, n: int = 3) -> list[list[Opcode]]
+        The changes in groups, each with up to `n` equal elements around it
+    def ratio(self) -> float
+        1.0 for equal sequences, 0.0 if they have nothing in common
+    def quick_ratio(self) -> float
+        Not smaller than `ratio()`, and faster
+    def real_quick_ratio(self) -> float
+def get_close_matches(word: str, possibilities, n: int = 3, cutoff: float = 0.6) -> list[str]
+    The best of `possibilities`, the most similar first; those below `cutoff` do not count.
+def unified_diff(a, b, fromfile: str = "", tofile: str = "", fromfiledate: str = "", tofiledate: str = "", n: int = 3, lineterm: str = "\n")
+def context_diff(a, b, fromfile: str = "", tofile: str = "", fromfiledate: str = "", tofiledate: str = "", n: int = 3, lineterm: str = "\n")
+def IS_LINE_JUNK(line: str) -> bool
+def IS_CHARACTER_JUNK(ch: str) -> bool
+def ndiff(a, b, linejunk: (fn(str) -> bool)? = none, charjunk: (fn(str) -> bool)? = IS_CHARACTER_JUNK) -> list[str]
+    All lines of both with "- ", "+ ", "  ", and "? " below a line that was only changed in some places
+class Differ
+    def compare(self, a, b) -> list[str]
+def restore(delta, which: int) -> list[str]
+    The lines of the first (1) or the second (2) text, from the result of `ndiff`
+```
+
 ### `encoding`
 
 Bytes and text: UTF-8, hexadecimal, Base64, percent encoding, CRC-32 and SHA-256.
@@ -1260,6 +1428,8 @@ def fnmatch(name, pat: str) -> bool
     On Windows capital letters do not matter.
 def fnmatchcase(name, pat: str) -> bool
 def filter(names, pat: str) -> list[str]
+def translate(pat: str) -> str
+    The regular expression that means the same
 ```
 
 ### `fractions`
@@ -1396,6 +1566,30 @@ struct Vec2
     def rotated(self, angle: float) -> Vec2
 ```
 
+### `getopt`
+
+Python's `getopt`: options of a program as in C
+
+```
+class GetoptError(Error)
+alias error = GetoptError
+def getopt(args: list[str], shortopts: str, longopts: list[str] = []) -> (list[(str, str)], list[str])
+def gnu_getopt(args: list[str], shortopts: str, longopts: list[str] = []) -> (list[(str, str)], list[str])
+    Options may stand behind other arguments.
+```
+
+### `getpass`
+
+Reading a password without showing it
+
+```
+class GetPassWarning(Warning)
+def getpass(prompt: str = "Password: ") -> str
+    If the input is no terminal, for example a pipe, the line is read as it is.
+def getuser() -> str
+    The name under which the user is logged in
+```
+
 ### `glob`
 
 Files whose names fit a pattern (see `fnmatch`), sorted within each folder. `**` stands for any number of folders,
@@ -1406,6 +1600,22 @@ def has_magic(text: str) -> bool
 def escape(pathname) -> str
 def glob(pathname, root_dir = "", recursive: bool = false, include_hidden: bool = false) -> list[str]
 def iglob(pathname, root_dir = "", recursive: bool = false, include_hidden: bool = false) -> iter[str]
+```
+
+### `graphlib`
+
+Python's `graphlib`: an order in which every node comes behind the ones that it needs
+
+```
+class CycleError(ValueError)
+    Python's `graphlib`: an order in which every node comes behind the ones that it needs
+class TopologicalSorter[T]
+    def add(self, node: T, *predecessors: T)
+    def prepare(self)
+    def get_ready(self) -> tuple[T, ...]
+    def is_active(self) -> bool
+    def done(self, *nodes: T)
+    def static_order(self) -> list[T]
 ```
 
 ### `hashlib`
@@ -1452,6 +1662,22 @@ def merge(*, key = none, reverse: bool = false)
     One sorted sequence out of several, element by element.
 def merge(a, b, *, key = none, reverse: bool = false)
 def merge(*iterables, key = none, reverse: bool = false)
+```
+
+### `hmac`
+
+Python's `hmac`: a hash that only the owner of a key can make
+
+```
+class HMAC
+    def update(self, msg: bytes)
+    def digest(self) -> bytes
+    def hexdigest(self) -> str
+    def copy(self) -> HMAC
+def new(key: bytes, msg: bytes? = none, digestmod = "") -> HMAC
+    `digestmod`: a name like "sha256" or a function like `hashlib.sha256`
+def digest(key: bytes, msg: bytes, digest) -> bytes
+def compare_digest(a, b) -> bool
 ```
 
 ### `html`
@@ -1553,6 +1779,84 @@ class BytesIO(BinaryFile)
     def close(self)
 ```
 
+### `ipaddress`
+
+Addresses and networks of IPv4. An address of IPv6 has 128 bits and no int can hold it: such a text raises
+ValueError, as every text that is no address.
+
+```
+class AddressValueError(ValueError)
+class NetmaskValueError(ValueError)
+const IPV4LENGTH = 32
+def ip_address(address) -> IPv4Address
+def ip_network(address, strict: bool = true) -> IPv4Network
+def ip_interface(address) -> IPv4Interface
+struct IPv4Address
+    def version(self) -> int
+    def max_prefixlen(self) -> int
+    def packed(self) -> bytes
+    def compressed(self) -> str
+    def exploded(self) -> str
+    def reverse_pointer(self) -> str
+    def is_private(self) -> bool
+    def is_global(self) -> bool
+    def is_multicast(self) -> bool
+    def is_reserved(self) -> bool
+    def is_loopback(self) -> bool
+    def is_link_local(self) -> bool
+    def is_unspecified(self) -> bool
+struct IPv4Network
+    def version(self) -> int
+    def max_prefixlen(self) -> int
+    def num_addresses(self) -> int
+    def broadcast_address(self) -> IPv4Address
+    def netmask(self) -> IPv4Address
+    def hostmask(self) -> IPv4Address
+    def with_prefixlen(self) -> str
+    def with_netmask(self) -> str
+    def with_hostmask(self) -> str
+    def compressed(self) -> str
+    def exploded(self) -> str
+    def is_private(self) -> bool
+    def is_global(self) -> bool
+    def is_multicast(self) -> bool
+    def is_reserved(self) -> bool
+    def is_loopback(self) -> bool
+    def is_link_local(self) -> bool
+    def is_unspecified(self) -> bool
+    def hosts(self) -> iter[IPv4Address]
+        The addresses for devices: without the address of the network and that for all
+    def overlaps(self, o: IPv4Network) -> bool
+    def subnet_of(self, o: IPv4Network) -> bool
+    def supernet_of(self, o: IPv4Network) -> bool
+    def compare_networks(self, o: IPv4Network) -> int
+    def subnets(self, prefixlen_diff: int = 1, new_prefix: int? = none) -> iter[IPv4Network]
+    def supernet(self, prefixlen_diff: int = 1, new_prefix: int? = none) -> IPv4Network
+    def address_exclude(self, other: IPv4Network) -> iter[IPv4Network]
+        The networks that are left without `other`
+struct IPv4Interface
+    An address of a device together with its network
+    def version(self) -> int
+    def netmask(self) -> IPv4Address
+    def hostmask(self) -> IPv4Address
+    def packed(self) -> bytes
+    def with_prefixlen(self) -> str
+    def with_netmask(self) -> str
+    def with_hostmask(self) -> str
+    def compressed(self) -> str
+    def is_private(self) -> bool
+    def is_global(self) -> bool
+    def is_multicast(self) -> bool
+    def is_loopback(self) -> bool
+    def is_link_local(self) -> bool
+def summarize_address_range(first: IPv4Address, last: IPv4Address) -> iter[IPv4Network]
+    The fewest networks that hold exactly the addresses from `first` to `last`
+def collapse_addresses(addresses) -> iter[IPv4Network]
+    The same addresses as few networks
+def v4_int_to_packed(address: int) -> bytes
+def get_mixed_type_key(obj) -> (int, int, int)
+```
+
 ### `itertools`
 
 Functions for iteration, as in Python. Everything here is a generator, `repeat(x, n)` and `tee` excepted;
@@ -1652,6 +1956,10 @@ def parse(text: str) -> Json
 def quote(s: str, ascii: bool = false) -> str
     Text with quotes and escapes. `ascii`: other characters are escaped too.
 def to_json(value) -> Json
+class JSONEncoder
+    `class E(JSONEncoder)` with its own `default`, for `dumps(x, cls=E)`
+    def default(self, o)
+    def encode(self, o) -> str
 def stringify(value: Json, indent: int = 0) -> str
     `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
 def loads(text: str) -> Json
@@ -1659,6 +1967,18 @@ def loads(text: str) -> Json
 def dumps(value: Json, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str
 def load(file: File) -> Json
 def dump(value: Json, file: File, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true)
+```
+
+### `keyword`
+
+Python's `keyword`: the words of Python 3
+
+```
+const kwlist = ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]
+    Python's `keyword`: the words of Python 3
+const softkwlist = ["_", "case", "match", "type"]
+def iskeyword(s: str) -> bool
+def issoftkeyword(s: str) -> bool
 ```
 
 ### `logging`
@@ -1772,9 +2092,9 @@ def exp(x: float) -> float
 def log(x: float) -> float
 def log(x: float, base: float) -> float
 def log1p(x: float) -> float
-    log(1 + x), exact for small x too
+    log(1 + x), exact for small x too: the method of the C library.
 def expm1(x: float) -> float
-    exp(x) - 1, exact for small x too
+    exp(x) - 1, exact for small x too: the method of the C library.
 def exp2(x: float) -> float
 def log2(x: float) -> float
 def log10(x: float) -> float
@@ -1901,6 +2221,22 @@ def concat(a, b)
 def contains(a, b) -> bool
 def getitem(a, i)
 def setitem(a, i, x)
+def delitem(a, i)
+def is_(a, b) -> bool
+def is_not(a, b) -> bool
+def index(a: int) -> int
+def inv(a)
+def countOf(a, b) -> int
+def indexOf(a, b) -> int
+def length_hint(a, default: int = 0) -> int
+def iadd(a, b)
+    The value of `a += b`: a list changes, a number does not.
+def isub(a, b)
+def imul(a, b)
+def iand(a, b)
+def ior(a, b)
+def ixor(a, b)
+def iconcat(a, b)
 ```
 
 ### `os`
@@ -1915,7 +2251,15 @@ F_OK = 0
 X_OK = 1
 W_OK = 2
 R_OK = 4
+SEEK_SET = 0
+SEEK_CUR = 1
+SEEK_END = 2
 def fspath(path) -> str
+def fsencode(filename) -> bytes
+def fsdecode(filename) -> str
+def get_exec_path() -> list[str]
+def urandom(size: int) -> bytes
+    Random bytes that nobody can guess
 def strerror(code: int) -> str
 def args() -> list[str]
     Program arguments without the program name.
@@ -2129,6 +2473,10 @@ def platform() -> str
 def python_version() -> str
     The version of Python whose rules WeaR follows.
 def python_implementation() -> str
+def python_version_tuple() -> (str, str, str)
+def architecture() -> (str, str)
+struct uname_result
+def uname() -> uname_result
 ```
 
 ### `pprint`
@@ -2148,22 +2496,40 @@ def saferepr(object) -> str
     One line, with sorted keys.
 ```
 
+### `queue`
+
+Queues with the functions of Python. A program has one thread, so a queue that is empty or full stays so:
+where Python would wait for another thread, `get` and `put` raise `Empty` and `Full` at once.
+
+```
+class Empty(Error)
+class Full(Error)
+class ShutDown(Error)
+class Queue[T](_Base[T])
+class SimpleQueue[T](_Base[T])
+class LifoQueue[T](_Base[T])
+class PriorityQueue[T](_Base[T])
+    The smallest item comes first.
+```
+
 ### `random`
 
-Pseudo-random numbers: xoshiro128++, seeded with splitmix32. The same seed gives the same sequence
-on every target, because only 32-bit steps are used. Not for cryptography.
+Pseudo-random numbers with the generator of Python (MT19937) and its algorithms: a seed gives the numbers that
+it gives there, on every target. Without a seed they come from xoshiro128++, which is faster. Not for cryptography.
 
 ```
 class Random
+    False: the numbers come from xoshiro128++, and the lists are empty.
     def seed(self, a = none)
-        A number, a text or none
-    def getstate(self) -> (u32, u32, u32, u32)
-    def setstate(self, state: (u32, u32, u32, u32))
+        A number, a text, bytes or none
+    def getstate(self) -> (int, tuple[int, ...], float?)
+    def setstate(self, state: (int, tuple[int, ...], float?))
     def bits(self) -> u32
         32 random bits.
     def random(self) -> float
         0 <= x < 1, 53 random bits.
     def getrandbits(self, k: int) -> int
+    def randbytes(self, n: int) -> bytes
     def uniform(self, a: float, b: float) -> float
     def randint(self, a: int, b: int) -> int
         a <= x <= b
@@ -2179,7 +2545,7 @@ class Random
     def sample(self, population, k: int, *, counts = none)
         k different elements in random order; `counts` tells how often each one is there.
     def gauss(self, mu: float = 0.0, sigma: float = 1.0) -> float
-        Normal distribution (polar method).
+        Normal distribution
     def normalvariate(self, mu: float = 0.0, sigma: float = 1.0) -> float
     def lognormvariate(self, mu: float = 0.0, sigma: float = 1.0) -> float
     def triangular(self, low: float = 0.0, high: float = 1.0, mode: float? = none) -> float
@@ -2187,20 +2553,21 @@ class Random
     def paretovariate(self, alpha: float) -> float
     def weibullvariate(self, alpha: float, beta: float) -> float
     def gammavariate(self, alpha: float, beta: float) -> float
-        The method of Marsaglia and Tsang; the mean is alpha * beta.
+        The mean is alpha * beta.
     def betavariate(self, alpha: float, beta: float) -> float
     def vonmisesvariate(self, mu: float, kappa: float) -> float
-        An angle around mu (method of Best and Fisher)
+        An angle around mu
     def binomialvariate(self, n: int = 1, p: float = 0.5) -> int
         How many of n trials succeed if each one does with the probability p.
 class SystemRandom(Random)
     Numbers from the system; they cannot be repeated.
-    def bits(self) -> u32
+    def seed(self, a = none)
 def seed(a = none)
-def getstate() -> (u32, u32, u32, u32)
-def setstate(state: (u32, u32, u32, u32))
+def getstate() -> (int, tuple[int, ...], float?)
+def setstate(state: (int, tuple[int, ...], float?))
 def random() -> float
 def getrandbits(k: int) -> int
+def randbytes(n: int) -> bytes
 def uniform(a: float, b: float) -> float
 def randint(a: int, b: int) -> int
 def randrange(stop: int) -> int
@@ -2211,7 +2578,7 @@ def choices(population, weights = none, *, cum_weights = none, k: int = 1)
 def shuffle(x)
 def sample(population, k: int, *, counts = none)
 def gauss(mu: float = 0.0, sigma: float = 1.0) -> float
-alias normalvariate = gauss
+def normalvariate(mu: float = 0.0, sigma: float = 1.0) -> float
 def lognormvariate(mu: float = 0.0, sigma: float = 1.0) -> float
 def triangular(low: float = 0.0, high: float = 1.0, mode: float? = none) -> float
 def expovariate(lambd: float = 1.0) -> float
@@ -2225,13 +2592,17 @@ def binomialvariate(n: int = 1, p: float = 0.5) -> int
 
 ### `re`
 
-Regular expressions with the syntax of Python's `re` (backtracking matcher).
+Regular expressions with the syntax, the messages and the results of Python's `re` (backtracking matcher).
 
-Supported: . ^ $ \A \Z \b \B, \d \w \s and their negations, [classes], (groups), (?:...), (?P<name>...),
-| , greedy and lazy * + ? {m} {m,n}, \1, (?P=name), (?=...), (?!...), (?<=...), (?<!...), flags i m s x
-as in (?im) or as an argument. `\d`, `\w` and case folding follow str.isdigit() and friends. An invalid pattern raises ValueError.
+Supported: . ^ $ \A \Z \b \B, \d \w \s and their negations, [classes], (groups), (?:...), (?P<name>...), |,
+greedy, lazy and possessive * + ? {m} {m,n}, \1, (?P=name), (?=...), (?!...), (?<=...), (?<!...), (?>...),
+(?(1)yes|no), (?#...), flags a i m s x as in (?im), as in (?i:...) or as an argument.
+An invalid pattern raises `re.error`, which is a ValueError here.
 
 ```
+class PatternError(ValueError)
+    `msg` without the place, which is `pos`
+alias error = PatternError
 class Match
     A successful match.
     def group(self) -> str
@@ -2240,10 +2611,11 @@ class Match
         at once; `groups()` and `groupdict()` have none there.
     def group(self, a, b) -> (str, str)
     def group(self, a, b, c) -> (str, str, str)
-    def groups(self) -> list[str?]
-        Groups 1, 2, ...
+    def group(self, a, b, c, d) -> (str, str, str, str)
+    def groups(self, default: str? = none) -> tuple[str?, ...]
+        Groups 1, 2, ..., with `default` for those that took no part
     def group_dict(self) -> dict[str, str]
-    def groupdict(self) -> dict[str, str?]
+    def groupdict(self, default: str? = none) -> dict[str, str?]
     def lastindex(self) -> int
     def lastgroup(self) -> str
     def start(self, g = 0) -> int
@@ -2251,17 +2623,18 @@ class Match
     def span(self, g = 0) -> (int, int)
     def string(self) -> str
     def expand(self, template: str) -> str
+        The text of `template` with the groups for \1 and \g<name>
 class Pattern
-    def match(self, s: str, pos: int = 0) -> Match?
-        At the start of the text, or at `pos`.
-    def fullmatch(self, s: str) -> Match?
+    def match(self, s: str, pos: int = 0, endpos: int? = none) -> Match?
+        At the start of the text, or at `pos`. The text ends at `endpos` for all of these.
+    def fullmatch(self, s: str, pos: int = 0, endpos: int? = none) -> Match?
         The whole text.
-    def search(self, s: str, pos: int = 0) -> Match?
+    def search(self, s: str, pos: int = 0, endpos: int? = none) -> Match?
         First match anywhere, or from `pos` on.
     def test(self, s: str) -> bool
-    def matches(self, s: str) -> list[Match]
+    def matches(self, s: str, pos: int = 0, endpos: int? = none) -> list[Match]
         All matches that do not overlap, from left to right.
-    def find_all(self, s: str) -> list[str]
+    def find_all(self, s: str, pos: int = 0, endpos: int? = none) -> list[str]
         Texts of all matches; with one group in the pattern the texts of that group.
     def replace(self, s: str, replacement: str, count: int = 0) -> str
         `replacement` may contain \1, \g<name> and \\. A count of 0 replaces all matches.
@@ -2270,42 +2643,66 @@ class Pattern
         The names of Python. `replacement` may be a function here.
     def subn(self, replacement, s: str, count: int = 0) -> (str, int)
         The new text and how many matches were replaced.
-    def findall(self, s: str) -> list[str]
+    def findall(self, s: str, pos: int = 0, endpos: int? = none) -> list[str]
         With several groups the compiler makes a list of tuples of it, if it can see the pattern.
-    def finditer(self, s: str) -> list[Match]
+    def finditer(self, s: str, pos: int = 0, endpos: int? = none) -> list[Match]
+    def groupindex(self) -> dict[str, int]
     def split(self, s: str, maxsplit: int = 0) -> list[str]
         Pieces between the matches, at most `maxsplit` splits (0: no limit), and between them the texts of the
         groups. A group that took no part gives "", where Python has none.
-struct Flags
-    A str with any of i (ignore case), m (^ and $ match at every line), s (. matches line ends) and x (spaces
-    and comments in the pattern do not count) will do too: `re.compile("a.b", "is")` and `re.compile("a.b", re.IGNORECASE | re.DOTALL)` are the same.
-const IGNORECASE = Flags("i")
-const MULTILINE = Flags("m")
-const DOTALL = Flags("s")
-const VERBOSE = Flags("x")
+const NOFLAG = 0
+    Flags as in Python: `re.I | re.M`; `flags` may also be a text with the letters: "im".
+const IGNORECASE = 2
+const MULTILINE = 8
+const DOTALL = 16
+const UNICODE = 32
+const VERBOSE = 64
+const ASCII = 256
 const I = IGNORECASE
 const M = MULTILINE
 const S = DOTALL
+const U = UNICODE
 const X = VERBOSE
-def compile(pattern: str, flags: Flags = Flags("")) -> Pattern
-def match(pattern: str, s: str, flags: Flags = Flags("")) -> Match?
-def fullmatch(pattern: str, s: str, flags: Flags = Flags("")) -> Match?
-def search(pattern: str, s: str, flags: Flags = Flags("")) -> Match?
-def test(pattern: str, s: str, flags: Flags = Flags("")) -> bool
-def matches(pattern: str, s: str, flags: Flags = Flags("")) -> list[Match]
-def find_all(pattern: str, s: str, flags: Flags = Flags("")) -> list[str]
-def replace(pattern: str, replacement: str, s: str, flags: Flags = Flags("")) -> str
-def sub(pattern: str, replacement, s: str, count: int = 0, flags: Flags = Flags("")) -> str
+const A = ASCII
+alias RegexFlag = int
+struct Flags
+def compile(pattern, flags: Flags = Flags(0)) -> Pattern
+def purge()
+def match(pattern, s: str, flags: Flags = Flags(0)) -> Match?
+def fullmatch(pattern, s: str, flags: Flags = Flags(0)) -> Match?
+def search(pattern, s: str, flags: Flags = Flags(0)) -> Match?
+def test(pattern, s: str, flags: Flags = Flags(0)) -> bool
+def matches(pattern, s: str, flags: Flags = Flags(0)) -> list[Match]
+def find_all(pattern, s: str, flags: Flags = Flags(0)) -> list[str]
+def replace(pattern, replacement: str, s: str, flags: Flags = Flags(0)) -> str
+def sub(pattern, replacement, s: str, count: int = 0, flags: Flags = Flags(0)) -> str
     Like `replace` with the order of parameters of Python; `replacement` may be a function that gets the Match.
     A count of 0 replaces all matches.
-def subn(pattern: str, replacement, s: str, count: int = 0, flags: Flags = Flags("")) -> (str, int)
-def split(pattern: str, s: str, maxsplit: int = 0, flags: Flags = Flags("")) -> list[str]
+def subn(pattern, replacement, s: str, count: int = 0, flags: Flags = Flags(0)) -> (str, int)
+def split(pattern, s: str, maxsplit: int = 0, flags: Flags = Flags(0)) -> list[str]
     At most `maxsplit` splits; 0: no limit.
-def findall(pattern: str, s: str, flags: Flags = Flags("")) -> list[str]
+def findall(pattern, s: str, flags: Flags = Flags(0)) -> list[str]
     The names of Python's re module.
 alias finditer = matches
 def escape(text: str) -> str
     Puts a backslash before every character with a special meaning.
+```
+
+### `sched`
+
+Runs functions at given times, as Python's `sched` does.
+
+```
+class Event
+class scheduler
+    def enterabs(self, time: float, priority: int, action, argument = ()) -> Event
+        `argument` is the tuple of the arguments for `action`.
+    def enter(self, delay: float, priority: int, action, argument = ()) -> Event
+    def cancel(self, event: Event)
+    def empty(self) -> bool
+    def queue(self) -> list[Event]
+    def run(self, blocking: bool = true) -> float?
+        Waits for every event; without `blocking` it runs those that are due and returns the time until the next one.
 ```
 
 ### `secrets`
@@ -2324,6 +2721,18 @@ def randbelow(exclusive_upper_bound: int) -> int
 def choice[T](seq: list[T]) -> T
 def compare_digest[T](a: T, b: T) -> bool
     Compares two str or two bytes in a time that does not tell where they differ.
+```
+
+### `shlex`
+
+Splitting and quoting the words of a command line as a Unix shell does it
+
+```
+def split(s: str, comments: bool = false, posix: bool = true) -> list[str]
+    `comments`: "#" begins a comment. Without `posix` the quotes stay in the words.
+def quote(s: str) -> str
+    A text that the shell reads as one word
+def join(split_command) -> str
 ```
 
 ### `shutil`
@@ -2440,6 +2849,24 @@ class Template
     def get_identifiers(self) -> list[str]
 ```
 
+### `struct`
+
+Numbers and texts in the form of C structures. The compiler reads the format of `unpack`, which says what the
+result is, so it has to stand in the program: `struct.unpack("<IH", data)` or `Struct("<IH")`.
+
+```
+class error(Error)
+def calcsize(format) -> int
+def pack(format, *values) -> bytes
+def pack_into(format, buffer: bytearray, offset: int, *values)
+def unpack(format, buffer)
+    The compiler writes something else for calls of these.
+def unpack_from(format, buffer, offset: int = 0)
+def iter_unpack(format, buffer)
+class Struct
+    def pack(self, *values) -> bytes
+```
+
 ### `subprocess`
 
 Runs other programs and waits for them. A program gets its arguments as they are, no shell looks at them, unless
@@ -2478,12 +2905,18 @@ argv: list[str]
 executable
 maxsize
 byteorder = "little"
+const maxunicode = 1114111
 platform
     "linux", "win32", "darwin" or "browser"
 version_info
     The version of Python whose rules WeaR follows.
 version
+const hexversion = 0x030D00F0
 float_info
+def getdefaultencoding() -> str
+def getfilesystemencoding() -> str
+def intern(text: str) -> str
+    Equal texts are equal without it.
 def exit(code = none)
     Ends the program unless somebody catches the SystemExit. `exit("text")` reports an error, as in Python.
 def setrecursionlimit(limit: int)
@@ -2558,15 +2991,21 @@ def table(rows: list[list[str]]) -> str
 
 ### `textwrap`
 
-Python's `textwrap`; the module `text` has the same and more.
+Python's `textwrap`. The module `text` has simpler functions and tables.
 
 ```
-def wrap(text: str, width: int = 70) -> list[str]
-def fill(text: str, width: int = 70) -> str
+class TextWrapper
+    def wrap(self, text: str) -> list[str]
+        The lines of `text`, at most `width` characters long. All white space counts as blanks.
+    def fill(self, text: str) -> str
+def wrap(text: str, width: int = 70, initial_indent: str = "", subsequent_indent: str = "", expand_tabs: bool = true, replace_whitespace: bool = true, fix_sentence_endings: bool = false, break_long_words: bool = true, drop_whitespace: bool = true, break_on_hyphens: bool = true, tabsize: int = 8, max_lines: int? = none, placeholder: str = " [...]") -> list[str]
+def fill(text: str, width: int = 70, initial_indent: str = "", subsequent_indent: str = "", expand_tabs: bool = true, replace_whitespace: bool = true, fix_sentence_endings: bool = false, break_long_words: bool = true, drop_whitespace: bool = true, break_on_hyphens: bool = true, tabsize: int = 8, max_lines: int? = none, placeholder: str = " [...]") -> str
+def shorten(text: str, width: int, initial_indent: str = "", break_long_words: bool = true, break_on_hyphens: bool = true, placeholder: str = " [...]") -> str
+    White space becomes one blank; what does not fit is left out at the end.
 def dedent(text: str) -> str
-def indent(text: str, prefix: str) -> str
-def shorten(text: str, width: int, placeholder: str = " [...]") -> str
-    White space becomes one blank; words that do not fit are left out at the end.
+    Removes the blanks and tabs that all lines have in common at their start.
+def indent(text: str, prefix: str, predicate = none) -> str
+    Puts `prefix` before the lines for which `predicate` is true, or before all that are not blank.
 ```
 
 ### `time`
@@ -2640,6 +3079,64 @@ daylight
 tzname
 ```
 
+### `timeit`
+
+Python's `timeit`. Measured is a function, not the text of a program.
+
+```
+const default_number = 1000000
+const default_repeat = 5
+def default_timer() -> float
+def timeit(stmt, setup = none, timer = none, number: int = 1000000) -> float
+def repeat(stmt, setup = none, timer = none, repeat: int = 5, number: int = 1000000) -> list[float]
+class Timer
+    def timeit(self, number: int = 1000000) -> float
+    def repeat(self, repeat: int = 5, number: int = 1000000) -> list[float]
+    def autorange(self, callback = none) -> (int, float)
+        How often `stmt` runs in 0.2 seconds, and the time of that
+```
+
+### `tomllib`
+
+Reads TOML 1.0. The result is a `Json`, as from `json.loads`, with the messages of Python for wrong files.
+Json has no dates: they are texts in the form of `str(datetime)`, which `datetime.fromisoformat` reads.
+
+```
+class TOMLDecodeError(ValueError)
+def loads(s: str) -> Json
+def load(fp) -> Json
+    `fp` is a file opened with "rb", as in Python; one with text works too.
+```
+
+### `traceback`
+
+Python's `traceback`. Only the line of the last `raise` is known, not the calls that led to it.
+
+```
+def format_exception_only(exc, value = none) -> list[str]
+def format_exception(exc, value = none, tb = none, limit: int? = none, chain: bool = true) -> list[str]
+def print_exception(exc, value = none, tb = none, limit: int? = none, file = none, chain: bool = true)
+def format_exc(limit: int? = none, chain: bool = true, *, _error: Error? = none) -> str
+    The error that is being handled: the compiler adds it.
+def print_exc(limit: int? = none, file = none, chain: bool = true, *, _error: Error? = none)
+```
+
+### `types`
+
+`SimpleNamespace(x=1, y=2)` is an object with these attributes; the compiler makes a class for the names.
+
+```
+class MappingProxyType[K, V]
+    A dict that this view cannot change, but that shows what others change.
+    def get(self, key: K, default = none)
+    def keys(self) -> list[K]
+    def values(self) -> list[V]
+    def items(self) -> list[(K, V)]
+    def copy(self) -> dict[K, V]
+class SimpleNamespace
+    The compiler puts a class of its own in place of this one wherever the program makes an object.
+```
+
 ### `typing`
 
 Names for type annotations in Python programs. WeaR writes `list[int]`, `dict[str, int]`, `int?`
@@ -2647,6 +3144,71 @@ and `iter[int]`. A parameter that is `Iterable[...]` takes everything that can b
 
 ```
 const TYPE_CHECKING = false
+```
+
+### `unittest`
+
+Python's `unittest`. The compiler finds the test classes and their methods (crates/wear-sema/src/unittest.rs):
+it makes the suites, turns `with self.assertRaises(E)` and `with self.subTest(...)` into `try`, and lets
+`setUp` run when the object of a test is made.
+
+```
+class SkipTest(Exception)
+class TestCase
+    Longer differences are left out; none: never.
+    def tearDown(self)
+    def id(self) -> str
+    def addCleanup(self, function)
+    def addCleanup(self, function, a)
+    def addCleanup(self, function, a, b)
+    def addCleanup(self, function, a, b, c)
+    def doCleanups(self)
+    def skipTest(self, reason: str)
+    def fail(self, msg: str? = none)
+    def assertTrue(self, expr, msg: str? = none)
+    def assertFalse(self, expr, msg: str? = none)
+    def assertEqual(self, first, second, msg: str? = none)
+    def assertNotEqual(self, first, second, msg: str? = none)
+    def assertListEqual(self, list1, list2, msg: str? = none)
+    def assertTupleEqual(self, tuple1, tuple2, msg: str? = none)
+    def assertDictEqual(self, d1, d2, msg: str? = none)
+    def assertSetEqual(self, set1, set2, msg: str? = none)
+    def assertSequenceEqual(self, seq1, seq2, msg: str? = none)
+    def assertMultiLineEqual(self, first: str, second: str, msg: str? = none)
+    def assertIs(self, expr1, expr2, msg: str? = none)
+    def assertIsNot(self, expr1, expr2, msg: str? = none)
+    def assertIsNone(self, obj, msg: str? = none)
+    def assertIsNotNone(self, obj, msg: str? = none)
+    def assertIn(self, member, container, msg: str? = none)
+    def assertNotIn(self, member, container, msg: str? = none)
+    def assertLess(self, a, b, msg: str? = none)
+    def assertLessEqual(self, a, b, msg: str? = none)
+    def assertGreater(self, a, b, msg: str? = none)
+    def assertGreaterEqual(self, a, b, msg: str? = none)
+    def assertAlmostEqual(self, first, second, places: int? = none, msg: str? = none, delta = none)
+    def assertNotAlmostEqual(self, first, second, places: int? = none, msg: str? = none, delta = none)
+    def assertCountEqual(self, first, second, msg: str? = none)
+        A text for each value, because not every value can be a key.
+    def assertRegex(self, text: str, expected_regex, msg: str? = none)
+    def assertNotRegex(self, text: str, unexpected_regex, msg: str? = none)
+    def assertLogs(self, logger = none, level: logging._Level? = none) -> _Logs
+        `cm.output` has the messages as text, `cm.records` the records.
+    def assertNoLogs(self, logger = none, level: logging._Level? = none) -> _Logs
+class TestSuite
+    def addTest(self, test)
+    def addTests(self, tests)
+    def countTestCases(self) -> int
+    def run(self, result: TestResult) -> TestResult
+class TestLoader
+    def loadTestsFromTestCase(self, testCaseClass: _Suite) -> TestSuite
+defaultTestLoader
+class TestResult
+    def stop(self)
+    def wasSuccessful(self) -> bool
+class TextTestRunner
+    def run(self, test: TestSuite) -> TestResult
+class TestProgram
+def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? = none, testRunner: TextTestRunner? = none, testLoader: TestLoader? = none, exit: bool = true,
 ```
 
 ### `urllib`
@@ -2725,69 +3287,20 @@ def uuid3(namespace: UUID, name: str) -> UUID
 def uuid5(namespace: UUID, name: str) -> UUID
 ```
 
-### `unittest`
+### `warnings`
 
-Python's `unittest`. The compiler finds the test classes and their methods (crates/wear-sema/src/unittest.rs):
-it makes the suites, turns `with self.assertRaises(E)` and `with self.subTest(...)` into `try`, and lets
-`setUp` run when the object of a test is made.
+Python's `warnings`: messages on stderr, each text and category once. Where the call stands is not known.
 
 ```
-class SkipTest(Exception)
-class TestCase
-    Longer differences are left out; none: never.
-    def tearDown(self)
-    def id(self) -> str
-    def addCleanup(self, function)
-    def addCleanup(self, function, a)
-    def addCleanup(self, function, a, b)
-    def addCleanup(self, function, a, b, c)
-    def doCleanups(self)
-    def skipTest(self, reason: str)
-    def fail(self, msg: str? = none)
-    def assertTrue(self, expr, msg: str? = none)
-    def assertFalse(self, expr, msg: str? = none)
-    def assertEqual(self, first, second, msg: str? = none)
-    def assertNotEqual(self, first, second, msg: str? = none)
-    def assertListEqual(self, list1, list2, msg: str? = none)
-    def assertTupleEqual(self, tuple1, tuple2, msg: str? = none)
-    def assertDictEqual(self, d1, d2, msg: str? = none)
-    def assertSetEqual(self, set1, set2, msg: str? = none)
-    def assertSequenceEqual(self, seq1, seq2, msg: str? = none)
-    def assertMultiLineEqual(self, first: str, second: str, msg: str? = none)
-    def assertIs(self, expr1, expr2, msg: str? = none)
-    def assertIsNot(self, expr1, expr2, msg: str? = none)
-    def assertIsNone(self, obj, msg: str? = none)
-    def assertIsNotNone(self, obj, msg: str? = none)
-    def assertIn(self, member, container, msg: str? = none)
-    def assertNotIn(self, member, container, msg: str? = none)
-    def assertLess(self, a, b, msg: str? = none)
-    def assertLessEqual(self, a, b, msg: str? = none)
-    def assertGreater(self, a, b, msg: str? = none)
-    def assertGreaterEqual(self, a, b, msg: str? = none)
-    def assertAlmostEqual(self, first, second, places: int? = none, msg: str? = none, delta = none)
-    def assertNotAlmostEqual(self, first, second, places: int? = none, msg: str? = none, delta = none)
-    def assertCountEqual(self, first, second, msg: str? = none)
-        A text for each value, because not every value can be a key.
-    def assertRegex(self, text: str, expected_regex, msg: str? = none)
-    def assertNotRegex(self, text: str, unexpected_regex, msg: str? = none)
-    def assertLogs(self, logger = none, level: logging._Level? = none) -> _Logs
-        `cm.output` has the messages as text, `cm.records` the records.
-    def assertNoLogs(self, logger = none, level: logging._Level? = none) -> _Logs
-class TestSuite
-    def addTest(self, test)
-    def addTests(self, tests)
-    def countTestCases(self) -> int
-    def run(self, result: TestResult) -> TestResult
-class TestLoader
-    def loadTestsFromTestCase(self, testCaseClass: _Suite) -> TestSuite
-defaultTestLoader
-class TestResult
-    def stop(self)
-    def wasSuccessful(self) -> bool
-class TextTestRunner
-    def run(self, test: TestSuite) -> TestResult
-class TestProgram
-def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? = none, testRunner: TextTestRunner? = none, testLoader: TestLoader? = none, exit: bool = true,
+class WarningMessage
+def warn(message, category = none, stacklevel: int = 1, source = none, *, skip_file_prefixes = none)
+def formatwarning(message, category, filename: str, lineno: int, line: str? = none) -> str
+def simplefilter(action: str, category = none, lineno: int = 0, append: bool = false)
+def filterwarnings(action: str, message: str = "", category = none, module: str = "", lineno: int = 0, append: bool = false)
+    `message` is the start of the text, as a regular expression.
+def resetwarnings()
+class catch_warnings
+    `with catch_warnings(record=True) as caught:`; the filters are the old ones afterwards.
 ```
 
 ### `web`

@@ -1,0 +1,120 @@
+# Python's `warnings`: messages on stderr, each text and category once. Where the call stands is not known.
+import re
+import sys
+
+# A name of a class
+def _name(category) -> str:
+    if category is str:
+        return category
+    else:
+        return category.__name__
+
+struct _Filter:
+    action: str
+    message: str
+    category: str
+
+_filters: list[_Filter] = []
+_shown: set[str] = set()
+_records: list[list[WarningMessage]] = []
+
+const _ignored = ["PendingDeprecationWarning", "ImportWarning", "ResourceWarning"]
+const _actions = ["error", "ignore", "always", "all", "default", "module", "once"]
+
+class WarningMessage:
+    message: Error
+    # Its name
+    category: str
+    filename: str = "<unknown>"
+    lineno: int = 0
+    def __init__(self, message: Error): self.message, self.category = message, type(message)
+    def __str__(self) -> str: return f"{{message : {repr(self.message)}, category : '{self.category}', filename : '{self.filename}', lineno : {self.lineno}, line : None}}"
+    def __repr__(self) -> str: return str(self)
+
+def _action(text: str, category: str) -> str:
+    for f in _filters:
+        if (f.category == "Warning" or f.category == category) and (f.message == "" or re.match(f.message, text, re.I) is not none):
+            return f.action
+    return "ignore" if category in _ignored else "default"
+
+def warn(message, category = none, stacklevel: int = 1, source = none, *, skip_file_prefixes = none):
+    if message is str:
+        if category is none:
+            _warn(UserWarning(message))
+        else:
+            _warn(category(message))
+    else:
+        _warn(message)
+
+def _warn(e: Error):
+    text = str(e)
+    category = type(e)
+    action = _action(text, category)
+    if action == "error":
+        raise e
+    if action == "ignore":
+        return
+    key = category + ":" + text
+    if action != "always" and action != "all":
+        if key in _shown:
+            return
+        _shown.add(key)
+    if len(_records) > 0:
+        _records[-1].append(WarningMessage(e))
+    else:
+        sys.stderr.write(f"{category}: {text}\n")
+
+def formatwarning(message, category, filename: str, lineno: int, line: str? = none) -> str:
+    text = f"{filename}:{lineno}: {_name(category)}: {message}\n"
+    return text if line is none else text + "  " + line.strip() + "\n"
+
+def simplefilter(action: str, category = none, lineno: int = 0, append: bool = false):
+    if category is none:
+        _filter(action, "", "Warning", append)
+    else:
+        _filter(action, "", _name(category), append)
+
+# `message` is the start of the text, as a regular expression.
+def filterwarnings(action: str, message: str = "", category = none, module: str = "", lineno: int = 0, append: bool = false):
+    if category is none:
+        _filter(action, message, "Warning", append)
+    else:
+        _filter(action, message, _name(category), append)
+
+def _filter(action: str, message: str, category: str, append: bool):
+    if action not in _actions:
+        raise ValueError(f"invalid action: {repr(action)}")
+    _filters.insert(len(_filters) if append else 0, _Filter(action, message, category))
+    _shown.clear()
+
+def resetwarnings():
+    _filters.clear()
+    _filters.append(_Filter("default", "", "Warning"))
+
+# `with catch_warnings(record=True) as caught:`; the filters are the old ones afterwards.
+class catch_warnings:
+    record: bool
+    action: str?
+    _category: str = "Warning"
+    _before: list[_Filter] = []
+    def __init__(self, *, record: bool = false, action: str? = none, category = none):
+        self.record, self.action = record, action
+        if category is not none:
+            self._category = _name(category)
+    def __enter__(self) -> list[WarningMessage]:
+        self._before = list(_filters)
+        caught: list[WarningMessage] = []
+        _shown.clear()
+        if self.record:
+            _records.append(caught)
+        a = self.action
+        if a is not none:
+            _filter(a, "", self._category, false)
+        return caught
+    def __exit__(self, kind, value, trace) -> bool:
+        if self.record:
+            _records.pop()
+        _filters.clear()
+        _filters.extend(self._before)
+        _shown.clear()
+        return false
