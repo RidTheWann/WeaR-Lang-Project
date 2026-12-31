@@ -76,7 +76,7 @@ impl<'a> Checker<'a> {
         let x = self.expr_wide(x);
         let (first, x) = match types.len() {
             1 if !exact => (vec![], x),
-            _ if x.is_simple() || self.test_path(&x).is_some() => (vec![], x),
+            _ if x.is_simple() || self.test_path(&x).is_some_and(|p| !p.has_call()) => (vec![], x),
             _ => self.hoist(x, "x"),
         };
         let mut out: Option<Cond> = None;

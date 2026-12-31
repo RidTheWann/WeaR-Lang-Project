@@ -206,11 +206,32 @@ inline wr_str *wr_os_realpath(const wr_str *path) {
     CloseHandle(h);
     return r;
 }
-/* Reading the target needs a structure that is not in the headers; the full path has to do. */
+/* What a link holds, REPARSE_DATA_BUFFER, is only in the headers for drivers. */
+typedef struct { DWORD tag; WORD size, reserved, real_at, real_size, shown_at, shown_size; wchar_t text[8000]; } wo_link;
+
 inline wr_str *wr_os_readlink(const wr_str *path) {
-    if (wr_os_kind(path, false) == 3) return wr_os_realpath(path);
-    wr_file_errno = wr_os_kind(path, true) ? 22 : 2;
-    return wr_empty;
+    wchar_t *w = wr_wide(path);
+    HANDLE h = !w ? INVALID_HANDLE_VALUE
+                  : CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return wr_file_failed(), wr_empty;
+    DWORD n = 0, read_link = 0x900A8, symbolic = 0xA000000C, junction = 0xA0000003;
+    wr_str *r = wr_empty;
+    wo_link *l = (wo_link *)calloc(1, sizeof(wo_link) + sizeof(wchar_t));
+    if (!l) wr_oom();
+    if (DeviceIoControl(h, read_link, NULL, 0, l, sizeof *l, &n, NULL) && (l->tag == symbolic || l->tag == junction)) {
+        size_t at = l->shown_size ? l->shown_at : l->real_at, size = l->shown_size ? l->shown_size : l->real_size;
+        /* a symbolic link has 4 bytes of flags before its text */
+        wchar_t *text = l->text + (l->tag == symbolic ? 2 : 0) + at / sizeof(wchar_t);
+        text[size / sizeof(wchar_t)] = 0;
+        r = wo_path(text);
+    } else {
+        wr_file_errno = 22;
+    }
+    free(l);
+    CloseHandle(h);
+    return r;
 }
 inline bool wr_os_access(const wr_str *path, int64_t mode) {
     wchar_t *w = wr_wide(path);

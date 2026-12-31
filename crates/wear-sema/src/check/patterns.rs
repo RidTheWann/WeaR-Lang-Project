@@ -932,9 +932,10 @@ impl<'a> Checker<'a> {
         (self.is_class(target) && self.upcast_path(target, ty).is_some()).then_some(false)
     }
 
-    /// The classes of all objects that a `d` can be, if `d` itself has none: it is abstract, or stands for `A | B`.
+    /// The classes of all objects that a `d` can be, if `d` itself has none: it is abstract, never
+    /// made, or stands for `A | B`.
     pub(super) fn leaves(&self, d: DeclId) -> Option<Vec<DeclId>> {
-        let none = |d: DeclId| self.d.ty(d).name.contains('|') || self.missing_method(d).is_some();
+        let none = |d: DeclId| self.d.ty(d).name.contains('|') || self.unmade.contains(&d) || self.missing_method(d).is_some();
         if !none(d) || !self.d.ty(d).generics.is_empty() {
             return None;
         }

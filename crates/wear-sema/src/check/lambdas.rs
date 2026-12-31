@@ -161,20 +161,22 @@ impl<'a> Checker<'a> {
             }
             self.self_escapes(span);
         }
-        let mut flow = self.cxr().flow.clone();
+        let flow = self.cxr().flow.clone();
         // The closure may run after the variable has changed.
         let writes = self.cxr().writes.clone();
-        flow.narrow.retain(|(p, _)| {
+        let now = std::mem::replace(self.flow(), flow);
+        self.doubt_unless(|s, p| {
             p.is_own()
                 && match p.root {
                     Root::Var(v) => {
-                        let info = &self.cxr().vars[v.ix()];
+                        let info = &s.cxr().vars[v.ix()];
                         let n = writes.names.get(&info.name).copied().unwrap_or(0);
                         info.kind == VarKind::Temp || n <= u32::from(info.kind != VarKind::Param)
                     }
                     Root::Glob(_) => false,
                 }
         });
+        let flow = std::mem::replace(self.flow(), now);
         let ty = self.t.func(params.clone(), ret);
         let env = Rc::new((self.cxr().env.clone(), flow));
         let id = LamId(self.lambdas.len() as u32);

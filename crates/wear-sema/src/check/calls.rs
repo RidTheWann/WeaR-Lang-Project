@@ -98,6 +98,12 @@ pub fn nothing(span: Span) -> TExpr {
     TExpr::new(TK::Print(vec![], false), UNIT, span)
 }
 
+/// Functions of the library that take any type, but not none.
+const NEED_VALUE: [&str; 26] = [
+    "len", "sorted", "sum", "min", "max", "enumerate", "reversed", "zip", "map", "filter", "any", "all", "list", "set", "tuple", "dict", "iter", "next",
+    "abs", "round", "divmod", "pow", "ord", "extend", "update", "join",
+];
+
 impl<'a> Checker<'a> {
     pub fn call(&mut self, e: &'a Expr, callee: &'a Expr, args: &'a [ast::Arg], want: Option<Ty>) -> TExpr {
         if let ExprKind::Name(n) = &callee.kind {
@@ -1088,6 +1094,7 @@ impl<'a> Checker<'a> {
                 }
                 None => {
                     let x = self.require_value(x);
+                    let x = if is_std && NEED_VALUE.contains(&&*name) { self.hoped_value(x) } else { x };
                     if self.t.get(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
@@ -1270,6 +1277,7 @@ impl<'a> Checker<'a> {
 
     /// Calls a function value.
     pub fn call_value(&mut self, f: TExpr, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let f = self.hoped_value(f);
         let ty = self.concrete(f.ty);
         let (ps, r) = match self.t.get(ty) {
             TyK::Error => {
@@ -1404,6 +1412,7 @@ impl<'a> Checker<'a> {
     // -------------------------------------------------------------- methods
 
     pub fn method_call(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+        let o = self.hoped_object(o, name);
         let ty = self.concrete(o.ty);
         if self.t.get(ty) == TyK::Error {
             self.check_only(&args);
@@ -2254,6 +2263,7 @@ impl<'a> Checker<'a> {
 
     /// `int(x)`, `u8(x)`, `float(x)`
     pub(super) fn convert(&mut self, b: Bi, name: &str, x: TExpr, span: Span) -> TExpr {
+        let x = self.hoped_value(x);
         let to = match b {
             Bi::Int(k) => self.t.int(k),
             Bi::F32 => F32,

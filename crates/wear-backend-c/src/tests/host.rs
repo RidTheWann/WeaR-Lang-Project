@@ -53,7 +53,8 @@ fn native_library() {
     let run = |program: &str, args: &[&str]| {
         let out = Command::new(program).args(args).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
+        // The C library of Windows writes `\r\n`.
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
     };
     let (cc, cpp, lib) = if cfg!(windows) { ("gcc", "g++", "x.dll") } else { ("clang", "clang++", "./libx.so") };
     let flags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O2", "-fwrapv", "-shared"];
@@ -90,7 +91,8 @@ fn c_functions() {
     out.push_str("wr_str *wr_str_chr_test(int64_t c) { return wr_str_chr(c, 0); }\n");
     let sanitized = ["-O1", "-fsanitize=address,undefined", "-DWR_LIBC_MALLOC"];
     let (cc, flags) = if cfg!(windows) { ("gcc", &["-O1"][..]) } else { ("clang", &sanitized[..]) };
-    assert_eq!(compile_and_run(&out, cc, flags), ("one\ntwo\n2.0\n[]\nA\n".into(), String::new(), 0));
+    let (text, errors, status) = compile_and_run(&out, cc, flags);
+    assert_eq!((text.replace("\r\n", "\n"), errors, status), ("one\ntwo\n2.0\n[]\nA\n".into(), String::new(), 0));
 }
 
 #[test]

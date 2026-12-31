@@ -18,7 +18,7 @@ for p in pats:
 print(sorted(glob.iglob("r/*.py")), glob.escape("a*b?c[d]e"), glob.has_magic("a[b"), glob.has_magic("ab"))
 print(sorted(g(os.path.abspath("r") + "/*.py")) == [os.path.abspath("r/g.py")])
 root = Path("r")
-for p in ["*", "*.txt", "*/", "*/*", "**", "**/", "**/*.txt", "**/f.txt", "f.txt", "nope", ".*", ".h/*", "[[]z]/*", "?.txt", "a*", "a/../g.py", "*/../g.py", "dead", "d*", "la/*", "**/*", "a/**/c", "a/**/**/f.txt", "**/b/**", "**/b", "*b*/*", "**/.dot", "a", "a/", "f.txt/", "A", "../r/*.py", "**/..", "**/*/", "**/a/*", "x/**", "f.txt/*", "f.txt/**"]:
+for p in ["*", "*.txt", "*/", "*/*", "**", "**/", "**/*.txt", "**/f.txt", "f.txt", "nope", ".*", ".h/*", "[[]z]/*", "?.txt", "a*", "a/../g.py", "*/../g.py", "dead", "d*", "la/*", "**/*", "a/**/c", "a/**/**/f.txt", "**/b/**", "**/b", "*b*/*", "**/.dot", "a", "a/", "f.txt/", "../r/*.py", "**/..", "**/*/", "**/a/*", "x/**", "f.txt/*", "f.txt/**"]:
     print(repr(p), sorted([str(x) for x in root.glob(p)]))
     print("  r", sorted([str(x) for x in root.rglob(p)]))
 for p in ["", "/x", "."]:

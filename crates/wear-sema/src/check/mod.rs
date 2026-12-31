@@ -17,6 +17,7 @@ mod direct;
 pub(crate) mod exprs;
 mod format;
 mod gens;
+mod hopes;
 mod infer;
 mod iter;
 mod lambdas;
@@ -128,19 +129,25 @@ pub enum Root {
 pub struct Path {
     pub root: Root,
     /// Numbers of fields; `ITEM` + n is an element, with the index `Checker::items[n]`, `PART` + n
-    /// a part of a tuple, and `FIXED` + n a field that nothing changes after `__init__`.
+    /// a part of a tuple, `FIXED` + n a field that nothing changes after `__init__`, and `PROP` + n a property.
     pub fields: Vec<u32>,
 }
 
 const ITEM: u32 = 1 << 31;
 const PART: u32 = 1 << 30;
 const FIXED: u32 = 1 << 29;
+const PROP: u32 = 1 << 28;
 /// Behind a path: the type is one that the place does not have.
 pub(super) const NOT: u32 = PART | FIXED;
 
 impl Path {
     pub fn has_item(&self) -> bool {
         self.fields.iter().any(|f| *f >= ITEM)
+    }
+
+    /// Reading it runs code of the program.
+    pub fn has_call(&self) -> bool {
+        self.fields.iter().any(|f| *f & PROP != 0 && *f < FIXED)
     }
 
     /// Nothing but the variable itself can change it.
@@ -165,6 +172,8 @@ pub struct Flow {
     /// Fields of `self` assigned so far in `__init__`.
     fields: Vec<u32>,
     narrow: Vec<(Path, Ty)>,
+    /// What was known until something may have changed it, see `hopes.rs`.
+    doubts: Vec<(Path, Ty)>,
 }
 
 impl Flow {
@@ -197,8 +206,16 @@ impl Flow {
         if o.dead {
             return self;
         }
+        let mut doubts = vec![];
+        for n in self.narrow.iter().chain(&self.doubts) {
+            let sure = self.narrow.contains(n) && o.narrow.contains(n);
+            if !sure && (o.narrow.contains(n) || o.doubts.contains(n)) && !doubts.contains(n) {
+                doubts.push(n.clone());
+            }
+        }
         Flow {
             dead: false,
+            doubts,
             assigned: self.assigned.iter().zip(&o.assigned).map(|(a, b)| a & b).collect(),
             globs: self.globs.into_iter().filter(|g| o.globs.contains(g)).collect(),
             fields: self.fields.into_iter().filter(|g| o.fields.contains(g)).collect(),
@@ -484,6 +501,8 @@ pub struct Checker<'a> {
     items: std::cell::RefCell<Vec<Item>>,
     /// See `scan::changed_fields`.
     changed_fields: Rc<HashSet<Name>>,
+    /// Base classes of the program that get no objects of their own.
+    unmade: HashSet<DeclId>,
     /// Every `except` for an error that only the program itself can raise.
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
@@ -534,6 +553,7 @@ impl<'a> Checker<'a> {
         self.widened = last.widened;
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
+        self.unmade = last.unmade;
     }
 
     pub fn new(loaded: &'a Loaded, d: Decls<'a>, target: Target, stack_size: usize) -> Self {
@@ -578,6 +598,7 @@ impl<'a> Checker<'a> {
             pass: 0,
             items: Default::default(),
             changed_fields: Rc::default(),
+            unmade: HashSet::new(),
             shadows: vec![],
             valueless: HashSet::new(),
             fixed_globals: HashMap::new(),
@@ -1117,6 +1138,20 @@ impl<'a> Checker<'a> {
 
     // ------------------------------------------------------------- driver
 
+    /// `class Node: pass`, which only stands for its subclasses. Should there be an object after all, see
+    /// `mark_constructed`.
+    fn find_unmade(&mut self) {
+        let mut used = HashSet::new();
+        self.d.fns.iter().filter(|f| f.nested.is_none()).for_each(|f| scan::used_names(&f.def.body, &mut used));
+        self.loaded.mods.iter().for_each(|m| scan::used_names(&m.ast.body, &mut used));
+        for (i, t) in self.d.types.iter().enumerate() {
+            let own = !self.loaded.mods[t.module.0 as usize].is_std;
+            if own && t.kind == TypeKind::Class && !t.children.is_empty() && !used.contains(&t.name) {
+                self.unmade.insert(DeclId(i as u32));
+            }
+        }
+    }
+
     /// Checks the whole program. False when a literal that initialises a global or a field must be
     /// a float: then everything has to be done again with `global_promos`.
     pub fn run(&mut self) -> bool {
@@ -1128,6 +1163,7 @@ impl<'a> Checker<'a> {
             }
             self.loaded.mods.iter().for_each(|m| scan::changed_fields(&m.ast.body, false, &mut out));
             self.changed_fields = Rc::new(out);
+            self.find_unmade();
         }
         for i in 0..self.d.globals.len() {
             let (ty, module) = (self.d.globals[i].ty, self.d.globals[i].module);

@@ -68,6 +68,10 @@ fn fold(op: BinOp, a: i128, b: i128) -> Option<i128> {
     (i64::MIN as i128..=i64::MAX as i128).contains(&v).then_some(v)
 }
 
+fn orders(op: CmpOp) -> bool {
+    matches!(op, CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge)
+}
+
 impl<'a> Checker<'a> {
     /// A member of `class Level(IntEnum)` can stand where a number is needed.
     pub(super) fn is_plain_enum(&mut self, ty: Ty) -> bool {
@@ -85,6 +89,7 @@ impl<'a> Checker<'a> {
             return self.int_literal(-(*v as i128), want, span);
         }
         let x = self.value(a, want.filter(|w| matches!(self.t.get(*w), TyK::Int(_) | TyK::Float(_))));
+        let x = self.hoped_value(x);
         let k = if self.t.open_lit(x.ty) && x.is_literal_int() { TyK::Int(IntKind::I64) } else { self.kind(x.ty) };
         let ty = x.ty;
         match (op, &k) {
@@ -188,6 +193,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn binary(&mut self, op: BinOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
+        let (a, b) = (self.hoped_value(a), self.hoped_value(b));
         let (a, b) = self.json_operand(op, a, b);
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
         let mut ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
@@ -562,6 +568,7 @@ impl<'a> Checker<'a> {
         }
         // `a < b < c`: every operand is evaluated once, and `c` only if `a < b`.
         let x = self.value(a, None);
+        let x = if orders(rest[0].0) { self.hoped_value(x) } else { x };
         let (st, mut left) = self.temp("c", x);
         let mut tests: Vec<(TBlock, TExpr)> = vec![];
         for (i, (op, b)) in rest.iter().enumerate() {
@@ -575,6 +582,7 @@ impl<'a> Checker<'a> {
             }
             let hint = Some(left.ty);
             let y = self.value(b, hint);
+            let y = if orders(*op) { self.hoped_value(y) } else { y };
             if y.is_literal() {
                 tests.push((vec![], self.cmp_typed(*op, left, y.clone(), span)));
                 left = y;
@@ -638,6 +646,11 @@ impl<'a> Checker<'a> {
         }
         if matches!(op, CmpOp::Is | CmpOp::IsNot) {
             return self.identity(a, b, op == CmpOp::IsNot, span);
+        }
+        let hopeful = orders(op) && [&ka, &kb].iter().any(|k| matches!(k, TyK::Optional(_)));
+        if hopeful && [&a, &b].iter().any(|x| self.hope(x).is_some()) {
+            let (a, b) = (self.hoped_value(a), self.hoped_value(b));
+            return self.cmp_typed(op, a, b, span);
         }
         let machine = match op {
             CmpOp::Eq => Op2::Eq,
@@ -982,6 +995,7 @@ impl<'a> Checker<'a> {
             }
         }
         let c = self.value(b, None);
+        let c = self.hoped_value(c);
         let c = if self.find_method(c.ty, "__contains__", Some(1)).is_some() { c } else { self.plain_tuple(c) };
         match self.kind(c.ty) {
             TyK::Error => TExpr::error(span),

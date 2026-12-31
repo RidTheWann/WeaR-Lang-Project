@@ -47,7 +47,9 @@ const wear_host = (() => {
     }, 0),
     stat: (path, follow) => attempt(() => {
       const s = info(path, follow);
-      return [s.mode, s.ino, s.dev, s.nlink, s.uid, s.gid, s.size, seconds(s.atimeNs), seconds(s.mtimeNs), seconds(s.ctimeNs)].join(" ");
+      // Python calls every folder of Windows executable, Node none.
+      const mode = windows && s.isDirectory() ? s.mode | 0o111n : s.mode;
+      return [mode, s.ino, s.dev, s.nlink, s.uid, s.gid, s.size, seconds(s.atimeNs), seconds(s.mtimeNs), seconds(s.ctimeNs)].join(" ");
     }, ""),
     cwd: () => attempt(() => slashes(process.cwd()), ""),
     chdir: (path) => done(() => process.chdir(path)),

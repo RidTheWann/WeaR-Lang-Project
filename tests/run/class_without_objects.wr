@@ -1,0 +1,50 @@
+class Node:
+    pass
+class Num(Node):
+    def __init__(self, value):
+        self.value = value
+class Lst(Node):
+    def __init__(self, items):
+        self.items = items
+def total(node):
+    if isinstance(node, Num):
+        return node.value
+    return sum(total(i) for i in node.items)
+print(total(Lst([Num(1), Num(2), Lst([Num(5)])])))
+
+class Shape:
+    """Nobody makes a plain `Shape`, so what is no circle and no square is a line."""
+    def name(self): return type(self).__name__
+class Circle(Shape):
+    def __init__(self, r: float): self.r = r
+class Square(Shape):
+    def __init__(self, side: float): self.side = side
+class Line(Shape):
+    def __init__(self, length: float): self.length = length
+
+def size(s: Shape) -> float:
+    if isinstance(s, Circle):
+        return s.r * 2
+    if isinstance(s, Square):
+        return s.side
+    return s.length
+
+def kind(s: Shape) -> str:
+    match s:
+        case Circle(): return "round"
+        case Square(side=x): return f"square {x}"
+        case Line(): return "straight"
+
+for s in [Circle(1.5), Square(2.0), Line(7.0)]:
+    print(s.name(), size(s), kind(s))
+
+# Here the base class has objects of its own.
+class Base:
+    pass
+class Sub(Base):
+    def __init__(self): self.x = 1
+def look(b: Base):
+    if isinstance(b, Sub):
+        return "sub"
+    return "base"
+print(look(Sub()), look(Base()))

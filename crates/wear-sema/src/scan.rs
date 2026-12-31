@@ -364,6 +364,8 @@ pub struct Writes {
     pub in_closures: HashSet<Name>,
     /// A field or element is assigned, or something is called.
     pub fields: bool,
+    /// Names of the fields that are assigned.
+    pub attrs: HashSet<Name>,
     /// Names compared with none.
     pub none_tests: HashSet<Name>,
     /// Names that are conditions by themselves.
@@ -387,6 +389,16 @@ fn note_write(t: &Expr, w: &mut Writes, nested: bool) {
     }
     if !matches!(t.kind, ExprKind::Name(_)) {
         w.fields = true;
+        note_attrs(t, w);
+    }
+}
+
+fn note_attrs(t: &Expr, w: &mut Writes) {
+    match &t.kind {
+        ExprKind::Attr { name, .. } => drop(w.attrs.insert(name.name.clone())),
+        ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| note_attrs(t, w)),
+        ExprKind::Star(t) => note_attrs(t, w),
+        _ => {}
     }
 }
 
@@ -483,6 +495,29 @@ pub fn changed_fields(b: &Block, init: bool, out: &mut HashSet<Name>) {
         }
         stmt_exprs(s).into_iter().for_each(|e| expr(e, init, out));
         child_blocks(s).into_iter().for_each(|b| changed_fields(b, init, out));
+    }
+}
+
+/// Names in this code that may stand for a class that gets an object: all but those in tests.
+pub fn used_names(b: &Block, out: &mut HashSet<Name>) {
+    fn expr(e: &Expr, out: &mut HashSet<Name>) {
+        match &e.kind {
+            ExprKind::Name(n) if !out.contains(n) => drop(out.insert(n.clone())),
+            ExprKind::Attr { name, .. } if !out.contains(&name.name) => drop(out.insert(name.name.clone())),
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => used_names(b, out),
+            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if matches!(&**n, "isinstance" | "issubclass")) => {
+                return args.iter().take(1).for_each(|a| expr(&a.value, out));
+            }
+            _ => {}
+        }
+        each_child(e, &mut |c| expr(c, out));
+    }
+    for s in b {
+        if let StmtKind::Func(f) = &s.kind {
+            used_names(&f.body, out);
+        }
+        stmt_exprs(s).into_iter().for_each(|e| expr(e, out));
+        child_blocks(s).into_iter().for_each(|b| used_names(b, out));
     }
 }
 

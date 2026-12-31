@@ -282,13 +282,23 @@ f-string and `+` one after the other.
 ### 4.2 Narrowing
 
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
-opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned a value that may be none; field paths
-also lose it at any call, unless nothing in the program assigns a field of that name outside `__init__`. `obj is Dog` narrows a local to `Dog` the same way.
-An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it, any
-element or anything through a call may have changed; reading it still tests for none at run time. A part of a tuple (`p[1]`) is narrowed like the variable.
-Code that runs without a visible call (`__del__`, `__str__` in an f-string, `__hash__` or `__eq__` of a key) can still change
-a field, a global or a variable that a nested function assigns: such a value is tested again where it is used, and that panics
-when the narrowing no longer holds.
+opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned a value that may be none.
+`isinstance(obj, Dog)`, also written `obj is Dog`, narrows it to `Dog` the same way.
+An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it
+is assigned. A part of a tuple (`p[1]`) is narrowed like the variable.
+
+Something else may change a field, a property, an element, a global or a variable that a nested function assigns: a call, an assignment
+to the same field of another object, the next round of a loop. The type is `T?` again then, so `self.x is none` tests it anew and `print(self.x)` may
+print none. But where only a `T` makes sense, the program relies on the first test and looks again at run time:
+
+```
+if self.name is not none:
+    self.log("renaming")          # could set self.name to none
+    print(self.name.upper())      # fine; panics with "value is none" if it did
+```
+
+A field whose name is assigned nowhere outside `__init__` stays narrowed. A base class of which the program never makes an object
+counts as abstract: `class Node: pass` with the subclasses `Num` and `Add` is an `Add` once it is no `Num`, also in `match`.
 
 ## 5. Statements
 

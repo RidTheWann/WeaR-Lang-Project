@@ -522,6 +522,7 @@ impl<'a> Checker<'a> {
             ExprKind::Attr { obj, name, optional } => self.dest_attr(obj, name, *optional, span),
             ExprKind::Index { obj, index } => {
                 let o = self.value(obj, None);
+                let o = self.hoped_value(o);
                 match self.kind(o.ty) {
                     TyK::Str => {
                         self.expr(index, None);
@@ -564,6 +565,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Slice { obj, lo, hi, step } => {
                 let o = self.value(obj, None);
+                let o = self.hoped_value(o);
                 let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
                 match self.kind(o.ty) {
                     TyK::List(_) => return Dest::SetSlice(o, bounds),
@@ -648,6 +650,7 @@ impl<'a> Checker<'a> {
             }
         }
         let o = self.value(obj, None);
+        let o = self.hoped_object(o, &name.name);
         if matches!(o.kind, TK::Error) {
             return Dest::Bad;
         }
@@ -863,6 +866,7 @@ impl<'a> Checker<'a> {
             }
             Dest::Place { place, name, init } => {
                 let from = self.t.shallow(value.ty);
+                let hope = self.hope(&value);
                 let value = if self.t.open_var(place.ty).is_some() { self.none_is_optional(value) } else { value };
                 let why = match &place.kind {
                     TK::Field(..) => Why::Field(name),
@@ -888,6 +892,7 @@ impl<'a> Checker<'a> {
                     self.flow().fields.push(i);
                 }
                 self.renarrow(&place, from);
+                self.pass_hope(&place, hope);
                 if matches!(x.kind, TK::Error) {
                     return vec![];
                 }
@@ -919,7 +924,7 @@ impl<'a> Checker<'a> {
         let Some(p) = self.path_of(place) else { return };
         if let Some(last) = p.fields.last() {
             // The same field may be reachable under another name.
-            self.flow().narrow.retain(|n| !n.0.fields.contains(last));
+            self.doubt_unless(|_, n| !n.fields.contains(last));
         }
         // `n = n.left` before the type of `left` is known: `start_loop` still hopes.
         let hope = self.t.loose && self.t.has_error(from) && self.cxr().flow.narrow.iter().any(|n| n.0 == p);
@@ -1142,12 +1147,15 @@ impl<'a> Checker<'a> {
             return vec![st(TS::Let(v, None), span), st(TS::Expr(value), span)];
         }
         let from = self.t.shallow(value.ty);
+        let hope = self.hope(&value);
         let value = if declared.is_none() { self.none_is_optional(value) } else { value };
         let ty = declared.unwrap_or(value.ty);
         let x = self.coerce(value, ty, &Why::Assign(name.to_string()));
         let v = self.declare(name, ty, at, kind);
         self.flow().set_var(v);
-        self.renarrow(&TExpr::new(TK::Var(v), ty, at), from);
+        let place = TExpr::new(TK::Var(v), ty, at);
+        self.renarrow(&place, from);
+        self.pass_hope(&place, hope);
         if matches!(x.kind, TK::Error) {
             return vec![];
         }
@@ -1344,6 +1352,16 @@ impl<'a> Checker<'a> {
                         self.narrowed(TExpr { ty, ..place.clone() })
                     }
                 };
+                // Only what a test found out before some call allows the calculation, see `hopes.rs`.
+                let hope = if matches!(self.t.get(read.ty), TyK::Optional(_)) { self.hope(&read) } else { None };
+                let read = match hope {
+                    Some(ty) => self.look_again(read, ty),
+                    None => read,
+                };
+                let as_old = |s: &mut Self, now: TExpr, ty: Ty| match hope {
+                    Some(_) => s.look_again(now, ty),
+                    None => s.narrow_to(now, ty),
+                };
                 if matches!(read.kind, TK::Error) {
                     if early.is_none() {
                         self.value(value, None);
@@ -1380,7 +1398,7 @@ impl<'a> Checker<'a> {
                         if !local {
                             let ty = self.concrete(place.ty);
                             let now = TExpr { ty, ..place };
-                            let now = if plain { now } else { self.narrow_to(now, old.ty) };
+                            let now = if plain { now } else { as_old(self, now, old.ty) };
                             out.push(st(TS::Let(old_var, Some(now)), span));
                         }
                         out.extend(ss);
@@ -1419,7 +1437,7 @@ impl<'a> Checker<'a> {
                     let ty = self.concrete(place.ty);
                     let now = TExpr { ty, ..place.clone() };
                     let old_ty = self.var_ty(old_var);
-                    let now = if plain { now } else { self.narrow_to(now, old_ty) };
+                    let now = if plain { now } else { as_old(self, now, old_ty) };
                     out.push(st(TS::Let(old_var, Some(now)), span));
                 }
                 out.extend(self.store(Dest::Place { place, name, init }, r, span));
