@@ -22,7 +22,7 @@ enum Json:
                 case Object(fields):
                     if key in fields:
                         return fields[key]
-                    raise KeyError(repr(key))
+                    raise KeyError(key)
                 case _:
                     raise ValueError("JSON " + self.kind() + " has no field '" + key + "'")
         elif key is Json:
@@ -58,7 +58,7 @@ enum Json:
         if key is str:
             fields = self.as_dict()
             if key not in fields:
-                raise KeyError(repr(key))
+                raise KeyError(key)
             del fields[key]
         elif key is Json:
             match key:

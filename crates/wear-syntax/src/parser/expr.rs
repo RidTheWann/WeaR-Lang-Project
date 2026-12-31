@@ -101,6 +101,11 @@ impl Parser<'_> {
 
     /// `*xs`, an expression, or with `named` also `name := value`.
     fn starred(&mut self, named: bool) -> P<Expr> {
+        self.starred_with(named, |p| p.binary(level::BIT_OR))
+    }
+
+    /// Reads what follows a star with `operand`.
+    fn starred_with(&mut self, named: bool, operand: fn(&mut Self) -> P<Expr>) -> P<Expr> {
         if self.at(Op::Ellipsis) || self.at(Op::StarStar) {
             let text = self.word_text(self.pos);
             self.error(self.span(), format!("`{text}` cannot unpack values here"), format!("`{text}` tidak bisa membongkar nilai di sini"));
@@ -116,7 +121,7 @@ impl Parser<'_> {
         let start = self.pos;
         self.mark(start, mark::UNARY);
         self.bump();
-        let e = self.binary(level::BIT_OR)?;
+        let e = operand(self)?;
         Ok(Expr { kind: ExprKind::Star(Box::new(e)), span: self.span_from(start) })
     }
 
@@ -568,7 +573,8 @@ impl Parser<'_> {
                 }
                 args.push(Arg { name: Some(name), value: self.expr()? });
             } else {
-                let mut value = self.starred(true)?;
+                // Unlike in a list, `*` takes a whole expression here: `f(*xs or [0])`.
+                let mut value = self.starred_with(true, Self::expr)?;
                 let starred = matches!(value.kind, ExprKind::Star(_));
                 if self.at_kw(Kw::For) && !starred {
                     let clauses = self.clauses()?;
