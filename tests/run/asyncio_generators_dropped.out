@@ -1,0 +1,22 @@
+call closed
+- call
+param closed
+- param
+factory closed
+- factory
+method closed
+- method
+aiter closed
+- aiter
+- variable, still there
+goes on 2
+variable closed
+- variable, used up
+1
+anext closed
+- anext, replaced
+function value closed
+- function value
+main ends
+at the end closed
+end

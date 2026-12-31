@@ -2,6 +2,7 @@
 
 use crate::attr_hooks::{hook, GET, HAS};
 use super::calls::{is_pure, Av, CallArg};
+use super::infer::none_as;
 use super::spread::has_star;
 use super::expected::Raised;
 use super::*;
@@ -131,6 +132,15 @@ pub fn block(ss: TBlock, v: TExpr) -> TExpr {
     }
     let (ty, span) = (v.ty, v.span);
     TExpr::new(TK::Block(ss, v.boxed()), ty, span)
+}
+
+/// `v`, which is known without `x`; `x` still runs if it does anything.
+pub fn after(x: TExpr, v: TExpr) -> TExpr {
+    if x.is_simple() {
+        return v;
+    }
+    let span = x.span;
+    block(vec![TStmt { kind: TS::Expr(x), span }], v)
 }
 
 impl<'a> Checker<'a> {
@@ -532,7 +542,7 @@ impl<'a> Checker<'a> {
         }
         let v = self.open(x.span, 0);
         let ty = self.t.optional(v);
-        TExpr { ty, ..x }
+        none_as(x, ty)
     }
 
     pub(super) fn int_literal(&mut self, v: i128, want: Option<Ty>, span: Span) -> TExpr {
@@ -1516,6 +1526,9 @@ impl<'a> Checker<'a> {
         if let Some((f, owner)) = self.find_method(ty, &hook(GET, &name.name), Some(0)) {
             return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
         }
+        if self.cxr().env.is_std && &*name.name == "__await__" {
+            return self.not_awaitable(ty, name.span);
+        }
         let shown = self.show(ty);
         let mut d = Diag::error(
             name.span,
@@ -1534,7 +1547,9 @@ impl<'a> Checker<'a> {
         } else if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         } else if let TyK::Nom(c, _) = self.t.get(ty) {
-            if let Some(k) = self.d.subclass_with(c, |t| t.methods.contains_key(&name.name) || t.fields.iter().any(|f| f.name == name.name)) {
+            if self.find_method(ty, "__await_any", Some(0)).is_some() {
+                d = self.about_lost(d);
+            } else if let Some(k) = self.d.subclass_with(c, |t| t.methods.contains_key(&name.name) || t.fields.iter().any(|f| f.name == name.name)) {
                 let k = self.d.ty(k).name.clone();
                 d = d.help(
                     format!("`{k}` has it, but not every subclass: test with `isinstance(x, {k})` first, or define it in `{shown}`"),
@@ -1861,7 +1876,8 @@ impl<'a> Checker<'a> {
         match self.t.get(ty) {
             TyK::Str => return x,
             TyK::Error => return TExpr { ty: STR, ..x },
-            TyK::NoneT => return str_lit("none", span),
+            TyK::NoneT => return after(x, str_lit("none", span)),
+            _ if self.coro_result(ty).is_some() => self.text_of_coroutine(span),
             _ => {}
         }
         self.need(Op::Str, ty, span);
@@ -2026,7 +2042,7 @@ impl<'a> Checker<'a> {
     fn bound(&mut self, e: &'a Expr, missing: i128) -> TExpr {
         let x = self.expr(e, Some(INT));
         match self.kind(x.ty) {
-            TyK::NoneT => int_lit(missing, e.span),
+            TyK::NoneT => after(x, int_lit(missing, e.span)),
             TyK::Optional(_) => {
                 let opt = self.t.optional(INT);
                 let x = self.coerce(x, opt, &Why::Index);
@@ -2058,7 +2074,7 @@ impl<'a> Checker<'a> {
             TyK::Bool => x,
             TyK::Error => TExpr { ty: BOOL, ..x },
             TyK::Never => self.coerce(x, BOOL, &Why::Value),
-            TyK::NoneT => boolean(false, span),
+            TyK::NoneT => after(x, boolean(false, span)),
             TyK::Int(_) => {
                 let zero = TExpr::new(TK::Int(0), ty, span);
                 binary(BinOp::Ne, TExpr { ty, ..x }, zero)
@@ -2085,6 +2101,7 @@ impl<'a> Checker<'a> {
                 self.unknown_type(&x);
                 TExpr::error(span)
             }
+            _ if self.outcome(ty).is_some() && !self.cxr().env.is_std => self.outcome_truth(x),
             _ => {
                 if self.find_method(ty, "__bool__", None).is_some() {
                     let r = self.method_call_typed(x, "__bool__", vec![], span);
@@ -2099,11 +2116,13 @@ impl<'a> Checker<'a> {
                 if self.always_true(ty) {
                     // Known not to be none, like `o` after `if o is None: o = other`.
                     if !matches!(x.kind, TK::Unwrap(..)) && self.has_one_form() {
-                        self.diag(Diag::warning(
+                        let d = Diag::warning(
                             span,
                             format!("this condition is always true: a `{shown}` is never none or empty"),
                             format!("syarat ini selalu benar: `{shown}` tidak pernah none atau kosong"),
-                        ));
+                        );
+                        let d = if self.coro_result(ty).is_some() { self.about_coroutine(d, ty) } else { d };
+                        self.diag(d);
                     }
                     return block(vec![TStmt { kind: TS::Expr(x), span }], boolean(true, span));
                 }
@@ -2528,11 +2547,7 @@ impl<'a> Checker<'a> {
                 // The value is evaluated for its effects only when it has some.
                 let is = k == TyK::NoneT;
                 let here = std::mem::take(self.flow());
-                let expr = if x.is_simple() || k == TyK::Error || k == TyK::Unit {
-                    boolean(is, span)
-                } else {
-                    block(vec![TStmt { kind: TS::Expr(x), span }], boolean(is, span))
-                };
+                let expr = if k == TyK::Error || k == TyK::Unit { boolean(is, span) } else { after(x, boolean(is, span)) };
                 let known = if matches!(k, TyK::Error | TyK::Var(_)) { None } else { Some(is) };
                 Cond { expr, yes: here.clone(), no: here, known }
             }
@@ -2811,9 +2826,13 @@ impl<'a> Checker<'a> {
             // `env or {}` in an instance where `env` is none.
             self.cx().flow = start.clone();
             let x = self.expr(a, None);
-            if self.t.get(x.ty) == TyK::NoneT && x.is_simple() {
+            if self.t.get(x.ty) == TyK::NoneT {
                 self.cx().diags.truncate(errors);
-                return if is_and { x } else { self.expr(b, want) };
+                if is_and {
+                    return x;
+                }
+                let y = self.expr(b, want);
+                return after(x, y);
             }
         }
         if first.known.is_some() || !as_text && (is_bool(self, a) || is_bool(self, b)) {
@@ -3026,7 +3045,10 @@ impl<'a> Checker<'a> {
         let x = self.require_value(x);
         let t = match self.kind(x.ty) {
             TyK::Optional(t) => t,
-            TyK::NoneT => return self.value(b, want),
+            TyK::NoneT => {
+                let y = self.value(b, want);
+                return after(x, y);
+            }
             _ => {
                 // Never none; the default is still checked.
                 let flow = self.cxr().flow.clone();

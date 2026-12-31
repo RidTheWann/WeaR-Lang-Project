@@ -420,6 +420,7 @@ impl<'a> Checker<'a> {
                     TyK::Nom(..) if self.find_method(ty, "__aiter__", Some(0)).is_some() => {
                         d.help("write `async for`", "tulis `async for` (`asinkron untuk`)")
                     }
+                    TyK::Nom(..) if self.find_method(ty, "__await__", Some(0)).is_some() => self.about_coroutine(d, ty),
                     TyK::Int(_) => d.help("use `range(n)` to count", "gunakan `range(n)` untuk menghitung"),
                     TyK::Optional(_) => d.help(
                         "the value may be none: test it first, or use `x ?? []`",

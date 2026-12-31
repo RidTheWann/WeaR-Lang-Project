@@ -160,6 +160,8 @@ pub enum TK {
     WeakMake(Box<TExpr>),
     /// Name of the static or dynamic type, `type(x)`.
     TypeName(Box<TExpr>),
+    /// Only inside coroutines: the object of the function that runs.
+    Own,
     /// Runs a generator up to its next `yield`; the type is `TyK::Step`.
     GenStep(Box<TExpr>),
     /// The element in a step that has one.
@@ -217,6 +219,7 @@ macro_rules! walkers {
                 | TK::Bool(_)
                 | TK::Str(_)
                 | TK::None
+                | TK::Own
                 | TK::Zero
                 | TK::Var(_)
                 | TK::Global(_)

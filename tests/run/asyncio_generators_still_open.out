@@ -1,0 +1,13 @@
+1
+variable ends
+b closing
+b closed
+1
+c closing
+c closed
+failed
+d 1
+busy ends false
+d closing
+d closed
+end

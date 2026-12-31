@@ -1,0 +1,31 @@
+show 1
+none after
+show 1
+none
+show 2
+none
+true
+show 3
+show 4
+[none, none] 2
+show 5
+none
+show 6
+none
+show 7
+{'a': none}
+show 8
+none true none
+show 9
+is none
+show 10
+falsy
+show 11
+dflt
+show 12
+(none, 1)
+show 13
+none 5
+show 14
+show 15
+[none, none]

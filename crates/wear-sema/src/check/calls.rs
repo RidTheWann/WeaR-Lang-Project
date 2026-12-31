@@ -1078,6 +1078,9 @@ impl<'a> Checker<'a> {
         if let (TyK::Optional(inner), false) = (self.t.get(want), matches!(self.t.get(r), TyK::Optional(_))) {
             w = inner;
         }
+        if let (Some(r), Some(w)) = (self.coro_result(r), self.coro_result(w)) {
+            return self.hint(r, w);
+        }
         let same = match (self.t.get(r), self.t.get(w)) {
             (TyK::List(_), TyK::List(_)) | (TyK::Set(_), TyK::Set(_)) | (TyK::Dict(..), TyK::Dict(..)) => true,
             (TyK::Optional(_), TyK::Optional(_)) => true,
@@ -2757,8 +2760,7 @@ impl<'a> Checker<'a> {
                         let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
                         match self.t.get(x.ty) {
                             // `exit(main())` where `main` returns nothing
-                            TyK::Unit => block(run(x), int_lit(0, span)),
-                            TyK::NoneT => int_lit(0, span),
+                            TyK::Unit | TyK::NoneT => block(run(x), int_lit(0, span)),
                             TyK::Str => {
                                 let text = TExpr::new(TK::Print(vec![x, str_lit("\n", span)], true), UNIT, span);
                                 block(run(text), int_lit(1, span))
@@ -2987,6 +2989,8 @@ impl<'a> Checker<'a> {
                         let (ss, x) = self.hoist(x, "file");
                         setup.extend(ss);
                         file = Some(x);
+                    } else if !x.is_simple() {
+                        setup.push(TStmt { kind: TS::Expr(x), span });
                     }
                 }
                 Some(n) if &*n.name == "flush" => {

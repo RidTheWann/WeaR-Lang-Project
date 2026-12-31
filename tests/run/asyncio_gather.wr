@@ -15,9 +15,9 @@ async def fail(msg):
     raise ValueError(msg)
 
 async def main():
-    results = await asyncio.gather(fetch(1, 0.03), fetch(2, 0.02), fetch(3, 0.01))
+    results = await asyncio.gather(fetch(1, 0.2), fetch(2, 0.12), fetch(3, 0.04))
     print(results)
-    results = await asyncio.gather(*[fetch(i, 0.01 * (5 - i)) for i in range(4)])
+    results = await asyncio.gather(*[fetch(i, 0.06 * (5 - i)) for i in range(4)])
     print(sum(results), results)
     a, b = await asyncio.gather(fetch(7, 0.01), name(7))
     print(a + 1, b + "!")

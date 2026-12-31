@@ -540,6 +540,7 @@ impl<'a> Lower<'a> {
                 return Val::new(e.ty, t.zero(e.ty), 0).atom();
             }
             SiteOf => "wr_site_of",
+            SiteAt => "wr_site_at",
             Exit | Panic => {
                 let v = self.expr(&args[0]);
                 let v = self.read(v);

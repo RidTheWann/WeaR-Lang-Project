@@ -89,6 +89,7 @@ WR_INLINE void wr_site_raise(const void *error, int64_t at) {
     wr_raised.error = error;
     wr_raised.at = own ? own : wr_site;
 }
+WR_INLINE int64_t wr_site_at(const void *error) { return wr_raised.error == error ? (int64_t)wr_raised.at : 0; }
 struct wr_str;
 static struct wr_str *wr_site_of(const void *error);
 _Noreturn static void wr_panic_index(int64_t index, int64_t len, wr_loc loc);

@@ -1,0 +1,77 @@
+import asyncio
+
+class Conn:
+    def __init__(self, n):
+        self.n = n
+        print("open", n)
+    def __del__(self): print("free", self.n)
+
+async def rows(n):
+    c = Conn(n)
+    try:
+        for i in range(5):
+            yield i
+            await asyncio.sleep(0)
+    finally:
+        await asyncio.sleep(0)
+        print("close", c.n)
+
+async def outer(n):
+    try:
+        async for x in rows(n):
+            yield x * 10
+    finally:
+        print("outer done", n)
+
+class Holder:
+    def __init__(self, g): self.g = g
+
+async def raises(g):
+    async for x in g:
+        raise ValueError("in loop")
+
+async def returns(g):
+    async for x in g:
+        if x == 1: return x
+    return -1
+
+async def bad():
+    try:
+        yield 1
+    finally:
+        raise KeyError("in finally")
+
+async def pause():
+    for _ in range(8): await asyncio.sleep(0)
+
+async def main():
+    try:
+        await raises(rows(1))
+    except ValueError as e:
+        print("caught", e)
+    await pause()
+    print(await returns(rows(2)))
+    await pause()
+    print(await returns(outer(3)))
+    await pause()
+    h = Holder(rows(4))
+    print(await anext(h.g))
+    h.g = rows(5)
+    await pause()
+    print("replaced")
+    gs = [rows(i) for i in range(6, 7)]
+    for g in gs:
+        print(await anext(g))
+    gs.clear()
+    g = rows(99)
+    await pause()
+    print("cleared")
+    unstarted = rows(9)
+    unstarted = rows(10)
+    async for x in unstarted:
+        print("x", x)
+    print("full")
+    await pause()
+
+asyncio.run(main())
+print("end")

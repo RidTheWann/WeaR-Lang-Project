@@ -5,7 +5,7 @@ async def producer(queue, name, count):
         item = f"{name}-{i}"
         await queue.put(item)
         print(f"produced {item} (size {queue.qsize()})")
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0.04)
     await queue.put(None)
 
 async def consumer(queue):

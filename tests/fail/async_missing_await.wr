@@ -1,0 +1,29 @@
+import asyncio
+
+async def fetch(n: int):
+    await asyncio.sleep(0)
+    return [n]
+
+async def ends():
+    await asyncio.sleep(0)
+
+async def main():
+    data = fetch(1)
+    if data:  # warning: this condition is always true: a `coroutine[list[int]]` is never none or empty
+        pass
+    print(fetch(2))  # warning: this shows the coroutine and not its result
+    text = f"{fetch(3)}"  # warning: this shows the coroutine and not its result
+    more = "data: " + str(fetch(4))  # warning: this shows the coroutine and not its result
+    if fetch(5) == [5]:  # error: cannot compare `coroutine[list[int]]` with `list[int]`
+        pass
+    await fetch  # help: only the call gives a coroutine: `f(...)`
+    await fetch(6) + 1  # error: `+` does not work between `list[int]` and `int`
+    await ends() + 1  # error: `+` does not work between `none` and `int`
+    t = asyncio.create_task(fetch(7))
+    for x in t:  # help: this is a task
+        print(x)
+    lock = asyncio.Lock()
+    with lock:  # error: `with` cannot be used with `Lock`
+        pass
+
+asyncio.run(main())

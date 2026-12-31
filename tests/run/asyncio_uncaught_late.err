@@ -1,0 +1,2 @@
+error: KeyError: 'f1'
+  at tests/run/asyncio_uncaught_late.wr:8

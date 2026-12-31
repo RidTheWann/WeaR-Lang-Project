@@ -1,0 +1,60 @@
+import asyncio
+
+async def g():
+    try:
+        for i in range(3):
+            await asyncio.sleep(0)
+            yield i
+    finally:
+        print("fin")
+
+async def main():
+    a = g()
+    r = await asyncio.gather(anext(a), anext(a), return_exceptions=True)
+    print([repr(x) for x in r])
+    try:
+        print(await anext(a))
+    except StopAsyncIteration:
+        print("stop")
+    b = g()
+    t = asyncio.create_task(anext(b))
+    await asyncio.sleep(0)
+    try:
+        await b.aclose()
+        print("closed")
+    except RuntimeError as e:
+        print("RE", e)
+    try:
+        print(await t)
+    except StopAsyncIteration:
+        print("stop t")
+    c = g()
+    async def h():
+        async for x in c: 
+            return x
+        return -1
+    print(await h())
+    print(await h())
+    # coroutine awaited twice, at the same time
+    async def one():
+        await asyncio.sleep(0)
+        return 1
+    k = one()
+    r = await asyncio.gather(asyncio.create_task(k), return_exceptions=True)
+    print(r)
+    try:
+        await k
+    except RuntimeError as e:
+        print(e)
+    # self-await
+    box: list[asyncio.Task[None]] = []
+    async def me():
+        try:
+            await box[0]
+        except RuntimeError as e:
+            print("self", str(e)[:27])
+    t2 = asyncio.create_task(me())
+    box.append(t2)
+    await t2
+
+asyncio.run(main())

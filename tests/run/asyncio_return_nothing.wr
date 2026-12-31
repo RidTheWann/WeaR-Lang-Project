@@ -1,0 +1,61 @@
+import asyncio
+async def ends(x):
+    print(x)
+async def main():
+    return await ends(1)
+print(asyncio.run(main()))
+async def lazy(x):
+    if x > 3: raise ValueError("big")
+    print(x)
+async def main2():
+    try:
+        return await lazy(1)
+    finally:
+        print("fin")
+print(asyncio.run(main2()))
+async def broken(x):
+    raise ValueError(str(x))
+
+async def wrapper(x):
+    try:
+        return await broken(x)
+    except ValueError as e:
+        print("w", e)
+    raise RuntimeError("gave up")
+
+async def main3():
+    try:
+        await wrapper(4)
+    except RuntimeError as e:
+        print(e)
+    try:
+        r = await broken(4)
+        print(r)
+    except ValueError as e:
+        print(e)
+
+asyncio.run(main3())
+
+def retry(times):
+    def deco(func):
+        async def wrapper(*args):
+            for attempt in range(times):
+                try:
+                    return await func(*args)
+                except ValueError as e:
+                    print(e)
+            raise RuntimeError("gave up")
+        return wrapper
+    return deco
+
+@retry(2)
+async def broken2(x):
+    raise ValueError(str(x))
+
+async def main4():
+    try:
+        await broken2(4)
+    except RuntimeError as e:
+        print(e)
+
+asyncio.run(main4())

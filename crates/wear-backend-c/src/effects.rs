@@ -486,7 +486,7 @@ pub fn builtin_flags(b: Builtin) -> u8 {
         | StrParseInt | StrParseFloat | IntToStr | FloatToStr | FloatToFixed | BoolToStr | RefEq | SameFn | FnName | FnId | FnOf | ClassName | HashInt
         | HashFloat | HashStr | HashRef | RefId | HashCombine | Sqrt | Sin | Cos | Tan | Asin | Acos | Atan | Atan2 | Sinh | Cosh
         | Tanh | Exp | Log | Log2 | Log10 | Pow | Floor | Ceil | Trunc | RoundEven | Abs | Args => 0,
-        SiteSet | SiteRaise | SiteOf => 0,
+        SiteSet | SiteRaise | SiteOf | SiteAt => 0,
         StrIndex | StrSplit | StrOrd | StrChr => P,
         StrJoin | ListLen | ListSlice | ListConcat | ListRepeat | ListCopy | DictLen | DictGet | DictHas | DictCopy
         | DictNext | SetLen | SetHas | SetCopy | SetNext | WeakNew | WeakGet | RefShared => R,
