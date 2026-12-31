@@ -1,0 +1,24 @@
+class A:
+    def __enter__(self): return self
+    def __exit__(self, *exc):
+        print("A", exc[0].__name__ if exc[0] else None, exc[1])
+        if exc[0] is ValueError:
+            return True
+        return False
+class B:
+    def __init__(self): self.a = A()
+    def __enter__(self): return self.a.__enter__()
+    def __exit__(self, *args):
+        print(len(args), any(args[:0]))
+        return self.a.__exit__(*args)
+class C:
+    def __enter__(self): return self
+    def __exit__(self, *_): print("C")
+with A(): pass
+with A(): raise ValueError("x")
+with C(): pass
+try:
+    with A(): raise KeyError("x")
+except KeyError: print("out")
+with B(): pass
+with B(): raise ValueError("y")
