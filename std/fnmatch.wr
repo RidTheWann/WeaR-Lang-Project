@@ -1,5 +1,6 @@
 # Shell patterns: `*` is any text, `?` one character, `[abc]` and `[a-z]` one of these, `[!abc]` any other.
 
+import re
 from os.path import normcase
 
 # On Windows capital letters do not matter.
@@ -56,3 +57,73 @@ def _fits(c: str, pat: str, k: int) -> int:
     return 1 if p == c else 0
 
 def filter(names, pat: str) -> list[str]: return [n for n in names if fnmatch(n, pat)]
+
+# The regular expression that means the same
+def translate(pat: str) -> str:
+    # "" stands for `*`.
+    parts: list[str] = []
+    var i = 0
+    n = len(pat)
+    while i < n:
+        c = pat[i]
+        i += 1
+        if c == "*":
+            if len(parts) == 0 or parts[-1] != "":
+                parts.append("")
+        elif c == "?":
+            parts.append(".")
+        elif c == "[":
+            var end = i
+            if pat[end:end + 1] == "!":
+                end += 1
+            end = pat.find("]", end + 1)
+            if end < 0:
+                parts.append("\\[")
+            else:
+                parts.append(_set(pat[i:end]))
+                i = end + 1
+        else:
+            parts.append(re.escape(c))
+    # An inner `*` takes as little as possible and never more: `(?>...)`.
+    stars = [k for k, p in enumerate(parts) if p == ""]
+    if len(stars) == 0:
+        return "(?s:" + "".join(parts) + ")\\Z"
+    out = ["".join(parts[:stars[0]])]
+    for k, at in enumerate(stars):
+        if k + 1 < len(stars):
+            out.append("(?>.*?" + "".join(parts[at + 1:stars[k + 1]]) + ")")
+        else:
+            out.append(".*" + "".join(parts[at + 1:]))
+    return "(?s:" + "".join(out) + ")\\Z"
+
+# `a-z` of `[a-z]` as part of a regular expression
+def _set(text: str) -> str:
+    negated = text.startswith("!")
+    var stuff = text.removeprefix("!")
+    if "-" not in stuff:
+        stuff = stuff.replace("\\", "\\\\")
+    else:
+        chunks: list[str] = []
+        var i = 0
+        var k = stuff.find("-", 1)
+        while k >= 0:
+            chunks.append(stuff[i:k])
+            i = k + 1
+            k = stuff.find("-", k + 3)
+        if stuff[i:] != "":
+            chunks.append(stuff[i:])
+        else:
+            chunks[-1] += "-"
+        # Ranges that contain nothing
+        for j in range(len(chunks) - 1, 0, -1):
+            if chunks[j - 1][-1] > chunks[j][0]:
+                chunks[j - 1] = chunks[j - 1][:-1] + chunks[j][1:]
+                chunks.pop(j)
+        stuff = "-".join([s.replace("\\", "\\\\").replace("-", "\\-") for s in chunks])
+    for c in "&~|":
+        stuff = stuff.replace(c, "\\" + c)
+    if stuff == "":
+        return "." if negated else "(?!)"
+    if negated:
+        return f"[^{stuff}]"
+    return f"[\\{stuff}]" if stuff[0] == "^" or stuff[0] == "[" else f"[{stuff}]"

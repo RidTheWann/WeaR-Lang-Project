@@ -12,10 +12,31 @@ F_OK = 0
 X_OK = 1
 W_OK = 2
 R_OK = 4
+SEEK_SET = 0
+SEEK_CUR = 1
+SEEK_END = 2
 
 type error = OSError
 
 def fspath(path) -> str: return __path(path)
+def fsencode(filename) -> bytes: return __path(filename).encode()
+def fsdecode(filename) -> str:
+    if filename is bytes:
+        return filename.decode()
+    else:
+        return __path(filename)
+def get_exec_path() -> list[str]: return getenv("PATH", defpath).split(pathsep)
+# Random bytes that nobody can guess
+def urandom(size: int) -> bytes:
+    if size < 0:
+        raise ValueError("negative argument not allowed")
+    out: list[u8] = []
+    for _ in range(size):
+        x = __entropy()
+        if x < 0:
+            raise OSError("this system has no source of secure random numbers")
+        out.append(u8(x & 255))
+    return bytes(__Octets(out))
 def strerror(code: int) -> str:
     match code:
         case 6: return "No such device or address"
