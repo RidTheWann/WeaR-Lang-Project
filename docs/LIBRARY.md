@@ -571,7 +571,7 @@ class Handle
     def cancel(self)
     def cancelled(self) -> bool
     def when(self) -> float
-class EventLoop
+class EventLoop(__Keeper)
     Runs the tasks and calls what is due.
     def time(self) -> float
         Seconds from an arbitrary start.
