@@ -1,1 +1,2 @@
 js wasm: only processes of their own can die
+windows: only processes of their own can die

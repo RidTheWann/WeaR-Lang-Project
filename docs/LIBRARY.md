@@ -4,7 +4,7 @@ Written by `tools/library_docs.py` from the source of the library; `wear doc <na
 The rules of the language are in [LANGUAGE.md](spec/LANGUAGE.md). Modules with the name of a Python module behave like Python's,
 except where section 8 of that document says otherwise.
 
-[abc](#abc) · [argparse](#argparse) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [collections](#collections) · [collections.abc](#collectionsabc) · [concurrent](#concurrent) · [concurrent.futures](#concurrentfutures) · [concurrent.futures.process](#concurrentfuturesprocess) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [glob](#glob) · [hashlib](#hashlib) · [heapq](#heapq) · [html](#html) · [http](#http) · [io](#io) · [itertools](#itertools) · [json](#json) · [logging](#logging) · [math](#math) · [multiprocessing](#multiprocessing) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [queue](#queue) · [random](#random) · [re](#re) · [secrets](#secrets) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [threading](#threading) · [time](#time) · [typing](#typing) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [unittest](#unittest) · [web](#web) · [zlib](#zlib)
+[abc](#abc) · [argparse](#argparse) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [collections](#collections) · [collections.abc](#collectionsabc) · [concurrent](#concurrent) · [concurrent.futures](#concurrentfutures) · [concurrent.futures.process](#concurrentfuturesprocess) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [glob](#glob) · [hashlib](#hashlib) · [heapq](#heapq) · [html](#html) · [http](#http) · [io](#io) · [itertools](#itertools) · [json](#json) · [logging](#logging) · [math](#math) · [multiprocessing](#multiprocessing) · [multiprocessing.connection](#multiprocessingconnection) · [multiprocessing.dummy](#multiprocessingdummy) · [multiprocessing.pool](#multiprocessingpool) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [queue](#queue) · [random](#random) · [re](#re) · [secrets](#secrets) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [threading](#threading) · [time](#time) · [typing](#typing) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [unittest](#unittest) · [web](#web) · [zlib](#zlib)
 
 ## Functions
 
@@ -1949,6 +1949,10 @@ class AsyncResult[T]
     def wait(self, timeout: float? = none)
     def ready(self) -> bool
     def successful(self) -> bool
+class IMapIterator[T]
+    The results one by one. An error of one of them is raised in its place, and the next one is there after that.
+    def next(self, timeout: float? = none) -> T
+        `timeout` in seconds
 class Pool
     def map(self, func, iterable, chunksize: int? = none)
         `func(x)` for every x, `chunksize` of them in one task. Waits for all results.
@@ -1996,6 +2000,33 @@ class Lock
     def release(self)
 def RLock() -> Lock
     The process that has it may take it again.
+```
+
+### `multiprocessing.connection`
+
+The type of the ends of a `multiprocessing.Pipe`, for annotations.
+
+### `multiprocessing.dummy`
+
+`multiprocessing.dummy.Pool` is `multiprocessing.pool.ThreadPool`: a program has one thread.
+
+### `multiprocessing.pool`
+
+`Pool` with the types that belong to it, and `ThreadPool`, which does each task at once: a program has one thread.
+
+```
+class ThreadPool
+    def map(self, func, iterable, chunksize: int? = none)
+    def starmap(self, func, iterable, chunksize: int? = none)
+    def map_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none)
+    def starmap_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none)
+    def imap(self, func, iterable, chunksize: int = 1)
+    def imap_unordered(self, func, iterable, chunksize: int = 1)
+    def apply(self, func, args=())
+    def apply_async(self, func, args=(), callback=none, error_callback=none)
+    def close(self)
+    def terminate(self)
+    def join(self)
 ```
 
 ### `operator`

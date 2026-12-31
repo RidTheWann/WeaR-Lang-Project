@@ -784,22 +784,28 @@ if __name__ == "__main__":
         print(f.result())
 ```
 
-On Linux and macOS a worker is a copy of the program at the moment when it starts (`fork`). It sees all functions, closures, variables and arguments; what it changes there is changed for itself only.
-Only results come back, as bytes.
+On Linux and macOS a worker is a copy of the program at the moment when it starts (`fork`), which is when the first tasks need it. It sees all functions and variables as they are then; what it changes there is changed for itself
+only. After that it does task after task until the pool ends. Functions, arguments and results travel as bytes.
 
 * **`multiprocessing`**: `Pool(n, initializer, initargs)` with `map starmap imap imap_unordered map_async starmap_async apply apply_async close terminate join`; `Process(target=f, args=(1,), kwargs={"b": 2}, name=, daemon=)` or a
-  class derived from it that defines `run`, with `start join is_alive exitcode pid terminate kill`; `Queue SimpleQueue Pipe Lock RLock`, `cpu_count current_process active_children`.
+  class derived from it that defines `run`, with `start join is_alive exitcode pid terminate kill`; `Queue SimpleQueue Pipe Lock RLock`, `cpu_count current_process active_children`. A lock can only be released by the process that has it.
+  `multiprocessing.pool` has `ThreadPool`, which does each task at once, as `ThreadPoolExecutor` does; `multiprocessing.connection` has the type `Connection`.
 * **`concurrent.futures`**: `ProcessPoolExecutor(n)` with `submit map shutdown`, `Future`, `as_completed`, `wait`.
 * **What can travel**: numbers, texts, bytes, lists, dicts, sets, tuples, optionals, structs, enums, and objects with their class and fields. An object that is met twice arrives as one object, and a weak reference finds its
-  object if that arrives too. A function can travel if it uses no variables of another function; for other closures the task raises `TypeError`. Files, generators, locks and pools cannot travel: with these types the program does not compile.
+  object if that arrives too. Files, generators, locks and pools cannot travel: a program that has them in a result or puts them into a queue does not compile. As arguments they are allowed, and a new worker starts for the task. A function
+  cannot travel in a result or a queue if it uses variables of another function (`TypeError`).
+* **Which values a task sees**: its arguments as they were when it was given. A named function sees the global variables of the worker, as in Python, so not what the program has changed since the worker started. Lambdas and functions inside others,
+  which Python does not accept here, may use any variables: if there are some, a new worker starts, which takes a millisecond or two, more in a program with much memory; tasks that are given together share the new workers. They start when a place is free, so give a value that
+  changes as an argument or as `lambda k=k: ...`.
 * **Errors** of a task arrive with their class, their fields and the place where they were raised; one that cannot travel becomes a `RuntimeError` whose text names the class. When a worker dies in the middle of a task, `ProcessPoolExecutor` raises
-  `BrokenProcessPool` as in Python; a `Pool` raises `ProcessError` for the tasks of this worker, where Python waits for ever.
-* **The end of the program** waits for the tasks of an executor and for processes that are not `daemon`; a `Pool` that is still open is stopped. `os._exit` waits for nothing.
+  `BrokenProcessPool` as in Python; a `Pool` raises `ProcessError` for this task, where Python waits for ever, and another worker does the others. An error in a callback is reported on stderr.
+* Workers go on by themselves, but callbacks run, and new workers start, only while the program calls the library: `result`, `get`, `wait`, `submit`, ...
+* **The end of the program** waits for the tasks of an executor and for processes that are not `daemon`; a `Pool` that is still open is stopped. `os._exit` waits for nothing and stops the workers.
 * The names of the arguments in `kwargs` have to be written in the call. There are no `Value`, `Array`, `Manager`, `Event` and `Semaphore`: processes share nothing.
-* A worker ends when there is nothing left to do, so a program that gives one task, waits for it and gives the next one starts a process for each: 0.3 ms in a small program, some ms in one with much memory. `map` over many tasks does not.
 
 **On Windows, JavaScript and WebAssembly** there are no such copies. The same programs run and give the same results, but the tasks run one after the other in the program itself: those of a pool when they are given, a `Process` when somebody
-waits for it or for a queue. Arguments and results are still copied, but global variables that a task changes stay changed. Two processes that answer each other cannot work there (the one that waits raises `RuntimeError`), `timeout` does not stop a
+waits for it or for a queue. Arguments and results are still copied, but global variables that a task changes stay changed, and so does the object of a method (`pool.map(shop.price, xs)`); an `initializer` runs once. Two processes that answer each
+other cannot work there (the one that waits raises `RuntimeError`, or `EOFError` at a pipe), a queue with a limit takes more while somebody who may empty it has still to run, tasks read the same `input()`, `timeout` does not stop a
 task, `terminate` and `daemon` have no effect on one that runs, and `os._exit` in a task ends the program. `cpu_count` still gives the number of cores.
 
 **`threading`** has only `Lock` and `RLock`, which are always free, and `concurrent.futures` has a `ThreadPoolExecutor` that does each task at `submit` or `map`. That is one of the orders that Python allows for tasks that do not wait for each other.
