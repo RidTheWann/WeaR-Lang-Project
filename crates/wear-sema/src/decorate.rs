@@ -292,7 +292,7 @@ pub fn named_type(n: &str, span: Span) -> TypeExpr {
     TypeExpr { kind: TypeExprKind::Name { path: vec![ident(n, span)], args: vec![] }, span }
 }
 pub fn param(n: impl Into<Name>, ty: Option<TypeExpr>, span: Span) -> Param {
-    Param { name: ident(n, span), ty, default: None, star: false, named: false }
+    Param { name: ident(n, span), ty, default: None, star: false, named: false, rest: false }
 }
 /// A method that the source does not contain: its name stands where the class has its own.
 pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span: Span) -> Rc<FuncDef> {

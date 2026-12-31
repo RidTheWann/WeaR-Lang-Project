@@ -58,7 +58,7 @@ fn equality(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) 
         def.ret = ty(ret);
         out.push((c, def));
     };
-    let other = Param { name: ident("other"), ty: ty(&t.name), default: None, star: false, named: false };
+    let other = Param { name: ident("other"), ty: ty(&t.name), default: None, star: false, named: false, rest: false };
     add("__eq__", "bool", vec![other], ExprKind::Compare(name("self").into(), vec![(CmpOp::Is, name("other"))]));
     if d.subclass_with(c, |t| t.methods.contains_key("__hash__")).is_some() {
         let me = vec![Arg { name: None, value: name("self") }];
@@ -127,7 +127,7 @@ fn getter(name: &str, span: Span, body: StmtKind) -> FuncDef {
     FuncDef {
         name: Ident { name: format!("{GET}{name}").into(), span },
         generics: vec![],
-        params: vec![Param { name: Ident { name: "self".into(), span }, ty: None, default: None, star: false, named: false }],
+        params: vec![Param { name: Ident { name: "self".into(), span }, ty: None, default: None, star: false, named: false, rest: false }],
         ret: None,
         body: vec![Stmt { kind: body, span }],
         export: false,
@@ -175,7 +175,7 @@ fn common(name: &Name, class: &TypeDecl, all: &[Member]) -> Option<FuncDef> {
         if defs.iter().any(|f| differs(&f.1.params[i])) {
             return None;
         }
-        params.push(Param { name: p.name.clone(), ty: same(&|f| f.params[i].ty.as_ref()), default, star: p.star, named: p.named });
+        params.push(Param { name: p.name.clone(), ty: same(&|f| f.params[i].ty.as_ref()), default, star: p.star, named: p.named, rest: p.rest });
     }
     let mut def = getter(name, span, body);
     def.name.name = name.clone();

@@ -25,8 +25,9 @@ impl Parser<'_> {
         // Behind `*` or `*args`.
         let mut named = false;
         while self.pair(b.0) != Some(self.pos) {
-            if self.at(Op::StarStar) && self.nested && self.ahead(1).name().is_some() {
-                // Decorators written for Python have it. No call can pass names to a function
+            let wrapper = self.nested && out.iter().any(|p| p.star);
+            if self.at(Op::StarStar) && wrapper && self.ahead(1).name().is_some() {
+                // `*args, **kwargs`: decorators written for Python have it. No call can pass names to a function
                 // value, so it is always empty: it is no parameter, and its uses are an empty dict.
                 self.mark(self.pos, mark::UNARY);
                 self.bump();
@@ -43,18 +44,26 @@ impl Parser<'_> {
                 break;
             }
             if self.at(Op::StarStar) {
-                let name = self.ahead(1).word().map_or("kwargs".to_string(), |w| w.to_string());
-                self.error(
-                    self.span(),
-                    format!("there is no `**{name}`: the names of all arguments are fixed when the program is compiled"),
-                    format!("tidak ada `**{name}`: nama semua argumen sudah tetap saat program dikompilasi"),
-                );
-                let f = b.0.checked_sub(1).and_then(|i| self.toks[i].word()).map_or("f".to_string(), |w| w.to_string());
-                self.help(
-                    format!("write every option with its default value, for example `def {f}(size=1, color=\"red\")`, or take a dict: `{name}: dict[str, int]`"),
-                    format!("tulis setiap pilihan dengan nilai bawaannya, misalnya `fungsi {f}(ukuran=1, warna=\"merah\")`, atau terima dict: `{name}: dict[str, int]`"),
-                );
-                return Err(Reported);
+                let at = self.span();
+                self.mark(self.pos, mark::UNARY);
+                self.bump();
+                let name = self.decl_name("a parameter", "parameter")?;
+                let value = match self.at(Op::Colon) {
+                    true => {
+                        self.bump();
+                        Some(self.ty()?)
+                    }
+                    false => None,
+                };
+                let typed = |n: &str, args| TypeExpr { kind: TypeExprKind::Name { path: vec![Ident { name: n.into(), span: at }], args }, span: at };
+                let args = value.map_or(vec![], |v| vec![typed("str", vec![]), v]);
+                let default = Some(Expr { kind: ExprKind::Dict(vec![]), span: at });
+                out.push(Param { name, ty: Some(typed("dict", args)), default, star: false, named: true, rest: true });
+                self.more(b.0);
+                if self.pair(b.0) != Some(self.pos) {
+                    return self.expected("the end of the parameters", "akhir daftar parameter");
+                }
+                break;
             }
             let star = self.at(Op::Star);
             if star {
@@ -126,7 +135,7 @@ impl Parser<'_> {
             } else {
                 None
             };
-            out.push(Param { name, ty, default, star, named });
+            out.push(Param { name, ty, default, star, named, rest: false });
             named |= star;
             if !self.more(b.0) {
                 break;
@@ -293,6 +302,10 @@ impl Parser<'_> {
         if let Some(p) = params.iter().find(|p| p.star) {
             self.error(p.name.span, format!("{en} cannot have a `*` parameter"), format!("{id} tidak bisa punya parameter `*`"));
             self.help("take a list instead", "terima sebuah list");
+        }
+        if let Some(p) = params.iter().find(|p| p.rest) {
+            self.error(p.name.span, format!("{en} cannot have a `**` parameter"), format!("{id} tidak bisa punya parameter `**`"));
+            self.help("write the options with their default values", "tulis pilihannya dengan nilai bawaannya");
         }
     }
 

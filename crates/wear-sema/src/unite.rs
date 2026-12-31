@@ -150,7 +150,7 @@ fn hidden(name: &Name, compared: bool, span: Span) -> Stmt {
     let e = |kind| Expr { kind, span };
     let ident = |n: &str| Ident { name: n.into(), span };
     let var = |n: &str| e(ExprKind::Name(n.into()));
-    let param = |n: &str, ty| Param { name: ident(n), ty, default: None, star: false, named: false };
+    let param = |n: &str, ty| Param { name: ident(n), ty, default: None, star: false, named: false, rest: false };
     let same = e(ExprKind::Compare(var("self").into(), vec![(CmpOp::Is, var("other"))]));
     let equal = FuncDef {
         name: ident("__eq__"),

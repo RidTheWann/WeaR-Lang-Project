@@ -176,6 +176,9 @@ pub struct Param {
     pub star: bool,
     /// Follows `*` or `*args`: can only be given by name.
     pub named: bool,
+    /// `**options: int`: takes all further arguments with names. Its type is `dict[str, int]`, that of
+    /// `**options` is `dict`; its default is an empty dict.
+    pub rest: bool,
 }
 
 /// `@name`, `@module.name`, `@name(args)`

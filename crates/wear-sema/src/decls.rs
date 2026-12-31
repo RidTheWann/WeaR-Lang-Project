@@ -215,7 +215,7 @@ impl FnDecl<'_> {
     pub fn arity(&self) -> (usize, usize) {
         let ps = self.params();
         let need = ps.iter().filter(|p| p.default.is_none() && !p.star).count();
-        (need, if self.star() { usize::MAX } else { ps.len() })
+        (need, if self.star() || ps.iter().any(|p| p.rest) { usize::MAX } else { ps.len() })
     }
     /// Has a parameter `*args`.
     pub fn star(&self) -> bool {

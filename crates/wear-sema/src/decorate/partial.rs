@@ -157,7 +157,7 @@ impl Pass<'_> {
                 _ => places.push(Arg { name: None, value }),
             }
             let shown = if lambda { ident(own, span) } else { p.name.clone() };
-            params.push(Param { name: shown, ty: None, default: p.default, star: p.star, named: !lambda && (p.named || by_name) });
+            params.push(Param { name: shown, ty: None, default: p.default, star: p.star, named: !lambda && (p.named || by_name), rest: p.rest });
         }
         whole.splice(first_named..first_named, places);
         let call = Expr { kind: ExprKind::Call { callee: Box::new(callee), args: whole }, span };
