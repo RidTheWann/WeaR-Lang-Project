@@ -1,0 +1,20 @@
+17 w/x/y
+[Errno 17] File exists: 'w/x/y/a.txt'
+true true 0 true 0
+6 7
+w/x/y/b.txt false
+c.txt
+w/c.txt r false héllo
+
+4 11
+['héllo', 'more'] c.md true
+[Errno 2] No such file or directory: 'w/c.txt'
+true w
+['w/x'] ['x']
+false
+true 1 true
+true true true
+one true
+3 ab c ''
+true false true false utf-8
+['abc'] []
