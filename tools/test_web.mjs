@@ -1,12 +1,13 @@
-// Drives the web examples in Chromium: plays both games, uses the to-do page, runs the playground.
+// Drives web programs in Chromium: plays both example games, uses the to-do page, checks what only a page can show
+// (the end of a program, dialogs, keys, sounds, pictures, storage), runs the playground.
 //
 //   node tools/test_web.mjs [--shots DIR] [--wasm]      (needs `playwright` and a built compiler)
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { extname, join, dirname, normalize } from "node:path";
+import { extname, join, dirname, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,7 +30,7 @@ const serve = (dir) => new Promise((done) => {
 });
 
 let failed = 0;
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ["--js-flags=--expose-gc"] });
 async function test(name, body) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
   const problems = [];
@@ -49,9 +50,20 @@ async function test(name, body) {
 const equal = (got, want, what) => { if (got !== want) throw new Error(`${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`); };
 const build = (source) => {
   const file = join(out, `${source.replace(/\W+/g, "_")}.html`);
-  execFileSync(wear, ["build", join(root, source), "--target", "web", ...wasm, "-o", file], { stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync(wear, ["build", resolve(root, source), "--target", "web", ...wasm, "-o", file], { stdio: ["ignore", "ignore", "inherit"] });
   return file.slice(out.length);
 };
+// Opens the page of a program that is written here.
+let programs = 0;
+const open = async (page, text) => {
+  const source = join(out, `p${++programs}.wr`);
+  writeFileSync(source, text);
+  await page.goto(pages.url + build(source));
+};
+const printed = (page) => page.evaluate(() => new Promise((done) => {
+  setTimeout(() => done(document.querySelector("#wear-output").textContent), 300);
+}));
+const status = (page) => page.locator("#wear-status").textContent();
 // A checksum of the canvas, to see whether the picture changes.
 const picture = (page) => page.evaluate(() => {
   const c = document.querySelector("canvas"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
@@ -92,6 +104,183 @@ await test("examples/v2/web/todo.wr", async (page) => {
   equal(await page.locator("li").count(), 2, "after reload");
   equal((await page.locator("li").nth(1).locator("span").textContent()).trim(), 'Tulis "kode" <b>', "saved text");
   equal(await page.locator("li input").nth(0).isChecked(), true, "saved state");
+});
+
+await test("an error in a frame ends the game", async (page) => {
+  await page.addInitScript(() => {
+    const next = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (f) => { globalThis.frames_asked = (globalThis.frames_asked ?? 0) + 1; return next(f); };
+  });
+  await open(page, `import game, web
+game.window("Err", 200, 100)
+n = 0
+def frame(dt):
+    global n
+    n += 1
+    if n == 5: raise ValueError("bad frame")
+    if n > 5: print("still running", n)
+web.after(200, lambda: print("a timer goes on"))
+game.run(frame)
+`);
+  equal((await printed(page)).replace(/ at .*[\\/]/, " at "), "error: ValueError: bad frame\n  at p1.wr:7\n", "output");
+  equal(await status(page), "stopped with status 1", "status");
+  const asked = await page.evaluate(() => frames_asked);
+  await page.waitForTimeout(200);
+  equal(await page.evaluate(() => frames_asked), asked, "frames after the end");
+});
+
+await test("sys.exit in a click handler", async (page) => {
+  await open(page, `import web, sys
+n = 0
+def click():
+    global n
+    n += 1
+    print("click", n)
+    if n == 2: sys.exit(3)
+web.body().add(web.create("button", "go").on("click", click))
+`);
+  for (let i = 0; i < 4; i++) await page.locator("button", { hasText: "go" }).click();
+  equal(await printed(page), "click 1\nclick 2\n", "output");
+  equal(await status(page), "stopped with status 3", "status");
+});
+
+await test("input shows the question and what came before", async (page) => {
+  const dialogs = [], answers = ["3", "7"];
+  page.on("dialog", (d) => { dialogs.push(d.message()); d.accept(answers.shift()); });
+  await open(page, `print("Guess a number")
+while true:
+    n = int(input("Your guess: "))
+    if n == 7: break
+    print("too low")
+print("right")
+`);
+  equal(await printed(page), "Guess a number\nYour guess: 3\ntoo low\nYour guess: 7\nright\n", "output");
+  equal(JSON.stringify(dialogs), JSON.stringify(["Guess a number\nYour guess: ", "too low\nYour guess: "]), "dialogs");
+});
+
+await test("game.run in a frame, and quit before run", async (page) => {
+  // One step of the clock is one frame, whatever the program does.
+  await page.addInitScript(() => {
+    let waiting = [], now = 1000;
+    globalThis.requestAnimationFrame = (f) => waiting.push(f);
+    globalThis.step = () => { const all = waiting; waiting = []; now += 10; all.forEach((f) => f(now)); return all.length; };
+  });
+  const scenes = `import game
+game.window("Scenes", 200, 100)
+n = 0
+def second(dt):
+    global n
+    n += 1
+    print("second", n, round(dt, 3))
+    if n == 5: game.quit()
+def first(dt):
+    global n
+    n += 1
+    print("first", n)
+    if n == 2: game.run(second)
+game.run(first)
+`;
+  await open(page, scenes);
+  await page.evaluate(() => { for (let i = 0; i < 10; i++) step(); });
+  equal(await printed(page), "first 1\nfirst 2\nsecond 3 0.01\nsecond 4 0.01\nsecond 5 0.01\n", "output");
+  await open(page, scenes.replace("game.run(first)", 'game.quit()\ngame.run(first)\nprint("end")'));
+  await page.evaluate(() => { for (let i = 0; i < 10; i++) step(); });
+  equal(await printed(page), "end\n", "output after quit");
+});
+
+await test("keys have one name", async (page) => {
+  await open(page, `import game
+game.window("Keys", 200, 100)
+last = ""
+def frame(dt):
+    global last
+    s = "".join(f"[{k}]" for k in ["+", "=", "W", "w", " ", "space", "Left", "1", "!"] if game.key_down(k))
+    if s != last: print(s or "-")
+    last = s
+    if game.key_pressed("q"): game.key_down("return")
+game.run(frame)
+`);
+  const wait = () => page.waitForTimeout(80);
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("Equal");
+  await wait();
+  await page.keyboard.up("Shift");
+  await wait();
+  await page.keyboard.up("Equal");
+  await wait();
+  for (const key of ["w", "Space", "ArrowLeft", "Digit1"]) { await page.keyboard.press(key, { delay: 80 }); await wait(); }
+  equal(await printed(page), "[+][=]\n-\n[W][w]\n-\n[ ][space]\n-\n[Left]\n-\n[1][!]\n-\n", "keys");
+  await page.keyboard.press("q", { delay: 80 });
+  const end = await printed(page);
+  if (!end.includes("ValueError: game: there is no key named 'return'")) throw new Error(`unknown key: ${end}`);
+});
+
+await test("sounds from before the first click are lost", async (page) => {
+  await page.addInitScript(() => {
+    globalThis.started = [];
+    const start = AudioScheduledSourceNode.prototype.start;
+    AudioScheduledSourceNode.prototype.start = function (t) { started.push(this.frequency.value); return start.call(this, t); };
+  });
+  await open(page, `import game
+game.window("Beeps", 100, 50)
+def frame(dt):
+    game.beep(100, 0.01)
+    if game.key_pressed("space"): game.beep(200, 0.01)
+game.run(frame)
+`);
+  await page.waitForTimeout(700);
+  equal(await page.evaluate(() => started.length), 0, "sounds before the first key");
+  await page.keyboard.press("Space", { delay: 50 });
+  await page.waitForTimeout(300);
+  const heard = await page.evaluate(() => started);
+  if (!heard.includes(200)) throw new Error("the sound of the first key is missing");
+  const early = heard.indexOf(200);
+  if (early > 8) throw new Error(`${early} old sounds are played`);
+});
+
+await test("pictures are released, and nothing is drawn without a size", async (page) => {
+  await page.addInitScript(() => {
+    const create = Document.prototype.createElement, alive = [];
+    Document.prototype.createElement = function (tag) {
+      const e = create.call(this, tag);
+      if (tag === "canvas") alive.push(new WeakRef(e));
+      return e;
+    };
+    globalThis.canvases = () => { gc(); return [alive.length, alive.filter((r) => r.deref()).length]; };
+  });
+  await open(page, `import game
+game.window("Draw", 100, 60)
+kept = game.sprite(["r"], {"r": game.RED})
+def frame(dt):
+    game.clear(game.fade(game.WHITE, 0.5))
+    game.line(10, 10, 90, 10, game.BLUE, 8)
+    game.line(10, 30, 90, 30, game.BLUE, 0)
+    kept.draw(60, 50, -10)
+    kept.draw(10, 40, 10)
+    for i in range(20): game.Image(64, 64).draw(i, 0)
+game.run(frame)
+`);
+  await page.waitForTimeout(500);
+  const [made, left] = await page.evaluate(() => canvases());
+  if (made < 100 || left > 25) throw new Error(`${left} of ${made} canvases are left`);
+  const pixels = await page.evaluate(() => {
+    const c = document.querySelector("canvas"), x = c.getContext("2d"), k = c.width / 100;
+    return [[50, 10], [50, 30], [55, 45], [15, 45], [0, 0]].map(([a, b]) => [...x.getImageData(a * k, b * k, 1, 1).data].join());
+  });
+  equal(pixels.join(" "), "52,152,219,255 255,255,255,255 255,255,255,255 231,76,60,255 255,255,255,255", "pixels");
+});
+
+await test("storage that the browser refuses", async (page) => {
+  await open(page, `import web
+visits = int(web.load("visits") or "0") + 1
+web.save("visits", str(visits))
+web.forget("other")
+web.body().add(web.create("p", f"visit {visits}"))
+`);
+  equal(await page.locator("p").textContent(), "visit 1", "with storage");
+  writeFileSync(join(out, "frame.html"), `<iframe sandbox="allow-scripts" src="${page.url()}"></iframe>`);
+  await page.goto(pages.url + "/frame.html");
+  equal(await page.frameLocator("iframe").locator("p").textContent(), "visit 1", "in a sandbox");
 });
 pages.close();
 

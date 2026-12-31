@@ -809,7 +809,7 @@ const $terminal = $node && !!(process.getBuiltinModule?.("tty") ?? { isatty: () 
 function $print(text) {
   if (!$pending) {
     $pending = true;
-    queueMicrotask($flush);
+    queueMicrotask($turn);
   }
   $buffer += text;
   if ($buffer.length > 32768 || (text.endsWith("\n") && ($terminal || $watched()))) {
@@ -829,8 +829,13 @@ function $watched() {
   return true;
 }
 
-function $flush() {
+// Once per turn of the event loop, however often the program flushes itself.
+function $turn() {
   $pending = false;
+  $flush();
+}
+
+function $flush() {
   if ($buffer !== "") {
     const all = $buffer;
     $buffer = "";
