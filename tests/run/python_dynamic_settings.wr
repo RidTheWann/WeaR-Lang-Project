@@ -1,0 +1,35 @@
+import json
+settings = {"theme": "dark", "size": 12, "plugins": ["a", "b"], "nested": {"x": 1, "y": [1, 2.5]}}
+settings["size"] += 1
+settings["plugins"].append("c")
+settings["nested"]["z"] = "new"
+del settings["theme"]
+settings.update({"on": True, "ratio": 0.5})
+for k, v in settings.items():
+    print(k, type(v).__name__, v)
+print("size" in settings, len(settings), settings.get("nope"), settings.pop("ratio"))
+merged = {**settings, "extra": None}
+print(merged["extra"] is None, sorted(merged))
+people = [{"name": "Ann", "age": 30}, {"name": "Bob", "age": 25}, {"name": "Cy", "age": 35}]
+people.sort(key=lambda p: p["age"])
+print([p["name"] for p in people], sum(p["age"] for p in people) / len(people))
+print(max(people, key=lambda p: p["age"])["name"], [p for p in people if p["age"] > 26 and p["name"].startswith("A")])
+row = ["x", 1, 2.5, None, True]
+a, b, *rest = row
+print(a + "!", b + 1, rest, row[1:3], row.index(2.5), 1 in row, row[::-1])
+print(json.dumps(settings, sort_keys=True))
+s = 0
+for item in ["a", 1, "b", 2]:
+    if isinstance(item, str): continue
+    s += item
+print(s)
+try:
+    print(row[0] + 1)
+except TypeError as e:
+    print("TypeError:", e)
+copy = dict(settings); copy["size"] = 0
+print(settings["size"], copy["size"])
+counts = {}
+for w in ["a", 1, "a", 1, 2.5]:
+    counts[str(w)] = counts.get(str(w), 0) + 1
+print(counts)

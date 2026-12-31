@@ -17,6 +17,7 @@ fn basic_kind(k: &TyK) -> Option<&'static str> {
         TyK::Str => "str",
         TyK::List(_) => "list",
         TyK::Dict(..) => "dict",
+        TyK::Tuple(_) => "tuple",
         _ => return None,
     })
 }
