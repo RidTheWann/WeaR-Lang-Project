@@ -1,5 +1,6 @@
 //! `logger.exception("...")` and `exc_info=True` of Python's `logging` show the error that is being handled.
-//! Such calls get it as an argument, because there is no function that asks for it:
+//! So do `print_exc()` and `format_exc()` of `traceback`. Such calls get it as an argument, because there is no
+//! function that asks for it:
 //!
 //! ```text
 //! except ValueError:                =>  except ValueError as logging.error:
@@ -19,10 +20,12 @@ use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
 const ERROR: &str = "logging.error";
+const TRACE: &[&str] = &["print_exc", "format_exc"];
 const METHODS: &[&str] = &["debug", "info", "warning", "warn", "error", "critical", "fatal", "log", "exception"];
 
 struct Pass {
     lib: Imported,
+    trace: Imported,
     /// The program has its own `exception`.
     own: bool,
     /// Variable of the `except` around, and whether it is used.
@@ -30,10 +33,14 @@ struct Pass {
 }
 
 pub fn run(ast: &mut Module, imports: &HashMap<Span, ModId>) {
-    let Some((lib, ..)) = imported::find(ast, imports, "logging", &[]) else { return };
+    let of = |library: &str, star: &[&str]| imported::find(ast, imports, library, star).map(|f| f.0);
+    let (lib, trace) = (of("logging", &[]), of("traceback", TRACE));
+    if lib.is_none() && trace.is_none() {
+        return;
+    }
     // A function of the program with this name is not the one of the library.
-    let own = defines(&ast.body, "exception");
-    Pass { lib, own, caught: None }.block(&mut ast.body);
+    let own = lib.is_none() || defines(&ast.body, "exception");
+    Pass { lib: lib.unwrap_or_default(), trace: trace.unwrap_or_default(), own, caught: None }.block(&mut ast.body);
 }
 
 fn defines(b: &Block, wanted: &str) -> bool {
@@ -82,6 +89,12 @@ impl Pass {
                 if of_module && args.len() > 1 {
                     let module = args.remove(0).value;
                     e.kind = expr(ExprKind::Call { callee: Box::new(field(module, "_level_named", span)), args: std::mem::take(args) }, span).kind;
+                }
+            }
+            ExprKind::Call { callee, args } if self.trace.real(callee).is_some_and(|n| TRACE.contains(&n)) => {
+                if let Some((error, used)) = &mut self.caught {
+                    args.push(Arg { name: Some(ident("_error", span)), value: name(error, span) });
+                    *used = true;
                 }
             }
             ExprKind::Call { callee, args } if !self.own => {

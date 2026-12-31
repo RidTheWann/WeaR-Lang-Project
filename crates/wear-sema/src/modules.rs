@@ -43,16 +43,20 @@ const STD: &[(&str, &str)] = &[
     ("fractions", include_str!("../../../std/fractions.wr")),
     ("functools", include_str!("../../../std/functools.wr")),
     ("game", include_str!("../../../std/game.wr")),
+    ("getopt", include_str!("../../../std/getopt.wr")),
     ("getpass", include_str!("../../../std/getpass.wr")),
     ("glob", include_str!("../../../std/glob.wr")),
+    ("graphlib", include_str!("../../../std/graphlib.wr")),
     ("hashlib", include_str!("../../../std/hashlib.wr")),
     ("heapq", include_str!("../../../std/heapq.wr")),
+    ("hmac", include_str!("../../../std/hmac.wr")),
     ("html", include_str!("../../../std/html.wr")),
     ("http", include_str!("../../../std/http.wr")),
     ("io", include_str!("../../../std/io.wr")),
     ("ipaddress", include_str!("../../../std/ipaddress.wr")),
     ("itertools", include_str!("../../../std/itertools.wr")),
     ("json", include_str!("../../../std/json.wr")),
+    ("keyword", include_str!("../../../std/keyword.wr")),
     ("logging", include_str!("../../../std/logging.wr")),
     ("math", include_str!("../../../std/math.wr")),
     ("operator", include_str!("../../../std/operator.wr")),
@@ -78,13 +82,16 @@ const STD: &[(&str, &str)] = &[
     ("text", include_str!("../../../std/text.wr")),
     ("textwrap", include_str!("../../../std/textwrap.wr")),
     ("time", include_str!("../../../std/time.wr")),
+    ("timeit", include_str!("../../../std/timeit.wr")),
     ("tomllib", include_str!("../../../std/tomllib.wr")),
+    ("traceback", include_str!("../../../std/traceback.wr")),
     ("types", include_str!("../../../std/types.wr")),
     ("typing", include_str!("../../../std/typing.wr")),
     ("unittest", include_str!("../../../std/unittest.wr")),
     ("urllib", include_str!("../../../std/urllib.wr")),
     ("urllib/parse", include_str!("../../../std/urllib/parse.wr")),
     ("uuid", include_str!("../../../std/uuid.wr")),
+    ("warnings", include_str!("../../../std/warnings.wr")),
     ("web", include_str!("../../../std/web.wr")),
     ("zlib", include_str!("../../../std/zlib.wr")),
 ];
@@ -252,6 +259,9 @@ impl ModuleLoader<'_> {
         if has(&["__setattr__"]) {
             decorate::set_attributes(&mut ast.body);
         }
+        if has(&["singledispatch", "update_wrapper"]) {
+            crate::dispatch::run(&mut ast, &self.out.imports, self.diags);
+        }
         crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
         let argparse = has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse");
         if argparse {
@@ -264,11 +274,14 @@ impl ModuleLoader<'_> {
             let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
             crate::unittest::pass(&mut ast, &mut self.out.imports, if is_main { "__main__" } else { &name }, self.diags);
         }
-        if has(&["logging"]) && imports_std(&self.out, &ast.body, "logging") {
+        if has(&["logging", "print_exc", "format_exc"]) {
             crate::logging::run(&mut ast, &self.out.imports);
         }
         if has(&["struct", "array"]) {
             crate::formats::run(&mut ast, &mut self.out.imports, self.diags);
+        }
+        if has(&["default", "cls"]) && has(&["json"]) {
+            crate::jsonable::run(&mut ast, &mut self.out.imports);
         }
         if has(&["SimpleNamespace"]) {
             crate::namespaces::run(&mut ast, &self.out.imports, self.diags);

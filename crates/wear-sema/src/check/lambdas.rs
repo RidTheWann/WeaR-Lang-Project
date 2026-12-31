@@ -171,6 +171,7 @@ impl<'a> Checker<'a> {
     /// `__qualname__` of a function value that is made here
     fn called_by(&mut self, src: &LamSrc<'a>) -> String {
         let e = match src {
+            LamSrc::Lambda { body: LambdaBody::Expr(e), .. } if raw_function(e).is_some() => raw_function(e).unwrap_or(e),
             LamSrc::Lambda { .. } => return self.called_here("<lambda>"),
             LamSrc::Gen { .. } => return self.called_here("<genexpr>"),
             LamSrc::Def(d) => return crate::decls::called_mark(d).map_or_else(|| self.called_here(&d.name.name), |n| n.to_string()),
@@ -706,5 +707,16 @@ impl<'a> Checker<'a> {
         if !self.cxr().flow.dead {
             self.fall_off(body, name, at, &ret);
         }
+    }
+}
+
+/// `f.raw` of `lambda x: f.raw(x)`, which a decorator gets for a function without types
+fn raw_function(e: &ast::Expr) -> Option<&ast::Expr> {
+    match &e.kind {
+        ast::ExprKind::Call { callee, .. } => match &callee.kind {
+            ast::ExprKind::Name(n) if n.ends_with(".raw") || n.ends_with(".none") => Some(callee),
+            _ => None,
+        },
+        _ => None,
     }
 }

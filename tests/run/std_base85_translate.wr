@@ -1,0 +1,14 @@
+import base64, random, fnmatch, sys, os, platform
+random.seed(1)
+def t(f):
+    try: print(f())
+    except ValueError as e: print("ValueError", e)
+for n in list(range(14)) + [100]:
+    d = random.randbytes(n)
+    print(base64.b85encode(d), base64.a85encode(d), base64.z85encode(d), base64.b85encode(d, pad=True), base64.a85encode(d, pad=True, adobe=True, wrapcol=20))
+    print(base64.b85decode(base64.b85encode(d)) == d, base64.a85decode(base64.a85encode(d)) == d, base64.z85decode(base64.z85encode(d)) == d, base64.a85decode(base64.a85encode(d, adobe=True, wrapcol=10), adobe=True) == d)
+print(base64.a85encode(b"\0" * 8 + b"    ab\0\0"), base64.a85encode(b"\0" * 9), base64.a85encode(b"    \0\0\0\0abcd", foldspaces=True), base64.a85decode("zz+Ma"), base64.a85decode(b"y", foldspaces=True), base64.b85encode(b"\xff" * 4), base64.b85decode("Xk~0{Zy<MXa%^NF"))
+t(lambda: base64.b85decode("ab c")); t(lambda: base64.b85decode("~~~~~")); t(lambda: base64.a85decode("ab~")); t(lambda: base64.a85decode("abz")); t(lambda: base64.a85decode("uuuuu")); t(lambda: base64.a85decode("abc", adobe=True)); t(lambda: base64.z85decode("ab;")); t(lambda: base64.z85decode("#####"))
+pats = ["*.txt", "a?[!b-d]x", "", "*", "**a**b", "[]a]", "[!]a]", "[a", "[a-]", "[-a]", "[z-a]", "[!z-a]", "[a-c-e]", "[\\]", "[^a]", "[[]", "a&&[a&&b]", "[a--b]", "*a*b*c", "a*b*c", "x.y+z(", "[~|]", "[a-z0-9_]", "[!!a]", "[--a]"]
+for p in pats: print(repr(p), fnmatch.translate(p))
+print(sys.maxunicode, sys.getdefaultencoding(), sys.intern("abc"), sys.float_info, sys.float_info.max_exp, os.SEEK_END, os.fsencode("a/b"), os.fsdecode(b"a"), len(os.urandom(5)), len(os.get_exec_path()) > 0, len(platform.python_version_tuple()), platform.uname().system == platform.system(), platform.architecture()[0])

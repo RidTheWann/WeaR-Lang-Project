@@ -2,5 +2,5 @@ from collections import UserDict      # error: module `collections` has no `User
 from functools import partialmethod   # error: module `functools` has no `partialmethod`
 from decimal import Inexact           # error: module `decimal` has no `Inexact`
 import functools
-@functools.singledispatch             # error: unknown decorator `@functools.singledispatch`
+@functools.singledispatchmethod             # error: module `functools` has no `singledispatchmethod`
 def show(x: int): print(x)

@@ -1,0 +1,73 @@
+import json, io
+from dataclasses import dataclass, asdict, field
+from datetime import datetime, date
+from decimal import Decimal
+from enum import Enum, IntEnum
+from collections import namedtuple, OrderedDict, defaultdict, Counter
+from pathlib import Path
+
+class Color(Enum):
+    RED = 1
+class Level(IntEnum):
+    LOW = 1
+@dataclass
+class Tag:
+    name: str
+    at: date
+@dataclass
+class Item:
+    id: int
+    price: Decimal
+    tags: list[Tag] = field(default_factory=list)
+    extra: dict[str, date] = field(default_factory=dict)
+    main: Tag | None = None
+class Point:
+    def __init__(self, x, y): self.x = x; self.y = y
+    def __repr__(self): return f"P({self.x})"
+    def to_dict(self): return {"x": self.x, "y": self.y}
+P = namedtuple("P", "a b")
+
+d = date(2024, 5, 6)
+now = datetime(2024, 5, 6, 7, 8, 9)
+print(json.dumps(now, default=str), json.dumps([now, d], default=str), json.dumps({"a": now}, default=str))
+print(json.dumps({"a": 1, "b": [1, now, None, True, 2.5, "x"], "c": {"d": d}, "t": (d, 1)}, default=str, indent=2))
+print(json.dumps({"s": {3}, "b": b"ab", "z": 2j}, default=str), json.dumps({"s": {3, 1, 2}}, default=sorted), json.dumps({"s": {3}}, default=list))
+print(json.dumps(Point(1, 2), default=lambda o: o.to_dict()), json.dumps({"p": Point(1, 2), "q": [Point(3, 4)]}, default=lambda o: o.to_dict(), sort_keys=True))
+item = Item(1, Decimal("2.50"), [Tag("x", d)], {"k": d}, Tag("m", d))
+print(json.dumps(asdict(item), default=str))
+print(json.dumps([asdict(i) for i in [item, Item(2, Decimal(3))]], default=str, indent=1))
+print(json.dumps({"items": [asdict(i) for i in [item]], "when": now, "c": Color.RED, "l": Level.LOW}, default=str))
+print(json.dumps(P(1, d), default=str), json.dumps({1: d, 2: d}, default=str), json.dumps(Counter("aab"), default=str), json.dumps(defaultdict(list, {"a": [d]}), default=str))
+def enc(o):
+    if isinstance(o, (datetime, date)):
+        return o.isoformat()
+    if isinstance(o, Decimal):
+        return float(o)
+    if isinstance(o, set):
+        return sorted(o)
+    if hasattr(o, "to_dict"):
+        return o.to_dict()
+    raise TypeError(f"Type {type(o).__name__} not serializable")
+print(json.dumps({"a": now, "b": Decimal("1.5"), "c": {2, 1}, "p": Point(1, 2)}, default=enc))
+try: print(json.dumps({"a": 2j}, default=enc))
+except TypeError as e: print(e)
+class E(json.JSONEncoder):
+    def default(self, o):
+        if isinstance(o, set): return sorted(o)
+        if isinstance(o, date): return o.strftime("%d/%m/%Y")
+        return super().default(o)
+class E2(json.JSONEncoder):
+    def default(self, obj):
+        if isinstance(obj, Path):
+            return str(obj)
+        return json.JSONEncoder.default(self, obj)
+print(json.dumps({"a": {3, 1}, "d": [d]}, cls=E), json.dumps({"p": Path("a/b")}, cls=E2, indent=2), E().encode({2, 1}))
+try: json.dumps({"a": 2j}, cls=E)
+except TypeError as e: print(e)
+f = io.StringIO(); json.dump({"d": d}, f, default=str); print(f.getvalue())
+def go(suffix, xs):
+    def conv(o): return str(o) + "?"
+    print(json.dumps({"d": d, "x": xs}, default=lambda o: str(o) + suffix), json.dumps({"d": d}, default=conv), json.dumps([1, 2], default=None))
+go("!", [1, 2])
+data = {"a": [d, d]}
+print(json.dumps(data, default=str), json.dumps(json.loads('{"a": [1, null]}'), default=str), json.dumps([], default=str), json.dumps({}, default=str), json.dumps("é", default=str, ensure_ascii=False))

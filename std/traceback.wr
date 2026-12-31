@@ -1,0 +1,37 @@
+# Python's `traceback`. Only the line of the last `raise` is known, not the calls that led to it.
+import sys
+
+def _place(e: Error) -> str:
+    place = __site_of(e)
+    if place == "":
+        return ""
+    colon = place.rfind(":")
+    return f"Traceback (most recent call last):\n  File \"{place[:colon]}\", line {place[colon + 1:]}\n"
+
+def _last(e: Error) -> str: return (type(e) if str(e) == "" else f"{type(e)}: {e}") + "\n"
+
+# The error of `f(e)` or `f(type(e), e, ...)`
+def _error_of(exc, value) -> Error:
+    if value is none:
+        return exc
+    else:
+        return value
+
+def format_exception_only(exc, value = none) -> list[str]: return [_last(_error_of(exc, value))]
+def format_exception(exc, value = none, tb = none, limit: int? = none, chain: bool = true) -> list[str]:
+    e = _error_of(exc, value)
+    return [x for x in [_place(e), _last(e)] if x != ""]
+def print_exception(exc, value = none, tb = none, limit: int? = none, file = none, chain: bool = true):
+    _show("".join(format_exception(exc, value)), file)
+
+# The error that is being handled: the compiler adds it.
+def format_exc(limit: int? = none, chain: bool = true, *, _error: Error? = none) -> str:
+    return "NoneType: None\n" if _error is none else _place(_error) + _last(_error)
+def print_exc(limit: int? = none, file = none, chain: bool = true, *, _error: Error? = none):
+    _show(format_exc(_error=_error), file)
+
+def _show(text: str, file):
+    if file is none:
+        sys.stderr.write(text)
+    else:
+        file.write(text)

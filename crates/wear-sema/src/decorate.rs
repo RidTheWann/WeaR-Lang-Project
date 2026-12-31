@@ -161,6 +161,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "partial",
     "Protocol",
     "runtime_checkable",
+    "singledispatch",
     "StrEnum",
     "total_ordering",
     "Tuple",
@@ -168,6 +169,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "TypeVar",
     "Union",
     "unique",
+    "update_wrapper",
     "wraps",
 ];
 
