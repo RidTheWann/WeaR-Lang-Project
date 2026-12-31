@@ -1294,6 +1294,20 @@ impl<'a> Checker<'a> {
         let c = self.value(b, None);
         let c = self.needed(c, Use::Other("argument of type 'NoneType' is not iterable".into()));
         let c = if self.find_method(c.ty, "__contains__", Some(1)).is_some() { c } else { self.plain_tuple(c) };
+        if let (TyK::Optional(t), TyK::Dict(k, _) | TyK::Set(k) | TyK::List(k)) = (self.t.get(x.ty), self.kind(c.ty)) {
+            if !matches!(self.kind(k), TyK::Optional(_) | TyK::Var(_) | TyK::NoneT) && !self.is_json(k) && !self.cxr().env.is_std {
+                // None is not among the values of such a container.
+                let (mut st, x) = self.hoist(x, "x");
+                let (more, c) = if c.is_simple() { (vec![], c) } else { self.hoist(c, "c") };
+                st.extend(more);
+                let found = self.contained(unwrap(x.clone(), t, false), c, span);
+                return block(st, and(not(is_none(x)), found));
+            }
+        }
+        self.contained(x, c, span)
+    }
+
+    fn contained(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
         match self.kind(c.ty) {
             TyK::Error => TExpr::error(span),
             TyK::Str => {

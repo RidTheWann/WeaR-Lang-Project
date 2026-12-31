@@ -603,6 +603,15 @@ enum Json:
             case Other(x) if x.can_run(): return x.shown().removeprefix("<function ").removesuffix(">")
             case _: raise self._lacks("__name__")
 
+    # `isinstance(x, j)`
+    def __kind_names(self) -> list[str]:
+        match self:
+            case List(xs): return [n for x in xs for n in x.__kind_names()]
+            case Tuple(xs): return [n for x in xs for n in x.__kind_names()]
+            case Str(s): return [s]
+            case Other(x) if x.can_run(): return [self.__fn_name()]
+            case _: raise TypeError("isinstance() arg 2 must be a type, a tuple of types, or a union")
+
     # `vars(j)`, `getattr(j, name)` and the like
     def __vars(self) -> dict[str, Json]:
         match self:

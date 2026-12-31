@@ -24,6 +24,7 @@ mod generators;
 mod implied;
 mod inline;
 mod jsonable;
+mod kinds;
 mod linear;
 mod lower;
 mod logging;

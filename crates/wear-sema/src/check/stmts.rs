@@ -1917,6 +1917,7 @@ impl<'a> Checker<'a> {
         if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async && self.is_nothing(from) {
             return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
         }
+        let lenient = ret.inferred && !self.strict && !self.cxr().env.is_std && !self.frame().ret.is_async;
         match self.t.get(from) {
             TyK::Never => return vec![st(TS::Expr(x), span)],
             // `return await done()` where `done` gives nothing back
@@ -1932,13 +1933,28 @@ impl<'a> Checker<'a> {
                 if self.is_nothing(rt) {
                     return vec![st(TS::Expr(x), span), st(TS::Return(Some(TExpr::new(TK::None, rt, span))), span)];
                 }
-                if self.t.get(rt) == TyK::Unit {
-                    return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
+                match self.t.get(rt) {
+                    TyK::Unit => return vec![st(TS::Expr(x), span), st(TS::Return(None), span)],
+                    TyK::Optional(_) if lenient => {
+                        return vec![st(TS::Expr(x), span), st(TS::Return(Some(TExpr::new(TK::None, rt, span))), span)];
+                    }
+                    TyK::Error => {}
+                    // `return done()` and elsewhere `return 5`: checked again with an optional result.
+                    _ if lenient && own => {
+                        self.cx().want_ret_opt = true;
+                        return vec![];
+                    }
+                    _ => {}
                 }
             }
+            TyK::NoneT if lenient && self.t.get(rt) == TyK::Unit => return vec![st(TS::Expr(x), span), st(TS::Return(None), span)],
             _ => {}
         }
         if self.t.get(rt) == TyK::Unit {
+            if lenient && own && !self.t.has_error(from) {
+                self.cx().want_ret_opt = true;
+                return vec![];
+            }
             if !matches!(self.t.get(from), TyK::Error) {
                 let shown = self.show(from);
                 self.diag(

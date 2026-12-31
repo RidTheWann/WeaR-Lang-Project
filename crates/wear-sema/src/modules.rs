@@ -134,6 +134,12 @@ pub struct Parsed {
     pub says_mixed: bool,
 }
 
+/// `word` stands in the text, and not only as a part of another name.
+fn has_word(text: &str, word: &str) -> bool {
+    let inside = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(word).any(|(i, _)| !inside(text[..i].chars().next_back()) && !inside(text[i + word.len()..].chars().next()))
+}
+
 /// Errors that `except Exception` does not catch.
 pub const EXITS: [&str; 4] = ["SystemExit", "KeyboardInterrupt", "CancelledError", "GeneratorExit"];
 
@@ -148,6 +154,8 @@ pub struct Loaded {
     pub parts: Vec<Span>,
     /// Functions inside others may have lost their `**kwargs`, see `ParseOptions::keep_names`.
     pub drops_names: bool,
+    /// The program calls the class of all errors `Exception`, as Python does, and not `Error`.
+    pub says_exception: bool,
     pub std_modules: Vec<String>,
     /// `print` may have to write to an object.
     pub redirects: bool,
@@ -214,6 +222,7 @@ impl Loaded {
             parents: HashMap::new(),
             parts: vec![],
             drops_names: false,
+            says_exception: false,
             std_modules: vec![],
             main: ModId(0),
             syntax_ok: true,
@@ -331,6 +340,9 @@ impl ModuleLoader<'_> {
             if ["(dict", "(list", "(Dict", "(List", "(kamus", "(daftar"].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::containers::module(&mut ast.body);
             }
+            if ["except", "isinstance", "tangkap", "issubclass", "type("].iter().any(|w| self.map.file(file).text.contains(w)) {
+                crate::kinds::module(&mut ast.body);
+            }
             crate::lasting::module(&mut ast.body);
             crate::typing::open_checks(&mut ast.body);
             crate::annotations::aliases(&mut ast.body);
@@ -342,6 +354,7 @@ impl ModuleLoader<'_> {
         }
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
         let text = &self.map.file(file).text;
+        self.out.says_exception |= !is_std && has_word(text, "Exception");
         let here = EXITS.into_iter().filter(|e| path != "<std>/prelude.wr" && text.contains(e));
         let more: Vec<_> = here.filter(|e| !self.out.exits.contains(e)).collect();
         self.out.exits.extend(more);
