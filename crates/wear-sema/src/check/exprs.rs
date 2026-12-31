@@ -1411,7 +1411,10 @@ impl<'a> Checker<'a> {
         }
         let mut names: Vec<Name> = self.fields(ty).into_iter().map(|f| f.0).collect();
         names.extend(self.method_names(ty));
-        if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
+        if let ("Struct", "unpack" | "unpack_from" | "iter_unpack" | "pack_into") = (&*shown, &*name.name) {
+            let (en, id) = crate::formats::STRUCT_HELP;
+            d = d.help(en, id);
+        } else if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
         } else if let TyK::Nom(c, _) = self.t.get(ty) {
             if let Some(k) = self.d.subclass_with(c, |t| t.methods.contains_key(&name.name) || t.fields.iter().any(|f| f.name == name.name)) {

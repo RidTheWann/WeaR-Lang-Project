@@ -1,0 +1,234 @@
+# Numbers and texts in the form of C structures. The compiler reads the format of `unpack`, which says what the
+# result is, so it has to stand in the program: `struct.unpack("<IH", data)` or `Struct("<IH")`.
+import _pack
+
+class error(Error): pass
+
+const _INTS = "bBhHiIlLqQnNP"
+
+class _Layout:
+    big: bool = false
+    size: int = 0
+    # For every value its code, place and size
+    codes: list[str] = []
+    places: list[int] = []
+    sizes: list[int] = []
+
+    def add(self, code: str, size: int):
+        self.codes.append(code)
+        self.places.append(self.size)
+        self.sizes.append(size)
+        self.size += size
+
+_layouts: dict[str, _Layout] = {}
+
+def _layout(format) -> _Layout:
+    if format is bytes:
+        return _layout(format.decode())
+    else:
+        fmt: str = format
+        if fmt in _layouts:
+            return _layouts[fmt]
+        out = _read(fmt)
+        if len(_layouts) >= 100:
+            _layouts.clear()
+        _layouts[fmt] = out
+        return out
+
+def _read(fmt: str) -> _Layout:
+    out = _Layout()
+    first = fmt[:1]
+    native = first == "" or first not in "=<>!"
+    out.big = first == ">" or first == "!"
+    var count = -1
+    for i, c in enumerate(fmt):
+        if i == 0 and c in "@=<>!" or c.isspace():
+            if count >= 0:
+                raise error("bad char in struct format")
+            continue
+        if c >= "0" and c <= "9":
+            count = max(count, 0) * 10 + int(c)
+            continue
+        size = _size_of(c, native)
+        if native and size > 1:
+            out.size = (out.size + size - 1) div size * size
+        n = 1 if count < 0 else count
+        if c == "x":
+            out.size += n
+        elif c == "s" or c == "p":
+            out.add(c, n)
+        else:
+            for _ in range(n):
+                out.add(c, size)
+        count = -1
+    if count >= 0:
+        raise error("repeat count given without format specifier")
+    return out
+
+def _size_of(c: str, native: bool) -> int:
+    if c in "cbB?xsp": return 1
+    if c in "hHe": return 2
+    if c in "iIf": return 4
+    if c in "lL": return 8 if native else 4
+    if c in "qQd" or native and c in "nNP": return 8
+    raise error("bad char in struct format")
+
+def calcsize(format) -> int: return _layout(format).size
+def pack(format, *values) -> bytes: return _writer(format).all(values).done()
+def pack_into(format, buffer: bytearray, offset: int, *values): _writer(format).all(values).into(buffer, offset)
+
+# The compiler writes something else for calls of these.
+def unpack(format, buffer): _no_value("unpack")
+def unpack_from(format, buffer, offset: int = 0): _no_value("unpack_from")
+def iter_unpack(format, buffer): _no_value("iter_unpack")
+def _no_value(name: str): raise TypeError(f"`struct.{name}` cannot be used as a value")
+
+# ------------------------------------------------------- what the compiler uses
+
+class _Reader:
+    layout: _Layout
+    data: list[u8]
+    at: int = 0
+
+    def whole(self, i: int) -> int:
+        x = self.layout
+        c = x.codes[i]
+        return _pack.get_int(self.data, self.at + x.places[i], x.sizes[i], x.big, c in "bhilqn")
+    def real(self, i: int) -> float:
+        x = self.layout
+        return _pack.get_float(self.data, self.at + x.places[i], x.sizes[i], x.big)
+    def flag(self, i: int) -> bool: return self.data[self.at + self.layout.places[i]] != 0
+    def part(self, i: int) -> bytes:
+        at = self.at + self.layout.places[i]
+        size = self.layout.sizes[i]
+        if self.layout.codes[i] == "p":
+            n = min(int(self.data[at]), size - 1) if size > 0 else 0
+            return bytes(__Octets(self.data[at + 1:at + 1 + n]))
+        return bytes(__Octets(self.data[at:at + size]))
+    # For formats with a length that only the running program knows
+    def ints(self): return tuple([self.whole(i) for i in range(len(self.layout.codes))])
+    def floats(self): return tuple([self.real(i) for i in range(len(self.layout.codes))])
+
+def _bytes_of(data) -> list[u8]:
+    if data is bytes or data is bytearray:
+        return data.__data
+    else:
+        return bytes(data).__data
+
+def _reader(format, data) -> _Reader:
+    layout = _layout(format)
+    given = _bytes_of(data)
+    if len(given) != layout.size:
+        raise error(f"unpack requires a buffer of {layout.size} bytes")
+    return _Reader(layout, given)
+
+def _reader_from(format, buffer, offset: int = 0) -> _Reader:
+    layout = _layout(format)
+    given = _bytes_of(buffer)
+    return _Reader(layout, given, _place(layout.size, len(given), offset, "unpack_from", "unpacking"))
+
+def _place(size: int, length: int, offset: int, name: str, doing: str) -> int:
+    if offset < 0:
+        if offset + size > 0:
+            raise error(f"not enough data to unpack {size} bytes at offset {offset}" if name == "unpack_from" else f"no space to pack {size} bytes at offset {offset}")
+        if offset + length < 0:
+            raise error(f"offset {offset} out of range for {length}-byte buffer")
+    at = offset + length if offset < 0 else offset
+    if length - at < size:
+        raise error(f"{name} requires a buffer of at least {at + size} bytes for {doing} {size} bytes at offset {at} (actual buffer size is {length})")
+    return at
+
+def _readers(format, buffer) -> list[_Reader]:
+    layout = _layout(format)
+    given = _bytes_of(buffer)
+    if layout.size == 0:
+        raise error("cannot iteratively unpack with a struct of length 0")
+    if len(given) % layout.size != 0:
+        raise error(f"iterative unpacking requires a buffer of a multiple of {layout.size} bytes")
+    return [_Reader(layout, given, at) for at in range(0, len(given), layout.size)]
+
+class _Writer:
+    layout: _Layout
+    out: list[u8]
+    count: int = 0
+
+    def add(self, x) -> _Writer:
+        layout = self.layout
+        i = self.count
+        self.count += 1
+        if i >= len(layout.codes):
+            return self
+        c = layout.codes[i]
+        at = layout.places[i]
+        size = layout.sizes[i]
+        if c == "?":
+            self.out[at] = u8(1 if x else 0)
+        elif c in _INTS:
+            if x is int or x is bool :
+                _in_range(c, int(x), size)
+                _pack.put_int(self.out, at, int(x), size, layout.big)
+            else:
+                raise error("required argument is not an integer")
+        elif c in "efd":
+            if x is int or x is float or x is bool:
+                if not _pack.put_float(self.out, at, float(x), size, layout.big):
+                    raise OverflowError(f"float too large to pack with {c} format")
+            else:
+                raise error("required argument is not a float")
+        elif x is bytes or x is bytearray:
+            given: list[u8] = x.__data
+            if c == "c" and len(given) != 1:
+                raise error("char format requires a bytes object of length 1")
+            start = 1 if c == "p" else 0
+            n = min(len(given), size - start)
+            for k in range(n):
+                self.out[at + start + k] = given[k]
+            if c == "p" and size > 0:
+                self.out[at] = u8(min(n, 255))
+        else:
+            raise error("char format requires a bytes object of length 1" if c == "c" else f"argument for '{c}' must be a bytes object")
+        return self
+
+    # `*values`
+    def all(self, values) -> _Writer:
+        made = [self.add(x).count for x in values]
+        return self
+
+    def done(self) -> bytes:
+        n = len(self.layout.codes)
+        if n != self.count:
+            raise error(f"pack expected {n} items for packing (got {self.count})")
+        return bytes(__Octets(self.out))
+
+    def into(self, buffer: bytearray, offset: int):
+        data = self.done().__data
+        at = _place(len(data), len(buffer), offset, "pack_into", "packing")
+        for i, x in enumerate(data):
+            buffer[at + i] = int(x)
+
+def _in_range(c: str, n: int, size: int):
+    signed = c in "bhilqn"
+    if size == 8:
+        if not signed and n < 0:
+            raise error(f"'{c}' format requires 0 <= number <= 18446744073709551615")
+        return
+    all = 256 ** size
+    low = -(all div 2) if signed else 0
+    if n < low or n >= low + all:
+        raise error(f"'{c}' format requires {low} <= number <= {low + all - 1}")
+
+def _writer(format) -> _Writer:
+    layout = _layout(format)
+    return _Writer(layout, [u8(0)] * layout.size)
+
+class Struct:
+    format: str
+    size: int = 0
+    def __init__(self, format):
+        self.size = calcsize(format)
+        if format is bytes:
+            self.format = format.decode()
+        else:
+            self.format = format
+    def pack(self, *values) -> bytes: return _writer(self.format).all(values).done()
+    def __repr__(self) -> str: return f"Struct({repr(self.format)})"

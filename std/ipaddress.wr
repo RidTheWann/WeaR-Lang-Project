@@ -1,0 +1,393 @@
+# Addresses and networks of IPv4. An address of IPv6 has 128 bits and no int can hold it: such a text raises
+# ValueError, as every text that is no address.
+
+class AddressValueError(ValueError): pass
+class NetmaskValueError(ValueError): pass
+
+const IPV4LENGTH = 32
+const _ALL = 4294967296
+
+def ip_address(address) -> IPv4Address:
+    try:
+        return IPv4Address(address)
+    except AddressValueError:
+        raise ValueError(_unknown(repr(address), "address"))
+def ip_network(address, strict: bool = true) -> IPv4Network:
+    try:
+        return IPv4Network(address, strict)
+    except (AddressValueError, NetmaskValueError):
+        raise ValueError(_unknown(repr(address), "network"))
+def ip_interface(address) -> IPv4Interface:
+    try:
+        return IPv4Interface(address)
+    except (AddressValueError, NetmaskValueError):
+        raise ValueError(_unknown(repr(address), "interface"))
+
+def _unknown(shown: str, kind: str) -> str:
+    if ":" in shown:
+        return f"{shown} looks like IPv6, but only IPv4 is supported"
+    return f"{shown} does not appear to be an IPv4 or IPv6 {kind}"
+
+struct IPv4Address:
+    _ip: int
+
+    # From "192.168.0.1", a number or 4 bytes
+    def __init__(self, address):
+        if address is int:
+            if address < 0:
+                raise AddressValueError(f"{address} (< 0) is not permitted as an IPv4 address")
+            if address >= _ALL:
+                raise AddressValueError(f"{address} (>= 2**32) is not permitted as an IPv4 address")
+            self._ip = address
+        elif address is bytes:
+            if len(address) != 4:
+                raise AddressValueError(f"{repr(address)} (len {len(address)} != 4) is not permitted as an IPv4 address")
+            self._ip = int.from_bytes(address, "big")
+        elif address is IPv4Address:
+            self._ip = address._ip
+        else:
+            text = str(address)
+            if "/" in text:
+                raise AddressValueError(f"Unexpected '/' in {repr(address)}")
+            self._ip = _number(text)
+
+    @property
+    def version(self) -> int: return 4
+    @property
+    def max_prefixlen(self) -> int: return 32
+    @property
+    def packed(self) -> bytes: return self._ip.to_bytes(4, "big")
+    @property
+    def compressed(self) -> str: return str(self)
+    @property
+    def exploded(self) -> str: return str(self)
+    @property
+    def reverse_pointer(self) -> str: return ".".join(str(self).split(".")[::-1]) + ".in-addr.arpa"
+
+    @property
+    def is_private(self) -> bool: return _private(self._ip, self._ip)
+    @property
+    def is_global(self) -> bool: return not _within(self._ip, self._ip, _SHARED) and not self.is_private
+    @property
+    def is_multicast(self) -> bool: return _within(self._ip, self._ip, _MULTICAST)
+    @property
+    def is_reserved(self) -> bool: return _within(self._ip, self._ip, _RESERVED)
+    @property
+    def is_loopback(self) -> bool: return _within(self._ip, self._ip, _LOOPBACK)
+    @property
+    def is_link_local(self) -> bool: return _within(self._ip, self._ip, _LINK_LOCAL)
+    @property
+    def is_unspecified(self) -> bool: return self._ip == 0
+
+    def __int__(self) -> int: return self._ip
+    def __hash__(self) -> int: return hash(self._ip)
+    def __eq__(self, o: IPv4Address) -> bool: return self._ip == o._ip
+    def __lt__(self, o: IPv4Address) -> bool: return self._ip < o._ip
+    def __add__(self, n: int) -> IPv4Address: return IPv4Address(self._ip + n)
+    def __sub__(self, n: int) -> IPv4Address: return IPv4Address(self._ip - n)
+    def __str__(self) -> str: return _text(self._ip)
+    def __repr__(self) -> str: return f"IPv4Address('{_text(self._ip)}')"
+    # "" and "s" as a text, "b", "x" and "X" as a number of fixed width, with "#" and "_" as Python
+    def __format__(self, spec: str) -> str:
+        if spec == "" or spec[-1] not in "bBnxX":
+            return format(str(self), spec)
+        kind = "b" if spec[-1] == "n" else spec[-1]
+        rest = spec[:-1]
+        if rest not in ("", "#", "_", "#_"):
+            return format(str(self), spec)
+        width = 32 if kind == "b" else 8
+        extra = (2 if "#" in rest else 0) + (width div 4 - 1 if "_" in rest else 0)
+        return format(self._ip, f"{'#' if '#' in rest else ''}0{width + extra}{'_' if '_' in rest else ''}{kind}")
+
+# The number behind "192.168.0.1"
+def _number(text: str) -> int:
+    if text == "":
+        raise AddressValueError("Address cannot be empty")
+    octets = text.split(".")
+    if len(octets) != 4:
+        raise AddressValueError(f"Expected 4 octets in {repr(text)}")
+    var n = 0
+    for x in octets:
+        var wrong = ""
+        if x == "":
+            wrong = "Empty octet not permitted"
+        elif not (x.isascii() and x.isdigit()):
+            wrong = f"Only decimal digits permitted in {repr(x)}"
+        elif len(x) > 3:
+            wrong = f"At most 3 characters permitted in {repr(x)}"
+        elif x != "0" and x[0] == "0":
+            wrong = f"Leading zeros are not permitted in {repr(x)}"
+        elif int(x) > 255:
+            wrong = f"Octet {int(x)} (> 255) not permitted"
+        if wrong != "":
+            raise AddressValueError(f"{wrong} in {repr(text)}")
+        n = n * 256 + int(x)
+    return n
+
+def _text(n: int) -> str: return f"{n div 16777216}.{n div 65536 % 256}.{n div 256 % 256}.{n % 256}"
+
+# Number of addresses in a network with this prefix
+def _size(prefix: int) -> int: return 1 << (32 - prefix)
+
+# "24", "255.255.255.0" and "0.0.0.255" are the same.
+def _prefix(mask: str) -> int:
+    if mask != "" and mask.isascii() and mask.isdigit():
+        if len(mask) > 9 or int(mask) > 32:
+            raise _bad_mask(mask)
+        return int(mask)
+    var n = 0
+    try:
+        n = _number(mask)
+    except AddressValueError:
+        raise _bad_mask(mask)
+    for m in (n, _ALL - 1 - n):
+        for prefix in range(33):
+            if m == _ALL - _size(prefix):
+                return prefix
+    raise _bad_mask(mask)
+def _bad_mask(mask: str) -> NetmaskValueError: return NetmaskValueError(f"{repr(mask)} is not a valid netmask")
+
+# Address and prefix of "10.0.0.0/8", 5, (5, 32) or ("10.0.0.0", "255.0.0.0")
+def _split(address) -> (IPv4Address, int):
+    if address is tuple:
+        prefix = address[1]
+        if prefix is int:
+            if prefix < 0 or prefix > 32:
+                raise _bad_mask(str(prefix))
+            return IPv4Address(address[0]), prefix
+        else:
+            return IPv4Address(address[0]), _prefix(prefix)
+    elif address is int or address is bytes or address is IPv4Address:
+        return IPv4Address(address), 32
+    else:
+        text = str(address)
+        parts = text.split("/")
+        if len(parts) > 2:
+            raise AddressValueError(f"Only one '/' permitted in {repr(text)}")
+        return IPv4Address(parts[0]), _prefix(parts[1]) if len(parts) == 2 else 32
+
+struct IPv4Network:
+    network_address: IPv4Address
+    prefixlen: int
+
+    def __init__(self, address, strict: bool = true):
+        given, prefix = _split(address)
+        first = given._ip - given._ip % _size(prefix)
+        if strict and first != given._ip:
+            raise ValueError(f"{given}/{prefix} has host bits set")
+        self.network_address = IPv4Address(first)
+        self.prefixlen = prefix
+
+    @property
+    def version(self) -> int: return 4
+    @property
+    def max_prefixlen(self) -> int: return 32
+    @property
+    def num_addresses(self) -> int: return _size(self.prefixlen)
+    @property
+    def broadcast_address(self) -> IPv4Address: return IPv4Address(self._last())
+    @property
+    def netmask(self) -> IPv4Address: return IPv4Address(_ALL - self.num_addresses)
+    @property
+    def hostmask(self) -> IPv4Address: return IPv4Address(self.num_addresses - 1)
+    @property
+    def with_prefixlen(self) -> str: return str(self)
+    @property
+    def with_netmask(self) -> str: return f"{self.network_address}/{self.netmask}"
+    @property
+    def with_hostmask(self) -> str: return f"{self.network_address}/{self.hostmask}"
+    @property
+    def compressed(self) -> str: return str(self)
+    @property
+    def exploded(self) -> str: return str(self)
+
+    @property
+    def is_private(self) -> bool: return _private(self._first(), self._last())
+    @property
+    def is_global(self) -> bool: return not _within(self._first(), self._last(), _SHARED) and not self.is_private
+    @property
+    def is_multicast(self) -> bool: return _within(self._first(), self._last(), _MULTICAST)
+    @property
+    def is_reserved(self) -> bool: return _within(self._first(), self._last(), _RESERVED)
+    @property
+    def is_loopback(self) -> bool: return _within(self._first(), self._last(), _LOOPBACK)
+    @property
+    def is_link_local(self) -> bool: return _within(self._first(), self._last(), _LINK_LOCAL)
+    @property
+    def is_unspecified(self) -> bool: return self._last() == 0
+
+    def _first(self) -> int: return self.network_address._ip
+    def _last(self) -> int: return self.network_address._ip + _size(self.prefixlen) - 1
+
+    # The addresses for devices: without the address of the network and that for all
+    def hosts(self) -> iter[IPv4Address]:
+        rim = 1 if self.prefixlen < 31 else 0
+        for n in range(self._first() + rim, self._last() + 1 - rim):
+            yield IPv4Address(n)
+    def __iter__(self) -> iter[IPv4Address]:
+        for n in range(self._first(), self._last() + 1):
+            yield IPv4Address(n)
+    def __getitem__(self, i: int) -> IPv4Address:
+        size = self.num_addresses
+        if i >= size or i < -size:
+            raise IndexError("address out of range")
+        return IPv4Address(self._first() + (i + size if i < 0 else i))
+    def __contains__(self, o) -> bool:
+        if o is IPv4Network:
+            return false
+        else:
+            n = int(o)
+            return self._first() <= n <= self._last()
+
+    def overlaps(self, o: IPv4Network) -> bool: return self._first() <= o._last() and o._first() <= self._last()
+    def subnet_of(self, o: IPv4Network) -> bool: return o._first() <= self._first() and self._last() <= o._last()
+    def supernet_of(self, o: IPv4Network) -> bool: return o.subnet_of(self)
+    def compare_networks(self, o: IPv4Network) -> int: return (1 if o < self else 0) - (1 if self < o else 0)
+
+    def subnets(self, prefixlen_diff: int = 1, new_prefix: int? = none) -> iter[IPv4Network]:
+        if self.prefixlen == 32:
+            yield self
+            return
+        var diff = prefixlen_diff
+        if new_prefix is not none:
+            if new_prefix < self.prefixlen:
+                raise ValueError("new prefix must be longer")
+            if prefixlen_diff != 1:
+                raise ValueError("cannot set prefixlen_diff and new_prefix")
+            diff = new_prefix - self.prefixlen
+        if diff < 0:
+            raise ValueError("prefix length diff must be > 0")
+        prefix = self.prefixlen + diff
+        if prefix > 32:
+            raise ValueError(f"prefix length diff {prefix} is invalid for netblock {self}")
+        for n in range(self._first(), self._last() + 1, _size(prefix)):
+            yield IPv4Network((n, prefix))
+    def supernet(self, prefixlen_diff: int = 1, new_prefix: int? = none) -> IPv4Network:
+        if self.prefixlen == 0:
+            return self
+        var diff = prefixlen_diff
+        if new_prefix is not none:
+            if new_prefix > self.prefixlen:
+                raise ValueError("new prefix must be shorter")
+            if prefixlen_diff != 1:
+                raise ValueError("cannot set prefixlen_diff and new_prefix")
+            diff = self.prefixlen - new_prefix
+        if self.prefixlen - diff < 0:
+            raise ValueError(f"current prefixlen is {self.prefixlen}, cannot have a prefixlen_diff of {diff}")
+        return IPv4Network((self._first(), self.prefixlen - diff), false)
+    # The networks that are left without `other`
+    def address_exclude(self, other: IPv4Network) -> iter[IPv4Network]:
+        if not other.subnet_of(self):
+            raise ValueError(f"{other} not contained in {self}")
+        var rest = self
+        while rest != other:
+            half = _size(rest.prefixlen + 1)
+            low = IPv4Network((rest._first(), rest.prefixlen + 1))
+            high = IPv4Network((rest._first() + half, rest.prefixlen + 1))
+            if other.subnet_of(low):
+                yield high
+                rest = low
+            else:
+                yield low
+                rest = high
+
+    def __hash__(self) -> int: return hash((self._first(), self.prefixlen))
+    def __eq__(self, o: IPv4Network) -> bool: return self._first() == o._first() and self.prefixlen == o.prefixlen
+    def __lt__(self, o: IPv4Network) -> bool: return (self._first(), self.prefixlen) < (o._first(), o.prefixlen)
+    def __str__(self) -> str: return f"{self.network_address}/{self.prefixlen}"
+    def __repr__(self) -> str: return f"IPv4Network('{self}')"
+
+# An address of a device together with its network
+struct IPv4Interface:
+    ip: IPv4Address
+    network: IPv4Network
+
+    def __init__(self, address):
+        given, prefix = _split(address)
+        self.ip = given
+        self.network = IPv4Network((given._ip, prefix), false)
+
+    @property
+    def version(self) -> int: return 4
+    @property
+    def netmask(self) -> IPv4Address: return self.network.netmask
+    @property
+    def hostmask(self) -> IPv4Address: return self.network.hostmask
+    @property
+    def packed(self) -> bytes: return self.ip.packed
+    @property
+    def with_prefixlen(self) -> str: return str(self)
+    @property
+    def with_netmask(self) -> str: return f"{self.ip}/{self.netmask}"
+    @property
+    def with_hostmask(self) -> str: return f"{self.ip}/{self.hostmask}"
+    @property
+    def compressed(self) -> str: return str(self)
+    @property
+    def is_private(self) -> bool: return self.ip.is_private
+    @property
+    def is_global(self) -> bool: return self.ip.is_global
+    @property
+    def is_multicast(self) -> bool: return self.ip.is_multicast
+    @property
+    def is_loopback(self) -> bool: return self.ip.is_loopback
+    @property
+    def is_link_local(self) -> bool: return self.ip.is_link_local
+
+    def __int__(self) -> int: return self.ip._ip
+    def __hash__(self) -> int: return hash((self.ip._ip, self.network.prefixlen))
+    def __eq__(self, o: IPv4Interface) -> bool: return self.ip == o.ip and self.network == o.network
+    def __lt__(self, o: IPv4Interface) -> bool: return self.network < o.network or self.network == o.network and self.ip < o.ip
+    def __str__(self) -> str: return f"{self.ip}/{self.network.prefixlen}"
+    def __repr__(self) -> str: return f"IPv4Interface('{self}')"
+
+# The first address and the prefix of the ranges with a meaning of their own
+const _SHARED = (1681915904, 10)
+const _MULTICAST = (3758096384, 4)
+const _RESERVED = (4026531840, 4)
+const _LOOPBACK = (2130706432, 8)
+const _LINK_LOCAL = (2851995648, 16)
+def _within(first: int, last: int, range: (int, int)) -> bool: return first >= range[0] and last < range[0] + _size(range[1])
+
+def _private(first: int, last: int) -> bool:
+    # 192.0.0.9 and 192.0.0.10 are open to everyone.
+    if 3221225481 <= first <= 3221225482 or 3221225481 <= last <= 3221225482:
+        return false
+    # 0/8, 10/8, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 240/4
+    for r in [(0, 8), (167772160, 8), _LOOPBACK, _LINK_LOCAL, (2886729728, 12), (3221225472, 24), (3221225984, 24), (3232235520, 16), (3323068416, 15), (3325256704, 24), (3405803776, 24), _RESERVED]:
+        if _within(first, last, r):
+            return true
+    return false
+
+# The fewest networks that hold exactly the addresses from `first` to `last`
+def summarize_address_range(first: IPv4Address, last: IPv4Address) -> iter[IPv4Network]:
+    if first > last:
+        raise ValueError("last IP address must be greater than first")
+    var n = first._ip
+    while n <= last._ip:
+        var prefix = 32
+        while prefix > 0 and n % _size(prefix - 1) == 0 and n + _size(prefix - 1) - 1 <= last._ip:
+            prefix -= 1
+        yield IPv4Network((n, prefix))
+        n += _size(prefix)
+
+# The same addresses as few networks
+def collapse_addresses(addresses) -> iter[IPv4Network]:
+    nets = sorted([IPv4Network(str(x)) for x in addresses])
+    ends: list[IPv4Network] = []
+    for x in nets:
+        if len(ends) > 0 and x.subnet_of(ends[-1]):
+            continue
+        ends.append(x)
+        while len(ends) > 1 and ends[-1].prefixlen > 0 and ends[-1].prefixlen == ends[-2].prefixlen and ends[-1].supernet() == ends[-2].supernet():
+            both = ends.pop().supernet()
+            ends[-1] = both
+    for x in ends:
+        yield x
+
+def v4_int_to_packed(address: int) -> bytes: return IPv4Address(address).packed
+def get_mixed_type_key(obj) -> (int, int, int):
+    if obj is IPv4Network:
+        return (4, int(obj.network_address), int(obj.netmask))
+    else:
+        return (4, int(obj), -1)

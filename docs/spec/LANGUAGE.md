@@ -578,6 +578,12 @@ implementation for is a compile error at the call.
 | `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...`; a group without a part in the match is `""` in `m[1]` and `re.split`, none in `m.groups()` |
 | `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
+| `struct` `array` | numbers as bytes: `pack unpack unpack_from pack_into iter_unpack calcsize Struct`; lists of numbers of one size |
+| `difflib` `textwrap` `shlex` | `SequenceMatcher get_close_matches unified_diff context_diff ndiff`; `wrap fill shorten dedent indent`; `split quote join` |
+| `types` | `SimpleNamespace(x=1, name="a")`: an object with these attributes; `MappingProxyType` |
+| `queue` `sched` | `Queue LifoQueue PriorityQueue SimpleQueue`; `scheduler` |
+| `tomllib` | `loads` and `load` give a `Json`, as `json.loads` |
+| `ipaddress` `colorsys` `getpass` | addresses and networks of IPv4; RGB, HSV, HLS, YIQ; `getpass getuser` |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `io` | files in memory: `StringIO`, `BytesIO` |
 | `contextlib` | `closing nullcontext redirect_stdout`; `suppress` and `@contextmanager` are part of the language |
@@ -613,6 +619,11 @@ Where these modules differ from Python:
   same holds for the dict or the list of pairs of `urlencode`. A bool becomes `true`.
 * `parse_qs` and the functions that split URLs take text only. The results can be unpacked and indexed; `hostname`, `port`, `username`, `password` may be none.
 * `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows all names of HTML 5.
+* The format of `struct.unpack` and the type code of `array` say of which types the values are, so they stand in the program: in the call, in a name that gets one value (`HEADER = "<IH"`, `POINT = struct.Struct("<2d")`),
+  or as `f"<{n}I"` and `"<" + "H" * n` with codes of one type. `calcsize` and `pack` take any format. A `"Q"` from 2**63 raises `OverflowError`. `array("i", b"...")` reads bytes, there is no `fromfile` and `buffer_info`.
+* `SimpleNamespace` takes names with values, or gets its attributes in the lines directly after `n = SimpleNamespace()`; later ones and `**options` are not possible.
+* A queue never waits, for there are no threads: `get()` of an empty and `put(x)` to a full one raise `Empty` and `Full` at once.
+* `tomllib` gives dates and times as texts (`str(datetime)`). `ipaddress` has no IPv6. `getpass` shows the input on Windows. There is no class `shlex`.
 * `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
@@ -802,13 +813,13 @@ first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `
 **dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V?` `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
 **set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
 symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
-**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`.
+**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`, `as_integer_ratio()`; float: `is_integer()`, `as_integer_ratio()`, `hex()`, `float.fromhex(text)`.
 
 Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python prints them (`1.0`, `0.1`, `1e+16`), `none`, containers as in Python with strings quoted by
 `repr` (`[1, 'a']`, `{'a': 1}`, `{1, 2}`, `(1, 2)`, empty set `set()`), structs `Vec2(x=1.0, y=2.0)`, enums `Circle(r=1.0)` / `Empty` (unnamed payloads without `name=`), classes `<Dog>` unless they define
 `__str__`/`__repr__` or are a `@dataclass`. `str` prefers `__str__`, `repr` and containers prefer `__repr__`, each falls back to the other.
 
-Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d x X b o c f e g % s`, as in Python.
+Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d n x X b o c f e g % s`, as in Python.
 
 **Files**: `open(path, mode="r", encoding="utf-8", errors="strict", newline=None)` with mode `r`, `w`, `a` or `x`, each also with `+`, gives a `File`: `read(size) readline() readlines()
 write(text) writelines(lines) seek(pos) tell() truncate() flush() close()`, `for line in f`, and the fields `name mode closed encoding`. Encodings are `utf-8`, `utf-8-sig`, `ascii` and `latin-1`, `errors` is

@@ -1,0 +1,27 @@
+# `SimpleNamespace(x=1, y=2)` is an object with these attributes; the compiler makes a class for the names.
+
+# A dict that this view cannot change, but that shows what others change.
+class MappingProxyType[K, V]:
+    __of: dict[K, V]
+    def __init__(self, mapping: dict[K, V]): self.__of = mapping
+    def __getitem__(self, key: K) -> V: return self.__of[key]
+    def __contains__(self, key: K) -> bool: return key in self.__of
+    def __len__(self) -> int: return len(self.__of)
+    def __iter__(self) -> iter[K]:
+        for k in self.__of:
+            yield k
+    def get(self, key: K, default = none):
+        if default is none:
+            return self.__of.get(key)
+        else:
+            return self.__of.get(key, default)
+    def keys(self) -> list[K]: return self.__of.keys()
+    def values(self) -> list[V]: return self.__of.values()
+    def items(self) -> list[(K, V)]: return self.__of.items()
+    def copy(self) -> dict[K, V]: return self.__of.copy()
+    def __eq__(self, o: MappingProxyType[K, V]) -> bool: return self.__of == o.copy()
+    def __str__(self) -> str: return str(self.__of)
+    def __repr__(self) -> str: return f"mappingproxy({repr(self.__of)})"
+
+# The compiler puts a class of its own in place of this one wherever the program makes an object.
+class SimpleNamespace: pass
