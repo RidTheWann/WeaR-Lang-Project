@@ -510,6 +510,9 @@ pub struct Checker<'a> {
     pub global_dynamic: HashSet<Span>,
     /// `--strict`: a value that may be none has to be tested before it is used.
     pub strict: bool,
+    /// An assignment of a float makes a variable that began with an int one for floats. `may_grow`: this would have helped.
+    pub grow: bool,
+    pub may_grow: bool,
     pub globals: Vec<GlobState>,
     /// Diagnostics that do not belong to an instance.
     pub diags: Vec<Diag>,
@@ -645,6 +648,8 @@ impl<'a> Checker<'a> {
             view_vars: HashMap::new(),
             global_dynamic: HashSet::new(),
             strict: false,
+            grow: false,
+            may_grow: false,
             late_none: HashSet::new(),
             outside: vec![],
             globals: vec![],

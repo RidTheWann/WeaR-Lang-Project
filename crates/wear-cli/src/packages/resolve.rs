@@ -412,7 +412,15 @@ fn no_name(place: &str) -> Failure {
 pub fn read_folder(project: &Path, path: &str) -> Done<Manifest> {
     let file = project.join(path).join(MANIFEST);
     if !file.is_file() {
-        return Err(tr!("there is no package in {path}: it has no {MANIFEST}", "tidak ada paket di {path}: tidak ada {MANIFEST}").into());
+        let name = file.parent().and_then(|p| p.canonicalize().ok()).and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+        return Err(match name {
+            Some(name) => tr!(
+                "there is no package in {path}: it has no {MANIFEST}. The file needs at least these lines:\n\n[package]\nname = \"{name}\"\n",
+                "tidak ada paket di {path}: tidak ada {MANIFEST}. Isinya paling sedikit:\n\n[package]\nname = \"{name}\"\n"
+            ),
+            None => tr!("there is no package in {path}: the folder does not exist", "tidak ada paket di {path}: foldernya tidak ada"),
+        }
+        .into());
     }
     let manifest = Manifest::read(&file)?;
     if manifest.name.is_none() { Err(no_name(path)) } else { Ok(manifest) }
