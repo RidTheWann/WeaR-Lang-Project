@@ -1,0 +1,10 @@
+# f(*args) in a function that is also called without values for args.
+class Emitter:
+    def __init__(self): self.h = {}
+    def on(self, ev, f): self.h.setdefault(ev, []).append(f)
+    def emit(self, ev, *a):
+        for f in self.h.get(ev, []): f(*a)
+e = Emitter()
+e.on("x", lambda k, v: print(k, v))
+e.emit("x", "a", 2)
+e.emit("none")
