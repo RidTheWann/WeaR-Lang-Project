@@ -274,6 +274,9 @@ impl ModuleLoader<'_> {
         if has(&["__gt__", "__le__", "__ge__"]) {
             decorate::order(&mut ast.body);
         }
+        if has(&["NotImplemented"]) {
+            crate::refusal::run(&mut ast.body);
+        }
         if !is_std {
             decorate::class_bodies(&mut ast.body);
         }

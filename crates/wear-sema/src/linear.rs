@@ -95,6 +95,14 @@ impl<'a> Decls<'a> {
         out
     }
 
+    /// The classes below `d` whose objects have a version of `a` of their own. Generic ones are left out: which
+    /// types their objects have is not known here.
+    pub fn other_lines(&self, d: DeclId, a: DeclId) -> Vec<DeclId> {
+        let a = self.real(a);
+        let links = self.types.iter().filter_map(|t| t.link.filter(|l| l.of == a));
+        links.map(|l| l.class).filter(|c| *c != d && self.is_a(*c, d) && self.ty(*c).generics.is_empty()).collect()
+    }
+
     /// Direct subclasses, without links.
     pub fn real_children(&self, d: DeclId) -> Vec<DeclId> {
         let mut out = vec![];

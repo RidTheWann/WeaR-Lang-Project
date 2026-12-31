@@ -226,7 +226,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   A tuple may end with parts that have no order (`sorted(d.items())` with sets as values): the parts before decide, and
   it panics if they are equal.
 * `x is none` / `x is not none` (also `== none`), `obj is Dog` (type test, true for subclasses), `a is b` (identity of
-  references).
+  references; false for an object and something of another type).
 * `in` / `not in`: substring, list/set element, dict key, range, tuple element, or `__contains__`.
 * `d.keys()` works like a set: `a.keys() & b.keys()`, `|`, `-`, `^`, `==`, `in`.
 * Sets compare with `<=`, `<`, `>=`, `>`, and with a `frozenset`. `a.union(xs, ys)`, `intersection`, `difference`, `update`, `issubset`, `issuperset` and `isdisjoint` take
@@ -279,7 +279,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
-  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments), `T.__doc__` and `f.__doc__` the description or none. `issubclass(A, B)` takes names of classes. `callable(x)` is answered by the type of `x`. Where the static type decides, the answer is known to the compiler and only
+  class. `isinstance(x, type(y))` and `isinstance(x, y.__class__)` ask about the class that `y` has when the program runs. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments), `T.__doc__` and `f.__doc__` the description or none. `issubclass(A, B)` takes names of classes. `callable(x)` is answered by the type of `x`. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
@@ -325,7 +325,7 @@ counts as abstract: `class Node: pass` with the subclasses `Num` and `Add` is an
 `with open(path) as f:` runs its block and then calls `f.close()`, also when the block is left by `return`, `break` or an error. It works with every
 object that has a method `close`, and with Python's protocol: `__enter__(self)` gives the value for `as`; `__exit__(self, kind, error, trace)` runs at the
 end, also when the generator around it is closed (`kind is GeneratorExit`, no error object). If the block raised an error, `error` is that error, `kind` its class (`kind is ValueError`, `issubclass(kind, LookupError)`, `kind.__name__`; as a plain
-value the name of the class) and `trace` always none; otherwise all three are none. If `__exit__` returns true, the error is dealt with and the program goes on behind the block; at its end without a `return` the answer is false. The variables
+value the name of the class) and `trace` always none; otherwise all three are none. `__exit__(self, *args)` has them as `args[0]`, `args[1]`, `args[2]`, `kind, error, trace = args` or `*args`. If `__exit__` returns true, the error is dealt with and the program goes on behind the block; at its end without a `return` the answer is false. The variables
 assigned in the block may then have no value; if every `return` in `__exit__` gives `False` or nothing, they do. Several items are separated by commas and may stand in brackets; `as` also takes `(a, b)` and `self.x`.
 `@contextmanager` (6.1) and `suppress(ValueError, ...)`, `closing(x)`, `nullcontext(x)` from `contextlib` work as in Python. A panic (section 7) does not run `__exit__`.
 `nonlocal x` is accepted for the sake of Python programs and does nothing:
@@ -454,6 +454,8 @@ enum Shape:
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
   else `a = a + b`.
+* `return NotImplemented` in the method of an operator says that it does not know the other operand. `==` then asks the other object, and two that both do not know are equal only if they are the same;
+  `+` and the like ask the other operand if the first one does so for everything of that type; else comes Python's TypeError. As a value `NotImplemented` does not exist.
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
   of the base class is. `__new__`, `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
@@ -636,7 +638,7 @@ Where these modules differ from Python:
 ### 8.3 JSON
 
 `json.loads(text)` gives a `Json`. Its kind is only known when the program runs, and it behaves as the value inside does: `j["name"]`, `j[0]`, `j[1:]`,
-`j.get(name, default)`, `for x in j`, `x in j`, `len(j)`, `j["n"] += 1`, `j["name"].upper()`, `j["tags"].append("x")`, `f"{j['price']:.2f}"`, comparison, use as a key.
+`j.get(name, default)`, `for x in j`, `x in j`, `len(j)`, `j["n"] += 1`, `j["name"].upper()`, `j["tags"].append("x")`, `f"{j['price']:.2f}"`, `j["flags"] & 4`, comparison, use as a key.
 
 * Where a `str`, `int`, `float`, `bool` or an optional one of these is needed a `Json` can stand: `name: str = j["name"]`, `math.sqrt(j["x"])`, `", ".join(j["tags"])`. The value
   is checked: another kind raises TypeError, and only a `T?` accepts null. An `int` fits a `float`, and a `float` without a fraction an `int`.
@@ -644,8 +646,8 @@ Where these modules differ from Python:
 * A list or dict inside does not turn into a `list[str]` by itself, for changes to the copy would be lost: write `list(j["tags"])`, `dict(j["sizes"])`, `set(...)`, `sorted(...)`.
 * `Item(**j)` hands the names of an object on as arguments (6).
 * `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError, a wrong index IndexError, and what the
-  kind of the value does not have a TypeError or AttributeError with Python's text (`'int' object is not subscriptable`).
-* `del j["name"]`, `j is None`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
+  kind of the value does not have a TypeError or AttributeError with Python's text (`'int' object is not subscriptable`, `'int' object has no attribute 'upper'`).
+* `del j["name"]`, `j is None`, `j["on"] is True`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
 
 `loads` raises `JSONDecodeError` with Python's text and `msg`, `pos`, `lineno`, `colno`, and reads `NaN` and `Infinity`; `parse` says what it expected and takes only what the JSON standard allows.
 `dumps` has `indent` (a number or a text), `sort_keys`, `separators` and `ensure_ascii`. `default=` does not exist: give the class a method `to_json`.

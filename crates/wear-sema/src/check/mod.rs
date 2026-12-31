@@ -362,6 +362,8 @@ pub struct Inst<'a> {
     /// Diagnostics need to say for which types the function was compiled.
     pub generic: bool,
     pub never_returns: bool,
+    /// What was compiled for these types only raises errors.
+    pub only_raises: bool,
     pub leaks_self: bool,
     /// Fields of other base classes that this `__init__` leaves without a value.
     pub unset: Vec<u32>,
@@ -1109,6 +1111,7 @@ impl<'a> Checker<'a> {
         if ret.gen.is_some() {
             return (params, body);
         }
+        self.insts[id.ix()].only_raises = !falls && ret.first.is_none();
         if falls {
             let stub = def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })));
             if stub && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
@@ -1299,6 +1302,7 @@ impl<'a> Checker<'a> {
                 parent: None,
                 generic: false,
                 never_returns: false,
+                only_raises: false,
                 leaks_self: false,
                 unset: vec![],
                 idle: false,
