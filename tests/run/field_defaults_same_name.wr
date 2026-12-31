@@ -1,0 +1,24 @@
+# The default of a field that uses its own name means the one outside of the class.
+width = 5
+names = ["a"]
+
+class Box:
+    width = width + 1
+    height = width * 2
+    names = names + ["b"]
+    def size(self): return self.width * self.height
+
+class Wide(Box):
+    width = width * 10
+
+print(Box().width, Box().height, Box().size(), Box().names, Wide().size(), width, names)
+print(Box.height)
+
+# Objects of the own class are fine as long as making them ends.
+class Node:
+    value = 1
+    other: Node? = Node(2, none)
+    make: fn() -> Node? = lambda: none
+
+n = Node()
+print(n.value, n.other!.value, n.other!.other is none, n.make() is none)

@@ -724,11 +724,12 @@ pub fn class_bodies(b: &mut Block) {
         if c.fields.iter().any(|f| &*f.name.name == "__slots__") {
             Rc::make_mut(c).fields.retain(|f| &*f.name.name != "__slots__");
         }
-        let mut known: Vec<Ident> = c.fields.iter().filter(|f| f.default.is_some()).map(|f| f.name.clone()).collect();
-        known.extend(c.consts.iter().map(|c| c.0.clone()));
+        // `width = width + 1` still means the `width` of the module, so a name counts from the end of its value on.
+        let mut known: Vec<(Name, u32)> = c.fields.iter().filter_map(|f| Some((f.name.name.clone(), f.default.as_ref()?.span.hi))).collect();
+        known.extend(c.consts.iter().map(|c| (c.0.name.clone(), c.2.span.hi)));
         let mentions = |e: &Expr| {
             let mut found = false;
-            rewrite_expr(&mut e.clone(), &mut |e| found |= matches!(&e.kind, ExprKind::Name(n) if known.iter().any(|k| k.name == *n)));
+            rewrite_expr(&mut e.clone(), &mut |e| found |= matches!(&e.kind, ExprKind::Name(n) if known.iter().any(|k| k.0 == *n)));
             found
         };
         let values = c.fields.iter().filter_map(|f| f.default.as_ref()).chain(c.consts.iter().map(|c| &c.2));
@@ -741,7 +742,7 @@ pub fn class_bodies(b: &mut Block) {
         let mut fix = |e: &mut Expr| {
             rewrite_expr(e, &mut |e| {
                 let ExprKind::Name(n) = &e.kind else { return };
-                if known.iter().any(|k| k.name == *n && k.span.lo < e.span.lo) {
+                if known.iter().any(|k| k.0 == *n && k.1 <= e.span.lo) {
                     e.kind = ExprKind::Attr {
                         obj: Box::new(name(&class.name, e.span)),
                         name: Ident { name: n.clone(), span: e.span },

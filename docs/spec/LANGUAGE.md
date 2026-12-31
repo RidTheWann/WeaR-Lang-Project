@@ -410,7 +410,8 @@ enum Shape:
 
 * Without `__init__`, a class or struct gets a constructor with one parameter per field in order (base fields first),
   using the defaults. `Dog("Rex")` calls `__init__`; there is no `new`.
-* The names of a class body may be used further down in it: `SIZE = LIMIT * 2`, `def f(self, n=SIZE)`. `__slots__` is accepted and means nothing.
+* The names of a class body may be used further down in it: `SIZE = LIMIT * 2`, `def f(self, n=SIZE)`. In `width = width + 1` the second `width` is the one outside of
+  the class. Every new object evaluates the defaults of its fields, so `next = Node()` in the body of `Node` is an error. `__slots__` is accepted and means nothing.
 * The type of a field without annotation is the type of its default or of the first value assigned in `__init__`, possibly from the
   arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type

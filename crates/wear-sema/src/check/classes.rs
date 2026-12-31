@@ -63,7 +63,7 @@ impl<'a> Checker<'a> {
             Some(b) => self.fields(b),
             None => vec![],
         };
-        let mut defaults: Vec<(Ty, &'a Expr)> = vec![];
+        let mut defaults: Vec<(Name, Ty, &'a Expr)> = vec![];
         let own = self.t.mk(TyK::Nom(d, args.clone().into()));
         let trace = self.trace_of(&self.show(own), self.d.ty(d).span, Span::default());
         for i in 0..self.d.ty(d).fields.len() {
@@ -74,7 +74,7 @@ impl<'a> Checker<'a> {
                 None => {
                     let v = self.open_at((trace, at, i as u32));
                     if let Some(e) = default {
-                        defaults.push((v, e));
+                        defaults.push((name.clone(), v, e));
                     }
                     v
                 }
@@ -88,15 +88,15 @@ impl<'a> Checker<'a> {
             // Only the type is wanted; the constructor checks the expression again.
             let errors = self.cxr().diags.len();
             self.in_module(module, env, |s| {
-                for (v, e) in defaults {
-                    let x = s.expr(e, None);
+                for (name, v, e) in defaults {
+                    let x = s.default_value(&name, e, |s| s.expr(e, None));
                     let t = if s.t.get(x.ty) == TyK::NoneT {
                         let v = s.open(e.span, 0);
                         s.t.optional(v)
                     } else {
                         x.ty
                     };
-                    if !s.t.has_error(t) && s.t.get(t) != TyK::Unit {
+                    if s.endless_defaults.contains(&e.span) || !s.t.has_error(t) && s.t.get(t) != TyK::Unit {
                         s.share_literals(t);
                         s.t.unify(v, t);
                     }
@@ -861,7 +861,27 @@ impl<'a> Checker<'a> {
         let decl = self.d.ty(d);
         let module = decl.module;
         let env = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
-        Some(self.in_module(module, env, |s| s.expr_to(e, ty, &Why::Field(name.to_string()))))
+        Some(self.in_module(module, env, |s| s.default_value(&name, e, |s| s.expr_to(e, ty, &Why::Field(name.to_string())))))
+    }
+
+    /// Checks the default `e` of the field `name`. A constructor call contains the defaults that it uses, so
+    /// one that needs itself would never end.
+    fn default_value(&mut self, name: &Name, e: &'a Expr, f: impl FnOnce(&mut Self) -> TExpr) -> TExpr {
+        if self.endless_defaults.contains(&e.span) {
+            return TExpr::error(e.span);
+        }
+        let key = (self.cur, e.span);
+        if self.defaults.contains(&key) {
+            self.diag(
+                Diag::error(e.span, format!("the default of `{name}` needs `{name}` itself"), format!("nilai awal `{name}` memerlukan `{name}` sendiri"))
+                    .help(format!("give `{name}` its value in `__init__`"), format!("beri `{name}` nilainya di `__init__`")),
+            );
+            return TExpr::error(e.span);
+        }
+        self.defaults.push(key);
+        let x = f(self);
+        self.defaults.pop();
+        x
     }
 
     /// An abstract method (`@abstractmethod`) that objects of this class would lack.
