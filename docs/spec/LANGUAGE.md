@@ -488,7 +488,9 @@ The names below need no import; importing them as in Python is fine.
   to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`, `kw_only`; `_: KW_ONLY` too. `slots` means nothing. `object.__setattr__(self, "x", 1)` sets a field of a frozen object. A subclass may repeat a field to give it another default. Fields of a base
   class that is no data class are no parameters of the constructor.
 * `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)`. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` does not exist.
-* `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored; `cache_info` and `cache_clear` do not exist). Parameters must be hashable; a method also remembers its object.
+* `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered, those of `lru_cache` for the last `maxsize` calls (128 without it, `none`: all). Parameters must be hashable; a method also remembers its object.
+  `f.cache_info()`, `f.cache_clear()`, `f.cache_parameters()` and `f.__wrapped__(...)` need the name of the function or method (`Grid.best.cache_info()`); a variable with the function does not have them. A function that is called with
+  arguments of different types has one cache of `maxsize` results for each; `f(1)` and `f(1, 2)` are one entry if 2 is the default value. `fast = cache(slow)` works for a function of the same file.
 * `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
 * `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it at the top of a file (`g = partial(f, 1, end="!")`) keeps
   their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.

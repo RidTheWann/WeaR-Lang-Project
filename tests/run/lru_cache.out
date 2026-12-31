@@ -1,0 +1,40 @@
+computing 1
+computing 2
+computing 3
+computing 2
+computing 1
+1 4 1 9 4 1
+CacheInfo(hits=1, misses=5, maxsize=2, currsize=2)
+computing 2
+CacheInfo(hits=0, misses=0, maxsize=2, currsize=0) 4 CacheInfo(hits=0, misses=1, maxsize=2, currsize=1)
+computing 5
+25
+1548008755920 CacheInfo(hits=58, misses=61, maxsize=none, currsize=61)
+58 61 none 61 58 4
+58 61 none 61 true
+3 3 7 CacheInfo(hits=1, misses=2, maxsize=128, currsize=2)
+252 CacheInfo(hits=16, misses=35, maxsize=none, currsize=35) CacheInfo(hits=16, misses=35, maxsize=none, currsize=35) CacheInfo(hits=16, misses=35, maxsize=none, currsize=35)
+2
+st 1
+-1 -1 CacheInfo(hits=1, misses=1, maxsize=3, currsize=1)
+CacheInfo(hits=0, misses=0, maxsize=none, currsize=0)
+[0, 2, 4, 6, 8, 10, 0, 2, 4, 6, 8, 10, 0, 2, 4, 6, 8, 10, 0, 2] CacheInfo(hits=0, misses=20, maxsize=4, currsize=4)
+924 CacheInfo(hits=25, misses=48, maxsize=none, currsize=48) CacheInfo(hits=0, misses=0, maxsize=4, currsize=0)
+[0, 3, 6, 9, 12, 15, 0, 3, 6, 9, 12, 15, 0, 3, 6, 9, 12, 15, 0, 3] CacheInfo(hits=0, misses=20, maxsize=4, currsize=4)
+924 CacheInfo(hits=25, misses=48, maxsize=none, currsize=48) CacheInfo(hits=0, misses=0, maxsize=4, currsize=0)
+1 1 CacheInfo(hits=0, misses=2, maxsize=0, currsize=0)
+one a
+one b
+one a
+CacheInfo(hits=1, misses=3, maxsize=1, currsize=1)
+three
+CacheInfo(hits=0, misses=5, maxsize=10, currsize=4)
+1548008755920 61
+12586269025
+slow 1
+slow 2
+slow 1
+2 2 3 2 CacheInfo(hits=1, misses=3, maxsize=1, currsize=1) 1
+call 2
+call 3
+8 8 27 CacheInfo(hits=1, misses=2, maxsize=none, currsize=2)

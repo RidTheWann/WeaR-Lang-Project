@@ -171,6 +171,8 @@ pub struct Marks {
     pub is_abstract: bool,
     /// `@cache`: remembers its results.
     pub cache: bool,
+    /// The results are in a `__Cache` of the library, see `decorate/counted.rs`.
+    pub counted: bool,
 }
 
 /// Where the setter of a property is found among the methods; no name in a program looks like it.
@@ -642,6 +644,7 @@ impl<'a> Collector<'a, '_> {
             setter: has_mark(def, "setter"),
             is_abstract: has_mark(def, "abstract"),
             cache: has_mark(def, "cache"),
+            counted: has_mark(def, "counted"),
         };
         if owner != FnOwner::None && !is_static && def.params.first().is_none_or(|p| &*p.name.name != "self") {
             self.diags.push(

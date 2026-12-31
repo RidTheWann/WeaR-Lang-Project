@@ -13,8 +13,10 @@
 
 use crate::modules::{ModId, Parsed};
 use crate::scan::{self, Name};
+mod counted;
 mod partial;
 mod second_name;
+pub use counted::{caches_name, count_all};
 pub use second_name::second_names;
 
 use std::collections::{HashMap, HashSet};
@@ -894,9 +896,29 @@ impl Pass<'_> {
                 }
                 StmtKind::Extend(e) => {
                     let mut e = Rc::unwrap_or_clone(e);
-                    self.methods(&mut e.methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut vec![]);
+                    let mut more = vec![];
+                    self.methods(&mut e.methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut more);
                     b.push(stmt(StmtKind::Extend(Rc::new(e)), span));
+                    b.append(&mut more);
                 }
+                StmtKind::Assign { targets, value } => match self.cached_copy(&targets, &value) {
+                    Some(f) => {
+                        let place = if top { Place::Module } else { Place::Nested };
+                        // `fib = cache(fib)` decorates the function itself.
+                        let same = |s: &Stmt| matches!(&s.kind, StmtKind::Func(g) if g.name.name == f.name.name && g.decorators.is_empty());
+                        match b.iter().position(same) {
+                            Some(i) => {
+                                let mut out = vec![];
+                                if let StmtKind::Func(old) = b.remove(i).kind {
+                                    self.func(FuncDef { decorators: f.decorators, ..Rc::unwrap_or_clone(old) }, place, span, &mut out);
+                                }
+                                b.splice(i..i, out);
+                            }
+                            None => self.func(f, place, span, b),
+                        }
+                    }
+                    None => b.push(stmt(StmtKind::Assign { targets, value }, span)),
+                },
                 kind => b.push(stmt(kind, span)),
             }
         }
@@ -1110,7 +1132,10 @@ impl Pass<'_> {
                 }
             };
             if let Some(mark) = self.known(&f, &d, &known, &place) {
-                let mark = Decorator { expr: name(mark, d.span), span: d.span };
+                let mut mark = Decorator { expr: name(mark, d.span), span: d.span };
+                if let Some(limit) = cache_limit(&d, &known) {
+                    mark.expr = call(mark.expr, vec![limit], d.span);
+                }
                 if calls.is_empty() { outer.push(mark) } else { inner.push(mark) }
             }
         }
@@ -1260,6 +1285,23 @@ impl Pass<'_> {
         }
     }
 
+    /// `fast = cache(slow)`, `fast = lru_cache(maxsize=None)(slow)`: a function `fast` with `@cache` that calls `slow`.
+    fn cached_copy(&self, targets: &[Expr], value: &Expr) -> Option<FuncDef> {
+        let ([Expr { kind: ExprKind::Name(new), span }], ExprKind::Call { callee, args }) = (targets, &value.kind) else { return None };
+        let [Arg { name: None, value: Expr { kind: ExprKind::Name(old), .. } }] = &args[..] else { return None };
+        let d = Decorator { expr: (**callee).clone(), span: callee.span };
+        if !matches!(self.target(&d), Target::Known(k) if &*k == "cache" || &*k == "lru_cache") {
+            return None;
+        }
+        let def = self.scopes.iter().rev().find_map(|s| s.get(old))?;
+        let mut f = (**def).clone();
+        let names: Vec<Expr> = f.params.iter().map(|p| name(&p.name.name, *span)).collect();
+        let run = call(name(old, *span), names, *span);
+        f.body = vec![stmt(if no_result(def) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, *span)];
+        (f.name, f.decorators, f.export) = (ident(new.clone(), *span), vec![d], false);
+        Some(f)
+    }
+
     /// `@cache`: the function looks its arguments up in a dict and calls `f.raw` for new ones.
     ///
     /// ```text
@@ -1332,9 +1374,30 @@ impl Pass<'_> {
         if result {
             f.body.push(stmt(StmtKind::Return(Some(slot())), at));
         }
+        let limit = marks.iter().find(|d| d.path() == "cache").and_then(|d| d.args().first().map(|a| a.value.clone()));
         f.decorators = marks.into_iter().filter(|d| !nested || d.path() != "cache").collect();
+        for d in f.decorators.iter_mut().filter(|d| d.path() == "cache") {
+            d.expr = name("cache", d.span);
+        }
+        if let Some(limit) = limit {
+            if nested {
+                // `fib.cache = {}`
+                out.pop();
+            }
+            out.extend(counted::counted(&mut f, limit, nested));
+        }
         out.push(stmt(StmtKind::Func(Rc::new(f)), span));
     }
+}
+
+/// `maxsize` of `@lru_cache`, unless it is none: then the results are kept in a plain dict.
+fn cache_limit(d: &Decorator, known: &str) -> Option<Expr> {
+    if known != "lru_cache" {
+        return None;
+    }
+    let given = d.args().iter().find(|a| a.name.as_ref().is_none_or(|n| &*n.name == "maxsize"));
+    let limit = given.map_or(Expr { kind: ExprKind::Int(128), span: d.span }, |a| a.value.clone());
+    (!matches!(limit.kind, ExprKind::None)).then_some(limit)
 }
 
 // --------------------------------------------- decorators of the program
@@ -1422,6 +1485,9 @@ impl Pass<'_> {
             Some(TypeExprKind::Name { path, .. }) => format!("{}.{n}", path[0].name),
             _ => n.to_string(),
         };
+        // `@cache` above the others has its own `f.raw`.
+        let cached = outer.iter().any(|d| d.path() == "cache");
+        let base = if cached { format!("{base}.inner") } else { base };
         // The function itself, under another name and without what only calls by name need.
         let mut raw = f.clone();
         raw.name = ident(format!("{base}.raw"), at);
@@ -1522,6 +1588,9 @@ impl Pass<'_> {
         let run = call(name(&decorated, at), args(&names, at), at);
         front.body = vec![stmt(if silent { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
         front.ret = None;
+        if cached {
+            return self.cached(front, outer, place, span, out);
+        }
         front.decorators = outer;
         out.push(stmt(StmtKind::Func(Rc::new(front)), span));
     }
@@ -1881,14 +1950,16 @@ fn single_args(e: &mut Expr, args: &str, names: &[Name]) {
 
 impl Pass<'_> {
     fn enum_methods(&mut self, one: &mut Block) {
-        for s in one {
+        let mut more = vec![];
+        for s in one.iter_mut() {
             let methods = match &mut s.kind {
                 StmtKind::Enum(e) => &mut Rc::make_mut(e).methods,
                 StmtKind::Class(c) => &mut Rc::make_mut(c).methods,
                 _ => continue,
             };
-            self.methods(methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut vec![]);
+            self.methods(methods, &ClassInfo { ty: None, generics: vec![], is_class: false }, &mut more);
         }
+        one.append(&mut more);
     }
 
     fn python_enum(&self, c: &ClassDef) -> Option<crate::enums::Kind> {

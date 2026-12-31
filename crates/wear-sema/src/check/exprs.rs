@@ -319,6 +319,11 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Compare(a, rest) => self.compare(e, a, rest),
             ExprKind::And(a, b) | ExprKind::Or(a, b) => {
+                // `return i == n or can(i + 1)` in `can`
+                let is_bool = |e: &Expr| matches!(e.kind, ExprKind::Compare(..) | ExprKind::Not(_) | ExprKind::Bool(_));
+                if result.is_some() && (is_bool(a) || is_bool(b)) {
+                    self.result_type(BOOL);
+                }
                 self.and_or(e, a, b, matches!(e.kind, ExprKind::And(..)), want)
             }
             ExprKind::Not(_) => {
@@ -1402,11 +1407,6 @@ impl<'a> Checker<'a> {
         names.extend(self.method_names(ty));
         if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
-        } else if matches!((self.t.get(ty), &*name.name), (TyK::Func(..), "cache_clear" | "cache_info")) {
-            d = d.help(
-                "`@cache` keeps its results until the program ends; to clear them, keep them in a dict of your own",
-                "`@cache` menyimpan hasilnya sampai program berakhir; agar bisa dihapus, simpan di dict Anda sendiri",
-            );
         } else if let TyK::Nom(c, _) = self.t.get(ty) {
             if let Some(k) = self.d.subclass_with(c, |t| t.methods.contains_key(&name.name) || t.fields.iter().any(|f| f.name == name.name)) {
                 let k = self.d.ty(k).name.clone();
@@ -1429,7 +1429,12 @@ impl<'a> Checker<'a> {
                 };
             }
         }
-        if let TyK::Func(..) = self.t.get(ty) {
+        if matches!((self.t.get(ty), &*name.name), (TyK::Func(..), "cache_clear" | "cache_info" | "cache_parameters" | "__wrapped__")) {
+            d = d.help(
+                format!("only the name of a function with `@cache` or `@lru_cache` has it: `fib.{}(...)`, not another variable with the function", name.name),
+                format!("hanya nama fungsi dengan `@cache` atau `@lru_cache` yang memilikinya: `fib.{}(...)`, bukan variabel lain berisi fungsi itu", name.name),
+            );
+        } else if let TyK::Func(..) = self.t.get(ty) {
             d = d.help(
                 "a function value has no attributes: use a class with the attribute and a method `__call__`, or keep the value in a variable",
                 "nilai fungsi tidak punya atribut: pakai kelas dengan atribut itu dan metode `__call__`, atau simpan nilainya di variabel",

@@ -1702,8 +1702,10 @@ impl<'a> Checker<'a> {
             };
         };
         let want = (self.t.open_var(rt).is_none() && self.t.get(rt) != TyK::Unit).then_some(ret.ty);
-        if own && self.t.open_var(rt).is_some() {
-            self.cx().result = Some(name.as_str().into());
+        // `f.raw` calls itself as `f`.
+        let called = name.strip_suffix(".raw");
+        if (own || called.is_some()) && self.t.open_var(rt).is_some() {
+            self.cx().result = Some(called.unwrap_or(&name).into());
         }
         let x = self.expr(e, want);
         done(self);

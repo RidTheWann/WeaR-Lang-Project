@@ -1448,6 +1448,111 @@ def __intersection_of(sets):
         out = out.intersection(s)
     return out
 
+# `functools.lru_cache` with a limit, and `cache` in programs that ask for `cache_info()`: the compiler makes a
+# `__Caches` for every function, which has one `__Cache` for every combination of argument types.
+class __Caches:
+    maxsize: int?
+    parts: list[__CachePart]
+
+    def __init__(self, maxsize: int?):
+        self.maxsize = none if maxsize is none else max(maxsize!, 0)
+        self.parts = []
+
+    def info(self) -> __CacheInfo:
+        parts = self.parts
+        return __CacheInfo(sum([p.hits for p in parts]), sum([p.misses for p in parts]), self.maxsize, sum([p.size() for p in parts]))
+
+    def clear(self):
+        for p in self.parts:
+            p.clear()
+
+    def parameters(self) -> dict[str, int?]: return {"maxsize": self.maxsize}
+
+struct __CacheInfo:
+    hits: int
+    misses: int
+    maxsize: int?
+    currsize: int
+
+    def __repr__(self) -> str: return f"CacheInfo(hits={self.hits}, misses={self.misses}, maxsize={self.maxsize}, currsize={self.currsize})"
+    def __tuple__(self): return (self.hits, self.misses, self.maxsize, self.currsize)
+
+class __CachePart:
+    hits: int = 0
+    misses: int = 0
+    def size(self) -> int: return 0
+    def clear(self): pass
+
+class __Cache[K, V](__CachePart):
+    _limit: int
+    _slots: dict[K, int] = {}
+    values: list[V] = []
+    # Only with a limit: the slots in the order of their last use, as a ring of links; `_links[0]` is its
+    # start, the slot `i` has the link `i + 1`.
+    _keys: list[K] = []
+    _next: list[int] = [0]
+    _previous: list[int] = [0]
+
+    def __init__(self, all: __Caches):
+        self._limit = all.maxsize ?? -1
+        all.parts.append(self)
+
+    def size(self) -> int: return len(self.values)
+
+    def find(self, key: K) -> int:
+        slot = self._slots.get(key, -1)
+        if slot < 0:
+            self.misses += 1
+        else:
+            self.hits += 1
+            if self._limit > 0 and self._next[0] != slot + 1:
+                self._unlink(slot + 1)
+                self._to_front(slot + 1)
+        return slot
+
+    # A call inside the function may have added the key already.
+    def add(self, key: K, value: V):
+        if self._limit < 0:
+            if key not in self._slots:
+                self._slots[key] = len(self.values)
+                self.values.append(value)
+        elif self._limit > 0 and key not in self._slots:
+            if len(self.values) < self._limit:
+                self._slots[key] = len(self.values)
+                self.values.append(value)
+                self._keys.append(key)
+                self._next.append(0)
+                self._previous.append(0)
+                self._to_front(len(self.values))
+            else:
+                oldest = self._previous[0]
+                del self._slots[self._keys[oldest - 1]]
+                self._slots[key] = oldest - 1
+                self._keys[oldest - 1] = key
+                self.values[oldest - 1] = value
+                self._unlink(oldest)
+                self._to_front(oldest)
+
+    def _unlink(self, i: int):
+        self._next[self._previous[i]] = self._next[i]
+        self._previous[self._next[i]] = self._previous[i]
+
+    def _to_front(self, i: int):
+        first = self._next[0]
+        self._next[i] = first
+        self._previous[i] = 0
+        self._previous[first] = i
+        self._next[0] = i
+
+    def clear(self):
+        self.hits = 0
+        self.misses = 0
+        self._slots = {}
+        self.values = []
+        self._keys = []
+        self._next = [0]
+        self._previous = [0]
+
 # A set that never changes, so it can be an element of a set and a key.
 struct frozenset[T]:
     _items: set[T]

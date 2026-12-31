@@ -282,6 +282,14 @@ impl<'a> Checker<'a> {
                     if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
                         return x;
                     }
+                    if let Some(x) = self.cache_call(obj, &name.name, &args, span) {
+                        return x;
+                    }
+                    if &*name.name == "__wrapped__" {
+                        if let Some(x) = self.wrapped_call(obj, &mut args, want, span) {
+                            return x;
+                        }
+                    }
                     if let Some(f) = self.function_of_function(obj, name) {
                         return self.call_fns(&[f], None, &[], args, want, span);
                     }
@@ -407,6 +415,98 @@ impl<'a> Checker<'a> {
                 self.call_value(f, &callee_name(callee), args, span)
             }
         }
+    }
+
+    /// The definition behind a function or a method of the program, and the object if it is the method of one.
+    pub(super) fn known_def(&mut self, obj: &'a Expr) -> Option<(&'a ast::FuncDef, Option<FnId>, Option<TExpr>)> {
+        let by_id = |s: &Self, f: FnId| (s.d.func(f).def, Some(f), None);
+        if let ExprKind::Name(n) = &obj.kind {
+            return match self.resolve(n) {
+                Res::Fn(f) => Some(by_id(self, f)),
+                Res::Var(v) => self.cxr().vars[v.ix()].def.map(|d| (d, None, None)),
+                Res::Entry(en) if en.var.is_none() => en.funcs.first().map(|f| by_id(self, *f)),
+                _ => None,
+            };
+        }
+        if let Some(f) = self.static_entry(obj).and_then(|en| en.funcs.first().copied()) {
+            return Some(by_id(self, f));
+        }
+        let ExprKind::Attr { obj, name, optional: false } = &obj.kind else { return None };
+        if let Some(d) = self.static_entry(obj).and_then(|en| en.ty) {
+            return self.d.find_method(d, &name.name).map(|(_, fs)| by_id(self, fs[0]));
+        }
+        if self.static_entry(obj).is_some() {
+            return None;
+        }
+        let o = self.value(obj, None);
+        let ty = self.concrete(o.ty);
+        let f = self.find_method(ty, &name.name, None)?.0;
+        Some((self.d.func(f).def, Some(f), Some(o)))
+    }
+
+    /// `fib.cache_info()`, `Grid.best.cache_clear()`
+    fn cache_call(&mut self, obj: &'a Expr, name: &str, args: &[CallArg<'a>], span: Span) -> Option<TExpr> {
+        let method = match name {
+            "cache_info" => "info",
+            "cache_clear" => "clear",
+            "cache_parameters" => "parameters",
+            _ => return None,
+        };
+        if !args.is_empty() {
+            return None;
+        }
+        let (def, f, o) = self.known_def(obj)?;
+        let caches = crate::decorate::caches_name(&def.name);
+        let caches = match f {
+            Some(f) => {
+                let g = self.d.scopes[self.d.func(f).module.0 as usize].get(&*caches)?.var?;
+                self.read_global(g, span, false)
+            }
+            None => match self.resolve(&caches) {
+                Res::Var(v) => self.read_var(v, span, false),
+                _ => return None,
+            },
+        };
+        let x = self.method_call_typed(caches, method, vec![], span);
+        Some(match o.filter(|o| !is_pure(o)) {
+            Some(o) => block(vec![TStmt { kind: TS::Expr(o), span }], x),
+            None => x,
+        })
+    }
+
+    /// The function that `@cache` stands in front of.
+    pub(super) fn wrapped(&mut self, obj: &'a Expr) -> Option<(FnId, Option<TExpr>)> {
+        let (_, f, o) = self.known_def(obj)?;
+        let decl = self.d.func(f?);
+        if !decl.marks.cache || decl.is_std {
+            return None;
+        }
+        let raw = match decl.owner {
+            FnOwner::Type(d) => {
+                let own = format!("{}@", decl.name());
+                let at = decl.def.name.span.lo.to_string();
+                self.d.ty(d).methods.iter().find(|(n, _)| n.starts_with(&own) && n.ends_with(&at)).map(|(_, fs)| fs[0])
+            }
+            _ => self.d.scopes[decl.module.0 as usize].get(&*format!("{}.raw", decl.name())).and_then(|e| e.funcs.first().copied()),
+        };
+        raw.map(|f| (f, o))
+    }
+
+    fn wrapped_call(&mut self, obj: &'a Expr, args: &mut Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Option<TExpr> {
+        let (f, _) = self.wrapped(obj)?;
+        let args = std::mem::take(args);
+        if !self.d.func(f).has_self() {
+            return Some(self.call_fns(&[f], None, &[], args, want, span));
+        }
+        let name = self.d.func(f).name().clone();
+        let mut args = args.into_iter();
+        // Like Python, a method takes the object as the first argument here.
+        let Some(me) = args.next() else {
+            self.err(span, "the object is missing: `__wrapped__(obj, ...)`", "objeknya tidak ada: `__wrapped__(obj, ...)`");
+            return Some(TExpr::error(span));
+        };
+        let me = self.av(&me.value, None);
+        Some(self.method_call(me, &name, span, args.collect(), want, span))
     }
 
     /// `chain.from_iterable` is the function `_chain_from_iterable` of the library.

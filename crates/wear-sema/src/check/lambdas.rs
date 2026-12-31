@@ -409,6 +409,15 @@ impl<'a> Checker<'a> {
         self.check_closure(id, idle);
     }
 
+    /// Like `share_cached_ret`: `f.raw` inside the closure `f` with `@cache`.
+    fn share_nested_ret(&mut self, name: &str, ret: Ty) {
+        let Some(outer) = name.strip_suffix(".raw") else { return };
+        let Some((f, around)) = self.cxr().env.frames.last().and_then(|f| Some((f.lambda?, f.ret.ty))) else { return };
+        if matches!(&self.lambdas[f.ix()].src, LamSrc::Def(d) if &*d.name.name == outer) {
+            self.t.unify(around, ret);
+        }
+    }
+
     /// `idle`: nobody calls it, so the types of its parameters stay unknown. Like in a function that
     /// nobody calls only the names are looked up.
     fn check_closure(&mut self, id: LamId, idle: bool) {
@@ -462,6 +471,9 @@ impl<'a> Checker<'a> {
             LamSrc::Def(d) => Some(Rc::new(scan::writes(&d.body))),
             _ => None,
         };
+        if let LamSrc::Def(d) = &src {
+            self.share_nested_ret(&d.name.name, ret);
+        }
         let inferred = self.t.open_var(ret).is_some();
         let globals = HashSet::new();
         let gen = match &src {
