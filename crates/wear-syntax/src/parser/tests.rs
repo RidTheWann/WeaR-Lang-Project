@@ -696,6 +696,7 @@ fn messages() {
         "f(1, 2\ndef g(): pass\ng(" => ["1: this `(` is never closed", "3: this `(` is never closed"],
         "print('abc)\ny = = 1" => ["1: this string is never closed", "2: expected an expression"],
         "xs = [1, 2, 3)\nd = {'a': 1]\ny = = 1" => ["1: this `[` is never closed", "2: this `{` is never closed", "3: expected an expression"],
+        "xs = [\n  f(1)),\n  2,\n]\nys = [3), 4]" => ["2: `)` closes nothing", "5: `)` closes nothing"],
         "xs = [1, 2))" => ["1: this `[` is never closed", "1: `)` closes nothing"],
         "try: pass\nexcept ValueError, e: print(e)" => ["2: `e` stands where the type of the error is expected"],
         "try: pass\nexcept (ValueError, KeyError), e: print(e)" => ["2: `e` stands where the type of the error is expected"],
