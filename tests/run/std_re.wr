@@ -23,7 +23,7 @@ print(re.find_all("[à-ü]+", "déjà vu"), re.find_all(".", "日本"), re.searc
 print(re.test("(x+x+)+y", "xxxxxxxxxxxxy"), re.match(".*", "")!.span(), re.find_all("$", "ab"))
 long = "a" * 20000 + "b"
 print(re.match("(a|b)*", long)!.end(), re.match("a*b", long)!.end())
-for bad in ["(", ")", "[a", "*a", "a**", "(?P<1>a)", r"\q", "a{3,2}", r"(a)\2", "[z-a]", "(?x)", "a\\"]:
+for bad in ["(", ")", "[a", "*a", "a**", "(?P<1>a)", r"\q", "a{3,2}", r"(a)\2", "[z-a]", "(?q)", "a\\"]:
     try:
         re.compile(bad)
         print("accepted", bad)

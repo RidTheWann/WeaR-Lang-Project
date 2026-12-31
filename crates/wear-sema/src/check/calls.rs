@@ -265,6 +265,11 @@ impl<'a> Checker<'a> {
                     if let Some((ty, v)) = self.variant_by_name(n, want, callee.span) {
                         return self.construct_variant(ty, v, args, span);
                     }
+                    if &**n == "issubclass" {
+                        if let Some(x) = self.is_subclass_call(&args, span) {
+                            return x;
+                        }
+                    }
                     self.check_only(&args);
                     self.unknown_name(n, callee.span, true)
                 }

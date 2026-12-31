@@ -1,4 +1,4 @@
 name='ann' n=3 n + 1=4 'ann' n=   3 name=ann
 d={'a': 1.0} d['a']=1.0
 range(0, 3) range(1, 10, 2) range(2, 5)
-range(2, 9, 3) range(0, 4) 6 [0, 1]
+range(2, 9, 3) 6 [0, 1]

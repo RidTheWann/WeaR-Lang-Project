@@ -1,5 +1,5 @@
 # An int parameter that becomes a float, and a function with both as results.
-def compound(amount, rate, years):
+def compound(amount: int, rate, years):
     for _ in range(years):
         amount = amount * (1 + rate)  # error: `amount` is `int`; cannot assign a value of type `float`
     return amount  # help: write `amount: float` in the list of parameters

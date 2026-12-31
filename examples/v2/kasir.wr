@@ -22,7 +22,7 @@ kelas Kasir:
     fungsi jual(diri, pesanan: daftar[(teks, bulat)], bayar: Pembayaran) -> bulat:
         total = 0
         untuk kode, banyak dalam pesanan:
-            jika kode not in diri.barang: lempar KeyError("kode " + kode + " tidak ada")
+            jika kode not in diri.barang: lempar LookupError("kode " + kode + " tidak ada")
             b = diri.barang[kode]
             jika b.stok < banyak: lempar StokHabis(f"{b.nama} tinggal {b.stok}")
             total += b.harga * banyak
@@ -61,7 +61,7 @@ untuk i, (pesanan, bayar) dalam enumerate(transaksi, 1):
         penjualan += kasir.jual(pesanan, bayar)
     tangkap StokHabis sebagai e:
         cetak("  stok habis:", e)
-    tangkap KeyError, ValueError sebagai e:
+    tangkap LookupError, ValueError sebagai e:
         cetak("  gagal:", e)
 
 cetak(f"Penjualan {rupiah(penjualan)}, isi laci {rupiah(kasir.laci)}")
