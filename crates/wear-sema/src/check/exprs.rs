@@ -2321,7 +2321,9 @@ impl<'a> Checker<'a> {
                 if x.is_simple() { boolean(k, span) } else { block(vec![TStmt { kind: TS::Expr(x), span }], boolean(k, span)) };
             Cond { expr, yes: here.clone(), no: here, known: Some(k) }
         };
-        if matches!(self.t.get(ty), TyK::Error) || (self.t.open_var(ty).is_some() && self.put_off(ty, x.span)) {
+        let later = self.t.open_var(ty).is_some() && self.put_off(ty, x.span);
+        if later || matches!(self.t.get(ty), TyK::Error) {
+            self.frame().ret.undecided |= later;
             let mut c = fixed(self, x, false);
             c.known = None;
             return c;

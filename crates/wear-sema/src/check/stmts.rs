@@ -1710,6 +1710,9 @@ impl<'a> Checker<'a> {
         if self.frame().ret.first.is_none() {
             self.frame().ret.first = Some(e.span);
         }
+        if self.frame().ret.undecided && self.t.open_var(rt).is_some() {
+            return vec![st(TS::Expr(x), span)];
+        }
         let from = self.concrete_unless_literal(x.ty);
         match self.t.get(from) {
             TyK::Never => return vec![st(TS::Expr(x), span)],
