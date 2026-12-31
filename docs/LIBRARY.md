@@ -640,10 +640,10 @@ def all_tasks(loop = none) -> set[AnyTask]
 async def sleep(delay: float)
     Waits for `delay` seconds; 0 lets the others run once. `await sleep(1, x)` gives x.
 async def sleep(delay: float, result)
+def gather() -> _Gathering[list[str]]
 def gather(*aws)
     Runs coroutines side by side and gives their results in the order of the arguments: a list, or a tuple if they have different
     types. The first error is raised here at once; the others go on. With `return_exceptions` the errors stand among the results.
-def gather() -> _Gathering[list[str]]
 def gather(*aws, return_exceptions: bool = false)
 async def wait_for(aw, timeout: float?)
     Waits for `aw`, but not longer than `timeout` seconds: then it is cancelled and TimeoutError is raised.
