@@ -373,7 +373,12 @@ impl<'a> Checker<'a> {
                 }
                 None => {
                     let hint = common.map(|c| self.t.dict(c.0, c.1));
-                    let d = self.value(v, hint);
+                    let mut d = self.value(v, hint);
+                    // Something like a dict, for example `os.environ`.
+                    if matches!(self.kind(d.ty), TyK::Nom(..)) && self.find_method(d.ty, "__getitem__", Some(1)).is_some() && self.find_method(d.ty, "items", Some(0)).is_some() {
+                        let pairs = self.method_call_typed(d, "items", vec![], v.span);
+                        d = self.prelude_call("dict", vec![pairs], v.span);
+                    }
                     match self.kind(d.ty) {
                         TyK::Dict(a, b) => {
                             let part = |t: Ty| TExpr { ty: t, ..TExpr::error(v.span) };
