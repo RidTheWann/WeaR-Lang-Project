@@ -148,6 +148,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * A function that returns a value on one path and can reach its end without `return` gives none there: its result is a `T?`. If the result is
   declared as a `T`, this is a warning, and the end raises `TypeError: f() must return int, not None`; `raise` or `assert false` says that it is never
   reached. With `--strict` both are errors.
+* A call of a function that returns nothing can stand where a value is needed (`x = log("a")`, `[show(p) for p in people]`): it is none, with a warning,
+  and an error with `--strict`.
 * Functions whose parameters all have types are checked even if nothing calls them. Others are only
   parsed and name-checked.
 * An int **literal** adapts to the expected numeric type (`x: float = 1`, `b: u8 = 200`); out of range is an error.
@@ -161,6 +163,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * A function that gives an int on one path and a float on another gives floats: `median` returns `xs[1]` or `(xs[0] + xs[1]) / 2`. So does a variable
   whose first value is any other int (`x = n`) and that gets a float in a branch or a loop, where it cannot become another variable (3). Declared types do
   not change, and `--strict` makes both errors.
+* `xs = [x / 2 for x in xs]` in a loop, where the caller has given a list of ints: the variable holds floats from the start, and the list of the caller stays as it is.
+  `xs[i] = xs[i] / 2` changes the list of the caller, so that one has floats from the start.
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
   float mix to float. Other plain data gives a `list[Json]` (8.3); objects next to data are an error.
 * A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:
@@ -523,7 +527,8 @@ enum Shape:
 * `shapes[2].side = 5` where only one subclass of the element type has `side` gets a warning, and the running program raises an `AttributeError` for other objects;
   from there on the variable has the type of the subclass. When several subclasses have the member but not all, it is an error: test with `isinstance` first.
 * A class, an enum or an import inside a function belongs to the whole file. Such a class cannot use the variables of the function.
-* `f.calls = 0` next to `def f` keeps a value with the function, and `f.calls += 1` inside it changes it. Only the name in the `def` knows it.
+* `f.calls = 0` next to `def f` keeps a value with the function, and `f.calls += 1` inside it changes it. Only the name in the `def` knows it. What a decorator gives its `wrapper` (`wrapper.calls = 0`) is read
+  as `add.calls` where `@counted` stands above the function `add` of a module; methods and functions inside others have no such attributes.
 * `a == b` with objects of a base class calls the `__eq__` of the class they have, also that of a data class.
 * `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
 * `legs = 4` in a class body is a field of every object, and `Dog.legs` its default; a subclass may give an inherited field another default. When the program
@@ -535,6 +540,10 @@ enum Shape:
   else `a = a + b`.
 * `return NotImplemented` in the method of an operator says that it does not know the other operand. `==` then asks the other object, and two that both do not know are equal only if they are the same;
   `+` and the like ask the other operand if the first one does so for everything of that type; else comes Python's TypeError. As a value `NotImplemented` does not exist.
+* `class Stack(list)` and `class Settings(dict)` (the base classes `UserList` and `UserDict` of `collections`) make objects that have the methods and operators of a list or a dict
+  and those of the class. `super().__getitem__(k)` and `dict.__getitem__(self, k)` call the original method, `__missing__(self, key)` gives what is not there, and
+  `self.__dict__ = self` makes the entries attributes. Where a `dict` or a `list` is expected, as an argument, for `**settings`, in `isinstance(x, dict)`, such an object and those of `OrderedDict`,
+  `defaultdict` and `Counter` stand for the one inside: a change through it is seen by the object. Like every class without `[T]` it holds values of one type, or of several as `Json`. `str`, `int`, `set`, `tuple` ... cannot be inherited from.
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
   of the base class is. `__new__`, `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
@@ -902,7 +911,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 
 ### 8.10 Collections and iteration
 
-* `collections`: `Counter deque defaultdict OrderedDict ChainMap` with the methods and operators of Python, and `Heap`, `PriorityQueue`. Keyword arguments become entries:
+* `collections`: `Counter deque defaultdict OrderedDict ChainMap UserDict UserList` with the methods and operators of Python, and `Heap`, `PriorityQueue`. Keyword arguments become entries:
   `Counter(a=3)`, `OrderedDict(x=1, y=2)`, `c.update(a=1)`. `Counter.get(k)` gives none for a missing key, `c[k]` gives 0. The factory of a `defaultdict` is a type or a function.
   `d.update(x)`, `d | x` and `{**x}` take all of them, and `d.update(x)` also takes pairs. Taking entries from either end of a dict (`popitem`, `popitem(last=False)`) takes the same time for every size.
 * `heapq`: `heappush heappop heapify heappushpop heapreplace merge nlargest nsmallest`, the last three with `key=`.

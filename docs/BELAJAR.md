@@ -291,7 +291,7 @@ ditambahkan dengan `wear add pemilik/repo`, lalu diimpor dengan cara yang sama.
 ## 11. Bagi yang sudah kenal Python
 
 Banyak hal dari Python bisa langsung dipakai: generator (`hasilkan`), `*args`, `:=`, `dengan`, dekorator seperti `@cache` dan `@dataclass`,
-beberapa kelas induk, `__getattr__`, serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`,
+beberapa kelas induk, `kelas Setelan(dict)`, `__getattr__`, serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`,
 `argparse`, `logging` dan `unittest`.
 
 ```wear
