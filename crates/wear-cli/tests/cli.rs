@@ -458,3 +458,83 @@ fn generated_c_that_does_not_compile_is_an_internal_error() {
     let got = dir.run(&["build", "a.wr", "-l", "surely_not_there"]);
     assert_eq!(got.status.code(), Some(1), "{}", text(&got.stderr));
 }
+
+#[test]
+fn games_run_without_a_window() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("game");
+    // The keys "+" and "=" are one place on the keyboard; the last picture is also kept after `quit`.
+    dir.write(
+        "keys.wr",
+        "import game\n\
+         game.window(\"Keys\", 40, 20)\n\
+         n = 0\n\
+         def frame(dt: float):\n    \
+             global n\n    \
+             n += 1\n    \
+             held = [k for k in [\"=\", \"+\", \"W\", \"w\", \"left\", \"Left\"] if game.key_down(k)]\n    \
+             if held: print(n, held)\n    \
+             game.clear(game.RED)\n    \
+             if n == 6: game.quit()\n\
+         game.run(frame)\n\
+         try:\n    \
+             game.key_down(\"return\")\n\
+         except ValueError as e:\n    \
+             print(e)\n",
+    );
+    let game = |file: &str, frames: &str| {
+        let mut cmd = dir.wear(&["run", file]);
+        cmd.env("WEAR_GAME_HEADLESS", frames).env("WEAR_GAME_KEYS", "+@0-1,W@1-2,left@2-3,nokey@0-1").env("WEAR_GAME_SHOT", "shot.ppm");
+        let got = cmd.stdin(Stdio::null()).output().unwrap();
+        assert!(got.status.success(), "{file}: {}", text(&got.stderr));
+        text(&got.stdout)
+    };
+    let lines = game("keys.wr", "100");
+    let lines: Vec<&str> = lines.lines().map(|l| l.split_once(' ').map_or(l, |(_, held)| held)).collect();
+    assert_eq!(lines, ["['=', '+']", "['W', 'w']", "['left', 'Left']", "there is no key named 'return'"], "{lines:?}");
+    let shot = std::fs::read(dir.0.join("shot.ppm")).expect("the last picture");
+    assert!(shot.starts_with(b"P6\n40 20\n") && shot.ends_with(&[231, 76, 60]), "{} bytes", shot.len());
+
+    // The pixels of an image go away with it.
+    if cfg!(target_os = "linux") {
+        dir.write(
+            "images.wr",
+            "import game\n\
+             game.window(\"Images\", 40, 20)\n\
+             def frame(dt: float):\n    \
+                 for i in range(20): game.Image(128, 128).draw(i, 0)\n\
+             game.run(frame)\n\
+             for line in open(\"/proc/self/status\"):\n    \
+                 if line.startswith(\"VmHWM\"): print(line.split()[1])\n",
+        );
+        let kb: u64 = game("images.wr", "150").trim().parse().expect("a number");
+        assert!(kb < 60_000, "{kb} KB for images that are gone");
+    }
+}
+
+#[test]
+fn programs_for_a_page_say_so() {
+    let dir = Dir::new("page");
+    dir.write("page.wr", "import web\nweb.body().add(web.create(\"p\", \"hi\"))\n");
+    dir.write("play.wr", "import game\ngame.window(\"G\", 40, 20)\ngame.run(lambda dt: None)\n");
+    let got = dir.run(&["check", "page.wr"]);
+    let shown = text(&got.stdout) + &text(&got.stderr);
+    assert!(shown.contains("`wear serve` or `wear build --target web`"), "{shown}");
+    if has("node") {
+        for file in ["page.wr", "play.wr"] {
+            let got = dir.run(&["run", "--target", "js", file]);
+            let shown = text(&got.stderr);
+            assert_eq!(got.status.code(), Some(1), "{shown}");
+            assert!(shown.contains("there is no page") && shown.contains("`wear serve`"), "{file}: {shown}");
+        }
+    }
+    // Nobody wrote the call of a handler, so the message says what it looks like.
+    dir.write("handler.wr", "import web\ndef clicked(event): print(\"clicked\")\nweb.create(\"button\", \"ok\").on(\"click\", clicked)\n");
+    for (lang, needle) in [("en", "it is called without arguments here"), ("id", "di sini ia dipanggil tanpa argumen")] {
+        let got = dir.run(&["check", "handler.wr", "--target", "web", "--msg", lang]);
+        let shown = text(&got.stdout) + &text(&got.stderr);
+        assert!(shown.contains(needle), "{shown}");
+    }
+}
