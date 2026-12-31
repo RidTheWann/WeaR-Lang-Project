@@ -535,6 +535,10 @@ pub struct Checker<'a> {
     closing: bool,
     /// The class that the next call of a class method names.
     cls: Option<Ty>,
+    /// Defaults of fields that would never end, see `defaults.rs`.
+    pub endless_defaults: HashSet<Span>,
+    /// Defaults that are being checked, each with the function it is checked in.
+    defaults: Vec<(usize, Span)>,
 }
 
 /// Address of a local variable: a cheap way to see how deep the recursion is.
@@ -614,6 +618,8 @@ impl<'a> Checker<'a> {
             waiting: vec![],
             closing: false,
             cls: None,
+            endless_defaults: HashSet::new(),
+            defaults: vec![],
         }
     }
 
