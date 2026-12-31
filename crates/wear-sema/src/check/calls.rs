@@ -1590,7 +1590,11 @@ impl<'a> Checker<'a> {
     fn other_default(&mut self, o: &TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Result<TExpr, Vec<CallArg<'a>>> {
         let TyK::Dict(_, v) = self.t.get(ty) else { return Err(args) };
         let [CallArg { name: None, value: Av::E(key) }, CallArg { name: None, value: Av::E(e) }] = args[..] else { return Err(args) };
-        let is_float = |e: &Expr| matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "float"));
+        // Only `float("inf")`: another text may be a mistake, which is one with every key.
+        let is_float = |e: &Expr| {
+            matches!(&e.kind, ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "float")
+                && matches!(&args[..], [ast::Arg { name: None, value: Expr { kind: ExprKind::Str(s), .. } }] if matches!(s.trim_start_matches('-'), "inf" | "nan")))
+        };
         let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. });
         let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
         if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) {

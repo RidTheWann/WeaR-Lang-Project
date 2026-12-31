@@ -915,6 +915,7 @@ class reader
     `lines`: an open file or a list of lines.
 class DictReader
     Rows as dicts. Without `fieldnames` the first row holds the names. Missing fields are `restval`.
+    The rows of a program that stores numbers in them (`row["n"] = int(row["n"])`) have values of the type Json, else `str`.
 class writer
     The cells of a row may have different types: `w.writerow(["Budi", 20, 1.5])`; none gives an empty cell.
     def writerow(self, row: Json) -> int
@@ -930,6 +931,11 @@ class DictWriter
 ### `dataclasses`
 
 Python's `@dataclass` and `field(...)` are part of the language. They need no import.
+
+```
+class FrozenInstanceError(AttributeError)
+    Assigning a field of a `@dataclass(frozen=true)` inside a `try` that can catch it raises this error.
+```
 
 ### `datetime`
 

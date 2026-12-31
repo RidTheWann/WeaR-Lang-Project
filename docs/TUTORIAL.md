@@ -220,7 +220,7 @@ after work
 ## 8. Coming from Python
 
 Much of Python works as it is: generators, decorators such as `@cache` and `@dataclass`, `Enum`, `NamedTuple`, `*args`, unpacking, `:=`,
-properties, `with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`, `argparse`,
+properties, several base classes, `__getattr__`, `with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`, `argparse`,
 `logging`, `unittest` from the library.
 
 ```wear
@@ -291,7 +291,7 @@ What is different:
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
-| `eval`, `async`, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
+| `eval`, `async` | Not available: names and types are fixed before the program runs. `getattr(self, "visit_" + name)` chooses between the methods of the class; other names are written out: `getattr(p, "x")`. |
 | Packages from PyPI | Not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
 ## 9. Files and JSON
