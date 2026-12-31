@@ -49,10 +49,24 @@ def getrecursionlimit() -> int: return 1000000
 
 class _Input:
     # The next line with its line break; "" at the end of the input.
-    def readline(self) -> str: return __read_line(true) ?? ""
+    def readline(self, size: int = -1) -> str:
+        line = __input_line(true) ?? ""
+        if size < 0 or len(line) <= size:
+            return line
+        __put_back(line[size:])
+        return line[:size]
     def readlines(self) -> list[str]: return [line for line in self]
-    def read(self) -> str: return "".join(self.readlines())
-    def __next__(self) -> str?: return __read_line(true)
+    def read(self, size: int = -1) -> str:
+        if size < 0:
+            return "".join(self.readlines())
+        var out = ""
+        while len(out) < size:
+            line = self.readline(size - len(out))
+            if line == "":
+                break
+            out += line
+        return out
+    def __next__(self) -> str?: return __input_line(true)
     def isatty(self) -> bool: return _host.is_terminal(0)
     def fileno(self) -> int: return 0
 
