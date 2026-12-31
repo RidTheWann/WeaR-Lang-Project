@@ -305,6 +305,9 @@ impl ModuleLoader<'_> {
             }
         }
         if !is_std {
+            if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
+                crate::sends::module(&mut ast.body, self.diags);
+            }
             crate::typing::open_checks(&mut ast.body);
             crate::annotations::aliases(&mut ast.body);
             crate::outlive::module(&mut ast.body);

@@ -2100,6 +2100,8 @@ impl<'a> Checker<'a> {
         self.cx().handlers.extend(handlers.iter().map(|h| h.0));
         let mut checked = self.block(body);
         self.cx().handlers.truncate(around);
+        let ended = self.ended_in(&checked);
+        self.cx().ended.push(ended);
         let mut after = std::mem::take(self.flow());
         // `else` continues where the body ended.
         let done = orelse.map(|_| std::mem::replace(&mut after, Flow { dead: true, ..Flow::default() }));
@@ -2133,7 +2135,7 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
-                if !self.cxr().env.is_std && !self.frame().ret.is_async && &*self.show(t) == "GeneratorExit" {
+                if !self.cxr().env.is_std && !self.frame().ret.is_async && !self.function_name().contains('~') && &*self.show(t) == "GeneratorExit" {
                     self.diag(
                         Diag::error(
                             te.span,
@@ -2205,6 +2207,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.cx().ended.pop();
         // A handler for more than its class, as `except:` after `except Exception`, needs the wider variable.
         let wide = parts.iter().any(|(types, v, _)| types.len() > 1 || self.t.zonk(self.var_ty(*v)) != self.t.zonk(types[0]));
         let mut catches = if wide {

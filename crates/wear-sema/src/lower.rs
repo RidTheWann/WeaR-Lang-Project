@@ -380,7 +380,9 @@ impl<'c, 'a> Lower<'c, 'a> {
         let id = ClassId(self.classes.len() as u32);
         self.class_ids.insert(t, id);
         self.class_ty.push(t);
-        self.classes.push(Class { name: self.c.show(t), symbol: String::new(), base, fields: vec![], vtable: vec![], del: None });
+        let stop = matches!(self.c.t.kind_ref(t), TyK::Nom(d, _) if self.c.d.stop_classes.is_some_and(|c| c[1] == *d));
+        let name = if stop { "StopIteration".into() } else { self.c.show(t) };
+        self.classes.push(Class { name, symbol: String::new(), base, fields: vec![], vtable: vec![], del: None });
         let fields = self.fields(t);
         self.classes[id.0 as usize].fields = fields;
         id

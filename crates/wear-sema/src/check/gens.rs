@@ -281,6 +281,92 @@ impl<'a> Checker<'a> {
         vec![st(TS::Return(None), span)]
     }
 
+    /// A generator that gets values where one that does not is needed: only its elements count.
+    pub fn plain_generator(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
+        let (Some(elem), Some([_, _, sending])) = (self.iter_elem(to), self.d.stop_classes) else { return Err(e) };
+        let ty = self.concrete(e.ty);
+        match self.t.get(ty) {
+            TyK::Nom(d, args) if d == sending && self.t.unify(args[0], elem) => {
+                let span = e.span;
+                let e = self.settled(e);
+                Ok(self.prelude_call("__elements_of", vec![e], span))
+            }
+            _ => Err(e),
+        }
+    }
+
+    /// The results of the generators that are asked for a value in a block.
+    pub fn ended_in(&mut self, b: &TBlock) -> Vec<Ty> {
+        let Some([_, _, sending]) = self.d.stop_classes else { return vec![] };
+        let mut found = vec![];
+        crate::uses::visit(
+            b,
+            &mut |x| {
+                if let TK::Call(_, xs) | TK::CallMethod(_, xs) = &x.kind {
+                    found.extend(xs.first().map(|x| x.ty));
+                }
+            },
+            &mut |_| {},
+        );
+        let of = |s: &Self, t| if let TyK::Nom(d, args) = s.t.get(t) { args.get(2).copied().filter(|_| d == sending) } else { None };
+        found.into_iter().filter_map(|t| of(self, t)).collect()
+    }
+
+    /// `e.value` of a `StopIteration`: what the generator returned. The calls in the `try` tell its type, or if
+    /// there are none all generators of the program together.
+    pub fn stop_value(&mut self, e: TExpr, span: Span) -> TExpr {
+        let Some([_, with, sending]) = self.d.stop_classes else { return TExpr::error(span) };
+        let mut all = self.cxr().ended.last().cloned().unwrap_or_default();
+        if all.is_empty() {
+            all = self.t.args_of(sending).into_iter().filter_map(|args| args.get(2).copied()).collect();
+        }
+        // Without the `?`, and all of them.
+        let (mut found, mut results): (Vec<Ty>, Vec<Ty>) = (vec![], vec![]);
+        for t in all {
+            let all = self.concrete(t);
+            let t = if let TyK::Optional(x) = self.t.get(all) { x } else { all };
+            let t = if self.t.open_lit(t) { INT } else { t };
+            let nothing = matches!(self.t.get(t), TyK::Nom(d, _) if Some(d) == self.d.nothing_class);
+            if !nothing && !self.t.has_vars(t) {
+                let all = if matches!(self.t.get(all), TyK::Optional(_)) { self.t.optional(t) } else { t };
+                for (list, t) in [(&mut found, t), (&mut results, all)] {
+                    if !list.contains(&t) {
+                        list.push(t);
+                    }
+                }
+            }
+        }
+        let t = match found[..] {
+            [] => return TExpr::new(TK::None, self.nothing_type(), span),
+            [t] => t,
+            _ => {
+                let (a, b) = (self.show(found[0]), self.show(found[1]));
+                self.diag(
+                    Diag::error(
+                        span,
+                        format!("the generators here return values of several types, such as `{a}` and `{b}`: `value` has no type here"),
+                        format!("generator di sini mengembalikan nilai dengan beberapa tipe, misalnya `{a}` dan `{b}`: `value` tidak punya tipe di sini"),
+                    )
+                    .help("write `result = yield from g()` instead, or let them return the same type", "tulis `hasil = yield from g()` sebagai gantinya, atau samakan tipenya"),
+                );
+                return TExpr::error(span);
+            }
+        };
+        let optional = self.t.optional(t);
+        let (s, e) = self.temp("e", e);
+        let mut value = TExpr::new(TK::None, optional, span);
+        for r in results {
+            let class = self.t.mk(TyK::Nom(with, Rc::from([r])));
+            let test = TExpr::new(TK::IsInstance(e.clone().boxed(), class), BOOL, span);
+            let own = TExpr::new(TK::Downcast(e.clone().boxed()), class, span);
+            let Some((i, _)) = self.field(class, "value") else { continue };
+            let own = TExpr::new(TK::Field(own.boxed(), i), r, span);
+            let own = self.coerce(own, optional, &Why::Value);
+            value = TExpr::new(TK::Cond(test.boxed(), own.boxed(), value.boxed()), optional, span);
+        }
+        block(vec![s], value)
+    }
+
     // ----------------------------------------------------------- iteration
 
     /// `while (o = next step of g) has an element`

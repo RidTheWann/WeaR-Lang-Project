@@ -1,0 +1,15 @@
+def ends():
+    x = yield 1
+    return "a" if x else "b"
+def counts():
+    yield 1
+    return 5
+a, b = ends(), counts()
+def step():
+    next(a)
+    next(b)
+try:
+    step()
+    step()
+except StopIteration as e:
+    print(e.value)      # error: the generators here return values of several types, such as `str` and `int`

@@ -1345,6 +1345,7 @@ impl<'a> Checker<'a> {
                 self.unknown_type(&o);
                 return TExpr::error(span);
             }
+            TyK::Nom(d, _) if &*name.name == "value" && self.d.stop_classes.is_some_and(|c| c[0] == d) => return self.stop_value(o, span),
             TyK::Nom(d, _) => {
                 if let Some((i, mut fty)) = self.field(ty, &name.name) {
                     if self.t.open_var(fty).is_some() && self.infer_fields(ty, span) {
