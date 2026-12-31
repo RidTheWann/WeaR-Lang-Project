@@ -964,6 +964,9 @@ impl<'a> Checker<'a> {
         if let (TyK::Optional(inner), false) = (self.t.get(want), matches!(self.t.get(r), TyK::Optional(_))) {
             w = inner;
         }
+        if let (Some(r), Some(w)) = (self.coro_result(r), self.coro_result(w)) {
+            return self.hint(r, w);
+        }
         let same = match (self.t.get(r), self.t.get(w)) {
             (TyK::List(_), TyK::List(_)) | (TyK::Set(_), TyK::Set(_)) | (TyK::Dict(..), TyK::Dict(..)) => true,
             (TyK::Optional(_), TyK::Optional(_)) => true,

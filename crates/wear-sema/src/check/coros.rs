@@ -175,6 +175,9 @@ impl<'a> Checker<'a> {
             }
             return self.not_awaitable(ty, at);
         };
+        if self.not_known_yet(result, span) {
+            return TExpr::error(span);
+        }
         let part = if let TyK::List(t) = self.t.get(result) { t } else { result };
         if self.is_lost(part) && self.cxr().alone != Some(span) && !self.cxr().env.is_std {
             return self.lost_result(span);
@@ -186,6 +189,12 @@ impl<'a> Checker<'a> {
             return r;
         }
         block(vec![st(TS::Expr(r), span)], TExpr::new(TK::None, NONE_T, span))
+    }
+
+    /// What a decorated function gives is known when its wrapper has been checked, which may come later. The code around an
+    /// `await` or in an `async for` must not decide it: a `coroutine[int]` cannot become a `coroutine[float]` afterwards.
+    fn not_known_yet(&mut self, t: Ty, span: Span) -> bool {
+        self.t.has_vars(t) && !self.t.has_error(t) && self.put_off(t, span)
     }
 
     /// The call of an `async` function.
@@ -299,7 +308,10 @@ impl<'a> Checker<'a> {
         if self.t.has_error(ty) {
             return None;
         }
-        if self.async_elem(ty).is_some() {
+        if let Some(elem) = self.async_elem(ty) {
+            if self.not_known_yet(elem, span) {
+                return None;
+            }
             return Some(self.async_walk(x, span));
         }
         if self.find_method(ty, "__aiter__", Some(0)).is_some() {
