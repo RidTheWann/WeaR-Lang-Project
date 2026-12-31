@@ -196,9 +196,9 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   as in Python; it may have no value there if the loop never ran. Where nothing reads it, every round has its own:
   `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
 * `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
-* A name may get a value of another type, as in Python: `n = input()`, then `n = int(n)`. From there on it is another variable with the same name. That needs no place that may see both values:
-  with `n = "a"`, `if test: n = 1`, `print(n)` the assignment is an error, unless the inferred type can grow (2.1), and so it is if a function defined before reads the name. The message suggests `var`
-  or another name. A variable declared with a type (`n: int = 1`) keeps it, a parameter may change it. With `--strict` a variable has one type.
+* A name may get a value of another type, as in Python: `n = input()`, then `n = int(n)`. From there on it is another variable with the same name. Where a place may see both values, as
+  with `n = "a"`, `if test: n = 1`, `print(n)`, or if a function defined before reads the name, the inferred type grows (2.1), or the variable holds values of any kind (8.3, with a warning); for objects
+  and other values that are no plain data the assignment is an error, whose message suggests `var` or another name. A variable declared with a type (`n: int = 1`) keeps it, a parameter may change it. With `--strict` a variable has one type.
   A parameter without a type is freer, because the call chose its type: an int parameter that gets a float somewhere is a float from the start, like `x = 0` (2.1), and `words = set(words)`
   directly in the body of the function (not in a branch or loop) gives the name a new type.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
@@ -287,6 +287,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).
   Function values are equal, for `==`, `is`, `in` and `handlers.remove(f)`, when they are the same function or the same method of the same object
   (`b.on_click == b.on_click`); a closure is equal only to itself. They cannot be keys of a dict.
+  A function value has a fixed number of parameters without names. Where a program calls `ops["add"](1)` and `ops["add"](1, b=2)` of `def add(a, b=10)`, the function becomes an object with `__call__`,
+  which can do both; the default values have to be literals.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
@@ -582,7 +584,8 @@ The names below need no import; importing them as in Python is fine.
 
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
-  object, `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. `raise A from b` is accepted; the cause is not kept.
+  object, `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. After `raise A from b` the error has its cause in
+  `e.__cause__`, an `Error?`; programs that never read it do not store it.
   `except* A as group` takes the errors that are an `A` out of an `ExceptionGroup` (or a single error, as a group of one); what no handler takes is raised again. An error raised in such a handler goes on alone, without the rest.
   `ExceptionGroup(text, errors)` has `message`, `exceptions`, `split(test)` and `subgroup(test)`, where `test` is a function.
 * `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
@@ -749,10 +752,12 @@ values show only when the program runs; a module that imports `json`, `csv`, `lo
 program keeps its types and its speed.
 
 * A declared type stays as it is: with `xs: list[int] = []`, `xs.append("x")` is an error. So are objects, sets or functions among data (give the classes a common base, or use a dataclass), and keys of
-  several types in a dict. A plain variable does not change into a `Json` because of a later assignment.
+  several types in a dict, and dicts with numbers as keys.
+* A variable that is a number on one way and a text on the other, `x = 1`, then `if ok: x = "a"`, then `print(x)`, holds such values, too. With `x: int = 1` that is an error.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
 * A tuple in such a value stays a tuple (`kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
-* A list or dict that is put into such a value is copied: changes through the old name are not seen there. A list of `Json` and a dict of `Json` are shared as in Python.
+* A list or dict that is put into such a value stays the same object if the function changes it later under its name: `rec = {"id": 1, "tags": tags}`, then `tags.append("x")`; `tags` is a `list[Json]` then. If its
+  type is declared, or if it is changed only in another function, the value has a copy. The compiler warns where it sees that this makes a difference.
 
 ### 8.4 Files and folders
 

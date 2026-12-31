@@ -893,6 +893,12 @@ impl<'a> Checker<'a> {
         self.need(Op::Del, class, at);
     }
 
+    /// The program has nowhere made an object of this class.
+    pub fn unused_class(&mut self, class: Ty) -> bool {
+        let class = self.t.zonk(class);
+        !(0..self.constructed.len()).any(|i| self.t.zonk(self.constructed[i]) == class)
+    }
+
     /// Static checks of overriding methods.
     pub(super) fn check_overrides(&mut self) {
         for i in 0..self.d.types.len() {

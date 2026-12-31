@@ -36,7 +36,8 @@ impl<'a> Checker<'a> {
             TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Str | TyK::NoneT | TyK::Var(_) => true,
             TyK::Optional(t) | TyK::List(t) => self.is_data(t),
             TyK::Tuple(ts) => ts.iter().all(|t| self.is_data(*t)),
-            TyK::Dict(k, v) => matches!(self.t.get(k), TyK::Str | TyK::Var(_)) && self.is_data(v),
+            // Numbers as keys would become texts.
+            TyK::Dict(k, v) => (self.t.get(k) == TyK::Str || self.t.open_var(k).is_some() && !self.t.open_lit(k)) && self.is_data(v),
             TyK::Nom(..) => self.is_json(t) || self.long_tuple(t).is_some_and(|t| self.is_data(t)),
             _ => false,
         }
@@ -49,13 +50,20 @@ impl<'a> Checker<'a> {
     }
 
     /// An object among data in a module that does not know of JSON. With `import json` it is an error at run time, as in Python.
+    /// So are dicts with numbers as keys, which JSON writes as texts.
     pub(super) fn is_no_data(&self, ty: Ty) -> bool {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
         let module = &self.loaded.mods[self.cxr().env.module.0 as usize];
+        if !module.mixes || ["json", "csv", "pprint", "logging", "unittest"].iter().any(|n| imports_std(self.loaded, &module.ast.body, n)) {
+            return false;
+        }
+        let d = match self.t.get(ty) {
+            TyK::Optional(t) | TyK::List(t) => return self.is_no_data(t),
+            TyK::Dict(k, v) => return self.t.get(k) != TyK::Str && (self.t.open_lit(k) || self.t.open_var(k).is_none()) || self.is_no_data(v),
+            TyK::Nom(d, _) => d,
+            _ => return false,
+        };
         let gives = ["to_json", "items", "__plain__", "__tuple__"];
         self.is_class(ty)
-            && module.mixes
-            && !["json", "csv", "pprint", "logging", "unittest"].iter().any(|n| imports_std(self.loaded, &module.ast.body, n))
             && !gives.iter().any(|m| self.d.has_member(d, m) || self.d.subclass_with(d, |t| t.methods.contains_key(*m)).is_some())
     }
 

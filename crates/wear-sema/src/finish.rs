@@ -70,6 +70,10 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         let before = (l.funcs.len(), l.made.len(), l.slots.len(), l.types.len());
         for c in l.made.clone() {
             let ty = l.class_ty[c.0 as usize];
+            // `check/sending.rs` makes objects of classes that the program may never use: none of those arrives.
+            if l.c.unused_class(ty) {
+                continue;
+            }
             if let Some(i) = l.c.ops.get(&(Op::Del, ty)).copied().flatten() {
                 let f = l.func(i);
                 dels.insert(c, f);
@@ -237,7 +241,7 @@ fn class_text(l: &mut Lower, syn: Syn, t: Ty, f: FuncId) -> Block {
     let mut found: Vec<(usize, ClassId, crate::tir::InstId)> = vec![];
     for c in l.made.clone() {
         let sub = l.class_ty[c.0 as usize];
-        if !l.c.is_subtype(sub, t) {
+        if !l.c.is_subtype(sub, t) || l.c.unused_class(sub) {
             continue;
         }
         if let Some(i) = l.op_inst(op, sub) {

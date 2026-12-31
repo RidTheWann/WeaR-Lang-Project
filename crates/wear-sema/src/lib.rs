@@ -1,5 +1,6 @@
 //! Semantic analysis: modules, names, types, monomorphization, lowering to IR.
 
+mod aliases;
 mod annotations;
 mod argparse;
 mod attr_hooks;
@@ -142,9 +143,11 @@ pub fn compile(
     let mut worst: Option<Vec<Diag>> = None;
     let mut split = false;
     let mut grow = false;
+    let mut mix_variables = false;
+    let mut share = true;
     let mut callables = false;
     let result = loop {
-        let mut wishes = Wishes { grow, ..Wishes::default() };
+        let mut wishes = Wishes { grow, mix_variables, share, ..Wishes::default() };
         let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
             Ok(r) => break Ok(r),
             Err(more) => more,
@@ -164,8 +167,16 @@ pub fn compile(
         }
         split = !options.strict && unions.split(&mut loaded, &wishes.rebinds);
         if !split && !unions.learn(&mut loaded, &wishes.apart) {
+            if wishes.may_share && share {
+                share = false;
+                continue;
+            }
             if wishes.may_grow && !grow {
                 grow = true;
+                continue;
+            }
+            if wishes.may_mix_variables && !mix_variables {
+                mix_variables = true;
                 continue;
             }
             if wishes.callables && !callables {
@@ -247,6 +258,13 @@ struct Wishes {
     /// assignment does not make a new variable. `may_grow`: this would help, `grow`: do it.
     may_grow: bool,
     grow: bool,
+    /// `x = 1`, `if test: x = "a"`, `print(x)`: the same for a variable whose values have several types where they meet.
+    may_mix_variables: bool,
+    mix_variables: bool,
+    /// A list of texts holds values of any kind because it is changed after it got into one, see `aliases.rs`. If that makes
+    /// errors, it is copied.
+    may_share: bool,
+    share: bool,
     /// A function value is called with names or with another number of arguments, see `callables.rs`.
     callables: bool,
 }
@@ -263,6 +281,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.endless_defaults = endless;
         c.strict = options.strict;
         c.grow = wishes.grow;
+        c.mix = wishes.mix_variables;
+        c.share = wishes.share;
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {
@@ -283,6 +303,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
             wishes.may_grow |= c.may_grow;
+            wishes.may_mix_variables |= c.may_mix;
+            wishes.may_share |= c.may_share;
             wishes.callables |= c.wants_callables;
             wishes.mix.extend(c.wants_mix.iter());
             wishes.apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));

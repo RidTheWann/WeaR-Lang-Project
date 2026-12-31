@@ -199,8 +199,13 @@ impl<'a> Checker<'a> {
         };
         let Some(first) = self.first_site(root) else { return false };
         let new = self.join_deep(old, from).or_else(|| {
-            // What a variable holds may be a mistake, a list for all kinds of values hardly is.
-            (!matches!(why, Why::Assign(_))).then(|| self.mixed(old, from, span)).flatten()
+            // A variable holds values of all kinds only if several variables do not help.
+            let variable = matches!(why, Why::Assign(_));
+            if variable && self.typed_store {
+                return None;
+            }
+            self.may_mix |= variable && !self.strict && self.is_data(old) && self.is_data(from);
+            (!variable || self.mix).then(|| self.mixed(old, from, span)).flatten()
         });
         let Some(new) = new else { return false };
         if self.t.shallow(new) == self.t.shallow(old) || self.is_hopeless(span) || self.pass > MAX_PASSES {
@@ -214,6 +219,22 @@ impl<'a> Checker<'a> {
             }
         }
         self.joined += u32::from(matches!(why, Why::Assign(_)) && self.is_class_result(new));
+        self.new_type(root, first, new, span);
+        true
+    }
+
+    /// `ty`, a type found out by the compiler, becomes `new`. False if the program has declared it.
+    pub(super) fn make_type(&mut self, ty: Ty, new: Ty, span: Span) -> bool {
+        let Some(root) = self.t.root(ty) else { return false };
+        let Some(first) = self.first_site(root) else { return false };
+        if self.is_hopeless(span) || self.pass > MAX_PASSES {
+            return false;
+        }
+        self.new_type(root, first, new, span);
+        true
+    }
+
+    fn new_type(&mut self, root: u32, first: usize, new: Ty, span: Span) {
         self.t.rebind(root, new);
         for i in first..self.sites.len() {
             let (site, ty, _) = self.sites[i];
@@ -229,6 +250,5 @@ impl<'a> Checker<'a> {
             // The code that created it is done: everything starts again.
             None => self.start_again = true,
         }
-        true
     }
 }

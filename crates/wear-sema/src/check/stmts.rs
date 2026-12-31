@@ -1279,7 +1279,10 @@ impl<'a> Checker<'a> {
             let Some(value) = value else { return vec![] };
             let want = self.dest_type(&d);
             let x = self.value(value, want);
-            return self.store(d, x, span);
+            self.typed_store = ty.is_some();
+            let out = self.store(d, x, span);
+            self.typed_store = false;
+            return out;
         }
         let global = match self.resolve(name) {
             Res::Entry(e) if top => e.var.filter(|g| self.d.globals[g.ix()].module == self.cxr().env.module),
