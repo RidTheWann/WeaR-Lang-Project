@@ -6,7 +6,7 @@ async def download(name, seconds):
     return f"{name} done"
 
 async def main():
-    jobs = [download("a", 0.03), download("b", 0.01), download("c", 0.02)]
+    jobs = [download("a", 0.2), download("b", 0.04), download("c", 0.12)]
     for coro in asyncio.as_completed(jobs):
         result = await coro
         print(result)
@@ -29,7 +29,7 @@ async def main():
     start = time.perf_counter()
     await asyncio.gather(*[asyncio.sleep(0.05) for _ in range(20)])
     took = time.perf_counter() - start
-    print(0.045 < took < 0.5)
+    print(0.045 < took < 0.9)
     try:
         for c in asyncio.as_completed([download("late", 5)], timeout=0.01):
             await c

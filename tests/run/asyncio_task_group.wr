@@ -13,8 +13,8 @@ async def work(name, delay, fail=False):
 
 async def main():
     async with asyncio.TaskGroup() as tg:
-        a = tg.create_task(work("alpha", 0.02))
-        b = tg.create_task(work("be", 0.01))
+        a = tg.create_task(work("alpha", 0.12))
+        b = tg.create_task(work("be", 0.04))
     print(a.result() + b.result())
     try:
         async with asyncio.TaskGroup() as tg:
@@ -35,7 +35,7 @@ async def main():
     results = []
     async with asyncio.TaskGroup() as tg:
         async def add(i):
-            await asyncio.sleep(0.01 * (3 - i))
+            await asyncio.sleep(0.06 * (3 - i))
             results.append(i)
         for i in range(3):
             tg.create_task(add(i))
