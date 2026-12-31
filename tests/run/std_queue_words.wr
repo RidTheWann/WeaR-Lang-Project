@@ -1,0 +1,50 @@
+import queue
+from queue import Empty, Full, LifoQueue, PriorityQueue, Queue, SimpleQueue
+
+q = Queue()
+for i in range(3):
+    q.put(i)
+print(q.qsize(), q.empty(), q.full())
+print(q.get(), q.get(), q.get_nowait(), q.empty())
+try:
+    q.get_nowait()
+except Empty:
+    print("Empty")
+try:
+    q.get(timeout=0.01)
+except queue.Empty as e:
+    print("Empty", str(e) == "")
+for _ in range(3):
+    q.task_done()
+q.join()
+try:
+    q.task_done()
+except ValueError as e:
+    print("ValueError:", e)
+small = Queue(maxsize=1)
+small.put("a")
+print(small.full())
+try:
+    small.put("b", block=False)
+except Full:
+    print("Full")
+print(small.get())
+s = LifoQueue()
+for w in ["x", "y", "z"]:
+    s.put(w)
+print(s.get(), s.get(), s.qsize())
+p = PriorityQueue()
+for t in [(3, "c"), (1, "a"), (2, "b")]:
+    p.put(t)
+while not p.empty():
+    print(p.get())
+e = SimpleQueue()
+e.put(2.5)
+print(e.get(), e.empty())
+many = Queue()
+got = 0
+for i in range(1000):
+    many.put(i)
+    if i % 3 != 0:
+        got += many.get()
+print(got, many.qsize(), many.get())

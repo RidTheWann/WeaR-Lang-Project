@@ -112,8 +112,8 @@ impl<'a> Checker<'a> {
                 let parts = parts.collect();
                 part(TK::TupleLit(parts), ty)
             }
-            TyK::Nom(d, args) => match self.d.ty(d).kind {
-                TypeKind::Class => self.copy_by_class(x, d, &args, &v, span),
+            TyK::Nom(d, _) => match self.d.ty(d).kind {
+                TypeKind::Class => self.copy_by_class(x, &v, span),
                 TypeKind::Struct => {
                     let mut parts = vec![];
                     for (i, (name, t)) in self.fields(ty).into_iter().enumerate() {
@@ -153,30 +153,13 @@ impl<'a> Checker<'a> {
         block(out, r)
     }
 
-    fn copy_by_class(&mut self, x: TExpr, d: DeclId, args: &[Ty], v: &TExpr, span: Span) -> TExpr {
+    fn copy_by_class(&mut self, x: TExpr, v: &TExpr, span: Span) -> TExpr {
         let ty = self.t.zonk(x.ty);
-        // The classes nearest to `ty` come first in the list and are asked last.
-        let (mut below, mut todo) = (vec![], self.d.ty(d).children.clone());
-        while let Some(c) = todo.pop() {
-            todo.extend(self.d.ty(c).children.iter());
-            let own: &[Ty] = if self.d.ty(c).generics.is_empty() { &[] } else { args };
-            if own.len() != self.d.ty(c).generics.len() {
-                continue;
-            }
-            let t = self.t.mk(TyK::Nom(c, own.into()));
-            let mut up = Some(t);
-            while let Some(b) = up.map(|b| self.t.zonk(b)).filter(|b| *b != ty) {
-                up = self.base_type(b);
-            }
-            if up.is_some() {
-                below.push(t);
-            }
-        }
+        // The classes nearest to `ty` are asked last.
+        let below = self.classes_below(ty);
         let mut r = self.method_call_typed(v.clone(), "object", vec![x.clone()], span);
         for t in below {
-            // Of a class whose fields have no types yet there is no object either.
-            let known = self.fields(t).into_iter().all(|f| !self.t.has_vars(f.1));
-            let new = if known {
+            let new = if self.has_objects(t) {
                 let sub = TExpr::new(TK::Downcast(x.clone().boxed()), t, span);
                 let new = self.method_call_typed(v.clone(), "object", vec![sub], span);
                 self.coerce(new, ty, &Why::Value)

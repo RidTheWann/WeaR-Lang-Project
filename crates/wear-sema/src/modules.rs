@@ -17,6 +17,7 @@ const STD: &[(&str, &str)] = &[
     ("prelude", include_str!("../../../std/prelude.wr")),
     ("_host", include_str!("../../../std/_host.wr")),
     ("_pack", include_str!("../../../std/_pack.wr")),
+    ("_process", include_str!("../../../std/_process.wr")),
     ("abc", include_str!("../../../std/abc.wr")),
     ("argparse", include_str!("../../../std/argparse.wr")),
     ("array", include_str!("../../../std/array.wr")),
@@ -28,6 +29,9 @@ const STD: &[(&str, &str)] = &[
     ("collections", include_str!("../../../std/collections.wr")),
     ("collections/abc", include_str!("../../../std/collections/abc.wr")),
     ("colorsys", include_str!("../../../std/colorsys.wr")),
+    ("concurrent", include_str!("../../../std/concurrent.wr")),
+    ("concurrent/futures", include_str!("../../../std/concurrent/futures.wr")),
+    ("concurrent/futures/process", include_str!("../../../std/concurrent/futures/process.wr")),
     ("configparser", include_str!("../../../std/configparser.wr")),
     ("contextlib", include_str!("../../../std/contextlib.wr")),
     ("copy", include_str!("../../../std/copy.wr")),
@@ -59,6 +63,7 @@ const STD: &[(&str, &str)] = &[
     ("keyword", include_str!("../../../std/keyword.wr")),
     ("logging", include_str!("../../../std/logging.wr")),
     ("math", include_str!("../../../std/math.wr")),
+    ("multiprocessing", include_str!("../../../std/multiprocessing.wr")),
     ("operator", include_str!("../../../std/operator.wr")),
     ("os", include_str!("../../../std/os.wr")),
     ("os/path", include_str!("../../../std/os/path.wr")),
@@ -81,6 +86,7 @@ const STD: &[(&str, &str)] = &[
     ("testing", include_str!("../../../std/testing.wr")),
     ("text", include_str!("../../../std/text.wr")),
     ("textwrap", include_str!("../../../std/textwrap.wr")),
+    ("threading", include_str!("../../../std/threading.wr")),
     ("time", include_str!("../../../std/time.wr")),
     ("timeit", include_str!("../../../std/timeit.wr")),
     ("tomllib", include_str!("../../../std/tomllib.wr")),
@@ -293,7 +299,7 @@ impl ModuleLoader<'_> {
             decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
         }
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if argparse || has(&["@", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial"]) {
+        if argparse || has(&["@", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "partial", "multiprocessing", "concurrent"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {
@@ -370,7 +376,7 @@ impl ModuleLoader<'_> {
             }
         }
         if let Some(name) = std_name {
-            if name != "prelude" && (from_std || !name.starts_with('_')) {
+            if from_std || name != "prelude" && !name.starts_with('_') {
                 if let Some(m) = self.std_module(&name) {
                     return Some(m);
                 }

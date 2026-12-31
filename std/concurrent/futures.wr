@@ -1,0 +1,245 @@
+# Work on several cores, as in Python: `ProcessPoolExecutor` gives its tasks to other processes (std/_process.wr).
+# `ThreadPoolExecutor` does each task at `submit` and `map`: a program has one thread.
+
+import _host
+import _process
+from _process import BrokenExecutor
+from prelude import TimeoutError
+
+FIRST_COMPLETED = "FIRST_COMPLETED"
+FIRST_EXCEPTION = "FIRST_EXCEPTION"
+ALL_COMPLETED = "ALL_COMPLETED"
+
+class CancelledError(Error): pass
+class InvalidStateError(Error): pass
+
+# What will come of a task.
+class Future[T]:
+    # One element when it is there.
+    _value: list[T] = []
+    _error: Error? = none
+    _at: int = 0
+    _cancelled: bool = false
+    _done: bool = false
+    _team: _process.Team?
+    _task: int = -1
+    _callbacks: list[fn(Future[T])] = []
+
+    def __init__(self, team: _process.Team? = none):
+        self._team = team
+
+    # `timeout` in seconds
+    def result(self, timeout: float? = none) -> T:
+        self._wait(timeout)
+        e = self._error
+        if e is not none:
+            _process.throw(e, self._at)
+        return self._value[0]
+
+    def exception(self, timeout: float? = none) -> Error?:
+        self._wait(timeout)
+        return self._error
+
+    def _wait(self, timeout: float?):
+        if not self._done and not _process.until(() => self._done, timeout):
+            raise TimeoutError("")
+        if self._cancelled:
+            raise CancelledError("")
+
+    def _look(self):
+        if not self._done and self._team is not none:
+            while _process.step(0.0):
+                pass
+
+    def done(self) -> bool:
+        self._look()
+        return self._done
+    def running(self) -> bool:
+        self._look()
+        team = self._team
+        return not self._done and team is not none and team.is_running(self._task)
+    def cancelled(self) -> bool: return self._cancelled
+
+    # Only a task that no process has begun can be withdrawn.
+    def cancel(self) -> bool:
+        team = self._team
+        if not self._done and team is not none and team.cancel(self._task):
+            self._cancelled = true
+            self._finish()
+        return self._cancelled
+
+    # `fn(future)` is called when the result is there, at once if it is there already.
+    def add_done_callback(self, fn: fn(Future[T])):
+        if self._done:
+            fn(self)
+        else:
+            self._callbacks.append(fn)
+
+    def set_result(self, result: T):
+        self._value = [result]
+        self._finish()
+    def set_exception(self, exception: Error): self._fail(exception, 0)
+
+    def _fail(self, e: Error, at: int):
+        if at < 0:
+            self._cancelled = true
+        else:
+            self._error = e
+            self._at = at
+        self._finish()
+
+    def _finish(self):
+        self._done = true
+        self._team = none
+        calls = self._callbacks
+        self._callbacks = []
+        for f in calls:
+            f(self)
+
+    def __repr__(self) -> str:
+        if self._cancelled:
+            return "<Future state=cancelled>"
+        elif not self._done:
+            return "<Future state=running>" if self.running() else "<Future state=pending>"
+        elif self._error is not none:
+            return "<Future state=finished raised " + __class_name(self._error) + ">"
+        else:
+            return "<Future state=finished>"
+
+def _submit[T](team: _process.Team, f: fn() -> list[T]) -> Future[T]:
+    future: Future[T] = Future(team)
+    future._task = team.add(f, (xs) => { future._value = xs; future._finish() }, (e, at) => { future._fail(e, at) })
+    return future
+
+# The results in the order of the tasks.
+def _results[T](parts: list[Future[list[T]]], timeout: float?):
+    end = __time_mono() + (timeout ?? 0.0)
+    for p in parts:
+        for x in p.result(max(end - __time_mono(), 0.0) if timeout is not none else none):
+            yield x
+
+class ProcessPoolExecutor:
+    _team: _process.Team
+    _closed: bool = false
+
+    # `mp_context` and `max_tasks_per_child` are accepted for Python programs.
+    def __init__(self, max_workers: int? = none, mp_context=none, initializer=none, initargs=(), *, max_tasks_per_child: int? = none):
+        n = max_workers ?? _host.cpus()
+        if n <= 0:
+            raise ValueError("max_workers must be greater than 0")
+        self._team = _process.Team(n, _process.setup(initializer, initargs), true)
+
+    def _open(self):
+        if self._team.broken is not none:
+            raise _process.BrokenProcessPool("A child process terminated abruptly, the process pool is not usable anymore")
+        if self._closed:
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+    # The task begins at once if a worker is free. The arguments are copied.
+    def submit(self, fn, *args):
+        self._open()
+        given = _process.copied(args)
+        future = _submit(self._team, () => [fn(*given) for _ in "1"])
+        self._team.flush(1)
+        return future
+
+    # `fn(x, y, ...)` for the elements of the iterables, `chunksize` of them in one task.
+    def map(self, fn, *iterables, timeout: float? = none, chunksize: int = 1):
+        self._open()
+        if chunksize < 1:
+            raise ValueError("chunksize must be >= 1.")
+        parts = [_submit(self._team, () => [[fn(*x) for x in _process.copied(part)]]) for part in _process.chunks(list(zip(*iterables)), chunksize)]
+        self._team.flush(len(parts))
+        return _results(parts, timeout)
+
+    # `cancel_futures` withdraws what no process has begun.
+    def shutdown(self, wait: bool = true, *, cancel_futures: bool = false):
+        self._closed = true
+        if cancel_futures:
+            self._team.withdraw()
+        if wait:
+            _process.until(() => self._team.is_idle(), none)
+
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace): self.shutdown()
+
+class ThreadPoolExecutor:
+    _closed: bool = false
+    _setup: fn()
+    _ready: bool = false
+
+    def __init__(self, max_workers: int? = none, thread_name_prefix: str = "", initializer=none, initargs=()):
+        if max_workers is not none and max_workers <= 0:
+            raise ValueError("max_workers must be greater than 0")
+        self._setup = _process.setup(initializer, initargs)
+
+    def _open(self):
+        if self._closed:
+            raise RuntimeError("cannot schedule new futures after shutdown")
+        if not self._ready:
+            self._ready = true
+            self._setup()
+
+    def _run[T](self, f: fn() -> list[T]) -> Future[T]:
+        future: Future[T] = Future()
+        try:
+            future._value = f()
+        except BaseException as e:
+            future._fail(e, _process.place())
+            return future
+        future._finish()
+        return future
+
+    def submit(self, fn, *args):
+        self._open()
+        return self._run(() => [fn(*args) for _ in "1"])
+
+    def map(self, fn, *iterables, timeout: float? = none, chunksize: int = 1):
+        self._open()
+        return _results([self._run(() => [[fn(*x) for _ in "1"]]) for x in list(zip(*iterables))], timeout)
+
+    def shutdown(self, wait: bool = true, *, cancel_futures: bool = false): self._closed = true
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace): self.shutdown()
+
+# The futures as they are finished.
+def as_completed(fs, timeout: float? = none):
+    end = __time_mono() + (timeout ?? 0.0)
+    all = _different(fs)
+    ready = all[:0]
+    for f in all:
+        f.add_done_callback((f) => { ready.append(f) })
+    for i in range(len(all)):
+        if not _process.until(() => len(ready) > i, max(end - __time_mono(), 0.0) if timeout is not none else none):
+            raise TimeoutError(f"{len(all) - i} (of {len(all)}) futures unfinished")
+        yield ready[i]
+
+def _different(fs):
+    seen: set[int] = set()
+    out = [f for f in fs][:0]
+    for f in fs:
+        if id(f) not in seen:
+            seen.add(id(f))
+            out.append(f)
+    return out
+
+# `done, not_done = wait(fs)`
+struct DoneAndNotDoneFutures[T]:
+    done: set[Future[T]]
+    not_done: set[Future[T]]
+
+    def __len__(self) -> int: return 2
+    def __tuple__(self) -> (set[Future[T]], set[Future[T]]): return (self.done, self.not_done)
+
+# Waits for all futures, for the first one, or for the first error.
+def wait(fs, timeout: float? = none, return_when: str = ALL_COMPLETED):
+    all = _different(fs)
+    enough = () => _is_enough(all, return_when)
+    _process.until(enough, timeout)
+    return DoneAndNotDoneFutures({f for f in all if f.done()}, {f for f in all if not f.done()})
+
+def _is_enough(fs, when: str) -> bool:
+    n = len([f for f in fs if f._done])
+    if n == len(fs) or when == FIRST_COMPLETED and n > 0:
+        return true
+    return when == FIRST_EXCEPTION and any([f._error is not none for f in fs])

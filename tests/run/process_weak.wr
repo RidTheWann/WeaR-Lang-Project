@@ -1,0 +1,33 @@
+# A weak reference finds its object in the other process if that comes along; what nobody keeps is gone.
+from multiprocessing import Pool
+
+class Node:
+    def __init__(self, name: str):
+        self.name = name
+        self.up: weak Node = none
+        self.kids: list[Node] = []
+
+    def add(self, name: str) -> Node:
+        n = Node(name)
+        n.up = self
+        self.kids.append(n)
+        return n
+
+    def __del__(self):
+        print("released", self.name)
+
+def tree(name: str) -> Node:
+    top = Node(name)
+    top.add(name + "1").add(name + "2")
+    return top
+
+def lowest(name: str) -> Node: return tree(name).kids[0].kids[0]
+
+if __name__ == "__main__":
+    with Pool(1) as pool:
+        t = pool.map(tree, ["a"])[0]
+        low = t.kids[0].kids[0]
+        up = low.up
+        print(low.name, up.name if up is not none else "?", t.kids[0].up is t, t.up is none)
+        n = pool.apply(lowest, ("b",))
+        print(n.name, n.up is none)

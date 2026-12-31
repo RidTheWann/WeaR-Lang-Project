@@ -445,6 +445,19 @@ impl<'a> Lower<'a> {
                 let v = self.combine(e.ty, code, 0, &[v]);
                 return Val { own: Own::Borrowed, fixed: true, ..v };
             }
+            FnId => "wr_fn_id",
+            FnOf => "wr_fn_of",
+            RefShared => {
+                let v = self.expr(&args[0]);
+                let v = self.read(v);
+                let v = self.atomize(v);
+                // Every object starts with its number of references.
+                let mut code = format!("*(const uint32_t *){} != 1", v.op());
+                if matches!(t.get(args[0].ty), Type::Class(c) if t.weak[c.0 as usize]) {
+                    code += &format!(" || ((const wr_wobj *){})->weak", v.op());
+                }
+                return self.combine(e.ty, code, flags, &[v]);
+            }
             WeakNew => "wr_weak_new",
             WeakGet => "wr_weak_get",
             ClassName => {

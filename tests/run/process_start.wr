@@ -1,0 +1,87 @@
+# Process: its status, its name, its subclasses.
+import multiprocessing as mp
+import sys
+import time
+from multiprocessing import Process, SimpleQueue
+
+counter = 0
+
+def greet(name: str, times: int):
+    for i in range(times):
+        print("hello", name, i, flush=True)
+
+def fail():
+    raise ValueError("this is wrong")
+
+def leave(code):
+    sys.exit(code)
+
+def add(xs, out):
+    global counter
+    counter += 5
+    xs.append(counter)
+    out.put(xs)
+
+def outer(out):
+    p = Process(target=inner, args=(out,), name="inner")
+    p.start()
+    p.join()
+    out.put([mp.current_process().name, str(p.exitcode)])
+
+def inner(out):
+    out.put([mp.current_process().name])
+
+class Counting(Process):
+    def __init__(self, n: int, out):
+        super().__init__(name=f"counting-{n}")
+        self.n = n
+        self.out = out
+
+    def run(self):
+        self.out.put([self.name, str(sum(range(self.n)))])
+
+if __name__ == "__main__":
+    p = Process(target=greet, args=("Ana", 2))
+    print(p.name, p.is_alive(), p.exitcode, p.pid)
+    p.start()
+    p.join()
+    print(p.is_alive(), p.exitcode, p.pid is not None)
+    for code in [0, 3, 255]:
+        p = Process(target=leave, args=(code,))
+        p.start()
+        p.join()
+        print(p.exitcode)
+    p = Process(target=fail)
+    p.start()
+    p.join()
+    print(p.name, p.exitcode)
+    numbers = SimpleQueue()
+    xs = [1]
+    ps = [Process(target=add, args=(xs, numbers)) for _ in range(2)]
+    for p in ps:
+        p.start()
+    for p in ps:
+        p.join()
+    print(xs, len(numbers.get() + numbers.get()))
+    out = SimpleQueue()
+    c = Counting(5, out)
+    c.start()
+    print(out.get())
+    c.join()
+    print(c.name, c.exitcode)
+    p = Process(target=outer, args=(out,), name="outer")
+    p.start()
+    print(out.get(), out.get())
+    p.join()
+    print(mp.current_process().name, len(mp.active_children()))
+    try:
+        c.start()
+    except AssertionError as e:
+        print("AssertionError:", e)
+    try:
+        Process(target=fail).join()
+    except AssertionError as e:
+        print("AssertionError:", e)
+    # Nobody waits for this one, but the program does.
+    p = Process(target=greet, args=("late", 1))
+    p.start()

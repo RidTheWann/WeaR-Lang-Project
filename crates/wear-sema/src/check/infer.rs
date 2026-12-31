@@ -1183,6 +1183,10 @@ impl<'a> Checker<'a> {
     fn check_op(&mut self, op: Op, ty: Ty, span: Span) -> bool {
         let ty = self.settle(ty);
         if op == Op::Del {
+            if self.t.has_vars(ty) {
+                self.needs.push((op, ty, span));
+                return true;
+            }
             if let Some(i) = self.op_method(op, ty, span) {
                 self.ops.insert((op, ty), Some(i));
                 self.op_log.push((op, ty));

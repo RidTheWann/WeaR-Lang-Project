@@ -1160,7 +1160,13 @@ impl<'a> Checker<'a> {
         }
         if let (Some(w), Some(te), false) = (want, &def.ret, full.is_empty()) {
             let r = self.lower_ret_in(te, module, &full);
-            self.hint(r, w);
+            let mut known = vec![];
+            types.iter().flatten().for_each(|t| self.t.free_vars(*t, &mut known));
+            match self.t.get(r) {
+                // `def get[T]() -> T`: nothing but the use of the result can say what T is.
+                TyK::Var(v) if !known.contains(&v) && !self.t.has_error(w) => drop(self.t.unify(r, w)),
+                _ => self.hint(r, w),
+            }
         }
         // The functions of heapq change the list they are given; a copy would be of no use.
         let collects = is_std && self.loaded.mods[module.0 as usize].name != "heapq";
@@ -2272,6 +2278,15 @@ impl<'a> Checker<'a> {
                     _ => self.clone_object(x, span),
                 };
             }
+            Bi::Sendable | Bi::Send | Bi::Receive => {
+                let mut args = args.iter().map(|a| self.av(&a.value, None)).collect::<Vec<_>>().into_iter();
+                return match (b, args.next(), args.next()) {
+                    (Bi::Sendable, Some(x), None) => self.check_sendable(x, span),
+                    (Bi::Send, Some(x), Some(w)) => self.send(x, w, span),
+                    (Bi::Receive, Some(r), None) => self.receive(r, want, span),
+                    _ => TExpr::error(span),
+                };
+            }
             _ => {}
         }
         if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
@@ -2343,6 +2358,7 @@ impl<'a> Checker<'a> {
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
             Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Clone | Bi::Parts | Bi::Refill => (&[], String::new()),
+            Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.

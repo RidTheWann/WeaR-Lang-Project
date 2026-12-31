@@ -539,6 +539,14 @@ pub enum Builtin {
     SameFn,
     /// (function) -> s: `Func::called` of the function in the value
     FnName,
+    /// (function) -> i: number of a function that uses no variables of another one, 0 for the others. Every
+    /// process of a running program has the same numbers.
+    FnId,
+    /// (i) -> the function with this number
+    FnOf,
+    /// (ref) -> b: false when there is no second reference to the object, not even a weak one. Only native
+    /// programs count them, the others say true.
+    RefShared,
     /// (C) -> weak C
     WeakNew,
     /// (weak C) -> C?; none once the object is gone
