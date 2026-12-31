@@ -3,7 +3,19 @@
 //! `counter.count = 0` below `def counter()`: a function keeps a value.
 //!
 //! It becomes a variable next to the function. Python shows it through every name of the function,
-//! here only the name in its `def` counts.
+//! here only the name in its `def` counts, and that of a function with a decorator:
+//!
+//! ```text
+//! def counted(f):                          the copy of `counted` for `add`:
+//!     def wrapper(*args):                      global __add_calls
+//!         wrapper.calls += 1                   __add_calls = 0
+//!         return f(*args)            =>        def wrapper(a, b):
+//!     wrapper.calls = 0                            global __add_calls
+//!     return wrapper                               __add_calls += 1 ...
+//! @counted
+//! def add(a, b): ...
+//! print(add.calls)                         print(__add_calls)
+//! ```
 
 use crate::decorate::{ident, rewrite};
 use crate::scan::{self, Name};
@@ -11,7 +23,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
-type Attrs = HashMap<(Name, Name), Name>;
+/// The variable for each function and attribute.
+pub type Attrs = HashMap<(Name, Name), Name>;
 
 pub fn module(body: &mut Block) {
     block(body, true);
@@ -103,6 +116,74 @@ fn first(b: &mut Block, attrs: &Attrs) {
     let (starts, rest): (Vec<_>, Vec<_>) = std::mem::take(b).into_iter().partition(is_start);
     b.extend(starts);
     b.extend(rest);
+}
+
+/// `deco` is a copy of a decorator for the function `f` of the module. What its wrapper keeps goes into variables of the
+/// module, which `attrs` learns.
+pub fn of_decorated(deco: &mut FuncDef, f: &Name, attrs: &mut Attrs) -> Vec<Name> {
+    let mut found: Vec<(Name, Name)> = vec![];
+    kept(&deco.body, &mut |old, attr| {
+        if found.iter().all(|f| f.0 != old) {
+            let at = (f.clone(), attr.into());
+            let own: Name = format!("__{f}_{attr}").into();
+            // Of two decorators the upper one counts, which comes last.
+            let own = if attrs.contains_key(&at) { format!("{own}.{}", deco.name.name).into() } else { own };
+            attrs.insert(at, own.clone());
+            found.push((old, own));
+        }
+    });
+    if found.is_empty() {
+        return vec![];
+    }
+    let renamed = |n: &Name| found.iter().find(|f| f.0 == *n).map(|f| f.1.clone());
+    rewrite(&mut deco.body, &mut |e| {
+        if let ExprKind::Name(n) = &mut e.kind {
+            if let Some(new) = renamed(n) {
+                *n = new;
+            }
+        }
+    });
+    let all: Attrs = found.iter().map(|f| ((f.0.clone(), f.0.clone()), f.1.clone())).collect();
+    fn every(f: &mut FuncDef, all: &Attrs) {
+        f.body.iter_mut().for_each(|s| every_in(s, all));
+        globals(f, all);
+    }
+    fn every_in(s: &mut Stmt, all: &Attrs) {
+        match &mut s.kind {
+            StmtKind::Func(f) => every(Rc::make_mut(f), all),
+            _ => crate::decorate::blocks_mut(s, &mut |b| b.iter_mut().for_each(|s| every_in(s, all))),
+        }
+    }
+    every(deco, &all);
+    found.into_iter().map(|f| f.1).collect()
+}
+
+/// Calls `f` for every variable `__wrapper_calls` that stands for `wrapper.calls`, with `calls`.
+fn kept(b: &Block, f: &mut dyn FnMut(Name, &str)) {
+    for s in b {
+        if let StmtKind::Func(w) = &s.kind {
+            let front = format!("__{}_", w.name.name);
+            changed(b, &mut |t| {
+                if let ExprKind::Name(n) = &t.kind {
+                    if let Some(attr) = n.strip_prefix(&*front) {
+                        f(n.clone(), attr);
+                    }
+                }
+            });
+            kept(&w.body, f);
+        }
+        scan::child_blocks(s).into_iter().for_each(|b| kept(b, f));
+    }
+}
+
+/// `add.calls` in the module is the variable of `attrs`.
+pub fn everywhere(b: &mut Block, attrs: &Attrs) {
+    if !attrs.is_empty() {
+        let mut read = |e: &mut Expr| plain(e, attrs);
+        rewrite(b, &mut read);
+        methods(b, &mut |m| rewrite(&mut m.body, &mut read));
+        functions(b, &mut |f| globals(f, attrs));
+    }
 }
 
 fn inside(s: &mut Stmt) {

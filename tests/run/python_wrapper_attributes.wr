@@ -1,0 +1,72 @@
+# what a wrapper keeps is read through the name of the decorated function
+import functools
+from wrapper_attributes_tools import counted, limited
+
+@counted
+def add(a, b): return a + b
+@counted
+def hello(name): print("hello", name)
+add(1, 2); add(3, 4); hello("x")
+print(add.calls, hello.calls, add.__name__)
+
+def memo(fn):
+    cache = {}
+    @functools.wraps(fn)
+    def wrapper(n):
+        if n in cache:
+            wrapper.hits += 1
+            return cache[n]
+        wrapper.misses += 1
+        cache[n] = r = fn(n)
+        return r
+    wrapper.cache = cache
+    wrapper.hits = wrapper.misses = 0
+    return wrapper
+@memo
+def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
+@memo
+def shout(s): return s.upper()
+print(fib(30), fib.hits, fib.misses, len(fib.cache), fib.cache[10])
+print(shout("a"), shout("a"), shout.hits, shout.cache)
+
+def retry(times=3):
+    def deco(fn):
+        def wrapper(*args, **kwargs):
+            for i in range(times):
+                try:
+                    return fn(*args, **kwargs)
+                except ValueError as e:
+                    wrapper.failures.append(str(e))
+            raise RuntimeError(f"{fn.__name__} failed {times} times")
+        wrapper.failures = []
+        wrapper.times = times
+        return wrapper
+    return deco
+state = {"n": 0}
+@retry(times=2)
+def shaky(k):
+    state["n"] += 1
+    if state["n"] < k: raise ValueError(f"try {state['n']}")
+    return state["n"]
+print(shaky(2), shaky.failures, shaky.times)
+state["n"] = 0
+try: shaky(5)
+except RuntimeError as e: print(e, shaky.failures)
+
+def reset():
+    add.calls = 0
+    fib.cache.clear()
+reset()
+print(add.calls, add(1, 1), add.calls, fib(3), fib.cache)
+
+@limited(2)
+def ping(): return "pong"
+print(ping(), ping(), ping(), ping.left, ping.limit)
+class Stats:
+    def show(self): return f"{add.calls} {ping.left}"
+print(Stats().show())
+def report(*fns): print([f(1, 1) for f in fns])
+report(add, add)
+print(add.calls)
+results = [f() for f in [reset, reset]]
+print(results, add.calls)

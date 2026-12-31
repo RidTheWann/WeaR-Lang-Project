@@ -209,11 +209,12 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks, attrs: Default::default() };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
     body.append(&mut p.extra);
+    crate::func_attrs::everywhere(&mut body, &p.attrs);
     ast.body = body;
 }
 
@@ -273,6 +274,8 @@ struct Pass<'a> {
     count: u32,
     /// The module works with other processes.
     tasks: bool,
+    /// What the wrappers of decorated functions keep, see `func_attrs.rs`.
+    attrs: crate::func_attrs::Attrs,
 }
 
 /// The function a decorator names.
@@ -1651,7 +1654,8 @@ impl Pass<'_> {
                 _ => None,
             };
             let sig = Signature { params: types.clone(), ret: call_type(&f), name: shown.clone() };
-            let Some(a) = self.apply(&d, target, value, sig, result, out) else { return };
+            let of = matches!(place, Place::Module).then_some(&n);
+            let Some(a) = self.apply(&d, target, value, sig, result, of, out) else { return };
             (value, result, object) = (a.value, a.result, a.object);
             if let Some(ps) = a.params {
                 if let Some(p) = ps.iter().find(|p| p.ty.is_none()) {
@@ -1752,8 +1756,10 @@ impl Pass<'_> {
         true
     }
 
-    /// `real`: signature of the decorated function; `result`: calling `value` gives something.
-    fn apply(&mut self, d: &Decorator, target: Target, value: Expr, real: Signature, result: bool, out: &mut Block) -> Option<Applied> {
+    /// `real`: signature of the decorated function; `result`: calling `value` gives something; `of`: its name, if it is a
+    /// function of the module.
+    #[allow(clippy::too_many_arguments)]
+    fn apply(&mut self, d: &Decorator, target: Target, value: Expr, real: Signature, result: bool, of: Option<&Name>, out: &mut Block) -> Option<Applied> {
         let at = d.span;
         let args = match &d.expr.kind {
             ExprKind::Call { args, .. } => Some(args.clone()),
@@ -1774,6 +1780,7 @@ impl Pass<'_> {
         self.inside.push(def.name.span);
         self.block(&mut copy.body, false);
         self.inside.pop();
+        let kept = of.map_or(vec![], |f| crate::func_attrs::of_decorated(&mut copy, f, &mut self.attrs));
         let mut letters: Vec<Ident> = (0..real.params.len()).map(|i| ident(format!("T.{i}"), at)).collect();
         letters.extend(result.then(|| ident("T.result", at)));
         let n = real.params.len();
@@ -1844,7 +1851,7 @@ impl Pass<'_> {
                 self.mods[m.0 as usize].ast.body.push(copy);
                 // The import of the copy; nothing else in this file has the place of the decorator.
                 let at = Span { hi: at.lo, ..at };
-                let import = Import::From { path: vec![ident("decorator", at)], names: vec![(ident(copy_name, at), None)] };
+                let import = Import::From { path: vec![ident("decorator", at)], names: std::iter::once(copy_name).chain(kept).map(|n| (ident(n, at), None)).collect() };
                 self.imports.insert(at, m);
                 self.extra.push(stmt(StmtKind::Import(import), at));
             }

@@ -20,7 +20,8 @@ const MAX_DIFF_LINES: usize = 24;
 
 const TARGETS: [&str; 4] = ["native", "native-debug", "js", "wasm"];
 const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
-const SANITIZE: &str = "-fsanitize=address,undefined -fno-omit-frame-pointer -DWR_LIBC_MALLOC";
+/// `-O0 -g1`: with sanitizers the C compiler needs four times as long to optimize a program as it does otherwise.
+const SANITIZE: &str = "-O0 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer -DWR_LIBC_MALLOC";
 /// Column of the programs that must be rejected; they do not depend on a target.
 const FAIL_COLUMN: &str = "fail";
 

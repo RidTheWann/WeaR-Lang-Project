@@ -1,0 +1,17 @@
+def counted(fn):
+    def wrapper(*args):
+        wrapper.calls += 1
+        return fn(*args)
+    wrapper.calls = 0
+    wrapper.__name__ = fn.__name__
+    return wrapper
+def limited(n):
+    def deco(fn):
+        def wrapper(*args):
+            if wrapper.left == 0: return "no"
+            wrapper.left -= 1
+            return fn(*args)
+        wrapper.left = n
+        wrapper.limit = n
+        return wrapper
+    return deco
