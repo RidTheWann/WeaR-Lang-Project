@@ -1,5 +1,5 @@
-//! `d[k]` with a missing key, `xs[i]` with a wrong index, a division by zero and a failed `assert`
-//! stop the program. Where a `try` can catch the error of Python, they raise it instead.
+//! `d[k]` with a missing key, `xs[i]` with a wrong index, a division by zero, a failed `assert` and
+//! `a, b = xs` with another number of elements stop the program. Where a `try` can catch the error of Python, they raise it instead.
 //!
 //! That is the case in the body of such a `try` and in everything that is called from there.
 //! Closures, overridden methods, operators and generators can be reached from anywhere, so they
@@ -17,13 +17,14 @@ use std::collections::HashMap;
 
 pub type Kinds = u8;
 
-const KINDS: [(Stop, &str); 4] = [
+const KINDS: [(Stop, &str); 5] = [
     (Stop::Key, "KeyError"),
     (Stop::Index, "IndexError"),
     (Stop::Zero, "ZeroDivisionError"),
     (Stop::Assert, "AssertionError"),
+    (Stop::Value, "ValueError"),
 ];
-const ALL: Kinds = 0b1111;
+const ALL: Kinds = 0b11111;
 
 impl Stop {
     pub fn bit(self) -> Kinds {

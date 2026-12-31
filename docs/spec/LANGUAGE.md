@@ -483,10 +483,10 @@ The names below need no import; importing them as in Python is fine.
   (0 and `""` where Python has `None`; `errno` has the numbers of Linux everywhere, see the module `errno`). A NUL in a path is a `ValueError`. Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
   PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
-* A wrong index, a missing key, an integer division by zero and a failed `assert` raise `IndexError`, `KeyError`, `ZeroDivisionError` and `AssertionError` in code that runs inside a `try`
-  (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
+* A wrong index, a missing key, an integer division by zero, a failed `assert` and `a, b = xs` with a list of another length raise `IndexError`, `KeyError`, `ZeroDivisionError`,
+  `AssertionError` and `ValueError` in code that runs inside a `try` (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
   same mistake is a panic.
-* **Panics** are programming errors that nobody catches: these four, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
+* **Panics** are programming errors that nobody catches: these five, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
   They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
 
 ## 8. Modules
@@ -583,7 +583,7 @@ is an error.
 
 These modules work on every target; on JavaScript and WebAssembly through Node. A browser has no files: there every function that needs them raises
 `OSError: [Errno 95] Not supported here, this needs a native program or Node`, while `exists`, `is_file` and the like say false. Everything that only works with the text of a path works
-in a browser too. Every function takes a `str` or a `Path`, results have `/` between the names, also on Windows, and `listdir`, `glob`, `iterdir` and `walk` give sorted names.
+in a browser too. Every function takes a `str` or a `Path`, results have `/` between the names, also on Windows (`os.sep` is `"/"` there too, a folder opened as a file is an `IsADirectoryError`, `os.environ` ignores case), and `listdir`, `glob`, `iterdir` and `walk` give sorted names.
 
 * **`pathlib`**: `PurePath` and `Path` with `/`, `name stem suffix suffixes parent parents parts anchor`, `joinpath with_name with_stem with_suffix relative_to is_relative_to match full_match as_uri`;
   `Path` also has `exists is_file is_dir is_symlink stat samefile absolute resolve expanduser cwd home`, `open read_text write_text read_bytes write_bytes`,

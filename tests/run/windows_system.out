@@ -1,0 +1,14 @@
+nt '/' '\r\n' win32
+satu satu true true
+none
+3 'hai'
+0 'dua kata'
+not found 2
+true
+['a b'] true true
+true true : true x.txt
+C: budi data .csv file:///C:/Users/budi/data.csv
+[Errno 21] Is a directory: 'w'
+[Errno 20] Not a directory: 'w/a b/x.txt/y'
+false
+WARNING windows_system.wr windows_system

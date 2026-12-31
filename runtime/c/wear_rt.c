@@ -2660,6 +2660,29 @@ static bool wr_file_failed(void) {
     return false;
 }
 
+/* The same for opening and removing, where Windows is less exact than other systems: it denies access to a folder,
+ * and finds nothing at `a.txt/b`. */
+static bool wr_open_failed(const wr_str *path) {
+    wr_file_failed();
+    wchar_t *w = wr_file_errno == 13 || wr_file_errno == 2 ? wr_wide(path) : NULL;
+    if (!w) return false;
+    if (wr_file_errno == 13) {
+        DWORD a = GetFileAttributesW(w);
+        if (a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_DIRECTORY) wr_file_errno = 21;
+    } else {
+        for (size_t i = wcslen(w); i-- > 1;) {
+            if (w[i] != L'/' && w[i] != L'\\') continue;
+            w[i] = 0;
+            DWORD a = GetFileAttributesW(w);
+            if (a == INVALID_FILE_ATTRIBUTES) continue;
+            if (!(a & FILE_ATTRIBUTE_DIRECTORY)) wr_file_errno = 20;
+            break;
+        }
+    }
+    free(w);
+    return false;
+}
+
 static bool wr_sys_write(int fd, const char *bytes, wr_len len) {
     HANDLE h = wr_handle(fd);
     if (!h || h == INVALID_HANDLE_VALUE) return true; /* a GUI program has no output */
@@ -2782,7 +2805,7 @@ static wr_str *wr_load_file(const wr_str *path) {
     HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     free(w);
-    if (h == INVALID_HANDLE_VALUE) return wr_file_failed(), NULL;
+    if (h == INVALID_HANDLE_VALUE) return wr_open_failed(path), NULL;
     LARGE_INTEGER size;
     if (!GetFileSizeEx(h, &size)) size.QuadPart = 0;
     wr_str *s = wr_str_reserve(0, 0, size.QuadPart + 1);
@@ -2811,7 +2834,7 @@ static bool wr_store_file(const wr_str *path, const char *p, wr_len len, int64_t
     HANDLE h = CreateFileW(w, how == 1 ? FILE_APPEND_DATA : GENERIC_WRITE, FILE_SHARE_READ, NULL,
                            how == 1 ? OPEN_ALWAYS : how == 2 ? CREATE_NEW : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     free(w);
-    if (h == INVALID_HANDLE_VALUE) return wr_file_failed();
+    if (h == INVALID_HANDLE_VALUE) return wr_open_failed(path);
     int64_t left = len;
     bool ok = true;
     while (left && ok) {
@@ -2832,7 +2855,7 @@ static bool wr_file_exists(const wr_str *path) {
 }
 static bool wr_remove_file(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    bool ok = (w && DeleteFileW(w)) || wr_file_failed();
+    bool ok = (w && DeleteFileW(w)) || wr_open_failed(path);
     free(w);
     return ok;
 }

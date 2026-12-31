@@ -150,7 +150,8 @@ inline bool wr_os_rename(const wr_str *from, const wr_str *to, bool replace) {
 }
 inline bool wr_os_copy(const wr_str *from, const wr_str *to) {
     wchar_t *a = wr_wide(from), *b = wr_wide(to);
-    bool ok = (a && b && CopyFileW(a, b, FALSE)) || wr_file_failed();
+    bool ok = (a && b && CopyFileW(a, b, FALSE)) || wr_open_failed(from);
+    if (!ok && b && wr_file_errno == 13 && wr_is_dir(b)) wr_file_errno = 21;
     free(a);
     free(b);
     return ok;

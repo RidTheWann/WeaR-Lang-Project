@@ -209,6 +209,12 @@ impl Prog {
     }
 }
 
+/// For `import`: Node takes no plain paths of Windows.
+pub fn url(path: &std::path::Path) -> String {
+    let path = path.to_str().unwrap();
+    if cfg!(windows) { format!("file:///{}", path.replace('\\', "/")) } else { path.to_string() }
+}
+
 pub fn node(code: &str) -> Ran {
     node_with(code, "")
 }
@@ -1051,7 +1057,7 @@ console.log(m.add(2, 3.7), m.push(xs, {{ a: [1] }}), xs, m.flip({{ x: 1, class: 
 try {{ m.delete_(); }} catch (e) {{ console.log(e instanceof Error, e.name, e.message, e.stack.split("\n")[0]); }}
 try {{ m.add(2 ** 53 - 1, 1); }} catch (e) {{ console.log(e.name, e.message.split(":")[0]); }}
 "#,
-        path.to_str().unwrap()
+        url(&path)
     ));
     let _ = std::fs::remove_file(&path);
     assert_eq!(ran.err, "");
@@ -1447,7 +1453,8 @@ fn output_in_browsers() {
     let path = std::env::temp_dir().join(format!("wear-js-browser-{}.mjs", std::process::id()));
     std::fs::write(&path, code).unwrap();
     let ran = node(&format!(
-        "const real = process.stdout; globalThis.process = undefined; globalThis.__wear_exit = (c) => console.log('exit', c);\nawait import({path:?});"
+        "const real = process.stdout; globalThis.process = undefined; globalThis.__wear_exit = (c) => console.log('exit', c);\nawait import({:?});",
+        url(&path)
     ));
     let _ = std::fs::remove_file(&path);
     assert_eq!(ran.out, "ab\nc\nexit 101\n");

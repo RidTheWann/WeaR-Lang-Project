@@ -56,6 +56,8 @@ pub enum Stop {
     Zero,
     /// The text is the one behind the condition, or empty.
     Assert,
+    /// A list with the wrong number of elements for `a, b = xs`.
+    Value,
 }
 
 #[derive(Clone, Debug)]

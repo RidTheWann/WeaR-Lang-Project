@@ -772,7 +772,7 @@ impl<'a> Checker<'a> {
                 }
                 let (s, r) = self.temp("xs", value);
                 out.push(s);
-                out.extend(self.length_check(&r, least, star.is_none().then_some(least), span));
+                out.extend(self.unpack_check(&r, least, star.is_some(), span));
                 // All elements first: storing one of them can run code that changes the list.
                 let mut parts = vec![];
                 for i in 0..ts.len() {

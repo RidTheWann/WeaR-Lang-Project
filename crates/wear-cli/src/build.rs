@@ -97,6 +97,11 @@ pub fn cc_flags(cc: &Cc, mode: Mode, opts: &Opts, modules: &[String]) -> (Vec<St
         Mode::Release if opts.minimal => add(&["-Os", "-ffunction-sections", "-fdata-sections"]),
         Mode::Release => add(&["-O3"]),
     }
+    if cc.is_gcc {
+        // gcc 15.2 draws wrong conclusions from it: `int64_t n = w > 2 ? w : 2;`, given to a function that
+        // tests `n >= 9`, is false for 10 (tests/run/int_bits_across_calls.wr).
+        add(&["-fno-ipa-bit-cp"]);
+    }
     if cc.is_gcc && mode == Mode::Release {
         // Only affects which floating point exception flags are raised; WeaR cannot read them.
         add(&["-fno-trapping-math"]);

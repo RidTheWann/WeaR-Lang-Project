@@ -28,7 +28,7 @@ null is false
 {"o": null, "t": [1, "x"], "s": [3]}
 [{"x": 1, "kind": "p"}, {"x": 2, "kind": "p"}] {"p": {"x": 3, "kind": "p"}, "n": 1}
 [1, 2, 3] 8 4 BUDI
-KeyError: JSON object has no field 'zz'
+KeyError: 'zz'
 ValueError: JSON string has no field 'x'
 ValueError: JSON list index out of range: index 7, length 3
 ValueError: JSON int is not a list

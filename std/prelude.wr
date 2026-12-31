@@ -960,6 +960,7 @@ def __raise_key(text: str): raise KeyError(text)
 def __raise_index(text: str): raise IndexError(text)
 def __raise_zero(text: str): raise ZeroDivisionError(text)
 def __raise_assert(text: str): raise AssertionError(text)
+def __raise_value(text: str): raise ValueError(text)
 
 def next(it):
     if it is iter:

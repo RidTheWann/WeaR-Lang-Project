@@ -256,7 +256,7 @@ class LogRecord:
         self.relativeCreated = (self.created - _start) * 1000.0
         self.pathname = pathname
         self.lineno = lineno
-        self.filename = pathname.split("/")[-1]
+        self.filename = pathname.replace("\\", "/").split("/")[-1]
         dot = self.filename.rfind(".")
         self.module = self.filename[:dot] if dot > 0 else self.filename
         self.process = time._process_id()

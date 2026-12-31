@@ -1,0 +1,26 @@
+def parse(s: str) -> str:
+    try:
+        k, v = s.split("=")
+        return f"{k}:{v}"
+    except ValueError as e:
+        return f"bad {e}"
+print(parse("a=b"), parse("a=b=c"), parse("a"))
+xs = [1, 2, 3]
+try:
+    a, b = xs
+    print(a, b)
+except ValueError as e:
+    print(e)
+try:
+    a, *c = xs[3:]
+except ValueError as e:
+    print(e)
+try:
+    for x, y in [[1, 2], [3]]:
+        print(x, y)
+except ValueError as e:
+    print(e)
+try:
+    print({p: q for p, q in [s.split(":") for s in ["a:b", "c"]]})
+except ValueError as e:
+    print(e)

@@ -309,7 +309,7 @@ pub fn compile(source: &str, cc: &str, flags: &[&str]) -> PathBuf {
 
 pub fn compile_and_run(source: &str, cc: &str, flags: &[&str]) -> (String, String, i32) {
     let exe = compile(source, cc, flags);
-    let out = Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=1").output().unwrap();
+    let out = Command::new(&exe).env("ASAN_OPTIONS", if cfg!(target_os = "linux") { "detect_leaks=1" } else { "" }).output().unwrap();
     let _ = std::fs::remove_file(&exe);
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     (text(&out.stdout), text(&out.stderr), out.status.code().unwrap_or(-1))

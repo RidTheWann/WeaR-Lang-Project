@@ -19,6 +19,7 @@ const RUN_LIMIT: u64 = 20;
 const MAX_DIFF_LINES: usize = 24;
 
 const TARGETS: [&str; 4] = ["native", "native-debug", "js", "wasm"];
+const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const SANITIZE: &str = "-fsanitize=address,undefined -fno-omit-frame-pointer -DWR_LIBC_MALLOC";
 /// Column of the programs that must be rejected; they do not depend on a target.
 const FAIL_COLUMN: &str = "fail";
@@ -144,14 +145,14 @@ fn probe(target: &str) -> Result<(), String> {
             toolchain::js_engine().ok_or_else(no_js)?;
             let cc = toolchain::wasm_cc(None).ok_or_else(|| tr!("no clang for wasm", "tidak ada clang untuk wasm"))?;
             let mut cmd = cc.command();
-            cmd.args(["-nostdlib", "-Wl,--no-entry", "-x", "c", "-", "-o", "/dev/null"]);
+            cmd.args(["-nostdlib", "-Wl,--no-entry", "-x", "c", "-", "-o", NOWHERE]);
             try_compile(cmd, "int wr;")
         }
         _ => {
             // Sanitizers need their runtime library, which is often packaged separately.
             let cc = toolchain::native_cc(None).ok_or_else(no_cc)?;
             let mut cmd = cc.command();
-            cmd.args(split_words(SANITIZE)).args(["-x", "c", "-", "-o", "/dev/null"]);
+            cmd.args(split_words(SANITIZE)).args(["-x", "c", "-", "-o", NOWHERE]);
             try_compile(cmd, "int main(void) { return 0; }")
         }
     }
@@ -198,7 +199,7 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
     }
     let side = |ext: &str| std::fs::read(case.path.with_extension(ext)).ok();
     let side_text = |ext: &str| side(ext).map(|b| normalise(&b));
-    if let Some(reason) = side_text("skip").and_then(|text| skip_reason(&text, job.target)) {
+    if let Some(reason) = side_text("skip").and_then(|text| skip_reason(&text, job.target, std::env::consts::OS)) {
         return Ok(Outcome::Skip(reason));
     }
     let (target, flags): (&str, &[&str]) = match job.target {
@@ -237,7 +238,8 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
     let got = proc::capture(cmd, &side("in").unwrap_or_default(), limit).map_err(|e| e.to_string());
     let _ = std::fs::remove_dir_all(&dir);
     let got = got?;
-    let expected = side_text("out").unwrap_or_default();
+    // `name.windows.out`: what differs on this system.
+    let expected = side_text(&format!("{}.out", std::env::consts::OS)).or_else(|| side_text("out")).unwrap_or_default();
     judge(&got, expected_code, &expected, side_text("err").as_deref(), limit)?;
     Ok(Outcome::Pass(got.elapsed))
 }
@@ -317,21 +319,24 @@ fn expected_errors(source: &str) -> Vec<(usize, String)> {
     source.lines().enumerate().filter_map(|(i, line)| Some((i + 1, marker(line)?))).collect()
 }
 
-/// `.skip` lines name targets, then give the reason: `js wasm: needs a real file system`.
-fn skip_reason(text: &str, target: &str) -> Option<String> {
+/// `.skip` lines name targets, then give the reason: `js wasm: needs a real file system`. The name of a system
+/// limits the line to it: `windows: needs sh`, `windows js: ...`.
+fn skip_reason(text: &str, target: &str, system: &str) -> Option<String> {
     text.lines().find_map(|line| {
         let mut rest = line.trim();
-        let mut names = vec![];
+        let (mut names, mut systems) = (vec![], vec![]);
         loop {
             let end = rest.find([' ', ',', ':', '\t']).unwrap_or(rest.len());
-            let word = &rest[..end];
-            if word != "all" && !TARGETS.contains(&word) {
-                break;
+            match &rest[..end] {
+                word if word == "all" || TARGETS.contains(&word) => names.push(word),
+                word @ ("windows" | "macos" | "linux") => systems.push(word),
+                _ => break,
             }
-            names.push(word);
             rest = rest[end..].trim_start_matches([' ', ',', ':', '\t']);
         }
-        names.iter().any(|n| *n == target || *n == "all").then(|| rest.trim_start_matches(['-', ' ']).to_string())
+        let here = systems.contains(&system) || (systems.is_empty() && !names.is_empty());
+        let meant = names.is_empty() || names.iter().any(|n| *n == target || *n == "all");
+        (here && meant).then(|| rest.trim_start_matches(['-', ' ']).to_string())
     })
 }
 
@@ -441,11 +446,14 @@ mod tests {
     #[test]
     fn skip_files() {
         let text = "js, wasm: no 64-bit integers\nnative-debug overflow panics there\n";
-        assert_eq!(skip_reason(text, "js").as_deref(), Some("no 64-bit integers"));
-        assert_eq!(skip_reason(text, "wasm").as_deref(), Some("no 64-bit integers"));
-        assert_eq!(skip_reason(text, "native-debug").as_deref(), Some("overflow panics there"));
-        assert_eq!(skip_reason(text, "native"), None);
-        assert_eq!(skip_reason("all\n", "native").as_deref(), Some(""));
+        assert_eq!(skip_reason(text, "js", "linux").as_deref(), Some("no 64-bit integers"));
+        assert_eq!(skip_reason(text, "wasm", "linux").as_deref(), Some("no 64-bit integers"));
+        assert_eq!(skip_reason(text, "native-debug", "linux").as_deref(), Some("overflow panics there"));
+        assert_eq!(skip_reason(text, "native", "linux"), None);
+        assert_eq!(skip_reason("all\n", "native", "linux").as_deref(), Some(""));
+        assert_eq!(skip_reason("windows: needs sh", "js", "windows").as_deref(), Some("needs sh"));
+        assert_eq!(skip_reason("windows: needs sh", "js", "linux"), None);
+        assert_eq!(skip_reason("windows js: why", "native", "windows"), None);
     }
 
     #[test]

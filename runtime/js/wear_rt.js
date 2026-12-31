@@ -944,8 +944,17 @@ function $fill(input) {
 
 // Notes why a file operation failed, with the numbers of Linux. Browsers have no files.
 function $fileFailed(e, result) {
-  $failure = e.code === undefined && !$fileSystem ? 95 : $errnos[e.code] ?? 22;
+  $failure = e.code === undefined && !$fileSystem ? 95 : $belowFile(e) ? 20 : $errnos[e.code] ?? 22;
   return result;
+}
+// Windows finds nothing at `a.txt/b`; other systems say that `a.txt` is not a folder.
+function $belowFile(e) {
+  if (e.code !== "ENOENT" || !e.path || globalThis.process?.platform !== "win32") return false;
+  for (let at = e.path; (at = at.replace(/[\\/][^\\/]*$/, "")) !== "";) {
+    const found = $fileSystem.statSync(at, { throwIfNoEntry: false });
+    if (found || !/[\\/]/.test(at)) return found?.isFile() ?? false;
+  }
+  return false;
 }
 let $failure = 0;
 

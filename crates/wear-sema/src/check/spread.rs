@@ -723,6 +723,32 @@ impl<'a> Checker<'a> {
         finish(ss, plain, named)
     }
 
+    /// `a, b = list` and `a, *b = list`: stops with a ValueError when `n` elements are not there, or more without `*b`.
+    pub(super) fn unpack_check(&mut self, list: &TExpr, n: usize, star: bool, span: Span) -> TBlock {
+        if star && n == 0 {
+            return vec![];
+        }
+        let len = builtin(Builtin::ListLen, vec![list.clone()], INT, span);
+        let stop = |text: TExpr| vec![st(TS::Expr(TExpr::new(TK::Stop(Stop::Value, text.boxed()), NEVER, span)), span)];
+        let least = if star { "at least " } else { "" };
+        let few = vec![
+            str_lit(&format!("not enough values to unpack (expected {least}{n}, got "), span),
+            TExpr::new(TK::ToStr(len.clone().boxed()), STR, span),
+            str_lit(")", span),
+        ];
+        let few = TS::If(
+            binary(BinOp::Lt, len.clone(), int_lit(n as i128, span)),
+            stop(TExpr::new(TK::Concat(few), STR, span)),
+            vec![],
+        );
+        if star {
+            return vec![st(few, span)];
+        }
+        let mut wrong = vec![st(few, span)];
+        wrong.extend(stop(str_lit(&format!("too many values to unpack (expected {n})"), span)));
+        vec![st(TS::If(binary(BinOp::Ne, len, int_lit(n as i128, span)), wrong, vec![]), span)]
+    }
+
     /// Panics unless `list` has from `min` to `max` elements (`None`: any number above).
     pub(super) fn length_check(&mut self, list: &TExpr, min: usize, max: Option<usize>, span: Span) -> TBlock {
         let len = builtin(Builtin::ListLen, vec![list.clone()], INT, span);

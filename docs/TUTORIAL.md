@@ -234,7 +234,7 @@ def join(*parts, sep="-"): return sep.join(parts)
 tasks = [Task("write"), Task("test", True)]
 print([t.title for t in tasks if not t.done])
 print(list(countdown(3)), sum(x * x for x in islice(naturals(), 5)))
-print(fib(80), join("a", "b", "c"), join(*["x", "y"], sep="+"))
+print(fib(70), join("a", "b", "c"), join(*["x", "y"], sep="+"))
 first, *rest = sorted({"b": 2, "a": 1}.items())
 print(first, rest, "%s=%05.1f" % ("pi", 3.14159))
 if (n := len(rest)) == 1: print("one more:", n)
@@ -243,7 +243,7 @@ with tag("b") as big: print(big, Status("done"), [s.value for s in Status])
 ```output
 ['write']
 [3, 2, 1] 30
-23416728348467685 a-b-c x+y
+190392490709135 a-b-c x+y
 ('a', 1) [('b', 2)] pi=003.1
 one more: 1
 <b>
@@ -257,13 +257,53 @@ What is different:
 |---|---|
 | Anything can be `None` | Only `T?` can be none, and it must be checked. `node.left!` says "I know it is there" and stops the program if it is not. |
 | A list holds anything | All elements have one type. Use a class hierarchy, an `enum` or `json.Json` for mixed data. |
-| `xs[99]` and `d["x"]` raise an exception | They stop the program with file and line. Use `in`, `d.get(k)` or a test of the length. |
+| `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
 | `eval`, `async`, several base classes, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
 | Packages from PyPI | Not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
-## 9. Everywhere
+## 9. Files and JSON
+
+A dictionary literal with values of several types is JSON data, and what `json.load` gives works like the dictionaries, lists and
+numbers in it. `**options` collects the named arguments that a function does not know, and `**settings` hands them on.
+
+```wear
+import json
+
+config = {"name": "demo", "size": [640, 480], "title": None, "fast": True}
+with open("config.json", "w") as f:
+    json.dump(config, f, indent=2)
+
+with open("config.json") as f:
+    data = json.load(f)
+width, height = data["size"]
+print(data["name"], width * height, data["title"] is None, data.get("color", "red"))
+for key, value in data.items():
+    print(f"{key:>5}: {value}")
+
+def connect(host, port=80, **options):
+    print(host, port, options)
+
+settings = {"timeout": 3, "retries": 2}
+connect("example.org", **settings)
+
+try:
+    print(data["nothing"])
+except KeyError as e:
+    print("missing:", e)
+```
+```output
+demo 307200 true red
+ name: demo
+ size: [640, 480]
+title: none
+ fast: true
+example.org 80 {'timeout': 3, 'retries': 2}
+missing: 'nothing'
+```
+
+## 10. Everywhere
 
 | Command | Result |
 |---|---|
