@@ -30,7 +30,8 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Unit tests
-        run: cargo test --release --workspace --no-fail-fast
+        # The language tests have a step of their own below.
+        run: cargo test --release --workspace --no-fail-fast -- --skip corpus_passes_on_every_target
       - name: Build the compiler
         if: ${{ !cancelled() }}
         run: cargo build --release -p wear-cli
