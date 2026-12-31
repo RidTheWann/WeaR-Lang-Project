@@ -538,6 +538,12 @@ pub struct Checker<'a> {
     closing: bool,
     /// The class that the next call of a class method names.
     cls: Option<Ty>,
+    /// Defaults of fields that would never end, see `defaults.rs`.
+    pub endless_defaults: HashSet<Span>,
+    /// Defaults that are being checked, each with the function it is checked in.
+    defaults: Vec<(usize, Span)>,
+    /// How many instances functions and constructors (the flag) have asked for while they were compiled themselves.
+    nested: HashMap<(Name, Span, bool), u32>,
 }
 
 /// Address of a local variable: a cheap way to see how deep the recursion is.
@@ -557,6 +563,8 @@ impl<'a> Checker<'a> {
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
+        self.nested = last.nested;
+        self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
     }
 
     pub fn new(loaded: &'a Loaded, d: Decls<'a>, target: Target, stack_size: usize) -> Self {
@@ -617,6 +625,9 @@ impl<'a> Checker<'a> {
             waiting: vec![],
             closing: false,
             cls: None,
+            endless_defaults: HashSet::new(),
+            defaults: vec![],
+            nested: HashMap::new(),
         }
     }
 
@@ -1381,9 +1392,13 @@ impl<'a> Checker<'a> {
         let mut seen = HashSet::new();
         // A program for the wrong target misses every function of a module: one message is enough.
         let mut missing = HashSet::new();
+        // So it is for a function that never ends, whichever of its calls was the one too many.
+        let mut endless = HashSet::new();
         out.retain(|d| {
             let module = d.notes.first().filter(|n| self.is_std_span(n.0) && d.msg.en.contains("has no implementation for"));
-            module.is_none_or(|n| missing.insert(n.0.file)) && seen.insert((d.span, d.msg.en.clone()))
+            module.is_none_or(|n| missing.insert(n.0.file))
+                && (!d.msg.en.ends_with(classes::ENDLESS) || endless.insert(d.msg.en.clone()))
+                && seen.insert((d.span, d.msg.en.clone()))
         });
         out
     }
