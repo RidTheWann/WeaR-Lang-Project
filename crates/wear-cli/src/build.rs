@@ -85,6 +85,9 @@ pub fn emit_js(program: &Program, map: &SourceMap, lib: bool) -> JsOutput {
 /// that are less than a tenth slower.
 const QUICK_INLINING: &str = "-finline-hint-functions";
 
+/// clang stops at 256 brackets inside each other. Deep blocks with a long expression inside can have more.
+const DEEP_BRACKETS: &str = "-fbracket-depth=1000";
+
 /// Flags for the C compiler; the second list goes after the source file.
 pub fn cc_flags(cc: &Cc, mode: Mode, opts: &Opts, modules: &[String]) -> (Vec<String>, Vec<String>) {
     // Contraction to fused multiply-add is off so that every machine computes the same digits.
@@ -105,6 +108,9 @@ pub fn cc_flags(cc: &Cc, mode: Mode, opts: &Opts, modules: &[String]) -> (Vec<St
     if cc.is_gcc && mode == Mode::Release {
         // Only affects which floating point exception flags are raised; WeaR cannot read them.
         add(&["-fno-trapping-math"]);
+    }
+    if cc.is_clang {
+        add(&[DEEP_BRACKETS]);
     }
     if cc.is_clang && mode == Mode::Quick {
         add(&[QUICK_INLINING]);
@@ -333,7 +339,7 @@ pub fn wasm_flags(mode: Mode, opts: &Opts) -> Vec<String> {
         Mode::Release => "-O3",
     };
     let mut flags: Vec<String> =
-        ["-std=gnu11", "-w", "-fwrapv", "-fno-math-errno", "-ffp-contract=off", level].map(String::from).to_vec();
+        ["-std=gnu11", "-w", "-fwrapv", "-fno-math-errno", "-ffp-contract=off", DEEP_BRACKETS, level].map(String::from).to_vec();
     flags.extend(WASM_FLAGS.iter().map(|f| f.to_string()));
     match mode {
         Mode::Release => flags.push("-msimd128".into()),
