@@ -167,6 +167,7 @@ impl Prog {
             externs: vec![],
             slots: vec![],
             main: FuncId(0),
+            uncaught: None,
             key_ops: Default::default(),
             error_class: ClassId(0),
             any_closure_raises: false,

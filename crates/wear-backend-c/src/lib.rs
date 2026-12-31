@@ -113,6 +113,7 @@ fn fixed_signatures(p: &Program) -> bits::BitSet {
         fixed.insert(f.0 as usize);
     };
     add(p.main);
+    p.uncaught.into_iter().for_each(&mut add);
     for c in &p.classes {
         c.vtable.iter().flatten().copied().for_each(&mut add);
         c.del.into_iter().for_each(&mut add);

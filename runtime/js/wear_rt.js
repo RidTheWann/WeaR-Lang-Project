@@ -838,6 +838,12 @@ function $flush() {
   }
 }
 
+// The last argument of a foreign function, which may show something itself: text printed before comes first.
+function $flushed(value) {
+  if ($buffer !== "") $flush();
+  return value;
+}
+
 function $eprint(text) {
   $flush();
   $write(2, text);
@@ -1062,15 +1068,20 @@ function $exit(code) {
 
 // ------------------------------------------------------ start, end, callbacks
 
-// Reports what ended the program. `Root` is the generated class Error.
-function $crash(e, Root) {
+// Reports what ended the program. `uncaught` does it for errors of `Root`, the generated class Error, and ends with $exit.
+function $crash(e, Root, uncaught) {
+  $ended = true;
+  if (uncaught && e instanceof Root) {
+    try {
+      uncaught(e);
+    } catch (end) {
+      e = end;
+    }
+  }
   let code = 101;
   $flush();
   if (e instanceof $Exit) code = e.code;
-  else if (e instanceof Root) {
-    $write(2, `error: ${$describe(e)}\n`);
-    code = 1;
-  } else {
+  else {
     const p = $fatal(e);
     $write(2, `panic: ${p.text}\n${p.where ? `  at ${p.where}\n` : ""}`);
   }
@@ -1079,18 +1090,22 @@ function $crash(e, Root) {
   globalThis.__wear_exit?.(code);
 }
 
+// A page goes on after the end of the program: events, timers and frames find nothing to call any more.
+let $ended = false;
+
 // `ValueError: text`. The name comes from the prototype because an error may have a field `name`.
 function $describe(e) {
   const name = Object.getPrototypeOf(e).name;
   return e.message === "" ? name : `${name}: ${e.message}`;
 }
 
-function $run(main, Root) {
+// `main` reports its uncaught errors itself.
+function $run(main) {
   $depth++;
   try {
     main();
   } catch (e) {
-    $crash(e, Root);
+    $crash(e);
     return;
   } finally {
     $depth--;
@@ -1114,18 +1129,19 @@ function $runLibrary(main) {
 }
 
 // A WeaR function given to JavaScript. The same function always gives the same wrapper, which
-// removeEventListener needs. `adapt` converts arguments and result.
-function $callback(f, adapt, Root) {
+// removeEventListener needs. `adapt` converts arguments and result; the others are for $crash.
+function $callback(f, adapt, Root, uncaught) {
   let g = $callbacks.get(f);
   if (g === undefined) {
     const call = adapt(f);
     g = (...args) => {
       if ($depth > 0) return call(...args);
+      if ($ended) return undefined;
       $depth++;
       try {
         return call(...args);
       } catch (e) {
-        $crash(e, Root);
+        $crash(e, Root, uncaught);
       } finally {
         $depth--;
       }

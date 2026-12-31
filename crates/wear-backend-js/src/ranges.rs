@@ -133,6 +133,7 @@ impl<'p> Solver<'p> {
         let p = self.p;
         let mut free: BTreeSet<u32> = BTreeSet::new();
         free.insert(p.main.0);
+        free.extend(p.uncaught.map(|f| f.0));
         for class in &p.classes {
             free.extend(class.vtable.iter().flatten().chain(&class.del).map(|f| f.0));
         }

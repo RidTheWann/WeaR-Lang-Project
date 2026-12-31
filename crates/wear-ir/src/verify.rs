@@ -128,6 +128,13 @@ fn program(p: &Program, errors: &mut Vec<String>) {
         let ok = e.fields.first().is_some_and(|f| f.name == "message" && f.ty == TypeTable::STR);
         bad(ok, "field 0 of Error is not `message: str`".into());
     }
+    if let Some(f) = p.uncaught {
+        let ok = p.funcs.get(f.0 as usize).is_some_and(|f| {
+            let error = f.params.first().map(|l| p.types.get(f.locals[l.0 as usize].ty));
+            f.params.len() == 1 && error == Some(&Type::Class(p.error_class)) && f.ret == TypeTable::UNIT && !f.raises
+        });
+        bad(ok, "invalid handler of uncaught errors".into());
+    }
     for (t, k) in &p.key_ops {
         if t.0 >= n || k.hash.0 >= nf || k.eq.0 >= nf {
             bad(false, "invalid id in key_ops".into());
@@ -853,6 +860,7 @@ mod tests {
             externs: vec![],
             slots: vec![],
             main: FuncId(0),
+            uncaught: None,
             key_ops: BTreeMap::new(),
             error_class: ClassId(0),
             any_closure_raises: false,
