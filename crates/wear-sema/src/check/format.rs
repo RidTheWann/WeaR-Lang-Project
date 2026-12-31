@@ -602,6 +602,8 @@ impl<'a> Checker<'a> {
         };
         let mut ss = vec![];
         let (plain, named): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_none());
+        // `"{name}".format(**row)`: whatever is no `name=...` comes from the dict.
+        let (rest, named): (Vec<_>, Vec<_>) = named.into_iter().partition(CallArg::is_named_rest);
         let fixed = Self::arg_count(&plain).is_some();
         let names: Vec<Name> = named.iter().filter_map(|a| a.name).map(|n| n.name.clone()).collect();
         let first = plain.len();
@@ -643,6 +645,9 @@ impl<'a> Checker<'a> {
                 None
             }),
             (Pick::Name(n), _) => names.iter().position(|m| **m == **n).map(|i| by_name[i].clone()).or_else(|| {
+                if let Some(Av::T(d)) = rest.first().map(|a| &a.value) {
+                    return Some(s.format_key(d.clone(), n, at));
+                }
                 let t = trouble(
                     format!("this format uses `{n}`, but no `{n}=...` is given"),
                     format!("format ini memakai `{n}`, tetapi `{n}=...` tidak diberikan"),
@@ -713,6 +718,10 @@ impl<'a> Checker<'a> {
                 TExpr::new(TK::DictIndex(x.boxed(), key.boxed()), v, span)
             }
             (TyK::Error, _) => TExpr::error(span),
+            _ if self.is_json(x.ty) => {
+                let key = number.map_or(str_lit(key, span), |n| int_lit(n as i128, span));
+                self.method_call_typed(x, "__getitem__", vec![key], span)
+            }
             _ => {
                 let shown = self.show(x.ty);
                 let t = trouble(format!("`{shown}` has no element `[{key}]`"), format!("`{shown}` tidak punya elemen `[{key}]`"), FSTRING);

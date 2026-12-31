@@ -5,7 +5,7 @@ def b():
     return 5  # error: a generator hands its values out with `yield`; `return` only ends it
 def c():
     yield 1
-    yield "x"  # error: `c` yields `str` here, but its elements are `int`
+    yield F()  # error: `c` yields `F` here, but its elements are `int`
 def d():
     try:
         pass
@@ -18,7 +18,7 @@ class F:
         yield 1  # error: `__init__` cannot be a generator
 def g():
     yield 1
-    yield from ["a"]  # error: `g` yields `str` here, but its elements are `int`
+    yield from [F()]  # error: `g` yields `F` here, but its elements are `int`
 class H(iter[int]): pass  # error: a class cannot inherit from `iter`
 def ok():
     yield 1

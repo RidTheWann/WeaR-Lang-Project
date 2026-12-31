@@ -115,7 +115,7 @@ impl<'a> Checker<'a> {
             let v = self.require_value(v);
             let joined = match common {
                 None => Some(v.ty),
-                Some(c) => self.join_types(c, v.ty).or_else(|| self.mixed_type()),
+                Some(c) => self.join_parts(c, v.ty, v.span),
             };
             let Some(joined) = joined else {
                 let (a, b) = (self.show(common.unwrap_or(v.ty)), self.show(v.ty));
@@ -193,7 +193,7 @@ impl<'a> Checker<'a> {
                 Some(c) if mixed.is_some_and(|m| self.t.zonk(c) == m) => mixed,
                 Some(c) => match self.join_types(c, t) {
                     Some(j) if mixed.is_none_or(|m| self.t.optional(m) != self.t.zonk(j)) => Some(j),
-                    _ => mixed,
+                    _ => mixed.or_else(|| self.mixed(c, t, span)),
                 },
             };
             let Some(joined) = joined else {

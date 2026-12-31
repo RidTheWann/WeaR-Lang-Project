@@ -43,6 +43,12 @@ impl Unions {
         u
     }
 
+    /// A module of the library was added there.
+    pub fn insert(&mut self, at: usize) {
+        self.plain.insert(at, None);
+        self.groups.insert(at, vec![]);
+    }
+
     /// Takes in what the checker found. False: nothing new.
     pub fn learn(&mut self, l: &mut Loaded, pairs: &[Pair]) -> bool {
         let mut new = BTreeSet::new();

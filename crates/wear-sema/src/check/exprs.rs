@@ -82,6 +82,10 @@ pub fn is_none(e: TExpr) -> TExpr {
     TExpr::new(TK::IsNone(e.boxed()), BOOL, span)
 }
 
+fn is_container(x: &Expr) -> bool {
+    matches!(x.kind, ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::Tuple(_))
+}
+
 /// The text of an index that has the same value as long as its variables have.
 fn index_text(e: &TExpr, out: &mut Item) -> bool {
     use std::fmt::Write;
@@ -401,9 +405,23 @@ impl<'a> Checker<'a> {
     /// An element after others of the type `common`. Where a literal may mix types, a list or dict inside that
     /// does not fit gets a type of its own: `{"sizes": [1, 2], "names": ["x"]}`.
     fn next_part(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
-        let is_literal = matches!(x.kind, ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::Tuple(_));
-        if fixed || common.is_none() || !is_literal || self.mixed_type().is_none() {
-            return self.value(x, common);
+        let is_literal = is_container(x);
+        if let (Some(TyK::Func(ps, r)), false) = (common.map(|c| self.t.get(c)), fixed) {
+            // `{"add": add, "div": div}`: functions with the same parameters may give other results.
+            if self.is_data(r) && self.t.open_var(r).is_none() {
+                let r = self.t.fresh();
+                let hint = self.t.func(ps.to_vec(), r);
+                return self.value(x, Some(hint));
+            }
+        }
+        let Some(want) = common.filter(|_| !fixed && is_literal) else { return self.value(x, common) };
+        if self.mixed_type().is_none() {
+            let before = self.mistakes();
+            let v = self.value(x, common);
+            if self.mistakes() > before && self.is_data(want) {
+                self.wants_mix.insert(self.cxr().env.module);
+            }
+            return v;
         }
         self.value_or_other(x, common)
     }
@@ -1528,7 +1546,10 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------- literals of containers
 
     fn list_literal(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> TExpr {
-        let want = want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }));
+        let want = want.and_then(|w| match self.is_json(w) {
+            true => Some(w),
+            false => self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }),
+        });
         if has_star(xs) {
             return self.star_list(xs, want, span);
         }
@@ -1547,6 +1568,7 @@ impl<'a> Checker<'a> {
             return (vec![], t);
         }
         let known = want.filter(|w| self.t.open_var(*w).is_none());
+        let before = self.moment();
         let mut items: Vec<TExpr> = vec![];
         let mut common: Option<Ty> = known;
         for x in xs {
@@ -1554,7 +1576,7 @@ impl<'a> Checker<'a> {
             if known.is_none() {
                 common = match common {
                     None => Some(v.ty),
-                    Some(c) => match self.join_types(c, v.ty).or_else(|| self.mixed_type()) {
+                    Some(c) => match self.join_parts(c, v.ty, v.span) {
                         Some(t) => Some(t),
                         None => {
                             self.no_common_type(c, &v);
@@ -1566,6 +1588,11 @@ impl<'a> Checker<'a> {
             items.push(v);
         }
         let mut t = common.unwrap_or(ERROR);
+        if known.is_none() && self.is_json(t) && xs.iter().any(is_container) {
+            // `[[1, 2.5], "a"]`: everything inside keeps its own type.
+            self.go_back(&before);
+            return self.elements(xs, Some(t), span);
+        }
         if self.t.get(t) == TyK::NoneT {
             let v = self.open(span, 0);
             t = self.t.optional(v);
@@ -1587,7 +1614,11 @@ impl<'a> Checker<'a> {
                 return TExpr::new(TK::SetLit(vec![]), ty, span);
             }
         }
-        let want = want.and_then(|w| self.expected(w, |k| if let TyK::Dict(a, b) = k { Some((a, b)) } else { None }));
+        let texts = || kvs.iter().all(|e| e.0.as_ref().is_some_and(|k| matches!(k.kind, ExprKind::Str(_))));
+        let want = want.and_then(|w| match self.is_json(w) {
+            true => texts().then_some((STR, w)),
+            false => self.expected(w, |k| if let TyK::Dict(a, b) = k { Some((a, b)) } else { None }),
+        });
         if kvs.iter().any(|e| e.0.is_none()) {
             return self.star_dict(kvs, want, span);
         }
@@ -1599,6 +1630,7 @@ impl<'a> Checker<'a> {
         kt = kt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
         vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
         let (fixed_k, fixed_v) = (kt.is_some(), vt.is_some());
+        let before = self.moment();
         let mut items = vec![];
         for (k, v) in kvs {
             let Some(k) = k else { continue };
@@ -1610,7 +1642,7 @@ impl<'a> Checker<'a> {
                 }
                 let j = match *common {
                     None => Some(x.ty),
-                    Some(c) if std::ptr::eq(x, &v) => self.join_types(c, x.ty).or_else(|| self.mixed_type()),
+                    Some(c) if std::ptr::eq(x, &v) => self.join_parts(c, x.ty, x.span),
                     Some(c) => self.join_types(c, x.ty),
                 };
                 match j {
@@ -1646,6 +1678,13 @@ impl<'a> Checker<'a> {
                 }
             }
             items.push((k, v));
+        }
+        if let (Some(k), Some(v), false) = (kt, vt, fixed_v) {
+            if self.is_json(v) && kvs.iter().any(|e| is_container(&e.1)) {
+                self.go_back(&before);
+                let ty = self.t.dict(k, v);
+                return self.dict_literal(kvs, Some(ty), span);
+            }
         }
         let mut fix = |t: Option<Ty>, slot: u32| {
             let t = t.unwrap_or(ERROR);
@@ -2710,6 +2749,7 @@ impl<'a> Checker<'a> {
             let (x, y) = (self.to_str(x), self.to_str(y));
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), STR, span);
         }
+        let common = common.or_else(|| self.mixed(x.ty, y.ty, span));
         let Some(ty) = common else {
             let (a, b) = (self.show(x.ty), self.show(y.ty));
             self.err(

@@ -1636,7 +1636,7 @@ enum Json
     def floor(self) -> int
     def ceil(self) -> int
     def kind(self) -> str
-        null, bool, int, float, string, list or object
+        null, bool, int, float, string, list, object or tuple
     def is_null(self) -> bool
     def as_bool(self) -> bool
         The value, or ValueError when it is of another kind.
@@ -1645,6 +1645,8 @@ enum Json
     def as_str(self) -> str
     def as_list(self) -> list[Json]
     def as_dict(self) -> dict[str, Json]
+extend list[Json]
+    def sum(self) -> Json
 class JSONDecodeError(ParseError)
     What `parse` raises. `pos` counts characters from 0.
 def parse(text: str) -> Json

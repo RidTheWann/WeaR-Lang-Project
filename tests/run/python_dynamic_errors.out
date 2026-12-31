@@ -1,0 +1,523 @@
+2
+1
+0
+false
+true
+TypeError unsupported operand type(s) for +: 'int' and 'str'
+a
+TypeError unsupported operand type(s) for -: 'int' and 'str'
+TypeError '<' not supported between instances of 'int' and 'str'
+false
+3.5
+2.5
+-1.5
+true
+false
+TypeError unsupported operand type(s) for +: 'int' and 'NoneType'
+TypeError unsupported operand type(s) for *: 'int' and 'NoneType'
+TypeError unsupported operand type(s) for -: 'int' and 'NoneType'
+TypeError '<' not supported between instances of 'int' and 'NoneType'
+false
+TypeError unsupported operand type(s) for +: 'int' and 'list'
+[1]
+TypeError unsupported operand type(s) for -: 'int' and 'list'
+TypeError '<' not supported between instances of 'int' and 'list'
+false
+TypeError unsupported operand type(s) for +: 'int' and 'tuple'
+(1, 2)
+TypeError unsupported operand type(s) for -: 'int' and 'tuple'
+TypeError '<' not supported between instances of 'int' and 'tuple'
+false
+TypeError unsupported operand type(s) for +: 'int' and 'dict'
+TypeError unsupported operand type(s) for *: 'int' and 'dict'
+TypeError unsupported operand type(s) for -: 'int' and 'dict'
+TypeError '<' not supported between instances of 'int' and 'dict'
+false
+2
+1
+0
+false
+true
+-1
+TypeError object of type 'int' has no len()
+TypeError 'int' object is not subscriptable
+1
+TypeError 'int' object is not iterable
+TypeError argument of type 'int' is not iterable
+2
+2
+false
+1
+0
+1
+1
+1
+TypeError can only concatenate str (not "int") to str
+a
+TypeError unsupported operand type(s) for -: 'str' and 'int'
+TypeError '<' not supported between instances of 'str' and 'int'
+false
+aa
+TypeError can't multiply sequence by non-int of type 'str'
+TypeError unsupported operand type(s) for -: 'str' and 'str'
+false
+true
+TypeError can only concatenate str (not "float") to str
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unsupported operand type(s) for -: 'str' and 'float'
+TypeError '<' not supported between instances of 'str' and 'float'
+false
+TypeError can only concatenate str (not "NoneType") to str
+TypeError can't multiply sequence by non-int of type 'NoneType'
+TypeError unsupported operand type(s) for -: 'str' and 'NoneType'
+TypeError '<' not supported between instances of 'str' and 'NoneType'
+false
+TypeError can only concatenate str (not "list") to str
+TypeError can't multiply sequence by non-int of type 'list'
+TypeError unsupported operand type(s) for -: 'str' and 'list'
+TypeError '<' not supported between instances of 'str' and 'list'
+false
+TypeError can only concatenate str (not "tuple") to str
+TypeError can't multiply sequence by non-int of type 'tuple'
+TypeError unsupported operand type(s) for -: 'str' and 'tuple'
+TypeError '<' not supported between instances of 'str' and 'tuple'
+false
+TypeError can only concatenate str (not "dict") to str
+TypeError can't multiply sequence by non-int of type 'dict'
+TypeError unsupported operand type(s) for -: 'str' and 'dict'
+TypeError '<' not supported between instances of 'str' and 'dict'
+false
+TypeError can only concatenate str (not "bool") to str
+a
+TypeError unsupported operand type(s) for -: 'str' and 'bool'
+TypeError '<' not supported between instances of 'str' and 'bool'
+false
+TypeError bad operand type for unary -: 'str'
+1
+a
+TypeError bad operand type for abs(): 'str'
+['a']
+TypeError can only concatenate str (not "int") to str
+TypeError unsupported operand type(s) for +: 'int' and 'str'
+TypeError '>' not supported between instances of 'str' and 'int'
+TypeError unsupported operand type(s) for //: 'str' and 'int'
+TypeError unsupported operand type(s) for %: 'int' and 'str'
+TypeError unsupported operand type(s) for ** or pow(): 'str' and 'int'
+TypeError type str doesn't define __round__ method
+3.5
+2.5
+1.5
+false
+false
+TypeError unsupported operand type(s) for +: 'float' and 'str'
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unsupported operand type(s) for -: 'float' and 'str'
+TypeError '<' not supported between instances of 'float' and 'str'
+false
+5.0
+6.25
+0.0
+false
+true
+TypeError unsupported operand type(s) for +: 'float' and 'NoneType'
+TypeError unsupported operand type(s) for *: 'float' and 'NoneType'
+TypeError unsupported operand type(s) for -: 'float' and 'NoneType'
+TypeError '<' not supported between instances of 'float' and 'NoneType'
+false
+TypeError unsupported operand type(s) for +: 'float' and 'list'
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unsupported operand type(s) for -: 'float' and 'list'
+TypeError '<' not supported between instances of 'float' and 'list'
+false
+TypeError unsupported operand type(s) for +: 'float' and 'tuple'
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unsupported operand type(s) for -: 'float' and 'tuple'
+TypeError '<' not supported between instances of 'float' and 'tuple'
+false
+TypeError unsupported operand type(s) for +: 'float' and 'dict'
+TypeError unsupported operand type(s) for *: 'float' and 'dict'
+TypeError unsupported operand type(s) for -: 'float' and 'dict'
+TypeError '<' not supported between instances of 'float' and 'dict'
+false
+3.5
+2.5
+1.5
+false
+false
+-2.5
+TypeError object of type 'float' has no len()
+TypeError 'float' object is not subscriptable
+2.5
+TypeError 'float' object is not iterable
+TypeError argument of type 'float' is not iterable
+3.5
+3.5
+true
+2.0
+0.0
+6.25
+2
+2
+TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+TypeError unsupported operand type(s) for *: 'NoneType' and 'int'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'int'
+TypeError '<' not supported between instances of 'NoneType' and 'int'
+false
+TypeError unsupported operand type(s) for +: 'NoneType' and 'str'
+TypeError can't multiply sequence by non-int of type 'NoneType'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'str'
+TypeError '<' not supported between instances of 'NoneType' and 'str'
+false
+TypeError unsupported operand type(s) for +: 'NoneType' and 'float'
+TypeError unsupported operand type(s) for *: 'NoneType' and 'float'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'float'
+TypeError '<' not supported between instances of 'NoneType' and 'float'
+false
+TypeError unsupported operand type(s) for +: 'NoneType' and 'NoneType'
+TypeError unsupported operand type(s) for *: 'NoneType' and 'NoneType'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'NoneType'
+TypeError '<' not supported between instances of 'NoneType' and 'NoneType'
+true
+TypeError unsupported operand type(s) for +: 'NoneType' and 'list'
+TypeError can't multiply sequence by non-int of type 'NoneType'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'list'
+TypeError '<' not supported between instances of 'NoneType' and 'list'
+false
+TypeError unsupported operand type(s) for +: 'NoneType' and 'tuple'
+TypeError can't multiply sequence by non-int of type 'NoneType'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'tuple'
+TypeError '<' not supported between instances of 'NoneType' and 'tuple'
+false
+TypeError unsupported operand type(s) for +: 'NoneType' and 'dict'
+TypeError unsupported operand type(s) for *: 'NoneType' and 'dict'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'dict'
+TypeError '<' not supported between instances of 'NoneType' and 'dict'
+false
+TypeError unsupported operand type(s) for +: 'NoneType' and 'bool'
+TypeError unsupported operand type(s) for *: 'NoneType' and 'bool'
+TypeError unsupported operand type(s) for -: 'NoneType' and 'bool'
+TypeError '<' not supported between instances of 'NoneType' and 'bool'
+false
+TypeError bad operand type for unary -: 'NoneType'
+TypeError object of type 'NoneType' has no len()
+TypeError 'NoneType' object is not subscriptable
+TypeError bad operand type for abs(): 'NoneType'
+TypeError 'NoneType' object is not iterable
+TypeError argument of type 'NoneType' is not iterable
+TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+TypeError unsupported operand type(s) for +: 'int' and 'NoneType'
+TypeError '>' not supported between instances of 'NoneType' and 'int'
+TypeError unsupported operand type(s) for //: 'NoneType' and 'int'
+TypeError unsupported operand type(s) for %: 'int' and 'NoneType'
+TypeError unsupported operand type(s) for ** or pow(): 'NoneType' and 'int'
+TypeError int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+TypeError type NoneType doesn't define __round__ method
+TypeError can only concatenate list (not "int") to list
+[1]
+TypeError unsupported operand type(s) for -: 'list' and 'int'
+TypeError '<' not supported between instances of 'list' and 'int'
+false
+TypeError can only concatenate list (not "str") to list
+TypeError can't multiply sequence by non-int of type 'str'
+TypeError unsupported operand type(s) for -: 'list' and 'str'
+TypeError '<' not supported between instances of 'list' and 'str'
+false
+TypeError can only concatenate list (not "float") to list
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unsupported operand type(s) for -: 'list' and 'float'
+TypeError '<' not supported between instances of 'list' and 'float'
+false
+TypeError can only concatenate list (not "NoneType") to list
+TypeError can't multiply sequence by non-int of type 'NoneType'
+TypeError unsupported operand type(s) for -: 'list' and 'NoneType'
+TypeError '<' not supported between instances of 'list' and 'NoneType'
+false
+[1, 1]
+TypeError can't multiply sequence by non-int of type 'list'
+TypeError unsupported operand type(s) for -: 'list' and 'list'
+false
+true
+TypeError can only concatenate list (not "tuple") to list
+TypeError can't multiply sequence by non-int of type 'tuple'
+TypeError unsupported operand type(s) for -: 'list' and 'tuple'
+TypeError '<' not supported between instances of 'list' and 'tuple'
+false
+TypeError can only concatenate list (not "dict") to list
+TypeError can't multiply sequence by non-int of type 'dict'
+TypeError unsupported operand type(s) for -: 'list' and 'dict'
+TypeError '<' not supported between instances of 'list' and 'dict'
+false
+TypeError can only concatenate list (not "bool") to list
+[1]
+TypeError unsupported operand type(s) for -: 'list' and 'bool'
+TypeError '<' not supported between instances of 'list' and 'bool'
+false
+TypeError bad operand type for unary -: 'list'
+1
+1
+TypeError bad operand type for abs(): 'list'
+[1]
+true
+TypeError can only concatenate list (not "int") to list
+TypeError unsupported operand type(s) for +: 'int' and 'list'
+TypeError '>' not supported between instances of 'list' and 'int'
+TypeError unsupported operand type(s) for //: 'list' and 'int'
+TypeError unsupported operand type(s) for %: 'int' and 'list'
+TypeError unsupported operand type(s) for ** or pow(): 'list' and 'int'
+TypeError int() argument must be a string, a bytes-like object or a real number, not 'list'
+TypeError type list doesn't define __round__ method
+TypeError can only concatenate tuple (not "int") to tuple
+(1, 2)
+TypeError unsupported operand type(s) for -: 'tuple' and 'int'
+TypeError '<' not supported between instances of 'tuple' and 'int'
+false
+TypeError can only concatenate tuple (not "str") to tuple
+TypeError can't multiply sequence by non-int of type 'str'
+TypeError unsupported operand type(s) for -: 'tuple' and 'str'
+TypeError '<' not supported between instances of 'tuple' and 'str'
+false
+TypeError can only concatenate tuple (not "float") to tuple
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unsupported operand type(s) for -: 'tuple' and 'float'
+TypeError '<' not supported between instances of 'tuple' and 'float'
+false
+TypeError can only concatenate tuple (not "NoneType") to tuple
+TypeError can't multiply sequence by non-int of type 'NoneType'
+TypeError unsupported operand type(s) for -: 'tuple' and 'NoneType'
+TypeError '<' not supported between instances of 'tuple' and 'NoneType'
+false
+TypeError can only concatenate tuple (not "list") to tuple
+TypeError can't multiply sequence by non-int of type 'list'
+TypeError unsupported operand type(s) for -: 'tuple' and 'list'
+TypeError '<' not supported between instances of 'tuple' and 'list'
+false
+(1, 2, 1, 2)
+TypeError can't multiply sequence by non-int of type 'tuple'
+TypeError unsupported operand type(s) for -: 'tuple' and 'tuple'
+false
+true
+TypeError can only concatenate tuple (not "dict") to tuple
+TypeError can't multiply sequence by non-int of type 'dict'
+TypeError unsupported operand type(s) for -: 'tuple' and 'dict'
+TypeError '<' not supported between instances of 'tuple' and 'dict'
+false
+TypeError can only concatenate tuple (not "bool") to tuple
+(1, 2)
+TypeError unsupported operand type(s) for -: 'tuple' and 'bool'
+TypeError '<' not supported between instances of 'tuple' and 'bool'
+false
+TypeError bad operand type for unary -: 'tuple'
+2
+1
+TypeError bad operand type for abs(): 'tuple'
+[1, 2]
+true
+TypeError can only concatenate tuple (not "int") to tuple
+TypeError unsupported operand type(s) for +: 'int' and 'tuple'
+TypeError '>' not supported between instances of 'tuple' and 'int'
+TypeError unsupported operand type(s) for //: 'tuple' and 'int'
+TypeError unsupported operand type(s) for %: 'int' and 'tuple'
+TypeError unsupported operand type(s) for ** or pow(): 'tuple' and 'int'
+TypeError int() argument must be a string, a bytes-like object or a real number, not 'tuple'
+TypeError type tuple doesn't define __round__ method
+TypeError unsupported operand type(s) for +: 'dict' and 'int'
+TypeError unsupported operand type(s) for *: 'dict' and 'int'
+TypeError unsupported operand type(s) for -: 'dict' and 'int'
+TypeError '<' not supported between instances of 'dict' and 'int'
+false
+TypeError unsupported operand type(s) for +: 'dict' and 'str'
+TypeError can't multiply sequence by non-int of type 'dict'
+TypeError unsupported operand type(s) for -: 'dict' and 'str'
+TypeError '<' not supported between instances of 'dict' and 'str'
+false
+TypeError unsupported operand type(s) for +: 'dict' and 'float'
+TypeError unsupported operand type(s) for *: 'dict' and 'float'
+TypeError unsupported operand type(s) for -: 'dict' and 'float'
+TypeError '<' not supported between instances of 'dict' and 'float'
+false
+TypeError unsupported operand type(s) for +: 'dict' and 'NoneType'
+TypeError unsupported operand type(s) for *: 'dict' and 'NoneType'
+TypeError unsupported operand type(s) for -: 'dict' and 'NoneType'
+TypeError '<' not supported between instances of 'dict' and 'NoneType'
+false
+TypeError unsupported operand type(s) for +: 'dict' and 'list'
+TypeError can't multiply sequence by non-int of type 'dict'
+TypeError unsupported operand type(s) for -: 'dict' and 'list'
+TypeError '<' not supported between instances of 'dict' and 'list'
+false
+TypeError unsupported operand type(s) for +: 'dict' and 'tuple'
+TypeError can't multiply sequence by non-int of type 'dict'
+TypeError unsupported operand type(s) for -: 'dict' and 'tuple'
+TypeError '<' not supported between instances of 'dict' and 'tuple'
+false
+TypeError unsupported operand type(s) for +: 'dict' and 'dict'
+TypeError unsupported operand type(s) for *: 'dict' and 'dict'
+TypeError unsupported operand type(s) for -: 'dict' and 'dict'
+TypeError '<' not supported between instances of 'dict' and 'dict'
+true
+TypeError unsupported operand type(s) for +: 'dict' and 'bool'
+TypeError unsupported operand type(s) for *: 'dict' and 'bool'
+TypeError unsupported operand type(s) for -: 'dict' and 'bool'
+TypeError '<' not supported between instances of 'dict' and 'bool'
+false
+TypeError bad operand type for unary -: 'dict'
+1
+KeyError 0
+TypeError bad operand type for abs(): 'dict'
+['k']
+false
+TypeError unsupported operand type(s) for +: 'dict' and 'int'
+TypeError unsupported operand type(s) for +: 'int' and 'dict'
+TypeError '>' not supported between instances of 'dict' and 'int'
+TypeError unsupported operand type(s) for //: 'dict' and 'int'
+TypeError unsupported operand type(s) for %: 'int' and 'dict'
+TypeError unsupported operand type(s) for ** or pow(): 'dict' and 'int'
+TypeError int() argument must be a string, a bytes-like object or a real number, not 'dict'
+TypeError type dict doesn't define __round__ method
+2
+1
+0
+false
+true
+TypeError unsupported operand type(s) for +: 'bool' and 'str'
+a
+TypeError unsupported operand type(s) for -: 'bool' and 'str'
+TypeError '<' not supported between instances of 'bool' and 'str'
+false
+3.5
+2.5
+-1.5
+true
+false
+TypeError unsupported operand type(s) for +: 'bool' and 'NoneType'
+TypeError unsupported operand type(s) for *: 'bool' and 'NoneType'
+TypeError unsupported operand type(s) for -: 'bool' and 'NoneType'
+TypeError '<' not supported between instances of 'bool' and 'NoneType'
+false
+TypeError unsupported operand type(s) for +: 'bool' and 'list'
+[1]
+TypeError unsupported operand type(s) for -: 'bool' and 'list'
+TypeError '<' not supported between instances of 'bool' and 'list'
+false
+TypeError unsupported operand type(s) for +: 'bool' and 'tuple'
+(1, 2)
+TypeError unsupported operand type(s) for -: 'bool' and 'tuple'
+TypeError '<' not supported between instances of 'bool' and 'tuple'
+false
+TypeError unsupported operand type(s) for +: 'bool' and 'dict'
+TypeError unsupported operand type(s) for *: 'bool' and 'dict'
+TypeError unsupported operand type(s) for -: 'bool' and 'dict'
+TypeError '<' not supported between instances of 'bool' and 'dict'
+false
+2
+1
+0
+false
+true
+-1
+TypeError object of type 'bool' has no len()
+TypeError 'bool' object is not subscriptable
+1
+TypeError 'bool' object is not iterable
+TypeError argument of type 'bool' is not iterable
+2
+2
+false
+1
+0
+1
+1
+1
+TypeError 'int' object is not subscriptable
+TypeError 'int' object is not subscriptable
+TypeError 'int' object is not subscriptable
+TypeError 'int' object is not subscriptable
+AttributeError 'int' object has no attribute 'items'
+AttributeError 'int' object has no attribute 'pop'
+1.0
+TypeError 'int' object is not iterable
+true
+true
+TypeError string indices must be integers, not 'str'
+TypeError string indices must be integers, not 'str'
+IndexError string index out of range
+a
+AttributeError 'str' object has no attribute 'items'
+AttributeError 'str' object has no attribute 'pop'
+TypeError unsupported operand type(s) for +: 'int' and 'str'
+TypeError '>=' not supported between instances of 'str' and 'int'
+TypeError '<=' not supported between instances of 'str' and 'int'
+TypeError 'float' object is not subscriptable
+TypeError 'float' object is not subscriptable
+TypeError 'float' object is not subscriptable
+TypeError 'float' object is not subscriptable
+AttributeError 'float' object has no attribute 'items'
+AttributeError 'float' object has no attribute 'pop'
+2.5
+TypeError 'float' object is not iterable
+true
+false
+TypeError 'NoneType' object is not subscriptable
+TypeError 'NoneType' object is not subscriptable
+TypeError 'NoneType' object is not subscriptable
+TypeError 'NoneType' object is not subscriptable
+AttributeError 'NoneType' object has no attribute 'items'
+AttributeError 'NoneType' object has no attribute 'pop'
+TypeError float() argument must be a string or a real number, not 'NoneType'
+TypeError 'NoneType' object is not iterable
+TypeError '>=' not supported between instances of 'NoneType' and 'int'
+TypeError '<=' not supported between instances of 'NoneType' and 'int'
+TypeError list indices must be integers or slices, not str
+TypeError list indices must be integers or slices, not str
+IndexError list index out of range
+[1]
+AttributeError 'list' object has no attribute 'items'
+1
+TypeError float() argument must be a string or a real number, not 'list'
+0
+TypeError '>=' not supported between instances of 'list' and 'int'
+TypeError '<=' not supported between instances of 'list' and 'int'
+TypeError tuple indices must be integers or slices, not str
+TypeError tuple indices must be integers or slices, not str
+IndexError tuple index out of range
+(1,)
+AttributeError 'tuple' object has no attribute 'items'
+AttributeError 'tuple' object has no attribute 'pop'
+TypeError float() argument must be a string or a real number, not 'tuple'
+3
+TypeError '>=' not supported between instances of 'tuple' and 'int'
+TypeError '<=' not supported between instances of 'tuple' and 'int'
+1
+KeyError 'zz'
+KeyError 7
+[('k', 1)]
+TypeError float() argument must be a string or a real number, not 'dict'
+TypeError unsupported operand type(s) for +: 'int' and 'str'
+TypeError '>=' not supported between instances of 'dict' and 'int'
+TypeError '<=' not supported between instances of 'dict' and 'int'
+TypeError 'bool' object is not subscriptable
+TypeError 'bool' object is not subscriptable
+TypeError 'bool' object is not subscriptable
+TypeError 'bool' object is not subscriptable
+AttributeError 'bool' object has no attribute 'items'
+AttributeError 'bool' object has no attribute 'pop'
+1.0
+TypeError 'bool' object is not iterable
+true
+true
+TypeError 'int' object does not support item assignment
+TypeError 'int' object does not support item assignment
+TypeError 'str' object does not support item assignment
+TypeError 'str' object does not support item assignment
+TypeError 'float' object does not support item assignment
+TypeError 'float' object does not support item assignment
+TypeError 'NoneType' object does not support item assignment
+TypeError 'NoneType' object does not support item assignment
+TypeError list indices must be integers or slices, not str
+IndexError list assignment index out of range
+TypeError 'tuple' object does not support item assignment
+TypeError 'tuple' object does not support item assignment
+{'k': 5}
+TypeError 'bool' object does not support item assignment
+TypeError 'bool' object does not support item assignment
+[1, 'a', 2.5, none, [], (1, 2), {'k': 5}, true]

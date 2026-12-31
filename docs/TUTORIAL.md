@@ -287,16 +287,16 @@ What is different:
 |---|---|
 | Anything can be `None` | Only `T?` can be none, and it must be checked. `node.left!` says "I know it is there" and stops the program if it is not. |
 | A function without `return` gives `None` | A function that returns a value somewhere must do so on every path; write `return None` where there is none. |
-| A list holds anything | All elements have one type. Use a class hierarchy, an `enum` or `json.Json` for mixed data. |
+| A list holds anything | Numbers, text, `None`, lists and dicts mix; the compiler warns, because mistakes show only when the program runs. Objects of your classes need a common base class, and a declared `list[int]` stays one. |
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
-| `eval`, `async`, several base classes, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
+| `eval`, `async`, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
 | Packages from PyPI | Not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
 ## 9. Files and JSON
 
-A dictionary literal with values of several types is JSON data, and what `json.load` gives works like the dictionaries, lists and
+A dictionary with values of several types holds JSON data, and what `json.load` gives works like the dictionaries, lists and
 numbers in it. `**options` collects the named arguments that a function does not know, and `**settings` hands them on.
 
 ```wear

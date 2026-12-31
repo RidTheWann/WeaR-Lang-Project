@@ -179,7 +179,7 @@ impl<'a> Checker<'a> {
                 if let (Some(x), None) = (probe, known) {
                     common = match common {
                         None => Some(x.ty),
-                        Some(c) => match self.join_types(c, x.ty) {
+                        Some(c) => match self.join_parts(c, x.ty, x.span) {
                             Some(t) => Some(t),
                             None => {
                                 self.no_common_type(c, &x);
@@ -415,7 +415,7 @@ impl<'a> Checker<'a> {
             }
             common = match common {
                 None => Some((kx.ty, vx.ty)),
-                Some((a, b)) => match (self.join_types(a, kx.ty), self.join_types(b, vx.ty)) {
+                Some((a, b)) => match (self.join_types(a, kx.ty), self.join_parts(b, vx.ty, vx.span)) {
                     (Some(a), Some(b)) => Some((a, b)),
                     (None, _) => {
                         self.no_common_type(a, &kx);

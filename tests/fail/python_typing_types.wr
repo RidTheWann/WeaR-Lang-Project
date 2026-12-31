@@ -1,3 +1,3 @@
 from typing import Union, Any, Callable, TypedDict  # error: module `typing` has no `TypedDict`
 def e(x: "Foo"): return x            # error: unknown type `Foo`
-xs: list[Union[int, str]] = [1, "a"] # error: elements must have one type
+xs: list[Union[int, str]] = [1, e]   # error: elements must have one type

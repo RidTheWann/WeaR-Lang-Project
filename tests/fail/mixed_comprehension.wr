@@ -7,19 +7,12 @@ class Car:
 things = list((Cat(), Car()))  # error: elements must have one type: `Cat` and `Car` do not go together
 print(things[1].name)
 
-row = ("Budi", 20)
-print(list(row))  # error: elements must have one type: `str` and `int` do not go together
-print(set(row))  # error: elements must have one type
-print(sorted((2, "a")))  # error: elements must have one type
-print([x for x in row])  # error: elements must have one type: `str` and `int` do not go together
-print({x for x in row})  # error: elements must have one type
-print({x: 1 for x in row})  # error: elements must have one type
+row = ("Budi", Cat())
+print(list(row))  # error: elements must have one type: `str` and `Cat` do not go together
+print([x for x in row])  # error: elements must have one type: `str` and `Cat` do not go together
 print({1: x for x in row})  # error: elements must have one type
-print([(lambda: x) for x in row][1]())  # error: `fn() -> str` and `fn() -> int` do not go together
-print([[x] for x in row])  # error: `list[str]` and `list[int]` do not go together
+print([(lambda: x) for x in row][1]())  # error: `fn() -> str` and `fn() -> Cat` do not go together
+print([[x] for x in row])  # error: `list[str]` and `list[Cat]` do not go together
 
-def f(*args): return [a for a in args]  # error: elements must have one type: `int` and `str` do not go together
-print(f(1, "a"))
-
-d = {"a": 1.5}
-for kv in d.items(): print(list(kv))  # error: elements must have one type
+def f(*args): return [a for a in args]  # error: elements must have one type: `int` and `Cat` do not go together
+print(f(1, Cat()))

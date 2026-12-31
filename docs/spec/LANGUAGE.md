@@ -116,7 +116,8 @@ apart, and after a test for all but one it is that one. `[Circle(1), Square(2)]`
 
 Annotations of Python that WeaR has no type for are comments where the type can be found out: `Any`, `object`, `Callable`, `Callable[..., R]` and unions like `int | str` for a parameter, a
 result, a field or a variable with a value; a parameter also takes `Iterable[T]`, `Sequence[T]`, `Mapping[K, V]`, `type[C]` and the other names of `collections.abc`, whose methods are then
-looked for in the type of the argument. All uses of a field or variable must agree on one type; for several, define an enum with one variant per type.
+looked for in the type of the argument. All uses of a field or variable agree on one type; if they do not, it is a `Json` (8.3) as long as the values are plain data, and an error for objects.
+A variable declared as `x: int | str` holds a `Json` from the start, and so do the elements of `list[int | str]` and the values of `dict[str, Any]`: `isinstance` and `match` take them apart.
 `T = TypeVar("T")` makes `T` a type parameter of the classes with `Generic[T]` or a base such as `Box[T]`; elsewhere it says nothing. `Literal["r", "w"]` is `str`, `Annotated[T, ...]` is `T`,
 `NewType("Id", int)` is `int`, `Self` the type that the method returns, `X: Final = 3` declares `X`.
 `@overload` headers and `if TYPE_CHECKING:` are read as Python means them, and `cast(T, x)` is `x`.
@@ -154,12 +155,13 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   that receive floats, for class fields initialised by literals inside the class, and for conditional
   expressions mixing both.
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
-  float mix to float. Otherwise mixed element types are an error.
+  float mix to float. Other plain data gives a `list[Json]` (8.3); objects next to data are an error.
 * A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:
   objects of different classes give their nearest common base class, or their union if they have none (`shapes = []` with `append(Circle(1))` and
   `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either, `{"c": Circle, "s": Square}`). For a field, an element (`d[k] = v`,
   `xs.append(v)` on what was `[]` or `{}`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
-  then (`100` prints as `100.0`). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
+  then (`100` prints as `100.0`), and so are all results of a function that returns an int here and a float there, which the compiler points out. Plain data of several
+  types (`self.items.append(1)`, later `append("two")`; `return "division by zero"` next to `return a / b`) becomes a `Json` with a warning (8.3). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
   (`cur = goal` / `while cur is not none: ... cur = came[cur]`; for objects also `while node:`), else it needs `x: int? = 1`. Declared
   types never change.
 
@@ -262,7 +264,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   arguments: `print(*xs, sep=", ")`, `max(*xs)`, `zip(*rows)`. `zip(*rows)` gives `tuple[T, ...]`, or fixed tuples if the rows are fixed tuples.
 * `dict(a=1, b=2)` and `d.update(a=1)` make the keys from the names.
 * `f(x, **d)`, `Item(**row)`: every parameter without an argument of its own gets the value of its name in the dict or in the JSON object `d`. A missing name without a default and a
-  name that is no parameter raise TypeError. All values of a `dict[str, T]` have the type `T`, so for parameters of different types `d` is a JSON object. One `**d` per call, and no `*xs` next to it.
+  name that is no parameter raise TypeError. One `**d` per call, and no `*xs` next to it.
 * `def f(x, **options)`: the arguments whose names are no parameters become the dict `options`, `f(1, size=2)` gives `{"size": 2}`; without any it is empty. `**options: float`
   is a `dict[str, float]`; without a type the call decides it, and values of different types make it a JSON object. `**options` comes last. `f(1, **options)` passes the names on, and
   `fn(*args, **options)` calls a function value, which has no names, so `options` must be empty then (TypeError). A lambda, `extern` or `export` function has neither `*args` nor `**options`.
@@ -631,7 +633,8 @@ Where these modules differ from Python:
 * An operator with a `str` or `float` on the other side gives that type, otherwise a `Json`. `total = 0` with `total += j["n"]` later is a `Json`, too, so that a float can be added.
 * A list or dict inside does not turn into a `list[str]` by itself, for changes to the copy would be lost: write `list(j["tags"])`, `dict(j["sizes"])`, `set(...)`, `sorted(...)`.
 * `Item(**j)` hands the names of an object on as arguments (6).
-* `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError.
+* `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError, a wrong index IndexError, and what the
+  kind of the value does not have a TypeError or AttributeError with Python's text (`'int' object is not subscriptable`).
 * `del j["name"]`, `j is None`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
 
 `loads` raises `JSONDecodeError` with Python's text and `msg`, `pos`, `lineno`, `colno`, and reads `NaN` and `Infinity`; `parse` says what it expected and takes only what the JSON standard allows.
@@ -645,8 +648,16 @@ person = {"name": "Budi", "age": 20, "tags": ["a", "b"]}     # dict[str, Json]
 print(json.dumps(person))
 ```
 
-In a module that imports `json` (or `Json` from it), `csv`, `logging`, `pprint` or `unittest`, the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
-is an error.
+**Values of several types.** No import is needed for `row = {"name": "Ann", "age": 30}` or `[1, "two", none]`: where int, float, bool, str, none and lists, tuples or dicts (with `str` keys) of
+these meet in one list, dict, field or function result whose type is not declared, the type is `Json`, in the example `dict[str, Json]`. The compiler warns once per file, because mistakes with such
+values show only when the program runs; a module that imports `json`, `csv`, `logging`, `pprint` or `unittest`, or has annotations such as `dict[str, Any]`, gets no warning. The rest of the
+program keeps its types and its speed.
+
+* A declared type stays as it is: with `xs: list[int] = []`, `xs.append("x")` is an error. So are objects, sets or functions among data (give the classes a common base, or use a dataclass), and keys of
+  several types in a dict. A plain variable does not change into a `Json` because of a later assignment.
+* `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
+* A tuple in such a value stays a tuple (`kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
+* A list or dict that is put into such a value is copied: changes through the old name are not seen there. A list of `Json` and a dict of `Json` are shared as in Python.
 
 ### 8.4 Files and folders
 

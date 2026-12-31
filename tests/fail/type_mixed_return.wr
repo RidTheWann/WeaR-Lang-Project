@@ -1,6 +1,11 @@
+class Cat: pass
 fungsi unstable(flag: int) {
     jika (flag) {
         kembalikan 1
     }
-    kembalikan "not an int"   # error: `unstable` returns `str` here but `int` in another place
+    kembalikan Cat()   # error: `unstable` returns `Cat` here but `int` in another place
 }
+def f(x) -> int:
+    if x: return 1
+    return "none"      # error: `f` returns `int`, but this value is `str`
+print(unstable(1), f(1))

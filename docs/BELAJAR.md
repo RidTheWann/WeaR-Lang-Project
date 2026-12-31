@@ -322,10 +322,10 @@ Yang berbeda:
 |---|---|
 | Apa saja bisa `None` | Hanya `T?` yang bisa kosong, dan harus diperiksa dulu. `simpul.kiri!` berarti "pasti ada"; kalau ternyata kosong, program berhenti. |
 | Fungsi tanpa `return` menghasilkan `None` | Fungsi yang mengembalikan nilai di satu jalur harus melakukannya di semua jalur; tulis `kembalikan kosong` di jalur yang tidak punya hasil. |
-| Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
+| Isi list boleh campur | Angka, teks, `None`, daftar, dan kamus boleh campur; compiler memberi peringatan karena kesalahannya baru terlihat saat program berjalan. Objek dari kelas Anda perlu kelas induk yang sama, dan `list[int]` yang dideklarasikan tetap berisi `int`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
+| `eval`, `async` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
 | Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Berkas dan JSON

@@ -531,6 +531,12 @@ pub struct Checker<'a> {
     mixed_loop: bool,
     /// Classes without a common base class that are used in the same place.
     pub apart: Vec<(DeclId, DeclId)>,
+    /// Modules where values of several types meet, see `modules::mix`.
+    pub wants_mix: std::collections::BTreeSet<ModId>,
+    /// What to say about places where values of several types got a common type.
+    mixtures: HashMap<Span, Diag>,
+    /// Functions that return an `int` in one place and a `float` in another, with the note about it.
+    floats: HashMap<String, Diag>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
     /// Uses of values whose type is not known yet.
@@ -582,6 +588,8 @@ impl<'a> Checker<'a> {
         self.t = last.t;
         self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
         self.widened = last.widened;
+        self.mixtures = last.mixtures;
+        self.floats = last.floats;
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
@@ -639,6 +647,9 @@ impl<'a> Checker<'a> {
             fixed_globals: HashMap::new(),
             mixed_loop: false,
             apart: vec![],
+            wants_mix: Default::default(),
+            mixtures: HashMap::new(),
+            floats: HashMap::new(),
             read_in_fns: HashSet::new(),
             put_off: vec![],
             hopeless: HashSet::new(),
@@ -1415,6 +1426,13 @@ impl<'a> Checker<'a> {
                 out.push(d);
             }
         }
+        let mut mixtures: Vec<Diag> = std::mem::take(&mut self.mixtures).into_values().collect();
+        mixtures.sort_by_key(|d| (d.span.file, d.span.lo));
+        // One for every file will do.
+        mixtures.dedup_by_key(|d| d.span.file);
+        mixtures.extend(std::mem::take(&mut self.floats).into_values());
+        mixtures.sort_by_key(|d| (d.span.file, d.span.lo));
+        out.extend(mixtures);
         let mut seen = HashSet::new();
         // A program for the wrong target misses every function of a module: one message is enough.
         let mut missing = HashSet::new();
