@@ -581,7 +581,7 @@ impl<'a> Checker<'a> {
             ExprKind::Attr { obj, name, optional } => self.dest_attr(obj, name, *optional, span),
             ExprKind::Index { obj, index } => {
                 let o = self.value(obj, None);
-                let o = self.hoped_value(o);
+                let o = self.needed(o, Use::Store);
                 match self.kind(o.ty) {
                     TyK::Str => {
                         self.expr(index, None);
@@ -624,7 +624,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Slice { obj, lo, hi, step } => {
                 let o = self.value(obj, None);
-                let o = self.hoped_value(o);
+                let o = self.needed(o, Use::Store);
                 let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
                 match self.kind(o.ty) {
                     TyK::List(_) => return Dest::SetSlice(o, bounds),
@@ -709,7 +709,7 @@ impl<'a> Checker<'a> {
             }
         }
         let o = self.value(obj, None);
-        let o = self.hoped_object(o, &name.name);
+        let o = self.needed_object(o, Use::SetAttr(name.name.clone()));
         if matches!(o.kind, TK::Error) {
             return Dest::Bad;
         }

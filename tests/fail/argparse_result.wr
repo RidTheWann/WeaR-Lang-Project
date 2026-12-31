@@ -5,4 +5,4 @@ parser.add_argument("name")
 parser.add_argument("--out")
 args = parser.parse_args()
 print(args.nme)  # error: has no field or method `nme`
-print(args.out.upper())  # error: this value may be none
+print(args.out.upper())  # warning: `args.out` may be none here

@@ -1102,7 +1102,7 @@ impl<'a> Checker<'a> {
                 }
                 None => {
                     let x = self.require_value(x);
-                    let x = if is_std && NEED_VALUE.contains(&&*name) { self.hoped_value(x) } else { x };
+                    let x = if is_std && NEED_VALUE.contains(&&*name) { self.needed(x, Use::of_function(&name)) } else { x };
                     if self.t.get(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
@@ -1285,7 +1285,7 @@ impl<'a> Checker<'a> {
 
     /// Calls a function value.
     pub fn call_value(&mut self, f: TExpr, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
-        let f = self.hoped_value(f);
+        let f = self.needed(f, Use::Call);
         let ty = self.concrete(f.ty);
         let (ps, r) = match self.t.get(ty) {
             TyK::Error => {
@@ -1441,7 +1441,7 @@ impl<'a> Checker<'a> {
     // -------------------------------------------------------------- methods
 
     pub fn method_call(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
-        let o = self.hoped_object(o, name);
+        let o = self.needed_object(o, Use::Attr(name.into()));
         let ty = self.concrete(o.ty);
         if self.t.get(ty) == TyK::Error {
             self.check_only(&args);
@@ -1536,7 +1536,7 @@ impl<'a> Checker<'a> {
             return (name, args);
         }
         args.pop();
-        // `pop` of a Counter raises an error without a default.
+        // `pop` raises an error without a default.
         let quiet = name == "pop" && self.find_method(ty, "__pop_quiet", Some(1)).is_some();
         (if quiet { "__pop_quiet" } else { name }, args)
     }
@@ -2347,7 +2347,8 @@ impl<'a> Checker<'a> {
 
     /// `int(x)`, `u8(x)`, `float(x)`
     pub(super) fn convert(&mut self, b: Bi, name: &str, x: TExpr, span: Span) -> TExpr {
-        let x = self.hoped_value(x);
+        let kinds = if matches!(b, Bi::Int(_)) { "a string, a bytes-like object or a real number" } else { "a string or a real number" };
+        let x = self.needed(x, Use::Other(format!("{name}() argument must be {kinds}, not 'NoneType'")));
         let to = match b {
             Bi::Int(k) => self.t.int(k),
             Bi::F32 => F32,

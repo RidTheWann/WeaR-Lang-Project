@@ -55,7 +55,7 @@ fn messages(map: &SourceMap, diags: &[Diag]) -> Vec<Message> {
 fn run(path: &str, text: &str, loader: &dyn Loader, target: Target) -> (Option<Program>, Vec<Message>) {
     let mut map = SourceMap::default();
     let main = map.add(path, text);
-    let options = Options { target, dialect: None };
+    let options = Options { target, dialect: None, strict: false };
     match compile(&mut map, main, loader, &options) {
         Ok(out) => {
             if let Err(e) = wear_ir::verify::verify(&out.program) {
@@ -481,7 +481,7 @@ fn list_literals_fit_their_neighbours() {
     rejects("print([1] + [\"a\"])", &["1: cannot join `list[int]` and `list[str]`"]);
     rejects("xs = [1]\nprint(xs + [none])", &["2: cannot join"]);
     rejects("x = 1\nx = none", &["2: "]);
-    rejects("s: str? = none\nprint(len(s))", &["2: `len(str?)` does not work: this value may be none (`str?`)"]);
+    has("s: str? = none\nprint(len(s))", &["raise TypeError("]);
 }
 
 #[test]
@@ -491,7 +491,7 @@ fn results_that_never_come() {
     has("def die(): raise \"x\"\ntry:\n    x = die()\n    print(x + 1, x.foo)\nexcept Error: pass", &["die()"]);
     has("def die(): raise \"x\"\ndef g():\n    var x = die()\n    print(x)\ntry: g()\nexcept Error: pass", &["die()"]);
     has("def todo() -> int: raise \"x\"\ndef g():\n    x = todo()\n    print(x + 1)\ng()", &["(x + 1)"]);
-    rejects("def todo() -> int: raise \"x\"\ndef f() -> int: todo()\nprint(f())", &["2: not every path"]);
+    has("def todo() -> int: raise \"x\"\ndef f() -> int: todo()\nprint(f())", &["f() must return int, not None"]);
 }
 
 #[test]
@@ -520,7 +520,7 @@ fn structs_do_not_contain_themselves() {
 fn instance_errors_show_the_call() {
     let mut map = SourceMap::default();
     let main = map.add("t.wr", "def f(a, b): return a - b\nprint(f(1, \"x\"))");
-    let Err(diags) = compile(&mut map, main, &Files(vec![]), &Options { target: Target::Native, dialect: None }) else { panic!("must be rejected") };
+    let Err(diags) = compile(&mut map, main, &Files(vec![]), &Options { target: Target::Native, dialect: None, strict: false }) else { panic!("must be rejected") };
     assert_eq!(diags.len(), 1);
     assert!(diags[0].notes.iter().any(|n| n.1.en.contains("while compiling `f(int, str)`")), "{:?}", diags[0]);
 }

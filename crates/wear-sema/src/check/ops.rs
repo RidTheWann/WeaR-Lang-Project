@@ -89,7 +89,12 @@ impl<'a> Checker<'a> {
             return self.int_literal(-(*v as i128), want, span);
         }
         let x = self.value(a, want.filter(|w| matches!(self.t.get(*w), TyK::Int(_) | TyK::Float(_))));
-        let x = self.hoped_value(x);
+        let sign = match op {
+            ast::UnOp::Neg => "-",
+            ast::UnOp::Pos => "+",
+            ast::UnOp::BitNot => "~",
+        };
+        let x = self.needed(x, Use::Other(format!("bad operand type for unary {sign}: 'NoneType'")));
         let k = if self.t.open_lit(x.ty) && x.is_literal_int() { TyK::Int(IntKind::I64) } else { self.kind(x.ty) };
         let ty = x.ty;
         match (op, &k) {
@@ -322,7 +327,23 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         let (sign, method, reflected) = op_name(op);
-        let own = [(a.ty, method), (b.ty, reflected)].iter().any(|(t, m)| self.find_method(*t, m, Some(1)).is_some());
+        let sign = if op == BinOp::FloorDiv { "//" } else { sign };
+        let text = |x: &str, y: &str| format!("unsupported operand type(s) for {sign}: '{x}' and '{y}'");
+        let own = [(a.ty, method), (b.ty, reflected)].map(|(t, m)| self.find_method(t, m, Some(1)));
+        // `today - due`: the operators of the library take no none.
+        let of_std = own.iter().flatten().any(|(f, _)| self.d.func(*f).is_std);
+        let (a, b) = if of_std && [&ka, &kb].iter().any(|k| matches!(k, TyK::Optional(_))) {
+            match self.needed_pair(a, b, span, text) {
+                Ok((ss, a, b)) => {
+                    let x = self.binary(op, a, b, span);
+                    return block(ss, x);
+                }
+                Err(ab) => ab,
+            }
+        } else {
+            (a, b)
+        };
+        let own = own.iter().any(Option::is_some);
         let (a, b) = if own && !matches!(ka, TyK::Tuple(_)) {
             (a, b)
         } else {
@@ -345,6 +366,13 @@ impl<'a> Checker<'a> {
             let x = self.method_call_typed(b, reflected, vec![r], span);
             return block(vec![st], x);
         }
+        let (a, b) = match self.needed_pair(a, b, span, text) {
+            Ok((ss, a, b)) => {
+                let x = self.binary(op, a, b, span);
+                return block(ss, x);
+            }
+            Err(ab) => ab,
+        };
         let (x, y) = (self.show(a.ty), self.show(b.ty));
         let mut d = Diag::error(
             span,
@@ -794,6 +822,23 @@ impl<'a> Checker<'a> {
                 return block(out, if op == CmpOp::Ne { TExpr { span, ..not(r) } } else { r });
             }
         }
+        let (a, b) = if equality {
+            (a, b)
+        } else {
+            let sign = match op {
+                CmpOp::Lt => "<",
+                CmpOp::Le => "<=",
+                CmpOp::Gt => ">",
+                _ => ">=",
+            };
+            match self.needed_pair(a, b, span, |x, y| format!("'{sign}' not supported between instances of '{x}' and '{y}'")) {
+                Ok((ss, a, b)) => {
+                    let x = self.cmp_typed(op, a, b, span);
+                    return block(ss, x);
+                }
+                Err(ab) => ab,
+            }
+        };
         let mark = self.t.mark();
         let Some(common) = self.join_types(a.ty, b.ty) else {
             self.t.rollback(mark);
@@ -1013,7 +1058,7 @@ impl<'a> Checker<'a> {
             }
         }
         let c = self.value(b, None);
-        let c = self.hoped_value(c);
+        let c = self.needed(c, Use::Other("argument of type 'NoneType' is not iterable".into()));
         let c = if self.find_method(c.ty, "__contains__", Some(1)).is_some() { c } else { self.plain_tuple(c) };
         match self.kind(c.ty) {
             TyK::Error => TExpr::error(span),

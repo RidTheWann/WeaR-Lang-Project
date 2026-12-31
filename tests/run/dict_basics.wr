@@ -6,7 +6,9 @@ d["a"] += 5
 print(d)
 print(d.get("a"), d.get("zz"), d.get("zz", 0), d.get("a", 0))
 print(d.keys(), d.values(), d.items())
-print(d.pop("b"), d.pop("b"), d.pop("b", -1), d)
+print(d.pop("b"), d.pop("b", none), d.pop("b", -1), d)
+try: d.pop("b")
+except KeyError as e: print("KeyError", e)
 d["b"] = 7           # comes back at the end
 print(d)
 print(d.setdefault("x", 1), d.setdefault("x", 2), d)

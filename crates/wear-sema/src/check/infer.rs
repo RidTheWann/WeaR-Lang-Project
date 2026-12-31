@@ -637,10 +637,38 @@ impl<'a> Checker<'a> {
                 let n = self.method_call_typed(e, "__index__", vec![], span);
                 self.coerce(n, INT, &Why::Value)
             }
-            Err(e) => {
-                self.mismatch(e.span, e.ty, to, why);
-                TExpr::error(e.span)
+            Err(e) => match self.present(e, to, why) {
+                Ok(e) => e,
+                Err(e) => {
+                    self.mismatch(e.span, e.ty, to, why);
+                    TExpr::error(e.span)
+                }
+            },
+        }
+    }
+
+    /// A value that may be none for a place that only takes values, if everything else fits.
+    fn present(&mut self, e: TExpr, to: Ty, why: &Why) -> Result<TExpr, TExpr> {
+        let TyK::Optional(t) = self.t.get(e.ty) else { return Err(e) };
+        if !self.lenient() || matches!(self.t.get(to), TyK::Optional(_)) {
+            return Err(e);
+        }
+        let want = self.python_name(to);
+        let text = match why {
+            Why::Arg { func, param } => format!("argument '{param}' of {func}() must be {want}, not None"),
+            Why::Index if to == INT => "list indices must be integers or slices, not NoneType".into(),
+            Why::Return(f) => format!("{f}() must return {want}, not None"),
+            Why::Assign(n) | Why::Field(n) => format!("'{n}' must be {want}, not None"),
+            _ => format!("this must be {want}, not None"),
+        };
+        let how = Use::Other(text);
+        let value = self.or_raise(e.clone(), t, &how);
+        match self.try_coerce(value, to) {
+            Ok(x) => {
+                self.warn_none(&e, &how);
+                Ok(x)
             }
+            Err(_) => Err(e),
         }
     }
 

@@ -378,7 +378,7 @@ extend dict[K, V]
     def keys(self) -> list[K]
     def values(self) -> list[V]
     def items(self) -> list[(K, V)]
-    def pop(self, k: K) -> V?
+    def pop(self, k: K) -> V
     def pop(self, k: K, default: V) -> V
     def setdefault(self, k: K, default: V) -> V
     def popitem(self) -> (K, V)
@@ -743,7 +743,7 @@ class DefaultDict[K, V]
         Does not create anything.
     def get(self, k: K, default: V) -> V
     def setdefault(self, k: K, default: V) -> V
-    def pop(self, k: K) -> V?
+    def pop(self, k: K) -> V
     def pop(self, k: K, default: V) -> V
     def popitem(self) -> (K, V)
     def update(self, o)
@@ -765,7 +765,7 @@ class OrderedDict[K, V]
     def get(self, k: K) -> V?
     def get(self, k: K, default: V) -> V
     def setdefault(self, k: K, default: V) -> V
-    def pop(self, k: K) -> V?
+    def pop(self, k: K) -> V
     def pop(self, k: K, default: V) -> V
     def update(self, o)
     def clear(self)

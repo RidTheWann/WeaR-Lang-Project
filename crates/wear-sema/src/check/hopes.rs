@@ -7,9 +7,54 @@
 //!
 //! An assignment to the place itself in the program text still ends the narrowing.
 
-use super::exprs::unwrap;
+use super::exprs::{and, block, is_none, str_lit, unwrap};
 use super::*;
 use crate::scan::Writes;
+
+/// What the program does with a value, for the error that Python raises if it is none.
+pub(super) enum Use {
+    Attr(Name),
+    /// `x.name = value`
+    SetAttr(Name),
+    Item,
+    Store,
+    Walk,
+    Unpack,
+    Call,
+    Other(String),
+}
+
+impl Use {
+    /// `len(x)`, `sorted(x)`
+    pub(super) fn of_function(name: &str) -> Use {
+        match name {
+            "len" => Use::Other("object of type 'NoneType' has no len()".into()),
+            "abs" => Use::Other("bad operand type for abs(): 'NoneType'".into()),
+            "round" => Use::Other("type NoneType doesn't define __round__ method".into()),
+            "ord" => Use::Other("ord() expected string of length 1, but NoneType found".into()),
+            "next" => Use::Other("'NoneType' object is not an iterator".into()),
+            "divmod" | "pow" => Use::Other(format!("unsupported operand type(s) for {name}(): 'NoneType'")),
+            _ => Use::Walk,
+        }
+    }
+
+    fn error(&self) -> (&'static str, String) {
+        let none = "'NoneType' object";
+        let text = match self {
+            Use::Attr(n) | Use::SetAttr(n) => return ("AttributeError", format!("{none} has no attribute '{n}'")),
+            Use::Item => format!("{none} is not subscriptable"),
+            Use::Store => format!("{none} does not support item assignment"),
+            Use::Walk => format!("{none} is not iterable"),
+            Use::Unpack => "cannot unpack non-iterable NoneType object".into(),
+            Use::Call => format!("{none} is not callable"),
+            Use::Other(text) => text.clone(),
+        };
+        ("TypeError", text)
+    }
+}
+
+/// Part of the warnings about values that may be none: a program that never tests them has many.
+pub const MAY_BE_NONE: &str = "may be none here";
 
 impl<'a> Checker<'a> {
     /// The path of what an expression reads. Unlike [`Checker::path_of`] it goes through properties,
@@ -90,8 +135,137 @@ impl<'a> Checker<'a> {
         if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.hoped(e) } else { e }
     }
 
+    /// `e` where none is of no use. A program that did not test it before stops as in Python, with an error that it can
+    /// catch, and the compiler says so; with `--strict` the value stays as it is, which the caller rejects.
+    pub(super) fn needed(&mut self, e: TExpr, how: Use) -> TExpr {
+        let e = self.hoped_value(e);
+        let ty = self.concrete(e.ty);
+        let TyK::Optional(t) = self.t.get(ty) else { return e };
+        if !self.lenient() {
+            return e;
+        }
+        self.warn_none(&e, &how);
+        self.or_raise(e, t, &how)
+    }
+
+    /// Code of the library is lenient where the program gave it a value that may be none.
+    pub(super) fn lenient(&self) -> bool {
+        let inst = &self.insts[self.cxr().inst.ix()];
+        !self.strict && (!self.cxr().env.is_std || inst.params.iter().any(|t| self.holds_none(*t)))
+    }
+
+    fn holds_none(&self, t: Ty) -> bool {
+        match self.t.kind_ref(t) {
+            TyK::Optional(_) => true,
+            TyK::List(a) | TyK::Set(a) => self.holds_none(*a),
+            TyK::Dict(a, b) => self.holds_none(*a) || self.holds_none(*b),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.holds_none(*t)),
+            _ => false,
+        }
+    }
+
+    pub(super) fn warn_none(&mut self, e: &TExpr, how: &Use) {
+        let shown = self.show(e.ty);
+        let place = self.place_text(e);
+        let (class, _) = how.error();
+        let (en, id) = match &place {
+            Some(p) => (format!("`{p}` {MAY_BE_NONE} (`{shown}`)"), format!("`{p}` mungkin kosong di sini (`{shown}`)")),
+            None => (format!("this value {MAY_BE_NONE} (`{shown}`)"), format!("nilai ini mungkin kosong di sini (`{shown}`)")),
+        };
+        let what = place.as_deref().unwrap_or("x");
+        let (other, lain) = match how {
+            Use::Attr(n) => (format!("`{what}?.{n}`"), format!("`{what}?.{n}`")),
+            _ => (format!("`{what} ?? default`"), format!("`{what} ?? bawaan`")),
+        };
+        self.diag(Diag::warning(e.span, en, id).help(
+            format!("then this raises {class}; test it first with `if {what} is not None:`, or use {other}"),
+            format!("jika kosong, ini menimbulkan {class}; periksa dulu dengan `jika {what} bukan kosong:`, atau pakai {lain}"),
+        ));
+    }
+
+    /// The value in `e`, or an error if there is none.
+    pub(super) fn or_raise(&mut self, e: TExpr, t: Ty, how: &Use) -> TExpr {
+        let span = e.span;
+        let path = self.path_of(&e);
+        let of_struct = matches!(self.t.get(t), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct);
+        let out = if of_struct && matches!(how, Use::SetAttr(_)) && self.is_place(&e) {
+            // `line.start.x = 1` changes the struct where it is.
+            unwrap(e, t, true)
+        } else {
+            let (class, text) = how.error();
+            let mut ss = vec![];
+            let e = self.hold(e, &mut ss);
+            let error = self.construct_std(class, vec![str_lit(&text, span)], span);
+            ss.push(TStmt { kind: TS::If(is_none(e.clone()), vec![TStmt { kind: TS::Raise(error), span }], vec![]), span });
+            block(ss, unwrap(e, t, false))
+        };
+        if let Some(p) = path {
+            self.set_narrow(p, t);
+        }
+        out
+    }
+
+    /// The name of a type in the messages of Python.
+    pub(super) fn python_name(&self, t: Ty) -> String {
+        match self.t.kind_ref(t) {
+            TyK::Int(_) => "int".into(),
+            TyK::Float(_) => "float".into(),
+            TyK::Bool => "bool".into(),
+            TyK::Str => "str".into(),
+            TyK::List(_) => "list".into(),
+            TyK::Dict(..) => "dict".into(),
+            TyK::Set(_) => "set".into(),
+            TyK::Tuple(_) => "tuple".into(),
+            TyK::Func(..) => "function".into(),
+            TyK::Nom(d, _) => self.d.ty(*d).name.to_string(),
+            TyK::Optional(t) => self.python_name(*t),
+            _ if self.t.open_lit(t) => "int".into(),
+            _ => "NoneType".into(),
+        }
+    }
+
+    /// Both sides of an operator that takes no none, or an error when one of them is it. None: they are none of this kind.
+    pub(super) fn needed_pair(&mut self, a: TExpr, b: TExpr, span: Span, text: impl Fn(&str, &str) -> String) -> Result<(TBlock, TExpr, TExpr), (TExpr, TExpr)> {
+        let opt = |s: &Self, x: &TExpr| match s.t.kind_ref(x.ty) {
+            TyK::Optional(t) => Some(*t),
+            _ => None,
+        };
+        let (oa, ob) = (opt(self, &a), opt(self, &b));
+        if !self.lenient() || oa.is_none() && ob.is_none() {
+            return Err((a, b));
+        }
+        let (na, nb) = (self.python_name(a.ty), self.python_name(b.ty));
+        let mut ss = vec![];
+        // Python evaluates both sides before it looks at them.
+        let a = if oa.is_some() { self.hold(a, &mut ss) } else { a };
+        let b = if oa.is_some() { self.hold(b, &mut ss) } else { b };
+        let side = |s: &mut Self, x: TExpr, t: Option<Ty>, text: String| match t {
+            Some(t) => {
+                let how = Use::Other(text);
+                let at = TExpr { span: if x.span == span { span } else { x.span }, ..x };
+                s.warn_none(&at, &how);
+                s.or_raise(at, t, &how)
+            }
+            None => x,
+        };
+        if oa.is_some() && ob.is_some() {
+            let error = self.construct_std("TypeError", vec![str_lit(&text("NoneType", "NoneType"), span)], span);
+            let both = and(is_none(a.clone()), is_none(b.clone()));
+            ss.push(TStmt { kind: TS::If(both, vec![TStmt { kind: TS::Raise(error), span }], vec![]), span });
+        }
+        let a = side(self, a, oa, text("NoneType", &nb));
+        let b = side(self, b, ob, text(&na, "NoneType"));
+        Ok((ss, a, b))
+    }
+
     /// The same if `e` may be none, or has a class without the member `name`.
-    pub(super) fn hoped_object(&mut self, e: TExpr, name: &str) -> TExpr {
+    pub(super) fn needed_object(&mut self, e: TExpr, how: Use) -> TExpr {
+        let (Use::Attr(name) | Use::SetAttr(name)) = &how else { return e };
+        let e = self.hoped_object(e, name);
+        self.needed(e, how)
+    }
+
+    fn hoped_object(&mut self, e: TExpr, name: &str) -> TExpr {
         if self.cxr().flow.doubts.is_empty() {
             return e;
         }

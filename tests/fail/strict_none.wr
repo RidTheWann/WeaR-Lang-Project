@@ -1,0 +1,25 @@
+# strict: with `--strict` a value that may be none is tested before it is used.
+import re
+class Node:
+    def __init__(self, key):
+        self.key = key
+        self.next: Node? = None
+def after(n: Node):
+    return n.next.key             # error: this value may be none (`Node?`)
+def put(n: Node, k: int):
+    n.next.key = k                # error: this value may be none (`Node?`)
+print(after(Node(1)))
+put(Node(1), 2)
+d = {"a": [1, 2]}
+for x in d.get("a"): print(x)     # error: cannot iterate over
+print(d.get("a")[0])              # error: this value may be none
+print(len(d.get("a")))            # error: this value may be none
+print({"a": 1}.get("a") + 1)      # error: `+` does not work between `int?` and `int`
+a, b = {"p": (1, 2)}.get("p")     # error: cannot unpack
+m = re.match("a", "a")
+print(m.group())                  # error: this value may be none
+def size(x: int) -> str:          # error: not every path of `size` returns a value
+    if x > 3: return "big"
+print(size(1))
+def take(n: int): return n
+print(take({"a": 1}.get("a")))    # error: must be `int`, not `int?`

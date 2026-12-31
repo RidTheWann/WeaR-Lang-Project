@@ -285,7 +285,7 @@ impl<'a> Checker<'a> {
 
     /// The iteration over a value.
     pub fn iter_value(&mut self, x: TExpr) -> Option<IterSrc> {
-        let x = self.hoped_value(x);
+        let x = self.needed(x, Use::Walk);
         let span = x.span;
         let walks = self.find_method(x.ty, "__iter__", Some(0)).is_some();
         let x = if walks { x } else { self.plain_tuple(x) };
@@ -733,7 +733,7 @@ impl<'a> Checker<'a> {
             }
             return;
         };
-        let value = self.hoped_value(value);
+        let value = self.needed(value, Use::Unpack);
         let span = value.span;
         let ty = self.concrete(value.ty);
         let star = ts.iter().position(|t| matches!(t.kind, ExprKind::Star(_)));

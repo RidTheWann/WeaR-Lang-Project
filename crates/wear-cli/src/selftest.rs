@@ -275,12 +275,17 @@ fn judge(got: &Captured, code: i32, out: &str, err: Option<&str>, limit: Duratio
     Err(problems.join("\n"))
 }
 
-/// Checks that the compiler reports every `# error: text` on its line.
+/// Checks that the compiler reports every `# error: text` and `# warning: text` on its line. A file that begins with
+/// `# strict` is compiled with `--strict`.
 fn check_rejected(case: &Case) -> Result<Outcome, String> {
     let source = std::fs::read(&case.path).map_err(|e| e.to_string())?;
     let source = normalise(&source);
     let mut cmd = this_program()?;
-    cmd.args(["check", "--json", "--msg", "en"]).arg(&case.path);
+    cmd.args(["check", "--json", "--msg", "en"]);
+    if source.starts_with("# strict") {
+        cmd.arg("--strict");
+    }
+    cmd.arg(&case.path);
     let got = proc::capture(cmd, b"", BUILD_LIMIT).map_err(|e| e.to_string())?;
     match got.code {
         Some(EXIT_COMPILE_ERROR) => {}
@@ -289,21 +294,21 @@ fn check_rejected(case: &Case) -> Result<Outcome, String> {
     }
     let json = Json::parse(&got.out()).map_err(|e| format!("check --json printed bad JSON: {e}"))?;
     let shown = case.path.to_string_lossy();
-    let mut reported = vec![];
+    let (mut reported, mut warned) = (vec![], vec![]);
     for diag in json.get("diagnostics").map(Json::as_arr).unwrap_or_default() {
         let text = |key: &str| diag.get(key).and_then(Json::as_str).unwrap_or_default().to_string();
         if text("en").trim().is_empty() || text("id").trim().is_empty() {
             return Err(format!("a message lacks one of its two languages: {diag}"));
         }
-        if text("severity") == "error" {
-            let here = text("file") == shown;
-            reported.push((here, diag.get("line").and_then(Json::as_usize).unwrap_or(0), text("en")));
-        }
+        let list = if text("severity") == "error" { &mut reported } else { &mut warned };
+        list.push((text("file") == shown, diag.get("line").and_then(Json::as_usize).unwrap_or(0), text("en")));
     }
-    let list = reported.iter().map(|(_, line, text)| format!("  line {line}: {text}")).collect::<Vec<_>>().join("\n");
-    for (line, text) in expected_errors(&source) {
-        if !reported.iter().any(|(here, l, message)| *here && *l == line && message.contains(&text)) {
-            return Err(format!("line {line}: expected error \"{text}\", got:\n{list}"));
+    for (kind, found) in [("error", &reported), ("warning", &warned)] {
+        let list = found.iter().map(|(_, line, text)| format!("  line {line}: {text}")).collect::<Vec<_>>().join("\n");
+        for (line, text) in expected(&source, kind) {
+            if !found.iter().any(|(here, l, message)| *here && *l == line && message.contains(&text)) {
+                return Err(format!("line {line}: expected {kind} \"{text}\", got:\n{list}"));
+            }
         }
     }
     if reported.is_empty() {
@@ -312,9 +317,10 @@ fn check_rejected(case: &Case) -> Result<Outcome, String> {
     Ok(Outcome::Pass(got.elapsed))
 }
 
-fn expected_errors(source: &str) -> Vec<(usize, String)> {
+/// The lines with `# error: text` or `# warning: text`.
+fn expected(source: &str, kind: &str) -> Vec<(usize, String)> {
     let marker = |line: &str| {
-        ["# error:", "// error:"].iter().find_map(|m| line.find(m).map(|at| line[at + m.len()..].trim().to_string()))
+        [format!("# {kind}:"), format!("// {kind}:")].iter().find_map(|m| line.find(m).map(|at| line[at + m.len()..].trim().to_string()))
     };
     source.lines().enumerate().filter_map(|(i, line)| Some((i + 1, marker(line)?))).collect()
 }
@@ -458,8 +464,9 @@ mod tests {
 
     #[test]
     fn error_markers() {
-        let source = "x = 1\ny = z  # error: `z` is not defined\n// error: abc\n";
-        assert_eq!(expected_errors(source), [(2, "`z` is not defined".to_string()), (3, "abc".to_string())]);
+        let source = "x = 1  # warning: w\ny = z  # error: `z` is not defined\n// error: abc\n";
+        assert_eq!(expected(source, "error"), [(2, "`z` is not defined".to_string()), (3, "abc".to_string())]);
+        assert_eq!(expected(source, "warning"), [(1, "w".to_string())]);
     }
 
     #[test]

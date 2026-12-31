@@ -28,7 +28,7 @@ fn main() {
                 };
                 let mut map = SourceMap::default();
                 let main = map.add(path.to_string(), text);
-                let options = Options { target, dialect: None };
+                let options = Options { target, dialect: None, strict: false };
                 let diags = match compile(&mut map, main, &Disk, &options) {
                     Ok(out) => {
                         println!("{}", out.program.dump());

@@ -3,7 +3,8 @@ none 5 true true true true false true
 2
 missing
 truthy 2
-zero is present, so it is true 1
+zero is present 1
+but not true, as in Python
 2 none 3
 3
 NO NAME

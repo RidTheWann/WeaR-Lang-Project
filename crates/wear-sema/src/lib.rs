@@ -37,6 +37,7 @@ mod unittest;
 mod uses;
 mod walk;
 
+pub use check::MAY_BE_NONE;
 pub use modules::{std_module_names, std_source};
 
 use wear_ir::Program;
@@ -55,6 +56,8 @@ pub struct Options {
     pub target: Target,
     /// Extra dialect (`--lang es`), applied to user files without a `#lang` line.
     pub dialect: Option<String>,
+    /// Rejects programs that use a value which may be none without a test, instead of testing it at run time.
+    pub strict: bool,
 }
 
 /// Gives sema access to source files, so the same code runs on disk and in the browser.
@@ -87,12 +90,11 @@ pub fn compile(
         // Half-parsed code would only cause misleading follow-up errors.
         return Err(diags);
     }
-    let target = options.target;
     let mut unions = unite::Unions::new(&mut loaded);
     let mut worst: Option<Vec<Diag>> = None;
     let result = loop {
         let mut apart = vec![];
-        let more = match with_big_stack(|stack| analyze(&loaded, target, stack, &mut apart)) {
+        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut apart)) {
             Ok(r) => break Ok(r),
             Err(more) => more,
         };
@@ -158,7 +160,7 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
     f(700 << 10)
 }
 
-fn analyze(loaded: &modules::Loaded, target: Target, stack: usize, apart: &mut Vec<unite::Pair>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mut Vec<unite::Pair>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut floats = std::collections::HashSet::new();
     let mut dynamic = std::collections::HashSet::new();
     let mut last: Option<check::Checker> = None;
@@ -166,8 +168,9 @@ fn analyze(loaded: &modules::Loaded, target: Target, stack: usize, apart: &mut V
         let mut diags = vec![];
         let decls = decls::collect(loaded, &mut diags);
         let endless = defaults::endless(&decls, &mut diags);
-        let mut c = check::Checker::new(loaded, decls, target, stack);
+        let mut c = check::Checker::new(loaded, decls, options.target, stack);
         c.endless_defaults = endless;
+        c.strict = options.strict;
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {

@@ -20,7 +20,7 @@ use(Plain())                    # error: must be `Handler`, not `Plain`
 class Quiet:
     def __enter__(self): return 1
     def __exit__(self, kind, exc, tb): return True
-def f() -> int:                 # error: not every path of `f` returns a value
+def f() -> int:                 # warning: not every path of `f` returns a value
     with Quiet():
         return 1
 

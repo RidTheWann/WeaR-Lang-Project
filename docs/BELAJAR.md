@@ -128,8 +128,8 @@ mangga: 7
 
 ## 6. Nilai yang mungkin tidak ada
 
-Tipe dengan tanda tanya, misalnya `str?`, bisa berisi `kosong`. Compiler memaksa kamu memeriksanya dulu, sehingga
-kesalahan "null" tidak mungkin terjadi saat program berjalan.
+Tipe dengan tanda tanya, misalnya `str?`, bisa berisi `kosong`. Compiler memberi peringatan di tempat nilai seperti itu dipakai
+tanpa diperiksa; dengan `wear run --strict` programnya ditolak, sehingga kesalahan "null" tidak mungkin terjadi saat program berjalan.
 
 ```wear
 fungsi cari(data: dict[str, int], kunci: str) -> int?:
@@ -320,8 +320,7 @@ Yang berbeda:
 
 | Di Python | Di WeaR |
 |---|---|
-| Apa saja bisa `None` | Hanya `T?` yang bisa kosong, dan harus diperiksa dulu. `simpul.kiri!` berarti "pasti ada"; kalau ternyata kosong, program berhenti. |
-| Fungsi tanpa `return` menghasilkan `None` | Fungsi yang mengembalikan nilai di satu jalur harus melakukannya di semua jalur; tulis `kembalikan kosong` di jalur yang tidak punya hasil. |
+| Apa saja bisa `None` | Hanya `T?` yang bisa kosong. Tanpa pemeriksaan ada peringatan, dan jika ternyata kosong program menimbulkan `TypeError` atau `AttributeError` seperti Python; dengan `--strict` pemeriksaan wajib. `simpul.kiri!` berarti "pasti ada". |
 | Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |

@@ -12,7 +12,8 @@ j = find(["p", "q"], "z")
 if j is none: print("missing")
 if i: print("truthy", i + 1)
 zero = find(["p"], "p")
-if zero: print("zero is present, so it is true", zero + 1)
+if zero is not none: print("zero is present", zero + 1)
+if not zero: print("but not true, as in Python")
 class Node:
     value: int
     next: Node? = none
