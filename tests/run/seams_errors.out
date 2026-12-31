@@ -1,0 +1,7 @@
+['Dog:Rex:woof', 'Cat:Tom:meow']
+6 ['+tea', '-tea', '+milk', '!KeyError', '-milk', '+tea', '-tea']
+true
+index list index out of range ['!IndexError', '-inner', '!IndexError', '-outer']
+b'\x01\x02' abc! 2 true b'z'
+true true true Conf(opts=<Opt.AB: 3>, extra=none)
+{"a": ["apple", "avocado"], "b": ["bob"]} {"k": "dog", "o": 3, "p": [1, null]}

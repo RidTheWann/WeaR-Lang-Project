@@ -69,3 +69,13 @@ for make in (lambda: json.dumps({"s": Secret(1)}), lambda: json.dumps([Secret(2)
         print(make())
     except TypeError as e:
         print(e)
+
+# defaultdict and Counter are objects of JSON too.
+from collections import Counter, OrderedDict, defaultdict
+letters: dict[str, int] = defaultdict(int)
+for c in "hello":
+    letters[c] += 1
+print(json.dumps(letters), json.dumps({"n": Counter([1, 1]), "t": tuple([1, 2]), "o": OrderedDict([("z", 1)])}))
+groups = defaultdict(lambda: defaultdict(list))
+groups["x"]["y"].append(1.5)
+print(json.dumps(groups, indent=2))
