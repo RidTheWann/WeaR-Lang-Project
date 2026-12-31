@@ -1,0 +1,41 @@
+# Assigning to `sys.stdout` leads `print` there.
+import sys, io
+old = sys.stdout
+buf = io.StringIO()
+sys.stdout = buf
+print("hi")
+print("there", 2)
+sys.stdout.write("written\n")
+old.write("to the terminal\n")
+sys.stdout = old
+print(repr(buf.getvalue()))
+
+class Tee:
+    def __init__(self, first, second):
+        self.first = first
+        self.second = second
+    def write(self, text):
+        self.first.write(text)
+        self.second.write(text.upper())
+    def flush(self): self.first.flush()
+
+log = io.StringIO()
+sys.stdout = Tee(sys.stdout, log)
+print("both", 1)
+sys.stdout = sys.__stdout__
+print(repr(log.getvalue()))
+
+def capture(f):
+    saved = sys.stdout
+    out = io.StringIO()
+    sys.stdout = out
+    try:
+        f()
+    finally:
+        sys.stdout = saved
+    return out.getvalue()
+
+def hello():
+    print("hello")
+    raise_it = 1
+print(repr(capture(hello)))

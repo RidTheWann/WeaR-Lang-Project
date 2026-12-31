@@ -1071,10 +1071,20 @@ impl<'a> Lexer<'a> {
                     self.pos = t.lo as usize + 1;
                     break Some((before, t.lo as usize));
                 }
-                Some(Op::Eq) if depth == 0 && rest.trim_start().starts_with(['}', ':']) => {
+                Some(Op::Eq) if depth == 0 && rest.trim_start().starts_with(['}', ':', '!']) => {
                     let until = self.end - rest.trim_start().len();
                     shown = Some(self.src[lo..until].to_string());
                     self.pos = until;
+                    match rest.trim_start().chars().next() {
+                        // `{x=!s}`
+                        Some('!') => continue,
+                        // `{x=}` shows a text with its quotes.
+                        Some('}') => {
+                            let part = |kind| Token { kind, hi: t.lo, ..t.clone() };
+                            self.tokens.extend([part(Tok::Op(Op::Bang)), part(Tok::Word { text: "r".into(), kw: None, soft: false })]);
+                        }
+                        _ => {}
+                    }
                     let close = self.token(false);
                     break Some((t.lo as usize, close.lo as usize));
                 }

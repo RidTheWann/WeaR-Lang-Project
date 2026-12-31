@@ -64,11 +64,20 @@ class _Input:
 
 class _Output:
     _fd: int
+    # Where the text goes after `sys.stdout = StringIO()`.
+    _other: fn(str)? = none
+    # The program put something else in its place: `print` does not lead here now.
+    _replaced: bool = false
     def write(self, text: str) -> int:
-        if self._fd == 1:
-            print(text, end="")
-        else:
+        other = self._other
+        if other is not none:
+            other(text)
+        elif self._fd == 2:
             eprint(text, end="")
+        elif self._replaced:
+            __put_out(text)
+        else:
+            print(text, end="")
         return len(text)
     def writelines(self, lines):
         for line in lines:
@@ -91,5 +100,19 @@ struct TextIO:
             return TextIO((text: str) => { v.write(text) }, flush)
 
 stdin = _Input()
-stdout = _Output(1)
+const __stdout__ = _Output(1)
+var stdout = __stdout__
 stderr = _Output(2)
+
+# `sys.stdout = out`
+def _set_stdout(out):
+    global stdout
+    if out is _Output:
+        stdout = out
+    else:
+        stdout = _Output(1, (text: str) => { out.write(text) })
+    now = stdout
+    __stdout__._replaced = now is not __stdout__
+    __redirected.clear()
+    if now is not __stdout__:
+        __redirected.append((text: str) => { now.write(text) })

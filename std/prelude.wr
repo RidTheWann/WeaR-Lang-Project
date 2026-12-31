@@ -402,14 +402,15 @@ def len(x) -> int:
 def hash(x) -> int:
     return x.__hash__()
 
-# In a program that uses `contextlib.redirect_stdout`, `print` calls `__put`; the last function here takes the text.
+# In a program that uses `contextlib.redirect_stdout` or assigns to `sys.stdout`, `print` calls `__put`; the last function here takes the text.
 var __redirected: list[fn(str)] = []
 def __put(text: str):
     n = __list_len(__redirected)
     if n > 0:
         __redirected[n - 1](text)
     else:
-        print(text, end="")
+        __put_out(text)
+def __put_out(text: str): print(text, end="")
 
 # `f(**d)`: the names in `d` must be parameters without another argument, and those without a default must be there.
 # `rest`: there is a parameter `**options` for all other names.
@@ -765,9 +766,12 @@ def sorted(xs, key=none, reverse: bool = false):
     return out
 
 def reversed(xs):
-    out = list(xs)
-    __list_reverse(out)
-    return out
+    if __has_method(xs, "__reversed__"):
+        return xs.__reversed__()
+    else:
+        out = list(xs)
+        __list_reverse(out)
+        return out
 
 # These give a list, but a generator when they get one: it may be endless.
 def map(f, xs):
@@ -1039,6 +1043,17 @@ def __iter(xs):
         yield x
 
 # `x in xs` for objects that can only be iterated.
+# The elements of an object that only has `__getitem__`.
+def __each_index(xs):
+    i = 0
+    while true:
+        try:
+            x = xs[i]
+        except IndexError:
+            return
+        yield x
+        i += 1
+
 def __found_in(xs, x) -> bool:
     for y in xs:
         if y == x:

@@ -1669,6 +1669,12 @@ impl<'a> Checker<'a> {
                 match ret.first.filter(|_| ret.inferred) {
                     Some(first) => {
                         let (a, b) = (self.show(ret.ty), self.show(x.ty));
+                        let number = |t: Ty| matches!(self.t.get(self.t.shallow(t)), TyK::Int(_) | TyK::Float(_));
+                        let help = if number(ret.ty) && number(x.ty) {
+                            ("write `-> float` behind the parameters: every result is a float then", "tulis `-> float` di belakang parameter: semua hasilnya menjadi float")
+                        } else {
+                            ("all results must have one type; an enum can hold different types", "semua hasil harus setipe; enum bisa memuat tipe yang berbeda")
+                        };
                         self.diag(
                             Diag::error(
                                 e.span,
@@ -1676,10 +1682,7 @@ impl<'a> Checker<'a> {
                                 format!("`{name}` mengembalikan `{b}` di sini tetapi `{a}` di tempat lain"),
                             )
                             .note(first, format!("`{a}` is returned here"), format!("`{a}` dikembalikan di sini"))
-                            .help(
-                                "all results must have one type; an enum can hold different types",
-                                "semua hasil harus setipe; enum bisa memuat tipe yang berbeda",
-                            ),
+                            .help(help.0, help.1),
                         );
                     }
                     None => {
