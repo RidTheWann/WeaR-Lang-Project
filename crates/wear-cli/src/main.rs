@@ -223,7 +223,7 @@ commands
   check files...           report errors only (--json for editors, --target)
   fmt files...             format in place (--check: only report)
   translate file --to id   rewrite keywords in another language (-o <path>)
-  doc [name]               the standard library: a module, a type or a function
+  doc [name]               the standard library: json, str, sorted, math.sqrt, str.split
   new name                 create a project
   repl                     interactive session
   watch [file] [args...]   run again after every change
@@ -265,7 +265,7 @@ perintah
   check berkas...          hanya laporkan galat (--json untuk editor, --target)
   fmt berkas...            rapikan di tempat (--check: hanya laporkan)
   translate berkas --to id ganti kata kunci ke bahasa lain (-o <path>)
-  doc [nama]               pustaka standar: modul, tipe, atau fungsi
+  doc [nama]               pustaka standar: json, str, sorted, math.sqrt, str.split
   new nama                 buat proyek
   repl                     sesi interaktif
   watch [berkas] [argumen...]  jalankan lagi setiap ada perubahan
