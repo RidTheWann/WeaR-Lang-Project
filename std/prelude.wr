@@ -1614,6 +1614,14 @@ def __complex_part(x: float, part: __Spec, s: __Spec) -> str:
     if at >= 0 and at == __str_len(text) - 2:
         return __str_slice(text, 0, at + (1 if s.alt else 0))
     return text
+# A class in `Dog.__mro__`.
+@frozen
+struct __TypeInfo:
+    __name__: str
+    _shown: str
+    def __repr__(self) -> str: return self._shown
+
+def __type_info(name: str, shown: str) -> __TypeInfo: return __TypeInfo(name, shown)
 
 def tuple(xs):
     if xs is tuple:

@@ -137,6 +137,7 @@ impl Pass {
             is_struct: true,
             base: None,
             more: vec![],
+            unsaid: vec![],
             options: vec![],
             protocol: false,
             fields: kept.iter().zip(&types).map(|(n, t)| FieldDef { name: ident(n.clone(), at), ty: Some(named_type(t, at)), default: None }).collect(),

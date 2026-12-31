@@ -1,12 +1,14 @@
 //! `Json`, the type whose values are of any kind, as Python's all are: where a plain type is needed
 //! the value inside is taken, and the running program checks that it is one.
 
+use super::calls::Av;
 use super::exprs::*;
 use super::iter::{IterSrc, Src};
+use super::widen::MAX_PASSES;
 use super::*;
 use crate::modules::imports_std;
 use wear_ir::Builtin;
-use wear_syntax::ast::BinOp;
+use wear_syntax::ast::{BinOp, Expr, ExprKind};
 
 impl<'a> Checker<'a> {
     fn json_decl(&self) -> Option<DeclId> {
@@ -41,6 +43,59 @@ impl<'a> Checker<'a> {
             TyK::Nom(..) => self.is_json(t) || self.long_tuple(t).is_some_and(|t| self.is_data(t)),
             _ => false,
         }
+    }
+
+    /// `emit("login", {"user": "ana"})` and `emit("buy", {"user": "bo", "price": 2.5})`: notes that the parameter gets
+    /// dicts or lists of plain values here, and of a `Json` there.
+    pub(super) fn note_kind(&mut self, param: Span, t: Ty) {
+        let (TyK::Dict(_, item) | TyK::List(item)) = self.t.get(t) else { return };
+        let (any, plain) = (self.is_json(item), self.is_data(t));
+        if any || plain {
+            let known = self.kinds.entry(param).or_default();
+            *known = (known.0 || !any, known.1 || any);
+        }
+    }
+
+    /// Two containers do not go together because only one has elements of any kind: then all calls of such
+    /// functions get elements of any kind.
+    pub(super) fn same_kinds(&mut self, a: Ty, b: Ty) {
+        let item = |s: &Self, t: Ty| match s.t.get(t) {
+            TyK::Dict(_, t) | TyK::List(t) => Some(t),
+            _ => None,
+        };
+        let (Some(x), Some(y)) = (item(self, a), item(self, b)) else { return };
+        if self.is_json(x) == self.is_json(y) || !self.is_data(x) || !self.is_data(y) || self.pass > MAX_PASSES {
+            return;
+        }
+        let both = self.kinds.iter().filter(|k| *k.1 == (true, true)).map(|k| *k.0);
+        let before = self.any_kind.len();
+        self.any_kind.extend(both);
+        self.start_again |= self.any_kind.len() > before;
+    }
+
+    /// The type that a dict or list of plain values needs for such a parameter.
+    pub(super) fn any_values(&mut self, t: Ty) -> Option<Ty> {
+        let json = self.json_type()?;
+        match self.t.get(t) {
+            TyK::Dict(_, v) if self.is_data(t) && !self.is_json(v) => Some(self.t.dict(STR, json)),
+            TyK::List(v) if self.is_data(t) && !self.is_json(v) => Some(self.t.list(json)),
+            _ => None,
+        }
+    }
+
+    /// The type of a literal for such a parameter.
+    pub(super) fn any_values_of(&mut self, v: &Av<'a>) -> Option<Ty> {
+        let json = self.json_type()?;
+        match v {
+            Av::E(Expr { kind: ExprKind::Dict(_) | ExprKind::DictComp { .. }, .. }) => Some(self.t.dict(STR, json)),
+            Av::E(Expr { kind: ExprKind::List(_) | ExprKind::ListComp { .. }, .. }) => Some(self.t.list(json)),
+            _ => None,
+        }
+    }
+
+    /// Elements of this type can become a `Json` when another value is added later. Int literals have a variable of their own.
+    pub(super) fn may_mix(&self, t: Ty) -> bool {
+        !self.cxr().env.is_std && self.t.root(t).is_none() && !self.t.has_vars(t) && !self.is_json(t) && self.is_data(t)
     }
 
     /// `row["n"] = int(row["n"])`: if the rows are those of a `csv.DictReader`, they have to hold any plain value.
@@ -94,6 +149,11 @@ impl<'a> Checker<'a> {
                 _ => m,
             };
         }
+        self.mixed_in(m, is_std, a, b, at, span)
+    }
+
+    /// `mixed` for a place in the module `m`, or, if `is_std`, in the library that `m` calls.
+    fn mixed_in(&mut self, m: ModId, is_std: bool, a: Ty, b: Ty, at: Span, span: Span) -> Option<Ty> {
         let module = &self.loaded.mods[m.0 as usize];
         let (mixes, silent) = (module.mixes, module.says_mixed);
         let json = if is_std && !mixes { self.mixed_type() } else { self.json_type().filter(|_| self.d.json[m.0 as usize].is_some()) };
@@ -114,6 +174,10 @@ impl<'a> Checker<'a> {
                 let parts: Option<Vec<Ty>> = x.iter().zip(y.iter()).map(|(p, q)| self.join_parts(*p, *q, span)).collect();
                 return Some(self.t.tuple(parts?));
             }
+        }
+        if let (Some(x), Some(y)) = (self.long_tuple(a), self.long_tuple(b)) {
+            let elem = self.join_parts(x, y, span)?;
+            return self.long_type(elem);
         }
         if json.is_some() && !mixes {
             return json;
@@ -144,6 +208,17 @@ impl<'a> Checker<'a> {
             )
         });
         json
+    }
+
+    /// `def parse(self, text)` gives an `int` in one class and a `str` in another.
+    pub(super) fn mixed_results(&mut self, a: Ty, b: Ty, over: InstId) -> Option<Ty> {
+        let InstKind::Fn(f) = self.insts[over.ix()].kind else { return None };
+        let f = self.d.func(f);
+        let (m, span) = (f.module, f.def.name.span);
+        if self.is_std_mod(m) || f.def.ret.is_some() || !self.is_data(a) || !self.is_data(b) {
+            return None;
+        }
+        self.mixed_in(m, false, a, b, span, span)
     }
 
     /// The type for two parts of a literal. None among values of several types is a `Json`, not an optional one.

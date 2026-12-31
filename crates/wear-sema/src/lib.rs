@@ -310,6 +310,10 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             wishes.apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
             return Err(diags);
         }
+        if c.mix_anyway {
+            wishes.mix.extend(c.wants_mix.iter());
+            return Err(diags);
+        }
         let program = match finish::finish(&mut c, loaded.std_modules.clone()) {
             Ok(p) => p,
             Err(more) => {

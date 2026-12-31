@@ -1,0 +1,58 @@
+PLUGINS = {}
+ALL = []
+
+def register(name):
+    def deco(cls):
+        PLUGINS[name] = cls
+        return cls
+    return deco
+
+def listed(cls):
+    ALL.append(cls)
+    return cls
+
+class Plugin:
+    def run(self, x):
+        raise NotImplementedError
+
+@listed
+@register("double")
+class Double(Plugin):
+    def run(self, x):
+        return x * 2.0
+
+@register("half")
+@listed
+class Half(Plugin):
+    def run(self, x):
+        return x / 2
+
+def create(name):
+    if name not in PLUGINS:
+        raise KeyError(name)
+    return PLUGINS[name]()
+
+for name, cls in PLUGINS.items():
+    print(name, cls().run(10))
+print(create("half").run(5), len(ALL))
+print([c().run(1) for c in ALL])
+
+class Shop:
+    def __init__(self):
+        self.made = {}
+    def sells(self, name):
+        def deco(cls):
+            self.made[name] = cls
+            return cls
+        return deco
+    def add(self, cls):
+        self.made["plain"] = cls
+        return cls
+shop = Shop()
+@shop.sells("bread")
+class Bread(Plugin):
+    def run(self, x): return x + 0.5
+@shop.add
+class Cake(Plugin):
+    def run(self, x): return x + 1.5
+print([(n, c().run(1)) for n, c in shop.made.items()])

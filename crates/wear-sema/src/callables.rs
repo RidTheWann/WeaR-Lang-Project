@@ -185,6 +185,7 @@ fn object(f: &FuncDef, class: &Name, outer: &[Name]) -> Stmt {
         is_struct: false,
         base: None,
         more: vec![],
+        unsaid: vec![],
         options: vec![],
         protocol: false,
         fields: vec![],

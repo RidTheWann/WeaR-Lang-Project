@@ -1,4 +1,4 @@
-# `and`/`or` give an operand when both sides have the same type, else a bool.
+# `and`/`or` give an operand, `print` shows what Python shows.
 print("" or "default", "x" or "default", "a" and "b", "" and "b")
 print(0 or 7, 3 and 4, 0 and 4, [] or [1])
 print(1 > 0 and 2 > 1, true or false, not 0, not "", not [1])

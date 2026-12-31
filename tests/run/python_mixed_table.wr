@@ -1,0 +1,27 @@
+rows = [
+    ("Name", "Qty", "Price"),
+    ("Apple", 3, 1.5),
+    ("Kiwi", 12, 0.25),
+    ("Melon", 1, 3),
+]
+
+
+def fmt(v):
+    if isinstance(v, float):
+        return f"{v:.2f}"
+    return str(v)
+
+
+widths = [max(len(fmt(r[i])) for r in rows) for i in range(3)]
+for n, r in enumerate(rows):
+    cells = []
+    for v, w in zip(r, widths):
+        cells.append(fmt(v).ljust(w) if isinstance(v, str) else fmt(v).rjust(w))
+    print(" | ".join(cells))
+    if n == 0:
+        print("-+-".join("-" * w for w in widths))
+total = sum(q * p for _, q, p in rows[1:])
+print("total", total)
+cols = list(zip(*rows))
+print(cols[0])
+print(cols[1][1:])

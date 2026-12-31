@@ -224,6 +224,8 @@ pub struct ClassDef {
     pub base: Option<TypeExpr>,
     /// `class Button(Widget, Clickable)`: the base classes after the first one.
     pub more: Vec<TypeExpr>,
+    /// `ABC`, `Protocol` and `Generic`, with the number of base classes before each: only `__mro__` tells of them.
+    pub unsaid: Vec<(usize, Rc<str>)>,
     /// `class Csv(Exporter, name="csv")`: for `__init_subclass__` of the base class.
     pub options: Vec<Arg>,
     /// `class Drawable(Protocol)`

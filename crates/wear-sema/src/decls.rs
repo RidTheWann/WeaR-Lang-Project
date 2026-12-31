@@ -289,6 +289,7 @@ pub struct TypeDecl<'a> {
     pub base: Option<&'a TypeExpr>,
     /// `Clickable` in `class Button(Widget, Clickable)`
     pub more: &'a [TypeExpr],
+    pub unsaid: &'a [(usize, Name)],
     /// The base classes as the program names them.
     pub direct: Vec<(DeclId, &'a TypeExpr)>,
     /// The class that this one adds to in memory. With several base classes it may be a link, see `linear`.
@@ -810,6 +811,7 @@ impl<'a> Collector<'a, '_> {
             generics: c.generics.iter().map(|g| g.name.clone()).collect(),
             base: c.base.as_ref(),
             more: &c.more,
+            unsaid: &c.unsaid,
             direct: vec![],
             base_decl: None,
             line: vec![id],
@@ -857,6 +859,7 @@ impl<'a> Collector<'a, '_> {
             generics: e.generics.iter().map(|g| g.name.clone()).collect(),
             base: None,
             more: &[],
+            unsaid: &[],
             direct: vec![],
             base_decl: None,
             line: vec![id],

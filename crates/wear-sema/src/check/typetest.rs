@@ -4,6 +4,7 @@
 use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::*;
+use crate::linear::Above;
 use wear_ir::{Builtin, IntKind};
 use wear_syntax::ast::{Arg, CmpOp, Expr, ExprKind, StmtKind};
 
@@ -307,6 +308,39 @@ impl<'a> Checker<'a> {
             StmtKind::Class(c) if c.name.span == at => Some(c.doc.as_deref()),
             _ => None,
         })
+    }
+
+    /// The classes in `Dog.__mro__` or `Dog.__bases__`, as a list.
+    pub(super) fn class_line(&mut self, d: DeclId, direct: bool, span: Span) -> TExpr {
+        let mut line = self.d.python_line(d);
+        if direct {
+            let mut bases: Vec<Above> = self.d.ty(d).direct.iter().map(|b| Above::Class(b.0)).collect();
+            for (i, n) in self.d.ty(d).unsaid.iter().rev() {
+                let known = line.iter().find(|a| matches!(a, Above::Python(p) if **p == **n));
+                bases.splice(*i..*i, known.cloned());
+            }
+            line = if bases.is_empty() { vec![Above::Python("object")] } else { bases };
+        }
+        let mut parts = vec![];
+        for a in line {
+            let (name, module) = match a {
+                Above::Class(d) => {
+                    let (t, m) = (self.d.ty(d), self.d.ty(d).module);
+                    let own = if m == self.loaded.main { "__main__".to_string() } else { self.loaded.mods[m.0 as usize].name.clone() };
+                    let lib = self.is_std_mod(m) && m == crate::modules::PRELUDE;
+                    match &*t.name {
+                        "Error" if lib => ("Exception".into(), String::new()),
+                        n => (Name::from(n), if lib { String::new() } else { own }),
+                    }
+                }
+                Above::Python(n) => (n.into(), if n == "ABC" { "abc" } else if n == "Protocol" || n == "Generic" { "typing" } else { "" }.to_string()),
+            };
+            let dot = if module.is_empty() { "" } else { "." };
+            let shown = str_lit(&format!("<class '{module}{dot}{name}'>"), span);
+            parts.push(self.prelude_call("__type_info", vec![str_lit(&name, span), shown], span));
+        }
+        let ty = self.t.list(parts[0].ty);
+        TExpr::new(TK::ListLit(parts), ty, span)
     }
 
     /// `type(x).__name__`, `Dog.__name__`, `f.__name__`; `long`: `__qualname__`
