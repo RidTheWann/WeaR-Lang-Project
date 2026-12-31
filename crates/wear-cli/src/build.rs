@@ -217,13 +217,20 @@ pub fn foreign_inputs(cc: &Cc, flags: &[String], opts: &Opts) -> String {
 /// other processes never see half a file and a running program can be replaced.
 pub fn compile_c(cc: &Cc, source: &str, before: &[String], after: &[String], out: &Path, opts: &Opts) -> Result<(), i32> {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let id = format!("{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
+    // A linker may write the name of its output into it (DLLs), so the temporary part is the directory. One that is
+    // there already belongs to a process that was killed, or to one in another container with the same number.
+    let (id, part) = loop {
+        let id = format!("{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
+        let part = out.with_file_name(format!(".wear-{id}.part"));
+        match fs::create_dir(&part) {
+            Ok(()) => break (id, part),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(cannot_write(out, &e)),
+        }
+    };
     let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let c_name = format!("{stem}-{id}.c");
     let c_file = scratch_dir().join(&c_name);
-    // A linker may write the name of its output into it (DLLs), so the temporary part is the directory.
-    let part = out.with_file_name(format!(".wear-{id}.part"));
-    fs::create_dir(&part).map_err(|e| cannot_write(out, &e))?;
     let made = part.join(out.file_name().unwrap_or_default());
     let done = write_file(&c_file, source.as_bytes()).and_then(|_| {
         let mut cmd = cc.command();
