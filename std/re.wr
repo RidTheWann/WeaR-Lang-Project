@@ -115,6 +115,13 @@ const _max_code = 100000
 const _DIGITS = "0123456789"
 const _LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
+# Digits that are known to be right
+def _number(text: str, base: int) -> int:
+    var n = 0
+    for c in text:
+        n = min(n * base + __hex_digit(ord(c)), 0xFFFFFFFFFF)
+    return n
+
 class _Parser:
     source: str
     # The characters
@@ -154,7 +161,8 @@ class _Parser:
         return (I if self.ignore_case else 0) | (M if self.multi_line else 0) | (S if self.dot_all else 0) | (X if self.verbose else 0) | (A if self.ascii else U)
 
     # The error is `back` characters before the current one.
-    def fail(self, message: str, back: int = 0) -> PatternError: return PatternError(message, self.source, self.at - back)
+    # Raises itself, which keeps the many callers small.
+    def fail(self, message: str, back: int = 0) -> PatternError: raise PatternError(message, self.source, self.at - back)
 
     # "" at the end
     def peek(self) -> str: return self.text[self.at] if self.at < len(self.text) else ""
@@ -259,8 +267,8 @@ class _Parser:
         if not self.accept("}"):
             self.at = before
             return none
-        least = int(low) if low != "" else 0
-        most = int(high) if high != "" else _no_limit
+        least = _number(low, 10) if low != "" else 0
+        most = _number(high, 10) if high != "" else _no_limit
         if most >= 0 and most < least:
             raise self.fail("min repeat greater than max repeat", self.at - before)
         if least > _max_repeat or most > _max_repeat:
@@ -344,35 +352,34 @@ class _Parser:
 
     # The flags to turn on and off; true for flags that stand alone
     def group_flags(self, first: str) -> (str, str, bool):
+        on, end = self.letters(first, "missing -, : or )", "-:)") if first != "-" else ("", "-")
+        if end != "-":
+            return (on, "", end == ")")
+        off = self.letters(self.flag(self.next(), "missing flag", ""), "missing :", ":")[0]
+        for f in off:
+            if f in on:
+                raise self.fail("bad inline flags: flag turned on and off", 1)
+        return (on, off, false)
+
+    # Flags up to one of `stops`, and that
+    def letters(self, first: str, missing: str, stops: str) -> (str, str):
+        var found = ""
         var c = first
-        var on = ""
-        var off = ""
-        while c != "-":
+        while c not in stops:
+            if stops == ":" and c in "aLu":
+                raise self.fail("bad inline flags: cannot turn off flags 'a', 'u' and 'L'")
             if c == "L":
                 raise self.fail("bad inline flags: cannot use 'L' flag with a str pattern")
-            on += c
-            if "a" in on and "u" in on:
+            found += c
+            if "a" in found and "u" in found:
                 raise self.fail("bad inline flags: flags 'a', 'u' and 'L' are incompatible")
-            c = self.next()
-            if c == ")":
-                return (on, "", true)
-            if c == ":":
-                return (on, "", false)
-            if c == "" or c not in "aiLmsux-":
-                raise self.fail("unknown flag" if c.isalpha() else "missing -, : or )", len(c))
-        c = self.next()
-        if c == "" or c not in "aiLmsux":
-            raise self.fail("unknown flag" if c.isalpha() else "missing flag", len(c))
-        while c != ":":
-            if c in "aLu":
-                raise self.fail("bad inline flags: cannot turn off flags 'a', 'u' and 'L'")
-            off += c
-            c = self.next()
-            if c == "" or c not in "aiLmsux:":
-                raise self.fail("unknown flag" if c.isalpha() else "missing :", len(c))
-        if any(f in on for f in off):
-            raise self.fail("bad inline flags: flag turned on and off", 1)
-        return (on, off, false)
+            c = self.flag(self.next(), missing, stops)
+        return (found, c)
+
+    def flag(self, c: str, missing: str, stops: str) -> str:
+        if c == "" or c not in "aiLmsux" and c not in stops:
+            raise self.fail("unknown flag" if c.isalpha() else missing, len(c))
+        return c
 
     def capture(self, name: str, start: int) -> _Node:
         index = self.groups
@@ -434,7 +441,7 @@ class _Parser:
         name = self.until(")")
         var group = 0
         if name.isascii() and name.isdigit():
-            group = int(name) if len(name) < 10 else 999999999
+            group = _number(name, 10) if len(name) < 10 else 999999999
             if group == 0:
                 raise self.fail("bad group number", len(name) + 1)
             self.later.append((group, self.at - len(name) - 1))
@@ -492,14 +499,14 @@ class _Parser:
             var digits = c + self.run(_DIGITS, 1)
             if len(digits) == 2 and digits[0] < "8" and digits[1] < "8" and self.peek() != "" and self.peek() in "01234567":
                 return self.char(self.octal(digits + self.next()))
-            group = int(digits)
+            group = _number(digits, 10)
             if group >= self.groups:
                 raise self.fail(f"invalid group reference {group}", len(digits))
             return self.back(group, len(digits) + 1)
         return self.char(self.escaped_char(c, false))
 
     def octal(self, digits: str) -> str:
-        n = int(digits, 8)
+        n = _number(digits, 8)
         if n > 255:
             raise self.fail(f"octal escape value \\{digits} outside of range 0-0o377", len(digits) + 1)
         return chr(n)
@@ -525,7 +532,7 @@ class _Parser:
 
     def hex(self, kind: str, digits: int) -> str:
         found = self.run("0123456789abcdefABCDEF", digits)
-        n = int(found, 16) if len(found) == digits else 0
+        n = _number(found, 16) if len(found) == digits else 0
         if len(found) < digits or n > 0x10FFFF:
             raise self.fail(f"{'incomplete' if len(found) < digits else 'bad'} escape \\{kind}{found}", len(found) + 2)
         return chr(n)
@@ -989,7 +996,7 @@ def _template(source: str, pattern: Pattern) -> list[(str, int)]:
             name = p.until(">")
             length = len(name) + 1
             if name.isascii() and name.isdigit():
-                group = int(name) if len(name) < 10 else 999999999
+                group = _number(name, 10) if len(name) < 10 else 999999999
             elif not name.isidentifier():
                 raise p.fail(f"bad character in group name {repr(name)}", length)
             elif name in pattern.names:
@@ -997,14 +1004,14 @@ def _template(source: str, pattern: Pattern) -> list[(str, int)]:
             else:
                 raise IndexError(f"unknown group name {repr(name)}")
         elif d == "0":
-            text += chr(int(d + p.run("01234567", 2), 8) % 256)
+            text += chr(_number(d + p.run("01234567", 2), 8) % 256)
         elif d in _DIGITS:
             digits = d + p.run(_DIGITS, 1)
             length = len(digits)
             if length == 2 and d < "8" and digits[1] < "8" and p.peek() != "" and p.peek() in "01234567":
                 text += p.octal(digits + p.next())
             else:
-                group = int(digits)
+                group = _number(digits, 10)
         elif d in "abfnrtv\\":
             text += "\x07\b\f\n\r\t\v\\"["abfnrtv\\".index(d)]
         elif d in _LETTERS:
