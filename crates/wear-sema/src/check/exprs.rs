@@ -1028,6 +1028,7 @@ impl<'a> Checker<'a> {
 
     fn attr_expr(&mut self, e: &'a Expr, obj: &'a Expr, name: &'a ast::Ident, optional: bool, want: Option<Ty>, wide: bool) -> TExpr {
         let span = e.span;
+        let obj = super::calls::without_object(obj).unwrap_or(obj);
         if !optional {
             if let Some(x) = self.super_attr(obj, name, span) {
                 return x;
@@ -2195,6 +2196,12 @@ impl<'a> Checker<'a> {
 
     /// `hasattr(x, "name")`: known now, unless only some subclasses have it.
     fn has_attr(&mut self, x: &'a Expr, m: &str, span: Span) -> Cond {
+        // `super().save() if hasattr(super(), "save") else none` in a class that is a part of others
+        if let Some(base) = self.super_base(x) {
+            let has = base.is_some_and(|t| self.find_method(t, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(t, m).is_some());
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(has, span), yes: here.clone(), no: here, known: Some(has) };
+        }
         let v = self.expr_wide(x);
         let ty = self.concrete(v.ty);
         let plain = match self.t.get(ty) {
