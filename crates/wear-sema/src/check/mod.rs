@@ -534,7 +534,9 @@ pub struct Checker<'a> {
     /// The flag: also with a type that was only guessed.
     idle: HashMap<(u64, Span), bool>,
     /// Types of values that skipped code would have needed: they have to stay unknown.
-    skipped: Vec<(Ty, Span)>,
+    skipped: Vec<late::Skipped>,
+    /// Code that seemed to get no values in an earlier pass, but does.
+    awake: HashSet<(u64, Span)>,
     /// Places that created an unknown type, with the type.
     sites: Vec<(late::Site, Ty, std::ops::Range<u32>)>,
     /// Types that earlier rounds have found out for such places. Never undone.
@@ -574,6 +576,7 @@ impl<'a> Checker<'a> {
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
+        self.awake = last.awake;
         self.nested = last.nested;
         self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
     }
@@ -632,6 +635,7 @@ impl<'a> Checker<'a> {
             open_code: vec![],
             idle: HashMap::new(),
             skipped: vec![],
+            awake: HashSet::new(),
             sites: vec![],
             hints: HashMap::new(),
             arities: HashMap::new(),
@@ -1348,14 +1352,7 @@ impl<'a> Checker<'a> {
         }
         found.extend(self.d.globals.iter().zip(&self.globals).map(|(g, s)| (g.span, s.ty)));
         found.retain(|(span, ty)| self.t.has_vars(*ty) && !self.t.has_error(*ty) && !self.valueless.contains(span));
-        for (ty, span) in std::mem::take(&mut self.skipped) {
-            if self.missing_value(ty).is_none() && !self.t.has_error(ty) {
-                self.diags.push(
-                    Diag::error(span, "the type of this value is known too late", "tipe nilai ini baru diketahui belakangan")
-                        .help("add a type annotation where the value is created", "beri anotasi tipe di tempat nilai ini dibuat"),
-                );
-            }
-        }
+        self.wake_skipped();
         let mut lits = vec![];
         for (_, ty) in found {
             let mut vars = vec![];

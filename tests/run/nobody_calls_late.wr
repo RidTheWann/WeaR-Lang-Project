@@ -1,0 +1,18 @@
+# `unused` is checked although nobody calls it, and only it tells what `f1` gets.
+def traced(f):
+    def w(*a):
+        print("in", len(a))
+        r = f(*a)
+        return r
+    return w
+@traced
+def f1(a2):
+    return str(a2) + "!"
+def unused():
+    print(f1(3), f1(4))
+xs = []
+def show():
+    for x in xs: print(x + 1)
+show()
+def fill(): xs.append(5)
+print("done")

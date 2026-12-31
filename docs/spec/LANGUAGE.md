@@ -199,7 +199,8 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   (its elements must have one type then). Too few values panic; for a tuple they are a compile error.
 * Order of evaluation, as in Python: in `target = value` first the value, then the object and index of the target; in `target += value` first the target.
 * `(n := value)` inside an expression assigns to `n` like a statement and gives the value. In a comprehension the variable belongs to the function around it, in a
-  lambda to the lambda. It has a value afterwards only where the expression is certain to have run.
+  lambda to the lambda. It has a value afterwards only where the expression is certain to have run. A name that only a generator
+  expression gives a value to belongs to the generator.
 * Functions, classes, enums and type aliases can be used before their definition in the file.
 * `D = Decimal` or `F = fractions.Fraction` at the top of a file is a second name for the class, for calls, annotations, `isinstance`, `except` and base classes, if `D` gets no other value.
   In a function the name of a class is only a function value that makes objects from one kind of arguments.

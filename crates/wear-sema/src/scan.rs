@@ -360,8 +360,10 @@ pub fn pattern_names(p: &Pattern, out: &mut Vec<Name>) {
 pub struct Writes {
     /// How many times each name is assigned (declarations included).
     pub names: HashMap<Name, u32>,
-    /// Names assigned inside nested functions.
+    /// Names assigned inside nested functions and generator expressions.
     pub in_closures: HashSet<Name>,
+    /// How many times each name is assigned inside generator expressions.
+    pub in_generators: HashMap<Name, u32>,
     /// A field or element is assigned, or something is called.
     pub fields: bool,
     /// Names of the fields that are assigned.
@@ -370,6 +372,7 @@ pub struct Writes {
     pub none_tests: HashSet<Name>,
     /// Names that are conditions by themselves.
     pub conditions: HashSet<Name>,
+    inside_generator: bool,
 }
 
 pub fn writes(b: &Block) -> Writes {
@@ -433,6 +436,20 @@ fn writes_in(e: &Expr, w: &mut Writes, nested: bool) {
     let mut nested = nested;
     match &e.kind {
         ExprKind::Call { .. } => w.fields = true,
+        ExprKind::GenExp { .. } => {
+            let mut names = vec![];
+            walrus_names(e, &mut names);
+            for (n, _) in names {
+                w.in_closures.insert(n.clone());
+                if !w.inside_generator {
+                    *w.in_generators.entry(n).or_insert(0) += 1;
+                }
+            }
+            let outer = std::mem::replace(&mut w.inside_generator, true);
+            each_child(e, &mut |c| writes_in(c, w, nested));
+            w.inside_generator = outer;
+            return;
+        }
         ExprKind::Compare(a, rest) => {
             if let (ExprKind::Name(n), [(_, Expr { kind: ExprKind::None, .. })]) = (&a.kind, &rest[..]) {
                 w.none_tests.insert(n.clone());

@@ -477,6 +477,11 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn in_generator(&self) -> bool {
+        let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
+        lambda.is_some_and(|l| matches!(self.lambdas[l.ix()].src, super::LamSrc::Gen { .. }))
+    }
+
     pub(super) fn dest_name(&mut self, name: &Name, span: Span) -> Dest {
         let own = |place: TExpr| Dest::Place { place, name: name.to_string(), init: None };
         match self.resolve(name) {
@@ -497,7 +502,10 @@ impl<'a> Checker<'a> {
                 own(TExpr::new(TK::Var(v), ty, span))
             }
             Res::Later(at) => {
-                if !self.frame().plain.contains_key(name) {
+                // `any((last := x) > 2 for x in xs)`: nobody else has a `last`.
+                let w = &self.cxr().writes;
+                let private = self.in_generator() && w.names.get(name).is_some_and(|n| w.in_generators.get(name) == Some(n));
+                if !private && !self.frame().plain.contains_key(name) {
                     self.diag(
                         Diag::error(
                             span,

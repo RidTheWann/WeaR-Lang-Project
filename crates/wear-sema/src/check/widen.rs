@@ -9,7 +9,7 @@ use super::infer::Why;
 use super::*;
 
 /// Passes over the whole program; more than any sane program needs.
-const MAX_PASSES: u32 = 24;
+pub(super) const MAX_PASSES: u32 = 24;
 
 impl<'a> Checker<'a> {
     /// The type comes from a place without a declared type.
