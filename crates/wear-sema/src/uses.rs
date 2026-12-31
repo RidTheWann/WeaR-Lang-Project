@@ -22,7 +22,7 @@ pub fn root<'t>(c: &Checker, place: &'t TExpr) -> &'t TExpr {
     match &place.kind {
         TK::Field(o, _) if is_struct(c, o.ty) => root(c, o),
         TK::Unwrap(o, _) if is_struct(c, place.ty) => root(c, o),
-        _ => place,
+        _ => behind_test(place).unwrap_or(place),
     }
 }
 

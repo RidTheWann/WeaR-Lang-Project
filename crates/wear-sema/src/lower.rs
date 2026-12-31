@@ -943,6 +943,10 @@ impl<'c, 'a> Lower<'c, 'a> {
                 ex(ExprKind::Global(g), ty, span)
             }
             TK::Index(..) | TK::DictIndex(..) => self.element(e, pre),
+            TK::Block(test, _) if behind_test(e).is_some() => {
+                self.stmts(test, pre);
+                self.place(behind_test(e).expect("a variable"), pre, post)
+            }
             _ => self.expr(e),
         }
     }

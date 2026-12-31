@@ -570,12 +570,9 @@ impl<'a> Checker<'a> {
         TExpr::error(span)
     }
 
-    pub(super) fn unassigned(&mut self, name: &str, span: Span, at: Option<Span>, ty: Option<Ty>) -> TExpr {
-        let mut d = Diag::error(
-            span,
-            format!("`{name}` may not have a value here"),
-            format!("`{name}` mungkin belum bernilai di sini"),
-        );
+    pub(super) fn unassigned(&mut self, name: &str, span: Span, at: Option<Span>, ty: Option<Ty>, runs: bool) -> TExpr {
+        let new = if runs { Diag::warning } else { Diag::error };
+        let mut d = new(span, format!("`{name}` may not have a value here"), format!("`{name}` mungkin belum bernilai di sini"));
         let declared = at.is_some_and(|at| self.only_declared(at));
         if let Some(at) = at.filter(|at| *at != span) {
             d = match declared {
@@ -612,7 +609,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The statement at `at` is `x: int`.
-    fn only_declared(&self, at: Span) -> bool {
+    pub(super) fn only_declared(&self, at: Span) -> bool {
         fn search(b: &ast::Block, at: Span) -> bool {
             b.iter().any(|s| match &s.kind {
                 ast::StmtKind::Decl { target, value: None, .. } => target.span == at,
@@ -631,10 +628,15 @@ impl<'a> Checker<'a> {
         if !self.cxr().flow.has_var(v) {
             // Report it once.
             self.flow().set_var(v);
+            if let Some(set) = self.may_be_unset(v, span) {
+                self.unassigned(&name, span, Some(at), Some(ty), true);
+                let place = TExpr::new(TK::Var(v), ty, span);
+                return self.or_unset(set, place, &name);
+            }
             if self.t.open_var(ty).is_some() {
                 self.t.unify(ty, ERROR);
             }
-            return self.unassigned(&name, span, Some(at), Some(ty));
+            return self.unassigned(&name, span, Some(at), Some(ty), false);
         }
         if self.t.get(ty) == TyK::NoneT {
             return TExpr::new(TK::None, NONE_T, span);
@@ -644,7 +646,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The code being checked is the top level of the module that owns `g`.
-    fn at_top_level(&self, g: GlobId) -> bool {
+    pub(super) fn at_top_level(&self, g: GlobId) -> bool {
         let c = self.cxr();
         c.env.frames.len() == 1
             && matches!(self.insts[c.inst.ix()].kind, InstKind::Module(m) if m == self.d.globals[g.ix()].module)
@@ -661,7 +663,12 @@ impl<'a> Checker<'a> {
         if self.at_top_level(g) && !in_funcs && !flow.dead && !flow.globs.contains(&g) {
             self.flow().globs.push(g);
             let ty = self.globals[g.ix()].ty;
-            return self.unassigned(&name, span, Some(at), Some(ty));
+            let set = self.may_be_unset_global(g, span);
+            let e = self.unassigned(&name, span, Some(at), Some(ty), set.is_some());
+            return match set {
+                Some(set) => self.or_unset(set, TExpr::new(TK::Global(g), ty, span), &name),
+                None => e,
+            };
         }
         if !self.at_top_level(g) {
             self.read_in_fns.insert(g);
@@ -698,7 +705,7 @@ impl<'a> Checker<'a> {
                 Some(f) => f,
                 None => self.read_var(v, e.span, wide),
             },
-            Res::Later(at) => self.unassigned(n, e.span, Some(at), None),
+            Res::Later(at) => self.unassigned(n, e.span, Some(at), None, false),
             Res::Fn(f) => self.fn_value(e, &[f], want),
             Res::Entry(en) => {
                 if let Some(g) = en.var {
@@ -832,6 +839,7 @@ impl<'a> Checker<'a> {
             }
             TK::Var(v) => Some(Path { root: Root::Var(*v), fields: vec![] }),
             TK::Global(g) => Some(Path { root: Root::Glob(*g), fields: vec![] }),
+            TK::Block(..) if behind_test(e).is_some() => self.path_at(behind_test(e)?, calls),
             TK::Field(o, i) => {
                 let mut p = self.path_at(o, calls)?;
                 p.fields.push(if self.is_fixed(o.ty, *i) { FIXED + *i } else { *i });

@@ -257,11 +257,11 @@ impl Parser<'_> {
                     _ => vec![list],
                 };
                 for t in targets {
-                    if !matches!(t.kind, ExprKind::Index { .. } | ExprKind::Slice { .. }) {
-                        self.error(t.span, "only `d[key]` or `xs[index]` can be deleted", "hanya `d[kunci]` atau `xs[indeks]` yang bisa dihapus");
+                    if !matches!(t.kind, ExprKind::Index { .. } | ExprKind::Slice { .. } | ExprKind::Name(_)) {
+                        self.error(t.span, "only `d[key]`, `xs[index]` or a variable can be deleted", "hanya `d[kunci]`, `xs[indeks]`, atau variabel yang bisa dihapus");
                         self.help(
-                            "a variable is released by itself when it is no longer used",
-                            "variabel dilepas dengan sendirinya ketika tidak dipakai lagi",
+                            "every object of a class has the same fields: give it another value, for example `none`",
+                            "semua objek sebuah kelas punya atribut yang sama: beri nilai lain, misalnya `kosong`",
                         );
                         continue;
                     }

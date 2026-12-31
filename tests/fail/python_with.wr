@@ -13,5 +13,5 @@ class C(B):
     def __exit__(self, kind, error, trace): return True
 def k():
     with C(): x = 1
-    return x                # error: `x` may not have a value here
+    return x                # warning: `x` may not have a value here
 print(g(), k())

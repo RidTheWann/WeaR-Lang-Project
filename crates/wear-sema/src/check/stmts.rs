@@ -832,7 +832,7 @@ impl<'a> Checker<'a> {
             TK::Var(_) | TK::Global(_) | TK::Index(..) | TK::DictIndex(..) => true,
             TK::Field(o, _) => self.is_class(o.ty) || self.is_place(o),
             TK::Unwrap(a, _) => self.is_place(a),
-            _ => false,
+            _ => behind_test(e).is_some(),
         }
     }
 
@@ -1413,7 +1413,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if let Res::Later(at) = self.resolve(n) {
-                self.unassigned(n, target.span, Some(at), None);
+                self.unassigned(n, target.span, Some(at), None, false);
                 self.value(value, None);
                 return vec![];
             }
@@ -2212,13 +2212,17 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         let ExprKind::Index { obj, index } = &e.kind else {
-            if !matches!(e.kind, ExprKind::Name(_)) {
+            if let ExprKind::Name(n) = &e.kind {
+                if let Some(out) = self.del_var(n, e.span) {
+                    return out;
+                }
+            } else {
                 self.expr(e, None);
             }
             self.err(
                 span,
-                "`del` removes elements: `del xs[i]` or `del d[key]`",
-                "`del` (`hapus`) menghapus elemen: `del xs[i]` atau `del d[kunci]`",
+                "`del` removes elements, `del xs[i]` or `del d[key]`, and variables of the same function",
+                "`del` (`hapus`) menghapus elemen, `del xs[i]` atau `del d[kunci]`, dan variabel fungsi yang sama",
             );
             return vec![];
         };

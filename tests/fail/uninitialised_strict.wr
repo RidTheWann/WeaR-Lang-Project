@@ -1,0 +1,13 @@
+# strict
+def f(flag: bool):
+    if flag: x = 1
+    print(x)      # error: `x` may not have a value here
+f(true)
+for i in range(3): pass
+print(i)
+for word in input().split(): pass
+print(word)       # error: `word` may not have a value here
+def g(n: int):
+    del n
+    return n      # error: `n` may not have a value here
+g(1)
