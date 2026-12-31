@@ -188,10 +188,22 @@ impl ModuleLoader<'_> {
 
     fn module(&mut self, file: FileId, path: String, is_std: bool) -> ModId {
         self.stack.push(path.clone());
+        // Options are for the files of the program: who wrote a package does not know them.
+        let is_package = !is_std && self.stack.len() > 1 && matches!(self.loader.home(&path), Home::Package(_));
         let options = ParseOptions {
-            dialect: if is_std { None } else { self.options.dialect.clone() },
+            dialect: if is_std || is_package { None } else { self.options.dialect.clone() },
         };
         let (mut ast, diags) = parse_module(self.map, file, &options);
+        if is_package {
+            // Only the program itself decides what the host sees of it.
+            for s in &mut ast.body {
+                if let StmtKind::Func(f) = &mut s.kind {
+                    if f.export {
+                        std::rc::Rc::make_mut(f).export = false;
+                    }
+                }
+            }
+        }
         if !is_std {
             crate::typing::open_checks(&mut ast.body);
             crate::annotations::aliases(&mut ast.body);
@@ -291,7 +303,7 @@ impl ModuleLoader<'_> {
             }
         };
         let entry = *self.entry.get_or_insert(span);
-        if let Some(found) = self.first_of(&candidates, import, std_name.as_deref(), entry, span) {
+        if let Some(found) = self.first_of(&candidates, import, &shown, std_name.as_deref(), entry, span) {
             return found;
         }
         if let Some(name) = std_name.as_deref().filter(|n| *n != "prelude" && (from_std || !n.starts_with('_'))) {
@@ -299,15 +311,15 @@ impl ModuleLoader<'_> {
                 return Some(m);
             }
         }
-        if let Some(found) = self.first_of(&packages, import, None, entry, span) {
-            let name = shown.as_str();
-            if let Some(m) = found.filter(|_| !name.contains('.')) {
-                // The main file of the package is called `mod.wr` or `main.wr`, its folder perhaps `wear-colors`.
-                self.out.mods[m.0 as usize].name = name.to_string();
+        if let (Import::Module { path, alias: None }, false) = (import, packages.is_empty()) {
+            if let Some(m) = path.first().filter(|_| path.len() > 1).and_then(|p| self.package(import, &p.name, from, entry, span)) {
+                self.out.parents.insert(at, m);
             }
+        }
+        if let Some(found) = self.first_of(&packages, import, &shown, None, entry, span) {
             return found;
         }
-        let from_package = packages.len();
+        let is_package = !packages.is_empty();
         candidates.extend(packages);
         if let Some(name) = std_name {
             let mut d = Diag::error(span, format!("module `{shown}` not found"), format!("modul `{shown}` tidak ditemukan"))
@@ -331,7 +343,7 @@ impl ModuleLoader<'_> {
                 );
             } else if let Some((en, id)) = self.loader.advice(name.split('/').next().unwrap_or(&name)) {
                 d = d.help(en, id);
-            } else if let Some(best) = crate::scan::best_match(&name, std_module_names()).filter(|_| from_package == 0) {
+            } else if let Some(best) = self.similar(&name).filter(|_| !is_package) {
                 d = d.help(format!("did you mean `{best}`?"), format!("maksud Anda `{best}`?"));
             }
             self.diags.push(d);
@@ -348,8 +360,27 @@ impl ModuleLoader<'_> {
         None
     }
 
-    /// The first of these files that exists; `Some(None)` if it cannot be used.
-    fn first_of(&mut self, paths: &[String], import: &Import, std_name: Option<&str>, entry: Span, span: Span) -> Option<Option<ModId>> {
+    /// A module with nearly this name.
+    fn similar(&self, name: &str) -> Option<String> {
+        let mut names = self.loader.packages();
+        names.extend(std_module_names().map(String::from));
+        crate::scan::best_match(name, names.iter().map(String::as_str))
+    }
+
+    /// The package `colors` itself for `import colors.codes`, which makes `colors` known as well, as in Python. Its own
+    /// files do not wait for it, and the main file of the project is no module that others need.
+    fn package(&mut self, import: &Import, name: &str, from: &str, entry: Span, span: Span) -> Option<ModId> {
+        let folder = self.loader.package(name)?;
+        let file = ["mod.wr", "main.wr"].map(|f| format!("{folder}{f}")).into_iter().find(|f| self.loader.load(f).is_some())?;
+        let is_inside = |file: &str| self.loader.home(file) == Home::Package(folder.clone());
+        if self.stack.contains(&file) || !is_inside(&file) || is_inside(from) && !self.done.contains_key(&file) {
+            return None;
+        }
+        self.first_of(&[file], import, name, None, entry, span).flatten()
+    }
+
+    /// The first of these files that exists; `Some(None)` if it cannot be used. `shown` is the name in the import.
+    fn first_of(&mut self, paths: &[String], import: &Import, shown: &str, std_name: Option<&str>, entry: Span, span: Span) -> Option<Option<ModId>> {
         for path in paths {
             let of_package = path.strip_suffix("main.wr").filter(|_| std_name.is_none());
             if let (Import::From { names, .. }, Some(folder)) = (import, path.strip_suffix("mod.wr").or(of_package)) {
@@ -381,7 +412,12 @@ impl ModuleLoader<'_> {
             }
             if let Some(text) = self.loader.load(path) {
                 let file = self.map.add(path.clone(), text);
-                return Some(Some(self.module(file, path.clone(), false)));
+                let m = self.module(file, path.clone(), false);
+                if !matches!(import, Import::File { .. }) {
+                    // As in Python: `colors.codes`, not `codes`. The folder of `mod.wr` may be called `wear-colors`.
+                    self.out.mods[m.0 as usize].name = shown.to_string();
+                }
+                return Some(Some(m));
             }
         }
         None
@@ -434,7 +470,9 @@ fn std_list() -> String {
 /// Uses `/` everywhere and resolves `.` and `..`, so that one file has one name.
 pub fn normalize(path: &str) -> String {
     let path = path.replace('\\', "/");
-    let absolute = path.starts_with('/');
+    // `//server/share` is a folder of another machine on Windows.
+    let start = if cfg!(windows) && path.starts_with("//") { "//" } else { &path[..usize::from(path.starts_with('/'))] };
+    let absolute = !start.is_empty();
     let mut parts: Vec<&str> = vec![];
     for p in path.split('/') {
         match p {
@@ -446,8 +484,7 @@ pub fn normalize(path: &str) -> String {
             _ => parts.push(p),
         }
     }
-    let joined = parts.join("/");
-    if absolute { format!("/{joined}") } else { joined }
+    format!("{start}{}", parts.join("/"))
 }
 
 /// Whether one of the statements imports this module of the library.
@@ -472,5 +509,6 @@ mod tests {
         assert_eq!(normalize("a/./b/../c.wr"), "a/c.wr");
         assert_eq!(normalize("../x.wr"), "../x.wr");
         assert_eq!(normalize("/a//b\\c"), "/a/b/c");
+        assert_eq!(normalize("\\\\server\\share\\x\\..\\y"), if cfg!(windows) { "//server/share/y" } else { "/server/share/y" });
     }
 }

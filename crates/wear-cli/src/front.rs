@@ -49,8 +49,13 @@ impl Loader for DiskLoader {
     }
 
     fn package(&self, name: &str) -> Option<String> {
+        let found = self.lookup().package(name);
         self.requested.borrow_mut().append(&mut self.lookup().inputs.borrow_mut());
-        self.lookup().package(name)
+        found
+    }
+
+    fn packages(&self) -> Vec<String> {
+        self.lookup().names()
     }
 
     fn tidy(&self, path: String) -> String {

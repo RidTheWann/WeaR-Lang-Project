@@ -103,9 +103,13 @@ impl Lookup {
         if project.name.as_deref() == Some(name) {
             return Some(self.shown(&project.root));
         }
-        let folder = project.folders.iter().find(|f| f.0 == name).map(|f| f.1.clone());
-        let folder = folder.or_else(|| Some(project.installed(name)).filter(|f| Path::new(f).is_dir()));
-        folder.map(|f| self.shown(&f))
+        if let Some((_, folder)) = project.folders.iter().find(|f| f.0 == name) {
+            return Some(self.shown(folder));
+        }
+        let folder = self.shown(&project.installed(name));
+        // `wear install` may put it there while `wear watch` waits.
+        self.inputs.borrow_mut().push(PathBuf::from(&folder));
+        Path::new(if folder.is_empty() { "." } else { &folder }).is_dir().then_some(folder)
     }
 
     /// Names of all packages that can be imported.
@@ -131,8 +135,10 @@ impl Lookup {
         if let Some(problem) = &project.problem {
             return Some((problem.clone(), problem.clone()));
         }
-        let known = project.dependencies.iter().any(|d| d == name);
-        (known && self.package(name).is_none()).then(|| {
+        // A package in a folder may have got a new dependency since the last `wear install`.
+        let needs = |folder: &String| Manifest::read(&Path::new(folder).join(MANIFEST)).is_ok_and(|m| m.dependency(name).is_some());
+        let known = || project.dependencies.iter().any(|d| d == name) || project.folders.iter().any(|f| needs(&f.1));
+        (self.package(name).is_none() && known()).then(|| {
             (
                 format!("the package `{name}` is not installed; run `wear install`"),
                 format!("paket `{name}` belum dipasang; jalankan `wear install`"),
