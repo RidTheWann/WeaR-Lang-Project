@@ -25,6 +25,8 @@ class Error:
     @property
     def args(self) -> tuple[str, ...]: return (self.message,) if self.message != "" else ()
 
+    def __parts(self) -> __ErrorParts: return __ErrorParts(self)
+
 class ValueError(Error):
     pass
 
@@ -243,15 +245,69 @@ alias __CancelledError = CancelledError
 
 # Several errors at once, as from `asyncio.TaskGroup`.
 class ExceptionGroup(Error):
-    exceptions: list[Error]
+    exceptions: tuple[Error, ...]
 
     def __init__(self, message: str, exceptions: list[Error]):
         n = len(exceptions)
         if n == 0:
             raise ValueError("second argument (exceptions) must be a non-empty sequence")
-        self.message = f"{message} ({n} sub-exception{'' if n == 1 else 's'})"
-        self.exceptions = exceptions
+        self.message = message
+        self.exceptions = tuple(exceptions)
+
+    def __str__(self) -> str:
+        n = len(self.exceptions)
+        return f"{self.message} ({n} sub-exception{'' if n == 1 else 's'})"
+    def __repr__(self) -> str: return f"ExceptionGroup({repr(self.message)}, {repr(list(self.exceptions))})"
+
+    # The errors for which `test` is true and the others, also those of groups inside this one.
+    def split(self, test: fn(Error) -> bool) -> (ExceptionGroup?, ExceptionGroup?):
+        fits: list[Error] = []
+        others: list[Error] = []
+        parts = 0
+        for e in self.exceptions:
+            if test(e):
+                fits.append(e)
+            elif e is ExceptionGroup:
+                a, b = e.split(test)
+                if a is not none:
+                    fits.append(a)
+                    parts += 1
+                if b is not none: others.append(b)
+            else:
+                others.append(e)
+        if len(fits) == 0: return (none, self)
+        if len(others) == 0 and parts == 0: return (self, none)
+        return (self.derive(fits), self.derive(others) if len(others) > 0 else none)
+
+    def subgroup(self, test: fn(Error) -> bool) -> ExceptionGroup?: return self.split(test)[0]
+    def derive(self, exceptions: list[Error]) -> ExceptionGroup: return ExceptionGroup(self.message, exceptions)
 alias BaseExceptionGroup = ExceptionGroup
+
+# `except* A as e: ...` takes the errors that are an A out of a group; what no handler takes goes on.
+class __ErrorParts:
+    __all: Error
+    __left: ExceptionGroup?
+    __fits: ExceptionGroup? = none
+    __taken: bool = false
+
+    def __init__(self, e: Error):
+        self.__all = e
+        self.__left = e if e is ExceptionGroup else ExceptionGroup("", [e])
+
+    def __take(self, test: fn(Error) -> bool) -> bool:
+        left = self.__left
+        if left is none: return false
+        self.__fits, self.__left = left.split(test)
+        if self.__fits is none: return false
+        self.__taken = true
+        return true
+
+    def __group(self) -> ExceptionGroup: return self.__fits!!
+
+    def __end(self):
+        if not self.__taken: raise self.__all
+        left = self.__left
+        if left is not none: raise left
 
 def __errno_text(code: int) -> str:
     match code:

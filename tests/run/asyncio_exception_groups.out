@@ -1,0 +1,29 @@
+nothing raised
+else
+finally
+values several (1 sub-exception) ['a']
+finally
+values several (2 sub-exceptions) ['a', 'b']
+keys or net several 2
+  KeyError 'k'
+  NetError n
+finally
+values several (1 sub-exception) ['v']
+finally
+rest: ExceptionGroup('several', [TypeError('t')])
+values several (1 sub-exception) ['inner (1 sub-exception)']
+keys or net several 1
+  KeyError 'k'
+finally
+rest: ExceptionGroup('several', [ExceptionGroup('inner', [OSError('disk')])])
+ (1 sub-exception) (ValueError('alone'),)
+the error itself: RuntimeError('alone')
+again g (1 sub-exception)
+ExceptionGroup('all', [ValueError('1'), ExceptionGroup('sub', [ValueError('3')])]) ExceptionGroup('all', [TypeError('2')])
+none
+value (ValueError('v'),)
+net (NetError('n'),)
+fine
+[]
+stopped
+RuntimeError('gave up')

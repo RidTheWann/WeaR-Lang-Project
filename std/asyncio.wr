@@ -706,6 +706,7 @@ class _AllDone(_Flag):
 
 # Runs coroutines side by side and gives their results in the order of the arguments: a list, or a tuple if they have different
 # types. The first error is raised here at once; the others go on. With `return_exceptions` the errors stand among the results.
+def gather() -> _Gathering[list[str]]: return _Gathering([], () => [], false)
 def gather(*aws):
     if __is_parts(aws):
         all = __each_part(aws, _future)

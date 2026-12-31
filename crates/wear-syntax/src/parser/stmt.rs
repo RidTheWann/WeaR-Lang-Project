@@ -564,8 +564,22 @@ impl Parser<'_> {
         let body = self.block(start)?;
         let mut handlers: Vec<Handler> = vec![];
         let mut finally = None;
+        let mut group = None;
         while self.clause(Kw::Except, start) {
             let at = self.bump_kw();
+            let star = self.here(Op::Star);
+            if star {
+                self.mark(self.pos, mark::POSTFIX);
+                self.bump();
+            }
+            let mut missing = star;
+            if *group.get_or_insert(star) != star {
+                self.error(
+                    self.span_of(at),
+                    "one `try` cannot have both `except` and `except*`",
+                    "satu `try` (`coba`) tidak bisa punya `except` dan `except*` (`tangkap*`) sekaligus",
+                );
+            }
             let place = self.place();
             let (types, name) = match self.handler_header() {
                 Ok(h) => h,
@@ -575,13 +589,16 @@ impl Parser<'_> {
                     if !self.here(Op::Colon) && !self.here(Op::LBrace) {
                         return Err(Reported);
                     }
+                    missing = false;
                     (vec![], None)
                 }
             };
             let outer = std::mem::replace(&mut self.in_handler, true);
             let body = self.block(at);
             self.in_handler = outer;
-            if handlers.last().is_some_and(|h| h.types.is_empty()) {
+            if missing && types.is_empty() {
+                self.error(self.span_of(at), "`except*` needs the type of an error", "`except*` (`tangkap*`) memerlukan tipe galat");
+            } else if handlers.last().is_some_and(|h| h.types.is_empty()) {
                 self.error(
                     self.span_of(at),
                     "this handler is never reached: the one before it catches every error",
@@ -611,7 +628,73 @@ impl Parser<'_> {
                 "`try` (`coba`) memerlukan `except` (`tangkap`) atau `finally` (`akhirnya`)",
             );
         }
+        if group == Some(true) {
+            handlers = vec![self.group_handler(handlers, start)];
+        }
         Ok(StmtKind::Try { body, handlers, orelse, finally })
+    }
+
+    /// The handlers `except* A, B as e: ...` of one `try`:
+    ///
+    /// ```text
+    /// except as error:
+    ///     parts = error.__parts()
+    ///     if parts.__take(lambda x: isinstance(x, (A, B))):
+    ///         e = parts.__group()
+    ///         ...
+    ///     parts.__end()
+    /// ```
+    fn group_handler(&mut self, handlers: Vec<Handler>, start: usize) -> Handler {
+        let whole = self.span_from(start);
+        self.withs += 1;
+        let number = self.withs;
+        let name = |what: &str| Ident { name: format!("__{what}{number}").into(), span: whole };
+        let var = |n: &Ident, span: Span| Expr { kind: ExprKind::Name(n.name.clone()), span };
+        let (error, parts, one) = (name("error"), name("parts"), name("one"));
+        let arg = |value: Expr| Arg { name: None, value };
+        let call = |obj: &Ident, method: &str, args: Vec<Arg>, span: Span| {
+            let callee = ExprKind::Attr { obj: Box::new(var(obj, span)), name: Ident { name: method.into(), span }, optional: false };
+            Expr { kind: ExprKind::Call { callee: Box::new(Expr { kind: callee, span }), args }, span }
+        };
+        let assign = |to: &Ident, value: Expr| Stmt { span: value.span, kind: StmtKind::Assign { targets: vec![var(to, to.span)], value } };
+        let mut body = vec![assign(&parts, call(&error, "__parts", vec![], self.span_of(start)))];
+        for h in handlers {
+            let at = h.types.first().map_or(h.span, |t| t.span);
+            let types = h.types.into_iter().filter_map(|t| self.class_of(t)).collect();
+            let types = Expr { kind: ExprKind::Tuple(types), span: at };
+            let test = Expr { kind: ExprKind::Name("isinstance".into()), span: at };
+            let test = Expr { kind: ExprKind::Call { callee: Box::new(test), args: vec![arg(var(&one, at)), arg(types)] }, span: at };
+            let param = Param { name: one.clone(), ty: None, default: None, star: false, named: false, rest: false };
+            let test = Expr { kind: ExprKind::Lambda { params: vec![param], body: LambdaBody::Expr(Box::new(test)) }, span: at };
+            let mut block = vec![];
+            if let Some(n) = &h.name {
+                block.push(assign(n, call(&parts, "__group", vec![], n.span)));
+            }
+            block.extend(h.body);
+            let branches = vec![(call(&parts, "__take", vec![arg(test)], at), block)];
+            body.push(Stmt { kind: StmtKind::If { branches, orelse: None }, span: h.span });
+        }
+        let end = call(&parts, "__end", vec![], self.span_of(start));
+        body.push(Stmt { span: end.span, kind: StmtKind::Expr(end) });
+        Handler { types: vec![], name: Some(error), body, span: whole }
+    }
+
+    /// The class of an error as `isinstance` takes it.
+    fn class_of(&mut self, t: TypeExpr) -> Option<Expr> {
+        let span = t.span;
+        match t.kind {
+            TypeExprKind::Name { path, args } if args.is_empty() => path.into_iter().map(|n| (n.span, n)).fold(None, |obj, (at, n)| {
+                let kind = match obj {
+                    None => ExprKind::Name(n.name),
+                    Some(o) => ExprKind::Attr { obj: Box::new(o), name: n, optional: false },
+                };
+                Some(Expr { kind, span: at })
+            }),
+            _ => {
+                self.error(span, "the class of an error is expected here", "di sini diperlukan kelas galat");
+                None
+            }
+        }
     }
 
     /// `with open(path) as f:` closes `f` whatever happens in the block:
