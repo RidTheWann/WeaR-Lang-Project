@@ -44,24 +44,47 @@ class _Caller:
 class _Soon(_Caller):
     _f: fn()
     def __init__(self, f: fn()): self._f = f
-    def _called(self, by: _Waitable?): self._f()
+    def _called(self, by: _Waitable?):
+        try:
+            self._f()
+        except Exception as e:
+            _callback_failed(e)
 
-# Asynchronous generators that an `async for` left early. The compiler puts `__leave` at the end of such loops.
-var __closers: list[coroutine[none]] = []
+# A function that the program gave to the loop has raised an error. The loop goes on, as in Python.
+def _callback_failed(e: Error): eprint(f"Exception in callback: {type(e)}: {e.message}")
 
+# An `async for` left the asynchronous generator `g`. The compiler puts this at the end of loops that made their generator.
 def __leave(g):
-    if g.__state > 0:
-        __closers.append(g.aclose())
+    if g.__state > 0 and g.__keeper is not none:
+        g.__keeper = none
+        _loop.__left(g.aclose())
 
-def __take_closers() -> list[coroutine[none]]:
-    global __closers
-    all = __closers
-    if len(all) > 0:
-        __closers = []
-    return all
+# The compiler calls these at the start and at the end of asynchronous generators with a `finally`.
+def __begun(g):
+    if _loop._running:
+        g.__keeper = _loop
+        _loop._remember(_OpenOne(g))
+def __over(g): g.__keeper = none
 
-# Begins to close one of them.
-class _Start(_Caller):
+# A generator that is to be closed when `run` ends, if it is still there.
+class _Open:
+    def _over(self) -> bool: return true
+    def _close(self) -> coroutine[none]?: return none
+
+class _OpenOne[T](_Open):
+    _g: weak async_iter[T]
+    def __init__(self, g: async_iter[T]): self._g = g
+    def _over(self) -> bool:
+        g = self._g
+        return g is none or g.__keeper is none
+    def _close(self) -> coroutine[none]?:
+        g = self._g
+        if g is none or g.__keeper is none or g.__state <= 0 or g.__busy:
+            return none
+        g.__keeper = none
+        return g.aclose()
+
+class _Close(_Caller):
     _coro: coroutine[none]
     def __init__(self, coro: coroutine[none]): self._coro = coro
     def _called(self, by: _Waitable?):
@@ -119,7 +142,7 @@ def _raise_thrown():
         raise e
 
 # Runs the tasks and calls what is due.
-class EventLoop:
+class EventLoop(__Keeper):
     # The first `_next` of them have run.
     _ready: list[Handle] = []
     _next: int = 0
@@ -135,6 +158,10 @@ class EventLoop:
     _task_count: int = 0
     _failed: list[AnyTask] = []
     _failed_limit: int = 16
+    # The number of generators that are to be closed.
+    _closing: int = 0
+    _open: list[_Open] = []
+    _open_limit: int = 16
     _closed: bool = false
     # On a page: when the browser is to call the loop, or -1, and the number of that call.
     _alarm: float = -1.0
@@ -145,7 +172,13 @@ class EventLoop:
 
     def is_running(self) -> bool: return self._running
     def is_closed(self) -> bool: return self._closed
-    def close(self): self._closed = true
+    def close(self):
+        if self._running:
+            raise RuntimeError("Cannot close a running event loop")
+        if not self._closed:
+            self._closed = true
+            self._report()
+            self._abandon()
     def get_debug(self) -> bool: return false
     def set_debug(self, enabled: bool): pass
 
@@ -170,7 +203,11 @@ class EventLoop:
     def call_at(self, when: float, callback, *args, context = none) -> Handle: return self._at(when, _Soon(() => { callback(*args) }))
 
     def create_future(self): return Future()
-    def create_task(self, coro, name: str? = none, context = none): return Task(coro.__await__(), name)
+    def create_task(self, coro, name: str? = none, context = none):
+        global _loop
+        if not _loop._running:
+            _loop = self
+        return Task(coro.__await__(), name)
     # There are no threads: the function runs at once, and the others wait for it.
     def run_in_executor(self, executor, func, *args):
         f = Future()
@@ -183,8 +220,6 @@ class EventLoop:
     # Runs all that is ready now. If nothing is, it first waits for the next timer.
     def _round(self):
         self._sweep()
-        for c in __take_closers():
-            self._soon(_Start(c))
         if len(self._ready) == 0:
             if len(self._timers) == 0 and len(_net_open) == 0:
                 raise RuntimeError("all tasks are waiting and nothing is left that could wake one of them")
@@ -255,22 +290,69 @@ class EventLoop:
 
     def stop(self): self._stopping = true
 
+    # Nobody refers to this asynchronous generator any more.
+    def __left(self, closing: coroutine[none]):
+        if not self._closed:
+            self._closing += 1
+            self._count += 1
+            self._ready.append(Handle(_Close(closing), none, 0.0, self._count))
+
+    def _remember(self, g: _Open):
+        if len(self._open) >= self._open_limit:
+            self._open = [o for o in self._open if not o._over()]
+            self._open_limit = 16 + 2 * len(self._open)
+        self._open.append(g)
+
+    # Closes the generators that others still have.
+    def _close_open(self):
+        open = self._open
+        self._open = []
+        for o in open:
+            c = o._close()
+            if c is not none:
+                self.__left(c)
+
+    # Cancels the tasks that are left at the end. One that is about to close a generator has to start first, or the `finally`
+    # blocks of the generator would never run.
+    def _cancel_left(self) -> list[AnyTask]:
+        left = list(self._tasks.values())
+        for t in left:
+            if t._started() or not t._closes:
+                t.cancel()
+        return left
+
     # What `run` does when its coroutine has ended.
     def _finish(self):
         self._running = true
         try:
-            left = [t for t in self._tasks.values() if not t._closes]
+            left = self._cancel_left()
             if len(left) > 0:
-                for t in left:
-                    t.cancel()
                 end = _AllDone(left)
                 end._watch(_Stop())
                 self._run_until_stopped()
-            while len(__closers) > 0 or len(self._tasks) > 0:
+            self._close_open()
+            while self._closing > 0:
                 self._round()
+            self._report()
         finally:
             self._running = false
-        self._report()
+            self._closed = true
+            self._abandon()
+
+    # Tasks that were started when the others were cancelled already, or that are left when the loop is closed, never go on.
+    # They and what they wait for hold each other.
+    def _abandon(self):
+        for t in list(self._tasks.values()):
+            eprint(f"Task was destroyed but it is pending: {t.get_name()}")
+            t._drop()
+            t._waiter = none
+            t._watchers.clear()
+        self._tasks.clear()
+        self._timers.clear()
+        self._dead = 0
+        self._ready.clear()
+        self._open.clear()
+        self._next = 0
 
     # Tells about errors that nobody has looked at.
     def _report(self):
@@ -318,6 +400,8 @@ def run(main, *, debug = none, loop_factory = none):
     global _loop
     if _loop._running:
         raise RuntimeError("asyncio.run() cannot be called from a running event loop")
+    if isfuture(main):
+        raise ValueError(f"a coroutine was expected, got {main!r}")
     _loop = EventLoop()
     try:
         return _loop.run_until_complete(main)
@@ -433,7 +517,10 @@ class _Done[F](_Caller):
     def __init__(self, f: fn(F)): self._f = f
     def _called(self, by: _Waitable?):
         if by is F:
-            self._f(by)
+            try:
+                self._f(by)
+            except Exception as e:
+                _callback_failed(e)
 
 # Something without a value that others wait for.
 class _Flag(_Waitable):
@@ -501,13 +588,11 @@ class AnyTask(_Waitable):
     _waiter: _Waitable? = none
     # The next step raises CancelledError.
     _must_cancel: bool = false
-    # It closes a generator, also when the others are cancelled at the end.
+    # It closes a generator.
     _closes: bool = false
     _cancels: int = 0
 
     def _enroll(self, name: str?):
-        if not _loop._running and not _on_page():
-            raise RuntimeError("no running event loop")
         _loop._task_count += 1
         self._id = _loop._task_count
         self._name = name ?? f"Task-{self._id}"
@@ -548,13 +633,14 @@ class AnyTask(_Waitable):
     def _drop(self): pass
 
     # `await t` where the type of the result is not known: waits for the end, and raises the error if there is one.
-    async def __await_any(self):
+    async def __await_any(self) -> __Lost:
         global _waiting
         if self._state == _PENDING:
             _waiting = self
             __pause()
             _raise_thrown()
         self._need_result()
+        return __Lost()
 
     def _called(self, by: _Waitable?): self._step(none if by is none else by._outcome())
 
@@ -609,12 +695,15 @@ class AnyTask(_Waitable):
         self._error = error
         self._drop()
         _loop._tasks.pop(self._id)
+        if self._closes:
+            _loop._closing -= 1
         self._finish(state)
 
 # A coroutine that runs beside the others.
 class Task[T](AnyTask):
     _value: __Step[T] = none
     _coro: coroutine[T]?
+    _new: bool = true
 
     def __init__(self, coro: coroutine[T], name: str? = none):
         self._coro = coro
@@ -648,6 +737,10 @@ class Task[T](AnyTask):
 
     def _advance(self) -> bool:
         c = self._coro
+        if self._new:
+            self._new = false
+            if c is not none and c.__started():
+                raise RuntimeError("cannot reuse already awaited coroutine")
         return c is none or c.__advance()
     def _started(self) -> bool:
         c = self._coro
@@ -661,7 +754,10 @@ class Task[T](AnyTask):
     def __repr__(self) -> str: return f"<Task {_shown(self)} name={repr(self._name)}>"
 
 # A task runs from now on, whether somebody waits for it or not.
-def create_task(coro, *, name: str? = none, context = none): return Task(coro.__await__(), name)
+def create_task(coro, *, name: str? = none, context = none):
+    if not _loop._running and not _on_page():
+        raise RuntimeError("no running event loop")
+    return Task(coro.__await__(), name)
 
 # A coroutine becomes a task; tasks and futures stay what they are.
 def ensure_future(x, *, loop = none): return _future(x)
@@ -809,8 +905,9 @@ class _Gathering[R](Future[R]):
 async def wait_for(aw, timeout: float?):
     if timeout is not none and timeout <= 0.0:
         f = _future(aw)
-        if not f.done():
-            await _cancel_and_wait(f)
+        if f.done():
+            return f.result()
+        await _cancel_and_wait(f)
         try:
             return f.result()
         except CancelledError:
@@ -926,40 +1023,38 @@ def as_completed(aws, *, timeout: float? = none):
     return _Completed(_Arrivals(all, timeout), all)
 
 class _Arrivals(_Caller):
-    _all: list[_Waitable]
-    _numbers: list[int]
+    # Of those that are done, in the order in which they were.
+    _numbers: list[int] = []
     _waiter: _Flag? = none
     _timer: Handle? = none
     _late: bool = false
     _left: int
 
     def __init__(self, all, timeout: float?):
-        self._all = _waitables(all)
-        self._numbers = []
         self._left = len(all)
-        for f in all:
-            f._watch(self)
+        for i, f in enumerate(all):
+            f._watch(_Arrival(self, i))
         if timeout is not none and self._left > 0:
             self._timer = _loop._at(_loop.time() + timeout, self)
 
+    # The time is over.
     def _called(self, by: _Waitable?):
+        self._late = true
+        self._timer = none
+        self._wake()
+
+    def _came(self, number: int):
         if self._late:
             return
-        if by is none:
-            self._late = true
+        self._numbers.append(number)
+        self._left -= 1
+        h = self._timer
+        if self._left == 0 and h is not none:
+            h.cancel()
             self._timer = none
-            for f in self._all:
-                f._unwatch(self)
-        else:
-            for i, f in enumerate(self._all):
-                if f is by and i not in self._numbers:
-                    self._numbers.append(i)
-                    break
-            self._left -= 1
-            h = self._timer
-            if self._left == 0 and h is not none:
-                h.cancel()
-                self._timer = none
+        self._wake()
+
+    def _wake(self):
         w = self._waiter
         if w is not none:
             w._set()
@@ -975,6 +1070,14 @@ class _Arrivals(_Caller):
                 self._waiter = w
             await w._wait()
         return self._numbers[at]
+
+class _Arrival(_Caller):
+    _all: _Arrivals
+    _number: int
+    def __init__(self, all: _Arrivals, number: int):
+        self._all = all
+        self._number = number
+    def _called(self, by: _Waitable?): self._all._came(self._number)
 
 class _Completed[F]:
     _arrivals: _Arrivals
@@ -1522,7 +1625,7 @@ def _wake(loop: EventLoop):
 def _plan(loop: EventLoop):
     loop._sweep()
     var when = 0.0
-    if len(loop._ready) == loop._next and len(__closers) == 0:
+    if len(loop._ready) == loop._next:
         if len(loop._timers) == 0:
             return
         when = loop._timers[0]._when
@@ -1544,16 +1647,20 @@ def _go_on(loop: EventLoop, number: int):
     end = loop.time() + 0.008
     try:
         while true:
-            for c in __take_closers():
-                loop._soon(_Start(c))
             loop._run_ready()
-            if len(loop._ready) == 0 and len(__closers) == 0 or loop.time() > end:
+            if len(loop._ready) == 0 or loop.time() > end:
                 break
     finally:
         loop._running = false
         _wake(loop)
     if loop._alarm < 0.0 and len(loop._tasks) == 0:
-        loop._report()
+        if _page_runs == 0 and len(loop._open) > 0:
+            loop._running = true
+            loop._close_open()
+            loop._running = false
+            _wake(loop)
+        else:
+            loop._report()
 
 var _page_runs = 0
 
@@ -1566,8 +1673,7 @@ class _PageEnd(_Caller):
         if e is not none:
             _loop._report()
         if _page_runs == 0:
-            for t in [t for t in _loop._tasks.values() if not t._closes]:
-                t.cancel()
+            _loop._cancel_left()
         if e is not none:
             raise e
 

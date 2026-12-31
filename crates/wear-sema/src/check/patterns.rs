@@ -149,9 +149,11 @@ impl<'a> Checker<'a> {
                     self.set_narrow(p.clone(), t);
                 }
             }
-            if let (Some(p), [(test, ..)]) = (&path, &alts[..]) {
+            if let (Some(p), [(test, _, pat)]) = (&path, &alts[..]) {
                 if let Some(c) = Self::tested_class(test) {
                     self.set_narrow(p.clone(), c);
+                } else if let (Some(ts), Pat::Con(Con::Index(i), _)) = (self.outcome_parts(ty), pat) {
+                    self.set_narrow(p.clone(), ts[*i]);
                 }
             }
             let (pre, test, mut body) = self.bind_arm(alts, arm);
@@ -219,7 +221,7 @@ impl<'a> Checker<'a> {
         let is_none = matches!(&p.kind, PatternKind::Literal(e) if matches!(e.kind, ExprKind::None));
         let kind = self.t.get(ty);
         match &p.kind {
-            _ if matches!(kind, TyK::Var(_) | TyK::Error) || self.has_kinds(ty) => return false,
+            _ if matches!(kind, TyK::Var(_) | TyK::Error) || self.has_kinds(ty) || self.outcome_parts(ty).is_some() => return false,
             PatternKind::Wildcard | PatternKind::Rest(_) => return false,
             PatternKind::Name(n) if !self.names_case(n, ty) => return false,
             PatternKind::As(p, _) | PatternKind::Field(_, p) => return self.never_matches(p, ty),
@@ -430,6 +432,39 @@ impl<'a> Checker<'a> {
         Some((TExpr { span, ..test }, Pat::Con(Con::Literal(format!("{span:?}")), vec![])))
     }
 
+    /// An error or a result: what an element of `gather(..., return_exceptions=True)` can be.
+    fn outcome_parts(&mut self, ty: Ty) -> Option<[Ty; 2]> {
+        let result = self.outcome(ty).filter(|_| !self.cxr().env.is_std)?;
+        Some([self.error_type(), result])
+    }
+
+    /// The pattern asks for an error (0) or for a result (1). None: it takes both.
+    fn outcome_side(&mut self, p: &Pattern) -> Option<usize> {
+        match &p.kind {
+            PatternKind::Wildcard | PatternKind::Rest(_) | PatternKind::Name(_) => None,
+            PatternKind::As(q, _) | PatternKind::Field(_, q) => self.outcome_side(q),
+            PatternKind::Or(ps) => {
+                let first = self.outcome_side(ps.first()?);
+                ps.iter().all(|q| self.outcome_side(q) == first).then_some(first)?
+            }
+            PatternKind::Variant { path, .. } => {
+                let class = self.d.lookup_path(self.cxr().env.module, path).and_then(|e| e.ty);
+                let is_error = class.is_some_and(|c| std::iter::successors(Some(c), |d| self.d.ty(*d).base_decl).any(|d| Some(d) == self.d.error_class));
+                Some(usize::from(!is_error))
+            }
+            PatternKind::Literal(_) | PatternKind::Tuple(_) | PatternKind::List(_) | PatternKind::Dict(_) => Some(1),
+        }
+    }
+
+    fn outcome_pattern(&mut self, p: &'a Pattern, v: &TExpr, ts: [Ty; 2], binds: &mut Binds) -> Option<(TExpr, Pat)> {
+        let side = self.outcome_side(p)?;
+        let failed = self.method_call_typed(v.clone(), "__failed", vec![], p.span);
+        let part = self.part_of_outcome(v.clone(), ts[side]);
+        let (test, pat) = self.pattern(p, part, false, binds);
+        let first = if side == 0 { failed } else { not(failed) };
+        Some((TExpr { span: p.span, ..and(first, test) }, Pat::Con(Con::Index(side), vec![pat])))
+    }
+
     /// The test whether `v` matches, and what it covers. `v` can be evaluated any number of times.
     fn pattern(&mut self, p: &'a Pattern, v: TExpr, top: bool, binds: &mut Binds) -> (TExpr, Pat) {
         let span = p.span;
@@ -451,6 +486,11 @@ impl<'a> Checker<'a> {
             if !binds_all {
                 let (test, pat) = self.pattern(p, unwrap(v.clone(), t, false), false, binds);
                 return (and(TExpr { span, ..not(is_none(v)) }, test), Pat::Con(Con::Index(1), vec![pat]));
+            }
+        }
+        if let Some(ts) = self.outcome_parts(ty) {
+            if let Some(r) = self.outcome_pattern(p, &v, ts, binds) {
+                return r;
             }
         }
         if let Some(r) = self.kind_pattern(p, &v, ty, binds) {
@@ -963,6 +1003,9 @@ impl<'a> Checker<'a> {
     /// All constructors of a type with their field types; `None` when they cannot be listed.
     /// Lists are told apart up to the length that the patterns `ps` can see.
     fn constructors<'p>(&mut self, ty: Ty, ps: impl Iterator<Item = &'p Pat>) -> Option<Vec<Vec<Ty>>> {
+        if let Some(ts) = self.outcome_parts(ty) {
+            return Some(ts.map(|t| vec![t]).to_vec());
+        }
         match self.kind(ty) {
             TyK::List(t) => {
                 let (mut exact, mut first, mut last) = (0, 0, 0);

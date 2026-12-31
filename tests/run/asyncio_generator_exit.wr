@@ -1,0 +1,93 @@
+# `except Exception` does not see the GeneratorExit of a generator that is closed early.
+import asyncio
+
+async def plain():
+    try:
+        yield 1
+        yield 2
+    except Exception as e:
+        print("plain caught", type(e).__name__)
+    finally:
+        print("plain fin")
+
+async def paused():
+    try:
+        yield 1
+        yield 2
+    except Exception as e:
+        print("paused caught", type(e).__name__)
+        await asyncio.sleep(0)
+    finally:
+        print("paused fin")
+
+async def bare():
+    try:
+        yield 1
+    except ValueError as e:
+        print("bare caught", type(e).__name__)
+    except Exception:
+        print("bare exception")
+
+async def base():
+    try:
+        yield 1
+    except BaseException as e:
+        print("base caught", type(e).__name__)
+        raise
+
+async def nested():
+    try:
+        try:
+            yield 1
+        except Exception as e:
+            print("inner", type(e).__name__)
+            raise
+    except Exception as e:
+        print("outer", type(e).__name__)
+    finally:
+        await asyncio.sleep(0)
+        print("nested fin")
+
+async def cancelled():
+    try:
+        await asyncio.sleep(10)
+        yield 1
+    except Exception as e:
+        print("cancelled caught", type(e).__name__)
+    finally:
+        print("cancelled fin")
+
+async def close(g):
+    print(await anext(g))
+    await g.aclose()
+    await g.aclose()
+    print("--")
+
+async def main():
+    async for x in plain(): break
+    await asyncio.sleep(0)
+    await close(plain())
+    async for x in paused(): break
+    await asyncio.sleep(0)
+    await close(paused())
+    async for x in bare(): break
+    await asyncio.sleep(0)
+    await close(bare())
+    async for x in base(): break
+    await asyncio.sleep(0)
+    await close(base())
+    async for x in nested(): break
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    await close(nested())
+    async def use():
+        async for x in cancelled(): print(x)
+    t = asyncio.create_task(use())
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        print("task cancelled")
+
+asyncio.run(main())

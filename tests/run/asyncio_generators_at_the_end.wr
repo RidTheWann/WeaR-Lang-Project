@@ -1,0 +1,60 @@
+import asyncio
+
+async def gen(name, slow):
+    try:
+        yield 1
+        yield 2
+    finally:
+        try:
+            print(name, "closing")
+            await asyncio.sleep(slow)
+            print(name, "closed")
+        except asyncio.CancelledError:
+            print(name, "closing cancelled")
+            raise
+
+async def forever():
+    try:
+        yield 1
+    finally:
+        print("wait forever")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            print("let go")
+
+async def take(g):
+    async for x in g:
+        print("got", x)
+        break
+
+async def one():
+    await take(gen("a", 0))
+
+async def two():
+    await take(gen("b", 0.05))
+
+async def three():
+    await take(gen("c", 0.05))
+    await asyncio.sleep(0.01)
+
+async def four():
+    await take(forever())
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+async def five():
+    async def late():
+        try:
+            await asyncio.sleep(100)
+        finally:
+            await take(gen("late", 0))
+            print("late done")
+    t = asyncio.create_task(late())
+    await asyncio.sleep(0)
+    print("five", t.done())
+
+for n, f in enumerate([one, two, three, four, five]):
+    print("---", n)
+    asyncio.run(f())
+print("end")

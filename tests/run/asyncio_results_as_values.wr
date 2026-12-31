@@ -1,0 +1,27 @@
+import asyncio
+async def f(x):
+    if x == 9: raise ValueError("nine")
+    return x
+async def s(x):
+    return "ab"[x:]
+async def main():
+    a, b, c = await asyncio.gather(f(1), f(2), f(9), return_exceptions=True)
+    print(a == 1, a != 2, a < b, b >= 2, a + b, -a, a * 2.5, [a, b][0], max(a, b), 5 > a, a in [1, 2])
+    print(a and b, a or b, not a, bool(a), int(a), float(b), str(a), f"{a:>4}", f"{a}")
+    d = {a: 1}
+    print([10, 20, 30][a], "xyz"[a], range(a, 5))
+    x: int = a
+    print(x)
+    t = await asyncio.gather(s(0), s(1), return_exceptions=True)
+    print(t[0].upper(), t[0] + "c", len(t[0]), t[0][0], [q for q in t[0]], t[0] in ("ab", "b"), "a" in t[0])
+    print(len(t))
+    try:
+        print(c + 1)
+    except TypeError as e:
+        print("TE")
+    if a == 1 and b == 2: print("yes")
+    n = 0
+    n += a
+    print(n, a + b)
+    print(a if a > 0 else -a)
+asyncio.run(main())

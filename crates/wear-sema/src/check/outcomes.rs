@@ -4,6 +4,7 @@
 
 use super::exprs::*;
 use super::*;
+use wear_syntax::ast::CmpOp;
 
 impl<'a> Checker<'a> {
     /// The type of the results, if `ty` is the type of such elements.
@@ -32,7 +33,44 @@ impl<'a> Checker<'a> {
             return x;
         }
         let span = x.span;
+        if self.outcome(x.ty).is_some_and(|t| self.is_lost(t)) {
+            return self.lost_result(span);
+        }
         self.method_call_typed(x, "__need", vec![], span)
+    }
+
+    /// An error is true, a result as itself.
+    pub(super) fn outcome_truth(&mut self, x: TExpr) -> TExpr {
+        let Some(result) = self.outcome(x.ty) else { return x };
+        let (st, r) = self.hoist(x, "r");
+        let failed = self.method_call_typed(r.clone(), "__failed", vec![], r.span);
+        let got = self.part_of_outcome(r, result);
+        let got = self.truthy(got);
+        block(st, or(failed, got))
+    }
+
+    /// `a == b` is false for an error; everything else needs a result.
+    pub(super) fn outcome_cmp(&mut self, op: CmpOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
+        let one = self.outcome(a.ty).is_some() != self.outcome(b.ty).is_some();
+        if !one || !matches!(op, CmpOp::Eq | CmpOp::Ne) {
+            let (a, b) = (self.settled(a), self.settled(b));
+            return self.cmp_typed(op, a, b, span);
+        }
+        let (mut st, a) = self.hoist(a, "a");
+        let (more, b) = self.hoist(b, "b");
+        st.extend(more);
+        let mut test = boolean(true, span);
+        let mut part = |s: &mut Self, x: TExpr| match s.outcome(x.ty) {
+            Some(t) => {
+                test = not(s.method_call_typed(x.clone(), "__failed", vec![], span));
+                s.part_of_outcome(x, t)
+            }
+            None => x,
+        };
+        let (a, b) = (part(self, a), part(self, b));
+        let same = self.cmp_typed(CmpOp::Eq, a, b, span);
+        let same = and(test, same);
+        TExpr { span, ..block(st, if op == CmpOp::Ne { not(same) } else { same }) }
     }
 
     /// `isinstance(x, T)` for an `x` that is a result of type `result` or an error. None: it can be neither.

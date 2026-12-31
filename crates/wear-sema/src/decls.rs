@@ -325,6 +325,8 @@ pub struct Decls<'a> {
     pub coro_class: Option<DeclId>,
     pub async_iter_class: Option<DeclId>,
     pub nothing_class: Option<DeclId>,
+    /// `__Lost`, the result of a task that may be of several types.
+    pub lost_class: Option<DeclId>,
     pub outcome_class: Option<DeclId>,
 }
 
@@ -349,6 +351,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             coro_class: None,
             async_iter_class: None,
             nothing_class: None,
+            lost_class: None,
             outcome_class: None,
         },
     };
@@ -359,6 +362,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
             (c.d.coro_class, c.d.async_iter_class) = (class("coroutine"), class("async_iter"));
             (c.d.nothing_class, c.d.outcome_class) = (class("__Nothing"), class("__Outcome"));
+            c.d.lost_class = class("__Lost");
         }
     }
     let mut d = c.d;

@@ -1,0 +1,12 @@
+['0', "RuntimeError('anext(): asynchronous generator is already running')"]
+1
+RE aclose(): asynchronous generator is already running
+0
+0
+1
+[1]
+cannot reuse already awaited coroutine
+self Task cannot await on itself
+fin
+fin
+fin

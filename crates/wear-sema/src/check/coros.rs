@@ -34,6 +34,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The result of a task in a variable that is used for tasks with different results.
+    pub fn is_lost(&self, t: Ty) -> bool {
+        matches!(self.t.kind_ref(t), TyK::Nom(d, _) if Some(*d) == self.d.lost_class)
+    }
+
+    pub fn lost_result(&mut self, span: Span) -> TExpr {
+        self.diag(self.about_lost(Diag::error(
+            span,
+            "the type of this result is not known: the tasks give results of different types",
+            "tipe hasil ini tidak diketahui: hasil task-task ini berbeda tipe",
+        )));
+        TExpr::error(span)
+    }
+
+    pub fn about_lost(&self, d: Diag) -> Diag {
+        d.help(
+            "keep every task in a variable of its own, or give the coroutines to `gather` one by one: `a, b = await asyncio.gather(f(), g())`",
+            "simpan setiap task di variabelnya sendiri, atau berikan coroutine satu per satu kepada `gather`: `a, b = await asyncio.gather(f(), g())`",
+        )
+    }
+
     /// The type of a call of an `async` function whose body returns a `result`.
     pub fn coro_type(&mut self, result: Ty) -> Ty {
         let result = if matches!(self.t.get(result), TyK::Unit | TyK::NoneT) { self.nothing_type() } else { result };
@@ -132,6 +153,10 @@ impl<'a> Checker<'a> {
         if self.t.has_error(ty) {
             return TExpr::error(span);
         }
+        if matches!(self.t.get(ty), TyK::Var(_)) {
+            self.unknown_type(&x);
+            return TExpr::error(span);
+        }
         let at = x.span;
         let coro = if self.coro_result(ty).is_some() {
             // Only a coroutine that somebody else has seen may have run before.
@@ -150,6 +175,10 @@ impl<'a> Checker<'a> {
             }
             return self.not_awaitable(ty, at);
         };
+        let part = if let TyK::List(t) = self.t.get(result) { t } else { result };
+        if self.is_lost(part) && self.cxr().alone != Some(span) && !self.cxr().env.is_std {
+            return self.lost_result(span);
+        }
         // Other code runs before this function goes on.
         self.after_call();
         let r = TExpr::new(TK::Await(coro.boxed()), result, span);
@@ -171,7 +200,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn not_awaitable(&mut self, ty: Ty, span: Span) -> TExpr {
+    pub(super) fn not_awaitable(&mut self, ty: Ty, span: Span) -> TExpr {
         let shown = if self.t.get(ty) == TyK::Unit { "none".into() } else { self.show(ty) };
         let mut d = Diag::error(
             span,
@@ -179,8 +208,12 @@ impl<'a> Checker<'a> {
             format!("`await` (`tunggu`) memerlukan coroutine, task, atau future, bukan `{shown}`"),
         );
         d = match self.t.get(ty) {
-            TyK::Func(ps, r) if ps.is_empty() && self.coro_result(r).is_some() => {
-                d.help("call the function: `await f()`", "panggil fungsinya: `tunggu f()`")
+            TyK::Func(ps, _) => {
+                let call = if ps.is_empty() { "f()" } else { "f(...)" };
+                d.help(
+                    format!("this is the function itself; call it, only the call gives a coroutine: `{call}`"),
+                    format!("ini fungsinya sendiri; panggil dulu, hanya pemanggilannya yang memberi coroutine: `{call}`"),
+                )
             }
             TyK::List(t) | TyK::Set(t) if self.coro_result(t).is_some() || self.find_method(t, "__await__", Some(0)).is_some() => d.help(
                 "`await asyncio.gather(*xs)` waits for all of them",
@@ -202,6 +235,9 @@ impl<'a> Checker<'a> {
 
     /// The statement `f()` where `f` is `async`.
     pub fn never_awaited(&mut self, t: Ty, span: Span) {
+        if self.cxr().env.is_std {
+            return;
+        }
         let (en, id) = if self.async_elem(t).is_some() {
             ("this asynchronous generator does nothing on its own", "generator asinkron ini tidak melakukan apa pun sendirian")
         } else {
@@ -217,6 +253,21 @@ impl<'a> Checker<'a> {
             )
         };
         self.diag(d);
+    }
+
+    /// `print(f())` where `f` is `async`.
+    pub fn text_of_coroutine(&mut self, span: Span) {
+        if self.cxr().env.is_std {
+            return;
+        }
+        self.diag(
+            Diag::warning(
+                span,
+                "this shows the coroutine and not its result: `await` is missing",
+                "ini menampilkan coroutine, bukan hasilnya: `await` (`tunggu`) terlupa",
+            )
+            .help("write `await` in front of it", "tulis `await` (`tunggu`) di depannya"),
+        );
     }
 
     // ----------------------------------------------------------- async for
@@ -287,6 +338,7 @@ impl<'a> Checker<'a> {
 
     /// `while true: step = next step of g; if it has ended: break; if there is an element: use it; pause`
     fn async_walk(&mut self, g: TExpr, span: Span) -> IterSrc {
+        let shared = !self.is_fresh(&g);
         let (s1, g) = self.temp("it", g);
         let (s2, more) = self.temp("more", boolean(false, span));
         let step = self.t.mk(TyK::Step(BOOL));
@@ -299,10 +351,16 @@ impl<'a> Checker<'a> {
             st(TS::If(found, vec![st(TS::Assign(more.clone(), boolean(true, span)), span), st(TS::Break, span)], vec![]), span),
             st(TS::Pause, span),
         ];
-        let run = vec![
+        let mut run = vec![
             st(TS::Assign(more.clone(), boolean(false, span)), span),
             st(TS::Loop { cond: boolean(true, span), body, step: vec![] }, span),
         ];
+        // Two at a time cannot ask the same generator for an element.
+        if shared {
+            let mut turn = |name| st(TS::Expr(self.method_call_typed(g.clone(), name, vec![], span)), span);
+            run.insert(1, turn("__take_turn"));
+            run.push(turn("__end_turn"));
+        }
         self.after_call();
         let value = self.handed_over(g, span);
         IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond: block(run, more), elem: value, step: vec![], index: None }, len: None }
@@ -318,14 +376,39 @@ impl<'a> Checker<'a> {
         if self.cxr().env.is_std || !def.is_async || !scan::yields(&def.body) || !scan::cleans_up(&def.body) {
             return None;
         }
-        // Without `asyncio` there is no loop that could close it.
-        let mut found = self.d.scopes.iter().filter_map(|s| s.get("__leave")?.funcs.first().copied());
-        let leave = found.find(|f| self.d.func(*f).is_std)?;
+        let leave = self.loop_fn("__leave")?;
         let g = TExpr::new(TK::Var(*v), x.ty, x.span);
         let first = i.setup.remove(0);
         let leave = self.call_fns(&[leave], None, &[], vec![CallArg { name: None, value: Av::T(g) }], None, first.span);
         let last = st(TS::Expr(leave), first.span);
         Some((first, last))
+    }
+
+    /// An asynchronous generator with a `finally` tells the event loop when it starts and when it has ended:
+    /// `__begun(g); try: body finally: __over(g)`. So it is closed even if nobody does that.
+    pub(super) fn known_to_loop(&mut self, body: TBlock, def: &ast::FuncDef) -> TBlock {
+        let ret = &self.frame().ret;
+        let (Some(elem), true) = (ret.gen, ret.is_async) else { return body };
+        if self.cxr().env.is_std || !scan::cleans_up(&def.body) {
+            return body;
+        }
+        let span = def.name.span;
+        let ty = self.async_type(elem);
+        let mut tell = |name: &str| {
+            let f = self.loop_fn(name)?;
+            let own = CallArg { name: None, value: Av::T(TExpr::new(TK::Own, ty, span)) };
+            let call = self.call_fns(&[f], None, &[], vec![own], None, span);
+            Some(st(TS::Expr(call), span))
+        };
+        let (Some(first), Some(last)) = (tell("__begun"), tell("__over")) else { return body };
+        self.need(Op::Del, ty, span);
+        vec![first, st(TS::Try { body, catches: vec![], finally: Some(vec![last]) }, span)]
+    }
+
+    /// A function of `asyncio` for the compiler. None: the program does not use `asyncio`, and there is no loop.
+    fn loop_fn(&self, name: &str) -> Option<FnId> {
+        let mut found = self.d.scopes.iter().filter_map(|s| s.get(name)?.funcs.first().copied());
+        found.find(|f| self.d.func(*f).is_std)
     }
 
     /// The result of a coroutine that has ended, or the current element of an asynchronous generator.
