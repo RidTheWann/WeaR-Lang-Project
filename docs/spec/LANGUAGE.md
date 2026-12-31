@@ -692,7 +692,7 @@ implementation for is a compile error at the call.
 | `contextlib` | `closing aclosing nullcontext redirect_stdout`; `suppress`, `@contextmanager` and `@asynccontextmanager` are part of the language |
 | `asyncio` | tasks that wait side by side in one thread: `run sleep gather create_task wait_for`, queues, locks, `fetch`, see 8.14 |
 | `collections` `heapq` `bisect` `itertools` `functools` | collections and iteration, see 8.10 |
-| `copy` | `copy(x)`: a new object with the same parts; `deepcopy(x)`: copies the parts too and keeps what is shared or cyclic. A class can define `__copy__(self)` and `__deepcopy__(self, memo)` |
+| `copy` | `copy(x)`: a new object with the same parts; `deepcopy(x)`: copies the parts too and keeps what is shared or cyclic. A class can define `__copy__(self)` and `__deepcopy__(self, memo)`. Generators, files and locks raise `TypeError` |
 | `operator` | the operators as functions: `itemgetter(0)`, `attrgetter("name")`, `methodcaller("strip")`, `add mul lt eq not_ ...` |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter Sniffer` and dialects; the rows of a `DictReader` are `dict[str, str]`, or `dict[str, Json]` when the program stores other values in them), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
