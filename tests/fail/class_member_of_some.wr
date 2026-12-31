@@ -1,6 +1,6 @@
 # A member that only some subclasses have.
 class Shape:
-    kind = "shape"
+    kind: str = "shape"
 class Circle(Shape):
     kind = 1   # error: field `kind` is `str`; cannot store a value of type `int`
     def round(self): return true

@@ -1,0 +1,90 @@
+person = {"name": "Ann", "age": 30, "height": 1.72, "tags": ["a", "b"], "active": True, "boss": None}
+print(person)
+print(person["name"].upper(), person["age"] + 1, person["height"] * 2)
+person["age"] += 1
+person["city"] = "Oslo"
+print(person["age"], person.get("city"), person.get("zip"), person.get("zip", "?"))
+for key, value in person.items():
+    print(f"{key:>8} = {value}")
+print(len(person), "name" in person, sorted(person))
+if person["active"] and not person["boss"]:
+    print("active, no boss")
+person["tags"].append("c")
+print(person["tags"], len(person["tags"]), ", ".join(person["tags"]))
+people = [
+    {"name": "Ann", "age": 30},
+    {"name": "Bob", "age": 25},
+    {"name": "Cid", "age": 41},
+]
+people.sort(key=lambda p: p["age"])
+print([p["name"] for p in people])
+print(max(people, key=lambda p: p["age"])["name"])
+print(sum(p["age"] for p in people) / len(people))
+print(sum(p["age"] for p in people if p["name"] != "Bob"))
+adults = [p for p in people if p["age"] >= 30]
+print(len(adults), adults[0])
+for p in people:
+    print(f"{p['name']:<5}|{p['age']:>4}|{p['age'] / 7:.2f}")
+print("{name} is {age}".format(**people[0]))
+mixed = [1, "two", 3.5, None, True, [1, 2], {"k": "v"}]
+for m in mixed:
+    print(type(m).__name__, m)
+print([m for m in mixed if isinstance(m, (int, float)) and not isinstance(m, bool)])
+total = 0
+for m in mixed:
+    if isinstance(m, int):
+        total += m
+    elif isinstance(m, str):
+        total += len(m)
+print(total)
+by_name = {p["name"]: p for p in people}
+print(by_name["Bob"]["age"])
+del person["boss"]
+print(list(person.keys()))
+print(person == {"name": "Ann"}, person["name"] == "Ann")
+
+def check(age):
+    if age < 0:
+        return False, "negative"
+    return True, age
+print(check(-1), check(5))
+ok, info = check(7)
+print(ok, info)
+
+config = {
+    "name": "demo",
+    "size": {"w": 10, "h": 20.5},
+    "tags": ["a", "b"],
+    "opts": {"debug": True, "level": 3, "path": None},
+    "pos": (1, 2),
+}
+print(config)
+print(config["size"]["w"] * 2, config["opts"]["level"] + 1)
+for k, v in config["opts"].items():
+    print(k, v, type(v).__name__)
+config["opts"]["level"] = "high"
+print(config["opts"])
+x, y = config["pos"]
+print(x + y, config["pos"][0])
+if config["opts"]["path"] is None:
+    print("no path")
+rows = [["name", "qty", "price"], ["pen", 3, 1.5], ["cup", 10, 4.25]]
+for r in rows:
+    print(" ".join(f"{str(c):<8}" for c in r))
+print(sum(r[1] * r[2] for r in rows[1:]))
+rows.append(["hat", 1, None])
+print(rows[-1])
+widths = [max(len(str(r[i])) for r in rows) for i in range(3)]
+print(widths)
+t = [("a", 1), ("b", "x"), ("c", 2.5)]
+for name, val in t:
+    print(name, val)
+d = dict(name="Z", age=4)
+print(d)
+d.update({"age": 5, "city": "Rome"})
+print(d)
+d2 = {**d, "zip": 123}
+print(d2, len(d2))
+print({k: v for k, v in d2.items() if isinstance(v, int)})
+print([str(v) for v in d2.values()])
+print(sorted(d2.items()))

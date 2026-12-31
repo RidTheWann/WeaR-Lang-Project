@@ -447,24 +447,25 @@ impl<'a> World<'a> {
     }
 
     fn members_of(&self, t: Type<'a>, args: &Args<'a>, depth: usize) -> Vec<Found<'a>> {
-        let (generics, decls, base) = match t.form {
+        let (generics, decls, bases) = match t.form {
             Form::Class(c) => {
                 let methods = c.methods.iter().map(|m| names::method(m));
-                (&c.generics[..], names::own_values(c).into_iter().chain(methods).collect(), c.base.as_ref())
+                (&c.generics[..], names::own_values(c).into_iter().chain(methods).collect(), c.bases().collect())
             }
             Form::Enum(e) => {
                 let methods = e.methods.iter().map(|m| names::method(m));
-                (&e.generics[..], e.variants.iter().map(names::variant).chain(methods).collect::<Vec<_>>(), None)
+                (&e.generics[..], e.variants.iter().map(names::variant).chain(methods).collect::<Vec<_>>(), vec![])
             }
-            Form::Builtin => (&[][..], vec![], None),
+            Form::Builtin => (&[][..], vec![], vec![]),
         };
         let env: Env = generics.iter().zip(args.iter().cloned().chain(std::iter::repeat(None))).map(|(g, a)| (&*g.name, a)).collect();
         let has = |decl| Found { file: t.file, decl, owner: Some(t), env: env.clone() };
         let mut out: Vec<Found> = decls.into_iter().map(has).collect();
         out.extend(self.extensions(t, args));
-        if let (Some(base), true) = (base, depth < 20) {
+        // A class that inherits from itself in two ways ends sooner.
+        for (i, base) in bases.into_iter().enumerate().take_while(|_| depth < 20) {
             if let Some(Ty::Of(b, args)) = self.annotated(t.file, base, &env) {
-                out.extend(self.members_of(b, &args, depth + 1));
+                out.extend(self.members_of(b, &args, depth + 1 + 4 * i));
             }
         }
         out

@@ -1,0 +1,13 @@
+draw circle of 2
+  shape circle 12.57 12.56636
+  radius 2
+draw square of 3
+  shape square 9.00 9.0
+draw text hi
+draw ?
+circle 3.14 true true
+draw circle of 1
+square 4.00 true false
+draw square of 2
+plain 0.00 false false
+true true false

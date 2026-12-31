@@ -4,6 +4,7 @@
 use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
 use crate::late_fields::Outside;
+use crate::linear::Link;
 use crate::modules::{imports_std, Loaded, ModId, Parsed, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
@@ -45,6 +46,7 @@ pub enum Bi {
     /// Library: stops the program or raises the error.
     Stop(Stop),
     HasAttr,
+    Callable,
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
@@ -87,6 +89,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__stop_key", Bi::Stop(Stop::Key)),
     ("__stop_index", Bi::Stop(Stop::Index)),
     (crate::reflect::HAS, Bi::HasAttr),
+    ("callable", Bi::Callable),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
     ("__astuple", Bi::DataTuple),
@@ -253,6 +256,7 @@ pub enum TypeKind {
     Enum,
 }
 
+#[derive(Clone)]
 pub struct FieldDecl<'a> {
     pub name: Name,
     pub ty: Option<&'a TypeExpr>,
@@ -269,7 +273,15 @@ pub struct TypeDecl<'a> {
     pub span: Span,
     pub generics: Vec<Name>,
     pub base: Option<&'a TypeExpr>,
+    /// `Clickable` in `class Button(Widget, Clickable)`
+    pub more: &'a [TypeExpr],
+    /// The base classes as the program names them.
+    pub direct: Vec<(DeclId, &'a TypeExpr)>,
+    /// The class that this one adds to in memory. With several base classes it may be a link, see `linear`.
     pub base_decl: Option<DeclId>,
+    /// The class and all classes above it in the order in which they are searched.
+    pub line: Vec<DeclId>,
+    pub link: Option<Link>,
     pub fields: Vec<FieldDecl<'a>>,
     /// `legs = 3` for a field that a base class declares: objects of this class start with it.
     pub defaults: Vec<FieldDecl<'a>>,
@@ -368,7 +380,7 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
     let json = module.and_then(|m| d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
     let sees = |s: &HashMap<Name, Entry>| s.values().any(|e| (e.module.is_some() && e.module == module) || e.ty == json);
     // These are for such values, too.
-    let shows = |m: &Parsed| !m.is_std && ["csv", "pprint", "logging", "unittest"].iter().any(|n| imports_std(l, &m.ast.body, n));
+    let shows = |m: &Parsed| m.mixes || !m.is_std && ["csv", "pprint", "logging", "unittest"].iter().any(|n| imports_std(l, &m.ast.body, n));
     d.json = d.scopes.iter().zip(&l.mods).map(|(s, m)| json.filter(|_| sees(s) || shows(m))).collect();
     let found = l.implied.get_or_init(|| crate::implied::find(&d, l));
     crate::implied::declare(&mut d, found);
@@ -772,7 +784,11 @@ impl<'a> Collector<'a, '_> {
             span: c.name.span,
             generics: c.generics.iter().map(|g| g.name.clone()).collect(),
             base: c.base.as_ref(),
+            more: &c.more,
+            direct: vec![],
             base_decl: None,
+            line: vec![id],
+            link: None,
             fields,
             defaults: vec![],
             consts,
@@ -815,7 +831,11 @@ impl<'a> Collector<'a, '_> {
             span: e.name.span,
             generics: e.generics.iter().map(|g| g.name.clone()).collect(),
             base: None,
+            more: &[],
+            direct: vec![],
             base_decl: None,
+            line: vec![id],
+            link: None,
             fields: vec![],
             defaults: vec![],
             consts: vec![],
@@ -830,88 +850,108 @@ impl<'a> Collector<'a, '_> {
         id
     }
 
-    /// Finds the entry a dotted type path names, starting in module `m`.
+    /// A base class of class `i`, or `None` after an error.
+    fn base(&mut self, m: ModId, i: usize, base: &'a TypeExpr, direct: &HashMap<usize, Vec<usize>>) -> Option<(DeclId, &'a TypeExpr)> {
+        let TypeExprKind::Name { path, .. } = &base.kind else {
+            self.diags.push(Diag::error(base.span, "the base must be a class", "induknya harus berupa kelas"));
+            return None;
+        };
+        let found = self.d.lookup_path(m, path).and_then(|e| e.ty);
+        let name = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+        let problem = match found {
+            None if matches!(&*name, "dict" | "kamus" | "list" | "daftar" | "set" | "himpunan" | "str" | "teks" | "int" | "bulat" | "float" | "desimal" | "bool" | "tuple") => Some((
+                format!("a class cannot inherit from `{name}`; keep a value of that type in a field"),
+                format!("kelas tidak bisa mewarisi `{name}`; simpan nilai bertipe itu dalam field"),
+            )),
+            None => Some((format!("unknown class `{name}`"), format!("kelas `{name}` tidak dikenal"))),
+            Some(b) if self.d.types[b.0 as usize].kind != TypeKind::Class => Some((
+                format!("`{name}` is not a class; only classes can be inherited from"),
+                format!("`{name}` bukan kelas; hanya kelas yang bisa diwarisi"),
+            )),
+            Some(b) if Some(b) == self.d.iter_class => Some((
+                format!("a class cannot inherit from `{name}`; write a generator or a method `__next__`"),
+                format!("kelas tidak bisa mewarisi `{name}`; tulis generator atau metode `__next__`"),
+            )),
+            Some(_) if self.d.types[i].kind != TypeKind::Class => Some((
+                "a struct cannot inherit; use a class".to_string(),
+                "struct tidak bisa mewarisi; gunakan kelas".to_string(),
+            )),
+            Some(b) => {
+                let mut above = vec![b.0 as usize];
+                let mut at = 0;
+                while let Some(u) = above.get(at).copied().filter(|u| *u != i) {
+                    let next: Vec<_> = direct.get(&u).into_iter().flatten().filter(|n| !above.contains(n)).copied().collect();
+                    above.extend(next);
+                    at += 1;
+                }
+                let name = &self.d.types[i].name;
+                (at < above.len()).then(|| (format!("class `{name}` inherits from itself"), format!("kelas `{name}` mewarisi dirinya sendiri")))
+            }
+        };
+        let Some((en, id)) = problem else { return found.map(|b| (b, base)) };
+        let mut d = Diag::error(base.span, en, id);
+        if found.is_none() {
+            let own = &self.d.types[i].name;
+            d = match &*path[path.len() - 1].name {
+                "Enum" | "IntEnum" | "StrEnum" => d.help(format!("write `enum {own}:` with one variant per line"), format!("tulis `enum {own}:` dengan satu varian per baris")),
+                "NamedTuple" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
+                "TypedDict" => d.help(
+                    format!("make `{own}` a data class and write `x.name` instead of `x[\"name\"]`"),
+                    format!("jadikan `{own}` data class dan tulis `x.nama`, bukan `x[\"nama\"]`"),
+                ),
+                n => match scan::best_match(n, self.d.visible_names(m).iter().map(|n| &**n)) {
+                    Some(b) if b != n => d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?")),
+                    _ => d,
+                },
+            };
+        }
+        if found.is_some_and(|b| self.d.types[b.0 as usize].consts.iter().any(|c| &*c.0 == "_fields")) {
+            d = d.help(
+                "a NamedTuple is a plain value; to add fields or methods, make both a `@dataclass(frozen=True)`",
+                "NamedTuple adalah nilai biasa; untuk menambah field atau metode, jadikan keduanya `@dataclass(frozen=True)`",
+            );
+        }
+        self.diags.push(d);
+        None
+    }
+
+    /// Finds the base classes and adds the fields that methods introduce.
     fn bases(&mut self, m: ModId) {
-        let ids: Vec<usize> = (0..self.d.types.len()).filter(|&i| self.d.types[i].module == m).collect();
+        let mut ids: Vec<usize> = (0..self.d.types.len()).filter(|&i| self.d.types[i].module == m).collect();
         // Direct bases of this module by position, to name the first class of a cycle.
-        let direct: HashMap<usize, usize> = ids
-            .iter()
-            .filter_map(|&i| match &self.d.types[i].base?.kind {
-                TypeExprKind::Name { path, .. } => Some((i, self.d.lookup_path(m, path)?.ty?.0 as usize)),
-                _ => None,
-            })
-            .collect();
+        let written = |t: &TypeDecl<'a>| -> Vec<&'a TypeExpr> { t.base.into_iter().chain(t.more).collect() };
+        let mut direct: HashMap<usize, Vec<usize>> = HashMap::new();
         for &i in &ids {
-            let Some(base) = self.d.types[i].base else { continue };
-            let TypeExprKind::Name { path, .. } = &base.kind else {
-                self.diags.push(Diag::error(base.span, "the base must be a class", "induknya harus berupa kelas"));
-                self.d.types[i].base = None;
+            for b in written(&self.d.types[i]) {
+                if let TypeExprKind::Name { path, .. } = &b.kind {
+                    direct.entry(i).or_default().extend(self.d.lookup_path(m, path).and_then(|e| e.ty).map(|t| t.0 as usize));
+                }
+            }
+        }
+        for &i in &ids {
+            let bases = written(&self.d.types[i]);
+            let found: Vec<_> = bases.into_iter().filter_map(|b| self.base(m, i, b, &direct)).collect();
+            self.d.types[i].base = found.first().map(|f| f.1);
+            self.d.types[i].direct = found;
+        }
+        // A class comes after those it inherits from.
+        let mut done: HashSet<usize> = HashSet::new();
+        let mut todo: Vec<(usize, bool)> = ids.iter().rev().map(|i| (*i, false)).collect();
+        while let Some((i, ready)) = todo.pop() {
+            if done.contains(&i) {
                 continue;
-            };
-            let found = self.d.lookup_path(m, path).and_then(|e| e.ty);
-            let name = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
-            let problem = match found {
-                None if matches!(&*name, "dict" | "kamus" | "list" | "daftar" | "set" | "himpunan" | "str" | "teks" | "int" | "bulat" | "float" | "desimal" | "bool" | "tuple") => Some((
-                    format!("a class cannot inherit from `{name}`; keep a value of that type in a field"),
-                    format!("kelas tidak bisa mewarisi `{name}`; simpan nilai bertipe itu dalam field"),
-                )),
-                None => Some((format!("unknown class `{name}`"), format!("kelas `{name}` tidak dikenal"))),
-                Some(b) if self.d.types[b.0 as usize].kind != TypeKind::Class => Some((
-                    format!("`{name}` is not a class; only classes can be inherited from"),
-                    format!("`{name}` bukan kelas; hanya kelas yang bisa diwarisi"),
-                )),
-                Some(b) if Some(b) == self.d.iter_class => Some((
-                    format!("a class cannot inherit from `{name}`; write a generator or a method `__next__`"),
-                    format!("kelas tidak bisa mewarisi `{name}`; tulis generator atau metode `__next__`"),
-                )),
-                Some(_) if self.d.types[i].kind != TypeKind::Class => Some((
-                    "a struct cannot inherit; use a class".to_string(),
-                    "struct tidak bisa mewarisi; gunakan kelas".to_string(),
-                )),
-                Some(b) => {
-                    let mut up = Some(b.0 as usize);
-                    let mut steps = 0;
-                    while up.is_some_and(|u| u != i) && steps <= direct.len() {
-                        up = up.and_then(|u| direct.get(&u).copied());
-                        steps += 1;
-                    }
-                    let cyclic = up == Some(i);
-                    let name = &self.d.types[i].name;
-                    cyclic.then(|| (format!("class `{name}` inherits from itself"), format!("kelas `{name}` mewarisi dirinya sendiri")))
-                }
-            };
-            match (problem, found) {
-                (Some((en, id)), _) => {
-                    let mut d = Diag::error(base.span, en, id);
-                    if found.is_none() {
-                        let own = &self.d.types[i].name;
-                        d = match &*path[path.len() - 1].name {
-                            "Enum" | "IntEnum" | "StrEnum" => d.help(format!("write `enum {own}:` with one variant per line"), format!("tulis `enum {own}:` dengan satu varian per baris")),
-                            "NamedTuple" => d.help(format!("write `struct {own}:`"), format!("tulis `struct {own}:`")),
-                            "TypedDict" => d.help(
-                                format!("make `{own}` a data class and write `x.name` instead of `x[\"name\"]`"),
-                                format!("jadikan `{own}` data class dan tulis `x.nama`, bukan `x[\"nama\"]`"),
-                            ),
-                            n => match scan::best_match(n, self.d.visible_names(m).iter().map(|n| &**n)) {
-                                Some(b) if b != n => d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?")),
-                                _ => d,
-                            },
-                        };
-                    }
-                    if found.is_some_and(|b| self.d.types[b.0 as usize].consts.iter().any(|c| &*c.0 == "_fields")) {
-                        d = d.help(
-                            "a NamedTuple is a plain value; to add fields or methods, make both a `@dataclass(frozen=True)`",
-                            "NamedTuple adalah nilai biasa; untuk menambah field atau metode, jadikan keduanya `@dataclass(frozen=True)`",
-                        );
-                    }
-                    self.diags.push(d);
-                    self.d.types[i].base = None;
-                }
-                (None, Some(b)) => {
-                    self.d.types[i].base_decl = Some(b);
-                    self.d.types[b.0 as usize].children.push(DeclId(i as u32));
-                }
-                _ => {}
+            }
+            let bases: Vec<DeclId> = self.d.types[i].direct.iter().map(|b| b.0).collect();
+            let waits: Vec<_> = bases.iter().map(|b| b.0 as usize).filter(|b| self.d.types[*b].module == m && !done.contains(b)).collect();
+            if !waits.is_empty() && !ready {
+                todo.push((i, true));
+                todo.extend(waits.into_iter().map(|b| (b, false)));
+                continue;
+            }
+            done.insert(i);
+            if !bases.is_empty() {
+                let links = self.d.inherit(DeclId(i as u32), &bases, self.d.types[i].span, self.diags);
+                ids.extend(links.into_iter().map(|l| l.0 as usize));
             }
         }
         // Fields introduced in `__init__`, unless the class or a base already has them.
@@ -1005,13 +1045,13 @@ fn never_called(name: &str) -> Option<(&'static str, &'static str)> {
             "`__init__` makes the object; for one object that everybody shares, write a function with `@cache` that returns it",
             "`__init__` yang membuat objek; untuk satu objek yang dipakai bersama, tulis fungsi dengan `@cache` yang mengembalikannya",
         ),
-        "__setattr__" | "__delattr__" => (
-            "to check or refuse a new value, write a property with a setter: `@property` and `@name.setter`; `@dataclass(frozen=True)` refuses all",
-            "untuk memeriksa atau menolak nilai baru, tulis properti dengan setter: `@property` dan `@nama.setter`; `@dataclass(frozen=True)` menolak semuanya",
+        "__delattr__" => (
+            "an object keeps its fields as long as it lives; set the field to None instead",
+            "objek menyimpan semua atributnya selama ia hidup; isi atributnya dengan None saja",
         ),
-        "__getattr__" | "__getattribute__" => (
-            "the fields of a class are fixed when the program is compiled; for names from data write `__getitem__` and `obj[\"name\"]`, or a property for each name",
-            "field sebuah kelas sudah tetap saat program dikompilasi; untuk nama dari data tulis `__getitem__` dan `obj[\"nama\"]`, atau satu properti untuk tiap nama",
+        "__getattribute__" => (
+            "write `__getattr__(self, name)`, which is called for names that the class does not have, or a property for each name",
+            "tulis `__getattr__(self, name)`, yang dipanggil untuk nama yang tidak dimiliki kelas, atau satu properti untuk tiap nama",
         ),
         "__get__" | "__set__" | "__delete__" | "__set_name__" => (
             "objects that act as fields of another class do not exist; write a property with `@property` and `@name.setter`",

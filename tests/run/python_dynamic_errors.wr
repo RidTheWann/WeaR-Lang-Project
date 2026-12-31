@@ -1,0 +1,53 @@
+vals = [1, "a", 2.5, None, [1], (1, 2), {"k": 1}, True]
+def attempt(f):
+    try:
+        print(f())
+    except (TypeError, KeyError) as e:
+        print(type(e).__name__, e)
+for x in vals:
+    for y in vals:
+        attempt(lambda: x + y)
+        attempt(lambda: x * y)
+        attempt(lambda: x - y)
+        attempt(lambda: x < y)
+        attempt(lambda: x == y)
+    attempt(lambda: -x)
+    attempt(lambda: len(x))
+    attempt(lambda: x[0])
+    attempt(lambda: abs(x))
+    attempt(lambda: [y for y in x])
+    if x != "a": attempt(lambda: 1 in x)
+    attempt(lambda: x + 1)
+    attempt(lambda: 1 + x)
+    attempt(lambda: x > 1)
+    attempt(lambda: x // 1)
+    attempt(lambda: 5 % x)
+    attempt(lambda: x ** 2)
+    if x != "a": attempt(lambda: int(x))
+    attempt(lambda: round(x))
+def attempt2(f):
+    try:
+        print(f())
+    except (TypeError, KeyError, IndexError, AttributeError) as e:
+        print(type(e).__name__, e)
+for x in vals:
+    attempt2(lambda: x["k"])
+    attempt2(lambda: x["zz"])
+    attempt2(lambda: x[7])
+    if x != {"k": 1}: attempt2(lambda: x[0:1])
+    attempt2(lambda: list(x.items()))
+    if x != {"k": 1}: attempt2(lambda: x.pop())
+    if x != "a": attempt2(lambda: float(x))
+    attempt2(lambda: sum(x))
+    attempt2(lambda: x >= 1)
+    attempt2(lambda: x <= 1)
+def assign(x):
+    x["k"] = 5
+    return x
+def assign0(x):
+    x[0] = 5
+    return x
+for x in vals:
+    attempt2(lambda: assign(x))
+    if x != {"k": 5}: attempt2(lambda: assign0(x))
+print(vals)

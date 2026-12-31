@@ -322,11 +322,11 @@ Yang berbeda:
 | Di Python | Di WeaR |
 |---|---|
 | Apa saja bisa `None` | Hanya `T?` yang bisa kosong. Tanpa pemeriksaan ada peringatan, dan jika ternyata kosong program menimbulkan `TypeError` atau `AttributeError` seperti Python; dengan `--strict` pemeriksaan wajib. `simpul.kiri!` berarti "pasti ada". |
-| Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
+| Isi list boleh campur | Angka, teks, `None`, daftar, dan kamus boleh campur; compiler memberi peringatan karena kesalahannya baru terlihat saat program berjalan. Objek dari kelas Anda perlu kelas induk yang sama, dan `list[int]` yang dideklarasikan tetap berisi `int`. |
 | Variabel boleh berisi apa saja | `n = int(n)` boleh: sejak baris itu `n` adalah angka. Yang tidak boleh: satu tempat yang bisa melihat dua tipe, misalnya `n = "a"`, lalu `jika ok: n = 1`, lalu `cetak(n)`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
+| `eval`, `async` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
 | `pip install`, paket dari PyPI | `wear add pemilik/repo` mengambil paket WeaR dari git, lihat [PACKAGES.md](PACKAGES.md) (bahasa Inggris); paket Python tidak bisa. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Berkas dan JSON

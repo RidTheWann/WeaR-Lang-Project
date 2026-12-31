@@ -1,0 +1,29 @@
+class Vehicle:
+    def __init__(self, wheels, **kw):
+        super().__init__(**kw)
+        self.wheels = wheels
+
+
+class Engine:
+    def __init__(self, power, **kw):
+        super().__init__(**kw)
+        self.power = power
+
+
+class Radio:
+    def __init__(self, station="FM1", **kw):
+        super().__init__(**kw)
+        self.station = station
+
+
+class Car(Vehicle, Engine, Radio):
+    def __init__(self, name, **kw):
+        super().__init__(wheels=4, **kw)
+        self.name = name
+
+    def __str__(self):
+        return f"{self.name}: {self.wheels} {self.power} {self.station}"
+
+
+print(Car("vw", power=90))
+print(Car("bmw", power=200, station="Rock"))

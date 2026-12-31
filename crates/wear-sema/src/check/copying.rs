@@ -155,7 +155,7 @@ impl<'a> Checker<'a> {
 
     fn copy_by_class(&mut self, x: TExpr, v: &TExpr, span: Span) -> TExpr {
         let ty = self.t.zonk(x.ty);
-        // The classes nearest to `ty` are asked last.
+        // The classes nearest to `ty` come first in the list and are asked last.
         let below = self.classes_below(ty);
         let mut r = self.method_call_typed(v.clone(), "object", vec![x.clone()], span);
         for t in below {

@@ -2,6 +2,8 @@
 //! (`==`, `<`, hashing, conversion to text) a type must support.
 
 use super::*;
+use crate::decls::FnOwner;
+use wear_ir::Builtin;
 use super::exprs::{block, is_none, unwrap};
 use wear_ir::{FloatKind, IntKind};
 use wear_syntax::ast::{Ident, TypeExpr, TypeExprKind};
@@ -202,6 +204,14 @@ impl<'a> Checker<'a> {
         if &**name == "__Class" {
             let t = self.lower_te(&args[0], m, generics, depth);
             return self.class_value(t, te.span);
+        }
+        if &**name == crate::typing::MIXED {
+            if let Some(json) = self.d.json[m.0 as usize] {
+                return self.t.mk(TyK::Nom(json, Rc::from([])));
+            }
+            self.wants_mix.insert(m);
+            self.err(te.span, "union types do not exist", "tipe gabungan tidak ada");
+            return ERROR;
         }
         let entry = self.d.lookup_path(m, path);
         let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
@@ -649,6 +659,7 @@ impl<'a> Checker<'a> {
             Ok(e) => e,
             // Checked again later with the right type.
             Err(e) if self.grows_to_float(e.ty, to, why) => TExpr { ty: to, ..e },
+            Err(e) if is_new_list(self, &e) && self.fits_items(e.ty, to) => self.collected(e, to),
             Err(e) if self.widen(e.ty, to, why, e.span) => {
                 let span = e.span;
                 self.try_coerce(e, to).unwrap_or(TExpr::error(span))
@@ -691,6 +702,13 @@ impl<'a> Checker<'a> {
             }
             Err(_) => Err(e),
         }
+    }
+
+    /// A `list[Circle]` whose elements can be put into a `list[Shape]`.
+    fn fits_items(&mut self, from: Ty, to: Ty) -> bool {
+        let (TyK::List(a), TyK::List(b)) = (self.t.get(from), self.t.get(to)) else { return false };
+        let (a, b) = (self.concrete(a), self.concrete(b));
+        self.is_class(a) && self.is_class(b) && a != b && self.upcast_path(a, b).is_some()
     }
 
     /// `size /= 1024` where the call gave an int for the parameter `size`: it is a float from the start, like a
@@ -834,6 +852,12 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
+        if let Some(v) = self.json_variant(e.ty, to) {
+            return Ok(TExpr::new(TK::EnumLit(v, vec![e]), to, span));
+        }
+        if self.is_json(to) && self.is_no_data(e.ty) {
+            return Err(e);
+        }
         // In the library `__from_tuple__` tells a tuple from a list.
         let of_tuple = match (self.t.get(e.ty), self.t.get(to)) {
             (TyK::Tuple(_), TyK::Nom(d, _)) => self.d.ty(d).methods.get("__from_tuple__").and_then(|m| m.first().copied()),
@@ -983,6 +1007,9 @@ impl<'a> Checker<'a> {
                     }
                     self.t.rollback(mark);
                 }
+                if self.is_json(*q) {
+                    self.concrete(*r);
+                }
                 let fits = ps.len() == qs.len()
                     && (*q == UNIT || self.stands_for(*r, *q))
                     && qs.iter().zip(ps.iter()).all(|(q, p)| self.stands_for(*q, *p));
@@ -1011,6 +1038,7 @@ impl<'a> Checker<'a> {
             (_, TyK::Optional(b)) => self.stands_for(a, b),
             (TyK::Int(a), TyK::Int(b)) => Self::int_fits(a, b),
             (TyK::Int(_), TyK::Float(_)) => true,
+            _ if self.is_json(b) => self.is_data(a),
             _ => self.is_class(a) && self.is_class(b) && self.upcast_path(a, b).is_some(),
         }
     }
@@ -1050,6 +1078,10 @@ impl<'a> Checker<'a> {
             let TyK::Nom(d, _) = self.t.get(at) else { return None };
             if d == target {
                 return self.t.unify(at, base).then_some(moved);
+            }
+            if self.d.real(d) == target {
+                let real = self.real_type(at);
+                return self.t.unify(real, base).then_some(true);
             }
             at = self.base_type(at)?;
             moved = true;
@@ -1132,8 +1164,9 @@ impl<'a> Checker<'a> {
             (TyK::Nom(..), TyK::Nom(..)) if self.is_class(sa) && self.is_class(sb) => {
                 let mut at = Some(sa);
                 while let Some(c) = at {
-                    if self.upcast_path(sb, c).is_some() {
-                        return Some(c);
+                    let real = self.real_type(c);
+                    if self.upcast_path(sb, real).is_some() {
+                        return Some(real);
                     }
                     at = self.base_type(c);
                 }
@@ -1141,6 +1174,15 @@ impl<'a> Checker<'a> {
                 None
             }
             (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_class(*r) && self.is_class(*q) => {
+                let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);
+                if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
+                    return None;
+                }
+                let r = self.join_types(r, q)?;
+                Some(self.t.func(x.to_vec(), r))
+            }
+            // One gives an int and the other a float or a str: closures around them convert the results.
+            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_data(*r) && self.is_data(*q) => {
                 let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);
                 if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
                     return None;
@@ -1224,7 +1266,7 @@ impl<'a> Checker<'a> {
             }
             TyK::NoneT | TyK::Unit => matches!(op, Op::Str | Op::Repr),
             TyK::Func(..) => matches!(op, Op::Str | Op::Repr | Op::Eq),
-            TyK::Ptr | TyK::JsVal => matches!(op, Op::Str | Op::Repr),
+            TyK::Ptr | TyK::JsVal | TyK::Named(..) => matches!(op, Op::Str | Op::Repr),
             TyK::Weak(c) => {
                 let o = self.t.optional(c);
                 inner_ok &= self.check_op(op, o, span);
@@ -1369,7 +1411,7 @@ impl<'a> Checker<'a> {
         let base = self.t.zonk(base);
         let mut at = Some(self.t.zonk(sub));
         while let Some(c) = at {
-            if c == base {
+            if c == base || self.real_type(c) == base {
                 return true;
             }
             at = self.base_type(c);
@@ -1426,5 +1468,18 @@ impl<'a> Checker<'a> {
             return Some(i);
         }
         None
+    }
+}
+
+/// A list that a function of the library has just made, so nobody else can hold it.
+fn is_new_list(c: &Checker, e: &TExpr) -> bool {
+    match &e.kind {
+        TK::Block(_, x) => is_new_list(c, x),
+        TK::Builtin(b, _) => matches!(b, Builtin::ListCopy | Builtin::ListSlice | Builtin::ListConcat | Builtin::ListRepeat),
+        TK::Call(i, _) => matches!(c.insts[i.ix()].kind, InstKind::Fn(f) if {
+            let f = c.d.func(f);
+            f.is_std && f.owner == FnOwner::None && matches!(&**f.name(), "list" | "sorted" | "reversed" | "filter")
+        }),
+        _ => false,
     }
 }

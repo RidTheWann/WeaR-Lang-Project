@@ -46,6 +46,12 @@ impl Unions {
         u
     }
 
+    /// A module of the library was added there.
+    pub fn insert(&mut self, at: usize) {
+        self.plain.insert(at, None);
+        self.groups.insert(at, vec![]);
+    }
+
     /// Takes in what the checker found. False: nothing new.
     pub fn learn(&mut self, l: &mut Loaded, pairs: &[Pair]) -> bool {
         let mut new = BTreeSet::new();
@@ -188,6 +194,7 @@ fn hidden(name: &Name, compared: bool, span: Span) -> Stmt {
         generics: vec![],
         is_struct: false,
         base: None,
+        more: vec![],
         options: vec![],
         protocol: false,
         fields: vec![],
@@ -280,7 +287,7 @@ fn each_type(b: &mut Block, change: bool, f: &mut dyn FnMut(&mut TypeExpr)) {
             StmtKind::Func(d) => func(d, change, f),
             StmtKind::Class(c) => {
                 let c = Rc::make_mut(c);
-                c.base.iter_mut().for_each(|t| ty(t, f));
+                c.base.iter_mut().chain(&mut c.more).for_each(|t| ty(t, f));
                 c.fields.iter_mut().filter_map(|x| x.ty.as_mut()).for_each(|t| ty(t, f));
                 c.consts.iter_mut().filter_map(|x| x.1.as_mut()).for_each(|t| ty(t, f));
                 c.methods.iter_mut().for_each(|m| func(m, change, f));

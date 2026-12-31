@@ -155,6 +155,7 @@ fn class(i: usize, names: &[Name], at: Span) -> ClassDef {
         generics: types.iter().map(|t| ident(t.as_str(), at)).collect(),
         is_struct: false,
         base: None,
+        more: vec![],
         options: vec![],
         protocol: false,
         fields: names.iter().zip(&types).map(|(n, t)| FieldDef { name: ident(n.clone(), at), ty: Some(named_type(t, at)), default: None }).collect(),

@@ -1,0 +1,17 @@
+class B:
+    def __init__(self, n):
+        self.n = n
+
+
+class C(B):
+    pass
+
+
+xs = [C(1), C(2)]
+ys: list[B] = list(xs)
+ys.append(B(4))
+print(len(xs), len(ys))
+print([type(x).__name__ for x in ys], sorted(ys, key=lambda b: -b.n)[0].n)
+zs: list[B] = sorted(xs, key=lambda c: -c.n)
+zs.append(B(0))
+print([z.n for z in zs])

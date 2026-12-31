@@ -1,13 +1,14 @@
 # A field of a class without type parameters has one type.
+class Cat: pass
 class Stack:
     def __init__(self): self.items = []
-    def push(self, x): self.items.append(x)   # error: must be `int`, not `str`
+    def push(self, x): self.items.append(x)   # error: must be `int`, not `Cat`
     def pop(self): return self.items.pop()
 a = Stack()
 a.push(1)
 print(a.pop() + 1)
 b = Stack()
-b.push("x")
+b.push(Cat())
 def find(xs, x):
     for i, y in enumerate(xs):
         if x == y: return (i, y)

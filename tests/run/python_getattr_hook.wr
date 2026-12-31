@@ -1,0 +1,169 @@
+class Settings:
+    defaults = {"color": "blue", "size": "10"}
+
+    def __init__(self, **overrides):
+        self._values = {**self.defaults, **overrides}
+
+    def __getattr__(self, name):
+        try:
+            return self._values[name]
+        except KeyError:
+            raise AttributeError(name)
+
+
+s = Settings(size="12")
+print(s.color, s.size, s.color.upper())
+try:
+    s.nothing
+except AttributeError as e:
+    print("AttributeError", e)
+print(hasattr(s, "color"), hasattr(s, "colour"), getattr(s, "size", "?"), getattr(s, "sise", "?"))
+
+
+class Engine:
+    def __init__(self):
+        self.power = 90
+        self.name = "V4"
+
+    def start(self, times=1):
+        print("start", times)
+        return times * 2
+
+    def stop(self):
+        print("stop")
+
+
+class Logged:
+    """Hands everything on to another object."""
+
+    def __init__(self, target):
+        self._target = target
+        self.calls = []
+
+    def __getattr__(self, name):
+        self.calls.append(name)
+        return getattr(self._target, name)
+
+
+e = Logged(Engine())
+print(e.power + 1, e.name + "!", e.start(3), e.start(times=2))
+e.stop()
+print(e.calls)
+
+
+class Row:
+    def __init__(self, keys, values):
+        self._keys = keys
+        self._data = values
+
+    def __getattr__(self, attr):
+        if attr == "first":
+            return self._data[0]
+        if attr == "count":
+            return len(self._data)
+        if attr.startswith("is_"):
+            return attr[3:] in self._keys
+        if attr in self._keys:
+            return self._data[self._keys.index(attr)]
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {attr!r}")
+
+
+r = Row(["a", "b"], [1.5, 2.5])
+print(r.first, r.count, r.is_a, r.is_c, r.b * 2)
+try:
+    print(r.zz)
+except AttributeError as err:
+    print(err)
+
+
+class Positive:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.label = f"{x}/{y}"
+
+    def __setattr__(self, name, value):
+        if name in ("x", "y") and value < 0:
+            raise ValueError(f"{name} must not be negative")
+        print("set", name, value)
+        super().__setattr__(name, value)
+
+
+p = Positive(1, 2)
+p.x += 5
+p.label = "new"
+try:
+    p.y = -1
+except ValueError as err:
+    print(err, p.y)
+print(p.x, p.y, p.label)
+
+
+class Point:
+    __slots__ = ("x", "y")
+
+    def __init__(self, x, y):
+        object.__setattr__(self, "x", x)
+        object.__setattr__(self, "y", y)
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"cannot assign to field {name!r}")
+
+    def __repr__(self):
+        return f"Point({self.x}, {self.y})"
+
+
+q = Point(3, 4)
+try:
+    q.x = 10
+except AttributeError as err:
+    print("error:", err)
+print(q)
+
+
+class Store:
+    def __init__(self):
+        self.__dict__["_data"] = {}
+        self.__dict__["writes"] = 0
+
+    def __setattr__(self, key, value):
+        self.__dict__["writes"] += 1
+        self._data[key] = value
+
+    def __getattr__(self, key):
+        return self._data.get(key, "missing")
+
+
+st = Store()
+st.host = "example"
+st.port = "80"
+print(st.host, st.port, st.user, st.writes, st._data)
+
+
+class Base:
+    def __setattr__(self, name, value):
+        print("base", name)
+        super().__setattr__(name, value)
+
+    def __getattr__(self, name):
+        return "base " + name
+
+
+class Derived(Base):
+    def __init__(self):
+        self.n = 1
+
+    def __setattr__(self, name, value):
+        print("derived", name, value)
+        super().__setattr__(name, value * 2)
+
+    def __getattr__(self, name):
+        if name == "own":
+            return "own"
+        return super().__getattr__(name)
+
+
+d = Derived()
+print(d.n, d.own, d.other)
+for b in [Base(), d]:
+    print(b.other, b.own)

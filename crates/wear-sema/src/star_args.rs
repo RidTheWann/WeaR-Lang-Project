@@ -30,7 +30,7 @@ fn inner(s: &Stmt) -> bool {
     }
 }
 
-fn function(f: &mut Rc<FuncDef>) {
+pub fn function(f: &mut Rc<FuncDef>) {
     if !has_star(f) {
         return;
     }

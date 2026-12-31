@@ -1,0 +1,19 @@
+class Proxy:
+    def __init__(self, t):
+        self._t = t
+    def __getattr__(self, name):
+        return getattr(self._t, name)  # error: `T` has no field or method `run`
+
+class T:
+    def go(self): return 1
+
+p = Proxy(T())
+print(p.go(), p.run())
+p.x = 2  # error: `Proxy` has no field `x` that could be assigned: `__getattr__` only reads
+
+class Once:
+    def __init__(self): self.x: int = 1
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)  # error: field `x` is `int`; cannot store a value of type `str`
+o = Once()
+o.x = "a"

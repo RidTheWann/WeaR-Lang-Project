@@ -73,20 +73,15 @@ impl<'a> Checker<'a> {
     /// The classes below `ty` with the same type arguments, those nearest to `ty` first.
     pub(super) fn classes_below(&mut self, ty: Ty) -> Vec<Ty> {
         let TyK::Nom(d, args) = self.t.get(ty) else { return vec![] };
-        let ty = self.t.zonk(ty);
-        let (mut below, mut todo) = (vec![], self.d.ty(d).children.clone());
+        let (mut below, mut todo) = (vec![], self.d.real_children(d));
         while let Some(c) = todo.pop() {
-            todo.extend(self.d.ty(c).children.iter());
+            todo.extend(self.d.real_children(c));
             let own: &[Ty] = if self.d.ty(c).generics.is_empty() { &[] } else { &args };
             if own.len() != self.d.ty(c).generics.len() {
                 continue;
             }
             let t = self.t.mk(TyK::Nom(c, own.into()));
-            let mut up = Some(t);
-            while let Some(b) = up.map(|b| self.t.zonk(b)).filter(|b| *b != ty) {
-                up = self.base_type(b);
-            }
-            if up.is_some() {
+            if self.is_subtype(t, ty) && !below.contains(&t) {
                 below.push(t);
             }
         }

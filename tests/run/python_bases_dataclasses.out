@@ -1,0 +1,10 @@
+Person(age=3, name='Ana', tags=[], city='?')
+Person(age=4, name='Bob', tags=['x'], city='Rome') Bob (4) from Rome BOB
+10 false true
+{"age": 10, "name": "Bob", "tags": ["x"], "city": "Rome"}
+Person(age=10, name='Cyd', tags=['x'], city='Rome')
+10 Aged(age=10)
+11 Person(age=11, name='Bob', tags=['x'], city='Rome')
+n! ['t'] N!
+Bob! ['x', 't'] BOB!
+Person(age=11, name='Bob!', tags=['x', 't'], city='Rome')

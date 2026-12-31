@@ -18,6 +18,8 @@ use wear_syntax::source::Span;
 const MODULES: [&str; 3] = ["typing", "collections/abc", "typing_extensions"];
 
 /// Names that mean the same without an import.
+/// Values of several plain types, `int | str`. The checker makes it a `Json`.
+pub const MIXED: &str = "__Mixed";
 const PLAIN: [&str; 4] = ["Any", "Callable", "Union", "object"];
 
 /// As the type of a parameter they accept everything that has some methods.
@@ -43,7 +45,8 @@ const ABILITIES: &[&str] = &[
 
 const CONTAINERS: [&str; 9] = ["list", "dict", "set", "daftar", "kamus", "himpunan", "List", "Dict", "Set"];
 
-pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) {
+/// Returns whether an annotation says that values of several plain types are meant: `int | str`, `dict[str, Any]`.
+pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) -> bool {
     let mut t = Typing { is_std, ..Typing::default() };
     let own: HashSet<Name> = body.iter().filter_map(defined).collect();
     t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n) && !is_std).map(|n| (n.to_string(), n)));
@@ -53,7 +56,7 @@ pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is
         }
     }
     if is_std && t.names.is_empty() {
-        return;
+        return false;
     }
     t.find_joinable(body);
     t.definitions(body);
@@ -62,6 +65,7 @@ pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is
     if !t.wrappers.is_empty() {
         rewrite(body, &mut |e| t.call(e));
     }
+    t.mixes.get()
 }
 
 /// `if TYPE_CHECKING:` contains imports for annotations. They are ordinary imports here.
@@ -93,6 +97,9 @@ struct Typing {
     joinable: HashSet<Name>,
     /// `Number = Union[int, float]`
     numbers: HashSet<Name>,
+    /// `Scalar = Union[int, str]`: different kinds of plain data.
+    data: HashSet<Name>,
+    mixes: std::cell::Cell<bool>,
     /// `UserId = NewType("UserId", int)` and `cast`: calls that give their last argument back.
     wrappers: HashSet<String>,
 }
@@ -284,6 +291,8 @@ impl Typing {
             if let StmtKind::TypeAlias { name, generics, ty } = s.kind {
                 if self.is_number(&ty) {
                     self.numbers.insert(name.name.clone());
+                } else if self.is_mixed(&ty) {
+                    self.data.insert(name.name.clone());
                 }
                 match self.normal(ty, false) {
                     Some(ty) if is_union(&ty) => {
@@ -334,7 +343,11 @@ impl Typing {
                     return None;
                 }
                 let count = args.len();
-                match self.names.get(&joined(&path)).copied() {
+                let said = self.names.get(&joined(&path)).copied();
+                if !self.is_std && CONTAINERS.contains(&&*path[path.len() - 1].name) && args.last().is_some_and(|a| self.is_any(a)) {
+                    self.mixes.set(true);
+                }
+                match said {
                     Some("Any" | "Callable" | "Self" | "object" | "NoReturn" | "Never") => return None,
                     Some("Type") => return self.class(args, param, span),
                     Some("Text" | "AnyStr" | "LiteralString") => return Some(named("str", vec![], span)),
@@ -362,6 +375,10 @@ impl Typing {
                         return Some(named("iter", args, span));
                     }
                     _ => {}
+                }
+                // The parts are found out.
+                if !self.is_std && path.len() == 1 && matches!(&**word, "tuple" | "Tuple") && count == 0 {
+                    return None;
                 }
                 if path.len() == 1 && &**word == "type" && count > 0 {
                     return self.class(args, param, span);
@@ -448,8 +465,43 @@ impl Typing {
                 return None;
             }
         }
+        if found.len() > 1 && found.iter().all(|t| self.is_data(t)) {
+            self.mixes.set(true);
+        }
         let t = if found.len() == 1 { found.remove(0) } else { return None };
         Some(if or_none { optional(t) } else { t })
+    }
+
+    fn is_any(&self, t: &TypeExpr) -> bool {
+        matches!(&t.kind, TypeExprKind::Name { path, .. } if matches!(self.names.get(&joined(path)), Some(&("Any" | "object"))))
+    }
+
+    /// Values that a `Json` holds as they are.
+    fn is_data(&self, t: &TypeExpr) -> bool {
+        match &t.kind {
+            TypeExprKind::Optional(t) => self.is_data(t),
+            TypeExprKind::Tuple(ts) => ts.iter().all(|t| self.is_data(t)),
+            TypeExprKind::Name { path, args } if path.len() == 1 => match &*path[0].name {
+                "int" | "bulat" | "float" | "desimal" | "str" | "teks" | "bool" | "logika" | "none" => args.is_empty(),
+                "list" | "List" | "tuple" | "Tuple" | "Union" | "Optional" => args.iter().all(|t| self.is_data(t) || self.is_any(t)),
+                "dict" | "Dict" => args.is_empty() || is(&args[0], "str") && args[1..].iter().all(|t| self.is_data(t) || self.is_any(t)),
+                _ => args.is_empty() && self.data.contains(&path[0].name),
+            },
+            _ => false,
+        }
+    }
+
+    /// `x: int | str`: a variable that gets values of both types.
+    fn is_mixed(&self, t: &TypeExpr) -> bool {
+        let union = match &t.kind {
+            TypeExprKind::Optional(t) => self.is_mixed(t),
+            TypeExprKind::Name { path, .. } => {
+                let said = self.names.get(&joined(path)).copied();
+                said == Some("Union") || said == Some("Optional") || path.len() == 1 && self.data.contains(&path[0].name)
+            }
+            _ => false,
+        };
+        union && !self.is_number(t) && self.is_data(t) && self.normal(t.clone(), false).is_none()
     }
 
     /// Removes an annotation that says nothing. If the type must be known, it stays and is reported.
@@ -488,7 +540,7 @@ impl Typing {
         match &mut t.kind {
             TypeExprKind::Optional(_) | TypeExprKind::Weak(_) => {}
             TypeExprKind::Name { path, args } => match &*path[path.len() - 1].name {
-                "Json" | "none" | "jsval" | OPEN => {}
+                "Json" | "none" | "jsval" | OPEN | MIXED => {}
                 "Union" => {
                     if !args.iter().any(|a| is(a, "none")) {
                         args.push(named("none", vec![], t.span));
@@ -510,8 +562,10 @@ impl Typing {
                     let c = Rc::make_mut(c);
                     // `class Pair(Box[T])` has the parameter too.
                     let mut seen = vec![];
-                    if let Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) = &c.base {
-                        args.iter().for_each(|a| self.vars_of(a, &mut seen));
+                    for b in c.bases() {
+                        if let TypeExprKind::Name { args, .. } = &b.kind {
+                            args.iter().for_each(|a| self.vars_of(a, &mut seen));
+                        }
                     }
                     for v in seen {
                         if !c.generics.iter().any(|g| g.name == v.name) {
@@ -540,6 +594,10 @@ impl Typing {
                     self.methods(&mut e.methods, bound);
                 }
                 StmtKind::Extend(e) => self.methods(&mut Rc::make_mut(e).methods, bound),
+                StmtKind::Decl { ty: Some(ty), target, .. } if matches!(target.kind, ExprKind::Name(_)) && !self.is_std && self.is_mixed(ty) => {
+                    self.mixes.set(true);
+                    *ty = named(MIXED, vec![], ty.span);
+                }
                 StmtKind::Decl { ty, value, .. } => {
                     self.annotation(ty, false, value.is_none());
                     self.or_none(ty, value.as_ref());
@@ -623,9 +681,12 @@ impl Typing {
         self.loose.extend(found.iter().filter(|p| several || !strict(&p.1)).map(|p| p.0.name.clone()));
         let classes: HashMap<Name, Rc<ClassDef>> =
             body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some((c.name.name.clone(), c.clone())) } else { None }).collect();
-        let base_of = |c: &ClassDef| match &c.base {
-            Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. }) if path.len() == 1 => classes.get(&path[0].name).cloned(),
-            _ => None,
+        let bases_of = |c: &ClassDef| {
+            let known = |b: &TypeExpr| match &b.kind {
+                TypeExprKind::Name { path, .. } if path.len() == 1 => classes.get(&path[0].name).cloned(),
+                _ => None,
+            };
+            c.bases().filter_map(known).collect::<Vec<_>>()
         };
         for s in body.iter_mut() {
             let StmtKind::Class(c) = &mut s.kind else { continue };
@@ -634,16 +695,26 @@ impl Typing {
             }
             for (name, p) in &found {
                 let mut line = vec![c.clone()];
-                while let Some(b) = base_of(&line[line.len() - 1]).filter(|_| line.len() < 50) {
-                    line.push(b);
+                let mut at = 0;
+                while at < line.len() && line.len() < 50 {
+                    line.extend(bases_of(&line[at]));
+                    at += 1;
                 }
-                let derived = line.iter().any(|c| matches!(&c.base, Some(b) if is(b, &name.name)));
+                let derived = line.iter().any(|c| c.bases().any(|b| is(b, &name.name)));
                 let fits = |m: &FuncDef| line.iter().flat_map(|c| &c.methods).any(|own| own.name.name == m.name.name && own.params.len() == m.params.len());
                 if derived || p.methods.is_empty() || !p.methods.iter().all(|m| fits(m)) {
                     continue;
                 }
-                if c.base.is_none() && !c.is_struct && strict(p) {
-                    Rc::make_mut(c).base = Some(named(&name.name, vec![], c.name.span));
+                // These have no other base class.
+                let special = c.bases().any(|b| matches!(&b.kind, TypeExprKind::Name { path, .. }
+                    if matches!(&*path[path.len() - 1].name, "NamedTuple" | "Enum" | "IntEnum" | "StrEnum" | "Flag" | "IntFlag")));
+                if !c.is_struct && !special && strict(p) {
+                    let protocol = named(&name.name, vec![], c.name.span);
+                    let c = Rc::make_mut(c);
+                    match c.base {
+                        Some(_) => c.more.push(protocol),
+                        None => c.base = Some(protocol),
+                    }
                 } else {
                     self.loose.insert(name.name.clone());
                 }

@@ -22,6 +22,7 @@ mod unset;
 mod infer;
 mod iter;
 mod lambdas;
+mod lines;
 pub use lambdas::origin_of;
 mod late;
 mod mixed;
@@ -40,6 +41,7 @@ pub(crate) use calls::show_te;
 
 pub use hopes::MAY_BE_NONE;
 use hopes::Use;
+pub use calls::is_super;
 pub use infer::{Op, Why};
 
 use crate::decls::*;
@@ -369,6 +371,8 @@ pub struct Inst<'a> {
     pub generic: bool,
     pub never_returns: bool,
     pub leaks_self: bool,
+    /// Fields of other base classes that this `__init__` leaves without a value.
+    pub unset: Vec<u32>,
     /// Leaves out code that never runs with these arguments, see `is_idle`.
     pub idle: bool,
 }
@@ -534,6 +538,8 @@ pub struct Checker<'a> {
     pub start_again: bool,
     pass: u32,
     items: std::cell::RefCell<Vec<Item>>,
+    /// The names in `TyK::Named`, as they stand in a call.
+    arg_names: HashMap<Name, &'a ast::Ident>,
     /// See `scan::changed_fields`.
     changed_fields: Rc<HashSet<Name>>,
     /// Base classes of the program that get no objects of their own.
@@ -552,6 +558,12 @@ pub struct Checker<'a> {
     pub apart: Vec<(DeclId, DeclId)>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     pub rebinds: Vec<crate::rebind::Site>,
+    /// Modules where values of several types meet, see `modules::mix`.
+    pub wants_mix: std::collections::BTreeSet<ModId>,
+    /// What to say about places where values of several types got a common type.
+    mixtures: HashMap<Span, Diag>,
+    /// Functions that return an `int` in one place and a `float` in another, with the note about it.
+    floats: HashMap<String, Diag>,
     /// Globals that functions read.
     read_in_fns: HashSet<GlobId>,
     /// Uses of values whose type is not known yet.
@@ -607,6 +619,8 @@ impl<'a> Checker<'a> {
         self.t = last.t;
         self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
         self.widened = last.widened;
+        self.mixtures = last.mixtures;
+        self.floats = last.floats;
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
@@ -665,6 +679,7 @@ impl<'a> Checker<'a> {
             start_again: false,
             pass: 0,
             items: Default::default(),
+            arg_names: HashMap::new(),
             changed_fields: Rc::default(),
             unmade: HashSet::new(),
             shadows: vec![],
@@ -673,6 +688,9 @@ impl<'a> Checker<'a> {
             mixed_loop: false,
             apart: vec![],
             rebinds: vec![],
+            wants_mix: Default::default(),
+            mixtures: HashMap::new(),
+            floats: HashMap::new(),
             read_in_fns: HashSet::new(),
             put_off: vec![],
             hopeless: HashSet::new(),
@@ -1081,7 +1099,12 @@ impl<'a> Checker<'a> {
         let mut start = vec![];
         self.none_later(def, &params, &mut start);
         if is_init {
-            let class = self.insts[id.ix()].params[0];
+            // The fields that this class and those above it have.
+            let class = match self.d.func(f).owner {
+                FnOwner::Type(d) => self.in_line(self.insts[id.ix()].params[0], d),
+                _ => None,
+            };
+            let class = class.unwrap_or(self.insts[id.ix()].params[0]);
             let mut struct_fields = None;
             if is_struct_init {
                 let mut vars = vec![];
@@ -1323,6 +1346,7 @@ impl<'a> Checker<'a> {
                 generic: false,
                 never_returns: false,
                 leaks_self: false,
+                unset: vec![],
                 idle: false,
             });
             self.module_insts.push(id);
@@ -1471,6 +1495,13 @@ impl<'a> Checker<'a> {
                 out.push(d);
             }
         }
+        let mut mixtures: Vec<Diag> = std::mem::take(&mut self.mixtures).into_values().collect();
+        mixtures.sort_by_key(|d| (d.span.file, d.span.lo));
+        // One for every file will do.
+        mixtures.dedup_by_key(|d| d.span.file);
+        mixtures.extend(std::mem::take(&mut self.floats).into_values());
+        mixtures.sort_by_key(|d| (d.span.file, d.span.lo));
+        out.extend(mixtures);
         let mut seen = HashSet::new();
         // A program for the wrong target misses every function of a module: one message is enough.
         let mut missing = HashSet::new();

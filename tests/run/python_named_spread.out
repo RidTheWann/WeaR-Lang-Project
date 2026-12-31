@@ -6,4 +6,4 @@ z-7! q-3. 1
 Item(name='copy', price=2.0, note=none)
 Item() got an unexpected keyword argument 'zz'
 Item() missing a required argument: 'name'
-a str is needed here, not the JSON value 5
+a str is needed here, not 5

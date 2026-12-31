@@ -1,2 +1,9 @@
-print({"name": "Budi", "age": 20})  # error: entries must have one type: `str` and `int` do not go together
-print([1, "two"])  # error: elements must have one type: `int` and `str` do not go together
+# Objects do not mix with plain data; plain data of several types is a `Json` (tests/run/python_mixed*.wr).
+class Cat: pass
+def f(): return 1
+print({"name": "Budi", "cat": Cat()})  # error: entries must have one type: `str` and `Cat` do not go together
+print([1, Cat()])  # error: elements must have one type: `int` and `Cat` do not go together
+print([Cat(), "x"])  # error: elements must have one type: `Cat` and `str` do not go together
+print({"n": 1, "f": f})  # error: entries must have one type: `int` and `fn() -> int` do not go together
+print({"n": "x", "s": {1, 2}})  # error: entries must have one type: `str` and `set[int]` do not go together
+print({"n": "x", "s": {1: 2}})  # error: entries must have one type: `str` and `dict[int, int]` do not go together

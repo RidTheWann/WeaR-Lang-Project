@@ -179,7 +179,7 @@ impl<'a> Checker<'a> {
                 if let (Some(x), None) = (probe, known) {
                     common = match common {
                         None => Some(x.ty),
-                        Some(c) => match self.join_types(c, x.ty) {
+                        Some(c) => match self.join_parts(c, x.ty, x.span) {
                             Some(t) => Some(t),
                             None => {
                                 self.no_common_type(c, &x);
@@ -415,7 +415,7 @@ impl<'a> Checker<'a> {
             }
             common = match common {
                 None => Some((kx.ty, vx.ty)),
-                Some((a, b)) => match (self.join_types(a, kx.ty), self.join_types(b, vx.ty)) {
+                Some((a, b)) => match (self.join_types(a, kx.ty), self.join_parts(b, vx.ty, vx.span)) {
                     (Some(a), Some(b)) => Some((a, b)),
                     (None, _) => {
                         self.no_common_type(a, &kx);
@@ -507,6 +507,13 @@ impl<'a> Checker<'a> {
                 let x = if self.is_json(x.ty) { self.method_call_typed(x, "as_dict", vec![], e.span) } else { x };
                 match self.kind(x.ty) {
                     TyK::Dict(k, _) if self.t.get(k) == TyK::Str => {}
+                    TyK::Named(names, types) => {
+                        for (i, (n, t)) in names.iter().zip(types.iter()).enumerate() {
+                            let value = TExpr::new(TK::TupleField(x.clone().boxed(), i as u32), *t, e.span);
+                            out.push(CallArg { name: self.arg_names.get(n).copied(), value: Av::T(value) });
+                        }
+                        continue;
+                    }
                     TyK::Error => {
                         ok = false;
                         continue;
@@ -556,6 +563,34 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some((ss, out))
+    }
+
+    /// `def __init__(self, a, **options): super().__init__(**options)`: a function that only hands them on
+    /// gets the arguments themselves instead of a dict, so each keeps its type.
+    pub(super) fn hand_on(&mut self, def: &'a ast::FuncDef, args: &mut Vec<CallArg<'a>>, span: Span) -> bool {
+        let Some((last, others)) = def.params.split_last() else { return false };
+        if args.iter().any(|a| a.is_named_rest() || matches!(a.value, Av::Maybe(..))) || !scan::only_handed_on(&def.body, &last.name.name) {
+            return false;
+        }
+        let known = |a: &CallArg| a.name.is_none_or(|n| others.iter().any(|p| p.name.name == n.name));
+        let (known, extra): (Vec<_>, Vec<_>) = std::mem::take(args).into_iter().partition(known);
+        *args = known;
+        let (mut names, mut values) = (vec![], vec![]);
+        for a in &extra {
+            let Some(n) = a.name else { continue };
+            let x = self.av(&a.value, None);
+            let x = self.require_value(x);
+            let ty = self.settle(x.ty);
+            self.arg_names.insert(n.name.clone(), n);
+            names.push(n.name.clone());
+            values.push(TExpr { ty, ..x });
+        }
+        let types = values.iter().map(|x| x.ty).collect();
+        let ty = self.t.mk(TyK::Named(names.into(), types));
+        // There is no value without parts.
+        let kind = if values.is_empty() { TK::Bool(false) } else { TK::TupleLit(values) };
+        args.push(CallArg { name: Some(&last.name), value: Av::T(TExpr::new(kind, ty, span)) });
+        true
     }
 
     /// `f(1, **d)`: every parameter that has no argument gets its value from the dict, by its name.

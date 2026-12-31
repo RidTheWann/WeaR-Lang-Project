@@ -1,4 +1,3 @@
-# strict
 # An int parameter that becomes a float, and a function with both as results.
 def compound(amount: int, rate, years):
     for _ in range(years):
@@ -9,5 +8,5 @@ print(compound(1000, 0.05, 3))
 def half(x):
     if x > 5:
         return x
-    return x / 2  # error: `half` returns `float` here but `int` in another place
+    return x / 2  # warning: `half` returns `float` here but `int` in another place: every result is a `float`
 print(half(20))   # help: write `-> float` behind the parameters
