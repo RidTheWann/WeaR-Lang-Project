@@ -46,7 +46,21 @@ class _Soon(_Caller):
     def __init__(self, f: fn()): self._f = f
     def _called(self, by: _Waitable?): self._f()
 
-# Begins to close an asynchronous generator that was left early.
+# Asynchronous generators that an `async for` left early. The compiler puts `__leave` at the end of such loops.
+var __closers: list[coroutine[none]] = []
+
+def __leave(g):
+    if g.__state > 0:
+        __closers.append(g.aclose())
+
+def __take_closers() -> list[coroutine[none]]:
+    global __closers
+    all = __closers
+    if len(all) > 0:
+        __closers = []
+    return all
+
+# Begins to close one of them.
 class _Start(_Caller):
     _coro: coroutine[none]
     def __init__(self, coro: coroutine[none]): self._coro = coro
