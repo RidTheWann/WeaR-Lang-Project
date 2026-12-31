@@ -10,7 +10,8 @@
 #   http.serve(8080, handle)
 #
 # The server answers one request at a time and keeps many connections open. Put a reverse proxy in
-# front of it for TLS.
+# front of it for TLS. Native programs refuse a request body of unknown length (`transfer-encoding: chunked`) with
+# status 411; Node takes it.
 
 from json import Json, parse as _parse_json, stringify as _stringify
 
@@ -19,7 +20,7 @@ extern c def _next() -> int = "wr_http_next"
 extern c def _part(id: int, what: int) -> str = "wr_http_part"
 extern c def _reply(id: int, status: int, headers: str, body: str) = "wr_http_reply"
 extern c def _reply_file(id: int, status: int, headers: str, path: str) -> bool = "wr_http_reply_file"
-extern js def _serve(host: str, port: int, answer: fn(str, str, str, str) -> str) = "wear_http.serve"
+extern js def _serve(host: str, port: int, answer: fn(str, str, str, str) -> str) -> bool = "wear_http.serve"
 
 const _REASONS = {
     200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found", 303: "See Other",
@@ -202,14 +203,22 @@ def _answer(req: Request, handler: fn(Request) -> Response) -> Response:
 
 def _status_line(status: int) -> str: return f"{status} {_REASONS.get(status, 'Status')}"
 
-# Answers requests until the program is stopped. `host` "0.0.0.0" accepts connections from other machines.
+# What was printed is visible while the server waits.
+def _flush(): __sleep(0.0)
+
+# Answers requests until the program is stopped. `host` "0.0.0.0" accepts connections from other machines. Raises OSError
+# if it cannot listen there, for example because the port is in use. In Node the program waits here as well, so timers and
+# other callbacks of JavaScript do not run beside the server.
 def serve(port: int, handler: fn(Request) -> Response, host: str = "127.0.0.1"):
     if __is_js_host():
-        _serve(host, port, (method, target, headers, body) => {
+        _flush()
+        listening = _serve(host, port, (method, target, headers, body) => {
             answer = _answer(_request(method, target, headers, body), handler)
+            _flush()
             file_path = answer.file ?? ""
             return f"{answer.status}\n{file_path}\n{_headers(answer)}\r\n{answer.body}"
         })
+        if not listening: raise OSError(f"http: cannot listen on {host}:{port}")
     else:
         if not _listen(host, port): raise OSError(f"http: cannot listen on {host}:{port}")
         while true:
