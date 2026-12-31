@@ -1,0 +1,43 @@
+import sys
+print(sys.stdout.write("h\u00e9\n"), sys.stderr.write(""), sys.stdout.write(""))
+sys.stdout.writelines(["a", "b\n"])
+sys.stdout.writelines(str(i) for i in range(3))
+print(file=sys.stdout)
+print("a", "b", sep="", end="", file=sys.stdout)
+print("", flush=True)
+print(1, 2.5, None, True, [1], file=sys.stdout, sep=",")
+print(sys.byteorder, sys.maxsize > 2**52, len(sys.argv))
+print(sys.version_info[0], sys.version_info >= (3,), sys.version_info[:2] >= (3, 6), sys.version_info.minor >= 0, sys.version_info[:1], sys.version_info > (4,), sys.version_info != (3, 8), sys.version.split()[0].count("."))
+if sys.version_info[0] < 3:
+    print("old")
+if sys.version_info < (3, 9):
+    sys.exit("too old")
+out = sys.stdout
+print("x", file=out)
+err = sys.stderr if len(sys.argv) > 9 else sys.stdout
+print("y", file=err)
+class Tee:
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+    def write(self, s):
+        self.a.write(s)
+        self.b.write(s)
+    def flush(self):
+        self.a.flush()
+        self.b.flush()
+with open("log", "w") as f:
+    t = Tee(sys.stdout, f)
+    print("both", 1, file=t)
+    t.flush()
+print(open("log").read(), end="")
+def main():
+    print("main")
+    return 3
+def nothing():
+    pass
+if len(sys.argv) > 4:
+    sys.exit(nothing())
+if len(sys.argv) > 5:
+    sys.exit()
+sys.exit(main())

@@ -301,7 +301,19 @@ def abs(x):
 def input(prompt: str = "") -> str:
     if prompt != "":
         print(prompt, end="")
-    return __read_line(false) ?? ""
+    return __input_line(false) ?? ""
+
+# The end of a line of which `sys.stdin.read(n)` took the start.
+__input_rest = ""
+def __put_back(text: str):
+    global __input_rest
+    __input_rest = text
+def __input_line(keep: bool) -> str?:
+    if __input_rest == "":
+        return __read_line(keep)
+    line = __input_rest
+    __put_back("")
+    return line if keep else line.removesuffix("\n")
 
 def ord(c: str) -> int:
     return __str_ord(c)
