@@ -612,8 +612,8 @@ def _parse(text: str, format: str) -> _Parsed:
     if day > days_in_month(year, month) and (month != 2 or day != 29 or "Y" in got or "y" in got):
         raise ValueError("day is out of range for month")
     number = days_from_civil(year, month, day)
-    # Python takes the weekday of that day from 1904.
-    from_monday = 0 if day == 29 and month == 2 and not is_leap(year) else (number + 3) % 7
+    # A weekday in the text stays, even a wrong one. Python takes the one of February 29 without a year from 1904.
+    from_monday = weekday if weekday >= 0 else (0 if day == 29 and month == 2 and not is_leap(year) else (number + 3) % 7)
     parts = (year, month, day, hour, got.get("M", 0), got.get("S", 0), from_monday, number - days_from_civil(year, 1, 1) + 1,
         0 if r.zone != "" and r.offset is none else -1)
     return _Parsed(struct_time(parts, r.zone, r.offset ?? 0), got.get("f", 0), r.zone, r.offset, r.offset_micro)
