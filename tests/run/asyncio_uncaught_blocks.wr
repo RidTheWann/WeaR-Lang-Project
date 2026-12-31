@@ -1,0 +1,15 @@
+import asyncio
+
+async def other():
+    await asyncio.sleep(10)
+
+async def fails(n):
+    await asyncio.sleep(0)
+    raise KeyError(f"f{n}")
+
+async def main():
+    t = asyncio.create_task(other())
+    await asyncio.wait_for(asyncio.gather(fails(1), other()), 5)
+
+with asyncio.Runner() as r:
+    r.run(main())

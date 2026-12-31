@@ -624,4 +624,6 @@ pub enum Builtin {
     SiteRaise,
     /// (C error) -> s: "path:line" if this error was the last one given to `SiteRaise`, otherwise ""
     SiteOf,
+    /// (C error) -> i: the same as a position for `SiteRaise`, otherwise 0
+    SiteAt,
 }

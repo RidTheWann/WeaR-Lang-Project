@@ -264,6 +264,8 @@ impl Marker<'_> {
                     self.block(b);
                     None
                 }
+                // `hoist` knows the position.
+                StmtKind::Raise(_) if matches!(out.last(), Some(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Builtin(Builtin::SiteRaise, _), .. }), .. })) => None,
                 StmtKind::Raise(x) => {
                     let mark = self.header(&mut [x]);
                     let x = std::mem::replace(x, number(0, span));

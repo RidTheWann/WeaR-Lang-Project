@@ -15,7 +15,7 @@
 //! everything, and then the function goes on in the way in which it left the `try`.
 
 use crate::lower::{bi, ex, st};
-use crate::walk::{walk_expr, Visit};
+use crate::walk::{walk_expr, walk_stmt, Visit};
 use wear_ir::walk::{each_expr, each_stmt, Node};
 use wear_ir::*;
 use wear_syntax::source::Span;
@@ -211,7 +211,7 @@ impl Hoist<'_> {
             }
             StmtKind::Try { body, catches, finally } => {
                 let body = self.block(body);
-                let catches: Vec<Catch> = catches.into_iter().map(|c| Catch { body: self.block(c.body), ..c }).collect();
+                let catches: Vec<Catch> = catches.into_iter().map(|c| self.catch(c, span)).collect();
                 match finally {
                     Some(f) if pauses_in(&f) => return self.finally(body, catches, f, span, out),
                     _ => StmtKind::Try { body, catches, finally },
@@ -225,6 +225,22 @@ impl Hoist<'_> {
         }
         ss.push(st(kind, span));
         out.push(st(StmtKind::Block(ss), span));
+    }
+
+    /// `except E as e: await f(); raise`: other errors may be raised in between, so the position of this one is kept.
+    fn catch(&mut self, mut c: Catch, span: Span) -> Catch {
+        if let (Some(var), true) = (c.var, pauses_in(&c.body)) {
+            let e = ex(ExprKind::Local(var), self.locals[var.0 as usize].ty, span);
+            let mut again = Again { var, site: self.new("site", INT), found: false, assigned: false };
+            let mut body = c.body.clone();
+            again.block(&mut body);
+            if again.found && !again.assigned {
+                let site = bi(Builtin::SiteAt, vec![e], INT, span);
+                body.insert(0, st(StmtKind::Let(again.site, Some(site)), span));
+                c.body = body;
+            }
+        }
+        Catch { body: self.block(c.body), ..c }
     }
 
     /// `p op= v` where others can change `p` while `v` is awaited: the old value is read before.
@@ -372,6 +388,8 @@ impl Hoist<'_> {
     /// ```
     fn finally(&mut self, body: Block, catches: Vec<Catch>, finally: Block, span: Span, out: &mut Block) {
         let (why, err, e) = (self.new("why", INT), self.new("error", self.error), self.new("e", self.error));
+        // The report names the line that raised the error, and not the end of the `finally`.
+        let site = self.new("site", INT);
         let local = |l: LocalId, ty: TypeId| ex(ExprKind::Local(l), ty, span);
         let mut body = if catches.is_empty() { body } else { vec![st(StmtKind::Try { body, catches, finally: None }, span)] };
         let mut ways = Ways { why, used: [false; 5] };
@@ -379,12 +397,14 @@ impl Hoist<'_> {
         let note = vec![
             st(StmtKind::Assign(local(err, self.error), local(e, self.error)), span),
             st(StmtKind::Assign(local(why, INT), int(RAISED, span)), span),
+            st(StmtKind::Assign(local(site, INT), bi(Builtin::SiteAt, vec![local(e, self.error)], INT, span)), span),
         ];
         let all = vec![Catch { class: self.p.error_class, var: Some(e), body: note }];
         let once = vec![st(StmtKind::Try { body, catches: all, finally: None }, span), st(StmtKind::Break, span)];
         let always = ex(ExprKind::Bool(true), BOOL, span);
         let mut ss = vec![
             st(StmtKind::Let(why, Some(int(0, span))), span),
+            st(StmtKind::Let(site, Some(int(0, span))), span),
             st(StmtKind::Let(err, None), span),
             st(StmtKind::Loop { cond: always, body: once, step: vec![] }, span),
         ];
@@ -398,10 +418,41 @@ impl Hoist<'_> {
         for (n, kind) in ends {
             if n == RAISED || ways.used[n as usize] {
                 let test = ex(ExprKind::Binary(BinOp::Eq, Box::new(local(why, INT)), Box::new(int(n, span))), BOOL, span);
-                ss.push(st(StmtKind::If(test, vec![st(kind, span)], vec![]), span));
+                let mut then = vec![st(kind, span)];
+                if n == RAISED {
+                    let keep = bi(Builtin::SiteRaise, vec![local(err, self.error), local(site, INT)], TypeTable::UNIT, span);
+                    then.insert(0, st(StmtKind::Expr(keep), span));
+                }
+                ss.push(st(StmtKind::If(test, then, vec![]), span));
             }
         }
         out.push(st(StmtKind::Block(ss), span));
+    }
+}
+
+/// Raises the caught error `var` again at the position `site`.
+struct Again {
+    var: LocalId,
+    site: LocalId,
+    found: bool,
+    assigned: bool,
+}
+
+impl Visit for Again {
+    fn stmt(&mut self, s: &mut Stmt) {
+        walk_stmt(self, s);
+        let is_var = |e: &Expr| matches!(e.kind, ExprKind::Local(l) if l == self.var);
+        match &s.kind {
+            StmtKind::Assign(p, _) => self.assigned |= is_var(p),
+            StmtKind::Raise(e) if is_var(e) => {
+                let (e, span) = (e.clone(), s.span);
+                let site = ex(ExprKind::Local(self.site), INT, span);
+                let keep = st(StmtKind::Expr(bi(Builtin::SiteRaise, vec![e.clone(), site], TypeTable::UNIT, span)), span);
+                s.kind = StmtKind::Block(vec![keep, st(StmtKind::Raise(e), span)]);
+                self.found = true;
+            }
+            _ => {}
+        }
     }
 }
 

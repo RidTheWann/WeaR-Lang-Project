@@ -1164,6 +1164,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             SiteRaise => rt!("$raising", Kind::Effect),
             SiteOf => rt!("$raisedAt", Kind::Effect),
+            SiteAt => rt!("$siteAt", Kind::Effect),
             Panic => {
                 let f = self.cx.rt("$panic");
                 call(format!("{f}({list}, {at})"), Kind::Effect)
