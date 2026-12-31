@@ -993,7 +993,9 @@ fn func_names(toks: &mut [Token], pairs: &[u32]) {
             p.kw() == Some(Kw::Return) || p.op().is_some_and(|o| matches!(o, Op::Eq | Op::LParen | Op::Comma | Op::Colon | Op::FatArrow))
         });
         let body = || pairs.get(i + 1).and_then(|c| toks.get(*c as usize + 1)).is_some_and(|t| t.is(Op::LBrace));
-        let keyword = !next.first && (next.name().is_some() || (next.is(Op::LParen) && value && body()));
+        // `jika func adalah kosong`: some operators can be names too.
+        let named = next.name().is_some() && (next.kw().is_none() || toks[i].first);
+        let keyword = !next.first && (named || (next.is(Op::LParen) && value && body()));
         if !keyword {
             toks[i].kind = Tok::Word { text, kw: None, soft: false };
         }
