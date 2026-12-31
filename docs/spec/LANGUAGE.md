@@ -96,7 +96,7 @@ ordinary functions, not keywords.
 | `iter[T]` | generator or other iterator over elements `T`, reference type (5.1) |
 | `T?` | optional: a `T` or `none`. `T??` is `T?` |
 | `fn(A, B) -> R` | function value; `fn(A)` returns nothing |
-| `class` | reference type, single inheritance, identity |
+| `class` | reference type, inheritance (6), identity |
 | `struct` | value type: assignment copies, no inheritance |
 | `enum` | tagged union with optional payloads (immutable) |
 | `weak C` | weak reference to a class instance |
@@ -276,11 +276,12 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
-  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments), `T.__doc__` and `f.__doc__` the description or none. `issubclass(A, B)` takes names of classes. Where the static type decides, the answer is known to the compiler and only
+  class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments), `T.__doc__` and `f.__doc__` the description or none. `issubclass(A, B)` takes names of classes. `callable(x)` is answered by the type of `x`. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
   `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`, which must have the same parameters then. Other names that the program makes up are an error.
+  `self.__dict__["x"]` is the field `x`.
 
 ### 4.1 Evaluation order
 
@@ -448,8 +449,12 @@ enum Shape:
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
   else `a = a + b`.
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
-  of the base class is. `__new__`, `__setattr__`, `__delattr__`, `__getattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
+  of the base class is. `__new__`, `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
+* `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` too;
+  `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. Both are compiled once for every name in the program:
+  `name == "size"`, `name.startswith("_")` and `name in FIELDS` are known then, and `return getattr(self._target, name)` hands every attribute on with its own type and every method with
+  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
 * `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
 * `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
@@ -472,7 +477,13 @@ enum Shape:
   `Point = namedtuple("Point", "x y", defaults=[0])` is a generic one: the types of the fields follow from each call. The names must be written out. No class can inherit from a NamedTuple,
   but `class Point(namedtuple("Point", "x y")):` adds methods.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
-* Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing,
+* `class D(A, B)` has several base classes. Names are looked up in Python's order (C3; an order that does not exist is an error), and `super()` goes on in that order: in a method of
+  `A` it means `B` when the object is a `D`. The fields and methods of all of them belong to `D`, and a `D` fits wherever an `A` or a `B` is expected: in `list[B]`, as an argument, in `isinstance`
+  and `match`. `ABC`, `object`, `Generic[T]` and `Protocol` may stand among them. A class that is only meant as a part of others may use what they have; its methods are checked there.
+  `def __init__(self, a, **kw): super().__init__(**kw)` works, with arguments of any types, and what is left over at the end is an error. A new object must run the
+  `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own. Enums, structs and named tuples have no other base class.
+  A field or a method of an object whose static type is a further base class costs a test of its class; everything else is as fast as with one base class.
+* `ABC`, `object`, `Generic[T]` and `Protocol` beside a base class mean nothing,
   except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class of the same file that has all methods of the protocol
   gets it as its base if it has no other one. A parameter with a protocol as its type accepts every class with these methods.
 

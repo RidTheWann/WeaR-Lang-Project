@@ -30,6 +30,18 @@ pub fn module(body: &mut Block) {
     if body.iter().any(known) {
         return;
     }
+    let classes = classes(body);
+    block(body, &Pass { classes: Rc::new(classes), class: None, body: vec![] });
+}
+
+/// The same for the body of one method of `class`.
+pub fn body(module: &Block, class: &Name, b: &mut Block) {
+    if uses(b) {
+        block(b, &Pass { classes: Rc::new(classes(module)), class: Some(class.clone()), body: b.clone() });
+    }
+}
+
+fn classes(body: &Block) -> HashMap<Name, Class> {
     let mut classes = HashMap::new();
     for s in body.iter() {
         if let StmtKind::Class(c) = &s.kind {
@@ -40,7 +52,7 @@ pub fn module(body: &mut Block) {
             classes.insert(c.name.name.clone(), Class { bases: c.bases().filter_map(last).collect(), methods: c.methods.clone() });
         }
     }
-    block(body, &Pass { classes: Rc::new(classes), class: None, body: vec![] });
+    classes
 }
 
 struct Pass {

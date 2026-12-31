@@ -277,6 +277,8 @@ pub(crate) struct Parser<'a> {
     nested: bool,
     /// Names of the `**kwargs` parameters that are visible.
     kwargs: Vec<Ident>,
+    /// Inside `__getattr__`, whose functions are called where the names are known.
+    in_getattr: bool,
     in_loop: bool,
     in_handler: bool,
     /// Number of `with` statements so far: the names of their variables stay the same in a translation.
@@ -328,6 +330,7 @@ impl<'a> Parser<'a> {
             in_func: false,
             nested: false,
             kwargs: vec![],
+            in_getattr: false,
             in_loop: false,
             in_handler: false,
             withs: 0,

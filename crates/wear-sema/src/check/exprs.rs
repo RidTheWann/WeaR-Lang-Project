@@ -1,5 +1,6 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
+use crate::attr_hooks::{hook, GET, HAS};
 use super::calls::{is_pure, Av, CallArg};
 use super::ops::is_view;
 use super::spread::has_star;
@@ -1390,6 +1391,9 @@ impl<'a> Checker<'a> {
         if self.put_off(ty, name.span) {
             return TExpr::error(span);
         }
+        if let Some((f, owner)) = self.find_method(ty, &hook(GET, &name.name), Some(0)) {
+            return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+        }
         let shown = self.show(ty);
         let mut d = Diag::error(
             name.span,
@@ -2074,6 +2078,9 @@ impl<'a> Checker<'a> {
                     if let (Some(Bi::HasAttr), [x, ast::Arg { value: Expr { kind: ExprKind::Str(m), .. }, .. }]) = (builtin, &args[..]) {
                         return self.has_attr(&x.value, m, span);
                     }
+                    if let (Some(Bi::Callable), [ast::Arg { name: None, value }]) = (builtin, &args[..]) {
+                        return self.callable(value, span);
+                    }
                     if self.cxr().env.is_std {
                         if let Some(k) = self.static_call(n, args) {
                             let here = self.cxr().flow.clone();
@@ -2093,6 +2100,46 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `callable(x)`: the type tells.
+    fn callable(&mut self, x: &'a Expr, span: Span) -> Cond {
+        let known = match &x.kind {
+            // A method or a function, whose parameters may have no types yet.
+            ExprKind::Name(n) if matches!(self.resolve(n), Res::Entry(en) if en.is_callable()) => Some(true),
+            ExprKind::Attr { obj, name, optional: false } if self.static_entry(obj).is_none() && !super::calls::is_super(obj) => {
+                let o = self.expr_wide(obj);
+                let ty = self.concrete(o.ty);
+                self.find_method(ty, &name.name, None).filter(|f| !self.d.func(f.0).marks.getter).map(|_| true)
+            }
+            _ => None,
+        };
+        let is = match known {
+            Some(b) => b,
+            None => {
+                let v = self.expr_wide(x);
+                let ty = self.concrete(v.ty);
+                if self.t.open_var(ty).is_some() && self.put_off(ty, x.span) {
+                    let here = std::mem::take(self.flow());
+                    return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
+                }
+                if let TyK::Optional(t) = self.t.get(ty) {
+                    if self.is_callable(t) {
+                        let path = self.test_path(&v);
+                        let no = self.cxr().flow.clone();
+                        if let Some(p) = path {
+                            self.set_narrow(p, t);
+                        }
+                        let yes = std::mem::take(self.flow());
+                        let expr = not(is_none(v));
+                        return Cond { expr, yes, no, known: None };
+                    }
+                }
+                self.is_callable(ty)
+            }
+        };
+        let here = std::mem::take(self.flow());
+        Cond { expr: boolean(is, span), yes: here.clone(), no: here, known: Some(is) }
+    }
+
     /// `hasattr(x, "name")`: known now, unless only some subclasses have it.
     fn has_attr(&mut self, x: &'a Expr, m: &str, span: Span) -> Cond {
         let v = self.expr_wide(x);
@@ -2106,6 +2153,11 @@ impl<'a> Checker<'a> {
             return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
         }
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
+        if let (false, true, Some((f, owner))) = (has, ty == plain, self.find_method(plain, &hook(HAS, m), Some(0))) {
+            let expr = self.call_fn(f, Some(owner), Some(v), &[], vec![], None, span);
+            let here = std::mem::take(self.flow());
+            return Cond { expr, yes: here.clone(), no: here, known: None };
+        }
         let mut below = vec![];
         let mut todo = match self.t.get(plain) {
             TyK::Nom(d, _) if !has && v.is_simple() => self.d.real_children(d),

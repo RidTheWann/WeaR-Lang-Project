@@ -1,0 +1,10 @@
+class Once:
+    def __init__(self):
+        self.x = 1
+
+    def __setattr__(self, name, value):
+        if hasattr(self, name):  # error: this cannot tell whether one was set before
+            raise AttributeError(name)
+        super().__setattr__(name, value)
+
+Once().x = 2

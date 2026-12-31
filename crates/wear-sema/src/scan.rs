@@ -817,7 +817,7 @@ fn globals_in_expr(e: &Expr, out: &mut Vec<Ident>) {
 pub fn init_fields<'a>(b: &'a [Stmt], out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
     fn target<'a>(t: &'a Expr, ty: Option<&'a TypeExpr>, out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
         match &t.kind {
-            ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") => {
+            ExprKind::Attr { obj, name, .. } if is_self(obj) => {
                 match out.iter_mut().find(|f| f.0 == name.name) {
                     Some(f) => f.2 = f.2.or(ty),
                     None => out.push((name.name.clone(), name.span, ty)),
@@ -838,6 +838,41 @@ pub fn init_fields<'a>(b: &'a [Stmt], out: &mut Vec<(Name, Span, Option<&'a Type
             init_fields(b, out);
         }
     }
+}
+
+/// `self`, or `object(self)` as `decorate::set_attributes` writes it
+fn is_self(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(n) => &**n == "self",
+        ExprKind::Call { callee, args } => matches!(&callee.kind, ExprKind::Name(n) if &**n == "object") && args.len() == 1 && is_self(&args[0].value),
+        _ => false,
+    }
+}
+
+/// Fields of `self` that have a value whenever the code gets to its end. `None`: it never does.
+pub fn sure_fields(b: &[Stmt]) -> Option<Vec<Name>> {
+    let mut out = vec![];
+    for s in b {
+        match &s.kind {
+            StmtKind::Raise(..) | StmtKind::Return(_) => return None,
+            StmtKind::If { branches, orelse } => {
+                let mut ends: Vec<Vec<Name>> = branches.iter().filter_map(|b| sure_fields(&b.1)).collect();
+                ends.extend(match orelse {
+                    Some(b) => sure_fields(b),
+                    None => Some(vec![]),
+                });
+                let first = ends.pop()?;
+                out.extend(first.into_iter().filter(|n| ends.iter().all(|e| e.contains(n))));
+            }
+            _ if child_blocks(s).is_empty() => {
+                let mut names = vec![];
+                init_fields(std::slice::from_ref(s), &mut names);
+                out.extend(names.into_iter().map(|n| n.0));
+            }
+            _ => {}
+        }
+    }
+    Some(out)
 }
 
 /// Methods called as `self.name()` or `super().name()` in the code. True: with `super()`.

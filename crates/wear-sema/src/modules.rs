@@ -135,6 +135,7 @@ pub fn load(
         stack: vec![],
         entry: None,
         root: String::new(),
+        hooks: vec![],
         out: Loaded {
             mods: vec![],
             imports: HashMap::new(),
@@ -153,10 +154,13 @@ pub fn load(
     l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
     let main = l.module(main, path, false);
     l.out.main = main;
+    let hooks = std::mem::take(&mut l.hooks);
+    crate::attr_hooks::run(&mut l.out, hooks, l.diags);
     l.out
 }
 
 struct ModuleLoader<'a> {
+    hooks: Vec<crate::attr_hooks::Hook>,
     map: &'a mut SourceMap,
     loader: &'a dyn Loader,
     options: &'a Options,
@@ -229,10 +233,14 @@ impl ModuleLoader<'_> {
         if !is_std {
             decorate::class_bodies(&mut ast.body);
         }
+        crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
+        let hooks = if has(&["__getattr__", "__setattr__"]) { crate::attr_hooks::take(&mut ast.body) } else { vec![] };
+        if has(&["__dict__"]) {
+            crate::attr_hooks::own_dicts(&mut ast.body);
+        }
         if has(&["__setattr__"]) {
             decorate::set_attributes(&mut ast.body);
         }
-        crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
         let argparse = has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse");
         if argparse {
             let main = self.stack.first().unwrap_or(&path);
@@ -266,6 +274,7 @@ impl ModuleLoader<'_> {
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
         self.out.mods.push(Parsed { ast, name, is_std, unions });
         let id = ModId(self.out.mods.len() as u32 - 1);
+        self.hooks.extend(hooks.into_iter().map(|h| h.of(id)));
         self.done.insert(path, id);
         id
     }
