@@ -412,7 +412,8 @@ The names below need no import; importing them as in Python is fine.
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
   object, `raise` alone passes the caught error on. `raise A from b` is accepted; the cause is not kept.
-* `Exception` is another name of `Error`, `IOError` of `OSError`.
+* `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
+  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
   NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
@@ -507,12 +508,12 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 
 ### 8.5 The process and other programs
 
-* **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read readline readlines`, `for line in sys.stdin`; `\r\n` is read as `\n`),
-  `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `exit` ends the program at once: no `finally` block runs and
-  nothing can catch it. `raise SystemExit(status)` is an ordinary error, which `except Exception` catches too; when nobody catches it the program ends with that status.
-* **`platform`**: `system machine node release version python_version`. **`errno`**: the constants.
-* **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list of arguments goes to the program as it is; a line for the
-  shell needs `shell=True`. `run` takes `input capture_output check cwd env timeout stdin stdout stderr` with `PIPE`, `DEVNULL`, `STDOUT` or an open file.
+* **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read(size) readline(size) readlines`,
+  `for line in sys.stdin`; `\r\n` is read as `\n`), `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `sys.exit` raises `SystemExit` (section 7), so `finally` blocks and
+  `with` run; `e.code` is an int, 1 when the status was a text. The built-in `exit` and `os._exit` end the program at once.
+* **`platform`**: `system machine node release version python_version`. **`errno`**: the usual constants and `errorcode`.
+* **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list or tuple of texts goes to the program as it is (write `str(path)` for
+  a `Path` among them); a line for the shell needs `shell=True`. A file without `#!` is run by `sh`. `run` takes `input capture_output check cwd env timeout stdin stdout stderr` with `PIPE`, `DEVNULL`, `STDOUT` or an open file.
   Differences from Python: output is always text, `text=True` changes nothing; `stdout` is `""`, not `None`, when it was not captured; there is no `Popen`. On Windows a program that is a
   `.bat` file needs `shell=True`. In a browser `run` raises `OSError`.
 

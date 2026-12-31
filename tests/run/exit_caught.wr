@@ -1,0 +1,120 @@
+import sys, tempfile, os
+def t(name, f):
+    try:
+        f()
+        print(name, "returned")
+    except SystemExit as e:
+        print(name, repr(str(e)), e.code == 3)
+def e3(): sys.exit(3)
+def e0(): sys.exit()
+def et(): sys.exit("text")
+def eb(): sys.exit(1 > 2)
+t("3", e3)
+t("none", e0)
+t("text", et)
+t("bool", eb)
+def guarded(f):
+    try:
+        f()
+    except Exception as e:
+        print("Exception", e)
+    except SystemExit as e:
+        print("SystemExit", e)
+def bad(): raise ValueError("v")
+guarded(e3)
+guarded(bad)
+def bare(f):
+    try:
+        f()
+    except Exception as e:
+        print("Exception", e)
+    except:
+        print("bare")
+bare(e3)
+bare(bad)
+def only(f):
+    try:
+        try:
+            f()
+        except Exception as e:
+            print("Exception", e)
+            return 1
+        else:
+            print("else")
+        finally:
+            print("finally")
+    except SystemExit:
+        print("outer")
+    return 0
+print(only(e3), only(bad), only(lambda: print("fine")))
+def two(f):
+    try:
+        f()
+    except (ValueError, Exception) as e:
+        print("two", e)
+def three(f):
+    try:
+        two(f)
+    except BaseException as e:
+        print("three", type(e).__name__)
+three(bad)
+three(e3)
+def first(f):
+    try:
+        f()
+    except SystemExit:
+        print("first SystemExit")
+    except Exception:
+        print("then Exception")
+first(e3)
+first(bad)
+def again(f):
+    try:
+        f()
+    except SystemExit:
+        print("again")
+        raise
+    except:
+        print("other")
+t("again", lambda: again(e3))
+again(bad)
+def pick(x: int):
+    v = None
+    if x > 1:
+        v = "yes"
+    if v is None:
+        sys.exit("no value")
+    return v.upper()
+print(pick(2))
+t("pick", lambda: print(pick(0)))
+class Guard:
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace):
+        print("exit with", kind.__name__ if kind else None)
+def g():
+    with Guard():
+        sys.exit(3)
+t("guard", g)
+def gen():
+    try:
+        yield 1
+        sys.exit(3)
+        yield 2
+    finally:
+        print("gen end")
+def loop():
+    for x in gen():
+        print(x)
+t("gen", loop)
+with tempfile.TemporaryDirectory() as d:
+    print(os.path.isdir(d))
+    with open(d + "/x", "w") as f:
+        f.write("kept")
+        try:
+            print("before")
+            sys.exit(7)
+        except ValueError:
+            print("never")
+        finally:
+            print("cleanup")
+print("not reached")

@@ -39,6 +39,12 @@ fn is_with(value: &Expr) -> bool {
     matches!(&value.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "__enter"))
 }
 
+/// `except:` and `except BaseException:` catch `SystemExit`, too.
+fn takes_all(h: &Handler) -> bool {
+    let is_base = |t: &ast::TypeExpr| matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "BaseException"));
+    h.types.is_empty() || h.types.iter().any(is_base)
+}
+
 fn st(kind: TS, span: Span) -> TStmt {
     TStmt { kind, span }
 }
@@ -1581,6 +1587,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `SystemExit`, if something in the program can raise it.
+    fn exit_class(&mut self) -> Option<Ty> {
+        let class = self.d.scopes[0].get("SystemExit").and_then(|e| e.ty).filter(|_| self.loaded.exits)?;
+        Some(self.t.mk(TyK::Nom(class, Rc::from([]))))
+    }
+
     fn raise_stmt(&mut self, e: Option<&'a Expr>, cause: Option<&'a Expr>, span: Span) -> TBlock {
         let Some(e) = e else {
             let Some(v) = self.cxr().caught.last().copied() else {
@@ -1723,6 +1735,9 @@ impl<'a> Checker<'a> {
         let base = self.error_type();
         let mut parts: Vec<(Vec<Ty>, VarId, TBlock)> = vec![];
         let mut covered: Vec<Ty> = vec![];
+        let exit = self.exit_class();
+        // An `except Exception` did not take `exit`; a handler that does can stand before all others.
+        let mut left_out = false;
         for (h, block) in &handlers {
             self.cx().flow = middle.clone();
             let mut types = vec![];
@@ -1754,6 +1769,7 @@ impl<'a> Checker<'a> {
                 for c in &covered {
                     known |= self.is_subtype(*t, *c);
                 }
+                known &= !(left_out && exit.is_some_and(|x| self.is_subtype(x, *t)));
                 if !known {
                     fresh.push(*t);
                 }
@@ -1765,6 +1781,11 @@ impl<'a> Checker<'a> {
                     "`except` ini tidak pernah tercapai: galatnya sudah ditangkap yang sebelumnya",
                 ));
             }
+            let late = exit.filter(|x| left_out && fresh.iter().any(|t| self.is_subtype(*x, *t)));
+            if let (Some(x), None, true) = (exit, late, types.contains(&base) && !takes_all(h)) {
+                left_out |= !covered.iter().any(|c| self.is_subtype(x, *c));
+            }
+            left_out &= late.is_none();
             covered.extend(&fresh);
             let ty = match &types[..] {
                 [] => ERROR,
@@ -1794,14 +1815,24 @@ impl<'a> Checker<'a> {
                 if !self.cxr().env.is_std {
                     self.check_except(&types, &checked, h.span);
                 }
-                parts.push((types, v, b));
+                match late {
+                    Some(x) => parts.insert(0, (vec![x], v, b)),
+                    None => parts.push((types, v, b)),
+                }
             }
         }
-        let catches = if parts.iter().any(|p| p.0.len() > 1) {
+        // A handler for more than its class, as `except:` after `except Exception`, needs the wider variable.
+        let wide = parts.iter().any(|(types, v, _)| types.len() > 1 || self.t.zonk(self.var_ty(*v)) != self.t.zonk(types[0]));
+        let mut catches = if wide {
             vec![self.combine_handlers(parts, base, span)]
         } else {
             parts.into_iter().map(|(t, v, body)| TCatch { class: t[0], var: Some(v), body }).collect()
         };
+        if let (Some(x), true) = (exit, left_out) {
+            let v = self.new_var("e", x, span, VarKind::Temp);
+            let again = st(TS::Raise(TExpr::new(TK::Var(v), x, span)), span);
+            catches.insert(0, TCatch { class: x, var: Some(v), body: vec![again] });
+        }
         let mut rest = vec![];
         if let (Some(b), Some(done)) = (orelse, done) {
             // Errors in `else` are not caught here: it stands behind the `try`.

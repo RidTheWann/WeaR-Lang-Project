@@ -75,6 +75,9 @@ extend list[T]:
   `close` (`stmts.rs`, `calls.rs::with_method`). `__error_kind`, `__maybe_error` and `__no_trace` make the arguments of `__exit__`; `@contextmanager` uses `__Thrown` and `__Context`.
 * `enums.rs` turns `class Color(Enum)` into an `enum` with the static methods `__of__` (`Color(1)`) and `__named__` (`Color["RED"]`); `__plain__` marks enums that stand for their value.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
+* `SystemExit` is an `Error` too. If a module of the program contains that name (`Loaded.exits`), `try_blocks` puts `except SystemExit: raise` before each `except Error`; a later handler that
+  takes it (`except SystemExit`, `except BaseException`, `except:`) stands there instead. `finish.rs::exit_handlers` removes the ones that can never run.
+* `input()` and `sys.stdin` read lines with `__input_line(keep)`, never with `__read_line`: `sys.stdin.read(n)` leaves the rest of a line in `__input_rest`.
 * A function or method of the library with a parameter `mode` may have a partner `__<name>_bytes`: sema calls that one when the mode is a literal with a `b` (`open` and `__open_bytes`, `calls.rs::for_bytes`).
 * `std/_host.wr` declares what the system offers, for `os`, `shutil`, `subprocess` and others; its C code is `runtime/c/_host_native.c`, its JavaScript `runtime/js/_host.js`. Modules whose name starts with
   `_` can be imported only by the library. A parameter `path` without a type takes a `str` or a `Path`: `__path(path)` is its text.
