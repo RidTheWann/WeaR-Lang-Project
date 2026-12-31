@@ -1,0 +1,23 @@
+import tomllib, io
+good = ['', '# c\n', 'a = 1', 'a.b.c = 1\na.b.d = 2\n', '[a]\nb = 1\n[a.c]\nd = 2\n[[x]]\nn = 1\n[[x]]\nn = 2\n[x.y]\nz = 3\n[[x.w]]\nq = 1\n',
+ 'title = "TOML"\n[owner]\nname = "Tom \\u00e9 \\U0001F600 \\"q\\" \\t\\\\"\n[database]\nenabled = true\nports = [ 8000, 8001, 8002, ]\ndata = [ ["delta", "phi"], [3.14] ]\ntemp_targets = { cpu = 79.5, case = 72.0 }\n[servers.alpha]\nip = "10.0.0.1"\n',
+ 'x = 0xDEAD_beef\ny = 0o755\nz = 0b1101\nw = 1_000_000\nv = -17\nu = +5\nt = 0\ns = -0\n', 'a = 1.5e10\nb = -2E-3\nc = 6.02_3e2_3\nd = inf\ne = -inf\nf = 1e0\ng = +0.0\nh = -0.0\n',
+ "a = 'C:\\n\\x'\nb = '''\nline 'q' ''\nend'''\nc = \"\"\"\nab\\\n   cd \\\n\n  ef\"\"\"\nd = \"\"\"\"q\"\"\"\"\"\n", '"quoted key" = 1\n\'lit.key\' = 2\nbare-key_1 = 3\n1234 = 4\na."b.c".d = 5\n"" = 6\n', 'a = [1, # c\n 2,\n\n 3\n]\nb = []\nc = [ [ ], [[]] ]\nd = [{x=1}, {x = 2, y.z = 3}, {}]', '\r\na = 1\r\nb = """x\r\ny"""\r\n', 'fruit.apple.smooth = true\nfruit.orange = 2\n[tool.black]\nline-length = 88\ninclude = \'\\.pyi?$\'\n', 'a = "\u00fc\u4e2d"\n', '[a.b.c]\nx=1\n[a]\ny=2\n', '[ j . "k" . l ]\nz = 1\n', 'k = """\\\n   \\\n  """\n', "k = ''''two''''\n", 'x = [1, "a", true, 1.5, [2], {a = 1}]']
+for t in good:
+    d = tomllib.loads(t)
+    print(d)
+dates = 'a = 1979-05-27T07:32:00Z\nb = 1979-05-27T00:32:00-07:00\nc = 1979-05-27 00:32:00.999999\nd = 1979-05-27\ne = 07:32:00\nf = 00:32:00.5\ng = 1979-05-27t07:32:00.1234567+05:30\nh = 2024-02-29\ni = 1979-05-27T00:32:00.000\nj = 1979-05-27T00:32:00-00:00\n'
+dd = tomllib.loads(dates)
+for k in "abcdefghij":
+    print(k, str(dd[k]))
+bad = ['a', 'a =', 'a = ', '= 1', 'a = 1 b = 2', 'a = 1\na = 2', '[a]\n[a]', '[a', '[a]x', '[[a]', '[[a]]\n[a]', 'a = [1 2]', 'a = [1,', 'a = {b = 1', 'a = {b = 1, b = 2}', 'a = {b=1\n}', 'a = "x', "a = 'x", 'a = "\\q"', 'a = "\\u12"', 'a = "\\ud800"', 'a = "x\ny"', "a = 'x\ny'", 'a = """x', "a = '''x", 'a = 01', 'a = 1__0', 'a = 1.', 'a = .5', 'a = +', 'a = 0x', 'a = 1e', 'a = True', 'a = 2021-13-01', 'a = 2021-02-30', 'a = 25:00:00', 'a.b = 1\na = 2', 'a = 1\na.b = 2', 'a = 1\n[a]', 'a = {b = 1}\na.c = 2', 'a = {b = 1}\n[a.c]', '[a]\nb = 1\n[a.b]', 'a = [1]\n[[a]]', '[a.b]\n[a]\nb.c = 1', '# \x01\n', 'a = "\x01"', "a = '\x7f'", 'a = 1 # \x00', '@ = 1', 'a b = 1', '[]', '[a.]', 'a..b = 1', 'a = "\\', 'a = """\\ x"""', '\n\n  a = b', '[a]\nx = 1\n[a.b]\ny=2\n[a.b.c]\n[a.b]', 'a = nope', 'a = {,}', 'a = {b=1,}', 'a = [,]', 'a = 1979-05-27T', '[[a.b]]\n[a]\nb.c=1', 'a = {b.c=1, b={d=2}}', 'a = {b={c=1}, b.d=2}', 'fruit = []\n[[fruit]]', '[fruit]\napple.color = 1\n[fruit.apple]', 'a = \x00', 'a\t=\t1\n\tb = 2 2']
+for t in bad:
+    try:
+        print(repr(t), tomllib.loads(t))
+    except tomllib.TOMLDecodeError as e:
+        print(repr(t), "->", e)
+cfg = tomllib.loads(good[5])
+print(cfg["title"], cfg["owner"]["name"], cfg["database"]["ports"][1] + 1, len(cfg["database"]["data"]), cfg.get("nope", 5), "servers" in cfg, sorted(cfg.keys()))
+for k, v in cfg["servers"].items():
+    print(k, v["ip"])
+print(tomllib.load(io.BytesIO(b"a = 1\nb = [1, 2]\n")))

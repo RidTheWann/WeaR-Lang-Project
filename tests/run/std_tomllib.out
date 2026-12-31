@@ -1,0 +1,101 @@
+{}
+{}
+{'a': 1}
+{'a': {'b': {'c': 1, 'd': 2}}}
+{'a': {'b': 1, 'c': {'d': 2}}, 'x': [{'n': 1}, {'n': 2, 'y': {'z': 3}, 'w': [{'q': 1}]}]}
+{'title': 'TOML', 'owner': {'name': 'Tom é 😀 "q" \t\\'}, 'database': {'enabled': true, 'ports': [8000, 8001, 8002], 'data': [['delta', 'phi'], [3.14]], 'temp_targets': {'cpu': 79.5, 'case': 72.0}}, 'servers': {'alpha': {'ip': '10.0.0.1'}}}
+{'x': 3735928559, 'y': 493, 'z': 13, 'w': 1000000, 'v': -17, 'u': 5, 't': 0, 's': 0}
+{'a': 15000000000.0, 'b': -0.002, 'c': 6.023e+23, 'd': inf, 'e': -inf, 'f': 1.0, 'g': 0.0, 'h': -0.0}
+{'a': 'C:\\n\\x', 'b': "line 'q' ''\nend", 'c': 'abcd ef', 'd': '"q""'}
+{'quoted key': 1, 'lit.key': 2, 'bare-key_1': 3, '1234': 4, 'a': {'b.c': {'d': 5}}, '': 6}
+{'a': [1, 2, 3], 'b': [], 'c': [[], [[]]], 'd': [{'x': 1}, {'x': 2, 'y': {'z': 3}}, {}]}
+{'a': 1, 'b': 'x\ny'}
+{'fruit': {'apple': {'smooth': true}, 'orange': 2}, 'tool': {'black': {'line-length': 88, 'include': '\\.pyi?$'}}}
+{'a': 'ü中'}
+{'a': {'b': {'c': {'x': 1}}, 'y': 2}}
+{'j': {'k': {'l': {'z': 1}}}}
+{'k': ''}
+{'k': "'two'"}
+{'x': [1, 'a', true, 1.5, [2], {'a': 1}]}
+a 1979-05-27 07:32:00+00:00
+b 1979-05-27 00:32:00-07:00
+c 1979-05-27 00:32:00.999999
+d 1979-05-27
+e 07:32:00
+f 00:32:00.500000
+g 1979-05-27 07:32:00.123456+05:30
+h 2024-02-29
+i 1979-05-27 00:32:00
+j 1979-05-27 00:32:00+00:00
+'a' -> Expected '=' after a key in a key/value pair (at end of document)
+'a =' -> Invalid value (at end of document)
+'a = ' -> Invalid value (at end of document)
+'= 1' -> Invalid statement (at line 1, column 1)
+'a = 1 b = 2' -> Expected newline or end of document after a statement (at line 1, column 7)
+'a = 1\na = 2' -> Cannot overwrite a value (at end of document)
+'[a]\n[a]' -> Cannot declare ('a',) twice (at line 2, column 3)
+'[a' -> Expected ']' at the end of a table declaration (at end of document)
+'[a]x' -> Expected newline or end of document after a statement (at line 1, column 4)
+'[[a]' -> Expected ']]' at the end of an array declaration (at line 1, column 4)
+'[[a]]\n[a]' -> Cannot declare ('a',) twice (at line 2, column 3)
+'a = [1 2]' -> Unclosed array (at line 1, column 8)
+'a = [1,' -> Invalid value (at end of document)
+'a = {b = 1' -> Unclosed inline table (at end of document)
+'a = {b = 1, b = 2}' -> Duplicate inline table key 'b' (at line 1, column 18)
+'a = {b=1\n}' -> Unclosed inline table (at line 1, column 9)
+'a = "x' -> Unterminated string (at end of document)
+"a = 'x" -> Expected "'" (at end of document)
+'a = "\\q"' -> Unescaped '\' in a string (at line 1, column 8)
+'a = "\\u12"' -> Invalid hex value (at line 1, column 8)
+'a = "\\ud800"' -> Escaped character is not a Unicode scalar value (at line 1, column 12)
+'a = "x\ny"' -> Illegal character '\n' (at line 1, column 7)
+"a = 'x\ny'" -> Found invalid character '\n' (at line 1, column 7)
+'a = """x' -> Unterminated string (at end of document)
+"a = '''x" -> Expected "'''" (at end of document)
+'a = 01' -> Expected newline or end of document after a statement (at line 1, column 6)
+'a = 1__0' -> Expected newline or end of document after a statement (at line 1, column 6)
+'a = 1.' -> Expected newline or end of document after a statement (at line 1, column 6)
+'a = .5' -> Invalid value (at line 1, column 5)
+'a = +' -> Invalid value (at line 1, column 5)
+'a = 0x' -> Expected newline or end of document after a statement (at line 1, column 6)
+'a = 1e' -> Expected newline or end of document after a statement (at line 1, column 6)
+'a = True' -> Invalid value (at line 1, column 5)
+'a = 2021-13-01' -> Expected newline or end of document after a statement (at line 1, column 9)
+'a = 2021-02-30' -> Invalid date or datetime (at line 1, column 5)
+'a = 25:00:00' -> Expected newline or end of document after a statement (at line 1, column 7)
+'a.b = 1\na = 2' -> Cannot overwrite a value (at end of document)
+'a = 1\na.b = 2' -> Cannot overwrite a value (at end of document)
+'a = 1\n[a]' -> Cannot overwrite a value (at line 2, column 3)
+'a = {b = 1}\na.c = 2' -> Cannot mutate immutable namespace ('a',) (at end of document)
+'a = {b = 1}\n[a.c]' -> Cannot declare ('a', 'c') twice (at line 2, column 5)
+'[a]\nb = 1\n[a.b]' -> Cannot overwrite a value (at line 3, column 5)
+'a = [1]\n[[a]]' -> Cannot mutate immutable namespace ('a',) (at line 2, column 4)
+'[a.b]\n[a]\nb.c = 1' -> Cannot redefine namespace ('a', 'b') (at end of document)
+'# \x01\n' -> Found invalid character '\x01' (at line 1, column 3)
+'a = "\x01"' -> Illegal character '\x01' (at line 1, column 6)
+"a = '\x7f'" -> Found invalid character '\x7f' (at line 1, column 6)
+'a = 1 # \x00' -> Found invalid character '\x00' (at line 1, column 9)
+'@ = 1' -> Invalid statement (at line 1, column 1)
+'a b = 1' -> Expected '=' after a key in a key/value pair (at line 1, column 3)
+'[]' -> Invalid initial character for a key part (at line 1, column 2)
+'[a.]' -> Invalid initial character for a key part (at line 1, column 4)
+'a..b = 1' -> Invalid initial character for a key part (at line 1, column 3)
+'a = "\\' -> Unescaped '\' in a string (at end of document)
+'a = """\\ x"""' -> Unescaped '\' in a string (at line 1, column 10)
+'\n\n  a = b' -> Invalid value (at line 3, column 7)
+'[a]\nx = 1\n[a.b]\ny=2\n[a.b.c]\n[a.b]' -> Cannot declare ('a', 'b') twice (at line 6, column 5)
+'a = nope' -> Invalid value (at line 1, column 5)
+'a = {,}' -> Invalid initial character for a key part (at line 1, column 6)
+'a = {b=1,}' -> Invalid initial character for a key part (at line 1, column 10)
+'a = [,]' -> Invalid value (at line 1, column 6)
+'a = 1979-05-27T' -> Expected newline or end of document after a statement (at line 1, column 15)
+'[[a.b]]\n[a]\nb.c=1' -> Cannot redefine namespace ('a', 'b') (at end of document)
+'a = {b.c=1, b={d=2}}' -> Duplicate inline table key 'b' (at line 1, column 20)
+'a = {b={c=1}, b.d=2}' -> Cannot mutate immutable namespace ('b', 'd') (at line 1, column 20)
+'fruit = []\n[[fruit]]' -> Cannot mutate immutable namespace ('fruit',) (at line 2, column 8)
+'[fruit]\napple.color = 1\n[fruit.apple]' -> Cannot declare ('fruit', 'apple') twice (at line 3, column 13)
+'a = \x00' -> Invalid value (at line 1, column 5)
+'a\t=\t1\n\tb = 2 2' -> Expected newline or end of document after a statement (at line 2, column 8)
+TOML Tom é 😀 "q" 	\ 8002 2 5 true ['database', 'owner', 'servers', 'title']
+alpha 10.0.0.1
+{'a': 1, 'b': [1, 2]}
