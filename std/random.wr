@@ -1,5 +1,9 @@
-# Pseudo-random numbers: xoshiro128++, seeded with splitmix32. The same seed gives the same sequence
-# on every target, because only 32-bit steps are used. Not for cryptography.
+# Pseudo-random numbers with the generator of Python (MT19937) and its algorithms: a seed gives the numbers that
+# it gives there, on every target. Without a seed they come from xoshiro128++, which is faster. Not for cryptography.
+import hashlib
+import math
+
+const _N = 624
 
 def _add32(a: u32, b: u32) -> u32: return u32(int(a) + int(b))
 
@@ -10,59 +14,175 @@ def _mul32(a: u32, b: u32) -> u32:
     high = (x & 0xFFFF) * (y >> 16) & 0xFFFF
     return u32(x * (y & 0xFFFF) + high * 65536 & 0xFFFFFFFF)
 
+def _seed_bits() -> u32:
+    x = __entropy()
+    return u32(x if x >= 0 else int(__time_now() * 1000.0) % 4294967296)
+
+# The words of a seed, the lowest first
+def _key(a) -> list[u32]:
+    if a is str:
+        return _key(a.encode())
+    elif a is bytes or a is bytearray:
+        data = bytes(a)
+        return _words(data + hashlib.sha512(data).digest())
+    elif a is float:
+        return _float_words(a)
+    else:
+        n = abs(int(a))
+        return [u32(n % 4294967296)] if n < 4294967296 else [u32(n % 4294967296), u32(n div 4294967296)]
+
+# The bytes as one number, the highest first
+def _words(data: bytes) -> list[u32]:
+    out: list[u32] = []
+    n = len(data)
+    for end in range(n, 0, -4):
+        var word = 0
+        for i in range(max(end - 4, 0), end):
+            word = word * 256 + int(data[i])
+        out.append(u32(word))
+    while len(out) > 1 and out[-1] == 0:
+        out.pop()
+    return out
+
+# The hash that Python has for a float: its value modulo 2**61 - 1
+def _float_words(x: float) -> list[u32]:
+    if x - x != 0.0:
+        return [u32(314159)] if x > 0.0 else ([u32(4294653137), u32(4294967295)] if x < 0.0 else [u32(0)])
+    m, e = math.frexp(abs(x))
+    bits = int(math.ldexp(m, 53))
+    var low = 0
+    var high = 0
+    for i in range(53):
+        if bits div (1 << i) % 2 == 1:
+            # 2**61 is 1 there.
+            at = (i + e - 53) % 61
+            if at < 32:
+                low += 1 << at
+            else:
+                high += 1 << (at - 32)
+    if x < 0.0:
+        # -1 means an error in C.
+        if low == 1 and high == 0:
+            low = 2
+        high = 4294967295 - high if low > 0 else (4294967296 - high) % 4294967296
+        low = (4294967296 - low) % 4294967296
+    return [u32(low)] if high == 0 else [u32(low), u32(high)]
+
+def _twist(a: u32, b: u32, c: u32) -> u32:
+    y = a & 0x80000000 | b & 0x7FFFFFFF
+    return c ^ y >> 1 ^ (y & 1) * 0x9908B0DF
+
+def _temper(x: u32) -> u32:
+    a = x ^ x >> 11
+    b = a ^ a << 7 & 0x9D2C5680
+    c = b ^ b << 15 & 0xEFC60000
+    return c ^ c >> 18
+
 def _rotl(x: u32, k: int) -> u32: return x << u32(k) | x >> u32(32 - k)
 
-def _seed_bits() -> int:
-    x = __entropy()
-    return x if x >= 0 else int(__time_now() * 1000.0) % 4294967296
-
 class Random:
-    _a: u32 = 1
+    # False: the numbers come from xoshiro128++, and the lists are empty.
+    _seeded: bool = false
+    _words: list[u32] = []
+    # The numbers that are made of the words, and the place of the next one
+    _out: list[u32] = []
+    _at: int = 0
+    # State without a seed
+    _a: u32 = 0
     _b: u32 = 0
     _c: u32 = 0
     _d: u32 = 0
+    # The shift of `_upto` for the last range
+    _last: int = -1
+    _shift: int = 0
+    # `gauss` makes two numbers at a time.
+    _next: float? = none
 
     # Without a seed every generator starts differently.
     def __init__(self, x = none): self.seed(x)
 
-    # A number, a text or none
+    # A number, a text, bytes or none
     def seed(self, a = none):
+        self._next = none
         if a is none:
-            self._reset(_seed_bits(), _seed_bits())
-        elif a is str:
-            var low = 2166136261
-            var high = len(a)
-            for c in a:
-                low = int(_mul32(u32(low ^ ord(c)), 16777619))
-                high = int(_mul32(u32(high ^ low), 0x9E3779B1))
-            self._reset(low, high)
-        elif a is float:
-            self.seed(str(a))
+            self._seeded = false
+            self._a, self._b, self._c, self._d = _seed_bits(), _seed_bits(), _seed_bits(), _seed_bits() | 1
         else:
-            low = a % 4294967296
-            self._reset(low, (a - low) div 4294967296 % 4294967296)
+            self._start(_key(a))
 
-    def getstate(self) -> (u32, u32, u32, u32): return (self._a, self._b, self._c, self._d)
-    def setstate(self, state: (u32, u32, u32, u32)): self._a, self._b, self._c, self._d = state
+    def getstate(self) -> (int, tuple[int, ...], float?):
+        if not self._seeded:
+            self._start([_seed_bits() for _ in range(8)])
+        return (3, tuple([int(x) for x in self._words] + [self._at if len(self._out) > 0 else _N]), self._next)
+    def setstate(self, state: (int, tuple[int, ...], float?)):
+        self._seeded = true
+        words = list(state[1])
+        self._at = words.pop()
+        self._words = [u32(x) for x in words]
+        self._out = [_temper(x) for x in self._words]
+        self._next = state[2]
 
-    def _reset(self, low: int, high: int):
-        var state = u32(low)
-        # The high half only matters for seeds that do not fit in 32 bits.
-        mix = _mul32(u32(high), 0x9E3779B1)
-        words: list[u32] = []
-        for i in range(4):
-            state = _add32(state, 0x9E3779B9)
-            var z = state ^ mix
-            z = _mul32(z ^ z >> 16, 0x21F0AAAD)
-            z = _mul32(z ^ z >> 15, 0x735A2D97)
-            words.append(z ^ z >> 15)
-        self._a = words[0]
-        self._b = words[1]
-        self._c = words[2]
-        self._d = words[3] | 1
+    def _start(self, key: list[u32]):
+        var last = u32(19650218)
+        w = [last]
+        for i in range(1, _N):
+            last = _add32(_mul32(last ^ last >> 30, 1812433253), u32(i))
+            w.append(last)
+        var i = 1
+        var j = 0
+        for _ in range(max(_N, len(key))):
+            w[i] = _add32(_add32(w[i] ^ _mul32(w[i - 1] ^ w[i - 1] >> 30, 1664525), key[j]), u32(j))
+            i += 1
+            j = j + 1 if j + 1 < len(key) else 0
+            if i >= _N:
+                w[0] = w[_N - 1]
+                i = 1
+        for _ in range(_N - 1):
+            w[i] = u32((int(w[i] ^ _mul32(w[i - 1] ^ w[i - 1] >> 30, 1566083941)) + 4294967296 - i) % 4294967296)
+            i += 1
+            if i >= _N:
+                w[0] = w[_N - 1]
+                i = 1
+        w[0] = 0x80000000
+        self._seeded = true
+        self._words = w
+        self._out = []
+        self._at = 0
+
+    # The next 624 numbers
+    def _more(self):
+        out: list[u32] = []
+        out.reserve(_N)
+        self._at = 0
+        w = self._words
+        var a = w[0]
+        for i in range(227):
+            b = w[i + 1]
+            x = _twist(a, b, w[i + 397])
+            w[i] = x
+            out.append(_temper(x))
+            a = b
+        for i in range(227, 623):
+            b = w[i + 1]
+            x = _twist(a, b, w[i - 227])
+            w[i] = x
+            out.append(_temper(x))
+            a = b
+        x = _twist(a, w[0], w[396])
+        w[623] = x
+        out.append(_temper(x))
+        self._out = out
+
+    def _next_word(self) -> u32:
+        if self._at >= len(self._out):
+            self._more()
+        x = self._out[self._at]
+        self._at += 1
+        return x
 
     # 32 random bits.
-    def bits(self) -> u32:
+    def bits(self) -> u32: return self._next_word() if self._seeded else self._unseeded()
+    def _unseeded(self) -> u32:
         result = _add32(_rotl(_add32(self._a, self._d), 7), self._a)
         t = self._b << 9
         self._c = self._c ^ self._a
@@ -75,8 +195,18 @@ class Random:
 
     # 0 <= x < 1, 53 random bits.
     def random(self) -> float:
-        high = int(self.bits() >> 5)
-        low = int(self.bits() >> 6)
+        if self._seeded:
+            return self._seeded_random()
+        high = int(self._unseeded() >> 5)
+        low = int(self._unseeded() >> 6)
+        return (high * 67108864.0 + low) / 9007199254740992.0
+    def _seeded_random(self) -> float:
+        at = self._at
+        if at + 1 < len(self._out):
+            self._at = at + 2
+            return (int(self._out[at] >> 5) * 67108864.0 + int(self._out[at + 1] >> 6)) / 9007199254740992.0
+        high = int(self._next_word() >> 5)
+        low = int(self._next_word() >> 6)
         return (high * 67108864.0 + low) / 9007199254740992.0
 
     # The same without 0
@@ -93,13 +223,29 @@ class Random:
             raise OverflowError(f"{k} random bits do not fit in an int")
         if k <= 32:
             return int(self.bits()) >> (32 - k)
-        return (int(self.bits()) >> (64 - k)) * 4294967296 + int(self.bits())
+        low = int(self.bits())
+        return (int(self.bits()) >> (64 - k)) * 4294967296 + low
+
+    def randbytes(self, n: int) -> bytes:
+        if n < 0:
+            raise ValueError("number of bits must be non-negative")
+        out: list[u8] = []
+        for left in range(n, 0, -4):
+            var word = int(self.bits())
+            if left < 4:
+                word = word >> (32 - 8 * left)
+            for _ in range(min(left, 4)):
+                out.append(u8(word & 255))
+                word = word >> 8
+        return bytes(__Octets(out))
 
     def uniform(self, a: float, b: float) -> float:
         return a + (b - a) * self.random()
 
     # 0 <= x <= last, without bias: numbers outside the range are drawn again.
     def _upto(self, last: int) -> int:
+        if self._seeded:
+            return self._upto_seeded(last)
         var mask = last
         mask = mask | mask >> 1
         mask = mask | mask >> 2
@@ -108,13 +254,30 @@ class Random:
         mask = mask | mask >> 16
         if last < 4294967296:
             while true:
-                x = int(self.bits()) & mask
+                x = int(self._unseeded()) & mask
                 if x <= last:
                     return x
         mask = mask | mask >> 32
-        high = mask div 4294967296
         while true:
-            x = (int(self.bits()) & high) * 4294967296 + int(self.bits())
+            x = self.getrandbits(63 if not __is_js() else 53) & mask
+            if x <= last:
+                return x
+
+    # The same as Python does it, with the bits of last + 1
+    def _upto_seeded(self, last: int) -> int:
+        if last < 4294967295:
+            if last != self._last:
+                self._last = last
+                self._shift = 32 - (last + 1).bit_length()
+            while true:
+                x = int(self._next_word()) >> self._shift
+                if x <= last:
+                    return x
+        var k = 32
+        while last + 1 >= 1 << k and k < 63:
+            k += 1
+        while true:
+            x = self.getrandbits(k)
             if x <= last:
                 return x
 
@@ -154,7 +317,7 @@ class Random:
             if cum_weights is none:
                 if n == 0 and k > 0:
                     raise IndexError("Cannot choose from an empty sequence")
-                return [xs[self._upto(n - 1)] for _ in range(k)]
+                return [xs[int(self.random() * n)] for _ in range(k)]
             else:
                 return self._weighted(xs, [float(w) for w in cum_weights], k)
         else:
@@ -197,70 +360,128 @@ class Random:
 
     # k different elements in random order; `counts` tells how often each one is there.
     def sample(self, population, k: int, *, counts = none):
+        xs = _items(population)
+        n = len(xs)
         if counts is none:
-            pool = [x for x in population]
-            if k < 0 or k > len(pool):
-                raise ValueError("Sample larger than population or is negative")
-            for i in range(k):
-                pool.swap(i, i + self._upto(len(pool) - i - 1))
-            return pool.slice(0, k)
+            return [xs[i] for i in self._places(n, k)]
         else:
-            pool = []
-            many = list(counts)
-            for i, x in enumerate(population):
-                if i >= len(many):
-                    raise ValueError("The number of counts does not match the population")
-                for _ in range(many[i]):
-                    pool.append(x)
-            return self.sample(pool, k)
+            sums: list[int] = []
+            var total = 0
+            for c in counts:
+                total += c
+                sums.append(total)
+            if len(sums) != n:
+                raise ValueError("The number of counts does not match the population")
+            if total < 0:
+                raise ValueError("Counts must be non-negative")
+            out = []
+            for at in self._places(total, k):
+                var lo = 0
+                var hi = n
+                while lo < hi:
+                    mid = (lo + hi) >> 1
+                    if at < sums[mid]:
+                        hi = mid
+                    else:
+                        lo = mid + 1
+                out.append(xs[lo])
+            return out
 
-    # Normal distribution (polar method).
+    # k different numbers below n
+    def _places(self, n: int, k: int) -> list[int]:
+        if k < 0 or k > n:
+            raise ValueError("Sample larger than population or is negative")
+        out: list[int] = []
+        # From here on a set of the chosen ones is smaller than a list of all: 4 to the power of ceil(log4(3k)).
+        var size = 1
+        while k > 5 and size < k * 3:
+            size *= 4
+        if n <= 21 + (size if k > 5 else 0):
+            pool = list(range(n))
+            for i in range(k):
+                j = self._upto(n - i - 1)
+                out.append(pool[j])
+                pool[j] = pool[n - i - 1]
+        else:
+            chosen: set[int] = set()
+            for _ in range(k):
+                var j = self._upto(n - 1)
+                while j in chosen:
+                    j = self._upto(n - 1)
+                chosen.add(j)
+                out.append(j)
+        return out
+
+    # Normal distribution
     def gauss(self, mu: float = 0.0, sigma: float = 1.0) -> float:
+        kept = self._next
+        self._next = none
+        if kept is not none:
+            return mu + kept * sigma
+        angle = self.random() * 6.283185307179586
+        radius = __sqrt(-2.0 * __log(1.0 - self.random()))
+        self._next = __sin(angle) * radius
+        return mu + __cos(angle) * radius * sigma
+    def normalvariate(self, mu: float = 0.0, sigma: float = 1.0) -> float:
         while true:
-            u = 2.0 * self.random() - 1.0
-            v = 2.0 * self.random() - 1.0
-            s = u * u + v * v
-            if s > 0.0 and s < 1.0:
-                return mu + sigma * u * __sqrt(-2.0 * __log(s) / s)
-    def normalvariate(self, mu: float = 0.0, sigma: float = 1.0) -> float: return self.gauss(mu, sigma)
+            u = self.random()
+            v = 1.0 - self.random()
+            z = 1.7155277699214135 * (u - 0.5) / v
+            if z * z / 4.0 <= -__log(v):
+                return mu + z * sigma
 
-    def lognormvariate(self, mu: float = 0.0, sigma: float = 1.0) -> float: return __exp(self.gauss(mu, sigma))
+    def lognormvariate(self, mu: float = 0.0, sigma: float = 1.0) -> float: return __exp(self.normalvariate(mu, sigma))
 
     def triangular(self, low: float = 0.0, high: float = 1.0, mode: float? = none) -> float:
-        if high == low:
-            return low
         u = self.random()
+        if high == low and mode is not none:
+            return low
         top = (mode - low) / (high - low) if mode is not none else 0.5
         if u > top:
             return high + (low - high) * __sqrt((1.0 - u) * (1.0 - top))
         return low + (high - low) * __sqrt(u * top)
 
-    def expovariate(self, lambd: float = 1.0) -> float: return -__log(self._inside()) / lambd
+    def expovariate(self, lambd: float = 1.0) -> float: return -__log(1.0 - self.random()) / lambd
 
-    def paretovariate(self, alpha: float) -> float: return __pow(self._inside(), -1.0 / alpha)
+    def paretovariate(self, alpha: float) -> float: return __pow(1.0 - self.random(), -1.0 / alpha)
 
     def weibullvariate(self, alpha: float, beta: float) -> float:
-        return alpha * __pow(-__log(self._inside()), 1.0 / beta)
+        return alpha * __pow(-__log(1.0 - self.random()), 1.0 / beta)
 
-    # The method of Marsaglia and Tsang; the mean is alpha * beta.
+    # The mean is alpha * beta.
     def gammavariate(self, alpha: float, beta: float) -> float:
         if alpha <= 0.0 or beta <= 0.0:
             raise ValueError("gammavariate: alpha and beta must be > 0.0")
-        if alpha < 1.0:
-            return self.gammavariate(alpha + 1.0, beta) * __pow(self._inside(), 1.0 / alpha)
-        d = alpha - 1.0 / 3.0
-        c = 1.0 / __sqrt(9.0 * d)
+        if alpha == 1.0:
+            return -__log(1.0 - self.random()) * beta
+        if alpha > 1.0:
+            a = __sqrt(2.0 * alpha - 1.0)
+            b = alpha - 1.3862943611198906
+            c = alpha + a
+            while true:
+                u = self.random()
+                if u <= 1e-7 or u >= 0.9999999:
+                    continue
+                w = 1.0 - self.random()
+                v = __log(u / (1.0 - u)) / a
+                x = alpha * __exp(v)
+                z = u * u * w
+                r = b + c * v - x
+                if r + 2.504077396776274 - 4.5 * z >= 0.0 or r >= __log(z):
+                    return x * beta
         while true:
-            x = self.gauss()
-            v = (1.0 + c * x) ** 3
-            if v > 0.0 and __log(self._inside()) < 0.5 * x * x + d - d * v + d * __log(v):
-                return d * v * beta
+            b = (2.718281828459045 + alpha) / 2.718281828459045
+            p = b * self.random()
+            x = __pow(p, 1.0 / alpha) if p <= 1.0 else -__log((b - p) / alpha)
+            u = self.random()
+            if u <= (__pow(x, alpha - 1.0) if p > 1.0 else __exp(-x)):
+                return x * beta
 
     def betavariate(self, alpha: float, beta: float) -> float:
         x = self.gammavariate(alpha, 1.0)
-        return x / (x + self.gammavariate(beta, 1.0)) if x > 0.0 else 0.0
+        return x / (x + self.gammavariate(beta, 1.0)) if x != 0.0 else 0.0
 
-    # An angle around mu (method of Best and Fisher)
+    # An angle around mu
     def vonmisesvariate(self, mu: float, kappa: float) -> float:
         full = 6.283185307179586
         if kappa <= 1e-6:
@@ -268,7 +489,7 @@ class Random:
         s = 0.5 / kappa
         r = s + __sqrt(1.0 + s * s)
         while true:
-            z = __cos(0.5 * full * self.random())
+            z = __cos(3.141592653589793 * self.random())
             d = z / (r + z)
             u = self.random()
             if u < 1.0 - d * d or u <= (1.0 - d) * __exp(d):
@@ -282,28 +503,52 @@ class Random:
             raise ValueError("n must be non-negative")
         if not (p >= 0.0 and p <= 1.0):
             raise ValueError("p must be in the range 0.0 <= p <= 1.0")
-        var left = n
-        var chance = p
-        var hits = 0
-        # The place of the middle one of the sorted trials tells about half of them.
-        while left > 40:
-            i = left div 2 + 1
-            middle = self.betavariate(float(i), float(left + 1 - i))
-            if middle >= chance:
-                left = i - 1
-                chance = chance / middle
-            else:
-                hits += i
-                left -= i
-                chance = (chance - middle) / (1.0 - middle)
-        for _ in range(left):
-            hits += 1 if self.random() < chance else 0
-        return hits
+        if p == 0.0 or p == 1.0:
+            return n if p == 1.0 else 0
+        if n == 1:
+            return 1 if self.random() < p else 0
+        if p > 0.5:
+            return n - self.binomialvariate(n, 1.0 - p)
+        if n * p < 10.0:
+            # The gaps between the hits
+            c = math.log2(1.0 - p)
+            var hits = 0
+            var at = 0
+            while c != 0.0:
+                u = self.random()
+                if u == 0.0:
+                    continue
+                at += int(__floor(math.log2(u) / c)) + 1
+                if at > n:
+                    break
+                hits += 1
+            return hits
+        # The method of Hoermann (BTRS)
+        width = __sqrt(n * p * (1.0 - p))
+        b = 1.15 + 2.53 * width
+        a = -0.0873 + 0.0248 * b + 0.01 * p
+        c = n * p + 0.5
+        most = int((n + 1) * p)
+        while true:
+            u = self.random() - 0.5
+            us = 0.5 - __abs(u)
+            if us == 0.0:
+                continue
+            k = int(__floor((2.0 * a / us + b) * u + c))
+            if k < 0 or k > n:
+                continue
+            v = self.random()
+            if us >= 0.07 and v <= 0.92 - 4.2 / b:
+                return k
+            w = v * ((2.83 + 5.1 / b) * width) / (a / (us * us) + b)
+            if __log(w) <= math.lgamma(most + 1) + math.lgamma(n - most + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1) + (k - most) * __log(p / (1.0 - p)):
+                return k
 
 # Numbers from the system; they cannot be repeated.
 class SystemRandom(Random):
-    def __init__(self): pass
-    def bits(self) -> u32: return u32(__entropy())
+    def __init__(self, x = none): pass
+    def seed(self, a = none): pass
+    def _unseeded(self) -> u32: return u32(__entropy())
 
 def _items(xs):
     if xs is list:
@@ -314,10 +559,11 @@ def _items(xs):
 _shared = Random()
 
 def seed(a = none): _shared.seed(a)
-def getstate() -> (u32, u32, u32, u32): return _shared.getstate()
-def setstate(state: (u32, u32, u32, u32)): _shared.setstate(state)
+def getstate() -> (int, tuple[int, ...], float?): return _shared.getstate()
+def setstate(state: (int, tuple[int, ...], float?)): _shared.setstate(state)
 def random() -> float: return _shared.random()
 def getrandbits(k: int) -> int: return _shared.getrandbits(k)
+def randbytes(n: int) -> bytes: return _shared.randbytes(n)
 def uniform(a: float, b: float) -> float: return _shared.uniform(a, b)
 def randint(a: int, b: int) -> int: return _shared.randint(a, b)
 def randrange(stop: int) -> int: return _shared.randrange(stop)
@@ -329,7 +575,7 @@ def choices(population, weights = none, *, cum_weights = none, k: int = 1):
 def shuffle(x): _shared.shuffle(x)
 def sample(population, k: int, *, counts = none): return _shared.sample(population, k, counts=counts)
 def gauss(mu: float = 0.0, sigma: float = 1.0) -> float: return _shared.gauss(mu, sigma)
-alias normalvariate = gauss
+def normalvariate(mu: float = 0.0, sigma: float = 1.0) -> float: return _shared.normalvariate(mu, sigma)
 def lognormvariate(mu: float = 0.0, sigma: float = 1.0) -> float: return _shared.lognormvariate(mu, sigma)
 def triangular(low: float = 0.0, high: float = 1.0, mode: float? = none) -> float:
     return _shared.triangular(low, high, mode)
