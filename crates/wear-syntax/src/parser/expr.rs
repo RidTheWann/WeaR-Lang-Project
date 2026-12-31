@@ -29,10 +29,19 @@ enum Infix {
     MatMul,
 }
 
+/// `class.literal(value)`: `b"..."` and `2j` are written with a type of the library.
+fn library_literal(class: &str, value: Expr) -> ExprKind {
+    let span = value.span;
+    let owner = Expr { kind: ExprKind::Name(class.into()), span };
+    let name = Ident { name: "literal".into(), span };
+    let callee = Expr { kind: ExprKind::Attr { obj: Box::new(owner), name, optional: false }, span };
+    ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value }] }
+}
+
 /// True if an operand can start with this token.
 pub(super) fn starts_operand(t: &Token) -> bool {
     match &t.kind {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Bad => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Imag(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Bad => true,
         Tok::Word { kw, soft, .. } => {
             *soft || matches!(kw, None | Some(Kw::True | Kw::False | Kw::None | Kw::Not | Kw::Lambda))
         }
@@ -47,7 +56,7 @@ pub(super) fn starts_operand(t: &Token) -> bool {
 /// An operand starts here and nothing in front of it could take it as its right side or arguments.
 fn starts_value(t: &Token) -> bool {
     match &t.kind {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Imag(_) | Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) => true,
         Tok::Word { kw, .. } => matches!(kw, None | Some(Kw::True | Kw::False | Kw::None | Kw::Lambda)),
         _ => false,
     }
@@ -869,7 +878,7 @@ impl Parser<'_> {
 
     /// `{` after `=>` starts a block, unless what follows can only be a dict.
     fn brace_is_dict(&self) -> bool {
-        matches!(self.ahead(1).kind, Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Int(_) | Tok::Float(_)) && self.ahead(2).is(Op::Colon)
+        matches!(self.ahead(1).kind, Tok::Str(_) | Tok::FStr(_) | Tok::Bytes(_) | Tok::Int(_) | Tok::Float(_) | Tok::Imag(_)) && self.ahead(2).is(Op::Colon)
     }
 
     fn lambda_value(&mut self) -> P<Expr> {
@@ -914,6 +923,11 @@ impl Parser<'_> {
             Tok::Float(v) => {
                 self.bump();
                 ExprKind::Float(v)
+            }
+            Tok::Imag(v) => {
+                self.bump();
+                let value = Expr { kind: ExprKind::Float(v), span: self.span_from(start) };
+                library_literal("__Imag", value)
             }
             Tok::Bad => {
                 self.bump();
@@ -1080,12 +1094,7 @@ impl Parser<'_> {
         if !self.broke() && matches!(self.tok().kind, Tok::Str(_) | Tok::FStr(_)) {
             self.error(self.span(), "bytes and text cannot be joined", "bytes dan teks tidak bisa digabung");
         }
-        let span = self.span_from(start);
-        let owner = Expr { kind: ExprKind::Name("__Octets".into()), span };
-        let name = Ident { name: "literal".into(), span };
-        let callee = Expr { kind: ExprKind::Attr { obj: Box::new(owner), name, optional: false }, span };
-        let value = Expr { kind: ExprKind::Str(text.into()), span };
-        ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value }] }
+        library_literal("__Octets", Expr { kind: ExprKind::Str(text.into()), span: self.span_from(start) })
     }
 
     /// `{expr:spec}` of an f-string.

@@ -1,0 +1,7 @@
+import math
+z = 1 + 2j
+print(z < 1)  # error: values of type `complex` have no order
+print(z // 2)  # error: `div` does not work between `complex` and `int`
+print(math.sqrt(z))  # error: argument `x` of `sqrt` must be `float`, not `complex`
+print(int(z))  # error: `int()` cannot convert `complex`
+w: complex = "1"  # error: `w` is `complex`; cannot assign a value of type `str`

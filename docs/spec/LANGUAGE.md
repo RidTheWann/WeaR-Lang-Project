@@ -15,7 +15,7 @@ This document is normative. When an implementation and this text disagree, one o
   by prose (`x = 1 // two words`), it starts a comment everywhere, as in WeaR 1; the compiler warns there about comments that look like the rest of
   a calculation.
 * Identifiers: a letter (any script) or `_`, then letters, digits, `_`.
-* Numbers: `42`, `1_000_000`, `0xFF`, `0b1010`, `0o17`, `3.14`, `1e9`, `2.5e-3`, `.5`. `1.` is not a number.
+* Numbers: `42`, `1_000_000`, `0xFF`, `0b1010`, `0o17`, `3.14`, `1e9`, `2.5e-3`, `.5`; `2j` is a `complex`. `1.` is not a number.
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
   Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}`, one to three octal digits (`\033`) and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
@@ -86,6 +86,7 @@ ordinary functions, not keywords.
 | `int` | 64-bit signed integer |
 | `i8 i16 i32 u8 u16 u32 u64` | sized integers; `i64` = `int`, `byte` = `u8` |
 | `float` | 64-bit IEEE float (`f64`); `f32` |
+| `complex` | two floats, `1 + 2j`; an int or a float fits where one is expected (8.11) |
 | `bool` | `true` / `false` |
 | `str` | immutable Unicode text; length and indices count code points |
 | `bytes`, `bytearray` | bytes: immutable value, and a class that can be changed; elements are ints, slices are bytes again |
@@ -569,7 +570,7 @@ implementation for is a compile error at the call.
 
 | module | contents |
 |---|---|
-| `math` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
+| `math` `cmath` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
 | `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...`; a group without a part in the match is `""` in `m[1]` and `re.split`, none in `m.groups()` |
 | `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
@@ -757,7 +758,10 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 ### 8.11 Numbers
 
 * `math`: all functions of Python, and `clamp lerp is_prime ...`. Outside the domain of a function the result is nan or an infinity, as for `/` on floats: `math.sqrt(-1.0)` is nan, `math.log(0.0)` is
-  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError` or `OverflowError`. The last digit of `cbrt log1p expm1 asinh acosh atanh` may differ from Python's.
+  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError` or `OverflowError`. The last digits of `cbrt` may differ from Python's.
+* Complex numbers: `3 + 4j`, `complex(3, 4)`, `complex("3+4j")`, with `+ - * / **`, `==`, `abs`, `real`, `imag`, `conjugate()` and the format specs of Python (3.13). They have no order. A variable that
+  starts as `z = 0` is complex if it gets a complex number later, and prints as `0j` then; so is every element of `[1, 2j]`. `cmath` has all functions of Python and raises its errors:
+  `cmath.sqrt(-1)` is `1j`, `cmath.log(0)` a `ValueError`.
 * `random`: all functions of Python except `randbytes`. A seed gives the same numbers on every target, but not those of CPython. `Random(seed)` is a generator of its own.
 * `statistics`: all functions of Python. Averages, medians and variances of ints are always floats (`mean([1, 3])` is 2.0), because a function has one result type.
 * `fractions`: `Fraction(3, 4)`, `Fraction("0.75")`, `Fraction(0.75)`. Numerator and denominator are ints of 64 bits (on JavaScript up to 2**53 - 1): a result that does not fit raises `OverflowError`. That

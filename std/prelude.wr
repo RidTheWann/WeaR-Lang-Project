@@ -1138,6 +1138,268 @@ struct __Tuple[T]:
     def index(self, x: T) -> int: return self._items.index(x)
     def count(self, x: T) -> int: return self._items.count(x)
 
+# A complex number, `2j` in a program is `__Imag.literal(2.0)`. As in Python 3.13 a real number in a calculation
+# counts as one with the imaginary part 0.0.
+struct complex:
+    real: float = 0.0
+    imag: float = 0.0
+
+    def __init__(self): pass
+    # complex(1, 2), complex(z), complex("1+2j"); both parts may be complex numbers themselves.
+    def __init__(self, real=0.0, imag=none):
+        if real is str:
+            if imag is not none:
+                raise TypeError("complex() can't take second arg if first is a string")
+            z = __complex_of(real)
+            self.real = z.real
+            self.imag = z.imag
+        else:
+            a = __as_complex(real)
+            if imag is none:
+                self.real = a.real
+                self.imag = a.imag
+            else:
+                b = __as_complex(imag)
+                self.real = a.real - b.imag if imag is complex else a.real
+                self.imag = a.imag + b.real if real is complex else b.real
+
+    @static
+    def __from__(x: float) -> complex: return __complex(x, 0.0)
+
+    def conjugate(self) -> complex: return __complex(self.real, -self.imag)
+
+    def __add__(self, o: complex) -> complex: return __complex(self.real + o.real, self.imag + o.imag)
+    def __radd__(self, o: complex) -> complex: return o + self
+    def __sub__(self, o: complex) -> complex: return __complex(self.real - o.real, self.imag - o.imag)
+    def __rsub__(self, o: complex) -> complex: return o - self
+    def __mul__(self, o: complex) -> complex:
+        return __complex(self.real * o.real - self.imag * o.imag, self.real * o.imag + self.imag * o.real)
+    def __rmul__(self, o: complex) -> complex: return o * self
+    def __truediv__(self, o: complex) -> complex:
+        a = __abs(o.real)
+        b = __abs(o.imag)
+        if a >= b:
+            if a == 0.0:
+                raise ZeroDivisionError("complex division by zero")
+            r = o.imag / o.real
+            d = o.real + o.imag * r
+            return __complex((self.real + self.imag * r) / d, (self.imag - self.real * r) / d)
+        if b >= a:
+            r = o.real / o.imag
+            d = o.real * r + o.imag
+            return __complex((self.real * r + self.imag) / d, (self.imag * r - self.real) / d)
+        nan = __infinity - __infinity
+        return __complex(nan, nan)
+    def __rtruediv__(self, o: complex) -> complex: return o / self
+    def __pow__(self, o: complex) -> complex: return __complex_pow(self, o)
+    def __rpow__(self, o: complex) -> complex: return __complex_pow(o, self)
+    def __neg__(self) -> complex: return __complex(-self.real, -self.imag)
+    def __pos__(self) -> complex: return self
+    def __abs__(self) -> float:
+        r = __hypot(self.real, self.imag)
+        if r - r != 0.0 and self.real - self.real == 0.0 and self.imag - self.imag == 0.0:
+            raise OverflowError("absolute value too large")
+        return r
+    def __bool__(self) -> bool: return self.real != 0.0 or self.imag != 0.0
+    def __hash__(self) -> int: return (hash(self.real) + 1000003 * (hash(self.imag) & 0xffffffff)) & 0xffffffffffff
+
+    def __repr__(self) -> str:
+        im = __float_to_str(self.imag).removesuffix(".0") + "j"
+        if __bits_zero(self.real):
+            return im
+        return "(" + __float_to_str(self.real).removesuffix(".0") + ("" if im[0] == "-" else "+") + im + ")"
+    def __format__(self, spec: str) -> str: return __format_complex(self, spec)
+
+struct __Imag:
+    @static
+    def literal(x: float) -> complex: return __complex(0.0, x)
+
+def __complex(real: float, imag: float) -> complex:
+    var z = complex()
+    z.real = real
+    z.imag = imag
+    return z
+
+def __as_complex(x) -> complex:
+    if x is complex:
+        return x
+    elif __has_method(x, "__complex__"):
+        return x.__complex__()
+    elif __has_method(x, "__float__") or x is bool:
+        return __complex(float(x), 0.0)
+    else:
+        return x
+
+# A division by zero raises an error if the program catches it.
+const __infinity = 1e300 * 1e300
+
+# 0.0, but not -0.0
+def __bits_zero(x: float) -> bool: return x == 0.0 and not __atan2(x, -1.0) < 0.0
+
+# The square root of x * x + y * y without an overflow on the way, rounded correctly but for rare cases.
+def __hypot(x: float, y: float) -> float:
+    a = __abs(x)
+    b = __abs(y)
+    big = a if a > b else b
+    small = b if a > b else a
+    if big < 1e150 and big > 1e-140:
+        p, p1 = __exact_square(big)
+        q, q1 = __exact_square(small)
+        square = p + q
+        r = __sqrt(square)
+        # One step of Newton with the exact square.
+        t, t1 = __exact_square(r)
+        return r + ((square - t) - t1 + ((p - square) + q) + (p1 + q1)) / (2.0 * r)
+    inf = __infinity
+    if big == 0.0 or big - big != 0.0 or small != small:
+        return inf if a == inf or b == inf else a + b
+    # 2.0 ** 600
+    k = 4.149515568880993e+180
+    return __hypot(big / k, small / k) * k if big > 1.0 else __hypot(big * k, small * k) / k
+
+# a * a == p + rest
+def __exact_square(a: float) -> (float, float):
+    p = a * a
+    x = 134217729.0 * a
+    a1 = x - (x - a)
+    a2 = a - a1
+    return (p, ((a1 * a1 - p) + 2.0 * a1 * a2) + a2 * a2)
+
+def __complex_pow(a: complex, b: complex) -> complex:
+    # Whole exponents by multiplication, which is exact more often.
+    if b.imag == 0.0 and b.real == __floor(b.real) and __abs(b.real) <= 100.0:
+        n = int(b.real)
+        var r = __complex(1.0, 0.0)
+        var p = a
+        var k = n.abs()
+        while k > 0:
+            if k % 2 == 1:
+                r = r * p
+            k = k div 2
+            if k > 0:
+                p = p * p
+        if n <= 0:
+            if a.real == 0.0 and a.imag == 0.0 and n < 0:
+                raise ZeroDivisionError("0.0 to a negative or complex power")
+            r = __complex(1.0, 0.0) / r
+        return __in_range(r)
+    if a.real == 0.0 and a.imag == 0.0:
+        if b.imag != 0.0 or b.real < 0.0:
+            raise ZeroDivisionError("0.0 to a negative or complex power")
+        return __complex(0.0, 0.0)
+    size = __hypot(a.real, a.imag)
+    angle = __atan2(a.imag, a.real)
+    var length = __pow(size, b.real)
+    var phase = angle * b.real
+    if b.imag != 0.0:
+        length *= __exp(-angle * b.imag)
+        phase += b.imag * __log(size)
+    return __in_range(__complex(length * __cos(phase), length * __sin(phase)))
+
+def __in_range(z: complex) -> complex:
+    if __abs(z.real) == __infinity or __abs(z.imag) == __infinity:
+        raise OverflowError("complex exponentiation")
+    return z
+
+# Where the number that starts at `i` ends, or `i`.
+def __float_end(s: str, i: int) -> int:
+    n = __str_len(s)
+    var k = i
+    if k < n and (s[k] == "+" or s[k] == "-"):
+        k += 1
+    word = __str_lower(__str_slice(s, k, k + 8))
+    if word == "infinity":
+        return k + 8
+    if word.startswith("inf") or word.startswith("nan"):
+        return k + 3
+    first = k
+    var digits = 0
+    while k < n and (__digit(s[k]) >= 0 or s[k] == "." and "." not in __str_slice(s, first, k) or s[k] == "_"):
+        digits += 1 if s[k] != "." else 0
+        k += 1
+    if digits == 0:
+        return i
+    if k < n and (s[k] == "e" or s[k] == "E"):
+        var e = k + 1
+        if e < n and (s[e] == "+" or s[e] == "-"):
+            e += 1
+        if e < n and __digit(s[e]) >= 0:
+            while e < n and (__digit(s[e]) >= 0 or s[e] == "_"):
+                e += 1
+            return e
+    return k
+
+def __complex_of(text: str) -> complex:
+    var s = text.strip()
+    if __str_starts_with(s, "(") and s.endswith(")"):
+        s = __str_slice(s, 1, __str_len(s) - 1).strip()
+    n = __str_len(s)
+    # <float>, <float>j, <float><signed float>j; in front of the j the digits may be missing.
+    var z = __complex(0.0, 0.0)
+    middle = __float_end(s, 0)
+    has_j = n > 0 and __str_lower(s[n - 1]) == "j"
+    try:
+        if not has_j:
+            z.real = float(s)
+        elif middle == n - 1 and middle > 0:
+            z.imag = float(__str_slice(s, 0, middle))
+        else:
+            if middle > 0:
+                z.real = float(__str_slice(s, 0, middle))
+            rest = __str_slice(s, middle, n - 1)
+            if rest == "+" or rest == "" and middle == 0:
+                z.imag = 1.0
+            elif rest == "-":
+                z.imag = -1.0
+            elif middle > 0 and (rest[0] == "+" or rest[0] == "-"):
+                z.imag = float(rest)
+            else:
+                raise ValueError("")
+    except ValueError:
+        raise ValueError("complex() arg is a malformed string")
+    return z
+
+def __format_complex(z: complex, spec: str) -> str:
+    s = __parse_spec(spec)
+    if s.fill == "0":
+        raise ValueError("Zero padding is not allowed in complex format specifier")
+    if s.align == "=":
+        raise ValueError("'=' alignment flag is not allowed in complex format specifier")
+    if s.kind != "" and s.kind not in "eEfFgG":
+        raise __bad_kind(s.kind, "complex")
+    var part = s
+    part.width = 0
+    part.kind = "g" if s.kind == "" else s.kind
+    var text = ""
+    bare = s.kind == "" and __bits_zero(z.real)
+    if not bare:
+        text = __complex_part(z.real, part, s)
+        part.sign = "+"
+    text += __complex_part(z.imag, part, s) + "j"
+    if s.kind == "" and not bare:
+        text = "(" + text + ")"
+    s.kind = ""
+    s.precision = -1
+    s.group = ""
+    s.sign = "-"
+    s.alt = false
+    s.zero = false
+    if s.align == "":
+        s.align = ">"
+    return __format_text(text, s)
+
+# Without a type letter and a precision it is the shortest text, as for a float, but without `.0`.
+def __complex_part(x: float, part: __Spec, s: __Spec) -> str:
+    if s.kind != "" or s.precision >= 0:
+        return __format_float_spec(x, part, false)
+    var p = part
+    p.kind = ""
+    text = __format_float_spec(x, p, false)
+    at = __str_find(text, ".0", 0)
+    if at >= 0 and at == __str_len(text) - 2:
+        return __str_slice(text, 0, at + (1 if s.alt else 0))
+    return text
+
 def tuple(xs):
     if xs is tuple:
         return xs
@@ -2438,6 +2700,16 @@ def __bit_count(n: u64) -> int:
     return count
 
 extend int:
+    # Every number has the parts of a complex one.
+    @property
+    def real(self) -> int: return self
+    @property
+    def imag(self) -> int: return 0
+    @property
+    def numerator(self) -> int: return self
+    @property
+    def denominator(self) -> int: return 1
+    def conjugate(self) -> int: return self
     def abs(self) -> int: return -self if self < 0 else self
     def to_str(self) -> str: return __int_to_str(self)
     def clamp(self, lo: int, hi: int) -> int: return lo if self < lo else (hi if self > hi else self)
@@ -2590,6 +2862,11 @@ extend bool:
         return __format_int(1 if self else 0, spec)
 
 extend float:
+    @property
+    def real(self) -> float: return self
+    @property
+    def imag(self) -> float: return 0.0
+    def conjugate(self) -> float: return self
     def abs(self) -> float: return __abs(self)
     def to_str(self) -> str: return __float_to_str(self)
     def clamp(self, lo: float, hi: float) -> float: return lo if self < lo else (hi if self > hi else self)

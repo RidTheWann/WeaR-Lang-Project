@@ -190,6 +190,8 @@ pub enum Tok {
     Word { text: Rc<str>, kw: Option<Kw>, soft: bool },
     Int(u64),
     Float(f64),
+    /// `2j`
+    Imag(f64),
     Str(Rc<str>),
     FStr(Rc<Vec<FTok>>),
     /// `b"..."`, every byte as the character with that number.

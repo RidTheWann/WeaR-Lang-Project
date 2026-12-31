@@ -82,7 +82,7 @@ extend list[T]:
   `close` (`stmts.rs`, `calls.rs::with_method`). `__error_kind`, `__maybe_error` and `__no_trace` make the arguments of `__exit__`; `@contextmanager` uses `__Thrown` and `__Context`.
 * `enums.rs` turns `class Color(Enum)` into an `enum` with the static methods `__of__` (`Color(1)`) and `__named__` (`Color["RED"]`); `__plain__` marks enums that stand for their value.
   `class Perm(Flag)` becomes a frozen struct over `__Flag`. A type with the methods `__is_none__` and `__is_kind__(name)` (`Json`) answers `x is None`, `isinstance(x, dict)` and `case str(s)` when the program runs.
-* `b"..."` is the call `__Octets.literal("...")`, one character per byte. `bytes` keeps its data in the field `__data: list[u8]`, which the library may read but not change;
+* `2j` is the call `__Imag.literal(2.0)`, and `b"..."` the call `__Octets.literal("...")`, one character per byte. `bytes` keeps its data in the field `__data: list[u8]`, which the library may read but not change;
   `bytes(__Octets(xs))` takes over a list without a copy.
 * The tables of letters in `prelude.wr` and the names in `html.wr` are written by `tools/text_tables.py`. They are packed texts, unpacked at the first use, so that
   a program without them pays nothing.

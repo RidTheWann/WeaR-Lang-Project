@@ -22,6 +22,7 @@ const STD: &[(&str, &str)] = &[
     ("binascii", include_str!("../../../std/binascii.wr")),
     ("bisect", include_str!("../../../std/bisect.wr")),
     ("calendar", include_str!("../../../std/calendar.wr")),
+    ("cmath", include_str!("../../../std/cmath.wr")),
     ("collections", include_str!("../../../std/collections.wr")),
     ("collections/abc", include_str!("../../../std/collections/abc.wr")),
     ("configparser", include_str!("../../../std/configparser.wr")),

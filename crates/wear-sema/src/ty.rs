@@ -97,7 +97,7 @@ pub struct Types {
     trail: Vec<Undo>,
     /// Literal types that were fixed as int too early.
     pub restarts: Vec<Origin>,
-    /// Literals that must be a `Json`.
+    /// Literals that must be a `Json`, and parameters that must be a complex number.
     pub dynamic: Vec<Origin>,
     pub decl_names: Vec<Rc<str>>,
     /// Some use was put off, so everything is checked again: `ERROR` stands for a type that is not

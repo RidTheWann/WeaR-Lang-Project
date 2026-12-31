@@ -512,6 +512,14 @@ impl<'a> Checker<'a> {
                     format!("`{f}(x)` membuat salinan yang elemennya bertipe seperti yang diperlukan"),
                 )
             }
+            (TyK::Nom(n, _), TyK::Int(_) | TyK::Float(_)) if self.is_complex(*n) && matches!(why, Why::Assign(_)) => {
+                d.help = None;
+                d.help("give the variable a complex number from the start: `z = 0j`", "beri variabelnya bilangan kompleks sejak awal: `z = 0j`")
+            }
+            (TyK::Nom(n, _), TyK::Int(_) | TyK::Float(_)) if self.is_complex(*n) => d.help(
+                "take a part of the complex number, `z.real` or `abs(z)`; `cmath` has the functions for them",
+                "ambil satu bagian dari bilangan kompleksnya, `z.real` atau `abs(z)`; fungsinya ada di `cmath`",
+            ),
             (TyK::Str, TyK::Int(_)) => d.help("convert it with `int(x)`", "ubah dengan `int(x)`"),
             (TyK::Str, TyK::Float(_)) => d.help("convert it with `float(x)`", "ubah dengan `float(x)`"),
             (TyK::Nom(n, _), TyK::Str) if self.is_bytes(*n) => d.help("turn bytes into text with `x.decode()`", "ubah byte menjadi teks dengan `x.decode()`"),
@@ -554,6 +562,15 @@ impl<'a> Checker<'a> {
 
     fn is_bytes(&self, d: DeclId) -> bool {
         ["bytes", "bytearray"].iter().any(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty) == Some(d))
+    }
+
+    pub(super) fn is_complex(&self, d: DeclId) -> bool {
+        self.d.scopes[0].get("complex").and_then(|e| e.ty) == Some(d)
+    }
+
+    pub(super) fn complex_type(&mut self) -> Option<Ty> {
+        let d = self.d.scopes[0].get("complex")?.ty?;
+        Some(self.t.mk(TyK::Nom(d, Rc::from([]))))
     }
 
     /// The class whose method is checked, if `t` is (part of) the inferred type of one of its fields,
@@ -645,13 +662,16 @@ impl<'a> Checker<'a> {
     }
 
     /// `size /= 1024` where the call gave an int for the parameter `size`: it is a float from the start, like a
-    /// variable that begins with an int literal.
+    /// variable that begins with an int literal. The same with a complex number.
     fn grows_to_float(&mut self, from: Ty, to: Ty, why: &Why) -> bool {
-        if !matches!(self.t.get(from), TyK::Float(FloatKind::F64)) || self.t.shallow(to) != INT {
+        let complex = matches!(self.t.get(from), TyK::Nom(d, _) if self.is_complex(d));
+        let to = self.t.shallow(to);
+        if !(complex && to == FLOAT || (complex || self.t.shallow(from) == FLOAT) && to == INT) {
             return false;
         }
         let Some(at) = self.is_param(why).map(|p| p.1).filter(|at| self.is_untyped_param(*at)) else { return false };
-        self.t.restarts.push(Origin { span: at, owner: Owner::Inst(self.cxr().inst.0) });
+        let place = Origin { span: at, owner: Owner::Inst(self.cxr().inst.0) };
+        if complex { self.t.dynamic.push(place) } else { self.t.restarts.push(place) }
         true
     }
 
@@ -1257,6 +1277,8 @@ impl<'a> Checker<'a> {
                         format!("nilai bertipe `{s}` tidak punya urutan"),
                     );
                     match self.t.get(ty) {
+                        TyK::Nom(n, _) if self.is_complex(n) => d.help("compare `abs(z)` or `z.real`", "bandingkan `abs(z)` atau `z.real`"),
+                        TyK::Nom(n, _) if self.is_std_mod(self.d.ty(n).module) => d,
                         TyK::Nom(..) => d.help("define `__lt__(self, other) -> bool`", "definisikan `__lt__(self, other) -> bool`"),
                         TyK::Set(_) => d.help("use `a.issubset(b)`", "pakai `a.issubset(b)`"),
                         TyK::Optional(_) => d.help(
