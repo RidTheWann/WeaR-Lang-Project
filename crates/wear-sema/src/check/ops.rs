@@ -685,7 +685,7 @@ impl<'a> Checker<'a> {
     /// Compares two values.
     pub fn cmp_typed(&mut self, op: CmpOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
         if self.is_mistake(&a) || self.is_mistake(&b) {
-            let x = if self.is_mistake(&a) { a } else { b };
+            let x = if self.is_mistake(&a) { a } else { block(vec![TStmt { span: a.span, kind: TS::Expr(a) }], b) };
             return self.mistake_as(x, BOOL);
         }
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
