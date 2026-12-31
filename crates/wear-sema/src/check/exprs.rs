@@ -1,7 +1,6 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
 use super::calls::{is_pure, Av, CallArg};
-use super::ops::is_view;
 use super::spread::has_star;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind, UnOp};
@@ -301,7 +300,7 @@ impl<'a> Checker<'a> {
                 if let (ast::BinOp::Mod, ExprKind::Str(s)) = (op, &a.kind) {
                     return self.percent(s, b, a.span, span);
                 }
-                if matches!(op, BitAnd | BitOr | BitXor | ast::BinOp::Sub) && (is_view(a) || is_view(b)) {
+                if matches!(op, BitAnd | BitOr | BitXor | ast::BinOp::Sub) && (self.is_view(a) || self.is_view(b)) {
                     let (x, y) = (self.value(a, None), self.value(b, None));
                     let (x, y) = self.views(a, x, b, y, None);
                     return self.binary(*op, x, y, span);
@@ -319,6 +318,11 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Compare(a, rest) => self.compare(e, a, rest),
             ExprKind::And(a, b) | ExprKind::Or(a, b) => {
+                // `return i == n or can(i + 1)` in `can`
+                let is_bool = |e: &Expr| matches!(e.kind, ExprKind::Compare(..) | ExprKind::Not(_) | ExprKind::Bool(_));
+                if result.is_some() && (is_bool(a) || is_bool(b)) {
+                    self.result_type(BOOL);
+                }
                 self.and_or(e, a, b, matches!(e.kind, ExprKind::And(..)), want)
             }
             ExprKind::Not(_) => {
@@ -1006,7 +1010,7 @@ impl<'a> Checker<'a> {
         let span = e.span;
         if !optional {
             if matches!(&*name.name, "__name__" | "__qualname__") {
-                if let Some(x) = self.type_name(obj, span) {
+                if let Some(x) = self.type_name(obj, &*name.name == "__qualname__", span) {
                     return x;
                 }
             }
@@ -1368,18 +1372,30 @@ impl<'a> Checker<'a> {
                 );
                 return TExpr::error(span);
             }
-            _ => {}
+            // `n.real`; also a property of `extend str:`.
+            _ => {
+                if let Some((f, owner)) = self.getter(ty, &name.name) {
+                    return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+                }
+            }
         }
-        if matches!(self.t.get(ty), TyK::Func(..)) && matches!(&*name.name, "__name__" | "__qualname__" | "__doc__") {
-            self.diag(
-                Diag::error(
-                    name.span,
-                    format!("a function value has no `{}`: it may be a lambda", name.name),
-                    format!("nilai fungsi tidak punya `{}`: bisa jadi berupa lambda", name.name),
-                )
-                .help("pass the name as another argument of type `str`", "berikan namanya sebagai argumen lain bertipe `str`"),
-            );
-            return TExpr::error(span);
+        if let TyK::Func(..) = self.t.get(ty) {
+            match &*name.name {
+                "__name__" => return self.prelude_call("__fn_short_name", vec![o], span),
+                "__qualname__" => return self.prelude_call("__fn_long_name", vec![o], span),
+                "__doc__" => {
+                    self.diag(
+                        Diag::error(
+                            name.span,
+                            "a function value has no `__doc__`: it may be a lambda",
+                            "nilai fungsi tidak punya `__doc__`: bisa jadi berupa lambda",
+                        )
+                        .help("pass the text as another argument of type `str`", "berikan teksnya sebagai argumen lain bertipe `str`"),
+                    );
+                    return TExpr::error(span);
+                }
+                _ => {}
+            }
         }
         // A method used as a value: `f = obj.method`.
         if self.find_method(ty, &name.name, None).is_some() {
@@ -1404,13 +1420,11 @@ impl<'a> Checker<'a> {
         }
         let mut names: Vec<Name> = self.fields(ty).into_iter().map(|f| f.0).collect();
         names.extend(self.method_names(ty));
-        if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
+        if let ("Struct", "unpack" | "unpack_from" | "iter_unpack" | "pack_into") = (&*shown, &*name.name) {
+            let (en, id) = crate::formats::STRUCT_HELP;
+            d = d.help(en, id);
+        } else if let Some(b) = scan::best_match(&name.name, names.iter().map(|n| &**n)) {
             d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
-        } else if matches!((self.t.get(ty), &*name.name), (TyK::Func(..), "cache_clear" | "cache_info")) {
-            d = d.help(
-                "`@cache` keeps its results until the program ends; to clear them, keep them in a dict of your own",
-                "`@cache` menyimpan hasilnya sampai program berakhir; agar bisa dihapus, simpan di dict Anda sendiri",
-            );
         } else if let TyK::Nom(c, _) = self.t.get(ty) {
             if let Some(k) = self.d.subclass_with(c, |t| t.methods.contains_key(&name.name) || t.fields.iter().any(|f| f.name == name.name)) {
                 let k = self.d.ty(k).name.clone();
@@ -1433,7 +1447,12 @@ impl<'a> Checker<'a> {
                 };
             }
         }
-        if let TyK::Func(..) = self.t.get(ty) {
+        if matches!((self.t.get(ty), &*name.name), (TyK::Func(..), "cache_clear" | "cache_info" | "cache_parameters" | "__wrapped__")) {
+            d = d.help(
+                format!("only the name of a function with `@cache` or `@lru_cache` has it: `fib.{}(...)`, not another variable with the function", name.name),
+                format!("hanya nama fungsi dengan `@cache` atau `@lru_cache` yang memilikinya: `fib.{}(...)`, bukan variabel lain berisi fungsi itu", name.name),
+            );
+        } else if let TyK::Func(..) = self.t.get(ty) {
             d = d.help(
                 "a function value has no attributes: use a class with the attribute and a method `__call__`, or keep the value in a variable",
                 "nilai fungsi tidak punya atribut: pakai kelas dengan atribut itu dan metode `__call__`, atau simpan nilainya di variabel",
@@ -1689,7 +1708,10 @@ impl<'a> Checker<'a> {
                                 self.prelude_call("__format", vec![x, spec], expr.span)
                             }
                         }),
-                        None => out.push(self.to_str(x)),
+                        None => {
+                            let x = self.view_text(expr, x);
+                            out.push(self.to_str(x));
+                        }
                     }
                 }
                 FPart::Computed { expr, spec } => {

@@ -1,0 +1,71 @@
+# Conversions between RGB and YIQ, HLS, HSV. All parts are numbers from 0.0 to 1.0, except I and Q.
+
+type Color = (float, float, float)
+
+def _part(x: float) -> float: return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
+
+def rgb_to_yiq(r: float, g: float, b: float) -> Color:
+    y = 0.30 * r + 0.59 * g + 0.11 * b
+    return (y, 0.74 * (r - y) - 0.27 * (b - y), 0.48 * (r - y) + 0.41 * (b - y))
+
+def yiq_to_rgb(y: float, i: float, q: float) -> Color:
+    r = y + 0.9468822170900693 * i + 0.6235565819861433 * q
+    g = y - 0.27478764629897834 * i - 0.6356910791873801 * q
+    b = y - 1.1085450346420322 * i + 1.7090069284064666 * q
+    return (_part(r), _part(g), _part(b))
+
+# Place on the colour wheel; `low` and `high` are the smallest and the largest of the three and differ.
+def _hue(r: float, g: float, b: float, low: float, high: float) -> float:
+    size = high - low
+    to_r = (high - r) / size
+    to_g = (high - g) / size
+    to_b = (high - b) / size
+    h = to_b - to_g if r == high else (2.0 + to_r - to_b if g == high else 4.0 + to_g - to_r)
+    return h / 6.0 % 1.0
+
+def rgb_to_hls(r: float, g: float, b: float) -> Color:
+    high = max(r, g, b)
+    low = min(r, g, b)
+    light = (low + high) / 2.0
+    if low == high:
+        return (0.0, light, 0.0)
+    s = (high - low) / (high + low if light <= 0.5 else 2.0 - high - low)
+    return (_hue(r, g, b, low, high), light, s)
+
+def hls_to_rgb(h: float, l: float, s: float) -> Color:
+    if s == 0.0:
+        return (l, l, l)
+    high = l * (1.0 + s) if l <= 0.5 else l + s - l * s
+    low = 2.0 * l - high
+    third = 1.0 / 3.0
+    return (_wave(low, high, h + third), _wave(low, high, h), _wave(low, high, h - third))
+
+def _wave(low: float, high: float, hue: float) -> float:
+    h = hue % 1.0
+    if h < 1.0 / 6.0:
+        return low + (high - low) * h * 6.0
+    if h < 0.5:
+        return high
+    return low + (high - low) * (2.0 / 3.0 - h) * 6.0 if h < 2.0 / 3.0 else low
+
+def rgb_to_hsv(r: float, g: float, b: float) -> Color:
+    high = max(r, g, b)
+    low = min(r, g, b)
+    if low == high:
+        return (0.0, 0.0, high)
+    return (_hue(r, g, b, low, high), (high - low) / high, high)
+
+def hsv_to_rgb(h: float, s: float, v: float) -> Color:
+    if s == 0.0:
+        return (v, v, v)
+    sector = int(h * 6.0)
+    f = h * 6.0 - float(sector)
+    p = v * (1.0 - s)
+    q = v * (1.0 - s * f)
+    t = v * (1.0 - s * (1.0 - f))
+    n = sector % 6
+    if n == 0: return (v, t, p)
+    if n == 1: return (q, v, p)
+    if n == 2: return (p, v, t)
+    if n == 3: return (p, q, v)
+    return (t, p, v) if n == 4 else (v, p, q)

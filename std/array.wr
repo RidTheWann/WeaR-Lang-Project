@@ -1,0 +1,178 @@
+# Lists of numbers with a fixed size in bytes. The compiler reads the type code, which says what T is, so it has to
+# stand in the program: `array("i", [1, 2])`.
+import _pack
+
+class array[T]:
+    typecode: str
+    itemsize: int
+    __items: list[T] = []
+
+    def __init__(self, typecode: str, items: list[T]):
+        self.typecode = typecode
+        self.itemsize = _size_of(typecode)
+        self.extend(items)
+
+    def __make(self, items: list[T]) -> array[T]:
+        out = array(self.typecode, [])
+        out.__items = items
+        return out
+
+    def append(self, x: T): self.__items.append(_checked(self.typecode, x))
+    def insert(self, i: int, x: T): self.__items.insert(i, _checked(self.typecode, x))
+    def extend(self, items):
+        if __has_method(items, "__make"):
+            if items.typecode != self.typecode:
+                raise TypeError("can only extend with array of same kind")
+            for x in items.tolist():
+                self.__items.append(x)
+        else:
+            for x in items:
+                self.append(x)
+    def fromlist(self, items: list[T]): self.extend(items)
+    def pop(self, i: int = -1) -> T:
+        if len(self.__items) == 0:
+            raise IndexError("pop from empty array")
+        if i < -len(self.__items) or i >= len(self.__items):
+            raise IndexError("pop index out of range")
+        return self.__items.pop(i)
+    def remove(self, x: T):
+        if x not in self.__items:
+            raise ValueError("array.remove(x): x not in array")
+        self.__items.remove(x)
+    def index(self, x: T, start: int = 0, stop: int? = none) -> int:
+        n = len(self.__items)
+        for i in range(max(start + n if start < 0 else start, 0), min(n if stop is none else (stop + n if stop < 0 else stop), n)):
+            if self.__items[i] == x:
+                return i
+        raise ValueError("array.index(x): x not in array")
+    def count(self, x: T) -> int: return self.__items.count(x)
+    def reverse(self): self.__items.reverse()
+    def tolist(self) -> list[T]: return self.__items.copy()
+
+    def tobytes(self) -> bytes:
+        size = self.itemsize
+        out = [u8(0)] * (size * len(self.__items))
+        for i, x in enumerate(self.__items):
+            if x is str:
+                _pack.put_int(out, i * size, ord(x), size, false)
+            elif x is float:
+                ok = _pack.put_float(out, i * size, x, size, false)
+            else:
+                _pack.put_int(out, i * size, int(x), size, false)
+        return bytes(__Octets(out))
+    def frombytes(self, data: bytes):
+        size = self.itemsize
+        if len(data) % size != 0:
+            raise ValueError("bytes length not a multiple of item size")
+        for at in range(0, len(data), size):
+            self.__items.append(self.__one(data.__data, at))
+    def __one(self, data: list[u8], at: int) -> T:
+        items = self.__items
+        if items is list[str]:
+            return chr(_pack.get_int(data, at, self.itemsize, false, false))
+        elif items is list[float]:
+            return _pack.get_float(data, at, self.itemsize, false)
+        else:
+            return _pack.get_int(data, at, self.itemsize, false, self.typecode in "bhilq")
+    # The bytes of every element in the opposite order
+    def byteswap(self):
+        data = self.tobytes()
+        size = self.itemsize
+        turned = [data.__data[i div size * size + size - 1 - i % size] for i in range(len(data))]
+        self.__items = []
+        self.frombytes(bytes(__Octets(turned)))
+    def tounicode(self) -> str: return "".join([str(x) for x in self.__items])
+
+    def __len__(self) -> int: return len(self.__items)
+    def __getitem__(self, i: int) -> T:
+        if i < -len(self.__items) or i >= len(self.__items):
+            raise IndexError("array index out of range")
+        return self.__items[i]
+    def __setitem__(self, i: int, x: T):
+        if i < -len(self.__items) or i >= len(self.__items):
+            raise IndexError("array assignment index out of range")
+        self.__items[i] = _checked(self.typecode, x)
+    def __delitem__(self, i: int): del self.__items[i]
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> array[T]: return self.__make(self.__items.__slice__(lo, hi, step))
+    def __setslice__(self, lo: int?, hi: int?, step: int?, items: array[T]): self.__items.__setslice__(lo, hi, step, items.tolist())
+    def __delslice__(self, lo: int?, hi: int?, step: int?): self.__items.__delslice__(lo, hi, step)
+    def __iter__(self) -> iter[T]:
+        for x in self.__items:
+            yield x
+    def __contains__(self, x: T) -> bool: return x in self.__items
+    def __copy__(self) -> array[T]: return self.__make(self.__items.copy())
+    def __add__(self, o: array[T]) -> array[T]:
+        if o.typecode != self.typecode:
+            raise TypeError("bad argument type for built-in operation")
+        return self.__make(self.__items + o.tolist())
+    def __iadd__(self, o: array[T]) -> array[T]:
+        self.extend(o)
+        return self
+    def __mul__(self, n: int) -> array[T]: return self.__make(self.__items * n)
+    def __rmul__(self, n: int) -> array[T]: return self * n
+    def __eq__(self, o: array[T]) -> bool: return self.__items == o.tolist()
+    def __lt__(self, o: array[T]) -> bool: return self.__items < o.tolist()
+    def __repr__(self) -> str:
+        items = self.__items
+        if len(items) == 0:
+            return f"array('{self.typecode}')"
+        if items is list[str]:
+            return f"array('{self.typecode}', {repr(self.tounicode())})"
+        else:
+            return f"array('{self.typecode}', {repr(self.__items)})"
+
+const typecodes = "bBuwhHiIlLqQfd"
+
+def _size_of(c: str) -> int:
+    if c in "bB": return 1
+    if c in "hH": return 2
+    return 4 if c in "iIfuw" else 8
+
+# The value as the array keeps it: a number has to fit, an "f" rounds.
+def _checked[T](code: str, x: T) -> T:
+    if x is int:
+        if code not in "lLqQ":
+            _in_range(code, x)
+        elif x < 0 and code in "LQ":
+            raise OverflowError("can't convert negative value to unsigned int" if code == "L" else "can't convert negative int to unsigned")
+        return x
+    elif x is float:
+        return float(f32(x)) if code == "f" else x
+    else:
+        return x
+
+def _in_range(code: str, x: int):
+    size = 1 << (8 * _size_of(code))
+    signed = code in "bhi"
+    low = -(size div 2) if signed else 0
+    if low <= x < low + size:
+        return
+    if code == "I" and x < 0:
+        raise OverflowError("can't convert negative value to unsigned int")
+    names = {"b": "signed char", "B": "unsigned byte integer", "h": "signed short integer", "H": "unsigned short", "i": "signed integer", "I": "unsigned int"}
+    raise OverflowError(f"{names[code]} is {'less than minimum' if x < low else 'greater than maximum'}")
+
+# What the compiler makes of `array("i", items)` and `array("d", items)`
+def _ints(code: str, items = none) -> array[int]:
+    out: array[int] = array(code, [])
+    if items is not none:
+        if items is bytes or items is bytearray:
+            out.frombytes(bytes(items))
+        else:
+            out.extend(items)
+    return out
+def _floats(code: str, items = none) -> array[float]:
+    out: array[float] = array(code, [])
+    if items is not none:
+        if items is bytes or items is bytearray:
+            out.frombytes(bytes(items))
+        elif __has_method(items, "__make"):
+            out.extend(items)
+        else:
+            out.extend([float(x) for x in items])
+    return out
+def _chars(code: str, items = none) -> array[str]:
+    out: array[str] = array(code, [])
+    if items is not none:
+        out.extend(items)
+    return out

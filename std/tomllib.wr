@@ -1,0 +1,534 @@
+# Reads TOML 1.0. The result is a `Json`, as from `json.loads`, with the messages of Python for wrong files.
+# Json has no dates: they are texts in the form of `str(datetime)`, which `datetime.fromisoformat` reads.
+
+import json
+from json import Json
+
+class TOMLDecodeError(ValueError): pass
+
+def loads(s: str) -> Json: return Json.Object(_Parser(s.replace("\r\n", "\n")).document())
+
+# `fp` is a file opened with "rb", as in Python; one with text works too.
+def load(fp) -> Json:
+    data = fp.read()
+    if data is bytes:
+        return loads(data.decode())
+    else:
+        return loads(data)
+
+# What the names of a table may still be used for
+class _Flags:
+    frozen: bool = false      # with all that is in it
+    explicit: bool = false    # has its own header
+    inside: dict[str, _Flags] = {}
+
+    def at(self, key: list[str]) -> _Flags:
+        var f = self
+        for k in key:
+            if k not in f.inside:
+                f.inside[k] = _Flags()
+            f = f.inside[k]
+        return f
+
+    def is_frozen(self, key: list[str]) -> bool:
+        var f = self
+        for k in key:
+            if k not in f.inside:
+                return false
+            f = f.inside[k]
+            if f.frozen:
+                return true
+        return false
+
+    def is_explicit(self, key: list[str]) -> bool:
+        var f = self
+        for k in key:
+            if k not in f.inside:
+                return false
+            f = f.inside[k]
+        return f.explicit and len(key) > 0
+
+    def forget(self, key: list[str]):
+        var f = self
+        for k in key[:-1]:
+            if k not in f.inside:
+                return
+            f = f.inside[k]
+        f.inside.pop(key[-1], none)
+
+# The table with this name, made if it is new; none if something else has the name.
+# An array of tables stands for its last table, unless `lists` is false.
+def _table(root: dict[str, Json], key: list[str], lists: bool) -> dict[str, Json]?:
+    var here = root
+    for k in key:
+        if k not in here:
+            inner: dict[str, Json] = {}
+            here[k] = Json.Object(inner)
+        match here[k]:
+            case Object(fields):
+                here = fields
+            case List(items):
+                if not lists or len(items) == 0:
+                    return none
+                match items[-1]:
+                    case Object(fields): here = fields
+                    case _: return none
+            case _:
+                return none
+    return here
+
+def _shown(key: list[str]) -> str:
+    parts = ", ".join([repr(k) for k in key])
+    return f"({parts},)" if len(key) == 1 else f"({parts})"
+
+def _is_digit(c: str) -> bool: return c >= "0" and c <= "9"
+def _is_space(c: str) -> bool: return c == " " or c == "\t"
+def _is_bare(c: str) -> bool:
+    return c >= "a" and c <= "z" or c >= "A" and c <= "Z" or c >= "0" and c <= "9" or c == "-" or c == "_"
+# Control characters are not allowed in a file; a tab is.
+def _is_wrong(c: str) -> bool: return ord(c) < 32 and c != "\t" or c == "\x7f"
+
+class _Parser:
+    src: list[str]
+    n: int
+    i: int = 0
+
+    def __init__(self, text: str):
+        self.src = list(text)
+        self.n = len(self.src)
+
+    def fail(self, message: str, at: int = -1) -> TOMLDecodeError:
+        i = self.i if at < 0 else at
+        if i >= self.n:
+            return TOMLDecodeError(message + " (at end of document)")
+        var line = 1
+        var start = 0
+        for k in range(i):
+            if self.src[k] == "\n":
+                line += 1
+                start = k + 1
+        return TOMLDecodeError(f"{message} (at line {line}, column {i - start + 1})")
+
+    # The current character, "" at the end
+    def ch(self) -> str: return self.src[self.i] if self.i < self.n else ""
+
+    def text(self, start: int, stop: int) -> str: return "".join(self.src[start:stop])
+
+    def looking_at(self, word: str) -> bool:
+        for k, c in enumerate(word):
+            if self.i + k >= self.n or self.src[self.i + k] != c:
+                return false
+        return true
+
+    def spaces(self):
+        while self.i < self.n and _is_space(self.src[self.i]):
+            self.i += 1
+
+    def comment(self):
+        if self.ch() == "#":
+            self.i += 1
+            while self.i < self.n and self.src[self.i] != "\n":
+                if _is_wrong(self.src[self.i]):
+                    raise self.fail(f"Found invalid character {repr(self.src[self.i])}")
+                self.i += 1
+
+    def spaces_and_lines(self):
+        while self.i < self.n:
+            c = self.src[self.i]
+            if c == "#":
+                self.comment()
+            elif _is_space(c) or c == "\n":
+                self.i += 1
+            else:
+                break
+
+    def document(self) -> dict[str, Json]:
+        out: dict[str, Json] = {}
+        flags = _Flags()
+        var header: list[str] = []
+        # Tables that dotted keys below the current header have made
+        var dotted: list[list[str]] = []
+        while true:
+            self.spaces()
+            if self.i >= self.n:
+                break
+            c = self.src[self.i]
+            if c == "\n":
+                self.i += 1
+                continue
+            if _is_bare(c) or c == "\"" or c == "'":
+                self.pair(out, flags, header, dotted)
+            elif c == "[":
+                for key in dotted:
+                    flags.at(key).explicit = true
+                dotted = []
+                header = self.array_header(out, flags) if self.i + 1 < self.n and self.src[self.i + 1] == "[" else self.header(out, flags)
+            elif c != "#":
+                raise self.fail("Invalid statement")
+            self.spaces()
+            self.comment()
+            if self.i >= self.n:
+                break
+            if self.src[self.i] != "\n":
+                raise self.fail("Expected newline or end of document after a statement")
+            self.i += 1
+        return out
+
+    def header(self, out: dict[str, Json], flags: _Flags) -> list[str]:
+        self.i += 1
+        self.spaces()
+        key = self.key()
+        if flags.is_explicit(key) or flags.is_frozen(key):
+            raise self.fail(f"Cannot declare {_shown(key)} twice")
+        flags.at(key).explicit = true
+        if _table(out, key, true) is none:
+            raise self.fail("Cannot overwrite a value")
+        if self.ch() != "]":
+            raise self.fail("Expected ']' at the end of a table declaration")
+        self.i += 1
+        return key
+
+    def array_header(self, out: dict[str, Json], flags: _Flags) -> list[str]:
+        self.i += 2
+        self.spaces()
+        key = self.key()
+        if flags.is_frozen(key):
+            raise self.fail(f"Cannot mutate immutable namespace {_shown(key)}")
+        flags.forget(key)
+        flags.at(key).explicit = true
+        table = _table(out, key[:-1], true)
+        if table is none:
+            raise self.fail("Cannot overwrite a value")
+        last = key[-1]
+        if last not in table:
+            none_yet: list[Json] = []
+            table[last] = Json.List(none_yet)
+        fields: dict[str, Json] = {}
+        match table[last]:
+            case List(items): items.append(Json.Object(fields))
+            case _: raise self.fail("Cannot overwrite a value")
+        if not self.looking_at("]]"):
+            raise self.fail("Expected ']]' at the end of an array declaration")
+        self.i += 2
+        return key
+
+    def pair(self, out: dict[str, Json], flags: _Flags, header: list[str], dotted: list[list[str]]):
+        key = self.key()
+        value = self.pair_value()
+        for k in range(1, len(key)):
+            above = header + key[:k]
+            if flags.is_explicit(above):
+                raise self.fail(f"Cannot redefine namespace {_shown(above)}")
+            dotted.append(above)
+        parent = header + key[:-1]
+        if flags.is_frozen(parent):
+            raise self.fail(f"Cannot mutate immutable namespace {_shown(parent)}")
+        table = _table(out, parent, true)
+        if table is none or key[-1] in table:
+            raise self.fail("Cannot overwrite a value")
+        match value:
+            case Object(_) | List(_): flags.at(header + key).frozen = true
+            case _: pass
+        table[key[-1]] = value
+
+    def pair_value(self) -> Json:
+        if self.ch() != "=":
+            raise self.fail("Expected '=' after a key in a key/value pair")
+        self.i += 1
+        self.spaces()
+        return self.value()
+
+    def key(self) -> list[str]:
+        out = [self.key_part()]
+        self.spaces()
+        while self.ch() == ".":
+            self.i += 1
+            self.spaces()
+            out.append(self.key_part())
+            self.spaces()
+        return out
+
+    def key_part(self) -> str:
+        c = self.ch()
+        if c == "'":
+            return self.literal()
+        if c == "\"":
+            return self.basic(false)
+        start = self.i
+        while self.i < self.n and _is_bare(self.src[self.i]):
+            self.i += 1
+        if self.i == start:
+            raise self.fail("Invalid initial character for a key part")
+        return self.text(start, self.i)
+
+    # From one quote to the next, without escapes
+    def literal(self) -> str:
+        self.i += 1
+        return self.until("'", false)
+
+    def until(self, end: str, lines: bool) -> str:
+        start = self.i
+        var wrong = -1
+        while not self.looking_at(end):
+            if self.i >= self.n:
+                raise self.fail(f"Expected {repr(end)}")
+            if wrong < 0 and _is_wrong(self.src[self.i]) and not (lines and self.src[self.i] == "\n"):
+                wrong = self.i
+            self.i += 1
+        if wrong >= 0:
+            raise self.fail(f"Found invalid character {repr(self.src[wrong])}", wrong)
+        out = self.text(start, self.i)
+        self.i += len(end)
+        return out
+
+    # Behind the opening quote, or the three of a text with several lines
+    def basic(self, lines: bool) -> str:
+        if not lines:
+            self.i += 1
+        var out = ""
+        var start = self.i
+        while true:
+            if self.i >= self.n:
+                raise self.fail("Unterminated string")
+            c = self.src[self.i]
+            if c == "\"" and (not lines or self.looking_at("\"\"\"")):
+                out += self.text(start, self.i)
+                self.i += 3 if lines else 1
+                return out
+            if c == "\\":
+                out += self.text(start, self.i)
+                out += self.escape(lines)
+                start = self.i
+                continue
+            if _is_wrong(c) and not (lines and c == "\n"):
+                raise self.fail(f"Illegal character {repr(c)}")
+            self.i += 1
+
+    def escape(self, lines: bool) -> str:
+        c = self.src[self.i + 1] if self.i + 1 < self.n else ""
+        self.i = min(self.i + 2, self.n)
+        if lines and (_is_space(c) or c == "\n") and c != "":
+            # A backslash at the end of a line joins it with the next text.
+            if c != "\n":
+                self.spaces()
+                if self.i >= self.n:
+                    return ""
+                if self.src[self.i] != "\n":
+                    raise self.fail("Unescaped '\\' in a string")
+                self.i += 1
+            while self.i < self.n and (_is_space(self.src[self.i]) or self.src[self.i] == "\n"):
+                self.i += 1
+            return ""
+        match c:
+            case "b": return "\b"
+            case "t": return "\t"
+            case "n": return "\n"
+            case "f": return "\f"
+            case "r": return "\r"
+            case "\"": return "\""
+            case "\\": return "\\"
+            case "u": return self.code_point(4)
+            case "U": return self.code_point(8)
+            case _: raise self.fail("Unescaped '\\' in a string")
+
+    def code_point(self, count: int) -> str:
+        var n = 0
+        for k in range(count):
+            d = "0123456789abcdef".find(self.src[self.i + k].lower()) if self.i + k < self.n else -1
+            if d < 0:
+                raise self.fail("Invalid hex value")
+            n = n * 16 + d
+        self.i += count
+        if n > 0x10FFFF or 0xD800 <= n < 0xE000:
+            raise self.fail("Escaped character is not a Unicode scalar value")
+        return chr(n)
+
+    def long_text(self, quote: str) -> str:
+        self.i += 3
+        if self.ch() == "\n":
+            self.i += 1
+        var out = self.until("'''", true) if quote == "'" else self.basic(true)
+        # Up to two quotes may stand in front of the closing ones.
+        for _ in range(2):
+            if self.ch() != quote:
+                break
+            self.i += 1
+            out += quote
+        return out
+
+    def value(self) -> Json:
+        c = self.ch()
+        if c == "\"":
+            return Json.Str(self.long_text(c) if self.looking_at("\"\"\"") else self.basic(false))
+        if c == "'":
+            return Json.Str(self.long_text(c) if self.looking_at("'''") else self.literal())
+        if c == "[":
+            return Json.List(self.array())
+        if c == "{":
+            return Json.Object(self.inline_table())
+        for word, value in [("true", Json.Bool(true)), ("false", Json.Bool(false))]:
+            if self.looking_at(word):
+                self.i += len(word)
+                return value
+        date = self.date()
+        if date != "":
+            return Json.Str(date)
+        number = self.number()
+        if number is not none:
+            return number
+        for word in ("inf", "nan", "+inf", "-inf", "+nan", "-nan"):
+            if self.looking_at(word):
+                self.i += len(word)
+                return Json.Float(float(word))
+        raise self.fail("Invalid value")
+
+    def array(self) -> list[Json]:
+        self.i += 1
+        out: list[Json] = []
+        self.spaces_and_lines()
+        while self.ch() != "]":
+            out.append(self.value())
+            self.spaces_and_lines()
+            if self.ch() == "]":
+                break
+            if self.ch() != ",":
+                raise self.fail("Unclosed array")
+            self.i += 1
+            self.spaces_and_lines()
+        self.i += 1
+        return out
+
+    def inline_table(self) -> dict[str, Json]:
+        self.i += 1
+        out: dict[str, Json] = {}
+        flags = _Flags()
+        self.spaces()
+        if self.ch() == "}":
+            self.i += 1
+            return out
+        while true:
+            key = self.key()
+            value = self.pair_value()
+            if flags.is_frozen(key):
+                raise self.fail(f"Cannot mutate immutable namespace {_shown(key)}")
+            table = _table(out, key[:-1], false)
+            if table is none:
+                raise self.fail("Cannot overwrite a value")
+            if key[-1] in table:
+                raise self.fail(f"Duplicate inline table key {repr(key[-1])}")
+            table[key[-1]] = value
+            self.spaces()
+            if self.ch() == "}":
+                self.i += 1
+                return out
+            if self.ch() != ",":
+                raise self.fail("Unclosed inline table")
+            match value:
+                case Object(_) | List(_): flags.at(key).frozen = true
+                case _: pass
+            self.i += 1
+            self.spaces()
+
+    # `count` digits at `at`, from `low` to `high`; -1 if there is something else
+    def digits(self, at: int, count: int, low: int, high: int) -> int:
+        if at + count > self.n:
+            return -1
+        var n = 0
+        for k in range(at, at + count):
+            if not _is_digit(self.src[k]):
+                return -1
+            n = n * 10 + int(self.src[k])
+        return n if low <= n <= high else -1
+
+    def is_at(self, at: int, c: str) -> bool: return at < self.n and self.src[at] == c
+
+    # "07:32:00.5" as Python shows it, and where it ends; "" if there is none
+    def clock(self, at: int) -> (str, int):
+        h = self.digits(at, 2, 0, 23)
+        m = self.digits(at + 3, 2, 0, 59)
+        s = self.digits(at + 6, 2, 0, 59)
+        if h < 0 or m < 0 or s < 0 or not (self.is_at(at + 2, ":") and self.is_at(at + 5, ":")):
+            return ("", at)
+        var end = at + 8
+        var part = ""
+        if self.is_at(end, ".") and end + 1 < self.n and _is_digit(self.src[end + 1]):
+            end += 1
+            while end < self.n and _is_digit(self.src[end]):
+                if len(part) < 6:
+                    part += self.src[end]
+                end += 1
+            part = part.ljust(6, "0")
+        return (f"{h:02}:{m:02}:{s:02}{'.' + part if part != '' and part != '000000' else ''}", end)
+
+    def date(self) -> str:
+        at = self.i
+        year = self.digits(at, 4, 0, 9999)
+        month = self.digits(at + 5, 2, 1, 12)
+        day = self.digits(at + 8, 2, 1, 31)
+        if year < 0 or month < 0 or day < 0 or not (self.is_at(at + 4, "-") and self.is_at(at + 7, "-")):
+            time, end = self.clock(at)
+            self.i = end
+            return time
+        leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+        last = (29 if leap else 28) if month == 2 else (30 if month in (4, 6, 9, 11) else 31)
+        if year == 0 or day > last:
+            raise self.fail("Invalid date or datetime")
+        self.i += 10
+        out = f"{year:04}-{month:02}-{day:02}"
+        if not (self.is_at(at + 10, "T") or self.is_at(at + 10, "t") or self.is_at(at + 10, " ")):
+            return out
+        time, end = self.clock(at + 11)
+        if time == "":
+            return out
+        self.i = end
+        if self.ch() == "Z" or self.ch() == "z":
+            self.i += 1
+            return f"{out} {time}+00:00"
+        h = self.digits(end + 1, 2, 0, 23)
+        m = self.digits(end + 4, 2, 0, 59)
+        if (self.ch() == "+" or self.ch() == "-") and h >= 0 and m >= 0 and self.is_at(end + 3, ":"):
+            self.i += 6
+            return f"{out} {time}{'+' if h + m == 0 else self.src[end]}{h:02}:{m:02}"
+        return f"{out} {time}"
+
+    # Digits of a number system with single underscores between them, from `at`; where they end
+    def run(self, at: int, allowed: str) -> int:
+        var end = at
+        while end < self.n and (self.src[end] in allowed or end > at and self.src[end] == "_" and end + 1 < self.n and self.src[end + 1] in allowed):
+            end += 1
+        return end
+
+    def number(self) -> Json?:
+        start = self.i
+        if start >= self.n:
+            return none
+        if self.src[start] == "0" and start + 1 < self.n:
+            for mark, allowed in [("x", "0123456789abcdefABCDEF"), ("b", "01"), ("o", "01234567")]:
+                if self.src[start + 1] == mark:
+                    end = self.run(start + 2, allowed)
+                    if end > start + 2:
+                        self.i = end
+                        return self.whole(self.text(start, end), start)
+        var at = start + 1 if self.src[start] == "+" or self.src[start] == "-" else start
+        if at >= self.n or not _is_digit(self.src[at]):
+            return none
+        at = at + 1 if self.src[at] == "0" else self.run(at, "0123456789")
+        whole = at
+        if self.is_at(at, "."):
+            end = self.run(at + 1, "0123456789")
+            if end > at + 1:
+                at = end
+        if self.is_at(at, "e") or self.is_at(at, "E"):
+            first = at + 2 if self.is_at(at + 1, "+") or self.is_at(at + 1, "-") else at + 1
+            end = self.run(first, "0123456789")
+            if end > first:
+                at = end
+        self.i = at
+        text = self.text(start, at)
+        return self.whole(text, start) if at == whole else Json.Float(float(text.replace("_", "")))
+
+    def whole(self, text: str, start: int) -> Json:
+        try:
+            return Json.Int(int(text, 0))
+        except (ValueError, OverflowError):
+            raise self.fail("The number does not fit in 64 bits", start)

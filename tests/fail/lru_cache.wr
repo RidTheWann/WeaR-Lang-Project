@@ -1,0 +1,11 @@
+from functools import lru_cache, cache
+@cache
+def f(n: int) -> int: return n
+def g(n: int) -> int: return n
+for h in [f, g]:
+    h.cache_clear()  # error: `fn(int) -> int` has no field or method `cache_clear`
+g.cache_info()  # error: `fn(int) -> int` has no field or method `cache_info`
+print(g.__wrapped__(1))  # error: `fn(int) -> int` has no field or method `__wrapped__`
+@lru_cache(maxsize=10)
+def total(xs: list[int]) -> int: return len(xs)  # error: the results of `total` cannot be remembered: `xs` is `list[int]`, which can change
+print(total([1]), total.cache_info())

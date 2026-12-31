@@ -1,0 +1,76 @@
+import queue
+from queue import Queue, PriorityQueue, LifoQueue, SimpleQueue, Empty, Full
+q = Queue()
+for i in range(3): q.put(i * i)
+print(q.qsize(), q.empty(), q.full(), q.get(), q.get_nowait())
+q.task_done(); q.task_done()
+print(q.unfinished_tasks)
+while not q.empty():
+    print(q.get())
+    q.task_done()
+q.join()
+try:
+    q.get_nowait()
+except queue.Empty:
+    print("empty")
+try:
+    q.get(timeout=0.01)
+except Empty as e:
+    print("empty", repr(e), str(e) == "")
+b = queue.Queue(maxsize=2)
+b.put("a"); b.put("b")
+print(b.full(), b.maxsize)
+try: b.put_nowait("c")
+except queue.Full: print("full")
+try: b.put("c", block=False)
+except Full as e: print("full", repr(e))
+p = PriorityQueue()
+for x in [(5, "e"), (1, "a"), (3, "c"), (1, "Z")]: p.put(x)
+while not p.empty(): print(p.get(), end=" ")
+print()
+l = LifoQueue()
+l.put("x"); l.put("y"); print(l.get(), l.get(), l.qsize())
+s = SimpleQueue()
+s.put(1.5); print(s.get(), s.empty())
+try: q.task_done()
+except ValueError as e: print(e)
+q.put(1)
+q.shutdown()
+print(q.get())
+try: q.get()
+except queue.ShutDown: print("shut down")
+try: q.put(1)
+except queue.ShutDown: print("shut down")
+import heapq
+def bfs(graph, start):
+    seen = {start}
+    todo = Queue()
+    todo.put((start, 0))
+    out = []
+    while not todo.empty():
+        node, depth = todo.get()
+        out.append((node, depth))
+        for n in graph[node]:
+            if n not in seen:
+                seen.add(n)
+                todo.put((n, depth + 1))
+    return out
+print(bfs({"a": ["b", "c"], "b": ["d"], "c": ["d"], "d": []}, "a"))
+class Task:
+    def __init__(self, prio, name): self.prio, self.name = prio, name
+    def __lt__(self, other): return self.prio < other.prio
+t = PriorityQueue()
+t.put(Task(3, "low")); t.put(Task(1, "high"))
+print(t.get().name, len(t.queue))
+def serve(q: queue.Queue) -> int:
+    n = 0
+    while True:
+        try:
+            item = q.get(block=False)
+        except queue.Empty:
+            break
+        n += item
+    return n
+w = queue.Queue()
+for i in range(5): w.put(i)
+print(serve(w))

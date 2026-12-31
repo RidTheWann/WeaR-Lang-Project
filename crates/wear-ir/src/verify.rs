@@ -849,6 +849,7 @@ mod tests {
                 self_inout: false,
                 is_closure: false,
                 origin: None,
+                called: None,
                 export: None,
                 defaults: vec![],
                 span: Span::default(),

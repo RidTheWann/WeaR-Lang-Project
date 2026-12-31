@@ -24,20 +24,64 @@ def log(x: float, base: float) -> float:
     if base == 10.0:
         return __log10(x)
     return __log(x) / __log(base)
-# log(1 + x), exact for small x too
+# log(1 + x), exact for small x too: the method of the C library.
 def log1p(x: float) -> float:
-    u = 1.0 + x
-    if u == 1.0 or u == inf:
-        return x
-    return __log(u) if u <= 0.0 else __log(u) * (x / (u - 1.0))
-# exp(x) - 1, exact for small x too
+    if x < 1e-9 and x > -1e-9:
+        return x - x * x * 0.5
+    if x <= -1.0 or x - x != 0.0:
+        return x if x == inf else __log(1.0 + x)
+    var k = 0.0
+    var f = x
+    # What 1 + x has lost by rounding.
+    var c = 0.0
+    if x >= 0.41422 or x <= -0.2929:
+        u = 1.0 + x
+        c = (1.0 - (u - x) if x > 1.0 else x - (u - 1.0)) / u if x < 9e+15 else 0.0
+        m, e = frexp(u)
+        # Between the roots of 1/2 and 2.
+        k = float(e)
+        f = m - 1.0
+        if m < 0.7071065902709961:
+            k -= 1.0
+            f = 2.0 * m - 1.0
+    half = 0.5 * f * f
+    s = f / (2.0 + f)
+    z = s * s
+    w = z * z
+    r = (z * 0.6666666666666735 + w * (0.3999999999940942 + z * 0.2857142874366239)
+        + w * w * (0.22222198432149784 + z * 0.1818357216161805) + w * w * w * (0.15313837699209373 + z * 0.14798198605116586))
+    if k == 0.0:
+        return f - (half - s * (half + r))
+    return k * 0.6931471803691238 - ((half - (s * (half + r) + (k * 1.9082149292705877e-10 + c))) - f)
+# exp(x) - 1, exact for small x too: the method of the C library.
 def expm1(x: float) -> float:
-    u = __exp(x)
-    if u == 1.0:
-        return x
-    if u == inf or u < 1e-17 or __abs(x) > 1.0:
-        return u - 1.0
-    return (u - 1.0) * (x / __log(u))
+    if x - x != 0.0 or __abs(x) < 1e-17:
+        return -1.0 if x == -inf else x
+    if __abs(x) > 38.0:
+        return __exp(x) - 1.0
+    # x == k * log(2) + y + c
+    k = int(1.4426950408889634 * x + (0.5 if x > 0.0 else -0.5)) if __abs(x) > 0.34657 else 0
+    hi = x - k * 0.6931471803691238
+    lo = k * 1.9082149292705877e-10
+    y = hi - lo
+    c = hi - y - lo
+    half = 0.5 * y
+    h = y * half
+    q = h * h
+    r = 1.0 - h * 0.03333333333333313 + q * (0.0015873015872548146 - h * 7.93650757867488e-05) + q * q * (4.008217827329362e-06 - h * 2.0109921818362437e-07)
+    t = 3.0 - r * half
+    d = h * ((r - t) / (6.0 - y * t))
+    if k == 0:
+        return y - (y * d - h)
+    e = y * (d - c) - c - h
+    if k == -1:
+        return 0.5 * (y - e) - 0.5
+    if k == 1:
+        return -2.0 * (e - (y + 0.5)) if y < -0.25 else 1.0 + 2.0 * (y - e)
+    p = _power_of_2(k)
+    if k < -1:
+        return (1.0 - (e - y)) * p - 1.0
+    return (1.0 - 1.0 / p - (e - y)) * p if k < 20 else (y - (e + 1.0 / p) + 1.0) * p
 def exp2(x: float) -> float: return __pow(2.0, x)
 def log2(x: float) -> float: return __log2(x)
 def log10(x: float) -> float: return __log10(x)
@@ -52,20 +96,25 @@ def atan(x: float) -> float: return __atan(x)
 def atan2(y: float, x: float) -> float: return __atan2(y, x)
 def asinh(x: float) -> float:
     a = __abs(x)
-    if a < 1e-9 or x - x != 0.0:
+    if a < 3.7e-9 or x - x != 0.0:
         return x
-    r = __log(a) + 0.6931471805599453 if a > 1e9 else log1p(a + a * a / (1.0 + __sqrt(a * a + 1.0)))
+    t = a * a
+    r = __log(a) + 0.6931471805599453 if a > 268435456.0 else (__log(2.0 * a + 1.0 / (__sqrt(t + 1.0) + a)) if a > 2.0
+        else log1p(a + t / (1.0 + __sqrt(1.0 + t))))
     return -r if x < 0.0 else r
 def acosh(x: float) -> float:
-    if x > 1e9:
+    if x > 268435456.0:
         return __log(x) + 0.6931471805599453
+    if x > 2.0:
+        return __log(2.0 * x - 1.0 / (x + __sqrt(x * x - 1.0)))
     t = x - 1.0
     return log1p(t + __sqrt(2.0 * t + t * t))
 def atanh(x: float) -> float:
     a = __abs(x)
-    if a < 1e-9:
+    if a < 3.7e-9:
         return x
-    r = 0.5 * log1p(2.0 * a / (1.0 - a))
+    t = a + a
+    r = 0.5 * log1p(t + t * a / (1.0 - a) if a < 0.5 else t / (1.0 - a))
     return -r if x < 0.0 else r
 def sinh(x: float) -> float: return __sinh(x)
 def cosh(x: float) -> float: return __cosh(x)
@@ -108,23 +157,7 @@ def fmod(x: float, y: float) -> float:
         return x
     return copysign(__abs(x) % __abs(y), x)
 
-def hypot(x: float, y: float) -> float:
-    a = __abs(x)
-    b = __abs(y)
-    big = a if a > b else b
-    small = b if a > b else a
-    if big == 0.0 or big - big != 0.0:
-        return inf if a == inf or b == inf else a + b
-    if big < 1e150 and big > 1e-140:
-        p, p1 = _exact_product(big, big)
-        q, q1 = _exact_product(small, small)
-        square = p + q
-        r = __sqrt(square)
-        # One step of Newton with the exact square.
-        t, t1 = _exact_product(r, r)
-        return r + ((square - t) - t1 + ((p - square) + q) + (p1 + q1)) / (2.0 * r)
-    return _norm([x, y])
-
+def hypot(x: float, y: float) -> float: return __hypot(x, y)
 def hypot(*xs: float) -> float: return _norm(xs)
 
 # The distance of two points.
