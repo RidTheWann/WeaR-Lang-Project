@@ -1,5 +1,2 @@
-def a():
-    x = [(yield i) for i in range(3)]  # error: `yield` cannot stand here: it might not be reached every time
-    print(x)
 def b(): print((yield 2))
 yield 3  # error: `yield` outside a function

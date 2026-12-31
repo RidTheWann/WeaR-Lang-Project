@@ -5,5 +5,4 @@ def f(*a, *b): pass     # error: only one parameter can have a `*`
 def g(*a, a): pass      # error: the parameter `a` appears twice
 def h(**options, b): pass  # error: expected the end of the parameters, found `b`
 n = [**{1: 2}]          # error: `**` cannot unpack values here
-def p(a, /, b): pass    # error: parameters with `/` do not exist
-s = lambda *v: v        # error: a lambda cannot have a `*` parameter
+s = lambda *v, *w: v    # error: only one parameter can have a `*`

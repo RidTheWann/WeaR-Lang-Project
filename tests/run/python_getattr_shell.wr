@@ -1,0 +1,28 @@
+class Shell:
+    def __init__(self):
+        self.commands = {n[3:]: getattr(self, n) for n in dir(self) if n.startswith("do_")}
+        self.log = []
+    def do_add(self, a, b): return int(a) + int(b)
+    def do_say(self, *words): self.log.append(" ".join(words)); return "said"
+    def do_quit(self): return None
+    def run(self, line):
+        cmd, *args = line.split()
+        if cmd not in self.commands: return "unknown " + cmd
+        return self.commands[cmd](*args)
+s = Shell()
+print(sorted(s.commands))
+for l in ["add 1 2", "say hi there", "quit", "foo"]: print(s.run(l))
+print(s.log)
+s.commands.clear()    # the methods in it hold `s`
+class Calc:
+    def __init__(self): self.v = 0
+    def add(self, n): self.v += n
+    def mul(self, n): self.v *= n
+c = Calc()
+for line in ["add 3", "mul 4", "add 1"]:
+    op, n = line.split()
+    getattr(c, op)(int(n))
+print(c.v)
+op = "sub"
+f = getattr(c, op, None)
+print(f is None, callable(getattr(c, "ad" + "d")))

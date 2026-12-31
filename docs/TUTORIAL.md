@@ -284,12 +284,12 @@ What is different:
 | In Python | In WeaR |
 |---|---|
 | Anything can be `None` | Only `T?` can be none. Without a check the compiler warns, and the program raises the `TypeError` or `AttributeError` of Python if it is none; with `--strict` the check is a must. `node.left!` says "I know it is there". |
-| A list holds anything | Numbers, text, `None`, lists and dicts mix; the compiler warns, because mistakes show only when the program runs. Objects of your classes need a common base class, and a declared `list[int]` stays one. |
-| A variable can hold anything | `n = int(n)` is fine: from there on `n` is a number. `n = "a"`, then `if ok: n = 1`, then `print(n)` works too, with a warning: `n` holds values of any kind, slower and tested when the program runs. An object and a number do not mix. |
+| A list holds anything | The same: numbers, text, `None`, lists, dicts, sets, objects and functions mix. The compiler warns, because mistakes show only when the program runs, and such values are slower. A declared `list[int]` stays one. |
+| A variable can hold anything | `n = int(n)` is fine: from there on `n` is a number. `n = "a"`, then `if ok: n = 1`, then `print(n)` works too, with a warning: `n` holds values of any kind, slower and tested when the program runs. |
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
-| `eval` | Not available: names and types are fixed before the program runs. `getattr(self, "visit_" + name)` chooses between the methods of the class; other names are written out: `getattr(p, "x")`. |
+| `eval` | Not available: the program is compiled before it runs. `getattr(p, name)`, `setattr`, `hasattr`, `vars(p)` and `dir(p)` do work with names that the program makes up. |
 | `pip install`, packages from PyPI | `wear add owner/repo` gets WeaR packages from git, see [PACKAGES.md](PACKAGES.md); Python's are not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
 ## 9. Waiting for several things at once

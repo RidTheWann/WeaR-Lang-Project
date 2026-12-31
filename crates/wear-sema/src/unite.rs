@@ -18,6 +18,8 @@ pub type Pair = (ModId, Name, ModId, Name);
 pub struct Unions {
     /// The modules as they were written.
     plain: Vec<Option<Block>>,
+    /// The same before `callables`.
+    before: Option<Vec<Option<Block>>>,
     groups: Vec<Vec<BTreeSet<Name>>>,
     /// Number of variables made by `split`.
     variables: usize,
@@ -26,7 +28,7 @@ pub struct Unions {
 impl Unions {
     pub fn new(l: &mut Loaded) -> Unions {
         let plain = l.mods.iter().map(|m| (!m.is_std).then(|| m.ast.body.clone())).collect();
-        let mut u = Unions { plain, groups: vec![vec![]; l.mods.len()], variables: 0 };
+        let mut u = Unions { plain, before: None, groups: vec![vec![]; l.mods.len()], variables: 0 };
         for m in 0..l.mods.len() {
             let Some(body) = u.plain[m].as_ref().filter(|_| l.mods[m].unions) else { continue };
             let (classes, short) = (classes(body), shorts(body));
@@ -49,6 +51,7 @@ impl Unions {
     /// A module of the library was added there.
     pub fn insert(&mut self, at: usize) {
         self.plain.insert(at, None);
+        self.before.iter_mut().for_each(|b| b.insert(at, None));
         self.groups.insert(at, vec![]);
     }
 
@@ -87,6 +90,7 @@ impl Unions {
     /// Objects in the place of functions with default values that are used as values. False: there are none.
     pub fn callables(&mut self, l: &mut Loaded) -> bool {
         let mut new = false;
+        self.before = Some(self.plain.clone());
         for m in 0..self.plain.len() {
             if self.plain[m].as_mut().is_some_and(|b| crate::callables::run(b, &mut self.variables)) {
                 self.rebuild(l, m);
@@ -95,6 +99,14 @@ impl Unions {
         }
         l.implied = Default::default();
         new
+    }
+
+    /// The functions again instead of the objects.
+    pub fn no_callables(&mut self, l: &mut Loaded) {
+        let Some(plain) = self.before.take() else { return };
+        self.plain = plain;
+        (0..self.plain.len()).filter(|m| self.plain[*m].is_some()).collect::<Vec<_>>().into_iter().for_each(|m| self.rebuild(l, m));
+        l.implied = Default::default();
     }
 
     fn add(&mut self, m: usize, a: &Name, b: &Name) -> bool {
@@ -138,7 +150,7 @@ impl Unions {
             let at = c.name.span;
             Rc::make_mut(c).base = Some(named(title, at));
             if !made.iter().any(|s| matches!(&s.kind, StmtKind::Class(c) if c.name.name == *title)) {
-                made.push(hidden(title, compared.contains(title), at));
+                made.push(hidden(title, compared.contains(title), l.reflects, at));
             }
         }
         body.extend(made);
@@ -184,7 +196,7 @@ fn accept_all(m: &mut FuncDef, title: &Name) {
 }
 
 /// `compared`: some of the classes have `__eq__`; the others are equal only to themselves.
-fn hidden(name: &Name, compared: bool, span: Span) -> Stmt {
+fn hidden(name: &Name, compared: bool, reflects: bool, span: Span) -> Stmt {
     let e = |kind| Expr { kind, span };
     let ident = |n: &str| Ident { name: n.into(), span };
     let var = |n: &str| e(ExprKind::Name(n.into()));
@@ -214,7 +226,7 @@ fn hidden(name: &Name, compared: bool, span: Span) -> Stmt {
         protocol: false,
         fields: vec![],
         consts: vec![],
-        methods: if compared { vec![Rc::new(equal)] } else { vec![] },
+        methods: compared.then(|| Rc::new(equal)).into_iter().chain(reflects.then(|| crate::open_attrs::methods(span)).into_iter().flatten()).collect(),
         decorators: vec![],
         doc: None,
         span,

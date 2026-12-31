@@ -27,9 +27,10 @@ class P:
     def __init__(self): self.x = 1
 p = P()
 for name in ["x", "y"]:
-    print(getattr(p, name))       # error: unknown function `getattr`
+    print(getattr(p, name))
+print(getattr(5, input()))        # error: `getattr` needs an object of a class of the program, not `int`
 print(eval("1 + 2"))              # error: unknown function `eval`
 print(globals())                  # error: unknown function `globals`
 
 def show(name, a, b): return a + b
-people = [{"name": "Ann", "p": p}] # error: entries must have one type: `str` and `P` do not go together
+people = [{"name": "Ann", "p": p}]

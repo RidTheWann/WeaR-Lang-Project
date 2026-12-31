@@ -1,0 +1,9 @@
+P(x=1, y=2) Q(name='bo', tags=['a'], pos=none)
+true false
+{'x': 3, 'y': 4} {'x': 3, 'y': 4} ['x', 'y'] true false
+x 3
+y 4
+10 P(x=10, y=4)
+P(x=7, y=8) true false none here
+AttributeError: 'P' object has no attribute 'zz'
+P(x=1, y=8)

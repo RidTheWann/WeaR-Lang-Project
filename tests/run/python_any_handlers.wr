@@ -1,0 +1,30 @@
+def dispatch(handlers, event, *args, **kwargs):
+    for h in handlers.get(event, []):
+        h(*args, **kwargs)
+class Bus:
+    def __init__(self): self.handlers = {}
+    def on(self, event, f): self.handlers.setdefault(event, []).append(f)
+    def emit(self, event, *args):
+        for f in self.handlers.get(event, []): f(*args)
+bus = Bus()
+bus.on("login", lambda user: print("hi", user))
+bus.on("buy", lambda user, n: print(user, "buys", n))
+bus.emit("login", "ana"); bus.emit("buy", "ana", 3)
+def parse(tok):
+    try: return int(tok)
+    except ValueError: return tok
+OPS = {"+": lambda a, b: a + b, "neg": lambda a: -a, "max": max, "pi": 3.14}
+stack = []
+for tok in "3 4 + neg 9 max pi".split():
+    if tok in OPS:
+        op = OPS[tok]
+        if callable(op):
+            n = 1 if tok == "neg" else 2
+            args = [stack.pop() for _ in range(n)][::-1]
+            stack.append(op(*args))
+        else: stack.append(op)
+    else: stack.append(parse(tok))
+print(stack)
+cfg = {"name": "x", "size": 3, "on": print, "key": lambda s: -len(s)}
+cfg["on"]("printed", cfg["name"] * cfg["size"])
+print(sorted(["a", "ccc", "bb"], key=cfg["key"]), list(map(cfg["key"], ["a", "bb"])))

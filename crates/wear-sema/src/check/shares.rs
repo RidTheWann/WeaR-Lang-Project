@@ -18,7 +18,7 @@ impl<'a> Checker<'a> {
             TyK::Dict(k, t) if self.t.get(k) == TyK::Str => t,
             _ => return false,
         };
-        if self.is_json(elem) || !self.is_data(elem) || !self.is_changed_later(e.span) {
+        if self.is_json(elem) || !self.can_be_any(elem) || !self.is_changed_later(e.span) {
             return false;
         }
         self.may_share = true;

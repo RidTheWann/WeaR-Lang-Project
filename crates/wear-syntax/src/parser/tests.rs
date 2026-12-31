@@ -700,7 +700,7 @@ fn other_dialects() {
     assert_eq!(bad("#lang xx\nx"), ["1: there is no dialect `xx`"]);
     let mut map = SourceMap::new();
     let file = map.add("a.wr", "si a: b");
-    let opts = ParseOptions { dialect: Some("es".into()) };
+    let opts = ParseOptions { dialect: Some("es".into()), ..Default::default() };
     assert!(parse_module(&map, file, &opts).1.is_empty());
     assert!(!parse_module(&map, file, &ParseOptions::default()).1.is_empty());
 }
@@ -761,7 +761,7 @@ fn messages() {
         "if a: { b }\nif a: {\n  b\n}" => ["1: a block starts with `:` or with `{`", "2: a block starts with `:` or with `{`"],
         "x = 'it's'\ny = = 1" => ["1: this quotation mark ends the string", "2: expected an expression"],
         "x = await f(await y)" => ["1: `await` works only inside `async def`", "1: `await` works only inside `async def`"],
-        "f(await y)\nx = yield 5" => ["1: `await` works only inside `async def`", "2: `yield` is a statement here"],
+        "f(await y)\nx = yield 5" => ["1: `await` works only inside `async def`", "2: `yield` outside a function"],
         "async for x in xs: y\nasync with a: b\nz = [x async for x in xs]" =>
             ["1: `async for` works only inside", "2: `async with` works only inside", "3: `async for` works only inside"],
         "async def f():\n  g = lambda: await h()" => ["2: `await` works only inside `async def`"],

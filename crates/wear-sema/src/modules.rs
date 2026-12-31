@@ -146,9 +146,13 @@ pub struct Loaded {
     pub parents: HashMap<Span, ModId>,
     /// Names in `from pkg import part` that are files in the folder of the package.
     pub parts: Vec<Span>,
+    /// Functions inside others may have lost their `**kwargs`, see `ParseOptions::keep_names`.
+    pub drops_names: bool,
     pub std_modules: Vec<String>,
     /// `print` may have to write to an object.
     pub redirects: bool,
+    /// `vars(x)` and the like, see `open_attrs.rs`
+    pub reflects: bool,
     pub main: ModId,
     /// Every file could be parsed.
     pub syntax_ok: bool,
@@ -158,6 +162,8 @@ pub struct Loaded {
     pub implied: std::cell::OnceCell<Vec<(crate::ty::DeclId, wear_syntax::ast::FuncDef)>>,
     /// `none`, the first value of a field that gets its own one later.
     pub nothing: std::cell::OnceCell<wear_syntax::ast::Expr>,
+    /// The name of the argument `**d`.
+    pub rest_name: wear_syntax::ast::Ident,
 }
 
 pub fn load(
@@ -165,12 +171,14 @@ pub fn load(
     main: FileId,
     loader: &dyn Loader,
     options: &Options,
+    keep_names: bool,
     diags: &mut Vec<Diag>,
 ) -> Loaded {
     let mut l = ModuleLoader {
         map,
         loader,
         options,
+        keep_names,
         diags,
         done: HashMap::new(),
         stack: vec![],
@@ -192,6 +200,9 @@ pub fn load(
     }
     let hooks = std::mem::take(&mut l.hooks);
     crate::attr_hooks::run(&mut l.out, hooks, l.diags);
+    if l.out.reflects {
+        crate::open_attrs::add(&mut l.out);
+    }
     l.out
 }
 
@@ -202,13 +213,16 @@ impl Loaded {
             imports: HashMap::new(),
             parents: HashMap::new(),
             parts: vec![],
+            drops_names: false,
             std_modules: vec![],
             main: ModId(0),
             syntax_ok: true,
             redirects: false,
+            reflects: false,
             exits: vec![],
             implied: Default::default(),
             nothing: Default::default(),
+            rest_name: Ident { name: "**".into(), span: Span::default() },
         }
     }
 }
@@ -235,6 +249,7 @@ pub fn mix(l: &mut Loaded, which: &[ModId], map: &mut SourceMap, loader: &dyn Lo
         map,
         loader,
         options,
+        keep_names: false,
         diags,
         done: HashMap::new(),
         stack: vec![],
@@ -260,6 +275,7 @@ struct ModuleLoader<'a> {
     map: &'a mut SourceMap,
     loader: &'a dyn Loader,
     options: &'a Options,
+    keep_names: bool,
     diags: &'a mut Vec<Diag>,
     done: HashMap<String, ModId>,
     /// Paths of the modules being loaded, for cycle detection.
@@ -291,6 +307,7 @@ impl ModuleLoader<'_> {
         // Options are for the files of the program: who wrote a package does not know them.
         let is_package = !is_std && self.stack.len() > 1 && matches!(self.loader.home(&path), Home::Package(_));
         let options = ParseOptions {
+            keep_names: self.keep_names && !is_std,
             dialect: if is_std || is_package { None } else { self.options.dialect.clone() },
         };
         let (mut ast, diags) = parse_module(self.map, file, &options);
@@ -307,6 +324,9 @@ impl ModuleLoader<'_> {
         if !is_std {
             if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::sends::module(&mut ast.body, self.diags);
+            }
+            if self.map.file(file).text.contains('*') {
+                crate::star_lambdas::module(&mut ast.body);
             }
             crate::lasting::module(&mut ast.body);
             crate::typing::open_checks(&mut ast.body);
@@ -339,6 +359,7 @@ impl ModuleLoader<'_> {
             }
         }
         self.stack.pop();
+        self.out.drops_names |= !is_std && !self.keep_names && [", **", ",**"].iter().any(|s| self.map.file(file).text.contains(s));
         let has = |words: &[&str]| !is_std && words.iter().any(|w| self.map.file(file).text.contains(w));
         if has(&["__gt__", "__le__", "__ge__"]) {
             decorate::order(&mut ast.body);
@@ -350,7 +371,11 @@ impl ModuleLoader<'_> {
             crate::dispatch::run(&mut ast, &self.out.imports, self.diags);
         }
         let says_mixed = crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
-        let hooks = if has(&["__getattr__", "__setattr__"]) { crate::attr_hooks::take(&mut ast.body) } else { vec![] };
+        let reflects = !is_std && has(&crate::open_attrs::WORDS);
+        if reflects {
+            self.out.reflects |= crate::open_attrs::module(&mut ast.body, self.diags);
+        }
+        let hooks = if reflects || has(&["__getattr__", "__setattr__"]) { crate::attr_hooks::take(&mut ast.body) } else { vec![] };
         if has(&["__dict__"]) {
             crate::attr_hooks::own_dicts(&mut ast.body);
         }
@@ -386,8 +411,9 @@ impl ModuleLoader<'_> {
         if !is_std {
             decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
         }
+        let replaced = !is_std && crate::replaced::module(&mut ast.body);
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
-        if argparse || has(&["@", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "__aexit__", "partial", "multiprocessing", "concurrent"]) {
+        if argparse || replaced || has(&["@", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "__aexit__", "partial", "multiprocessing", "concurrent"]) {
             decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
         }
         if !is_std {

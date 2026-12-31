@@ -1,3 +1,4 @@
+# strict
 # Two objects of different types that the same place may see: only plain data mix.
 import random
 class Cat: pass

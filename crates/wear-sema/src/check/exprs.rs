@@ -146,7 +146,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Reading a place: `weak` storage becomes an optional, an undecided literal type is fixed.
-    fn rvalue(&mut self, mut x: TExpr) -> TExpr {
+    pub(super) fn rvalue(&mut self, mut x: TExpr) -> TExpr {
         if let TyK::Weak(c) = self.t.get(x.ty) {
             let ty = self.t.optional(c);
             let span = x.span;
@@ -237,9 +237,7 @@ impl<'a> Checker<'a> {
                     return self.star_set(xs, want, span);
                 }
                 let (items, t) = self.elements(xs, want, span);
-                if want.is_none() {
-                    self.need(Op::Hash, t, span);
-                }
+                self.need_key(t, want.is_some(), span);
                 let ty = self.t.set(t);
                 TExpr::new(TK::SetLit(items), ty, span)
             }
@@ -264,9 +262,16 @@ impl<'a> Checker<'a> {
                     .enumerate()
                     .map(|(i, x)| {
                         let w = wants.as_ref().and_then(|w| w.get(i).copied());
+                        // `[(max, (3, 9)), (len, ("abc",))]`
+                        let w = if w.is_some_and(|w| !self.t.has_vars(w)) { w } else { self.any_kind_of_function(x).or(w) };
                         let v = self.value(x, w);
+                        // `("abc",)` in the second row, where the first one has `(1, 2)`: they are joined later.
+                        let other = w.and_then(|w| self.long_tuple(w)).filter(|t| !self.is_json(*t)).is_some_and(|t| match self.t.get(v.ty) {
+                            TyK::Tuple(ts) => !ts.is_empty() && !self.all_fit(&ts, t),
+                            _ => false,
+                        });
                         match w {
-                            Some(w) if !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
+                            Some(w) if !other && !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
                             _ => self.none_is_optional(v),
                         }
                     })
@@ -418,10 +423,25 @@ impl<'a> Checker<'a> {
     /// An element after others of the type `common`. Where a literal may mix types, a list or dict inside that
     /// does not fit gets a type of its own: `{"sizes": [1, 2], "names": ["x"]}`.
     fn next_part(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
+        if let Some(json) = self.any_kind_of_function(x).filter(|_| !fixed) {
+            return self.value(x, Some(json));
+        }
         let is_literal = is_mixture(x);
         if let (Some(TyK::Func(ps, r)), false) = (common.map(|c| self.t.get(c)), fixed) {
+            // `{"add": add, "neg": neg}` with another number of parameters
+            if self.takes_other_count(x, ps.len()) {
+                return self.value(x, None);
+            }
             // `{"add": add, "div": div}`: functions with the same parameters may give other results.
-            if self.is_data(r) && self.t.open_var(r).is_none() {
+            if self.can_be_any(r) && self.t.open_var(r).is_none() {
+                if !self.is_data(r) {
+                    let before = self.moment();
+                    let v = self.value(x, common);
+                    if !self.failed_since(&before) {
+                        return v;
+                    }
+                    self.go_back(&before);
+                }
                 let r = self.t.fresh();
                 let hint = self.t.func(ps.to_vec(), r);
                 return self.value(x, Some(hint));
@@ -431,12 +451,25 @@ impl<'a> Checker<'a> {
         if self.mixed_type().is_none() {
             let before = self.mistakes();
             let v = self.value(x, common);
-            if self.mistakes() > before && self.is_data(want) {
+            if self.mistakes() > before && self.can_be_any(want) {
                 self.wants_mix.insert(self.cxr().env.module);
             }
             return v;
         }
         self.value_or_other(x, common)
+    }
+
+    /// `x` is a function that cannot be called with `n` arguments.
+    fn takes_other_count(&mut self, x: &'a Expr, n: usize) -> bool {
+        let (least, most) = match &x.kind {
+            ExprKind::Lambda { params, .. } => (params.iter().filter(|p| p.default.is_none() && !p.star).count(), params.len()),
+            ExprKind::Name(_) | ExprKind::Attr { .. } => match self.any_params(&super::things::AnyFn::Expr(x)) {
+                Some(ps) => (ps.iter().filter(|p| !p.optional && !p.star && !p.rest).count(), ps.len()),
+                None => return false,
+            },
+            _ => return false,
+        };
+        !self.strict && (n < least || n > most)
     }
 
     /// The value as a `want`, or with its own type if it is none.
@@ -1043,6 +1076,10 @@ impl<'a> Checker<'a> {
                 x = unwrap(x, t, checked || shared);
             }
         }
+        if self.is_json(x.ty) && !self.is_json(ty) {
+            let shown = self.show(ty);
+            return self.thing_as(x.clone(), ty, super::things::Unfit::Type(&shown)).unwrap_or(x);
+        }
         if self.is_class(ty) && self.t.zonk(x.ty) != self.t.zonk(ty) {
             let x = x.boxed();
             return TExpr::new(if shared { TK::DowncastChecked(x) } else { TK::Downcast(x) }, ty, span);
@@ -1397,6 +1434,14 @@ impl<'a> Checker<'a> {
                     }
                     at = self.d.ty(c).base_decl;
                 }
+                if self.is_json(ty) {
+                    if let Some(x) = self.thing_field(&o, name, span, want) {
+                        return x;
+                    }
+                    if matches!(&*name.name, "__name__" | "__qualname__") && !self.strict {
+                        return self.method_call_typed(o, "__fn_name", vec![], span);
+                    }
+                }
                 if self.d.ty(d).kind == TypeKind::Enum && &*name.name == "name" {
                     return self.variant_name(o, d, span);
                 }
@@ -1650,7 +1695,8 @@ impl<'a> Checker<'a> {
             items.push(v);
         }
         let mut t = common.unwrap_or(ERROR);
-        if known.is_none() && self.is_json(t) && xs.iter().any(is_mixture) {
+        let functions = items.iter().any(|x| matches!(self.t.get(x.ty), TyK::Func(..)));
+        if known.is_none() && self.is_json(t) && (functions || xs.iter().any(is_mixture)) {
             // `[[1, 2.5], "a"]`: everything inside keeps its own type.
             self.go_back(&before);
             return self.elements(xs, Some(t), span);
@@ -1658,7 +1704,7 @@ impl<'a> Checker<'a> {
         if self.t.get(t) == TyK::NoneT {
             let v = self.open(span, 0);
             t = self.t.optional(v);
-        } else if known.is_none() && (self.is_class(t) || self.may_mix(t)) {
+        } else if known.is_none() && (self.is_class(t) || self.may_mix(t) && !self.open_count(t)) {
             // Objects of other classes, or values of another type, may be added later.
             let v = self.open(span, 0);
             if self.t.open_var(v).is_none() || self.t.unify(v, t) {
@@ -1704,7 +1750,7 @@ impl<'a> Checker<'a> {
                 }
                 let j = match *common {
                     None => Some(x.ty),
-                    Some(c) if std::ptr::eq(x, &v) => self.join_parts(c, x.ty, x.span),
+                    Some(c) if std::ptr::eq(x, &v) || !self.strict => self.join_parts(c, x.ty, x.span),
                     Some(c) => self.join_types(c, x.ty),
                 };
                 match j {
@@ -1742,7 +1788,8 @@ impl<'a> Checker<'a> {
             items.push((k, v));
         }
         if let (Some(k), Some(v), false) = (kt, vt, fixed_v) {
-            if self.is_json(v) && kvs.iter().any(|e| is_mixture(&e.1)) {
+            let functions = items.iter().any(|x| matches!(self.t.get(x.1.ty), TyK::Func(..)));
+            if self.is_json(v) && (functions || kvs.iter().any(|e| is_mixture(&e.1))) {
                 self.go_back(&before);
                 let ty = self.t.dict(k, v);
                 return self.dict_literal(kvs, Some(ty), span);
@@ -1758,7 +1805,7 @@ impl<'a> Checker<'a> {
             }
         };
         let (kt, mut vt) = (fix(kt, 0), fix(vt, 1));
-        if !fixed_v && (self.is_class(vt) || self.may_mix(vt)) {
+        if !fixed_v && (self.is_class(vt) || self.may_mix(vt) && !self.open_count(vt)) {
             let v = self.open(span, 1);
             if self.t.open_var(v).is_none() || self.t.unify(v, vt) {
                 vt = v;
@@ -1768,10 +1815,7 @@ impl<'a> Checker<'a> {
             .into_iter()
             .map(|(k, v)| (self.coerce(k, kt, &Why::Part), self.coerce(v, vt, &Why::Part)))
             .collect();
-        // An expected type has been checked where it was written.
-        if want.is_none() {
-            self.need(Op::Hash, kt, span);
-        }
+        self.need_key(kt, want.is_some(), span);
         let ty = self.t.dict(kt, vt);
         TExpr::new(TK::DictLit(items), ty, span)
     }
@@ -2246,6 +2290,12 @@ impl<'a> Checker<'a> {
                         return Cond { expr, yes, no, known: None };
                     }
                 }
+                if self.is_json(ty) {
+                    let expr = self.method_call_typed(v, "__can_run__", vec![], span);
+                    let yes = self.cxr().flow.clone();
+                    let no = std::mem::take(self.flow());
+                    return Cond { expr, yes, no, known: None };
+                }
                 self.is_callable(ty)
             }
         };
@@ -2284,7 +2334,13 @@ impl<'a> Checker<'a> {
                 return self.cond_of_test(TExpr::new(TK::Field(o.boxed(), i), t, span));
             }
         }
-        let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
+        if m == "__dict__" && self.is_json(ty) && !self.strict {
+            let expr = self.method_call_typed(v, "__has_dict", vec![], span);
+            let here = std::mem::take(self.flow());
+            return Cond { expr, yes: here.clone(), no: here, known: None };
+        }
+        let own = |s: &Self| matches!(s.t.get(plain), TyK::Nom(d, _) if matches!(s.d.ty(d).kind, TypeKind::Class | TypeKind::Struct) && !s.is_std_mod(s.d.ty(d).module));
+        let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some() || m == "__dict__" && own(self);
         if let (false, true, Some((f, owner))) = (has, ty == plain, self.find_method(plain, &hook(HAS, m), Some(0))) {
             let expr = self.call_fn(f, Some(owner), Some(v), &[], vec![], None, span);
             let here = std::mem::take(self.flow());
@@ -2372,6 +2428,18 @@ impl<'a> Checker<'a> {
                 let x = self.expr(&x.value, None);
                 Some(self.is_bound(x.ty))
             }
+            ("__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__takes_int", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(match name {
+                    "__is_class" => self.is_class(ty),
+                    "__takes_int" => self.takes_int(ty),
+                    "__is_whole" => matches!(self.t.get(ty), TyK::Int(_)),
+                    "__is_function" => matches!(self.t.get(ty), TyK::Func(..)),
+                    _ => matches!(self.t.get(ty), TyK::Dict(k, _) if self.t.get(k) == TyK::Str || self.t.has_vars(k)),
+                })
+            }
+            ("__holds_any", []) => Some(self.holds_any()),
             // An object of a class or a struct.
             ("__is_object", [x]) => {
                 let x = self.expr(&x.value, None);
@@ -2591,6 +2659,9 @@ impl<'a> Checker<'a> {
             c.known = None;
             return c;
         };
+        if let Some(c) = self.thing_test(&x, target, span) {
+            return c;
+        }
         if let Some(result) = self.outcome(ty) {
             if let Some(c) = self.outcome_test(&x, result, target, span) {
                 return c;
@@ -2838,7 +2909,7 @@ impl<'a> Checker<'a> {
 
     /// The type of `a or b`. `as_text`: only the text of the result counts, so nothing has to go together.
     fn join_operands(&mut self, a: Ty, b: Ty, want: Option<Ty>, as_text: bool, span: Span) -> Option<Ty> {
-        if let Some(w) = want.filter(|w| self.is_json(*w) && self.is_data(a) && self.is_data(b)) {
+        if let Some(w) = want.filter(|w| self.is_json(*w) && self.can_be_any(a) && self.can_be_any(b)) {
             return Some(w);
         }
         // A declared type stays strict.
@@ -2851,7 +2922,7 @@ impl<'a> Checker<'a> {
         }
         let found = self.mixed(a, b, span);
         // Without a `Json` this is a bool, which is no error, but not what Python gives.
-        self.mix_anyway |= found.is_none() && self.is_data(a) && self.is_data(b);
+        self.mix_anyway |= found.is_none() && self.can_be_any(a) && self.can_be_any(b);
         found
     }
 

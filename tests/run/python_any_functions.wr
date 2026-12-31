@@ -1,0 +1,11 @@
+def add(a, b): return a + b
+def neg(a): return -a
+ops = {"add": add, "neg": neg}
+print(ops["add"](1, 2), ops["neg"](5))
+def hello(): return "hi"
+menu = {"title": "Main", "action": hello, "count": 3}
+print(menu["title"], menu["action"](), menu["count"] + 1)
+def use(f):
+    try: return f(1)
+    except TypeError as e: return str(e)
+print(use(add), use(neg))

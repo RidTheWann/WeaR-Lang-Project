@@ -1,6 +1,7 @@
 //! Calls: matching arguments to parameters, functions, methods, constructors, externs and the
 //! functions the compiler handles itself.
 
+use crate::open_attrs::Attrs;
 use super::exprs::*;
 use super::order::Acts;
 use super::spread::{Piece, Shape};
@@ -110,7 +111,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__is_bound" | "__only_stops"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__takes_int"),
                 _ => false,
             };
             if is_test {
@@ -122,7 +123,14 @@ impl<'a> Checker<'a> {
         let r = if args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_)) || a.name.as_ref().is_some_and(is_named_rest)) {
             match self.star_args(args) {
                 Some((setup, args)) => {
-                    let r = self.call_args(e.span, callee, args, want);
+                    let r = match self.function_for_all(callee, &args) {
+                        Some(json) => {
+                            let f = self.value(callee, Some(json));
+                            let f = self.coerce(f, json, &Why::Value);
+                            self.run_any(f, args, e.span)
+                        }
+                        None => self.call_args(e.span, callee, args, want),
+                    };
                     block(setup, r)
                 }
                 None => return TExpr::error(e.span),
@@ -1127,6 +1135,13 @@ impl<'a> Checker<'a> {
                 TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
                 _ => def.name.name.to_string(),
             },
+            // An object in the place of the function `add`, see `callables.rs`.
+            ("__call__", Some(o)) => match self.t.get(o) {
+                TyK::Nom(d, _) if self.d.ty(d).name.contains(crate::rebind::MARK) => {
+                    self.d.ty(d).name.split(crate::rebind::MARK).next().unwrap_or_default().to_string()
+                }
+                _ => "__call__".into(),
+            },
             (n, _) => n.to_string(),
         };
         let mut env = match owner {
@@ -1195,12 +1210,19 @@ impl<'a> Checker<'a> {
             if types[p].is_none() && self.any_kind.contains(&params[p].name.span) {
                 types[p] = self.any_values_of(&a.value);
             }
+            if let Av::E(e) = &a.value {
+                // The copy of a decorator has a type for the function that it gets.
+                types[p] = self.named_param(&params[p], e).or(types[p]);
+            }
             let x = match a.value {
                 Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) if types[p].is_none() && self.takes_all(f, owner) => {
                     self.list_comp(elt, clauses, None, *span)
                 }
                 _ => {
-                    let want = types[p].or_else(|| self.stored_param(def, owner?, &params[p]));
+                    let mut want = types[p].or_else(|| self.stored_param(def, owner?, &params[p]));
+                    if let (None, false, Av::E(e)) = (want, is_std, &a.value) {
+                        want = self.any_kind_of_function(e);
+                    }
                     let mut value = a.value.clone();
                     if let (Av::Pack(items, at), true) = (&mut value, any_values(&params[p])) {
                         // `submit(greet, "Ana", "Hi")`: a list does not tell how many arguments `greet` gets,
@@ -1258,6 +1280,7 @@ impl<'a> Checker<'a> {
         for (p, param) in params.iter().enumerate() {
             let (None, Some(default)) = (slots[p], &param.default) else { continue };
             let why = Why::Arg { func: name.clone(), param: param.name.name.clone() };
+            types[p] = self.in_module(module, full.clone(), |s| s.named_param(param, default)).or(types[p]);
             let x = match types[p] {
                 Some(t) => self.in_module(module, full.clone(), |s| s.expr_to(default, t, &why)),
                 None => {
@@ -1372,13 +1395,18 @@ impl<'a> Checker<'a> {
             b.params.insert(0, o);
             b.args.insert(0, r);
         }
+        let env = b.env.clone();
+        let params: Vec<Ty> = b.args.iter().map(|a| a.ty).collect();
         let i = self.instantiate(f, owner, b.env, b.params, span);
+        self.widen_args(i, &params, span);
+        self.linked_result(f, i, &env);
+        let linked = self.linked.take();
         let inst = &self.insts[i.ix()];
         // A subclass may override the method with one that returns.
         let open = class.is_some_and(|c| matches!(self.t.kind_ref(c), TyK::Nom(d, _) if !self.d.ty(*d).children.is_empty()));
         // A declared result counts, even if the body can only raise so far.
         let no_result = matches!(self.t.get(inst.ret), TyK::Unit | TyK::Var(_));
-        let ret = if inst.never_returns && !open && no_result { NEVER } else { inst.ret };
+        let ret = if inst.never_returns && !open && no_result { NEVER } else { linked.unwrap_or(inst.ret) };
         if !is_std || b.args.iter().any(|a| self.may_run_code(a.ty, 0)) {
             self.after_call();
         } else if owner.is_some() && !matches!(&**self.d.func(f).name(), "get" | "contains" | "index" | "count" | "keys" | "values" | "items" | "copy") {
@@ -1393,6 +1421,22 @@ impl<'a> Checker<'a> {
             None => TK::Call(i, b.args),
         };
         block(b.setup, TExpr::new(kind, ret, span))
+    }
+
+    /// `self.handlers.setdefault(event, [])` is the list in the dict: what is added to it tells the type of all lists there.
+    /// So the result has the type variables of the object and not only what is known of them so far.
+    fn linked_result(&mut self, f: FnId, i: InstId, env: &[(Name, Ty)]) {
+        let decl = self.d.func(f);
+        let ret = self.insts[i.ix()].ret;
+        let parts = matches!(self.t.kind_ref(ret), TyK::List(_) | TyK::Dict(..) | TyK::Set(_) | TyK::Optional(_) | TyK::Tuple(_));
+        if !parts || !decl.is_std || decl.def.is_async || env.is_empty() || self.cxr().env.is_std {
+            return;
+        }
+        let (module, Some(te)) = (decl.module, &decl.def.ret) else { return };
+        let n = self.cxr().diags.len();
+        let t = self.lower_ret_in(te, module, env);
+        self.cx().diags.truncate(n);
+        self.linked = (self.t.zonk(t) == self.t.zonk(ret)).then_some(t);
     }
 
     /// A value of this type may bring user code into a library function.
@@ -1453,6 +1497,12 @@ impl<'a> Checker<'a> {
                 self.t.unify(ty, want);
                 (ps, r)
             }
+            TyK::Nom(..) if self.is_json(ty) => {
+                return match self.thing_method(&f, "__call__", span, &mut args, None, span) {
+                    Some(x) => x,
+                    None => self.run_any(f, args, span),
+                };
+            }
             TyK::Nom(..) if self.find_method(ty, "__call__", None).is_some() || self.each_below_has(ty, "__call__") => {
                 return self.method_call(f, "__call__", span, args, None, span);
             }
@@ -1489,6 +1539,7 @@ impl<'a> Checker<'a> {
         if let Some(i) = args.iter().position(|a| a.is_named_rest()) {
             // `fn(*args, **kwargs)`: a function value takes no names, so the dict must be empty.
             if let Av::T(d) = args.remove(i).value {
+                self.note_lost_names(&f);
                 self.names_in(d, name, vec![], &mut setup, span);
             }
         }
@@ -1556,7 +1607,7 @@ impl<'a> Checker<'a> {
         Some(self.lambda_of(LamSrc::Name(e), want, ps.iter().map(|t| Some(*t)).collect(), e.span))
     }
 
-    fn call_local(&mut self, f: TExpr, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    pub(super) fn call_local(&mut self, f: TExpr, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let name = def.name.name.to_string();
         let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
         let mut first = vec![];
@@ -1612,6 +1663,22 @@ impl<'a> Checker<'a> {
             let mut all = vec![CallArg { name: None, value: Av::T(o) }];
             all.extend(args);
             return if name == "_replace" { self.data_replace(name, all, span) } else { self.data_dict(name, all, span) };
+        }
+        let mut args = args;
+        if self.is_json(ty) {
+            if let Some(x) = self.thing_method(&o, name, at, &mut args, want, span) {
+                return x;
+            }
+        } else if self.needs_all_params(&args) && self.find_method(ty, name, None).is_some() {
+            // `player.hit(*xs, **options)`
+            let (first, o) = self.temp("o", o);
+            if let TK::Var(v) = o.kind {
+                if let Some(f) = self.program_json().and_then(|_| self.any_function(LamSrc::Method(v, name.into()), span)) {
+                    let r = self.run_any(f, args, span);
+                    return block(vec![first], r);
+                }
+            }
+            return TExpr::error(span);
         }
         let args = match self.set_call(&o, name, at, args, span) {
             Ok(r) => return r,
@@ -1694,7 +1761,7 @@ impl<'a> Checker<'a> {
 
     /// `ty` is the common base class that the compiler has made for some classes, see `unite.rs`, and all of them have
     /// the method, but not in the same form: with other default values.
-    fn each_below_has(&mut self, ty: Ty, name: &str) -> bool {
+    pub(super) fn each_below_has(&mut self, ty: Ty, name: &str) -> bool {
         let TyK::Nom(d, _) = self.t.get(ty) else { return false };
         let below = self.d.real_children(d);
         let made = self.d.ty(d).name.contains(" | ") && !below.is_empty();
@@ -2543,6 +2610,10 @@ impl<'a> Checker<'a> {
             Bi::DataReplace => return self.data_replace("replace", args, span),
             Bi::DataDict => return self.data_dict("asdict", args, span),
             Bi::DataTuple => return self.data_tuple(args, span),
+            Bi::Top => {
+                let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
+                return self.as_top(x, span);
+            }
             Bi::Clone | Bi::Parts | Bi::Refill => {
                 let mut args = args.iter().map(|a| self.av(&a.value, None)).collect::<Vec<_>>().into_iter();
                 let (Some(x), v) = (args.next(), args.next()) else { return TExpr::error(span) };
@@ -2570,6 +2641,10 @@ impl<'a> Checker<'a> {
                 };
             }
             Bi::EachPart => return self.each_part(args, span),
+            Bi::Attrs(a) => return self.attrs_call(a, name, args, span),
+            Bi::DictOf => return self.attrs_call(Attrs::Vars, "vars", args, span),
+            Bi::OwnAttrs(a) => return self.own_attrs(a, args, span),
+            Bi::MoreOf => return self.more_of(args, span),
             _ => {}
         }
         if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
@@ -2640,7 +2715,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

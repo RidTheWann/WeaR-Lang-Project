@@ -119,7 +119,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             // `{"user": "ana"}` and `{"user": "bo", "price": 2.5}` for the same function
-            let dynamic = self.is_json(a) && self.is_data(b) || self.is_json(b) && self.is_data(a);
+            let dynamic = self.is_json(a) && self.can_be_any(b) || self.is_json(b) && self.can_be_any(a);
             if !dynamic && (!self.is_class_result(a) || !self.is_class_result(b)) {
                 return false;
             }
@@ -212,7 +212,12 @@ impl<'a> Checker<'a> {
         if self.widen_takers(from, to, span) {
             return true;
         }
-        let Some(root) = self.t.root(to) else { return false };
+        let Some(root) = self.t.root(to) else {
+            if matches!(why, Why::Element | Why::Arg { .. }) {
+                self.ask_caller(from, to);
+            }
+            return false;
+        };
         let old = match self.t.lit_var(to) {
             Some(v) => {
                 let origins = self.t.vars[v as usize].origins.clone();
@@ -227,7 +232,7 @@ impl<'a> Checker<'a> {
             if variable && self.typed_store {
                 return None;
             }
-            self.may_mix |= variable && !self.strict && self.is_data(old) && self.is_data(from);
+            self.may_mix |= variable && !self.strict && self.can_be_any(old) && self.can_be_any(from);
             (!variable || self.mix).then(|| self.mixed(old, from, span)).flatten()
         });
         let Some(new) = new else { return false };
@@ -244,6 +249,43 @@ impl<'a> Checker<'a> {
         self.joined += u32::from(matches!(why, Why::Assign(_)) && self.is_class_result(new));
         self.new_type(root, first, new, span);
         true
+    }
+
+    fn ask_caller(&mut self, from: Ty, to: Ty) {
+        let id = self.cxr().inst;
+        let wish = (self.t.zonk(to), self.t.zonk(from));
+        let inst = &mut self.insts[id.ix()];
+        if matches!(inst.kind, InstKind::Fn(_)) && !inst.wider.contains(&wish) {
+            inst.wider.push(wish);
+        }
+    }
+
+    /// After a call of `i` with arguments of the types `params`: a list or a dict among them may have to hold more.
+    pub(super) fn widen_args(&mut self, i: InstId, params: &[Ty], span: Span) {
+        for (to, from) in self.insts[i.ix()].wider.clone() {
+            let mut found = vec![];
+            params.iter().for_each(|p| self.elements_like(*p, to, &mut found));
+            let known = found.iter().rev().find(|t| self.t.root(**t).is_some()).or(found.last());
+            if known.copied().is_some_and(|t| self.widen(from, t, &Why::Element, span)) {
+                return;
+            }
+        }
+    }
+
+    /// The types of the elements in `t` that are `want`.
+    fn elements_like(&mut self, t: Ty, want: Ty, out: &mut Vec<Ty>) {
+        let parts = match self.t.get(t) {
+            TyK::List(a) | TyK::Set(a) => vec![a],
+            TyK::Dict(k, v) => vec![k, v],
+            TyK::Optional(a) => return self.elements_like(a, want, out),
+            _ => return,
+        };
+        for p in parts {
+            if self.t.zonk(p) == want {
+                out.push(p);
+            }
+            self.elements_like(p, want, out);
+        }
     }
 
     /// `ty`, a type found out by the compiler, becomes `new`. False if the program has declared it.

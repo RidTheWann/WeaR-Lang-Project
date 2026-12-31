@@ -1,0 +1,8 @@
+C = {}
+def put(f):
+    C[f.__name__] = f
+def add(a, b): return a + b
+def hello(name="you"): return "hello " + name
+put(add)
+put(hello)
+print(C["add"](1, 2), C["hello"](), C["hello"](name="Bo"))

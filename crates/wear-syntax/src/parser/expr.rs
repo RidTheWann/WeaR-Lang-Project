@@ -62,6 +62,12 @@ fn starts_value(t: &Token) -> bool {
     }
 }
 
+/// The operand of a word that could also be a name: `await x`, `hasilkan x`. `div`, `dalam` ... may stand between two operands.
+fn follows_word(t: &Token) -> bool {
+    let infix = matches!(t.kw(), Some(Kw::In | Kw::Is | Kw::As | Kw::From | Kw::Div));
+    starts_value(t) || (t.name().is_some() && !infix)
+}
+
 impl Parser<'_> {
     /// A complete expression that must fill all tokens (inside an f-string).
     pub(super) fn whole_expr(&mut self) -> P<Expr> {
@@ -465,8 +471,7 @@ impl Parser<'_> {
             return false;
         }
         if !matches!(next.op(), Some(Op::LParen | Op::LBracket)) {
-            let infix = matches!(next.kw(), Some(Kw::In | Kw::Is | Kw::As | Kw::From | Kw::Div));
-            return starts_value(next) || (next.name().is_some() && !infix);
+            return follows_word(next);
         }
         let own = self.defs.contains(word) || self.params.contains(word);
         !own && (self.in_async || (&**word == "await" && next.is(Op::LParen)))
@@ -886,11 +891,31 @@ impl Parser<'_> {
         let mut params = vec![];
         if self.tok().hard_kw() == Some(Kw::Lambda) {
             self.bump_kw();
+            // Behind `*` or `*args`.
+            let mut named = false;
             while !self.at(Op::Colon) {
-                if self.at(Op::Star) || self.at(Op::StarStar) {
-                    self.error(self.span(), "a lambda cannot have a `*` parameter", "lambda tidak bisa punya parameter `*`");
-                    self.help("take a list instead, or write a `def`", "terima sebuah list, atau tulis `fungsi`");
-                    return Err(Reported);
+                let (star, rest) = (self.at(Op::Star), self.at(Op::StarStar));
+                if star || rest {
+                    self.mark(self.pos, mark::UNARY);
+                    self.bump();
+                    if star && self.at(Op::Comma) && !named {
+                        named = true;
+                        self.bump();
+                        continue;
+                    }
+                    let name = self.decl_name("a parameter", "parameter")?;
+                    if star && named {
+                        return self.fail(name.span, "only one parameter can have a `*`", "hanya satu parameter yang boleh memakai `*`");
+                    }
+                    let path = vec![Ident { name: if star { "list" } else { "dict" }.into(), span: name.span }];
+                    let ty = Some(TypeExpr { kind: TypeExprKind::Name { path, args: vec![] }, span: name.span });
+                    let default = rest.then(|| Expr { kind: ExprKind::Dict(vec![]), span: name.span });
+                    params.push(Param { name, ty, default, star, named: rest, rest });
+                    named = true;
+                    if rest || !self.eat(Op::Comma) {
+                        break;
+                    }
+                    continue;
                 }
                 let name = self.decl_name("a parameter", "parameter")?;
                 let mut default = None;
@@ -899,7 +924,7 @@ impl Parser<'_> {
                     self.bump();
                     default = Some(self.expr()?);
                 }
-                params.push(Param { name, ty: None, default, star: false, named: false, rest: false });
+                params.push(Param { name, ty: None, default, star: false, named, rest: false });
                 if !self.eat(Op::Comma) {
                     break;
                 }
@@ -1074,7 +1099,10 @@ impl Parser<'_> {
                 return Err(Reported);
             }
             // `hasilkan` may also be the name of a variable or function.
-            Some(Kw::Yield) if &*text == "yield" && self.in_func || !self.ahead(1).first && (self.ahead(1).kw() == Some(Kw::From) || starts_value(self.ahead(1))) => {
+            Some(Kw::Yield)
+                if (&*text == "yield" && self.in_func || !self.ahead(1).first && (self.ahead(1).kw() == Some(Kw::From) || follows_word(self.ahead(1))))
+                    && !self.element_assigned(self.pos + 1) =>
+            {
                 return self.yield_value(span);
             }
             Some(_) if !soft => return self.expected("an expression", "ekspresi"),

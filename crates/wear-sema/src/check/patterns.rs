@@ -388,6 +388,11 @@ impl<'a> Checker<'a> {
                 _ => None,
             };
         }
+        if let PatternKind::Variant { path, .. } = &p.kind {
+            if let Some(r) = self.thing_pattern(p, path, v, binds) {
+                return Some(r);
+            }
+        }
         let method = |s: &mut Self, name: &str| s.method_call_typed(v.clone(), name, vec![], span);
         let (test, more) = match &p.kind {
             PatternKind::Literal(e) if matches!(e.kind, ExprKind::None) => (method(self, "__is_none__"), None),
@@ -429,6 +434,24 @@ impl<'a> Checker<'a> {
             None => test,
         };
         Some((TExpr { span, ..test }, Pat::Con(Con::Literal(format!("{span:?}")), vec![])))
+    }
+
+    /// `case Player(name=n)` and `case Color.RED` for a value of any kind.
+    fn thing_pattern(&mut self, p: &'a Pattern, path: &'a [Ident], v: &TExpr, binds: &mut Binds) -> Option<(TExpr, Pat)> {
+        if self.cxr().env.is_std || self.strict {
+            return None;
+        }
+        let (module, span) = (self.cxr().env.module, p.span);
+        let of = |s: &Self, path: &[Ident]| if path.is_empty() { None } else { s.d.lookup_path(module, path).and_then(|e| e.ty) };
+        let d = of(self, path).or_else(|| of(self, &path[..path.len() - 1]))?;
+        let ty = self.t.mk(TyK::Nom(d, Rc::from([])));
+        if !self.d.ty(d).generics.is_empty() || self.is_json(ty) {
+            return None;
+        }
+        let test = self.thing_is(v.clone(), ty);
+        let x = self.thing_unchecked(v.clone(), ty).unwrap_or_else(|| TExpr::new(TK::Zero, ty, span));
+        let (inner, _) = self.pattern(p, x, false, binds);
+        Some((TExpr { span, ..and(test, inner) }, Pat::Con(Con::Literal(format!("{span:?}")), vec![])))
     }
 
     /// The test whether `v` matches, and what it covers. `v` can be evaluated any number of times.

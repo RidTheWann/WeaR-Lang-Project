@@ -1,0 +1,4 @@
+OPS = {"+": lambda a, b: a + b, "neg": lambda a: -a, "max": max, "pi": 3.14}
+op = OPS["+"]
+print(callable(op), callable(OPS["pi"]), callable(OPS["max"]))
+print(op(3, 4), OPS["max"](3, 4))

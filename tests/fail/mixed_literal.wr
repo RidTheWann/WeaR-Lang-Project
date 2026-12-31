@@ -1,3 +1,4 @@
+# strict
 # Objects do not mix with plain data; plain data of several types is a `Json` (tests/run/python_mixed*.wr).
 class Cat: pass
 def f(): return 1

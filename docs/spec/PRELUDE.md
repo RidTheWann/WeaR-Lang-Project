@@ -93,6 +93,11 @@ extend list[T]:
   `close` (`stmts.rs`, `calls.rs::with_method`). `__error_kind`, `__maybe_error` and `__no_trace` make the arguments of `__exit__`; `@contextmanager` uses `__Thrown` and `__Context`.
 * `enums.rs` turns `class Color(Enum)` into an `enum` with the static methods `__of__` (`Color(1)`) and `__named__` (`Color["RED"]`); `__plain__` marks enums that stand for their value.
   `class Perm(Flag)` becomes a frozen struct over `__Flag`. A type with the methods `__is_none__` and `__is_kind__(name)` (`Json`) answers `x is None`, `isinstance(x, dict)` and `case str(s)` when the program runs.
+* `Json.Other(x)` holds a value that JSON does not know: `_Held[T]` in `json.wr` for objects, sets and dicts with other keys than texts, `_Function` for functions. `check/things.rs` decides which of them a value
+  becomes. The checker notes which types `T` are held at all; operators and fields of a `Json` try those (`dynamic.rs`, `attrs.rs`). A function gets a wrapper `(list[Json], dict[str, Json]) -> Json`;
+  `__by_name` puts the arguments of a call to the parameters that the wrapper knows, with Python's messages for those that do not fit.
+* `open_attrs.rs` gives every class the methods `__vars __dir __get_attr __set_attr __has_attr` when a program uses `vars(x)`, `dir(x)` or `getattr(x, name)` with a name that is not written out. `@more` is the
+  field for names that no class declares.
 * `2j` is the call `__Imag.literal(2.0)`, and `b"..."` the call `__Octets.literal("...")`, one character per byte. `bytes` keeps its data in the field `__data: list[u8]`, which the library may read but not change;
   `bytes(__Octets(xs))` takes over a list without a copy.
 * The tables of letters in `prelude.wr` and the names in `html.wr` are written by `tools/text_tables.py`. They are packed texts, unpacked at the first use, so that

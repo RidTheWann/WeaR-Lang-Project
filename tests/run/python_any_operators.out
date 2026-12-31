@@ -1,0 +1,13 @@
+Vec(4, 6) Vec(2, 4) Vec(2, 4) Vec(3, 6) Vec(3, 6) Vec(2, 3) Vec(2, 3)
+1 4 a Vec(-1, -2) 2 [1, 2]
+true false false 4 abab
+Vec(6, 7) 3
+AttributeError 'int' object has no attribute 'x'
+TypeError unsupported operand type(s) for -: 'str' and 'int'
+v Vec
+w Vec
+k int
+s str
+[6, 3, 3, 'AB']
+matched
+vec 4

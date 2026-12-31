@@ -40,6 +40,21 @@ impl<'a> Checker<'a> {
 
     /// `declared`: parameter types that are known from elsewhere.
     pub fn lambda_of(&mut self, src: LamSrc<'a>, want: Option<Ty>, declared: Vec<Option<Ty>>, span: Span) -> TExpr {
+        if let LamSrc::Lambda { params, .. } = &src {
+            if let Some(p) = params.iter().find(|p| p.star || p.rest || p.named) {
+                self.diag(
+                    Diag::error(p.name.span, "a lambda behind `for` cannot have such a parameter", "lambda di belakang `for` tidak bisa punya parameter seperti ini")
+                        .help("write a `def`", "tulis sebuah `fungsi`"),
+                );
+                return TExpr::error(span);
+            }
+        }
+        let any = want.is_some_and(|w| self.is_json(w) || matches!(self.t.get(w), TyK::Optional(t) if self.is_json(t)));
+        if any && !self.strict && !matches!(src, LamSrc::Gen { .. }) {
+            if let Some(x) = self.any_function(src.clone(), span) {
+                return x;
+            }
+        }
         let hint = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, r) = k { Some((ps.to_vec(), r)) } else { None }));
         let mut arity = None;
         let count = match (&src, &hint) {
@@ -163,7 +178,7 @@ impl<'a> Checker<'a> {
         if let Some(name) = &decl.marks.called {
             return name.to_string();
         }
-        let name = decl.name().split(['.', '@']).next().unwrap_or_default();
+        let name = crate::star_lambdas::shown(decl.name().split(['.', '@']).next().unwrap_or_default());
         match decl.owner {
             FnOwner::None => name.to_string(),
             FnOwner::Type(d) => format!("{}.{name}", self.d.ty(d).name),
@@ -177,12 +192,13 @@ impl<'a> Checker<'a> {
             LamSrc::Lambda { body: LambdaBody::Expr(e), .. } if raw_function(e).is_some() => raw_function(e).unwrap_or(e),
             LamSrc::Lambda { .. } => return self.called_here("<lambda>"),
             LamSrc::Gen { .. } => return self.called_here("<genexpr>"),
-            LamSrc::Def(d) => return crate::decls::called_mark(d).map_or_else(|| self.called_here(&d.name.name), |n| n.to_string()),
+            LamSrc::Def(d) => return crate::decls::called_mark(d).map_or_else(|| self.called_here(crate::star_lambdas::shown(&d.name.name)), |n| n.to_string()),
             LamSrc::Method(v, name) => {
                 let ty = self.var_ty(*v);
                 return self.find_method(ty, name, None).map_or(name.to_string(), |(f, _)| self.called(f));
             }
-            LamSrc::Name(e) => *e,
+            LamSrc::Name(e) | LamSrc::Any(super::things::AnyFn::Expr(e)) => *e,
+            LamSrc::Any(_) => return self.called_here("<lambda>"),
         };
         if let ast::ExprKind::Name(n) = &e.kind {
             if let super::exprs::Res::Fn(f) = self.resolve(n) {
@@ -251,6 +267,7 @@ impl<'a> Checker<'a> {
             LamSrc::Def(d) => d.name.name.to_string(),
             LamSrc::Name(e) => super::calls::callee_name(e),
             LamSrc::Method(_, n) => n.to_string(),
+            LamSrc::Any(_) => "function".into(),
         };
         // `self` inside `__init__`: the closure may use the whole object later.
         if self.cxr().init.is_some() && self.mentions_self(&src) {
@@ -346,7 +363,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Smallest and largest number of arguments a named function takes.
-    fn arity_of(&mut self, e: &'a ast::Expr) -> (usize, usize) {
+    pub(super) fn arity_of(&mut self, e: &'a ast::Expr) -> (usize, usize) {
         let of = |s: &Self, fs: &[FnId]| {
             let all = fs.iter().map(|f| s.d.func(*f).arity());
             all.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((1, 1))
@@ -565,7 +582,7 @@ impl<'a> Checker<'a> {
             };
             let v = match &src {
                 LamSrc::Gen { head, .. } => Self::gen_head_vars(head)[i],
-                LamSrc::Name(_) | LamSrc::Method(..) => self.declare(&names[i], *t, at, VarKind::Temp),
+                LamSrc::Name(_) | LamSrc::Method(..) | LamSrc::Any(_) => self.declare(&names[i], *t, at, VarKind::Temp),
                 _ => self.declare(&names[i], *t, at, VarKind::Param),
             };
             self.flow().set_var(v);
@@ -615,6 +632,10 @@ impl<'a> Checker<'a> {
                 let want = (self.t.open_var(ret).is_none() && ret != UNIT).then_some(ret);
                 let x = self.call_args(span, e, args, want);
                 self.lambda_result(x, ret)
+            }
+            LamSrc::Any(f) => {
+                let [args, names] = [0, 1].map(|i| TExpr::new(TK::Var(vars[i]), params[i], span));
+                self.any_body(f, args, names, span)
             }
             LamSrc::Method(v, m) => {
                 let args = typed(self);
@@ -719,7 +740,7 @@ impl<'a> Checker<'a> {
 }
 
 /// `f.raw` of `lambda x: f.raw(x)`, which a decorator gets for a function without types
-fn raw_function(e: &ast::Expr) -> Option<&ast::Expr> {
+pub(super) fn raw_function(e: &ast::Expr) -> Option<&ast::Expr> {
     match &e.kind {
         ast::ExprKind::Call { callee, .. } => match &callee.kind {
             ast::ExprKind::Name(n) if n.ends_with(".raw") || n.ends_with(".none") => Some(callee),

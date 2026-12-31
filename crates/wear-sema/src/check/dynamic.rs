@@ -5,8 +5,8 @@ use super::calls::Av;
 use super::exprs::*;
 use super::iter::{IterSrc, Src};
 use super::widen::MAX_PASSES;
+use super::things::Unfit;
 use super::*;
-use crate::modules::imports_std;
 use wear_ir::Builtin;
 use wear_syntax::ast::{BinOp, Expr, ExprKind};
 
@@ -95,31 +95,13 @@ impl<'a> Checker<'a> {
 
     /// Elements of this type can become a `Json` when another value is added later. Int literals have a variable of their own.
     pub(super) fn may_mix(&self, t: Ty) -> bool {
-        !self.cxr().env.is_std && self.t.root(t).is_none() && !self.t.has_vars(t) && !self.is_json(t) && self.is_data(t)
+        !self.cxr().env.is_std && self.t.root(t).is_none() && !self.t.has_vars(t) && !self.is_json(t) && self.can_be_any(t)
     }
 
     /// `row["n"] = int(row["n"])`: if the rows are those of a `csv.DictReader`, they have to hold any plain value.
     pub(super) fn want_cells(&mut self) {
         let csv = self.loaded.mods.iter().position(|m| m.is_std && m.name == "csv" && !m.mixes);
         self.wants_mix.extend(csv.map(|m| ModId(m as u32)));
-    }
-
-    /// An object among data in a module that does not know of JSON. With `import json` it is an error at run time, as in Python.
-    /// So are dicts with numbers as keys, which JSON writes as texts.
-    pub(super) fn is_no_data(&self, ty: Ty) -> bool {
-        let module = &self.loaded.mods[self.cxr().env.module.0 as usize];
-        if !module.mixes || ["json", "csv", "pprint", "logging", "unittest"].iter().any(|n| imports_std(self.loaded, &module.ast.body, n)) {
-            return false;
-        }
-        let d = match self.t.get(ty) {
-            TyK::Optional(t) | TyK::List(t) => return self.is_no_data(t),
-            TyK::Dict(k, v) => return self.t.get(k) != TyK::Str && (self.t.open_lit(k) || self.t.open_var(k).is_none()) || self.is_no_data(v),
-            TyK::Nom(d, _) => d,
-            _ => return false,
-        };
-        let gives = ["to_json", "items", "__plain__", "__tuple__"];
-        self.is_class(ty)
-            && !gives.iter().any(|m| self.d.has_member(d, m) || self.d.subclass_with(d, |t| t.methods.contains_key(*m)).is_some())
     }
 
     /// A `list[Json]` or `dict[str, Json]` gets into a `Json` as it is, others are copied.
@@ -175,14 +157,21 @@ impl<'a> Checker<'a> {
                 return Some(self.t.tuple(parts?));
             }
         }
-        if let (Some(x), Some(y)) = (self.long_tuple(a), self.long_tuple(b)) {
-            let elem = self.join_parts(x, y, span)?;
+        // `(max, (3, 9))` and `(len, ("abc",))`: rows of any length.
+        let row = |s: &Self, t: Ty| match s.t.get(t) {
+            TyK::Tuple(ts) if !ts.is_empty() => Some(ts.to_vec()),
+            _ => s.long_tuple(t).map(|t| vec![t]),
+        };
+        if let (Some(x), Some(y)) = (row(self, a), row(self, b)) {
+            let mut parts = x.into_iter().chain(y);
+            let first = parts.next()?;
+            let elem = parts.try_fold(first, |a, b| self.join_parts(a, b, span))?;
             return self.long_type(elem);
         }
         if json.is_some() && !mixes {
             return json;
         }
-        if !self.is_data(a) || !self.is_data(b) {
+        if !self.can_be_any(a) || !self.can_be_any(b) || self.waits_for_base(a, b) {
             return None;
         }
         if self.strict && !silent {
@@ -215,7 +204,7 @@ impl<'a> Checker<'a> {
         let InstKind::Fn(f) = self.insts[over.ix()].kind else { return None };
         let f = self.d.func(f);
         let (m, span) = (f.module, f.def.name.span);
-        if self.is_std_mod(m) || f.def.ret.is_some() || !self.is_data(a) || !self.is_data(b) {
+        if self.is_std_mod(m) || f.def.ret.is_some() || !self.can_be_any(a) || !self.can_be_any(b) {
             return None;
         }
         self.mixed_in(m, false, a, b, span, span)
@@ -264,7 +253,7 @@ impl<'a> Checker<'a> {
             return if self.is_new(&e) { self.json_elements(e, to, false) } else { Err(e) };
         }
         if let Some(inner) = optional(self, to) {
-            if self.plain_reader(inner).is_none() {
+            if self.plain_reader(inner).is_none() && !self.reads_thing(inner) {
                 return Err(e);
             }
             let (s, j) = self.temp("j", e);
@@ -282,9 +271,43 @@ impl<'a> Checker<'a> {
             let ty = self.concrete(to);
             return Ok(TExpr { ty, ..TExpr::new(TK::Zero, ty, span) });
         }
+        if self.reads_thing(to) {
+            if let TyK::Func(..) = self.t.get(to) {
+                return Ok(self.json_as_function(e, to, span));
+            }
+            let shown = self.show(to);
+            // `Decimal("1.5") + j` with an int in `j`
+            if self.takes_int(to) {
+                let (s, j) = self.temp("j", e);
+                let whole = self.method_call_typed(j.clone(), "__has_kind", vec![str_lit("int", span)], span);
+                let n = self.method_call_typed(j.clone(), "__as_int", vec![], span);
+                let n = self.try_coerce(n, to)?;
+                let x = self.thing_as(j.clone(), to, Unfit::Type(&shown)).ok_or(j)?;
+                return Ok(block(vec![s], TExpr::new(TK::Cond(whole.boxed(), n.boxed(), x.boxed()), to, span)));
+            }
+            return self.thing_as(e.clone(), to, Unfit::Type(&shown)).ok_or(e);
+        }
         let Some(reader) = self.plain_reader(to) else { return Err(e) };
         let x = self.method_call_typed(e, reader, vec![], span);
         self.try_coerce(x, to)
+    }
+
+    /// `p: Player = state["player"]`, `f: Callable = state["on_win"]`
+    fn reads_thing(&mut self, to: Ty) -> bool {
+        if self.cxr().env.is_std || self.strict {
+            return false;
+        }
+        match self.t.get(to) {
+            TyK::Func(..) => true,
+            TyK::Set(_) | TyK::Nom(..) => !self.is_json(to) && self.held_as(to).is_some(),
+            _ => false,
+        }
+    }
+
+    /// A type like `Decimal`, whose `__from__` takes an int.
+    pub(super) fn takes_int(&mut self, t: Ty) -> bool {
+        let hook = self.from_hook(t).and_then(|(f, owner)| self.hook_param(f, owner));
+        hook.is_some_and(|p| matches!(self.t.get(p), TyK::Int(_)))
     }
 
     /// `list(j["tags"])` and the like: nobody else has this list.
@@ -422,7 +445,8 @@ impl<'a> Checker<'a> {
         }
         let json = self.json_type()?;
         let (list, dict) = (self.t.list(json), self.t.dict(STR, json));
-        for (ty, reader) in [(STR, "__as_str"), (list, "as_list"), (dict, "as_dict")] {
+        let set = self.t.set(json);
+        for (ty, reader) in [(STR, "__as_str"), (list, "as_list"), (dict, "as_dict"), (set, "__as_set")] {
             if self.find_method(ty, name, None).is_some() {
                 return Some(self.method_call_typed(o.clone(), reader, vec![], o.span));
             }
