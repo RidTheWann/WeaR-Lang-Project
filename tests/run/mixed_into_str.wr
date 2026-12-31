@@ -1,0 +1,39 @@
+# A Json and a plain str for the same result, list, dict or field.
+def get(d, k):
+    if k not in d: return "?"
+    return d[k]
+d = {"a": 1, "b": "x"}
+print(get(d, "a"), get(d, "b"), get(d, "c"))
+d2 = {"a": 1, "b": "x"}
+xs = ["q"]
+xs.append(d2["a"])
+print(xs)
+class C:
+    def __init__(self): self.v = ""
+    def load(self, d): self.v = d["a"]
+c = C(); c.load({"a": 1, "b": "x"}); print(c.v)
+d5 = {"a": 1, "b": "x"}
+out5 = {"z": 0}
+for k, v in d5.items(): out5[k] = v
+print(out5)
+def f(n):
+    if n == 0: return "zero"
+    return [n] if n > 1 else {"one": n}
+def g(n):
+    if n == 0: return 0
+    return "many" if n > 1 else 1.5
+def h(n):
+    if n == 0: return "a"
+    return n if n > 1 else "b"
+def k(n):
+    if n == 0: return ("a", 1)
+    return ("b", 2) if n > 1 else ("c", 3)
+print([f(i) for i in range(3)], [g(i) for i in range(3)], [h(i) for i in range(3)], [k(i) for i in range(3)])
+people = [{"name": "Ann", "age": 30}, {"name": "Bo", "age": 4}]
+shown = ["x"]
+for one in people: shown.append(one["name"])
+print(", ".join(shown), sorted(shown), max(shown), len(shown[0]))
+def show(texts): return "|".join(texts)
+print(show(shown))
+ages = [one["age"] for one in people]
+print(sum(ages), max(ages), sum(ages) / len(ages), sorted(ages), min(ages) + 1)

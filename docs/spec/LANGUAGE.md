@@ -649,6 +649,7 @@ Where these modules differ from Python:
   is checked: another kind raises TypeError, and only a `T?` accepts null. An `int` fits a `float`, and a `float` without a fraction an `int`.
 * An operator with a `str` or `float` on the other side gives that type, otherwise a `Json`. `total = 0` with `total += j["n"]` later is a `Json`, too, so that a float can be added.
 * A list or dict inside does not turn into a `list[str]` by itself, for changes to the copy would be lost: write `list(j["tags"])`, `dict(j["sizes"])`, `set(...)`, `sorted(...)`.
+  Functions of the library take a `list[Json]` for a `list[str]`, as they do not change it: `", ".join([r["name"] for r in rows])`.
 * `Item(**j)` hands the names of an object on as arguments (6).
 * `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError, a wrong index IndexError, and what the
   kind of the value does not have a TypeError or AttributeError with Python's text (`'int' object is not subscriptable`, `'int' object has no attribute 'upper'`).
@@ -672,6 +673,7 @@ program keeps its types and its speed.
 
 * A declared type stays as it is: with `xs: list[int] = []`, `xs.append("x")` is an error. So are objects, sets or functions among data (give the classes a common base, or use a dataclass), and keys of
   several types in a dict. A plain variable does not change into a `Json` because of a later assignment.
+* `if k not in row: return "?"` with `return row[k]` behind it returns a `Json`, and so are the elements of `names = ["x"]` with `names.append(row[k])` and a field that begins as `self.name = ""`.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
 * Methods without `->` that give an int in one class and a str in another return `Json`. So does `a or b` with an int and a str. `d = {"name": "Ann"}` with `d["age"] = 30` behind it is a `dict[str, Json]`.
 * `d.get(k, default)` with a default of another type leaves the type of the dict alone: `ages.get(name, "unknown")` is a `Json`, `dist.get(node, float("inf"))` a float.

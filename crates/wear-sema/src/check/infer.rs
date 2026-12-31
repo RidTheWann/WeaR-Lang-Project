@@ -638,6 +638,10 @@ impl<'a> Checker<'a> {
         if self.is_json(to) {
             self.share(&e, to);
         }
+        if self.takes_any(e.ty, to, why, e.span) {
+            let span = e.span;
+            return self.try_coerce(e, to).unwrap_or(TExpr::error(span));
+        }
         let e = match self.try_coerce(e, to) {
             // Only the type that a test found out fits.
             Err(e) if self.hope(&e).is_some() => self.hoped(e),

@@ -2827,7 +2827,7 @@ impl<'a> Checker<'a> {
             Some(w) if self.is_json(w) => Some(w),
             // The place that expects it may still become wider.
             Some(w) if [x.ty, y.ty].iter().any(|t| self.t.shallow(*t) != self.t.shallow(w)) && self.is_inferred(w) => {
-                Some(self.join_types(x.ty, y.ty).unwrap_or(w))
+                Some(self.join_types(x.ty, y.ty).or_else(|| self.mixed(x.ty, y.ty, span)).unwrap_or(w))
             }
             Some(w) => Some(w),
             None => self.join_types(x.ty, y.ty),

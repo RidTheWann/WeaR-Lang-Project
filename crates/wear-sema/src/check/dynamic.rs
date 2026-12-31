@@ -318,6 +318,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `", ".join(names)` with a `list[Json]`: functions of the library only read such an argument, so a copy will do.
+    pub(super) fn plain_elements(&mut self, e: TExpr, to: Ty) -> TExpr {
+        let to = if let TyK::Optional(t) = self.t.get(to) { t } else { to };
+        if self.t.zonk(e.ty) == self.t.zonk(to) { e } else { self.json_elements(e, to, true).unwrap_or_else(|e| e) }
+    }
+
     /// `tags: list[str] = list(j["tags"])`: takes the plain value out of every element.
     fn json_elements(&mut self, e: TExpr, to: Ty, deep: bool) -> Result<TExpr, TExpr> {
         let span = e.span;

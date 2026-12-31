@@ -174,6 +174,13 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// `if k not in row: return "?"` and then `return row[k]`: as nobody declared a `str`, the place is for any kind
+    /// of value. A plain variable keeps its type.
+    pub(super) fn takes_any(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
+        let place = matches!(why, Why::Return(_) | Why::Element | Why::Field(_) | Why::Arg { .. });
+        place && self.is_json(from) && self.t.get(to) == TyK::Str && self.is_inferred(to) && self.widen(from, to, why, span)
+    }
+
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
     /// place without a declared type and can be one that both fit.
     pub(super) fn widen(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
