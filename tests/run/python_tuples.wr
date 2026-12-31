@@ -1,77 +1,44 @@
-def perms(xs, cur=()):
-    if not xs:
-        print(cur)
-        return
-    for i in range(len(xs)):
-        perms(xs[:i] + xs[i + 1:], cur + (xs[i],))
-perms([1, 2, 3])
-r = ()
-for i in range(3):
-    r += (i,)
-print(r, r[1], (9,) + r)
+# Tuples whose length is known only when the program runs.
+from collections import defaultdict
+from functools import lru_cache
 
-from collections import deque
-g = {"a": ["b", "c"], "b": ["d"], "c": ["d"], "d": []}
-def path(s, t):
-    q = deque([(s, (s,))])
-    while q:
-        n, p = q.popleft()
-        if n == t: return p
-        for m in g[n]:
-            q.append((m, p + (m,)))
-    return None
-print(path("a", "d"))
-xs = [(1,), (1, 2), (3, 4, 5)]
-print(xs, [len(x) for x in xs])
-def f(*args): return args[1:]
-print(f(1, 2, 3), f(1))
+groups = defaultdict(list)
+for w in "tea eat tan ate nat bat".split():
+    groups[tuple(sorted(w))].append(w)
+print(list(groups.values()), len(groups))
+print(list(groups)[0], tuple([1]), tuple(range(4)), tuple("ab"), tuple((1, 2)), tuple(x * x for x in [2, 3]))
 
-from typing import Tuple, List
-def split(name: str) -> Tuple[str, ...]:
-    return tuple(name.split())
-print(split("a b c"))
-def total(*nums: int, scale: int = 1) -> int:
-    return sum(nums) * scale
-print(total(1, 2, 3, scale=2))
-class Reg:
-    items: Tuple[str, ...] = ()
-    def add(self, x: str): self.items = self.items + (x,)
-r2 = Reg(); r2.add("q"); r2.add("w"); print(r2.items)
+def total(xs: tuple[int, ...]) -> int: return sum(xs)
+print(total((1, 2, 3)), total(tuple([4, 5])))
 
-from collections import namedtuple
-Point = namedtuple("Point", ["x", "y"])
-P3 = namedtuple("P3", "a b, c", defaults=[7])
-p = Point(3, 4)
-print(p, p.x, p[1], p._fields, Point._fields)
-x, y = p
-print(x + y, p == Point(3, 4), p == (3, 4), p < Point(4, 0), len(p))
-q = p._replace(y=10)
-print(q, q._asdict())
-print(P3("k", 2), P3("z", 1, c=2))
-d = {p: "start"}
-print(d[Point(3, 4)])
-pts = [Point(5, 1), Point(2, 2)]
-print(sorted(pts), max(pts, key=lambda r: r.y))
-for a, b in pts: print(a, b)
+@lru_cache(maxsize=None)
+def ways(amount: int, coins: tuple[int, ...]) -> int:
+    if amount == 0: return 1
+    if amount < 0 or not coins: return 0
+    return ways(amount - coins[0], coins) + ways(amount, coins[1:])
+print(ways(50, (25, 10, 5, 1)))
 
-import collections
-Card = collections.namedtuple('Card', 'rank suit')
-deck = [Card(r, s) for s in "SH" for r in [2, 3]]
-print(deck, deck[0].suit)
+t = tuple(int(p) for p in "1.10.0".split("."))
+print(t, t[0], t[-1], t[1:], len(t), 10 in t, t.index(10), t < (1, 11), t == (1, 10, 0), t + (7,), max(t))
+a, b, c = t
+print(a + b + c, [n for n in t], sorted([t, (1, 2, 3), tuple([0])]))
+seen = {t: "a"}
+seen[(1, 10, 0)] = "b"
+print(seen, (1, 10, 0) in seen)
 
-from typing import NamedTuple, Any
-class E(NamedTuple):
-    name: str
-    age: int = 3
-print(E("a"), E("a")._replace(age=5), E._fields)
-from dataclasses import dataclass
-@dataclass
-class Ev:
-    name: str
-    data: Any = None
-print(Ev("a", 5), Ev("b"))
-@dataclass
-class Q:
-    data: Any
-    prio: int = 0
-print(Q([1, 2]), Q([3], 4) == Q([3], 4))
+class Version:
+    parts: tuple[int, ...]
+    def __init__(self, text: str): self.parts = tuple(map(int, text.split(".")))
+    def bump(self) -> tuple[int, ...]: return (*self.parts[:-1], self.parts[-1] + 1)
+v = Version("3.4")
+print(v.parts, v.bump())
+def paths(graph, start, goal):
+    todo = [tuple([start])]
+    while todo:
+        p = todo.pop(0)
+        if p[-1] == goal: yield p
+        for n in graph[p[-1]]:
+            if n not in p: todo.append(p + (n,))
+print(list(paths({1: [2, 3], 2: [3], 3: [1]}, 1, 3)))
+board = tuple(tuple(int(c) for c in row) for row in ["123", "456"])
+print(board, board[1][2], {board: 1}[board], [list(r) for r in zip(*board)])
