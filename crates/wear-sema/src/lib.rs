@@ -2,6 +2,7 @@
 
 mod annotations;
 mod argparse;
+mod attr_hooks;
 mod check;
 mod class_attrs;
 mod decls;

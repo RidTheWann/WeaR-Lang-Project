@@ -45,6 +45,7 @@ pub enum Bi {
     /// Library: stops the program or raises the error.
     Stop(Stop),
     HasAttr,
+    Callable,
     /// `dataclasses.replace` and `dataclasses.asdict`
     DataReplace,
     DataDict,
@@ -83,6 +84,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__stop_key", Bi::Stop(Stop::Key)),
     ("__stop_index", Bi::Stop(Stop::Index)),
     (crate::reflect::HAS, Bi::HasAttr),
+    ("callable", Bi::Callable),
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
     ("__astuple", Bi::DataTuple),
@@ -1010,13 +1012,13 @@ fn never_called(name: &str) -> Option<(&'static str, &'static str)> {
             "`__init__` makes the object; for one object that everybody shares, write a function with `@cache` that returns it",
             "`__init__` yang membuat objek; untuk satu objek yang dipakai bersama, tulis fungsi dengan `@cache` yang mengembalikannya",
         ),
-        "__setattr__" | "__delattr__" => (
-            "to check or refuse a new value, write a property with a setter: `@property` and `@name.setter`; `@dataclass(frozen=True)` refuses all",
-            "untuk memeriksa atau menolak nilai baru, tulis properti dengan setter: `@property` dan `@nama.setter`; `@dataclass(frozen=True)` menolak semuanya",
+        "__delattr__" => (
+            "an object keeps its fields as long as it lives; set the field to None instead",
+            "objek menyimpan semua atributnya selama ia hidup; isi atributnya dengan None saja",
         ),
-        "__getattr__" | "__getattribute__" => (
-            "the fields of a class are fixed when the program is compiled; for names from data write `__getitem__` and `obj[\"name\"]`, or a property for each name",
-            "field sebuah kelas sudah tetap saat program dikompilasi; untuk nama dari data tulis `__getitem__` dan `obj[\"nama\"]`, atau satu properti untuk tiap nama",
+        "__getattribute__" => (
+            "write `__getattr__(self, name)`, which is called for names that the class does not have, or a property for each name",
+            "tulis `__getattr__(self, name)`, yang dipanggil untuk nama yang tidak dimiliki kelas, atau satu properti untuk tiap nama",
         ),
         "__get__" | "__set__" | "__delete__" | "__set_name__" => (
             "objects that act as fields of another class do not exist; write a property with `@property` and `@name.setter`",

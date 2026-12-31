@@ -363,6 +363,10 @@ impl Typing {
                     }
                     _ => {}
                 }
+                // The parts are found out.
+                if !self.is_std && path.len() == 1 && matches!(&**word, "tuple" | "Tuple") && count == 0 {
+                    return None;
+                }
                 if path.len() == 1 && &**word == "type" && count > 0 {
                     return self.class(args, param, span);
                 }

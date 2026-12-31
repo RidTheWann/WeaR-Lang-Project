@@ -1,0 +1,25 @@
+blue 12 BLUE
+AttributeError nothing
+true false 12 ?
+start 3
+start 2
+91 V4! 6 4
+stop
+['power', 'name', 'start', 'start', 'stop']
+1.5 2 true false 5.0
+'Row' object has no attribute 'zz'
+set x 1
+set y 2
+set label 1/2
+set x 6
+set label new
+y must not be negative 2
+6 2 new
+error: cannot assign to field 'x'
+Point(3, 4)
+example 80 missing 2 {'host': 'example', 'port': '80'}
+derived n 1
+base n
+2 own base other
+base other base own
+base other own

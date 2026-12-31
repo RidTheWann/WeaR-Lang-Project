@@ -108,7 +108,7 @@ impl<'a> Checker<'a> {
     pub fn call(&mut self, e: &'a Expr, callee: &'a Expr, args: &'a [ast::Arg], want: Option<Ty>) -> TExpr {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
-                Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2,
+                Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
                 Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat"),
                 _ => false,
             };
@@ -438,7 +438,7 @@ impl<'a> Checker<'a> {
         TExpr::new(kind, ty, span)
     }
 
-    fn is_callable(&mut self, ty: Ty) -> bool {
+    pub fn is_callable(&mut self, ty: Ty) -> bool {
         match self.t.get(ty) {
             TyK::Func(..) => true,
             TyK::Optional(t) => matches!(self.t.get(t), TyK::Func(..)),
@@ -1511,6 +1511,12 @@ impl<'a> Checker<'a> {
             let value = self.plain_value(o);
             return self.method_call(value, name, at, args, want, span);
         }
+        if self.field(ty, name).is_none() && self.implied_method(ty, &format!("{}{name}", crate::implied::GET)).is_none() {
+            let hook = crate::attr_hooks::hook(crate::attr_hooks::CALL, name);
+            if let Some((f, owner)) = self.method_for(ty, &hook, &args) {
+                return self.call_fn(f, Some(owner), Some(o), &[], args, want, span);
+            }
+        }
         // A field that holds a function, or an error message.
         let ident = Ident { name: name.into(), span: at };
         let place = self.field_of(o, &ident, at, None);
@@ -2312,7 +2318,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Clone | Bi::Parts | Bi::Refill => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Parts | Bi::Refill => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.

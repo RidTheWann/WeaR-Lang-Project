@@ -578,8 +578,12 @@ impl<'a> Checker<'a> {
             _ => own_name.to_string(),
         };
         let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
-        let name =
-            if generic { format!("{base_name}({})", self.t.show_all(method_params)) } else { base_name };
+        let shown = self.t.show_all(method_params);
+        let (generic, name) = match base_name.split_once(' ') {
+            Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown)),
+            None if generic => (true, format!("{base_name}({shown})")),
+            None => (false, base_name),
+        };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
         let yields = scan::yields(&def.body) && !is_struct_init;
         let returns = yields || scan::returns_value(&def.body);

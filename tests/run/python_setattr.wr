@@ -1,0 +1,80 @@
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Circle:
+    r: float
+    area: float = field(init=False)
+    names: tuple = field(init=False, default=())
+
+    def __post_init__(self):
+        if self.r < 0:
+            raise ValueError("negative")
+        object.__setattr__(self, "area", 3 * self.r ** 2)
+
+
+c = Circle(2.0)
+print(c)
+try:
+    Circle(-1.0)
+except ValueError as e:
+    print(e)
+
+ALLOWED = ("host", "port")
+
+
+class Options:
+    def __init__(self, **kw):
+        self.values = {}
+        self.locked = False
+        for k, v in kw.items():
+            self.values[k] = v
+
+    def __getattr__(self, name):
+        if name not in ALLOWED:
+            raise AttributeError(f"unknown option {name!r}, use one of {', '.join(ALLOWED)}")
+        return self.values.get(name)
+
+    def lock(self):
+        self.locked = True
+        return self
+
+
+o = Options(host="a", port="80")
+print(o.host, o.port, o.lock().locked)
+try:
+    print(o.user)
+except AttributeError as e:
+    print(e)
+
+
+class Tracked:
+    """Knows which of its fields changed."""
+
+    def __init__(self, name, size):
+        super().__setattr__("_changes", [])
+        self.name = name
+        self.size = size
+        self._changes.clear()
+
+    def __setattr__(self, key, value):
+        old = getattr(self, key, None)
+        if old != value:
+            self._changes.append(key)
+        super().__setattr__(key, value)
+
+
+class SubTracked(Tracked):
+    def __init__(self, name, size, extra):
+        super().__init__(name, size)
+        self.extra = extra
+
+
+t = Tracked("a", 1)
+t.size = 5
+t.name = "a"
+print(t._changes, t.size)
+s = SubTracked("b", 2, 1.5)
+s.extra = 2.5
+s.name = "c"
+print(s._changes, s.name, s.extra, s.size)
