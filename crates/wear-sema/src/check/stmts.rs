@@ -75,13 +75,15 @@ impl<'a> Checker<'a> {
         if !self.at_module_top() {
             self.local_functions(b);
         }
+        // `__getattr__` for one name need not reach all of the method.
+        let for_name = matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).name().contains(' '));
         let mut warned = self.cxr().env.is_std || self.cxr().skipping;
         for s in b {
             if !self.cxr().flow.dead {
                 out.extend(self.stmt(s));
                 continue;
             }
-            if self.cxr().quiet {
+            if self.cxr().quiet || for_name {
                 // `if isinstance(x, list): return ...` was decided by the type of `x`: the rest is
                 // the other branch, which may not fit.
                 continue;

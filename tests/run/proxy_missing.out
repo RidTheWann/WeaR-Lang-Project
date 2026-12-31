@@ -1,0 +1,38 @@
+100 100PS
+true false false none 5
+'Engine' object has no attribute 'fly'
+'Engine' object has no attribute 'tail'
+'Engine' object has no attribute 'nose'
+['hp', 'info', 'hp', 'wings', 'wings', 'wheels', 'fly', 'tail', 'nose']
+['hp'] ['hp']
+100 false none false
+'Motor' object has no attribute 'tail'
+'Motor' object has no attribute 'wings'
+100 false none true
+'Motor' object has no attribute 'tail'
+'Motor' object has no attribute 'wings'
+100 true two false
+'Motor' object has no attribute 'tail'
+two
+1 false 5
+no zz
+1 false 5
+no zz
+go false false
+'Pump' object has no attribute 'fly'
+'Pump' object has no attribute 'swim'
+go true false
+fly 3
+'Pump' object has no attribute 'swim'
+go false false
+'Pump' object has no attribute 'fly'
+'Pump' object has no attribute 'swim'
+go false false
+'Pump' object has no attribute 'fly'
+'Pump' object has no attribute 'swim'
+7
+5 [] [none]
+6
+a
+b
+2 3

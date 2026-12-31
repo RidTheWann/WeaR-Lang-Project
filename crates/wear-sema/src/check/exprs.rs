@@ -2206,11 +2206,6 @@ impl<'a> Checker<'a> {
             return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
         }
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
-        if let (false, true, Some((f, owner))) = (has, ty == plain, self.find_method(plain, &hook(HAS, m), Some(0))) {
-            let expr = self.call_fn(f, Some(owner), Some(v), &[], vec![], None, span);
-            let here = std::mem::take(self.flow());
-            return Cond { expr, yes: here.clone(), no: here, known: None };
-        }
         let mut below = vec![];
         let mut todo = match self.t.get(plain) {
             TyK::Nom(d, _) if !has && v.is_simple() => self.d.real_children(d),
@@ -2228,6 +2223,14 @@ impl<'a> Checker<'a> {
                 todo.extend(self.d.real_children(d));
             }
         }
+        let test = |v: &TExpr, t: Ty| TExpr::new(TK::IsInstance(v.clone().boxed(), t), BOOL, span);
+        if let (false, true, Some((f, owner))) = (has, ty == plain, self.find_method(plain, &hook(HAS, m), Some(0))) {
+            let declared = below.into_iter().map(|t| test(&v, t)).reduce(or);
+            let asked = self.call_fn(f, Some(owner), Some(v), &[], vec![], None, span);
+            let here = std::mem::take(self.flow());
+            let expr = declared.into_iter().chain([asked]).reduce(or).unwrap_or(boolean(false, span));
+            return Cond { expr: TExpr { span, ..expr }, yes: here.clone(), no: here, known: None };
+        }
         let path = self.test_path(&v);
         let no = self.cxr().flow.clone();
         if below.is_empty() && (has || ty == plain) {
@@ -2243,8 +2246,7 @@ impl<'a> Checker<'a> {
         }
         let yes = std::mem::take(self.flow());
         let value = if ty == plain { v.clone() } else { unwrap(v.clone(), plain, false) };
-        let test = |t: Ty| TExpr::new(TK::IsInstance(value.clone().boxed(), t), BOOL, span);
-        let all = below.into_iter().map(test).reduce(or).unwrap_or(boolean(has, span));
+        let all = below.into_iter().map(|t| test(&value, t)).reduce(or).unwrap_or(boolean(has, span));
         let expr = if ty == plain { all } else { and(not(is_none(v)), all) };
         Cond { expr: TExpr { span, ..expr }, yes, no, known: None }
     }
@@ -2800,6 +2802,15 @@ impl<'a> Checker<'a> {
         self.cx().as_text = None;
         let after2 = std::mem::take(self.flow());
         self.cx().flow = after.join(after2);
+        // `getattr(x, "size", 0)` where `x` has no `size`
+        let (x, y) = match (self.is_mistake(&x), self.is_mistake(&y)) {
+            (true, false) if y.ty != UNIT => (self.mistake_as(x, y.ty), y),
+            (false, true) if x.ty != UNIT => {
+                let y = self.mistake_as(y, x.ty);
+                (x, y)
+            }
+            _ => (x, y),
+        };
         let units = [x.ty, y.ty].map(|t| matches!(self.t.get(t), TyK::Unit | TyK::Never));
         if units == [true, true] {
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), UNIT, span);

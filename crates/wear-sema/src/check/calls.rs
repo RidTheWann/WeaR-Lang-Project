@@ -1253,9 +1253,13 @@ impl<'a> Checker<'a> {
             b.args.insert(0, r);
         }
         let i = self.instantiate(f, owner, b.env, b.params, span);
-        let inst = &self.insts[i.ix()];
         // A subclass may override the method with one that returns.
         let open = class.is_some_and(|c| matches!(self.t.kind_ref(c), TyK::Nom(d, _) if !self.d.ty(*d).children.is_empty()));
+        let open = open && !self.never_knows(i, f, span);
+        if !open && self.is_hook(i) && self.insts[i.ix()].never_returns {
+            self.t.unify(self.insts[i.ix()].ret, UNIT);
+        }
+        let inst = &self.insts[i.ix()];
         // A declared result counts, even if the body can only raise so far.
         let no_result = matches!(self.t.get(inst.ret), TyK::Unit | TyK::Var(_));
         let ret = if inst.never_returns && !open && no_result { NEVER } else { inst.ret };
@@ -1680,6 +1684,30 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         o
+    }
+
+    /// `__getattr__` raises an error for this name, in the subclasses, too.
+    fn never_knows(&mut self, i: InstId, f: FnId, span: Span) -> bool {
+        if !self.is_hook(i) || !self.insts[i.ix()].never_returns {
+            return false;
+        }
+        let (ret, name) = (self.insts[i.ix()].ret, self.d.func(f).name().clone());
+        let args = self.insts[i.ix()].params[1..].to_vec();
+        let FnOwner::Type(d) = self.d.func(f).owner else { return false };
+        let mut todo = self.d.ty(d).children.clone();
+        while let Some(c) = todo.pop() {
+            todo.extend(self.d.ty(c).children.iter().copied());
+            let own = self.d.ty(c).methods.get(&name).map(|fs| fs[0]);
+            let Some(own) = own.filter(|_| self.d.ty(c).generics.is_empty()) else { continue };
+            let owner = self.t.mk(TyK::Nom(c, Rc::from([])));
+            let k = self.instantiate_method(own, owner, args.clone(), span);
+            if !self.insts[k.ix()].never_returns {
+                let other = self.insts[k.ix()].ret;
+                self.t.unify(ret, other);
+                return false;
+            }
+        }
+        true
     }
 
     /// Objects of type `ty` may have another version of this static method or class method.
