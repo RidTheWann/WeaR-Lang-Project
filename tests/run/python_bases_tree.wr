@@ -1,0 +1,44 @@
+class Node:
+    def __init__(self, value):
+        self.value = value
+        self.children = []
+        self.parent = None
+
+    def add(self, c):
+        c.parent = self
+        self.children.append(c)
+        return self
+
+    def depth(self):
+        n, p = 0, self.parent
+        while p is not None:
+            n += 1
+            p = p.parent
+        return n
+
+
+class Printable:
+    indent = "  "
+
+    def show(self):
+        print(self.indent * self.depth() + self.text())
+        for c in self.children:
+            c.show()
+
+    def text(self):
+        return "?"
+
+
+class Leaf(Node, Printable):
+    def text(self):
+        return f"leaf {self.value}"
+
+
+class Branch(Node, Printable):
+    def text(self):
+        return f"branch {self.value} with {len(self.children)}"
+
+
+t = Branch("a").add(Leaf("1")).add(Branch("b").add(Leaf("2")))
+t.show()
+print(t.children[1].children[0].depth())

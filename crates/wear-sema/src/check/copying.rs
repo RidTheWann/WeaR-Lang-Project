@@ -156,19 +156,15 @@ impl<'a> Checker<'a> {
     fn copy_by_class(&mut self, x: TExpr, d: DeclId, args: &[Ty], v: &TExpr, span: Span) -> TExpr {
         let ty = self.t.zonk(x.ty);
         // The classes nearest to `ty` come first in the list and are asked last.
-        let (mut below, mut todo) = (vec![], self.d.ty(d).children.clone());
+        let (mut below, mut todo) = (vec![], self.d.real_children(d));
         while let Some(c) = todo.pop() {
-            todo.extend(self.d.ty(c).children.iter());
+            todo.extend(self.d.real_children(c));
             let own: &[Ty] = if self.d.ty(c).generics.is_empty() { &[] } else { args };
             if own.len() != self.d.ty(c).generics.len() {
                 continue;
             }
             let t = self.t.mk(TyK::Nom(c, own.into()));
-            let mut up = Some(t);
-            while let Some(b) = up.map(|b| self.t.zonk(b)).filter(|b| *b != ty) {
-                up = self.base_type(b);
-            }
-            if up.is_some() {
+            if self.is_subtype(t, ty) && !below.contains(&t) {
                 below.push(t);
             }
         }

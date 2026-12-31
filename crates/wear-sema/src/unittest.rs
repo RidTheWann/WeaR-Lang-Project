@@ -186,12 +186,12 @@ impl Pass<'_> {
         if self.classes.contains_key(&c.name.name) {
             return;
         }
-        let Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. }) = &c.base else { return };
-        let own = matches!(&path[..], [n] if self.classes.contains_key(&n.name));
-        if !own && self.lib.real_type(path) != Some("TestCase") {
+        let paths: Vec<&[Ident]> = c.bases().filter_map(|b| if let TypeExprKind::Name { path, .. } = &b.kind { Some(&path[..]) } else { None }).collect();
+        let own = paths.iter().find(|p| matches!(p, [n] if self.classes.contains_key(&n.name)));
+        if own.is_none() && !paths.iter().any(|p| self.lib.real_type(p) == Some("TestCase")) {
             return;
         }
-        let base = own.then(|| path[0].name.clone());
+        let base = own.map(|p| p[0].name.clone());
         let c = Rc::make_mut(c);
         let (skip, _) = self.decorators(&mut c.decorators);
         let mut tests = BTreeMap::new();
@@ -310,6 +310,7 @@ impl Pass<'_> {
                         protocol: false,
                         is_struct: false,
                         base: None,
+                        more: vec![],
                         options: vec![],
                         fields: vec![],
                         consts: vec![],

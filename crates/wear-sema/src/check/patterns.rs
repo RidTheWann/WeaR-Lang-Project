@@ -257,8 +257,7 @@ impl<'a> Checker<'a> {
                 let asked = class.and_then(|e| e.ty);
                 let TyK::Nom(d, _) = k else { return asked.is_some() };
                 asked.is_some_and(|a| {
-                    let line = |from: DeclId, to: DeclId| std::iter::successors(Some(from), |d| self.d.ty(*d).base_decl).any(|d| d == to);
-                    !line(a, d) && !line(d, a)
+                    !self.d.is_a(a, d) && !self.d.is_a(d, a) && self.d.below_both(a, d).is_empty()
                 })
             }
             _ => false,
@@ -929,7 +928,7 @@ impl<'a> Checker<'a> {
         if self.t.shallow(ty) == self.t.shallow(target) || (self.is_class(target) && self.upcast_path(ty, target).is_some()) {
             return Some(true);
         }
-        (self.is_class(target) && self.upcast_path(target, ty).is_some()).then_some(false)
+        (self.is_class(target) && (self.upcast_path(target, ty).is_some() || self.sideways(ty, target).is_some())).then_some(false)
     }
 
     /// The classes of all objects that a `d` can be, if `d` itself has none: it is abstract, never
@@ -941,10 +940,10 @@ impl<'a> Checker<'a> {
         }
         let (mut out, mut todo) = (vec![], vec![d]);
         while let Some(c) = todo.pop() {
-            if !none(c) {
+            if !none(c) && !out.contains(&c) {
                 out.push(c);
             }
-            todo.extend(self.d.ty(c).children.iter().rev());
+            todo.extend(self.d.real_children(c).into_iter().rev());
         }
         Some(out)
     }
@@ -953,7 +952,7 @@ impl<'a> Checker<'a> {
     fn class_pat(&mut self, ty: Ty, target: Ty) -> Pat {
         let (TyK::Nom(d, _), TyK::Nom(t, _)) = (self.t.get(ty), self.t.get(target)) else { return Pat::Any };
         let Some(leaves) = self.leaves(d) else { return Pat::Con(Con::Literal(self.show(target)), vec![]) };
-        let below = |c: DeclId| std::iter::successors(Some(c), |c| self.d.ty(*c).base_decl).any(|c| c == t);
+        let below = |c: DeclId| self.d.is_a(c, t);
         let mut all: Vec<Pat> = (0..leaves.len()).filter(|i| below(leaves[*i])).map(|i| Pat::Con(Con::Index(i), vec![])).collect();
         if all.len() == 1 { all.remove(0) } else { Pat::Or(all) }
     }

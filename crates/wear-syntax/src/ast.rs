@@ -218,6 +218,8 @@ pub struct ClassDef {
     /// `class` (reference type) or `struct` (value type, no inheritance).
     pub is_struct: bool,
     pub base: Option<TypeExpr>,
+    /// `class Button(Widget, Clickable)`: the base classes after the first one.
+    pub more: Vec<TypeExpr>,
     /// `class Csv(Exporter, name="csv")`: for `__init_subclass__` of the base class.
     pub options: Vec<Arg>,
     /// `class Drawable(Protocol)`
@@ -229,6 +231,13 @@ pub struct ClassDef {
     pub decorators: Vec<Decorator>,
     pub doc: Option<String>,
     pub span: Span,
+}
+
+impl ClassDef {
+    /// All base classes in the order of the program.
+    pub fn bases(&self) -> impl Iterator<Item = &TypeExpr> {
+        self.base.iter().chain(&self.more)
+    }
 }
 
 #[derive(Clone, Debug)]

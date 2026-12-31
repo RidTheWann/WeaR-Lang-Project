@@ -16,6 +16,7 @@ mod enums;
 mod generators;
 mod implied;
 mod inline;
+mod linear;
 mod lower;
 mod logging;
 mod modules;
@@ -35,6 +36,7 @@ mod typing;
 mod unite;
 mod unittest;
 mod uses;
+mod views;
 mod walk;
 
 pub use modules::{std_module_names, std_source};

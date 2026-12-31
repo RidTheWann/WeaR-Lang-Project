@@ -1,0 +1,77 @@
+# mixins that use the class around them already in __init__
+class Setup:
+    title = "setup"
+
+    def __init__(self):
+        self.done = []
+        self.prepare()
+        self.done.append(self.title)
+        self.when = len(self.done)
+        super().__init__()
+
+    def prepare(self):
+        self.done.append("nothing")
+
+    def report(self):
+        return ", ".join(self.done) + f" ({self.when})"
+
+
+class Core:
+    def __init__(self):
+        self.level = 7
+
+    def raise_level(self):
+        self.level += 1
+
+
+class App(Setup, Core):
+    title = "app"
+
+    def prepare(self):
+        self.done.append("app things")
+
+
+class Quiet(Setup, Core):
+    def report(self):
+        return "quiet " + super().report()
+
+
+a, q = App(), Quiet()
+a.raise_level()
+print(a.report(), a.level)
+print(q.report(), q.level)
+print([s.report() for s in [a, q, Setup()]])
+
+
+class Temperature:
+    def __init__(self, c=0.0):
+        self._c = c
+
+    @property
+    def c(self):
+        return self._c
+
+    @c.setter
+    def c(self, value):
+        self._c = value
+
+
+class Clamp:
+    low, high = -10.0, 40.0
+
+    def fix(self):
+        self.c = max(self.low, min(self.high, self.c))
+
+
+class Room(Temperature, Clamp):
+    high = 30.0
+
+
+r = Room(50.0)
+r.fix()
+print(r.c)
+ts: list[Temperature] = [r, Temperature(3.0)]
+for t in ts:
+    t.c += 1
+    t._c *= 2
+    print(t.c)

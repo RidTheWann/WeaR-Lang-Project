@@ -2272,13 +2272,21 @@ impl<'a> Checker<'a> {
             if used.contains(&f) || def.span == def.name.span {
                 continue;
             }
+            // A class that others inherit from beside another one may rely on what they have: its methods
+            // are checked there.
+            if matches!(owner, FnOwner::Type(d) if self.d.ty(d).children.iter().any(|c| self.d.real(*c) == d)) {
+                continue;
+            }
             if !self.is_annotated(f) {
                 self.check_names(def, module, owner);
                 continue;
             }
             let owner_ty = match owner {
                 FnOwner::None => None,
-                FnOwner::Type(d) => Some(self.t.mk(TyK::Nom(d, Rc::from([])))),
+                FnOwner::Type(d) => {
+                    let ty = self.t.mk(TyK::Nom(d, Rc::from([])));
+                    Some(self.visible(ty))
+                }
                 FnOwner::Extend(e) => {
                     let te = self.d.extends[e.ix()].ty;
                     Some(self.lower_type_in(te, module, &[]))

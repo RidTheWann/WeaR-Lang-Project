@@ -91,7 +91,7 @@ impl<'a> Decls<'a> {
         all.unwrap_or_default()
     }
 
-    fn is_method(&self, class: DeclId, name: &str) -> bool {
+    pub fn is_method(&self, class: DeclId, name: &str) -> bool {
         self.find_method(class, name).is_some() || self.own_method(class, name).is_some()
     }
 }

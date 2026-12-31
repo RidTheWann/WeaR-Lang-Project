@@ -1,0 +1,31 @@
+class Logged:
+    prefix = "log"
+
+    def __init__(self):
+        self.lines = []
+
+    def log(self, text):
+        self.lines.append(f"{self.prefix}:{text}")
+        return self
+
+
+class Sized:
+    def __init__(self, size=1):
+        self.size = size
+
+    def grow(self, by=1):
+        self.size += by
+
+
+class Box(Logged, Sized):
+    def __init__(self, size):
+        Logged.__init__(self)
+        Sized.__init__(self, size)
+
+    def grow(self, by=1):
+        self.log(f"grow {by}")
+        super().grow(by)
+
+
+def total(things: list[Sized]) -> int:
+    return sum(t.size for t in things)

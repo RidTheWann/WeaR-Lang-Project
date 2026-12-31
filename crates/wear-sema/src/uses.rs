@@ -200,6 +200,12 @@ pub struct Use {
     pub boxed: bool,
 }
 
+impl Use {
+    pub fn is_assigned(&self) -> bool {
+        !self.assigns.is_empty()
+    }
+}
+
 #[derive(Default)]
 pub struct Uses {
     pub vars: Vec<Use>,

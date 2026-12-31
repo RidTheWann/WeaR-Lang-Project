@@ -516,6 +516,34 @@ pub fn changed_fields(b: &Block, init: bool, out: &mut HashSet<Name>) {
 }
 
 /// Names in this code that may stand for a class that gets an object: all but those in tests.
+/// Every use of `name` is `**name` in a call.
+pub fn only_handed_on(b: &Block, name: &Name) -> bool {
+    fn expr(e: &Expr, name: &Name) -> bool {
+        let handed = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if n == name);
+        match &e.kind {
+            ExprKind::Name(n) => n != name,
+            ExprKind::Call { callee, args } => {
+                let own = |a: &Arg| a.name.as_ref().is_some_and(|n| &*n.name == "**") && handed(&a.value);
+                expr(callee, name) && args.iter().all(|a| own(a) || expr(&a.value, name))
+            }
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => only_handed_on(b, name),
+            _ => {
+                let mut ok = true;
+                each_child(e, &mut |c| ok &= expr(c, name));
+                ok
+            }
+        }
+    }
+    b.iter().all(|s| {
+        let inner = match &s.kind {
+            StmtKind::Func(f) => only_handed_on(&f.body, name),
+            StmtKind::Class(_) | StmtKind::Enum(_) => false,
+            _ => true,
+        };
+        inner && stmt_exprs(s).into_iter().all(|e| expr(e, name)) && child_blocks(s).into_iter().all(|b| only_handed_on(b, name))
+    })
+}
+
 pub fn used_names(b: &Block, out: &mut HashSet<Name>) {
     fn expr(e: &Expr, out: &mut HashSet<Name>) {
         match &e.kind {

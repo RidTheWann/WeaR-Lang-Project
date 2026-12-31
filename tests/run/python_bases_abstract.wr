@@ -1,0 +1,55 @@
+from abc import ABC, abstractmethod
+
+
+class Serializable(ABC):
+    @abstractmethod
+    def to_text(self) -> str:
+        ...
+
+    def save(self) -> str:
+        return "<" + self.to_text() + ">"
+
+
+class Comparable(ABC):
+    @abstractmethod
+    def key(self) -> int:
+        ...
+
+    def __lt__(self, other) -> bool:
+        return self.key() < other.key()
+
+    def __eq__(self, other) -> bool:
+        return self.key() == other.key()
+
+    def __hash__(self) -> int:
+        return hash(self.key())
+
+
+class Item(Serializable, Comparable):
+    def __init__(self, name: str, price: int):
+        self.name = name
+        self.price = price
+
+    def to_text(self) -> str:
+        return f"{self.name}={self.price}"
+
+    def key(self) -> int:
+        return self.price
+
+    def __repr__(self) -> str:
+        return f"Item({self.name!r}, {self.price})"
+
+
+items = [Item("a", 3), Item("b", 1), Item("c", 2)]
+print(sorted(items))
+print(min(items), max(items, key=lambda i: i.price))
+print([i.save() for i in items])
+print(items[0] == Item("z", 3), items[0] < items[1])
+s: list[Serializable] = list(items)
+for x in s:
+    print(x.save())
+c: list[Comparable] = [items[1], items[0]]
+print(c[0] < c[1], c[0] == c[1])
+d = {items[0]: "first", items[1]: "second"}
+print(d[Item("q", 1)], Item("q", 7) in d)
+print(isinstance(items[0], Serializable), isinstance(items[0], Comparable))

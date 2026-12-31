@@ -1,0 +1,105 @@
+from typing import Generic, TypeVar, Protocol
+
+T = TypeVar("T")
+
+
+class Stack(Generic[T]):
+    def __init__(self):
+        self.items: list[T] = []
+
+    def push(self, x: T):
+        self.items.append(x)
+
+    def pop(self) -> T:
+        return self.items.pop()
+
+
+class Sized2:
+    def __init__(self):
+        self.limit = 3
+
+    def is_full(self):
+        return self.size() >= self.limit
+
+    def size(self):
+        return 0
+
+
+class IntStack(Stack[int], Sized2):
+    def __init__(self):
+        Stack.__init__(self)
+        Sized2.__init__(self)
+
+    def size(self):
+        return len(self.items)
+
+
+class Limited(Sized2, Stack[T]):
+    def __init__(self, n):
+        Sized2.__init__(self)
+        Stack.__init__(self)
+        self.limit = n
+
+    def size(self):
+        return len(self.items)
+
+    def push(self, x: T):
+        if self.is_full():
+            print("full, no", x)
+            return
+        super().push(x)
+
+
+s = IntStack()
+for i in range(3):
+    print(s.is_full(), end=" ")
+    s.push(i * i)
+print(s.is_full(), s.pop(), s.items)
+w: Limited[str] = Limited(2)
+for x in "abc":
+    w.push(x)
+print(w.items, w.pop(), w.is_full())
+n = Limited(1)
+n.push(1.5)
+n.push(2.5)
+print(n.items)
+
+
+class HasArea(Protocol):
+    def area(self) -> float: ...
+
+
+class HasName(Protocol):
+    name: str
+
+
+class Room:
+    def __init__(self, name, w, h):
+        self.name = name
+        self.w = w
+        self.h = h
+
+    def area(self) -> float:
+        return self.w * self.h * 1.0
+
+
+class Named(HasName, Protocol):
+    def hello(self) -> str: ...
+
+
+class Hall(Room, HasArea, Named):
+    def hello(self) -> str:
+        return "hello from " + self.name
+
+
+def total(xs: list[HasArea]) -> float:
+    return sum(x.area() for x in xs)
+
+
+def show(x: HasName):
+    print("name", x.name)
+
+
+print(total([Room("a", 2, 3), Hall("b", 1, 1)]))
+show(Room("kitchen", 1, 2))
+show(Hall("big", 1, 2))

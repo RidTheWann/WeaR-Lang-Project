@@ -426,7 +426,7 @@ impl<'a> Walker<'a> {
     }
 
     fn class(&mut self, c: &'a ClassDef, whole: Span) {
-        c.base.iter().for_each(|t| self.ty(t));
+        c.bases().for_each(|t| self.ty(t));
         c.decorators.iter().for_each(|d| self.expr(&d.expr));
         let owner = self.owner.replace(Owner::Class(c));
         self.inside(whole, ScopeKind::Class, |w| {

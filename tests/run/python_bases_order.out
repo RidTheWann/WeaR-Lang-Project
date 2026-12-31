@@ -1,0 +1,19 @@
+D init
+B init
+C init
+A init
+D>B>C>A ['D', 'B', 'C', 'A']
+1 2 3 4
+B init
+A init
+B>A ['B', 'A']
+12 B>A
+12 D>B>C>A
+C init
+A init
+103 C>A
+103 D>B>C>A
+A init
+1 A false false false
+1 B>A true false false
+1 D>B>C>A true true true
