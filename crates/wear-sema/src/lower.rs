@@ -1121,7 +1121,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
             }
             TK::Binary(op, a, b) => {
-                let ints = matches!(&a.kind, TK::Cast(x) if !matches!(self.c.t.get(x.ty), TyK::Float(_)));
+                let whole = |e: &TExpr| matches!(&e.kind, TK::Cast(x) if !matches!(self.c.t.get(x.ty), TyK::Float(_)));
+                let ints = whole(a) && whole(b);
                 let (a, b) = (self.expr(a), self.expr(b));
                 let b = self.divisor(*op, b, ints, span);
                 ExprKind::Binary(*op, Box::new(a), Box::new(b))

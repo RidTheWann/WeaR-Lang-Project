@@ -1886,7 +1886,7 @@ impl<'a> Lower<'a> {
     /// `ch = text[i]` and the variable of `for ch in text`.
     fn let_char(&mut self, l: LocalId, b: Builtin, args: &'a [Expr], span: Span) {
         let name = self.local_name(l);
-        let byte = format!("b_{}", l.0);
+        let byte = format!("ch{}", l.0); // variables of the program have a `_`
         let vals = self.reads(args);
         if self.dead {
             return;
