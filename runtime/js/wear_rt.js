@@ -900,7 +900,7 @@ function $readLine(keep) {
   if (!$fileSystem) {
     if (typeof prompt !== "function") return null;
     const question = $partial[1], line = prompt(question);
-    if (line != null || question !== "") $console(1, `${line ?? ""}\n`);
+    if (line != null || question !== "") $write(1, `${line ?? ""}\n`);
     return line == null ? null : $text(line) + whole;
   }
   const input = $input;

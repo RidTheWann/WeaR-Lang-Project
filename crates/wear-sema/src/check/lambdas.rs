@@ -14,6 +14,18 @@ fn least_count(params: &[ast::Param]) -> usize {
     params.iter().rposition(|p| p.default.is_none()).map_or(0, |i| i + 1)
 }
 
+/// Nobody wrote the call of a function that is given away by its name: an error about its arguments must say what they are.
+fn tell_count(d: &mut Diag, given: usize) {
+    let Some(help) = d.help.as_mut().filter(|h| h.en.starts_with("the signature is")) else { return };
+    let (en, id) = match given {
+        0 => ("without arguments".to_string(), "tanpa argumen".to_string()),
+        1 => ("with 1 argument".to_string(), "dengan 1 argumen".to_string()),
+        n => (format!("with {n} arguments"), format!("dengan {n} argumen")),
+    };
+    help.en = format!("it is called {en} here; {}", help.en);
+    help.id = format!("di sini ia dipanggil {id}; {}", help.id);
+}
+
 impl<'a> Checker<'a> {
     /// Creates a closure. `want` is the expected type, if there is one.
     pub fn lambda(&mut self, src: LamSrc<'a>, want: Option<Ty>, span: Span) -> TExpr {
@@ -503,7 +515,10 @@ impl<'a> Checker<'a> {
             }
         };
         let c = self.cx();
-        let diags = c.diags.split_off(first_diag);
+        let mut diags = c.diags.split_off(first_diag);
+        if matches!(src, LamSrc::Name(_) | LamSrc::Method(..)) {
+            diags.iter_mut().filter(|d| d.span == span).for_each(|d| tell_count(d, params.len()));
+        }
         (c.env, c.flow, c.loops, c.caught, c.init, c.in_finally) = old;
         self.cur = cur;
         let lam = &mut self.lambdas[id.ix()];

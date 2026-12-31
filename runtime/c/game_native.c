@@ -2,7 +2,7 @@
  * there is no build-time dependency) or the Win32 API. Appended to programs that import `game`.
  *
  * WEAR_GAME_HEADLESS=<frames>  no window; run that many frames of 1/60 s
- * WEAR_GAME_SHOT=<file.ppm>    save the last frame
+ * WEAR_GAME_SHOT=<file.ppm>    save the last picture when the game ends
  * WEAR_GAME_KEYS=<k@from-to,>  headless only: hold key k during these frames, e.g. "right@0-30,space@10-11"
  */
 
@@ -24,23 +24,34 @@ static struct {
     bool mdown[3], mpressed[3];
 } wg;
 
-/* Key slots: a-z, 0-9, then these names, then one slot for each punctuation character. */
+/* Key slots: a-z, 0-9, then these names, then one slot for each punctuation character. A slot is a place on the
+ * keyboard; runtime/js/game.js knows the same names. */
 static const char *const wg_names[] = {
     "left", "right", "up", "down", "space", "enter", "escape", "shift", "ctrl", "alt", "tab", "backspace",
 };
 static const char wg_punct[] = "`-=[]\\;',./";
 
+/* What a US keyboard gives with Shift, and the same keys without it. */
+static const char wg_shifted[] = "~!@#$%^&*()_+{}|:\"<>?", wg_plain[] = "`1234567890-=[]\\;',./";
+
+static char wg_lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
 static int wg_key_slot(const char *n) {
-    if (n[0] && !n[1]) {
-        if (n[0] >= 'a' && n[0] <= 'z') return n[0] - 'a';
-        if (n[0] >= 'A' && n[0] <= 'Z') return n[0] - 'A';
-        if (n[0] >= '0' && n[0] <= '9') return 26 + n[0] - '0';
-        if (n[0] == ' ') return 36 + 4;
-        const char *p = strchr(wg_punct, n[0]);
+    char c = wg_lower(n[0]);
+    if (c && !n[1]) {
+        const char *p = strchr(wg_shifted, c);
+        if (p) c = wg_plain[p - wg_shifted];
+        if (c >= 'a' && c <= 'z') return c - 'a';
+        if (c >= '0' && c <= '9') return 26 + c - '0';
+        if (c == ' ') return 36 + 4;
+        p = strchr(wg_punct, c);
         return p ? 48 + (int)(p - wg_punct) : -1;
     }
-    for (int i = 0; i < 12; i++)
-        if (!strcmp(n, wg_names[i])) return 36 + i;
+    for (int i = 0; i < 12; i++) {
+        int at = 0;
+        while (n[at] && wg_lower(n[at]) == wg_names[i][at]) at++;
+        if (at && !n[at] && !wg_names[i][at]) return 36 + i;
+    }
     return -1;
 }
 
@@ -61,6 +72,7 @@ static void wg_mouse_event(int button, bool is_down) {
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <mmsystem.h>
 
 static HWND wg_hwnd;
 
@@ -81,7 +93,10 @@ static HWND wg_hwnd;
     X(user32, HWND, SetCapture, (HWND)) \
     X(user32, BOOL, ReleaseCapture, (void)) \
     X(gdi32, int, StretchDIBits, (HDC, int, int, int, int, int, int, int, int, const VOID *, const BITMAPINFO *, UINT, DWORD)) \
-    X(winmm, BOOL, PlaySoundA, (LPCSTR, HMODULE, DWORD))
+    X(winmm, MMRESULT, waveOutOpen, (LPHWAVEOUT, UINT, LPCWAVEFORMATEX, DWORD_PTR, DWORD_PTR, DWORD)) \
+    X(winmm, MMRESULT, waveOutPrepareHeader, (HWAVEOUT, LPWAVEHDR, UINT)) \
+    X(winmm, MMRESULT, waveOutUnprepareHeader, (HWAVEOUT, LPWAVEHDR, UINT)) \
+    X(winmm, MMRESULT, waveOutWrite, (HWAVEOUT, LPWAVEHDR, UINT))
 #define X(lib, ret, name, args) static ret (WINAPI *wg_##name) args;
 WG_WIN32(X)
 #undef X
@@ -89,6 +104,7 @@ WG_WIN32(X)
 static int wg_vk_slot(WPARAM vk) {
     if (vk >= 'A' && vk <= 'Z') return (int)(vk - 'A');
     if (vk >= '0' && vk <= '9') return 26 + (int)(vk - '0');
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return 26 + (int)(vk - VK_NUMPAD0);
     switch (vk) {
         case VK_LEFT: return 36; case VK_RIGHT: return 37; case VK_UP: return 38; case VK_DOWN: return 39;
         case VK_SPACE: return 40; case VK_RETURN: return 41; case VK_ESCAPE: return 42; case VK_SHIFT: return 43;
@@ -96,6 +112,7 @@ static int wg_vk_slot(WPARAM vk) {
         case VK_OEM_3: return 48; case VK_OEM_MINUS: return 49; case VK_OEM_PLUS: return 50; case VK_OEM_4: return 51;
         case VK_OEM_6: return 52; case VK_OEM_5: return 53; case VK_OEM_1: return 54; case VK_OEM_7: return 55;
         case VK_OEM_COMMA: return 56; case VK_OEM_PERIOD: return 57; case VK_OEM_2: return 58;
+        case VK_SUBTRACT: return 49; case VK_ADD: return 50; case VK_DECIMAL: return 57; case VK_DIVIDE: return 58;
     }
     return -1;
 }
@@ -175,22 +192,40 @@ static void wg_sys_present(void) {
     wg_ReleaseDC(wg_hwnd, dc);
 }
 
-static void wg_sys_play(const float *samples, int n, int rate) {
-    /* PlaySound keeps reading the buffer, so the previous sound must be stopped before freeing it. */
-    static unsigned char *wav;
-    wg_PlaySoundA(NULL, NULL, 0);
-    free(wav);
-    uint32_t bytes = (uint32_t)n * 2;
-    wav = malloc(44 + bytes);
-    if (!wav) return;
-    uint32_t h[11] = { 0x46464952, 36 + bytes, 0x45564157, 0x20746D66, 16, 1 | 1 << 16,
-                       (uint32_t)rate, (uint32_t)rate * 2, 2 | 16 << 16, 0x61746164, bytes };
-    memcpy(wav, h, 44);
-    for (int i = 0; i < n; i++) {
-        int16_t v = (int16_t)(samples[i] * 32767);
-        memcpy(wav + 44 + 2 * i, &v, 2);
+/* Windows mixes what sounds on several outputs. An output that is done is used again; when all of them are busy,
+ * the sound is left out. Takes over `samples`. */
+static void wg_sys_play(float *samples, int n, int rate) {
+    static struct { HWAVEOUT out; WAVEHDR head; } voices[32], *v = NULL;
+    for (int i = 0; i < 32; i++) {
+        v = &voices[i];
+        if (!v->out || v->head.dwFlags & WHDR_DONE) break;
+        v = NULL;
     }
-    wg_PlaySoundA((LPCSTR)wav, NULL, 0x0001 | 0x0004 | 0x0002 /* ASYNC | MEMORY | NODEFAULT */);
+    if (v && !v->out) {
+        WAVEFORMATEX format = { WAVE_FORMAT_PCM, 1, (DWORD)rate, (DWORD)rate * 2, 2, 16, 0 };
+        if (wg_waveOutOpen(&v->out, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+            v->out = NULL;
+            v = NULL;
+        }
+    }
+    if (!v) {
+        free(samples);
+        return;
+    }
+    if (v->head.lpData) {
+        wg_waveOutUnprepareHeader(v->out, &v->head, sizeof v->head);
+        free(v->head.lpData);
+    }
+    char *bytes = (char *)samples;
+    for (int i = 0; i < n; i++) {
+        int16_t s = (int16_t)(samples[i] * 32767);
+        memcpy(bytes + 2 * i, &s, 2);
+    }
+    memset(&v->head, 0, sizeof v->head);
+    v->head.lpData = bytes;
+    v->head.dwBufferLength = (DWORD)n * 2;
+    wg_waveOutPrepareHeader(v->out, &v->head, sizeof v->head);
+    if (wg_waveOutWrite(v->out, &v->head, sizeof v->head) != MMSYSERR_NOERROR) v->head.dwFlags |= WHDR_DONE;
 }
 
 #else /* SDL2 */
@@ -210,9 +245,8 @@ static void wg_sys_play(const float *samples, int n, int rate) {
     X(void, SDL_RenderPresent, (void *)) \
     X(int, SDL_PollEvent, (void *)) \
     X(uint32_t, SDL_OpenAudioDevice, (const char *, int, const void *, void *, int)) \
-    X(int, SDL_QueueAudio, (uint32_t, const void *, uint32_t)) \
-    X(uint32_t, SDL_GetQueuedAudioSize, (uint32_t)) \
-    X(void, SDL_ClearQueuedAudio, (uint32_t)) \
+    X(void, SDL_LockAudioDevice, (uint32_t)) \
+    X(void, SDL_UnlockAudioDevice, (uint32_t)) \
     X(void, SDL_PauseAudioDevice, (uint32_t, int)) \
     X(void, SDL_Quit, (void))
 #define X(ret, name, args) static ret (*wg_##name) args;
@@ -223,8 +257,10 @@ static void *wg_ren, *wg_tex;
 static int wg_scancode_slot(int32_t sc) {
     if (sc >= 4 && sc <= 29) return sc - 4;       /* a-z */
     if (sc >= 30 && sc <= 38) return 26 + sc - 29; /* 1-9 */
+    if (sc >= 89 && sc <= 97) return 26 + sc - 88; /* 1-9 of the number pad */
     switch (sc) {
-        case 39: return 26;
+        case 39: case 98: return 26;
+        case 84: return 58; case 86: return 49; case 87: return 50; case 99: return 57;
         case 80: return 36; case 79: return 37; case 82: return 38; case 81: return 39;
         case 44: return 40; case 40: case 88: return 41; case 41: return 42;
         case 225: case 229: return 43; case 224: case 228: return 44; case 226: case 230: return 45;
@@ -287,24 +323,53 @@ static void wg_sys_present(void) {
     wg_SDL_RenderPresent(wg_ren);
 }
 
-static void wg_sys_play(const float *samples, int n, int rate) {
+/* The sounds that can be heard. A thread of SDL mixes them, so they only change while the device is locked. */
+static struct { float *samples; int n, at; } wg_voices[32];
+
+static void wg_mix(void *user, uint8_t *stream, int bytes) {
+    float *out = (float *)(void *)stream;
+    (void)user;
+    for (int i = 0; i < bytes / 4; i++) {
+        float sum = 0;
+        for (int k = 0; k < 32; k++)
+            if (wg_voices[k].at < wg_voices[k].n) sum += wg_voices[k].samples[wg_voices[k].at++];
+        out[i] = sum < -1 ? -1 : sum > 1 ? 1 : sum;
+    }
+}
+
+/* Takes over `samples`. When all places are taken, the sound is left out. */
+static void wg_sys_play(float *samples, int n, int rate) {
     static uint32_t dev;
     static bool failed;
     if (!dev && !failed) {
-        struct { int freq; uint16_t format; uint8_t channels, silence; uint16_t samples, pad; uint32_t size; void *cb, *user; } spec;
+        struct {
+            int freq; uint16_t format; uint8_t channels, silence; uint16_t samples, pad; uint32_t size;
+            void (*mix)(void *, uint8_t *, int); void *user;
+        } spec;
         memset(&spec, 0, sizeof spec);
         spec.freq = rate;
         spec.format = 0x8120; /* float, little endian */
         spec.channels = 1;
         spec.samples = 512;
+        spec.mix = wg_mix;
         if (wg_SDL_InitSubSystem(0x10) == 0) dev = wg_SDL_OpenAudioDevice(NULL, 0, &spec, NULL, 0);
         failed = !dev;
         if (dev) wg_SDL_PauseAudioDevice(dev, 0);
     }
-    if (!dev) return;
-    /* A new sound replaces a long queue instead of lagging behind the game. */
-    if (wg_SDL_GetQueuedAudioSize(dev) > (uint32_t)rate) wg_SDL_ClearQueuedAudio(dev);
-    wg_SDL_QueueAudio(dev, samples, (uint32_t)n * 4);
+    if (dev) {
+        wg_SDL_LockAudioDevice(dev);
+        for (int k = 0; k < 32; k++) {
+            if (wg_voices[k].at < wg_voices[k].n) continue;
+            float *old = wg_voices[k].samples;
+            wg_voices[k].samples = samples;
+            wg_voices[k].n = n;
+            wg_voices[k].at = 0;
+            samples = old;
+            break;
+        }
+        wg_SDL_UnlockAudioDevice(dev);
+    }
+    free(samples);
 }
 #endif
 
@@ -357,12 +422,12 @@ static void wg_play_script(void) {
 }
 
 bool wr_game_begin(void) {
-    if (!wg.open || wg.quit) return false;
+    if (!wg.open) return false;
+    if (wg.quit || (wg.headless && wg.frame >= wg.headless)) {
+        wg_shot();
+        return false;
+    }
     if (wg.headless) {
-        if (wg.frame >= wg.headless) {
-            wg_shot();
-            return false;
-        }
         wg.dt = 1.0 / 60;
         wg_play_script();
         return true;
@@ -397,9 +462,10 @@ int64_t wr_game_width(void) { return wg.w; }
 int64_t wr_game_height(void) { return wg.h; }
 void wr_game_quit(void) { wg.quit = true; }
 
-bool wr_game_key(const wr_str *name, int64_t mode) {
+/* -1: there is no such key. */
+int64_t wr_game_key(const wr_str *name, int64_t mode) {
     int s = wg_key_slot(name->data);
-    if (s < 0) return false;
+    if (s < 0) return -1;
     return mode == 0 ? wg.down[s] : mode == 1 ? wg.pressed[s] : wg.released[s];
 }
 
@@ -558,6 +624,7 @@ static const unsigned char wg_font[95][5] = {
 };
 
 void wr_game_text(const wr_str *s, double x, double y, double size, int64_t color) {
+    if (!(size > 0)) return;
     double px = size / 10; /* one font pixel: 6 columns make the documented advance of 0.6 * size */
     y += px * 1.2;
     for (wr_len i = 0; i < s->len; i++) {
@@ -583,20 +650,36 @@ void wr_game_text(const wr_str *s, double x, double y, double size, int64_t colo
 
 /* ------------------------------------------------------------------ images */
 
-static struct wg_image { int w, h; uint32_t *px; } *wg_images;
-static int wg_image_count;
+/* `next` links the free places; `px` is NULL there. */
+static struct wg_image { int w, h, next; uint32_t *px; } *wg_images;
+static int wg_image_count, wg_image_free = -1;
 
 int64_t wr_game_image_new(int64_t w, int64_t h) {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
-    struct wg_image *grown = w > 16384 || h > 16384 ? NULL : realloc(wg_images, sizeof *grown * (size_t)(wg_image_count + 1));
-    if (!grown) return -1;
-    wg_images = grown;
-    struct wg_image im = { (int)w, (int)h, malloc((size_t)w * (size_t)h * 4) };
+    if (w > 16384 || h > 16384) return -1;
+    if (wg_image_free < 0) {
+        struct wg_image *grown = realloc(wg_images, sizeof *grown * (size_t)(wg_image_count + 1));
+        if (!grown) return -1;
+        wg_images = grown;
+        wg_images[wg_image_count] = (struct wg_image){ 0, 0, -1, NULL };
+        wg_image_free = wg_image_count++;
+    }
+    int id = wg_image_free;
+    struct wg_image im = { (int)w, (int)h, -1, malloc((size_t)w * (size_t)h * 4) };
     if (!im.px) return -1;
     for (int64_t i = 0; i < w * h; i++) im.px[i] = 0xFF000000u; /* fully transparent */
-    wg_images[wg_image_count] = im;
-    return wg_image_count++;
+    wg_image_free = wg_images[id].next;
+    wg_images[id] = im;
+    return id;
+}
+
+/* The last reference to the Image is gone. */
+void wr_game_image_free(int64_t id) {
+    if (id < 0 || id >= wg_image_count) return;
+    free(wg_images[id].px);
+    wg_images[id] = (struct wg_image){ 0, 0, wg_image_free, NULL };
+    wg_image_free = (int)id;
 }
 
 void wr_game_image_set(int64_t id, int64_t x, int64_t y, int64_t color) {
@@ -626,9 +709,9 @@ void wr_game_image_draw(int64_t id, double x, double y, double w, double h, bool
 
 void wr_game_beep(double freq, double seconds, double volume, int64_t shape) {
     enum { RATE = 44100 };
-    if (wg.headless || !wg.open || !(seconds > 0)) return;
+    if (wg.headless || !wg.open || !(seconds > 0) || !(volume > 0) || !isfinite(freq)) return;
     if (seconds > 10) seconds = 10;
-    volume = wg_clip(volume, 0, 1);
+    if (volume > 1) volume = 1;
     int n = (int)(seconds * RATE);
     float *buf = malloc((size_t)n * sizeof *buf);
     if (!buf) return;
@@ -646,5 +729,4 @@ void wr_game_beep(double freq, double seconds, double volume, int64_t shape) {
         buf[i] = (float)(v * volume * pow(0.001, (double)i / n));
     }
     wg_sys_play(buf, n, RATE);
-    free(buf);
 }

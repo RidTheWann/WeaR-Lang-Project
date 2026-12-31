@@ -19,7 +19,8 @@
 #
 # Native programs draw with a built-in software renderer and show the picture through SDL2 (loaded at
 # run time) or the Windows API. For tests and servers, WEAR_GAME_HEADLESS=<frames> runs that many
-# frames of 1/60 s without a window, and WEAR_GAME_SHOT=<file.ppm> saves the last one.
+# frames of 1/60 s without a window, WEAR_GAME_KEYS="right@0-30,space@10-11" holds keys during these
+# frames, and WEAR_GAME_SHOT=<file.ppm> saves the last picture when the game ends, by `quit()` too.
 
 const BLACK = 0x000000
 const WHITE = 0xFFFFFF
@@ -44,7 +45,7 @@ extern def _begin() -> bool:
 extern def _end():
     c "wr_game_end"
     js "wear_game.end"
-extern js def _loop(frame: fn(float)) = "wear_game.loop"
+extern js def _loop(frame: fn(float) -> bool) = "wear_game.loop"
 extern def _delta() -> float:
     c "wr_game_delta"
     js "wear_game.delta"
@@ -72,16 +73,14 @@ extern def _triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: 
 extern def _text(s: str, x: float, y: float, size: float, color: int):
     c "wr_game_text"
     js "wear_game.text"
-extern def _image_new(w: int, h: int) -> int:
-    c "wr_game_image_new"
-    js "wear_game.imageNew"
-extern def _image_set(id: int, x: int, y: int, color: int):
-    c "wr_game_image_set"
-    js "wear_game.imageSet"
-extern def _image_draw(id: int, x: float, y: float, w: float, h: float, flip: bool):
-    c "wr_game_image_draw"
-    js "wear_game.imageDraw"
-extern def _key(name: str, mode: int) -> bool:
+extern c def _image_new(w: int, h: int) -> int = "wr_game_image_new"
+extern c def _image_set(id: int, x: int, y: int, color: int) = "wr_game_image_set"
+extern c def _image_draw(id: int, x: float, y: float, w: float, h: float, flip: bool) = "wr_game_image_draw"
+extern c def _image_free(id: int) = "wr_game_image_free"
+extern js def _canvas_new(w: int, h: int) -> jsval = "wear_game.imageNew"
+extern js def _canvas_set(image: jsval, x: int, y: int, color: int) = "wear_game.imageSet"
+extern js def _canvas_draw(image: jsval, x: float, y: float, w: float, h: float, flip: bool) = "wear_game.imageDraw"
+extern def _key(name: str, mode: int) -> int:
     c "wr_game_key"
     js "wear_game.key"
 extern def _mouse(what: int) -> float:
@@ -102,13 +101,19 @@ def window(title: str, width: int = 800, height: int = 600):
     if width <= 0 or height <= 0:
         raise ValueError("game.window: the size must be positive")
     if not _open(title, width, height):
+        if __is_js_host():
+            raise Error("game.window: there is no page to draw on; open the game with `wear serve` or build it with `--target web`")
         raise Error("game.window: cannot open a window (native programs need SDL2 on Linux and macOS)")
 
 # Calls `frame(dt)` until the window is closed or `quit()` is called. In the browser the call returns at
-# once and the frames follow, so make it the last statement of the program.
+# once and the frames follow, so make it the last statement of the program. A frame function can call `run`
+# with another one, for the next level or a menu: that one gets all further frames.
 def run(frame: fn(float)):
     if __is_js_host():
-        _loop(frame)
+        def step(dt: float) -> bool:
+            frame(dt)
+            return true
+        _loop(step)
     else:
         while _begin():
             frame(_delta())
@@ -163,6 +168,7 @@ def hsv(hue: float, saturation: float, value: float) -> int:
 
 # ------------------------------------------------------------------------ drawing
 
+# Fills the whole window; the opacity of the color is ignored.
 def clear(color: int = BLACK): _clear(color)
 def rect(x: float, y: float, w: float, h: float, color: int = WHITE): _rect(x, y, w, h, color)
 def circle(x: float, y: float, r: float, color: int = WHITE): _circle(x, y, r, color)
@@ -179,30 +185,42 @@ def frame_rect(x: float, y: float, w: float, h: float, color: int = WHITE, width
     _rect(x, y + width, width, h - 2 * width, color)
     _rect(x + w - width, y + width, width, h - 2 * width, color)
 
-# Text in a fixed-width font. (x, y) is the top left corner; every character is 0.6 * size wide.
+# Text in a fixed-width font. (x, y) is the top left corner; every character is 0.6 * size wide. The font of
+# native programs has the ASCII characters only and shows a box for every other one; browsers show them all.
 def text(s: str, x: float, y: float, size: float = 20, color: int = WHITE): _text(s, x, y, size, color)
 def text_width(s: str, size: float = 20) -> float: return len(s) * size * 0.6
 def text_center(s: str, x: float, y: float, size: float = 20, color: int = WHITE):
     _text(s, x - text_width(s, size) / 2, y, size, color)
 
 
-# A picture made of pixels, drawn at any size.
+# A picture made of pixels, drawn at any size. Its memory is released with the last reference to the Image; on
+# `--target js` the garbage collector of the browser does it some time later.
 class Image:
-    id: int
     width: int
     height: int
+    __id: int = -1             # native programs
+    __canvas: jsval? = none    # the others
 
     def __init__(self, width: int, height: int):
-        self.id = _image_new(width, height)
         self.width = width
         self.height = height
+        if __is_js_host(): self.__canvas = _canvas_new(width, height)
+        else: self.__id = _image_new(width, height)
+
+    def __del__(self):
+        if not __is_js_host(): _image_free(self.__id)
 
     def set(self, x: int, y: int, color: int):
         if 0 <= x < self.width and 0 <= y < self.height:
-            _image_set(self.id, x, y, color)
+            if __is_js_host(): _canvas_set(self.__canvas!, x, y, color)
+            else: _image_set(self.__id, x, y, color)
 
+    # Nothing is drawn if `scale` is not above 0.
     def draw(self, x: float, y: float, scale: float = 1, flip: bool = false):
-        _image_draw(self.id, x, y, self.width * scale, self.height * scale, flip)
+        w = self.width * scale
+        h = self.height * scale
+        if __is_js_host(): _canvas_draw(self.__canvas!, x, y, w, h, flip)
+        else: _image_draw(self.__id, x, y, w, h, flip)
 
 # Builds an image from rows of characters. Characters missing from the palette stay transparent.
 #
@@ -223,11 +241,18 @@ def sprite(rows: list[str], palette: dict[str, int]) -> Image:
 # -------------------------------------------------------------------------- input
 
 # Key names: "a".."z", "0".."9", "left", "right", "up", "down", "space", "enter", "escape", "shift",
-# "ctrl", "alt", "tab", "backspace" and punctuation characters.
-def key_down(name: str) -> bool: return _key(name, 0)
+# "ctrl", "alt", "tab", "backspace" and the punctuation characters of a US keyboard: ` - = [ ] \ ; ' , . /
+# A name stands for a place on the keyboard, whatever the system writes with that key. "A" is the key "a", "+"
+# the key "=" and "?" the key "/", with or without Shift. Any other name is a ValueError.
+def key_down(name: str) -> bool: return _key_is(name, 0)
 # True only in the frame in which the key goes down.
-def key_pressed(name: str) -> bool: return _key(name, 1)
-def key_released(name: str) -> bool: return _key(name, 2)
+def key_pressed(name: str) -> bool: return _key_is(name, 1)
+def key_released(name: str) -> bool: return _key_is(name, 2)
+
+def _key_is(name: str, mode: int) -> bool:
+    answer = _key(name, mode)
+    if answer < 0: raise ValueError(f"game: there is no key named {repr(name)}")
+    return answer > 0
 
 def mouse_x() -> float: return _mouse(0)
 def mouse_y() -> float: return _mouse(1)
@@ -238,7 +263,8 @@ def mouse_pressed(button: int = 0) -> bool: return _mouse(5 + button) != 0
 
 # -------------------------------------------------------------------------- sound
 
-# Plays a tone without waiting. Shapes: "square", "sine", "saw", "noise".
+# Plays a tone without waiting; several sound together (native programs: up to 32). Shapes: "square", "sine",
+# "saw", "noise". A browser is silent until the first key press or click: tones from before are not played later.
 def beep(freq: float = 440, seconds: float = 0.1, volume: float = 0.3, shape: str = "square"):
     var kind = 0
     if shape == "sine": kind = 1
