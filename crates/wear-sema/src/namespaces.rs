@@ -88,7 +88,7 @@ fn join(b: &mut Block, lib: &Imported) {
             let new = Arg { name: Some(field.clone()), value: value.clone() };
             let StmtKind::Assign { value, .. } = &mut b[i].kind else { break };
             let ExprKind::Call { args, .. } = &mut value.kind else { break };
-            if args.iter().any(|a| a.name.as_ref().is_none_or(|a| a.name == new.name.as_ref().expect("a name").name)) {
+            if args.iter().any(|a| a.name.as_ref().is_none_or(|a| new.name.as_ref().is_some_and(|n| a.name == n.name))) {
                 break;
             }
             args.push(new);

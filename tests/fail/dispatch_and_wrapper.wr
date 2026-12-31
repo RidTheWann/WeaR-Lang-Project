@@ -1,0 +1,21 @@
+import functools
+from functools import singledispatch, update_wrapper
+
+@singledispatch
+def nothing(): return 1  # error: `@singledispatch` chooses by the type of the first parameter
+
+@singledispatch
+def show(x): return "other"
+@show.register
+def _(x): return "?"  # error: `register` needs the type of the first parameter
+
+def outer():
+    @functools.singledispatch  # error: unknown decorator `@functools.singledispatch`
+    def inner(x): return "other"
+    return inner(1)
+
+def deco(f):
+    g = lambda x: f(x)
+    return update_wrapper(g, f)  # error: `update_wrapper` does not work here
+
+print(show(1), outer(), deco(len)([1]))
