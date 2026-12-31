@@ -1,0 +1,35 @@
+# A function without a name uses the variables of the program as they are when the task is given, also in a worker
+# that is there already.
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool, Queue
+
+const LIMIT = 5
+scale = 2
+names = ["a"]
+
+def show(x: int) -> str:
+    return names[-1] * x
+
+if __name__ == "__main__":
+    with Pool(2) as pool:
+        print(pool.map(lambda x: x * scale, [1, 2, 3]))
+        scale = 3
+        print(pool.map(lambda x: x * scale, [1, 2, 3]))
+        names.append("b")
+        print(pool.map(lambda x: names[-1] + show(x), [1, 2]))
+        inner = lambda y: (lambda x: x + scale)(y)
+        for scale in range(3):
+            print(pool.apply(inner, (scale,)), pool.apply(lambda: LIMIT))
+    with ProcessPoolExecutor(1) as ex:
+        ex.submit(abs, -1).result()
+        k = 10
+        fs = []
+        for k in range(4):
+            fs.append(ex.submit(lambda k=k: k + scale))
+        print([f.result() for f in fs])
+        def add(x: int) -> int:
+            return x + k
+        print(ex.submit(add, 5).result())
+    q = Queue()
+    q.put(lambda x: x + scale)
+    print(q.get()(1))

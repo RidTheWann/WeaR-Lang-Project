@@ -1,0 +1,34 @@
+# A task gets its arguments as they were when it was given, also if no worker is free yet.
+import time
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool
+
+def slow(x: int) -> int:
+    time.sleep(0.1)
+    return x
+
+class Job:
+    def __init__(self, numbers: list[int]):
+        self.numbers = numbers
+
+def total(j: Job) -> int:
+    return sum(j.numbers)
+
+if __name__ == "__main__":
+    with Pool(1) as pool:
+        first = pool.map_async(slow, [1])
+        data = [[1, 2]]
+        a = pool.map_async(sum, data)
+        b = pool.apply_async(sum, (data[0],))
+        k = 10
+        c = pool.apply_async(lambda xs: sum(xs) + k, (data[0],))
+        data[0].append(100)
+        print(first.get(), a.get(), b.get(), c.get())
+    with ProcessPoolExecutor(2) as ex:
+        job = Job([1])
+        fs = []
+        for i in range(6):
+            job.numbers.append(i)
+            fs.append(ex.submit(total, job))
+        job.numbers.clear()
+        print([f.result() for f in fs])

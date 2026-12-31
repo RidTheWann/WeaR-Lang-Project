@@ -1,0 +1,29 @@
+# Workers that end before their first task: the others go on, or somebody says why nothing happens.
+import os
+import time
+from multiprocessing import Pool, ProcessError, Queue
+
+def die():
+    os._exit(5)
+
+def some(q: Queue[int]):
+    if q.get() == 0:
+        os._exit(3)
+
+def square(x: int) -> int:
+    time.sleep(0.01)
+    return x * x
+
+if __name__ == "__main__":
+    with Pool(2, initializer=die) as pool:
+        for _ in range(2):
+            try:
+                print(pool.map(square, range(5)))
+            except ProcessError as e:
+                print(e)
+    q = Queue()
+    for x in [0, 1, 0, 1, 1]:
+        q.put(x)
+    with Pool(2, initializer=some, initargs=(q,)) as pool:
+        for _ in range(3):
+            print(pool.map(square, range(10)))

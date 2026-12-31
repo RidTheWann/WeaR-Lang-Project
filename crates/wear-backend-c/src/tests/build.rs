@@ -111,7 +111,7 @@ impl B {
         self.ty(Type::Struct(id))
     }
     pub fn global(&mut self, name: &str, ty: TypeId, needs_check: bool) -> Expr {
-        self.p.globals.push(Global { name: name.into(), symbol: name.into(), ty, needs_check });
+        self.p.globals.push(Global { name: name.into(), symbol: name.into(), ty, needs_check, varies: true });
         ex(ExprKind::Global(GlobalId(self.p.globals.len() as u32 - 1)), ty)
     }
     /// New method slot; `impls` are pairs of class and function.

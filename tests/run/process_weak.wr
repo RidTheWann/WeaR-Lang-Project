@@ -28,6 +28,6 @@ if __name__ == "__main__":
         t = pool.map(tree, ["a"])[0]
         low = t.kids[0].kids[0]
         up = low.up
-        print(low.name, up.name if up is not none else "?", t.kids[0].up is t, t.up is none)
+        print(low.name, up.name if up is not none else "?", t.kids[0].up is t, t.up is none, flush=true)
         n = pool.apply(lowest, ("b",))
         print(n.name, n.up is none)

@@ -158,6 +158,8 @@ pub struct Global {
     /// Reads must panic with "global 'x' used before it was initialised" if it was never assigned.
     /// Only set for types without a natural zero value.
     pub needs_check: bool,
+    /// A variable of the program itself, no constant and nothing of the library.
+    pub varies: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -536,9 +538,10 @@ pub enum Builtin {
     /// (function, function) -> b: the same function, or the same method of the same object
     SameFn,
     /// (function) -> i: number of a function that uses no variables of another one, 0 for the others. Every
-    /// process of a running program has the same numbers.
+    /// process of a running program has the same numbers. That of a function without a name that uses
+    /// variables of the program is negative.
     FnId,
-    /// (i) -> the function with this number
+    /// (i) -> the function with this number > 0
     FnOf,
     /// (ref) -> b: false when there is no second reference to the object, not even a weak one. Only native
     /// programs count them, the others say true.
