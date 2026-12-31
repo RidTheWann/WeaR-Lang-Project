@@ -37,7 +37,7 @@ mod unittest;
 mod uses;
 mod walk;
 
-pub use modules::{std_module_names, std_source};
+pub use modules::{module_files, normalize, std_module_names, std_source};
 
 use wear_ir::Program;
 use wear_syntax::diag::Diag;
@@ -62,6 +62,36 @@ pub struct Options {
 pub trait Loader {
     /// Contents of `path`, or None if there is no such file.
     fn load(&self, path: &str) -> Option<String>;
+
+    /// The project or package that the file `path` belongs to. Its files can be imported from each of them.
+    fn home(&self, _path: &str) -> Home {
+        Home::Nowhere
+    }
+
+    /// The folder of the package `name`, with a slash at the end.
+    fn package(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    /// The one name of a file that can be reached in several ways.
+    fn tidy(&self, path: String) -> String {
+        path
+    }
+
+    /// English and Indonesian text that helps when the module `name` was not found.
+    fn advice(&self, _name: &str) -> Option<(String, String)> {
+        None
+    }
+}
+
+/// What a file is a part of. A folder ends with a slash; the current one is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Home {
+    Nowhere,
+    /// The folder of the project of the main file.
+    Project(String),
+    /// A package sees its own files and other packages, but nothing of the program.
+    Package(String),
 }
 
 pub struct Output {

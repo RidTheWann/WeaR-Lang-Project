@@ -1,6 +1,6 @@
 //! Compiles snippets and the test corpus; every program also passes through the IR verifier.
 
-use crate::{compile, Loader, Options, Target};
+use crate::{compile, Home, Loader, Options, Target};
 use std::path::{Path, PathBuf};
 use wear_ir::{FuncId, Program};
 use wear_syntax::diag::Diag;
@@ -663,6 +663,51 @@ fn modules() {
     assert!(p.is_none());
     assert_eq!((ms.len(), ms[0].line, ms[0].file.as_str()), (1, 2, "main.wr"));
     assert!(ms[0].text.contains("a.wr -> b.wr -> a.wr"), "{}", ms[0].text);
+}
+
+/// A program with the package `colors` in the folder `p/wear-colors`.
+struct WithPackage(Files);
+
+impl Loader for WithPackage {
+    fn load(&self, path: &str) -> Option<String> {
+        self.0.load(path)
+    }
+    fn home(&self, path: &str) -> Home {
+        let folder = "p/wear-colors/";
+        if path.starts_with(folder) { Home::Package(folder.into()) } else { Home::Project(String::new()) }
+    }
+    fn package(&self, name: &str) -> Option<String> {
+        ["colors", "json", "util"].contains(&name).then(|| "p/wear-colors/".to_string())
+    }
+    fn advice(&self, name: &str) -> Option<(String, String)> {
+        (name == "gone").then(|| ("get it".to_string(), "ambil".to_string()))
+    }
+}
+
+#[test]
+fn packages() {
+    let files = WithPackage(Files(vec![
+        ("p/wear-colors/mod.wr", "import util\nimport json\ndef name() -> str: return __name__ + util.who() + json.dumps(1)\n"),
+        ("p/wear-colors/util.wr", "def who() -> str: return \"package\"\n"),
+        ("p/wear-colors/peek.wr", "import own\n"),
+        ("p/wear-colors/leave.wr", "import \"../../own.wr\"\n"),
+        ("util.wr", "def who() -> str: return \"program\"\n"),
+        ("own.wr", "x = 1\n"),
+    ]));
+    let run = |text: &str| run("a/main.wr", text, &files, Target::Native);
+    let (p, ms) = run("import colors, util, json\nimport colors.util as inner\nprint(colors.name(), util.who(), inner.who(), json.dumps(1))");
+    let p = p.unwrap_or_else(|| panic!("{:?}", ms.iter().map(|m| &m.text).collect::<Vec<_>>())).dump();
+    assert!(p.contains("\"colors\"") && p.contains("\"program\"") && p.contains("\"package\""), "{p}");
+    for (text, message, help) in [
+        ("import colors.peek", "module `own` not found", ""),
+        ("import colors.leave", "file \"../../own.wr\" not found", "own folder"),
+        ("import gone", "module `gone` not found", "get it"),
+        ("import gone.part", "module `gone.part` not found", "get it"),
+        ("import colors.none", "module `colors.none` not found", "p/wear-colors/none.wr"),
+    ] {
+        let (p, ms) = run(text);
+        assert!(p.is_none() && ms[0].text.contains(message) && ms[0].help.contains(help), "{text}: {} ({})", ms[0].text, ms[0].help);
+    }
 }
 
 #[test]
