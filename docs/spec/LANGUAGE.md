@@ -544,7 +544,8 @@ Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with ali
 
 **Files**: `open(path, mode="r", encoding="utf-8", errors="strict", newline=None)` with mode `r`, `w`, `a` or `x`, each also with `+`, gives a `File`: `read(size) readline() readlines()
 write(text) writelines(lines) seek(pos) tell() truncate() flush() close()`, `for line in f`, and the fields `name mode closed encoding`. Encodings are `utf-8`, `utf-8-sig`, `ascii` and `latin-1`, `errors` is
-`strict`, `ignore` or `replace`. Text that cannot be decoded raises `UnicodeDecodeError`. `\r\n` is read as `\n`; `\n` is written as it is, also on Windows, unless `newline="\r\n"`.
+`strict`, `ignore`, `replace` or `backslashreplace`. Text that cannot be decoded raises `UnicodeDecodeError`, `write` of text that cannot be encoded `UnicodeEncodeError`. `\r\n` and `\r` are read as `\n`, unless `newline`
+is `""` (every end of a line stays), `"\n"`, `"\r"` or `"\r\n"` (only this one ends a line). `\n` is written as it is, also on Windows, unless `newline` is `"\r"` or `"\r\n"`. `a+` starts at the end of the file.
 With a `b` in the mode (`"rb"`, `"wb"`, ...) the result is a `BinaryFile`, which reads and writes `list[u8]`. The type of the file depends on the `b`, so the mode must then be written out in the call.
 Reading loads the whole file when it is opened. A file that is never closed is closed with its last reference, and by `exit`; on JavaScript `write` goes to the disk at once.
 

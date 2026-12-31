@@ -1,0 +1,45 @@
+import os, sys
+from pathlib import Path
+# long names and deep trees
+p = Path("t")
+for i in range(40):
+    p = p / f"d{i}"
+p.mkdir(parents=True)
+(p / "leaf").write_text("x")
+print(len(p.parts), sum(1 for _ in Path("t").rglob("*")), len(list(os.walk("t"))), [x.name for x in Path("t").rglob("leaf")])
+import shutil
+shutil.copytree("t", "u")
+print(len(list(Path("u").rglob("*"))))
+shutil.rmtree("t")
+print(os.path.exists("t"))
+# many files
+os.mkdir("many")
+for i in range(1500):
+    Path(f"many/{i:04}.txt").write_text(str(i))
+names = sorted(os.listdir("many"))
+print(len(names), names[0], names[-1], sum(int(Path("many", n).read_text()) for n in names))
+print(len(list(Path("many").glob("*5.txt"))), len(list(Path("many").glob("1?00.txt"))))
+# unusual names
+for n in ["sp ace", "new\nline", "-dash", "\u00e9\u4e2d\U0001f600", "a'b\"c", "back\\slash", "*star*", "tab\t", "~", "$HOME", ".hidden", "trailing.", "a" * 255]:
+    q = Path("many") / n
+    q.write_text(n)
+    print(repr(q.name[:20]), q.read_text() == n, n in os.listdir("many"), repr(q)[:40])
+    q.unlink()
+print(len(os.listdir("many")))
+big = "".join(str(i % 10) for i in range(300000))
+Path("big").write_text(big * 3)
+print(os.path.getsize("big"), Path("big").read_text() == big * 3)
+with open("big", "r+") as f:
+    f.seek(900000)
+    f.write("END")
+    f.seek(0)
+    f.write("START")
+    f.seek(899995)
+    print(repr(f.read()))
+print(Path("big").read_text()[:8], os.path.getsize("big"))
+with open("zero", "w") as f:
+    pass
+print(repr(open("zero").read()), list(open("zero")), open("zero").readline() == "", os.path.getsize("zero"))
+with open("nul", "w") as f:
+    f.write("a\0b\n\0")
+print(repr(open("nul").read()), [repr(x) for x in open("nul")])
