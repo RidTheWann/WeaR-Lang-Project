@@ -66,8 +66,6 @@ class Process:
     def start(self):
         if self._state != 0:
             raise AssertionError("cannot start a process twice")
-        self._state = 1
-        _active.append(self)
         if _forks():
             self._child, self._pid = _process.launch(self.daemon, () => _main(self))
         else:
@@ -78,6 +76,8 @@ class Process:
             if len(_later) == 0:
                 _process.at_end(_run_all)
             _later.append(self)
+        self._state = 1
+        _active.append(self)
 
     # `timeout` in seconds
     def join(self, timeout: float? = none):
@@ -109,7 +109,10 @@ class Process:
         return self._state == 1
 
     @property
-    def pid(self) -> int?: return self._pid if self._state != 0 else none
+    def pid(self) -> int?:
+        if self is _current:
+            return _host.pid()
+        return self._pid if self._state != 0 else none
     @property
     def ident(self) -> int?: return self.pid
 
@@ -184,7 +187,7 @@ def current_process() -> _Main:
     return _Main(f"ForkPoolWorker-{n}", true, _host.pid()) if n > 0 else _Main("MainProcess", false, _host.pid())
 
 def active_children() -> list[Process]:
-    return [p for p in list(_active) if p._home == _process.depth() and p.is_alive()]
+    return [p for p in list(_active) if p is not _current and p._home == _process.depth() and p.is_alive()]
 
 def _run_all():
     while len(_later) > 0:

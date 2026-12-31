@@ -6,6 +6,13 @@ inline int64_t wr_os_failure(void) { return wr_file_errno; }
 inline bool wr_os_is_terminal(int64_t fd) { return wr_sys_is_terminal((int)fd); }
 inline wr_str *wr_os_program(void) { return wr_argc > 0 ? wr_str_from_cstr(wr_argv[0]) : wr_empty; }
 
+/* The end that waits for no other process. */
+static bool wo_hurry;
+inline void wr_os_leave(int64_t code) {
+    wo_hurry = true;
+    wr_exit(code);
+}
+
 /* Text that grows, without a NUL at the end. */
 typedef struct { char *data; size_t len, cap; } wo_buf;
 
