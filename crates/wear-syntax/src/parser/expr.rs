@@ -457,6 +457,12 @@ impl Parser<'_> {
                 // `t.0` reads as `t` followed by the number `.0`.
                 if matches!(t.kind, Tok::Float(_)) && !t.space && self.src[t.lo as usize..].starts_with('.') {
                     let n = self.word_text(self.pos);
+                    if matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_)) {
+                        let all = self.src[self.toks[start].lo as usize..t.hi as usize].to_string();
+                        self.error(self.span(), "a number has only one `.`", "angka hanya punya satu `.`");
+                        self.help(format!("a version is a text: `\"{all}\"`"), format!("nomor versi adalah teks: `\"{all}\"`"));
+                        return Err(Reported);
+                    }
                     let n = n.trim_start_matches('.');
                     self.error(self.span(), "tuple elements are read with `[ ]`", "elemen tuple dibaca dengan `[ ]`");
                     self.help(format!("write `[{n}]`"), format!("tulis `[{n}]`"));
