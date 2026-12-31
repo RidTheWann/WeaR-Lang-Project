@@ -1035,7 +1035,7 @@ impl Parser<'_> {
                     for piece in pieces.iter() {
                         match piece {
                             FTok::Lit(s) => add(&mut parts, s),
-                            FTok::Expr { tokens, spec } => parts.push(self.formatted(tokens, spec)),
+                            FTok::Expr { tokens, spec, .. } => parts.push(self.formatted(tokens, spec)),
                         }
                     }
                 }
@@ -1085,7 +1085,7 @@ impl Parser<'_> {
             Spec::Parts(pieces) => {
                 let parts = pieces.iter().map(|p| match p {
                     FTok::Lit(s) => FPart::Lit(s.clone()),
-                    FTok::Expr { tokens, spec } => self.formatted(tokens, spec),
+                    FTok::Expr { tokens, spec, .. } => self.formatted(tokens, spec),
                 });
                 let spec = Expr { kind: ExprKind::FString(parts.collect()), span: expr.span };
                 return FPart::Computed { expr, spec };

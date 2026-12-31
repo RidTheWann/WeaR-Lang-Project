@@ -825,12 +825,12 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                     match self.interpolation(at, triple) {
                         Some(part) => {
-                            if let (Some(shown), FTok::Expr { tokens, spec }) = part {
-                                text.push_str(&shown);
+                            if let (Some(source), FTok::Expr { tokens, spec, shown }) = part {
+                                text.push_str(&source);
                                 if !text.is_empty() {
                                     parts.push(FTok::Lit(std::mem::take(&mut text).into()));
                                 }
-                                parts.push(FTok::Expr { tokens, spec });
+                                parts.push(FTok::Expr { tokens, spec, shown });
                             }
                         }
                         // Already reported. Skip to the closing quote so that the rest of the line
@@ -1160,7 +1160,8 @@ impl<'a> Lexer<'a> {
             [FTok::Lit(s)] => Spec::Text(s.clone()),
             _ => Spec::Parts(parts),
         };
-        Some((shown.or(Some(String::new())), FTok::Expr { tokens, spec }))
+        let is_shown = shown.is_some();
+        Some((shown.or(Some(String::new())), FTok::Expr { tokens, spec, shown: is_shown }))
     }
 }
 
