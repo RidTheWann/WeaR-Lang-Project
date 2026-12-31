@@ -268,7 +268,7 @@ typedef struct { const char *p; wr_len len; wr_len cps; } wr_part;
 /* Defined in wear_rt.c: a string with room for cap bytes whose data the caller fills; makes *place
  * the only owner of a buffer with room for `need` bytes. */
 static wr_str *wr_str_reserve(int64_t len, int64_t cps, int64_t cap);
-static void wr_str_grow(wr_str **place, int64_t need);
+static wr_str *wr_str_grow(wr_str *t, int64_t need);
 
 /* Most pieces are short, a loop over bytes beats a call to memcpy for them. */
 WR_INLINE char *wr_put_bytes(char *out, const char *p, wr_len n) {
@@ -308,7 +308,7 @@ static wr_str *wr_concat_parts(int n, const wr_part *parts) {
 
 /* s + bytes; takes s and appends in place when possible. The bytes must not be inside s. */
 WR_INLINE wr_str *wr_str_plus_part(wr_str *s, const char *p, wr_len len, wr_len cps) {
-    if (WR_UNLIKELY(s->rc != 1 || s->cap - s->len < len)) wr_str_grow(&s, (int64_t)s->len + len);
+    if (WR_UNLIKELY(s->rc != 1 || s->cap - s->len < len)) s = wr_str_grow(s, (int64_t)s->len + len);
     *wr_put_bytes(s->data + s->len, p, len) = 0;
     s->len += len;
     s->cps += cps;
@@ -317,8 +317,7 @@ WR_INLINE wr_str *wr_str_plus_part(wr_str *s, const char *p, wr_len len, wr_len 
 }
 WR_INLINE wr_str *wr_str_plus(wr_str *s, const wr_str *t) { /* takes s; t may be s */
     if (WR_LIKELY(s->rc == 1 && s->cap - s->len >= t->len)) return wr_str_plus_part(s, t->data, t->len, t->cps);
-    wr_str_append(&s, t);
-    return s;
+    return wr_str_appended(s, t);
 }
 static WR_NOINLINE wr_str *wr_str_plus_wide(wr_str *s, int64_t cp, wr_loc loc) {
     wr_str *t = wr_str_chr(cp, loc);
@@ -328,8 +327,21 @@ static WR_NOINLINE wr_str *wr_str_plus_wide(wr_str *s, int64_t cp, wr_loc loc) {
 }
 WR_INLINE wr_str *wr_str_plus_chr(wr_str *s, int64_t cp, wr_loc loc) { /* takes s */
     if (WR_UNLIKELY((uint64_t)cp >= 128)) return wr_str_plus_wide(s, cp, loc);
-    char c = (char)cp;
-    return wr_str_plus_part(s, &c, 1, 1);
+    if (WR_UNLIKELY(s->rc != 1 || s->cap == s->len)) s = wr_str_grow(s, (int64_t)s->len + 1);
+    wr_len n = s->len;
+    s->data[n] = (char)cp;
+    s->data[n + 1] = 0;
+    s->len = n + 1;
+    s->cps++;
+    s->hash = 0;
+    return s;
+}
+/* s + c, where c is one character with the first byte b */
+WR_INLINE wr_str *wr_str_plus_char(wr_str *s, unsigned char b, const wr_str *c) { /* takes s */
+    return WR_LIKELY(b < 128) ? wr_str_plus_chr(s, b, 0) : wr_str_plus(s, c);
+}
+WR_INLINE void wr_char_release(unsigned char b, wr_str *c) { /* those of ASCII are never freed */
+    if (WR_UNLIKELY(b >= 128)) wr_str_release(c);
 }
 /* Puts back the text from before: `old` (taken) was held while something may have replaced *place. Nobody
  * could change it meanwhile, so if it is still there the next append can happen in place. */

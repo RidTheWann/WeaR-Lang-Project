@@ -1322,7 +1322,15 @@ impl Pass<'_> {
         let mut raw = f.clone();
         raw.decorators.clear();
         raw.export = false;
-        raw.params.iter_mut().for_each(|p| (p.default, p.named) = (None, false));
+        for p in &mut raw.params {
+            // `f.__wrapped__(1)` may leave out what has a plain value; anything else is made once, by `f`.
+            use ExprKind::{Bool, Float, Int, None as Nothing, Str};
+            p.default = p.default.take().filter(|d| matches!(d.kind, Bool(_) | Float(_) | Int(_) | Nothing | Str(_)));
+            p.named = false;
+        }
+        // A default needs one in every parameter behind it.
+        let first = raw.params.iter().rposition(|p| p.default.is_none()).unwrap_or(0);
+        raw.params[..first].iter_mut().for_each(|p| p.default = None);
         let assign = |target: Expr, value: Expr| stmt(StmtKind::Assign { targets: vec![target], value }, at);
         let names: Vec<Expr> = f.params.iter().map(|p| name(&p.name.name, p.name.span)).collect();
         let run = match place {

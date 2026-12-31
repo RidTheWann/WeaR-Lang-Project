@@ -196,7 +196,8 @@ static wr_str *wr_str_concat2(const wr_str *a, const wr_str *b);
 static wr_str *wr_str_concat_n(int n, const wr_str *const *parts);
 /* *place += s. Steals *place and stores the result. Appends in place when rc == 1 (growing the
  * buffer geometrically). `s` may be *place itself. */
-static void wr_str_append(wr_str **place, const wr_str *s);
+static wr_str *wr_str_appended(wr_str *t, const wr_str *s); /* takes t */
+WR_INLINE void wr_str_append(wr_str **place, const wr_str *s) { *place = wr_str_appended(*place, s); }
 static bool wr_str_eq(const wr_str *a, const wr_str *b);
 static int64_t wr_str_cmp(const wr_str *a, const wr_str *b);
 static uint32_t wr_str_hash(const wr_str *s);                      /* never 0 */
@@ -217,6 +218,12 @@ static wr_str *wr_str_chr(int64_t cp, wr_loc loc);
 WR_INLINE int64_t wr_str_off_end(const wr_str *s) { return s->len; }
 static int64_t wr_str_off_next(const wr_str *s, int64_t off);
 static wr_str *wr_str_off_char(const wr_str *s, int64_t off);
+/* The character at an offset whose first byte is `b`. A loop over the characters of a text keeps `b` in a register:
+ * most characters are ASCII, and then nothing else is read. */
+static wr_str *wr_str_char_at(const wr_str *s, int64_t off, unsigned char b);
+#define WR_CHAR_AT(s, off) ((unsigned char)(s)->data[off])
+#define WR_CHAR_STEP(b, s, off) (WR_LIKELY((b) < 128) ? (off) + 1 : wr_str_off_next(s, off))
+#define WR_CHAR_ORD(b, c, loc) (WR_LIKELY((b) < 128) ? (int64_t)(b) : wr_str_ord(c, loc))
 /* Splitting reports every part to a callback-free cursor so that list construction stays in
  * wear_obj.h: returns the next part (owned) and advances *off, or NULL when done. Start with
  * *off = 0. After the last part *off is set to -1. */

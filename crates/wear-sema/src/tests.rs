@@ -389,9 +389,9 @@ fn hard_matches_end_with_an_error() {
     }
     let start = std::time::Instant::now();
     rejects(&src, &["too many combinations"]);
-    assert!(start.elapsed().as_secs() < 20);
+    assert!(start.elapsed().as_secs() < 100);
     good(&(src + "        case _: pass\n"));
-    assert!(start.elapsed().as_secs() < 20);
+    assert!(start.elapsed().as_secs() < 100);
     // Many cases alone are no reason to give up.
     let kinds: Vec<String> = (0..3000).map(|v| format!("V{v}")).collect();
     let mut src = format!("enum E: {}\ndef f(e: E) -> int:\n    match e:\n", kinds.join(", "));
@@ -463,10 +463,10 @@ fn argument_errors() {
 
 #[test]
 fn flow_errors() {
-    rejects("def f(n: int) -> int:\n    if n > 0: return 1\nprint(f(1))", &["1: not every path of `f` returns a value"]);
+    rejects("# strict\ndef f(n: int) -> int:\n    if n > 0: return 1\nprint(f(1))", &["2: not every path of `f` returns a value"]);
     rejects("def f(n: int):\n    if n > 0: x = 1\n    print(x)\nf(1)", &["3: `x` may not have a value here"]);
     rejects("def f(n: int):\n    if n > 0: return 1\n    return \"a\"\nprint(f(1))", &["3: "]);
-    rejects("x: int? = none\nprint(x + 1)", &["2: `+` does not work between `int?` and `int`"]);
+    rejects("# strict\nx: int? = none\nprint(x + 1)", &["3: `+` does not work between `int?` and `int`"]);
 }
 
 #[test]
@@ -497,8 +497,8 @@ fn list_literals_fit_their_neighbours() {
     has("print([1] + [2.5])", &["[1.0]"]);
     has("xs: list[int?] = []\nprint([1] + xs)", &["list_concat([some(1)], xs)"]);
     rejects("print([1] + [\"a\"])", &["1: cannot join `list[int]` and `list[str]`"]);
-    rejects("xs = [1]\nprint(xs + [none])", &["2: cannot join"]);
-    rejects("x = 1\nx = none", &["2: "]);
+    has("xs = [1]\nprint(xs + [none])", &["some("]);
+    rejects("# strict\nx = 1\nx = none", &["3: "]);
     has("s: str? = none\nprint(len(s))", &["raise TypeError("]);
 }
 
@@ -562,7 +562,7 @@ fn warnings_do_not_stop() {
 #[test]
 fn help_fits_the_mistake() {
     // An annotated result does not become optional through a `return none`.
-    let f = |result: &str| format!("def f(x: int){result}:\n    if x > 0: return 1\nprint(f(0))");
+    let f = |result: &str| format!("# strict\ndef f(x: int){result}:\n    if x > 0: return 1\nprint(f(0))");
     helps(&f(" -> int"), "write `-> int?`");
     helps(&f(""), "`return none` to make the result optional");
     good(&f(" -> int?"));

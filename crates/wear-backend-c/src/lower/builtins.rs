@@ -19,6 +19,14 @@ fn flatten<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
 }
 
 /// Text of a constant, exactly as it would be printed. Floats are left to the runtime.
+/// The number of the only character, if it is one of ASCII.
+fn ascii(s: &str) -> Option<u8> {
+    match s.as_bytes() {
+        [c] if *c < 128 => Some(*c),
+        _ => None,
+    }
+}
+
 fn constant_text(e: &Expr) -> Option<String> {
     match &e.kind {
         ExprKind::Str(s) => Some(s.to_string()),
@@ -210,7 +218,11 @@ impl<'a> Lower<'a> {
                     format!("wr_str_plus_part({target}, {}, {}, {})", c_string(s), s.len(), s.chars().count())
                 }
                 Piece::Value(i) if vals[*i].ty == TypeTable::STR => {
-                    format!("wr_str_plus({target}, {})", vals[*i].code)
+                    let v = &vals[*i].code;
+                    match self.char_byte(v) {
+                        Some(b) => format!("wr_str_plus_char({target}, {b}, {v})"),
+                        None => format!("wr_str_plus({target}, {v})"),
+                    }
                 }
                 Piece::Value(i) => {
                     let (bytes, len) = self.format_number(&vals[*i]);
@@ -285,11 +297,34 @@ impl<'a> Lower<'a> {
             }
             StrConcat => return self.concat(e),
             StrEq => return self.str_eq(e, &args[0], &args[1]),
-            StrCmp => "wr_str_cmp",
-            StrIndex | StrOrd | StrChr => {
+            StrCmp => {
+                if let Some(v) = self.char_cmp(e, &args[0], &args[1]) {
+                    return v;
+                }
+                "wr_str_cmp"
+            }
+            StrOrd => {
+                let vals = self.reads(args);
+                let v = &vals[0].code;
+                let code = match self.char_byte(v) {
+                    Some(b) => format!("WR_CHAR_ORD({b}, {v}, {loc})"),
+                    None => format!("wr_str_ord({v}, {loc})"),
+                };
+                return self.result(e.ty, code, flags, false, &vals);
+            }
+            StrOffNext => {
+                let vals = self.reads(args);
+                let (s, i) = (vals[0].op(), vals[1].op());
+                let same = |c: &&super::Char| c.at.as_ref().is_some_and(|a| a.0 == s && a.1 == i);
+                let code = match self.chars.iter().rfind(same) {
+                    Some(c) => format!("WR_CHAR_STEP({}, {s}, {i})", c.byte),
+                    None => format!("wr_str_off_next({s}, {i})"),
+                };
+                return self.result(e.ty, code, flags, false, &vals);
+            }
+            StrIndex | StrChr => {
                 let name = match b {
                     StrIndex => "wr_str_index",
-                    StrOrd => "wr_str_ord",
                     _ => "wr_str_chr",
                 };
                 return self.simple(e, name, args, &[loc]);
@@ -308,7 +343,6 @@ impl<'a> Lower<'a> {
             StrEndsWith => "wr_str_ends_with",
             StrRepeat => "wr_str_repeat",
             StrOffEnd => "wr_str_off_end",
-            StrOffNext => "wr_str_off_next",
             StrOffChar => "wr_str_off_char",
             StrParseInt | StrParseFloat => {
                 let v = self.expr(&args[0]);
@@ -517,8 +551,24 @@ impl<'a> Lower<'a> {
         };
         let v = self.expr(other);
         let v = self.read(v);
-        let code = format!("wr_str_is({}, {}, {})", v.code, c_string(text), text.len());
+        let code = match (self.char_byte(&v.code), ascii(text)) {
+            (Some(b), Some(c)) => format!("{b} == {c}"),
+            _ => format!("wr_str_is({}, {}, {})", v.code, c_string(text), text.len()),
+        };
         self.result(e.ty, code, 0, false, &[v])
+    }
+
+    /// `"a" <= ch`: the first byte decides, because the bytes of all other characters are above those of ASCII.
+    fn char_cmp(&mut self, e: &'a Expr, a: &'a Expr, b: &'a Expr) -> Option<Val> {
+        let (x, c, turned) = match (&a.kind, &b.kind) {
+            (ExprKind::Local(_), ExprKind::Str(s)) => (a, ascii(s)?, false),
+            (ExprKind::Str(s), ExprKind::Local(_)) => (b, ascii(s)?, true),
+            _ => return None,
+        };
+        let ExprKind::Local(l) = &x.kind else { return None };
+        let byte = self.char_byte(&self.info(*l).c)?.to_string();
+        let code = if turned { format!("(int64_t){c} - {byte}") } else { format!("(int64_t){byte} - {c}") };
+        Some(self.result(e.ty, code, 0, false, &[]))
     }
 
     fn simple2(&mut self, e: &'a Expr, a: &'a Expr, b: &'a Expr) -> Val {
