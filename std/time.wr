@@ -6,7 +6,7 @@ extern def _zone_offset(seconds: float) -> int:
     js "(s) => { const d = new Date(s * 1000); return Number.isNaN(d.getTime()) ? 0 : -d.getTimezoneOffset() * 60; }"
 extern def _zone_name(seconds: float) -> str:
     c "wr_time_zone"
-    js "(s) => { const p = new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).formatToParts(new Date(s * 1000)); return p.find((x) => x.type === 'timeZoneName')?.value ?? ''; }"
+    js "(s) => { const d = new Date(Math.abs(s) > 8.64e12 ? 0 : s * 1000); const p = new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).formatToParts(d); return p.find((x) => x.type === 'timeZoneName')?.value ?? ''; }"
 extern def _is_summer(seconds: float) -> bool:
     c "wr_time_summer"
     js "(s) => { const y = new Date(s * 1000).getFullYear(); const at = (m) => new Date(y, m, 1).getTimezoneOffset(); return new Date(s * 1000).getTimezoneOffset() < Math.max(at(0), at(6)); }"
@@ -261,9 +261,14 @@ def _split(seconds: float, offset: int, summer: int, zone: str) -> struct_time:
     t = from_epoch(seconds + float(offset))
     return struct_time((t.year, t.month, t.day, t.hour, t.minute, t.second, t.weekday(), t.day_of_year(), summer), zone, offset)
 
-def gmtime(seconds: float? = none) -> struct_time: return _split(seconds ?? now(), 0, 0, "GMT")
+def _in_range(seconds: float) -> float:
+    if seconds != seconds: raise ValueError("Invalid value NaN (not a number)")
+    if abs(seconds) > 1e15: raise OverflowError("timestamp out of range for platform time_t")
+    return seconds
+
+def gmtime(seconds: float? = none) -> struct_time: return _split(_in_range(seconds ?? now()), 0, 0, "GMT")
 def localtime(seconds: float? = none) -> struct_time:
-    s = seconds ?? now()
+    s = _in_range(seconds ?? now())
     return _split(s, _zone_offset(s), int(_is_summer(s)), _zone_name(s))
 
 # Seconds since 1970 for a local time.
