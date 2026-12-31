@@ -1,0 +1,75 @@
+# `return NotImplemented`: the other operand is asked, then comes the TypeError.
+class Meter:
+    def __init__(self, v): self.v = v
+    def __add__(self, o):
+        if isinstance(o, Meter): return Meter(self.v + o.v)
+        if isinstance(o, (int, float)): return Meter(self.v + o)
+        return NotImplemented
+    def __radd__(self, o):
+        if isinstance(o, int): return Meter(o + self.v)
+        return NotImplemented
+    def __eq__(self, o):
+        if not isinstance(o, Meter): return NotImplemented
+        return self.v == o.v
+    def __lt__(self, o):
+        if isinstance(o, Meter):
+            return self.v < o.v
+        else:
+            return NotImplemented
+    def __repr__(self): return f"{self.v}m"
+class Feet:
+    def __init__(self, v): self.v = v
+    def __radd__(self, o):
+        if isinstance(o, Meter): return Meter(o.v + self.v * 3)
+        return NotImplemented
+    def __mul__(self, k):
+        if not isinstance(k, int): return NotImplemented
+        return Feet(self.v * k)
+print(Meter(1) + Meter(2), Meter(1) + 3, 4 + Meter(1), (Meter(1) + Feet(10)).v, Meter(1) == Meter(1), Meter(1) == 5, Meter(1) != 5)
+print(sum([Meter(1), Meter(2)]), sorted([Meter(3), Meter(1)]), Meter(1) == Feet(1), (Feet(2) * 3).v)
+def attempt(f):
+    try: print(f())
+    except TypeError as e: print("TypeError:", e)
+attempt(lambda: Meter(1) + "x")
+attempt(lambda: "x" + Meter(1))
+attempt(lambda: Meter(1) < 5)
+attempt(lambda: Feet(1) * 2.5)
+class Money:
+    def __init__(self, amount: int, cur: str): self.amount = amount; self.cur = cur
+    def __add__(self, other: "Money") -> "Money":
+        if not isinstance(other, Money): return NotImplemented
+        if self.cur != other.cur: raise ValueError("currency")
+        return Money(self.amount + other.amount, self.cur)
+    def __lt__(self, other: "Money") -> bool:
+        if not isinstance(other, Money): return NotImplemented
+        return self.amount < other.amount
+print((Money(1, "a") + Money(2, "a")).amount, Money(1, "a") < Money(2, "a"), Money(1, "a") > Money(2, "a"))
+class Unit:
+    def __eq__(self, o): return NotImplemented
+    def __hash__(self): return 1
+class Same:
+    def __eq__(self, o):
+        if isinstance(o, (Same, Unit)): return True
+        return NotImplemented
+    def __hash__(self): return 1
+u = Unit()
+print(u == u, u == Unit(), u == Same(), Same() == u, Same() == Meter(1), Meter(1) == Same(), u != Same())
+class Num:
+    def __init__(self, v): self.v = v
+    def __sub__(self, o): return self.v - o.v if isinstance(o, Num) else NotImplemented
+    def __rsub__(self, o):
+        try: return int(o) - self.v
+        except ValueError: return NotImplemented
+print(Num(5) - Num(3), 9 - Num(2), "7" - Num(1))
+attempt(lambda: Num(5) - 1)
+attempt(lambda: "x" - Num(1))
+def local():
+    if True:
+        class In:
+            def __le__(self, o): return True if isinstance(o, In) else NotImplemented
+    return In()
+print(local() <= local() if False else "ok")
+class In2:
+    def __le__(self, o): return NotImplemented if isinstance(o, int) else True
+attempt(lambda: In2() <= 3)
+print(In2() <= In2(), In2() <= "s")

@@ -1,0 +1,27 @@
+# self.__dict__["x"] is read as well as set, and hasattr(super(), "save") in a class that is a part of others.
+class S:
+    def __init__(self): self.__dict__["x"] = 1
+    def __getattr__(self, n): return self.__dict__["x"] + len(n)
+    def up(self): self.__dict__["x"] += 1; return self.x
+s = S()
+print(s.abc, s.x, s.up(), s.abcd)
+class Temp:
+    def __init__(self, c): self.c = c
+    def __setattr__(self, n, v):
+        if n == "f": self.__dict__["c"] = (v - 32) * 5 / 9
+        else: self.__dict__[n] = v
+    def both(self): return self.__dict__["c"], self.c * 9 / 5 + 32
+t = Temp(100.0); print(t.both()); t.f = 32.0; print(t.both())
+class Save:
+    def save(self):
+        out = ["Save"]
+        if hasattr(super(), "save"): out += super().save()
+        return out
+class Stamp:
+    def save(self): return ["Stamp"] + (super().save() if hasattr(super(), "save") else [])
+class Core:
+    def save(self): return ["Core"]
+class A(Save, Stamp, Core): pass
+class B(Stamp, Save): pass
+class C(Save): pass
+for o in [A(), B(), C(), Save(), Stamp(), Core()]: print(o.save())

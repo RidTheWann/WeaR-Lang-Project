@@ -387,6 +387,8 @@ pub struct Inst<'a> {
     /// Diagnostics need to say for which types the function was compiled.
     pub generic: bool,
     pub never_returns: bool,
+    /// What was compiled for these types only raises errors.
+    pub only_raises: bool,
     pub leaks_self: bool,
     /// Fields of other base classes that this `__init__` leaves without a value.
     pub unset: Vec<u32>,
@@ -623,6 +625,10 @@ pub struct Checker<'a> {
     kinds: HashMap<Span, (bool, bool)>,
     /// Those that get elements of any kind in every call.
     any_kind: HashSet<Span>,
+    /// `Box[?]` in `isinstance(x, Box)`, where `class Box(Generic[T])`.
+    open_tests: HashSet<Ty>,
+    /// Those that no use of the object has told the types.
+    pub loose_tests: HashSet<Ty>,
     /// The program is valid without them, but would not do what Python does.
     pub mix_anyway: bool,
     /// What to say about places where values of several types got a common type.
@@ -778,6 +784,8 @@ impl<'a> Checker<'a> {
             wants_mix: Default::default(),
             kinds: HashMap::new(),
             any_kind: HashSet::new(),
+            open_tests: HashSet::new(),
+            loose_tests: HashSet::new(),
             mix_anyway: false,
             mixtures: HashMap::new(),
             floats: HashMap::new(),
@@ -1238,6 +1246,7 @@ impl<'a> Checker<'a> {
         if ret.gen.is_some() {
             return (params, body);
         }
+        self.insts[id.ix()].only_raises = !falls && ret.first.is_none();
         if falls {
             let stub = def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })));
             if stub && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
@@ -1263,6 +1272,9 @@ impl<'a> Checker<'a> {
                 self.fall_off(&mut body, &def.name.name, def.name.span, &ret);
             }
         } else if !scan_has_return(&def.body) {
+            self.insts[id.ix()].never_returns = true;
+        } else if self.insts[id.ix()].only_raises && self.is_hook(id) {
+            // `return getattr(self.target, name)`, and the target has nothing of that name.
             self.insts[id.ix()].never_returns = true;
         }
         (params, body)
@@ -1442,6 +1454,7 @@ impl<'a> Checker<'a> {
                 parent: None,
                 generic: false,
                 never_returns: false,
+                only_raises: false,
                 leaks_self: false,
                 unset: vec![],
                 idle: false,
@@ -1533,9 +1546,26 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The program makes objects of one `Box` only: then it is the one that `isinstance(x, Box)` finds.
+    fn only_one(&mut self, test: Ty) -> bool {
+        let Some(d) = self.d_of(test) else { return false };
+        let made: Vec<Ty> = self.insts.iter().filter_map(|i| if let InstKind::Ctor { class, .. } = i.kind { Some(class) } else { None }).collect();
+        let mut found = HashSet::new();
+        for class in made {
+            if let Some(t) = self.in_line(class, d) {
+                let t = self.real_type(t);
+                found.insert(self.t.zonk(t));
+            }
+        }
+        matches!(found.into_iter().collect::<Vec<_>>()[..], [one] if !self.t.has_vars(one) && self.t.unify(test, one))
+    }
+
     /// Whatever is still unknown was never used (elements of a list that stays empty): any type
     /// will do.
     fn close_types(&mut self) {
+        let mut open: Vec<Ty> = self.open_tests.iter().copied().filter(|t| self.t.has_vars(*t)).collect();
+        open.retain(|t| !self.only_one(*t));
+        self.loose_tests.extend(open.iter().chain(&self.t.zonk_all(&open)));
         for v in 0..self.t.vars.len() {
             if self.t.vars[v].bound.is_none() {
                 self.t.bind(v as u32, INT);

@@ -668,6 +668,10 @@ impl<'a> Checker<'a> {
 
     /// Converts `e` to type `to` where the language allows it, else reports an error.
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
+        if self.takes_any(e.ty, to, why, e.span) {
+            let span = e.span;
+            return self.try_coerce(e, to).unwrap_or(TExpr::error(span));
+        }
         let e = match self.try_coerce(e, to) {
             // Only the type that a test found out fits.
             Err(e) if self.hope(&e).is_some() => self.hoped(e),
@@ -878,6 +882,9 @@ impl<'a> Checker<'a> {
         };
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
+        if self.waits_for_keys(&e, to) {
+            return Ok(TExpr::new(TK::Zero, to, span));
+        }
         self.shares(&e, to);
         if let Some(v) = self.json_variant(e.ty, to) {
             return Ok(TExpr::new(TK::EnumLit(v, vec![e]), to, span));
@@ -1233,15 +1240,22 @@ impl<'a> Checker<'a> {
             (TyK::Float(_), TyK::Float(_)) => Some(FLOAT),
             (TyK::Nom(..), TyK::Nom(..)) if self.is_class(sa) && self.is_class(sb) => {
                 let mut at = Some(sa);
+                let mut found = None;
                 while let Some(c) = at {
                     let real = self.real_type(c);
                     if self.upcast_path(sb, real).is_some() {
-                        return Some(real);
+                        // `raise` needs an error, which `class Late(Retry, NetError)` is by its other base class.
+                        if self.d.error_class.is_none_or(|e| self.d_of(real).is_some_and(|d| self.d.is_a(d, e))) {
+                            return Some(real);
+                        }
+                        found = found.or(Some(real));
                     }
                     at = self.base_type(c);
                 }
-                self.note_apart(sa, sb);
-                None
+                if found.is_none() {
+                    self.note_apart(sa, sb);
+                }
+                found
             }
             (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_class(*r) && self.is_class(*q) => {
                 let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);

@@ -4,6 +4,7 @@
 use super::calls::{Av, CallArg};
 use super::exprs::{block, str_lit};
 use super::*;
+use crate::attr_hooks::{CALL, GET};
 use wear_syntax::ast::{Handler, TypeExprKind};
 
 /// The error that Python raises.
@@ -33,7 +34,18 @@ impl<'a> Checker<'a> {
             });
             h.types.is_empty() && wide || last.any(|n| named(&n.name))
         };
-        self.cxr().handlers.iter().any(takes)
+        if self.cxr().handlers.iter().any(takes) {
+            return true;
+        }
+        // `__getattr__` is asked for a name: whoever asks knows what to do without it.
+        let asked = self.ctxs[..=self.cur].iter().rev();
+        let mut asked = asked.skip_while(|c| error == Raised::Attribute && self.is_hook(c.inst));
+        self.is_hook(self.cxr().inst) && asked.next().is_some_and(|c| c.handlers.iter().any(takes))
+    }
+
+    /// `__getattr__` for one name.
+    pub(super) fn is_hook(&self, i: InstId) -> bool {
+        matches!(self.insts[i.ix()].kind, InstKind::Fn(f) if self.d.func(f).name().split_once(' ').is_some_and(|n| matches!(n.0, GET | CALL)))
     }
 
     /// The mistake `d`: a call that raises `error` with Python's text where a `try` waits for it, else the message.
@@ -53,20 +65,23 @@ impl<'a> Checker<'a> {
         };
         let fs = self.d.scopes[module].get(function).map(|e| e.funcs.clone()).unwrap_or_default();
         let d = Diag { severity: wear_syntax::diag::Severity::Warning, ..d };
-        self.diag(d.help(
-            format!("the program raises `{name}` here, which an `except` of this function takes"),
-            format!("program melempar `{name}` di sini, yang ditangkap `except` di fungsi ini"),
-        ));
+        if !self.is_hook(self.cxr().inst) {
+            self.diag(d.help(
+                format!("the program raises `{name}` here, which an `except` of this function takes"),
+                format!("program melempar `{name}` di sini, yang ditangkap `except` di fungsi ini"),
+            ));
+        }
         let args = vec![CallArg { name: None, value: Av::T(str_lit(&text, span)) }];
         let call = self.call_fns(&fs, None, &[], args, None, span);
         self.never_as(TExpr { ty: NEVER, ..call }, STR)
     }
 
-    /// The expression comes from `mistake` and raises an error.
+    /// The expression comes from `mistake`, or from a `__getattr__` that does not know the name, and raises an error.
     pub(super) fn is_mistake(&self, x: &TExpr) -> bool {
         let TK::Block(ss, v) = &x.kind else { return false };
-        let raises = |i: InstId| matches!(&self.insts[i.ix()].kind, InstKind::Fn(f) if self.d.func(*f).name().starts_with("__raise_"));
-        matches!(ss.last(), Some(TStmt { kind: TS::Expr(TExpr { kind: TK::Call(i, _), .. }), .. }) if raises(*i)) || self.is_mistake(v)
+        let raises = |i: InstId| matches!(&self.insts[i.ix()].kind, InstKind::Fn(f)
+            if self.d.func(*f).name().starts_with("__raise_") || self.insts[i.ix()].only_raises && self.d.func(*f).name().starts_with(GET));
+        matches!(ss.last(), Some(TStmt { kind: TS::Expr(TExpr { kind: TK::Call(i, _) | TK::CallMethod(i, _), .. }), .. }) if raises(*i)) || self.is_mistake(v)
     }
 
     /// One that stands for a value of the type `ty`.

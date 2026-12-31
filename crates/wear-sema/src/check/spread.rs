@@ -746,12 +746,23 @@ impl<'a> Checker<'a> {
         let TyK::List(t) = self.t.get(ty) else { return None };
         let open: Vec<&&Shape> = fixed[first..].iter().take_while(|p| !named.iter().any(|a| a.name.is_some_and(|n| n.name == p.name))).collect();
         let need = open.iter().filter(|p| !p.optional).count();
+        let nothing = self.gets_nothing(&list, t);
+        if need == 0 && star.is_none() && nothing {
+            return finish(ss, plain, named);
+        }
         let max = if defaults { open.len() } else { need };
         let exact = star.is_none();
         ss.extend(self.length_check(&list, need, exact.then_some(max), at));
         let len = builtin(Builtin::ListLen, vec![list.clone()], INT, at);
         for i in 0..max {
-            let x = TExpr::new(TK::Index(list.clone().boxed(), int_lit(i as i128, at).boxed(), true), t, at);
+            let x = if nothing {
+                // The length check has stopped the call: these need not have one type.
+                let own = self.t.fresh();
+                let none = TExpr::new(TK::None, self.t.optional(own), at);
+                TExpr::new(TK::Unwrap(none.boxed(), true), own, at)
+            } else {
+                TExpr::new(TK::Index(list.clone().boxed(), int_lit(i as i128, at).boxed(), true), t, at)
+            };
             let value = if i < need {
                 Av::T(x)
             } else {
@@ -764,6 +775,12 @@ impl<'a> Checker<'a> {
             plain.push(pack(vec![CallArg { name: None, value: Av::Rest(more, true) }]));
         }
         finish(ss, plain, named)
+    }
+
+    /// `*args` of a function that was compiled for calls without any values for it.
+    fn gets_nothing(&self, list: &TExpr, elem: Ty) -> bool {
+        let (TK::Var(v), InstKind::Fn(f)) = (&list.kind, &self.insts[self.cxr().inst.ix()].kind) else { return false };
+        self.t.open_var(elem).is_some() && self.d.func(*f).params().iter().any(|p| p.star && p.name.name == self.cxr().vars[v.ix()].name)
     }
 
     /// `a, b = list` and `a, *b = list`: stops with a ValueError when `n` elements are not there, or more without `*b`.

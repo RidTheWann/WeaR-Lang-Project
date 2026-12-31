@@ -1,0 +1,61 @@
+# Constructors of exceptions with a mixin.
+# mixins before exceptions with own constructors
+class HttpError(Exception):
+    def __init__(self, status, msg="error"):
+        super().__init__(f"{status}: {msg}")
+        self.status = status
+class JsonMixin:
+    def to_dict(self): return {"error": str(self), "status": str(self.status)}
+class NotFound(JsonMixin, HttpError):
+    def __init__(self, what): super().__init__(404, f"{what} not found")
+class Teapot(HttpError, JsonMixin):
+    def __init__(self): super().__init__(418)
+class Quiet(JsonMixin, HttpError): pass
+def run(f):
+    try: f(); return "ok"
+    except HttpError as e: return e.to_dict() if isinstance(e, JsonMixin) else str(e)
+def r1(): raise NotFound("page")
+def r2(): raise Teapot()
+def r3(): raise Quiet(500, "boom")
+def r4(): raise HttpError(400)
+print([run(f) for f in [r1, r2, r3, r4]])
+errs = [NotFound("a"), Teapot()]
+for e in errs:
+    try: raise e
+    except NotFound as n: print("nf", n.status, n)
+    except HttpError as h: print("h", h.status, h)
+from dataclasses import dataclass
+class NetError(Exception): pass
+class Retry:
+    retries = 3
+    def hint(self): return f"retry {self.retries}"
+class TimeoutErr(NetError, Retry):
+    def __init__(self, host):
+        super().__init__(f"timeout {host}")
+        self.host = host
+class Late(Retry, NetError):
+    def __init__(self, n):
+        super().__init__(f"late {n}")
+        self.retries = n
+class Named(Retry, NetError):
+    def __init__(self, n):
+        NetError.__init__(self, "named " + n)
+for e in [TimeoutErr("h"), Late(7), Named("x")]:
+    try: raise e
+    except NetError as x: print(x, isinstance(x, Retry) and x.hint(), x.args)
+@dataclass
+class P:
+    x: int
+    y: int = 2
+class Tag:
+    tag = "t"
+    marks = 0
+class Q(Tag, P):
+    def __init__(self, x):
+        super().__init__(x, y=5)
+        self.marks += 1
+class R(P, Tag):
+    def __init__(self, x):
+        super().__init__(x)
+        self.tag = "r"
+for q in [Q(1), R(2)]: print(q.x, q.y, q.tag, q.marks)

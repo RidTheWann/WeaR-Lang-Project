@@ -1462,6 +1462,13 @@ def __raise_value(text: str): raise ValueError(text)
 def __raise_type(text: str): raise TypeError(text)
 def __raise_attribute(text: str): raise AttributeError(text)
 def __raise_name(text: str): raise NameError(text)
+# `return NotImplemented` in the method of an operator, see `refusal.rs`.
+def __no_operator(sign: str, a: str, b: str) -> TypeError:
+    if sign[0] in "<>" and len(sign) < 3 and sign not in ("<<", ">>"):
+        return TypeError(f"'{sign}' not supported between instances of '{a}' and '{b}'")
+    if sign == "+" and a in ("str", "list", "tuple"):
+        return TypeError(f'can only concatenate {a} (not "{b}") to {a}')
+    return TypeError(f"unsupported operand type(s) for {sign}: '{a}' and '{b}'")
 
 def next(it):
     if it is iter:

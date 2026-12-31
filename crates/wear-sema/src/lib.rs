@@ -36,6 +36,7 @@ mod outlive;
 mod raising;
 mod rebind;
 mod reflect;
+mod refusal;
 mod replaced;
 mod regex;
 mod scan;

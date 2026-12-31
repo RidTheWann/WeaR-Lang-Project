@@ -1,0 +1,8 @@
+[{'error': '404: page not found', 'status': '404'}, {'error': '418: error', 'status': '418'}, {'error': '500: boom', 'status': '500'}, '400: error']
+nf 404 404: a not found
+h 418 418: error
+timeout h retry 3 ('timeout h',)
+late 7 retry 7 ('late 7',)
+named x retry 3 ('named x',)
+1 5 t 1
+2 2 r 0

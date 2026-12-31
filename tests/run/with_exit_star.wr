@@ -1,0 +1,21 @@
+# `def __exit__(self, *args)`: the three arguments by number, all together, or by name.
+class Timer:
+    def __enter__(self): print("start"); return self
+    def __exit__(self, *a): print("stop", a[0] is None, a[1]); return False
+class T2:
+    def __enter__(self): return self
+    def __exit__(self, *args): print("bye")
+class T3:
+    def __init__(self): self.inner = Timer()
+    def __enter__(self): self.inner.__enter__(); return self
+    def __exit__(self, *exc):
+        self.inner.__exit__(*exc)
+        kind, err, tb = exc
+        if kind is not None: print(kind.__name__, err)
+        return exc[0] is ValueError
+with Timer() as t: pass
+with T2(): print("in")
+with T3(): raise ValueError("v")
+try:
+    with T3(): raise KeyError("k")
+except KeyError as e: print("out", e)

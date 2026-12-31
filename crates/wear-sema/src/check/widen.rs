@@ -158,16 +158,27 @@ impl<'a> Checker<'a> {
         }
         let (a, b) = if matches!(self.t.get(from), TyK::Float(_)) { ("float", "int") } else { ("int", "float") };
         self.floats.entry(name.into()).or_insert_with(|| {
-            Diag::warning(
+            let d = Diag::warning(
                 span,
                 format!("`{name}` returns `{a}` here but `{b}` in another place: every result is a `float`"),
                 format!("`{name}` mengembalikan `{a}` di sini tetapi `{b}` di tempat lain: semua hasilnya menjadi `float`"),
-            )
-            .help(
+            );
+            // A lambda has no place for a type.
+            if name == "lambda" {
+                return d;
+            }
+            d.help(
                 "write `-> float` behind the parameters if that is meant",
                 "tulis `-> float` di belakang parameter jika memang itu maksudnya",
             )
         });
+    }
+
+    /// `if k not in row: return "?"` and then `return row[k]`: as nobody declared a `str`, the place is for any kind
+    /// of value. A plain variable keeps its type.
+    pub(super) fn takes_any(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
+        let place = matches!(why, Why::Return(_) | Why::Element | Why::Field(_) | Why::Arg { .. });
+        place && self.is_json(from) && self.t.get(to) == TyK::Str && self.is_inferred(to) && self.widen(from, to, why, span)
     }
 
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a

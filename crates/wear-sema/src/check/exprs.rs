@@ -599,7 +599,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && name != crate::reflect::FROM_TABLE && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -1101,6 +1101,7 @@ impl<'a> Checker<'a> {
 
     fn attr_expr(&mut self, e: &'a Expr, obj: &'a Expr, name: &'a ast::Ident, optional: bool, want: Option<Ty>, wide: bool) -> TExpr {
         let span = e.span;
+        let obj = super::calls::without_object(obj).unwrap_or(obj);
         if !optional {
             if let Some(x) = self.super_attr(obj, name, span) {
                 return x;
@@ -1404,7 +1405,7 @@ impl<'a> Checker<'a> {
                         if self.put_off(fty, span) {
                             return TExpr::error(span);
                         }
-                        if let Some(d) = self.skipped_init(ty, &name.name) {
+                        if let Some(d) = self.no_init(ty, &name.name) {
                             self.diag(d);
                             return TExpr::error(span);
                         }
@@ -1524,7 +1525,9 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         if let Some((f, owner)) = self.find_method(ty, &hook(GET, &name.name), Some(0)) {
-            return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+            let r = self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+            // It only raises errors for this name.
+            return if r.ty == NEVER { self.never_as(r, STR) } else { r };
         }
         if self.cxr().env.is_std && &*name.name == "__await__" {
             return self.not_awaitable(ty, name.span);
@@ -2324,6 +2327,12 @@ impl<'a> Checker<'a> {
 
     /// `hasattr(x, "name")`: known now, unless only some subclasses have it.
     fn has_attr(&mut self, x: &'a Expr, m: &str, span: Span) -> Cond {
+        // `super().save() if hasattr(super(), "save") else none` in a class that is a part of others
+        if let Some(base) = self.super_base(x) {
+            let has = base.is_some_and(|t| self.find_method(t, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(t, m).is_some());
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(has, span), yes: here.clone(), no: here, known: Some(has) };
+        }
         let v = self.expr_wide(x);
         if v.is_simple() || matches!(v.kind, TK::Error) {
             return self.has_attr_of(v, x.span, m, span);
@@ -2360,11 +2369,6 @@ impl<'a> Checker<'a> {
         }
         let own = |s: &Self| matches!(s.t.get(plain), TyK::Nom(d, _) if matches!(s.d.ty(d).kind, TypeKind::Class | TypeKind::Struct) && !s.is_std_mod(s.d.ty(d).module));
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some() || m == "__dict__" && own(self);
-        if let (false, true, Some((f, owner))) = (has, ty == plain, self.find_method(plain, &hook(HAS, m), Some(0))) {
-            let expr = self.call_fn(f, Some(owner), Some(v), &[], vec![], None, span);
-            let here = std::mem::take(self.flow());
-            return Cond { expr, yes: here.clone(), no: here, known: None };
-        }
         let mut below = vec![];
         let mut todo = match self.t.get(plain) {
             TyK::Nom(d, _) if !has && v.is_simple() => self.d.real_children(d),
@@ -2382,6 +2386,14 @@ impl<'a> Checker<'a> {
                 todo.extend(self.d.real_children(d));
             }
         }
+        let test = |v: &TExpr, t: Ty| TExpr::new(TK::IsInstance(v.clone().boxed(), t), BOOL, span);
+        if let (false, true, Some((f, owner))) = (has, ty == plain, self.find_method(plain, &hook(HAS, m), Some(0))) {
+            let declared = below.into_iter().map(|t| test(&v, t)).reduce(or);
+            let asked = self.call_fn(f, Some(owner), Some(v), &[], vec![], None, span);
+            let here = std::mem::take(self.flow());
+            let expr = declared.into_iter().chain([asked]).reduce(or).unwrap_or(boolean(false, span));
+            return Cond { expr: TExpr { span, ..expr }, yes: here.clone(), no: here, known: None };
+        }
         let path = self.test_path(&v);
         let no = self.cxr().flow.clone();
         if below.is_empty() && (has || ty == plain) {
@@ -2397,8 +2409,7 @@ impl<'a> Checker<'a> {
         }
         let yes = std::mem::take(self.flow());
         let value = if ty == plain { v.clone() } else { unwrap(v.clone(), plain, false) };
-        let test = |t: Ty| TExpr::new(TK::IsInstance(value.clone().boxed(), t), BOOL, span);
-        let all = below.into_iter().map(test).reduce(or).unwrap_or(boolean(has, span));
+        let all = below.into_iter().map(|t| test(&value, t)).reduce(or).unwrap_or(boolean(has, span));
         let expr = if ty == plain { all } else { and(not(is_none(v)), all) };
         Cond { expr: TExpr { span, ..expr }, yes, no, known: None }
     }
@@ -2447,13 +2458,15 @@ impl<'a> Checker<'a> {
                 let x = self.expr(&x.value, None);
                 Some(self.is_bound(x.ty))
             }
-            ("__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__takes_int", [x]) => {
+            ("__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int", [x]) => {
                 let x = self.expr(&x.value, None);
                 let ty = self.concrete(x.ty);
                 Some(match name {
                     "__is_class" => self.is_class(ty),
                     "__takes_int" => self.takes_int(ty),
                     "__is_whole" => matches!(self.t.get(ty), TyK::Int(_)),
+                    // A set of `Json` or a dict with such values.
+                    "__has_any" => matches!(self.t.get(ty), TyK::Set(t) | TyK::Dict(_, t) if self.is_json(t)),
                     "__is_function" => matches!(self.t.get(ty), TyK::Func(..)),
                     _ => matches!(self.t.get(ty), TyK::Dict(k, _) if self.t.get(k) == TyK::Str || self.t.has_vars(k)),
                 })
@@ -2627,12 +2640,7 @@ impl<'a> Checker<'a> {
     /// `many`: one test of several, which may be impossible without being a mistake.
     pub(super) fn type_test(&mut self, x: TExpr, t: &'a Expr, many: bool, span: Span) -> Cond {
         let ty = self.concrete(x.ty);
-        let fixed = |s: &mut Self, x: TExpr, k: bool| {
-            let here = std::mem::take(s.flow());
-            let expr =
-                if x.is_simple() { boolean(k, span) } else { block(vec![TStmt { kind: TS::Expr(x), span }], boolean(k, span)) };
-            Cond { expr, yes: here.clone(), no: here, known: Some(k) }
-        };
+        let fixed = |s: &mut Self, x: TExpr, k: bool| s.known_test(x, k, span);
         let later = self.t.open_var(ty).is_some() && self.put_off(ty, x.span);
         if later || matches!(self.t.get(ty), TyK::Error) {
             self.frame().ret.undecided |= later;
@@ -2674,6 +2682,16 @@ impl<'a> Checker<'a> {
             c.known = None;
             return c;
         };
+        self.test_for(x, target, many, span)
+    }
+
+    /// The test of `x`, whose type is known, for the type `target`.
+    pub(super) fn test_for(&mut self, x: TExpr, target: Ty, many: bool, span: Span) -> Cond {
+        let ty = self.concrete(x.ty);
+        let (plain, optional) = match self.t.get(ty) {
+            TyK::Optional(p) => (p, true),
+            _ => (ty, false),
+        };
         if let Some(c) = self.thing_test(&x, target, span) {
             return c;
         }
@@ -2684,9 +2702,10 @@ impl<'a> Checker<'a> {
             if !many {
                 self.never_true(ty, target, span);
             }
-            return fixed(self, x, false);
+            return self.known_test(x, false, span);
         }
         let path = self.test_path(&x);
+        let fixed = |s: &mut Self, x: TExpr, k: bool| s.known_test(x, k, span);
         let narrow = |s: &mut Self, to: Ty| {
             let no = s.cxr().flow.clone();
             if let Some(p) = path.clone() {
@@ -2713,6 +2732,9 @@ impl<'a> Checker<'a> {
             let (yes, mut no) = narrow(self, target);
             if let Some(p) = path {
                 self.rule_out(&mut no, p, ty, target);
+            }
+            if self.t.has_vars(target) {
+                self.open_tests.insert(target);
             }
             let test = |x: TExpr| TExpr::new(TK::IsInstance(x.boxed(), target), BOOL, span);
             let expr = if !optional {
@@ -2748,6 +2770,14 @@ impl<'a> Checker<'a> {
             self.never_true(plain, target, span);
         }
         fixed(self, x, same)
+    }
+
+    /// A test of `x` whose answer is known to the compiler.
+    pub(super) fn known_test(&mut self, x: TExpr, known: bool, span: Span) -> Cond {
+        let here = std::mem::take(self.flow());
+        let answer = boolean(known, span);
+        let expr = if x.is_simple() { answer } else { block(vec![TStmt { kind: TS::Expr(x), span }], answer) };
+        Cond { expr, yes: here.clone(), no: here, known: Some(known) }
     }
 
     /// The function is compiled only once, so its variables have one type.
@@ -2997,6 +3027,15 @@ impl<'a> Checker<'a> {
         self.cx().as_text = None;
         let after2 = std::mem::take(self.flow());
         self.cx().flow = after.join(after2);
+        // `getattr(x, "size", 0)` where `x` has no `size`
+        let (x, y) = match (self.is_mistake(&x), self.is_mistake(&y)) {
+            (true, false) if y.ty != UNIT => (self.mistake_as(x, y.ty), y),
+            (false, true) if x.ty != UNIT => {
+                let y = self.mistake_as(y, x.ty);
+                (x, y)
+            }
+            _ => (x, y),
+        };
         let units = [x.ty, y.ty].map(|t| matches!(self.t.get(t), TyK::Unit | TyK::Never));
         if units == [true, true] {
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), UNIT, span);
@@ -3006,7 +3045,7 @@ impl<'a> Checker<'a> {
             Some(w) if self.is_json(w) => Some(w),
             // The place that expects it may still become wider.
             Some(w) if [x.ty, y.ty].iter().any(|t| self.t.shallow(*t) != self.t.shallow(w)) && self.is_inferred(w) => {
-                Some(self.join_types(x.ty, y.ty).unwrap_or(w))
+                Some(self.join_types(x.ty, y.ty).or_else(|| self.mixed(x.ty, y.ty, span)).unwrap_or(w))
             }
             Some(w) => Some(w),
             None => self.join_types(x.ty, y.ty),

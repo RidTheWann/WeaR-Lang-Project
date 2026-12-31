@@ -71,8 +71,75 @@ impl<'a> Checker<'a> {
     pub(super) fn is_instance(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
         match &t.kind {
             ExprKind::Tuple(ts) if !ts.is_empty() => self.one_of(x, ts, false, span),
+            _ if self.type_of(t).is_some() => self.of_same_class(x, t, span),
             _ => self.one_of(x, std::slice::from_ref(t), false, span),
         }
+    }
+
+    /// `isinstance(x, type(y))`: `x` is an object of every class below the type of `y` that `y` is one of.
+    fn of_same_class(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
+        let Some(y) = self.type_of(t) else { return self.plain_cond(t) };
+        let x = self.expr_wide(x);
+        let y = self.value(y, None);
+        let y = self.require_value(y);
+        let (from, class) = (self.concrete(x.ty), self.concrete(y.ty));
+        if self.t.has_error(from) || self.t.has_error(class) || self.t.open_var(from).is_some() && self.put_off(from, x.span) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: TExpr::error(span), yes: here.clone(), no: here, known: None };
+        }
+        if self.is_json(from) || self.is_json(class) || matches!(self.t.get(class), TyK::Optional(_)) {
+            let names = [x, y].map(|v| self.name_of_type(v, span)).into();
+            let here = std::mem::take(self.flow());
+            return Cond { expr: builtin(Builtin::StrEq, names, BOOL, span), yes: here.clone(), no: here, known: None };
+        }
+        let mut below = vec![];
+        if let (TyK::Nom(d, _), true) = (self.t.get(class), self.is_class(class)) {
+            let mut todo = self.d.real_children(d);
+            while let Some(d) = todo.pop() {
+                if !below.contains(&d) {
+                    below.push(d);
+                    todo.extend(self.d.real_children(d));
+                }
+            }
+        }
+        below.retain(|d| self.d.ty(*d).generics.is_empty());
+        below.sort();
+        let (mut setup, x) = if x.is_simple() || self.test_path(&x).is_some_and(|p| !p.has_call()) { (vec![], x) } else { self.hoist(x, "x") };
+        let (more, y) = if y.is_simple() { (vec![], y) } else { self.hoist(y, "y") };
+        setup.extend(more);
+        let Cond { mut expr, yes, mut no, mut known } = self.test_for(x.clone(), class, true, span);
+        if known != Some(false) {
+            let same = match self.t.get(from) {
+                TyK::Optional(t) => unwrap(x, t, false),
+                _ => x,
+            };
+            for d in below {
+                let t = self.t.mk(TyK::Nom(d, Rc::from([])));
+                let [here, there] = [&same, &y].map(|v| self.may_be(v, t, span));
+                match (here, there) {
+                    (Some(e), _) if matches!(e.kind, TK::Bool(true)) => continue,
+                    (_, None) => continue,
+                    (Some(e), Some(o)) => expr = and(expr, or(not(o), e)),
+                    (None, Some(o)) => expr = and(expr, not(o)),
+                }
+                known = None;
+            }
+            if known.is_none() {
+                // An object of the type may still be of another class than `y`.
+                no = no.join(yes.clone());
+            }
+        }
+        Cond { expr: block(setup, expr), yes, no, known }
+    }
+
+    /// Whether the object `x` is of the class `t`; `None` if it never is.
+    fn may_be(&mut self, x: &TExpr, t: Ty, span: Span) -> Option<TExpr> {
+        let own = self.concrete(x.ty);
+        if self.upcast_path(own, t).is_some() {
+            return Some(boolean(true, span));
+        }
+        let some = self.upcast_path(t, own).is_some() || self.sideways(own, t).is_some();
+        some.then(|| TExpr::new(TK::IsInstance(x.clone().boxed(), t), BOOL, span))
     }
 
     /// `x` has one of the types. `exact`: objects of subclasses do not count.
