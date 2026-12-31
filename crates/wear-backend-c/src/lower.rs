@@ -32,6 +32,7 @@ pub struct Unit<'a> {
     pub fx: &'a Effects<'a>,
     pub map: &'a SourceMap,
     pub debug: bool,
+    pub portable: bool,
     pub wasm: bool,
     pub owned: Vec<BitSet>,
     pub cursors: Vec<Cursors>,
@@ -1117,6 +1118,7 @@ impl<'a> Lower<'a> {
             (UnOp::Neg, Type::Int(k)) if self.u.debug => {
                 (format!("wr_neg_{}({}, {})", kind_name(*k), v.code, self.loc(e.span)), P)
             }
+            (UnOp::Neg, Type::Int(k)) if self.u.portable => (wrapping(*k, "0", "-", &v.op()), 0),
             (UnOp::Neg, Type::Int(k)) => (narrow(*k, format!("-{}", v.op())), 0),
             (UnOp::Neg, _) => (format!("-{}", v.op()), 0),
             (UnOp::BitNot, Type::Int(k)) => (narrow(*k, format!("~{}", v.op())), 0),
@@ -1163,6 +1165,7 @@ impl<'a> Lower<'a> {
                     BinOp::Mod => call("mod"),
                     BinOp::Shl => call("shl"),
                     BinOp::Shr => call("shr"),
+                    BinOp::Add | BinOp::Sub | BinOp::Mul if self.u.portable => wrapping(*k, a, sym, b),
                     _ => narrow(*k, plain),
                 }
             }
@@ -2500,6 +2503,12 @@ fn narrow(k: IntKind, code: String) -> String {
         IntKind::I64 | IntKind::U64 | IntKind::I32 | IntKind::U32 => code,
         k => format!("({})({code})", crate::types::c_int(k)),
     }
+}
+
+/// `a sym b` without signed overflow, which C leaves undefined. Kinds below `int` are promoted to it.
+fn wrapping(k: IntKind, a: &str, sym: &str, b: &str) -> String {
+    let unsigned = if k.bits() == 64 { "uint64_t" } else { "uint32_t" };
+    format!("({})(({unsigned}){a} {sym} ({unsigned}){b})", crate::types::c_int(k))
 }
 
 /// Exponent of an integer literal that is a power of two.

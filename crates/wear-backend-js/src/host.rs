@@ -1,9 +1,8 @@
 //! The border to plain JavaScript: foreign functions, callbacks, exports and their type declarations.
 
 use crate::js::{prec, Js, Kind};
-use crate::names::{identifier, Names};
+use crate::names::{identifier, is_word, Names};
 use crate::{js, property_names, Cx};
-use std::collections::BTreeMap;
 use std::fmt::Write;
 use wear_ir::*;
 
@@ -85,6 +84,28 @@ fn is_function(text: &str) -> bool {
         text.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
     };
     rest.trim_start().starts_with("=>")
+}
+
+/// `bytes` of the prelude: a Uint8Array outside.
+fn is_bytes(p: &Program, id: StructId) -> bool {
+    let s = &p.structs[id.0 as usize];
+    s.name == "bytes" && matches!(s.fields.as_slice(), [data] if data.name == "__data")
+}
+
+fn literal(value: &ExprKind) -> String {
+    match value {
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Float(x) => js::number(*x).text,
+        ExprKind::Bool(b) => b.to_string(),
+        ExprKind::Str(s) => js::quote(s),
+        _ => "null".into(),
+    }
+}
+
+/// The constant default values of the parameters behind the last one that has none, as JavaScript.
+pub fn default_values(f: &Func) -> Vec<Option<String>> {
+    let first = f.defaults.iter().rposition(Option::is_none).map_or(0, |i| i + 1);
+    (0..f.params.len()).map(|i| f.defaults.get(i).filter(|_| i >= first)?.as_ref().map(literal)).collect()
 }
 
 pub fn callees(p: &Program, names: &mut Names) -> Vec<Callee> {
@@ -189,6 +210,7 @@ impl<'a> Cx<'a> {
                 x if x == "x" => v.to_string(),
                 x => format!("((x) => x === null ? null : {x})({v})"),
             },
+            Type::Struct(id) if is_bytes(p, *id) => format!("Uint8Array.from({v}.__data)"),
             Type::Struct(id) => {
                 let s = &p.structs[id.0 as usize];
                 let items: Vec<String> = s
@@ -258,6 +280,9 @@ impl<'a> Cx<'a> {
                 let x = self.import_value("x", *t);
                 format!("((x) => x == null ? null : {x})({v})")
             }
+            Type::Struct(id) if is_bytes(p, *id) => {
+                format!("new {}(Array.from({v}, (x) => x & 255))", self.structs[id.0 as usize])
+            }
             Type::Struct(id) => {
                 let s = &p.structs[id.0 as usize];
                 let items: Vec<String> =
@@ -299,7 +324,7 @@ impl<'a> Cx<'a> {
         let p = self.p;
         let mut out = String::new();
         let mut list = vec![];
-        let mut dts = Declarations { p, types: BTreeMap::new() };
+        let mut dts = Declarations { p, types: vec![] };
         let mut signatures = String::new();
         let prints = self.used.contains("$print");
         for (i, f) in p.funcs.iter().enumerate() {
@@ -311,7 +336,9 @@ impl<'a> Cx<'a> {
             let types: Vec<TypeId> = f.params.iter().map(|l| f.locals[l.0 as usize].ty).collect();
             let args: Vec<String> = names.iter().zip(&types).map(|(n, t)| self.import_value(n, *t)).collect();
             let result = self.export_value(&format!("{inner}({})", args.join(", ")), f.ret);
-            let params = names.join(", ");
+            let defaults = default_values(f);
+            let with_default = |(n, d): (&String, &Option<String>)| d.as_ref().map_or(n.clone(), |d| format!("{n} = {d}"));
+            let params = names.iter().zip(&defaults).map(with_default).collect::<Vec<_>>().join(", ");
             let outer = if result == format!("{inner}({params})") && !f.raises && !prints && self.adapters.is_empty() {
                 inner
             } else {
@@ -326,20 +353,41 @@ impl<'a> Cx<'a> {
                 outer
             };
             list.push(if outer == *exported { outer } else { format!("{outer} as {exported}") });
-            let ts: Vec<String> = f
-                .params
+            let mut seen: Vec<String> = vec![];
+            for l in &f.params {
+                let mut name = identifier(&f.locals[l.0 as usize].name);
+                while is_word(&name) || seen.contains(&name) {
+                    name.push('_');
+                }
+                seen.push(name);
+            }
+            let ts: Vec<String> = seen
                 .iter()
                 .zip(&types)
-                .map(|(l, t)| format!("{}: {}", identifier(&f.locals[l.0 as usize].name), dts.ts(*t, true)))
+                .zip(&defaults)
+                .map(|((n, t), d)| format!("{n}{}: {}", if d.is_some() { "?" } else { "" }, dts.ts(*t, true)))
                 .collect();
-            let _ = writeln!(signatures, "export function {exported}({}): {};", ts.join(", "), dts.ts(f.ret, false));
+            let shown: Vec<String> = seen.iter().zip(&defaults).filter_map(|(n, d)| Some(format!("{n} = {}", d.as_ref()?))).collect();
+            if !shown.is_empty() {
+                let _ = writeln!(signatures, "/** Default values: {} */", shown.join(", ").replace("*/", "*\\/"));
+            }
+            let signature = format!("({}): {};", ts.join(", "), dts.ts(f.ret, false));
+            let _ = if is_word(exported) {
+                let mut name = format!("{exported}_");
+                while p.funcs.iter().any(|f| f.export.as_ref() == Some(&name)) {
+                    name.push('_');
+                }
+                writeln!(signatures, "declare function {name}{signature}\nexport {{ {name} as {exported} }};")
+            } else {
+                writeln!(signatures, "export function {exported}{signature}")
+            };
         }
         if list.is_empty() {
             return (String::new(), None);
         }
         let _ = writeln!(out, "export {{ {} }};", list.join(", "));
         let mut text = String::from("// Generated by the WeaR compiler. Lists, dicts, sets and structs are copied.\n");
-        dts.types.values().for_each(|t| text.push_str(t));
+        dts.types.iter().for_each(|(_, _, t)| text.push_str(t));
         text.push_str(&signatures);
         (out, Some(text))
     }
@@ -347,9 +395,15 @@ impl<'a> Cx<'a> {
 
 struct Declarations<'a> {
     p: &'a Program,
-    /// Named types that signatures mention.
-    types: BTreeMap<String, String>,
+    /// Named types that signatures mention: the name and the declaration.
+    types: Vec<(Type, String, String)>,
 }
+
+/// Type names with a meaning in TypeScript, and those that the declarations use.
+const TAKEN: &[&str] = &[
+    "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown", "Array", "Iterable", "Map", "Record",
+    "Set", "Uint8Array",
+];
 
 impl Declarations<'_> {
     /// TypeScript type. `input`: for a parameter, where more is accepted.
@@ -384,39 +438,45 @@ impl Declarations<'_> {
                     params.iter().enumerate().map(|(i, t)| format!("a{i}: {}", self.ts(*t, !input))).collect();
                 format!("({}) => {}", params.join(", "), self.ts(*ret, input))
             }
+            Type::Struct(id) if is_bytes(self.p, *id) => if input { "Uint8Array | Iterable<number>" } else { "Uint8Array" }.into(),
             Type::Struct(id) => {
                 let s = &self.p.structs[id.0 as usize];
-                let name = identifier(&s.symbol);
-                if !self.types.contains_key(&name) {
-                    self.types.insert(name.clone(), String::new());
+                self.named(Type::Struct(*id), &s.name, |d, name| {
                     let fields: Vec<String> =
-                        s.fields.iter().map(|f| format!("  {}: {};\n", identifier(&f.name), self.ts(f.ty, false))).collect();
-                    self.types.insert(name.clone(), format!("export interface {name} {{\n{}}}\n", fields.concat()));
-                }
-                name
+                        s.fields.iter().map(|f| format!("  {}: {};\n", identifier(&f.name), d.ts(f.ty, false))).collect();
+                    format!("export interface {name} {{\n{}}}\n", fields.concat())
+                })
             }
             Type::Enum(id) if self.p.enums[id.0 as usize].is_plain() => {
                 let e = &self.p.enums[id.0 as usize];
-                let name = identifier(&e.symbol);
                 let doc: Vec<String> = e.variants.iter().enumerate().map(|(i, v)| format!("{i} = {}", v.name)).collect();
                 let tags: Vec<String> = (0..e.variants.len()).map(|i| i.to_string()).collect();
-                self.types.insert(name.clone(), format!("/** {} */\nexport type {name} = {};\n", doc.join(", "), tags.join(" | ")));
-                name
+                self.named(Type::Enum(*id), &e.name, |_, name| {
+                    format!("/** {} */\nexport type {name} = {};\n", doc.join(", "), tags.join(" | "))
+                })
             }
-            Type::Class(ClassId(id)) | Type::Weak(ClassId(id)) => {
-                let name = identifier(&self.p.classes[*id as usize].symbol);
-                self.opaque(name)
-            }
-            Type::Enum(id) => {
-                let name = identifier(&self.p.enums[id.0 as usize].symbol);
-                self.opaque(name)
-            }
+            Type::Class(id) | Type::Weak(id) => self.named(Type::Class(*id), &self.p.classes[id.0 as usize].name, opaque),
+            Type::Enum(id) => self.named(Type::Enum(*id), &self.p.enums[id.0 as usize].name, opaque),
         }
     }
 
-    fn opaque(&mut self, name: String) -> String {
-        let text = format!("/** Opaque: only for passing back. */\nexport interface {name} {{\n  readonly __wear: \"{name}\";\n}}\n");
-        self.types.insert(name.clone(), text);
+    /// The name of a type; the first time it is declared, too. `Stack[int]` becomes `Stack_int`.
+    fn named(&mut self, ty: Type, name: &str, declaration: impl FnOnce(&mut Self, &str) -> String) -> String {
+        if let Some((_, name, _)) = self.types.iter().find(|t| t.0 == ty) {
+            return name.clone();
+        }
+        let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty()).collect();
+        let mut name = identifier(&words.join("_"));
+        while is_word(&name) || TAKEN.contains(&name.as_str()) || self.types.iter().any(|t| t.1 == name) {
+            name.push('_');
+        }
+        let place = self.types.len();
+        self.types.push((ty, name.clone(), String::new()));
+        self.types[place].2 = declaration(self, &name);
         name
     }
+}
+
+fn opaque(_: &mut Declarations, name: &str) -> String {
+    format!("/** Opaque: only for passing back. */\nexport interface {name} {{\n  readonly __wear: \"{name}\";\n}}\n")
 }

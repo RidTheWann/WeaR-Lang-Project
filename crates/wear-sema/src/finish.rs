@@ -13,6 +13,24 @@ use wear_ir::*;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
 
+/// The value of a literal, as a default that hosts can show and use.
+fn literal(e: &wear_syntax::ast::Expr) -> Option<ExprKind> {
+    use wear_syntax::ast::ExprKind as Ast;
+    Some(match &e.kind {
+        Ast::Int(n) => ExprKind::Int(*n as i128),
+        Ast::Float(x) => ExprKind::Float(*x),
+        Ast::Bool(b) => ExprKind::Bool(*b),
+        Ast::Str(s) => ExprKind::Str(s.clone()),
+        Ast::None => ExprKind::None,
+        Ast::Unary(wear_syntax::ast::UnOp::Neg, x) => match literal(x)? {
+            ExprKind::Int(n) => ExprKind::Int(-n),
+            ExprKind::Float(x) => ExprKind::Float(-x),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 /// Turns a checked program into IR.
 pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<Diag>> {
     let modules = c.module_insts.clone();
@@ -22,15 +40,16 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         if let (InstKind::Fn(f), false) = (&c.insts[i].kind, c.insts[i].generic) {
             let decl = c.d.func(*f);
             if decl.def.export {
-                exports.push((crate::tir::InstId(i as u32), decl.def.name.name.to_string()));
+                let defaults = decl.def.params.iter().map(|p| p.default.as_ref().and_then(literal)).collect();
+                exports.push((crate::tir::InstId(i as u32), decl.def.name.name.to_string(), defaults));
             }
         }
     }
     let mut l = Lower::new(c);
     let inits: Vec<FuncId> = modules.iter().map(|i| l.func(*i)).collect();
-    for (i, name) in exports {
-        let f = l.func(i);
-        l.funcs[f.0 as usize].export = Some(name);
+    for (i, name, defaults) in exports {
+        let f = l.func(i).0 as usize;
+        (l.funcs[f].export, l.funcs[f].defaults) = (Some(name), defaults);
     }
     let uncaught = uncaught.map(|i| l.func(i));
     let error = l.c.error_type();

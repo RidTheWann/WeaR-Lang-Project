@@ -148,6 +148,7 @@ impl B {
             is_closure: false,
             origin: None,
             export: None,
+            defaults: vec![],
             span: Span::default(),
         });
         FuncId(self.p.funcs.len() as u32 - 1)
@@ -247,7 +248,7 @@ impl B {
     pub fn emit(&self, target: CTarget, debug: bool, lib: bool) -> COutput {
         let mut map = SourceMap::new();
         map.add("test.wr", "line one\nline two\n");
-        let options = COptions { target, debug, lib };
+        let options = COptions { target, debug, lib, portable: false };
         let diags = check(&self.p, &map, &options);
         assert!(diags.is_empty(), "{diags:?}");
         emit(&self.p, &map, &options)

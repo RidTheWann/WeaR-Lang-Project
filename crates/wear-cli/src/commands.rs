@@ -36,18 +36,26 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
     let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
     let program = unit.program()?;
     let mut made = vec![out.clone()];
+    let mut hint = None;
     match &kind {
         Kind::Native | Kind::System(_) => {
             let cc = build::need_cc(&kind, opts)?;
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib)?;
-            let (before, after) = build::cc_flags(&cc, mode, opts, &program.std_modules);
-            build::compile_c(&cc, &output.source, &before, &after, &out)?;
+            let (before, mut after) = build::cc_flags(&cc, mode, opts, &program.std_modules);
+            if opts.lib && cc.os == Os::Macos {
+                // What programs that are linked with it will look for; otherwise the path of the output.
+                let name = out.file_name().unwrap_or_default().to_string_lossy();
+                after.push(format!("-Wl,-install_name,@rpath/{name}"));
+            }
+            build::compile_c(&cc, &output.source, &before, &after, &out, opts)?;
             made.extend(write_header(&out, output.header)?);
         }
         Kind::C => {
-            let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib)?;
-            build::write_file(&out, output.source.as_bytes())?;
+            let output = build::emit_portable_c(program, &unit.map, mode, opts.lib)?;
+            let command = c_command(&out, opts, &program.std_modules);
+            build::write_file(&out, format!("/* {command} */\n{}", output.source).as_bytes())?;
             made.extend(write_header(&out, output.header)?);
+            hint = Some(tr!("compile it with: {command}", "kompilasi dengan: {command}"));
         }
         Kind::Js => {
             let output = build::emit_js(program, &unit.map, opts.lib);
@@ -60,7 +68,7 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
             let cc = build::need_cc(&kind, opts)?;
             let output = build::emit_c(program, &unit.map, CTarget::Wasm, mode, opts.lib)?;
             let binary = out.with_extension("wasm");
-            build::compile_c(&cc, &output.source, &build::wasm_flags(mode, opts), &[], &binary)?;
+            build::compile_c(&cc, &output.source, &build::wasm_flags(mode, opts), &[], &binary, opts)?;
             let name = binary.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let loader = wasm::module(output.js_glue.as_deref(), &wasm::Source::Neighbour(name), program, opts.lib);
             build::write_file(&out, loader.as_bytes())?;
@@ -80,8 +88,25 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
             let size = path.metadata().map(|m| m.len()).unwrap_or(0);
             ui::outln(&format!("{} ({})", path.display(), human_size(size)));
         }
+        hint.iter().for_each(|text| ui::note(text));
     }
     Ok(0)
+}
+
+/// How to make a program or a library from the C file of `--target c` on a system like this one.
+fn c_command(file: &Path, opts: &Opts, modules: &[String]) -> String {
+    let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut words = vec!["cc".to_string(), "-O2".into()];
+    if opts.lib {
+        let lib = default_name(&file.file_stem().unwrap_or_default().to_string_lossy(), &Kind::Native, Os::host(), true);
+        words.extend(["-shared".into(), "-fPIC".into(), "-o".into(), lib]);
+    }
+    words.extend([name(file), "-lm".into()]);
+    words.extend(opts.libs.iter().map(|l| format!("-l{l}")));
+    words.extend(crate::support::link_args(modules, Os::host()));
+    let mut seen = std::collections::HashSet::new();
+    words.retain(|w| seen.insert(w.clone()));
+    words.join(" ")
 }
 
 /// TypeScript looks for `x.d.mts` beside `x.mjs`, and for `x.d.ts` beside `x.js`.
@@ -117,15 +142,7 @@ fn output_path(source: &Path, kind: &Kind, opts: &Opts) -> Result<PathBuf, i32> 
         _ => Os::host(),
     };
     let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let default = match (kind, os) {
-        (Kind::Native | Kind::System(_), Os::Windows) => stem.clone() + if opts.lib { ".dll" } else { ".exe" },
-        (Kind::Native | Kind::System(_), Os::Macos) if opts.lib => format!("lib{stem}.dylib"),
-        (Kind::Native | Kind::System(_), Os::Linux) if opts.lib => format!("lib{stem}.so"),
-        (Kind::Native | Kind::System(_), _) => stem.clone(),
-        (Kind::C, _) => stem.clone() + ".c",
-        (Kind::Js | Kind::Wasm, _) => stem.clone() + ".mjs",
-        (Kind::Web, _) => stem.clone() + ".html",
-    };
+    let default = default_name(&stem, kind, os, opts.lib);
     let mut out = opts.out.as_ref().map_or_else(|| PathBuf::from(&default), PathBuf::from);
     if out.is_dir() {
         if opts.out.is_none() {
@@ -149,6 +166,18 @@ fn output_path(source: &Path, kind: &Kind, opts: &Opts) -> Result<PathBuf, i32> 
         return Err(usage(tr!("directory {shown} does not exist", "direktori {shown} tidak ada")));
     }
     Ok(out)
+}
+
+fn default_name(stem: &str, kind: &Kind, os: Os, lib: bool) -> String {
+    match (kind, os) {
+        (Kind::Native | Kind::System(_), Os::Windows) => format!("{stem}{}", if lib { ".dll" } else { ".exe" }),
+        (Kind::Native | Kind::System(_), Os::Macos) if lib => format!("lib{stem}.dylib"),
+        (Kind::Native | Kind::System(_), Os::Linux) if lib => format!("lib{stem}.so"),
+        (Kind::Native | Kind::System(_), _) => stem.to_string(),
+        (Kind::C, _) => format!("{stem}.c"),
+        (Kind::Js | Kind::Wasm, _) => format!("{stem}.mjs"),
+        (Kind::Web, _) => format!("{stem}.html"),
+    }
 }
 
 // -------------------------------------------------------------------- check

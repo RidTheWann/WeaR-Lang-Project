@@ -517,6 +517,12 @@ The names below need no import; importing them as in Python is fine.
 * `__doc__` is the text at the top of the file, or `none`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
   function with a generated header. A C function cannot have the name of a word of C or of a function of the C library, such as `log`.
+* C and wasm libraries exchange numbers, bool and str. JavaScript also gets copies of lists, dicts (`Map`), sets, tuples, `bytes` (`Uint8Array`; any iterable of
+  numbers is accepted) and structs (objects), and class instances that it can only pass back; the `.d.mts` file declares all this. Arguments may be left out there
+  when the default values are literals; a C header has no default values.
+* In `wear run file.wr -v x` everything after the file name belongs to the program, as in Python: `sys.argv[1:]` is `["-v", "x"]`. Options of `wear run`,
+  `wear watch` and `wear file.wr` go before the file name: `wear run --release file.wr`. A `--` right after the file name is left out.
+  The other commands take options anywhere; `wear bench file.wr -n 5 -- x` gives the program what follows the `--`.
 
 ### 8.1 Foreign functions
 

@@ -197,6 +197,9 @@ pub struct Func {
     pub origin: Option<Origin>,
     /// Name under which the function is visible to the host (JS module export, wasm export, C symbol).
     pub export: Option<String>,
+    /// Exported functions: the default values of the parameters that are literals, for hosts that may leave
+    /// arguments out. In calls within the program the front end has filled them in.
+    pub defaults: Vec<Option<ExprKind>>,
     pub span: Span,
 }
 
