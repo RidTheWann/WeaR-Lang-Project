@@ -7,7 +7,7 @@ print(x + 1, x.name, f(2))
 n: int = "a"                    # error: cannot assign a value of type `str`
 print(math.nothing)             # error: `nothing`
 print(len(none))                # error: this value is always none
-def g(s: str?): return len(s)   # error: this value may be none
+def g(s: str?): return len(s)   # warning: `s` may be none here
 print(g("a"))
 class B(Unknown):               # error: unknown class `Unknown`
     def h(self): return 1 - "a" # error: `-` does not work between `int` and `str`

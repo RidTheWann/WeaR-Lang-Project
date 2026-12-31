@@ -4771,7 +4771,12 @@ extend dict[K, V]:
             __list_push(out, (k, v))
         return out
 
-    def pop(self, k: K) -> V?:
+    def pop(self, k: K) -> V:
+        v = self[k]
+        __dict_remove(self, k)
+        return v
+    # `pop(k, none)`
+    def __pop_quiet(self, k: K) -> V?:
         if not __dict_has(self, k):
             return none
         v = self[k]

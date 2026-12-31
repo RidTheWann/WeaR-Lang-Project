@@ -5,6 +5,7 @@ use crate::ui::{self, tr};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use wear_ir::Program;
 use wear_sema::{Loader, Options, Target};
 use wear_syntax::diag::{Diag, Severity};
@@ -98,11 +99,18 @@ impl Unit {
     }
 }
 
+static STRICT: AtomicBool = AtomicBool::new(false);
+
+/// `--strict`, for everything that this process compiles.
+pub fn set_strict() {
+    STRICT.store(true, Ordering::Relaxed);
+}
+
 /// Compiles `text`, the contents of `path`, up to the typed IR.
 pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, loader: DiskLoader) -> Unit {
     let mut map = SourceMap::new();
     let main = map.add(path.to_string_lossy(), text);
-    let options = Options { target, dialect: dialect.map(String::from) };
+    let options = Options { target, dialect: dialect.map(String::from), strict: STRICT.load(Ordering::Relaxed) };
     let result = wear_sema::compile(&mut map, main, &loader, &options);
     let broken = loader.broken.into_inner();
     let mut inputs = vec![path.to_path_buf()];
@@ -165,16 +173,16 @@ pub fn note_language(text: &str) {
 /// All diagnostics and a line that counts them.
 pub fn render_all(map: &SourceMap, diags: &[Diag], color: bool) -> String {
     let mut lines: HashMap<(FileId, &str), Vec<usize>> = HashMap::new();
-    for d in diags.iter().filter(|d| is_repeated(d)) {
-        lines.entry((d.span.file, &d.msg.en)).or_default().push(map.line_col(d.span.file, d.span.lo).0);
+    for (d, mistake) in diags.iter().filter_map(|d| Some((d, repeated(d)?))) {
+        lines.entry((d.span.file, mistake)).or_default().push(map.line_col(d.span.file, d.span.lo).0);
     }
     let mut out = String::new();
     let mut errors = 0;
     for diag in diags {
         let mut others = vec![];
-        if is_repeated(diag) {
+        if let Some(mistake) = repeated(diag) {
             // The first one stands for all of them.
-            let Some(all) = lines.remove(&(diag.span.file, diag.msg.en.as_str())) else { continue };
+            let Some(all) = lines.remove(&(diag.span.file, mistake)) else { continue };
             others = all;
             let here = others[0];
             others.retain(|l| *l != here);
@@ -194,9 +202,14 @@ pub fn render_all(map: &SourceMap, diags: &[Diag], color: bool) -> String {
     out
 }
 
-/// One missing line makes a name unknown wherever it is used: that is one mistake.
-fn is_repeated(d: &Diag) -> bool {
-    ["unknown name `", "unknown function `", "unknown type `"].iter().any(|s| d.msg.en.starts_with(s))
+/// One missing line makes a name unknown wherever it is used: that is one mistake. A program that was written for
+/// Python hardly ever looks whether there is a value.
+fn repeated(d: &Diag) -> Option<&str> {
+    let text = d.msg.en.as_str();
+    if !d.is_error() && text.contains(wear_sema::MAY_BE_NONE) {
+        return Some(wear_sema::MAY_BE_NONE);
+    }
+    ["unknown name `", "unknown function `", "unknown type `"].iter().any(|s| text.starts_with(s)).then_some(text)
 }
 
 fn same_in(lines: &[usize]) -> String {

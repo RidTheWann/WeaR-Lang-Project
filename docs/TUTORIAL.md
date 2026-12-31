@@ -76,7 +76,7 @@ print(s.pop(), s.pop(), s.pop())
 
 ## 4. No null errors
 
-`T?` is a value or `none`. The compiler insists on a check before you use it.
+`T?` is a value or `none`. The compiler warns where you use one without a check; `wear run --strict` refuses the program.
 
 ```wear
 ages = {"Ada": 36}
@@ -285,8 +285,7 @@ What is different:
 
 | In Python | In WeaR |
 |---|---|
-| Anything can be `None` | Only `T?` can be none, and it must be checked. `node.left!` says "I know it is there" and stops the program if it is not. |
-| A function without `return` gives `None` | A function that returns a value somewhere must do so on every path; write `return None` where there is none. |
+| Anything can be `None` | Only `T?` can be none. Without a check the compiler warns, and the program raises the `TypeError` or `AttributeError` of Python if it is none; with `--strict` the check is a must. `node.left!` says "I know it is there". |
 | A list holds anything | All elements have one type. Use a class hierarchy, an `enum` or `json.Json` for mixed data. |
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |

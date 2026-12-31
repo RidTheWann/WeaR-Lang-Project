@@ -18,7 +18,7 @@
 | `crates/wear-cli` | the `wear` command |
 | `crates/wear-playground` | the front end + JS backend as WebAssembly for the web playground |
 | `tests/run/*.wr` | programs with expected output `*.out` (and optional `*.in`, `*.code`), run on every target |
-| `tests/fail/*.wr` | programs that must not compile; `# error: text` comments mark the expected message on that line |
+| `tests/fail/*.wr` | programs that must not compile; `# error: text` (`# warning: text`) comments mark the expected message on that line, `# strict` at the start asks for `--strict` |
 
 Principles
 

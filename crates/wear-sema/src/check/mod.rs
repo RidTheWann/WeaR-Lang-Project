@@ -36,6 +36,8 @@ mod widen;
 
 pub(crate) use calls::show_te;
 
+pub use hopes::MAY_BE_NONE;
+use hopes::Use;
 pub use infer::{Op, Why};
 
 use crate::decls::*;
@@ -47,7 +49,7 @@ use crate::Target;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast;
-use wear_syntax::diag::Diag;
+use wear_syntax::diag::{Diag, Severity};
 use wear_syntax::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -490,6 +492,8 @@ pub struct Checker<'a> {
     pub global_promos: HashSet<Span>,
     /// The same for literals that must be a `Json`.
     pub global_dynamic: HashSet<Span>,
+    /// `--strict`: a value that may be none has to be tested before it is used.
+    pub strict: bool,
     pub globals: Vec<GlobState>,
     /// Diagnostics that do not belong to an instance.
     pub diags: Vec<Diag>,
@@ -613,6 +617,7 @@ impl<'a> Checker<'a> {
             promo_cache: HashMap::new(),
             global_promos: HashSet::new(),
             global_dynamic: HashSet::new(),
+            strict: false,
             globals: vec![],
             diags: vec![],
             stack_base: stack_here(),
@@ -1144,6 +1149,12 @@ impl<'a> Checker<'a> {
             TyK::Bool if name == "__exit__" => {
                 body.push(TStmt { kind: TS::Return(Some(exprs::boolean(false, at))), span: at });
             }
+            _ if !self.strict && ret.inferred && self.cxr().env.frames.len() == 1 && !self.cxr().env.is_std => {
+                // The function is checked again with an optional result.
+                self.cx().want_ret_opt = true;
+            }
+            // So is one inside another function.
+            _ if !self.strict && ret.inferred && !self.cxr().env.is_std && self.widen(NONE_T, ret.ty, &Why::Return(name.into()), at) => {}
             _ => {
                 let shown = self.show(rt);
                 let mut d = Diag::error(
@@ -1151,6 +1162,13 @@ impl<'a> Checker<'a> {
                     format!("not every path of `{name}` returns a value (expected `{shown}`)"),
                     format!("tidak semua jalur `{name}` mengembalikan nilai (seharusnya `{shown}`)"),
                 );
+                if !self.strict && !ret.inferred && !self.cxr().env.is_std {
+                    d.severity = Severity::Warning;
+                    let want = self.python_name(rt);
+                    let text = exprs::str_lit(&format!("{name}() must return {want}, not None"), at);
+                    let error = self.construct_std("TypeError", vec![text], at);
+                    body.push(TStmt { kind: TS::Raise(error), span: at });
+                }
                 d = if ret.inferred {
                     d.help(
                         "add a `return` at the end, or `return none` to make the result optional",
@@ -1439,7 +1457,15 @@ impl<'a> Checker<'a> {
                     let inner = d.span;
                     d.span = inst.at;
                     let optional = inst.params.iter().find(|t| matches!(self.t.kind_ref(**t), TyK::Optional(_)));
-                    if let (Some(t), true) = (optional, en.contains("?`")) {
+                    if !d.is_error() && en.contains(MAY_BE_NONE) {
+                        d.msg.en = format!("a value in `{}` {MAY_BE_NONE}", inst.name);
+                        d.msg.id = format!("sebuah nilai di `{}` mungkin kosong di sini", inst.name);
+                        d.help = None;
+                        d = d.help(
+                            "then this raises TypeError; test it first with `if x is not None:`, or use `x ?? default`",
+                            "jika kosong, ini menimbulkan TypeError; periksa dulu dengan `jika x bukan kosong:`, atau pakai `x ?? bawaan`",
+                        );
+                    } else if let (Some(t), true) = (optional, en.contains("?`")) {
                         let shown = self.show(*t);
                         d.msg.en = format!("`{}` does not work: this value may be none (`{shown}`)", inst.name);
                         d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)", inst.name);

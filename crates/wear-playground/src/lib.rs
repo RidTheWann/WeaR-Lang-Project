@@ -140,7 +140,7 @@ fn language(flags: u32) -> Lang {
 fn compile_json(text: &str, lang: Lang) -> String {
     let mut map = SourceMap::new();
     let main = map.add(FILE, text);
-    let options = Options { target: Target::Js, dialect: None };
+    let options = Options { target: Target::Js, dialect: None, strict: false };
     match wear_sema::compile(&mut map, main, &NoFiles, &options) {
         Ok(output) => {
             let used = SUPPORT.iter().filter(|(name, _)| output.program.std_modules.iter().any(|m| m == name));

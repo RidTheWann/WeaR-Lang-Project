@@ -44,10 +44,10 @@ pub struct Opts {
 }
 
 /// Options that are accepted everywhere.
-const GLOBAL: &[&str] = &["--msg", "--lang", "--quiet", "--verbose"];
+const GLOBAL: &[&str] = &["--msg", "--lang", "--strict", "--quiet", "--verbose"];
 
 const ALL: &[&str] = &[
-    "--msg", "--lang", "--quiet", "--verbose", "--target", "--release", "--debug", "--out", "--lib", "--cc", "--cflags",
+    "--msg", "--lang", "--strict", "--quiet", "--verbose", "--target", "--release", "--debug", "--out", "--lib", "--cc", "--cflags",
     "--link", "--native-cpu", "--minimal", "--wasm", "--json", "--check", "--to", "--port", "--count", "--timeout",
     "--no-run", "--stdio", "--hir", "--ast", "--c", "--js",
 ];
@@ -152,6 +152,7 @@ pub fn parse(words: &[String], allowed: &[&str], shape: Shape) -> Result<Opts, S
             "--no-run" => opts.no_run = true,
             // Editors pass it to every language server; there is no other transport.
             "--stdio" => {}
+            "--strict" => crate::front::set_strict(),
             "--quiet" => opts.quiet = true,
             "--verbose" => opts.verbose = true,
             "--hir" | "--ast" | "--c" | "--js" => opts.emit = Some(name[2..].to_string()),

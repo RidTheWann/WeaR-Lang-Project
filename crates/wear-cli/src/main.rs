@@ -240,6 +240,7 @@ commands
 everywhere
   --msg en|id              language of messages (also WEAR_LANG)
   --lang <code>            dialect of source files without a `#lang` line
+  --strict                 a value that may be none must be tested before it is used (else a warning)
 
 exit status: 0 success, 1 compile error, 2 wrong usage, 70 internal error; `run` returns the program's own status
 "#;
@@ -282,6 +283,7 @@ perintah
 di mana saja
   --msg en|id              bahasa pesan (juga WEAR_LANG)
   --lang <kode>            dialek berkas tanpa baris `#lang`
+  --strict                 nilai yang mungkin kosong wajib diperiksa sebelum dipakai (tanpa ini: peringatan)
 
 status keluar: 0 berhasil, 1 galat kompilasi, 2 salah pakai, 70 galat internal; `run` memakai status program
 "#;

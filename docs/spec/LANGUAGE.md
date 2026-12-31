@@ -141,8 +141,9 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   omitted. A recursive function whose return type cannot be found from the first `return` that is reached
   needs an annotation. In a recursive call, `[]`, `{}` and lambda parameters without a type have the types of the call that is
   running. A function that calls itself with ever new types (`f([x])` inside `f(x)`) is an error.
-* A function that returns a value on one path does so on every path: one that can reach its end without `return` is an error. `return none` there
-  makes the result a `T?`; `raise` or `assert false` says that the end is never reached.
+* A function that returns a value on one path and can reach its end without `return` gives none there: its result is a `T?`. If the result is
+  declared as a `T`, this is a warning, and the end raises `TypeError: f() must return int, not None`; `raise` or `assert false` says that it is never
+  reached. With `--strict` both are errors.
 * Functions whose parameters all have types are checked even if nothing calls them. Others are only
   parsed and name-checked.
 * An int **literal** adapts to the expected numeric type (`x: float = 1`, `b: u8 = 200`); out of range is an error.
@@ -230,10 +231,10 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Sets compare with `<=`, `<`, `>=`, `>`, and with a `frozenset`. `a.union(xs, ys)`, `intersection`, `difference`, `update`, `issubset`, `issuperset` and `isdisjoint` take
   anything that can be iterated; `set().union(*groups)` works.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
-  not empty; optionals not none (and narrows); objects ask `__bool__`, else `__len__`; functions and objects without
+  not empty; an optional neither none nor a value that is false itself (and narrows): `if name:` is false for none and for `""`; objects ask `__bool__`, else `__len__`; functions and objects without
   either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give a bool, except that when both operands have the
-  same non-bool type, they give one of the operands as in Python. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. Unlike in Python a `0` or `""` in a `T?` is
-  there, so `n or 5` gives 0 for `n: int? = 0`. As an argument of `print` and in an f-string without a format, the
+  same non-bool type, they give one of the operands as in Python. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. `n or 5` gives 5 for
+  none and for 0, `n ?? 5` only for none. As an argument of `print` and in an f-string without a format, the
   operands and the two branches of `a if c else b` may have different types: `print(x if x is not none else "-")`.
 * `a ?? b`: `a` if it is not none, else `b`. `a?.b`, `a?.m(x)`: none if `a` is none. `a!`: value or panic.
 * `not x` and `!x` are the same; postfix `!` is unwrap, when it directly follows an operand on the same line and is not followed by `=`.
@@ -296,6 +297,12 @@ f-string and `+` one after the other.
 After `if x is not none:` (also `!= none`, `if x:`, `x and ...`, early `return`/`raise`/`continue`/`break` in the
 opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` path of type `T?` has type `T` until it, or a prefix, is assigned a value that may be none.
 `isinstance(obj, Dog)`, also written `obj is Dog`, narrows it to `Dog` the same way.
+
+Where only a `T` makes sense (`x.name`, `x[0]`, `x + 1`, `x < y`, `for a in x`, `a, b = x`, `len(x)`, an argument or a variable that is declared as a `T`),
+a `T?` that nothing has tested is a warning, "`x` may be none here". The program looks at run time and, if it is none, raises what Python raises:
+`AttributeError: 'NoneType' object has no attribute 'name'` or a `TypeError`. Behind such a use `x` is a `T`, so that there is one warning for a place.
+`wear run` and `wear build` show the first one of a file and the lines of the others, `wear check` and editors show all. With `--strict` they are errors, as is
+always the use of a value that can only be none. `x!` says that it is there, and stops the program if it is not.
 An element (`board[r][c]`, `best[i - 1]`, `d["k"]`: the index is made of literals, variables, `+` and `-`) is narrowed too, until a variable in it
 is assigned. A part of a tuple (`p[1]`) is narrowed like the variable.
 
@@ -791,7 +798,7 @@ where `bytes` are expected; text is not converted. There is no `%` for bytes and
 **list**: `append` (`push`), `pop(i=-1)`, `insert remove extend clear index count sort(key=, reverse=) reverse copy contains join(sep) map filter reduce(f, init) any all
 first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `sort` is stable.
 
-**dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V?` `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
+**dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V` (a missing key is an error, as with `d[k]`) `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
 **set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
 symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
 **numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`.

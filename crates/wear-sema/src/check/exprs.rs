@@ -853,6 +853,8 @@ impl<'a> Checker<'a> {
                 Some(p)
             }
             TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) | TK::WeakRead(a) => self.path_at(a, calls),
+            // Tested for none first.
+            TK::Block(_, x) if matches!(x.kind, TK::Unwrap(..)) => self.path_at(x, calls),
             _ => None,
         }
     }
@@ -1249,9 +1251,13 @@ impl<'a> Checker<'a> {
     }
 
     /// `self.head.next` as it is written, for messages.
-    fn place_text(&mut self, e: &TExpr) -> Option<String> {
+    pub(super) fn place_text(&mut self, e: &TExpr) -> Option<String> {
         match &e.kind {
-            TK::Var(v) => Some(self.cxr().vars[v.ix()].name.to_string()).filter(|n| !n.starts_with("__")),
+            TK::Var(v) => {
+                let v = &self.cxr().vars[v.ix()];
+                (v.kind != VarKind::Temp).then(|| v.name.to_string()).filter(|n| !n.starts_with("__"))
+            }
+            TK::Block(_, x) if matches!(x.kind, TK::Unwrap(..)) => self.place_text(x),
             TK::Global(g) => Some(self.d.globals[g.ix()].name.to_string()).filter(|n| !n.starts_with("__")),
             TK::Field(o, i) => {
                 let inner = self.place_text(o)?;
@@ -1265,7 +1271,7 @@ impl<'a> Checker<'a> {
 
     /// The place `o.name`.
     pub fn field_of(&mut self, o: TExpr, name: &ast::Ident, span: Span, want: Option<Ty>) -> TExpr {
-        let o = self.hoped_object(o, &name.name);
+        let o = self.needed_object(o, Use::Attr(name.name.clone()));
         let ty = self.concrete(o.ty);
         match self.t.get(ty) {
             TyK::Error | TyK::Never => return TExpr::error(span),
@@ -1712,7 +1718,7 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------ indexing
 
     pub fn index_place(&mut self, o: TExpr, index: &'a Expr, span: Span) -> TExpr {
-        let o = self.hoped_value(o);
+        let o = self.needed(o, Use::Item);
         match self.kind(o.ty) {
             TyK::Error | TyK::Never => {
                 self.expr(index, None);
@@ -1813,7 +1819,7 @@ impl<'a> Checker<'a> {
 
     fn slice_expr(&mut self, obj: &'a Expr, [lo, hi, step]: [Option<&'a Expr>; 3], want: Option<Ty>, span: Span) -> TExpr {
         let o = self.value(obj, want.filter(|w| matches!(self.t.get(*w), TyK::List(_))));
-        let o = self.hoped_value(o);
+        let o = self.needed(o, Use::Item);
         let sliced = self.find_method(o.ty, "__slice__", None).is_some();
         let o = if sliced { o } else { self.plain_tuple(o) };
         let kind = self.kind(o.ty);
@@ -1881,6 +1887,15 @@ impl<'a> Checker<'a> {
 
     // ---------------------------------------------------------- conditions
 
+    /// A value of the type can be false in a condition, as 0 and "" are.
+    fn may_be_false(&mut self, t: Ty) -> bool {
+        let t = self.concrete(t);
+        match self.t.get(t) {
+            TyK::Bool | TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::List(_) | TyK::Dict(..) | TyK::Set(_) => true,
+            _ => ["__is_none__", "__bool__", "__len__"].iter().any(|m| self.find_method(t, m, Some(0)).is_some()),
+        }
+    }
+
     /// Truth value of any expression.
     pub fn truthy(&mut self, x: TExpr) -> TExpr {
         let span = x.span;
@@ -1903,8 +1918,8 @@ impl<'a> Checker<'a> {
             TyK::List(_) => zero_len(x, Builtin::ListLen),
             TyK::Dict(..) => zero_len(x, Builtin::DictLen),
             TyK::Set(_) => zero_len(x, Builtin::SetLen),
-            // The null of JSON data is not true either.
-            TyK::Optional(t) if self.find_method(t, "__is_none__", Some(0)).is_some() => {
+            // `if not user.get("name")`: neither none nor "" is true.
+            TyK::Optional(t) if self.may_be_false(t) => {
                 let (st, r) = self.hoist(x, "o");
                 let inside = self.truthy(unwrap(r.clone(), t, false));
                 block(st, and(not(is_none(r)), inside))
