@@ -94,7 +94,10 @@ impl<'a> Checker<'a> {
 
     /// Elements of this type can become a `Json` when another value is added later. Int literals have a variable of their own.
     pub(super) fn may_mix(&self, t: Ty) -> bool {
-        !self.cxr().env.is_std && self.t.root(t).is_none() && !self.t.has_vars(t) && !self.is_json(t) && self.is_data(t)
+        let mut vars = vec![];
+        self.t.free_vars(t, &mut vars);
+        let known = vars.iter().all(|v| !self.t.vars[*v as usize].origins.is_empty());
+        !self.cxr().env.is_std && self.t.root(t).is_none() && known && !self.is_json(t) && self.is_data(t)
     }
 
     /// `row["n"] = int(row["n"])`: if the rows are those of a `csv.DictReader`, they have to hold any plain value.
@@ -407,9 +410,10 @@ impl<'a> Checker<'a> {
         }
         let json = self.json_type()?;
         let (list, dict) = (self.t.list(json), self.t.dict(STR, json));
-        for (ty, reader) in [(STR, "__as_str"), (list, "as_list"), (dict, "as_dict")] {
+        for (ty, reader) in [(STR, "__str_for"), (list, "__list_for"), (dict, "__dict_for")] {
             if self.find_method(ty, name, None).is_some() {
-                return Some(self.method_call_typed(o.clone(), reader, vec![], o.span));
+                let name = TExpr::new(TK::Str(name.into()), STR, o.span);
+                return Some(self.method_call_typed(o.clone(), reader, vec![name], o.span));
             }
         }
         None

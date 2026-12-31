@@ -1,0 +1,23 @@
+# `append` of a text or a tuple to a list of lists adds it as it is.
+rows = []
+rows.append(["a"])
+rows.append("xy")
+print(rows)
+rows = [["a"], ["b"]]
+rows.append("xy")
+print(rows)
+r2 = [[1, 2]]
+r2.append(5)
+print(r2)
+r = [[1, 2]]
+r.append("x")
+print(r)
+r = [["a"]]
+r.append(5)
+print(r)
+q = [(1, 2)]
+q.append("z")
+print(q)
+w = [{"a": 1}]
+w.append([1])
+print(w)
