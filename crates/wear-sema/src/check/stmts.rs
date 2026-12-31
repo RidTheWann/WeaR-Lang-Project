@@ -2294,6 +2294,7 @@ impl<'a> Checker<'a> {
     /// Functions whose parameters all have types are checked even if nothing calls them; in the
     /// others only the names are looked up.
     pub(super) fn check_unused(&mut self) {
+        let mut exports: HashMap<&'a str, Span> = HashMap::new();
         let mut used: HashSet<FnId> = HashSet::new();
         for i in &self.insts {
             if let InstKind::Fn(f) = i.kind {
@@ -2310,6 +2311,13 @@ impl<'a> Checker<'a> {
             let has_self = decl.has_self();
             if def.export {
                 self.check_export(f);
+                if let Some(first) = exports.insert(&def.name.name, def.name.span) {
+                    let name = &def.name.name;
+                    self.diags.push(
+                        Diag::error(def.name.span, format!("two functions with the name `{name}` are exported"), format!("ada dua fungsi bernama `{name}` yang diekspor"))
+                            .note(first, "the other one", "yang satu lagi"),
+                    );
+                }
             }
             // Methods written for `@dataclass` need not work for fields that nobody compares.
             if used.contains(&f) || def.span == def.name.span {

@@ -236,7 +236,7 @@ impl Server {
 
     /// The file with everything it imports, unsaved changes included.
     fn files(&mut self, path: &Path, text: &str) -> Files {
-        let loader = DiskLoader { overlay: self.overlay(), ..Default::default() };
+        let loader = DiskLoader { overlay: self.overlay(), main: path.to_path_buf(), ..Default::default() };
         Files::load(path, text, self.dialect.as_deref(), &loader, &mut self.library)
     }
 
@@ -675,7 +675,12 @@ fn diag_to_lsp(map: &SourceMap, diag: &Diag, main_text: &str) -> Json {
         let (line, col) = map.line_col(diag.span.file, diag.span.lo);
         let path = &map.file(diag.span.file).path;
         message = format!("{path}:{line}:{col}: {message}");
-        let stem = Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut stem = name(Path::new(path));
+        if stem == "mod" || stem == "main" {
+            // `import colors` reads `colors/mod.wr`.
+            stem = Path::new(path).parent().map(name).unwrap_or_default();
+        }
         let at = main_text.lines().scan(0, |at, line| {
             let start = *at;
             *at += line.len() + 1;

@@ -70,8 +70,8 @@ pub fn trim(dir: &Path) {
     trim_to(dir, MAX_BYTES, IN_USE);
 }
 
-/// Directories in which a program was being compiled, see `build::compile_c`.
-fn remove_leftovers(dir: &Path, age: Duration) {
+/// Directories in which a program was being compiled, see `build::compile_c`, or a package was put together.
+pub fn remove_leftovers(dir: &Path, age: Duration) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
@@ -119,7 +119,11 @@ pub fn key(parts: &[&[u8]]) -> String {
         data.extend_from_slice(&(part.len() as u64).to_le_bytes());
         data.extend_from_slice(part);
     }
-    sha256(&data).iter().map(|b| format!("{b:02x}")).collect()
+    sha256_hex(&data)
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    sha256(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn sha256(data: &[u8]) -> [u8; 32] {
@@ -177,10 +181,6 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    fn hex(data: &[u8]) -> String {
-        sha256(data).iter().map(|b| format!("{b:02x}")).collect()
-    }
-
     #[test]
     fn trim_removes_the_oldest_entries() {
         let dir = std::env::temp_dir().join(format!("wear-trim-{}", std::process::id()));
@@ -220,11 +220,11 @@ mod tests {
 
     #[test]
     fn sha256_vectors() {
-        assert_eq!(hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(hex(&[b'a'; 1_000_000]), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(sha256_hex(&[b'a'; 1_000_000]), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
         assert_eq!(
-            hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
     }

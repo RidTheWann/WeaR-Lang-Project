@@ -6,7 +6,7 @@ use crate::front::{self, DiskLoader, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::json::Json;
 use crate::support::Os;
 use crate::ui::{self, tr};
-use crate::{wasm, web};
+use crate::{packages, wasm, web};
 use std::path::{Path, PathBuf};
 use wear_backend_c::CTarget;
 use wear_syntax::diag::Diag;
@@ -240,7 +240,8 @@ fn source_files(names: &[String]) -> Vec<PathBuf> {
         paths.sort();
         for path in paths {
             let hidden = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
-            if path.is_symlink() || hidden {
+            // Installed packages belong to others.
+            if path.is_symlink() || hidden || path.file_name().is_some_and(|n| n == packages::manifest::MODULES) {
                 continue;
             }
             if path.is_dir() {
