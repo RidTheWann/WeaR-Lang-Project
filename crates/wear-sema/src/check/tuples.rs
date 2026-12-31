@@ -58,6 +58,7 @@ impl<'a> Checker<'a> {
             (TyK::Nom(..), TyK::Str | TyK::Int(_)) => c.is_plain_enum(t),
             (TyK::Int(_) | TyK::Float(_), _) if c.t.open_lit(elem) => true,
             (_, TyK::Int(_) | TyK::Float(_)) if c.t.open_lit(t) => true,
+            (TyK::Tuple(ts), TyK::Nom(..)) => c.long_tuple(elem).is_some_and(|e| c.all_fit(&ts, e)),
             (a, b) => a == b || c.t.has_vars(elem),
         };
         !ts.is_empty() && ts.iter().all(|t| same(self, *t))

@@ -320,7 +320,7 @@ impl<'a> Checker<'a> {
     /// evaluated here, everything else when the elements are asked for.
     pub fn gen_exp(&mut self, elt: &'a Expr, clauses: &'a [CompClause], want: Option<Ty>, span: Span) -> TExpr {
         let Some(CompClause::For { iter, .. }) = clauses.first() else { return TExpr::error(span) };
-        let Some(i) = self.iter_expr(iter) else { return TExpr::error(span) };
+        let Some(i) = self.iter_any(iter) else { return TExpr::error(span) };
         let IterSrc { setup, src, .. } = self.to_walk(i, iter.span);
         let Src::Walk { cond, elem, step, .. } = src else { return TExpr::error(span) };
         // What depends only on the program's own expressions is evaluated now.

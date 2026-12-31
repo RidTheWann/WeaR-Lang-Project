@@ -985,7 +985,12 @@ impl<'a> Checker<'a> {
                 let (st, x) = self.hoist(x, "x");
                 let (st2, c) = self.temp("t", c);
                 let mut out: Option<TExpr> = None;
+                let same = ts.iter().all(|t| self.join_types(ts[0], *t).is_some());
                 for (i, t) in ts.iter().enumerate() {
+                    // `"a" in (1, "a")`
+                    if !same && self.join_types(x.ty, *t).is_none() {
+                        continue;
+                    }
                     let y = TExpr::new(TK::TupleField(c.clone().boxed(), i as u32), *t, span);
                     let t = self.cmp_typed(CmpOp::Eq, x.clone(), y, span);
                     out = Some(match out {

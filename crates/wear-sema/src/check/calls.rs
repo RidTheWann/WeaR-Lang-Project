@@ -521,6 +521,11 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> TExpr {
         let mut args = args;
+        if owner.is_none() && args.len() == 2 && self.d.func(fs[0]).is_std && &**self.d.func(fs[0]).name() == "map" {
+            if let Some(r) = self.map_mixed(&mut args, span) {
+                return r;
+            }
+        }
         if Self::arg_count(&args).is_none() && owner.is_none() && self.d.func(fs[0]).is_std {
             match &**self.d.func(fs[0]).name() {
                 "zip" => return self.zip_star(args, span),
@@ -956,7 +961,15 @@ impl<'a> Checker<'a> {
                 }
                 _ => {
                     let want = types[p].or_else(|| self.stored_param(def, owner?, &params[p]));
-                    self.av(&a.value, want)
+                    let mut value = a.value.clone();
+                    if let (Av::Pack(items, at), true) = (&mut value, any_values(&params[p])) {
+                        if let Some(x) = self.pack_mixed(items, *at) {
+                            types[p] = Some(x.ty);
+                            order.push((p, x));
+                            continue;
+                        }
+                    }
+                    self.av(&value, want)
                 }
             };
             let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
@@ -2465,6 +2478,11 @@ pub fn wrap(v: i128, k: IntKind) -> i128 {
 /// `super()`
 pub fn is_super(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Call { callee, args } if args.is_empty() && matches!(&callee.kind, ExprKind::Name(n) if &**n == "super"))
+}
+
+/// `*args` without a type
+fn any_values(p: &ast::Param) -> bool {
+    p.star && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty())
 }
 
 /// No calls, no panics: nobody can tell when it is evaluated.
