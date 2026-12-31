@@ -1,0 +1,32 @@
+# Only the tasks that end their worker fail, in a pool of any size, with tasks that travel and tasks that need a new worker.
+import os
+from multiprocessing import Pool, ProcessError
+
+def work(x: int) -> int:
+    if x % 17 == 5:
+        os._exit(x)
+    return x * 2
+
+def files() -> int: return len(os.listdir("/proc/self/fd"))
+
+def main():
+    before = files()
+    for size in [1, 2, 3]:
+        for k in range(4):
+            with Pool(size) as pool:
+                rs = []
+                for i in range(100):
+                    rs.append(pool.apply_async(work, (i,)) if i % 3 > 0 else pool.apply_async(lambda x: work(x) + k, (i,)))
+                bad = []
+                for i, r in enumerate(rs):
+                    try:
+                        assert r.get(60) == i * 2 + (k if i % 3 == 0 else 0)
+                    except ProcessError as e:
+                        assert str(e) == f"a worker process ended in the middle of its task (status {i})"
+                        bad.append(i)
+                assert bad == [x for x in range(100) if x % 17 == 5]
+        print(size, bad)
+    print(files() - before)
+
+if __name__ == "__main__":
+    main()

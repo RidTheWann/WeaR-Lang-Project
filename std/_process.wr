@@ -295,8 +295,9 @@ class Team:
     _leaving: set[int] = set()
     # How many ended before their first task since the last result.
     _lazy: int = 0
-    # New tasks that no worker knows.
+    # Tasks that no worker knows, and how many workers were asked to make room for one that does.
     _strange: int = 0
+    _asked: int = 0
     # Nothing more will be added.
     _closed: bool = false
     _began: bool = false
@@ -390,6 +391,7 @@ class Team:
         _write()
         _put_int(-1)
         self._send_all()
+        self._asked += 1
 
     def _send_all(self):
         if _channel_put(self._channel, -1.0) < 0:
@@ -402,6 +404,8 @@ class Team:
             self._tasks = {}
             self._workers = 0
             self._leaving = set()
+            self._strange = 0
+            self._asked = 0
             if self._channel != 0:
                 _channel_close(self._channel, 3)
                 self._channel = 0
@@ -422,9 +426,8 @@ class Team:
             while self._workers > 0 and not _hearing and step(0.0):
                 pass
             strange = min(self._strange, self.limit)
-            self._strange = 0
             n = min(self.limit - self._busy(), max(len(self._tasks) - self._busy(), strange))
-            for _ in range(strange - n):
+            for _ in range(strange - n - self._asked):
                 self._dismiss()
             self._hire(n)
 
@@ -453,6 +456,7 @@ class Team:
                     _host.fail()
                 return
             self._workers += 1
+            self._strange = 0
 
     # In a worker. `known` is the number of tasks there were when it began.
     def _work(self, known: int):
@@ -483,6 +487,7 @@ class Team:
         i = _get_int()
         if i == -1:
             _done()
+            self._asked = max(self._asked - 1, 0)
             self._leaving.add(child)
             self._go_on()
         elif i == -2:
@@ -508,6 +513,7 @@ class Team:
         status = _status(child)
         _forget(child)
         if not left:
+            self._asked = 0
             self._lost(pid, status)
             self._go_on()
 
@@ -516,6 +522,7 @@ class Team:
         _teams.remove(self._number)
         _channel_close(self._channel, 3)
         self._channel = 0
+        self._asked = 0
 
     # After a worker has left: others for the tasks that nobody has begun.
     def _go_on(self):
