@@ -1,0 +1,33 @@
+impor asyncio
+
+kelas Pintu:
+    asinkron fungsi __aenter__(diri):
+        tunggu asyncio.sleep(0)
+        cetak("buka")
+        kembalikan diri
+    asinkron fungsi __aexit__(diri, jenis, galat, jejak):
+        cetak("tutup")
+
+asinkron fungsi pesan(nama, lama):
+    tunggu asyncio.sleep(lama)
+    kembalikan f"{nama} siap"
+
+asinkron fungsi angka(n):
+    untuk i dalam rentang(n):
+        tunggu asyncio.sleep(0)
+        hasilkan i
+
+asinkron fungsi utama():
+    cetak(tunggu asyncio.gather(pesan("teh", 0.02), pesan("kopi", 0.01)))
+    asinkron untuk x dalam angka(3):
+        cetak(x)
+    cetak([x * 2 asinkron untuk x dalam angka(4) jika x > 1])
+    asinkron dengan Pintu() sebagai p:
+        cetak("di dalam")
+    coba:
+        asinkron dengan asyncio.timeout(0.01):
+            nantikan asyncio.sleep(5)
+    tangkap TimeoutError:
+        cetak("terlalu lama")
+
+asyncio.run(utama())

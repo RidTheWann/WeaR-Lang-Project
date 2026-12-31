@@ -1,0 +1,123 @@
+from __future__ import annotations
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from typing import Any, AsyncGenerator, Optional, TypeVar
+
+T = TypeVar("T")
+Handler = Callable[[str], Awaitable[str]]
+
+async def double(x: int) -> int:
+    await asyncio.sleep(0)
+    return x * 2
+
+def start(x: int) -> Awaitable[int]:
+    return double(x)
+
+def start2(x: int) -> Coroutine[Any, Any, int]:
+    return double(x + 1)
+
+async def twice(what: Awaitable[int]) -> int:
+    return await what + 1
+
+async def numbers(n: int) -> AsyncIterator[int]:
+    for i in range(n):
+        yield i
+        await asyncio.sleep(0)
+
+async def words() -> AsyncGenerator[str, None]:
+    yield "one"
+    yield "two"
+
+async def collect(source: AsyncIterator[int]) -> list[int]:
+    return [x async for x in source]
+
+async def with_timeout(coro: Coroutine[Any, Any, T], seconds: float, default: T) -> T:
+    try:
+        return await asyncio.wait_for(coro, seconds)
+    except asyncio.TimeoutError:
+        return default
+
+class Router:
+    def __init__(self) -> None:
+        self.handlers: dict[str, Callable[[str], Awaitable[str]]] = {}
+        self.log: list[str] = []
+
+    def route(self, path: str, handler: Callable[[str], Awaitable[str]]) -> None:
+        self.handlers[path] = handler
+
+    async def handle(self, path: str, body: str) -> str:
+        handler = self.handlers.get(path)
+        if handler is None:
+            return "404"
+        self.log.append(path)
+        return await handler(body)
+
+async def hello(body: str) -> str:
+    await asyncio.sleep(0)
+    return f"hello {body}"
+
+async def upper(body: str) -> str:
+    return body.upper()
+
+class Cache:
+    _task: Optional[asyncio.Task[int]] = None
+
+    async def _load(self) -> int:
+        print("loading")
+        await asyncio.sleep(0.001)
+        return 7
+
+    async def get(self) -> int:
+        if self._task is None:
+            self._task = asyncio.create_task(self._load())
+        return await self._task
+
+async def slow() -> int:
+    await asyncio.sleep(5)
+    return 1
+
+async def main() -> None:
+    print(await start(4), await start2(4))
+    print(await twice(double(5)))
+    print(await twice(asyncio.create_task(double(6))))
+    print(await collect(numbers(4)))
+    async for w in words():
+        print(w)
+    print(await with_timeout(double(1), 1, 0), await with_timeout(slow(), 0.01, -1))
+    r = Router()
+    r.route("/hello", hello)
+    r.route("/upper", upper)
+    print(await r.handle("/hello", "ana"), await r.handle("/upper", "budi"), await r.handle("/x", ""))
+    print(r.log)
+    c = Cache()
+    print(await asyncio.gather(c.get(), c.get(), c.get()))
+    jobs: list[asyncio.Task[int]] = []
+    for i in range(3):
+        jobs.append(asyncio.create_task(double(i)))
+    print([await j for j in jobs])
+    pending: set[asyncio.Task[int]] = {asyncio.create_task(double(i)) for i in range(4)}
+    total = 0
+    while pending:
+        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            total += t.result()
+    print(total)
+    fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+    asyncio.get_running_loop().call_soon(fut.set_result, "set")
+    print(await fut)
+    background: set[asyncio.Task[None]] = set()
+    async def job(n: int) -> None:
+        await asyncio.sleep(0)
+        print("job", n)
+    for i in range(2):
+        t2 = asyncio.create_task(job(i))
+        background.add(t2)
+        t2.add_done_callback(background.discard)
+    await asyncio.sleep(0.01)
+    print(len(background))
+    calls: list[Callable[[], Awaitable[None]]] = [lambda: job(8), lambda: job(9)]
+    for c2 in calls:
+        await c2()
+
+if __name__ == "__main__":
+    asyncio.run(main())

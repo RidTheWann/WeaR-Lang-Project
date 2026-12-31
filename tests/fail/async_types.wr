@@ -1,0 +1,39 @@
+import asyncio
+
+class Sync:
+    def __enter__(self): return self
+    def __exit__(self, kind, error, trace): pass
+
+async def greet(name: str):
+    await asyncio.sleep(0)
+    return "hi " + name
+
+async def numbers():
+    yield 1
+
+async def main():
+    greet("a")  # warning: this coroutine never runs
+    x = greet("b")
+    print(x + "!")  # error: `+` does not work between `coroutine[str]` and `str`
+    n: str = greet("c")  # error: cannot assign a value of type `coroutine[str]`
+    print(len(greet("d")))  # error: `len(coroutine[str])` does not work here
+    for i in numbers():  # error: cannot iterate
+        print(i)
+    print(await 5)  # error: `await` needs a coroutine, a task or a future, not `int`
+    print(await [greet("e")])  # error: `await` needs a coroutine
+    async with Sync() as s:  # error: `async with` cannot be used with `Sync`
+        pass
+    with asyncio.Lock():  # error: `with` cannot be used with `Lock`
+        pass
+    async for i in [1, 2]:  # error: `async for` cannot iterate over `list[int]`
+        print(i)
+    t = asyncio.create_task(greet("f"))
+    print(t + "x")  # error: `+` does not work between `Task[str]` and `str`
+    print(list(greet(x) for x in ["g"]))
+    print(len(x for x in numbers()))  # error: cannot iterate
+
+def each(f: fn()): f()
+each(numbers)
+each(main)  # warning: nobody awaits the coroutine
+each(lambda: main())  # warning: this coroutine never runs
+asyncio.run(main)  # error: `run(fn() -> coroutine[none], none, none)` does not work here
