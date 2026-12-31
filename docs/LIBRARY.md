@@ -1065,6 +1065,36 @@ class OrderedDict[K, V]
     def keys(self) -> list[K]
     def values(self) -> list[V]
     def items(self) -> list[(K, V)]
+class UserDict[K, V]
+    The base of classes that are a dict: `class Settings(dict)` means it too.
+    def data(self) -> dict[K, V]
+    def get(self, k: K) -> V?
+    def get(self, k: K, default: V) -> V
+    def setdefault(self, k: K, default: V) -> V
+    def pop(self, k: K) -> V
+    def pop(self, k: K, default: V) -> V
+    def popitem(self) -> (K, V)
+    def update(self, o)
+    def clear(self)
+    def copy(self) -> dict[K, V]
+    def keys(self) -> list[K]
+    def values(self) -> list[V]
+    def items(self) -> list[(K, V)]
+class UserList[T]
+    The base of classes that are a list: `class Stack(list)` means it too.
+    def data(self) -> list[T]
+    def append(self, x: T)
+    def extend(self, items)
+    def insert(self, i: int, x: T)
+    def pop(self) -> T
+    def pop(self, i: int) -> T
+    def remove(self, x: T)
+    def clear(self)
+    def copy(self) -> list[T]
+    def index(self, x: T, start: int = 0) -> int
+    def count(self, x: T) -> int
+    def reverse(self)
+    def sort(self, key=none, reverse: bool = false)
 class ChainMap[K, V]
     Several dicts that are read as one: the first that has a key counts. Changes go to the first dict.
     def new_child(self, m: dict[K, V]? = none) -> ChainMap[K, V]

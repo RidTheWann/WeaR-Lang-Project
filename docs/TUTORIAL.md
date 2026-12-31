@@ -218,7 +218,7 @@ after work
 ## 8. Coming from Python
 
 Much of Python works as it is: generators, decorators such as `@cache` and `@dataclass`, `Enum`, `NamedTuple`, `*args`, unpacking, `:=`,
-properties, several base classes, `__getattr__`, `with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`, `argparse`,
+properties, several base classes, `class Settings(dict)`, `__getattr__`, `with`, `%` formatting, and `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`, `argparse`,
 `logging`, `unittest` from the library.
 
 ```wear
