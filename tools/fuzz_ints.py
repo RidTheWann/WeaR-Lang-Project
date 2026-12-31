@@ -256,7 +256,7 @@ def check(text, d):
     p = pathlib.Path(d) / "p.wr"
     p.write_text(text)
     code, want, err = run([WEAR, "run", str(p)])
-    js, got, jserr = run([WEAR, "run", str(p), "--target", "js"])
+    js, got, jserr = run([WEAR, "run", "--target", "js", str(p)])
     if code == 1: return "invalid", err[:600]
     if code == -99 or js == -99: return None
     if js == 101 and "integer overflow" in jserr:

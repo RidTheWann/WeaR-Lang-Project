@@ -161,7 +161,7 @@ bad value: age cannot be negative
 not a number
 ```
 
-Bugs such as an index out of range are not errors to catch: they stop the program with the file and line.
+An index out of range or a missing key can be caught too, with `except IndexError` and `except KeyError`. When nobody catches it, the program stops with the file and line.
 
 ## 7. Memory
 
@@ -307,7 +307,7 @@ missing: 'nothing'
 
 | Command | Result |
 |---|---|
-| `wear run app.wr` | compile and run |
+| `wear run app.wr` | compile and run; `wear run app.wr -v x` gives `-v x` to the program |
 | `wear build app.wr` | native program |
 | `wear build app.wr --target web` | one HTML file |
 | `wear build app.wr --target js` | JavaScript module for Node, Deno, Bun, browsers |

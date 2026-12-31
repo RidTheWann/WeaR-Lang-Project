@@ -60,14 +60,22 @@ impl Kind {
 
 /// Reports what only this target rejects, such as an exported function that takes a list.
 pub fn emit_c(program: &Program, map: &SourceMap, target: CTarget, mode: Mode, lib: bool) -> Result<COutput, i32> {
-    let options = COptions { target, debug: mode == Mode::Debug, lib };
+    emit_c_for(program, map, COptions { target, debug: mode == Mode::Debug, lib, portable: false })
+}
+
+/// C source for the user, who may compile it with other options than [`cc_flags`].
+pub fn emit_portable_c(program: &Program, map: &SourceMap, mode: Mode, lib: bool) -> Result<COutput, i32> {
+    emit_c_for(program, map, COptions { target: CTarget::Native, debug: mode == Mode::Debug, lib, portable: true })
+}
+
+fn emit_c_for(program: &Program, map: &SourceMap, options: COptions) -> Result<COutput, i32> {
     let problems = wear_backend_c::check(program, map, &options);
     if !problems.is_empty() {
         ui::err(&front::render_all(map, &problems, ui::stderr_color()));
         return Err(EXIT_COMPILE_ERROR);
     }
     let mut output = wear_backend_c::emit(program, map, &options);
-    if target == CTarget::Native {
+    if options.target == CTarget::Native {
         output.source = support::append_c(output.source, &program.std_modules);
     }
     Ok(output)
@@ -151,61 +159,158 @@ fn scratch_dir() -> PathBuf {
     cache::dir().unwrap_or_else(std::env::temp_dir)
 }
 
+/// What the C compiler reads besides the generated code: the files in `--cflags`, C sources together with the headers
+/// they include, and the libraries. A program in the cache is only right as long as none of them changed.
+pub fn foreign_inputs(cc: &Cc, flags: &[String], opts: &Opts) -> String {
+    let mut words = opts.cflags.clone();
+    words.extend(opts.libs.iter().map(|l| format!("-l{l}")));
+    let path_var = std::env::var_os("LIBRARY_PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    dirs.push("/usr/local/lib".into());
+    let (mut found, mut libs, mut has_source): (Vec<PathBuf>, Vec<&str>, bool) = (vec![], vec![], false);
+    for (i, word) in words.iter().enumerate() {
+        // `-Ldir` or `-L dir`
+        let value = |flag: &str| match word.strip_prefix(flag) {
+            Some("") => words.get(i + 1).map(String::as_str),
+            rest => rest,
+        };
+        if let Some(dir) = value("-L") {
+            dirs.push(dir.into());
+        } else if let Some(name) = value("-l") {
+            libs.push(name);
+        } else {
+            // Also `@options.txt` and `-Wl,-T,script.ld`.
+            let pieces = std::iter::once(word.as_str()).chain(word.split([',', '=', '@']));
+            for path in pieces.map(Path::new).filter(|p| p.is_file()) {
+                has_source |= path.extension().is_some_and(|e| ["c", "C", "cc", "cpp", "cxx", "m", "s", "S"].iter().any(|s| e == *s));
+                found.push(path.to_path_buf());
+            }
+        }
+    }
+    for name in libs {
+        let names = match name.strip_prefix(':') {
+            Some(file) => vec![file.to_string()],
+            None => [("lib", ".a"), ("lib", ".so"), ("lib", ".dylib"), ("lib", ".dll.a"), ("", ".lib"), ("", ".dll")]
+                .map(|(before, after)| format!("{before}{name}{after}"))
+                .to_vec(),
+        };
+        found.extend(dirs.iter().flat_map(|d| names.iter().map(|n| d.join(n))).filter(|p| p.is_file()));
+    }
+    let mut out: String = found.iter().map(|p| toolchain::fingerprint(p) + "\n").collect();
+    if has_source {
+        let mut cmd = cc.command();
+        cmd.args(flags).arg("-E");
+        if let Ok(got) = proc::capture(cmd, b"", CC_LIMIT) {
+            out += &cache::key(&[&got.stdout]);
+        }
+    }
+    out
+}
+
 /// Compiles C text to `out`. The result appears under its final name only when it is complete, so
 /// other processes never see half a file and a running program can be replaced.
-pub fn compile_c(cc: &Cc, source: &str, before: &[String], after: &[String], out: &Path) -> Result<(), i32> {
+pub fn compile_c(cc: &Cc, source: &str, before: &[String], after: &[String], out: &Path, opts: &Opts) -> Result<(), i32> {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let id = format!("{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
     let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let c_file = scratch_dir().join(format!("{stem}-{id}.c"));
-    let part = out.with_file_name(format!(".{stem}-{id}.part"));
-    write_file(&c_file, source.as_bytes())?;
-    let mut cmd = cc.command();
-    cmd.args(before).arg("-o").arg(&part).arg(&c_file).args(after);
-    let shown = show_command(&cmd);
-    let got = match proc::capture(cmd, b"", CC_LIMIT) {
-        Ok(got) => got,
-        Err(e) => {
+    let c_name = format!("{stem}-{id}.c");
+    let c_file = scratch_dir().join(&c_name);
+    // A linker may write the name of its output into it (DLLs), so the temporary part is the directory.
+    let part = out.with_file_name(format!(".wear-{id}.part"));
+    fs::create_dir(&part).map_err(|e| cannot_write(out, &e))?;
+    let made = part.join(out.file_name().unwrap_or_default());
+    let done = write_file(&c_file, source.as_bytes()).and_then(|_| {
+        let mut cmd = cc.command();
+        cmd.args(before).arg("-o").arg(&made).arg(&c_file).args(after);
+        let shown = show_command(&cmd).replace(&*made.to_string_lossy(), &out.to_string_lossy());
+        let got = proc::capture(cmd, b"", CC_LIMIT).map_err(|e| {
             let program = cc.program.display();
             ui::error(&tr!("cannot start the C compiler {program}: {e}", "tidak bisa menjalankan kompiler C {program}: {e}"));
-            let _ = fs::remove_file(&c_file);
-            return Err(EXIT_COMPILE_ERROR);
-        }
-    };
-    if got.code == Some(0) {
+            EXIT_COMPILE_ERROR
+        })?;
+        if got.code == Some(0) { move_result(&made, out) } else { Err(explain_failure(cc, &got.err(), &c_file, &shown, opts)) }
+    });
+    let _ = fs::remove_dir_all(&part);
+    // The C file of an internal error is evidence.
+    if done != Err(EXIT_INTERNAL) {
         let _ = fs::remove_file(&c_file);
-        // Some linkers (mingw) add the extension on their own.
-        let made = if part.exists() { part } else { part.with_extension("part.exe") };
-        return fs::rename(&made, out).map_err(|e| {
-            let _ = fs::remove_file(&made);
-            cannot_write(out, &e)
-        });
     }
-    let _ = fs::remove_file(&part);
-    let text = got.err();
-    if let Some(symbol) = link_problem(&text) {
-        let _ = fs::remove_file(&c_file);
+    done
+}
+
+/// Moves the program and what the linker made for it: debug information, the import library of a DLL.
+fn move_result(made: &Path, out: &Path) -> Result<(), i32> {
+    let mut name = made.file_name().unwrap_or_default().to_os_string();
+    if !made.exists() {
+        // Some linkers (mingw) add the extension on their own.
+        name.push(".exe");
+    }
+    fs::rename(made.with_file_name(&name), out).map_err(|e| cannot_write(out, &e))?;
+    let others = made.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten();
+    for other in others {
+        let target = out.with_file_name(other.file_name());
+        if other.path().is_dir() {
+            let _ = fs::remove_dir_all(&target);
+        }
+        let _ = fs::rename(other.path(), target);
+    }
+    Ok(())
+}
+
+/// Tells mistakes in the options of the user and problems of the machine from C code that we should not have made.
+/// Returns the exit status.
+fn explain_failure(cc: &Cc, text: &str, c_file: &Path, command: &str, opts: &Opts) -> i32 {
+    if let Some(symbol) = link_problem(text) {
         ui::error(&tr!("the program could not be linked: {symbol}", "program tidak bisa ditautkan: {symbol}"));
         ui::help(&tr!(
             "name the library that defines it with -l, or check the symbol of the `extern c` function",
             "sebutkan pustaka yang mendefinisikannya dengan -l, atau periksa simbol fungsi `luar c`"
         ));
-        return Err(EXIT_COMPILE_ERROR);
+        return EXIT_COMPILE_ERROR;
+    }
+    if let Some(line) = text.lines().find(|l| l.contains("fatal error:") && (l.contains("file not found") || l.contains("No such file"))) {
+        if line.contains(&*c_file.to_string_lossy()) {
+            ui::error(&tr!("the C compiler does not find the C library: {line}", "kompiler C tidak menemukan pustaka C: {line}"));
+            ui::help(&tr!("on Debian and Ubuntu: apt install libc6-dev", "di Debian dan Ubuntu: apt install libc6-dev"));
+            return EXIT_COMPILE_ERROR;
+        }
     }
     let lines: Vec<&str> = text.lines().collect();
+    let lines = format!("{}\n", lines[..lines.len().min(20)].join("\n"));
+    if !blames_generated_code(text, c_file, !opts.cflags.is_empty()) {
+        if opts.cflags.is_empty() {
+            let program = cc.program.display();
+            ui::error(&tr!("the C compiler {program} failed", "kompiler C {program} gagal"));
+        } else {
+            ui::error(&tr!(
+                "the C compiler rejected a file or an option of --cflags",
+                "kompiler C menolak berkas atau opsi dari --cflags"
+            ));
+        }
+        ui::err(&lines);
+        return EXIT_COMPILE_ERROR;
+    }
     let c_path = c_file.display();
     ui::error(&tr!(
         "internal compiler error: the C compiler rejected the generated code",
         "galat internal kompiler: kompiler C menolak kode yang dihasilkan"
     ));
-    ui::err(&format!("{}\n", lines[..lines.len().min(20)].join("\n")));
+    ui::err(&lines);
     ui::note(&tr!("generated C file: {c_path}", "berkas C yang dihasilkan: {c_path}"));
-    ui::note(&tr!("command: {shown}", "perintah: {shown}"));
+    ui::note(&tr!("command: {command}", "perintah: {command}"));
     ui::help(&tr!(
         "this is a bug in WeaR, please report it with your program",
         "ini kesalahan di WeaR, mohon laporkan beserta program Anda"
     ));
-    Err(EXIT_INTERNAL)
+    EXIT_INTERNAL
+}
+
+/// Messages about the generated code name its file; linkers name an object file that is called alike.
+fn blames_generated_code(text: &str, c_file: &Path, user_files: bool) -> bool {
+    let name = c_file.file_stem().unwrap_or_default().to_string_lossy();
+    // A function that is defined twice is in the user's C file, too.
+    let twice = user_files && ["multiple definition of", "duplicate symbol"].iter().any(|t| text.contains(t));
+    text.contains(&*name) && !twice && !text.contains("No space left on device")
 }
 
 /// The missing symbol or library, when that is why the C compiler failed.
@@ -386,6 +491,16 @@ mod tests {
         );
         assert_eq!(link_problem("a.c:3:4: error: expected ';'"), None);
         assert_eq!(link_problem("ld: undefined reference to `wr_missing'"), None);
+    }
+
+    #[test]
+    fn failures_that_are_not_about_the_generated_code() {
+        let c = Path::new("/tmp/app-12-0.c");
+        assert!(blames_generated_code("/tmp/app-12-0.c:3:4: error: expected ';'", c, true));
+        assert!(blames_generated_code("ld: /tmp/app-12-0-a1b2.o: undefined reference to `wr_missing'", c, true));
+        assert!(!blames_generated_code("bad.c:1:9: error: expected expression", c, true));
+        assert!(!blames_generated_code("clang: error: no such file or directory: 'none.c'", c, true));
+        assert!(!blames_generated_code("ld: b.o: in function `main': multiple definition of `main'; app-12-0.o: first defined here", c, true));
     }
 
     #[test]

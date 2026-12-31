@@ -432,6 +432,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             self_inout: false,
             is_closure: false,
             export: None,
+            defaults: vec![],
             span,
         });
         id

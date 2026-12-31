@@ -296,7 +296,7 @@ Yang berbeda:
 | Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `setattr`, `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. |
+| `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `setattr(p, "x", 5)` ada, asalkan namanya ditulis langsung. |
 | Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Berkas dan JSON
@@ -337,7 +337,7 @@ tidak ada: 'alamat'
 
 | Perintah | Hasil |
 |---|---|
-| `wear run app.wr` | kompilasi lalu jalankan |
+| `wear run app.wr` | kompilasi lalu jalankan; `wear run app.wr -v x` memberikan `-v x` kepada program |
 | `wear build app.wr` | program native tanpa ketergantungan |
 | `wear build app.wr --target web` | satu berkas HTML yang bisa dibuka di browser |
 | `wear build app.wr --target js` | modul JavaScript untuk Node, Deno, Bun, browser |

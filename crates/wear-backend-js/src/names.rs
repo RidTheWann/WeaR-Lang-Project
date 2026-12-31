@@ -2,11 +2,14 @@
 
 use std::collections::HashSet;
 
-/// Words that cannot name a variable, and globals that generated code or the runtime uses.
-const RESERVED: &str = "arguments async await break case catch class const continue debugger default delete do else \
+/// Words that cannot name a variable.
+const WORDS: &str = "arguments async await break case catch class const continue debugger default delete do else \
     enum eval export extends false finally for function if implements import in instanceof interface let new null \
     package private protected public return static super switch this throw true try typeof undefined var void while \
-    with yield NaN Infinity \
+    with yield NaN Infinity";
+
+/// Globals that generated code or the runtime uses.
+const GLOBALS: &str = "\
     Array Atomics BigInt Error Float64Array Int32Array Map Math Number Object Promise Set SharedArrayBuffer String \
     TextDecoder TextEncoder Uint32Array Uint8Array WeakMap console globalThis process prompt queueMicrotask wear_game";
 
@@ -25,7 +28,7 @@ pub struct Names {
 impl Names {
     pub fn new() -> Self {
         Names {
-            reserved: RESERVED.split_whitespace().map(String::from).collect(),
+            reserved: WORDS.split_whitespace().chain(GLOBALS.split_whitespace()).map(String::from).collect(),
             module: HashSet::new(),
             foreign: HashSet::new(),
             scopes: vec![],
@@ -112,6 +115,11 @@ pub fn identifier(name: &str) -> String {
         out.insert(0, '_');
     }
     out
+}
+
+/// Whether JavaScript or TypeScript does not accept the name for a function or a parameter.
+pub fn is_word(name: &str) -> bool {
+    WORDS.split_whitespace().any(|w| w == name)
 }
 
 /// Property name for a field. Properties have their own namespace, only a few names are special.
