@@ -1,0 +1,26 @@
+b'\xfb\xff\xbf' b'\xfb\xff\xbf' b'.,.,' b'\xfb\xff\xbf'
+0 ValueError: string argument should contain only ASCII characters
+1 ValueError: string argument should contain only ASCII characters
+2 ValueError: string argument should contain only ASCII characters
+3 ValueError: Non-base16 digit found
+4 ValueError: Non-base16 digit found
+5 ValueError: string argument should contain only ASCII characters
+6 ValueError: string argument should contain only ASCII characters
+7 ValueError: Odd-length string
+8 ValueError: iteration value must be greater than 0.
+b'\xab\x0f' b'\xab\x0f' b''
+b'\xe2\x89\xa7\xcc\xb8fj\xe2\x89\x82\xcc\xb8 \xe2\x9f\xa8\xe2\x9f\xa9 \xcf\xb5\xcf\x95 \xe2\x84\x8f\xe2\x84\x93\xe2\x84\xb5 \xe2\x80\x8b\xc2\xa0 \xe2\x89\xa4\xe2\x89\xa5\xe2\x89\x88\xe2\x86\x92 \xe2\x88\xb3'
+¬it; ∉ ∉ &x &lt; ⋉ < < ≪ ©x; ©2 ²3; ¶ ∥ éèx &nosuch; &; & &apos '
+Hello Big World A-B c-De  X  Y 'One Two'
+m and n 1 $x
+'Zo\xeb'   'Zoë'|       x|Zoëxxxxx|{x}
+ValueError Unknown conversion specifier x
+ValueError Single '{' encountered in format string
+ValueError expected '}' before end of string
+ValueError Single '}' encountered in format string
+ValueError Format string contains positional fields
+ValueError Format string contains positional fields
+KeyError 'c'
+ValueError expected ':' after conversion specifier
+'    119001'
+''

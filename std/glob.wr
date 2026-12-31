@@ -1,0 +1,73 @@
+# Files whose names fit a pattern (see `fnmatch`), sorted within each folder. `**` stands for any number of folders,
+# with recursive=true. Names that start with a dot need a pattern that does so too.
+
+import _host
+import os
+from fnmatch import fnmatch
+
+def has_magic(text: str) -> bool: return "*" in text or "?" in text or "[" in text
+
+def escape(pathname) -> str:
+    out: list[str] = []
+    for c in __path(pathname):
+        out.append("[" + c + "]" if c == "*" or c == "?" or c == "[" else c)
+    return "".join(out)
+
+def glob(pathname, root_dir = "", recursive: bool = false, include_hidden: bool = false) -> list[str]:
+    path = __path(pathname)
+    found = _find(__path(root_dir), path, recursive, false, include_hidden)
+    # `**` also finds the folder it starts in, here without a name.
+    if recursive and path[:2] == "**" and len(found) > 0 and found[0] == "":
+        found.pop(0)
+    return found
+
+def iglob(pathname, root_dir = "", recursive: bool = false, include_hidden: bool = false) -> iter[str]:
+    return iter(glob(pathname, root_dir, recursive, include_hidden))
+
+def _under(root: str, path: str) -> str: return path if root == "" else (root if path == "" else os.path.join(root, path))
+
+def _find(root: str, path: str, recursive: bool, only_dirs: bool, hidden: bool) -> list[str]:
+    folder, name = os.path.split(path)
+    if not has_magic(path):
+        there = os.path.lexists(_under(root, path)) if name != "" else os.path.isdir(_under(root, folder))
+        return [path] if there else []
+    deep = recursive and name == "**"
+    if folder == "":
+        return _below(_under(root, ""), only_dirs, hidden) if deep else _names(_under(root, ""), name, only_dirs, hidden)
+    out: list[str] = []
+    for d in _find(root, folder, recursive, true, hidden) if folder != path and has_magic(folder) else [folder]:
+        at = _under(root, d)
+        if deep:
+            names = _below(at, only_dirs, hidden)
+        elif has_magic(name):
+            names = _names(at, name, only_dirs, hidden)
+        elif os.path.lexists(os.path.join(at, name)) if name != "" else os.path.isdir(at):
+            names = [name]
+        else:
+            continue
+        for n in names:
+            out.append(os.path.join(d, n))
+    return out
+
+def _list(folder: str, only_dirs: bool) -> list[str]:
+    names = __list_dir("." if folder == "" else folder) ?? []
+    return [n for n in names if os.path.isdir(_under(folder, n))] if only_dirs else names
+
+def _names(folder: str, pattern: str, only_dirs: bool, hidden: bool) -> list[str]:
+    all = hidden or pattern.startswith(".")
+    return [n for n in _list(folder, only_dirs) if (all or not n.startswith(".")) and fnmatch(n, pattern)]
+
+# Everything below the folder, first the folder itself as "".
+def _below(folder: str, only_dirs: bool, hidden: bool) -> list[str]:
+    out: list[str] = []
+    if folder == "" or os.path.isdir(folder):
+        out.append("")
+        _collect(folder, "", only_dirs, hidden, out)
+    return out
+
+def _collect(root: str, prefix: str, only_dirs: bool, hidden: bool, out: list[str]):
+    for n in _list(_under(root, prefix), only_dirs):
+        if hidden or not n.startswith("."):
+            name = n if prefix == "" else prefix + "/" + n
+            out.append(name)
+            _collect(root, name, only_dirs, hidden, out)

@@ -3,7 +3,7 @@
 
 use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
-use crate::modules::{Loaded, ModId, PRELUDE};
+use crate::modules::{imports_std, Loaded, ModId, Parsed, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
 use std::collections::{HashMap, HashSet};
@@ -333,7 +333,9 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
     let module = l.mods.iter().position(|m| m.is_std && m.name == "json").map(|m| ModId(m as u32));
     let json = module.and_then(|m| d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
     let sees = |s: &HashMap<Name, Entry>| s.values().any(|e| (e.module.is_some() && e.module == module) || e.ty == json);
-    d.json = d.scopes.iter().map(|s| json.filter(|_| sees(s))).collect();
+    // These are for such values, too.
+    let shows = |m: &Parsed| !m.is_std && ["pprint", "logging", "unittest"].iter().any(|n| imports_std(l, &m.ast.body, n));
+    d.json = d.scopes.iter().zip(&l.mods).map(|(s, m)| json.filter(|_| sees(s) || shows(m))).collect();
     let found = l.implied.get_or_init(|| crate::implied::find(&d, l));
     crate::implied::declare(&mut d, found);
     d
@@ -519,8 +521,11 @@ impl<'a> Collector<'a, '_> {
                                 format!("module `{module}` has no `{}`", name.name),
                                 format!("modul `{module}` tidak punya `{}`", name.name),
                             );
-                            if module == "functools" && &*name.name == "partial" {
-                                d = d.help("`partial(f, 1)` is `lambda x: f(1, x)`", "`partial(f, 1)` sama dengan `lambda x: f(1, x)`");
+                            if module == "collections" && &*name.name == "namedtuple" {
+                                d = d.help(
+                                    "write a class with the types of the fields: `class Point(NamedTuple):` and below it `x: int`, `y: int`",
+                                    "tulis kelas dengan tipe field-nya: `class Point(NamedTuple):` lalu di bawahnya `x: int`, `y: int`",
+                                );
                             } else if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
                                 d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                             }

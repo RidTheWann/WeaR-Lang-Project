@@ -13,7 +13,7 @@ class Deque[T]:
     def __init__(self, items = none, maxlen: int? = none):
         if maxlen is not none:
             if maxlen < 0:
-                raise ValueError("maxlen must not be negative")
+                raise ValueError("maxlen must be non-negative")
             self._limit = maxlen
         if items is not none:
             for x in items:
@@ -77,11 +77,21 @@ class Deque[T]:
     def _checked(self, i: int) -> int:
         j = i + self._count if i < 0 else i
         if j < 0 or j >= self._count:
-            __stop_index(f"index out of range: index {i}, length {self._count}")
+            __stop_index("deque index out of range")
         return self._slot(j)
     def __getitem__(self, i: int) -> T: return self._slots[self._checked(i)]!
     def __setitem__(self, i: int, x: T):
         self._slots[self._checked(i)] = x
+    def __delitem__(self, i: int):
+        self._checked(i)
+        self._replace(self.to_list(), i + self._count if i < 0 else i)
+
+    def insert(self, i: int, x: T):
+        if self._count == self._limit:
+            raise IndexError("deque already at its maximum size")
+        items = self.to_list()
+        items.insert(i, x)
+        self._replace(items, -1)
 
     def extend(self, items):
         for x in items:
@@ -93,11 +103,13 @@ class Deque[T]:
 
     def count(self, x: T) -> int: return self.to_list().count(x)
     # ValueError when x is missing.
-    def index(self, x: T) -> int:
-        for i in range(self._count):
+    def index(self, x: T, start: int = 0, stop: int? = none) -> int:
+        n = self._count
+        end = stop ?? n
+        for i in range(max(start + n if start < 0 else start, 0), min(end + n if end < 0 else end, n)):
             if self._slots[self._slot(i)]! == x:
                 return i
-        raise ValueError(repr(x) + " is not in the deque")
+        raise ValueError(repr(x) + " is not in deque")
     # Removes the first x; ValueError when there is none.
     def remove(self, x: T):
         self._replace(self.to_list(), self.index(x))
@@ -106,6 +118,7 @@ class Deque[T]:
         out: Deque[T] = Deque(self.to_list())
         out._limit = self._limit
         return out
+    @property
     def maxlen(self) -> int?: return none if self._limit < 0 else self._limit
     def _replace(self, items: list[T], without: int):
         self.clear()
@@ -141,6 +154,20 @@ class Deque[T]:
     def to_list(self) -> list[T]: return [self._slots[self._slot(i)]! for i in range(self._count)]
     def __iter__(self) -> DequeIterator[T]: return DequeIterator(self, 0)
     def __eq__(self, o: Deque[T]) -> bool: return self.to_list() == o.to_list()
+    def __lt__(self, o: Deque[T]) -> bool: return self.to_list() < o.to_list()
+    # The result has the limit of the left one.
+    def __add__(self, o: Deque[T]) -> Deque[T]:
+        out = self.copy()
+        out.extend(o)
+        return out
+    def __iadd__(self, items) -> Deque[T]:
+        self.extend(items)
+        return self
+    def __mul__(self, n: int) -> Deque[T]:
+        out = self.copy()
+        out._replace(self.to_list() * n, -1)
+        return out
+    def __rmul__(self, n: int) -> Deque[T]: return self * n
     def __repr__(self) -> str:
         return "deque(" + repr(self.to_list()) + (f", maxlen={self._limit})" if self._limit >= 0 else ")")
 
@@ -193,25 +220,73 @@ class Counter[K]:
     def __iter__(self) -> list[K]: return self.counts.keys()
     def __len__(self) -> int: return len(self.counts)
     def __bool__(self) -> bool: return len(self.counts) > 0
-    def __eq__(self, o: Counter[K]) -> bool: return self.counts == o.counts
-    def get(self, x: K, default: int = 0) -> int: return self.counts.get(x, default)
+    # A missing key is the same as the count 0.
+    def __eq__(self, o: Counter[K]) -> bool: return self._within(o) and o._within(self)
+    # `a <= b` if no count of a is larger. Often neither `a <= b` nor `b <= a` holds.
+    def __cmp__(self, o, equality: bool) -> float:
+        if o is dict:
+            return 0.0 if self.counts == o else 0.0 / 0.0
+        else:
+            less = self._within(o)
+            if o._within(self):
+                return 0.0 if less else 1.0
+            return -1.0 if less else 0.0 / 0.0
+    def _within(self, o: Counter[K]) -> bool:
+        for x, n in self.counts.items():
+            if n > o[x]:
+                return false
+        for x, n in o.counts.items():
+            if n < 0 and x not in self.counts:
+                return false
+        return true
+    def get(self, x: K) -> int?: return self.counts.get(x)
+    def get(self, x: K, default: int) -> int: return self.counts.get(x, default)
+    def setdefault(self, x: K, default: int = 0) -> int: return self.counts.setdefault(x, default)
     def pop(self, x: K, default: int = 0) -> int: return self.counts.pop(x, default)
+    def popitem(self) -> (K, int): return self.counts.popitem()
     def clear(self): self.counts.clear()
     def copy(self) -> Counter[K]: return self._where(self.counts, 0)
 
     # Only counts above zero are kept.
     def __add__(self, o: Counter[K]) -> Counter[K]: return self._where(o.counts, 1)
     def __sub__(self, o: Counter[K]) -> Counter[K]: return self._where(o.counts, -1)
+    def __pos__(self) -> Counter[K]: return self._where({}, 1)
+    def __neg__(self) -> Counter[K]:
+        out: Counter[K] = Counter()
+        return out - self
+    # The smaller count of each key, or the larger one.
+    def __and__(self, o: Counter[K]) -> Counter[K]:
+        out: Counter[K] = Counter()
+        for x, n in self.counts.items():
+            if n > 0 and o[x] > 0:
+                out.counts[x] = min(n, o[x])
+        return out
+    def __or__(self, o: Counter[K]) -> Counter[K]:
+        out: Counter[K] = Counter()
+        for x, n in self.counts.items():
+            if n > 0 or o[x] > 0:
+                out.counts[x] = max(n, o[x])
+        for x, n in o.counts.items():
+            if n > 0 and x not in self.counts:
+                out.counts[x] = n
+        return out
+    def __iadd__(self, o: Counter[K]) -> Counter[K]: return self._become(self + o)
+    def __isub__(self, o: Counter[K]) -> Counter[K]: return self._become(self - o)
+    def __iand__(self, o: Counter[K]) -> Counter[K]: return self._become(self & o)
+    def __ior__(self, o: Counter[K]) -> Counter[K]: return self._become(self | o)
+    def _become(self, o: Counter[K]) -> Counter[K]:
+        self.counts = o.counts
+        return self
     def _where(self, o: dict[K, int], factor: int) -> Counter[K]:
         out: Counter[K] = Counter()
         for x, n in self.counts.items():
             k = n + factor * o.get(x, 0)
             if k > 0 or factor == 0:
                 out.counts[x] = k
-        if factor > 0:
+        if factor != 0:
             for x, n in o.items():
-                if n > 0 and x not in self.counts:
-                    out.counts[x] = n
+                if factor * n > 0 and x not in self.counts:
+                    out.counts[x] = factor * n
         return out
     # Every key as often as it was counted.
     def elements(self) -> list[K]:
@@ -333,17 +408,19 @@ class PriorityQueue[T, P]:
     def __len__(self) -> int: return len(self._heap)
     def __bool__(self) -> bool: return len(self._heap) > 0
 
-# A dict that creates missing values: `groups = DefaultDict(() => [])`, `groups[k].append(x)`.
+# A dict that creates missing values: `groups = defaultdict(list)`, `groups[k].append(x)`.
 class DefaultDict[K, V]:
     items_: dict[K, V] = {}
-    make: fn() -> V
+    default_factory: fn() -> V
 
-    def __init__(self, make: fn() -> V):
-        self.make = make
+    def __init__(self, default_factory: fn() -> V, items = none):
+        self.default_factory = default_factory
+        if items is not none:
+            self.update(items)
 
     def __getitem__(self, k: K) -> V:
         if k not in self.items_:
-            self.items_[k] = self.make()
+            self.items_[k] = self.default_factory()
         return self.items_[k]
     def __setitem__(self, k: K, v: V):
         self.items_[k] = v
@@ -353,11 +430,23 @@ class DefaultDict[K, V]:
     def setdefault(self, k: K, default: V) -> V: return self.items_.setdefault(k, default)
     def pop(self, k: K) -> V?: return self.items_.pop(k)
     def pop(self, k: K, default: V) -> V: return self.items_.pop(k, default)
-    def update(self, o: dict[K, V]): self.items_.update(o)
+    def popitem(self) -> (K, V): return self.items_.popitem()
+    def update(self, o):
+        for k, v in _pairs(o):
+            self.items_[k] = v
+    def copy(self) -> DefaultDict[K, V]: return DefaultDict(self.default_factory, self.items_)
     def clear(self): self.items_.clear()
-    def __delitem__(self, k: K): self.items_.remove(k)
+    def __delitem__(self, k: K):
+        del self.items_[k]
     def __iter__(self) -> list[K]: return self.items_.keys()
-    def __eq__(self, o: DefaultDict[K, V]) -> bool: return self.items_ == o.items_
+    def __eq__(self, o) -> bool: return self.items_ == dict(o)
+    def __or__(self, o) -> DefaultDict[K, V]:
+        out = self.copy()
+        out.update(o)
+        return out
+    def __ior__(self, o) -> DefaultDict[K, V]:
+        self.update(o)
+        return self
     def __contains__(self, k: K) -> bool: return k in self.items_
     def __len__(self) -> int: return len(self.items_)
     def __bool__(self) -> bool: return len(self.items_) > 0
@@ -366,7 +455,24 @@ class DefaultDict[K, V]:
     def values(self) -> list[V]: return self.items_.values()
     def items(self) -> list[(K, V)]: return self.items_.items()
     def to_dict(self) -> dict[K, V]: return self.items_.copy()
-    def __repr__(self) -> str: return "DefaultDict(" + repr(self.items_) + ")"
+    def __repr__(self) -> str: return f"defaultdict({_factory(self.values())}, {self.items_!r})"
+
+# What Python shows for the function that makes the values; it is known only by their type.
+def _factory(values) -> str:
+    if values is list[int]: return "<class 'int'>"
+    elif values is list[float]: return "<class 'float'>"
+    elif values is list[str]: return "<class 'str'>"
+    elif values is list[bool]: return "<class 'bool'>"
+    elif values is list[list]: return "<class 'list'>"
+    elif values is list[dict]: return "<class 'dict'>"
+    elif values is list[set]: return "<class 'set'>"
+    else: return "<function>"
+
+def _pairs(o):
+    if __has_method(o, "items"):
+        return o.items()
+    else:
+        return list(o)
 
 # A dict that can move its entries. An ordinary dict keeps the order of insertion too.
 class OrderedDict[K, V]:
@@ -374,11 +480,10 @@ class OrderedDict[K, V]:
 
     def __init__(self, items = none):
         if items is not none:
-            if items is dict:
-                self.items_.update(items)
-            else:
-                for k, v in items:
-                    self.items_[k] = v
+            self.update(items)
+
+    @static
+    def fromkeys(iterable, value = none): return OrderedDict(__dict_fromkeys(iterable, value))
 
     # To the end, or to the front.
     def move_to_end(self, k: K, last: bool = true):
@@ -409,23 +514,117 @@ class OrderedDict[K, V]:
     def __getitem__(self, k: K) -> V: return self.items_[k]
     def __setitem__(self, k: K, v: V):
         self.items_[k] = v
-    def __delitem__(self, k: K): self.items_.remove(k)
+    def __delitem__(self, k: K):
+        del self.items_[k]
     def __contains__(self, k: K) -> bool: return k in self.items_
     def __iter__(self) -> list[K]: return self.items_.keys()
     def __len__(self) -> int: return len(self.items_)
     def __bool__(self) -> bool: return len(self.items_) > 0
-    def __eq__(self, o: OrderedDict[K, V]) -> bool: return self.items() == o.items()
+    # The order counts only between two of them.
+    def __eq__(self, o) -> bool:
+        if o is OrderedDict:
+            return self.items() == o.items()
+        else:
+            return self.items_ == dict(o)
+    def __or__(self, o) -> OrderedDict[K, V]:
+        out = self.copy()
+        out.update(o)
+        return out
+    def __ior__(self, o) -> OrderedDict[K, V]:
+        self.update(o)
+        return self
+    def copy(self) -> OrderedDict[K, V]: return OrderedDict(self.items_)
     def get(self, k: K) -> V?: return self.items_.get(k)
     def get(self, k: K, default: V) -> V: return self.items_.get(k, default)
     def setdefault(self, k: K, default: V) -> V: return self.items_.setdefault(k, default)
     def pop(self, k: K) -> V?: return self.items_.pop(k)
     def pop(self, k: K, default: V) -> V: return self.items_.pop(k, default)
-    def update(self, o: dict[K, V]): self.items_.update(o)
+    def update(self, o):
+        for k, v in _pairs(o):
+            self.items_[k] = v
     def clear(self): self.items_.clear()
     def keys(self) -> list[K]: return self.items_.keys()
     def values(self) -> list[V]: return self.items_.values()
     def items(self) -> list[(K, V)]: return self.items_.items()
     def __repr__(self) -> str: return "OrderedDict(" + repr(self.items_) + ")"
+
+# Several dicts that are read as one: the first that has a key counts. Changes go to the first dict.
+class ChainMap[K, V]:
+    maps: list[dict[K, V]] = []
+
+    def __init__(self, *maps: dict[K, V]):
+        self.maps = maps
+        if len(maps) == 0:
+            self.maps.append({})
+
+    def new_child(self, m: dict[K, V]? = none) -> ChainMap[K, V]: return self._with([m ?? {}] + self.maps)
+    # Everything but the first dict
+    @property
+    def parents(self) -> ChainMap[K, V]: return self._with(self.maps[1:])
+    def _with(self, maps: list[dict[K, V]]) -> ChainMap[K, V]:
+        out: ChainMap[K, V] = ChainMap()
+        if len(maps) > 0:
+            out.maps = maps
+        return out
+
+    def __getitem__(self, k: K) -> V:
+        for m in self.maps:
+            if k in m:
+                return m[k]
+        raise KeyError(repr(k))
+    def __setitem__(self, k: K, v: V):
+        self.maps[0][k] = v
+    def __delitem__(self, k: K):
+        self._first(k)
+        self.maps[0].remove(k)
+    def __contains__(self, k: K) -> bool: return any(k in m for m in self.maps)
+    def get(self, k: K) -> V?: return self[k] if k in self else none
+    def get(self, k: K, default: V) -> V: return self[k] if k in self else default
+    def setdefault(self, k: K, default: V) -> V:
+        if k not in self:
+            self.maps[0][k] = default
+        return self[k]
+    # Of the first dict only
+    def pop(self, k: K) -> V:
+        self._first(k)
+        v = self.maps[0][k]
+        self.maps[0].remove(k)
+        return v
+    def pop(self, k: K, default: V) -> V: return self.maps[0].pop(k, default)
+    def popitem(self) -> (K, V):
+        if len(self.maps[0]) == 0:
+            raise KeyError("'No keys found in the first mapping.'")
+        return self.maps[0].popitem()
+    def _first(self, k: K):
+        if k not in self.maps[0]:
+            raise KeyError('"Key not found in the first mapping: ' + repr(k) + '"')
+    def clear(self): self.maps[0].clear()
+    def update(self, o):
+        for k, v in _pairs(o):
+            self.maps[0][k] = v
+    def copy(self) -> ChainMap[K, V]: return self._with([self.maps[0].copy()] + self.maps[1:])
+
+    # The keys of the last dict come first.
+    def to_dict(self) -> dict[K, V]:
+        out: dict[K, V] = {}
+        for m in self.maps[::-1]:
+            out.update(m)
+        return out
+    def __iter__(self) -> list[K]: return self.to_dict().keys()
+    def __len__(self) -> int: return len(self.to_dict())
+    def __bool__(self) -> bool: return any(len(m) > 0 for m in self.maps)
+    def __eq__(self, o) -> bool: return self.to_dict() == dict(o)
+    def __or__(self, o) -> ChainMap[K, V]:
+        out = self.copy()
+        out.update(o)
+        return out
+    def __ior__(self, o) -> ChainMap[K, V]:
+        self.update(o)
+        return self
+    def keys(self) -> list[K]: return self.to_dict().keys()
+    def values(self) -> list[V]: return self.to_dict().values()
+    def items(self) -> list[(K, V)]: return self.to_dict().items()
+    def __repr__(self) -> str: return "ChainMap(" + ", ".join([repr(m) for m in self.maps]) + ")"
 
 # The names of Python's collections module.
 alias deque = Deque

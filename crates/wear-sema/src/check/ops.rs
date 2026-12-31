@@ -594,8 +594,17 @@ impl<'a> Checker<'a> {
         block(vec![st], out.unwrap_or(TExpr::error(span)))
     }
 
+    /// `x.__cmp__(y, equality)` gives a number below, equal to or above 0, or nan. Only in the library.
+    fn compares(&mut self, t: Ty) -> bool {
+        self.find_method(t, "__cmp__", Some(2)).is_some_and(|(f, _)| self.d.func(f).is_std)
+    }
+
     /// `d.keys()` and `d.items()` are lists, but Python calculates with them and compares them as sets.
     pub fn views(&mut self, a: &Expr, x: TExpr, b: &Expr, y: TExpr, compare: Option<CmpOp>) -> (TExpr, TExpr) {
+        // The library means the lists.
+        if self.cxr().env.is_std {
+            return (x, y);
+        }
         let is = |s: &mut Self, e: &Expr, v: &TExpr| {
             let own = matches!(v.kind, TK::Call(i, _) | TK::CallMethod(i, _) if !s.is_std_inst(&s.insts[i.ix()]));
             is_view(e) && !own && matches!(s.kind(v.ty), TyK::List(_))
@@ -685,8 +694,27 @@ impl<'a> Checker<'a> {
             let (a, b) = (self.plain_tuple(a), self.plain_tuple(b));
             return self.cmp_typed(op, a, b, span);
         }
+        if let (TyK::Tuple(x), TyK::Tuple(y)) = (&ka, &kb) {
+            if x.len() != y.len() {
+                return self.cmp_lengths(op, a, x, b, y, span);
+            }
+        }
         // An operator method that takes another type than its own.
         let equality = matches!(op, CmpOp::Eq | CmpOp::Ne);
+        let test = boolean(equality, span);
+        let differs = self.t.zonk(a.ty) != self.t.zonk(b.ty);
+        // `price > 5` for a number type of the library, or an order in which not everything has a place.
+        if self.compares(a.ty) && (differs || self.find_method(a.ty, "__lt__", Some(1)).is_none()) {
+            let r = self.method_call_typed(a, "__cmp__", vec![b, test], span);
+            return TExpr::new(TK::Binary(machine, r.boxed(), TExpr::new(TK::Float(0.0), FLOAT, span).boxed()), BOOL, span);
+        }
+        if differs && self.compares(b.ty) {
+            let mut out = vec![];
+            let a = self.hold(a, &mut out);
+            let r = self.method_call_typed(b, "__cmp__", vec![a, test], span);
+            let r = TExpr::new(TK::Binary(machine, TExpr::new(TK::Float(0.0), FLOAT, span).boxed(), r.boxed()), BOOL, span);
+            return block(out, r);
+        }
         // `a > b` is `b < a` and `a != b` is `not a == b`, unless the class says it itself.
         let own = match op {
             CmpOp::Gt => "__gt__",
@@ -700,8 +728,14 @@ impl<'a> Checker<'a> {
             return self.coerce(r, BOOL, &Why::Value);
         }
         if let TyK::Nom(..) = ka {
-            let method = if equality { "__eq__" } else { "__lt__" };
-            if matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::Lt) && self.t.zonk(a.ty) != self.t.zonk(b.ty) {
+            let method = match op {
+                _ if equality => "__eq__",
+                CmpOp::Lt => "__lt__",
+                CmpOp::Le => "__le__",
+                CmpOp::Gt => "__gt__",
+                _ => "__ge__",
+            };
+            if self.t.zonk(a.ty) != self.t.zonk(b.ty) {
                 if let Some((f, owner)) = self.find_method(a.ty, method, Some(1)) {
                     let same = match &self.d.func(f).params()[0].ty {
                         Some(te) => {
@@ -763,6 +797,30 @@ impl<'a> Checker<'a> {
             _ => Cmp::Ge,
         };
         TExpr::new(TK::Cmp(c, a.boxed(), b.boxed()), BOOL, span)
+    }
+
+    /// `sys.version_info >= (3, 8)`: when the shorter tuple is the beginning of the other one, it is the smaller one.
+    fn cmp_lengths(&mut self, op: CmpOp, a: TExpr, x: &[Ty], b: TExpr, y: &[Ty], span: Span) -> TExpr {
+        let (mut setup, first) = self.tuple_fields(a);
+        let (more, second) = self.tuple_fields(b);
+        setup.extend(more);
+        if let CmpOp::Eq | CmpOp::Ne = op {
+            return block(setup, boolean(op == CmpOp::Ne, span));
+        }
+        let n = x.len().min(y.len());
+        let mut part = |parts: Vec<TExpr>, ts: &[Ty]| {
+            let ty = self.t.tuple(ts[..n].to_vec());
+            TExpr::new(TK::TupleLit(parts.into_iter().take(n).collect()), ty, span)
+        };
+        let (a, b) = (part(first, x), part(second, y));
+        let op = match (op, x.len() < y.len()) {
+            (CmpOp::Lt | CmpOp::Le, true) => CmpOp::Le,
+            (CmpOp::Lt | CmpOp::Le, false) => CmpOp::Lt,
+            (_, true) => CmpOp::Gt,
+            (_, false) => CmpOp::Ge,
+        };
+        let r = self.cmp_typed(op, a, b, span);
+        block(setup, r)
     }
 
     /// Values of the type can be sorted.

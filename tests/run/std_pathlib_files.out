@@ -1,0 +1,49 @@
+9 satu
+dua
+ 9
+true false true false 0
+pd/.h .h false
+pd/a.txt a.txt false
+pd/b.txt b.txt false
+pd/sub sub true
+* [PosixPath('pd/.h'), PosixPath('pd/a.txt'), PosixPath('pd/b.txt'), PosixPath('pd/sub')]
+*.txt [PosixPath('pd/a.txt'), PosixPath('pd/b.txt')]
+**/*.txt [PosixPath('pd/a.txt'), PosixPath('pd/b.txt'), PosixPath('pd/sub/c.txt')]
+** [PosixPath('pd'), PosixPath('pd/.h'), PosixPath('pd/a.txt'), PosixPath('pd/b.txt'), PosixPath('pd/sub'), PosixPath('pd/sub/c.txt'), PosixPath('pd/sub/deep'), PosixPath('pd/sub/deep/e.py')]
+**/ [PosixPath('pd'), PosixPath('pd/sub'), PosixPath('pd/sub/deep')]
+*/ [PosixPath('pd/sub')]
+sub/* [PosixPath('pd/sub/c.txt'), PosixPath('pd/sub/deep')]
+sub/c.txt [PosixPath('pd/sub/c.txt')]
+nope []
+**/deep/** [PosixPath('pd/sub/deep'), PosixPath('pd/sub/deep/e.py')]
+*/../*.txt [PosixPath('pd/sub/../a.txt'), PosixPath('pd/sub/../b.txt')]
+s?b [PosixPath('pd/sub')]
+[ab].txt [PosixPath('pd/a.txt'), PosixPath('pd/b.txt')]
+**/**/*.py [PosixPath('pd/sub/deep/e.py')]
+../pd/*.txt [PosixPath('pd/../pd/a.txt'), PosixPath('pd/../pd/b.txt')]
+[PosixPath('pd/a.txt'), PosixPath('pd/b.txt'), PosixPath('pd/sub/c.txt')] [PosixPath('pd/.h'), PosixPath('pd/a.txt'), PosixPath('pd/b.txt'), PosixPath('pd/sub'), PosixPath('pd/sub/c.txt'), PosixPath('pd/sub/deep'), PosixPath('pd/sub/deep/e.py')] ['pd/sub/deep/e.py']
+[PosixPath('.h'), PosixPath('a.txt'), PosixPath('b.txt'), PosixPath('sub')] [PosixPath('.h'), PosixPath('a.txt'), PosixPath('b.txt'), PosixPath('sub')] [PosixPath('sub/deep/e.py')]
+satu
+dua
+['satu', 'dua', 'tiga']
+3
+pd/z.txt true false
+pd/b.txt ['satu', 'dua', 'tiga']
+FileExistsError [Errno 17] File exists: 'pd'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x/y'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+ok
+OSError [Errno 39] Directory not empty: 'pd'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+IsADirectoryError [Errno 21] Is a directory: 'pd'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+FileExistsError [Errno 17] File exists: 'pd/b.txt'
+FileExistsError [Errno 17] File exists: 'pd/b.txt'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x' -> 'y'
+true true true true
+true b.txt true true
+pd ['sub'] ['.h', 'b.txt']
+pd/sub ['deep'] ['c.txt']
+pd/sub/deep [] ['e.py']
+false

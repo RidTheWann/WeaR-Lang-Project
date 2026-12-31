@@ -946,7 +946,7 @@ impl<'a> Lexer<'a> {
             'n' => '\n',
             't' => '\t',
             'r' => '\r',
-            '0' => '\0',
+            '0'..='7' => return self.octal_escape(at, out),
             '\\' => '\\',
             '"' => '"',
             '\'' => '\'',
@@ -984,6 +984,18 @@ impl<'a> Lexer<'a> {
             }
         };
         out.push(simple);
+    }
+
+    /// One to three digits, the first of which is read already: `\0`, `\033`.
+    fn octal_escape(&mut self, at: usize, out: &mut String) {
+        self.pos -= 1;
+        let digits: String = self.rest().chars().take(3).take_while(|c| ('0'..='7').contains(c)).collect();
+        self.pos += digits.len();
+        let value = u32::from_str_radix(&digits, 8).unwrap_or(0);
+        if value > 0xFF {
+            self.error(at, self.pos, format!("`\\{digits}` is more than one byte"), format!("`\\{digits}` lebih dari satu byte"));
+        }
+        out.extend(char::from_u32(value));
     }
 
     fn hex_escape(&mut self, at: usize, len: usize, out: &mut String) {

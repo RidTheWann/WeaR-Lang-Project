@@ -1,0 +1,8 @@
+def text() -> str: return "x"
+if len(text()) > 0:
+    n: int = text()  # error: `n` is `int`; cannot assign a value of type `str`
+    small: u8 = 7
+    text2: str = 5  # error: `text2` is `str`; cannot assign a value of type `int`
+for i in range(2):
+    xs: list[float] = [i]
+    ys: list[str] = [i]  # error: must have one type

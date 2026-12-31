@@ -4,12 +4,19 @@ import binascii
 # `altchars` are two other characters for "+" and "/".
 def b64encode(s: bytes, altchars: bytes? = none) -> bytes:
     out = binascii.b2a_base64(s, newline=false)
-    return out if altchars is none else out.translate(bytes.maketrans(b"+/", altchars))
+    return out if altchars is none else out.translate(bytes.maketrans(b"+/", _two(altchars)))
 
 # Characters that do not belong to Base64 are passed over; with `validate` they raise binascii.Error.
-def b64decode(s, altchars: bytes? = none, validate: bool = false) -> bytes:
-    data = _bytes(s)
-    return binascii.a2b_base64(data if altchars is none else data.translate(bytes.maketrans(altchars, b"+/")), strict_mode=validate)
+def b64decode(s, altchars=none, validate: bool = false) -> bytes:
+    if altchars is none:
+        return binascii.a2b_base64(_bytes(s), strict_mode=validate)
+    else:
+        return binascii.a2b_base64(_bytes(s).translate(bytes.maketrans(_two(_bytes(altchars)), b"+/")), strict_mode=validate)
+
+def _two(altchars: bytes) -> bytes:
+    if len(altchars) != 2:
+        raise ValueError("altchars must be two characters")
+    return altchars
 
 def standard_b64encode(s: bytes) -> bytes: return b64encode(s)
 def standard_b64decode(s) -> bytes: return b64decode(s)
@@ -63,12 +70,14 @@ def b32decode(s, casefold: bool = false) -> bytes:
 def b16encode(s: bytes) -> bytes: return binascii.hexlify(s).upper()
 def b16decode(s, casefold: bool = false) -> bytes:
     data = _bytes(s)
-    if not casefold and data != data.upper():
+    if not all(x >= 48 and x <= 57 or x >= 65 and x <= 70 or casefold and x >= 97 and x <= 102 for x in data):
         raise binascii.Error("Non-base16 digit found")
     return binascii.unhexlify(data)
 
 def _bytes(s) -> bytes:
     if s is str:
+        if not s.isascii():
+            raise ValueError("string argument should contain only ASCII characters")
         return s.encode()
     else:
         return s

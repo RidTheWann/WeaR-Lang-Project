@@ -1,0 +1,35 @@
+PosixPath('a/b/c.tar.gz') a/b/c.tar.gz 'c.tar.gz' 'c.tar' '.gz' ['.tar', '.gz'] a/b ('a', 'b', 'c.tar.gz') '' false ['a/b', 'a', '.']
+PosixPath('/') / '' '' '' [] / ('/',) '/' true []
+PosixPath('/a') /a 'a' 'a' '' [] / ('/', 'a') '/' true ['/']
+PosixPath('a') a 'a' 'a' '' [] . ('a',) '' false ['.']
+PosixPath('.') . '' '' '' [] . () '' false []
+PosixPath('.') . '' '' '' [] . () '' false []
+PosixPath('..') .. '..' '..' '' [] . ('..',) '' false ['.']
+PosixPath('../x') ../x 'x' 'x' '' [] .. ('..', 'x') '' false ['..', '.']
+PosixPath('a/b/c') a/b/c 'c' 'c' '' [] a/b ('a', 'b', 'c') '' false ['a/b', 'a', '.']
+PosixPath('//a/b') //a/b 'b' 'b' '' [] //a ('//', 'a', 'b') '//' true ['//a', '//']
+PosixPath('/a') /a 'a' 'a' '' [] / ('/', 'a') '/' true ['/']
+PosixPath('.bashrc') .bashrc '.bashrc' '.bashrc' '' [] . ('.bashrc',) '' false ['.']
+PosixPath('a.') a. 'a.' 'a.' '' [] . ('a.',) '' false ['.']
+PosixPath('x/.y.z') x/.y.z '.y.z' '.y' '.z' ['.z'] x ('x', '.y.z') '' false ['x', '.']
+PosixPath('a/..') a/.. '..' '..' '' [] a ('a', '..') '' false ['a', '.']
+PosixPath('/a/b') /a/b 'b' 'b' '' [] /a ('/', 'a', 'b') '/' true ['/a', '/']
+PosixPath('...') ... '...' '...' '' [] . ('...',) '' false ['.']
+/usr/lib/x.py /etc/a /b a/b/c a/b/c a/b true true
+/usr/lib/y.txt /usr/lib/x.txt /usr/lib/x /usr/lib/zz.py a.x
+lib/x.py usr/lib/x.py true false . ../../lib/x.py
+true true false true true false /usr/lib/x.py /usr/lib/x.py
+ValueError: 'a' is not in the subpath of 'b'
+ValueError: Invalid name 'x/y'
+ValueError: Invalid name ''
+ValueError: PosixPath('.') has an empty name
+ValueError: Invalid suffix 'x'
+ValueError: Invalid suffix '.'
+ValueError: PosixPath('/') has an empty name
+ValueError: '..' segment in '../b' cannot be walked
+ValueError: 'a' and '/b' have different anchors
+ValueError: Unacceptable pattern: PosixPath('.')
+NotImplementedError: Non-relative patterns are unsupported
+[PosixPath('a'), PosixPath('a/b'), PosixPath('a/c'), PosixPath('a-b'), PosixPath('b')] true true 1
+file:///a%20b/%C3%BC%25 true true true
+/usr/lib /usr 3 usr x.py ('/', 'usr')

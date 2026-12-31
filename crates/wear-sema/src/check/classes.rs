@@ -306,13 +306,12 @@ impl<'a> Checker<'a> {
     /// Chooses an overload by the number of arguments.
     pub fn pick(&self, fs: &[FnId], args: Option<usize>) -> FnId {
         let Some(n) = args else { return fs[0] };
-        fs.iter()
-            .copied()
-            .find(|f| {
-                let (lo, hi) = self.d.func(*f).arity();
-                lo <= n && n <= hi
-            })
-            .unwrap_or(fs[0])
+        // If none fits, the error names the count that comes closest.
+        let off = |f: &&FnId| {
+            let (lo, hi) = self.d.func(**f).arity();
+            lo.saturating_sub(n).max(n.saturating_sub(hi))
+        };
+        fs.iter().min_by_key(off).copied().unwrap_or(fs[0])
     }
 
     /// In `extend list[T]`, `T` is a type parameter because no type has that name.

@@ -1,0 +1,20 @@
+import sys
+
+def main():
+    print("main")
+def status(n):
+    return n if n > 0 else None
+try:
+    raise SystemExit(3)
+except SystemExit as e:
+    print("status", e.code)
+if len(sys.argv) > 5:
+    sys.exit(status(2))
+elif len(sys.argv) > 4:
+    sys.exit("text")
+elif len(sys.argv) > 3:
+    exit("text")
+elif len(sys.argv) > 2:
+    exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,27 +1,211 @@
-# Dates and times as in Python, without time zones: `now()` and `today()` are UTC.
+# Python's `datetime`. A time zone is always a fixed offset: `timezone`; there is no `tzinfo` to inherit from.
 
-import time
+import time as clock
+
+const MINYEAR = 1
+const MAXYEAR = 9999
+
+# Days before 1970-01-01, counted from 0001-01-01 = 1.
+const _epoch = 719163
 
 struct timedelta:
-    days: int = 0
-    seconds: int = 0
+    days: int
+    # 0 to 86399
+    seconds: int
+    # 0 to 999999
+    microseconds: int
 
-    def __init__(self, days: int = 0, seconds: int = 0, minutes: int = 0, hours: int = 0, weeks: int = 0):
-        total = ((weeks * 7 + days) * 24 + hours) * 3600 + minutes * 60 + seconds
-        self.days = total div 86400
-        self.seconds = total % 86400
+    # Every argument may be an int or a float.
+    def __init__(self, days = 0, seconds = 0, microseconds = 0, milliseconds = 0, minutes = 0, hours = 0, weeks = 0):
+        # The whole numbers are added exactly, the fractions as microseconds.
+        var d = 0
+        var s = 0
+        var us = 0
+        var rest = 0.0
+        if days is float:
+            d += _floor(days)
+            part = (days - _whole(days)) * 86400.0
+            s += _floor(part)
+            rest += (part - _whole(part)) * 1e6
+        else: d += days
+        if weeks is float:
+            part = weeks * 7.0
+            d += _floor(part)
+            more = (part - _whole(part)) * 86400.0
+            s += _floor(more)
+            rest += (more - _whole(more)) * 1e6
+        else: d += weeks * 7
+        if hours is float:
+            part = hours * 3600.0
+            s += _floor(part)
+            rest += (part - _whole(part)) * 1e6
+        else:
+            d += hours div 24
+            s += hours % 24 * 3600
+        if minutes is float:
+            part = minutes * 60.0
+            s += _floor(part)
+            rest += (part - _whole(part)) * 1e6
+        else:
+            d += minutes div 1440
+            s += minutes % 1440 * 60
+        if seconds is float:
+            s += _floor(seconds)
+            rest += (seconds - _whole(seconds)) * 1e6
+        else: s += seconds
+        if milliseconds is float: rest += milliseconds * 1000.0
+        else:
+            s += milliseconds div 1000
+            us += milliseconds % 1000 * 1000
+        if microseconds is float: rest += microseconds
+        else:
+            s += microseconds div 1000000
+            us += microseconds % 1000000
+        if rest != 0.0:
+            us += round(rest)
+        s += us div 1000000
+        self.microseconds = us % 1000000
+        self.days = d + s div 86400
+        self.seconds = s % 86400
+        if self.days > 999999999 or self.days < -999999999:
+            raise OverflowError(f"days={self.days}; must have magnitude <= 999999999")
 
-    def total_seconds(self) -> int: return self.days * 86400 + self.seconds
-    def __add__(self, o: timedelta) -> timedelta: return timedelta(self.days + o.days, self.seconds + o.seconds)
-    def __sub__(self, o: timedelta) -> timedelta: return timedelta(self.days - o.days, self.seconds - o.seconds)
-    def __mul__(self, n: int) -> timedelta: return timedelta(self.days * n, self.seconds * n)
-    def __neg__(self) -> timedelta: return timedelta(-self.days, -self.seconds)
-    def __lt__(self, o: timedelta) -> bool: return self.total_seconds() < o.total_seconds()
+    def total_seconds(self) -> float:
+        whole = self.days * 86400 + self.seconds
+        if self.microseconds == 0:
+            return float(whole)
+        if abs(whole) < 9000000000:
+            return float(whole * 1000000 + self.microseconds) / 1e6
+        return float(whole) + float(self.microseconds) / 1e6
+
+    def __add__(self, o):
+        if o is timedelta: return timedelta(self.days + o.days, self.seconds + o.seconds, self.microseconds + o.microseconds)
+        else: return o + self
+    def __sub__(self, o: timedelta) -> timedelta:
+        return timedelta(self.days - o.days, self.seconds - o.seconds, self.microseconds - o.microseconds)
+    def __neg__(self) -> timedelta: return timedelta(-self.days, -self.seconds, -self.microseconds)
+    def __abs__(self) -> timedelta: return -self if self.days < 0 else self
+    def __mul__(self, n) -> timedelta:
+        if n is float: return timedelta(float(self.days) * n, float(self.seconds) * n, float(self.microseconds) * n)
+        else: return timedelta(self.days * n, self.seconds * n, self.microseconds * n)
+    def __rmul__(self, n) -> timedelta: return self * n
+
+    # By another timedelta: how often it fits.
+    def __truediv__(self, o):
+        if o is timedelta:
+            if not o: raise ZeroDivisionError("division by zero")
+            return self.__count() / o.__count()
+        elif o is float:
+            if o == 0.0: raise ZeroDivisionError("float division by zero")
+            return timedelta(0, 0, self.__count() / o)
+        else:
+            q, r = self.__divided(o)
+            # To the nearest microsecond, and to the even one from the middle.
+            twice = abs(r) * 2
+            up = twice > abs(o) or twice == abs(o) and q.microseconds % 2 == 1
+            return q + timedelta(0, 0, 1) if up else q
+    def __floordiv__(self, o):
+        if o is timedelta:
+            if not o: raise ZeroDivisionError("integer division or modulo by zero")
+            return self.__times(o)
+        else: return self.__divided(o)[0]
+    def __mod__(self, o: timedelta) -> timedelta:
+        if not o: raise ZeroDivisionError("integer modulo by zero")
+        return self - o * self.__times(o)
+    def __divmod__(self, o: timedelta) -> (int, timedelta): return (self // o, self % o)
+
+    # In microseconds.
+    def __count(self) -> float:
+        return float(self.days) * 86400000000.0 + float(self.seconds) * 1000000.0 + float(self.microseconds)
+    def __times(self, o: timedelta) -> int:
+        var n = int(floor(self.__count() / o.__count()))
+        zero = timedelta(0)
+        back = o < zero
+        # The float may be off by a little.
+        while (self - o * n < zero) != back and self != o * n:
+            n -= 1
+        while true:
+            rest = self - o * (n + 1)
+            if (rest < zero) != back and rest != zero:
+                return n
+            n += 1
+    # Rounded down, and the rest in microseconds.
+    def __divided(self, n: int) -> (timedelta, int):
+        if n == 0: raise ZeroDivisionError("integer division or modulo by zero")
+        s = self.days % n * 86400 + self.seconds
+        us = s % n * 1000000 + self.microseconds
+        return (timedelta(self.days div n, s div n, us div n), us % n)
+
+    def __bool__(self) -> bool: return self.days != 0 or self.seconds != 0 or self.microseconds != 0
+    def __lt__(self, o: timedelta) -> bool:
+        return (self.days, self.seconds, self.microseconds) < (o.days, o.seconds, o.microseconds)
     def __str__(self) -> str:
         clock = f"{self.seconds div 3600}:{self.seconds div 60 % 60:02d}:{self.seconds % 60:02d}"
+        text = clock if self.microseconds == 0 else f"{clock}.{self.microseconds:06d}"
         if self.days == 0:
-            return clock
-        return f"{self.days} day{'' if abs(self.days) == 1 else 's'}, {clock}"
+            return text
+        return f"{self.days} day{'' if abs(self.days) == 1 else 's'}, {text}"
+    def __repr__(self) -> str:
+        parts: list[str] = []
+        if self.days != 0: parts.append(f"days={self.days}")
+        if self.seconds != 0: parts.append(f"seconds={self.seconds}")
+        if self.microseconds != 0: parts.append(f"microseconds={self.microseconds}")
+        return "datetime.timedelta(" + (", ".join(parts) if len(parts) > 0 else "0") + ")"
+
+    const min = timedelta(-999999999)
+    const max = timedelta(999999999, 86399, 999999)
+    const resolution = timedelta(0, 0, 1)
+
+# Toward zero, as a float and as an int.
+def _whole(x: float) -> float: return float(int(x))
+def _floor(x: float) -> int: return int(x)
+
+struct timezone:
+    offset: timedelta
+    name: str?
+
+    def __init__(self, offset: timedelta, name: str? = none):
+        if abs(offset) >= timedelta(1):
+            raise ValueError(f"offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not {repr(offset)}.")
+        self.offset = offset
+        self.name = name
+
+    def utcoffset(self, t: datetime? = none) -> timedelta: return self.offset
+    def dst(self, t: datetime? = none) -> timedelta?: return none
+    def tzname(self, t: datetime? = none) -> str:
+        n = self.name
+        if n is not none:
+            return n
+        return "UTC" if not self.offset else "UTC" + _offset_text(self.offset)
+    def __eq__(self, o: timezone) -> bool: return self.offset == o.offset
+    def __hash__(self) -> int: return hash(self.offset)
+    def __str__(self) -> str: return self.tzname()
+    def __repr__(self) -> str:
+        n = self.name
+        if n is not none:
+            return f"datetime.timezone({repr(self.offset)}, {repr(n)})"
+        return f"datetime.timezone({repr(self.offset)})" if self.offset else "datetime.timezone.utc"
+
+    const utc = timezone(timedelta(0))
+
+const UTC = timezone(timedelta(0))
+type tzinfo = timezone
+
+def _offset_text(d: timedelta) -> str:
+    seconds = d.days * 86400 + d.seconds
+    text = clock._offset_text(seconds, ":")
+    return text if d.microseconds == 0 else f"{text}.{d.microseconds:06d}"
+
+struct IsoCalendarDate:
+    year: int
+    week: int
+    # 1 = Monday
+    weekday: int
+    def __tuple__(self) -> (int, int, int): return (self.year, self.week, self.weekday)
+    def __getitem__(self, i: int) -> int: return [self.year, self.week, self.weekday][i]
+    def __iter__(self) -> list[int]: return [self.year, self.week, self.weekday]
+    def __lt__(self, o: IsoCalendarDate) -> bool: return self.__tuple__() < o.__tuple__()
+    def __repr__(self) -> str: return f"datetime.IsoCalendarDate(year={self.year}, week={self.week}, weekday={self.weekday})"
 
 struct date:
     year: int
@@ -35,28 +219,111 @@ struct date:
         self.day = day
 
     @static
-    def today() -> date: return _date_of(time.now())
+    def today() -> date: return datetime.now().date()
     @static
-    def fromisoformat(text: str) -> date: return _date_of(time.parse_iso(text).to_epoch())
+    def fromtimestamp(seconds: float) -> date: return datetime.fromtimestamp(seconds).date()
+    @static
+    def fromordinal(n: int) -> date:
+        if n < 1: raise ValueError("ordinal must be >= 1")
+        if n > 3652059: raise ValueError(f"year is out of range")
+        return _date_at(n)
+    @static
+    def fromisoformat(text: str) -> date:
+        p = _IsoText(text)
+        p.date()
+        if p.at != len(text):
+            raise p.wrong()
+        return date(p.year, p.month, p.day)
+    @static
+    def fromisocalendar(year: int, week: int, day: int) -> date:
+        if year < 1 or year > 9999: raise ValueError(f"Year is out of range: {year}")
+        if week < 1 or week > clock._iso_weeks(year): raise ValueError(f"Invalid week: {week}")
+        if day < 1 or day > 7: raise ValueError(f"Invalid weekday: {day} (range is [1, 7])")
+        jan4 = _ordinal(year, 1, 4)
+        return _date_at(jan4 - (jan4 + 6) % 7 + (week - 1) * 7 + day - 1)
 
-    def toordinal(self) -> int: return time.days_from_civil(self.year, self.month, self.day) + 719163
+    def toordinal(self) -> int: return _ordinal(self.year, self.month, self.day)
     # 0 = Monday
     def weekday(self) -> int: return (self.toordinal() + 6) % 7
     def isoweekday(self) -> int: return self.weekday() + 1
+    def isocalendar(self) -> IsoCalendarDate:
+        year, week = clock._iso_week(self.timetuple())
+        return IsoCalendarDate(year, week, self.isoweekday())
     def isoformat(self) -> str: return f"{self.year:04d}-{self.month:02d}-{self.day:02d}"
-    def strftime(self, pattern: str) -> str: return _format(datetime(self.year, self.month, self.day), pattern)
-    def replace(self, year: int = -1, month: int = -1, day: int = -1) -> date:
-        return date(self.year if year < 0 else year, self.month if month < 0 else month, self.day if day < 0 else day)
+    def timetuple(self) -> clock.struct_time: return _time_tuple(self, 0, 0, 0, -1)
+    def ctime(self) -> str: return self.strftime("%a %b %e 00:00:00 ") + f"{self.year:04d}"
+    def strftime(self, format: str) -> str: return clock._format(format, self.timetuple(), 0, none)
+    def replace(self, year: int? = none, month: int? = none, day: int? = none) -> date:
+        return date(year ?? self.year, month ?? self.month, day ?? self.day)
 
-    def __add__(self, d: timedelta) -> date: return _date_of((self.toordinal() - 719163 + d.days) * 86400)
+    def __add__(self, d: timedelta) -> date: return _date_checked(self.toordinal() + d.days)
+    def __radd__(self, d: timedelta) -> date: return self + d
     # Another date gives the time between them.
     def __sub__(self, o):
-        if o is date:
-            return timedelta(self.toordinal() - o.toordinal())
-        else:
-            return _date_of((self.toordinal() - 719163 - o.days) * 86400)
-    def __lt__(self, o: date) -> bool: return self.toordinal() < o.toordinal()
+        if o is date: return timedelta(self.toordinal() - o.toordinal())
+        else: return _date_checked(self.toordinal() - o.days)
+    def __lt__(self, o: date) -> bool: return (self.year, self.month, self.day) < (o.year, o.month, o.day)
+    def __format__(self, spec: str) -> str: return str(self) if spec == "" else self.strftime(spec)
     def __str__(self) -> str: return self.isoformat()
+    def __repr__(self) -> str: return f"datetime.date({self.year}, {self.month}, {self.day})"
+
+    const min = date(1, 1, 1)
+    const max = date(9999, 12, 31)
+    const resolution = timedelta(1)
+
+struct time:
+    hour: int
+    minute: int
+    second: int
+    microsecond: int
+    tzinfo: timezone?
+
+    def __init__(self, hour: int = 0, minute: int = 0, second: int = 0, microsecond: int = 0, tzinfo: timezone? = none):
+        _check_time(hour, minute, second, microsecond)
+        self.hour = hour
+        self.minute = minute
+        self.second = second
+        self.microsecond = microsecond
+        self.tzinfo = tzinfo
+
+    @static
+    def fromisoformat(text: str) -> time:
+        p = _IsoText(text)
+        if text[:1] == "T": p.at = 1
+        p.time()
+        return time(p.hour, p.minute, p.second, p.micro, p.zone)
+
+    def isoformat(self, timespec: str = "auto") -> str:
+        z = self.tzinfo
+        return _clock_text(self.hour, self.minute, self.second, self.microsecond, timespec) + ("" if z is none else _offset_text(z.offset))
+    def utcoffset(self) -> timedelta?:
+        z = self.tzinfo
+        return none if z is none else z.offset
+    def dst(self) -> timedelta?: return none
+    def tzname(self) -> str?:
+        z = self.tzinfo
+        return none if z is none else z.tzname()
+    def strftime(self, format: str) -> str: return datetime.combine(date(1900, 1, 1), self).strftime(format)
+    # A zone stays; `replace(tzinfo=none)` of Python has no equal here.
+    def replace(self, hour: int? = none, minute: int? = none, second: int? = none, microsecond: int? = none, tzinfo: timezone? = none) -> time:
+        return time(hour ?? self.hour, minute ?? self.minute, second ?? self.second, microsecond ?? self.microsecond, tzinfo if tzinfo is not none else self.tzinfo)
+    def __place(self) -> (int, int):
+        z = self.tzinfo
+        seconds = self.hour * 3600 + self.minute * 60 + self.second
+        return (seconds if z is none else seconds - z.offset.days * 86400 - z.offset.seconds, self.microsecond)
+    def __eq__(self, o: time) -> bool: return (self.tzinfo is none) == (o.tzinfo is none) and self.__place() == o.__place()
+    def __lt__(self, o: time) -> bool:
+        if (self.tzinfo is none) != (o.tzinfo is none): raise TypeError("can't compare offset-naive and offset-aware times")
+        return self.__place() < o.__place()
+    def __hash__(self) -> int: return hash(self.__place())
+    def __format__(self, spec: str) -> str: return str(self) if spec == "" else self.strftime(spec)
+    def __str__(self) -> str: return self.isoformat()
+    def __repr__(self) -> str:
+        return f"datetime.time({self.hour}, {self.minute}{_repr_rest(self.second, self.microsecond, self.tzinfo)})"
+
+    const min = time(0, 0)
+    const max = time(23, 59, 59, 999999)
+    const resolution = timedelta(0, 0, 1)
 
 struct datetime:
     year: int
@@ -65,129 +332,267 @@ struct datetime:
     hour: int
     minute: int
     second: int
+    microsecond: int
+    # none: the time of a clock on the wall, whose zone is not known.
+    tzinfo: timezone?
 
-    def __init__(self, year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0):
+    def __init__(self, year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0, microsecond: int = 0, tzinfo: timezone? = none):
         _check_date(year, month, day)
-        if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
-            raise ValueError(f"no such time of day: {hour}:{minute}:{second}")
+        _check_time(hour, minute, second, microsecond)
         self.year = year
         self.month = month
         self.day = day
         self.hour = hour
         self.minute = minute
         self.second = second
+        self.microsecond = microsecond
+        self.tzinfo = tzinfo
 
     @static
-    def now() -> datetime: return _datetime_of(time.now())
+    def now(tz: timezone? = none) -> datetime: return datetime.fromtimestamp(clock.now(), tz)
     @static
-    def fromtimestamp(seconds: float) -> datetime: return _datetime_of(seconds)
+    def today() -> datetime: return datetime.now()
     @static
-    def fromisoformat(text: str) -> datetime: return _datetime_of(time.parse_iso(text).to_epoch())
+    def utcnow() -> datetime: return datetime.utcfromtimestamp(clock.now())
+    # The local time, or the one of `tz`.
     @static
-    def strptime(text: str, pattern: str) -> datetime: return _parse(text, pattern)
+    def fromtimestamp(seconds: float, tz: timezone? = none) -> datetime:
+        var whole = floor(seconds)
+        var micro = round((seconds - float(whole)) * 1e6)
+        if micro == 1000000:
+            whole += 1
+            micro = 0
+        offset = clock._zone_offset(seconds) if tz is none else tz.offset.days * 86400 + tz.offset.seconds
+        return _datetime_at(whole + offset, micro, tz)
+    @static
+    def utcfromtimestamp(seconds: float) -> datetime:
+        t = datetime.fromtimestamp(seconds, UTC)
+        t.tzinfo = none
+        return t
+    @static
+    def fromordinal(n: int) -> datetime: return datetime.combine(date.fromordinal(n), time())
+    @static
+    def fromisocalendar(year: int, week: int, day: int) -> datetime: return datetime.combine(date.fromisocalendar(year, week, day), time())
+    @static
+    def fromisoformat(text: str) -> datetime:
+        p = _IsoText(text)
+        p.date()
+        if p.at < len(text):
+            p.at += 1
+            p.time()
+        d = datetime(p.year, p.month, p.day, p.hour, p.minute, p.second, p.micro, p.zone)
+        return d
+    @static
+    def strptime(text: str, format: str) -> datetime:
+        p = clock._parse(text, format)
+        t = p.time
+        offset = p.offset
+        var zone: timezone? = none
+        if offset is not none:
+            zone = timezone(timedelta(0, offset), p.zone) if p.zone != "" else timezone(timedelta(0, offset))
+        if t.tm_sec > 59: raise ValueError("second must be in 0..59")
+        return datetime(t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, p.micro, zone)
+    @static
+    def combine(date: date, time: time, tzinfo: timezone? = none) -> datetime:
+        return datetime(date.year, date.month, date.day, time.hour, time.minute, time.second, time.microsecond, tzinfo if tzinfo is not none else time.tzinfo)
 
-    def timestamp(self) -> int:
-        return time.days_from_civil(self.year, self.month, self.day) * 86400 + self.hour * 3600 + self.minute * 60 + self.second
-    def date(self) -> date: return _date_of(self.timestamp())
-    def weekday(self) -> int: return (time.days_from_civil(self.year, self.month, self.day) + 3) % 7
-    def isoformat(self, sep: str = "T") -> str:
-        return f"{self.year:04d}-{self.month:02d}-{self.day:02d}{sep}{self.hour:02d}:{self.minute:02d}:{self.second:02d}"
-    def strftime(self, pattern: str) -> str: return _format(self, pattern)
+    def date(self) -> date: return date(self.year, self.month, self.day)
+    def time(self) -> time: return time(self.hour, self.minute, self.second, self.microsecond)
+    def timetz(self) -> time: return time(self.hour, self.minute, self.second, self.microsecond, self.tzinfo)
+    def toordinal(self) -> int: return _ordinal(self.year, self.month, self.day)
+    def weekday(self) -> int: return (self.toordinal() + 6) % 7
+    def isoweekday(self) -> int: return self.weekday() + 1
+    def isocalendar(self) -> IsoCalendarDate: return self.date().isocalendar()
 
-    def __add__(self, d: timedelta) -> datetime: return _datetime_of(self.timestamp() + d.total_seconds())
+    # Seconds since 1970 on this clock, whatever its zone.
+    def __seconds(self) -> int: return (self.toordinal() - _epoch) * 86400 + self.hour * 3600 + self.minute * 60 + self.second
+    # The same in UTC if there is a zone.
+    def __utc(self) -> int:
+        z = self.tzinfo
+        return self.__seconds() if z is none else self.__seconds() - z.offset.days * 86400 - z.offset.seconds
+
+    # Without a zone it is a local time.
+    def timestamp(self) -> float:
+        whole = clock._from_local(self.__seconds()) if self.tzinfo is none else self.__utc()
+        return timedelta(0, whole, self.microsecond).total_seconds()
+    def utcoffset(self) -> timedelta?:
+        z = self.tzinfo
+        return none if z is none else z.offset
+    def dst(self) -> timedelta?: return none
+    def tzname(self) -> str?:
+        z = self.tzinfo
+        return none if z is none else z.tzname()
+    def astimezone(self, tz: timezone? = none) -> datetime:
+        at = clock._from_local(self.__seconds()) if self.tzinfo is none else self.__utc()
+        zone = tz ?? timezone(timedelta(0, clock._zone_offset(float(at))), clock._zone_name(float(at)))
+        return _datetime_at(at + zone.offset.days * 86400 + zone.offset.seconds, self.microsecond, zone)
+    def timetuple(self) -> clock.struct_time:
+        return _time_tuple(self.date(), self.hour, self.minute, self.second, -1)
+    def utctimetuple(self) -> clock.struct_time:
+        t = _datetime_at(self.__utc(), 0, none)
+        return _time_tuple(t.date(), t.hour, t.minute, t.second, 0)
+    def replace(self, year: int? = none, month: int? = none, day: int? = none, hour: int? = none, minute: int? = none, second: int? = none,
+            microsecond: int? = none, tzinfo = 0) -> datetime:
+        d = datetime(year ?? self.year, month ?? self.month, day ?? self.day, hour ?? self.hour, minute ?? self.minute, second ?? self.second, microsecond ?? self.microsecond)
+        # `tzinfo=none` takes the zone away.
+        if tzinfo is int: d.tzinfo = self.tzinfo
+        else: d.tzinfo = tzinfo
+        return d
+
+    def isoformat(self, sep: str = "T", timespec: str = "auto") -> str:
+        z = self.tzinfo
+        return self.date().isoformat() + sep + _clock_text(self.hour, self.minute, self.second, self.microsecond, timespec) + ("" if z is none else _offset_text(z.offset))
+    def ctime(self) -> str: return self.strftime("%a %b %e %H:%M:%S ") + f"{self.year:04d}"
+    def strftime(self, format: str) -> str:
+        z = self.tzinfo
+        offset = 0 if z is none else z.offset.days * 86400 + z.offset.seconds
+        return clock._format(format, self.timetuple(), self.microsecond, self.tzname(), offset)
+
+    def __add__(self, d: timedelta) -> datetime:
+        us = self.microsecond + d.microseconds
+        return _datetime_at(self.__seconds() + d.days * 86400 + d.seconds + us div 1000000, us % 1000000, self.tzinfo)
+    def __radd__(self, d: timedelta) -> datetime: return self + d
     def __sub__(self, o):
         if o is datetime:
-            return timedelta(0, self.timestamp() - o.timestamp())
-        else:
-            return _datetime_of(self.timestamp() - o.total_seconds())
-    def __lt__(self, o: datetime) -> bool: return self.timestamp() < o.timestamp()
+            if (self.tzinfo is none) != (o.tzinfo is none): raise TypeError("can't subtract offset-naive and offset-aware datetimes")
+            return timedelta(0, self.__utc() - o.__utc(), self.microsecond - o.microsecond)
+        else: return self + -o
+    def __eq__(self, o: datetime) -> bool:
+        return (self.tzinfo is none) == (o.tzinfo is none) and self.__utc() == o.__utc() and self.microsecond == o.microsecond
+    def __lt__(self, o: datetime) -> bool:
+        if (self.tzinfo is none) != (o.tzinfo is none): raise TypeError("can't compare offset-naive and offset-aware datetimes")
+        return (self.__utc(), self.microsecond) < (o.__utc(), o.microsecond)
+    def __hash__(self) -> int: return hash((self.__utc(), self.microsecond))
+    def __format__(self, spec: str) -> str: return str(self) if spec == "" else self.strftime(spec)
     def __str__(self) -> str: return self.isoformat(" ")
+    def __repr__(self) -> str:
+        return f"datetime.datetime({self.year}, {self.month}, {self.day}, {self.hour}, {self.minute}{_repr_rest(self.second, self.microsecond, self.tzinfo)})"
 
-def _check_date(year: int, month: int, day: int):
-    if day < 1 or day > time.days_in_month(year, month):
-        raise ValueError(f"day {day} is not in month {year:04d}-{month:02d}")
+    const min = datetime(1, 1, 1)
+    const max = datetime(9999, 12, 31, 23, 59, 59, 999999)
+    const resolution = timedelta(0, 0, 1)
 
-def _datetime_of(seconds: float) -> datetime:
-    t = time.from_epoch(seconds)
-    return datetime(t.year, t.month, t.day, t.hour, t.minute, t.second)
-
-def _date_of(seconds: float) -> date:
-    t = time.from_epoch(seconds)
-    return date(t.year, t.month, t.day)
-
-const _days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-const _months = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
-    "October", "November", "December"]
-
-def _format(t: datetime, pattern: str) -> str:
+def _repr_rest(second: int, micro: int, zone: timezone?) -> str:
     var out = ""
-    var i = 0
-    while i < len(pattern):
-        c = pattern[i]
-        i += 1
-        if c != "%" or i == len(pattern):
-            out += c
-            continue
-        code = pattern[i]
-        i += 1
-        match code:
-            case "Y": out += f"{t.year:04d}"
-            case "y": out += f"{t.year % 100:02d}"
-            case "m": out += f"{t.month:02d}"
-            case "d": out += f"{t.day:02d}"
-            case "H": out += f"{t.hour:02d}"
-            case "I": out += f"{(t.hour + 11) % 12 + 1:02d}"
-            case "M": out += f"{t.minute:02d}"
-            case "S": out += f"{t.second:02d}"
-            case "p": out += "AM" if t.hour < 12 else "PM"
-            case "A": out += _days[t.weekday()]
-            case "a": out += _days[t.weekday()][:3]
-            case "B": out += _months[t.month - 1]
-            case "b": out += _months[t.month - 1][:3]
-            case "j": out += f"{time.days_from_civil(t.year, t.month, t.day) - time.days_from_civil(t.year, 1, 1) + 1:03d}"
-            case "F": out += _format(t, "%Y-%m-%d")
-            case "T": out += _format(t, "%H:%M:%S")
-            case "%": out += "%"
-            case _: raise ValueError(f"unknown code %{code} in the date format '{pattern}'")
+    if second != 0 or micro != 0: out += f", {second}"
+    if micro != 0: out += f", {micro}"
+    if zone is not none: out += f", tzinfo={repr(zone)}"
     return out
 
-def _parse(text: str, pattern: str) -> datetime:
-    wrong = f"'{text}' does not fit the date format '{pattern}'"
-    parts = {"Y": 1900, "m": 1, "d": 1, "H": 0, "M": 0, "S": 0}
-    var at = 0
-    var i = 0
-    while i < len(pattern):
-        c = pattern[i]
-        i += 1
-        if c != "%" or i == len(pattern):
-            if at >= len(text) or text[at] != c:
-                raise ValueError(wrong)
-            at += 1
-            continue
-        code = pattern[i]
-        i += 1
-        if code == "B" or code == "b":
-            n = _month_at(text, at, code == "B")
-            if n < 0:
-                raise ValueError(wrong)
-            parts["m"] = n + 1
-            at += len(_months[n]) if code == "B" else 3
-            continue
-        if code not in parts:
-            raise ValueError(f"unknown code %{code} in the date format '{pattern}'")
-        start = at
-        while at < len(text) and at - start < (4 if code == "Y" else 2) and text[at].isdigit():
-            at += 1
-        if at == start:
-            raise ValueError(wrong)
-        parts[code] = int(text[start:at])
-    if at != len(text):
-        raise ValueError(wrong)
-    return datetime(parts["Y"], parts["m"], parts["d"], parts["H"], parts["M"], parts["S"])
+def _check_date(year: int, month: int, day: int):
+    if year < 1 or year > 9999: raise ValueError(f"year {year} is out of range")
+    if month < 1 or month > 12: raise ValueError("month must be in 1..12")
+    if day < 1 or day > clock.days_in_month(year, month): raise ValueError("day is out of range for month")
 
-def _month_at(text: str, at: int, whole: bool) -> int:
-    for i, name in enumerate(_months):
-        word = name if whole else name[:3]
-        if text[at:at + len(word)].lower() == word.lower():
-            return i
-    return -1
+def _check_time(hour: int, minute: int, second: int, micro: int):
+    if hour < 0 or hour > 23: raise ValueError("hour must be in 0..23")
+    if minute < 0 or minute > 59: raise ValueError("minute must be in 0..59")
+    if second < 0 or second > 59: raise ValueError("second must be in 0..59")
+    if micro < 0 or micro > 999999: raise ValueError("microsecond must be in 0..999999")
+
+def _ordinal(year: int, month: int, day: int) -> int: return clock.days_from_civil(year, month, day) + _epoch
+
+def _date_at(ordinal: int) -> date:
+    y, m, d = clock.civil_from_days(ordinal - _epoch)
+    return date(y, m, d)
+
+def _date_checked(ordinal: int) -> date:
+    if ordinal < 1 or ordinal > 3652059: raise OverflowError("date value out of range")
+    return _date_at(ordinal)
+
+def _datetime_at(seconds: int, micro: int, zone: timezone?) -> datetime:
+    d = _date_checked(seconds div 86400 + _epoch)
+    s = seconds % 86400
+    return datetime(d.year, d.month, d.day, s div 3600, s div 60 % 60, s % 60, micro, zone)
+
+def _time_tuple(d: date, hour: int, minute: int, second: int, summer: int) -> clock.struct_time:
+    return clock.struct_time((d.year, d.month, d.day, hour, minute, second, d.weekday(), d.toordinal() - _ordinal(d.year, 1, 1) + 1, summer))
+
+def _clock_text(hour: int, minute: int, second: int, micro: int, timespec: str) -> str:
+    kind = ("seconds" if micro == 0 else "microseconds") if timespec == "auto" else timespec
+    if kind == "hours": return f"{hour:02d}"
+    if kind == "minutes": return f"{hour:02d}:{minute:02d}"
+    text = f"{hour:02d}:{minute:02d}:{second:02d}"
+    if kind == "seconds": return text
+    if kind == "milliseconds": return f"{text}.{micro div 1000:03d}"
+    if kind == "microseconds": return f"{text}.{micro:06d}"
+    raise ValueError("Unknown timespec value")
+
+# Reads the forms of ISO 8601 that `fromisoformat` accepts.
+class _IsoText:
+    text: str
+    at: int = 0
+    year: int = 0
+    month: int = 1
+    day: int = 1
+    hour: int = 0
+    minute: int = 0
+    second: int = 0
+    micro: int = 0
+    zone: timezone? = none
+
+    def wrong(self) -> ValueError: return ValueError(f"Invalid isoformat string: {repr(self.text)}")
+
+    def digits(self, n: int) -> int:
+        part = self.text[self.at:self.at + n]
+        if len(part) != n or not all([c >= "0" and c <= "9" for c in part]):
+            raise self.wrong()
+        self.at += n
+        return int(part)
+
+    def skip(self, c: str) -> bool:
+        if self.text[self.at:self.at + 1] != c:
+            return false
+        self.at += 1
+        return true
+
+    def date(self):
+        self.year = self.digits(4)
+        dash = self.skip("-")
+        if self.skip("W"):
+            week = self.digits(2)
+            var day = 1
+            if self.at < len(self.text) and (self.skip("-") if dash else self.text[self.at].isdigit()):
+                day = self.digits(1)
+            d = date.fromisocalendar(self.year, week, day)
+            self.year = d.year
+            self.month = d.month
+            self.day = d.day
+            return
+        self.month = self.digits(2)
+        if dash and not self.skip("-"):
+            raise self.wrong()
+        self.day = self.digits(2)
+
+    # hh[:mm[:ss[.ffffff]]] of a time or of an offset; gives the microseconds too.
+    def clock(self) -> (int, int, int, int):
+        hour = self.digits(2)
+        var minute = 0
+        var second = 0
+        var micro = 0
+        colon = self.skip(":")
+        if colon or self.at < len(self.text) and self.text[self.at].isdigit():
+            minute = self.digits(2)
+            if self.skip(":") if colon else self.at < len(self.text) and self.text[self.at].isdigit():
+                second = self.digits(2)
+                if self.skip(".") or self.skip(","):
+                    start = self.at
+                    while self.at < len(self.text) and self.text[self.at].isdigit():
+                        self.at += 1
+                    if self.at == start:
+                        raise self.wrong()
+                    micro = int(self.text[start:self.at][:6].ljust(6, "0"))
+        return (hour, minute, second, micro)
+
+    def time(self):
+        self.hour, self.minute, self.second, self.micro = self.clock()
+        if self.skip("Z"):
+            self.zone = UTC
+        elif self.at < len(self.text) and self.text[self.at] in "+-":
+            back = self.text[self.at] == "-"
+            self.at += 1
+            h, m, s, us = self.clock()
+            offset = timedelta(0, h * 3600 + m * 60 + s, us)
+            self.zone = timezone(-offset if back else offset)
+        if self.at != len(self.text):
+            raise self.wrong()

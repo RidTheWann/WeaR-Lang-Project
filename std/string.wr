@@ -10,9 +10,10 @@ const punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 const whitespace = " \t\n\r\x0b\x0c"
 const printable = digits + ascii_letters + punctuation + whitespace
 
-# Every word with a capital first letter.
-def capwords(text: str) -> str:
-    return " ".join([w.capitalize() for w in text.split()])
+# Every word with a capital first letter. Without `sep` also the blanks between the words become one.
+def capwords(s: str, sep: str? = none) -> str:
+    words = s.split() if sep is none else s.split(sep)
+    return (sep ?? " ").join([w.capitalize() for w in words])
 
 # A value of any type for `Template` and `urllib.parse.urlencode`, whose dicts may mix types.
 enum _Value:
@@ -71,11 +72,11 @@ class Template:
         self.template = template
 
     # The values come from a dict or as `name=value`.
-    def substitute(self, mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
-        return self._fill(mapping, __named, false)
+    def substitute(self, __mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
+        return self._fill(__mapping, __named, false)
     # Placeholders without a value stay as they are.
-    def safe_substitute(self, mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
-        return self._fill(mapping, __named, true)
+    def safe_substitute(self, __mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
+        return self._fill(__mapping, __named, true)
 
     def _fill(self, mapping: _Value, named: dict[str, _Value], safe: bool) -> str:
         values: dict[str, str] = {}

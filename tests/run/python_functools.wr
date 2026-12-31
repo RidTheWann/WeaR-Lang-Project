@@ -1,0 +1,96 @@
+# functools: partial, cached_property, cmp_to_key, reduce
+import functools
+import operator
+from functools import cached_property, cmp_to_key, partial, reduce
+
+def greet(greeting, name, end="!"):
+    return greeting + " " + name + end
+
+def add(a: int, b: int, c: int = 0) -> int:
+    return a * 100 + b * 10 + c
+
+def show(first, *rest):
+    print(first, *rest)
+
+class Point:
+    def __init__(self, x: int, y: int = 7):
+        self.x = x
+        self.y = y
+
+    def moved(self, dx: int, dy: int) -> int:
+        return (self.x + dx) * 100 + self.y + dy
+
+    def right(self):
+        step = partial(self.moved, 1)
+        return step(0)
+
+# A name that is only called: the parameters that are left keep their names and defaults.
+hi = partial(greet, "Hi")
+print(hi("Ana"), hi("Ana", "?"), hi("Ana", end="."), hi(name="Budi"))
+print(partial(greet, "Yo", end="?")("Budi"), partial(greet, end="?")("Yo", "Ana"))
+power = partial(pow, 2)
+print(power(5), power(exp=3))
+binary = functools.partial(int, base=2)
+print(binary("1010"), [binary(s) for s in ["1", "11"]])
+at_y = partial(Point, y=3)
+print(at_y(1).y, partial(Point, 4)().x, Point(1).right())
+tell = partial(print, "note:", end=".\n")
+tell("a", "b")
+show_one = partial(show, 1)
+show_one(2, 3)
+log = partial(show, "log:")
+log("x")
+
+# The function that is passed on gets what it still needs.
+print(partial(add, 1)(2), partial(add, 1, 2)(3), partial(add, b=5)(1), partial(add, 1, 2)(c=9), partial(add, 1, b=2)(b=4))
+print(list(map(partial(add, 1), [2, 3])), sorted([3, -4, 1], key=partial(operator.mul, -1)))
+
+# Arguments are evaluated once, where partial stands.
+def calls():
+    base = 5
+    plus = partial(add, base)
+    base = 6
+    made = [partial(add, base + i) for i in range(2)]
+    print(plus(1), base, [f(0) for f in made])
+calls()
+
+def apply(f, x: int) -> int:
+    return f(x)
+twice = partial(operator.mul, 2)
+print(apply(twice, 21), apply(partial(add, 0), 3))
+
+class Circle:
+    def __init__(self, r: float):
+        self.r = r
+        self.count = 0
+
+    @cached_property
+    def area(self):
+        self.count += 1
+        return self.r * self.r * 3
+
+    @functools.cached_property
+    def names(self) -> list[str]:
+        return ["circle", str(self.r)]
+
+class Ring(Circle):
+    @cached_property
+    def area(self):
+        return self.r * 2
+
+c = Circle(2.0)
+print(c.area, c.area, c.count, c.names, Ring(1.5).area)
+c.r = 9.0
+print(c.area, c.names is c.names)
+
+print(sorted([3, 1, 2], key=cmp_to_key(lambda a, b: b - a)))
+def longest_number(a: str, b: str) -> int:
+    return (a + b < b + a) - (a + b > b + a)
+print("".join(sorted(["3", "30", "34", "5", "9"], key=cmp_to_key(longest_number))))
+print(max(["bb", "a", "ccc"], key=cmp_to_key(lambda a, b: len(a) - len(b))))
+
+print(reduce(operator.mul, range(1, 6)), reduce(operator.add, [[1], [2]], []), reduce(lambda a, b: a + b, [0.5, 1], 0), reduce(max, [3, 9, 2]))
+try:
+    reduce(lambda a, b: a + b, [1][:0])
+except TypeError as e:
+    print(e)

@@ -42,6 +42,8 @@ impl<'a> Checker<'a> {
                 | Builtin::ReadLine
                 | Builtin::ReadFile
                 | Builtin::WriteFile
+                | Builtin::ReadBytes
+                | Builtin::WriteBytes
                 | Builtin::FileExists
                 | Builtin::RemoveFile
                 | Builtin::MakeDir

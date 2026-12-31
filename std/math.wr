@@ -22,6 +22,21 @@ def log(x: float, base: float) -> float:
     if base == 10.0:
         return __log10(x)
     return __log(x) / __log(base)
+# log(1 + x), exact for small x too
+def log1p(x: float) -> float:
+    u = 1.0 + x
+    if u == 1.0 or u == inf:
+        return x
+    return __log(u) if u <= 0.0 else __log(u) * (x / (u - 1.0))
+# exp(x) - 1, exact for small x too
+def expm1(x: float) -> float:
+    u = __exp(x)
+    if u == 1.0:
+        return x
+    if u == inf or u < 1e-17 or __abs(x) > 1.0:
+        return u - 1.0
+    return (u - 1.0) * (x / __log(u))
+def exp2(x: float) -> float: return __pow(2.0, x)
 def log2(x: float) -> float: return __log2(x)
 def log10(x: float) -> float: return __log10(x)
 def pow(x: float, y: float) -> float: return __pow(x, y)
@@ -33,6 +48,23 @@ def asin(x: float) -> float: return __asin(x)
 def acos(x: float) -> float: return __acos(x)
 def atan(x: float) -> float: return __atan(x)
 def atan2(y: float, x: float) -> float: return __atan2(y, x)
+def asinh(x: float) -> float:
+    a = __abs(x)
+    if a < 1e-9 or x - x != 0.0:
+        return x
+    r = __log(a) + 0.6931471805599453 if a > 1e9 else log1p(a + a * a / (1.0 + __sqrt(a * a + 1.0)))
+    return -r if x < 0.0 else r
+def acosh(x: float) -> float:
+    if x > 1e9:
+        return __log(x) + 0.6931471805599453
+    t = x - 1.0
+    return log1p(t + __sqrt(2.0 * t + t * t))
+def atanh(x: float) -> float:
+    a = __abs(x)
+    if a < 1e-9:
+        return x
+    r = 0.5 * log1p(2.0 * a / (1.0 - a))
+    return -r if x < 0.0 else r
 def sinh(x: float) -> float: return __sinh(x)
 def cosh(x: float) -> float: return __cosh(x)
 def tanh(x: float) -> float: return __tanh(x)
@@ -40,10 +72,34 @@ def tanh(x: float) -> float: return __tanh(x)
 def degrees(x: float) -> float: return x * (180.0 / pi)
 def radians(x: float) -> float: return x * (pi / 180.0)
 
-def floor(x: float) -> int: return int(__floor(x))
-def ceil(x: float) -> int: return int(__ceil(x))
-def trunc(x: float) -> int: return int(x)
+def floor(x) -> int:
+    if x is int:
+        return x
+    elif __has_method(x, "__floor__"):
+        return x.__floor__()
+    else:
+        return int(__floor(float(x)))
+def ceil(x) -> int:
+    if x is int:
+        return x
+    elif __has_method(x, "__ceil__"):
+        return x.__ceil__()
+    else:
+        return int(__ceil(float(x)))
+def trunc(x) -> int:
+    if x is int:
+        return x
+    elif __has_method(x, "__trunc__"):
+        return x.__trunc__()
+    else:
+        return int(float(x))
 def fabs(x: float) -> float: return __abs(x)
+# The part after the point and the part before it, both with the sign of x.
+def modf(x: float) -> (float, float):
+    if isinf(x):
+        return (copysign(0.0, x), x)
+    whole = __trunc(x)
+    return (copysign(x - whole, x), whole)
 # Remainder with the sign of x, like C.
 def fmod(x: float, y: float) -> float:
     if y - y != 0.0 and y == y and x - x == 0.0:
@@ -64,11 +120,37 @@ def hypot(x: float, y: float) -> float:
     r = small / big
     return big * __sqrt(1.0 + r * r)
 
-def hypot(*xs: float) -> float:
-    var r = 0.0
+def hypot(*xs: float) -> float: return _norm(xs)
+
+# The distance of two points.
+def dist(p, q) -> float:
+    a = [float(x) for x in p]
+    b = [float(x) for x in q]
+    if len(a) != len(b):
+        raise ValueError("both points must have the same number of dimensions")
+    return _norm([a[i] - b[i] for i in range(len(a))])
+
+def _norm(xs: list[float]) -> float:
+    var top = 0.0
     for x in xs:
-        r = hypot(r, x)
-    return r
+        if isinf(x):
+            return inf
+        if not __abs(x) <= top:
+            top = __abs(x)
+    if top == 0.0 or top != top:
+        return top
+    scale = frexp(top)[1]
+    squares = []
+    for x in xs:
+        a, b = _exact_product(ldexp(x, -scale), ldexp(x, -scale))
+        squares.append(a)
+        squares.append(b)
+    r = __sqrt(fsum(squares))
+    # One step of Newton with the exact square.
+    a, b = _exact_product(r, r)
+    squares.append(-a)
+    squares.append(-b)
+    return ldexp(r + fsum(squares) / (2.0 * r), scale)
 
 def distance(x1: float, y1: float, x2: float, y2: float) -> float: return hypot(x2 - x1, y2 - y1)
 
@@ -87,6 +169,230 @@ def isclose(a: float, b: float, rel_tol: float = 1e-9, abs_tol: float = 0.0) -> 
 def copysign(x: float, y: float) -> float:
     negative = y < 0.0 or y == 0.0 and __atan2(y, -1.0) < 0.0
     return -__abs(x) if negative else __abs(x)
+
+# x - n * y for the nearest integer n, of two the even one
+def remainder(x: float, y: float) -> float:
+    if x != x or y != y or isinf(x) or y == 0.0:
+        return nan
+    if isinf(y):
+        return x
+    a = __abs(x)
+    b = __abs(y)
+    m = a % b
+    c = b - m
+    r = m if m < c else (-c if m > c else m - 2.0 * (0.5 * (a - m) % b))
+    return -r if x < 0.0 or x == 0.0 and copysign(1.0, x) < 0.0 else r
+
+# x * y + z, rounded once
+def fma(x: float, y: float, z: float) -> float:
+    if isinf(z) and isfinite(x) and isfinite(y):
+        return z
+    if x == 0.0 or y == 0.0 or z == 0.0 or not isfinite(x) or not isfinite(y) or z != z:
+        return x * y + z
+    a, i = frexp(x)
+    b, j = frexp(y)
+    c, k = frexp(z)
+    # Far apart, only the sign of the smaller one counts.
+    shift = clamp(k - i - j, -120, 120)
+    p, q = _exact_product(a, b)
+    s, t = _exact_sum(ldexp(c, shift), q)
+    u, v = _exact_sum(p, s)
+    w, rest = _exact_sum(t, v)
+    var low = w
+    if rest != 0.0 and (__abs(w) / ulp(w)) % 2.0 == 0.0:
+        low = nextafter(w, inf if rest > 0.0 else -inf)
+    return ldexp(u + low, max(i + j, k - 120))
+
+# a + b == sum + error
+def _exact_sum(a: float, b: float) -> (float, float):
+    s = a + b
+    t = s - a
+    return (s, (a - (s - t)) + (b - t))
+
+def _exact_product(a: float, b: float) -> (float, float):
+    p = a * b
+    x = 134217729.0 * a
+    y = 134217729.0 * b
+    a1 = x - (x - a)
+    b1 = y - (y - b)
+    a2 = a - a1
+    b2 = b - b1
+    return (p, ((a1 * b1 - p) + a1 * b2 + a2 * b1) + a2 * b2)
+
+# ---------------------------------------------------------- parts of a float
+
+# (m, e) with x == m * 2**e and 0.5 <= abs(m) < 1
+def frexp(x: float) -> (float, int):
+    if x == 0.0 or x - x != 0.0:
+        return (x, 0)
+    if __abs(x) < 1e-290:
+        m, e = frexp(x * _power_of_2(100))
+        return (m, e - 100)
+    var e = int(__floor(__log2(__abs(x)))) + 1
+    var m = x * _power_of_2(-e)
+    while __abs(m) >= 1.0:
+        m *= 0.5
+        e += 1
+    while __abs(m) < 0.5:
+        m *= 2.0
+        e -= 1
+    return (m, e)
+
+# x * 2**i
+def ldexp(x: float, i: int) -> float:
+    var r = x
+    var e = i
+    while e > 1000 and r - r == 0.0 and r != 0.0:
+        r *= _power_of_2(1000)
+        e -= 1000
+    # Steps that leave a normal number, so that only the last one rounds.
+    while e < -1022 and r != 0.0:
+        r *= _power_of_2(-960)
+        e += 960
+    return r * _power_of_2(e) if r != 0.0 and r - r == 0.0 else r
+
+def _power_of_2(e: int) -> float:
+    var r = 1.0
+    var b = 2.0 if e > 0 else 0.5
+    var n = e.abs()
+    while n > 0:
+        if n % 2 == 1:
+            r *= b
+        n = n div 2
+        if n > 0:
+            b *= b
+    return r
+
+# The distance from x to the next larger float.
+def ulp(x: float) -> float:
+    if x - x != 0.0:
+        return __abs(x)
+    e = frexp(x)[1] - 53
+    return _power_of_2(e) if x != 0.0 and e > -1074 else 5e-324
+
+# The next float after x in the direction of y.
+def nextafter(x: float, y: float) -> float:
+    if x != x or y != y:
+        return nan
+    if x == y:
+        return y
+    if x == 0.0:
+        return 5e-324 if y > 0.0 else -5e-324
+    if isinf(x):
+        return 1.7976931348623157e+308 if x > 0.0 else -1.7976931348623157e+308
+    up = y > x
+    if up == (x > 0.0):
+        return x + ulp(x) if up else x - ulp(x)
+    # Toward zero the distance is half as large below a power of 2.
+    step = ulp(x) * 0.5 if __abs(frexp(x)[0]) == 0.5 and __abs(x) > 3e-308 else ulp(x)
+    r = x + step if up else x - step
+    return copysign(r, x)
+def nextafter(x: float, y: float, *, steps: int?) -> float:
+    n = steps ?? 1
+    if n < 0:
+        raise ValueError("steps must be a non-negative integer")
+    var r = x
+    for i in range(n):
+        if r == y or r != r:
+            break
+        r = nextafter(r, y)
+    return r
+
+# -------------------------------------------------------- special functions
+
+# The series and the continued fraction converge fast below and above 2.
+def erf(x: float) -> float:
+    a = __abs(x)
+    if a < 2.0:
+        return _erf_series(x)
+    return copysign(1.0 - _erfc_fraction(a), x) if a < 7.0 else x / a if a != inf else copysign(1.0, x)
+
+def erfc(x: float) -> float:
+    if __abs(x) < 0.5:
+        return 1.0 - _erf_series(x)
+    if __abs(x) < 2.0 and x < 0.0:
+        return 1.0 - _erf_series(x)
+    if x != x:
+        return x
+    r = _erfc_fraction(__abs(x)) if __abs(x) < 28.0 else 0.0
+    return r if x > 0.0 else 2.0 - r
+
+def _erf_series(x: float) -> float:
+    square = x * x
+    var term = x
+    var total = x
+    var n = 1.0
+    while __abs(term) > 1e-17 * __abs(total):
+        term *= square / (n + 0.5)
+        total += term
+        n += 1.0
+    return 1.1283791670955126 * total * __exp(-square)
+
+def _erfc_fraction(x: float) -> float:
+    square, error = _exact_product(x, x)
+    var r = 0.0
+    var n = 0.5 * float(int(20.0 + 600.0 / square))
+    while n > 0.0:
+        r = n / (x + r)
+        n -= 0.5
+    return 0.5641895835477563 / (x + r) * __exp(-square) * (1.0 - error)
+
+def gamma(x: float) -> float:
+    if x - x != 0.0:
+        return x if x > 0.0 else nan
+    if x == 0.0:
+        return copysign(inf, x)
+    whole = __floor(x) == x
+    if whole and x < 0.0:
+        return nan
+    if whole and x <= 23.0:
+        var r = 1.0
+        for i in range(2, int(x)):
+            r *= float(i)
+        return r
+    if x < 0.0:
+        return -pi / (_sin_pi(-x) * -x * gamma(-x)) if x > -185.0 else 0.0
+    if x > 172.0:
+        return inf
+    # Stirling's formula needs a large argument.
+    var y = x
+    var below = 1.0
+    while y < 13.0:
+        below *= y
+        y += 1.0
+    half = __pow(y, 0.5 * y - 0.25)
+    return 2.5066282746310002 * half * __exp(-y) * half * __exp(_stirling(y)) / below
+
+# The logarithm of abs(gamma(x))
+def lgamma(x: float) -> float:
+    if x - x != 0.0:
+        return x * x
+    if __floor(x) == x and x <= 2.0:
+        return inf if x <= 0.0 else 0.0
+    if x < 0.0:
+        return 1.1447298858494002 - __log(__abs(_sin_pi(-x))) - __log(-x) - lgamma(-x) if x < -1e-17 else -__log(-x)
+    if x < 100.0:
+        return __log(gamma(x))
+    return (x - 0.5) * (__log(x) - 1.0) + 0.41893853320467274 + _stirling(x)
+
+# What log(gamma(x)) is above (x - 0.5) * log(x) - x + log(2 * pi) / 2
+def _stirling(x: float) -> float:
+    z = 1.0 / (x * x)
+    return (0.08333333333333333 - z * (0.002777777777777778 - z * (0.0007936507936507937 - z * (0.0005952380952380953
+        - z * (0.0008417508417508417 - z * (0.0019175269175269176 - z * 0.00641025641025641)))))) / x
+
+# sin(pi * x) for x > 0
+def _sin_pi(x: float) -> float:
+    y = x % 2.0
+    if y < 0.25:
+        return __sin(pi * y)
+    if y < 0.75:
+        return __cos(pi * (0.5 - y))
+    if y < 1.25:
+        return __sin(pi * (1.0 - y))
+    if y < 1.75:
+        return -__cos(pi * (y - 1.5))
+    return __sin(pi * (y - 2.0))
 
 # -1, 0 or 1
 def sign(x) -> int:
@@ -157,7 +463,9 @@ def comb(n: int, k: int) -> int:
     return r
 
 # Ways to arrange k of n things.
-def perm(n: int, k: int) -> int:
+def perm(n: int, k: int?) -> int:
+    if k is none:
+        return factorial(n)
     if n < 0 or k < 0:
         raise ValueError("perm() needs non-negative numbers")
     if k > n:
@@ -195,11 +503,84 @@ def is_prime(n: int) -> bool:
 
 # ------------------------------------------------------------------- lists
 
-def prod(xs):
-    var r = 1
-    for x in xs:
-        r = r * x
-    return r
+def prod(iterable):
+    rest = iter(iterable)
+    for first in rest:
+        var r = 1 * first
+        for x in rest:
+            r = r * x
+        return r
+    return 1
+def prod(iterable, *, start):
+    if iterable is iter:
+        for x in iterable:
+            var r = start * x
+            for y in iterable:
+                r = r * y
+            return r
+        return start
+    else:
+        return prod(iter(iterable), start=start)
+
+# The sum of the products of the elements at the same place.
+def sumprod(p, q):
+    xs = list(p)
+    ys = list(q)
+    if len(xs) != len(ys):
+        raise ValueError("Inputs are not the same length")
+    if xs is list[float]:
+        return _sum_products(xs, [float(y) for y in ys])
+    elif ys is list[float]:
+        return _sum_products([float(x) for x in xs], ys)
+    else:
+        return sum([xs[i] * ys[i] for i in range(len(xs))])
+
+def _sum_products(xs: list[float], ys: list[float]) -> float:
+    parts = []
+    for i in range(len(xs)):
+        a, b = _exact_product(xs[i], ys[i])
+        parts.append(a)
+        if b - b == 0.0:
+            parts.append(b)
+    return fsum(parts)
+
+# A sum that is rounded only once, at the end.
+def fsum(seq) -> float:
+    # Numbers of growing size without common digits; their sum is exact.
+    parts: list[float] = []
+    var special = 0.0
+    for v in seq:
+        var x = float(v)
+        if x - x != 0.0:
+            special += x
+            continue
+        var kept = 0
+        for i in range(len(parts)):
+            s, error = _exact_sum(x, parts[i])
+            if error != 0.0:
+                parts[kept] = error
+                kept += 1
+            x = s
+        while len(parts) > kept:
+            parts.pop()
+        parts.append(x)
+    if special != 0.0:
+        return special
+    var n = len(parts) - 1
+    if n < 0:
+        return 0.0
+    var total = parts[n]
+    var error = 0.0
+    while n > 0 and error == 0.0:
+        n -= 1
+        total, error = _exact_sum(total, parts[n])
+    # Exactly half between two floats: the next part decides.
+    if n > 0 and error != 0.0 and (error < 0.0) == (parts[n - 1] < 0.0) and parts[n - 1] != 0.0:
+        twice = error * 2.0
+        next = total + twice
+        if next - total == twice:
+            total = next
+    return total
 
 def mean(xs) -> float:
     var total = 0.0

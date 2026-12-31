@@ -1,0 +1,83 @@
+# bytes, bytearray and str: corners that the first tests left out
+import binascii
+
+def kind(data: bytes) -> str:
+    match data:
+        case b"":
+            return "empty"
+        case b"GET" | b"HEAD":
+            return "read"
+        case b"\x00\xff":
+            return "binary"
+        case _:
+            return "other"
+print([kind(d) for d in [b"", b"GET", b"HEAD", b"\x00\xff", b"get"]], kind(bytes([0, 255])))
+
+def packet(kind: int, body: bytes) -> str:
+    match (kind, body):
+        case (1, b"ping"):
+            return "pong"
+        case (_, b"ping"):
+            return "?"
+        case (k, other):
+            return f"{k}:{other}"
+print(packet(1, b"ping"), packet(2, b"ping"), packet(3, b"x"))
+
+# Octal escapes have up to three digits.
+print(repr("\033[1mbold\033[0m"), "\101\60\7x\0".encode(), b"\101\377\08", len("\1234"), r"\033", repr(f"\x41\102{1}\0"))
+print([(-5).bit_length(), (0).bit_length(), (1).bit_length(), (255).bit_length(), (256).bit_length(), (-256).bit_length(), (2 ** 40).bit_length()])
+n = 1000000
+print(n.to_bytes((n.bit_length() + 7) // 8, "big"))
+
+data = bytes(range(10, 20))
+print(data.hex("-", bytes_per_sep=4), data.hex(b":"), data.hex(sep="_", bytes_per_sep=-3), data.hex(bytes_per_sep=2), data.hex(".", 0), bytearray(data).hex(" ", 5), binascii.hexlify(data, b"-", 2), binascii.b2a_hex(data, sep=":"), b"".hex(":"))
+for f in [lambda: data.hex("--"), lambda: data.hex(""), lambda: data.hex("é"), lambda: data.hex(b"\xff"), lambda: bytearray(data).hex(b"ab"), lambda: str(binascii.hexlify(data, ""))]:
+    try:
+        print(f())
+    except ValueError as e:
+        print("ValueError:", e)
+
+print("aaa".rsplit("aa", 1), "aaa".rsplit("aa"), "ababa".rsplit("aba"), "aaaa".rsplit("aa", 1), "a--b---c".rsplit("--", 1), "é::é:::x".rsplit("::", 2), "a,b,c".rsplit(",", 0), b"aaa".rsplit(b"aa", 1), b"aaaaa".rsplit(b"aa"))
+for f in [lambda: "ab".ljust(4, "xy"), lambda: "ab".rjust(1, ""), lambda: "ab".center(9, "--"), lambda: str(b"ab".ljust(4, b"xy")), lambda: str(b"ab".rjust(1, b"")), lambda: str(b"ab".center(9, b"--"))]:
+    try:
+        print(f())
+    except TypeError as e:
+        print("TypeError:", str(e).split(",")[0])
+
+ba = bytearray(b"ab")
+same = ba
+ba *= 3
+print(same, same is ba)
+ba *= 0
+print(same)
+ba += b"hello"
+ba[1:3] = [1, 2, 3]
+ba[:0] = b"<"
+ba[-1:] = bytearray(b">>")
+print(same)
+ba.extend(range(3))
+ba.extend(x + 65 for x in range(3))
+ba.remove(65)
+print(ba, len(same))
+print(bytearray(b"it's"), bytearray(b"it's \"x\""), bytearray(b'"'))
+def grow(ba: bytearray, step: int) -> None:
+    if step == 0:
+        ba.remove(200)
+    elif step == 1:
+        ba.extend([1, 256])
+    elif step == 2:
+        ba[0:1] = [-1]
+    elif step == 3:
+        ba.append(256)
+    else:
+        ba.insert(0, -1)
+for step in range(5):
+    try:
+        grow(ba, step)
+    except ValueError as e:
+        print("ValueError", str(e).startswith("value not found") if step == 0 else str(e).endswith("must be in range(0, 256)"))
+print(ba)
+
+# Many words and a limit
+text = "word \n" * 60000
+print(len(text.split(None, 50000)), len(text.split(None, 50000)[-1]), len(text.rsplit(None, 50000)), " \t a  b c ".split(None, 1), " a  b c \n".rsplit(None, 1), " a ".split(None, 0), " ".split(None, 0), "a b".split(None, 5), "\u3000a\u2003b\x1cc".split(None, 1))

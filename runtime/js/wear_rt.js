@@ -19,7 +19,7 @@ const $site = { at: 0, error: null, raised: 0 };
 function $where(at) {
   if (at === 0) return "";
   const file = $files[Math.floor(at / 1048576)] ?? "?";
-  return file.startsWith("<std>") && $site.at !== 0 ? $where($site.at) : `${file}:${at % 1048576}`;
+  return file.startsWith("<std>") && $site.at !== 0 && $site.at !== at ? $where($site.at) : `${file}:${at % 1048576}`;
 }
 
 function $raising(error, at) {
@@ -315,7 +315,10 @@ function $offsets(s) {
   if (s.length < 2) return null;
   if (s === $lastText) return $lastOffsets;
   let table = s.length < 64 ? undefined : $tables.get(s);
-  if (table === undefined) {
+  if (table !== undefined) {
+    // The key becomes this very object: comparing it with an equal text would read both every time.
+    $tables.delete(s), $tables.set(s, table);
+  } else {
     table = null;
     if ($pairs.test(s)) {
       table = [];
@@ -865,19 +868,20 @@ function $endLines() {
   if ($partial[2] !== "") $console(2, "\n");
 }
 
-// Next line of the standard input. Hosts can define globalThis.__wear_read() (string or null);
-// browsers ask with a dialog.
-function $readLine() {
+// Next line of the standard input, with its line break if `keep` and there is one. Hosts can define
+// globalThis.__wear_read() (string or null); browsers ask with a dialog.
+function $readLine(keep) {
   $flush();
+  const whole = keep ? "\n" : "";
   if (typeof globalThis.__wear_read === "function") {
     const line = globalThis.__wear_read();
-    return line == null ? null : $text(line);
+    return line == null ? null : $text(line) + whole;
   }
   if (!$fileSystem) {
     if (typeof prompt !== "function") return null;
     const question = $partial[1], line = prompt(question);
     if (line != null || question !== "") $console(1, `${line ?? ""}\n`);
-    return line == null ? null : $text(line);
+    return line == null ? null : $text(line) + whole;
   }
   const input = $input;
   let from = input.lo;
@@ -889,7 +893,7 @@ function $readLine() {
       const start = input.lo;
       input.lo = end < 0 ? input.hi : end + 1;
       if (stop > start && end >= 0 && input.data[stop - 1] === 13) stop--;
-      return $text(input.utf8.decode(input.data.subarray(start, stop)));
+      return $text(input.utf8.decode(input.data.subarray(start, stop))) + (end < 0 ? "" : whole);
     }
     from = input.hi - input.lo;
     $fill(input);
@@ -924,21 +928,51 @@ function $fill(input) {
   }
 }
 
+// Notes why a file operation failed, with the numbers of Linux. Browsers have no files.
+function $fileFailed(e, result) {
+  $failure = e.code === undefined && !$fileSystem ? 95 : $errnos[e.code] ?? 22;
+  return result;
+}
+let $failure = 0;
+
+function $fileError() {
+  return $failure;
+}
+
+const $errnos = {
+  EPERM: 1, ENOENT: 2, EIO: 5, EBADF: 9, EAGAIN: 11, ENOMEM: 12, EACCES: 13, EBUSY: 16, EEXIST: 17, EXDEV: 18, ENOTDIR: 20,
+  EISDIR: 21, EINVAL: 22, EMFILE: 24, EFBIG: 27, ENOSPC: 28, EROFS: 30, EPIPE: 32, ENAMETOOLONG: 36, ENOTEMPTY: 39,
+  ELOOP: 40, ENOTSUP: 95,
+};
+
 function $readFile(path) {
   try {
     return $text($fileSystem.readFileSync(path, "utf8"));
-  } catch {
-    return null;
+  } catch (e) {
+    return $fileFailed(e, null);
   }
 }
 
-function $writeFile(path, text, append) {
+// how: 0 = new contents, 1 = append, 2 = the file must be new.
+function $writeFile(path, text, how) {
   try {
-    $fileSystem.writeFileSync(path, text, { flag: append ? "a" : "w" });
+    $fileSystem.writeFileSync(path, text, { flag: ["w", "a", "wx"][how] });
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return $fileFailed(e, false);
   }
+}
+
+function $readBytes(path) {
+  try {
+    return Array.from($fileSystem.readFileSync(path));
+  } catch (e) {
+    return $fileFailed(e, null);
+  }
+}
+
+function $writeBytes(path, data, how) {
+  return $writeFile(path, Uint8Array.from(data), how);
 }
 
 function $fileExists(path) {
@@ -949,8 +983,8 @@ function $removeFile(path) {
   try {
     $fileSystem.unlinkSync(path);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return $fileFailed(e, false);
   }
 }
 
@@ -958,16 +992,16 @@ function $makeDir(path) {
   try {
     $fileSystem.mkdirSync(path, { recursive: true });
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return $fileFailed(e, false);
   }
 }
 
 function $listDir(path) {
   try {
     return $fileSystem.readdirSync(path).map($text).sort($compare);
-  } catch {
-    return null;
+  } catch (e) {
+    return $fileFailed(e, null);
   }
 }
 

@@ -1,4 +1,21 @@
-# Clocks, pauses and calendar dates (UTC, proleptic Gregorian calendar).
+# Clocks, pauses and calendar dates. The first part has what is WeaR's own, all of it in UTC and in the
+# proleptic Gregorian calendar; the functions of Python's `time` follow at the end.
+
+extern def _zone_offset(seconds: float) -> int:
+    c "wr_time_offset"
+    js "(s) => { const d = new Date(s * 1000); return Number.isNaN(d.getTime()) ? 0 : -d.getTimezoneOffset() * 60; }"
+extern def _zone_name(seconds: float) -> str:
+    c "wr_time_zone"
+    js "(s) => { const p = new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).formatToParts(new Date(s * 1000)); return p.find((x) => x.type === 'timeZoneName')?.value ?? ''; }"
+extern def _is_summer(seconds: float) -> bool:
+    c "wr_time_summer"
+    js "(s) => { const y = new Date(s * 1000).getFullYear(); const at = (m) => new Date(y, m, 1).getTimezoneOffset(); return new Date(s * 1000).getTimezoneOffset() < Math.max(at(0), at(6)); }"
+extern def _cpu_time() -> float:
+    c "wr_time_cpu"
+    js "() => globalThis.process?.cpuUsage ? (process.cpuUsage().user + process.cpuUsage().system) / 1e6 : performance.now() / 1000"
+extern def _process_id() -> int:
+    c "wr_time_pid"
+    js "() => globalThis.process?.pid ?? 0"
 
 # Seconds since 1970-01-01 00:00 UTC.
 def now() -> float: return __time_now()
@@ -192,3 +209,365 @@ def _digits(s: str, lo: int, hi: int, text: str) -> int:
     if len(part) != hi - lo or not part.isdigit():
         raise _bad_date(text)
     return int(part)
+
+# ------------------------------------------------------------ Python's time
+
+def time_ns() -> int: return int(__time_now() * 1e6) * 1000
+def perf_counter_ns() -> int: return int(__time_mono() * 1e9)
+def monotonic_ns() -> int: return int(__time_mono() * 1e9)
+# Seconds that the processor worked for this program.
+def process_time() -> float: return _cpu_time()
+def process_time_ns() -> int: return int(_cpu_time() * 1e9)
+
+struct struct_time:
+    tm_year: int
+    tm_mon: int
+    tm_mday: int
+    tm_hour: int
+    tm_min: int
+    tm_sec: int
+    # 0 = Monday
+    tm_wday: int
+    tm_yday: int
+    tm_isdst: int
+    tm_zone: str
+    tm_gmtoff: int
+
+    # As in Python it is made from a tuple of nine numbers.
+    def __init__(self, parts: (int, int, int, int, int, int, int, int, int), zone: str = "", offset: int = 0):
+        self.tm_year, self.tm_mon, self.tm_mday, self.tm_hour, self.tm_min, self.tm_sec, self.tm_wday, self.tm_yday, self.tm_isdst = parts
+        self.tm_zone = zone
+        self.tm_gmtoff = offset
+
+    @static
+    def __from__(parts: (int, int, int, int, int, int, int, int, int)) -> struct_time: return struct_time(parts)
+
+    def __tuple__(self) -> (int, int, int, int, int, int, int, int, int):
+        return (self.tm_year, self.tm_mon, self.tm_mday, self.tm_hour, self.tm_min, self.tm_sec, self.tm_wday, self.tm_yday, self.tm_isdst)
+    def __iter__(self) -> list[int]:
+        return [self.tm_year, self.tm_mon, self.tm_mday, self.tm_hour, self.tm_min, self.tm_sec, self.tm_wday, self.tm_yday, self.tm_isdst]
+    def __len__(self) -> int: return 9
+    def __getitem__(self, i: int) -> int: return self.__iter__()[i]
+    def __slice__(self, lo: int?, hi: int?, step: int?): return tuple(self.__iter__()).__slice__(lo, hi, step)
+    def __eq__(self, o: struct_time) -> bool: return self.__iter__() == o.__iter__()
+    def __lt__(self, o: struct_time) -> bool: return self.__iter__() < o.__iter__()
+    def __hash__(self) -> int: return hash(self.__tuple__())
+    def __repr__(self) -> str:
+        names = ["year", "mon", "mday", "hour", "min", "sec", "wday", "yday", "isdst"]
+        return "time.struct_time(" + ", ".join([f"tm_{n}={v}" for n, v in zip(names, self.__iter__())]) + ")"
+
+def _split(seconds: float, offset: int, summer: int, zone: str) -> struct_time:
+    t = from_epoch(seconds + float(offset))
+    return struct_time((t.year, t.month, t.day, t.hour, t.minute, t.second, t.weekday(), t.day_of_year(), summer), zone, offset)
+
+def gmtime(seconds: float? = none) -> struct_time: return _split(seconds ?? now(), 0, 0, "GMT")
+def localtime(seconds: float? = none) -> struct_time:
+    s = seconds ?? now()
+    return _split(s, _zone_offset(s), int(_is_summer(s)), _zone_name(s))
+
+# Seconds since 1970 for a local time.
+def mktime(t: struct_time) -> float:
+    months = t.tm_mon - 1
+    days = days_from_civil(t.tm_year + months div 12, months % 12 + 1, 1) + t.tm_mday - 1
+    at = _from_local(days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
+    # `tm_isdst` decides about an hour that comes twice.
+    if t.tm_isdst >= 0 and _is_summer(float(at)) != (t.tm_isdst > 0):
+        step = timezone - altzone if daylight == 1 else 3600
+        return float(at - step if t.tm_isdst > 0 else at + step)
+    return float(at)
+
+# `seconds` counts like UTC, but on a clock of the local zone. In the hour that occurs twice the first one is meant.
+def _from_local(seconds: int) -> int:
+    before = _zone_offset(float(seconds - 86400))
+    after = _zone_offset(float(seconds + 86400))
+    for offset in [before, after]:
+        if _zone_offset(float(seconds - offset)) == offset:
+            return seconds - offset
+    return seconds - before
+
+def asctime(t: struct_time? = none) -> str: return _format("%a %b %e %H:%M:%S %Y", t ?? localtime(), 0, none)
+def ctime(seconds: float? = none) -> str: return asctime(localtime(seconds))
+def strftime(format: str, t: struct_time? = none) -> str:
+    x = t ?? localtime()
+    if x.tm_mon < 0 or x.tm_mon > 12: raise ValueError("month out of range")
+    if x.tm_mday < 0 or x.tm_mday > 31: raise ValueError("day of month out of range")
+    return _format(format, x, 0, x.tm_zone if x.tm_zone != "" else "UTC", offset=x.tm_gmtoff, plain=true)
+def strptime(text: str, format: str = "%a %b %d %H:%M:%S %Y") -> struct_time: return _parse(text, format).time
+
+# In the south summer is in January.
+_january = _zone_offset(1704067200.0)
+_july = _zone_offset(1719792000.0)
+timezone = -min(_january, _july)
+altzone = -max(_january, _july)
+daylight = int(_january != _july)
+tzname = (_zone_name(1704067200.0), _zone_name(1719792000.0)) if _january <= _july else (_zone_name(1719792000.0), _zone_name(1704067200.0))
+
+# +0700, +07:00 or +07:00:30
+def _offset_text(offset: int, colon: str) -> str:
+    n = abs(offset)
+    text = ("-" if offset < 0 else "+") + f"{n div 3600:02d}{colon}{n div 60 % 60:02d}"
+    return text if n % 60 == 0 else text + f"{colon}{n % 60:02d}"
+
+# The week of the year whose weeks begin on Monday (`first` = 0) or on Sunday (6).
+def _week(t: struct_time, first: int) -> int: return (t.tm_yday + 6 - (t.tm_wday - first) % 7) div 7
+
+# Year and week as in ISO 8601.
+def _iso_week(t: struct_time) -> (int, int):
+    week = (t.tm_yday - t.tm_wday + 9) div 7
+    if week < 1:
+        return (t.tm_year - 1, _iso_weeks(t.tm_year - 1))
+    if week > _iso_weeks(t.tm_year):
+        return (t.tm_year + 1, 1)
+    return (t.tm_year, week)
+
+def _iso_weeks(year: int) -> int:
+    first = (days_from_civil(year, 1, 1) + 3) % 7
+    return 53 if first == 3 or first == 2 and is_leap(year) else 52
+
+# `strftime` of Python and of the C library on Linux: also `%-d`, `%_d`, `%5d` and `%^a`. `zone` is none for a
+# `datetime` that knows no zone; `plain`: the codes that only `datetime` has stay as they are.
+def _format(format: str, t: struct_time, micro: int, zone: str?, offset: int = 0, plain: bool = false) -> str:
+    var out = ""
+    var i = 0
+    n = len(format)
+    while i < n:
+        if format[i] != "%":
+            out += format[i]
+            i += 1
+            continue
+        start = i
+        i += 1
+        var flag = ""
+        var upper = false
+        while i < n and format[i] in "-_0^#":
+            if format[i] == "^" or format[i] == "#":
+                upper = true
+            else:
+                flag = format[i]
+            i += 1
+        var width = 0
+        while i < n and format[i].isdigit():
+            width = width * 10 + ord(format[i]) - 48
+            i += 1
+        var colon = ""
+        if not plain and i + 1 < n and format[i] == ":" and format[i + 1] == "z":
+            colon = ":"
+            i += 1
+        if i < n - 1 and format[i] in "EO":
+            i += 1
+        if i == n:
+            out += format[start:]
+            break
+        code = format[i]
+        i += 1
+        var text = ""
+        # Numbers have a usual width and are filled with zeros or blanks.
+        var number: int? = none
+        var digits = 2
+        var fill = "0"
+        again = (f: str) => _format(f, t, micro, zone, offset, plain)
+        if code == "Y":
+            number = t.tm_year
+            digits = 1
+        elif code == "m": number = t.tm_mon
+        elif code == "d": number = t.tm_mday
+        elif code == "H": number = t.tm_hour
+        elif code == "M": number = t.tm_min
+        elif code == "S": number = t.tm_sec
+        elif code == "y": number = t.tm_year % 100
+        elif code == "C":
+            number = t.tm_year div 100
+            digits = 1
+        elif code == "I": number = (t.tm_hour + 11) % 12 + 1
+        elif code == "e" or code == "k" or code == "l":
+            number = t.tm_mday if code == "e" else (t.tm_hour if code == "k" else (t.tm_hour + 11) % 12 + 1)
+            fill = " "
+        elif code == "j":
+            number = t.tm_yday
+            digits = 3
+        elif code == "u" or code == "w":
+            number = t.tm_wday + 1 if code == "u" else (t.tm_wday + 1) % 7
+            digits = 1
+        elif code == "U": number = _week(t, 6)
+        elif code == "W": number = _week(t, 0)
+        elif code == "V": number = _iso_week(t)[1]
+        elif code == "G":
+            number = _iso_week(t)[0]
+            digits = 1
+        elif code == "g": number = _iso_week(t)[0] % 100
+        elif code == "s":
+            number = _from_local(days_from_civil(t.tm_year, t.tm_mon, t.tm_mday) * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
+            digits = 1
+        elif code == "f" and not plain:
+            number = micro
+            digits = 6
+        elif code == "p" or code == "P":
+            text = "AM" if t.tm_hour < 12 else "PM"
+            if code == "P": text = text.lower()
+        elif code == "A": text = _weekdays[t.tm_wday]
+        elif code == "a": text = _weekdays[t.tm_wday][:3]
+        elif code == "B": text = _months[t.tm_mon - 1]
+        elif code == "b" or code == "h": text = _months[t.tm_mon - 1][:3]
+        elif code == "z": text = "" if zone is none else _offset_text(offset, colon)
+        elif code == "Z": text = zone ?? ""
+        elif code == "n": text = "\n"
+        elif code == "t": text = "\t"
+        elif code == "%": text = "%"
+        elif code == "c": text = again("%a %b %e %H:%M:%S %Y")
+        elif code == "x" or code == "D": text = again("%m/%d/%y")
+        elif code == "F": text = again("%Y-%m-%d")
+        elif code == "X" or code == "T": text = again("%H:%M:%S")
+        elif code == "R": text = again("%H:%M")
+        elif code == "r": text = again("%I:%M:%S %p")
+        else: text = format[start:i]
+        if number is not none:
+            wide = width if width > 0 else digits
+            text = str(number)
+            if flag != "-":
+                text = text.zfill(wide) if (flag == "0" or flag == "" and fill == "0") else text.rjust(wide)
+        elif width > len(text):
+            text = text.rjust(width, "0" if flag == "0" else " ")
+        out += text.upper() if upper else text
+    return out
+
+struct _Parsed:
+    time: struct_time
+    micro: int = 0
+    zone: str = ""
+    offset: int? = none
+
+# What a text says, by the letter of its code; `week`, `iso_year` and so on count only together.
+class _Reader:
+    text: str
+    format: str
+    numbers: dict[str, int] = {}
+    zone: str = ""
+    offset: int? = none
+
+    # Whether the format from `i` on fits the text from `at` on. Gives the end, or -1.
+    def match(self, i: int, at: int) -> int:
+        f = self.format
+        if i >= len(f):
+            return at
+        if f[i].isspace():
+            var j = i
+            while j < len(f) and f[j].isspace():
+                j += 1
+            var end = at
+            while end < len(self.text) and self.text[end].isspace():
+                end += 1
+            return -1 if end == at else self.match(j, end)
+        if f[i] != "%":
+            if at < len(self.text) and self.text[at].lower() == f[i].lower():
+                return self.match(i + 1, at + 1)
+            return -1
+        code = f[i + 1]
+        rest = i + 2
+        whole = {"c": "%a %b %d %H:%M:%S %Y", "x": "%m/%d/%y", "X": "%H:%M:%S", "D": "%m/%d/%y", "F": "%Y-%m-%d", "T": "%H:%M:%S", "R": "%H:%M"}
+        if code in whole:
+            self.format = f[:i] + whole[code] + f[rest:]
+            return self.match(i, at)
+        if code == "%":
+            return self.match(rest, at + 1) if self.text[at:at + 1] == "%" else -1
+        if code in "AaBbp":
+            words = ["AM", "PM"] if code == "p" else (_weekdays if code in "Aa" else _months)
+            for n, w in enumerate(words):
+                word = w[:3] if code in "ab" else w
+                if self.text[at:at + len(word)].lower() == word.lower():
+                    end = self.match(rest, at + len(word))
+                    if end >= 0:
+                        self.numbers.setdefault("b" if code == "B" else ("a" if code == "A" else code), n)
+                        return end
+            return -1
+        if code == "Z":
+            for name in ["utc", "gmt", tzname[0].lower(), tzname[1].lower()]:
+                if name != "" and self.text[at:at + len(name)].lower() == name:
+                    self.zone = self.text[at:at + len(name)]
+                    return self.match(rest, at + len(name))
+            return self.match(rest, at)
+        if code == "z":
+            return self.match_offset(rest, at)
+        most = 4 if code in "YG" else (3 if code == "j" else (6 if code == "f" else (1 if code in "wu" else 2)))
+        low = 1 if code in "dmjIuV" else 0
+        high = {"d": 31, "m": 12, "j": 366, "H": 23, "I": 12, "M": 59, "S": 61, "w": 6, "u": 7, "U": 53, "W": 53, "V": 53}.get(code, 999999)
+        var digits = 0
+        while digits < most and at + digits < len(self.text) and self.text[at + digits].isdigit():
+            digits += 1
+        for n in range(digits, 0, -1):
+            if n < most and code in "YGy":
+                break
+            value = int(self.text[at:at + n])
+            if value >= low and value <= high:
+                end = self.match(rest, at + n)
+                if end >= 0:
+                    self.numbers.setdefault(code, value * 10 ** (6 - n) if code == "f" else value)
+                    return end
+        return -1
+
+    def match_offset(self, rest: int, at: int) -> int:
+        t = self.text
+        if t[at:at + 1] == "Z" or t[at:at + 1] == "z":
+            self.offset = 0
+            return self.match(rest, at + 1)
+        if t[at:at + 1] != "+" and t[at:at + 1] != "-":
+            return -1
+        colon = 1 if t[at + 3:at + 4] == ":" else 0
+        hours = t[at + 1:at + 3]
+        minutes = t[at + 3 + colon:at + 5 + colon]
+        if len(minutes) != 2 or not hours.isdigit() or not minutes.isdigit() or int(minutes) > 59:
+            return -1
+        var end = at + 5 + colon
+        var seconds = int(hours) * 3600 + int(minutes) * 60
+        more = t[end + colon:end + colon + 2]
+        if (colon == 0 or t[end:end + 1] == ":") and len(more) == 2 and more.isdigit() and int(more) < 60:
+            seconds += int(more)
+            end += colon + 2
+        self.offset = -seconds if t[at] == "-" else seconds
+        return self.match(rest, end)
+
+def _parse(text: str, format: str) -> _Parsed:
+    for i, c in enumerate(format):
+        if c == "%" and (i == 0 or format[i - 1] != "%" or i > 1 and format[i - 2] == "%"):
+            if i + 1 == len(format):
+                raise ValueError(f"stray % in format '{format}'")
+            if format[i + 1] not in "aAbBcdDfFGHIjmMpRSTuUVwWxXyYzZ%":
+                raise ValueError(f"'{format[i + 1]}' is a bad directive in format '{format}'")
+    r = _Reader(text, format)
+    end = r.match(0, 0)
+    if end < 0:
+        raise ValueError(f"time data {repr(text)} does not match format {repr(format)}")
+    if end < len(text):
+        raise ValueError(f"unconverted data remains: {text[end:]}")
+    got = r.numbers
+    var year = got.get("Y", 1900)
+    if "y" in got:
+        year = got["y"] + (2000 if got["y"] <= 68 else 1900)
+    var month = got.get("m", got.get("b", 0) + 1)
+    var day = got.get("d", 1)
+    var hour = got.get("H", 0)
+    if "I" in got:
+        hour = got["I"] % 12 + (12 if got.get("p", 0) == 1 else 0)
+    weekday = got["a"] if "a" in got else ((got["w"] + 6) % 7 if "w" in got else (got["u"] - 1 if "u" in got else -1))
+    var days: int? = none
+    if "j" in got:
+        days = days_from_civil(year, 1, 1) + got["j"] - 1
+    elif weekday >= 0 and ("U" in got or "W" in got):
+        first = (days_from_civil(year, 1, 1) + 3) % 7
+        start = 0 if "W" in got else 6
+        week = got["W"] if "W" in got else got["U"]
+        days = days_from_civil(year, 1, 1) + (7 * week + (weekday - start) % 7 - (first - start) % 7)
+        if (first - start) % 7 == 0 and week > 0:
+            days = days! - 7
+    elif "G" in got or "V" in got:
+        if "G" not in got or "V" not in got or weekday < 0:
+            raise ValueError("ISO year directive '%G' must be used with the ISO week directive '%V' and a weekday directive ('%A', '%a', '%w', or '%u').")
+        jan4 = days_from_civil(got["G"], 1, 4)
+        days = jan4 - (jan4 + 3) % 7 + (got["V"] - 1) * 7 + weekday
+    if days is not none:
+        year, month, day = civil_from_days(days)
+    if year < 1 or day > days_in_month(year, month):
+        raise ValueError("day is out of range for month")
+    number = days_from_civil(year, month, day)
+    parts = (year, month, day, hour, got.get("M", 0), got.get("S", 0), (number + 3) % 7, number - days_from_civil(year, 1, 1) + 1,
+        0 if r.zone != "" and r.offset is none else -1)
+    return _Parsed(struct_time(parts, r.zone, r.offset ?? 0), got.get("f", 0), r.zone, r.offset)

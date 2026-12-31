@@ -1,0 +1,23 @@
+import string
+from string import ascii_lowercase, digits, Template
+
+print(string.ascii_letters, ascii_lowercase, string.ascii_uppercase)
+print(digits, string.hexdigits, string.octdigits)
+print(string.punctuation)
+print(repr(string.whitespace), repr(string.printable), len(string.printable))
+print(string.capwords("hello  big world"), "|", string.capwords("a-b-c", "-"))
+print("".join([c for c in "a1!b" if c in string.ascii_letters + string.digits]))
+t = Template("$who likes ${what} for $$5")
+print(t.substitute({"who": "tim", "what": "kung pao"}))
+print(t.safe_substitute({"who": "tim"}))
+print(t.substitute({"who": 1, "what": 2}), t.template)
+print(t.get_identifiers(), t.is_valid(), Template("a $ b").is_valid())
+print(Template("${a}b $_x1y $a-b $a$b").safe_substitute({"a": "A", "_x1y": "X"}))
+for text in ["cost: $5", "a\nbc $", "ok $$ ${bad", "$name"]:
+    try:
+        print(Template(text).substitute({"a": 1}))
+    except KeyError as e:
+        print("no", e)
+    except ValueError as e:
+        print(e)
+    print(Template(text).safe_substitute({"a": 1}))

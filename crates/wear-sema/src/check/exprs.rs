@@ -377,7 +377,9 @@ impl<'a> Checker<'a> {
             // The elements of `frozenset` come from the argument alone.
             want
         } else if list {
-            self.t.list(owner)
+            // The elements of a `tuple[T, ...]` have its T, those of a `Json` are of that type again.
+            let elem = self.long_tuple(owner).unwrap_or(owner);
+            self.t.list(elem)
         } else if dict {
             // `{}` says nothing about its keys.
             let empty = matches!(&e.kind, ExprKind::Dict(items) if items.is_empty());
@@ -602,6 +604,14 @@ impl<'a> Checker<'a> {
                 let m = self.cxr().env.module;
                 let name = if m == self.loaded.main { "__main__" } else { &self.loaded.mods[m.0 as usize].name };
                 str_lit(name, e.span)
+            }
+            // The text at the top of the file.
+            Res::None if &**n == "__doc__" => {
+                let body = &self.loaded.mods[self.cxr().env.module.0 as usize].ast.body;
+                match body.iter().min_by_key(|s| s.span.lo).map(|s| &s.kind) {
+                    Some(ast::StmtKind::Expr(Expr { kind: ExprKind::Str(text), .. })) => str_lit(text, e.span),
+                    _ => TExpr::new(TK::None, self.t.optional(STR), e.span),
+                }
             }
             Res::None => match self.variant_by_name(n, want, e.span) {
                 Some((ty, v)) => self.variant_value(e, ty, v, want),

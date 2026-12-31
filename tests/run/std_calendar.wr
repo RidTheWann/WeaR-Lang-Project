@@ -1,0 +1,39 @@
+import calendar
+import time
+from datetime import date
+
+print(calendar.isleap(2000), calendar.isleap(1900), calendar.isleap(2024), calendar.leapdays(1999, 2025))
+first, days = calendar.monthrange(2024, 2)
+print(first == calendar.THURSDAY, first + 0, days, calendar.weekday(2024, 2, 29) + 0)
+print(calendar.day_name[0], calendar.day_abbr[6], calendar.month_name[12], calendar.month_abbr[1], len(calendar.month_name), repr(calendar.month_name[0]))
+print(list(calendar.day_name))
+for i, name in enumerate(calendar.month_abbr):
+    if name:
+        print(i, name, end=" ")
+print()
+print(calendar.month(2024, 2))
+print(calendar.month(2024, 9, w=3, l=2))
+calendar.prmonth(2023, 5)
+print(calendar.monthcalendar(2024, 2))
+print(calendar.calendar(2024))
+print(calendar.calendar(2023, w=3, l=1, c=2, m=2))
+c = calendar.TextCalendar(calendar.SUNDAY)
+print(c.formatmonth(2025, 11))
+print(c.formatmonth(2025, 11, 10))
+print(list(c.iterweekdays()), c.firstweekday)
+print([d for d in c.itermonthdays(2025, 2) if d != 0][-1], c.monthdays2calendar(2025, 2)[0])
+dates = calendar.Calendar().monthdatescalendar(2024, 12)
+print(dates[0][0], dates[-1][-1], len(dates), dates[0][0] == date(2024, 11, 25))
+calendar.setfirstweekday(calendar.SUNDAY)
+print(calendar.weekheader(3), calendar.firstweekday() + 0)
+print(calendar.month(2024, 2))
+print(calendar.timegm(time.gmtime(1700000000)))
+for m in [0, 13]:
+    try:
+        print(calendar.monthrange(2024, m))
+    except calendar.IllegalMonthError as e:
+        print(e)
+try:
+    calendar.setfirstweekday(7)
+except calendar.IllegalWeekdayError as e:
+    print(e)

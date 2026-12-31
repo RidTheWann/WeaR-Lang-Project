@@ -1,0 +1,78 @@
+# fractions.Fraction as in Python
+from fractions import Fraction
+import math
+
+def check_making():
+    print(Fraction(3, 4), Fraction(6, -8), Fraction(5), Fraction(), Fraction("3/4"), Fraction(" -7/21 "), Fraction("0.125"), Fraction("1e-3"), Fraction("-1.5E2"), Fraction("+.5"), Fraction("3."), Fraction("1_000/3"), Fraction("25e-16"))
+    print(repr(Fraction(3, 4)), repr(Fraction(-2)), [Fraction(1, 2), Fraction(2)], Fraction(0.75), Fraction(-2.5), Fraction(0.0), Fraction(1e15), Fraction(2.0 ** -40))
+    print(Fraction(Fraction(1, 2), Fraction(3, 4)), Fraction(Fraction(1, 2)), Fraction(Fraction(1, 2), 3), Fraction(2, Fraction(1, 2)), Fraction.from_float(0.5), Fraction("0.500000000000000000000000000"))
+    f = Fraction(6, 4)
+    print(f.numerator, f.denominator, f.as_integer_ratio(), f.is_integer(), Fraction(4, 2).is_integer())
+
+def check_bad_text():
+    for text in ["", "abc", "1/", "/2", "1/2/3", "1.5/2", "1e", "--1", "1__0", ".", "1 2", "1/-2", "_1", "nan", "0x1"]:
+        try:
+            print(Fraction(text))
+        except ValueError as e:
+            print(e)
+
+def check_zero_division():
+    for f in [lambda: Fraction(1, 0), lambda: Fraction("3/0"), lambda: Fraction(1, 2) / 0, lambda: Fraction(0) ** -2, lambda: 1 / Fraction(0, 5), lambda: Fraction(1, 2) % 0]:
+        try:
+            print(f())
+        except ZeroDivisionError as e:
+            print("ZeroDivisionError", e)
+    try:
+        print(Fraction(3, 2) // 0)
+    except ZeroDivisionError:
+        print("ZeroDivisionError")
+
+def check_arithmetic():
+    a, b = Fraction(3, 4), Fraction(-5, 6)
+    print(a + b, a - b, a * b, a / b, a // b, a % b, divmod(a, b), a ** 3, a ** -2, b ** -3, -a, +a, abs(b))
+    print(a + 1, 1 + a, a - 1, 1 - a, a * 2, 2 * a, a / 3, 3 / a, a // 1, 7 // a, a % 1, 7 % a, divmod(a, 2), divmod(5, a), a ** 0)
+    print(a + 0.5, 0.5 + a, a - 0.5, 0.5 - a, a * 0.5, 0.5 * a, a / 0.5, 0.5 / a, a // 0.5, a % 0.5, a ** 0.5, 2.0 ** Fraction(1, 2), Fraction(9, 4) ** Fraction(1, 2))
+    print(Fraction(-7, 2) // 2, Fraction(-7, 2) % 2, Fraction(7, 2) // -2, Fraction(7, 2) % -2, divmod(Fraction(-7, 2), Fraction(-3, 5)))
+    total = 0
+    for i in range(1, 11):
+        total += Fraction(1, i)
+    print(total, sum([Fraction(1, 2), Fraction(1, 3)]), sum([Fraction(1, 2)] * 4, Fraction(1)), math.prod([Fraction(1, 2), Fraction(2, 3)]))
+
+def check_comparing():
+    a = Fraction(1, 3)
+    print(a == Fraction(2, 6), a != a, a < Fraction(1, 2), a >= 1, a == 1, Fraction(4, 2) == 2, 2 == Fraction(4, 2), 1 > a, a < 0.5, a == 0.3333333333333333, a > 0.3333333333333333, 0.5 == Fraction(1, 2), Fraction(1, 2) != 0.5)
+    print(a < math.inf, a > -math.inf, a == math.nan, a != math.nan, a < math.nan, Fraction(-7, 2) < -3.25, Fraction(-7, 2) == -3.5, Fraction(-7, 2) <= -4)
+    print(min(a, Fraction(1, 4)), max([a, Fraction(1, 2), Fraction(2, 5)]), sorted([Fraction(1, 2), Fraction(1, 3), Fraction(-1), Fraction(2, 5)]))
+    print({Fraction(1, 2): "half", Fraction(1): "one"}[Fraction(2, 4)], len({Fraction(1, 2), Fraction(2, 4), Fraction(3)}), Fraction(1, 2) in [Fraction(1, 2)], bool(Fraction(0)), bool(a))
+    big = Fraction(1000000007, 999999937)
+    print(big > Fraction(1000000008, 999999938), big < Fraction(1000000006, 999999936), big == Fraction(1000000007, 999999937), Fraction(-1000000007, 999999937) < Fraction(-1000000008, 999999938))
+
+def check_rounding():
+    for f in [Fraction(5, 2), Fraction(7, 2), Fraction(-5, 2), Fraction(8, 3), Fraction(-8, 3), Fraction(4), Fraction(1, 3)]:
+        print(round(f), int(f), math.floor(f), math.ceil(f), math.trunc(f), float(f), round(f, 1), round(f, 2), round(f, -1), round(f, 0))
+
+def check_limit_denominator():
+    print(Fraction(3.140625).limit_denominator(10), Fraction("3.1415926535").limit_denominator(1000), Fraction("3.1415926535").limit_denominator(100), Fraction("3.1415926535").limit_denominator(), Fraction(1, 3).limit_denominator(5), Fraction(-17, 100).limit_denominator(7), Fraction(5, 2).limit_denominator(1), Fraction("0.3333333").limit_denominator(100))
+    try:
+        print(Fraction(1, 3).limit_denominator(0))
+    except ValueError as e:
+        print(e)
+
+def check_text():
+    a = Fraction(1, 3)
+    print(f"{a} {a!r} {a:>8}|{a:<8}|{a:^8}|{a:*=8}|{Fraction(-5, 2):+} {a:+} {Fraction(4)} {Fraction(4):#} {Fraction(12345, 7):,}")
+    print(f"{a:.3f} {Fraction(2, 3):.0f} {Fraction(5, 2):.0f} {Fraction(-1, 8):.2f} {Fraction(1, 7):.30f} {Fraction(123456789, 2):,.1f} {a:010.2f} {a:%} {a:.1%} {Fraction(-1, 3):12.4f}|")
+    print(f"{a:.3e} {Fraction(2000000, 3):.2e} {Fraction(1, 70000):.4E} {a:g} {Fraction(10000000, 3):g} {Fraction(1, 300000):g} {Fraction(5, 2):g} {Fraction(5, 2):#g} {Fraction(999999, 1000):.3g} {Fraction(0):g} {Fraction(0):.2e} {Fraction(125, 1):.2g} {Fraction(251, 2):.2g} {Fraction(1235):.3g}")
+
+def check_large_numbers():
+    print(Fraction(1, 94906267) * Fraction(94906267, 94906249), Fraction(94906267, 2) - Fraction(94906265, 2), Fraction(1, 94906266) + Fraction(1, 94906265) < 1, Fraction(9007199254740991, 2) / 3)
+
+check_making()
+check_bad_text()
+check_zero_division()
+check_arithmetic()
+check_comparing()
+check_rounding()
+check_limit_denominator()
+check_text()
+check_large_numbers()

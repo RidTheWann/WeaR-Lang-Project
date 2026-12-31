@@ -1,6 +1,7 @@
 //! Semantic analysis: modules, names, types, monomorphization, lowering to IR.
 
 mod annotations;
+mod argparse;
 mod check;
 mod class_attrs;
 mod decls;
@@ -8,11 +9,13 @@ mod decorate;
 mod finish;
 mod func_attrs;
 mod gen_use;
+mod imported;
 mod enums;
 mod generators;
 mod implied;
 mod inline;
 mod lower;
+mod logging;
 mod modules;
 mod nested;
 mod outlive;
@@ -28,6 +31,7 @@ mod tir;
 mod ty;
 mod typing;
 mod unite;
+mod unittest;
 mod uses;
 mod walk;
 

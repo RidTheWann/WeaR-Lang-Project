@@ -1,0 +1,31 @@
+['empty', 'read', 'read', 'binary', 'other'] binary
+pong ? 3:b'x'
+'\x1b[1mbold\x1b[0m' b'A0\x07x\x00' b'A\xff\x008' 2 \033 'AB1\x00'
+[3, 0, 1, 8, 9, 9, 41]
+b'\x0fB@'
+0a0b-0c0d0e0f-10111213 0a:0b:0c:0d:0e:0f:10:11:12:13 0a0b0c_0d0e0f_101112_13 0a0b0c0d0e0f10111213 0a0b0c0d0e0f10111213 0a0b0c0d0e 0f10111213 b'0a0b-0c0d-0e0f-1011-1213' b'0a:0b:0c:0d:0e:0f:10:11:12:13' 
+ValueError: sep must be length 1.
+ValueError: sep must be length 1.
+ValueError: sep must be ASCII.
+ValueError: sep must be ASCII.
+ValueError: sep must be length 1.
+ValueError: sep must be length 1.
+['a', ''] ['a', ''] ['ab', ''] ['aa', ''] ['a--b-', 'c'] ['é', 'é:', 'x'] ['a,b,c'] [b'a', b''] [b'a', b'', b'']
+TypeError: The fill character must be exactly one character long
+TypeError: The fill character must be exactly one character long
+TypeError: The fill character must be exactly one character long
+TypeError: ljust() argument 2 must be a byte string of length 1
+TypeError: rjust() argument 2 must be a byte string of length 1
+TypeError: center() argument 2 must be a byte string of length 1
+bytearray(b'ababab') true
+bytearray(b'')
+bytearray(b'<h\x01\x02\x03l>>')
+bytearray(b'<h\x01\x02\x03l>>\x00\x01\x02BC') 13
+bytearray(b"it\'s") bytearray(b'it\'s "x"') bytearray(b'"')
+ValueError true
+ValueError true
+ValueError true
+ValueError true
+ValueError true
+bytearray(b'<h\x01\x02\x03l>>\x00\x01\x02BC')
+50001 60000 50001 ['a', 'b c '] [' a  b', 'c'] ['a '] [] ['a', 'b'] ['a', 'b\x1cc']
