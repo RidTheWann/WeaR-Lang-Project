@@ -1768,6 +1768,13 @@ impl<'a> Checker<'a> {
     fn super_call(&mut self, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         let class = self.cxr().env.self_ty.filter(|_| self.cxr().env.owner.is_some());
         let base = class.and_then(|c| self.base_type(c));
+        if &*name.name == "__init_subclass__" {
+            // `object` has one that does nothing.
+            let found = base.and_then(|b| self.method_for(b, &name.name, &args));
+            let Some((f, owner)) = found else { return nothing(span) };
+            self.cls = self.cxr().env.generics.iter().find(|g| self.d.cls_names.contains(&g.0)).map(|g| g.1).or(class);
+            return self.call_fn(f, Some(owner), None, &[], args, want, span);
+        }
         let me = match self.resolve("self") {
             Res::Var(v) => Some(v),
             _ => None,

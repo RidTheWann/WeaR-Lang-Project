@@ -351,7 +351,31 @@ impl<'a> Checker<'a> {
                 out.extend(assign);
             }
         }
+        out.extend(self.announce(c, d));
         out
+    }
+
+    /// Python calls `__init_subclass__` of the base for every class that inherits from it.
+    fn announce(&mut self, c: &'a ast::ClassDef, d: DeclId) -> Option<TStmt> {
+        let span = c.name.span;
+        let ty = self.t.mk(TyK::Nom(d, vec![].into()));
+        let base = if c.generics.is_empty() { self.base_type(ty) } else { None };
+        let args: Vec<_> = c.options.iter().map(|a| CallArg { name: a.name.as_ref(), value: Av::E(&a.value) }).collect();
+        let hook = base.and_then(|b| self.method_for(b, "__init_subclass__", &args)).filter(|(f, _)| self.d.func(*f).def.cls.is_some());
+        let Some((f, owner)) = hook else {
+            if let (Some(a), Some(_)) = (c.options.first().and_then(|a| a.name.as_ref()), self.d.ty(d).base_decl) {
+                self.diag(
+                    Diag::error(a.span, format!("no `__init_subclass__` takes the option `{}`", a.name), format!("tidak ada `__init_subclass__` yang menerima opsi `{}`", a.name)).help(
+                        "options after the base class are the arguments of its method `__init_subclass__(cls, ...)`",
+                        "opsi setelah kelas induk adalah argumen metode `__init_subclass__(cls, ...)` milik kelas itu",
+                    ),
+                );
+            }
+            return None;
+        };
+        self.cls = Some(ty);
+        let call = self.call_fn(f, Some(owner), None, &[], args, None, span);
+        Some(st(TS::Expr(call), span))
     }
 
     fn expr_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {

@@ -1,0 +1,3 @@
+['Csv', 'Tsv', 'Quiet'] ['csv', 'tsv']
+'a\tb\nc\td'
+['base Middle', 'base Leaf', 'middle Leaf 3']
