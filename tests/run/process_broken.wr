@@ -1,0 +1,52 @@
+# Workers that end in the middle of a task. Python's Pool waits for them for ever; its executor raises the same error.
+import os
+import time
+from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from multiprocessing import Pool, ProcessError
+from multiprocessing import TimeoutError as TooLate
+
+def work(x: int) -> int:
+    if x == 3:
+        os._exit(4)
+    return x + 1
+
+def slow(x: int) -> int:
+    time.sleep(5)
+    return x
+
+def refuse():
+    raise ValueError("not today")
+
+if __name__ == "__main__":
+    with Pool(2) as pool:
+        try:
+            print(pool.map(work, [1, 2, 3, 4], chunksize=1))
+        except ProcessError as e:
+            print("ProcessError:", e)
+        print(pool.map(work, [5, 6]))
+        r = pool.apply_async(slow, (1,))
+        try:
+            r.get(timeout=0.05)
+        except TooLate as e:
+            print(type(e).__name__)
+        start = time.time()
+    # The end of the block does not wait for `slow`.
+    print(time.time() - start < 4)
+
+    with ProcessPoolExecutor(2) as ex:
+        f = ex.submit(work, 3)
+        try:
+            f.result()
+        except BrokenExecutor as e:
+            print(type(e).__name__, "-", e)
+        try:
+            ex.submit(work, 1)
+        except BrokenProcessPool as e:
+            print(type(e).__name__, "-", e)
+
+    with ProcessPoolExecutor(2, initializer=refuse) as ex:
+        try:
+            print(list(ex.map(work, [1, 2])))
+        except BrokenProcessPool:
+            print("no worker began")

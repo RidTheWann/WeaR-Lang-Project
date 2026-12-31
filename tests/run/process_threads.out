@@ -1,0 +1,14 @@
+10 10
+[4, 10, 18]
+true 5
+ValueError no 2 true false false
+ValueError: no 2
+1
+ValueError: no 2
+[('eleven', 6), ('one', 3), ('three', 5)]
+RuntimeError: cannot schedule new futures after shutdown
+false
+true 41 [42]
+false true true false
+RuntimeError: release unlocked lock
+twice

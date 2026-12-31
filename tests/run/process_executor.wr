@@ -1,0 +1,71 @@
+# concurrent.futures with processes
+from concurrent.futures import ProcessPoolExecutor, Future, as_completed, wait, FIRST_COMPLETED, CancelledError
+import concurrent.futures
+import time
+
+def square(x: int) -> int:
+    return x * x
+
+def add(a, b):
+    return a + b
+
+def slow(x: int) -> int:
+    time.sleep(0.05 * x)
+    return x
+
+def change(xs):
+    xs.append(0)
+    xs.sort()
+    return xs
+
+base = 0
+
+def set_up(n: int):
+    global base
+    base = n
+
+def from_base(x: int) -> int:
+    return base + x
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor(max_workers=3) as ex:
+        f = ex.submit(square, 7)
+        print(f.result(), f.done(), f.exception(), f.running(), f.cancelled())
+        print(list(ex.map(square, range(8))))
+        print(list(ex.map(add, [1, 2, 3], [10, 20, 30], chunksize=2)))
+        print(list(ex.map(add, ["a", "b"], "xyz")))
+        jobs = {ex.submit(square, i): i for i in range(5)}
+        seen = {}
+        for f in as_completed(jobs):
+            seen[jobs[f]] = f.result()
+        print(sorted(seen.items()))
+        fs = [ex.submit(slow, i) for i in [4, 0, 2]]
+        done, rest = wait(fs)
+        print(len(done), len(rest), sorted([f.result() for f in done]))
+        data = [3, 1, 2]
+        print([f.result() for f in [ex.submit(change, data) for _ in range(4)]], data)
+        print(list(ex.map(change, [data, data, data])), data)
+        said = []
+        g = ex.submit(add, 1.5, 2)
+        g.add_done_callback(lambda f: said.append(f.result()))
+        g.result()
+        print(said)
+        total = 0
+        for r in ex.map(square, range(1000), chunksize=50):
+            total += r
+        print(total)
+    try:
+        ex.submit(square, 1)
+    except RuntimeError as e:
+        print("RuntimeError:", e)
+    with concurrent.futures.ProcessPoolExecutor(2, initializer=set_up, initargs=(100,)) as ex:
+        print(list(ex.map(from_base, range(4))))
+    print(base == 0 or base == 100)
+    ex = ProcessPoolExecutor()
+    futures = [ex.submit(square, i) for i in range(4)]
+    ex.shutdown(wait=True)
+    print([f.result() for f in futures])
+    try:
+        ProcessPoolExecutor(0)
+    except ValueError as e:
+        print("ValueError:", e)

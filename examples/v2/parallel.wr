@@ -1,0 +1,44 @@
+# Work on several cores: how many primes are there below thirty million?
+# `wear run examples/v2/parallel.wr 8` tries 1, 2, 4 and 8 processes.
+
+import os
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+def is_prime(n: int) -> bool:
+    if n < 4:
+        return n > 1
+    if n % 2 == 0 or n % 3 == 0:
+        return False
+    d = 5
+    while d * d <= n:
+        if n % d == 0 or n % (d + 2) == 0:
+            return False
+        d += 6
+    return True
+
+# One task. The processes share nothing: they get a range and give back a number.
+def count_primes(start: int, stop: int) -> int:
+    return sum(1 for n in range(start, stop) if is_prime(n))
+
+def count_with(workers: int, limit: int) -> int:
+    # More tasks than workers, because the ranges with big numbers take longer.
+    size = limit // 64 + 1
+    starts = range(0, limit, size)
+    with ProcessPoolExecutor(workers) as ex:
+        return sum(ex.map(count_primes, starts, [min(s + size, limit) for s in starts]))
+
+if __name__ == "__main__":
+    most = int(sys.argv[1]) if len(sys.argv) > 1 else os.cpu_count()
+    limit = 30_000_000
+    workers = 1
+    alone = 0.0
+    while workers <= most:
+        start = time.perf_counter()
+        found = count_with(workers, limit)
+        seconds = time.perf_counter() - start
+        if workers == 1:
+            alone = seconds
+        print(f"{workers} processes: {found} primes in {seconds:.2f} s, {alone / seconds:.1f} times as fast as one")
+        workers *= 2

@@ -1,0 +1,148 @@
+# Objects, structs and enums from another process: their class, what they share, and cycles.
+from multiprocessing import Pool
+from dataclasses import dataclass, field
+from enum import Enum
+
+@dataclass
+class Point:
+    x: int
+    y: float
+
+@dataclass(frozen=True)
+class Key:
+    name: str
+    n: int
+
+class Shape:
+    def __init__(self, name: str):
+        self.name = name
+
+    def area(self) -> float:
+        return 0.0
+
+class Circle(Shape):
+    def __init__(self, r: float):
+        super().__init__("circle")
+        self.r = r
+
+    def area(self) -> float:
+        return 3.0 * self.r * self.r
+
+class Ring(Circle):
+    def __init__(self, r: float, hole: float):
+        super().__init__(r)
+        self.name = "ring"
+        self.hole = hole
+
+    def area(self) -> float:
+        return super().area() - 3.0 * self.hole * self.hole
+
+class Box(Shape):
+    def __init__(self, w: int, h: int):
+        super().__init__("box")
+        self.w = w
+        self.h = h
+
+    def area(self) -> float:
+        return float(self.w * self.h)
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+class Node:
+    def __init__(self, value: int):
+        self.value = value
+        self.next = None
+
+@dataclass
+class Tree:
+    value: int
+    children: list["Tree"] = field(default_factory=list)
+
+    def total(self) -> int:
+        return self.value + sum([c.total() for c in self.children])
+
+def point(i: int):
+    return Point(i, i / 4)
+
+def shape(i: int) -> Shape:
+    if i % 4 == 0:
+        return Circle(float(i))
+    if i % 4 == 1:
+        return Box(i, 2)
+    if i % 4 == 2:
+        return Ring(float(i), 1.0)
+    return Shape(f"shape {i}")
+
+def circles(i: int) -> list[Circle]:
+    return [Circle(1.0), Ring(2.0, 1.0)]
+
+def color(i: int):
+    return [Color.RED, Color.GREEN, Color.BLUE][i % 3]
+
+def keyed(i: int):
+    return {Key("a", i): {i, i + 1}, Key("b", i): set()}
+
+def ring(n: int):
+    first = Node(0)
+    last = first
+    for i in range(1, n):
+        last.next = Node(i)
+        last = last.next
+    last.next = first
+    return first
+
+def tree(depth: int) -> Tree:
+    if depth == 0:
+        return Tree(1)
+    return Tree(depth, [tree(depth - 1), tree(depth - 1)])
+
+def rows(n: int):
+    row = [0] * n
+    return [row for _ in range(n)]
+
+def same(x):
+    return (x, x)
+
+def measure(s: Shape) -> float:
+    s.name = "changed"
+    return s.area()
+
+def total(p: Point, k: Key) -> str:
+    return f"{p} {k}"
+
+if __name__ == "__main__":
+    with Pool(3) as pool:
+        print(pool.map(point, [1, 2]))
+        for s in pool.map(shape, range(5)):
+            print(type(s).__name__, s.name, s.area(), isinstance(s, Circle))
+        print([type(c).__name__ for c in pool.apply(circles, (1,))])
+        print(pool.map(color, range(4)))
+        print([c is Color.GREEN for c in pool.map(color, range(3))])
+        print(pool.map(keyed, [1, 2]))
+        # The list is one list seven times, as in the worker.
+        r = pool.apply(rows, (3,))
+        r[0][1] = 5
+        print(r)
+        a, b = pool.apply(same, ([1],))
+        a.append(2)
+        print(b, a is b)
+        c, d = pool.apply(same, (Circle(2.0),))
+        c.name = "other"
+        print(d.name, c is d)
+        n = pool.apply(ring, (5,))
+        seen = []
+        at = n.next
+        while at is not None and len(seen) < 9:
+            seen.append(at.value)
+            if at is n:
+                seen.append(-1)
+            at = at.next
+        print(seen)
+        n.next = None
+        print(pool.apply(tree, (10,)).total(), pool.apply(tree, (2,)))
+        box = Box(2, 3)
+        print(pool.map(measure, [box, Ring(3.0, 1.0)]), box.name)
+        print(pool.starmap(total, [(Point(1, 2.5), Key("k", 3))]))

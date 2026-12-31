@@ -1,0 +1,12 @@
+beforeworker 1
+worker 2
+[1, 2]
+BrokenProcessPool: A process in the process pool was terminated abruptly while the future was running or pending.
+BrokenProcessPool: A child process terminated abruptly, the process pool is not usable anymore
+BrokenProcessPool: A process in the process pool was terminated abruptly while the future was running or pending.
+BrokenProcessPool: A child process terminated abruptly, the process pool is not usable anymore
+true 1
+false -15 0
+-9
+false
+0

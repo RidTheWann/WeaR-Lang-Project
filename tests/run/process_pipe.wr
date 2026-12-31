@@ -1,0 +1,20 @@
+# Two processes that answer each other: without fork that would need both at once.
+from multiprocessing import Pipe, Process
+
+def echo(conn):
+    while True:
+        text = conn.recv()
+        if text is None:
+            conn.close()
+            return
+        conn.send(text.upper())
+
+if __name__ == "__main__":
+    here, there = Pipe()
+    p = Process(target=echo, args=(there,))
+    p.start()
+    for word in ["one", "two"]:
+        here.send(word)
+        print(here.recv())
+    here.send(None)
+    p.join()

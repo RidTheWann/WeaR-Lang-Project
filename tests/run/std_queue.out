@@ -1,0 +1,14 @@
+3 false false
+0 1 2 true
+Empty
+Empty true
+ValueError: task_done() called too many times
+true
+Full
+a
+z y 1
+(1, 'a')
+(2, 'b')
+(3, 'c')
+2.5 true
+221445 334 666

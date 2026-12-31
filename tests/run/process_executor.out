@@ -1,0 +1,15 @@
+49 true none false false
+[0, 1, 4, 9, 16, 25, 36, 49]
+[11, 22, 33]
+['ax', 'by']
+[(0, 0), (1, 1), (2, 4), (3, 9), (4, 16)]
+3 0 [0, 2, 4]
+[[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]] [3, 1, 2]
+[[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]] [3, 1, 2]
+[3.5]
+332833500
+RuntimeError: cannot schedule new futures after shutdown
+[100, 101, 102, 103]
+true
+[0, 1, 4, 9]
+ValueError: max_workers must be greater than 0
