@@ -854,6 +854,14 @@ const __pow10 = [1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 1000000
     1000000000.0, 10000000000.0, 100000000000.0, 1000000000000.0, 10000000000000.0, 100000000000000.0,
     1000000000000000.0]
 
+# `xs = [x / 2 for x in xs]`: a variable whose ints become floats later, see rebind.rs.
+def __as_floats(x):
+    if x is int: return float(x)
+    elif x is list[float]: return x
+    elif x is list: return [__as_floats(y) for y in x]
+    elif x is dict: return {k: __as_floats(v) for k, v in x.items()}
+    else: return x
+
 def sorted(xs, key=none, reverse: bool = false):
     out = list(xs)
     out.sort(key=key, reverse=reverse)

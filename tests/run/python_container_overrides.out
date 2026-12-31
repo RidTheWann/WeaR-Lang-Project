@@ -1,0 +1,12 @@
+[5, 7, 9] [3, 3, 3] [2, 4, 6] [3, 6, 9] 32 [1, 2, 3] Vector true true true
+{'debug': false, 'level': 3} {'debug': false, 'level': 9} none 7 x.ini dict_keys(['debug', 'level']) true
+['a', 'c']
+apple x5, pear x1 6 2 {'apple': 5, 'pear': 1}
+apple x5
+apple 5
+hi Ann (5) {'name': 'Ann', 'age': 5} {"name": "Ann", "age": 5} [{"name": "Ann", "age": 5}]
+1 x 3 {'a': 1, 'b': 'x', 'c': 3}
+[9, 16, 25] 25 [9, 16] 1 true 3
+9 9-16-25 [9, 16, 25, 1] [25, 16, 9] (9, 16, 25) true
+000
+007 3

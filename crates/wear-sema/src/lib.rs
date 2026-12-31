@@ -7,6 +7,7 @@ mod attr_hooks;
 mod callables;
 mod check;
 mod class_attrs;
+mod containers;
 mod decls;
 mod decorate;
 mod defaults;
@@ -189,7 +190,7 @@ pub fn compile(
             worst = Some(more);
         }
         split = !options.strict && unions.split(&mut loaded, &wishes.rebinds);
-        if !split && !unions.learn(&mut loaded, &wishes.apart) {
+        if !split && !unions.learn(&mut loaded, &wishes.apart) && !unions.float_lists(&mut loaded, &wishes.float_lists) {
             if wishes.may_share && share {
                 share = false;
                 continue;
@@ -308,6 +309,8 @@ struct Wishes {
     mix: Vec<modules::ModId>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     rebinds: Vec<rebind::Site>,
+    /// Lists of ints that get floats, see `rebind::float_list`.
+    float_lists: Vec<rebind::Site>,
     /// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
     /// assignment does not make a new variable. `may_grow`: this would help, `grow`: do it.
     may_grow: bool,
@@ -367,6 +370,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         if diags.iter().any(Diag::is_error) {
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
+            wishes.float_lists.append(&mut c.float_lists);
             wishes.may_grow |= c.may_grow;
             wishes.may_mix_variables |= c.may_mix;
             wishes.may_share |= c.may_share;

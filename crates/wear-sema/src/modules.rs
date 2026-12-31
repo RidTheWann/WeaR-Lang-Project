@@ -328,6 +328,9 @@ impl ModuleLoader<'_> {
             if self.map.file(file).text.contains('*') {
                 crate::star_lambdas::module(&mut ast.body);
             }
+            if ["(dict", "(list", "(Dict", "(List", "(kamus", "(daftar"].iter().any(|w| self.map.file(file).text.contains(w)) {
+                crate::containers::module(&mut ast.body);
+            }
             crate::lasting::module(&mut ast.body);
             crate::typing::open_checks(&mut ast.body);
             crate::annotations::aliases(&mut ast.body);
@@ -378,11 +381,11 @@ impl ModuleLoader<'_> {
         if reflects {
             self.out.reflects |= crate::open_attrs::module(&mut ast.body, self.diags);
         }
-        let hooks = if reflects || has(&["__getattr__", "__setattr__"]) { crate::attr_hooks::take(&mut ast.body) } else { vec![] };
+        let hooks = if reflects || has(&["__getattr__", "__setattr__", "__dict__ = self"]) { crate::attr_hooks::take(&mut ast.body) } else { vec![] };
         if has(&["__dict__"]) {
             crate::attr_hooks::own_dicts(&mut ast.body);
         }
-        if has(&["__setattr__"]) {
+        if has(&["__setattr__", "__dict__ = self"]) {
             decorate::set_attributes(&mut ast.body);
         }
         let argparse = has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse");

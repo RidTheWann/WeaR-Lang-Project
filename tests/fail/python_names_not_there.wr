@@ -1,4 +1,4 @@
-from collections import UserDict      # error: module `collections` has no `UserDict`
+from collections import UserString    # error: module `collections` has no `UserString`
 from functools import partialmethod   # error: module `functools` has no `partialmethod`
 from decimal import Inexact           # error: module `decimal` has no `Inexact`
 import functools

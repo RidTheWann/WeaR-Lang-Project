@@ -797,6 +797,9 @@ class _Held[T](_Thing):
             return Json.Object(fields)
         elif self.value is set:
             return Json.List([to_json(x) for x in self.value])
+        elif __has_method(self.value, "__held__"):
+            # class Stack(list)
+            return to_json(self.value.__held__())
         else:
             raise TypeError(f"Object of type {self.type_name()} is not JSON serializable")
 
@@ -1298,6 +1301,8 @@ def _with(value, encoder) -> Json:
         return Json.Object(fields)
     elif value is list or value is tuple:
         return Json.List([_with(x, encoder) for x in value])
+    elif __has_method(value, "__held__"):
+        return _with(value.__held__(), encoder)
     elif value is set or value is bytes:
         return _with(encoder.default(value), encoder)
     elif __has_method(value, "to_json"):

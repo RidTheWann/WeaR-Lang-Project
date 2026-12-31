@@ -611,7 +611,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -2764,6 +2764,8 @@ impl<'a> Checker<'a> {
             // `x is list` matches every list.
             (TyK::Tuple(_), TyK::Tuple(b)) if b.is_empty() => true,
             (TyK::Nom(..), TyK::Tuple(b)) if b.is_empty() => self.long_tuple(plain).is_some(),
+            // `isinstance(settings, dict)`
+            (TyK::Nom(..), TyK::Dict(..) | TyK::List(_)) => self.container_in(plain).is_some_and(|t| self.t.unify(t, target)),
             _ => self.t.unify(plain, target),
         };
         if !same {

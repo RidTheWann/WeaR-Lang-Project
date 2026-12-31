@@ -1265,9 +1265,9 @@ pub fn instead(module: &str, name: &str) -> Option<(&'static str, &'static str)>
             "write a class with the types of the fields: `class Point(NamedTuple):` and below it `x: int`, `y: int`",
             "tulis kelas dengan tipe field-nya: `class Point(NamedTuple):` lalu di bawahnya `x: int`, `y: int`",
         ),
-        ("collections", "UserDict" | "UserList" | "UserString") => (
-            "write a class that keeps the dict, list or text in a field",
-            "tulis kelas yang menyimpan dict, list atau teks di sebuah field",
+        ("collections", "UserString") => (
+            "write a class that keeps the text in a field",
+            "tulis kelas yang menyimpan teks di sebuah field",
         ),
         ("functools", "singledispatchmethod") => (
             "write one function that asks for the type: `if x is int:`",

@@ -310,14 +310,21 @@ impl<'a> Checker<'a> {
     /// can take different numbers of arguments (`max` in `reduce(max, xs)`) means this one from now
     /// on. True when the code with the name has to be checked again.
     pub(super) fn settle_arity(&mut self, f: Ty, count: usize, span: Span) -> bool {
-        if !self.pending.iter().any(|l| self.lambdas[l.ix()].arity.is_some()) {
+        // `list` may have been given up already: methods of derived classes are checked last.
+        let makers = (0..self.lambdas.len() as u32).map(LamId).filter(|l| count == 0 && self.lambdas[l.ix()].or_none);
+        let mut all: Vec<LamId> = makers.collect();
+        all.extend(self.pending.iter().filter(|l| self.lambdas[l.ix()].arity.is_some()));
+        if all.is_empty() {
             return false;
         }
         let f = self.t.zonk(f);
         let mut again = false;
-        for id in self.pending.clone() {
+        for id in all {
             let l = &self.lambdas[id.ix()];
-            let Some((least, most)) = l.arity else { continue };
+            if l.ctx >= self.ctxs.len() {
+                continue;
+            }
+            let Some((least, most)) = l.arity.or(l.or_none.then_some((0, 1))) else { continue };
             let (ctx, at, found, ty) = (l.ctx, l.span, l.params.len(), self.t.func(l.params.clone(), l.ret));
             if self.t.zonk(ty) != f || count < least || count > most {
                 continue;
@@ -329,6 +336,15 @@ impl<'a> Checker<'a> {
             self.arities.insert((self.insts[self.ctxs[ctx].inst.ix()].trace, at), count);
             self.again_from(ctx, span);
             again = true;
+        }
+        if again {
+            // The next round must not learn the old type, for example for the field that holds the function.
+            for i in 0..self.sites.len() {
+                if self.t.zonk(self.sites[i].1) == f {
+                    self.sites[i].1 = ERROR;
+                    self.hints.remove(&self.sites[i].0);
+                }
+            }
         }
         again
     }

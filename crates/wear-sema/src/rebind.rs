@@ -140,25 +140,90 @@ pub fn split(body: &mut Block, name: &Name, at: Span, count: &mut usize) -> bool
     inner(body, name, at, count).unwrap_or_else(|| apply(body, None, name, count))
 }
 
+/// `xs = [x / 2 for x in xs]` in a loop of a function that was given a list of ints:
+///
+/// ```text
+/// def halve(xs):                               def halve(xs):
+///     for i in range(3):                           ys = __as_floats(xs)
+///         xs = [x / 2 for x in xs]       =>        for i in range(3):
+///     return xs                                        ys = __as_floats([x / 2 for x in ys])
+///                                                  return ys
+/// ```
+pub fn float_list(body: &mut Block, name: &Name, at: Span, count: &mut usize) -> bool {
+    let mut change = |body: &mut Block, params: Option<&[Param]>, count: &mut usize| {
+        let mut outer = false;
+        each_statement(body, &mut |s| outer |= matches!(&s.kind, StmtKind::Global(ns) | StmtKind::Nonlocal(ns) if ns.iter().any(|n| n.name == *name)));
+        let mut found = false;
+        if outer {
+            return false;
+        }
+        each_statement(body, &mut |s| {
+            let StmtKind::Assign { targets, value } = &mut s.kind else { return };
+            let is_it = matches!(&targets[..], [Expr { kind: ExprKind::Name(n), .. }] if n == name);
+            let done = matches!(&value.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(n) if &**n == FLOATS));
+            if is_it && !done {
+                found |= targets[0].span == at;
+                let old = value.clone();
+                *value = crate::decorate::call(crate::decorate::name(FLOATS, old.span), vec![old.clone()], old.span);
+            }
+        });
+        if let Some(p) = params.and_then(|ps| ps.iter().find(|p| p.name.name == *name)).filter(|_| found) {
+            *count += 1;
+            let new: Name = format!("{}{MARK}{count}", name.split(MARK).next().unwrap_or(name)).into();
+            let at = p.name.span;
+            crate::decorate::rewrite(body, &mut |e| {
+                if let ExprKind::Name(n) = &mut e.kind {
+                    if n == name {
+                        *n = new.clone();
+                    }
+                }
+            });
+            let value = crate::decorate::call(crate::decorate::name(FLOATS, at), vec![crate::decorate::name(name, at)], at);
+            body.insert(0, Stmt { kind: StmtKind::Assign { targets: vec![crate::decorate::name(&new, at)], value }, span: at });
+        }
+        found
+    };
+    inner_with(body, at, count, &mut change).unwrap_or_else(|| change(body, None, count))
+}
+
+/// In the prelude: the same with floats in the place of ints.
+pub const FLOATS: &str = "__as_floats";
+
+/// The statements of one function, without those of the functions in it.
+fn each_statement(b: &mut Block, f: &mut dyn FnMut(&mut Stmt)) {
+    for s in b {
+        f(s);
+        if !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) {
+            blocks_mut(s, &mut |b| each_statement(b, f));
+        }
+    }
+}
+
 fn inner(b: &mut Block, name: &Name, at: Span, count: &mut usize) -> Option<bool> {
+    inner_with(b, at, count, &mut |b, params, count| apply(b, params, name, count))
+}
+
+/// Calls `change` for the body of the innermost function around `at`.
+type Change<'c> = &'c mut dyn FnMut(&mut Block, Option<&[Param]>, &mut usize) -> bool;
+fn inner_with(b: &mut Block, at: Span, count: &mut usize, change: Change) -> Option<bool> {
     let holds = |s: Span| s.file == at.file && s.lo <= at.lo && at.hi <= s.hi;
-    let function = |f: &mut Rc<FuncDef>, count: &mut usize| {
+    let function = |f: &mut Rc<FuncDef>, count: &mut usize, change: Change| {
         if !holds(f.span) {
             return None;
         }
         let f = Rc::make_mut(f);
-        let deeper = inner(&mut f.body, name, at, count);
-        Some(deeper.unwrap_or_else(|| apply(&mut f.body, Some(&f.params), name, count)))
+        let deeper = inner_with(&mut f.body, at, count, change);
+        Some(deeper.unwrap_or_else(|| change(&mut f.body, Some(&f.params), count)))
     };
     for s in b {
         let done = match &mut s.kind {
-            StmtKind::Func(f) => function(f, count),
-            StmtKind::Class(c) if holds(c.span) => Rc::make_mut(c).methods.iter_mut().find_map(|m| function(m, count)),
-            StmtKind::Enum(c) if holds(c.span) => Rc::make_mut(c).methods.iter_mut().find_map(|m| function(m, count)),
-            StmtKind::Extend(c) if holds(c.span) => Rc::make_mut(c).methods.iter_mut().find_map(|m| function(m, count)),
+            StmtKind::Func(f) => function(f, count, change),
+            StmtKind::Class(c) if holds(c.span) => Rc::make_mut(c).methods.iter_mut().find_map(|m| function(m, count, change)),
+            StmtKind::Enum(c) if holds(c.span) => Rc::make_mut(c).methods.iter_mut().find_map(|m| function(m, count, change)),
+            StmtKind::Extend(c) if holds(c.span) => Rc::make_mut(c).methods.iter_mut().find_map(|m| function(m, count, change)),
             _ => {
                 let mut done = None;
-                blocks_mut(s, &mut |b| done = done.or_else(|| inner(b, name, at, count)));
+                blocks_mut(s, &mut |b| done = done.or_else(|| inner_with(b, at, count, change)));
                 done
             }
         };

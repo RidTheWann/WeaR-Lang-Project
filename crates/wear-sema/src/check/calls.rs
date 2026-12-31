@@ -33,6 +33,8 @@ pub struct CallArg<'a> {
 
 /// For the values of `*args` and `**options` when a call gives none.
 pub(super) const REST_SLOT: u32 = 900;
+/// The type of a list or dict that is written as an argument.
+const LITERAL_SLOT: u32 = 902;
 
 /// `**d` in a call is an argument with this name.
 fn is_named_rest(name: &Ident) -> bool {
@@ -1237,7 +1239,19 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                     }
-                    self.av(&value, want)
+                    match &value {
+                        // `halve([1, 2])`: the function may make it a list of floats.
+                        Av::E(e) if want.is_none() && !is_std && matches!(e.kind, ExprKind::List(_) | ExprKind::ListComp { .. } | ExprKind::Dict(_) | ExprKind::DictComp { .. }) => {
+                            let ty = self.open(e.span, LITERAL_SLOT);
+                            let want = self.t.open_var(ty).is_none().then_some(ty);
+                            let x = self.av(&value, want);
+                            if want.is_none() && !matches!(x.kind, TK::Error) {
+                                self.t.unify(ty, x.ty);
+                            }
+                            x
+                        }
+                        _ => self.av(&value, want),
+                    }
                 }
             };
             let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
@@ -1698,7 +1712,7 @@ impl<'a> Checker<'a> {
             Ok(x) => return x,
             Err(args) => args,
         };
-        let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
+        let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty, name) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 if !self.has_override(ty, f) {
@@ -2296,6 +2310,8 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         };
+        let named = matches!(&*name.name, "__init__" | "update") && args.iter().any(|a| a.name.is_some());
+        let args = if named && self.takes_names(base, &name.name) { self.named_as_dict(args, span) } else { args };
         let seen = self.visible(base);
         let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), seen);
         if &*name.name != "__init__" {
@@ -2490,7 +2506,7 @@ impl<'a> Checker<'a> {
             return self.mistake_as(x, ty);
         }
         let named = args.iter().any(|a| a.name.is_some_and(|n| !matches!(&*n.name, "items" | "default_factory")));
-        let args = if named && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
+        let args = if named && self.takes_names(ty, "__init__") { self.named_as_dict(args, span) } else { args };
         match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return self.cx().miscounted.take().unwrap_or(failed) };
