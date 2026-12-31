@@ -173,6 +173,11 @@ fn all_compile(dirs: &[&str], targets: &[Target], at_least: usize) {
             if *t != Target::Js && path.contains("/web/") {
                 continue;
             }
+            // So do those that the test runner skips on every native system, see `skip_reason` there.
+            let skip = std::fs::read_to_string(root().join(path.replace(".wr", ".skip"))).unwrap_or_default();
+            if *t == Target::Native && skip.lines().any(|l| l.starts_with("native ")) {
+                continue;
+            }
             let (p, ms) = compile_file(&path, *t);
             if p.is_none() {
                 let first = ms.iter().find(|m| m.error).map(|m| format!("{}:{}: {}", m.file, m.line, m.text));

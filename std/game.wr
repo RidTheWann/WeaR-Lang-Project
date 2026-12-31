@@ -19,8 +19,9 @@
 #
 # Native programs draw with a built-in software renderer and show the picture through SDL2 (loaded at
 # run time) or the Windows API. For tests and servers, WEAR_GAME_HEADLESS=<frames> runs that many
-# frames of 1/60 s without a window, WEAR_GAME_KEYS="right@0-30,space@10-11" holds keys during these
-# frames, and WEAR_GAME_SHOT=<file.ppm> saves the last picture when the game ends, by `quit()` too.
+# frames of 1/60 s without a window, WEAR_GAME_KEYS="right@0-30,space@10-11" presses and releases keys
+# at these frames (the first one is 0), and WEAR_GAME_SHOT=<file.ppm> saves the last picture when the game ends, by
+# `quit()` too.
 
 const BLACK = 0x000000
 const WHITE = 0xFFFFFF
