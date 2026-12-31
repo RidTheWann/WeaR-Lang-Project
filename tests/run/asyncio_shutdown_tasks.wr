@@ -1,0 +1,20 @@
+import asyncio
+# tasks created while the loop shuts down, and a task that waits for ever
+async def forever():
+    await asyncio.Event().wait()
+
+async def spawns():
+    try:
+        await asyncio.sleep(100)
+    finally:
+        asyncio.create_task(asyncio.sleep(1000))
+        print("spawned")
+
+async def main():
+    asyncio.create_task(forever())
+    asyncio.create_task(spawns())
+    await asyncio.sleep(0)
+    print("main ends")
+
+asyncio.run(main())
+print("after")

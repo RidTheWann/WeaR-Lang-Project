@@ -87,7 +87,7 @@ impl<'a> Checker<'a> {
 
     /// The same if `e` has an optional type.
     pub(super) fn hoped_value(&mut self, e: TExpr) -> TExpr {
-        if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.hoped(e) } else { e }
+        if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.hoped(e) } else { self.settled(e) }
     }
 
     /// The same if `e` may be none, or has a class without the member `name`.

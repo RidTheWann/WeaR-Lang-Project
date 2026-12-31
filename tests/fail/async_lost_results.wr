@@ -1,0 +1,22 @@
+# One list of tasks whose results have different types: the results cannot be used, waiting for them works.
+import asyncio
+
+async def number():
+    return 1
+
+async def text():
+    return "one"
+
+async def main():
+    tasks = [asyncio.create_task(number()), asyncio.create_task(text())]
+    await asyncio.wait(tasks)
+    for t in tasks:
+        await t
+    print(await tasks[0])  # error: the type of this result is not known: the tasks give results of different types
+    for t in tasks:
+        x = t.result()  # error: `AnyTask` has no field or method `result`
+    a, b = await asyncio.gather(*tasks)  # error: the type of this result is not known
+    first, second = await asyncio.gather(number(), text())
+    print(first + 1, second.upper())
+
+asyncio.run(main())

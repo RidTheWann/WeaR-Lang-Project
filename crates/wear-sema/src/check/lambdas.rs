@@ -530,7 +530,7 @@ impl<'a> Checker<'a> {
             LamSrc::Def(d) => {
                 let mut ss = self.block(&d.body);
                 self.block_result(&mut ss, &name, d.name.span, scan::returns_value(&d.body));
-                ss
+                self.known_to_loop(ss, d)
             }
             LamSrc::Gen { elt, clauses, head } => self.gen_exp_body(elt, clauses, head, gen.unwrap_or(ERROR)),
             LamSrc::Name(e) => {

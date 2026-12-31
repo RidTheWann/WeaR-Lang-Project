@@ -664,6 +664,9 @@ impl<'a> Checker<'a> {
         if matches!(op, CmpOp::Is | CmpOp::IsNot) {
             return self.identity(a, b, op == CmpOp::IsNot, span);
         }
+        if !self.cxr().env.is_std && (self.outcome(a.ty).is_some() || self.outcome(b.ty).is_some()) {
+            return self.outcome_cmp(op, a, b, span);
+        }
         let hopeful = orders(op) && [&ka, &kb].iter().any(|k| matches!(k, TyK::Optional(_)));
         if hopeful && [&a, &b].iter().any(|x| self.hope(x).is_some()) {
             let (a, b) = (self.hoped_value(a), self.hoped_value(b));
@@ -808,6 +811,8 @@ impl<'a> Checker<'a> {
             if (ka == TyK::Str && number(&kb)) || (kb == TyK::Str && number(&ka)) {
                 d = d.help("convert one side with `str(...)` or `int(...)`", "ubah salah satu sisi dengan `str(...)` atau `int(...)`");
             }
+            let d = self.about_coroutine(d, a.ty);
+            let d = self.about_coroutine(d, b.ty);
             self.diag(d);
             return TExpr { ty: BOOL, ..TExpr::error(span) };
         };

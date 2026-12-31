@@ -1424,6 +1424,20 @@ impl<'c, 'a> Lower<'c, 'a> {
                     }
                 }
             }
+            TK::Own => {
+                if let Some(object) = self.f().object.clone() {
+                    // Its class gets the `__del__` of `async_iter`.
+                    if let Type::Class(c) = *self.types.get(object.ty) {
+                        if !self.made.contains(&c) {
+                            self.made.push(c);
+                        }
+                    }
+                    // `generators` gives the variable the class of this function.
+                    return ex(ExprKind::Upcast(Box::new(object)), ty, span);
+                }
+                self.bug(span, "an object of a function that is no coroutine");
+                ExprKind::None
+            }
             TK::GenStep(a) => {
                 let a = self.expr(a);
                 return self.next_step(a, ty);
@@ -1446,13 +1460,21 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let goes_on = not(ex(ExprKind::IsNone(Box::new(step)), BOOL_T, span));
                 let mut body = vec![];
                 self.pause(false, span, &mut body);
-                let run = vec![
+                let mut run = vec![
                     st(StmtKind::Let(l, Some(a)), span),
                     st(StmtKind::Loop { cond: goes_on, body, step: vec![] }, span),
                 ];
+                // The coroutine and what it was called with go away at once, before the result is used.
+                if ty == UNIT_T {
+                    let nothing = ex(ExprKind::Block(vec![], Box::new(ex(ExprKind::Int(0), INT_T, span))), ty, span);
+                    return self.with(vec![st(StmtKind::Block(run), span)], nothing);
+                }
                 let value = self.handed_over(c);
                 let value = self.step_value(value, ty);
-                return self.with(run, value);
+                let r = self.new_local("result", ty);
+                let result = ex(ExprKind::Local(r), ty, span);
+                run.push(st(StmtKind::Assign(result.clone(), value), span));
+                return self.with(vec![st(StmtKind::Let(r, None), span), st(StmtKind::Block(run), span)], result);
             }
             TK::TypeName(a) => {
                 let shown = self.c.show(a.ty);

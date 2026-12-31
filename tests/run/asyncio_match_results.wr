@@ -1,0 +1,64 @@
+import asyncio
+
+class Boom(ValueError):
+    def __init__(self, code):
+        super().__init__(f"boom {code}")
+        self.code = code
+
+class Item:
+    def __init__(self, n): self.n = n
+
+async def f(x):
+    await asyncio.sleep(0)
+    if x == 1: raise Boom(7)
+    if x == 2: raise KeyError("k")
+    return Item(x)
+
+async def nothing(x):
+    if x: raise ValueError("n")
+
+async def g(x):
+    if x == 1: raise OSError("os")
+    return None if x == 2 else x * 1.5
+
+async def main():
+    rs = await asyncio.gather(*[f(i) for i in range(4)], return_exceptions=True)
+    for r in rs:
+        match r:
+            case Boom(code=c):
+                print("boom", c)
+            case LookupError() as e:
+                print("lookup", type(e).__name__, e)
+            case Item(n=0):
+                print("zero")
+            case Item() as it:
+                print("item", it.n)
+            case _:
+                print("else")
+    for r in rs:
+        match r:
+            case Exception() | Item(n=0):
+                print("err or 0")
+            case Item():
+                print("item", r.n)
+    for r in await asyncio.gather(nothing(0), nothing(1), return_exceptions=True):
+        match r:
+            case None:
+                print("fine")
+            case BaseException():
+                print("bad", r, r.args)
+    for r in await asyncio.gather(*map(g, [0, 1, 2, 3]), return_exceptions=True):
+        match r:
+            case OSError():
+                print("OSError")
+            case None:
+                print("none")
+            case float(x) if x > 1:
+                print("float", x)
+            case x:
+                print("x", x)
+    a = (await asyncio.gather(f(1), return_exceptions=True))[0]
+    if isinstance(a, Boom) and a.code == 7:
+        print("isinstance", a.code)
+
+asyncio.run(main())

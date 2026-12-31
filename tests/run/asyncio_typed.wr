@@ -1,0 +1,145 @@
+import asyncio, time, sys, functools
+from typing import Any, Callable, Awaitable, AsyncIterator, Optional, Protocol, Generic, TypeVar
+from collections import deque
+T = TypeVar("T")
+R = TypeVar("R")
+
+class Handler(Protocol):
+    async def handle(self, msg: str) -> str: ...
+
+class Echo:
+    async def handle(self, msg: str) -> str:
+        await asyncio.sleep(0)
+        return msg
+
+class Upper:
+    def __init__(self, inner: Handler): self.inner = inner
+    async def handle(self, msg: str) -> str:
+        return (await self.inner.handle(msg)).upper()
+
+class Channel(Generic[T]):
+    def __init__(self, size: int = 0):
+        self._items: deque[T] = deque()
+        self._size = size
+        self._closed = False
+        self._recv = asyncio.Condition()
+    async def send(self, x: T) -> None:
+        async with self._recv:
+            self._items.append(x)
+            self._recv.notify_all()
+    async def close(self) -> None:
+        async with self._recv:
+            self._closed = True
+            self._recv.notify_all()
+    def __aiter__(self): return self
+    async def __anext__(self) -> T:
+        async with self._recv:
+            while not self._items:
+                if self._closed: raise StopAsyncIteration
+                await self._recv.wait()
+            return self._items.popleft()
+
+async def amap(f: Callable[[T], Awaitable[R]], xs: AsyncIterator[T]) -> AsyncIterator[R]:
+    async for x in xs:
+        yield await f(x)
+
+async def bounded(n: int, coros):
+    sem = asyncio.Semaphore(n)
+    async def one(c):
+        async with sem:
+            return await c
+    return await asyncio.gather(*[one(c) for c in coros])
+
+class Cache:
+    _instance: Optional["Cache"] = None
+    def __init__(self): self.hits = 0; self.d: dict[str, int] = {}
+    @classmethod
+    async def get(cls) -> "Cache":
+        if cls._instance is None:
+            await asyncio.sleep(0)
+            cls._instance = cls()
+        return cls._instance
+    async def fetch(self, k: str, make: Callable[[], Awaitable[int]]) -> int:
+        if k in self.d:
+            self.hits += 1
+            return self.d[k]
+        v = self.d[k] = await make()
+        return v
+
+def timed(label: str):
+    def deco(f):
+        @functools.wraps(f)
+        async def w(*args, **kwargs):
+            t = time.perf_counter()
+            try:
+                return await f(*args, **kwargs)
+            finally:
+                print(label, f.__name__, time.perf_counter() - t < 5)
+        return w
+    return deco
+
+@timed("t:")
+async def job(a: int, b: int = 2) -> int:
+    await asyncio.sleep(0)
+    return a * b
+
+async def double(x: int) -> str:
+    return str(x) * 2
+
+async def producer(ch, n):
+    for i in range(n):
+        await ch.send(i)
+        await asyncio.sleep(0)
+    await ch.close()
+
+async def ladder(n):
+    try:
+        if n == 0:
+            raise ValueError("bottom")
+        await ladder(n - 1)
+    except ValueError as e:
+        if n == 2:
+            raise RuntimeError(f"wrapped {e}") from e
+        raise
+    finally:
+        print("up", n)
+
+async def main() -> int:
+    h: Handler = Upper(Upper(Echo()))
+    print(await h.handle("hey"))
+    ch: Channel[int] = Channel()
+    p = asyncio.create_task(producer(ch, 4))
+    print([x async for x in amap(double, ch)])
+    await p
+    print(await bounded(2, [job(i) for i in range(3)]), await job(3, b=5))
+    c = await Cache.get()
+    async def mk(): return 42
+    print(await c.fetch("a", mk), await c.fetch("a", mk), (await Cache.get()).hits, c is await Cache.get())
+    try:
+        await ladder(4)
+    except RuntimeError as e:
+        print("caught", e)
+    res = [None] * 3
+    async def put(i, v): res[i] = v
+    await asyncio.gather(*(put(i, i * i) for i in range(3)))
+    print(res)
+    flag = False
+    async def setter():
+        nonlocal flag
+        await asyncio.sleep(0)
+        flag = True
+    t = asyncio.create_task(setter())
+    n = 0
+    while not flag:
+        n += 1
+        await asyncio.sleep(0)
+    print(n)
+    match await job(1):
+        case 2: print("two")
+        case _: print("?")
+    x = (await job(1)) if n else (await job(2))
+    print(f"{x:03d} {await double(7)!r} {(await job(2, 3)) / 4:.2f}")
+    return 7
+
+if __name__ == "__main__":
+    print(asyncio.run(main()))

@@ -1,0 +1,22 @@
+HEY
+['00', '11', '22', '33']
+t: job true
+t: job true
+t: job true
+t: job true
+[0, 2, 4] 15
+42 42 1 true
+up 0
+up 1
+up 2
+up 3
+up 4
+caught wrapped bottom
+[0, 1, 4]
+2
+t: job true
+two
+t: job true
+t: job true
+002 '77' 1.50
+7

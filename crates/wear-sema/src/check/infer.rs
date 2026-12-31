@@ -543,7 +543,7 @@ impl<'a> Checker<'a> {
             }
             _ => d,
         };
-        if self.coro_result(to).is_none() {
+        if self.coro_result(to).is_none() && !matches!(self.t.get(to), TyK::Func(..)) {
             d = self.about_coroutine(d, from);
         }
         self.diag(d);
@@ -806,7 +806,7 @@ impl<'a> Checker<'a> {
         let long = self.long_tuple(to);
         let e = match self.t.get(e.ty) {
             // `none` alone has no type yet.
-            TyK::NoneT => TExpr::new(TK::None, self.t.optional(INT), span),
+            TyK::NoneT => none_as(e, self.t.optional(INT)),
             TyK::Nom(..) if self.t.zonk(e.ty) == self.t.zonk(to) => return Err(e),
             // A tuple may mix types, generic code cannot walk through it: it becomes a list.
             TyK::Tuple(ts) if of_tuple.is_some() || self.d.func(f).params().first().is_some_and(|p| p.ty.is_none()) => {
@@ -1214,6 +1214,11 @@ impl<'a> Checker<'a> {
                 }
                 None => false,
             },
+            TyK::Nom(..) if self.is_lost(ty) => {
+                self.lost_result(span);
+                self.failed_ops.insert((op, ty));
+                return false;
+            }
             TyK::Nom(d, _) => match self.op_method(op, ty, span) {
                 Some(i) => {
                     self.ops.insert((op, ty), Some(i));
@@ -1387,7 +1392,7 @@ impl<'a> Checker<'a> {
 }
 
 /// `none` as a value of the type `to`. `await done()` is none too, but it has to run.
-fn none_as(e: TExpr, to: Ty) -> TExpr {
+pub(super) fn none_as(e: TExpr, to: Ty) -> TExpr {
     let span = e.span;
     match e.kind {
         TK::Block(st, x) => block(st, none_as(*x, to)),
