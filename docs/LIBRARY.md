@@ -4,7 +4,7 @@ Written by `tools/library_docs.py` from the source of the library; `wear doc <na
 The rules of the language are in [LANGUAGE.md](spec/LANGUAGE.md). Modules with the name of a Python module behave like Python's,
 except where section 8 of that document says otherwise.
 
-[abc](#abc) · [argparse](#argparse) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [collections](#collections) · [collections.abc](#collectionsabc) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [glob](#glob) · [hashlib](#hashlib) · [heapq](#heapq) · [html](#html) · [http](#http) · [io](#io) · [itertools](#itertools) · [json](#json) · [logging](#logging) · [math](#math) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [random](#random) · [re](#re) · [secrets](#secrets) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [time](#time) · [typing](#typing) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [unittest](#unittest) · [web](#web) · [zlib](#zlib)
+[abc](#abc) · [argparse](#argparse) · [asyncio](#asyncio) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [collections](#collections) · [collections.abc](#collectionsabc) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [glob](#glob) · [hashlib](#hashlib) · [heapq](#heapq) · [html](#html) · [http](#http) · [io](#io) · [itertools](#itertools) · [json](#json) · [logging](#logging) · [math](#math) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [random](#random) · [re](#re) · [secrets](#secrets) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [time](#time) · [typing](#typing) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [unittest](#unittest) · [web](#web) · [zlib](#zlib)
 
 ## Functions
 
@@ -533,6 +533,201 @@ def ArgumentDefaultsHelpFormatter(prog: str, indent_increment: int = 2, max_help
 def MetavarTypeHelpFormatter(prog: str, indent_increment: int = 2, max_help_position: int = 24, width: int? = none) -> HelpFormatter
 ```
 
+### `asyncio`
+
+Many tasks in one thread that wait at the same time: for time to pass, for each other, for the net. As in Python an
+`async def` function gives a coroutine when it is called. `await` runs it, `create_task` lets it run beside the others,
+and `run` starts the first one:
+```
+import asyncio
+
+async def greet(name, delay):
+    await asyncio.sleep(delay)
+    return f"Hello {name}"
+
+async def main():
+    print(await asyncio.gather(greet("Ana", 0.2), greet("Budi", 0.1)))
+
+asyncio.run(main())
+```
+
+A task runs until its next `await` that has to wait; then the next one runs that is ready, in the order in which they
+became ready. On a web page nothing can block: there `run` starts the coroutine and returns at once, and the page
+goes on with the tasks through its timers.
+
+```
+class InvalidStateError(Error)
+class QueueEmpty(Error)
+class QueueFull(Error)
+class QueueShutDown(Error)
+class BrokenBarrierError(RuntimeError)
+alias TimeoutError = __TimeoutError
+alias CancelledError = __CancelledError
+const FIRST_COMPLETED = "FIRST_COMPLETED"
+const FIRST_EXCEPTION = "FIRST_EXCEPTION"
+const ALL_COMPLETED = "ALL_COMPLETED"
+class Handle
+    A call that is still to come: the result of `call_soon` and `call_later`.
+    def cancel(self)
+    def cancelled(self) -> bool
+    def when(self) -> float
+class EventLoop
+    Runs the tasks and calls what is due.
+    def time(self) -> float
+        Seconds from an arbitrary start.
+    def is_running(self) -> bool
+    def is_closed(self) -> bool
+    def close(self)
+    def get_debug(self) -> bool
+    def set_debug(self, enabled: bool)
+    def call_soon(self, callback, *args, context = none) -> Handle
+    def call_later(self, delay: float, callback, *args, context = none) -> Handle
+    def call_at(self, when: float, callback, *args, context = none) -> Handle
+    def create_future(self)
+    def create_task(self, coro, name: str? = none, context = none)
+    def run_in_executor(self, executor, func, *args)
+        There are no threads: the function runs at once, and the others wait for it.
+    def run_until_complete(self, main)
+    def run_forever(self)
+    def stop(self)
+    def shutdown_asyncgens(self) -> coroutine[none]
+    def shutdown_default_executor(self) -> coroutine[none]
+def get_running_loop() -> EventLoop
+def get_event_loop() -> EventLoop
+def new_event_loop() -> EventLoop
+def set_event_loop(loop: EventLoop?)
+def run(main, *, debug = none, loop_factory = none)
+    Runs a coroutine and all tasks that it starts, and gives its result. Tasks that are left at its end are cancelled. In a
+    web page it only starts the coroutine and returns at once.
+class Runner
+    `with asyncio.Runner() as runner: runner.run(main())`
+    def run(self, coro)
+    def get_loop(self) -> EventLoop
+    def close(self)
+class Future[T](_Waitable)
+    A result that somebody will set.
+    def result(self) -> T
+    def set_result(self, result: T)
+    def add_done_callback(self, callback: fn(Future[T]), context = none)
+    def remove_done_callback(self, callback: fn(Future[T])) -> int
+class AnyTask(_Waitable)
+    What all tasks have in common, whatever their results are.
+    def get_name(self) -> str
+    def set_name(self, name)
+    def cancel(self, msg: str? = none) -> bool
+        Raises CancelledError where the task waits. The task may catch it.
+    def cancelling(self) -> int
+        The number of requests to cancel it.
+    def uncancel(self) -> int
+class Task[T](AnyTask)
+    A coroutine that runs beside the others.
+    def result(self) -> T
+    def set_result(self, result: T)
+    def set_exception(self, exception: Error)
+    def get_coro(self) -> coroutine[T]?
+    def add_done_callback(self, callback: fn(Task[T]), context = none)
+    def remove_done_callback(self, callback: fn(Task[T])) -> int
+def create_task(coro, *, name: str? = none, context = none)
+    A task runs from now on, whether somebody waits for it or not.
+def ensure_future(x, *, loop = none)
+    A coroutine becomes a task; tasks and futures stay what they are.
+def isfuture(x) -> bool
+def iscoroutine(x) -> bool
+def current_task(loop = none) -> AnyTask
+    The task that is running.
+def all_tasks(loop = none) -> set[AnyTask]
+    The tasks that have not ended, the oldest first.
+async def sleep(delay: float)
+    Waits for `delay` seconds; 0 lets the others run once. `await sleep(1, x)` gives x.
+async def sleep(delay: float, result)
+def gather(*aws)
+    Runs coroutines side by side and gives their results in the order of the arguments: a list, or a tuple if they have different
+    types. The first error is raised here at once; the others go on. With `return_exceptions` the errors stand among the results.
+def gather() -> _Gathering[list[str]]
+def gather(*aws, return_exceptions: bool = false)
+async def wait_for(aw, timeout: float?)
+    Waits for `aw`, but not longer than `timeout` seconds: then it is cancelled and TimeoutError is raised.
+class Timeout(_Caller)
+    `async with asyncio.timeout(5):` cancels its block after that time and raises TimeoutError.
+    def when(self) -> float?
+    def expired(self) -> bool
+    def reschedule(self, when: float?)
+def timeout(delay: float?) -> Timeout
+def timeout_at(when: float?) -> Timeout
+async def wait(fs, *, timeout: float? = none, return_when: str = ALL_COMPLETED)
+    Waits for some or all tasks of a list and gives two sets: `done, pending = await wait(tasks, timeout=5)`.
+def as_completed(aws, *, timeout: float? = none)
+    Gives the results in the order in which they arrive: `for c in as_completed(aws): print(await c)`, or the tasks themselves
+    with `async for`.
+def shield(aw)
+    `await shield(task)`: when the waiting task is cancelled, `task` goes on.
+async def to_thread(func, *args)
+    WeaR has no threads: the function runs at once, and all others wait for it.
+class TaskGroup(_Caller)
+    Tasks that belong together: the block ends when all of them have ended. If one fails, the others are cancelled, and the errors come
+    as an ExceptionGroup.
+    def create_task(self, coro, *, name: str? = none, context = none)
+class Lock
+    def locked(self) -> bool
+    async def acquire(self) -> bool
+    def release(self)
+class Event
+    def is_set(self) -> bool
+    def set(self)
+    def clear(self)
+    async def wait(self) -> bool
+class Condition
+    def locked(self) -> bool
+    async def acquire(self) -> bool
+    def release(self)
+    async def wait(self) -> bool
+    async def wait_for(self, predicate)
+    def notify(self, n: int = 1)
+    def notify_all(self)
+class Semaphore
+    def locked(self) -> bool
+    async def acquire(self) -> bool
+    def release(self)
+class BoundedSemaphore(Semaphore)
+    def release(self)
+class Barrier
+    `await barrier.wait()` waits until `parties` tasks do so.
+    def parties(self) -> int
+    def n_waiting(self) -> int
+    def broken(self) -> bool
+    async def wait(self) -> int
+        The number of the task among those that waited, from 0.
+    async def reset(self)
+    async def abort(self)
+class Queue[T]
+    def maxsize(self) -> int
+    def qsize(self) -> int
+    def empty(self) -> bool
+    def full(self) -> bool
+    async def put(self, item: T)
+    def put_nowait(self, item: T)
+    async def get(self) -> T
+    def get_nowait(self) -> T
+    def task_done(self)
+        Says that the work on an element that came out of the queue is done.
+    async def join(self)
+        Waits until `task_done` was called for every element.
+    def shutdown(self, immediate: bool = false)
+        From now on `put` raises QueueShutDown, and `get` does when the queue is empty.
+class PriorityQueue[T](Queue[T])
+    The smallest element comes out first.
+class LifoQueue[T](Queue[T])
+    The element that came in last comes out first.
+class Response
+    What the server answered.
+    def ok(self) -> bool
+    def json(self) -> Json
+        The text as JSON; raises ParseError.
+async def fetch(url: str, method: str = "GET", body: str = "", headers: dict[str, str] = {}) -> Response
+    Asks a web server. Raises ConnectionError if it does not answer. Native programs use the program `curl`, and the other
+    tasks wait until it is done.
+```
+
 ### `base64`
 
 Python's `base64`. The functions take and give `bytes`; what they decode may also be a str.
@@ -877,6 +1072,8 @@ language.
 ```
 def closing(thing)
     `with closing(x) as y:` calls `x.close()` at the end; `with x as y:` does the same.
+class aclosing[T]
+    `async with aclosing(x) as y:` awaits `y.aclose()` at the end.
 def nullcontext()
     Does nothing at the end.
 def nullcontext(enter_result)

@@ -21,14 +21,14 @@ from json import Json, parse as _parse_json, stringify as _stringify
 import heapq
 import _host
 
-alias TimeoutError = __TimeoutError
-alias CancelledError = __CancelledError
 
 class InvalidStateError(Error): pass
 class QueueEmpty(Error): pass
 class QueueFull(Error): pass
 class QueueShutDown(Error): pass
 class BrokenBarrierError(RuntimeError): pass
+alias TimeoutError = __TimeoutError
+alias CancelledError = __CancelledError
 
 const FIRST_COMPLETED = "FIRST_COMPLETED"
 const FIRST_EXCEPTION = "FIRST_EXCEPTION"
@@ -104,6 +104,7 @@ def _raise_thrown():
         _thrown = none
         raise e
 
+# Runs the tasks and calls what is due.
 class EventLoop:
     # The first `_next` of them have run.
     _ready: list[Handle] = []
@@ -674,6 +675,7 @@ def all_tasks(loop = none) -> set[AnyTask]: return set(_loop._tasks.values())
 
 # ------------------------------------------------------------ waiting
 
+# Waits for `delay` seconds; 0 lets the others run once. `await sleep(1, x)` gives x.
 async def sleep(delay: float):
     if delay <= 0.0:
         __pause()
@@ -706,7 +708,6 @@ class _AllDone(_Flag):
 
 # Runs coroutines side by side and gives their results in the order of the arguments: a list, or a tuple if they have different
 # types. The first error is raised here at once; the others go on. With `return_exceptions` the errors stand among the results.
-def gather() -> _Gathering[list[str]]: return _Gathering([], () => [], false)
 def gather(*aws):
     if __is_parts(aws):
         all = __each_part(aws, _future)
@@ -714,6 +715,8 @@ def gather(*aws):
     else:
         all = _each_once(aws)
         return _Gathering(_waitables(all), () => [f.result() for f in all], false)
+
+def gather() -> _Gathering[list[str]]: return _Gathering([], () => [], false)
 
 def gather(*aws, return_exceptions: bool = false):
     if __is_parts(aws):
@@ -1609,6 +1612,9 @@ def _net_done(id: int, status: int, headers: str, text: str):
 # tasks wait until it is done.
 async def fetch(url: str, method: str = "GET", body: str = "", headers: dict[str, str] = {}) -> Response:
     global _net_count
+    for name, value in headers.items():
+        if any(c in "\r\n\0" for c in name + value) or name.startswith("@"):
+            raise ValueError(f"invalid header: {name!r}")
     if not __is_js_host():
         return _curl(url, method, body, headers)
     _net_count += 1
