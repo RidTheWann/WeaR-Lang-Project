@@ -432,13 +432,14 @@ fn repl_prints_only_new_output() {
     let dir = Dir::new("repl");
     let mut child = dir.wear(&["repl", "--msg", "en"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let session = "x = 20\nprint(\"once\")\ndef twice(n):\n    return n * 2\n\ntwice(x) + 2\nx = \"no\" +\nundefined_name\n\
-                   xs = [1]\nxs.append(2)\nxs\nys = []\nz = none\nys\nys.append(\"a\")\nys\nz = 2.5\nz\ndef twice(n):\n    return n * 3\n\ntwice(1)\n:quit\nprint(9)\n";
+                   xs = [1]\nxs.append(2)\nxs\nys = []\nz = none\ny = 1 - \"a\"\nys\nys.append(\"a\")\nys\nz = 2.5\nz\ndef twice(n):\n    return n * 3\n\ntwice(1)\n:quit\nprint(9)\n";
     child.stdin.take().unwrap().write_all(session.as_bytes()).unwrap();
     let got = child.wait_with_output().unwrap();
     assert_eq!(text(&got.stdout), "once\n42\n[1, 2]\n[]\n['a']\n2.5\n3\n", "{}", text(&got.stderr));
     let errors = text(&got.stderr);
     assert!(errors.contains("undefined_name") && errors.contains("<repl>:1:"), "{errors}");
-    assert!(!errors.contains("is not known"), "{errors}");
+    // The open types of earlier entries are no mistakes, and they do not hide others.
+    assert!(!errors.contains("is not known") && errors.contains("y = 1 - \"a\""), "{errors}");
 }
 
 #[test]
@@ -575,6 +576,85 @@ fn language_server_session() {
     ] {
         assert!(out.contains(needle), "{needle} is missing in {out}");
     }
+}
+
+/// Asks the language server about places in the first file, each marked with `|` in a copy of it, and returns the
+/// answers. The other files are only on disk.
+fn ask_server(dir: &Dir, files: &[(&str, &str)], questions: &[(&str, &str)]) -> Vec<String> {
+    for (name, content) in files {
+        dir.write(name, content);
+    }
+    let frame = |body: String| format!("Content-Length: {}\r\n\r\n{body}", body.len());
+    let quoted = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"));
+    let path = dir.0.canonicalize().unwrap().join(files[0].0).to_string_lossy().replace('\\', "/");
+    let uri = format!("file:///{}", path.trim_start_matches("//?/").trim_start_matches('/'));
+    let mut input = frame("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{}}".into());
+    for (i, (method, marked)) in questions.iter().enumerate() {
+        let at = marked.find('|').unwrap();
+        let (line, column) = (marked[..at].matches('\n').count(), at - marked[..at].rfind('\n').map_or(0, |n| n + 1));
+        let document = format!("\"textDocument\":{{\"uri\":\"{uri}\",\"text\":{}}}", quoted(&marked.replacen('|', "", 1)));
+        input += &frame(format!("{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{{document}}}}}"));
+        input += &frame(format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"textDocument/{method}\",\"params\":{{{document},\"position\":{{\"line\":{line},\"character\":{column}}}}}}}",
+            i + 1
+        ));
+    }
+    let mut child = dir.wear(&["lsp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = text(&child.wait_with_output().unwrap().stdout);
+    let answer = |i: usize| out.split("Content-Length: ").find(|m| m.contains(&format!("\"id\":{i},"))).unwrap_or("").to_string();
+    (1..=questions.len()).map(answer).collect()
+}
+
+#[test]
+fn language_server_knows_scopes_and_types() {
+    let dir = Dir::new("lsp_names");
+    let util = "# Doubles a number.\ndef twice(n: int) -> int: return n * 2\n\nclass Shape:\n    name: str\n    def area(self) -> float: return 0.0\n";
+    let main = "import math\nimport util\nfrom util import Shape, twice\nclass City:\n    name: str\ndef greet(name: str) -> str:\n    return \"Hi \" + name\ndef f(xs: list[Shape]) -> float:\n    jumlah = 0.0\n    for x in xs:\n        jumlah += x.area()\n    return jumlah\n";
+    // Each question: the method, what follows `main`, what the answer must have and what it must not have.
+    let cases: &[(&str, &str, &[&str], &[&str])] = &[
+        ("completion", "math.|", &["\"sqrt\"", "\"pi\""], &["\"append\"", "\"name\""]),
+        ("completion", "print(math.|", &["\"sqrt\""], &["\"append\""]),
+        ("completion", "util.|", &["\"twice\"", "\"Shape\""], &["\"sqrt\"", "\"City\""]),
+        ("completion", "Shape(\"a\").|", &["\"name\"", "\"area\""], &["\"append\""]),
+        ("completion", "f([]).|", &["\"floor\""], &["\"append\"", "\"name\""]),
+        ("completion", "\"a b\".split().|", &["\"append\""], &["\"upper\"", "\"name\""]),
+        ("completion", "# a.|", &[], &["\"append\""]),
+        ("completion", "def g(zebra: int):\n    |", &["\"zebra\"", "\"greet\"", "\"Shape\"", "\"while\""], &["\"jumlah\",\"kind\":6"]),
+        ("hover", "print(math.sq|rt(2.0))", &["def sqrt(x: float) -> float"], &[]),
+        ("hover", "print(twi|ce(2))", &["def twice(n: int) -> int\\n", "Doubles a number."], &["return"]),
+        ("hover", "print(no|pe)", &["\"result\":null"], &[]),
+        ("definition", "twi|ce(2)", &["util.wr", "\"line\":1,\"character\":4"], &[]),
+        ("definition", "util.twi|ce(2)", &["util.wr", "\"line\":1,\"character\":4"], &[]),
+        ("definition", "Shape(\"a\").na|me", &["util.wr", "\"line\":4,\"character\":4"], &[]),
+        ("definition", "greet(na|me=\"b\")", &["main.wr", "\"line\":5,\"character\":10"], &[]),
+        ("definition", "math.sq|rt(1.0)", &["\"result\":null"], &[]),
+    ];
+    let texts: Vec<(&str, String)> = cases.iter().map(|c| (c.0, format!("{main}{}\n", c.1))).collect();
+    let mut questions: Vec<(&str, &str)> = texts.iter().map(|(m, t)| (*m, t.as_str())).collect();
+    // The field `name` of `City` has nothing to do with the parameter, and `jumlah` is not `sum` here.
+    let parameter = main.replace("\"Hi \" + name", "\"Hi \" + na|me");
+    let local = main.replace("return jumlah", "return jum|lah");
+    questions.extend([("definition", parameter.as_str()), ("hover", local.as_str())]);
+    let answers = ask_server(&dir, &[("main.wr", main), ("util.wr", util)], &questions);
+    for ((_, code, with, without), answer) in cases.iter().zip(&answers) {
+        assert!(!answer.is_empty(), "{code}: no answer");
+        with.iter().for_each(|w| assert!(answer.contains(w), "{code}: {w} is missing in {answer}"));
+        without.iter().for_each(|w| assert!(!answer.contains(w), "{code}: {w} is too much in {answer}"));
+    }
+    let [.., parameter, local] = &answers[..] else { panic!() };
+    assert!(parameter.contains("\"line\":5,\"character\":10"), "{parameter}");
+    assert!(local.contains("jumlah = 0.0") && local.contains("`float`"), "{local}");
+}
+
+#[test]
+fn vscode_extension_uses_the_server() {
+    if !has("node") {
+        return;
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/test_vscode.mjs");
+    let got = Command::new("node").arg(script).env("WEAR", env!("CARGO_BIN_EXE_wear")).output().unwrap();
+    assert!(got.status.success(), "{}{}", text(&got.stdout), text(&got.stderr));
 }
 
 #[test]
