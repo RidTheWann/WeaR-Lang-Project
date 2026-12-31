@@ -1,0 +1,6 @@
+def halves(s: str) -> (str, str):
+    left, right = s.split("-")
+    return right, left
+
+print(halves("a-b"))
+print(halves("a-b-c"))

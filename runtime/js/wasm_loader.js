@@ -231,9 +231,18 @@ async function wear_instantiate(source, options = {}) {
     try {
       return action();
     } catch (e) {
-      fileError = e?.code === undefined && !fs ? 95 : errnos[e?.code] ?? 22;
+      fileError = e?.code === undefined && !fs ? 95 : belowFile(e) ? 20 : errnos[e?.code] ?? 22;
       return failure;
     }
+  };
+  // Windows finds nothing at `a.txt/b`; other systems say that `a.txt` is not a folder.
+  const belowFile = (e) => {
+    if (e?.code !== "ENOENT" || !e.path || proc?.platform !== "win32") return false;
+    for (let at = e.path; (at = at.replace(/[\\/][^\\/]*$/, "")) !== "";) {
+      const found = fs.statSync(at, { throwIfNoEntry: false });
+      if (found || !/[\\/]/.test(at)) return found?.isFile() ?? false;
+    }
+    return false;
   };
   // The numbers of Linux. Browsers have no files.
   let fileError = 0;

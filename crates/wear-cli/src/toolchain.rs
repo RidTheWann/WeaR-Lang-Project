@@ -147,7 +147,10 @@ pub fn wasm_cc(requested: Option<&str>) -> Option<Cc> {
     }
     let mut names = vec!["clang".to_string()];
     names.extend((14..=24).rev().map(|v| format!("clang-{v}")));
-    names.extend(["/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang"].map(String::from));
+    for brew in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        let versions = (14..=24).rev().map(|v| format!("{brew}/llvm@{v}/bin/clang"));
+        names.extend([format!("{brew}/llvm/bin/clang")].into_iter().chain(versions));
+    }
     let env = std::env::var("WEAR_WASM_CC").ok();
     env.into_iter()
         .chain(names)

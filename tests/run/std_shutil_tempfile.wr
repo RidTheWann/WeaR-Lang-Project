@@ -39,8 +39,8 @@ try:
 except OSError:
     print("a link")
 os.unlink("sh/ln")
-s = shutil.which("sh")
-print(s is not None and s.endswith("/sh"), shutil.which("no-such-program-x"), shutil.which("sh/v"))
+s = shutil.which("node")
+print(s is not None and os.path.basename(s).lower() in ("node", "node.exe"), shutil.which("no-such-program-x"), shutil.which("sh/v"))
 print(shutil.get_terminal_size(), shutil.get_terminal_size((100, 50)).columns, shutil.get_terminal_size().lines)
 cols, rows = shutil.get_terminal_size(fallback=(90, 30))
 print(cols, rows)
@@ -57,7 +57,7 @@ print(os.path.exists(tmp))
 with tempfile.TemporaryDirectory(prefix="ab-", suffix=".d", dir=".") as tmp:
     print(os.path.basename(tmp)[:3], tmp[-2:], os.path.dirname(tmp) == os.getcwd() or tmp[:2])
 d = tempfile.mkdtemp()
-print(os.path.isdir(d), os.path.dirname(d) == tempfile.gettempdir(), os.stat(d).st_mode & 0o777)
+print(os.path.isdir(d), os.path.dirname(d) == tempfile.gettempdir(), os.stat(d).st_mode & 0o700)
 os.rmdir(d)
 with tempfile.NamedTemporaryFile(mode="w+", suffix=".txt") as f:
     n = f.name

@@ -830,6 +830,13 @@ _Noreturn static WR_NOINLINE void wr_badkey_f32(float k, wr_loc loc) {
 /* Declares a function under a private C name, so it cannot clash with system headers. */
 #define WR_SYMBOL(name) __asm__(WR_STRINGIFY(__USER_LABEL_PREFIX__) name)
 
+/* Not visible outside a library; on Windows nothing is unless it is exported. */
+#if defined(_WIN32)
+#define WR_HIDDEN
+#else
+#define WR_HIDDEN __attribute__((visibility("hidden")))
+#endif
+
 #if defined(WR_WASM)
 #define WR_EXPORT(name) __attribute__((export_name(name), used))
 #define WR_IMPORT(name) __attribute__((import_module("env"), import_name(name)))

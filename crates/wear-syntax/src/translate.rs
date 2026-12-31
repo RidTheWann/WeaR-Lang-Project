@@ -326,6 +326,9 @@ mod tests {
         let src = "def f(longitud): return len(longitud)";
         assert_eq!(to(src, "es"), "#lang es\nfunción f(longitud): devolver len(longitud)");
         assert_eq!(to("e.type.match(type=1)", "id"), "e.type.match(type=1)");
+        // `stop` alone on a line says nothing about a variable: there it is the keyword.
+        let src = "def f(stop):\n  if stop > 0:\n    for x in y:\n      break";
+        assert_eq!(to(&to(src, "nl"), "en"), src);
     }
 
     #[test]
@@ -351,6 +354,6 @@ mod tests {
         assert_eq!(fails("x", "xx"), "there is no dialect `xx`");
         assert_eq!(fails("if a", "es"), "expected `:` or `{` after the `if` line");
         assert_eq!(fails("mientras = 1", "es"), "`mientras` is a keyword in the dialect `es`");
-        assert_eq!(fails("def f(stop):\n  if stop > 0:\n    for x in y:\n      break", "nl"), "`stop` is a keyword in the dialect `nl`");
+        assert_eq!(fails("def stop(): pass\nfor x in y:\n  if x: break", "nl"), "`stop` is a keyword in the dialect `nl`");
     }
 }

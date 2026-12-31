@@ -28,3 +28,5 @@ Principles
 3. **Memory** is reference counting decided at compile time: parameters are borrowed, temporaries move, value types live inline. There is no
    collector and no pause. Cycles need `weak`; debug builds report leaks at exit.
 4. **No dependencies.** The compiler uses only the Rust standard library; generated C needs only a C11 compiler, wasm needs clang, JS needs nothing.
+   `crates/wear-cli/src/toolchain.rs` finds the compiler (clang, gcc or cc; gcc first on Windows) and `build.rs` chooses the options. gcc gets
+   `-fno-ipa-bit-cp`, because gcc 15.2 compiles correct C wrongly without it (`tests/run/int_bits_across_calls.wr`).

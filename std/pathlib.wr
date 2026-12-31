@@ -123,7 +123,7 @@ class PurePath:
         if not self.is_absolute():
             raise ValueError("relative path can't be expressed as a file URI")
         text = self._text
-        var out = "file:///" if _host.windows else "file://"
+        var out = "file://" if text.startswith("/") else "file:///"
         for i, c in enumerate(text):
             if c in "/_.-~" or __str_ord(c) < 128 and c.isalnum() or c == ":" and i == 1 and _host.windows:
                 out += c

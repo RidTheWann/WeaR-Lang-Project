@@ -458,7 +458,7 @@ impl Host<'_> {
     pub fn tables(&self, out: &mut String) {
         let files: Vec<String> = self.u.map.files.iter().map(|f| c_string(&f.path)).collect();
         let files = if files.is_empty() { "\"?\"".to_string() } else { files.join(", ") };
-        let _ = writeln!(out, "__attribute__((visibility(\"hidden\"))) const char *const wr_files[] = {{ {files} }};");
+        let _ = writeln!(out, "WR_HIDDEN const char *const wr_files[] = {{ {files} }};");
         let names: Vec<String> = class_names(self.u.t)
             .values()
             .map(|n| format!("(wr_str *)&{}_s", self.u.lits.borrow_mut().string(&Rc::from(n.as_str()))))

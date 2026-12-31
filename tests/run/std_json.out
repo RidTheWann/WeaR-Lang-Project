@@ -38,6 +38,6 @@ invalid JSON at line 1, column 2: expected a digit, found the end of the text
 invalid JSON at line 1, column 3: expected a digit, found the end of the text
 invalid JSON at line 1, column 6: expected four hexadecimal digits, found 'g'
 JSON int is not a string
-JSON object has no field 'nope'
+'nope'
 JSON list index out of range: index 9, length 3
 invalid JSON at line 1, column 513: nested too deeply

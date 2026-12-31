@@ -48,7 +48,7 @@ print(run(["sh", "-c", "echo hidden"], stdout=subprocess.DEVNULL).returncode)
 print("sebelum")
 run(["echo", "langsung"])
 print("sesudah")
-r = run(["sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x; cat | wc -c"], input="y" * 200000, capture_output=True, text=True)
+r = run(["sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x; cat | wc -c | tr -d ' '"], input="y" * 200000, capture_output=True, text=True)
 print(len(r.stdout), r.stdout[-8:].strip())
 with open("sp.out", "w") as f:
     run(["echo", "ke berkas"], stdout=f)

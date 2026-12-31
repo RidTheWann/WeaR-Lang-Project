@@ -97,7 +97,9 @@ class _Environ:
         for entry in _host.environ().split("\0"):
             i = entry.find("=", 1)
             if i > 0:
-                out[entry[:i]] = entry[i + 1:]
+                # Windows does not distinguish upper and lower case here.
+                key = entry[:i]
+                out[key.upper() if _host.windows else key] = entry[i + 1:]
         return out
 
     def __getitem__(self, name: str) -> str:

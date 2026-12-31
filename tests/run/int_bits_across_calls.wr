@@ -1,0 +1,12 @@
+# gcc 15.2 loses bits of a number on the way through two functions, unless it is told not to.
+def wide(width: int) -> int:
+    var steps = 0
+    for i in range(3):
+        steps += i * width
+    return steps if width >= 9 else -1
+
+def month(w: int, k: int) -> int:
+    width = max(2, w)
+    return wide(width) + k
+
+print(month(0, 0), month(10, 0), month(3, 0), month(10, 1))

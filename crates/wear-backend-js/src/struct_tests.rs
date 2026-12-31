@@ -822,7 +822,7 @@ fn random_struct_programs() {
             wants.push((seed, m.out));
             let path = std::env::temp_dir().join(format!("wear-js-{}-s{seed}.mjs", std::process::id()));
             std::fs::write(&path, p.compile(false).code).unwrap();
-            code.push_str(&format!("await import({path:?}); out.push(say.join('')); say.length = 0;\n"));
+            code.push_str(&format!("await import({:?}); out.push(say.join('')); say.length = 0;\n", url(&path)));
             files.push(path);
         }
         code.push_str("process.stdout.write(out.join('\\0'));\n");

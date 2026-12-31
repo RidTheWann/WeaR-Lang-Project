@@ -1,0 +1,49 @@
+9 satu
+dua
+ 9
+true false true false 0
+pd/.h .h false
+pd/a.txt a.txt false
+pd/b.txt b.txt false
+pd/sub sub true
+* [WindowsPath('pd/.h'), WindowsPath('pd/a.txt'), WindowsPath('pd/b.txt'), WindowsPath('pd/sub')]
+*.txt [WindowsPath('pd/a.txt'), WindowsPath('pd/b.txt')]
+**/*.txt [WindowsPath('pd/a.txt'), WindowsPath('pd/b.txt'), WindowsPath('pd/sub/c.txt')]
+** [WindowsPath('pd'), WindowsPath('pd/.h'), WindowsPath('pd/a.txt'), WindowsPath('pd/b.txt'), WindowsPath('pd/sub'), WindowsPath('pd/sub/c.txt'), WindowsPath('pd/sub/deep'), WindowsPath('pd/sub/deep/e.py')]
+**/ [WindowsPath('pd'), WindowsPath('pd/sub'), WindowsPath('pd/sub/deep')]
+*/ [WindowsPath('pd/sub')]
+sub/* [WindowsPath('pd/sub/c.txt'), WindowsPath('pd/sub/deep')]
+sub/c.txt [WindowsPath('pd/sub/c.txt')]
+nope []
+**/deep/** [WindowsPath('pd/sub/deep'), WindowsPath('pd/sub/deep/e.py')]
+*/../*.txt [WindowsPath('pd/sub/../a.txt'), WindowsPath('pd/sub/../b.txt')]
+s?b [WindowsPath('pd/sub')]
+[ab].txt [WindowsPath('pd/a.txt'), WindowsPath('pd/b.txt')]
+**/**/*.py [WindowsPath('pd/sub/deep/e.py')]
+../pd/*.txt [WindowsPath('pd/../pd/a.txt'), WindowsPath('pd/../pd/b.txt')]
+[WindowsPath('pd/a.txt'), WindowsPath('pd/b.txt'), WindowsPath('pd/sub/c.txt')] [WindowsPath('pd/.h'), WindowsPath('pd/a.txt'), WindowsPath('pd/b.txt'), WindowsPath('pd/sub'), WindowsPath('pd/sub/c.txt'), WindowsPath('pd/sub/deep'), WindowsPath('pd/sub/deep/e.py')] ['pd/sub/deep/e.py']
+[WindowsPath('.h'), WindowsPath('a.txt'), WindowsPath('b.txt'), WindowsPath('sub')] [WindowsPath('.h'), WindowsPath('a.txt'), WindowsPath('b.txt'), WindowsPath('sub')] [WindowsPath('sub/deep/e.py')]
+satu
+dua
+['satu', 'dua', 'tiga']
+3
+pd/z.txt true false
+pd/b.txt ['satu', 'dua', 'tiga']
+FileExistsError [Errno 17] File exists: 'pd'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x/y'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+ok
+OSError [Errno 39] Directory not empty: 'pd'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+IsADirectoryError [Errno 21] Is a directory: 'pd'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+FileExistsError [Errno 17] File exists: 'pd/b.txt'
+FileExistsError [Errno 17] File exists: 'pd/b.txt'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x'
+FileNotFoundError [Errno 2] No such file or directory: 'pd/x' -> 'y'
+true true true true
+true b.txt true true
+pd ['sub'] ['.h', 'b.txt']
+pd/sub ['deep'] ['c.txt']
+pd/sub/deep [] ['e.py']
+false

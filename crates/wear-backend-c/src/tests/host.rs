@@ -110,6 +110,11 @@ fn unsupported_signatures_are_reported() {
 
 #[test]
 fn wasm_module_with_glue() {
+    // Apple's clang has no wasm.
+    let targets = Command::new("clang").arg("--print-targets").output().unwrap();
+    if cfg!(target_os = "macos") && !String::from_utf8_lossy(&targets.stdout).contains("wasm32") {
+        return;
+    }
     let mut b = greeter();
     let js = b.ty(Type::JsVal);
     let callback = b.func_ty(&[STR, INT], BOOL);

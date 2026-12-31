@@ -152,7 +152,8 @@ fn compile_errors_are_status_1() {
 fn exported_types_are_checked_for_every_c_target() {
     let dir = Dir::new("export");
     dir.write("lib.wr", "export def total(xs: list[int]) -> int: return sum(xs)\n");
-    for options in [&["--lib"][..], &["--target", "wasm"], &["--lib", "--target", "wasm"]] {
+    let all: [&[&str]; 3] = [&["--lib"], &["--target", "wasm"], &["--lib", "--target", "wasm"]];
+    for &options in if has_wasm() { &all[..] } else { &all[..1] } {
         for (lang, word) in [("en", "error: "), ("id", "galat: ")] {
             let got = dir.run(&[&["build", "lib.wr", "--msg", lang], options].concat());
             let shown = text(&got.stderr);
@@ -226,9 +227,11 @@ fn libraries_can_be_used_from_c_and_javascript() {
         let got = Command::new("node").arg("usew.mjs").current_dir(&dir.0).output().unwrap();
         assert_eq!(text(&got.stdout), "7 hi é\n", "{}", text(&got.stderr));
     }
-    dir.write("taken.wr", "export def memory() -> int: return 1\n");
-    let got = dir.run(&["build", "taken.wr", "--lib", "--target", "wasm"]);
-    assert!(text(&got.stderr).contains("'memory' cannot be the name of an exported wasm function"), "{}", text(&got.stderr));
+    if has_wasm() {
+        dir.write("taken.wr", "export def memory() -> int: return 1\n");
+        let got = dir.run(&["build", "taken.wr", "--lib", "--target", "wasm"]);
+        assert!(text(&got.stderr).contains("'memory' cannot be the name of an exported wasm function"), "{}", text(&got.stderr));
+    }
     if cfg!(target_os = "linux") && has("cc") {
         dir.write(
             "use.c",

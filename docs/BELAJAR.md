@@ -254,7 +254,7 @@ cetak json.dumps({"nama": "Belang", "umur": 2, "warna": ["putih", "hitam"]})
 ```hasil
 4.0 3.142
 Oyen 4
-{"nama":"Belang","umur":2,"warna":["putih","hitam"]}
+{"nama": "Belang", "umur": 2, "warna": ["putih", "hitam"]}
 ```
 
 Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, lalu dipakai sebagai `alat.fungsi_ku()`.
@@ -294,12 +294,46 @@ Yang berbeda:
 |---|---|
 | Apa saja bisa `None` | Hanya `T?` yang bisa kosong, dan harus diperiksa dulu. `simpul.kiri!` berarti "pasti ada"; kalau ternyata kosong, program berhenti. |
 | Isi list boleh campur | Semua unsur bertipe sama. Untuk data campuran pakai kelas turunan, `pilihan`, atau `json.Json`. |
-| `xs[99]` dan `d["x"]` melempar exception | Program berhenti dan menunjukkan berkas serta barisnya. Pakai `dalam`, `d.get(k)`, atau periksa panjangnya. |
+| `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
 | `setattr`, `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. |
 | Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
-## 12. Ke mana saja
+## 12. Berkas dan JSON
+
+Kamus yang isinya bermacam-macam tipe menjadi data JSON, dan hasil `json.load` bisa dipakai seperti kamus, daftar, dan angka biasa.
+`**nama` di akhir parameter menampung argumen bernama yang tidak dikenal fungsi itu.
+
+```wear
+impor json
+
+pesanan = {"nama": "Budi", "barang": [{"apa": "kopi", "harga": 12000}, {"apa": "roti", "harga": 8500}], "catatan": kosong}
+dengan open("pesanan.json", "w") sebagai f:
+    json.dump(pesanan, f, indent=2)
+
+dengan open("pesanan.json") sebagai f:
+    data = json.load(f)
+total = jumlah(int(b["harga"]) untuk b dalam data["barang"])
+cetak(data["nama"], f"{total:,}", data["catatan"] adalah kosong)
+
+fungsi pesan(meja: int, **pilihan_lain):
+    cetak(meja, pilihan_lain)
+
+tambahan = {"gula": 2, "susu": 0}
+pesan(7, **tambahan)
+
+coba:
+    cetak(data["alamat"])
+tangkap KeyError sebagai e:
+    cetak("tidak ada:", e)
+```
+```hasil
+Budi 20,500 true
+7 {'gula': 2, 'susu': 0}
+tidak ada: 'alamat'
+```
+
+## 13. Ke mana saja
 
 | Perintah | Hasil |
 |---|---|

@@ -19,6 +19,8 @@ const wear_host = (() => {
   };
   const done = (action) => attempt(() => (action(), true), false);
   const windows = process?.platform === "win32";
+  // Paths have `/` on every system.
+  const slashes = (path) => (windows ? path.replaceAll("\\", "/") : path);
   const info = (path, follow) => (follow ? fs.statSync : fs.lstatSync)(path, { bigint: true });
   const seconds = (ns) => (ns < 0n ? "-" + seconds(-ns) : `${ns / 1000000000n}.${String(ns % 1000000000n).padStart(9, "0")}`);
   // Node takes a negative number for "now".
@@ -47,7 +49,7 @@ const wear_host = (() => {
       const s = info(path, follow);
       return [s.mode, s.ino, s.dev, s.nlink, s.uid, s.gid, s.size, seconds(s.atimeNs), seconds(s.mtimeNs), seconds(s.ctimeNs)].join(" ");
     }, ""),
-    cwd: () => attempt(() => (windows ? process.cwd().replaceAll("\\", "/") : process.cwd()), ""),
+    cwd: () => attempt(() => slashes(process.cwd()), ""),
     chdir: (path) => done(() => process.chdir(path)),
     mkdir: (path, mode) => done(() => fs.mkdirSync(path, { mode: Number(mode) })),
     rmdir: (path) => done(() => fs.rmdirSync(path)),
@@ -62,18 +64,18 @@ const wear_host = (() => {
     chmod: (path, mode) => done(() => fs.chmodSync(path, Number(mode))),
     utime: (path, access, change) => done(() => fs.utimesSync(path, moment(access), moment(change))),
     symlink: (target, link, folder) => done(() => fs.symlinkSync(target, link, folder ? "dir" : "file")),
-    readlink: (path) => attempt(() => fs.readlinkSync(path), ""),
+    readlink: (path) => attempt(() => slashes(fs.readlinkSync(path)), ""),
     // Without `native`, Node drops `..` before it follows links.
-    realpath: (path) => attempt(() => (fs.realpathSync.native ?? fs.realpathSync)(path), ""),
+    realpath: (path) => attempt(() => slashes((fs.realpathSync.native ?? fs.realpathSync)(path)), ""),
     access: (path, mode) => done(() => fs.accessSync(path, Number(mode))),
     create: (path) => done(() => fs.writeFileSync(path, "", { flag: "wx", mode: 0o600 })),
     environ: () => (process?.env ? Object.entries(process.env).map(([k, v]) => `${k}=${v}`).join("\0") : ""),
     setenv: (name, value) => done(() => { process.env[name] = value; }),
     unsetenv: (name) => done(() => { delete process.env[name]; }),
-    terminal() {
+    terminal: () => attempt(() => {
       const out = process?.stdout;
       return out?.columns > 0 ? out.columns * 65536 + out.rows : 0;
-    },
+    }, 0),
     isTerminal: (fd) => load("node:tty")?.isatty(Number(fd)) ?? false,
     pid: () => process?.pid ?? 0,
     cpus: () => os?.availableParallelism?.() ?? os?.cpus().length ?? globalThis.navigator?.hardwareConcurrency ?? 1,
