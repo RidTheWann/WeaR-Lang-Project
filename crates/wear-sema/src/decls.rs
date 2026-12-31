@@ -3,6 +3,7 @@
 
 use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
+use crate::late_fields::Outside;
 use crate::modules::{imports_std, Loaded, ModId, Parsed, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
@@ -235,6 +236,8 @@ pub struct FieldDecl<'a> {
     pub ty: Option<&'a TypeExpr>,
     pub default: Option<&'a Expr>,
     pub span: Span,
+    /// It has no value until some method assigns it, see `late_fields.rs`.
+    pub late: bool,
 }
 
 pub struct TypeDecl<'a> {
@@ -309,9 +312,11 @@ pub struct Decls<'a> {
     pub iter_class: Option<DeclId>,
 }
 
-pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
+/// `outside`: fields that code outside the classes makes; none with `--strict`.
+pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<Diag>) -> Decls<'a> {
     let mut c = Collector {
         l,
+        outside,
         diags,
         attrs: ClassAttrs::collect(l),
         d: Decls {
@@ -350,6 +355,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
 
 struct Collector<'a, 'd> {
     l: &'a Loaded,
+    outside: Option<&'d [Outside]>,
     diags: &'d mut Vec<Diag>,
     attrs: ClassAttrs,
     d: Decls<'a>,
@@ -718,7 +724,7 @@ impl<'a> Collector<'a, '_> {
                 self.diags.push(dup(&f.name.name, ("field", "atribut"), f.name.span, first.span));
                 continue;
             }
-            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)), default: f.default.as_ref(), span: f.name.span });
+            fields.push(FieldDecl { name: f.name.name.clone(), ty: f.ty.as_ref().filter(|t| !crate::decorate::is_any(t)), default: f.default.as_ref(), span: f.name.span, late: false });
         }
         let mut consts = vec![];
         let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));
@@ -905,7 +911,7 @@ impl<'a> Collector<'a, '_> {
             }
             for (name, span, ty) in found {
                 if !self.d.has_field(DeclId(i as u32), &name) {
-                    self.d.types[i].fields.push(FieldDecl { name, ty, default: None, span });
+                    self.d.types[i].fields.push(FieldDecl { name, ty, default: None, span, late: false });
                 }
             }
         }
@@ -931,7 +937,7 @@ impl<'a> Collector<'a, '_> {
                     }
                     for (name, span, ty) in found {
                         if !self.d.has_field(owner, &name) && self.d.find_method(owner, &setter_name(&name)).is_none() {
-                            self.d.types[owner.0 as usize].fields.push(FieldDecl { name, ty, default: None, span });
+                            self.d.types[owner.0 as usize].fields.push(FieldDecl { name, ty, default: None, span, late: false });
                         }
                     }
                     let mut calls = vec![];
@@ -940,6 +946,9 @@ impl<'a> Collector<'a, '_> {
                     open.extend(calls.into_iter().filter_map(|(n, above)| Some((if above { base? } else { d }, n))));
                 }
             }
+        }
+        if let Some(outside) = self.outside {
+            crate::late_fields::add(&mut self.d, self.l, &ids, outside);
         }
         for &i in &ids {
             let Some(base) = self.d.types[i].base_decl else { continue };

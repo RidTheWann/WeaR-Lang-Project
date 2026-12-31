@@ -554,6 +554,10 @@ pub struct Checker<'a> {
     inst_acts: HashMap<InstId, order::Acts>,
     /// Functions to be checked again when all others are done.
     waiting: Vec<InstId>,
+    /// Fields without a value in `__init__` that the program sets to none later: reading them is no mistake then.
+    late_none: HashSet<(DeclId, Name)>,
+    /// Fields that code outside the class makes.
+    pub outside: Vec<crate::late_fields::Outside>,
     /// Nothing is left that could tell more types.
     closing: bool,
     /// The class that the next call of a class method names.
@@ -584,6 +588,8 @@ impl<'a> Checker<'a> {
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
         self.awake = last.awake;
+        self.late_none = last.late_none;
+        self.outside = last.outside;
         self.nested = last.nested;
         self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
     }
@@ -618,6 +624,8 @@ impl<'a> Checker<'a> {
             global_promos: HashSet::new(),
             global_dynamic: HashSet::new(),
             strict: false,
+            late_none: HashSet::new(),
+            outside: vec![],
             globals: vec![],
             diags: vec![],
             stack_base: stack_here(),

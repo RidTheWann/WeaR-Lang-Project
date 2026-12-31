@@ -117,6 +117,8 @@ pub struct Loaded {
     pub exits: Vec<&'static str>,
     /// Methods of base classes that only their subclasses define.
     pub implied: std::cell::OnceCell<Vec<(crate::ty::DeclId, wear_syntax::ast::FuncDef)>>,
+    /// `none`, the first value of a field that gets its own one later.
+    pub nothing: std::cell::OnceCell<wear_syntax::ast::Expr>,
 }
 
 pub fn load(
@@ -146,6 +148,7 @@ pub fn load(
             redirects: false,
             exits: vec![],
             implied: Default::default(),
+            nothing: Default::default(),
         },
     };
     l.std_module("prelude");

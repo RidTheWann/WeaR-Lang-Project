@@ -1,0 +1,16 @@
+2 true
+AttributeError 'P' object has no attribute 'total'
+AttributeError 'P' object has no attribute 'first'
+AttributeError 'P' object has no attribute 'items'
+{'x': 0, 'y': 1, 'z': 2} x ['y', 'z'] 3 7.5
+open:none
+open:80 81
+closed:none 2 true
+eats bone
+'Dog' object has no attribute 'food'
+'Temp' object has no attribute '_c'
+21.5
+3 [0, 1, 2, 3] 10
+5
+[0, 5, 4, 1, 4]
+'Rng' object has no attribute 's'
