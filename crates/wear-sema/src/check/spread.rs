@@ -738,6 +738,9 @@ impl<'a> Checker<'a> {
         let TyK::List(t) = self.t.get(ty) else { return None };
         let open: Vec<&&Shape> = fixed[first..].iter().take_while(|p| !named.iter().any(|a| a.name.is_some_and(|n| n.name == p.name))).collect();
         let need = open.iter().filter(|p| !p.optional).count();
+        if need == 0 && star.is_none() && self.gets_nothing(&list, t) {
+            return finish(ss, plain, named);
+        }
         let max = if defaults { open.len() } else { need };
         let exact = star.is_none();
         ss.extend(self.length_check(&list, need, exact.then_some(max), at));
@@ -756,6 +759,12 @@ impl<'a> Checker<'a> {
             plain.push(pack(vec![CallArg { name: None, value: Av::Rest(more, true) }]));
         }
         finish(ss, plain, named)
+    }
+
+    /// `*args` of a function that was compiled for calls without any values for it.
+    fn gets_nothing(&self, list: &TExpr, elem: Ty) -> bool {
+        let (TK::Var(v), InstKind::Fn(f)) = (&list.kind, &self.insts[self.cxr().inst.ix()].kind) else { return false };
+        self.t.open_var(elem).is_some() && self.d.func(*f).params().iter().any(|p| p.star && p.name.name == self.cxr().vars[v.ix()].name)
     }
 
     /// `a, b = list` and `a, *b = list`: stops with a ValueError when `n` elements are not there, or more without `*b`.
