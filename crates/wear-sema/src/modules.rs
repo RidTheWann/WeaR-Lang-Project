@@ -1,6 +1,6 @@
 //! Loading of source files: imports, search paths, cycles, the embedded standard library.
 
-use crate::{decorate, Loader, Options};
+use crate::{decorate, Home, Loader, Options};
 use std::collections::HashMap;
 use wear_syntax::ast::{Block, Ident, Import, Module, StmtKind};
 use wear_syntax::diag::Diag;
@@ -149,7 +149,7 @@ pub fn load(
         },
     };
     l.std_module("prelude");
-    let path = normalize(&l.map.file(main).path);
+    let path = loader.tidy(normalize(&l.map.file(main).path));
     l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
     let main = l.module(main, path, false);
     l.out.main = main;
@@ -271,41 +271,95 @@ impl ModuleLoader<'_> {
     }
 
     fn import(&mut self, import: &Import, at: Span, from: &str, from_std: bool) -> Option<ModId> {
-        let dir = match from.rfind('/') {
-            Some(i) => &from[..=i],
-            None => "",
-        };
-        let (candidates, std_name, shown, span) = match import {
+        // `candidates` come before the standard library, `packages` after it.
+        let (mut candidates, packages, std_name, shown, span) = match import {
             Import::File { path, span } => {
-                (vec![normalize(&format!("{dir}{path}")), normalize(path)], None, path.clone(), *span)
+                let mut files = vec![self.loader.tidy(normalize(&format!("{}{path}", folder(from))))];
+                match self.loader.home(from) {
+                    Home::Package(home) => files.retain(|f| is_inside(&home, f)),
+                    _ => files.push(self.loader.tidy(normalize(path))),
+                }
+                (files, vec![], None, path.clone(), *span)
             }
             Import::Module { path, .. } | Import::From { path, .. } => {
                 let parts: Vec<&str> = path.iter().map(|p| &*p.name).collect();
                 let rel = parts.join("/");
                 let span = path.iter().map(|p| p.span).reduce(|a, b| a.to(b)).unwrap_or(at);
-                let mut files = vec![];
-                if !from_std {
-                    // Next to the importing file, then from the folder of the main file, so that
-                    // files of a package can name the package.
-                    for dir in [dir, &self.root] {
-                        for file in [normalize(&format!("{dir}{rel}.wr")), normalize(&format!("{dir}{rel}/mod.wr"))] {
-                            if !files.contains(&file) {
-                                files.push(file);
-                            }
-                        }
-                    }
-                }
-                (files, Some(rel), parts.join("."), span)
+                let (files, packages) =
+                    if from_std { (vec![], vec![]) } else { module_files(self.loader, from, &self.root, &rel) };
+                (files, packages, Some(rel), parts.join("."), span)
             }
         };
         let entry = *self.entry.get_or_insert(span);
-        for path in &candidates {
-            if let (Import::From { names, .. }, Some(folder)) = (import, path.strip_suffix("mod.wr")) {
-                let is_part = |n: &&(Ident, Option<Ident>)| self.loader.load(&format!("{folder}{}.wr", n.0.name)).is_some();
+        if let Some(found) = self.first_of(&candidates, import, std_name.as_deref(), entry, span) {
+            return found;
+        }
+        if let Some(name) = std_name.as_deref().filter(|n| *n != "prelude" && (from_std || !n.starts_with('_'))) {
+            if let Some(m) = self.std_module(name) {
+                return Some(m);
+            }
+        }
+        if let Some(found) = self.first_of(&packages, import, None, entry, span) {
+            let name = shown.as_str();
+            if let Some(m) = found.filter(|_| !name.contains('.')) {
+                // The main file of the package is called `mod.wr` or `main.wr`, its folder perhaps `wear-colors`.
+                self.out.mods[m.0 as usize].name = name.to_string();
+            }
+            return found;
+        }
+        let from_package = packages.len();
+        candidates.extend(packages);
+        if let Some(name) = std_name {
+            let mut d = Diag::error(span, format!("module `{shown}` not found"), format!("modul `{shown}` tidak ditemukan"))
+                .help(
+                    format!("looked for `{}` and in the standard library ({})", candidates.join("`, `"), std_list()),
+                    format!("sudah dicari `{}` dan di pustaka standar ({})", candidates.join("`, `"), std_list()),
+                );
+            // `from pkg import part` where `pkg` is only a folder.
+            let part = match import {
+                Import::From { names, .. } => names.iter().find(|n| {
+                    let mut folders = candidates.iter().filter_map(|c| c.strip_suffix("mod.wr"));
+                    folders.any(|f| ["", "/mod"].iter().any(|end| self.loader.load(&format!("{f}{}{end}.wr", n.0.name)).is_some()))
+                }),
+                _ => None,
+            };
+            if let Some((part, _)) = part {
+                let part = &part.name;
+                d = d.help(
+                    format!("`{shown}` is only a folder; write `import {shown}.{part} as {part}`"),
+                    format!("`{shown}` hanya folder; tulis `impor {shown}.{part} sebagai {part}`"),
+                );
+            } else if let Some((en, id)) = self.loader.advice(name.split('/').next().unwrap_or(&name)) {
+                d = d.help(en, id);
+            } else if let Some(best) = crate::scan::best_match(&name, std_module_names()).filter(|_| from_package == 0) {
+                d = d.help(format!("did you mean `{best}`?"), format!("maksud Anda `{best}`?"));
+            }
+            self.diags.push(d);
+        } else {
+            let mut d = Diag::error(span, format!("file \"{shown}\" not found"), format!("berkas \"{shown}\" tidak ditemukan"));
+            if matches!(self.loader.home(from), Home::Package(_)) {
+                d = d.help(
+                    "a package can only import files in its own folder, next to the importing one",
+                    "paket hanya bisa mengimpor berkas di foldernya sendiri, di sebelah berkas yang mengimpor",
+                );
+            }
+            self.diags.push(d);
+        }
+        None
+    }
+
+    /// The first of these files that exists; `Some(None)` if it cannot be used.
+    fn first_of(&mut self, paths: &[String], import: &Import, std_name: Option<&str>, entry: Span, span: Span) -> Option<Option<ModId>> {
+        for path in paths {
+            let of_package = path.strip_suffix("main.wr").filter(|_| std_name.is_none());
+            if let (Import::From { names, .. }, Some(folder)) = (import, path.strip_suffix("mod.wr").or(of_package)) {
+                let is_part = |n: &&(Ident, Option<Ident>)| {
+                    ["", "/mod"].iter().any(|end| self.loader.load(&format!("{folder}{}{end}.wr", n.0.name)).is_some())
+                };
                 self.out.parts.extend(names.iter().filter(is_part).map(|n| n.0.span));
             }
             // The file `re.wr` that says `import re` means the standard module.
-            if self.stack.last() == Some(path) && std_name.as_ref().is_some_and(|n| std_module_names().any(|m| m == n)) {
+            if self.stack.last() == Some(path) && std_name.is_some_and(|n| std_module_names().any(|m| m == n)) {
                 continue;
             }
             if let Some(i) = self.stack.iter().position(|p| p == path) {
@@ -320,54 +374,57 @@ impl ModuleLoader<'_> {
                     "move the shared definitions into a third module",
                     "pindahkan definisi yang dipakai bersama ke modul ketiga",
                 ));
-                return None;
+                return Some(None);
             }
             if let Some(&m) = self.done.get(path) {
-                return Some(m);
+                return Some(Some(m));
             }
             if let Some(text) = self.loader.load(path) {
                 let file = self.map.add(path.clone(), text);
-                return Some(self.module(file, path.clone(), false));
+                return Some(Some(self.module(file, path.clone(), false)));
             }
-        }
-        if let Some(name) = std_name {
-            if name != "prelude" && (from_std || !name.starts_with('_')) {
-                if let Some(m) = self.std_module(&name) {
-                    return Some(m);
-                }
-            }
-            let mut d = Diag::error(span, format!("module `{shown}` not found"), format!("modul `{shown}` tidak ditemukan"))
-                .help(
-                    format!("looked for `{}` and in the standard library ({})", candidates.join("`, `"), std_list()),
-                    format!("sudah dicari `{}` dan di pustaka standar ({})", candidates.join("`, `"), std_list()),
-                );
-            // `from pkg import part` where `pkg` is only a folder.
-            let part = match import {
-                Import::From { names, .. } => names.iter().find(|n| {
-                    let file = |d: &str| normalize(&format!("{d}{name}/{}.wr", n.0.name));
-                    self.loader.load(&file(dir)).or_else(|| self.loader.load(&file(&self.root))).is_some()
-                }),
-                _ => None,
-            };
-            if let Some((part, _)) = part {
-                let part = &part.name;
-                d = d.help(
-                    format!("`{shown}` is only a folder; write `import {shown}.{part} as {part}`"),
-                    format!("`{shown}` hanya folder; tulis `impor {shown}.{part} sebagai {part}`"),
-                );
-            } else if let Some(best) = crate::scan::best_match(&name, std_module_names()) {
-                d = d.help(format!("did you mean `{best}`?"), format!("maksud Anda `{best}`?"));
-            }
-            self.diags.push(d);
-        } else {
-            self.diags.push(Diag::error(
-                span,
-                format!("file \"{shown}\" not found"),
-                format!("berkas \"{shown}\" tidak ditemukan"),
-            ));
         }
         None
     }
+}
+
+/// The folder of a file, with the final slash.
+fn folder(file: &str) -> &str {
+    file.rfind('/').map_or("", |i| &file[..=i])
+}
+
+/// Whether the normalized path leads to something in `folder`.
+fn is_inside(folder: &str, path: &str) -> bool {
+    let outside = |p: &str| p.starts_with("../") || p.starts_with('/') || p.as_bytes().get(1) == Some(&b':');
+    path.strip_prefix(folder).is_some_and(|rest| !outside(rest))
+}
+
+/// Files that `import name` in the file `from` can mean, where `name` is `a/b` for `a.b`: first those of the program or
+/// package itself, which come before the standard library, then those of other packages, which come after it. `root` is
+/// the folder of the main file.
+pub fn module_files(loader: &dyn Loader, from: &str, root: &str, name: &str) -> (Vec<String>, Vec<String>) {
+    // Next to the importing file, then from the folder of the main file and of the project, so that files in a folder
+    // can name the folder.
+    let folders = match loader.home(from) {
+        Home::Nowhere => vec![folder(from).to_string(), root.to_string()],
+        Home::Project(home) => vec![folder(from).to_string(), root.to_string(), home],
+        Home::Package(home) => vec![folder(from).to_string(), home],
+    };
+    let mut own: Vec<String> = vec![];
+    for dir in folders {
+        for file in [format!("{dir}{name}.wr"), format!("{dir}{name}/mod.wr")] {
+            let file = loader.tidy(normalize(&file));
+            if !own.contains(&file) {
+                own.push(file);
+            }
+        }
+    }
+    let (first, rest) = name.split_once('/').map_or((name, None), |(f, r)| (f, Some(r)));
+    let package = loader.package(first).map_or(vec![], |dir| match rest {
+        Some(rest) => vec![format!("{dir}{rest}.wr"), format!("{dir}{rest}/mod.wr")],
+        None => vec![format!("{dir}mod.wr"), format!("{dir}main.wr")],
+    });
+    (own, package)
 }
 
 fn std_list() -> String {
@@ -401,7 +458,14 @@ pub fn imports_std(l: &Loaded, b: &Block, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{is_inside, normalize};
+
+    #[test]
+    fn inside_a_folder() {
+        assert!(is_inside("", "a.wr") && is_inside("a/", "a/b.wr") && is_inside("../a/", "../a/b.wr") && is_inside("../", "../b.wr"));
+        assert!(!is_inside("", "../a.wr") && !is_inside("", "/a.wr") && !is_inside("", "C:/a.wr") && !is_inside("a/", "ab.wr"));
+        assert!(!is_inside("../", "../../a.wr") && !is_inside("/a/", "/b.wr"));
+    }
 
     #[test]
     fn paths() {
