@@ -1238,7 +1238,7 @@ impl<'a> Checker<'a> {
     }
 
     fn report_unset(&mut self, class: Ty, missing: Vec<u32>, span: Span) {
-        let several = self.d_of(class).is_some_and(|d| self.d.ty(d).direct.len() > 1);
+        let several = self.has_several(class);
         let mut told = false;
         let mut silent = vec![];
         for f in missing {
@@ -1318,8 +1318,19 @@ impl<'a> Checker<'a> {
         Some((from, diag))
     }
 
+    /// The class or one above it has several base classes.
+    fn has_several(&self, class: Ty) -> bool {
+        self.d_of(class).is_some_and(|d| self.d.ty(d).line.iter().chain([&d]).any(|c| self.d.ty(*c).direct.len() > 1))
+    }
+
+    /// Why a field of `class` never gets a value, if it does in the `__init__` of a base class.
+    pub(super) fn no_init(&mut self, class: Ty, field: &Name) -> Option<Diag> {
+        let d = self.skipped_init(class, field)?;
+        if self.has_several(class) { self.other_init(class, field, false).map(|x| x.1) } else { Some(d) }
+    }
+
     /// The field gets its value in the `__init__` of a base class, which the one of `class` forgets to call.
-    pub(super) fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
+    fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
         let TyK::Nom(id, _) = self.t.get(class) else { return None };
         let init = |id: DeclId| self.d.find_method(id, "__init__").map(|(owner, fs)| (owner, self.d.func(fs[0]))).filter(|f| !f.1.is_std);
         fn calls_init(b: &ast::Block) -> bool {

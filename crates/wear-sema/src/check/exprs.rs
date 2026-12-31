@@ -1322,7 +1322,7 @@ impl<'a> Checker<'a> {
                         if self.put_off(fty, span) {
                             return TExpr::error(span);
                         }
-                        if let Some(d) = self.skipped_init(ty, &name.name) {
+                        if let Some(d) = self.no_init(ty, &name.name) {
                             self.diag(d);
                             return TExpr::error(span);
                         }
