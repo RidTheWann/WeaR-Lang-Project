@@ -534,7 +534,8 @@ The names below need no import; importing them as in Python is fine.
 * `import math` binds the namespace `math`; `import a.b` gives `a.b.f()`; `import a.b as c`; `from math import sqrt, pi`; `from m import *`.
 * `import "lib.wr"` / `impor "lib.wr"` brings every name of that file into scope (v1 behaviour). Paths are relative to the
   importing file, then to the working directory.
-* `import name` looks for `name.wr` next to the importing file, `name/mod.wr`, then the standard library.
+* `import name` looks for `name.wr`, then `name/mod.wr`, next to the importing file, in the folder of the main file and in the folder of the project; then in the
+  standard library, then among the packages (8.12).
 * Top-level statements of a module run once, before the statements after the first import that reaches it. Cyclic imports are
   an error that shows the cycle. Names starting with `_` are not imported by `*`. `from __future__ import ...` does nothing.
 * `__name__` is `"__main__"` in the main file and the name of the module elsewhere: `if __name__ == "__main__": main()`.
@@ -766,6 +767,17 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 * `decimal`: `Decimal("1.10")` with exact decimal digits, `getcontext().prec`, `localcontext(prec=50)`, `quantize`, all rounding modes, `sqrt exp ln log10`. Results are those of CPython, digit for digit.
   Ints mix with Decimals, floats only in comparisons. There are no `logical_and` ..., `rotate`, `shift` and no `flags` and `traps`: invalid operations, division by zero and overflow always raise, and rounding never does. `DivisionByZero` is a
   `ZeroDivisionError`, not a `DecimalException`. `int(d)` raises `OverflowError` beyond 64 bits. `as_tuple().exponent` of NaN and Infinity is 0.
+
+### 8.12 Packages
+
+The project of a program is the nearest folder at or above the main file that has a `wear.toml`. `wear add` puts packages into its folder `wear_modules`, or notes the folder where a
+package is; see [PACKAGES.md](../PACKAGES.md) for the commands, the files and the rules for versions.
+
+* `import name` reads `mod.wr` in the folder of the package, else `main.wr`; `import name.part` reads `part.wr` or `part/mod.wr` there. `__name__` of the first is `"name"`.
+* The name of the project itself, in `[package]` of its `wear.toml`, means the project, so that its tests and examples import it as other programs do.
+* Files of the program come before the standard library, packages after it: a package cannot hide a standard module, and `wear add` refuses one with such a name.
+* A file of a package finds the files of its own package, standard modules and packages, never files of the program; `import "file.wr"` cannot leave the folder of the package.
+* All files of a program use the same version of a package. A package lies in `wear_modules` once, also when several others need it.
 
 ## 9. Built-in functions and methods
 
