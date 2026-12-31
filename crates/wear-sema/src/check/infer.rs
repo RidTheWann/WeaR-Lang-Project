@@ -30,6 +30,8 @@ pub enum Why {
     Element,
     /// An element of a literal or a comprehension.
     Part,
+    /// An element of a comprehension over values of different types.
+    Mixed,
     Index,
 }
 
@@ -430,12 +432,22 @@ impl<'a> Checker<'a> {
                 format!("elements must have one type: expected `{t}`, found `{f}`"),
                 format!("semua elemen harus setipe: seharusnya `{t}`, ditemukan `{f}`"),
             ),
+            Why::Mixed => Diag::error(
+                span,
+                format!("elements must have one type: `{t}` and `{f}` do not go together"),
+                format!("semua elemen harus setipe: `{t}` dan `{f}` tidak cocok"),
+            )
+            .help(
+                "keep the values in a tuple or a struct, or give them one type first: `[str(x) for x in values]`",
+                "simpan nilainya dalam tuple atau struct, atau samakan dulu tipenya: `[str(x) for x in nilai]`",
+            ),
             Why::Index => Diag::error(span, format!("the index must be `{t}`, not `{f}`"), format!("indeks harus `{t}`, bukan `{f}`")),
         };
         let (fk, tk) = (self.t.get(from), self.t.get(to));
         let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_) | TyK::Bool);
         let related = number(&fk) && number(&tk) || matches!(fk, TyK::NoneT | TyK::Optional(_));
         d = match (&fk, &tk) {
+            _ if matches!(why, Why::Mixed) => d,
             _ if !related && self.class_of_field(to).is_some() => {
                 let (c, field, with) = self.class_of_field(to).unwrap_or_default();
                 let how = match with.contains('T') && with != "T" {

@@ -1,0 +1,34 @@
+# Comprehensions over tuples whose elements have different types: every round may make another type,
+# as long as the results go together.
+row = ("Budi", 20, 1.5)
+print([str(x) for x in row], {len(str(x)) for x in row}, {str(x): i for i, x in enumerate(row)})
+
+class Shape:
+    def name(self): return "shape"
+
+class Dot(Shape):
+    def __init__(self, x: int): self.x = x
+    def name(self): return f"dot {self.x}"
+
+class Label(Shape):
+    def __init__(self, text: str): self.text = text
+    def name(self): return f"label {self.text}"
+
+class Tag(Shape):
+    def __init__(self, value): self.value = value
+    def name(self): return f"tag {self.value}"
+
+def dot(x: int): return Dot(x)
+def label(x: int): return Label(str(x) + "!")
+
+shapes = [f(7) for f in (dot, label, Tag)]
+print([s.name() for s in shapes])
+def wrap(x):
+    if isinstance(x, int): return Dot(x)
+    else: return Label(x)
+
+print([s.name() for s in [wrap(x) for x in (5, "b", 6)]], {k: s.name() for k, s in {x: wrap(x) for x in (8, 9)}.items()})
+print([s.name() for s in {i: wrap(x) for i, x in enumerate(("c", 4))}.values()])
+print([s.name() for s in list((Dot(1), Label("a")))], len(set((Dot(1), Label("a")))))
+
+print([x * 2 for x in (1, 2.5)], [x for x in (1, none, 3)], sorted((3, 1.5, 2)))
