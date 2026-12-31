@@ -1,0 +1,8 @@
+# Sets of which one side may hold none: `set(path) - {start}`.
+def find(xs, w):
+    for i, x in enumerate(xs):
+        if x == w: return i
+a = find("abc", "b"); b = find("abc", "z")
+s = {1, 2, 3}
+print(s - {a}, s - {b}, s & {a}, len(s | {b}), s | {a}, s ^ {a}, {a} - s, {a, b} - s, {a, 7} & s, len({a, b} | s), len({a} ^ s))
+s -= {a}; print(s)

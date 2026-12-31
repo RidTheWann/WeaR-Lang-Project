@@ -5345,6 +5345,16 @@ def __dict_fromkeys(keys):
 
 # ----------------------------------------------------------------------- set
 
+def __set_with_none[T](xs: set[T]) -> set[T?]:
+    var out: set[T?] = set()
+    for x in xs: out.add(x)
+    return out
+def __set_without_none[T](xs: set[T?]) -> set[T]:
+    var out: set[T] = set()
+    for x in xs:
+        if x is not none: out.add(x)
+    return out
+
 extend set[T]:
     def __len__(self) -> int: return __set_len(self)
     def __contains__(self, x: T) -> bool: return __set_has(self, x)

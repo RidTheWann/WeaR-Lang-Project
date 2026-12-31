@@ -200,9 +200,36 @@ impl<'a> Checker<'a> {
         x
     }
 
+    /// `set(path) - {start}` where `start` may be none: the elements of both sides get one type.
+    fn sets_with_none(&mut self, op: BinOp, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
+        if !matches!(op, BinOp::Sub | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor) || self.strict {
+            return (a, b);
+        }
+        let (TyK::Set(x), TyK::Set(y)) = (self.t.get(a.ty), self.t.get(b.ty)) else { return (a, b) };
+        let kinds = (self.t.get(x), self.t.get(y));
+        let mut same = |t: Ty, u: Ty| self.t.zonk(t) == self.t.zonk(u);
+        let (left, right) = match kinds {
+            (TyK::Optional(t), k) if !matches!(k, TyK::Optional(_)) && same(t, y) => (true, false),
+            (k, TyK::Optional(t)) if !matches!(k, TyK::Optional(_)) && same(x, t) => (false, true),
+            _ => return (a, b),
+        };
+        // Without none where it changes nothing, else with it.
+        let without = op == BinOp::BitAnd || op == BinOp::Sub && right;
+        let f = if without { "__set_without_none" } else { "__set_with_none" };
+        if left == without {
+            let span = a.span;
+            (self.prelude_call(f, vec![a], span), b)
+        } else {
+            // The left side is evaluated first in any case: the helper only copies the right one.
+            let span = b.span;
+            (a, self.prelude_call(f, vec![b], span))
+        }
+    }
+
     pub fn binary(&mut self, op: BinOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
         let (a, b) = (self.hoped_value(a), self.hoped_value(b));
         let (a, b) = self.json_operand(op, a, b);
+        let (a, b) = self.sets_with_none(op, a, b);
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
         let mut ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
         let mut kb = if lb { TyK::Int(IntKind::I64) } else { self.kind(b.ty) };
