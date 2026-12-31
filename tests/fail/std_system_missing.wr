@@ -7,7 +7,7 @@ os.kill(1, 9)  # error: module `os` has no `kill`
 sys.exc_info()  # error: module `sys` has no `exc_info`
 shutil.make_archive("a", "zip")  # error: module `shutil` has no `make_archive`
 tempfile.mkstemp()  # error: module `tempfile` has no `mkstemp`
-fnmatch.translate("*")  # error: module `fnmatch` has no `translate`
+fnmatch.compile("*")  # error: module `fnmatch` has no `compile`
 Path("a").owner()  # error: `Path` has no field or method `owner`
 print(os.stat("a")[6])  # error: `stat_result` cannot be indexed
 print(sys.stdin.buffer)  # error: has no field or method `buffer`

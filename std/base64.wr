@@ -81,3 +81,98 @@ def _bytes(s) -> bytes:
         return s.encode()
     else:
         return s
+
+const _alphabet85 = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~"
+const _alphabet_z85 = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#"
+
+# Five digits for four bytes. `zeros` and `blanks`: letters for four of these, "" for none
+def _encode85(s: bytes, digits: bytes, pad: bool, zeros: str, blanks: str) -> bytes:
+    out: list[u8] = []
+    n = len(s)
+    for at in range(0, n, 4):
+        var word = 0
+        for i in range(4):
+            word = word * 256 + (s[at + i] if at + i < n else 0)
+        missing = 0 if pad else max(at + 4 - n, 0)
+        if word == 0 and zeros != "" and missing == 0:
+            out.append(u8(ord(zeros)))
+        elif word == 0x20202020 and blanks != "":
+            out.append(u8(ord(blanks)))
+        else:
+            five = [0] * 5
+            for i in range(4, -1, -1):
+                five[i] = digits[word % 85]
+                word = word // 85
+            for i in range(5 - missing):
+                out.append(u8(five[i]))
+    return bytes(__Octets(out))
+
+def b85encode(b: bytes, pad: bool = false) -> bytes: return _encode85(b, _alphabet85, pad, "", "")
+def z85encode(s: bytes) -> bytes: return _encode85(s, _alphabet_z85, false, "", "")
+
+def b85decode(b) -> bytes: return _decode85(_bytes(b), _alphabet85, "base85")
+def z85decode(s) -> bytes: return _decode85(_bytes(s), _alphabet_z85, "z85")
+
+def _decode85(b: bytes, alphabet: bytes, kind: str) -> bytes:
+    values = [-1] * 256
+    for i, c in enumerate(alphabet):
+        values[c] = i
+    out: list[u8] = []
+    n = len(b)
+    for at in range(0, n, 5):
+        var word = 0
+        for i in range(5):
+            var v = 84
+            if at + i < n:
+                v = values[b[at + i]]
+                if v < 0:
+                    raise ValueError(f"bad {kind} character at position {at + i}")
+            word = word * 85 + v
+        if word > 0xFFFFFFFF:
+            raise ValueError(f"{kind} overflow in hunk starting at byte {at}")
+        for i in range(4 - max(at + 5 - n, 0)):
+            out.append(u8(word >> 24 - 8 * i & 255))
+    return bytes(__Octets(out))
+
+def a85encode(b: bytes, *, foldspaces: bool = false, wrapcol: int = 0, pad: bool = false, adobe: bool = false) -> bytes:
+    var text = _encode85(b, bytes(range(33, 118)), pad, "z", "y" if foldspaces else "").decode()
+    if adobe:
+        text = "<~" + text
+    if wrapcol != 0:
+        width = max(2 if adobe else 1, wrapcol)
+        lines = [text[i:i + width] for i in range(0, len(text), width)]
+        if adobe and len(lines[-1]) + 2 > width:
+            lines.append("")
+        text = "\n".join(lines)
+    return (text + "~>" if adobe else text).encode()
+
+def a85decode(b, *, foldspaces: bool = false, adobe: bool = false, ignorechars: bytes = b" \t\n\r\v") -> bytes:
+    var data = _bytes(b)
+    if adobe:
+        if not data.endswith(b"~>"):
+            raise ValueError("Ascii85 encoded byte sequences must end with b'~>'")
+        data = data[2:-2] if data.startswith(b"<~") else data[:-2]
+    out: list[u8] = []
+    digits: list[int] = []
+    for c in data + b"uuuu":
+        if c >= 33 and c <= 117:
+            digits.append(c - 33)
+            if len(digits) == 5:
+                var word = 0
+                for d in digits:
+                    word = word * 85 + d
+                if word > 0xFFFFFFFF:
+                    raise ValueError("Ascii85 overflow")
+                for i in range(4):
+                    out.append(u8(word >> 24 - 8 * i & 255))
+                digits.clear()
+        elif c == 122 or c == 121 and foldspaces:
+            if len(digits) > 0:
+                raise ValueError(f"{chr(c)} inside Ascii85 5-tuple")
+            for _ in range(4):
+                out.append(u8(0 if c == 122 else 32))
+        elif c not in ignorechars:
+            raise ValueError(f"Non-Ascii85 digit found: {chr(c)}")
+    # What the four added digits made too much
+    extra = 4 - len(digits)
+    return bytes(__Octets(out))[:-extra] if extra > 0 else bytes(__Octets(out))
