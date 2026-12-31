@@ -184,6 +184,7 @@ def write(path, data):
         return len(text)
     else:
         write_file(path, data)
+        return len(data)
 def append(path, text: str): append_file(path, text)
 
 # ---- files with a number: `fd, path = tempfile.mkstemp()`, then `with os.fdopen(fd, "w") as f:` or `os.close(fd)`

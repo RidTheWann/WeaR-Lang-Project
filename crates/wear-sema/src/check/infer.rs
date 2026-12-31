@@ -873,6 +873,7 @@ impl<'a> Checker<'a> {
         }
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
+        self.shares(&e, to);
         if let Some(v) = self.json_variant(e.ty, to) {
             return Ok(TExpr::new(TK::EnumLit(v, vec![e]), to, span));
         }

@@ -11,7 +11,7 @@ def mean(xs):
 print(mean([1]), mean([1, 2]))    # help: write `-> float` behind the parameters if that is meant
 def size(x: int) -> int: return x
 size(row)                         # error: argument `x` of `size` must be `int`, not `dict[str, Json]`
-n = 5
+n: int = 5
 if len(ages) > 1:
     n = "x"                       # error: `n` is `int`; cannot assign a value of type `str`
 print(n)

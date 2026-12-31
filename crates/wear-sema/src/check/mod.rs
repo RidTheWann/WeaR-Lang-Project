@@ -33,6 +33,7 @@ mod order;
 mod outcomes;
 mod patterns;
 mod sending;
+mod shares;
 mod spread;
 mod stmts;
 mod tuples;
@@ -533,6 +534,15 @@ pub struct Checker<'a> {
     /// An assignment of a float makes a variable that began with an int one for floats. `may_grow`: this would have helped.
     pub grow: bool,
     pub may_grow: bool,
+    /// The same for a variable that holds values of several types where it is used.
+    pub mix: bool,
+    pub may_mix: bool,
+    /// The assignment to a variable that is checked now stands behind its type: `n: int = f()`.
+    typed_store: bool,
+    /// A list that is changed after it got into a `Json` holds such values itself. `may_share`: there is one.
+    pub share: bool,
+    pub may_share: bool,
+    changed_later: Option<HashSet<Span>>,
     /// A function value is called in a way that only an object with `__call__` allows.
     pub wants_callables: bool,
     pub globals: Vec<GlobState>,
@@ -684,6 +694,12 @@ impl<'a> Checker<'a> {
             strict: false,
             grow: false,
             may_grow: false,
+            mix: false,
+            may_mix: false,
+            typed_store: false,
+            share: true,
+            may_share: false,
+            changed_later: None,
             wants_callables: false,
             late_none: HashSet::new(),
             outside: vec![],

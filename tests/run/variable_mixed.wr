@@ -1,0 +1,61 @@
+# A variable whose values have several types where they meet: it holds values of any kind, as in Python.
+def f(c):
+    x = 1
+    if c: x = "a"
+    print(x)
+    return x
+print(f(True), f(False))
+def g(v):
+    if v > 2: return "big"
+    return v
+print(g(1), g(5))
+def h(v):
+    if v > 2: return [1, 2]
+    if v > 1: return {"a": 1}
+    return v
+print(h(1), h(2), h(5))
+for t in [1, "a", [1]]:
+    y = t
+    print(y)
+def run(c):
+    data = [1]
+    x = data
+    if c: x = 5
+    if not c: x.append(3)
+    print(data, x)
+run(False); run(True)
+value = "42"
+if value.isdigit():
+    value = int(value)
+print(value, type(value).__name__)
+value2 = "x42"
+if value2.isdigit():
+    value2 = int(value2)
+print(value2, type(value2).__name__, isinstance(value2, int))
+if isinstance(value2, str): print(value2.upper())
+if isinstance(value, int): print(value + 1)
+best = 0
+for w in ["a", "bb"]:
+    if len(w) > 1: best = w
+print(best)
+res = None
+for k in range(3):
+    if k == 1: res = "one"
+    elif k == 2: res = 2.5
+print(res)
+total = "5"
+def show(): return total
+total = int(total)
+print(show())
+def kind(x):
+    if isinstance(x, str): return "text"
+    if isinstance(x, int): return "number"
+    return "other"
+for item in ["7", "seven", "3.5"]:
+    v = item
+    try:
+        v = int(item)
+    except ValueError:
+        try: v = float(item)
+        except ValueError: pass
+    print(repr(v), kind(v))

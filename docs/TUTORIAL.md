@@ -285,7 +285,7 @@ What is different:
 |---|---|
 | Anything can be `None` | Only `T?` can be none. Without a check the compiler warns, and the program raises the `TypeError` or `AttributeError` of Python if it is none; with `--strict` the check is a must. `node.left!` says "I know it is there". |
 | A list holds anything | Numbers, text, `None`, lists and dicts mix; the compiler warns, because mistakes show only when the program runs. Objects of your classes need a common base class, and a declared `list[int]` stays one. |
-| A variable can hold anything | `n = int(n)` is fine: from there on `n` is a number. What a place can see must have one type: `n = "a"`, then `if ok: n = 1`, then `print(n)` is an error. |
+| A variable can hold anything | `n = int(n)` is fine: from there on `n` is a number. `n = "a"`, then `if ok: n = 1`, then `print(n)` works too, with a warning: `n` holds values of any kind, slower and tested when the program runs. An object and a number do not mix. |
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
