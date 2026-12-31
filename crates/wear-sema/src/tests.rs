@@ -546,6 +546,49 @@ fn stops_raise_only_inside_try() {
     assert!(warnings(&try_("d[\"b\"]", "KeyError")).is_empty());
 }
 
+/// The checker compares an override with its base only where a program calls the method and has an object of
+/// the subclass, so no test of a single class sees a mistake in the library.
+#[test]
+fn library_overrides_fit() {
+    use std::collections::HashMap;
+    use wear_syntax::ast::{ClassDef, FuncDef, StmtKind, TypeExpr, TypeExprKind};
+    let mut map = SourceMap::default();
+    let mut classes: HashMap<String, std::rc::Rc<ClassDef>> = HashMap::new();
+    for name in crate::std_module_names().chain(["prelude"]) {
+        let (module, _) = wear_syntax::parse_snippet(&mut map, name, crate::std_source(name).expect("a module"));
+        for s in module.body {
+            if let StmtKind::Class(c) = s.kind {
+                classes.insert(c.name.name.to_string(), c);
+            }
+        }
+    }
+    // The type as it is written, without the module in front of a name.
+    let shown = |t: &TypeExpr| {
+        let text = &map.file(t.span.file).text[t.span.lo as usize..t.span.hi as usize];
+        text.rsplit('.').next().unwrap_or(text).to_string()
+    };
+    let types = |f: &FuncDef| f.params.iter().map(|p| p.ty.as_ref().map(&shown)).collect::<Vec<_>>();
+    let base_of = |c: &ClassDef| match &c.base.as_ref()?.kind {
+        TypeExprKind::Name { path, .. } => classes.get(&*path[path.len() - 1].name),
+        _ => None,
+    };
+    let mut seen = 0;
+    for c in classes.values() {
+        let mut base = base_of(c);
+        while let Some(b) = base {
+            for m in c.methods.iter().filter(|m| &*m.name.name != "__init__") {
+                let same = b.methods.iter().filter(|o| o.name.name == m.name.name && o.params.len() == m.params.len());
+                for o in same {
+                    seen += 1;
+                    assert_eq!(types(m), types(o), "{}.{} and {}.{}", c.name.name, m.name.name, b.name.name, o.name.name);
+                }
+            }
+            base = base_of(b);
+        }
+    }
+    assert!(seen > 20, "only {seen} overrides found");
+}
+
 #[test]
 fn modules() {
     let files = Files(vec![

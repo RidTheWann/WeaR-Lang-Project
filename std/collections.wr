@@ -260,6 +260,8 @@ class Counter[K]:
             raise KeyError(x)
         return self.counts.pop(x, 0)
     def pop(self, x: K, default: int) -> int: return self.counts.pop(x, default)
+    # `pop(x, none)`
+    def __pop_quiet(self, x: K) -> int?: return self.counts.pop(x)
     def popitem(self) -> (K, int): return self.counts.popitem()
     def clear(self): self.counts.clear()
     def copy(self) -> Counter[K]: return self._where(self.counts, 0)
@@ -613,6 +615,7 @@ class ChainMap[K, V]:
         self.maps[0].remove(k)
         return v
     def pop(self, k: K, default: V) -> V: return self.maps[0].pop(k, default)
+    def __pop_quiet(self, k: K) -> V?: return self.maps[0].pop(k)
     def popitem(self) -> (K, V):
         if len(self.maps[0]) == 0:
             raise KeyError("No keys found in the first mapping.")

@@ -366,7 +366,7 @@ enum Json:
             case Str(v): return float(v)
             case _: raise self._not("a number")
 
-    # 1 and 1.0 are equal. Only two numbers, two strings or two lists have an order.
+    # 1, 1.0 and true are equal. Only two numbers or bools, two strings or two lists have an order.
     def __eq__(self, o: Json) -> bool:
         match (self, o):
             case (Null, Null): return true
@@ -378,13 +378,21 @@ enum Json:
             case (Str(a), Str(b)): return a == b
             case (List(a), List(b)): return a == b
             case (Object(a), Object(b)): return a == b
-            case _: return false
+            case _:
+                x, y = self._real(), o._real()
+                return x is not none and y is not none and x == y
     def __lt__(self, o: Json) -> bool:
         match (self, o):
-            case (Int(a), Int(b)): return a < b
             case (Str(a), Str(b)): return a < b
             case (List(a), List(b)): return a < b
-            case _: return self.as_float() < o.as_float()
+            case _: pass
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return a < b
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return x < y
+        raise TypeError("'<' not supported between instances of '" + self.__type_name() + "' and '" + o.__type_name() + "'")
 
     # Shown like the plain data; `stringify` makes JSON text.
     def __str__(self) -> str:

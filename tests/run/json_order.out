@@ -1,0 +1,8 @@
+[{'done': 0, 'id': 1.5}, {'done': false, 'id': 2}, {'done': true, 'id': 1}]
+true true true false true true true false true true
+true false [false, 0, 0.5, true, 1, 1.0]
+1 true true
+'<' not supported between instances of 'NoneType' and 'int'
+'<' not supported between instances of 'str' and 'int'
+'<' not supported between instances of 'int' and 'str'
+'<' not supported between instances of 'NoneType' and 'NoneType'
