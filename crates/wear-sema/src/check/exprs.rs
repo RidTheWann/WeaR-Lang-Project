@@ -3061,6 +3061,8 @@ impl<'a> Checker<'a> {
             Some(w) if [x.ty, y.ty].iter().any(|t| self.t.shallow(*t) != self.t.shallow(w)) && self.is_inferred(w) => {
                 Some(self.join_types(x.ty, y.ty).or_else(|| self.mixed(x.ty, y.ty, span)).unwrap_or(w))
             }
+            // `row[i] = row[i] / 2 if ok else 0`: the caller may have to give a list of floats.
+            Some(w) if w == INT && [x.ty, y.ty].iter().any(|t| self.t.shallow(*t) == FLOAT) => self.join_types(x.ty, y.ty),
             Some(w) => Some(w),
             None => self.join_types(x.ty, y.ty),
         };

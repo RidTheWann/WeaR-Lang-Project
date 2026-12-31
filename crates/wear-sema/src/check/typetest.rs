@@ -182,6 +182,9 @@ impl<'a> Checker<'a> {
     }
 
     fn exact_or_sub(&mut self, x: TExpr, t: &'a Expr, exact: bool, many: bool, span: Span) -> Cond {
+        if self.holds_class(t) {
+            return self.of_kinds(x, t, exact, span);
+        }
         let ty = self.concrete(x.ty);
         let plain = match self.t.get(ty) {
             TyK::Optional(p) => p,
@@ -219,6 +222,175 @@ impl<'a> Checker<'a> {
         let expr = if known == Some(true) { same } else { and(expr, same) };
         let no = no.join(yes.clone());
         Cond { expr, yes, no, known: None }
+    }
+
+    /// A variable, field or call, and not the name of a type.
+    fn holds_class(&self, t: &Expr) -> bool {
+        if self.cxr().env.is_std || self.names_type(t) {
+            return false;
+        }
+        match &t.kind {
+            ExprKind::Name(n) => match self.resolve(n) {
+                Res::Var(_) => true,
+                Res::Entry(en) => en.var.is_some(),
+                _ => false,
+            },
+            ExprKind::Attr { obj, name, .. } => match self.static_entry(obj) {
+                Some(Entry { ty: Some(d), .. }) => self.d.ty(d).consts.iter().any(|c| c.0 == name.name) || self.d.ty(d).fields.iter().any(|f| f.name == name.name),
+                Some(Entry { module: Some(m), .. }) => !self.is_std_mod(m) && self.d.scopes[m.0 as usize].get(&name.name).is_some_and(|en| en.var.is_some()),
+                Some(_) => false,
+                None => self.holds_class(obj),
+            },
+            ExprKind::Index { obj, .. } => self.holds_class(obj),
+            ExprKind::Call { .. } => self.type_of(t).is_none(),
+            _ => false,
+        }
+    }
+
+    /// `isinstance(x, kinds)` where the program keeps classes in a variable. They are functions that make objects, so
+    /// their names say which ones: the name of the class of `x` or of a class above it has to be among them.
+    fn of_kinds(&mut self, x: TExpr, t: &'a Expr, exact: bool, span: Span) -> Cond {
+        let (mut setup, x) = self.hoist(x, "x");
+        let kinds = self.value(t, None);
+        let kinds = self.require_value(kinds);
+        let mut names = vec![];
+        let ok = self.class_names(kinds, t.span, &mut setup, &mut names);
+        let ty = self.concrete(x.ty);
+        let here = std::mem::take(self.flow());
+        let cond = |expr| Cond { expr, yes: here.clone(), no: here.clone(), known: None };
+        if !ok || self.t.has_error(ty) || self.t.open_var(ty).is_some() && self.put_off(ty, x.span) {
+            return cond(TExpr::error(span));
+        }
+        let test = self.has_kind(x, &names, exact, span);
+        cond(block(setup, test))
+    }
+
+    /// The names of the classes in `v`, each as a text or as a list of texts.
+    fn class_names(&mut self, v: TExpr, at: Span, setup: &mut TBlock, out: &mut Vec<TExpr>) -> bool {
+        let span = v.span;
+        let ty = self.concrete(v.ty);
+        let name = match self.t.get(ty) {
+            TyK::Error => return false,
+            TyK::Var(_) if self.put_off(ty, span) => return false,
+            TyK::Tuple(ts) => {
+                let (st, v) = self.hoist(v, "kinds");
+                setup.extend(st);
+                return ts.iter().enumerate().all(|(i, t)| {
+                    let part = TExpr::new(TK::TupleField(v.clone().boxed(), i as u32), *t, span);
+                    self.class_names(part, at, setup, out)
+                });
+            }
+            TyK::Func(..) => self.prelude_call("__fn_short_name", vec![v], span),
+            TyK::Str => v,
+            _ if self.is_json(ty) => self.method_call_typed(v, "__kind_names", vec![], span),
+            TyK::List(t) | TyK::Set(t) if matches!(self.t.get(t), TyK::Func(..)) => self.prelude_call("__kind_names", vec![v], span),
+            k => {
+                let json = self.json_type();
+                match json.filter(|_| matches!(k, TyK::List(_) | TyK::Set(_) | TyK::Nom(..))).map(|j| self.try_coerce(v, j)) {
+                    Some(Ok(v)) => self.method_call_typed(v, "__kind_names", vec![], span),
+                    _ => {
+                        let shown = self.show(ty);
+                        self.diag(Diag::error(at, format!("this is a `{shown}`, not a class or a tuple of classes"), format!("ini `{shown}`, bukan kelas atau tuple berisi kelas")));
+                        return false;
+                    }
+                }
+            }
+        };
+        let (st, name) = self.hoist(name, "kind");
+        setup.extend(st);
+        out.push(name);
+        true
+    }
+
+    fn named_there(&mut self, name: &TExpr, kinds: &[TExpr], span: Span) -> TExpr {
+        let mut found = boolean(false, span);
+        for k in kinds {
+            let next = match self.t.get(k.ty) {
+                TyK::Str => builtin(Builtin::StrEq, vec![k.clone(), name.clone()], BOOL, span),
+                _ => self.prelude_call("__is_among", vec![name.clone(), k.clone()], span),
+            };
+            found = if matches!(found.kind, TK::Bool(false)) { next } else { or(found, next) };
+        }
+        found
+    }
+
+    fn has_kind(&mut self, x: TExpr, kinds: &[TExpr], exact: bool, span: Span) -> TExpr {
+        let ty = self.concrete(x.ty);
+        if let TyK::Optional(t) = self.t.get(ty) {
+            let none = self.named_there(&str_lit("NoneType", span), kinds, span);
+            let some = self.has_kind(unwrap(x.clone(), t, false), kinds, exact, span);
+            return TExpr::new(TK::Cond(is_none(x).boxed(), none.boxed(), some.boxed()), BOOL, span);
+        }
+        let name = self.name_of_type(x.clone(), span);
+        let (setup, name) = self.hoist(name, "name");
+        let mut expr = self.named_there(&name, kinds, span);
+        if exact {
+            return block(setup, expr);
+        }
+        // Classes above that of `x`, each with the condition that it is one of them.
+        let mut above: Vec<(String, Option<TExpr>)> = vec![("object".into(), None)];
+        let mut classes = vec![];
+        match self.t.get(ty) {
+            TyK::Bool => above.push(("int".into(), None)),
+            TyK::Nom(d, _) if self.is_class(ty) => {
+                for a in self.d.python_line(d).into_iter() {
+                    above.push((self.name_above(a), None));
+                }
+                classes = self.with_children(d);
+            }
+            _ if self.is_json(ty) => {
+                for (kind, name) in [("bool", "int"), ("dict", "dict")] {
+                    let test = self.is_kind(x.clone(), kind, span);
+                    above.push((name.into(), Some(test)));
+                }
+                let all = (0..self.d.types.len()).map(|i| DeclId(i as u32));
+                classes = all.filter(|d| !self.is_std_mod(self.d.ty(*d).module) && self.d.ty(*d).kind == TypeKind::Class && !self.d.real_children(*d).is_empty()).collect();
+            }
+            _ => {}
+        }
+        if let Some(c) = self.container_in(ty) {
+            let c = self.t.get(c);
+            above.extend(basic_kind(&c).map(|n| (n.to_string(), None)));
+        }
+        for d in classes {
+            if self.d.ty(d).generics.is_empty() && self.d.ty(d).link.is_none() {
+                let t = self.t.mk(TyK::Nom(d, Rc::from([])));
+                let here = self.flow().clone();
+                let test = self.test_for(x.clone(), t, true, span);
+                *self.flow() = here;
+                above.push((self.name_above(Above::Class(d)), Some(test.expr)));
+            }
+        }
+        above.dedup_by(|a, b| a.0 == b.0 && a.1.is_none() && b.1.is_none());
+        for (name, test) in above {
+            let named = self.named_there(&str_lit(&name, span), kinds, span);
+            expr = or(expr, match test {
+                Some(t) => and(named, t),
+                None => named,
+            });
+        }
+        block(setup, expr)
+    }
+
+    fn name_above(&self, a: Above) -> String {
+        match a {
+            Above::Python(n) => n.into(),
+            Above::Class(d) if Some(d) == self.d.error_class => "Exception".into(),
+            Above::Class(d) => self.d.ty(d).name.to_string(),
+        }
+    }
+
+    /// The classes below `d` that have classes below them.
+    fn with_children(&self, d: DeclId) -> Vec<DeclId> {
+        let (mut out, mut todo) = (vec![], self.d.real_children(d));
+        while let Some(d) = todo.pop() {
+            let below = self.d.real_children(d);
+            if !below.is_empty() && !out.contains(&d) {
+                out.push(d);
+                todo.extend(below);
+            }
+        }
+        out
     }
 
     /// `isinstance(j, dict)` where `j` is a `Json`: only the running program knows.
@@ -398,7 +570,7 @@ impl<'a> Checker<'a> {
                     let own = if m == self.loaded.main { "__main__".to_string() } else { self.loaded.mods[m.0 as usize].name.clone() };
                     let lib = self.is_std_mod(m) && m == crate::modules::PRELUDE;
                     match &*t.name {
-                        "Error" if lib => ("Exception".into(), String::new()),
+                        _ if Some(d) == self.d.error_class => ("Exception".into(), String::new()),
                         n => (Name::from(n), if lib { String::new() } else { own }),
                     }
                 }
@@ -427,6 +599,9 @@ impl<'a> Checker<'a> {
             return Some(self.name_of_type(x, span));
         }
         if self.names_type(obj) {
+            if matches!(&obj.kind, ExprKind::Name(n) if &**n == "tuple") {
+                return Some(str_lit("tuple", span));
+            }
             let t = self.expr_type(obj)?;
             let shown = self.show(t);
             // `Stack[int]` is the class `Stack`.

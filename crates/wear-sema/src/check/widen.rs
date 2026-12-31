@@ -246,7 +246,8 @@ impl<'a> Checker<'a> {
             self.may_mix |= variable && !self.strict && self.can_be_any(old) && self.can_be_any(from);
             (!variable || self.mix).then(|| self.mixed(old, from, span)).flatten()
         });
-        let Some(new) = new else { return false };
+        // `return f()` with an unknown result and an end without `return`: `T?` for a T that is the same `T?` would go on for ever.
+        let Some(new) = new.filter(|t| !self.t.mentions(*t, root)) else { return false };
         if self.t.shallow(new) == self.t.shallow(old) || self.is_hopeless(span) || self.pass > MAX_PASSES {
             return false;
         }

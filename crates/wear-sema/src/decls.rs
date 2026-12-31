@@ -424,6 +424,9 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
         if m == PRELUDE.0 as usize {
             let class = |name: &str| c.d.scopes[m].get(name).and_then(|e| e.ty);
             (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
+            if let Some(d) = c.d.error_class.filter(|_| l.says_exception) {
+                c.d.types[d.0 as usize].name = "Exception".into();
+            }
             (c.d.coro_class, c.d.async_iter_class) = (class("coroutine"), class("async_iter"));
             (c.d.nothing_class, c.d.outcome_class) = (class("__Nothing"), class("__Outcome"));
             c.d.stop_classes = class("StopIteration").zip(class("__StopWith")).zip(class("__Sending")).map(|((a, b), c)| [a, b, c]);

@@ -1092,6 +1092,10 @@ def id(x) -> int:
 
 # `__qualname__` and `__name__` of a function value
 def __fn_long_name(f) -> str: return __fn_name(f)
+# `isinstance(x, kinds)` with classes in a variable
+def __kind_names(kinds) -> list[str]: return [__fn_short_name(k) for k in kinds]
+def __is_among(name: str, names: list[str]) -> bool: return name in names
+
 def __fn_short_name(f) -> str:
     name = __fn_name(f)
     return __str_slice(name, name.rfind(".") + 1, __str_len(name))

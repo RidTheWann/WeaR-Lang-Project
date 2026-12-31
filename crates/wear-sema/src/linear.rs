@@ -117,7 +117,7 @@ impl<'a> Decls<'a> {
     pub fn python_line(&self, d: DeclId) -> Vec<Above> {
         let t = self.ty(d);
         let lib = |names: &[&'static str]| names.iter().chain(&["object"]).map(|n| Above::Python(n)).collect::<Vec<_>>();
-        let root = &*t.name == "Error" && t.module == crate::modules::PRELUDE;
+        let root = Some(d) == self.error_class;
         if root {
             return lib(&["Exception", "BaseException"]);
         }
