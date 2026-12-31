@@ -112,5 +112,6 @@ windows = uname(0) == "Windows"
 def flush(): __sleep(0.0)
 
 # Raises what `failure()` tells about `path`.
+def fail(): raise __os_error(failure())
 def fail(path: str): raise __os_error(failure(), path)
 def fail(path: str, path2: str): raise __os_error(failure(), path, path2)

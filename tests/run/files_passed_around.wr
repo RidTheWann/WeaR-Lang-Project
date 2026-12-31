@@ -1,0 +1,92 @@
+import os
+# files that stay open, are passed around and kept in containers
+def opener(name: str):
+    return open(name, "w")
+f = opener("a")
+f.write("1")
+files = [open(f"f{i}", "w") for i in range(3)]
+for i, g in enumerate(files):
+    g.write(str(i))
+for g in files:
+    g.close()
+print([open(f"f{i}").read() for i in range(3)])
+f.close()
+d = {"x": open("a")}
+print(d["x"].read(), d["x"].closed)
+d["x"].close()
+class Holder:
+    def __init__(self, name):
+        self.f = open(name, "a+")
+        self.n = 0
+    def add(self, s):
+        self.f.write(s + "\n")
+        self.n += 1
+        return self
+    def all(self):
+        self.f.seek(0)
+        return self.f.read()
+    def __enter__(self): return self
+    def __exit__(self, *a):
+        self.f.close()
+with Holder("h") as h:
+    h.add("x").add("y")
+    print(repr(h.all()), h.n)
+    h.add("z")
+print(repr(open("h").read()))
+def lines(name):
+    with open(name) as f:
+        for line in f:
+            yield line.rstrip()
+print(list(lines("h")), next(lines("h")))
+def head(name, n):
+    out = []
+    with open(name) as f:
+        while len(out) < n:
+            line = f.readline()
+            if not line:
+                break
+            out.append(line)
+    return out
+print(head("h", 2), head("h", 9))
+with open("h") as f:
+    first = f.readline().strip()
+    rest = f.read()
+print(first, repr(rest))
+with open("h") as f:
+    while line := f.readline():
+        print(line, end="")
+with open("h") as f:
+    while (ch := f.read(1)) != "":
+        print(ch.upper(), end="|")
+print()
+with open("h") as f, open("i", "w") as g:
+    g.writelines(line for line in f if line != "y\n")
+    print(g.tell())
+print(open("i").readlines())
+x = None
+try:
+    x = open("nope")
+except FileNotFoundError:
+    print("no")
+finally:
+    if x is not None:
+        x.close()
+try:
+    with open("nope") as f:
+        print("never")
+except OSError as e:
+    print(e)
+def risky():
+    with open("r", "w") as f:
+        f.write("some")
+        raise RuntimeError("stop")
+try:
+    risky()
+except RuntimeError as e:
+    print(e, open("r").read())
+with open("n", "w") as f:
+    print("a", "b", sep="", end="", file=f)
+    print(file=f)
+    print(1, 2.0, None, sep="\t", file=f)
+    print(*[1, 2, 3], file=f)
+print(repr(open("n").read()))

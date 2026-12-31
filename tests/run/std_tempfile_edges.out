@@ -1,0 +1,18 @@
+str true true true 11 0o700
+false
+pre suf true true
+true true
+false
+gone false
+inside false
+true false
+true abc 0o600
+2 0 'éx' true q
+false []
+1
+false
+true true true p- -s true
+FileNotFoundError 2 No such file or directory
+FileNotFoundError 2 No such file or directory
+50 50
+removed by hand

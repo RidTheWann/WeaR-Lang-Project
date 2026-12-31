@@ -1,0 +1,33 @@
+3 '3' true
+none '' false
+text 'text' false
+bool 'false' false
+SystemExit 3
+Exception v
+bare
+Exception v
+finally
+outer
+Exception v
+finally
+fine
+else
+finally
+0 1 0
+two v
+three SystemExit
+first SystemExit
+then Exception
+again
+again '3' true
+other
+YES
+pick 'no value' false
+exit with SystemExit
+guard '3' true
+1
+gen end
+gen '3' true
+true
+before
+cleanup

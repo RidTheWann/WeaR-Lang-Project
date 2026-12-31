@@ -32,16 +32,8 @@ struct _FloatInfo:
     mant_dig: int
 float_info = _FloatInfo(1.7976931348623157e308, 2.2250738585072014e-308, 2.220446049250313e-16, 15, 53)
 
-# `exit("text")` reports an error, as in Python.
-def exit(code = 0):
-    __close_files()
-    if code is str:
-        eprint(code)
-        __exit(1)
-    elif code is none:
-        __exit(0)
-    else:
-        __exit(code)
+# Ends the program unless somebody catches the SystemExit. `exit("text")` reports an error, as in Python.
+def exit(code = none): raise SystemExit(code)
 
 # Recursion is limited by the stack only.
 def setrecursionlimit(limit: int): pass
@@ -49,10 +41,24 @@ def getrecursionlimit() -> int: return 1000000
 
 class _Input:
     # The next line with its line break; "" at the end of the input.
-    def readline(self) -> str: return __read_line(true) ?? ""
+    def readline(self, size: int = -1) -> str:
+        line = __input_line(true) ?? ""
+        if size < 0 or len(line) <= size:
+            return line
+        __put_back(line[size:])
+        return line[:size]
     def readlines(self) -> list[str]: return [line for line in self]
-    def read(self) -> str: return "".join(self.readlines())
-    def __next__(self) -> str?: return __read_line(true)
+    def read(self, size: int = -1) -> str:
+        if size < 0:
+            return "".join(self.readlines())
+        var out = ""
+        while len(out) < size:
+            line = self.readline(size - len(out))
+            if line == "":
+                break
+            out += line
+        return out
+    def __next__(self) -> str?: return __input_line(true)
     def isatty(self) -> bool: return _host.is_terminal(0)
     def fileno(self) -> int: return 0
 

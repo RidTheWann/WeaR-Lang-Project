@@ -62,6 +62,7 @@ class PurePath:
 
     def __truediv__(self, o) -> PurePath: return PurePath(self, o)
     def __rtruediv__(self, o) -> PurePath: return PurePath(o, self)
+    def joinpath(self) -> PurePath: return self
     def joinpath(self, *rest) -> PurePath: return PurePath(_joined(self._text, rest))
     def with_segments(self, a) -> PurePath: return PurePath(a)
     def with_name(self, name: str) -> PurePath: return PurePath(self._renamed(name))
@@ -190,13 +191,17 @@ def _below(path: str, folder: str) -> bool:
         return a.startswith(b) and _anchor(a) == _anchor(b)
     return a.startswith(b + "/")
 
-def _fits(name: str, pattern: str) -> bool: return fnmatchcase(normcase(name), normcase(pattern))
+# Only `/` itself stands for the root.
+def _fits(name: str, pattern: str) -> bool: return fnmatchcase(normcase(name), normcase(pattern)) if "/" not in name else name == pattern
 def _fit_all(have: list[str], i: int, want: list[str], k: int) -> bool:
     if k == len(want):
         return i == len(have)
     if want[k] == "**":
+        # At the end it needs a part, unless nothing or the root is before it; elsewhere it does not stand for the root alone.
+        if k == len(want) - 1:
+            return i < len(have) or i == 0 or want[k - 1].endswith("/")
         for n in range(i, len(have) + 1):
-            if _fit_all(have, n, want, k + 1):
+            if not (n == 1 and i == 0 and have[0] == "/") and _fit_all(have, n, want, k + 1):
                 return true
         return false
     return i < len(have) and _fits(have[i], want[k]) and _fit_all(have, i + 1, want, k + 1)
@@ -215,6 +220,7 @@ class Path(PurePath):
     def parents(self) -> tuple[Path, ...]: return tuple([Path(p) for p in _parents(self._text)])
     def __truediv__(self, o) -> Path: return Path(self, o)
     def __rtruediv__(self, o) -> Path: return Path(o, self)
+    def joinpath(self) -> Path: return self
     def joinpath(self, *rest) -> Path: return Path(_joined(self._text, rest))
     def with_segments(self, a) -> Path: return Path(a)
     def with_name(self, name: str) -> Path: return Path(self._renamed(name))
@@ -234,9 +240,7 @@ class Path(PurePath):
     def absolute(self) -> Path: return self if self.is_absolute() else Path(os.getcwd(), self)
     # Absolute, without ".." and links.
     def resolve(self, strict: bool = false) -> Path:
-        if strict and not self.exists():
-            raise __os_error(2, realpath(self))
-        return Path(realpath(self))
+        return Path(realpath(self, strict))
     def readlink(self) -> Path: return Path(os.readlink(self))
     def expanduser(self) -> Path:
         text = expanduser(self._text)
@@ -303,7 +307,7 @@ class Path(PurePath):
 
     def iterdir(self) -> iter[Path]: return iter([Path(self, n) for n in os.listdir(self)])
     def walk(self, top_down: bool = true, on_error = none, follow_symlinks: bool = false) -> iter[(Path, list[str], list[str])]:
-        for top, dirs, files in os.walk(self, top_down, none, follow_symlinks):
+        for top, dirs, files in os._walk(str(self), top_down, follow_symlinks, follow_symlinks, os._teller(on_error)):
             yield (Path(top), dirs, files)
 
     # Everything below this folder that fits the pattern, sorted within each folder. `**` stands for any number of folders.
@@ -355,7 +359,7 @@ def _deep(folder: str, parts: list[str], k: int, last: bool, only_dirs: bool, ca
         path = _under(folder, n)
         if _host.kind(path, links) == 2:
             _deep(path, parts, k, last, only_dirs, case, links, out)
-        elif last and (not only_dirs or _host.kind(path, true) == 2):
+        elif last and not only_dirs:
             out.append(path)
 
 alias PurePosixPath = PurePath

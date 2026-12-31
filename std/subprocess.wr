@@ -41,7 +41,9 @@ class TimeoutExpired(SubprocessError):
         self.message = f"Command '{line if line != "" else str(cmd)}' timed out after {timeout:g} seconds"
 
 def _signal(n: int) -> str:
-    names = {1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 6: "SIGABRT", 8: "SIGFPE", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 14: "SIGALRM", 15: "SIGTERM"}
+    names = {1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 8: "SIGFPE", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 14: "SIGALRM", 15: "SIGTERM"}
+    if _host.uname(0) == "Linux":
+        names.update({7: "SIGBUS", 10: "SIGUSR1", 12: "SIGUSR2", 24: "SIGXCPU", 25: "SIGXFSZ", 31: "SIGSYS"})
     return f"<Signals.{names[n]}: {n}>" if n in names else f"unknown signal {n}"
 
 class CompletedProcess:
@@ -67,7 +69,7 @@ class CompletedProcess:
 def _words(args) -> list[str]:
     if args is str:
         return [args]
-    elif args is list:
+    elif args is list or args is tuple:
         return [__path(a) for a in args]
     else:
         return [__path(args)]
@@ -143,7 +145,7 @@ def run(args, input: str? = none, capture_output: bool = false, text: bool = tru
         done.check_returncode()
     return done
 
-def _lines(text: str) -> str: return text.replace("\r\n", "\n") if "\r" in text else text
+def _lines(text: str) -> str: return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
 
 # The output of a program; a status other than 0 is an error.
 def check_output(args, input: str? = none, text: bool = true, cwd = "", env = none, timeout: float? = none, shell: bool = false,
