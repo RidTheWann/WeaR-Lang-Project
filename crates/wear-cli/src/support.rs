@@ -36,6 +36,22 @@ pub static MODULES: &[Support] = &[
         macos: &[],
         windows: &["-lws2_32"],
     },
+    Support {
+        module: "_host",
+        c: Some(include_str!("../../../runtime/c/_host_native.c")),
+        js: Some(include_str!("../../../runtime/js/_host.js")),
+        linux: &[],
+        macos: &[],
+        windows: &[],
+    },
+    Support {
+        module: "time",
+        c: Some(include_str!("../../../runtime/c/time_native.c")),
+        js: None,
+        linux: &[],
+        macos: &[],
+        windows: &[],
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

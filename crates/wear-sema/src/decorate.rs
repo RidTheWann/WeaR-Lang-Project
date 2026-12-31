@@ -13,6 +13,8 @@
 
 use crate::modules::{ModId, Parsed};
 use crate::scan::{self, Name};
+mod partial;
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
@@ -80,6 +82,7 @@ const KNOWN: &[&str] = &[
     "final",
     "wraps",
     "cache",
+    "cached_property",
     "lru_cache",
     "contextmanager",
     "dataclass",
@@ -128,6 +131,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "astuple",
     "replace",
     "cache",
+    "cached_property",
     "Callable",
     "ClassVar",
     "contextmanager",
@@ -150,6 +154,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "NamedTuple",
     "namedtuple",
     "override",
+    "partial",
     "Protocol",
     "runtime_checkable",
     "StrEnum",
@@ -183,13 +188,18 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
         };
     }
     let mut funcs = HashMap::new();
+    let mut classes = HashMap::new();
     for s in &ast.body {
+        if let StmtKind::Class(c) = &s.kind {
+            classes.insert(c.name.name.clone(), c.clone());
+        }
         if let StmtKind::Func(f) = &s.kind {
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], count: 0 };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], count: 0 };
     let mut body = std::mem::take(&mut ast.body);
+    p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
     body.append(&mut p.extra);
     ast.body = body;
@@ -210,6 +220,9 @@ fn imported(mods: &[Parsed], m: ModId, i: &Import, own: &mut HashMap<Name, What>
             }
         }
         _ => {
+            if module.is_std && module.name == "functools" {
+                own.insert("partial".into(), what(&"partial".into()));
+            }
             for s in &module.ast.body {
                 let n = match &s.kind {
                     StmtKind::Func(f) => &f.name.name,
@@ -229,6 +242,8 @@ struct Pass<'a> {
     own: HashMap<Name, What>,
     /// Functions of the module and of the enclosing blocks.
     scopes: Vec<HashMap<Name, Rc<FuncDef>>>,
+    /// Classes of the module.
+    classes: HashMap<Name, Rc<ClassDef>>,
     /// Definitions to add at the end of the module.
     extra: Block,
     /// Fields of the data classes of this module, those of the base classes first.
@@ -512,7 +527,7 @@ fn is_stub(b: &Block) -> bool {
 // ------------------------------------------------------- walking the program
 
 /// Calls `f` for every direct part of an expression.
-fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+pub fn parts_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     let clause = |c: &mut CompClause, f: &mut dyn FnMut(&mut Expr)| match c {
         CompClause::For { target, iter } => {
             f(target);
@@ -684,6 +699,11 @@ pub fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
+fn functions_of(b: &Block) -> HashMap<Name, Rc<FuncDef>> {
+    let own = b.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some((f.name.name.clone(), f.clone())) } else { None });
+    own.collect()
+}
+
 pub fn rewrite_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     f(e);
     if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
@@ -775,8 +795,7 @@ impl Pass<'_> {
 
     fn block(&mut self, b: &mut Block, top: bool) {
         if !top {
-            let own = b.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some((f.name.name.clone(), f.clone())) } else { None });
-            self.scopes.push(own.collect());
+            self.scopes.push(functions_of(b));
         }
         for mut s in std::mem::take(b) {
             // Blocks of `x => { ... }`.
@@ -806,6 +825,7 @@ impl Pass<'_> {
                         named_tuple(&mut c);
                     }
                     self.class_decorators(&mut c);
+                    self.cached_properties(&mut c);
                     let generics = c.generics.iter().map(|g| named_type(&g.name, g.span)).collect();
                     let ty = TypeExprKind::Name { path: vec![c.name.clone()], args: generics };
                     let ty = Some(TypeExpr { kind: ty, span: c.name.span });
@@ -850,6 +870,7 @@ impl Pass<'_> {
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
             self.block(Rc::make_mut(b), false);
         }
+        self.partial_expr(e);
         if let ExprKind::Call { callee, .. } = &mut e.kind {
             // `replace(x, a=1)` from `dataclasses` needs the fields of the type.
             let std = self.library_name(callee);
@@ -910,6 +931,48 @@ impl Pass<'_> {
         }
     }
 
+    /// `@cached_property`: the value is kept in a list, which is empty at first.
+    ///
+    /// ```text
+    ///     x.cache = []
+    ///     @property
+    ///     def x(self):
+    ///         if not self.x.cache: self.x.cache.append(self.x.raw())
+    ///         return self.x.cache[0]
+    /// ```
+    fn cached_properties(&mut self, c: &mut ClassDef) {
+        let mut raws = vec![];
+        for m in &mut c.methods {
+            let [d] = &m.decorators[..] else { continue };
+            let selfish = m.params.len() == 1 && &*m.params[0].name.name == "self";
+            if !selfish || !matches!(self.target(d), Target::Known(k) if &*k == "cached_property") {
+                continue;
+            }
+            let at = m.name.span;
+            let mut raw = m.clone();
+            let f = Rc::make_mut(&mut raw);
+            f.decorators.clear();
+            // One name per class: the method of a base class must not call the one of a subclass.
+            f.name = ident(format!("{}@{}{}", f.name.name, c.name.name, at.lo), at);
+            let store = ident(format!("{}@cache{}", m.name.name, at.lo), at);
+            let list = |items| Expr { kind: ExprKind::List(items), span: at };
+            c.fields.push(FieldDef { name: store.clone(), ty: None, default: Some(list(vec![])) });
+            let kept = || attr("self", &store, at);
+            let empty = Expr { kind: ExprKind::Not(Box::new(kept())), span: at };
+            let add = Expr { kind: ExprKind::Attr { obj: Box::new(kept()), name: ident("append", at), optional: false }, span: at };
+            let fill = stmt(StmtKind::Expr(call(add, vec![call(attr("self", &f.name, at), vec![], at)], at)), at);
+            let first = ExprKind::Index { obj: Box::new(kept()), index: Box::new(Expr { kind: ExprKind::Int(0), span: at }) };
+            let m = Rc::make_mut(m);
+            m.decorators[0].expr = name("property", m.decorators[0].span);
+            m.body = vec![
+                stmt(StmtKind::If { branches: vec![(empty, vec![fill])], orelse: None }, at),
+                stmt(StmtKind::Return(Some(Expr { kind: first, span: at })), at),
+            ];
+            raws.push(raw);
+        }
+        c.methods.append(&mut raws);
+    }
+
     fn target(&self, d: &Decorator) -> Target {
         let path = d.path();
         let (first, rest) = path.split_once('.').unwrap_or((&path, ""));
@@ -919,7 +982,7 @@ impl Pass<'_> {
         };
         let std = |n: &str| match known(n) {
             Some(k) => Target::Known(k),
-            None if matches!(n, "cached_property" | "singledispatch") => Target::Unknown,
+            None if n == "singledispatch" => Target::Unknown,
             None => Target::Value(false),
         };
         if first.is_empty() {
@@ -968,6 +1031,9 @@ impl Pass<'_> {
 
     /// Adds the function to `out`, with what its decorators make of it.
     fn func(&mut self, mut f: FuncDef, place: Place, span: Span, out: &mut Block) {
+        self.scopes.push(functions_of(&f.body));
+        self.partial_defs(&f.params, &mut f.body, false);
+        self.scopes.pop();
         self.block(&mut f.body, false);
         let decorators = std::mem::take(&mut f.decorators);
         // Marks above and below the first decorator that is a function of the program.
@@ -1027,7 +1093,6 @@ impl Pass<'_> {
         let help = match last {
             "setter" => ("the method of a setter has the name of the property: `@size.setter` stands above `def size(self, value):`", "metode setter bernama sama dengan propertinya: `@size.setter` berada di atas `def size(self, value):`"),
             "getter" | "deleter" => ("a property has only a method that reads it and a `@name.setter`", "properti hanya punya metode yang membacanya dan `@nama.setter`"),
-            "cached_property" => ("compute the value in `__init__`, or use `@property`", "hitung nilainya di `__init__`, atau pakai `@property`"),
             _ => ("a decorator is a function that takes a function and returns one", "dekorator adalah fungsi yang menerima fungsi dan mengembalikan fungsi"),
         };
         let mut diag = Diag::error(d.span, format!("unknown decorator `@{path}`"), format!("dekorator `@{path}` tidak dikenal"));
@@ -1048,7 +1113,7 @@ impl Pass<'_> {
             _ => None,
         };
         let n = &f.name.name;
-        if method.is_none() && matches!(known, "static" | "staticmethod" | "classmethod" | "property" | "abstractmethod") {
+        if method.is_none() && matches!(known, "static" | "staticmethod" | "classmethod" | "property" | "cached_property" | "abstractmethod") {
             self.error(
                 d.span,
                 format!("`@{}` belongs in front of a method", d.path()),
@@ -1080,8 +1145,8 @@ impl Pass<'_> {
         let takes = f.params.len();
         match known {
             "static" | "staticmethod" => Some("static"),
-            "property" | "setter" => {
-                let want = if known == "property" { 1 } else { 2 };
+            "property" | "cached_property" | "setter" => {
+                let want = if known == "setter" { 2 } else { 1 };
                 let selfish = f.params.first().is_some_and(|p| &*p.name.name == "self");
                 if takes != want || !selfish || f.params.iter().any(|p| p.star || p.default.is_some()) {
                     let (en, id) = if want == 1 { ("only `self`", "hanya `self`") } else { ("`self` and the new value", "`self` dan nilai baru") };

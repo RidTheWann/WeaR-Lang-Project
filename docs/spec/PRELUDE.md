@@ -16,6 +16,9 @@ available only in files of the standard library.
 | `__cast(x, float)` | numeric `Cast` to the named type |
 | `__raise_exit(e)` | never used by library code; reserved |
 
+After a file operation failed (`__write_file`, `__read_bytes`, `__list_dir`, ...), `__file_error()` is its error number, with the numbers of Linux on every system. `__os_error(code, path)` makes the
+right subclass of `OSError` from it. `__write_file(path, text, how)`: `how` is 0 for new contents, 1 to append, 2 if the file must not exist yet.
+
 ## What sema does itself
 
 * Syntax-directed work: operators on numbers and bools, `str` operators through `StrConcat/StrEq/StrCmp`, `for` over the forms listed in the
@@ -67,6 +70,11 @@ extend list[T]:
 * Functions that sema calls for Python syntax: `int(text, base)` is `__int_base(text, base)`, `zip(*rows)` is `__columns(rows)`, `dict.fromkeys(...)` is `__dict_fromkeys(...)`,
   `a.union(...)` with other things than one set is `__union_all(a, [...])` (also `__intersection_all`, `__difference_all`, `__update_all`), `type(x).__name__` of a generic class is `__short_name(...)`.
 * `struct __Tuple[T]` is `tuple[T, ...]`, `struct frozenset[T]` holds a set. Both have `__from__`, so that fixed tuples and sets fit where they are expected.
+* `combinations(xs, 2)` is `_combinations_2(xs)` when the module has a function of that name; likewise for 3, for `permutations` and `combinations_with_replacement`, and for
+  `product(xs, repeat=2)`. So the size of the tuples is known. `f.name(...)` for a function `f` of a module is `_f_name(...)`: `chain.from_iterable`.
+* `x.__cmp__(y, equality: bool) -> float` compares with values of other types, or of the same type when there is no `__lt__`: a number below, equal to or above 0, or nan when the two
+  have no order (then only `!=` is true). `equality` tells `==` and `!=` from the others. `y < x` asks `x` too, with the sign turned. `Fraction`, `Decimal` and `Counter` use it.
+* Named arguments of `dict`, `Counter`, `OrderedDict`, `defaultdict` and their `update` are entries of a dict (`data.rs::named_as_dict`).
 * Overloads are chosen by the number of arguments, functions and methods alike; those that lack a parameter named in the call are left out. An overload with `*args` comes last: it takes what no other one fits.
 * Names that mean something only in a decorator, base class or annotation (`dataclass`, `ABC`, `cache`, `ClassVar`, ...) are not declared anywhere: `decorate.rs` knows them
   (`PYTHON_NAMES`), and importing them from a library module gives no error. `std/abc.wr`, `std/dataclasses.wr` and `std/enum.wr` exist only for the import.
@@ -76,11 +84,16 @@ extend list[T]:
   `class Perm(Flag)` becomes a frozen struct over `__Flag`. A type with the methods `__is_none__` and `__is_kind__(name)` (`Json`) answers `x is None`, `isinstance(x, dict)` and `case str(s)` when the program runs.
 * `b"..."` is the call `__Octets.literal("...")`, one character per byte. `bytes` keeps its data in the field `__data: list[u8]`, which the library may read but not change;
   `bytes(__Octets(xs))` takes over a list without a copy.
+* The tables of letters in `prelude.wr` and the names in `html.wr` are written by `tools/text_tables.py`. They are packed texts, unpacked at the first use, so that
+  a program without them pays nothing.
 * A last parameter `__named: dict[str, T]` receives every `name=value` of the call that belongs to no other parameter (`string.Template.substitute`).
 * The static method `__from__(x)` of a type converts values where that type is expected. If the type of `x` is written, only such values are converted.
 * `__entropy()` gives 32 random bits of the system's secure source, or -1 if there is none.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
-* In programs that create a `File`, sema calls `__close_files()` before every `__exit(code)`.
+* A function or method of the library with a parameter `mode` may have a partner `__<name>_bytes`: sema calls that one when the mode is a literal with a `b` (`open` and `__open_bytes`, `calls.rs::for_bytes`).
+* `std/_host.wr` declares what the system offers, for `os`, `shutil`, `subprocess` and others; its C code is `runtime/c/_host_native.c`, its JavaScript `runtime/js/_host.js`. Modules whose name starts with
+  `_` can be imported only by the library. A parameter `path` without a type takes a `str` or a `Path`: `__path(path)` is its text.
+* In programs that create a `File` or `BinaryFile`, sema calls `__close_files()` before every `__exit(code)`.
 * Format specs: `f"{x:spec}"` and `format(x, spec)` call the prelude function `__format(x, spec: str) -> str`; sema passes the literal text. An invalid spec raises `ValueError`.
   The frequent forms (`.2f`, `5`, `<10`, `05d`, ...) are translated at compile time instead (`check/format.rs`), into `__float_to_fixed` and the `__pad_*` functions.
 

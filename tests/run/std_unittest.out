@@ -1,0 +1,261 @@
+test_error (__main__.TestAccount.test_error) ... ERROR
+test_not_raised (__main__.TestAccount.test_not_raised) ... FAIL
+test_too_much (__main__.TestAccount.test_too_much) ... ok
+test_withdraw (__main__.TestAccount.test_withdraw)
+Money goes away. ... ok
+test_wrong (__main__.TestAccount.test_wrong) ... FAIL
+test_all (__main__.TestAsserts.test_all) ... ok
+test_plain_assert (__main__.TestAsserts.test_plain_assert) ... FAIL
+test_sub (__main__.TestAsserts.test_sub) ... 
+  test_sub (__main__.TestAsserts.test_sub) (i=1) ... FAIL
+  test_sub (__main__.TestAsserts.test_sub) (i=3) ... FAIL
+  test_sub (__main__.TestAsserts.test_sub) (n=1, word='bb') ... FAIL
+test_error (__main__.TestChild.test_error) ... ERROR
+test_not_raised (__main__.TestChild.test_not_raised) ... FAIL
+test_too_much (__main__.TestChild.test_too_much) ... FAIL
+test_withdraw (__main__.TestChild.test_withdraw) ... ok
+test_wrong (__main__.TestChild.test_wrong) ... FAIL
+test_a (__main__.TestSkipped.test_a) ... skipped 'whole class'
+test_expected (__main__.TestSkips.test_expected) ... expected failure
+test_if (__main__.TestSkips.test_if) ... skipped 'always'
+test_inside (__main__.TestSkips.test_inside) ... skipped 'inside'
+test_shared (__main__.TestSkips.test_shared) ... ok
+test_unexpected (__main__.TestSkips.test_unexpected) ... unexpected success
+test_unless (__main__.TestSkips.test_unless) ... ok
+
+======================================================================
+ERROR: test_error (__main__.TestAccount.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: only 10 left
+
+======================================================================
+ERROR: test_error (__main__.TestChild.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: only 11 left
+
+======================================================================
+FAIL: test_not_raised (__main__.TestAccount.test_not_raised)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrong (__main__.TestAccount.test_wrong)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 9 != 8 : after one
+
+======================================================================
+FAIL: test_plain_assert (__main__.TestAsserts.test_plain_assert)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: not empty
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (i=1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (i=3)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (n=1, word='bb')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 2 != 1
+
+======================================================================
+FAIL: test_not_raised (__main__.TestChild.test_not_raised)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_too_much (__main__.TestChild.test_too_much)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrong (__main__.TestChild.test_wrong)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 10 != 8 : after one
+
+======================================================================
+UNEXPECTED SUCCESS: test_unexpected (__main__.TestSkips.test_unexpected)
+----------------------------------------------------------------------
+Ran 20 tests in TIME
+
+FAILED (failures=9, errors=2, skipped=3, expected failures=1, unexpected successes=1)
+
+20 9 2 3 false
+['down 10', 'cleanup', 'down 9', 'cleanup', 'down 10', 'cleanup', 'down 7', 'cleanup', 'down 9', 'cleanup', 'down 11', 'cleanup', 'down 10', 'cleanup', 'down 0', 'cleanup', 'down 10', 'cleanup', 'down 10', 'cleanup', 'class up', "class down 5 ['a', 'b']"]
+EF..F.FFFFEFF.Fsxss.u.
+======================================================================
+ERROR: test_error (__main__.TestAccount.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: only 10 left
+
+======================================================================
+ERROR: test_error (__main__.TestChild.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: only 11 left
+
+======================================================================
+FAIL: test_not_raised (__main__.TestAccount.test_not_raised)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrong (__main__.TestAccount.test_wrong)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 9 != 8 : after one
+
+======================================================================
+FAIL: test_plain_assert (__main__.TestAsserts.test_plain_assert)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: not empty
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (i=1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (i=3)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (n=1, word='bb')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 2 != 1
+
+======================================================================
+FAIL: test_not_raised (__main__.TestChild.test_not_raised)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_too_much (__main__.TestChild.test_too_much)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrong (__main__.TestChild.test_wrong)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 10 != 8 : after one
+
+======================================================================
+UNEXPECTED SUCCESS: test_unexpected (__main__.TestSkips.test_unexpected)
+----------------------------------------------------------------------
+Ran 20 tests in TIME
+
+FAILED (failures=9, errors=2, skipped=3, expected failures=1, unexpected successes=1)
+
+20 9 2 3 false
+['down 10', 'cleanup', 'down 9', 'cleanup', 'down 10', 'cleanup', 'down 7', 'cleanup', 'down 9', 'cleanup', 'down 11', 'cleanup', 'down 10', 'cleanup', 'down 0', 'cleanup', 'down 10', 'cleanup', 'down 10', 'cleanup', 'class up', "class down 5 ['a', 'b']"]
+======================================================================
+ERROR: test_error (__main__.TestAccount.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: only 10 left
+
+======================================================================
+ERROR: test_error (__main__.TestChild.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: only 11 left
+
+======================================================================
+FAIL: test_not_raised (__main__.TestAccount.test_not_raised)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrong (__main__.TestAccount.test_wrong)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 9 != 8 : after one
+
+======================================================================
+FAIL: test_plain_assert (__main__.TestAsserts.test_plain_assert)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: not empty
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (i=1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (i=3)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 1 != 0
+
+======================================================================
+FAIL: test_sub (__main__.TestAsserts.test_sub) (n=1, word='bb')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 2 != 1
+
+======================================================================
+FAIL: test_not_raised (__main__.TestChild.test_not_raised)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_too_much (__main__.TestChild.test_too_much)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_wrong (__main__.TestChild.test_wrong)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: 10 != 8 : after one
+
+======================================================================
+UNEXPECTED SUCCESS: test_unexpected (__main__.TestSkips.test_unexpected)
+----------------------------------------------------------------------
+Ran 20 tests in TIME
+
+FAILED (failures=9, errors=2, skipped=3, expected failures=1, unexpected successes=1)
+
+20 9 2 3 false
+['down 10', 'cleanup', 'down 9', 'cleanup', 'down 10', 'cleanup', 'down 7', 'cleanup', 'down 9', 'cleanup', 'down 11', 'cleanup', 'down 10', 'cleanup', 'down 0', 'cleanup', 'down 10', 'cleanup', 'down 10', 'cleanup', 'class up', "class down 5 ['a', 'b']"]
+7
+xss.u..
+======================================================================
+UNEXPECTED SUCCESS: test_unexpected (__main__.TestSkips.test_unexpected)
+----------------------------------------------------------------------
+Ran 7 tests in TIME
+
+FAILED (skipped=2, expected failures=1, unexpected successes=1)
+
+7 false

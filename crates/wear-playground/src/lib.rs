@@ -22,6 +22,7 @@ const SUPPORT: &[(&str, &str)] = &[
     ("game", include_str!("../../../runtime/js/game.js")),
     // Only reports that a page cannot be a server.
     ("http", include_str!("../../../runtime/js/http.js")),
+    ("_host", include_str!("../../../runtime/js/_host.js")),
 ];
 
 /// There are no files in the browser, only the embedded standard library.

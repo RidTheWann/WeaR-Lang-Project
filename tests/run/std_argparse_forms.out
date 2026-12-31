@@ -1,0 +1,57 @@
+1 Namespace(source='-', size=10, level=2, const='off', color=true, nums=none, noise=1, many=none, ext=none, json=false, csv=false, host='localhost', port=80, extra='x', number=7)
+2 Namespace(source='file', size=3, level=3, const='on', color=false, nums=[3, 5, 3], noise=0, many=none, ext=none, json=false, csv=false, host='localhost', port=80, extra='x', number=7)
+3 Namespace(source='-', size=10, level=2, const='off', color=true, nums=none, noise=1, many=[1.0, 2.5], ext=['a', 'b', 'c'], json=true, csv=false, host='h', port=8080, extra='x', number=7)
+4 Namespace(source='-weird', size=10, level=2, const='maybe', color=true, nums=none, noise=1, many=none, ext=none, json=false, csv=false, host='localhost', port=80, extra='x', number=7)
+error: argument --size: -5 is not positive
+error: argument --size: invalid positive value: 'x'
+error: argument --level: invalid choice: '9' (choose from '1', '2', '3')
+error: argument --csv: not allowed with argument --json
+error: argument -p/--port: expected one argument
+error: argument -p/--port: invalid int value: 'abc'
+- 11 4 off true none 1 none false 80 x 7
+Z
+localhost true false 80 5 true
+99 false
+1 a ['--what', 'b']
+usage: tool [-h] [--size N] [--level {1,2,3}] [--const [CONST]]
+            [--color | --no-color] [--add] [--five] [--quiet]
+            [--many MANY [MANY ...]] [--ext EXT [EXT ...]] [--version]
+            [--json | --csv] [--host HOST] [-p PORT]
+            [source]
+usage: tool [-h] [--size N] [--level {1,2,3}] [--const [CONST]]
+            [--color | --no-color] [--add] [--five] [--quiet]
+            [--many MANY [MANY ...]] [--ext EXT [EXT ...]] [--version]
+            [--json | --csv] [--host HOST] [-p PORT]
+            [source]
+
+line one
+  line two
+
+positional arguments:
+  source                where from
+
+options:
+  -h, --help            show this help message and exit
+  --size N
+  --level {1,2,3}
+  --const [CONST]
+  --color, --no-color   use colors
+  --add
+  --five
+  --quiet, -q
+  --many MANY [MANY ...]
+  --ext EXT [EXT ...]
+  --version             show program's version number and exit
+  --json
+  --csv
+
+network:
+  about the net
+
+  --host HOST
+  -p, --port PORT       port number
+
+the end
+
+tool
+4 x Namespace(common=4, own='x')

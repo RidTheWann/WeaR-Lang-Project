@@ -1,0 +1,130 @@
+import configparser
+import sys
+
+TEXT = """
+# a comment
+[DEFAULT]
+ServerAliveInterval = 45
+Compression = yes
+base = /srv
+
+[forge.example]
+User = hg
+Port: 50022
+ratio = 2.5
+ForwardX11=no
+path = %(base)s/%(user)s
+percent = 100%%
+
+[multi line]
+text = first
+    second
+      third
+
+    after a blank
+empty =
+key with spaces = value with = sign : colon
+last = x ; not a comment
+"""
+
+class Out:
+    def __init__(self):
+        self.text = ""
+
+    def write(self, s):
+        self.text += s
+
+    def getvalue(self):
+        return self.text
+
+config = configparser.ConfigParser()
+config.read_string(TEXT)
+print(config.sections())
+for name in config:
+    print(name, len(config[name]))
+print("forge.example" in config, "nope" in config, config.has_section("DEFAULT"), config.has_option("forge.example", "USER"))
+forge = config["forge.example"]
+print(forge["user"], forge["Port"], forge["compression"], forge["path"], forge["percent"], forge)
+print(config.get("forge.example", "port"), config.getint("forge.example", "Port") + 1, config.getfloat("forge.example", "ratio") * 2, config.getboolean("forge.example", "forwardx11"))
+print(forge.getint("port"), forge.getboolean("Compression"), forge.getfloat("ratio"), forge.get("zip"), forge.get("zip", "none here"), forge.get("zip", fallback="fb"), forge.getint("zip", 5))
+print(config.get("forge.example", "zip", fallback="F"), config.getint("nope", "x", fallback=3), config.getboolean("nope", "x", fallback=True), config.get("nope", "x", fallback=None))
+print(repr(config["multi line"]["text"]), repr(config["multi line"]["empty"]), config["multi line"]["key with spaces"], config["multi line"]["last"])
+for key in forge:
+    print(key, end=" ")
+print()
+for key, value in forge.items():
+    print(key, "=", value)
+print(config.items("multi line"))
+print(config.options("forge.example"), config.defaults())
+print("port" in forge, "zip" in forge, config.get("forge.example", "path", raw=True), config.get("forge.example", "path", vars={"base": "/v"}))
+
+config["new"] = {}
+config["new"]["Key"] = "1"
+config["new"]["other"] = "two\nlines"
+config["filled"] = {"a": "1", "B": "2"}
+config.add_section("added")
+config.set("added", "x", "y")
+config["DEFAULT"]["base"] = "/home"
+print(forge["path"], config.remove_option("forge.example", "ratio"), config.remove_option("forge.example", "ratio"), config.remove_section("multi line"), config.remove_section("multi line"))
+del config["filled"]["a"]
+config.write(sys.stdout)
+out = Out()
+config.write(out, space_around_delimiters=False)
+print(len(out.getvalue()), out.getvalue().splitlines()[1])
+again = configparser.ConfigParser()
+again.read_string(out.getvalue())
+print(again.sections() == config.sections(), again["new"]["other"].split("\n"))
+again.read_dict({"n1": {"k": "v"}, "n2": {"k": "w"}})
+print(again.sections(), again["n2"]["k"])
+
+def attempt(f):
+    try:
+        print(f())
+    except configparser.Error as e:
+        print(type(e).__name__ + ":", e)
+    except KeyError as e:
+        print("KeyError", e)
+    except ValueError as e:
+        print("ValueError", e)
+
+def parsed(text):
+    c = configparser.ConfigParser()
+    c.read_string(text)
+    return c.sections()
+
+attempt(lambda: config["missing"]["x"])
+attempt(lambda: config["new"]["missing"])
+attempt(lambda: config.get("missing", "x"))
+attempt(lambda: config.get("new", "Missing"))
+try:
+    print(config.getint("added", "x"))
+except ValueError:
+    print("not a number")
+attempt(lambda: str(config.getboolean("added", "x")))
+attempt(lambda: parsed("x = 1"))
+attempt(lambda: parsed("[a]\nx = 1\n[a]\n"))
+attempt(lambda: parsed("[a]\nx = 1\nX = 2\n"))
+attempt(lambda: parsed("[a]\nnonsense\nx = 1\nagain\n"))
+attempt(lambda: parsed("[a]\nx = 1\n[b]\n"))
+config["new"]["bad"] = "%(nothing)s"
+attempt(lambda: config["new"]["bad"])
+config["new"]["loop"] = "%(loop)s"
+attempt(lambda: config["new"]["loop"])
+def put(v):
+    config["new"]["v"] = v
+    return "set"
+attempt(lambda: put("50%"))
+attempt(lambda: put("50%%"))
+
+ext = configparser.ConfigParser(interpolation=configparser.ExtendedInterpolation(), inline_comment_prefixes=("#",), comment_prefixes=("#", "//"))
+ext.read_string("[paths]\nhome = /h  # the home\nlib = ${home}/lib\n// remark\n[app]\nbin = ${paths:lib}/bin\ncost = $$5\n")
+print(ext["app"]["bin"], ext["app"]["cost"], ext["paths"]["home"], ext["app"]["bin"])
+attempt(lambda: ext.get("app", "x${"))
+raw = configparser.RawConfigParser(allow_no_value=True, delimiters=("=",))
+raw.optionxform = lambda k: k
+raw.read_string("[S]\nFlag\nKey = 5%\nurl: x = y\n")
+print(raw.options("S"), raw["S"]["Key"], raw["S"]["url: x"])
+raw.write(sys.stdout)
+plain = configparser.ConfigParser({"a": "1"}, interpolation=None)
+plain.read_string("[s]\nb = 50%\n")
+print(plain["s"]["a"], plain["s"]["b"], plain.read("/does/not/exist.ini"), plain.read(["/no", "/nope"]))

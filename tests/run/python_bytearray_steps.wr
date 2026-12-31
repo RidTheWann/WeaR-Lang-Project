@@ -1,0 +1,92 @@
+# Random steps on a bytearray; the sums stand for the results of Python.
+import base64
+import binascii
+import hashlib
+import html
+import urllib.parse
+
+class Rng:
+    def __init__(self, seed: int):
+        self.x = seed * 7919 + 1
+    def below(self, n: int) -> int:
+        self.x = self.x * 48271 % 2147483647
+        return (self.x >> 8) % n
+    def data(self, n: int, top: int = 256) -> bytes:
+        return bytes(self.below(top) for _ in range(self.below(n + 1)))
+
+def step(r: Rng, ba: bytearray) -> str:
+    k = r.below(24)
+    a, b = r.below(30) - 15, r.below(30) - 15
+    if k in (2, 3, 4, 8) and not -len(ba) <= (a if k != 2 else -1) < len(ba):
+        return "out of range"
+    if k == 0:
+        ba.append(r.below(256))
+    elif k == 1:
+        ba.insert(a, r.below(256))
+    elif k == 2:
+        return str(ba.pop())
+    elif k == 3:
+        return str(ba.pop(a))
+    elif k == 4:
+        del ba[a]
+    elif k == 5:
+        del ba[a:b]
+    elif k == 6:
+        del ba[a::r.below(4) + 1]
+    elif k == 7:
+        ba[a:b] = r.data(5)
+    elif k == 8:
+        ba[a] = r.below(256)
+    elif k == 9:
+        ba.extend(r.data(6, 4))
+    elif k == 10:
+        ba.reverse()
+    elif k == 11:
+        ba.remove(r.below(4))
+    elif k == 12:
+        ba += r.data(4, 4)
+    elif k == 13:
+        ba *= r.below(3)
+    elif k == 14:
+        return f"{ba[a:b]!r} {ba[a:b:2]!r} {ba[::-1].hex()} {ba[b:a:-1].hex('-', a)}"
+    elif k == 15:
+        sub = r.data(2, 4)
+        return f"{ba.find(sub, a, b)} {ba.rfind(sub, a)} {ba.count(sub)} {int(sub in ba)} {int(ba.startswith(sub, a))} {int(ba.endswith(sub, a, b))}"
+    elif k == 16:
+        sep = r.data(2, 4)
+        return f"{ba.split(sep, a)} {ba.rsplit(sep, b)} {ba.partition(sep)} {ba.rpartition(sep)}"
+    elif k == 17:
+        return f"{ba.replace(r.data(1, 4), r.data(2, 4), a)}"
+    elif k == 18:
+        return f"{ba.strip(r.data(3, 4))} {ba.lstrip(bytes([0]))} {ba.rstrip(bytes([1, 2, 3]))} {ba.strip()}"
+    elif k == 19:
+        return f"{ba.upper()} {ba.title()} {ba.swapcase()} {ba.capitalize()} {ba.splitlines()} {ba.split()}"
+    elif k == 20:
+        return f"{ba.center(a + 15, b'*')} {ba.zfill(b + 10)} {ba.ljust(12)} {ba.rjust(9, b'.')} {ba.expandtabs(3)}"
+    elif k == 21:
+        ba[a:b:2] = bytes(len(ba[a:b:2]))
+    elif k == 22:
+        return f"{int.from_bytes(ba[:6], 'big')} {int.from_bytes(ba[:6], 'little', signed=True)} {max(ba)} {min(ba)} {sorted(ba)[:3]} {ba.index(3)}"
+    else:
+        text = bytes(ba).decode("latin-1")
+        return f"{urllib.parse.quote(bytes(ba))} {base64.b32encode(ba)} {binascii.hexlify(ba)} {int(text.isalpha())} {text.title().encode('utf-8')} {html.escape(text)!r}"
+    return ""
+
+def run(seed: int) -> str:
+    r = Rng(seed)
+    ba = bytearray(r.data(10, 5))
+    out: list[str] = []
+    for i in range(60):
+        try:
+            out.append(step(r, ba))
+        except ValueError as e:
+            out.append("ValueError")
+        if len(ba) > 40:
+            del ba[10:]
+        out.append(repr(ba))
+    return "\n".join(out)
+
+for seed in range(40):
+    text = run(seed)
+    print(seed, len(text), hashlib.md5(text.encode()).hexdigest())
+print(run(3))

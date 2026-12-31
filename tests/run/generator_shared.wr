@@ -1,0 +1,89 @@
+# Several loops over one generator
+from functools import reduce
+from itertools import accumulate, pairwise, groupby
+def count(name: str, n: int):
+    try:
+        for i in range(n):
+            yield i
+    finally:
+        print("end of", name)
+
+def halves(it):
+    first = 0
+    for a in it:
+        first += a
+        if a == 2: break
+    rest = [b for b in it]
+    return first, rest
+print(halves(count("a", 6)), halves(x * 2 for x in range(5)), halves([1, 2, 3]))
+
+# The variable gets another generator between the loops.
+def replaced():
+    it = count("b", 5)
+    for x in it:
+        if x == 1: break
+    old = it
+    it = count("c", 3)
+    print([x for x in it], [x for x in old])
+replaced()
+
+# A closure and a second name use the same one.
+def captured():
+    it = (x * x for x in range(6))
+    def more() -> int:
+        for x in it: return x
+        return -1
+    for x in it:
+        if x > 0: break
+    print(more(), more(), [x for x in it], more())
+captured()
+
+def names():
+    a = (x for x in range(8))
+    b = a
+    c = b
+    for x in a: break
+    for x in b: break
+    for x in c: break
+    print(next(a), list(c), next(b, -1))
+names()
+
+# Inside a generator, which keeps its place between the elements.
+def tens(it):
+    for a in it:
+        yield a * 10
+        for b in it:
+            yield b * 100
+            if b % 3 == 0: break
+print(list(tens(count("d", 9))), next(tens(count("e", 9))), list(tens(tens(x for x in range(5)))))
+
+def nested(n: int):
+    out = []
+    for i in range(n):
+        it = count("f" + str(i), 3)
+        for a in it: break
+        for b in it: out.append((i, b)); break
+    return out
+print(nested(2))
+
+def fails(it):
+    for a in it:
+        for b in it:
+            if b == 2: raise ValueError("two")
+    return 0
+try:
+    fails(x for x in range(5))
+except ValueError as e:
+    print("caught", e)
+
+def recursive(it, depth: int) -> int:
+    for x in it:
+        if depth > 0: return x + recursive(it, depth - 1)
+        for y in it: x += y
+        return x
+    return 0
+print(recursive((x for x in range(6)), 2), recursive(count("h", 4), 9))
+print(reduce(lambda a, b: a * 2 + b, count("i", 5)), list(accumulate(count("j", 4))), list(pairwise(count("k", 3))), [(k, len(list(g))) for k, g in groupby(x // 3 for x in range(7))])
+print(max(count("l", 4)), min(count("m", 0), default=8), sum(count("n", 4)), sum(count("o", 4), 0.5), max(count("p", 3), key=lambda x: -x))
+it = count("q", 4)
+print(max(it), list(it))

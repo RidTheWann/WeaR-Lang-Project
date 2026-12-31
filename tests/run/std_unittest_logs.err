@@ -1,0 +1,18 @@
+.FFE
+======================================================================
+ERROR: test_d (__main__.TestLogs.test_d)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+ValueError: inside
+======================================================================
+FAIL: test_b (__main__.TestLogs.test_b)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: no logs of level ERROR or higher triggered on app
+======================================================================
+FAIL: test_c (__main__.TestLogs.test_c)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+AssertionError: Unexpected logs found: ['WARNING:app:negative: -1']
+----------------------------------------------------------------------
+FAILED (failures=2, errors=1)

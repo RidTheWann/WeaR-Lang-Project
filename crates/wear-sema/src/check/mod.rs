@@ -1166,8 +1166,8 @@ impl<'a> Checker<'a> {
     }
 
     fn opens_files(&self) -> bool {
-        let file = self.d.scopes[0].get("File").and_then(|e| e.ty);
-        let is_file = |t: Ty| matches!(self.t.kind_ref(t), TyK::Nom(d, _) if Some(*d) == file);
+        let files = ["File", "BinaryFile"].map(|n| self.d.scopes[0].get(n).and_then(|e| e.ty));
+        let is_file = |t: Ty| matches!(self.t.kind_ref(t), TyK::Nom(d, _) if files.contains(&Some(*d)));
         self.insts.iter().any(|i| matches!(i.kind, InstKind::Ctor { class, .. } if is_file(class)))
     }
 

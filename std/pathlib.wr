@@ -1,0 +1,362 @@
+# Paths of files as objects. `PurePath` only works with the text and does so everywhere, `Path` also asks the system.
+# Results are sorted and written with `/` on every system.
+
+import _host
+import os
+from os.path import expanduser, isabs, normcase, realpath
+from fnmatch import fnmatchcase
+
+class PurePath:
+    _text: str      # without "." and doubled slashes; "" for "."
+
+    def __init__(self): self._text = ""
+    def __init__(self, a): self._text = _clean(__path(a))
+    def __init__(self, a, b): self._text = _clean(os.path.join(a, b))
+    def __init__(self, a, b, c): self._text = _clean(os.path.join(a, b, c))
+    def __init__(self, a, b, c, d): self._text = _clean(os.path.join(a, b, c, d))
+    def __init__(self, a, *rest):
+        self._text = _clean(_joined(__path(a), rest))
+
+    def __str__(self) -> str: return self._text if self._text != "" else "."
+    def __repr__(self) -> str: return f"{self._kind()}({repr(str(self))})"
+    def _kind(self) -> str: return "PureWindowsPath" if _host.windows else "PurePosixPath"
+    def __fspath__(self) -> str: return str(self)
+    def as_posix(self) -> str: return str(self)
+    def __hash__(self) -> int: return hash(normcase(self._text))
+    def __eq__(self, o: PurePath) -> bool: return normcase(self._text) == normcase(o._text)
+    def __lt__(self, o: PurePath) -> bool: return normcase(str(self)).split("/") < normcase(str(o)).split("/")
+
+    @property
+    def drive(self) -> str: return os.path.splitdrive(self._text)[0]
+    @property
+    def root(self) -> str: return self.anchor[len(self.drive):]
+    @property
+    def anchor(self) -> str: return _anchor(self._text)
+    # The parts behind the anchor.
+    def _tail(self) -> list[str]:
+        rest = self._text[len(_anchor(self._text)):]
+        return rest.split("/") if rest != "" else []
+    @property
+    def parts(self) -> tuple[str, ...]:
+        a = self.anchor
+        return tuple(([a] if a != "" else []) + self._tail())
+
+    @property
+    def name(self) -> str:
+        n = len(_anchor(self._text))
+        i = self._text.rfind("/") + 1
+        return self._text[i if i > n else n:]
+    @property
+    def suffix(self) -> str: return _suffix(self.name)
+    @property
+    def suffixes(self) -> list[str]:
+        n = self.name
+        return ["." + s for s in n.lstrip(".").split(".")[1:]] if not n.endswith(".") else []
+    @property
+    def stem(self) -> str: return self.name.removesuffix(self.suffix)
+
+    @property
+    def parent(self) -> PurePath: return PurePath(_parent(self._text))
+    @property
+    def parents(self) -> tuple[PurePath, ...]: return tuple([PurePath(p) for p in _parents(self._text)])
+
+    def __truediv__(self, o) -> PurePath: return PurePath(self, o)
+    def __rtruediv__(self, o) -> PurePath: return PurePath(o, self)
+    def joinpath(self, *rest) -> PurePath: return PurePath(_joined(self._text, rest))
+    def with_segments(self, a) -> PurePath: return PurePath(a)
+    def with_name(self, name: str) -> PurePath: return PurePath(self._renamed(name))
+    def with_stem(self, stem: str) -> PurePath: return PurePath(self._restemmed(stem))
+    def with_suffix(self, suffix: str) -> PurePath: return PurePath(self._resuffixed(suffix))
+    def relative_to(self, other, walk_up: bool = false) -> PurePath: return PurePath(self._relative(other, walk_up))
+
+    def _renamed(self, name: str) -> str:
+        if name == "" or name == "." or "/" in name or _host.windows and "\\" in name:
+            raise ValueError(f"Invalid name {repr(name)}")
+        if self.name == "":
+            raise ValueError(f"{repr(self)} has an empty name")
+        return self._text.removesuffix(self.name) + name
+    def _restemmed(self, stem: str) -> str:
+        suffix = self.suffix
+        if suffix == "":
+            return self._renamed(stem)
+        if stem == "":
+            raise ValueError(f"{repr(self)} has a non-empty suffix")
+        return self._renamed(stem + suffix)
+    def _resuffixed(self, suffix: str) -> str:
+        stem = self.stem
+        if stem == "":
+            raise ValueError(f"{repr(self)} has an empty name")
+        if suffix != "" and not (suffix.startswith(".") and len(suffix) > 1):
+            raise ValueError(f"Invalid suffix {repr(suffix)}")
+        return self._renamed(stem + suffix)
+
+    def _relative(self, other, walk_up: bool) -> str:
+        start = PurePath(other)
+        whole = [start._text] + _parents(start._text)
+        for i, p in enumerate(whole):
+            if _below(self._text, p):
+                return "../" * i + self._text[len(p):].lstrip("/")
+            if not walk_up:
+                raise ValueError(f"{repr(str(self))} is not in the subpath of {repr(str(start))}")
+            if PurePath(p).name == "..":
+                raise ValueError(f"'..' segment in {repr(str(start))} cannot be walked")
+        raise ValueError(f"{repr(str(self))} and {repr(str(start))} have different anchors")
+    def is_relative_to(self, other) -> bool: return _below(self._text, PurePath(other)._text)
+    def is_absolute(self) -> bool: return isabs(self._text)
+
+    # The pattern is compared from the right, unless it is absolute. `**` means the same as `*`.
+    def match(self, pattern) -> bool:
+        p = PurePath(pattern)
+        want = p.parts
+        have = self.parts
+        if len(want) == 0:
+            raise ValueError("empty pattern")
+        if len(want) > len(have) or p.anchor != "" and len(want) != len(have):
+            return false
+        skip = len(have) - len(want)
+        return all([_fits(have[skip + i], w) for i, w in enumerate(want)])
+    # The pattern must fit all of the path; `**` stands for any number of parts.
+    def full_match(self, pattern) -> bool: return _fit_all(list(self.parts), 0, list(PurePath(pattern).parts), 0)
+
+    def as_uri(self) -> str:
+        if not self.is_absolute():
+            raise ValueError("relative path can't be expressed as a file URI")
+        text = self._text
+        var out = "file:///" if _host.windows else "file://"
+        for i, c in enumerate(text):
+            if c in "/_.-~" or __str_ord(c) < 128 and c.isalnum() or c == ":" and i == 1 and _host.windows:
+                out += c
+            else:
+                for b in _utf8(__str_ord(c)):
+                    out += f"%{b:02X}"
+        return out
+
+def _utf8(c: int) -> list[int]:
+    if c < 0x80:
+        return [c]
+    var out: list[int] = []
+    var rest = c
+    var room = 0x3F
+    while rest > room:
+        out.insert(0, 0x80 | rest & 0x3F)
+        rest = rest >> 6
+        room = room >> 1 if room < 0x3F else 0x1F
+    out.insert(0, (~room << 1) & 0xFF | rest)
+    return out
+
+def _anchor(text: str) -> str:
+    n = len(os.path.splitdrive(text)[0])
+    if text.startswith("//") and n == 0:
+        return "//"
+    return text[:n + 1] if text[n:n + 1] == "/" else text[:n]
+
+def _clean(path: str) -> str:
+    text = path.replace("\\", "/") if _host.windows else path
+    # The common case has nothing to clean.
+    if "//" not in text and "./" not in text and not text.endswith("/") and not text.endswith("."):
+        return text
+    # Two slashes in front mean something of their own, three do not.
+    start = "/" if text.startswith("///") else _anchor(text)
+    return start + "/".join([p for p in text[len(_anchor(text)):].split("/") if p != "" and p != "."])
+
+def _joined(text: str, rest) -> str:
+    var out = text
+    for x in rest:
+        out = os.path.join(out, x)
+    return out
+
+def _parent(text: str) -> str:
+    n = len(_anchor(text))
+    i = text.rfind("/")
+    return text[:i if i > n else n]
+def _parents(text: str) -> list[str]:
+    out: list[str] = []
+    var at = text
+    while _parent(at) != at:
+        at = _parent(at)
+        out.append(at)
+    return out
+
+def _suffix(name: str) -> str:
+    i = name.rfind(".")
+    return name[i:] if i > 0 and i < len(name) - 1 else ""
+
+def _below(path: str, folder: str) -> bool:
+    a = normcase(path)
+    b = normcase(folder)
+    if a == b:
+        return true
+    if b == "" or b.endswith("/"):
+        return a.startswith(b) and _anchor(a) == _anchor(b)
+    return a.startswith(b + "/")
+
+def _fits(name: str, pattern: str) -> bool: return fnmatchcase(normcase(name), normcase(pattern))
+def _fit_all(have: list[str], i: int, want: list[str], k: int) -> bool:
+    if k == len(want):
+        return i == len(have)
+    if want[k] == "**":
+        for n in range(i, len(have) + 1):
+            if _fit_all(have, n, want, k + 1):
+                return true
+        return false
+    return i < len(have) and _fits(have[i], want[k]) and _fit_all(have, i + 1, want, k + 1)
+
+class Path(PurePath):
+    def _kind(self) -> str: return "WindowsPath" if _host.windows else "PosixPath"
+
+    @static
+    def cwd() -> Path: return Path(os.getcwd())
+    @static
+    def home() -> Path: return Path("~").expanduser()
+
+    @property
+    def parent(self) -> Path: return Path(_parent(self._text))
+    @property
+    def parents(self) -> tuple[Path, ...]: return tuple([Path(p) for p in _parents(self._text)])
+    def __truediv__(self, o) -> Path: return Path(self, o)
+    def __rtruediv__(self, o) -> Path: return Path(o, self)
+    def joinpath(self, *rest) -> Path: return Path(_joined(self._text, rest))
+    def with_segments(self, a) -> Path: return Path(a)
+    def with_name(self, name: str) -> Path: return Path(self._renamed(name))
+    def with_stem(self, stem: str) -> Path: return Path(self._restemmed(stem))
+    def with_suffix(self, suffix: str) -> Path: return Path(self._resuffixed(suffix))
+    def relative_to(self, other, walk_up: bool = false) -> Path: return Path(self._relative(other, walk_up))
+
+    # ---- questions
+
+    def exists(self, follow_symlinks: bool = true) -> bool: return _host.kind(str(self), follow_symlinks) != 0
+    def is_file(self, follow_symlinks: bool = true) -> bool: return _host.kind(str(self), follow_symlinks) == 1
+    def is_dir(self, follow_symlinks: bool = true) -> bool: return _host.kind(str(self), follow_symlinks) == 2
+    def is_symlink(self) -> bool: return _host.kind(str(self), false) == 3
+    def stat(self, follow_symlinks: bool = true) -> os.stat_result: return os.stat(self, follow_symlinks)
+    def lstat(self) -> os.stat_result: return os.lstat(self)
+    def samefile(self, other) -> bool: return os.path.samefile(self, other)
+    def absolute(self) -> Path: return self if self.is_absolute() else Path(os.getcwd(), self)
+    # Absolute, without ".." and links.
+    def resolve(self, strict: bool = false) -> Path:
+        if strict and not self.exists():
+            raise __os_error(2, realpath(self))
+        return Path(realpath(self))
+    def readlink(self) -> Path: return Path(os.readlink(self))
+    def expanduser(self) -> Path:
+        text = expanduser(self._text)
+        if text.startswith("~"):
+            raise RuntimeError("Could not determine home directory.")
+        return Path(text)
+
+    # ---- contents
+
+    def open(self, mode: str = "r", buffering: int = -1, encoding: str? = none, errors: str? = none, newline: str? = none) -> File:
+        return open(str(self), mode, buffering, encoding, errors, newline)
+    def __open_bytes(self, mode: str, buffering: int = -1) -> BinaryFile: return __open_bytes(str(self), mode, buffering)
+    def read_text(self, encoding: str? = none, errors: str? = none, newline: str? = none) -> str:
+        with self.open("r", -1, encoding, errors, newline) as f:
+            return f.read()
+    def write_text(self, data: str, encoding: str? = none, errors: str? = none, newline: str? = none) -> int:
+        with self.open("w", -1, encoding, errors, newline) as f:
+            return f.write(data)
+    def read_bytes(self) -> bytes:
+        with __open_bytes(str(self), "rb") as f:
+            return f.read()
+    def write_bytes(self, data: bytes) -> int:
+        with __open_bytes(str(self), "wb") as f:
+            return f.write(data)
+
+    # ---- changes
+
+    def touch(self, mode: int = 0o666, exist_ok: bool = true):
+        path = str(self)
+        if exist_ok and self.exists():
+            now = __time_now()
+            os.utime(path, (now, now))
+        elif not __write_file(path, "", 1 if exist_ok else 2):
+            raise __os_error(__file_error(), path)
+    def mkdir(self, mode: int = 0o777, parents: bool = false, exist_ok: bool = false):
+        path = str(self)
+        if _host.mkdir(path, mode):
+            return
+        why = _host.failure()
+        up = self.parent
+        if why == 2 and parents and up != self:
+            up.mkdir(0o777, true, true)
+            self.mkdir(mode, false, exist_ok)
+        elif why == 2 or not exist_ok or not self.is_dir():
+            raise __os_error(why, path)
+    def chmod(self, mode: int): os.chmod(self, mode)
+    def unlink(self, missing_ok: bool = false):
+        path = str(self)
+        if not __remove_file(path):
+            why = __file_error()
+            if why != 2 or not missing_ok:
+                raise __os_error(why, path)
+    def rmdir(self): os.rmdir(self)
+    # The result is the new path.
+    def rename(self, target) -> Path:
+        os.rename(self, target)
+        return Path(target)
+    def replace(self, target) -> Path:
+        os.replace(self, target)
+        return Path(target)
+    def symlink_to(self, target, target_is_directory: bool = false): os.symlink(target, self, target_is_directory)
+
+    # ---- folders
+
+    def iterdir(self) -> iter[Path]: return iter([Path(self, n) for n in os.listdir(self)])
+    def walk(self, top_down: bool = true, on_error = none, follow_symlinks: bool = false) -> iter[(Path, list[str], list[str])]:
+        for top, dirs, files in os.walk(self, top_down, none, follow_symlinks):
+            yield (Path(top), dirs, files)
+
+    # Everything below this folder that fits the pattern, sorted within each folder. `**` stands for any number of folders.
+    def glob(self, pattern, case_sensitive: bool? = none, recurse_symlinks: bool = false) -> iter[Path]:
+        return self._find(__path(pattern), "", case_sensitive ?? not _host.windows, recurse_symlinks)
+    def rglob(self, pattern, case_sensitive: bool? = none, recurse_symlinks: bool = false) -> iter[Path]:
+        return self._find(__path(pattern), "**", case_sensitive ?? not _host.windows, recurse_symlinks)
+    def _find(self, pattern: str, first: str, case: bool, links: bool) -> iter[Path]:
+        p = PurePath(pattern)
+        if p.anchor != "":
+            raise NotImplementedError("Non-relative patterns are unsupported")
+        parts = ([first] if first != "" else []) + p._tail()
+        if len(parts) == 0:
+            raise ValueError(f"Unacceptable pattern: {repr(Path(pattern))}")
+        found: list[str] = []
+        _glob(self._text, parts, 0, pattern.endswith("/"), case, links, found)
+        # Two times `**` can find a file twice.
+        return iter([Path(x) for x in (found if parts.count("**") < 2 else list(dict.fromkeys(found)))])
+
+def _under(folder: str, name: str) -> str: return name if folder == "" else (folder + name if folder.endswith("/") else folder + "/" + name)
+
+def _glob(folder: str, parts: list[str], k: int, only_dirs: bool, case: bool, links: bool, out: list[str]):
+    if k == len(parts):
+        out.append(folder)
+        return
+    part = parts[k]
+    last = k == len(parts) - 1
+    here = folder if folder != "" else "."
+    if part == "**":
+        if _host.kind(here, true) == 2:
+            _deep(folder, parts, k, last, only_dirs, case, links, out)
+        return
+    if part == ".." or not ("*" in part or "?" in part or "[" in part) and case:
+        path = _under(folder, part)
+        kind = _host.kind(path, not last or only_dirs)
+        if kind == 2 or kind != 0 and last and not only_dirs:
+            _glob(path, parts, k + 1, only_dirs, case, links, out)
+        return
+    for n in __list_dir(here) ?? []:
+        if fnmatchcase(n, part) if case else fnmatchcase(n.lower(), part.lower()):
+            path = _under(folder, n)
+            if last and not only_dirs or _host.kind(path, true) == 2:
+                _glob(path, parts, k + 1, only_dirs, case, links, out)
+
+# The rest of the pattern in this folder and in all below.
+def _deep(folder: str, parts: list[str], k: int, last: bool, only_dirs: bool, case: bool, links: bool, out: list[str]):
+    _glob(folder, parts, k + 1, only_dirs, case, links, out)
+    for n in __list_dir(folder if folder != "" else ".") ?? []:
+        path = _under(folder, n)
+        if _host.kind(path, links) == 2:
+            _deep(path, parts, k, last, only_dirs, case, links, out)
+        elif last and (not only_dirs or _host.kind(path, true) == 2):
+            out.append(path)
+
+alias PurePosixPath = PurePath
+alias PosixPath = Path

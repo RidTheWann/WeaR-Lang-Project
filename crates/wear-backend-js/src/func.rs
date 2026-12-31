@@ -778,6 +778,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.ranges[l.0 as usize] = r;
             }
         }
+        // Not earlier: what the condition declares stands in front of the loop.
+        self.cx.names.open_scope();
         let needs_label = !step_fits && has_continue(body);
         // Only here: slots of the condition are declared in front of the loop and live on after it.
         self.cx.names.open_scope();

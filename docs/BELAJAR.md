@@ -262,7 +262,8 @@ Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, 
 ## 11. Bagi yang sudah kenal Python
 
 Banyak hal dari Python bisa langsung dipakai: generator (`hasilkan`), `*args`, `:=`, `dengan`, dekorator seperti `@cache` dan `@dataclass`,
-serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json` dan `csv`.
+serta pustaka `itertools`, `functools`, `collections`, `heapq`, `datetime`, `re`, `json`, `csv`,
+`argparse`, `logging` dan `unittest`.
 
 ```wear
 impor math

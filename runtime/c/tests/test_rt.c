@@ -815,20 +815,22 @@ static void test_system(void) {
         put("no file system: skipped\n");
     } else {
         wr_str *text = S("line 1\nh\xC3\xA9\n"), *more = S("more"), *nul = wr_str_new("x\0y", 3), *r;
-        CHECK(wr_make_dir(dir) && wr_file_exists(dir) && !wr_file_exists(file) && wr_read_file(file) == NULL);
-        CHECK(wr_write_file(file, text, false) && wr_file_exists(file));
+        CHECK(wr_make_dir(dir) && wr_file_exists(dir) && !wr_file_exists(file) && wr_read_file(file) == NULL && wr_file_error() == 2);
+        CHECK(wr_write_file(file, text, 0) && wr_file_exists(file));
         IS(wr_read_file(file), "line 1\nh\xC3\xA9\n");
-        CHECK(wr_write_file(file, more, true));
+        CHECK(wr_write_file(file, more, 1));
         IS(wr_read_file(file), "line 1\nh\xC3\xA9\nmore");
-        CHECK(wr_write_file(file, more, false));
+        CHECK(wr_write_file(file, more, 0));
         IS(wr_read_file(file), "more");
-        CHECK(wr_write_file(file, wr_empty, false));
+        CHECK(wr_write_file(file, wr_empty, 0));
         IS(wr_read_file(file), "");
-        CHECK(!wr_make_dir(file) && wr_read_file(dir) == NULL && !wr_write_file(dir, more, false));
-        CHECK(!wr_write_file(nul, more, false) && wr_read_file(nul) == NULL && !wr_file_exists(nul) && !wr_make_dir(nul));
+        CHECK(!wr_write_file(file, more, 2) && wr_file_error() == 17);
+        CHECK(wr_read_file(nul) == NULL && wr_file_error() == 22 && wr_read_file(dir) == NULL && wr_file_error() != 22);
+        CHECK(!wr_make_dir(file) && wr_read_file(dir) == NULL && !wr_write_file(dir, more, 0));
+        CHECK(!wr_write_file(nul, more, 0) && wr_read_file(nul) == NULL && !wr_file_exists(nul) && !wr_make_dir(nul));
         CHECK(!wr_file_exists(wr_empty) && !wr_make_dir(wr_empty) && wr_list_dir_joined(wr_empty) == NULL);
         wr_str *big = wr_str_repeat(text, 50000);
-        CHECK(wr_write_file(file, big, false));
+        CHECK(wr_write_file(file, big, 0));
         r = wr_read_file(file);
         CHECK(r && wr_str_eq(r, big) && r->cps == big->cps);
         wr_str_release(r);
@@ -837,7 +839,7 @@ static void test_system(void) {
         static const char *const names[] = {"b.txt", "a b", "\xC3\xA9", "Z", "\xF0\x9F\x98\x80", "\xEF\xBF\xBD"};
         for (int i = 0; i < 6; i++) {
             wr_str *n = S(names[i]), *slash = S("/"), *p = wr_str_concat_n(3, (const wr_str *const[]){dir, slash, n});
-            CHECK(wr_write_file(p, more, false));
+            CHECK(wr_write_file(p, more, 0));
             wr_str_release(p);
             wr_str_release(n);
         }
@@ -888,13 +890,13 @@ static int mode(wr_str *m) {
             wr_str_release(s);
         }
     } else if (MODE("lines")) { /* copies stdin with the length of every line */
-        for (wr_str *s; (s = wr_read_line()); wr_str_release(s)) {
+        for (wr_str *s; (s = wr_read_line(false)); wr_str_release(s)) {
             put_i(s->cps);
             put(":");
             wr_write_str(1, s);
             put("\n");
         }
-        CHECK(wr_read_line() == NULL);
+        CHECK(wr_read_line(false) == NULL);
     } else if (MODE("write")) {
         wr_write_i64(1, -5);
         put(" ");

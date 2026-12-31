@@ -1,0 +1,81 @@
+# The functions of Python's math; the last digits of some may differ
+import math
+import random
+def close(xs): return " ".join([f"{x:.12g}" for x in xs])
+
+def check_hyperbolic():
+    print(close([math.acosh(2), math.asinh(1), math.atanh(0.5), math.asinh(-1), math.asinh(1e-10), math.atanh(1e-10), math.acosh(1), math.asinh(1e200), math.acosh(1e200)]))
+
+def check_small_numbers():
+    print(close([math.expm1(1e-10), math.expm1(1), math.expm1(-1e-5), math.expm1(0), math.expm1(50), math.log1p(1e-10), math.log1p(1), math.log1p(-0.5), math.log1p(0), math.exp2(3), math.exp2(0.5), math.exp2(-1), math.cbrt(2), math.cbrt(-27)]))
+
+def check_special_functions():
+    print(close([math.erf(0), math.erf(1), math.erf(-0.5), math.erf(1.9), math.erf(2.1), math.erf(3), math.erfc(1), math.erfc(-1), math.erfc(5), math.erf(10), math.erfc(30), math.erfc(-30), math.erf(math.inf), math.erfc(20)]))
+    print(close([math.gamma(5), math.gamma(0.5), math.gamma(-0.5), math.gamma(10.5), math.gamma(-3.7), math.gamma(1), math.gamma(23), math.gamma(171), math.gamma(1e-5), math.gamma(24.5)]))
+    print(close([math.lgamma(100), math.lgamma(0.5), math.lgamma(3), math.lgamma(1e10), math.lgamma(-2.5), math.lgamma(1), math.lgamma(1e-20), math.lgamma(99.9)]))
+
+def check_parts():
+    print(math.frexp(8), math.frexp(0.3), math.frexp(0), math.frexp(-5.5), math.frexp(5e-324), math.frexp(1.7976931348623157e308))
+    print(math.ldexp(0.5, 4), math.ldexp(1, -1074), math.ldexp(3, 1000), math.ldexp(0, 5), math.ldexp(1.7976931348623157e308, -2000), math.ldexp(5e-324, 2000))
+    print(math.modf(3.7), math.modf(-3.7), math.modf(5), math.modf(math.inf), math.modf(-2.0))
+    print(math.nextafter(1, 2), math.nextafter(1, 0), math.nextafter(0, 1), math.nextafter(0, -1), math.nextafter(1, 1), math.nextafter(math.inf, 0), math.nextafter(1, 2, steps=3), math.nextafter(-1, 0), math.nextafter(5e-324, 0))
+    print(math.ulp(1), math.ulp(0), math.ulp(1e16), math.ulp(-3.5), math.ulp(math.inf), math.ulp(5e-324))
+
+def check_remainder():
+    print(math.remainder(7, 3), math.remainder(8, 3), math.remainder(-7, 3), math.remainder(5, 2), math.remainder(7.5, 2), math.remainder(1e300, 7), math.remainder(3, math.inf))
+
+def check_sums():
+    print(math.fsum([0.1] * 10), math.fsum([1e100, 1, -1e100]), math.fsum([]), math.fsum([1, 2, 3]), math.fsum(x / 10 for x in range(10)), math.fsum([1e16, 1.0, 1e-16]))
+    print(math.sumprod([1, 2, 3], [4, 5, 6]), math.sumprod([1.5, 2], [2, 3]), math.sumprod([0.1] * 10, [1] * 10), math.sumprod([10, 20], (1, 2)), math.sumprod([1e16, 1, -1e16], [1.5, 1.5, 1.5]))
+    print(math.prod([1, 2, 3]), math.prod([1.5, 2]), math.prod([2, 3], start=10), math.prod([]), math.prod(range(1, 6)), math.prod((2.0, 3.0)), math.prod([1, 2], start=0.5))
+
+def check_geometry():
+    print(math.dist([1, 2], [4, 6]), math.dist((0, 0, 0), (1, 2, 2)), math.dist([1.5], [2]), math.hypot(), math.hypot(-2), math.hypot(1, 2, 2), math.hypot(1e200, 1e200, 1e200), math.hypot(3e-320, 4e-320, 0))
+
+def check_multiply_and_add():
+    print(math.fma(3, 4, 5), math.fma(0.1, 10, -1), math.fma(1e308, 10, -math.inf), math.fma(1 + 2 ** -30, 1 + 2 ** -30, -1), math.fma(1e-200, 1e-200, 1), math.fma(2, 3, 0))
+    r = random.Random(3)
+    def pick(): return math.ldexp(r.random() - 0.5, r.randint(-60, 60))
+    def exact(x, y, z):
+        parts = [math.fsum([math.ldexp(a, -27) * math.ldexp(b, 27) for a in halves(x) for b in halves(y)] + [z])]
+        return parts[0]
+    def halves(x):
+        m, e = math.frexp(x)
+        top = math.floor(m * 2 ** 26) / 2 ** 26
+        return [math.ldexp(top, e), math.ldexp(m - top, e)]
+    wrong = 0
+    for _ in range(2000):
+        x, y, z = pick(), pick(), pick()
+        if math.fma(x, y, z) != exact(x, y, z) or math.fma(x, y, -x * y) != exact(x, y, -x * y):
+            wrong += 1
+    print(wrong)
+
+def check_whole_numbers():
+    print(math.comb(10, 3), math.comb(5, 0), math.perm(5), math.perm(5, 2), math.perm(5, None), math.factorial(10), math.gcd(12, 18), math.gcd(), math.lcm(), math.lcm(4, 6, 10), math.isqrt(17), math.gcd(5), math.lcm(-4))
+    print(math.floor(7), math.ceil(-7), math.trunc(7), math.floor(-2.5), math.ceil(-2.5), math.trunc(-2.5))
+
+def check_errors():
+    for f in [lambda: math.sumprod([1], [1, 2]), lambda: math.isqrt(-1)]:
+        try:
+            f()
+        except ValueError as e:
+            print("ValueError")
+    try:
+        math.dist([1], [1, 2])
+    except ValueError as e:
+        print(e)
+    try:
+        math.sumprod([1.5], [1, 2])
+    except ValueError as e:
+        print(e)
+
+check_hyperbolic()
+check_small_numbers()
+check_special_functions()
+check_parts()
+check_remainder()
+check_sums()
+check_geometry()
+check_multiply_and_add()
+check_whole_numbers()
+check_errors()

@@ -241,6 +241,9 @@ impl<'a> Checker<'a> {
                     if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
                         return x;
                     }
+                    if let Some(f) = self.function_of_function(obj, name) {
+                        return self.call_fns(&[f], None, &[], args, want, span);
+                    }
                     if let Some(en) = self.static_entry(obj) {
                         if let Some(m) = en.module {
                             return match self.d.scopes[m.0 as usize].get(&name.name).cloned() {
@@ -363,6 +366,21 @@ impl<'a> Checker<'a> {
                 self.call_value(f, &callee_name(callee), args, span)
             }
         }
+    }
+
+    /// `chain.from_iterable` is the function `_chain_from_iterable` of the library.
+    fn function_of_function(&self, obj: &'a Expr, name: &Ident) -> Option<FnId> {
+        let en = match &obj.kind {
+            ExprKind::Name(n) => match self.resolve(n) {
+                Res::Entry(en) if en.var.is_none() => en,
+                _ => return None,
+            },
+            _ => self.static_entry(obj)?,
+        };
+        let decl = self.d.func(*en.funcs.first()?);
+        let own = format!("_{}_{}", decl.name(), name.name);
+        let scope = &self.d.scopes[decl.module.0 as usize];
+        decl.is_std.then(|| scope.get(&*own).and_then(|e| e.funcs.first().copied()))?
     }
 
     fn any_var(&self, e: &Expr) -> bool {
@@ -519,8 +537,32 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
-        let f = self.pick_for(fs, &args);
+        let mut f = self.pick_for(fs, &args);
+        if owner.is_none() && self.d.func(f).is_std {
+            f = self.for_literal_size(f, &mut args);
+        }
         let decl = self.d.func(f);
+        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "next" {
+            if let Some(a) = args.first_mut() {
+                self.one_by_one(a);
+            }
+        }
+        let decl = self.d.func(f);
+        // `pow(2, -1)` is `2 ** -1`: a negative literal gives a float.
+        if decl.module == crate::modules::PRELUDE && &**decl.name() == "pow" && args.len() == 2 && args.iter().all(|a| a.name.is_none()) {
+            let [x, y] = [0, 1].map(|i| self.av(&args[i].value, None));
+            let (x, y) = (self.require_value(x), self.require_value(y));
+            return self.binary(ast::BinOp::Pow, x, y, span);
+        }
+        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "dict" && args.iter().any(|a| a.name.is_some()) {
+            let mut args = self.named_as_dict(args, span);
+            let Some(Av::T(named)) = args.pop().map(|a| a.value) else { return TExpr::error(span) };
+            if args.is_empty() {
+                return named;
+            }
+            let first = self.call_fns(fs, None, targs, args, want, span);
+            return self.binary(ast::BinOp::BitOr, first, named, span);
+        }
         // `list(x for x in xs)` is a list comprehension.
         if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "list" {
             if let [CallArg { name: None, value: Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) }] = &args[..] {
@@ -548,6 +590,60 @@ impl<'a> Checker<'a> {
             }
         }
         self.call_fn(f, owner, None, targs, args, want, span)
+    }
+
+    /// `next(filter(f, xs))`: `map`, `filter`, `zip` and `enumerate` give lists for lists, but here they
+    /// go only as far as it is needed.
+    fn one_by_one(&mut self, a: &mut CallArg<'a>) {
+        let Av::E(Expr { kind: ExprKind::Call { callee, args }, span }) = a.value else { return };
+        let ExprKind::Name(n) = &callee.kind else { return };
+        // The arguments that are walked over; `reversed` needs the whole list.
+        let walked = match &**n {
+            "map" | "filter" => 1..args.len(),
+            "zip" => 0..args.len(),
+            "enumerate" => 0..1,
+            "reversed" => 0..0,
+            _ => return,
+        };
+        let Res::Entry(en) = self.resolve(n) else { return };
+        let ours = en.funcs.first().is_some_and(|f| self.d.func(*f).module == crate::modules::PRELUDE);
+        if !ours || args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
+            return;
+        }
+        let mut inner = vec![];
+        for (i, a) in args.iter().enumerate() {
+            let mut value = Av::E(&a.value);
+            if walked.contains(&i) && a.name.is_none() {
+                let x = self.value(&a.value, None);
+                value = Av::T(self.prelude_call("iter", vec![x], a.value.span));
+            }
+            inner.push(CallArg { name: a.name.as_ref(), value });
+        }
+        let x = self.call_fns(&en.funcs, None, &[], inner, None, *span);
+        let x = if self.is_iterator(x.ty) { x } else { self.prelude_call("iter", vec![x], *span) };
+        a.value = Av::T(x);
+    }
+
+    /// `combinations(xs, 2)` is `_combinations_2(xs)`, which gives pairs: the type of a tuple contains its
+    /// length. Without such a function, or if the size is not a literal, nothing changes.
+    fn for_literal_size(&self, f: FnId, args: &mut Vec<CallArg<'a>>) -> FnId {
+        let decl = self.d.func(f);
+        let size = match &**decl.name() {
+            "combinations" | "permutations" | "combinations_with_replacement" => "r",
+            "product" => "repeat",
+            _ => return f,
+        };
+        let at = args.iter().position(|a| match a.name {
+            Some(n) => &*n.name == size,
+            None => false,
+        });
+        let at = at.or((size == "r" && args.len() == 2).then_some(1));
+        let (Some(at), 2) = (at, args.len()) else { return f };
+        let Av::E(Expr { kind: ExprKind::Int(n), .. }) = args[at].value else { return f };
+        let name = format!("_{}_{n}", decl.name());
+        let Some(own) = self.d.scopes[decl.module.0 as usize].get(&*name).and_then(|e| e.funcs.first().copied()) else { return f };
+        args.remove(at);
+        own
     }
 
     /// Parameters of a function as they were written.
@@ -914,17 +1010,55 @@ impl<'a> Checker<'a> {
 
     /// Calls `f`, a function or (with a receiver) a method.
     #[allow(clippy::too_many_arguments)]
+    /// `sys.exit(main())` is fine when `main` returns nothing: the status is none then.
+    fn exit_status(&mut self, mut args: Vec<CallArg<'a>>) -> Vec<CallArg<'a>> {
+        if let [CallArg { value, .. }] = &mut args[..] {
+            if let Av::E(e @ Expr { kind: ExprKind::Call { .. }, .. }) = *value {
+                let x = self.expr(e, None);
+                *value = Av::T(match self.t.get(x.ty) {
+                    TyK::Unit => block(vec![TStmt { kind: TS::Expr(x), span: e.span }], TExpr::new(TK::None, NONE_T, e.span)),
+                    _ => x,
+                });
+            }
+        }
+        args
+    }
+
+    /// Files of bytes have a type of their own: `open(path, "rb")` calls `__open_bytes`. The same holds for each
+    /// function and method of the library with a `mode` that has such a partner.
+    fn for_bytes(&self, f: FnId, args: &[CallArg]) -> Option<FnId> {
+        let decl = self.d.func(f);
+        if !decl.is_std || decl.name().starts_with("__") {
+            return None;
+        }
+        let at = decl.def.params.iter().position(|p| &*p.name.name == "mode")? - usize::from(decl.has_self());
+        let mode = args.iter().find(|a| a.name.is_some_and(|n| &*n.name == "mode")).or(args.get(at).filter(|a| a.name.is_none()))?;
+        if !matches!(&mode.value, Av::E(Expr { kind: ExprKind::Str(s), .. }) if s.contains('b')) {
+            return None;
+        }
+        let name = format!("__{}_bytes", decl.name());
+        match decl.owner {
+            FnOwner::None => self.d.scopes[decl.module.0 as usize].get(&*name)?.funcs.first().copied(),
+            FnOwner::Type(d) => self.d.find_method(d, &name)?.1.first().copied(),
+            FnOwner::Extend(_) => None,
+        }
+    }
+
     pub(super) fn call_fn(
         &mut self,
         f: FnId,
         owner: Option<Ty>,
         recv: Option<TExpr>,
         targs: &[Ty],
-        args: Vec<CallArg<'a>>,
+        mut args: Vec<CallArg<'a>>,
         want: Option<Ty>,
         span: Span,
     ) -> TExpr {
         let class_of = self.cls.take();
+        let f = self.for_bytes(f, &args).unwrap_or(f);
+        if self.d.func(f).is_std && &**self.d.func(f).name() == "exit" {
+            args = self.exit_status(args);
+        }
         let Some(mut b) = self.bind(f, owner, targs, args, want, span) else {
             let decl = self.d.func(f);
             // The result type is still useful for finding further mistakes.
@@ -1163,6 +1297,7 @@ impl<'a> Checker<'a> {
             Ok(r) => return r,
             Err(args) => args,
         };
+        let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
                 if !self.has_override(ty, f) {
@@ -1655,6 +1790,8 @@ impl<'a> Checker<'a> {
             );
             return failed;
         }
+        let named = args.iter().any(|a| a.name.is_some_and(|n| !matches!(&*n.name, "items" | "default_factory")));
+        let args = if named && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return failed };
@@ -1908,7 +2045,17 @@ impl<'a> Checker<'a> {
                 let code = match arg {
                     Some(a) => {
                         let x = self.av(&a, Some(INT));
-                        self.coerce(x, INT, &Why::Arg { func: name.into(), param: "code".into() })
+                        let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
+                        match self.t.get(x.ty) {
+                            // `exit(main())` where `main` returns nothing
+                            TyK::Unit => block(run(x), int_lit(0, span)),
+                            TyK::NoneT => int_lit(0, span),
+                            TyK::Str => {
+                                let text = TExpr::new(TK::Print(vec![x, str_lit("\n", span)], true), UNIT, span);
+                                block(run(text), int_lit(1, span))
+                            }
+                            _ => self.coerce(x, INT, &Why::Arg { func: name.into(), param: "code".into() }),
+                        }
                     }
                     None => int_lit(0, span),
                 };
@@ -2042,6 +2189,7 @@ impl<'a> Checker<'a> {
         let mut parts = vec![];
         let mut setup = vec![];
         let mut run = false;
+        let (mut file, mut flush) = (None, None);
         let star = Self::arg_count(&args).is_none();
         let mut values: Vec<Option<TExpr>> = vec![];
         for a in args.iter().filter(|a| a.name.is_none() && !star) {
@@ -2087,6 +2235,21 @@ impl<'a> Checker<'a> {
                     let x = self.av(&a.value, Some(STR));
                     let x = self.coerce(x, STR, &Why::Arg { func: name.into(), param: n.name.clone() });
                     if &*n.name == "sep" { sep = x } else { end = x }
+                }
+                Some(n) if !stderr && &*n.name == "file" => {
+                    let x = self.av(&a.value, None);
+                    if self.t.get(x.ty) != TyK::NoneT {
+                        let (ss, x) = self.hoist(x, "file");
+                        setup.extend(ss);
+                        file = Some(x);
+                    }
+                }
+                Some(n) if &*n.name == "flush" => {
+                    let x = self.av(&a.value, Some(BOOL));
+                    let x = self.coerce(x, BOOL, &Why::Arg { func: name.into(), param: n.name.clone() });
+                    let (ss, x) = self.hoist(x, "flush");
+                    setup.extend(ss);
+                    flush = Some(x);
                 }
                 Some(n) => {
                     if let Av::E(e) = a.value {
@@ -2146,8 +2309,25 @@ impl<'a> Checker<'a> {
             }
         }
         add(end);
-        let p = TExpr::new(TK::Print(out, stderr), UNIT, span);
-        if setup.is_empty() { p } else { TExpr::new(TK::Block(setup, p.boxed()), UNIT, span) }
+        let p = match file.clone() {
+            None => TExpr::new(TK::Print(out, stderr), UNIT, span),
+            // Everything that has a method `write` can be the file.
+            Some(file) => {
+                let parts = out.into_iter().map(|x| if self.t.get(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
+                let text = TExpr::new(TK::Concat(parts), STR, span);
+                let x = self.method_call_typed(file, "write", vec![text], span);
+                setup.push(TStmt { kind: TS::Expr(x), span });
+                nothing(span)
+            }
+        };
+        let Some(cond) = flush else { return block(setup, p) };
+        setup.push(TStmt { kind: TS::Expr(p), span });
+        let x = match file {
+            None => builtin(Builtin::Sleep, vec![TExpr::new(TK::Float(0.0), FLOAT, span)], UNIT, span),
+            Some(file) => self.method_call_typed(file, "flush", vec![], span),
+        };
+        setup.push(TStmt { kind: TS::If(cond, vec![TStmt { kind: TS::Expr(x), span }], vec![]), span });
+        block(setup, nothing(span))
     }
 
     // ----------------------------------------------------------- intrinsics
@@ -2252,6 +2432,10 @@ impl<'a> Checker<'a> {
                 self.t.dict(k, v)
             }
             'Z' => self.t.list(STR),
+            'B' => {
+                let byte = self.t.int(IntKind::U8);
+                self.t.list(byte)
+            }
             _ => return None,
         })
     }

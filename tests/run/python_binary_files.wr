@@ -1,0 +1,21 @@
+import subprocess, os
+from pathlib import Path
+with open("b1.tmp", "wb") as f:
+    print(f.write(b"ab\ncd"), f.write(bytearray(b"xy")), f.write("é".encode()))
+with open("b1.tmp", "rb") as f:
+    print(f.readline(), f.read(2), f.read())
+    f.seek(0)
+    print([line for line in f], f.read() == b"")
+data = Path("b1.tmp").read_bytes()
+print(data, len(data), data[:2] == b"ab", data.decode())
+Path("b1.tmp").write_bytes(data[::-1][2:])
+print(open("b1.tmp", "rb").read())
+os.remove("b1.tmp")
+print(subprocess.check_output(["echo", "hi"]).decode().strip())
+def chunks(path, size=2):
+    with open(path, "rb") as f:
+        while chunk := f.read(size):
+            yield chunk
+with open("b1.tmp", "wb") as f: f.write(bytes(range(5)))
+print(list(chunks("b1.tmp")))
+os.remove("b1.tmp")

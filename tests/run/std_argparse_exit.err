@@ -1,0 +1,2 @@
+usage: copy [-h] [--times TIMES] source target
+copy: error: argument --times: invalid int value: 'x'

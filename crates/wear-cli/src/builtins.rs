@@ -12,7 +12,7 @@ const fn d(name: &'static str, signature: &'static str, en: &'static str, id: &'
 }
 
 pub static FUNCTIONS: &[Doc] = &[
-    d("print", "print(a, b, ..., sep=\" \", end=\"\\n\")", "Writes values to standard output.", "Menulis nilai ke keluaran standar."),
+    d("print", "print(a, b, ..., sep=\" \", end=\"\\n\", file=sys.stdout, flush=false)", "Writes values to standard output or to a file.", "Menulis nilai ke keluaran standar atau ke berkas."),
     d("eprint", "eprint(a, b, ..., sep=\" \", end=\"\\n\")", "Writes values to standard error.", "Menulis nilai ke keluaran galat."),
     d("input", "input(prompt=\"\") -> str", "Reads one line; \"\" at the end of the input.", "Membaca satu baris; \"\" di akhir masukan."),
     d("len", "len(x) -> int", "Number of characters or elements.", "Banyaknya karakter atau elemen."),
@@ -53,8 +53,8 @@ pub static FUNCTIONS: &[Doc] = &[
     d("args", "args() -> list[str]", "Command line arguments.", "Argumen baris perintah."),
     d("exit", "exit(code=0)", "Ends the program.", "Mengakhiri program."),
     d("panic", "panic(message)", "Stops the program because of a programming error.", "Menghentikan program karena kesalahan pemrograman."),
-    d("open", "open(path, mode=\"r\") -> File", "Opens a text file; use it with `with`. Modes: r, w, a, x.", "Membuka berkas teks; pakai bersama `dengan`. Mode: r, w, a, x."),
-    d("read_file", "read_file(path) -> str", "Contents of a text file; raises IOError.", "Isi berkas teks; melempar IOError."),
+    d("open", "open(path, mode=\"r\", encoding=\"utf-8\") -> File", "Opens a file; use it with `with`. Modes: r, w, a, x, with + for both; rb, wb, ... for bytes.", "Membuka berkas; pakai bersama `dengan`. Mode: r, w, a, x, dengan + untuk keduanya; rb, wb, ... untuk byte."),
+    d("read_file", "read_file(path) -> str", "Contents of a text file; raises OSError.", "Isi berkas teks; melempar OSError."),
     d("write_file", "write_file(path, text)", "Replaces the contents of a file.", "Mengganti isi berkas."),
     d("append_file", "append_file(path, text)", "Adds text to the end of a file.", "Menambah teks di akhir berkas."),
     d("file_exists", "file_exists(path) -> bool", "Whether the file exists.", "Apakah berkas ada."),
@@ -83,7 +83,7 @@ pub static ALIASES: &[(&str, &str)] = &[
 
 pub static TYPES: &[&str] = &[
     "int", "float", "bool", "str", "list", "dict", "set", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32",
-    "f64", "byte", "ptr", "jsval", "Error", "ValueError", "KeyError", "IndexError", "IOError", "TypeError",
+    "f64", "byte", "ptr", "jsval", "Error", "ValueError", "KeyError", "IndexError", "OSError", "IOError", "FileNotFoundError", "TypeError",
     "LookupError", "ArithmeticError", "OverflowError", "PermissionError", "TimeoutError", "AssertionError",
     "AttributeError", "StopIteration", "iter", "ZeroDivisionError", "RuntimeError", "NotImplementedError", "ParseError",
     "daftar", "kamus", "himpunan", "logika",
@@ -183,6 +183,7 @@ pub static METHODS: &[Doc] = &[
     d("clamp", "x.clamp(lo, hi)", "Limits to a range.", "Membatasi pada rentang."),
     d("to_str", "x.to_str() -> str", "Text form.", "Bentuk teks."),
     d("bit_count", "n.bit_count() -> int", "Number of one bits.", "Banyaknya bit satu."),
+    d("bit_length", "n.bit_length() -> int", "Number of bits that `n` needs.", "Banyaknya bit yang dibutuhkan `n`."),
 ];
 
 /// Keywords by canonical name.

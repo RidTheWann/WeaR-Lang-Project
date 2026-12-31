@@ -33,8 +33,24 @@ class KeyError(LookupError):
 class IndexError(LookupError):
     pass
 
-class IOError(Error):
-    pass
+# An error of the operating system. `errno` has the numbers of Linux everywhere, 0 without one.
+class OSError(Error):
+    errno: int = 0
+    strerror: str = ""
+    filename: str = ""
+
+    def __init__(self, message: str = ""):
+        self.message = message
+
+    def __init__(self, errno: int, strerror: str, filename: str = "", winerror: int = 0, filename2: str = ""):
+        self.errno = errno
+        self.strerror = strerror
+        self.filename = filename
+        self.message = "[Errno " + __int_to_str(errno) + "] " + strerror
+        if filename != "":
+            self.message += ": " + __repr_str(filename)
+        if filename2 != "":
+            self.message += " -> " + __repr_str(filename2)
 
 class TypeError(Error):
     pass
@@ -48,10 +64,28 @@ class ZeroDivisionError(ArithmeticError):
 class OverflowError(ArithmeticError):
     pass
 
-class PermissionError(IOError):
+class FileNotFoundError(OSError):
     pass
 
-class TimeoutError(IOError):
+class FileExistsError(OSError):
+    pass
+
+class IsADirectoryError(OSError):
+    pass
+
+class NotADirectoryError(OSError):
+    pass
+
+class PermissionError(OSError):
+    pass
+
+class TimeoutError(OSError):
+    pass
+
+class ConnectionError(OSError):
+    pass
+
+class BrokenPipeError(ConnectionError):
     pass
 
 class AssertionError(Error):
@@ -97,8 +131,52 @@ class SyntaxError(Error):
     pass
 
 alias Exception = Error
-alias OSError = IOError
-alias FileNotFoundError = IOError
+alias IOError = OSError
+alias EnvironmentError = OSError
+
+def __errno_text(code: int) -> str:
+    match code:
+        case 1: return "Operation not permitted"
+        case 2: return "No such file or directory"
+        case 3: return "No such process"
+        case 5: return "Input/output error"
+        case 7: return "Argument list too long"
+        case 8: return "Exec format error"
+        case 9: return "Bad file descriptor"
+        case 11: return "Resource temporarily unavailable"
+        case 12: return "Cannot allocate memory"
+        case 13: return "Permission denied"
+        case 16: return "Device or resource busy"
+        case 17: return "File exists"
+        case 18: return "Invalid cross-device link"
+        case 20: return "Not a directory"
+        case 21: return "Is a directory"
+        case 22: return "Invalid argument"
+        case 24: return "Too many open files"
+        case 26: return "Text file busy"
+        case 27: return "File too large"
+        case 28: return "No space left on device"
+        case 30: return "Read-only file system"
+        case 32: return "Broken pipe"
+        case 36: return "File name too long"
+        case 39: return "Directory not empty"
+        case 40: return "Too many levels of symbolic links"
+        case 95: return "Operation not supported"
+        case 110: return "Connection timed out"
+        case _: return "Unknown error " + __int_to_str(code)
+
+# The error for a failed call of the system. A browser has neither files nor programs: 95.
+def __os_error(code: int, path: str = "", path2: str = "") -> OSError:
+    text = __errno_text(code) if code != 95 else "Not supported here, this needs a native program or Node"
+    match code:
+        case 2: return FileNotFoundError(code, text, path, 0, path2)
+        case 17: return FileExistsError(code, text, path, 0, path2)
+        case 20: return NotADirectoryError(code, text, path, 0, path2)
+        case 21: return IsADirectoryError(code, text, path, 0, path2)
+        case 1 | 13: return PermissionError(code, text, path, 0, path2)
+        case 32: return BrokenPipeError(code, text, path, 0, path2)
+        case 110: return TimeoutError(code, text, path, 0, path2)
+        case _: return OSError(code, text, path, 0, path2)
 
 # int(text, base)
 def __int_base(text: str, base: int) -> int:
@@ -154,7 +232,25 @@ def __int_base(text: str, base: int) -> int:
         raise ParseError(f"invalid integer for base {base}: {repr(text)}")
     return value
 
+# `raise SystemExit(2)` ends the program with this status if nobody catches it. `exit` ends it at once, without this error.
+class SystemExit(Error):
+    code: int
+    def __init__(self, code = 0):
+        if code is str:
+            self.message = code
+            self.code = 1
+        elif code is none:
+            self.message = ""
+            self.code = 0
+        else:
+            self.message = str(code)
+            self.code = code
+
 def __uncaught(e: Error):
+    if isinstance(e, SystemExit):
+        if e.code == 1 and e.message != "1":
+            eprint(e.message)
+        __exit(e.code)
     if e.message == "":
         eprint("error: " + __class_name(e))
     else:
@@ -179,7 +275,7 @@ def abs(x):
 def input(prompt: str = "") -> str:
     if prompt != "":
         print(prompt, end="")
-    return __read_line() ?? ""
+    return __read_line(false) ?? ""
 
 def ord(c: str) -> int:
     return __str_ord(c)
@@ -193,7 +289,7 @@ def min(a, b=none, key=none):
         if a is list:
             return a.min(key=key)
         elif a is iter:
-            return __least(a, key)
+            return __least(a, key, none)
         else:
             return list(a).min(key=key)
     elif key is none:
@@ -206,13 +302,29 @@ def max(a, b=none, key=none):
         if a is list:
             return a.max(key=key)
         elif a is iter:
-            return __greatest(a, key)
+            return __greatest(a, key, none)
         else:
             return list(a).max(key=key)
     elif key is none:
         return b if a < b else a
     else:
         return b if __key_less(key(a), key(b)) else a
+
+def min(iterable, *, default, key=none):
+    return __least(iter(iterable), key, (default,))
+
+def max(iterable, *, default, key=none):
+    return __greatest(iter(iterable), key, (default,))
+
+# x as a float if `other` is one: the result of a function has one type.
+def __like(x, other):
+    if x is int:
+        if other is float:
+            return float(x)
+        else:
+            return x
+    else:
+        return x
 
 # The order of what `key` returns. It may be none, as in `max(d, key=d.get)`: none comes first.
 def __key_less(a, b) -> bool:
@@ -222,40 +334,52 @@ def __key_less(a, b) -> bool:
         return true
     return a < b
 
-# The extremes of a generator, without a list of all elements.
-def __least[T](xs: iter[T], key) -> T:
-    var best: T? = none
-    if key is none:
-        for x in xs:
-            if best is none or x < best:
-                best = x
+# The extremes of a generator, without a list of all elements. `other` is (default,) or none.
+def __least(xs, key, other):
+    for first in xs:
+        var best = first
+        if key is none:
+            for x in xs:
+                if x < best:
+                    best = x
+        else:
+            var top = key(first)
+            for x in xs:
+                k = key(x)
+                if __key_less(k, top):
+                    best = x
+                    top = k
+        if other is none:
+            return best
+        else:
+            return __like(best, other[0])
+    if other is none:
+        raise ValueError("min() iterable argument is empty")
     else:
-        var top = none
-        for x in xs:
-            k = key(x)
-            if top is none or k < top:
-                best = x
-                top = k
-    if best is none:
-        raise ValueError("min() of an empty generator")
-    return best
+        return other[0]
 
-def __greatest[T](xs: iter[T], key) -> T:
-    var best: T? = none
-    if key is none:
-        for x in xs:
-            if best is none or best < x:
-                best = x
+def __greatest(xs, key, other):
+    for first in xs:
+        var best = first
+        if key is none:
+            for x in xs:
+                if best < x:
+                    best = x
+        else:
+            var top = key(first)
+            for x in xs:
+                k = key(x)
+                if __key_less(top, k):
+                    best = x
+                    top = k
+        if other is none:
+            return best
+        else:
+            return __like(best, other[0])
+    if other is none:
+        raise ValueError("max() iterable argument is empty")
     else:
-        var top = none
-        for x in xs:
-            k = key(x)
-            if top is none or top < k:
-                best = x
-                top = k
-    if best is none:
-        raise ValueError("max() of an empty generator")
-    return best
+        return other[0]
 
 # The values of the members of an `IntEnum` or `StrEnum`.
 def __plain_items(xs):
@@ -265,9 +389,9 @@ def sum(xs):
     if xs is list:
         return xs.sum()
     elif xs is iter[int]:
-        return sum(xs, 0)
+        return __sum_ints(xs, 0)
     elif xs is iter[float]:
-        return sum(xs, 0.0)
+        return __sum_floats(xs, 0.0)
     elif xs is iter[bool]:
         var total = 0
         for x in xs:
@@ -277,11 +401,58 @@ def sum(xs):
     else:
         return list(xs).sum()
 
-def sum(xs, start):
+def sum(iterable, start):
+    if iterable is list:
+        for i in range(__list_len(iterable)):
+            return __sum_from(start + iterable[i], iterable, i + 1)
+        return start
+    elif iterable is iter:
+        if start is int:
+            if iterable is iter[int]:
+                return __sum_ints(iterable, start)
+            elif iterable is iter[float]:
+                return __sum_floats(iterable, float(start))
+        elif start is float:
+            if iterable is iter[float]:
+                return __sum_floats(iterable, start)
+        for x in iterable:
+            var total = start + x
+            if total is float:
+                return __sum_floats(iterable, total)
+            else:
+                for y in iterable:
+                    total = total + y
+                return total
+        return start
+    else:
+        return sum(list(iterable), start)
+
+def __sum_ints(xs, start: int) -> int:
     var total = start
     for x in xs:
-        total = total + x
+        total += x
     return total
+
+def __sum_from(first, xs, at: int):
+    var total = first
+    if total is float:
+        if at == 1:
+            return __sum_floats(xs.slice(1, __list_len(xs)), total)
+    for i in range(at, __list_len(xs)):
+        total = total + xs[i]
+    return total
+
+# As in Python, the rounding errors of the additions are collected and added at the end.
+def __sum_floats(xs, start: float) -> float:
+    var total = start
+    var lost = 0.0
+    for v in xs:
+        x = float(v)
+        t = total + x
+        y = t - total
+        lost += (total - (t - y)) + (x - y)
+        total = t
+    return total + lost if lost - lost == 0.0 else total
 
 def any(xs) -> bool:
     for x in xs:
@@ -295,25 +466,42 @@ def all(xs) -> bool:
             return false
     return true
 
-def pow(base, exponent):
-    return base ** exponent
+# `pow(2, -1)` is written as `2 ** -1` by the compiler, which gives a float for a negative literal.
+def pow(base, exp):
+    return base ** exp
 
-# base ** exponent % modulus without large intermediate numbers.
-def pow(base: int, exponent: int, modulus: int) -> int:
-    if exponent < 0:
-        raise ValueError("pow() with a modulus needs a non-negative exponent")
-    if modulus <= 0:
-        raise ValueError("pow() needs a positive modulus")
-    var result = 1 % modulus
-    var b = base % modulus
-    var e = exponent
+# base ** exp % mod without large intermediate numbers.
+def pow(base: int, exp: int, mod: int) -> int:
+    if mod == 0:
+        raise ValueError("pow() 3rd argument cannot be 0")
+    m = mod.abs()
+    var b = base % m
+    var e = exp
+    if e < 0:
+        b = __inverse(b, m)
+        e = -e
+    var result = 1 % m
     while e > 0:
         if e % 2 == 1:
-            result = __mul_mod(result, b, modulus)
+            result = __mul_mod(result, b, m)
         e = e div 2
         if e > 0:
-            b = __mul_mod(b, b, modulus)
-    return result
+            b = __mul_mod(b, b, m)
+    return result + mod if mod < 0 and result > 0 else result
+
+# x with a * x % m == 1
+def __inverse(a: int, m: int) -> int:
+    var r = m
+    var next = a
+    var x = 0
+    var y = 1
+    while next > 0:
+        q = r div next
+        r, next = next, r - q * next
+        x, y = y, x - q * y
+    if r != 1:
+        raise ValueError("base is not invertible for the given modulus")
+    return x % m
 
 # a * b % m for 0 <= a, b < m. The direct product stays below 2**53 (exact on every target)
 # for small m; otherwise the product is built by doubling.
@@ -339,11 +527,31 @@ def floor(x) -> int:
 def ceil(x) -> int:
     return x.ceil()
 
-def round(x) -> int:
-    return x.round()
+def round(number):
+    if __has_method(number, "__round__"): return number.__round__()
+    else: return number.round()
 
-def round(x, digits: int) -> float:
-    return __round_to(float(x), digits)
+def round(number, ndigits):
+    if ndigits is none:
+        return round(number)
+    elif __has_method(number, "__round__"):
+        return number.__round__(ndigits)
+    elif number is int:
+        return __round_int(number, ndigits)
+    else:
+        return __round_to(float(number), ndigits)
+
+# round(1250, -2) is 1200: the nearest multiple of 100, of two the one with the even digit.
+def __round_int(n: int, digits: int) -> int:
+    if digits >= 0:
+        return n
+    if digits < -18:
+        return 0
+    unit = 10 ** -digits
+    rest = n % unit
+    half = unit div 2
+    up = rest > half or rest == half and (n div unit) % 2 == 1
+    return n + (unit - rest) if up else n - rest
 
 def __round_to(x: float, digits: int) -> float:
     # Not finite, or a zero that must keep its sign.
@@ -389,20 +597,61 @@ def map(f, xs):
     else:
         return [f(x) for x in xs]
 
+def map(f, xs, ys):
+    if xs is iter:
+        return __map(f, xs, ys)
+    elif ys is iter:
+        return __map(f, xs, ys)
+    else:
+        return [f(x, y) for x, y in zip(xs, ys)]
+
+def map(f, xs, ys, zs):
+    if xs is iter:
+        return __map(f, xs, ys, zs)
+    elif ys is iter:
+        return __map(f, xs, ys, zs)
+    elif zs is iter:
+        return __map(f, xs, ys, zs)
+    else:
+        return [f(x, y, z) for x, y, z in zip(xs, ys, zs)]
+
 def __map(f, xs):
     for x in xs:
         yield f(x)
 
+def __map(f, xs, ys):
+    for x, y in zip(xs, ys):
+        yield f(x, y)
+
+def __map(f, xs, ys, zs):
+    for x, y, z in zip(xs, ys, zs):
+        yield f(x, y, z)
+
+# `filter(none, xs)` keeps what counts as true.
 def filter(f, xs):
     if xs is iter:
         return __filter(f, xs)
+    elif f is none:
+        return [x for x in xs if __counts(x)]
     else:
         return [x for x in xs if f(x)]
 
+# Whether x counts as true in Python, where none and 0 both do not.
+def __counts(x) -> bool:
+    if x is none:
+        return false
+    return __true(x)
+def __true(x) -> bool: return true if x else false
+
 def __filter(f, xs):
-    for x in xs:
-        if f(x):
-            yield x
+    if f is none:
+        for x in xs:
+            if __counts(x):
+                yield x
+    else:
+        for x in xs:
+            if f(x):
+                yield x
 
 def list(xs):
     if xs is list:
@@ -424,13 +673,13 @@ def dict(pairs):
     else:
         return {k: v for k, v in pairs}
 
-def enumerate(xs, start: int = 0):
-    if xs is iter:
-        return __enumerate(xs, start)
+def enumerate(iterable, start: int = 0):
+    if iterable is iter:
+        return __enumerate(iterable, start)
     else:
         var i = start - 1
         out = []
-        for x in xs:
+        for x in iterable:
             i += 1
             out.append((i, x))
         return out
@@ -440,6 +689,10 @@ def __enumerate(xs, start: int):
     for x in xs:
         i += 1
         yield (i, x)
+
+# A loop over `zip(...)` never gets here, whatever the number of arguments; `strict` excepted.
+def zip(): return iter([0][:0])
+def zip(a): return [(x,) for x in a]
 
 def zip(a, b):
     if a is iter:
@@ -451,32 +704,90 @@ def zip(a, b):
         ys = list(b)
         return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
 
+def zip(a, b, c):
+    if a is iter:
+        return __zip(a, b, c)
+    elif b is iter:
+        return __zip(a, b, c)
+    elif c is iter:
+        return __zip(a, b, c)
+    else:
+        return [t for t in zip(a, b, c)]
+
+def zip(a, b, c, d):
+    if a is iter:
+        return __zip(a, b, c, d)
+    elif b is iter:
+        return __zip(a, b, c, d)
+    elif c is iter:
+        return __zip(a, b, c, d)
+    elif d is iter:
+        return __zip(a, b, c, d)
+    else:
+        return [t for t in zip(a, b, c, d)]
+
+def zip(a, b, c, d, e): return [t for t in zip(a, b, c, d, e)]
+
 def __zip(a, b):
     for x, y in zip(a, b):
         yield (x, y)
 
-# `zip(*rows)`
-def __columns(rows):
-    lists = [list(r) for r in rows]
-    n = min([len(r) for r in lists]) if len(lists) > 0 else 0
-    return [__Tuple([r[i] for r in lists]) for i in range(n)]
-
-def zip(a, b, c):
-    if a is iter:
-        return __zip3(a, b, c)
-    elif b is iter:
-        return __zip3(a, b, c)
-    elif c is iter:
-        return __zip3(a, b, c)
-    else:
-        xs = list(a)
-        ys = list(b)
-        zs = list(c)
-        return [(xs[i], ys[i], zs[i]) for i in range(min(min(len(xs), len(ys)), len(zs)))]
-
-def __zip3(a, b, c):
+def __zip(a, b, c):
     for x, y, z in zip(a, b, c):
         yield (x, y, z)
+
+def __zip(a, b, c, d):
+    for x, y, z, w in zip(a, b, c, d):
+        yield (x, y, z, w)
+
+# Generators in any case, because the first elements are of use before the error is found.
+def zip(a, b, *, strict: bool):
+    ys = iter(b)
+    for x in a:
+        var ok = false
+        for y in ys:
+            ok = true
+            yield (x, y)
+            break
+        if not ok:
+            if strict:
+                raise ValueError("zip() argument 2 is shorter than argument 1")
+            return
+    if strict:
+        for _ in ys:
+            raise ValueError("zip() argument 2 is longer than argument 1")
+
+def zip(a, b, c, *, strict: bool):
+    ys = iter(b)
+    zs = iter(c)
+    for x in a:
+        var at = 2
+        for y in ys:
+            at = 3
+            for z in zs:
+                at = 0
+                yield (x, y, z)
+                break
+            break
+        if at > 0:
+            if strict:
+                raise ValueError("zip() argument 2 is shorter than argument 1" if at == 2 else "zip() argument 3 is shorter than arguments 1-2")
+            return
+    if strict:
+        for _ in ys:
+            raise ValueError("zip() argument 2 is longer than argument 1")
+        for _ in zs:
+            raise ValueError("zip() argument 3 is longer than arguments 1-2")
+
+# `zip(*rows)`: the length of the rows is not known to the compiler, so the columns are lists.
+def __columns(rows, strict: bool = false):
+    lists = [list(r) for r in rows]
+    if strict:
+        for i in range(1, len(lists)):
+            if len(lists[i]) != len(lists[0]):
+                raise ValueError(f"zip() argument {i + 1} is {'shorter' if len(lists[i]) < len(lists[0]) else 'longer'} than argument{' 1' if i == 1 else f's 1-{i}'}")
+    n = min([len(r) for r in lists]) if len(lists) > 0 else 0
+    return [__Tuple([r[i] for r in lists]) for i in range(n)]
 
 def hex(n) -> str:
     return __with_prefix(n, "0x", 16)
@@ -852,85 +1163,271 @@ class __Passing[T](__Steps[T]):
 
 # ------------------------------------------------------------------- files
 
-def read_file(path: str) -> str:
-    text = __read_file(path)
+# A path is a str or an object with `__fspath__`, such as pathlib.Path.
+def __path(path) -> str:
+    if path is str:
+        return path
+    else:
+        return path.__fspath__()
+
+def read_file(path) -> str:
+    name = __path(path)
+    text = __read_file(name)
     if text is none:
-        raise IOError("cannot read file '" + path + "'")
+        raise __os_error(__file_error(), name)
     return text
 
-def write_file(path: str, text: str):
-    if not __write_file(path, text, false):
-        raise IOError("cannot write file '" + path + "'")
+def __write_all(name: str, text: str, how: int):
+    if not __write_file(name, text, how):
+        raise __os_error(__file_error(), name)
 
-def append_file(path: str, text: str):
-    if not __write_file(path, text, true):
-        raise IOError("cannot write file '" + path + "'")
+def write_file(path, text: str): __write_all(__path(path), text, 0)
+def append_file(path, text: str): __write_all(__path(path), text, 1)
+def file_exists(path) -> bool: return __file_exists(__path(path))
 
-def file_exists(path: str) -> bool:
-    return __file_exists(path)
+# Creates or empties the file as `mode` says. The result is the mode without `b`, `t` and `+`.
+def __prepare(name: str, mode: str) -> str:
+    kind = __str_replace(__str_replace(mode, "b", ""), "t", "")
+    plain = __str_replace(kind, "+", "")
+    if __str_len(plain) != 1 or __str_find("rwax", plain, 0) < 0 or __str_len(kind) > 2:
+        raise ValueError("invalid mode: '" + mode + "'")
+    # `r+` must not create the file.
+    there = plain != "r" or __file_exists(name)
+    if kind != "r" and not (there and __write_file(name, "", 0 if plain == "w" else (2 if plain == "x" else 1))):
+        raise __os_error(__file_error() if there else 2, name)
+    return plain
 
-# A text file. Reading loads the whole file when it is opened. Written text is on the disk at the
-# latest when the file is closed: by `close()`, at the end of `with`, or with its last reference.
+def __may_read(mode: str) -> bool: return __str_find(mode, "r", 0) >= 0 or __str_find(mode, "+", 0) >= 0
+def __may_write(mode: str) -> bool: return __str_find(mode, "r", 0) < 0 or __str_find(mode, "+", 0) >= 0
+
+class UnsupportedOperation(OSError):
+    pass
+
+def __check_file(closed: bool, allowed: bool, what: str):
+    if closed:
+        raise ValueError("I/O operation on closed file.")
+    if not allowed:
+        raise UnsupportedOperation("not " + what)
+
+# Bytes of the text in UTF-8.
+def __utf8_len(text: str) -> int:
+    if not __is_js_host():
+        return __str_off_end(text)
+    n = 0
+    for ch in text:
+        c = __str_ord(ch)
+        n += 1 if c < 0x80 else (2 if c < 0x800 else (3 if c < 0x10000 else 4))
+    return n
+
+# The character at a byte position, at most the end.
+def __utf8_at(text: str, offset: int) -> int:
+    n = __str_len(text)
+    if __utf8_len(text) == n:
+        return offset if offset < n else n
+    left = offset
+    i = 0
+    for ch in text:
+        if left <= 0:
+            break
+        left -= __utf8_len(ch)
+        i += 1
+    return i
+
+def __encoding(name: str) -> str:
+    match name.lower().replace("_", "-"):
+        case "utf-8" | "utf8" | "u8": return "utf-8"
+        case "utf-8-sig": return "utf-8-sig"
+        case "ascii" | "us-ascii": return "ascii"
+        case "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1": return "latin-1"
+        case _: raise LookupError("unknown encoding: " + name + "; files can be utf-8, utf-8-sig, ascii and latin-1")
+
+# Why bytes are no UTF-8, or no ASCII.
+def __undecodable(data: list[u8], encoding: str) -> UnicodeDecodeError:
+    n = __list_len(data)
+    var i = 0
+    var why = "invalid start byte"
+    while i < n:
+        b = int(data[i])
+        if b < 0x80:
+            i += 1
+            continue
+        if encoding == "ascii":
+            why = "ordinal not in range(128)"
+            break
+        size = 2 if b >= 0xC2 and b < 0xE0 else (3 if b >= 0xE0 and b < 0xF0 else (4 if b >= 0xF0 and b < 0xF5 else 0))
+        if size == 0:
+            break
+        var k = 1
+        while k < size and i + k < n:
+            c = int(data[i + k])
+            low = 0xA0 if k == 1 and b == 0xE0 else (0x90 if k == 1 and b == 0xF0 else 0x80)
+            high = 0x9F if k == 1 and b == 0xED else (0x8F if k == 1 and b == 0xF4 else 0xBF)
+            if c < low or c > high:
+                break
+            k += 1
+        if k < size:
+            why = "unexpected end of data" if i + k == n else "invalid continuation byte"
+            break
+        i += size
+    return UnicodeDecodeError(f"'{encoding}' codec can't decode byte 0x{int(data[i]) if i < n else 0:02x} in position {i}: {why}")
+
+# A file of text. Reading loads the whole file when it is opened. Written text is on the disk at the latest when the
+# file is closed: by `close()`, at the end of `with`, or with its last reference.
 class File:
     name: str
     mode: str
-    closed: bool
-    __text: str     # read: the contents; write: what is not on the disk yet
-    __at: int
-    __id: int
+    closed: bool = false
+    # The contents are in memory: for reading, for both, and after `seek` in a file that is written.
+    __held: bool
+    __at: int = 0        # position in what is held
+    # Held contents: the first `__same` characters are the same on the disk, where there are `__there`.
+    __changed: bool = false
+    __same: int = 0
+    __there: int = 0
+    __sent: int          # bytes on the disk while nothing is held; -1 = not known
+    __id: int = 0
+    encoding: str
+    errors: str
+    newlines: str?
+    __text: str     # what is held, or what is not on the disk yet
 
-    def __init__(self, name: str, mode: str):
-        global __file_count
+    def __init__(self, name: str, mode: str = "r", encoding: str = "utf-8", errors: str = "strict", newline: str? = none):
+        self.encoding = __encoding(encoding)
+        kind = __prepare(name, mode)
         self.name = name
         self.mode = mode
-        self.closed = false
-        self.__at = 0
-        self.__id = 0
-        self.__text = read_file(name) if mode == "r" else ""
-        if mode != "r":
-            if not __write_file(name, "", mode == "a"):
-                raise IOError("cannot write file '" + name + "'")
-            # JavaScript has no moment at which a forgotten file could be closed.
-            if not __is_js_host():
-                __file_count += 1
-                self.__id = __file_count
-                __open_files[self.__id] = __OpenFile(self)
+        self.__held = kind == "r" or __may_read(mode)
+        self.__sent = 0 if kind != "a" else -1
+        self.errors = errors
+        self.newlines = newline
+        self.__text = ""
+        if self.__held:
+            self.__load()
+        elif self.encoding == "utf-8-sig" and self.__sent == 0:
+            self.__store("", 0)
+        self.__id = __keep_file(self.writable(), self, none)
 
-    def __check(self, reads: bool):
-        if self.closed:
-            raise ValueError("the file '" + self.name + "' is closed")
-        if reads != (self.mode == "r"):
-            raise IOError("the file '" + self.name + "' is not open for " + ("reading" if reads else "writing"))
+    def readable(self) -> bool: return __may_read(self.mode)
+    def writable(self) -> bool: return __may_write(self.mode)
+    def seekable(self) -> bool: return true
+    def isatty(self) -> bool: return false
 
-    def read(self) -> str:
-        self.__check(true)
-        rest = self.__text if self.__at == 0 else self.__text[self.__at:]
-        self.__at = __str_len(self.__text)
-        return rest
+    def __load(self):
+        if self.encoding == "latin-1":
+            data = __read_bytes(self.name)
+            if data is none:
+                raise __os_error(__file_error(), self.name)
+            self.__text = __str_join("", [__str_chr(int(b)) for b in data])
+        else:
+            self.__text = read_file(self.name)
+            damaged = __str_find(self.__text, "\ufffd", 0) >= 0
+            if self.errors != "replace" and (damaged or self.encoding == "ascii" and __utf8_len(self.__text) != __str_len(self.__text)):
+                # The replacement character may also be in the file itself.
+                data = __read_bytes(self.name)
+                if data is not none and (self.encoding == "ascii" or data != self.__text.bytes()):
+                    if self.errors == "ignore":
+                        self.__text = __str_replace(self.__text, "\ufffd", "")
+                    else:
+                        raise __undecodable(data, self.encoding)
+            if self.encoding == "utf-8-sig" and __str_starts_with(self.__text, "\ufeff"):
+                self.__text = __str_slice(self.__text, 1, __str_len(self.__text))
+        self.__there = __str_len(self.__text)
+        if self.newlines is none and __str_find(self.__text, "\r", 0) >= 0:
+            self.__text = __str_replace(__str_replace(self.__text, "\r\n", "\n"), "\r", "\n")
+            self.__there = -1
+        self.__same = __str_len(self.__text)
+
+    def __store(self, text: str, how: int):
+        out = text
+        end = self.newlines
+        if end is not none and end != "" and end != "\n":
+            out = __str_replace(out, "\n", end)
+        if self.encoding == "latin-1" or self.encoding == "ascii":
+            limit = 256 if self.encoding == "latin-1" else 128
+            data: list[u8] = []
+            for i, ch in enumerate(out):
+                c = __str_ord(ch)
+                if c >= limit:
+                    if self.errors == "ignore":
+                        continue
+                    if self.errors == "strict":
+                        raise UnicodeEncodeError(f"'{self.encoding}' codec can't encode character '\\{f"x{c:02x}" if c < 256 else (f"u{c:04x}" if c < 65536 else f"U{c:08x}")}' in position {i}: ordinal not in range({limit})")
+                    c = 63
+                __list_push(data, u8(c))
+            if not __write_bytes(self.name, data, how):
+                raise __os_error(__file_error(), self.name)
+            return
+        if self.encoding == "utf-8-sig" and how != 1:
+            out = "\ufeff" + out
+        __write_all(self.name, out, how)
+
+    def __hold(self):
+        if not self.__held:
+            self.flush()
+            self.__load()
+            self.__held = true
+            self.__at = __str_len(self.__text)
+
+    def read(self, size: int = -1) -> str:
+        __check_file(self.closed, __may_read(self.mode), "readable")
+        n = __str_len(self.__text)
+        start = self.__at
+        end = n if size < 0 or size > n - start else start + size
+        self.__at = end
+        return self.__text if start == 0 and end == n else __str_slice(self.__text, start, end)
 
     # The next line with its line break; "" at the end of the file.
-    def readline(self) -> str:
-        self.__check(true)
+    def readline(self, size: int = -1) -> str:
+        __check_file(self.closed, __may_read(self.mode), "readable")
         start = self.__at
         n = __str_len(self.__text)
         if start >= n:
             return ""
         i = __str_find(self.__text, "\n", start)
-        self.__at = n if i < 0 else i + 1
-        return self.__text[start:self.__at]
+        var end = n if i < 0 else i + 1
+        if size >= 0 and end - start > size:
+            end = start + size
+        self.__at = end
+        return __str_slice(self.__text, start, end)
 
-    def readlines(self) -> list[str]:
-        return [line for line in self]
+    def readlines(self, hint: int = -1) -> list[str]:
+        out: list[str] = []
+        var total = 0
+        for line in self:
+            __list_push(out, line)
+            total += __str_len(line)
+            if hint > 0 and total >= hint:
+                break
+        return out
 
     def __next__(self) -> str?:
         line = self.readline()
         return none if line == "" else line
 
     def write(self, text: str) -> int:
-        self.__check(false)
-        self.__text += text
-        if self.__id == 0 or __str_len(self.__text) > 65536:
-            self.flush()
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        if self.__held:
+            n = __str_len(self.__text)
+            if __str_starts_with(self.mode, "a"):
+                self.__at = n
+            start = self.__at
+            self.__changed = true
+            if start < self.__same:
+                self.__same = start
+            if start == n:
+                self.__text += text
+            else:
+                rest = __str_slice(self.__text, start, n)
+                # As many bytes as the new text has are replaced.
+                size = __str_len(text) if self.encoding == "latin-1" else __utf8_at(rest, __utf8_len(text))
+                self.__text = __str_slice(self.__text, 0, start) + text + __str_slice(rest, size, n - start)
+            self.__at = start + __str_len(text)
+            if self.__id == 0:
+                self.flush()
+        else:
+            self.__text += text
+            if self.__id == 0 or __str_len(self.__text) > 65536:
+                self.flush()
         return __str_len(text)
 
     def writelines(self, lines):
@@ -938,18 +1435,253 @@ class File:
             self.write(line)
 
     def flush(self):
-        if self.mode != "r" and self.__text != "":
+        __check_file(self.closed, true, "")
+        n = __str_len(self.__text)
+        if not self.writable():
+            return
+        if self.__held:
+            if not self.__changed:
+                return
+            self.__changed = false
+            if self.__same == self.__there:
+                self.__store(__str_slice(self.__text, self.__same, n), 1)
+            else:
+                self.__store(self.__text, 0)
+            self.__same = n
+            self.__there = n
+        elif n > 0:
             text = self.__text
             self.__text = ""
-            if not __write_file(self.name, text, true):
-                raise IOError("cannot write file '" + self.name + "'")
+            if self.__sent >= 0:
+                self.__sent += __utf8_len(text)
+            self.__store(text, 1)
+
+    # Positions count bytes, as in Python.
+    def tell(self) -> int:
+        __check_file(self.closed, true, "")
+        if self.__held:
+            return __utf8_len(__str_slice(self.__text, 0, self.__at))
+        if self.__sent < 0:
+            self.flush()
+            data = __read_bytes(self.name)
+            self.__sent = 0 if data is none else __list_len(data)
+        return self.__sent + __utf8_len(self.__text)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        __check_file(self.closed, true, "")
+        if whence == 1 and offset != 0:
+            raise UnsupportedOperation("can't do nonzero cur-relative seeks")
+        if whence == 2 and offset != 0:
+            raise UnsupportedOperation("can't do nonzero end-relative seeks")
+        if offset < 0:
+            raise ValueError(f"negative seek position {offset}")
+        if whence == 1:
+            return self.tell()
+        self.__hold()
+        self.__at = __str_len(self.__text) if whence == 2 else __utf8_at(self.__text, offset)
+        return self.tell()
+
+    # Cuts the file off, here or after `size` bytes.
+    def truncate(self, size: int = -1) -> int:
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        self.__hold()
+        end = self.__at if size < 0 else __utf8_at(self.__text, size)
+        self.__text = __str_slice(self.__text, 0, end)
+        self.__changed = true
+        if self.__same > end:
+            self.__same = end
+        if self.__at > end:
+            self.__at = end
+        self.flush()
+        return __utf8_len(self.__text)
 
     def close(self):
         if not self.closed:
-            self.closed = true
             if self.__id != 0:
                 __open_files.remove(self.__id)
+            try:
+                self.flush()
+            finally:
+                self.closed = true
+
+    def __del__(self):
+        try:
+            self.close()
+        except Error as e:
+            eprint("error: " + e.message)
+
+# `open(path, "rb")` and the other modes with a `b`. The data are `bytes`; a `bytearray` can be written, too.
+class BinaryFile:
+    name: str
+    mode: str
+    closed: bool = false
+    # The contents are in memory: for reading, for both, and after `seek` in a file that is written.
+    __held: bool
+    __at: int = 0        # position in what is held
+    # Held contents: the first `__same` bytes are the same on the disk, where there are `__there`.
+    __changed: bool = false
+    __same: int = 0
+    __there: int = 0
+    __sent: int          # bytes on the disk while nothing is held; -1 = not known
+    __id: int = 0
+    __data: list[u8]
+
+    def __init__(self, name: str, mode: str):
+        kind = __prepare(name, mode)
+        self.name = name
+        self.mode = mode
+        self.__held = kind == "r" or __may_read(mode)
+        self.__sent = 0 if kind != "a" else -1
+        self.__data = []
+        if self.__held:
+            self.__load()
+        self.__id = __keep_file(self.writable(), none, self)
+
+    def readable(self) -> bool: return __may_read(self.mode)
+    def writable(self) -> bool: return __may_write(self.mode)
+    def seekable(self) -> bool: return true
+    def isatty(self) -> bool: return false
+
+    def __load(self):
+        data = __read_bytes(self.name)
+        if data is none:
+            raise __os_error(__file_error(), self.name)
+        self.__data = data
+        self.__same = __list_len(data)
+        self.__there = self.__same
+
+    def __store(self, data: list[u8], how: int):
+        if not __write_bytes(self.name, data, how):
+            raise __os_error(__file_error(), self.name)
+
+    def __hold(self):
+        if not self.__held:
             self.flush()
+            self.__load()
+            self.__held = true
+            self.__at = __list_len(self.__data)
+
+    def read(self, size: int = -1) -> bytes:
+        __check_file(self.closed, __may_read(self.mode), "readable")
+        n = __list_len(self.__data)
+        start = self.__at
+        end = n if size < 0 or size > n - start else start + size
+        self.__at = end if end > start else start
+        return bytes(__Octets(__list_slice(self.__data, start, end) if end > start else []))
+
+    def readline(self) -> bytes:
+        __check_file(self.closed, __may_read(self.mode), "readable")
+        n = __list_len(self.__data)
+        var end = self.__at
+        while end < n:
+            end += 1
+            if __index_unchecked(self.__data, end - 1) == 10:
+                break
+        return self.read(end - self.__at)
+
+    def readlines(self) -> list[bytes]: return [line for line in self]
+
+    def __next__(self) -> bytes?:
+        line = self.readline()
+        return none if len(line) == 0 else line
+
+    def write(self, content: bytes) -> int:
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        data = content.__data
+        size = __list_len(data)
+        if self.__held:
+            n = __list_len(self.__data)
+            if __str_starts_with(self.mode, "a"):
+                self.__at = n
+            start = self.__at
+            self.__changed = true
+            if start < self.__same:
+                self.__same = start
+            while __list_len(self.__data) < start:
+                __list_push(self.__data, u8(0))
+            if start >= n:
+                __list_extend(self.__data, data)
+            else:
+                for i in range(size):
+                    if start + i < n:
+                        self.__data[start + i] = data[i]
+                    else:
+                        __list_push(self.__data, data[i])
+            self.__at = start + size
+            if self.__id == 0:
+                self.flush()
+        else:
+            __list_extend(self.__data, data)
+            if self.__id == 0 or __list_len(self.__data) > 65536:
+                self.flush()
+        return size
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        __check_file(self.closed, true, "")
+        n = __list_len(self.__data)
+        if not self.writable():
+            return
+        if self.__held:
+            if not self.__changed:
+                return
+            self.__changed = false
+            if self.__same == self.__there:
+                self.__store(__list_slice(self.__data, self.__same, n), 1)
+            else:
+                self.__store(self.__data, 0)
+            self.__same = n
+            self.__there = n
+        elif n > 0:
+            data = self.__data
+            self.__data = []
+            if self.__sent >= 0:
+                self.__sent += n
+            self.__store(data, 1)
+
+    def tell(self) -> int:
+        __check_file(self.closed, true, "")
+        if self.__held:
+            return self.__at
+        if self.__sent < 0:
+            self.flush()
+            data = __read_bytes(self.name)
+            self.__sent = 0 if data is none else __list_len(data)
+        return self.__sent + __list_len(self.__data)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        __check_file(self.closed, true, "")
+        self.__hold()
+        at = offset + (0 if whence == 0 else (self.__at if whence == 1 else __list_len(self.__data)))
+        if at < 0:
+            raise OSError(22, "Invalid argument")
+        self.__at = at
+        return at
+
+    def truncate(self, size: int = -1) -> int:
+        __check_file(self.closed, __may_write(self.mode), "writable")
+        self.__hold()
+        end = self.__at if size < 0 else size
+        while __list_len(self.__data) < end:
+            __list_push(self.__data, u8(0))
+        self.__data = __list_slice(self.__data, 0, end)
+        self.__changed = true
+        if self.__same > end:
+            self.__same = end
+        self.flush()
+        return end
+
+    def close(self):
+        if not self.closed:
+            if self.__id != 0:
+                __open_files.remove(self.__id)
+            try:
+                self.flush()
+            finally:
+                self.closed = true
 
     def __del__(self):
         try:
@@ -958,33 +1690,39 @@ class File:
             eprint("error: " + e.message)
 
 class __OpenFile:
-    file: weak File?
+    text: weak File?
+    data: weak BinaryFile?
 
+# Files that are written, so that `exit` can close them: it does not release the variables of the program.
+# JavaScript has no moment at which a forgotten file could be closed: there `write` goes to the disk at once.
 __open_files: dict[int, __OpenFile] = {}
 __file_count = 0
 
-# `exit` does not release the variables of the program.
+def __keep_file(written: bool, text: File?, data: BinaryFile?) -> int:
+    global __file_count
+    if not written or __is_js_host():
+        return 0
+    __file_count += 1
+    __open_files[__file_count] = __OpenFile(text, data)
+    return __file_count
+
 def __close_files():
     for f in __open_files.values():
-        file = f.file
-        if file is not none:
-            try:
-                file.close()
-            except Error as e:
-                eprint("error: " + e.message)
+        try:
+            if f.text is not none:
+                f.text.close()
+            if f.data is not none:
+                f.data.close()
+        except Error as e:
+            eprint("error: " + e.message)
 
-# `newline` is accepted for Python programs; line ends are never changed.
-def open(path: str, mode: str = "r", encoding: str = "utf-8", newline: str? = none) -> File:
-    kind = mode.replace("t", "")
-    if kind == "x":
-        if __file_exists(path):
-            raise IOError("the file '" + path + "' exists already")
-        kind = "w"
-    if kind != "r" and kind != "w" and kind != "a":
-        raise ValueError("cannot open a file with mode '" + mode + "'; use 'r', 'w', 'a' or 'x'")
-    if encoding.lower().replace("-", "").replace("_", "") not in ("utf8", "ascii", "utf8sig"):
-        raise ValueError("files are UTF-8 text, not '" + encoding + "'")
-    return File(path, kind)
+# `buffering` is accepted for Python programs. The compiler calls `__open_bytes` when the mode has a `b`.
+def open(file, mode: str = "r", buffering: int = -1, encoding: str? = none, errors: str? = none, newline: str? = none) -> File:
+    if __str_find(mode, "b", 0) >= 0:
+        raise ValueError("the mode of a file of bytes must be written out in the call: open(path, \"" + mode + "\")")
+    return File(__path(file), mode, encoding ?? "utf-8", errors ?? "strict", newline)
+
+def __open_bytes(file, mode: str, buffering: int = -1) -> BinaryFile: return BinaryFile(__path(file), mode)
 
 # ----------------------------------------------------- names from WeaR 1.x
 
@@ -1009,7 +1747,7 @@ def baca_file(path: str) -> str:
     return text
 
 def tulis_file(path: str, text: str):
-    if not __write_file(path, text, false):
+    if not __write_file(path, text, 0):
         eprint("Error: Cannot write to file '" + path + "'")
 
 def is_quote(s: str) -> bool:
@@ -1045,30 +1783,10 @@ alias keluar = exit
 
 # --------------------------------------------------------------- code points
 
-# Letters, by block. Exact for Latin, Greek, Cyrillic, Hebrew, Arabic and CJK in common use; other
-# scripts above U+0900 count as letters except punctuation and symbol blocks.
 def __is_letter(c: int) -> bool:
     if c < 128:
         return (c >= 97 and c <= 122) or (c >= 65 and c <= 90)
-    if c < 0x2C2:
-        return c >= 0xC0 and c != 0xD7 and c != 0xF7 or c == 0xAA or c == 0xB5 or c == 0xBA
-    if c < 0x370:
-        return c >= 0x2C6 and c <= 0x2D1 or c >= 0x2E0 and c <= 0x2E4 or c == 0x2EC or c == 0x2EE
-    if c < 0x590:
-        return c != 0x375 and c != 0x37E and c != 0x384 and c != 0x385 and c != 0x387 and not (c >= 0x482 and c <= 0x489)
-    if c < 0x900:
-        return c >= 0x5D0 and c <= 0x5F2 or c >= 0x620 and c <= 0x64A or c >= 0x671 and c <= 0x6D3
-    if c < 0x2000:
-        return true
-    if c < 0x3005:
-        return c >= 0x2C00 and c < 0x2E00 or c >= 0x2C60 and c < 0x2C80 or c == 0x2071 or c == 0x207F
-    if c < 0xD800:
-        return c != 0x3007 and not (c >= 0x3008 and c <= 0x3030) and c != 0x30FB and not (c >= 0x3200 and c < 0x3400) and not (c >= 0x4DC0 and c < 0x4E00)
-    if c < 0xF900:
-        return false
-    if c < 0x10000:
-        return c < 0xFE00 or c >= 0xFE70 and c < 0xFEFF or c >= 0xFF21 and c <= 0xFF3A or c >= 0xFF41 and c <= 0xFF5A or c >= 0xFF66 and c < 0xFFE0
-    return c < 0x1D000 or c >= 0x1D400 and c < 0x1D7CE or c >= 0x20000 and c < 0xE0000
+    return __inside(__cp_letters, c)
 
 # Digits 0 to 9 of every script; these are the zeros.
 def __is_decimal(c: int) -> bool:
@@ -1087,43 +1805,10 @@ def __is_decimal(c: int) -> bool:
             return true
     return false
 
-def __is_digit(c: int) -> bool:
-    if c < 0xB2:
-        return c >= 48 and c <= 57
-    if c < 0x2070:
-        return c <= 0xB3 or c == 0xB9 or c >= 0x1369 and c <= 0x1371 or c == 0x19DA or __is_decimal(c)
-    if c < 0x2800:
-        if c < 0x2100:
-            return c == 0x2070 or c >= 0x2074 and c <= 0x2079 or c >= 0x2080 and c <= 0x2089
-        if c < 0x2500:
-            return c >= 0x2460 and c <= 0x2468 or c >= 0x2474 and c <= 0x247C or c >= 0x2488 and c <= 0x2490 or c == 0x24EA or c >= 0x24F5 and c <= 0x24FD or c == 0x24FF
-        return c >= 0x2776 and c <= 0x277E or c >= 0x2780 and c <= 0x2788 or c >= 0x278A and c <= 0x2792
-    return c >= 0x1F100 and c <= 0x1F10A or __is_decimal(c)
+def __is_digit(c: int) -> bool: return c <= 57 if c >= 48 and c < 128 else __inside(__cp_digits, c)
+def __is_numeric(c: int) -> bool: return c <= 57 if c >= 48 and c < 128 else __inside(__cp_numbers, c)
 
-# Without the number signs of ancient scripts.
-def __is_numeric(c: int) -> bool:
-    if c < 0xBC:
-        return __is_digit(c)
-    if c < 0x2150:
-        return c <= 0xBE or c >= 0x9F4 and c <= 0x9F9 or c >= 0xBF0 and c <= 0xBF2 or __is_digit(c)
-    if c < 0x3000:
-        return c <= 0x2182 or c >= 0x2185 and c <= 0x2189 or c >= 0x2460 and c <= 0x249B or c >= 0x24EA and c <= 0x24FF or c >= 0x2776 and c <= 0x2793
-    if c < 0x3400:
-        return c == 0x3007 or c >= 0x3021 and c <= 0x3029 or c >= 0x3220 and c <= 0x3229 or c >= 0x3248 and c <= 0x324F or c >= 0x3251 and c <= 0x325F or c >= 0x3280 and c <= 0x3289 or c >= 0x32B1 and c <= 0x32BF
-    if c < 0xA000:
-        return __str_find("一二三四五六七八九十百千万億兆壱弐参肆伍陸漆捌玖拾佰仟萬亿零両两", __str_chr(c), 0) >= 0
-    return __is_digit(c)
-
-def __fold(c: int) -> str:
-    if c == 0xDF or c == 0x1E9E:
-        return "ss"
-    if c == 0x130:
-        return "i\u0307"
-    if c == 0x149:
-        return "\u02BCn"
-    if c >= 0xFB00 and c <= 0xFB06:
-        return ["ff", "fi", "fl", "ffi", "ffl", "st", "st"][c - 0xFB00]
-    return __str_chr(0x3BC if c == 0xB5 else (0x3C3 if c == 0x3C2 else (0x73 if c == 0x17F else __lower_cp(c))))
+def __starts_name(c: int) -> bool: return __is_letter(c) != (c > 127 and __inside(__cp_not_first, c)) or c == 95
 
 def __is_space(c: int) -> bool:
     if c < 128:
@@ -1132,98 +1817,239 @@ def __is_space(c: int) -> bool:
         return true
     return c >= 0x2000 and c <= 0x200A or c == 0x2028 or c == 0x2029 or c == 0x202F or c == 0x205F or c == 0x3000 or c == 0x1680
 
-# 1 for a capital letter whose small one is the next character, -1 for such a small one: Vietnamese, Romanian, Pinyin.
-def __pair_case(c: int) -> int:
-    if c >= 0x1CD and c <= 0x1DC or c == 0x1AF or c == 0x1B0 or c >= 0x1B3 and c <= 0x1B6:
-        return 1 if c % 2 == 1 else -1
-    if c >= 0x182 and c <= 0x185 or c >= 0x1A0 and c <= 0x1A5 or c >= 0x1DE and c <= 0x1EF or c >= 0x1F8 and c <= 0x21F or c >= 0x222 and c <= 0x233 or c >= 0x246 and c <= 0x24F:
-        return 1 if c % 2 == 0 else -1
-    return 0
-
+# The other case if it is one character; the same character if there is none.
 def __upper_cp(c: int) -> int:
     if c < 128:
         return c - 32 if c >= 97 and c <= 122 else c
-    if c < 0x100:
-        if c >= 0xE0 and c != 0xF7:
-            return 0x178 if c == 0xFF else c - 32
-        return 0x39C if c == 0xB5 else c
-    if c < 0x180:
-        if c == 0x131:
-            return 0x49
-        if c == 0x17F:
-            return 0x53
-        if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
-            return c - 1 if c % 2 == 0 else c
-        return c - 1 if c % 2 == 1 and c != 0x149 else c
-    if c < 0x250:
-        return c - 1 if __pair_case(c) < 0 else c
-    if c >= 0x3AC and c <= 0x3CE:
-        if c >= 0x3B1 and c <= 0x3CB:
-            return 0x3A3 if c == 0x3C2 else c - 32
-        if c == 0x3AC:
-            return 0x386
-        if c <= 0x3AF:
-            return c - 37
-        if c == 0x3CC:
-            return 0x38C
-        return c - 63 if c >= 0x3CD else c
-    if c >= 0x430 and c <= 0x45F:
-        return c - 32 if c < 0x450 else c - 80
-    if c >= 0x460 and c <= 0x481 or c >= 0x48A and c <= 0x4BF or c >= 0x4D0 and c <= 0x52F or c >= 0x1E00 and c <= 0x1E95 or c >= 0x1EA0 and c <= 0x1EFF:
-        return c - 1 if c % 2 == 1 else c
-    if c >= 0x561 and c <= 0x586:
-        return c - 48
-    if c >= 0x2170 and c <= 0x217F:
-        return c - 16
-    if c >= 0xFF41 and c <= 0xFF5A:
-        return c - 32
-    return c
-
-# Letters like `ß` are lower case without a single upper case letter.
-def __is_lower_cp(c: int) -> bool: return __upper_cp(c) != c or c == 0xDF or c == 0x138 or c == 0x149
-
+    return __other_case(__cp_to_upper, c)
 def __lower_cp(c: int) -> int:
     if c < 128:
         return c + 32 if c >= 65 and c <= 90 else c
-    if c < 0x100:
-        return c + 32 if c >= 0xC0 and c <= 0xDE and c != 0xD7 else c
-    if c < 0x180:
-        if c == 0x130:
-            return 0x69
-        if c == 0x178:
-            return 0xFF
-        if c >= 0x139 and c <= 0x148 or c >= 0x179 and c <= 0x17E:
-            return c + 1 if c % 2 == 1 else c
-        return c + 1 if c % 2 == 0 and c != 0x138 else c
-    if c < 0x250:
-        return c + 1 if __pair_case(c) > 0 else c
-    if c >= 0x386 and c <= 0x3AB:
-        if c >= 0x391:
-            return c + 32 if c != 0x3A2 else c
-        if c == 0x386:
-            return 0x3AC
-        if c >= 0x388 and c <= 0x38A:
-            return c + 37
-        if c == 0x38C:
-            return 0x3CC
-        return c + 63 if c >= 0x38E and c <= 0x38F else c
-    if c >= 0x400 and c <= 0x42F:
-        return c + 80 if c < 0x410 else c + 32
-    if c >= 0x460 and c <= 0x481 or c >= 0x48A and c <= 0x4BF or c >= 0x4D0 and c <= 0x52F or c >= 0x1E00 and c <= 0x1E95 or c >= 0x1EA0 and c <= 0x1EFF:
-        return c + 1 if c % 2 == 0 else c
-    if c >= 0x531 and c <= 0x556:
-        return c + 48
-    if c >= 0x2160 and c <= 0x216F:
-        return c + 16
-    if c >= 0xFF21 and c <= 0xFF3A:
-        return c + 32
-    return c
+    return __other_case(__cp_to_lower, c)
+
+# As texts, because `ß` becomes `SS`, or `Ss` at the start of a word.
+def __upper_text(c: int) -> str:
+    return __texts(__cp_long_upper).get(c) ?? __str_chr(__upper_cp(c))
+def __title_text(c: int) -> str:
+    return __texts(__cp_titles).get(c) ?? __upper_text(c)
+# Of the character at place i: a sigma at the end of a word has a form of its own.
+def __lower_text(text: str, i: int, c: int) -> str:
+    if c == 0x3A3 and __ends_word(text, i):
+        return "\u03C2"
+    return "i\u0307" if c == 0x130 else __str_chr(__lower_cp(c))
+
+def __ends_word(text: str, i: int) -> bool:
+    n = __str_len(text)
+    var a = i - 1
+    while a >= 0 and __is_mark(__str_ord(text[a])):
+        a -= 1
+    var b = i + 1
+    while b < n and __is_mark(__str_ord(text[b])):
+        b += 1
+    return a >= 0 and __case(__str_ord(text[a])) != 0 and (b >= n or __case(__str_ord(text[b])) == 0)
+# Accents, and signs that do not divide a word.
+def __is_mark(c: int) -> bool:
+    return c >= 0x300 and c < 0x370 or c in (0x27, 0x2E, 0x3A, 0x5E, 0x60, 0xA8, 0xAD, 0xAF, 0xB4, 0xB7, 0xB8, 0x2019)
+
+# 1: upper case, -1: lower case, 2: a digraph like `ǅ` whose first half only is upper case, 0: no letter with a case.
+def __case(c: int) -> int:
+    if c < 128:
+        return 1 if c >= 65 and c <= 90 else (-1 if c >= 97 and c <= 122 else 0)
+    has_upper = __upper_cp(c) != c or c in __texts(__cp_long_upper)
+    if __lower_cp(c) != c:
+        return 2 if has_upper else 1
+    if has_upper or __inside(__cp_small, c):
+        return -1
+    return 1 if __inside(__cp_capital, c) else 0
+
+# For comparing without regard to case.
+def __fold(c: int) -> str:
+    # Cherokee folds to the capital letters, which are the older ones.
+    if c >= 0x13A0 and c <= 0x13FD:
+        return __str_chr(c if c < 0x13F8 else c - 8)
+    if c >= 0xAB70 and c <= 0xABBF:
+        return __str_chr(c - 0x97D0)
+    if c == 0x131 or c == 0x1E9E:
+        return "ss" if c == 0x1E9E else "\u0131"
+    if c == 0x130:
+        return "i\u0307"
+    var out = ""
+    for ch in __upper_text(c):
+        out += __str_chr(__lower_cp(__str_ord(ch)))
+    return out
 
 def __is_ascii(s: str) -> bool:
     for c in s:
         if __str_ord(c) > 127:
             return false
     return true
+
+def __unpack(text: str) -> list[int]:
+    out: list[int] = []
+    var n = 0
+    var shift = 0
+    for ch in text:
+        c = __str_ord(ch)
+        if c < 80:
+            __list_push(out, n | c - 48 << shift)
+            n = 0
+            shift = 0
+        else:
+            n = n | c - 93 << shift
+            shift += 5
+    return out
+
+# Tables that are unpacked when they are needed for the first time.
+struct __Numbers:
+    text: str
+    data: list[int]
+struct __Texts:
+    text: str
+    data: dict[int, str]
+
+# Where the characters of a kind begin and end, by turns.
+def __ranges(table: __Numbers) -> list[int]:
+    out = table.data
+    if __list_len(out) == 0:
+        __list_extend(out, __unpack(table.text))
+        var at = 0
+        for i, n in enumerate(out):
+            at += n
+            out[i] = at
+    return out
+
+# (first, last, 2 if only every second one belongs to it, what to add), one after the other.
+def __runs(table: __Numbers) -> list[int]:
+    out = table.data
+    if __list_len(out) > 0:
+        return out
+    raw = __unpack(table.text)
+    var at = 0
+    for i in range(0, __list_len(raw), 3):
+        at += raw[i]
+        size = raw[i + 1]
+        diff = raw[i + 2]
+        for x in [at, at + (size >> 1), 1 + (size & 1), -(diff >> 1) - 1 if diff % 2 == 1 else diff >> 1]:
+            __list_push(out, x)
+    return out
+
+def __texts(table: __Texts) -> dict[int, str]:
+    out = table.data
+    if len(out) > 0:
+        return out
+    raw = __unpack(table.text)
+    var at = 0
+    var i = 0
+    while i < __list_len(raw):
+        at += raw[i]
+        end = i + 2 + raw[i + 1]
+        out[at] = __str_join("", [__str_chr(x) for x in __list_slice(raw, i + 2, end)])
+        i = end
+    return out
+
+def __inside(table: __Numbers, c: int) -> bool:
+    bounds = __ranges(table)
+    var lo = 0
+    var hi = __list_len(bounds)
+    while lo < hi:
+        mid = lo + hi >> 1
+        if bounds[mid] <= c:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo & 1 == 1
+
+def __other_case(table: __Numbers, c: int) -> int:
+    runs = __runs(table)
+    var lo = 0
+    var hi = __list_len(runs) >> 2
+    while lo < hi:
+        mid = lo + hi >> 1
+        if runs[4 * mid] <= c:
+            lo = mid + 1
+        else:
+            hi = mid
+    i = 4 * lo - 4
+    return c + runs[i + 3] if i >= 0 and c <= runs[i + 1] and (c - runs[i]) % runs[i + 2] == 0 else c
+
+# ---------------------------------------------------------- tables of Unicode
+# Unicode 15.1.0. Written by tools/text_tables.py, which explains the format.
+# What isalpha() accepts.
+const __cp_letters = __Numbers(
+    "^2J6Jl11:1415G1O1g>4<>57111^451224116113111D1p21h48c51c1216f1d2K44j1h1`121`311?272:321@11NMv2;1H^192415F419131GI7;5H16Ag1w1s131B17:?@48222F1"
+    "7113431@1=213>2:186422F17121212O411C3@9131F17121531B1?2G1;8222F17121531N213?1A116331432111232333<F1q18131G1@31J32122N148131G1:1531O212?2A913"
+    "1f121@15383H65B3H191127w1m112<7w1211151H111:12912511E4]11|181a1K5p3h1D1@6443132734=<1Ac111512h11j:142711142f1142^1142711142?1v1142`2b1@@s226"
+    "3iC2A1J5h2687B=C>B>=13?q1`1141`2v2752_1115c2:On1N25;i14Js1G9r1o21z2l1A8s1N=2:i1Ja1f13:a1297h123f141612315]6]2s8262c126281111111O2r1171133173"
+    "4264=5317q31=1@=b31412:1135611111141;245541q12xp2b76432<c111512u171@G9717171717171717m21r>2g15524s2631w2145h11{2A]1m1@]@]k6]2jqE`2k12j83@:2D"
+    "l1@O2c2n192d32]2521115H@13141GMq1>o1{163112;L:GIM7l1L1@51::51f1G318DG313o11132252111H32;73<6262697171h11>6p3Maz:<G4n1ae8k;2g3c17<5511:1=1511"
+    "12121i3^1h;B]22s1e1<q351d4a1J6J;v236262623`1<1J1C121?2>_1x3b<M3n1l1]1=D186c1:N2a148m1{4Ba14a14e18q1<;1?17121;1?1712`2t99F:8H61g119b26211i112"
+    "312G:G9O^2C12:F:Jc2u162]21?4131Mg1M3M`181LKs1:F:C=Bk3f2t1p1=p1=a1y:g162k2M:18Fg1Bk1EKG<r1v1221=j1]1IJa1M1218`131<m1>4E111`1B1IC2|1711141?1:7"
+    "l1c18222F17121531B1<5{4r1B4D3Nm1D211u5l1f14a1m1D1x1h1=1d2Kb17v5i1q3]2O82128121H?111{282d1@111L1:e171E1;k1C1Bf2d891b1A1n1Nm37121c1E1I6121]1>1"
+    "d:C?11=1_1y31l2wLc7a6io2^3?m^1A6vz3dBvj8vA7OAl2ANBm1@4OE5CmE]2]4h251_2=]2211Lu|58sc1g19dt8417121`9?1M321>48i<ae2h35=397:cx5r21d2122122241<11"
+    "171^21428171L141511371q:2I1I1O1I1O1I1O1I1O1I18qv1O66b8{1o4j1:7@1^:NBi1a?LqG714121?1b6x1a271qb141K1211211:14111161411111131211211111111112112"
+    "4171414111:1A53151Aag4]tf1]1w^46{62_q5>nf7?kC_j2{@_l1hw45]`4", [])
+# isdigit()
+const __cp_digits = __Numbers(
+    "m1:u3251cj1:c4:c6:y<:s3:s3:s3:s3:s3:s3:s3:s3:s3:]3:s3:c2:s8:c2:lF9k`1:c1:i9:]4;b5:6:s5:s2:c4:6:s]11366:sN9;9;9v21:911sC91919jqO:cE:c1:c6:F:s"
+    "2:s<:suD:ci1:si14iG:c99f?9;:]4:y1:m4:s8:s::s3:s;:c3:c3:c=:c3:sG:s7:c2:c=:cuB:s2:c4:q`Ko1]g2:c=:s?:s_1:cz1;bt2:", [])
+# isnumeric()
+const __cp_numbers = __Numbers(
+    "m1:u325123^j1:c4:c6:y<:s3:46i3:s3:s3:26k3=p3:87d3:e377Cj3:]3:s3:c2Di8:c2:lFDnK3l7:6:F:i9:]4;b5:6:s5:s2:c4:6:s]11366:c6p125sFy1k2FsCNfh11fH1I"
+    "9>3t:4g4:N81?]1:d1?b:1z31cM1_I1or41213111J1u11k117111E1B2N181a11_31u31L1z71^21_111111p>11361q34sH1r@171]i11`42<311|M1j11j21ba11hg11d?1la11dG"
+    "1F1tJ1uq11bM1^a2141y31zc11wD1t;1a1151h11z31fv3:y5:]:6w4:c1:c6:F:s2:s<:nhC17141v11N111f11oe1:j?j1<v1A2r:Ka14M181c45g6:kM8I7d19h25F6]522@2k1]2"
+    "9q12N3h25e38H8f17g:6m1:c9O{4:g14m37c4N]4:y1:m4:7Dx7:s::s3:s;:c3:c3<a=Cz2:sGM`7:c2:c=:c3Eh^1l3nlA:s2:c4:17{HGf^ID<Di3Ir_1o1]g2:c=:s?:jN9]4:tH"
+    "x11314i2j11?_N=`t2:d]11_31z31{11e]21u2181?1j:1B1K1s`61dm11_i41nw91_nb11", [])
+# Where the first character of a name differs from isalpha().
+const __cp_not_first = __Numbers(
+    "wK1ur21|31w^23q<2na21E1n1`124cb31t>1I9>3hrM:khE6s<2q3111111111111111|82]=r1i>181c45g^8l3", [])
+# What can stand in a name, but not first.
+const __cp_in_names = __Numbers(
+    "m1:z31eBm3G1x75f8j111121211e2;m1O61b372622142:G1NKx2;?:^1991H4191315h13y18g1H1^1s131B17:22:A3u1117222391:22:>123u1115422331D<31;3u11181313D2"
+    "2::613u1117222373:22:B1x15331491>:@5t1117131472;22:A3u1117131472;22:31<4t1217131491:22:A3c214611186:22z1118<81:t211:;71:{126:;1111142n1D125;"
+    "1a191a3D1:<443132734=<1?|E399]M4L3M2N2]2]1912:^131;l41s3<4<::]4;y15v1:1M2;6:F>1@n15l1A;:A9<3N=2:i1>m1D8:6:s331E416123c6]2i@2n12C1x3=413<{|23"
+    "j41]3]1gA6f32]31afM:b214:]12m22m813141G541p22o1B::6B=;L8I=i14l1>?:;1::l1><1822:^13o1113225211f1552i78122:avC1^G@@@32H3]6:b11b11u12zB1_71r45b"
+    "9:tg131254e1341b52zA48:n;2m23c2;n14w33r1?O;22:4j1;71j1:63a1>1:52i11<3m1>841<o2<6121z4<5:64t1217222391:22735]6B9:41n2D<:r6729K2o2A?:n2=8:p2?4"
+    ":o7?b5:c2612241112<:t372731L:e1714819;k1@r<818@:u1F1>w36311217118:m1512158:f:49211m1735=:cd516?gm=:s2:c15x17I:rO11t174n21;2hbC2^p4k12G{@5368"
+    "827N4q43fi1o1]@t14o181>1F51?mg171A271215a31]579:a;1z1>o?>sN7j375:sq4:ce^Hm7", [])
+# Lower case without a capital letter.
+const __cp_small = __Numbers(
+    "g51?1z31q21=1>2>131_31B6K1211123211121521122171211236511182J72N5r41^41`;1d11px21`]3v3131@1n1y6211n>1=1@=j313231K141412284dv212127c31tjN2o42{"
+    "19E161I1`1111L333rI`1171>s]G1231g119|_p1JJ71BJJJ411171;JJJJJJJJJJJJJJJJJLLI16JI16JI16JI16JI1611qv1:1D66b8{1", [])
+# Upper case without a small letter.
+const __cp_capital = __Numbers(
+    "oN3jf7141332321356131322211:251wri3JJJJJJ11221222418JJJ2142817K214151137KJJJJJJJJJJJNI^1I^1I^1I^1I^11bh6J6J6J", [])
+# Letters with another case.
+const __cp_to_upper = __Numbers(
+    "^3o1|1q20kk1h1i1|1H<|170o72z21m10l>2917M1Av21l19150tB10c<35150140160130_640110c:40a839170150130145150140120m36011032011032011032M1?0z42^11C0"
+    "11032014j21g1^11I0132{`E3015A190{^E10u^E10y^E10`=10x<22v<30p<20r<10{qo240v<10sqo220z<20moo210eqo220^=10b=10eqo210k|D10_qo230b=20w|D10f=30h=8"
+    "0k{D30p=20cqo210p=40qoo210p=10f412n=20j460r=;0gno210ano2d50e5i15160144a8n10h214f24]1|1A0z11@|190|312z330x310n340z210h310?2j11G0h510|410>10d7"
+    "20|5301301r1{1|1]1N|4A^21g1f31t1I1=0M2z51m4g2|2lx2q2]y5j14]y5xG:?ea20xc<10vc<10dc<12`c<20bc<10tb<10f_<10aya2n70e]b240ik7A0m`b2p3f91w40r36z51"
+    "|2>@@:@@>@@>@@:@A=@?>@@2q426i542e622]822]722y7q12@>0f_>B2@@2@50>f;0t1_1NOD01iJo1p1]x1{2|2n10140r_E10l_E291;01301;b61h351701=g2|b>d10|b>60|b>"
+    "qeNv21]2r11_5I1@v31d2515A1=0155130]33b11NM1C51901651O01zJ0|v1M{4|yh2n{Do1|1dd1k2l2m5c2l2|5Dj2<Lj2@<j282j2bu1a3|3]]3{1|1]jE{1|1_sN_2`2", [])
+const __cp_to_lower = __Numbers(
+    "^2o1]2|3i1]2H<]2e1z22m10j<2927M2Av22k10n719280a=15240y<10222w<20230{410q<10s<10220w<10{<20c=10_=10240c=10g=20i=19260q=10220q=30220q=10222o=2"
+    "5240s=1024028041022041022041^12C^12C0415240^610l31j22e10`82^12H0s_E10220b:10m_E30220b<10g410k41A2g95260290e770i224g240]422{33]1]2B@]2i10@9j1"
+    "2L0t330220=10234`83N]5@{1]2m2^22g1f32s10N1I2?z52^3g2]3lx2g2]c>d10]c>60]c>pF{4]zh2m2:@]b2q2|x5j14|x5`:f92{40zx>2z52e3>?@:?@>?@>?@:?A=??>?]1>?"
+    "@>?@>?@2?22p420A<6h540A<2?22d6>2?22|620=<2|722x720Ag90vr>40zh@10ha@70u1k1N]1`102pIo1q1gw1{2]3]30220j|D10hk710j{D39260t^E10v|D10z^E10x^E20230"
+    "292z`E2b62h352702kgNv22]2r12_5I2@v32d25240d]b21A2=0220loo23526b12D0dqo210zqo210rqo210^qo210dqo220`no210poo210fno210]w11M2@0|210bqo210l`b2152"
+    "902652O02ivEo1]2|c1k2m2m5c2m2]6Dk2<Lk2@<k282k2it1a3]4]^3{1]2]jE{1]2]sN_2a2", [])
+# Letters whose capital form has several characters.
+const __cp_long_upper = __Texts(
+    "|62p2p2g32yEk2d52g2iH]=3vLeH^H]13bMeH^Ht>2rf1og1le62e2nI12q2eH12t2gH12v2gH12^2{Es52bMpH23bMpH]H23bMpH^H23bMpH_Jg12eu7vL12fu7vL12gu7vL12hu7vL"
+    "12iu7vL12ju7vL12ku7vL12lu7vL12eu7vL12fu7vL12gu7vL12hu7vL12iu7vL12ju7vL12ku7vL12lu7vL12ev7vL12fv7vL12gv7vL12hv7vL12iv7vL12jv7vL12kv7vL12lv7vL"
+    "12ev7vL12fv7vL12gv7vL12hv7vL12iv7vL12jv7vL12kv7vL12lv7vL12ex7vL12fx7vL12gx7vL12hx7vL12ix7vL12jx7vL12kx7vL12lx7vL12ex7vL12fx7vL12gx7vL12hx7vL"
+    "12ix7vL12jx7vL12kx7vL12lx7vL32wz7vL12nLvL12cLvL22nL_J13nL_JvL52nLvL62g{7vL12tLvL12fLvL22tL_J13tL_JvL52tLvL63vLeH]H13vLeH^H32vL_J13vLeH_J;3bM"
+    "eH]H13bMeH^H12^MpH22bM_J13bMeH_J;2w|7vL12fMvL12lLvL22fM_J13fM_JvL52fMvLaus12c2c212c2f212c2i213c2c2f213c2c2i212p2q212p2q2=2ag1cg112ag1rf112ag"
+    "1xf112kg1cg112ag1zf1", {})
+# Letters that look different at the start of a word than in upper().
+const __cp_titles = __Texts(
+    "|62p2p3b71b>11b>11b>11e>11e>11e>11h>11h>11h>b11o?11o?11o?qL2rf1_i1fw21mc411nc411oc411pc411qc411rc411sc411tc411uc411vc411wc411xc411yc411zc411"
+    "{c411|c411]d411^d411_d411`d411ad411bd411cd411dd411ed411fd411gd411hd411id411jd411kd411ld411md411nd411od411pd411qd411rd411sd411td411ud411vd411"
+    "wd431zd411{d411|d4^q31ey711fy711gy711hy711iy711jy711ky711ly711ey711fy711gy711hy711iy711jy711ky711ly711uy711vy711wy711xy711yy711zy711{y711|y7"
+    "11uy711vy711wy711xy711yy711zy711{y711|y711ez711fz711gz711hz711iz711jz711kz711lz711ez711fz711gz711hz711iz711jz711kz711lz732wz7bJ11yz712cLbJ33"
+    "nL_JbJ51yz762g{7bJ11i{712fLbJ33tL_JbJ51i{7c12w|7bJ11y|712lLbJ33fM_JbJ51y|7aus12c2c312c2f312c2i313c2c3f313c2c3i312p2q312p2q3=2ag1sh112ag1bh11"
+    "2ag1hh112kg1sh112ag1jh1", {})
+# -------------------------------------------------------- end of the tables
 
 # --------------------------------------------------------------------- repr
 
@@ -1235,10 +2061,12 @@ def __needs_escape(c: int) -> bool:
     if c <= 0xA0 or c == 0xAD:
         return true
     if c < 0x2000:
-        return c == 0x61C or c == 0x1680 or c == 0x180E
+        return c >= 0x600 and c <= 0x605 or c in (0x61C, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x1680, 0x180E)
     if c <= 0x206F:
         return c <= 0x200F or c >= 0x2028 and c <= 0x202F or c >= 0x205F
-    return c == 0x3000 or c >= 0xD800 and c < 0xF900 or c == 0xFEFF or c >= 0xFFF0 and c <= 0xFFFB or c == 0xFFFE or c == 0xFFFF or c >= 0xE0000
+    if c < 0x10000:
+        return c == 0x3000 or c >= 0xD800 and c < 0xF900 or c == 0xFEFF or c >= 0xFFF0 and c <= 0xFFFB or c == 0xFFFE or c == 0xFFFF
+    return c == 0x110BD or c == 0x110CD or c >= 0x13430 and c <= 0x1343F or c >= 0x1BCA0 and c <= 0x1BCA3 or c >= 0x1D173 and c <= 0x1D17A or c >= 0xE0000
 
 def __repr_str(s: str) -> str:
     var plain = true
@@ -1370,6 +2198,14 @@ extend int:
             count += rest % 2
             rest = rest div 2
         return count
+    # How many bits the absolute value needs.
+    def bit_length(self) -> int:
+        var count = 0
+        var rest = self
+        while rest != 0:
+            count += 1
+            rest = rest + 1 >> 1 if rest < 0 else rest >> 1
+        return count
 
 extend i8:
     def abs(self) -> i8: return -self if self < 0 else self
@@ -1450,6 +2286,8 @@ extend u64:
 
 extend bool:
     def to_str(self) -> str: return __bool_to_str(self)
+    def abs(self) -> int: return 1 if self else 0
+    def round(self) -> int: return 1 if self else 0
     def __hash__(self) -> int: return __hash_int(self)
     def __format__(self, spec: str) -> str:
         s = __parse_spec(spec)
@@ -1867,6 +2705,8 @@ extend str:
     def __hash__(self) -> int: return __hash_str(self)
     def __str__(self) -> str: return self
     def __repr__(self) -> str: return __repr_str(self)
+    # Text that Python would give as bytes: the output of a program in `subprocess`.
+    def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return self
     def __mul__(self, n: int) -> str: return __str_repeat(self, n)
     def __rmul__(self, n: int) -> str: return __str_repeat(self, n)
     def __format__(self, spec: str) -> str: return __format_text(self, __parse_spec(spec))
@@ -1883,16 +2723,15 @@ extend str:
             return __str_upper(self)
         var out = ""
         for ch in self:
-            c = __str_ord(ch)
-            out += "SS" if c == 0xDF else __str_chr(__upper_cp(c))
+            out += __upper_text(__str_ord(ch))
         return out
 
     def lower(self) -> str:
         if __is_ascii(self):
             return __str_lower(self)
         var out = ""
-        for ch in self:
-            out += __str_chr(__lower_cp(__str_ord(ch)))
+        for i, ch in enumerate(self):
+            out += __lower_text(self, i, __str_ord(ch))
         return out
 
     # For comparing texts without regard to case: like lower(), but `ß` is `ss`.
@@ -1906,29 +2745,26 @@ extend str:
 
     def swapcase(self) -> str:
         var out = ""
-        for ch in self:
+        for i, ch in enumerate(self):
             c = __str_ord(ch)
-            u = __upper_cp(c)
-            out += "SS" if c == 0xDF else __str_chr(u if u != c else __lower_cp(c))
+            k = __case(c)
+            out += __upper_text(c) if k == -1 else (__lower_text(self, i, c) if k == 1 else ch)
         return out
 
     def capitalize(self) -> str:
-        if __str_len(self) == 0:
-            return ""
-        first = self[0].upper()
-        # `ß` becomes `Ss`.
-        return first[0] + first[1:].lower() + __str_slice(self, 1, __str_len(self)).lower()
+        var out = ""
+        for i, ch in enumerate(self):
+            c = __str_ord(ch)
+            out += __title_text(c) if i == 0 else __lower_text(self, i, c)
+        return out
 
     def title(self) -> str:
         var out = ""
         var inside = false
-        for ch in self:
+        for i, ch in enumerate(self):
             c = __str_ord(ch)
-            if c == 0xDF and not inside:
-                out += "Ss"
-            else:
-                out += __str_chr(__lower_cp(c) if inside else __upper_cp(c))
-            inside = __is_lower_cp(c) or __lower_cp(c) != c
+            out += __lower_text(self, i, c) if inside else __title_text(c)
+            inside = __case(c) != 0
         return out
 
     def strip(self) -> str: return __str_strip(self, __spaces, 3)
@@ -1960,6 +2796,11 @@ extend str:
             return words
         if sep == "":
             raise ValueError("empty separator")
+        # From the right a separator like "aa" is found at other places.
+        if __str_len(sep) > 1:
+            pieces = [w.reverse() for w in self.reverse().split(sep.reverse(), maxsplit)]
+            __list_reverse(pieces)
+            return pieces
         parts = __str_split(self, sep)
         cut = __list_len(parts) - maxsplit
         if maxsplit < 0 or cut <= 1:
@@ -2132,8 +2973,7 @@ extend str:
         return __str_len(self) > 0
     def isalpha(self) -> bool:
         for ch in self:
-            c = __str_ord(ch)
-            if not __is_letter(c) or c >= 0x900 and __is_decimal(c):
+            if not __is_letter(__str_ord(ch)):
                 return false
         return __str_len(self) > 0
     def isalnum(self) -> bool:
@@ -2146,7 +2986,7 @@ extend str:
     def isidentifier(self) -> bool:
         for i, ch in enumerate(self):
             c = __str_ord(ch)
-            if c != 95 and not (__is_letter(c) and (i > 0 or c < 0x900 or not __is_decimal(c))) and (i == 0 or not __is_decimal(c)):
+            if not __starts_name(c) and (i == 0 or not __inside(__cp_in_names, c)):
                 return false
         return __str_len(self) > 0
     # Nothing in it that repr() has to write as an escape.
@@ -2165,45 +3005,40 @@ extend str:
     def isupper(self) -> bool:
         var cased = false
         for ch in self:
-            c = __str_ord(ch)
-            if __is_lower_cp(c):
+            k = __case(__str_ord(ch))
+            if k == -1 or k == 2:
                 return false
-            if __lower_cp(c) != c:
-                cased = true
+            cased = cased or k == 1
         return cased
     def islower(self) -> bool:
         var cased = false
         for ch in self:
-            c = __str_ord(ch)
-            if __lower_cp(c) != c:
+            k = __case(__str_ord(ch))
+            if k > 0:
                 return false
-            if __is_lower_cp(c):
-                cased = true
+            cased = cased or k == -1
         return cased
     # Upper case after everything that is not a letter with a case, lower case after such letters.
     def istitle(self) -> bool:
         var cased = false
         var inside = false
         for ch in self:
-            c = __str_ord(ch)
-            big = __lower_cp(c) != c
-            if big and inside or not big and not inside and __is_lower_cp(c):
+            k = __case(__str_ord(ch))
+            if k > 0 and inside or k == -1 and not inside:
                 return false
-            inside = big or __is_lower_cp(c)
+            inside = k != 0
             cased = cased or inside
         return cased
 
     def ljust(self, width: int, fill: str = " ") -> str:
-        return self + __str_repeat(fill, width - __str_len(self))
+        return self + __str_repeat(__one_char(fill), width - __str_len(self))
     def rjust(self, width: int, fill: str = " ") -> str:
-        return __str_repeat(fill, width - __str_len(self)) + self
+        return __str_repeat(__one_char(fill), width - __str_len(self)) + self
     def center(self, width: int, fill: str = " ") -> str:
-        pad = width - __str_len(self)
-        if pad <= 0:
-            return self
+        pad = max(width - __str_len(self), 0)
         # Python puts the odd space on the left when the width is odd.
         left = pad div 2 + (pad & width & 1)
-        return __str_repeat(fill, left) + self + __str_repeat(fill, pad - left)
+        return __str_repeat(__one_char(fill), left) + self + __str_repeat(fill, pad - left)
     def zfill(self, width: int) -> str:
         pad = width - __str_len(self)
         if pad <= 0:
@@ -2298,31 +3133,30 @@ extend str:
     def format_map(self, values) -> str:
         out: list[str] = []
         var text = ""
-        n = __str_len(self)
         var i = 0
-        while i < n:
-            ch = self[i]
-            i += 1
-            if (ch == "{" or ch == "}") and i < n and self[i] == ch:
+        for k, ch in enumerate(self):
+            if k < i:
+                continue
+            i = k + 1
+            if (ch == "{" or ch == "}") and i < __str_len(self) and self[i] == ch:
                 i += 1
             elif ch == "}":
                 raise ValueError("Single '}' encountered in format string")
             elif ch == "{":
                 end = __field_end(self, i)
-                name, form = __field_parts(__str_slice(self, i, end))
+                name, how, spec = __field_parts(__str_slice(self, i, end))
                 __list_push(out, text)
                 text = ""
                 if name not in values:
                     raise KeyError(repr(name))
                 value = values[name]
-                if form.startswith("!r"):
-                    __list_push(out, format(repr(value), form[3:]))
-                elif form.startswith("!s"):
-                    __list_push(out, format(str(value), form[3:]))
-                elif form.startswith("!"):
-                    raise ValueError("unknown conversion specifier in the format: " + form)
-                else:
-                    __list_push(out, format(value, form[1:]))
+                form = spec.format_map(values) if "{" in spec else spec
+                match how:
+                    case "": __list_push(out, format(value, form))
+                    case "s": __list_push(out, format(str(value), form))
+                    case "r": __list_push(out, format(repr(value), form))
+                    case "a": __list_push(out, format(__only_ascii(repr(value)), form))
+                    case _: raise ValueError("Unknown conversion specifier " + how)
                 i = end + 1
                 continue
             text += ch
@@ -2342,24 +3176,27 @@ def __end_place(i: int?, n: int) -> int:
 
 # split() at white space, at most `limit` times.
 def __split_words(text: str, limit: int) -> list[str]:
-    out: list[str] = []
-    var rest = text.lstrip()
-    while rest != "":
-        if __list_len(out) == limit:
-            __list_push(out, rest)
-            break
-        word = __first_word(rest)
-        __list_push(out, word)
-        rest = __str_slice(rest, __str_len(word), __str_len(rest)).lstrip()
-    return out
-
-def __first_word(text: str) -> str:
-    var n = 0
-    for ch in text:
+    var words = 0
+    var inside = false
+    for i, ch in enumerate(text):
         if __is_space(__str_ord(ch)):
-            break
-        n += 1
-    return __str_slice(text, 0, n)
+            inside = false
+        elif not inside:
+            if words == limit:
+                out = __str_split_ws(__str_slice(text, 0, i))
+                __list_push(out, __str_slice(text, i, __str_len(text)))
+                return out
+            words += 1
+            inside = true
+    return __str_split_ws(text)
+
+def __one_char(fill: str) -> str:
+    if __str_len(fill) != 1:
+        raise TypeError("The fill character must be exactly one character long")
+    return fill
+
+def __only_ascii(text: str) -> str:
+    return __str_join("", [ch if __str_ord(ch) < 128 else __escaped(__str_ord(ch)) for ch in text])
 
 def __translated(x) -> str:
     if x is none:
@@ -2371,21 +3208,32 @@ def __translated(x) -> str:
     else:
         return __translated(x!)
 
-# The place of the `}` that closes a field of a format.
+# The place of the `}` that closes a field of a format; its format may contain fields too.
 def __field_end(text: str, start: int) -> int:
-    end = __str_find(text, "}", start)
-    if end < 0:
-        raise ValueError("expected '}' before end of string")
-    return end
+    if start == __str_len(text):
+        raise ValueError("Single '{' encountered in format string")
+    var depth = 1
+    for i in range(start, __str_len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise ValueError("expected '}' before end of string")
 
-# `name`, and the rest from the `:` or `!` on.
-def __field_parts(field: str) -> (str, str):
-    for i, ch in enumerate(field):
-        if ch == ":" or ch == "!":
-            return (__str_slice(field, 0, i), __str_slice(field, i, __str_len(field)))
+# name, conversion and format of `name!r:>5`
+def __field_parts(field: str) -> (str, str, str):
+    head, _, spec = field.partition(":")
+    name, mark, how = head.partition("!")
+    if name == "":
+        raise ValueError("Format string contains positional fields")
+    if mark != "" and __str_len(how) != 1:
+        raise ValueError("expected ':' after conversion specifier" if how != "" else "unmatched '{' in format spec")
+    for ch in name:
         if ch == "." or ch == "[" or ch == "{":
-            raise ValueError("a field of format_map() is only a name: " + field)
-    return (field, "")
+            raise ValueError("a field of format_map() is only a name: " + name)
+    return (name, how, spec)
 
 # ------------------------------------------------------------------- bytes
 
@@ -2447,8 +3295,8 @@ struct bytes:
     # `errors`: strict, ignore, replace or backslashreplace.
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return __decode(self.__data, encoding, errors)
 
-    # A separator stands after every `group` bytes, counted from the right; from the left if `group` is negative.
-    def hex(self, sep: str = "", group: int = 1) -> str: return __hex_data(self.__data, sep, group)
+    # A separator stands after every `bytes_per_sep` bytes, counted from the right; from the left if that is negative.
+    def hex(self, sep=none, bytes_per_sep: int = 1) -> str: return __hex_data(self.__data, __separator(sep), bytes_per_sep)
 
     def find(self, sub, start: int? = none, end: int? = none) -> int:
         n = len(self)
@@ -2633,12 +3481,12 @@ struct bytes:
             __list_push(out, x + 32 if inside and k > 0 else (x - 32 if not inside and k < 0 else x))
             inside = k != 0
         return bytes(__Octets(out))
-    def ljust(self, width: int, fill: bytes = b" ") -> bytes: return self + fill * (width - len(self))
-    def rjust(self, width: int, fill: bytes = b" ") -> bytes: return fill * (width - len(self)) + self
+    def ljust(self, width: int, fill: bytes = b" ") -> bytes: return self + __one_byte("ljust", fill) * (width - len(self))
+    def rjust(self, width: int, fill: bytes = b" ") -> bytes: return __one_byte("rjust", fill) * (width - len(self)) + self
     def center(self, width: int, fill: bytes = b" ") -> bytes:
         pad = max(width - len(self), 0)
         left = pad div 2 + (pad & width & 1)
-        return fill * left + self + fill * (pad - left)
+        return __one_byte("center", fill) * left + self + fill * (pad - left)
     def zfill(self, width: int) -> bytes:
         sign = 1 if self.startswith((b"-", b"+")) else 0
         return self[:sign] + b"0" * (width - len(self)) + self[sign:]
@@ -2673,7 +3521,7 @@ class bytearray:
     def __setitem__(self, i: int, x: int): self.__data[i] = __byte(x)
     def __delitem__(self, i: int): __list_remove_at(self.__data, i)
     def __slice__(self, lo: int?, hi: int?, step: int?) -> bytearray: return bytearray(__Octets(self.__data.__slice__(lo, hi, step)))
-    def __setslice__(self, lo: int?, hi: int?, step: int?, items: bytes): self.__data.__setslice__(lo, hi, step, items.__data)
+    def __setslice__(self, lo: int?, hi: int?, step: int?, items): self.__data.__setslice__(lo, hi, step, __more_data(items))
     def __delslice__(self, lo: int?, hi: int?, step: int?): self.__data.__delslice__(lo, hi, step)
     def __iter__(self) -> iter[int]:
         for x in self.__data:
@@ -2681,28 +3529,38 @@ class bytearray:
     def __contains__(self, x) -> bool: return x in self.__view()
     def __eq__(self, o) -> bool: return self.__data == __one_or_more(o)
     def __lt__(self, o) -> bool: return self.__data < __one_or_more(o)
-    def __repr__(self) -> str: return "bytearray(" + __repr_data(self.__data) + ")"
+    def __repr__(self) -> str:
+        text = __repr_data(self.__data)
+        # Unlike bytes, `'` has a backslash also between double quotes.
+        return "bytearray(" + (text.replace("'", "\\'") if text[1] == "\"" else text) + ")"
     def __add__(self, o: bytes) -> bytearray: return bytearray(__Octets(__list_concat(self.__data, o.__data)))
     def __iadd__(self, o: bytes) -> bytearray:
         __list_extend(self.__data, o.__data)
         return self
     def __mul__(self, n: int) -> bytearray: return bytearray(__Octets(__list_repeat(self.__data, n)))
     def __rmul__(self, n: int) -> bytearray: return self * n
+    def __imul__(self, n: int) -> bytearray:
+        once = __list_copy(self.__data)
+        __list_clear(self.__data)
+        __list_extend(self.__data, __list_repeat(once, n))
+        return self
 
     def append(self, x: int): __list_push(self.__data, __byte(x))
     # Bytes or any numbers from 0 to 255.
-    def extend(self, xs): __list_extend(self.__data, __new_data(xs, "", "strict"))
+    def extend(self, xs): __list_extend(self.__data, __more_data(xs))
     def insert(self, i: int, x: int): __list_insert(self.__data, i, __byte(x))
     def pop(self, i: int = -1) -> int: return int(__list_remove_at(self.__data, i))
     def remove(self, x: int):
-        i = self.__data.index(__byte(x))
+        i = __find_data(self.__data, [__byte(x)], 0, len(self))
+        if i < 0:
+            raise ValueError("value not found in bytearray")
         __list_remove_at(self.__data, i)
     def clear(self): __list_clear(self.__data)
     def reverse(self): __list_reverse(self.__data)
     def copy(self) -> bytearray: return bytearray(__Octets(__list_copy(self.__data)))
 
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return __decode(self.__data, encoding, errors)
-    def hex(self, sep: str = "", group: int = 1) -> str: return __hex_data(self.__data, sep, group)
+    def hex(self, sep=none, bytes_per_sep: int = 1) -> str: return __hex_data(self.__data, __separator(sep), bytes_per_sep)
     def find(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().find(sub, start, end)
     def rfind(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().rfind(sub, start, end)
     def index(self, sub, start: int? = none, end: int? = none) -> int: return self.__view().index(sub, start, end)
@@ -2781,10 +3639,32 @@ def __new_data(source, encoding: str, errors: str) -> list[u8]:
     else:
         out: list[u8] = []
         for x in source:
-            if int(x) < 0 or int(x) > 255:
+            n = __whole(x)
+            if n < 0 or n > 255:
                 raise ValueError("bytes must be in range(0, 256)")
-            __list_push(out, u8(x))
+            __list_push(out, u8(n))
         return out
+
+# A float is a mistake that the compiler reports, unlike with int().
+def __whole(x) -> int:
+    if x is bool:
+        return int(x)
+    else:
+        return x
+
+# What is put into a `bytearray` that exists already.
+def __more_data(source) -> list[u8]:
+    if source is str:
+        raise TypeError("expected iterable of integers; got: 'str'")
+    elif source is int:
+        raise TypeError("expected bytes or numbers in a list, not one number")
+    else:
+        return __new_data(source, "", "strict")
+
+def __one_byte(method: str, fill: bytes) -> bytes:
+    if len(fill) != 1:
+        raise TypeError(method + "() argument 2 must be a byte string of length 1, not bytes")
+    return fill
 
 # What find() and `in` look for: a number, or bytes.
 def __one_or_more(x) -> list[u8]:
@@ -2860,6 +3740,19 @@ def __hex_data(data: list[u8], sep: str, group: int) -> str:
         out += digits[int(x >> 4)]
         out += digits[int(x & 15)]
     return out
+
+def __separator(sep) -> str:
+    if sep is none:
+        return ""
+    elif sep is bytes:
+        return __separator(__latin1_text(sep.__data))
+    else:
+        text: str = sep
+        if __str_len(text) != 1:
+            raise ValueError("sep must be length 1.")
+        if not __is_ascii(text):
+            raise ValueError("sep must be ASCII.")
+        return text
 
 def __hex_digit(c: int) -> int:
     if c >= 48 and c <= 57:
@@ -3390,7 +4283,7 @@ extend list[T]:
     def min(self, key=none) -> T:
         n = __list_len(self)
         if n == 0:
-            raise ValueError("min() of an empty list")
+            raise ValueError("min() iterable argument is empty")
         var best = self[0]
         if key is none:
             for i in range(1, n):
@@ -3409,7 +4302,7 @@ extend list[T]:
     def max(self, key=none) -> T:
         n = __list_len(self)
         if n == 0:
-            raise ValueError("max() of an empty list")
+            raise ValueError("max() iterable argument is empty")
         var best = self[0]
         if key is none:
             for i in range(1, n):
@@ -3447,18 +4340,10 @@ extend list[int]:
         return total
 
 extend list[float]:
-    def sum(self) -> float:
-        var total = 0.0
-        for x in self:
-            total += x
-        return total
+    def sum(self) -> float: return __sum_floats(self, 0.0)
 
 extend list[f32]:
-    def sum(self) -> float:
-        var total = 0.0
-        for x in self:
-            total += float(x)
-        return total
+    def sum(self) -> float: return __sum_floats(self, 0.0)
 
 extend list[bool]:
     def sum(self) -> int:

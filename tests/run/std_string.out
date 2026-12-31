@@ -1,0 +1,20 @@
+abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ
+0123456789 0123456789abcdefABCDEF 01234567
+!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~
+' \t\n\r\x0b\x0c' '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c' 100
+Hello Big World | A-B-C
+a1b
+tim likes kung pao for $5
+tim likes ${what} for $5
+1 likes 2 for $5 $who likes ${what} for $$5
+['who', 'what'] true false
+Ab X A-b A$b
+Invalid placeholder in string: line 1, col 7
+cost: $5
+Invalid placeholder in string: line 2, col 4
+a
+bc $
+Invalid placeholder in string: line 1, col 7
+ok $ ${bad
+no 'name'
+$name

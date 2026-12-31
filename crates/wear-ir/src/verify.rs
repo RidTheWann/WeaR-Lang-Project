@@ -769,6 +769,7 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 ('n', Type::Int(_) | Type::Bool) | ('x', Type::Float(_)) => true,
                 ('L', Type::List(a)) | ('S', Type::Set(a)) => meet(&mut vars, 0, *a),
                 ('Z', Type::List(a)) => *a == TypeTable::STR,
+                ('B', Type::List(a)) => matches!(types.get(*a), Type::Int(IntKind::U8)),
                 ('D', Type::Dict(a, b)) => meet(&mut vars, 1, *a) && meet(&mut vars, 2, *b),
                 ('T', _) => meet(&mut vars, 0, t),
                 ('K', _) => meet(&mut vars, 1, t),

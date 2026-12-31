@@ -4,12 +4,12 @@
 'akhir'
 'hai\n' 'dünya\nakhir' '' ''
 ['hai\n', 'dünya\n', 'akhir!\n', 'x'] true
-cannot read file 'missing.txt'
-the file 'a.txt' is closed
-the file 'a.txt' is not open for writing
-ValueError cannot open a file with mode 'rb'; use 'r', 'w', 'a' or 'x'
-IOError the file 'a.txt' exists already
-ValueError cannot open a file with mode 'r+'; use 'r', 'w', 'a' or 'x'
+[Errno 2] No such file or directory: 'missing.txt'
+I/O operation on closed file.
+not writable
+ValueError the mode of a file of bytes must be written out in the call: open(path, "rb")
+FileExistsError [Errno 17] File exists: 'a.txt'
+opened
 5 b c
 stop before
 kept

@@ -1,0 +1,43 @@
+'a/b.txt' ('a', 'b.txt') ('a/b', '.txt') b.txt a a/b.txt false
+'/a' ('/', 'a') ('/a', '') a / /a true
+'/' ('/', '') ('/', '')  / / true
+'a/' ('a', '') ('a/', '')  a a false
+'' ('', '') ('', '')   . false
+'a//b' ('a', 'b') ('a//b', '') b a a/b false
+'//a/b' ('//a', 'b') ('//a/b', '') b //a //a/b true
+'///x' ('///', 'x') ('///x', '') x /// /x true
+'.bashrc' ('', '.bashrc') ('.bashrc', '') .bashrc  .bashrc false
+'a.tar.gz' ('', 'a.tar.gz') ('a.tar', '.gz') a.tar.gz  a.tar.gz false
+'..x' ('', '..x') ('..x', '') ..x  ..x false
+'a/.b.c' ('a', '.b.c') ('a/.b', '.c') .b.c a a/.b.c false
+'a.' ('', 'a.') ('a', '.') a.  a. false
+'/a/b/' ('/a/b', '') ('/a/b/', '')  /a/b /a/b true
+a/b a/b /b a/b/c/d/e a/ x
+../b/c/d /x
+/usr/l /usr a/b
+../../b/c b .
+wert wert d true none
+wert/werty/$WR_NO/$ a~ true
+false
+KeyError 'WR_X'
+/ '\n' posix . .. : /dev/null
+[Errno 17] File exists: 'osd/a/b'
+17 osd File exists
+['a', 'f.txt'] 5 true
+osd ['a'] ['f.txt']
+osd/a ['b'] ['g.txt']
+osd/a/b [] []
+osd/a/b 0 0
+osd/a 1 1
+osd 1 1
+5 true
+12345 false
+[Errno 2] No such file or directory: 'osd/none' -> 'osd/x'
+[Errno 39] Directory not empty: 'osd'
+[Errno 2] No such file or directory: 'osd/none'
+[Errno 2] No such file or directory: 'osd/none'
+[Errno 20] Not a directory: 'osd/a/g.txt'
+false
+true true true false
+abc No such file or directory true
+p.wr true false ./p.wr true

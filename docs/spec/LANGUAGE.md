@@ -17,9 +17,9 @@ This document is normative. When an implementation and this text disagree, one o
 * Identifiers: a letter (any script) or `_`, then letters, digits, `_`.
 * Numbers: `42`, `1_000_000`, `0xFF`, `0b1010`, `0o17`, `3.14`, `1e9`, `2.5e-3`, `.5`. `1.` is not a number.
 * Strings: `"..."`, `'...'`, `"""..."""`, `'''...'''`; prefixes `r` (raw) and `f` (interpolated), also `rf`/`fr`.
-  Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}` and backslash-newline (joins lines).
+  Escapes: `\n \t \r \0 \\ \" \' \a \b \f \v \xHH \uXXXX \UXXXXXXXX \u{H...}`, one to three octal digits (`\033`) and backslash-newline (joins lines).
   An unknown escape is an error. Adjacent literals are joined.
-* Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte.
+* Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte. Also a pattern: `case b"GET":`.
 * f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=<value>`, `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
 
@@ -331,7 +331,8 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   `Generator[T, None, None]` as other names of `iter[T]`. A bare `iter`, `Iterator` or `Generator` leaves the element to be
   inferred. A parameter `xs: Iterable[T]` takes everything that can be iterated, as if it had no type.
 * `iter(x)` makes an iterator over anything a `for` accepts. `next(it)` gives the next element, or raises `StopIteration` at the
-  end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error.
+  end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error,
+  but `next(filter(f, xs))`, also with `map`, `zip`, `enumerate` and `reversed`, works and goes only as far as needed.
 * `for` over an iterator goes on where it stands; a finished one gives nothing. `x in it` asks for elements until it finds `x`.
 * An error raised in the body reaches whoever asked for the element, and ends the generator.
 * A generator that is left half way frees its variables with its last reference. Its `finally` blocks and `with` files run
@@ -343,9 +344,7 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   `enumerate` and `zip` of a generator are generators; of other things they are lists.
 * A generator is compiled to a class whose fields are the variables that live across a `yield`. In a `for` that makes it itself
   it needs no memory allocation and costs about as much as the loop written by hand.
-* `itertools`: `count cycle repeat(x) chain islice takewhile dropwhile filterfalse compress accumulate pairwise groupby flatten` are
-  generators; `product permutations combinations combinations_with_replacement repeat(x, n)` give lists.
-  `groupby` yields `(key, [elements])`.
+* The functions of `itertools` (8.4) give generators, as in Python.
 
 `match`:
 
@@ -454,6 +453,9 @@ The names below need no import; importing them as in Python is fine.
   class that is no data class are no parameters of the constructor.
 * `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)`. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` does not exist.
 * `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered for the life of the program (`maxsize` is ignored). Parameters must be hashable; a method also remembers its object.
+* `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
+* `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it (`g = partial(f, 1)`) keeps their names and defaults; passed on as a value it
+  takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
 * `@contextmanager`: a function with one `yield` becomes something for `with`. The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
@@ -466,10 +468,13 @@ The names below need no import; importing them as in Python is fine.
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
   object, `raise` alone passes the caught error on. `raise A from b` is accepted; the cause is not kept.
-* `Exception` is another name of `Error`; `OSError` and `FileNotFoundError` are other names of `IOError`.
-* Built-in subclasses: `ValueError LookupError KeyError(LookupError) IndexError(LookupError) IOError PermissionError(IOError) TimeoutError(IOError) TypeError
+* `Exception` is another name of `Error`, `IOError` of `OSError`.
+* Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
-  NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `IOError`, and `next(it)` raises `StopIteration`.
+  NotImplementedError(RuntimeError) ParseError(ValueError)`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
+* The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
+  (0 and `""` when there are none; `errno` has the numbers of Linux everywhere, see the module `errno`). Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
+  PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * A wrong index, a missing key, an integer division by zero and a failed `assert` raise `IndexError`, `KeyError`, `ZeroDivisionError` and `AssertionError` in code that runs inside a `try`
   (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
@@ -486,6 +491,7 @@ The names below need no import; importing them as in Python is fine.
 * Top-level statements of a module run once, before the statements after the first import that reaches it. Cyclic imports are
   an error that shows the cycle. Names starting with `_` are not imported by `*`. `from __future__ import ...` does nothing.
 * `__name__` is `"__main__"` in the main file and the name of the module elsewhere: `if __name__ == "__main__": main()`.
+* `__doc__` is the text at the top of the file, or `none`.
 * `export def f(...)` (parameters must have types) makes a function visible to the host: an ES module export, a wasm export, or a C
   function with a generated header. A C function cannot have the name of a word of C or of a function of the C library, such as `log`.
 
@@ -510,16 +516,19 @@ implementation for is a compile error at the call.
 
 | module | contents |
 |---|---|
-| `math` `random` `statistics` | numbers: `sqrt gcd isqrt clamp lerp ...`; seeded generators, `shuffle sample gauss`; `mean median stdev` |
+| `math` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
 | `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...` |
 | `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
 | `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `contextlib` | `closing nullcontext`; `suppress` and `@contextmanager` are part of the language |
-| `collections` `heapq` `bisect` `itertools` `functools` | `Counter deque defaultdict OrderedDict PriorityQueue`, heaps on lists, sorted insertion, iteration helpers, `reduce` |
+| `collections` `heapq` `bisect` `itertools` `functools` | collections and iteration, see 8.10 |
 | `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter`), base64, hex, URL encoding, `sha256`, `crc32` |
-| `os` `os.path` `sys` `time` `datetime` | files and folders, `argv`, `exit`, clocks, dates |
-| `testing` `typing` | assertions and test suites; names that Python programs import, without effect |
+| `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
+| `sys` `platform` `errno` `subprocess` | the process, the system, other programs, see 8.5 |
+| `time` `datetime` `calendar` | clocks, dates, months as text, see 8.6 |
+| `argparse` `configparser` `logging` `pprint` | command lines, INI files, log messages, large values in lines |
+| `testing` `unittest` `typing` | assertions and test suites; names that Python programs import, without effect |
 | `http` | a small HTTP server (native, js) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
 | `web` | elements, events, timers, `fetch`, `localStorage` (js, web) |
@@ -530,7 +539,7 @@ Where these modules differ from Python:
 * `Template.substitute(name=value)` works like in Python although there is no `**kwargs`; the values, also those of a dict literal, may have several types. The
   same holds for the dict or the list of pairs of `urlencode`. A bool becomes `true`.
 * `parse_qs` and the functions that split URLs take text only. The results can be unpacked and indexed; `hostname`, `port`, `username`, `password` may be none.
-* `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows the names of HTML 4 and the common ones of HTML 5.
+* `UUID` has no `int` (it needs 128 bits), and there is no `uuid1`. `html.unescape` knows all names of HTML 5.
 * `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
@@ -551,26 +560,151 @@ person = {"name": "Budi", "age": 20, "tags": ["a", "b"]}     # dict[str, Json]
 print(json.dumps(person))
 ```
 
-In a module that imports `json` (or `Json` from it), the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
+In a module that imports `json` (or `Json` from it), `logging`, `pprint` or `unittest`, the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
 is an error.
+
+### 8.4 Files and folders
+
+These modules work on every target; on JavaScript and WebAssembly through Node. A browser has no files: there every function that needs them raises
+`OSError: [Errno 95] Not supported here, this needs a native program or Node`, while `exists`, `is_file` and the like say false. Everything that only works with the text of a path works
+in a browser too. Every function takes a `str` or a `Path`, results have `/` between the names, also on Windows, and `listdir`, `glob`, `iterdir` and `walk` give sorted names.
+
+* **`pathlib`**: `PurePath` and `Path` with `/`, `name stem suffix suffixes parent parents parts anchor`, `joinpath with_name with_stem with_suffix relative_to is_relative_to match full_match as_uri`;
+  `Path` also has `exists is_file is_dir is_symlink stat samefile absolute resolve expanduser cwd home`, `open read_text write_text read_bytes write_bytes`,
+  `touch mkdir rmdir unlink rename replace chmod symlink_to readlink`, `iterdir glob rglob walk`. `repr` says `PosixPath('a')`, as in Python.
+* **`os`**: `listdir scandir walk mkdir makedirs rmdir removedirs remove rename replace stat access chmod utime symlink readlink getcwd chdir`, `environ getenv putenv`, `system getpid cpu_count`.
+  WeaR's own `read write append args env` are there as well. The result of `stat` has the fields, without an index.
+* **`os.path`**: `join split splitext basename dirname normpath abspath realpath relpath commonprefix commonpath expanduser expandvars isabs`, `exists isfile isdir islink getsize getmtime samefile`,
+  and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`.
+* **`shutil`**: `copy copy2 copyfile copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
+* **`glob`** and **`fnmatch`**: `glob(pattern, root_dir, recursive, include_hidden)`, `iglob`, `escape`; `fnmatch fnmatchcase filter`. `fnmatch.translate` does not exist.
+* **`tempfile`**: `TemporaryDirectory` and `NamedTemporaryFile` for `with`, `mkdtemp gettempdir`. `NamedTemporaryFile()` is a file of text unless its mode has a `b`; Python's default is `"w+b"`.
+
+### 8.5 The process and other programs
+
+* **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read readline readlines`, `for line in sys.stdin`; `\r\n` is read as `\n`),
+  `stdout` and `stderr` (`write writelines flush`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `exit` ends the program at once: no `finally` block runs and
+  nothing can catch it. `raise SystemExit(status)` is an ordinary error, which `except Exception` catches too; when nobody catches it the program ends with that status.
+* **`platform`**: `system machine node release version python_version`. **`errno`**: the constants.
+* **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list of arguments goes to the program as it is; a line for the
+  shell needs `shell=True`. `run` takes `input capture_output check cwd env timeout stdin stdout stderr` with `PIPE`, `DEVNULL`, `STDOUT` or an open file.
+  Differences from Python: output is always text, `text=True` changes nothing and `.decode()` gives the text itself; `stdout` is `""`, not `None`, when it was not captured; there is no `Popen`. On Windows a program that is a
+  `.bat` file needs `shell=True`. In a browser `run` raises `OSError`.
+
+### 8.6 Dates and times
+
+`time` has Python's functions: `time time_ns perf_counter monotonic process_time sleep localtime gmtime mktime strftime strptime asctime ctime` and
+`struct_time`. On JavaScript `time_ns()` is too large for an `int`.
+
+`datetime` has `date time datetime timedelta timezone UTC` with all operators and format codes of Python. A time zone is a fixed offset
+(`timezone(timedelta(hours=7))`, `timezone.utc`); there is no `zoneinfo`, no class derived from `tzinfo`, and no `fold`. `time.replace(tzinfo=none)` keeps the zone.
+
+`calendar` has `isleap leapdays weekday monthrange monthcalendar timegm`, the names of days and months, `month prmonth calendar prcal` and the classes
+`Calendar` and `TextCalendar`. Days of the week are plain numbers; there is no `HTMLCalendar`.
+
+### 8.7 Command lines
+
+`argparse` works as in Python, with the same help, messages and exit status 2. The result has fields with fixed types:
+
+```
+import argparse
+parser = argparse.ArgumentParser(description="Copies a file.")
+parser.add_argument("source")                                      # str
+parser.add_argument("-n", "--times", type=int, default=1)          # int
+parser.add_argument("--out")                                       # str?: none if it is not given
+parser.add_argument("--tag", action="append")                      # list[str]?
+args = parser.parse_args()
+print(args.source.upper(), args.times + 1)
+```
+
+The compiler reads the calls of `add_argument` for this, so the names must be literals. Parsers may be stored in variables and fields and given to
+functions; those that can meet, also a parser and its subcommands, share one class for their results. A field that only some subcommands have is
+an error when it is read after another command, as in Python; `hasattr`, `getattr`, `vars` and `in` tell what is there. The type of the result is
+`argparse.Namespace` in annotations. Left out: classes derived from `Action`, `parse_args(namespace=...)`, `get_default`. The help uses `COLUMNS` or 80 columns.
+
+### 8.8 Settings, log messages, large values
+
+`configparser` has `ConfigParser` and `RawConfigParser` with `read read_string read_dict read_file sections options items get getint getfloat getboolean
+has_section has_option set add_section remove_section remove_option write`, `config["section"]["key"]`, `fallback=`, both interpolations and Python's errors.
+An option without a value reads as an empty text.
+
+`logging` has `basicConfig getLogger debug info warning error critical exception log disable`, `Logger Handler StreamHandler FileHandler NullHandler
+Formatter Filter LogRecord` and the levels; `getattr(logging, name)` takes only names of levels. Handlers, formatters and filters can be derived. The arguments of a message may have different types.
+`exception(...)` and `exc_info=true` belong inside `except`; the traceback names only the line that raised the error, and `%(funcName)s` is `?`.
+There is no `logging.config` or `logging.handlers`.
+
+`pprint` has `pprint pp pformat saferepr PrettyPrinter` with `width indent depth compact sort_dicts underscore_numbers`.
+
+### 8.9 `unittest`
+
+```
+import unittest
+
+class TestAccount(unittest.TestCase):
+    def setUp(self):
+        self.account = Account(10)
+
+    def test_withdraw(self):
+        self.assertEqual(self.account.withdraw(3), 7)
+        with self.assertRaises(ValueError) as cm:
+            self.account.withdraw(100)
+        self.assertIn("only 7", str(cm.exception))
+
+if __name__ == "__main__":
+    unittest.main()
+```
+
+Output, exit status and the options `-v -q -f -k` and names of tests are those of Python; a traceback has only the line of the test or of the `raise`.
+The compiler finds the test classes of the module that calls `unittest.main()`. Differences:
+
+* Each test has a new object, and `setUp` is its constructor: only there it gets fields, and as in `__init__` every field needs a value before
+  `self.method()` is called. What `setUpClass` stores in `cls` can be read by all tests.
+* `assertRaises` and `subTest` are used with `with` and the names of the errors, or as `assertRaises(ValueError, f, 1)`.
+* A comparison that can never be true, like `assertIsInstance("a", int)`, is a compile error, as elsewhere.
+* `assert` in the module raises `AssertionError`. Every other panic (an index out of range, `x!` of none) ends the whole run.
+* There are no `assertWarns`, `mock`, test discovery or async tests.
+
+### 8.10 Collections and iteration
+
+* `collections`: `Counter deque defaultdict OrderedDict ChainMap` with the methods and operators of Python, and `Heap`, `PriorityQueue`. Keyword arguments become entries:
+  `Counter(a=3)`, `OrderedDict(x=1, y=2)`, `c.update(a=1)`. `Counter.get(k)` gives none for a missing key, `c[k]` gives 0. The factory of a `defaultdict` is a type or a function.
+* `heapq`: `heappush heappop heapify heappushpop heapreplace merge nlargest nsmallest`, the last three with `key=`.
+* `bisect`: `bisect_left bisect_right insort_left insort_right` with `lo`, `hi` and `key=`.
+* `itertools`: all functions of Python. They give generators, so write `list(...)` to print or keep the result. The type of a tuple contains its size: `combinations permutations combinations_with_replacement`
+  and `product(xs, repeat=n)` give pairs or triples when the size is the literal 2 or 3, otherwise, like `batched`, `tuple[T, ...]`. `product` takes up to 4 different lists, `zip_longest` up to 3; without `fillvalue` its
+  elements are optional. `groupby` yields `(key, [elements])`; `repeat(x, n)` is a list. `flatten(lists)` is `chain.from_iterable(lists)`.
+* `functools`: `reduce cmp_to_key partial cache lru_cache cached_property total_ordering wraps` (the last ones: 6.1).
+
+### 8.11 Numbers
+
+* `math`: all functions of Python, and `clamp lerp is_prime ...`. Outside the domain of a function the result is nan or an infinity, as for `/` on floats: `math.sqrt(-1.0)` is nan, `math.log(0.0)` is
+  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError`. The last digit of `erf`, `gamma` and the hyperbolic functions may differ from Python's.
+* `random`: all functions of Python except `randbytes`. A seed gives the same numbers on every target, but not those of CPython. `Random(seed)` is a generator of its own.
+* `statistics`: all functions of Python. Averages, medians and variances of ints are always floats (`mean([1, 3])` is 2.0), because a function has one result type.
+* `fractions`: `Fraction(3, 4)`, `Fraction("0.75")`, `Fraction(0.75)`. Numerator and denominator are ints of 64 bits (on JavaScript up to 2**53 - 1): a result that does not fit raises `OverflowError`. That
+  happens soon with floats: `Fraction(0.0001)` is the exact value of the float, which needs 66 bits; `Fraction("0.0001")` is 1/10000. A whole exponent gives a fraction, `f ** 0.5` and `f ** other` a float.
+* `decimal`: `Decimal("1.10")` with exact decimal digits, `getcontext().prec`, `localcontext(prec=50)`, `quantize`, all rounding modes, `sqrt exp ln log10`. Results are those of CPython, digit for digit.
+  Ints mix with Decimals, floats only in comparisons. There are no `flags` and `traps`: invalid operations, division by zero and overflow always raise, and rounding never does. `DivisionByZero` is a
+  `ZeroDivisionError`, not a `DecimalException`. `int(d)` raises `OverflowError` beyond 64 bits. `as_tuple().exponent` of NaN and Infinity is 0.
 
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input),
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
-(2+ arguments or an iterable; `key=`), `sum`, `round(x) -> int` (ties to even), `round(x, n) -> float`, `floor`/`ceil -> int`, `pow`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
-`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `range`, `enumerate`, `zip`, `map(f, xs)`, `filter(f, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
+(2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
+`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`,
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
 **str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex
 count startswith endswith removeprefix removesuffix center ljust rjust zfill expandtabs translate encode format format_map isdigit isdecimal isnumeric isalpha isalnum isspace isupper islower
 istitle isascii isidentifier isprintable`, `str.maketrans`. Only here: `repeat reverse chars bytes contains is_empty to_int -> int? to_float -> float?`. `find`, `index`, `count`,
-`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from characters or code points to texts, code points or
-none. Case and character classes know the letters below U+3000; `title`, `upper` ... change one character into one (`"ß".upper()` is `"SS"`).
+`startswith` ... take `start` and `end`; `startswith`, `endswith` a tuple of texts too. The table of `translate` is a dict from code points to texts, code points or none, as
+`str.maketrans` makes it; its values have one type. Case and character classes follow Unicode 15.1 (`"ß".upper()` is `"SS"`); only `isprintable` and `repr` take code points without a character for printable.
+The fields of `format_map` are names, without `.attribute` and `[index]`. `int("٣")` is a ParseError: numbers in text have ASCII digits.
 
 **bytes**: `b"..."`, `bytes(n)`, `bytes([1, 2])`, `bytes(text, "utf-8")`, `text.encode(encoding="utf-8", errors="strict")`, `data.decode(encoding, errors)`, `str(data, encoding)`,
-`bytes.fromhex(text)`, `data.hex(sep, group)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that
-make sense for bytes. `bytearray` has the same and `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
+`bytes.fromhex(text)`, `data.hex(sep, bytes_per_sep)`, `int.from_bytes(data, "big")`, `n.to_bytes(length, "big")`; `+ * in == <`, indexing (an int), slicing (bytes), and the methods of `str` that
+make sense for bytes. `bytearray` has the same and `append extend insert pop remove clear reverse`, `ba[i] = x`, `ba[a:b] = data`, `del`; `*=` and `+=` change it in place. Encodings: `utf-8 utf-8-sig utf-16 utf-16-le utf-16-be
 latin-1 ascii`; `errors`: `strict ignore replace backslashreplace xmlcharrefreplace`; errors are `UnicodeEncodeError` and `UnicodeDecodeError`, both `ValueError`. A `bytearray` is copied
 where `bytes` are expected; text is not converted. There is no `%` for bytes and no `memoryview`.
 
@@ -580,7 +714,7 @@ first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `
 **dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V?` `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
 **set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
 symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
-**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`.
+**numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`.
 
 Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python prints them (`1.0`, `0.1`, `1e+16`), `none`, containers as in Python with strings quoted by
 `repr` (`[1, 'a']`, `{'a': 1}`, `{1, 2}`, `(1, 2)`, empty set `set()`), structs `Vec2(x=1.0, y=2.0)`, enums `Circle(r=1.0)` / `Empty` (unnamed payloads without `name=`), classes `<Dog>` unless they define
@@ -588,8 +722,13 @@ Text form (`str(x)`, `print`): ints and bools plainly (`true`), floats as Python
 
 Format specs: `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^ =`, types `d x X b o c f e g % s`, as in Python.
 
-**Files**: `open(path, mode="r")` with mode `r`, `w`, `a` or `x` gives a `File`: `read() readline() readlines() write(text) writelines(lines) flush() close()`, `for line in f`.
-Files are UTF-8 text. A file that is never closed is closed with its last reference, and by `exit`.
+**Files**: `open(path, mode="r", encoding="utf-8", errors="strict", newline=None)` with mode `r`, `w`, `a` or `x`, each also with `+`, gives a `File`: `read(size) readline() readlines()
+write(text) writelines(lines) seek(pos) tell() truncate() flush() close()`, `for line in f`, and the fields `name mode closed encoding`. Encodings are `utf-8`, `utf-8-sig`, `ascii` and `latin-1`, `errors` is
+`strict`, `ignore` or `replace`. Text that cannot be decoded raises `UnicodeDecodeError`. `\r\n` is read as `\n`; `\n` is written as it is, also on Windows, unless `newline="\r\n"`.
+With a `b` in the mode (`"rb"`, `"wb"`, ...) the result is a `BinaryFile`, which reads and writes `bytes`. The type of the file depends on the `b`, so the mode must then be written out in the call.
+Reading loads the whole file when it is opened. A file that is never closed is closed with its last reference, and by `exit`; on JavaScript `write` goes to the disk at once.
+
+`print(..., sep=" ", end="\n", file=f, flush=False)`: `file` is `sys.stderr`, an open file or anything with a method `write(text)`.
 
 v1 names: `cetak panjang sama char_at baca_file tulis_file is_quote is_newline quote_char newline_char`.
 Indonesian aliases: `masukan`=`input`, `teks`=`str`, `bulat`=`int`, `desimal`=`float`, `rentang`=`range`, `mutlak`=`abs`, `jumlah`=`sum`, `terkecil`=`min`, `terbesar`=`max`, `urutkan`=`sorted`, `bulatkan`=`round`, `keluar`=`exit`.
