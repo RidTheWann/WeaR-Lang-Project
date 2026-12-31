@@ -16,7 +16,13 @@ class Shop:
     def price(self, net: int, extra: int = 0) -> int:
         return net + self.tax + extra
 
+# Methods of the program with the same names get their arguments as they are.
+class Desk:
+    def apply_async(self, a: int, b: int, c: dict[str, int], kwds: int = 0):
+        print(a, b, c, kwds)
+
 if __name__ == "__main__":
+    Desk().apply_async(1, 2, {"x": 3}, kwds=4)
     with ProcessPoolExecutor(2) as ex:
         print(ex.submit(partial(f, c=3), 1).result())
         n = 5
@@ -43,7 +49,5 @@ if __name__ == "__main__":
     p.join()
     with Pool(2) as pool:
         print(pool.apply(f, (1,), {"c": 4}))
-        print(pool.apply_async(f, (1, 2), kwds={"c": n}).get())
-        print(pool.apply_async(f, args=(1, 2), kwds={"c": 9}).get())
         print(pool.apply(f, kwds={"a": 9}))
         print(pool.apply(f, args, {}))

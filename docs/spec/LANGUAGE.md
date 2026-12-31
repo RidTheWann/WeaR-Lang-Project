@@ -792,7 +792,7 @@ Only results come back, as bytes.
 * **`concurrent.futures`**: `ProcessPoolExecutor(n)` with `submit map shutdown`, `Future`, `as_completed`, `wait`.
 * **What can travel**: numbers, texts, bytes, lists, dicts, sets, tuples, optionals, structs, enums, and objects with their class and fields. An object that is met twice arrives as one object, and a weak reference finds its
   object if that arrives too. A function can travel if it uses no variables of another function; for other closures the task raises `TypeError`. Files, generators, locks and pools cannot travel: with these types the program does not compile.
-* **Errors** of a task arrive with their class, their fields and the place where they were raised; one that cannot travel becomes a `RuntimeError` with the same text. When a worker dies in the middle of a task, `ProcessPoolExecutor` raises
+* **Errors** of a task arrive with their class, their fields and the place where they were raised; one that cannot travel becomes a `RuntimeError` whose text names the class. When a worker dies in the middle of a task, `ProcessPoolExecutor` raises
   `BrokenProcessPool` as in Python; a `Pool` raises `ProcessError` for the tasks of this worker, where Python waits for ever.
 * **The end of the program** waits for the tasks of an executor and for processes that are not `daemon`; a `Pool` that is still open is stopped. `os._exit` waits for nothing.
 * The names of the arguments in `kwargs` have to be written in the call. There are no `Value`, `Array`, `Manager`, `Event` and `Semaphore`: processes share nothing.

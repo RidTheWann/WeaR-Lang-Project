@@ -10,4 +10,4 @@ if __name__ == "__main__":
     p.start()
     p.join()
     with Pool(2) as pool:
-        pool.apply(greet, ("Budi",), names)  # error: the names of the arguments must be known here
+        pool.apply(greet, ("Budi",), kwds=names)  # error: the names of the arguments must be known here

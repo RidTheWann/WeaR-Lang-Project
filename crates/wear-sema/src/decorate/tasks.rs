@@ -20,13 +20,13 @@ impl Pass<'_> {
             },
             _ => return,
         };
+        // A method of the program with this name.
+        if !of_module && self.is_own_method(&called) {
+            return;
+        }
         let by_name = |args: &[Arg], n: &str| args.iter().position(|a| a.name.as_ref().is_some_and(|m| &*m.name == n));
         match (&*called, of_module) {
             ("submit", false) if args.iter().any(|a| a.name.is_some()) && args[0].name.is_none() && !is_star(&args[0].value) => {
-                // A method of the program with this name.
-                if self.classes.values().flat_map(|c| &c.methods).any(|m| m.name.name == called) {
-                    return;
-                }
                 let (named, places): (Vec<Arg>, Vec<Arg>) = std::mem::take(args).into_iter().partition(|a| a.name.is_some());
                 let mut places = places.into_iter().map(|a| a.value);
                 let Some(f) = places.next() else { return };
@@ -39,11 +39,18 @@ impl Pass<'_> {
             }
             ("apply" | "apply_async", false) if args.first().is_some_and(|a| a.name.is_none()) => {
                 let place = |i: usize| (args.len() > i && args[..=i].iter().all(|a| a.name.is_none())).then_some(i);
-                let Some(names) = by_name(args, "kwds").or_else(|| place(2)) else { return };
+                let dict = place(2).filter(|i| matches!(args[*i].value.kind, ExprKind::Dict(_)));
+                let Some(names) = by_name(args, "kwds").or(dict) else { return };
                 self.names_in_dict(args, 0, by_name(args, "args").or_else(|| place(1)), names);
             }
             _ => {}
         }
+    }
+
+    fn is_own_method(&self, name: &Name) -> bool {
+        let has = |c: &ClassDef| c.methods.iter().any(|m| m.name.name == *name);
+        let mut others = self.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body);
+        self.classes.values().any(|c| has(c)) || others.any(|s| matches!(&s.kind, StmtKind::Class(c) if has(c)))
     }
 
     /// `f`, the tuple of its arguments and the dict of the named ones are arguments of the same call.
