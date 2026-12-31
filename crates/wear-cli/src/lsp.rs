@@ -2,8 +2,11 @@
 
 use crate::args::Opts;
 use crate::builtins::{self, Doc};
+use crate::doc;
 use crate::front::{self, DiskLoader};
 use crate::json::Json;
+use crate::members::{self, Files, Found, Library, Ty, World, MAIN};
+use crate::names::{Use, What};
 use crate::symbols::{self, Symbol};
 use crate::ui::{self, tr};
 use std::collections::{BTreeSet, HashMap};
@@ -14,11 +17,16 @@ use std::time::Duration;
 use wear_sema::Target;
 use wear_syntax::diag::{Diag, Lang, Severity};
 use wear_syntax::dialect;
+use wear_syntax::lexer;
 use wear_syntax::source::{SourceMap, Span};
+use wear_syntax::token::{FTok, Op, Tok, Token};
 
 /// Pause in typing after which the file is checked again.
 const QUIET: Duration = Duration::from_millis(120);
 const MAX_MESSAGE: usize = 64 << 20;
+
+/// Stands where the cursor is while completions are looked up: `math.` alone is not an expression.
+const PLACEHOLDER: &str = "wr__";
 
 const INVALID_PARAMS: i32 = -32602;
 const METHOD_NOT_FOUND: i32 = -32601;
@@ -34,6 +42,7 @@ struct Server {
     docs: HashMap<String, Document>,
     dialect: Option<String>,
     target: Option<Target>,
+    library: Library,
     shutdown: bool,
 }
 
@@ -47,7 +56,13 @@ pub fn lsp(opts: &Opts) -> Result<i32, i32> {
             }
         }
     });
-    let mut server = Server { docs: HashMap::new(), dialect: opts.dialect.clone(), target: None, shutdown: false };
+    let mut server = Server {
+        docs: HashMap::new(),
+        dialect: opts.dialect.clone(),
+        target: None,
+        library: Library::default(),
+        shutdown: false,
+    };
     loop {
         let dirty = server.docs.values().any(|d| d.dirty);
         let next = if dirty {
@@ -196,24 +211,38 @@ impl Server {
         }
         let uri = params.at(&["textDocument", "uri"]).and_then(Json::as_str).unwrap_or("");
         let doc = self.docs.get(uri).ok_or((INVALID_PARAMS, format!("{uri} is not open")))?;
-        let offset = params.get("position").map_or(0, |p| offset_at(&doc.text, p));
+        let (text, path) = (doc.text.clone(), doc.path.clone());
+        let offset = params.get("position").map_or(0, |p| offset_at(&text, p));
         Ok(match method {
-            "textDocument/formatting" => format_document(&doc.text, self.dialect.as_deref()),
+            "textDocument/formatting" => format_document(&text, self.dialect.as_deref()),
             "textDocument/documentSymbol" => {
-                let symbols = self.symbols(&doc.text);
-                Json::Arr(symbols.iter().map(|s| symbol_to_json(&doc.text, s)).collect())
+                let mut map = SourceMap::new();
+                let file = map.add("", text.as_str());
+                let symbols = symbols::of_module(&front::parse(&map, file, self.dialect.as_deref()).0);
+                Json::Arr(symbols.iter().map(|s| symbol_to_json(&text, s)).collect())
             }
-            "textDocument/hover" => self.hover(&doc.text, offset),
+            "textDocument/hover" => self.hover(&path, &text, offset),
             "textDocument/definition" => {
-                let word = word_at(&doc.text, offset).map_or("", |(lo, hi)| &doc.text[lo..hi]);
-                let symbols = self.symbols(&doc.text);
-                match find_symbol(&symbols, word) {
-                    Some(s) => Json::obj([("uri", Json::str(uri)), ("range", range_of(&doc.text, s.name_span))]),
-                    None => Json::Null,
-                }
+                let files = self.files(&path, &text);
+                definition(&World::new(&files), offset).map_or(Json::Null, |(file, span)| {
+                    let to = &files.list[file];
+                    let uri = if file == MAIN { uri.to_string() } else { path_to_uri(&to.path.to_string_lossy()) };
+                    Json::obj([("uri", Json::Str(uri)), ("range", range_of(&to.text, span))])
+                })
             }
-            _ => self.completion(&doc.text, offset),
+            _ => self.completion(&path, &text, offset),
         })
+    }
+
+    /// The file with everything it imports, unsaved changes included.
+    fn files(&mut self, path: &Path, text: &str) -> Files {
+        let loader = DiskLoader { overlay: self.overlay(), ..Default::default() };
+        Files::load(path, text, self.dialect.as_deref(), &loader, &mut self.library)
+    }
+
+    /// Texts of the open files, which may not be saved yet.
+    fn overlay(&self) -> HashMap<PathBuf, String> {
+        self.docs.values().filter_map(|d| Some((d.path.canonicalize().ok()?, d.text.clone()))).collect()
     }
 
     fn initialize(&mut self, params: &Json) -> Json {
@@ -257,11 +286,7 @@ impl Server {
     }
 
     fn check_dirty(&mut self) {
-        let overlay: HashMap<PathBuf, String> = self
-            .docs
-            .values()
-            .filter_map(|d| Some((d.path.canonicalize().ok()?, d.text.clone())))
-            .collect();
+        let overlay = self.overlay();
         for (uri, doc) in self.docs.iter_mut().filter(|(_, d)| d.dirty) {
             doc.dirty = false;
             front::note_language(&doc.text);
@@ -288,54 +313,68 @@ impl Server {
         }
     }
 
-    fn symbols(&self, text: &str) -> Vec<Symbol> {
-        let mut map = SourceMap::new();
-        let file = map.add("", text);
-        symbols::of_module(&front::parse(&map, file, self.dialect.as_deref()).0)
-    }
-
-    fn hover(&self, text: &str, offset: usize) -> Json {
+    fn hover(&mut self, path: &Path, text: &str, offset: usize) -> Json {
         let Some((lo, hi)) = word_at(text, offset) else { return Json::Null };
         let word = &text[lo..hi];
-        let after_dot = text[..lo].ends_with('.');
-        let symbols = self.symbols(text);
-        let describe = |doc: &Doc| {
-            let what = if ui::lang() == Lang::Id { doc.id } else { doc.en };
-            format!("```wear\n{}\n```\n{what}", doc.signature)
-        };
-        let markdown = if let Some(symbol) = find_symbol(&symbols, word) {
-            let doc = symbol.doc.as_deref().unwrap_or("");
-            format!("```wear\n{}\n```\n{doc}", header(text, symbol))
-        } else if after_dot {
-            match builtins::METHODS.iter().find(|m| m.name == word) {
-                Some(doc) => describe(doc),
-                None => return Json::Null,
+        let files = self.files(path, text);
+        let world = World::new(&files);
+        let at = world.at(offset);
+        let markdown = match &at {
+            Some((Use::Import(path, i), _)) => world.module(&path[..=*i]).map(|m| about_module(&world, m)),
+            Some((_, found)) if !found.is_empty() => match found[0].decl.what {
+                What::Module { path, shown } => match world.module(&path[..shown]) {
+                    Some(m) => Some(about_module(&world, m)),
+                    None => Some(format!("```wear\nimport {}\n```", crate::names::dotted(path))),
+                },
+                _ => Some(describe(&world, found)),
+            },
+            // The type of the object is not known.
+            Some((Use::Member(..), _)) if world.owner_at(offset).is_none() => match world.only_member(word) {
+                Some(f) => Some(describe(&world, &[f])),
+                None => builtins::METHODS.iter().find(|m| m.name == word).map(explain),
+            },
+            Some((Use::Name(name), _)) => builtins::lookup(name).map(explain),
+            Some(_) => None,
+            // Nothing in comments and strings.
+            None => {
+                let words = self.words();
+                word_token(text, offset, &words).and_then(|_| words.keyword(word)).and_then(|(kw, _)| builtins::keyword(kw.canonical())).map(explain)
             }
-        } else if let Some(doc) = builtins::lookup(word) {
-            describe(doc)
-        } else {
-            let extra = self.dialect.as_deref().and_then(dialect::find);
-            let words = dialect::Words::new(extra);
-            match words.keyword(word).and_then(|(kw, _)| builtins::keyword(kw.canonical())) {
-                Some(doc) => describe(doc),
-                None => return Json::Null,
-            }
         };
-        let contents = Json::obj([("kind", Json::str("markdown")), ("value", Json::Str(markdown))]);
+        let Some(markdown) = markdown else { return Json::Null };
+        let contents = Json::obj([("kind", Json::str("markdown")), ("value", Json::str(markdown.trim_end()))]);
         Json::obj([("contents", contents), ("range", range_of(text, Span::new(Default::default(), lo, hi)))])
     }
 
-    fn completion(&self, text: &str, offset: usize) -> Json {
+    fn completion(&mut self, path: &Path, text: &str, offset: usize) -> Json {
         const METHOD: usize = 2;
         const FUNCTION: usize = 3;
         const VARIABLE: usize = 6;
+        const MODULE: usize = 9;
         const KEYWORD: usize = 14;
         const TYPE: usize = 25;
         let start = text[..offset].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(offset, |(i, _)| i);
+        let mut filled = format!("{}{PLACEHOLDER}{}", &text[..offset], &text[offset..]);
+        let mut offset = offset;
+        let words = self.words();
+        let after_dot = text[..start].ends_with('.');
+        // Nothing in comments, strings and numbers such as `1.5`.
+        let token = word_token(&filled, offset, &words);
+        let wanted = token.as_ref().is_some_and(|(tokens, i)| !(after_dot && *i >= 2 && matches!(tokens[i - 2].kind, Tok::Int(_))));
+        if !wanted {
+            return completions(vec![]);
+        }
+        let mut files = self.files(path, &filled);
+        if let (Some((tokens, i)), true) = (token, after_dot && World::new(&files).at(offset).is_none()) {
+            // The statement around it is broken, by an open bracket for example: look at `a.b(c).` alone.
+            (filled, offset) = alone(&filled, &tokens, i);
+            files = self.files(path, &filled);
+        }
+        let world = World::new(&files);
         let mut items: Vec<Json> = vec![];
         let mut seen = BTreeSet::new();
         let mut add = |name: &str, kind: usize, detail: &str| {
-            if seen.insert(name.to_string()) {
+            if !name.contains(PLACEHOLDER) && seen.insert(name.to_string()) {
                 let mut item = vec![("label".to_string(), Json::str(name)), ("kind".to_string(), Json::num(kind))];
                 if !detail.is_empty() {
                     item.push(("detail".into(), Json::str(detail)));
@@ -343,19 +382,27 @@ impl Server {
                 items.push(Json::Obj(item));
             }
         };
-        let symbols = self.symbols(text);
-        if text[..start].ends_with('.') {
-            for symbol in &symbols {
-                for child in &symbol.children {
-                    add(&child.name, child.kind.completion(), &header(text, child));
-                }
+        if let Some((Use::Import(path, i), _)) = world.at(offset) {
+            let before = crate::names::dotted(&path[..i]);
+            for name in members::importable(&files.list[MAIN].path) {
+                let rest = if i == 0 { Some(name.as_str()) } else { name.strip_prefix(&before).and_then(|n| n.strip_prefix('.')) };
+                rest.into_iter().for_each(|n| add(n.split('.').next().unwrap_or(n), MODULE, ""));
+            }
+        } else if let Some(ty) = world.owner_at(offset) {
+            for f in world.members(&ty).iter().filter(|f| offered(&world, Some(&ty), f)) {
+                add(world.written(f), kind_of(f), &declaration(&world, f));
+            }
+        } else if after_dot {
+            // The type of the object is not known: everything that it could be.
+            for f in world.class_members().iter().filter(|f| offered(&world, None, f)) {
+                add(world.written(f), kind_of(f), &declaration(&world, f));
             }
             for doc in builtins::METHODS {
                 add(doc.name, METHOD, doc.signature);
             }
         } else {
-            for symbol in &symbols {
-                add(&symbol.name, symbol.kind.completion(), &header(text, symbol));
+            for f in world.visible(offset) {
+                add(world.written(&f), kind_of(&f), &declaration(&world, &f));
             }
             for doc in builtins::FUNCTIONS {
                 add(doc.name, FUNCTION, doc.signature);
@@ -366,22 +413,217 @@ impl Server {
             for name in builtins::TYPES {
                 add(name, TYPE, "");
             }
-            let extra = self.dialect.as_deref().and_then(dialect::find);
-            let mut keywords: Vec<&str> = dialect::Words::new(extra).iter().map(|(w, _)| w).collect();
+            let mut keywords: Vec<&str> = words.iter().map(|(w, _)| w).collect();
             keywords.sort_unstable();
             for word in keywords.into_iter().filter(|w| w.starts_with(|c: char| c.is_alphabetic())) {
                 add(word, KEYWORD, "");
             }
-            // Local names, parameters and everything else that is written in the file.
-            let current = &text[start..offset];
-            for word in text.split(|c| !is_word(c)) {
+            // Mistakes elsewhere can hide declarations: then every word of the file is offered.
+            let words = if files.list[MAIN].broken { filled.as_str() } else { "" };
+            for word in words.split(|c| !is_word(c)) {
                 let is_name = word.chars().next().is_some_and(|c| !c.is_ascii_digit());
-                if is_name && word != current && word.len() > 1 {
+                if is_name && word.len() > 1 {
                     add(word, VARIABLE, "");
                 }
             }
         }
-        Json::obj([("isIncomplete", Json::Bool(false)), ("items", Json::Arr(items))])
+        completions(items)
+    }
+
+    fn words(&self) -> dialect::Words {
+        dialect::Words::new(self.dialect.as_deref().and_then(dialect::find))
+    }
+}
+
+fn completions(items: Vec<Json>) -> Json {
+    Json::obj([("isIncomplete", Json::Bool(false)), ("items", Json::Arr(items))])
+}
+
+/// The word at `offset` as the compiler sees it, with the tokens around it. None inside comments and strings.
+fn word_token(text: &str, offset: usize, words: &dialect::Words) -> Option<(Vec<Token>, usize)> {
+    fn find(tokens: Vec<Token>, offset: usize) -> Option<(Vec<Token>, usize)> {
+        let i = tokens.iter().position(|t| t.lo as usize <= offset && offset <= t.hi as usize && matches!(t.kind, Tok::Word { .. } | Tok::FStr(_)))?;
+        let Tok::FStr(parts) = &tokens[i].kind else { return Some((tokens, i)) };
+        parts.iter().find_map(|p| if let FTok::Expr { tokens, .. } = p { find(tokens.clone(), offset) } else { None })
+    }
+    find(lexer::lex(text, Default::default(), words).tokens, offset)
+}
+
+/// The text with nothing but the chain `a.b(c).name` in its line; `tokens[i]` is `name`. Also the new place of it.
+fn alone(text: &str, tokens: &[Token], i: usize) -> (String, usize) {
+    let mut first = i;
+    while first > 0 {
+        let before = &tokens[first - 1];
+        if before.op().is_some_and(Op::is_closer) {
+            let mut depth = 0;
+            while first > 0 {
+                first -= 1;
+                let op = tokens[first].op();
+                depth += op.is_some_and(Op::is_closer) as i32 - op.is_some_and(Op::is_opener) as i32;
+                if depth == 0 {
+                    break;
+                }
+            }
+            // `(a + b).name`, `[1, 2].name`
+            if first == 0 || !(tokens[first - 1].name().is_some() || tokens[first - 1].op().is_some_and(Op::is_closer)) {
+                break;
+            }
+        } else if before.is(Op::Dot) || before.is(Op::Question) {
+            first -= 1;
+        } else if tokens[first].is(Op::Dot) || tokens[first].is(Op::Question) || tokens[first].op().is_some_and(Op::is_opener) {
+            first -= 1;
+            // The start of the chain, unless a dot comes before the word.
+            if first == 0 || !tokens[first - 1].is(Op::Dot) {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    let (lo, at, hi) = (tokens[first].lo as usize, tokens[i].lo as usize, tokens[i].hi as usize);
+    let line = text[..lo].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[hi..].find('\n').map_or(text.len(), |n| hi + n);
+    let indent = text[line..].len() - text[line..].trim_start().len();
+    let start = format!("{}{}", &text[..line + indent], &text[lo..at]);
+    (format!("{start}{}{}", &text[at..hi], &text[end..]), start.len())
+}
+
+fn definition(world: &World, offset: usize) -> Option<(usize, Span)> {
+    let (role, found) = world.at(offset)?;
+    let found = match (&role, found.first()) {
+        (Use::Import(path, i), _) => return world.module(&path[..=*i]).filter(|m| world.file(*m).std.is_none()).map(|m| (m, Span::default())),
+        (_, Some(f)) => f.clone(),
+        (Use::Member(_, name), None) if world.owner_at(offset).is_none() => world.only_member(name)?,
+        _ => return None,
+    };
+    // `util` in `util.f()` means the file.
+    if let What::Module { path, shown } = found.decl.what {
+        if let Some(m) = world.module(&path[..shown]).filter(|m| world.file(*m).std.is_none()) {
+            return Some((m, Span::default()));
+        }
+    }
+    // The library is part of the compiler and no file that an editor could open.
+    world.file(found.file).std.is_none().then_some((found.file, found.decl.at))
+}
+
+fn explain(doc: &Doc) -> String {
+    let what = if ui::lang() == Lang::Id { doc.id } else { doc.en };
+    format!("```wear\n{}\n```\n{what}", doc.signature)
+}
+
+fn about_module(world: &World, m: usize) -> String {
+    let file = world.file(m);
+    match &file.std {
+        Some(name) => format!("```wear\nimport {name}\n```\n{}", doc::intro(&file.text).trim_end()),
+        None => format!("`{}`", file.path.display()),
+    }
+}
+
+/// Declaration and description for a hover.
+fn describe<'a>(world: &World<'a>, found: &[Found<'a>]) -> String {
+    const MOST: usize = 8;
+    let first = &found[0];
+    if world.file(first.file).std.as_deref() == Some("prelude") {
+        // The short descriptions exist in both languages.
+        let known = match first.owner {
+            Some(_) => builtins::METHODS.iter().find(|m| m.name == first.decl.name),
+            None => builtins::lookup(first.decl.name),
+        };
+        if let Some(doc) = known {
+            return explain(doc);
+        }
+    }
+    let code: Vec<String> = found.iter().take(MOST).map(|f| declaration(world, f)).collect();
+    let mut out = format!("```wear\n{}\n```\n", code.join("\n"));
+    if let Some(ty) = world.inferred(first) {
+        let ty = world.show(&ty);
+        out += &tr!("Type: `{ty}`\n\n", "Tipe: `{ty}`\n\n");
+    }
+    out + &found.iter().map(|f| description(world, f)).find(|d| !d.is_empty()).unwrap_or_default()
+}
+
+/// The declaration as it is written, without a body.
+fn declaration(world: &World, f: &Found) -> String {
+    let (text, at, whole) = (&world.file(f.file).text, f.decl.at, f.decl.whole);
+    let own = text.get(at.lo as usize..at.hi as usize).unwrap_or("");
+    let cut = |lo: u32, hi: u32| text.get(lo as usize..hi as usize).unwrap_or("");
+    match f.decl.what {
+        What::Func(_) | What::Class(_) | What::Enum(_) | What::Extern(_) => {
+            let line = text[..at.lo as usize].rfind('\n').map_or(0, |i| i + 1);
+            signature(text[line..].trim_start())
+        }
+        What::Own(..) | What::Generic => own.to_string(),
+        What::Param(p) => {
+            let stars = if p.star { "*" } else if p.rest { "**" } else { "" };
+            format!("{stars}{}", cut(whole.lo, whole.hi))
+        }
+        // Names that `with` declares have the place of the opened value.
+        _ if at.lo < whole.lo || at.hi > whole.hi => own.to_string(),
+        _ => cut(whole.lo, whole.hi).lines().next().unwrap_or("").trim_end_matches([':', '{']).trim_end().to_string(),
+    }
+}
+
+/// Everything up to the `:` or `{` in front of the body, or the `=` of an `extern`, in one line.
+fn signature(text: &str) -> String {
+    let mut depth = 0;
+    let mut quote = None;
+    let end = text.char_indices().find(|(_, c)| {
+        match (quote, c) {
+            (Some(q), c) if q == *c => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(*c),
+            (None, ':' | '{' | '=' | '\n') if depth == 0 => return true,
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            _ => {}
+        }
+        false
+    });
+    let line = text[..end.map_or(text.len(), |e| e.0)].split_whitespace().collect::<Vec<_>>().join(" ");
+    line.replace("( ", "(").replace(" )", ")")
+}
+
+/// The docstring, or the comment that belongs to the declaration.
+fn description(world: &World, f: &Found) -> String {
+    let doc = match f.decl.what {
+        What::Func(d) => &d.doc,
+        What::Class(d) => &d.doc,
+        What::Enum(d) => &d.doc,
+        What::Param(_) | What::Own(..) | What::Generic => return String::new(),
+        _ => &None,
+    };
+    if let Some(doc) = doc {
+        return doc.clone();
+    }
+    let text = &world.file(f.file).text;
+    let line = text[..f.decl.at.lo as usize].matches('\n').count();
+    doc::about(&text.lines().collect::<Vec<_>>(), line).join("\n")
+}
+
+/// Whether a member is worth an entry behind the dot. `ty` is what stands before it.
+fn offered(world: &World, ty: Option<&Ty>, f: &Found) -> bool {
+    let hidden = f.decl.name.starts_with("__") || (f.decl.name.starts_with('_') && world.file(f.file).std.is_some());
+    let fits = match (ty, &f.decl.what) {
+        (Some(Ty::Of(..)), What::Variant) => false,
+        (Some(Ty::Itself(..)), What::Field { default, .. }) => default.is_some(),
+        _ => true,
+    };
+    !hidden && fits
+}
+
+/// `CompletionItemKind` of the protocol.
+fn kind_of(f: &Found) -> usize {
+    match f.decl.what {
+        What::Func(_) if f.owner.is_some() => 2,
+        What::Func(_) | What::Extern(_) | What::Alias(_) => 3,
+        What::Field { .. } => 5,
+        What::Class(c) => if c.is_struct { 22 } else { 7 },
+        What::Module { .. } => 9,
+        What::Enum(_) => 13,
+        What::Variant => 20,
+        What::Var { constant: true, .. } => 21,
+        What::TypeAlias(_) | What::Generic => 25,
+        What::Param(_) | What::Own(..) | What::Var { .. } | What::From(..) => 6,
     }
 }
 
@@ -400,40 +642,6 @@ fn guess_target(text: &str) -> Target {
     } else {
         Target::Native
     }
-}
-
-impl symbols::Kind {
-    /// `CompletionItemKind` of the protocol.
-    fn completion(self) -> usize {
-        use symbols::Kind::*;
-        match self {
-            Class => 7,
-            Method => 2,
-            Field => 5,
-            Enum => 13,
-            Function => 3,
-            Variable => 6,
-            Constant => 21,
-            Variant => 20,
-            Struct => 22,
-            TypeAlias => 25,
-        }
-    }
-}
-
-fn find_symbol<'a>(symbols: &'a [Symbol], name: &str) -> Option<&'a Symbol> {
-    symbols
-        .iter()
-        .find(|s| s.name == name)
-        .or_else(|| symbols.iter().flat_map(|s| &s.children).find(|s| s.name == name))
-}
-
-/// First line of a declaration without the block opener. Lines with decorators come before it.
-fn header(text: &str, symbol: &Symbol) -> String {
-    let before = text.get(symbol.span.lo as usize..symbol.name_span.lo as usize).unwrap_or("");
-    let start = symbol.span.lo as usize + before.rfind('\n').map_or(0, |i| i + 1);
-    let line = text.get(start..symbol.span.hi as usize).unwrap_or("").lines().next().unwrap_or("").trim_start();
-    line.trim_end().trim_end_matches(['{', ':']).trim_end().to_string()
 }
 
 fn symbol_to_json(text: &str, symbol: &Symbol) -> Json {
@@ -617,6 +825,34 @@ mod tests {
         assert_eq!(word_at(text, 5), Some((2, 12)));
         assert_eq!(word_at(text, 12), Some((2, 12)));
         assert_eq!(word_at("a  b", 2), None);
+    }
+
+    #[test]
+    fn signatures() {
+        assert_eq!(signature("def f(a: int, s: str = \"):\"): return 1\n"), "def f(a: int, s: str = \"):\")");
+        assert_eq!(signature("def f(\n    a: int,\n    b) -> int {\n"), "def f(a: int, b) -> int");
+        assert_eq!(signature("extern js def g(x: int) = \"(x) => x\"\n"), "extern js def g(x: int)");
+    }
+
+    #[test]
+    fn chains_alone() {
+        let words = dialect::Words::new(None);
+        for (text, chain) in [
+            ("x = 1\n    print((self.go(1, 2).N\ny = 2", "    self.go(1, 2).N"),
+            ("if a + b.c[0](1)(2).N", "b.c[0](1)(2).N"),
+            ("f('a, b'.N", "'a, b'.N"),
+            ("f((a + b).N", "(a + b).N"),
+            ("(a.N", "a.N"),
+            ("print([1, 2].N", "[1, 2].N"),
+        ] {
+            let (tokens, i) = word_token(text, text.find('N').unwrap(), &words).unwrap();
+            let (all, at) = alone(text, &tokens, i);
+            let line = all.lines().find(|l| l.contains('N')).unwrap();
+            assert_eq!((line, &all[at..at + 1]), (chain, "N"));
+        }
+        assert!(word_token("# N", 2, &words).is_none());
+        assert!(word_token("'N'", 1, &words).is_none());
+        assert!(word_token("f'{N}'", 3, &words).is_some());
     }
 
     #[test]

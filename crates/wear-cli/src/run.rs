@@ -116,11 +116,10 @@ pub fn wasm_binary(unit: &Unit, mode: Mode, opts: &Opts) -> Result<(PathBuf, Opt
     let flags = build::wasm_flags(mode, opts);
     let foreign = build::foreign_inputs(&cc, &flags, opts);
     let binary = entry(&dir, &[&output.source, &flags.join("\0"), &cc.fingerprint(), &foreign, VERSION], ".wasm");
-    if !binary.is_file() {
+    if !cache::claim(&binary) {
         build::compile_c(&cc, &output.source, &flags, &[], &binary, opts)?;
         cache::trim(&dir);
     }
-    cache::touch(&binary);
     Ok((binary, output.js_glue))
 }
 
@@ -133,11 +132,10 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             let engine = need_engine()?;
             let output = build::emit_js(program, &unit.map, false);
             let file = entry(&dir, &["js", &output.code], ".mjs");
-            if !file.is_file() {
+            if !cache::claim(&file) {
                 write_new(&file, output.code.as_bytes())?;
                 cache::trim(&dir);
             }
-            cache::touch(&file);
             Ok(Runnable { file, engine: Some(engine) })
         }
         Kind::Wasm => {
@@ -146,10 +144,9 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             let name = binary.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let module = wasm::module(glue.as_deref(), &wasm::Source::Neighbour(name), program, false);
             let file = entry(&dir, &["wasm", &module], ".mjs");
-            if !file.is_file() {
+            if !cache::claim(&file) {
                 write_new(&file, module.as_bytes())?;
             }
-            cache::touch(&file);
             Ok(Runnable { file, engine: Some(engine) })
         }
         _ => {
@@ -159,11 +156,10 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             let foreign = build::foreign_inputs(&cc, &before, opts);
             let parts = [output.source.as_str(), &before.join("\0"), &after.join("\0"), &cc.fingerprint(), &foreign, VERSION];
             let file = entry(&dir, &parts, std::env::consts::EXE_SUFFIX);
-            if !file.is_file() {
+            if !cache::claim(&file) {
                 build::compile_c(&cc, &output.source, &before, &after, &file, opts)?;
                 cache::trim(&dir);
             }
-            cache::touch(&file);
             Ok(Runnable { file, engine: None })
         }
     }

@@ -141,7 +141,7 @@ fn type_methods(name: &str) -> Option<String> {
 }
 
 /// The comment at the top of a module.
-fn intro(source: &str) -> String {
+pub fn intro(source: &str) -> String {
     let lines = source.lines().map_while(|l| l.strip_prefix('#'));
     let lines: Vec<&str> = lines.map(|l| l.strip_prefix(' ').unwrap_or(l).trim_end()).collect();
     if lines.is_empty() { String::new() } else { format!("{}\n\n", lines.join("\n")) }
@@ -166,23 +166,31 @@ fn entries(source: &str) -> String {
         }
         let pad = " ".repeat(depth);
         out += &format!("{pad}{header}\n");
-        // Above the declaration, or the first lines of its body.
-        let comment = |l: &str| l.trim_start().strip_prefix("# ").is_some_and(|c| !c.starts_with("---"));
-        let indent = |l: &str| l.len() - l.trim_start().len();
-        let mut about: Vec<&&str> = lines[first..i].iter().rev().take_while(|l| comment(l) && indent(l) == depth).collect();
-        about.reverse();
-        if about.is_empty() {
-            about = lines[i + 1..].iter().take_while(|l| comment(l) && indent(l) > depth).collect();
-            // In a class it may belong to the first method.
-            if lines.get(i + 1 + about.len()).is_some_and(|l| self::header(l.trim_start()).is_some()) {
-                about.clear();
-            }
-        }
-        for l in about {
-            out += &format!("{pad}    {}\n", l.trim_start().trim_start_matches("# "));
+        for l in about(&lines, i) {
+            out += &format!("{pad}    {l}\n");
         }
     }
     out
+}
+
+/// The comment above the declaration in line `i` (counted from 0), or the one in the first lines of its body.
+pub fn about<'a>(lines: &[&'a str], i: usize) -> Vec<&'a str> {
+    let top = lines.iter().take_while(|l| l.starts_with('#')).count();
+    let comment = |l: &str| l.trim_start().strip_prefix("# ").is_some_and(|c| !c.starts_with("---"));
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let depth = indent(lines[i]);
+    // The one at the top of a file is about the file when an empty line follows.
+    let above = lines[if top < i { top } else { 0 }..i].iter().rev();
+    let mut about: Vec<&&str> = above.take_while(|l| comment(l) && indent(l) == depth).collect();
+    about.reverse();
+    if about.is_empty() {
+        about = lines[i + 1..].iter().take_while(|l| comment(l) && indent(l) > depth).collect();
+        // In a class it may belong to the first method.
+        if lines.get(i + 1 + about.len()).is_some_and(|l| header(l.trim_start()).is_some()) {
+            about.clear();
+        }
+    }
+    about.into_iter().map(|l| l.trim_start().trim_start_matches("# ")).collect()
 }
 
 /// A declaration without its body.
@@ -241,6 +249,14 @@ mod tests {
     #[test]
     fn code_in_the_introduction_keeps_its_form() {
         assert_eq!(intro("# Web.\n#\n#   def f():\n#       go()\n\nx = 1\n"), "Web.\n\n  def f():\n      go()\n\n");
+    }
+
+    #[test]
+    fn finds_the_comment_of_a_declaration() {
+        assert_eq!(about(&["# About.", "", "# One.", "# Two.", "def f():", "    pass"], 4), ["One.", "Two."]);
+        assert_eq!(about(&["# About.", "", "def f():", "    # Inside.", "    pass"], 2), ["Inside."]);
+        assert_eq!(about(&["# One.", "def f(): pass"], 1), ["One."]);
+        assert_eq!(about(&["# About.", "", "def f(): pass"], 2), [""; 0]);
     }
 
     #[test]
