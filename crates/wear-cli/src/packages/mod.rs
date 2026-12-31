@@ -14,7 +14,7 @@ use crate::front::{EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::ui::{self, tr};
 use git::{Done, Failure};
 use manifest::{is_commit, is_full_commit, read_lock, with_dependency, without_dependency, write_lock, At, Locked, LockedPlace, Manifest, Source, LOCK, MANIFEST, MODULES};
-use resolve::{known_versions, read_folder, Fresh, Package, Resolver};
+use resolve::{known_versions, no_head, read_folder, Fresh, Package, Resolver};
 use source::{is_absolute, parse_place, Place};
 use std::path::{Path, PathBuf};
 use store::write_file;
@@ -147,7 +147,7 @@ fn choose_state(resolver: &mut Resolver, url: &str, at: Option<&str>) -> Done<At
         return match remote.head {
             Some((Some(branch), _)) => Ok(At::Branch(branch)),
             Some(_) => Ok(At::Head),
-            None => Err(tr!("{url} is empty", "{url} kosong").into()),
+            None => Err(no_head(url, &remote)),
         };
     };
     if let Some(wanted) = Wanted::parse(at).ok().filter(|w| versions.iter().any(|(v, _)| w.accepts(v))) {

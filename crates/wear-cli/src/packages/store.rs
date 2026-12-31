@@ -4,7 +4,7 @@ use super::manifest::MODULES;
 use super::source::check_inner_path;
 use crate::cache;
 use crate::ui::tr;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -16,10 +16,15 @@ pub struct Files(Vec<(String, Vec<u8>)>);
 impl Files {
     pub fn new(mut files: Vec<(String, Vec<u8>)>) -> Result<Files, String> {
         files.sort();
-        let mut seen = HashSet::new();
-        // Windows and macOS take `A` and `a` for one file.
-        if let Some((path, _)) = files.iter().find(|(path, _)| !seen.insert(path.to_lowercase())) {
-            return Err(tr!("two files of the package differ only in small and capital letters: {path}", "dua berkas paket hanya berbeda huruf besar dan kecil: {path}"));
+        // Windows and macOS take `A` and `a` for one file, or one folder.
+        let mut seen: HashMap<String, &str> = HashMap::new();
+        for (path, _) in &files {
+            for end in path.match_indices('/').map(|(i, _)| i).chain([path.len()]) {
+                let name = &path[..end];
+                if seen.insert(name.to_lowercase(), name).is_some_and(|other| other != name) {
+                    return Err(tr!("two names in the package differ only in small and capital letters: {name}", "dua nama di dalam paket hanya berbeda huruf besar dan kecil: {name}"));
+                }
+            }
         }
         Ok(Files(files))
     }
@@ -113,6 +118,11 @@ pub fn write_file(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
+fn cannot_create(path: &Path, e: std::io::Error) -> String {
+    let path = path.display();
+    tr!("cannot create {path}: {e}", "tidak bisa membuat {path}: {e}")
+}
+
 /// Folders of runs that were stopped are removed after this time.
 const LEFTOVER: Duration = Duration::from_secs(3600);
 
@@ -129,16 +139,24 @@ impl Stage {
     pub fn new(project: &Path) -> Result<Stage, String> {
         static NUMBER: AtomicUsize = AtomicUsize::new(0);
         let modules = project.join(MODULES);
+        // What is replaced is deleted, so a project from somebody else must not name another folder here.
+        if modules.is_symlink() {
+            let modules = modules.display();
+            return Err(tr!("{modules} is a link; packages are only written into a folder of the project", "{modules} adalah tautan; paket hanya ditulis ke folder di dalam proyek"));
+        }
         let is_new = !modules.exists();
-        let dir = modules.join(format!(".wear-{}-{}.part", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
-        let fail = |e: std::io::Error| {
-            let dir = dir.display();
-            tr!("cannot create {dir}: {e}", "tidak bisa membuat {dir}: {e}")
+        std::fs::create_dir_all(&modules).map_err(|e| cannot_create(&modules, e))?;
+        // Another process that had the same number and was stopped may have left a folder.
+        let dir = loop {
+            let dir = modules.join(format!(".wear-{}-{}.part", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
+            match std::fs::create_dir(&dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                made => break made.map(|_| dir.clone()).map_err(|e| cannot_create(&dir, e))?,
+            }
         };
-        std::fs::create_dir_all(&dir).map_err(fail)?;
         if is_new {
             // The packages can be had again with `wear install`, so version control need not keep them.
-            std::fs::write(modules.join(".gitignore"), "*\n").map_err(fail)?;
+            std::fs::write(modules.join(".gitignore"), "*\n").map_err(|e| cannot_create(&modules, e))?;
         }
         cache::remove_leftovers(&modules, LEFTOVER);
         Ok(Stage { modules, dir, count: 0, is_new })
@@ -221,7 +239,9 @@ mod tests {
         assert_eq!(f.sha256(), "fe47fa976c24d53623ec8d6c5a7a2bfe4d2c670f10df1b5bab4f2f5f4d77bca0");
         assert_eq!(f.get("mod.wr"), Some(&b"a\n"[..]));
         assert_ne!(f.sha256(), files(&[("mod.wr", "a\n"), ("sub/y.wr", "b")]).sha256());
-        assert!(Files::new(vec![("A.wr".into(), vec![]), ("a.wr".into(), vec![])]).is_err());
+        for (one, two, is_good) in [("A.wr", "a.wr", false), ("A/x.wr", "a/y.wr", false), ("a/B/x", "a/b", false), ("a/x.wr", "a/y.wr", true), ("a/b", "b/A", true)] {
+            assert_eq!(Files::new([one, two].map(|p| (p.to_string(), vec![])).to_vec()).is_ok(), is_good, "{one} {two}");
+        }
     }
 
     #[test]
@@ -245,6 +265,14 @@ mod tests {
         std::fs::remove_dir_all(&modules).unwrap();
         drop(Stage::new(&project).unwrap());
         assert!(!modules.exists(), "a run that installs nothing leaves nothing");
+        // Folders that stopped runs with the same process number have left.
+        let mut first = Stage::new(&project).unwrap();
+        let number: usize = first.dir.to_string_lossy().trim_end_matches(".part").rsplit('-').next().unwrap().parse().unwrap();
+        for i in number + 1..number + 20 {
+            std::fs::create_dir_all(modules.join(format!(".wear-{}-{i}.part/colors-1/x", std::process::id()))).unwrap();
+        }
+        first.write("colors", &list).unwrap();
+        Stage::new(&project).unwrap().write("colors", &list).unwrap();
         assert!(files(&[("../x", "")]).write(&project.join("bad")).is_err());
         std::fs::remove_dir_all(&project).unwrap();
     }
@@ -259,6 +287,9 @@ mod tests {
         assert!(Files::read(&dir.join("p")).is_some() && Files::read(&dir.join("q")).is_none());
         std::os::unix::fs::symlink("/etc/passwd", dir.join("p/x")).unwrap();
         assert!(Files::read(&dir.join("p")).is_none());
+        // A project from somebody else must not reach other folders through its `wear_modules`.
+        std::os::unix::fs::symlink(dir.join("p"), dir.join(MODULES)).unwrap();
+        assert!(Stage::new(&dir).is_err_and(|e| e.contains("is a link")) && dir.join("p/mod.wr").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

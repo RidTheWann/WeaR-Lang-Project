@@ -52,6 +52,11 @@ fn wrong<T>(line: usize, text: String) -> Read<T> {
     Err(toml::Problem { line, text })
 }
 
+/// Parts of the file stand in the message. It may come from a stranger and hold commands for the terminal.
+fn printable(text: &str) -> String {
+    text.replace(char::is_control, "")
+}
+
 fn text<'a>(entry: &'a Entry) -> Read<&'a str> {
     let key = &entry.key;
     match &entry.value {
@@ -63,7 +68,7 @@ fn text<'a>(entry: &'a Entry) -> Read<&'a str> {
 impl Manifest {
     /// `shown` is the name of the file in messages.
     pub fn parse(source: &str, shown: &str) -> Result<Manifest, String> {
-        read_manifest(source).map_err(|p| format!("{shown}:{}: {}", p.line.max(1), p.text))
+        read_manifest(source).map_err(|p| format!("{shown}:{}: {}", p.line.max(1), printable(&p.text)))
     }
 
     pub fn read(file: &Path) -> Result<Manifest, String> {
@@ -278,6 +283,10 @@ pub fn without_dependency(source: &str, name: &str) -> Option<String> {
 
 /// The file with a new or changed dependency. Everything else in it stays as it is.
 pub fn with_dependency(source: &str, name: &str, value: &Source) -> Result<String, String> {
+    const MARK: char = '\u{feff}';
+    if let Some(rest) = source.strip_prefix(MARK) {
+        return Ok(format!("{MARK}{}", with_dependency(rest, name, value)?));
+    }
     let end = newline(source);
     let line = format!("{name} = {}{end}", value.to_toml());
     let fail = |p: toml::Problem| format!("{MANIFEST}:{}: {}", p.line, p.text);
@@ -341,8 +350,7 @@ impl Locked {
 
 pub fn read_lock(source: &str, shown: &str) -> Result<Vec<Locked>, String> {
     parse_lock(source).map_err(|p| {
-        let line = p.line.max(1);
-        let text = p.text;
+        let (line, text) = (p.line.max(1), printable(&p.text));
         tr!(
             "{shown}:{line}: {text}; get the file back from version control, or delete it and run `wear install`",
             "{shown}:{line}: {text}; kembalikan berkas itu dari kontrol versi, atau hapus lalu jalankan `wear install`"
@@ -478,13 +486,14 @@ mod tests {
             ("[dependencies]\nx = { git = \"ext::sh -c id\" }", "not the address"),
             ("[dependencies]\nx = { git = \"https://a/b\", brnch = \"b\" }", "`brnch` is not known"),
             ("[dependencies]\nx = { git = \"https://a/b\", rev = \"--x\" }", "`rev` is a commit"),
+            ("[package]\nversion = \"\\u001b[31m1\"", "'[31m1' is not a version"),
             ("[dependencies]\nx = { path = \"\" }", "empty"),
             ("[dependencies]\nos = { path = \"a\" }", "standard library"),
             ("[dependencies]\n\"../x\" = { path = \"a\" }", "cannot be called"),
             ("[dependencies]\nx = { path = \"a\" }\n[dependencies.x]\npath = \"b\"", "twice"),
         ] {
             let e = Manifest::parse(source, "wear.toml").expect_err(source);
-            assert!(e.contains(message), "{source}: {e}");
+            assert!(e.contains(message) && !e.contains(char::is_control), "{source}: {e}");
         }
     }
 
@@ -511,6 +520,7 @@ mod tests {
             ("[dependencies]", "[dependencies]\nx "),
             ("[dependencies]\n\n[package]\n", "[dependencies]\nx "),
             ("[package]\r\n\r\n[dependencies]\r\n", "[package]\r\n\r\n[dependencies]\r\nx "),
+            ("\u{feff}[dependencies.x]\npath = \"a\"\n", "\u{feff}[dependencies]\nx "),
         ] {
             let got = with_dependency(before, "x", &new).unwrap();
             assert!(got.starts_with(after), "{before:?}: {got:?}");
