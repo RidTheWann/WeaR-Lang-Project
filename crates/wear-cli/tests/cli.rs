@@ -100,8 +100,60 @@ fn run_passes_input_arguments_and_status() {
         let got = child.wait_with_output().unwrap();
         assert_eq!(text(&got.stdout), "hi Budi ['x', '--y']\n", "{target}");
         assert_eq!(got.status.code(), Some(0), "{target}");
-        let got = dir.run(&["a.wr", "--target", target]);
+        let got = dir.run(&["--target", target, "a.wr"]);
         assert_eq!(got.status.code(), Some(3), "{target}: {}", text(&got.stderr));
+    }
+}
+
+/// As with `python3 file.py -v`: options behind the file name are for the program, also those that wear has.
+#[test]
+fn options_after_the_file_belong_to_the_program() {
+    if !has_cc() && !has("node") {
+        return;
+    }
+    let dir = Dir::new("arguments");
+    dir.write("a.wr", "import sys\nprint(sys.argv[1:])\n");
+    for (args, shown) in [
+        (&["a.wr", "-l", "file.txt"][..], "['-l', 'file.txt']\n"),
+        (&["run", "a.wr", "-q", "-v", "--debug", "--help", "x"], "['-q', '-v', '--debug', '--help', 'x']\n"),
+        (&["run", "a.wr", "--", "--target", "x", "--"], "['--target', 'x', '--']\n"),
+        (&["--debug", "a.wr", "--release"], "['--release']\n"),
+    ] {
+        let got = dir.run(args);
+        assert_eq!((text(&got.stdout).as_str(), text(&got.stderr).as_str()), (shown, ""), "{args:?}");
+    }
+    dir.write("b.wr", "print(1)\n");
+    let got = dir.run(&["run", "b.wr", "--release", "x"]);
+    assert_eq!(text(&got.stdout), "1\n");
+    assert!(text(&got.stderr).contains("--release went to the program"), "{}", text(&got.stderr));
+    assert_eq!(text(&dir.run(&["run", "b.wr", "x"]).stderr), "");
+    dir.write("test.wr", "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertEqual(1, 1)\nunittest.main()\n");
+    let got = dir.run(&["run", "test.wr", "-v"]);
+    assert!(text(&got.stderr).contains("test_a") && got.status.success(), "{}", text(&got.stderr));
+    for command in ["run", "watch", "bench", "build"] {
+        assert!(dir.ok(&[command, "--help"]).contains("usage:"), "{command}");
+    }
+}
+
+/// The cache must notice changes in everything that the C compiler reads.
+#[test]
+fn changed_c_files_and_libraries_are_compiled_again() {
+    if !cfg!(target_os = "linux") || !has("cc") || !has("ar") {
+        return;
+    }
+    let dir = Dir::new("stale");
+    dir.write("a.wr", "extern c def triple(x: int) -> int\nprint(triple(10))\n");
+    dir.write("helper.c", "#include \"factor.h\"\nlong long triple(long long x) { return FACTOR * x; }\n");
+    let library = || {
+        for (tool, args) in [("cc", &["-c", "helper.c", "-o", "helper.o"][..]), ("ar", &["rc", "libhelper.a", "helper.o"])] {
+            assert!(Command::new(tool).args(args).current_dir(&dir.0).status().unwrap().success());
+        }
+    };
+    for factor in ["3", "4"] {
+        dir.write("factor.h", &format!("#define FACTOR {factor}\n"));
+        assert_eq!(dir.ok(&["run", "--cflags", "helper.c", "a.wr"]), format!("{factor}0\n"));
+        library();
+        assert_eq!(dir.ok(&["run", "-l", "helper", "--cflags", "-L.", "a.wr"]), format!("{factor}0\n"));
     }
 }
 
@@ -118,7 +170,8 @@ fn wrong_usage_is_status_2() {
         (&["build", "a.wr", "-o", "a.wr", "--target", "js"], "overwrite"),
         (&["build", "a.wr", "-o", "no/such/dir/x", "--target", "js"], "does not exist"),
         (&["run"], "which file"),
-        (&["run", "a.wr", "--target"], "needs a value"),
+        (&["run", "--target"], "needs a value"),
+        (&["--release", "build", "a.wr"], "options go after the command"),
         (&["translate", "a.wr", "--to", "klingon"], "unknown language"),
         (&["--lang", "klingon", "run", "a.wr"], "unknown dialect"),
         (&["--msg", "xx", "help"], "en or id"),
@@ -250,12 +303,81 @@ fn libraries_can_be_used_from_c_and_javascript() {
             let got = Command::new(dir.0.join("use")).output().unwrap();
             assert_eq!(text(&got.stdout), "7 hi C 900\n", "{cc}");
         }
+        if has("x86_64-w64-mingw32-gcc") {
+            dir.ok(&["build", "geo.wr", "--lib", "--target", "windows"]);
+            let dll = std::fs::read(dir.0.join("geo.dll")).unwrap();
+            let names = |name: &str| dll.windows(name.len()).any(|w| w == name.as_bytes());
+            assert!(names("geo.dll\0"), "programs look for a DLL under the name inside it");
+        }
         dir.write("libx.wr", "export def log(x: float) -> float: return x\n");
         let got = dir.run(&["build", "libx.wr", "--lib"]);
         assert!(text(&got.stderr).contains("the C library already has a function with this name"), "{}", text(&got.stderr));
         dir.write("libx.wr", "export def logs(x: float) -> float: return x\n");
         dir.ok(&["build", "libx.wr", "--lib"]);
         assert!(dir.0.join("libx.h").exists());
+    }
+}
+
+/// Names that JavaScript reserves, default values and `bytes` in libraries.
+#[test]
+fn declarations_are_valid_typescript() {
+    if !has("node") {
+        return;
+    }
+    let dir = Dir::new("dts");
+    dir.write("words.wr", "struct Point:\n    x: int = 0\nexport def pick(value: int, default: int = 7) -> int: return value * 10 + default\n\
+               export def delete(n: int) -> int: return n\n");
+    let use_it = "import { pick, delete as del } from './words.mjs';\nconsole.log(pick(1), pick(1, 2), del(3));\n";
+    dir.write("use.mjs", use_it);
+    for target in ["js", "wasm"].into_iter().filter(|t| *t == "js" || has_wasm()) {
+        dir.ok(&["build", "words.wr", "--lib", "--target", target]);
+        let dts = dir.read("words.d.mts");
+        for needle in [
+            "/** Default values: default_ = 7 */\nexport function pick(value: number, default_?: number): number;",
+            "declare function delete_(n: number): number;\nexport { delete_ as delete };",
+        ] {
+            assert!(dts.contains(needle), "{target}: {dts}");
+        }
+        let got = Command::new("node").arg("use.mjs").current_dir(&dir.0).output().unwrap();
+        assert_eq!(text(&got.stdout), "17 12 3\n", "{target}: {}", text(&got.stderr));
+    }
+    dir.write("types.wr", "struct Point:\n    x: int = 0\nclass Map: pass\nexport def double(data: bytes) -> bytes: return data * 2\n\
+               export def x(p: Point) -> int: return p.x\nexport def same(m: Map) -> Map: return m\n");
+    dir.ok(&["build", "types.wr", "--lib", "--target", "js"]);
+    let dts = dir.read("types.d.mts");
+    for needle in ["double(data: Uint8Array | Iterable<number>): Uint8Array;", "interface Point {", "x(p: Point)", "same(m: Map_): Map_"] {
+        assert!(dts.contains(needle), "{needle}: {dts}");
+    }
+    dir.write("types_use.mjs", "import { double } from './types.mjs';\nconsole.log(double(new Uint8Array([1, 255])));\n");
+    let got = Command::new("node").arg("types_use.mjs").current_dir(&dir.0).output().unwrap();
+    assert_eq!(text(&got.stdout), "Uint8Array(4) [ 1, 255, 1, 255 ]\n", "{}", text(&got.stderr));
+    if has("tsc") {
+        dir.write("a.ts", use_it);
+        dir.write("b.ts", "import { x, same, type Point } from './types.mjs';\nconst p: Point = { x: 1 };\nx(p); same;\n");
+        let options = ["--noEmit", "--strict", "--module", "nodenext", "--target", "es2022", "a.ts", "b.ts"];
+        let got = Command::new("tsc").args(options).current_dir(&dir.0).output().unwrap();
+        // Only the types of node are unknown.
+        let errors: Vec<String> = text(&got.stdout).lines().filter(|l| !l.contains("'console'")).map(String::from).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+/// `--target c`: right with the options that people use.
+#[test]
+fn c_source_needs_no_special_options() {
+    let dir = Dir::new("portable");
+    dir.write(
+        "wrap.wr",
+        "def bigger(x: int) -> bool: return x + 1 > x\ndef small(x: i32) -> bool: return x * 2 > x\nprint(bigger(int(\"9223372036854775807\")), \
+         small(i32(int(\"2147483647\"))), -int(\"-9223372036854775808\") < 0)\n",
+    );
+    let got = dir.run(&["build", "wrap.wr", "--target", "c"]);
+    assert!(text(&got.stderr).contains("cc -O2 wrap.c -lm"), "{}", text(&got.stderr));
+    assert!(dir.read("wrap.c").starts_with("/* cc -O2 wrap.c -lm */"));
+    for cc in ["gcc", "clang"].into_iter().filter(|cc| cfg!(unix) && has(cc)) {
+        assert!(Command::new(cc).args(["-O2", "wrap.c", "-o", "wrap", "-lm"]).current_dir(&dir.0).status().unwrap().success());
+        let got = Command::new(dir.0.join("wrap")).output().unwrap();
+        assert_eq!(text(&got.stdout), "false false true\n", "{cc}");
     }
 }
 
@@ -454,7 +576,25 @@ fn generated_c_that_does_not_compile_is_an_internal_error() {
     let path = shown.lines().find_map(|l| l.strip_prefix("note: generated C file: ")).expect("path of the C file");
     assert!(Path::new(path).exists());
     let _ = std::fs::remove_file(path);
-    // An unknown library is the user's problem, not the compiler's.
-    let got = dir.run(&["build", "a.wr", "-l", "surely_not_there"]);
-    assert_eq!(got.status.code(), Some(1), "{}", text(&got.stderr));
+    // Mistakes of the user are not the compiler's.
+    dir.write("bad.c", "int x = ;\n");
+    dir.write("twice.c", "int main(void) { return 0; }\n");
+    let mut mistakes = vec![
+        (vec!["-l", "surely_not_there"], "could not be linked"),
+        (vec!["--cflags", "bad.c"], "bad.c:1:9"),
+        (vec!["--cflags", "twice.c"], "rejected a file or an option of --cflags"),
+        (vec!["--cflags", "none.c"], "none.c"),
+        (vec!["--cflags", "-march=bogus"], "bogus"),
+    ];
+    if cfg!(target_os = "linux") {
+        mistakes.push((vec!["-o", "/proc/hello"], "cannot write /proc/hello"));
+    }
+    for (options, needle) in mistakes {
+        let got = dir.run(&[&["build", "a.wr"], &options[..]].concat());
+        let shown = text(&got.stderr);
+        assert_eq!(got.status.code(), Some(1), "{options:?}: {shown}");
+        assert!(shown.contains(needle) && !shown.contains("internal"), "{options:?}: {shown}");
+    }
+    let left: Vec<_> = std::fs::read_dir(&dir.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+    assert!(left.is_empty(), "{left:?}");
 }

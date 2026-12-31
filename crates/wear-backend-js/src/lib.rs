@@ -28,7 +28,7 @@
 //! `export def f(...)` becomes an ES export that converts between WeaR and plain JavaScript values.
 //! Numbers, booleans and strings are passed as such; numbers for `int` are truncated, and
 //! wrapped for the small int types. `list[T]` is an Array, `dict` a Map (plain objects are accepted
-//! as arguments), `set` a Set, a tuple an Array, a struct a plain object with its fields: all of them
+//! as arguments), `set` a Set, a tuple an Array, `bytes` a Uint8Array, a struct a plain object with its fields: all of them
 //! are **copied** in both directions, so neither side sees later changes of the other. Optionals use `null`
 //! (`undefined` is accepted). Functions are wrapped. Class instances and enums with payload
 //! are passed as opaque references. Errors are thrown as instances of `Error`; panics as `WearPanic`.
@@ -51,6 +51,8 @@ mod runtime;
 mod struct_tests;
 #[cfg(test)]
 mod tests;
+
+pub use host::default_values;
 
 use analysis::{Facts, FuncFacts};
 use func::Fx;

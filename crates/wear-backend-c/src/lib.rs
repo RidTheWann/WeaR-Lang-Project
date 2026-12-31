@@ -38,6 +38,8 @@ pub struct COptions {
     pub debug: bool,
     /// Library: no `main`, exported functions only.
     pub lib: bool,
+    /// Right with every C compiler and without `-fwrapv`: signed integers wrap by way of unsigned ones.
+    pub portable: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +78,14 @@ const PRAGMAS: &str = "\
 #endif
 ";
 
+/// gcc would join `a * b + c` where the processor has an instruction for it, with other digits; for clang there is a
+/// pragma in [`PRAGMAS`]. Without the second option gcc 15.2 draws wrong conclusions about integers.
+const PORTABLE_PRAGMAS: &str = "\
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize(\"fp-contract=off\", \"no-ipa-bit-cp\")
+#endif
+";
+
 struct Prepared<'p> {
     t: types::Types<'p>,
     addressed: effects::Addressed,
@@ -97,6 +107,7 @@ fn with_host<R>(program: &Program, map: &SourceMap, options: &COptions, f: impl 
         fx: &fx,
         map,
         debug: options.debug,
+        portable: options.portable,
         wasm: options.target == CTarget::Wasm,
         owned,
         cursors,
@@ -178,6 +189,9 @@ fn source(h: &host::Host, program: &Program, options: &COptions) -> String {
     }
     if options.target == CTarget::Wasm {
         out.push_str("#ifndef WR_WASM\n#define WR_WASM 1\n#endif\n");
+    }
+    if options.portable {
+        out.push_str(PORTABLE_PRAGMAS);
     }
     for part in [
         PRAGMAS,

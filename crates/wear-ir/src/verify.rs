@@ -848,6 +848,7 @@ mod tests {
                 self_inout: false,
                 is_closure: false,
                 export: None,
+                defaults: vec![],
                 span: Span::default(),
             }],
             externs: vec![],

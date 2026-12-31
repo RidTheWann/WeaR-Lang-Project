@@ -26,7 +26,7 @@ def main():
             with tempfile.TemporaryDirectory() as d:
                 src = pathlib.Path(d) / "example.wr"
                 src.write_text(m[1], encoding="utf-8")
-                r = subprocess.run([wear, "run", str(src), "--target", a.target], capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=d)
+                r = subprocess.run([wear, "run", "--target", a.target, str(src)], capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=d)
             if r.returncode or r.stdout != m[2]:
                 failed += 1
                 print(f"FAIL {name}:{line} (status {r.returncode})\n--- expected\n{m[2]}--- got\n{r.stdout}{r.stderr}")

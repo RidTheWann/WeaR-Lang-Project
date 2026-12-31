@@ -706,7 +706,7 @@ def check(parts, gen, targets, d):
         code, want, err = run([sys.executable, str(py)])
         if code != 0: return "skip", err.strip().splitlines()[-1] if err.strip() else "?", text
     for t in targets:
-        code, got, err = run([WEAR, "run", str(wr), *flags(t)])
+        code, got, err = run([WEAR, "run", *flags(t), str(wr)])
         if want is None and code == 0: want = got
         if code != 0 or got != want or "leak:" in err:
             return t, f"status {code}\n{first_diff(want or '', got)}\n{err[:1800]}", text

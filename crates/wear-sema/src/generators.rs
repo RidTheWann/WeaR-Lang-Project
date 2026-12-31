@@ -1002,6 +1002,7 @@ fn stepper(p: &mut Program, name: &str, this: TypeId, ret: TypeId, inout: bool, 
         self_inout: inout,
         is_closure: false,
         export: None,
+        defaults: vec![],
         span,
     });
     FuncId(p.funcs.len() as u32 - 1)
@@ -1151,6 +1152,7 @@ fn closer(p: &mut Program, step: FuncId, this_ty: TypeId, step_ty: TypeId, inout
         self_inout: inout,
         is_closure: false,
         export: None,
+        defaults: vec![],
         span,
     });
     FuncId(p.funcs.len() as u32 - 1)
