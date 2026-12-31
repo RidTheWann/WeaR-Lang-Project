@@ -138,7 +138,7 @@ impl<'a> Checker<'a> {
         // the function tests it for none.
         let any = match why {
             Why::Field(_) | Why::Element | Why::Arg { .. } => true,
-            Why::Assign(_) | Why::Return(_) | Why::Part => false,
+            Why::Assign(_) | Why::Return(_) | Why::Part | Why::Mixed => false,
             Why::Value | Why::Index => return false,
         };
         match (self.t.get(from), self.t.get(to)) {

@@ -1,0 +1,20 @@
+# One error for each function, at the call that needs one more instance.
+def grow(x, n: int):
+    if n > 0:
+        grow([x], n - 1)
+        grow({"a": x}, n - 1)  # error: `grow` would have to be compiled for endlessly many types
+grow(1, 3)
+
+class Box[T]:
+    v: T
+    def deeper(self, n: int):
+        if n > 0: Box([self.v]).deeper(n - 1)
+        if n > 1: Box({1: self.v}).deeper(n - 1)  # error: `deeper` would have to be compiled for endlessly many types
+Box(1).deeper(3)
+
+def rows(x, n):
+    if n > 0:
+        rows((x, 1), n - 1)
+        rows((1, x), n - 1)  # error: `rows` would have to be compiled for endlessly many types
+rows("a", 3)
+print(nothing)  # error: unknown name `nothing`

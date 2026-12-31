@@ -6,6 +6,7 @@ mod check;
 mod class_attrs;
 mod decls;
 mod decorate;
+mod defaults;
 mod finish;
 mod func_attrs;
 mod gen_close;
@@ -164,7 +165,9 @@ fn analyze(loaded: &modules::Loaded, target: Target, stack: usize, apart: &mut V
     loop {
         let mut diags = vec![];
         let decls = decls::collect(loaded, &mut diags);
+        let endless = defaults::endless(&decls, &mut diags);
         let mut c = check::Checker::new(loaded, decls, target, stack);
+        c.endless_defaults = endless;
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {

@@ -4,6 +4,12 @@
 use super::*;
 use wear_syntax::ast::{Expr, ExprKind, TypeExpr, TypeExprKind};
 
+/// Instances that one function may ask for while it is compiled itself, see `is_runaway`. One that is two levels down
+/// counts twice, and so on. The programs of the tests stay below 25.
+pub(super) const MOST_NESTED: u32 = 2000;
+
+pub(super) const ENDLESS: &str = "would have to be compiled for endlessly many types";
+
 impl<'a> Checker<'a> {
     // -------------------------------------------------------------- fields
 
@@ -40,7 +46,7 @@ impl<'a> Checker<'a> {
                 self.diag(
                     Diag::error(
                         span,
-                        format!("`{name}` would have to be compiled for endlessly many types"),
+                        format!("`{name}` {ENDLESS}"),
                         format!("`{name}` harus dikompilasi untuk tipe yang tidak ada habisnya"),
                     )
                     .help(
@@ -63,7 +69,7 @@ impl<'a> Checker<'a> {
             Some(b) => self.fields(b),
             None => vec![],
         };
-        let mut defaults: Vec<(Ty, &'a Expr)> = vec![];
+        let mut defaults: Vec<(Name, Ty, &'a Expr)> = vec![];
         let own = self.t.mk(TyK::Nom(d, args.clone().into()));
         let trace = self.trace_of(&self.show(own), self.d.ty(d).span, Span::default());
         for i in 0..self.d.ty(d).fields.len() {
@@ -74,7 +80,7 @@ impl<'a> Checker<'a> {
                 None => {
                     let v = self.open_at((trace, at, i as u32));
                     if let Some(e) = default {
-                        defaults.push((v, e));
+                        defaults.push((name.clone(), v, e));
                     }
                     v
                 }
@@ -88,15 +94,15 @@ impl<'a> Checker<'a> {
             // Only the type is wanted; the constructor checks the expression again.
             let errors = self.cxr().diags.len();
             self.in_module(module, env, |s| {
-                for (v, e) in defaults {
-                    let x = s.expr(e, None);
+                for (name, v, e) in defaults {
+                    let x = s.default_value(&name, e, |s| s.expr(e, None));
                     let t = if s.t.get(x.ty) == TyK::NoneT {
                         let v = s.open(e.span, 0);
                         s.t.optional(v)
                     } else {
                         x.ty
                     };
-                    if !s.t.has_error(t) && s.t.get(t) != TyK::Unit {
+                    if s.endless_defaults.contains(&e.span) || !s.t.has_error(t) && s.t.get(t) != TyK::Unit {
                         s.share_literals(t);
                         s.t.unify(v, t);
                     }
@@ -534,10 +540,10 @@ impl<'a> Checker<'a> {
         if !self.pending.is_empty() {
             self.force_lambdas();
         }
-        let self_ty = self_ty.map(|t| self.settle(t));
-        let generics: Vec<(Name, Ty)> = generics.into_iter().map(|(n, t)| (n, self.settle(t))).collect();
-        let params: Vec<Ty> = params.into_iter().map(|t| self.settle(t)).collect();
-        let params = self.recursive_params(f, self_ty, params);
+        let mut self_ty = self_ty.map(|t| self.settle(t));
+        let mut generics: Vec<(Name, Ty)> = generics.into_iter().map(|(n, t)| (n, self.settle(t))).collect();
+        let mut params: Vec<Ty> = params.into_iter().map(|t| self.settle(t)).collect();
+        self.recursive_types(f, &mut self_ty, &mut generics, &mut params);
         let key = InstKey { func: Some(f), init: None, self_ty, generics: generics.iter().map(|g| g.1).collect(), params: params.clone() };
         if let Some(&i) = self.keys.get(&key) {
             return i;
@@ -597,11 +603,14 @@ impl<'a> Checker<'a> {
             leaks_self: false,
         });
         if params.iter().any(|p| self.t.oversized(*p)) {
-            self.err(
-                at,
-                format!("`{}` would have to be compiled for endlessly many types", def.name.name),
-                format!("`{}` harus dikompilasi untuk tipe yang tidak ada habisnya", def.name.name),
-            );
+            self.report_runaway(&def.name.name, at, None);
+            self.insts[id.ix()].state = InstState::Done;
+            self.insts[id.ix()].ret = ERROR;
+            return id;
+        }
+        if self.is_runaway(id) {
+            let help = self.runaway_help(def, &params);
+            self.report_runaway(&def.name.name, at, help);
             self.insts[id.ix()].state = InstState::Done;
             self.insts[id.ix()].ret = ERROR;
             return id;
@@ -613,16 +622,102 @@ impl<'a> Checker<'a> {
         id
     }
 
-    /// An argument of a recursive call whose type is not known yet, such as `[]`, has the type that the function is being
-    /// compiled for. Else every call would ask for one more instance, without an end.
-    fn recursive_params(&mut self, f: FnId, self_ty: Option<Ty>, params: Vec<Ty>) -> Vec<Ty> {
-        if !params.iter().any(|p| self.t.has_vars(*p)) {
-            return params;
+    /// What is not known yet about a recursive call, such as the type of `[]`, of the parameters of a lambda or
+    /// of a type parameter, is as in the instance that is being compiled. Else every call would ask for one
+    /// more instance, without an end.
+    fn recursive_types(&mut self, f: FnId, self_ty: &mut Option<Ty>, generics: &mut [(Name, Ty)], params: &mut [Ty]) {
+        if !self_ty.iter().chain(params.iter()).chain(generics.iter().map(|g| &g.1)).any(|t| self.t.has_vars(*t)) {
+            return;
         }
-        let same = |i: &&Inst| matches!(i.kind, InstKind::Fn(g) if g == f) && i.self_ty == self_ty && i.params.len() == params.len();
-        let Some(own) = self.ctxs.iter().rev().map(|c| &self.insts[c.inst.ix()]).find(same).map(|i| i.params.clone()) else { return params };
-        let known = |s: &mut Self, p: Ty, own: Ty| if s.t.has_vars(p) && s.t.unify(p, own) { own } else { p };
-        params.into_iter().zip(own).map(|(p, own)| known(self, p, own)).collect()
+        let outer = self.ctxs.iter().rev().map(|c| &self.insts[c.inst.ix()]);
+        let outer = outer.filter(|i| matches!(i.kind, InstKind::Fn(g) if g == f) && i.params.len() == params.len());
+        let outer: Vec<_> = outer.map(|i| (i.self_ty, i.params.clone(), i.key.as_ref().map_or(vec![], |k| k.generics.clone()))).collect();
+        // The first `Stack().copy()` inside `copy` may be about a stack of something else.
+        let other = |s: &mut Self, own: Option<Ty>, t: Option<Ty>| own.zip(t).is_some_and(|(own, t)| s.t.has_vars(t) && s.t.unify(t, own));
+        let deep = outer.len() > 1;
+        for (own_self, own_params, own_generics) in outer {
+            if own_self != *self_ty && !(deep && other(self, own_self, *self_ty)) {
+                continue;
+            }
+            *self_ty = own_self;
+            let pairs = params.iter_mut().zip(own_params).chain(generics.iter_mut().map(|g| &mut g.1).zip(own_generics));
+            for (t, own) in pairs {
+                self.recursive_type(t, own);
+            }
+            return;
+        }
+    }
+
+    fn recursive_type(&mut self, t: &mut Ty, own: Ty) {
+        // With the types of its parameters a lambda tells what it returns itself: it may be something else.
+        if let (TyK::Func(params, _), TyK::Func(own_params, _)) = (self.t.get(*t), self.t.get(own)) {
+            if self.t.has_vars(*t) && params.len() == own_params.len() {
+                params.iter().zip(own_params.iter()).for_each(|(p, own)| _ = self.t.unify(*p, *own));
+                self.force_lambdas();
+                *t = self.t.zonk(*t);
+            }
+        }
+        if self.t.has_vars(*t) {
+            *t = if self.t.unify(*t, own) { own } else { self.settle(*t) };
+        }
+    }
+
+    /// The instance is one of too many that a function or a constructor asks for while it is being compiled
+    /// itself. Programs that end need a handful of them.
+    fn is_runaway(&mut self, id: InstId) -> bool {
+        let Some(key) = self.source_of(id) else { return false };
+        let depth = self.ctxs.iter().filter(|c| self.source_of(c.inst).as_ref() == Some(&key)).count() as u32;
+        if depth == 0 {
+            return false;
+        }
+        let n = self.nested.entry(key).or_default();
+        *n += depth;
+        *n >= MOST_NESTED
+    }
+
+    /// The function or class behind an instance. Its number may change when the code around it is checked again.
+    fn source_of(&self, id: InstId) -> Option<(Name, Span, bool)> {
+        match self.insts[id.ix()].kind {
+            InstKind::Fn(f) => Some(&self.d.func(f).def.name).map(|n| (n.name.clone(), n.span, false)),
+            InstKind::Ctor { class, .. } => match self.t.kind_ref(class) {
+                TyK::Nom(d, _) => Some((self.d.ty(*d).name.clone(), self.d.ty(*d).span, true)),
+                _ => None,
+            },
+            InstKind::Module(_) => None,
+        }
+    }
+
+    fn report_runaway(&mut self, name: &str, at: Span, help: Option<(String, String)>) {
+        let d = Diag::error(
+            at,
+            format!("`{name}` {ENDLESS}"),
+            format!("`{name}` harus dikompilasi untuk tipe yang tidak ada habisnya"),
+        );
+        self.diag(match help {
+            Some((en, id)) => d.help(en, id),
+            None => d,
+        });
+    }
+
+    /// How to tell the types of a function that calls itself with ever new ones.
+    fn runaway_help(&self, def: &ast::FuncDef, types: &[Ty]) -> Option<(String, String)> {
+        let open: Vec<_> = def.params.iter().zip(types).filter(|(p, _)| p.ty.is_none() && &*p.name.name != "self").collect();
+        let Some((p, t)) = open.iter().find(|(_, t)| self.t.has_vars(**t)).or(open.first()) else {
+            let g = def.generics.first()?;
+            let call = format!("{}[int]", def.name.name);
+            return Some((format!("say what `{}` is in the call inside it, for example `{call}`", g.name), format!("sebutkan `{}` di pemanggilan di dalamnya, misalnya `{call}`", g.name)));
+        };
+        let example = match self.t.get(**t) {
+            TyK::Func(ps, _) => format!("fn({}) -> int", vec!["int"; ps.len()].join(", ")),
+            TyK::List(_) => "list[int]".to_string(),
+            TyK::Dict(..) => "dict[str, int]".to_string(),
+            _ => "int".to_string(),
+        };
+        let n = &p.name.name;
+        Some((
+            format!("`{}` calls itself, each time with other types; write the type of `{n}`, for example `{n}: {example}`", def.name.name),
+            format!("`{}` memanggil dirinya sendiri, setiap kali dengan tipe lain; tulis tipe `{n}`, misalnya `{n}: {example}`", def.name.name),
+        ))
     }
 
     // -------------------------------------------------------- virtual calls
@@ -861,7 +956,27 @@ impl<'a> Checker<'a> {
         let decl = self.d.ty(d);
         let module = decl.module;
         let env = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
-        Some(self.in_module(module, env, |s| s.expr_to(e, ty, &Why::Field(name.to_string()))))
+        Some(self.in_module(module, env, |s| s.default_value(&name, e, |s| s.expr_to(e, ty, &Why::Field(name.to_string())))))
+    }
+
+    /// Checks the default `e` of the field `name`. A constructor call contains the defaults that it uses, so
+    /// one that needs itself would never end.
+    fn default_value(&mut self, name: &Name, e: &'a Expr, f: impl FnOnce(&mut Self) -> TExpr) -> TExpr {
+        if self.endless_defaults.contains(&e.span) {
+            return TExpr::error(e.span);
+        }
+        let key = (self.cur, e.span);
+        if self.defaults.contains(&key) {
+            self.diag(
+                Diag::error(e.span, format!("the default of `{name}` needs `{name}` itself"), format!("nilai awal `{name}` memerlukan `{name}` sendiri"))
+                    .help(format!("give `{name}` its value in `__init__`"), format!("beri `{name}` nilainya di `__init__`")),
+            );
+            return TExpr::error(e.span);
+        }
+        self.defaults.push(key);
+        let x = f(self);
+        self.defaults.pop();
+        x
     }
 
     /// An abstract method (`@abstractmethod`) that objects of this class would lack.
@@ -988,6 +1103,12 @@ impl<'a> Checker<'a> {
             never_returns: false,
             leaks_self: false,
         });
+        if self.is_runaway(id) {
+            let name = self.show(class);
+            self.report_runaway(name.split('[').next().unwrap_or_default(), at, None);
+            self.insts[id.ix()].state = InstState::Done;
+            return id;
+        }
         self.schedule(id, false);
         id
     }

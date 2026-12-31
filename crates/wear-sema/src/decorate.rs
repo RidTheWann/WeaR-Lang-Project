@@ -199,7 +199,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], count: 0 };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0 };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
@@ -258,6 +258,8 @@ struct Pass<'a> {
     enum_bases: HashMap<Name, (crate::enums::Kind, Vec<Rc<FuncDef>>)>,
     /// Local functions that were copied as decorators.
     copied: Vec<Name>,
+    /// Names of the functions whose bodies, or copies of them, are being worked on.
+    inside: Vec<Span>,
     count: u32,
 }
 
@@ -722,11 +724,12 @@ pub fn class_bodies(b: &mut Block) {
         if c.fields.iter().any(|f| &*f.name.name == "__slots__") {
             Rc::make_mut(c).fields.retain(|f| &*f.name.name != "__slots__");
         }
-        let mut known: Vec<Ident> = c.fields.iter().filter(|f| f.default.is_some()).map(|f| f.name.clone()).collect();
-        known.extend(c.consts.iter().map(|c| c.0.clone()));
+        // `width = width + 1` still means the `width` of the module, so a name counts from the end of its value on.
+        let mut known: Vec<(Name, u32)> = c.fields.iter().filter_map(|f| Some((f.name.name.clone(), f.default.as_ref()?.span.hi))).collect();
+        known.extend(c.consts.iter().map(|c| (c.0.name.clone(), c.2.span.hi)));
         let mentions = |e: &Expr| {
             let mut found = false;
-            rewrite_expr(&mut e.clone(), &mut |e| found |= matches!(&e.kind, ExprKind::Name(n) if known.iter().any(|k| k.name == *n)));
+            rewrite_expr(&mut e.clone(), &mut |e| found |= matches!(&e.kind, ExprKind::Name(n) if known.iter().any(|k| k.0 == *n)));
             found
         };
         let values = c.fields.iter().filter_map(|f| f.default.as_ref()).chain(c.consts.iter().map(|c| &c.2));
@@ -739,7 +742,7 @@ pub fn class_bodies(b: &mut Block) {
         let mut fix = |e: &mut Expr| {
             rewrite_expr(e, &mut |e| {
                 let ExprKind::Name(n) = &e.kind else { return };
-                if known.iter().any(|k| k.name == *n && k.span.lo < e.span.lo) {
+                if known.iter().any(|k| k.0 == *n && k.1 <= e.span.lo) {
                     e.kind = ExprKind::Attr {
                         obj: Box::new(name(&class.name, e.span)),
                         name: Ident { name: n.clone(), span: e.span },
@@ -792,7 +795,11 @@ pub fn set_attributes(b: &mut Block) {
 
 impl Pass<'_> {
     fn error(&mut self, span: Span, en: impl Into<String>, id: impl Into<String>, help: (&str, &str)) {
-        self.diags.push(Diag::error(span, en, id).help(help.0, help.1));
+        let d = Diag::error(span, en, id).help(help.0, help.1);
+        // Every copy of a decorator has the same mistakes.
+        if !self.diags.iter().any(|x| x.span == span && x.msg.en == d.msg.en) {
+            self.diags.push(d);
+        }
     }
 
     fn block(&mut self, b: &mut Block, top: bool) {
@@ -1036,7 +1043,9 @@ impl Pass<'_> {
         self.scopes.push(functions_of(&f.body));
         self.partial_defs(&f.params, &mut f.body, false);
         self.scopes.pop();
+        self.inside.push(f.name.span);
         self.block(&mut f.body, false);
+        self.inside.pop();
         let decorators = std::mem::take(&mut f.decorators);
         // Marks above and below the first decorator that is a function of the program.
         let mut outer = vec![];
@@ -1051,6 +1060,7 @@ impl Pass<'_> {
                     self.unknown(&d, &place);
                     continue;
                 }
+                Target::Func(def, ..) if self.is_endless(&def, d.span) => return,
                 t => {
                     calls.push((d, t));
                     continue;
@@ -1491,6 +1501,29 @@ impl Pass<'_> {
         false
     }
 
+    /// Reports a decorator that its own body uses: applying it once would apply it again and again.
+    fn is_endless(&mut self, deco: &FuncDef, at: Span) -> bool {
+        if !self.inside.contains(&deco.name.span) {
+            return false;
+        }
+        let n = &deco.name.name;
+        let (en, id) = if deco.span.file == at.file && deco.span.lo <= at.lo && at.hi <= deco.span.hi {
+            (format!("`{n}` decorates a function in its own body"), format!("`{n}` menghias fungsi di dalam tubuhnya sendiri"))
+        } else {
+            (format!("`{n}` decorates a function in a decorator that `{n}` uses itself"), format!("`{n}` menghias fungsi di dalam dekorator yang dipakai `{n}` sendiri"))
+        };
+        self.error(
+            at,
+            en,
+            id,
+            (
+                "this would call the decorator again and again; if the function below should stand behind the decorator, indent both less",
+                "dekorator ini akan dipanggil tanpa henti; kalau fungsi di bawahnya seharusnya berada setelah dekorator, kurangi indentasi keduanya",
+            ),
+        );
+        true
+    }
+
     /// `real`: signature of the decorated function; `result`: calling `value` gives something.
     fn apply(&mut self, d: &Decorator, target: Target, value: Expr, real: Signature, result: bool, out: &mut Block) -> Option<Applied> {
         let at = d.span;
@@ -1510,7 +1543,9 @@ impl Pass<'_> {
         copy.name = ident(format!("{}.{}", def.name.name, self.count), def.name.span);
         (copy.export, copy.doc) = (false, None);
         copy.decorators.clear();
+        self.inside.push(def.name.span);
         self.block(&mut copy.body, false);
+        self.inside.pop();
         let mut letters: Vec<Ident> = (0..real.params.len()).map(|i| ident(format!("T.{i}"), at)).collect();
         letters.extend(result.then(|| ident("T.result", at)));
         let n = real.params.len();
