@@ -1,0 +1,4 @@
+# Parts of Python's modules for processes that do not exist.
+from multiprocessing.shared_memory import SharedMemory  # error: module `multiprocessing.shared_memory` not found
+from multiprocessing.pool import Pool, ThreadPool, Worker  # error: module `multiprocessing.pool` has no `Worker`
+from concurrent.futures import Executor  # error: module `concurrent.futures` has no `Executor`

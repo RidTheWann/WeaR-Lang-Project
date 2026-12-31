@@ -329,7 +329,7 @@ impl<'a> Checker<'a> {
         if let (TyK::List(e), false) = (self.t.get(t), set) {
             // `shapes.extend(circles)`
             let (e, elem) = (self.concrete(e), self.concrete(elem));
-            if e != elem && self.is_class(e) && self.is_class(elem) && self.upcast_path(e, elem).is_some() {
+            if e != elem && self.is_class(e) && self.is_class(elem) && self.upcast_path(e, elem) == Some(true) {
                 let empty = TExpr::new(TK::ListLit(vec![]), want, span);
                 return self.prelude_call("__as_items_of", vec![x, empty], span);
             }

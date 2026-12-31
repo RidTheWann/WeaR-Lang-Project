@@ -1,0 +1,53 @@
+# Parameters with default values, and arguments in a list, for a function that another process calls.
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool, Process
+
+def greet(name, greeting="Hello", punct="!"):
+    return f"{greeting}, {name}{punct}"
+
+def pair(a: int, b: str) -> str:
+    return b * a
+
+seen = []
+def ready(a: int, b: str):
+    seen.append((a, b))
+
+def first(x: int) -> str:
+    return repr(seen[-1]) + str(x)
+
+def show(name, greeting="Hello", punct="!"):
+    print(f"{greeting}, {name}{punct}", flush=True)
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor(2) as ex:
+        print(ex.submit(greet, "a").result())
+        print(ex.submit(greet, "a", "b").result())
+        print(ex.submit(greet, "a", "b", "c").result())
+        print(ex.submit(greet, "a", punct="c").result())
+        print(list(ex.map(greet, ["a", "b"])))
+        print(list(ex.map(greet, ["a", "b"], ["c", "d"])))
+    with Pool(2) as p:
+        print(p.apply(greet, ("a", "b")))
+        print(p.apply(greet, ("a", )))
+        print(p.apply_async(greet, ("a", "b", "c")).get())
+        print(p.map(greet, ["a", "b"]))
+        print(p.starmap(greet, [("a", "b")]))
+        print(p.starmap(greet, [("a", )]))
+        print(p.apply(pair, [2, "ab"]), p.apply_async(pair, args=[3, "x"]).get())
+    with Pool(1, initializer=ready, initargs=[1, "x"]) as p:
+        print(p.map(first, [5]))
+    with ProcessPoolExecutor(1, initializer=ready, initargs=[1, "y"]) as ex:
+        print(ex.submit(first, 6).result())
+    for args in [("a",), ("b",)]:
+        q = Process(target=show, args=args)
+        q.start()
+        q.join()
+    q = Process(target=show, args=("a", "b", "c"))
+    q.start()
+    q.join()
+    q = Process(target=show, args=["a", "b"])
+    q.start()
+    q.join()
+    q = Process(target=show, args=["a", "b", "."])
+    q.start()
+    q.join()

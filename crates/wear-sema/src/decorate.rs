@@ -184,7 +184,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
         if let StmtKind::Import(i) = &s.kind {
             if let Some(&m) = imports.get(&s.span) {
                 let module = &mods[m.0 as usize];
-                tasks |= module.is_std && matches!(&*module.name, "multiprocessing" | "futures");
+                tasks |= module.is_std && matches!(&*module.name, "multiprocessing" | "pool" | "dummy" | "futures");
                 imported(mods, m, i, &mut own);
             }
         }

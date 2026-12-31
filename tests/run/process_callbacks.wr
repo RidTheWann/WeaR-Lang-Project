@@ -1,0 +1,56 @@
+# Functions that are called with results: an error there is only reported, and they may give new tasks.
+import os, sys, time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed, wait
+from multiprocessing import Pool
+def f(x):
+    return x * x
+def bad(x):
+    raise ValueError(f"bad {x}")
+log = []
+def cb(fu):
+    log.append(fu.result())
+def cbbad(fu):
+    raise RuntimeError("in callback")
+def main():
+    with ProcessPoolExecutor(2) as ex:
+        def chain(fu):
+            z = fu.result()
+            log.append(z)
+            if z < 1000:
+                ex.submit(f, z + 1).add_done_callback(chain)
+        a = ex.submit(f, 1)
+        a.add_done_callback(chain)
+        while len(log) < 4:
+            ex.submit(f, 0).result()
+        b = ex.submit(f, 5)
+        b.add_done_callback(cbbad)
+        b.add_done_callback(cb)
+        print(b.result())
+        wait([b])
+        c = ex.submit(f, 6)
+        c.result()
+        c.add_done_callback(cbbad)
+        print("still here")
+    print(log)
+    with Pool(2) as p:
+        errs = []
+        r = p.apply_async(bad, (3,), error_callback=errs.append)
+        try:
+            r.get()
+        except ValueError as e:
+            print(e, len(errs), r.successful())
+        r2 = p.map_async(f, range(4), callback=print)
+        r2.wait()
+        time.sleep(0.05)
+        q = p.starmap_async(pow, [(1, 2), (2, 3)])
+        print(q.get(5))
+    with ThreadPoolExecutor(2) as ex:
+        t = ex.submit(bad, 1)
+        print(t.exception())
+        try:
+            t.result()
+        except ValueError as e:
+            print(e)
+        for fu in as_completed([ex.submit(f, i) for i in range(1)]):
+            print(fu.result())
+main()

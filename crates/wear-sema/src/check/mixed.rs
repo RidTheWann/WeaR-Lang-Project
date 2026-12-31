@@ -97,16 +97,16 @@ impl<'a> Checker<'a> {
         Some(arms.fold(last, one))
     }
 
-    /// `f(1, "a")` with `def f(*args)`: the tuple `(1, "a")` if the values have different types. Otherwise
-    /// `items` has the checked values.
-    pub(super) fn pack_mixed(&mut self, items: &mut [Piece<'a>], span: Span) -> Option<TExpr> {
+    /// `f(1, "a")` with `def f(*args)`: the tuple `(1, "a")` if the values have different types or
+    /// if their number matters (`counted`). Otherwise `items` has the checked values.
+    pub(super) fn pack_mixed(&mut self, items: &mut [Piece<'a>], counted: bool, span: Span) -> Option<TExpr> {
         let (mut xs, mut common, mut mixed) = (vec![], None, false);
-        if !items.iter().all(|p| matches!(p, Piece::One(_))) {
+        if items.is_empty() || !items.iter().all(|p| matches!(p, Piece::One(_))) {
             return None;
         }
         for p in items.iter() {
             let Piece::One(v) = p else { continue };
-            let x = self.av(v, common.filter(|_| !mixed));
+            let x = self.av(v, common.filter(|_| !mixed && !counted));
             let x = self.require_value(x);
             if matches!(x.kind, TK::Error) {
                 return Some(x);
@@ -120,7 +120,7 @@ impl<'a> Checker<'a> {
             };
             xs.push(x);
         }
-        if !mixed {
+        if !mixed && !counted {
             items.iter_mut().zip(xs).for_each(|(p, x)| *p = Piece::One(Av::T(x)));
             return None;
         }

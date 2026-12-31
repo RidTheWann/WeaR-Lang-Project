@@ -1,0 +1,27 @@
+# The workers stay and get the next tasks; a function with variables of another one needs a new worker.
+import os
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool
+
+calls = 0
+def count(x: int) -> int:
+    global calls
+    calls += 1
+    return calls
+
+def main():
+    with ProcessPoolExecutor(2) as ex:
+        print(len({ex.submit(os.getpid).result() for _ in range(100)}) <= 2)
+        print(sum([f.result() for f in [ex.submit(abs, -x) for x in range(5000)]]))
+    with Pool(1) as pool:
+        print([pool.apply(count, (i,)) for i in range(4)], calls)
+        for k in range(3):
+            print(pool.map(lambda x: x * k, range(4)), pool.apply(lambda: k), pool.map(len, ["ab" * k]))
+    with Pool(2) as pool:
+        rs = []
+        for k in range(200):
+            rs.append(pool.apply_async(abs, (-k,)) if k % 3 > 0 else pool.apply_async(lambda x: x + k, (0,)))
+        print([r.get() for r in rs] == list(range(200)))
+
+if __name__ == "__main__":
+    main()

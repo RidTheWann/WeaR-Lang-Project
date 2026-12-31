@@ -1096,8 +1096,8 @@ fn reserved_names() {
 fn globals_are_checked() {
     let mut p = Prog::new();
     let error = p.ty(Type::Class(ClassId(0)));
-    p.p.globals.push(Global { name: "config".into(), symbol: "config".into(), ty: error, needs_check: true });
-    p.p.globals.push(Global { name: "count".into(), symbol: "count".into(), ty: INT, needs_check: false });
+    p.p.globals.push(Global { name: "config".into(), symbol: "config".into(), ty: error, needs_check: true, varies: true });
+    p.p.globals.push(Global { name: "count".into(), symbol: "count".into(), ty: INT, needs_check: false, varies: true });
     let mut main = Body::new("main", &[], UNIT);
     let count = e(E::Global(GlobalId(1)), INT);
     main.add(s(S::OpAssign(count.clone(), B::Add, int(2)))).add(show(count));
