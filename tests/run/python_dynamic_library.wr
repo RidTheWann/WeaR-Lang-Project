@@ -1,0 +1,53 @@
+ages = {"Ann": 30, "Bob": 25}
+print(ages.get("Zed", "n/a"), ages.get("Ann", "n/a"))
+x = ages.get("Zed", "unknown")
+print(x)
+print(ages.pop("Zed", "gone"))
+it = iter([1, 2])
+print(next(it), next(it), next(it, "empty"))
+print(max([], default="nothing"))
+class P:
+    def __init__(self): self.x = 1
+p = P()
+print(getattr(p, "x", "none"), getattr(p, "y", "none"))
+v = getattr(p, "y", "none")
+print(v)
+a, b = ages.get("Ann", "?"), ages.get("Cid", "?")
+print(a, b)
+from itertools import zip_longest
+for q, r in zip_longest([1, 2, 3], ["a"], fillvalue="-"):
+    print(q, r)
+import itertools
+print(list(itertools.chain([1, 2], ["a"])))
+print(dict(zip(["a", "b"], [1, "x"])))
+print(dict([("a", 1), ("b", "x")]))
+xs = [1, 2] + ["a"]
+print(xs)
+xs.extend(["b", 3.5])
+print(xs)
+ys = [1, 2]
+ys += ["c"]
+print(ys)
+xs[0] = "first"
+print(xs)
+xs.insert(0, None)
+print(xs, xs.index("a"), "b" in xs, xs.count(2))
+t = (1, "a") + (2.5,)
+print(t)
+d = {"n": 1}
+d.setdefault("s", "x")
+print(d)
+print({"a": 1} | {"b": "x"})
+from collections import defaultdict, OrderedDict, Counter, deque
+dd = defaultdict(list)
+dd["a"].append(1)
+dd["b"].append(2)
+print(dict(dd))
+q = deque()
+q.append(1)
+q.append("two")
+print(q.popleft(), q.popleft())
+s = {1, "a", 2.5}
+print(len(s), "a" in s)
+s.add("b")
+print(len(s))

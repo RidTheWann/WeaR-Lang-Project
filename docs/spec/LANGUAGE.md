@@ -97,7 +97,7 @@ ordinary functions, not keywords.
 | `iter[T]` | generator or other iterator over elements `T`, reference type (5.1) |
 | `T?` | optional: a `T` or `none`. `T??` is `T?` |
 | `fn(A, B) -> R` | function value; `fn(A)` returns nothing |
-| `class` | reference type, single inheritance, identity |
+| `class` | reference type, inheritance (6), identity |
 | `struct` | value type: assignment copies, no inheritance |
 | `enum` | tagged union with optional payloads (immutable) |
 | `weak C` | weak reference to a class instance |
@@ -117,7 +117,8 @@ apart, and after a test for all but one it is that one. `[Circle(1), Square(2)]`
 
 Annotations of Python that WeaR has no type for are comments where the type can be found out: `Any`, `object`, `Callable`, `Callable[..., R]` and unions like `int | str` for a parameter, a
 result, a field or a variable with a value; a parameter also takes `Iterable[T]`, `Sequence[T]`, `Mapping[K, V]`, `type[C]` and the other names of `collections.abc`, whose methods are then
-looked for in the type of the argument. All uses of a field or variable must agree on one type; for several, define an enum with one variant per type.
+looked for in the type of the argument. All uses of a field or variable agree on one type; if they do not, it is a `Json` (8.3) as long as the values are plain data, and an error for objects.
+A variable declared as `x: int | str` holds a `Json` from the start, and so do the elements of `list[int | str]` and the values of `dict[str, Any]`: `isinstance` and `match` take them apart.
 `T = TypeVar("T")` makes `T` a type parameter of the classes with `Generic[T]` or a base such as `Box[T]`; elsewhere it says nothing. `Literal["r", "w"]` is `str`, `Annotated[T, ...]` is `T`,
 `NewType("Id", int)` is `int`, `Self` the type that the method returns, `X: Final = 3` declares `X`.
 `@overload` headers and `if TYPE_CHECKING:` are read as Python means them, and `cast(T, x)` is `x`.
@@ -159,12 +160,13 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   whose first value is any other int (`x = n`) and that gets a float in a branch or a loop, where it cannot become another variable (3). Declared types do
   not change, and `--strict` makes both errors.
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
-  float mix to float. Otherwise mixed element types are an error.
+  float mix to float. Other plain data gives a `list[Json]` (8.3); objects next to data are an error.
 * A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:
   objects of different classes give their nearest common base class, or their union if they have none (`shapes = []` with `append(Circle(1))` and
   `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either, `{"c": Circle, "s": Square}`). For a field, an element (`d[k] = v`,
   `xs.append(v)` on what was `[]` or `{}`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
-  then (`100` prints as `100.0`). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
+  then (`100` prints as `100.0`), and so are all results of a function that returns an int here and a float there, which the compiler points out. Plain data of several
+  types (`self.items.append(1)`, later `append("two")`; `return "division by zero"` next to `return a / b`) becomes a `Json` with a warning (8.3). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
   (`cur = goal` / `while cur is not none: ... cur = came[cur]`; for objects also `while node:`), else it needs `x: int? = 1`. Declared
   types never change.
 
@@ -272,7 +274,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   arguments: `print(*xs, sep=", ")`, `max(*xs)`, `zip(*rows)`. `zip(*rows)` gives `tuple[T, ...]`, or fixed tuples if the rows are fixed tuples.
 * `dict(a=1, b=2)` and `d.update(a=1)` make the keys from the names.
 * `f(x, **d)`, `Item(**row)`: every parameter without an argument of its own gets the value of its name in the dict or in the JSON object `d`. A missing name without a default and a
-  name that is no parameter raise TypeError. All values of a `dict[str, T]` have the type `T`, so for parameters of different types `d` is a JSON object. One `**d` per call, and no `*xs` next to it.
+  name that is no parameter raise TypeError. One `**d` per call, and no `*xs` next to it.
 * `def f(x, **options)`: the arguments whose names are no parameters become the dict `options`, `f(1, size=2)` gives `{"size": 2}`; without any it is empty. `**options: float`
   is a `dict[str, float]`; without a type the call decides it, and values of different types make it a JSON object. `**options` comes last. `f(1, **options)` passes the names on, and
   `fn(*args, **options)` calls a function value, which has no names, so `options` must be empty then (TypeError). A lambda, `extern` or `export` function has neither `*args` nor `**options`.
@@ -287,11 +289,12 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
   class. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
-  a function value knows its name too: `for f in [bubble, quick]: print(f.__name__)`, `<lambda>` for a lambda; `__qualname__` is `Stack.push` or `outer.<locals>.inner`. `T.__doc__` and `f.__doc__` are the description or none, `f` being the name of a function. `issubclass(A, B)` takes names of classes. Where the static type decides, the answer is known to the compiler and only
+  a function value knows its name too: `for f in [bubble, quick]: print(f.__name__)`, `<lambda>` for a lambda; `__qualname__` is `Stack.push` or `outer.<locals>.inner`. `T.__doc__` and `f.__doc__` are the description or none, `f` being the name of a function. `issubclass(A, B)` takes names of classes. `callable(x)` is answered by the type of `x`. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
   `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`, which must have the same parameters then. Other names that the program makes up are an error.
+  `self.__dict__["x"]` is the field `x`.
 
 ### 4.1 Evaluation order
 
@@ -472,8 +475,12 @@ enum Shape:
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
   else `a = a + b`.
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
-  of the base class is. `__new__`, `__setattr__`, `__delattr__`, `__getattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
+  of the base class is. `__new__`, `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
+* `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` too;
+  `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. Both are compiled once for every name in the program:
+  `name == "size"`, `name.startswith("_")` and `name in FIELDS` are known then, and `return getattr(self._target, name)` hands every attribute on with its own type and every method with
+  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
 * `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
 * `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
@@ -496,7 +503,13 @@ enum Shape:
   `Point = namedtuple("Point", "x y", defaults=[0])` is a generic one: the types of the fields follow from each call. The names must be written out. No class can inherit from a NamedTuple,
   but `class Point(namedtuple("Point", "x y")):` adds methods.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
-* Several base classes: only `ABC`, `object`, `Generic[T]` and `Protocol` may stand beside the one real base; they mean nothing,
+* `class D(A, B)` has several base classes. Names are looked up in Python's order (C3; an order that does not exist is an error), and `super()` goes on in that order: in a method of
+  `A` it means `B` when the object is a `D`. The fields and methods of all of them belong to `D`, and a `D` fits wherever an `A` or a `B` is expected: in `list[B]`, as an argument, in `isinstance`
+  and `match`. `ABC`, `object`, `Generic[T]` and `Protocol` may stand among them. A class that is only meant as a part of others may use what they have; its methods are checked there.
+  `def __init__(self, a, **kw): super().__init__(**kw)` works, with arguments of any types, and what is left over at the end is an error. A new object must run the
+  `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own. Enums, structs and named tuples have no other base class.
+  A field or a method of an object whose static type is a further base class costs a test of its class; everything else is as fast as with one base class.
+* `ABC`, `object`, `Generic[T]` and `Protocol` beside a base class mean nothing,
   except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class of the same file that has all methods of the protocol
   gets it as its base if it has no other one. A parameter with a protocol as its type accepts every class with these methods.
 
@@ -669,7 +682,8 @@ Where these modules differ from Python:
 * An operator with a `str` or `float` on the other side gives that type, otherwise a `Json`. `total = 0` with `total += j["n"]` later is a `Json`, too, so that a float can be added.
 * A list or dict inside does not turn into a `list[str]` by itself, for changes to the copy would be lost: write `list(j["tags"])`, `dict(j["sizes"])`, `set(...)`, `sorted(...)`.
 * `Item(**j)` hands the names of an object on as arguments (6).
-* `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError.
+* `int(j)`, `float(j)`, `str(j)`, `bool(j)` convert as in Python; `as_int()`, `as_str()`, `as_list()` ... check the kind and raise ValueError. A missing name raises KeyError, a wrong index IndexError, and what the
+  kind of the value does not have a TypeError or AttributeError with Python's text (`'int' object is not subscriptable`).
 * `del j["name"]`, `j is None`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
 
 `loads` raises `JSONDecodeError` with Python's text and `msg`, `pos`, `lineno`, `colno`, and reads `NaN` and `Infinity`; `parse` says what it expected and takes only what the JSON standard allows.
@@ -684,8 +698,16 @@ person = {"name": "Budi", "age": 20, "tags": ["a", "b"]}     # dict[str, Json]
 print(json.dumps(person))
 ```
 
-In a module that imports `json` (or `Json` from it), `csv`, `logging`, `pprint` or `unittest`, the elements of a list or dict literal that have no common type are `Json`. Elsewhere such a literal
-is an error.
+**Values of several types.** No import is needed for `row = {"name": "Ann", "age": 30}` or `[1, "two", none]`: where int, float, bool, str, none and lists, tuples or dicts (with `str` keys) of
+these meet in one list, dict, field or function result whose type is not declared, the type is `Json`, in the example `dict[str, Json]`. The compiler warns once per file, because mistakes with such
+values show only when the program runs; a module that imports `json`, `csv`, `logging`, `pprint` or `unittest`, or has annotations such as `dict[str, Any]`, gets no warning. The rest of the
+program keeps its types and its speed.
+
+* A declared type stays as it is: with `xs: list[int] = []`, `xs.append("x")` is an error. So are objects, sets or functions among data (give the classes a common base, or use a dataclass), and keys of
+  several types in a dict. A plain variable does not change into a `Json` because of a later assignment.
+* `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
+* A tuple in such a value stays a tuple (`kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
+* A list or dict that is put into such a value is copied: changes through the old name are not seen there. A list of `Json` and a dict of `Json` are shared as in Python.
 
 ### 8.4 Files and folders
 

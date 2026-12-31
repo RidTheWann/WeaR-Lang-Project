@@ -1,0 +1,17 @@
+# Values of several types get the type `Json`: one note for each file, and declared types stay strict.
+class Cat: pass
+row = {"name": "Ann", "age": 30}  # warning: values of several types meet here (`str` and `int`): they get the type `Json`
+print([1, none, "x"], row + 1)    # error: `+` does not work between `dict[str, Json]` and `int`
+row["cat"] = Cat()                # error: elements must have one type: expected `Json`, found `Cat`
+ages: dict[str, int] = {"Ann": 30}
+ages["Bob"] = "x"                 # error: elements must have one type: expected `int`, found `str`
+def mean(xs):
+    if len(xs) == 1: return xs[0]
+    return sum(xs) / len(xs)      # warning: `mean` returns `float` here but `int` in another place: every result is a `float`
+print(mean([1]), mean([1, 2]))    # help: write `-> float` behind the parameters if that is meant
+def size(x: int) -> int: return x
+size(row)                         # error: argument `x` of `size` must be `int`, not `dict[str, Json]`
+n = 5
+if len(ages) > 1:
+    n = "x"                       # error: `n` is `int`; cannot assign a value of type `str`
+print(n)

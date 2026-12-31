@@ -1,0 +1,8 @@
+C.f A.f B.f A.f C.g B.g B.f
+true false true
+c a b other other
+A.f a
+C.f A.f B.f A.f c
+B.f B.g b
+C.f A.f B.f A.f C.g B.g B.f c
+also b C.g B.g B.f

@@ -284,17 +284,17 @@ What is different:
 | In Python | In WeaR |
 |---|---|
 | Anything can be `None` | Only `T?` can be none. Without a check the compiler warns, and the program raises the `TypeError` or `AttributeError` of Python if it is none; with `--strict` the check is a must. `node.left!` says "I know it is there". |
-| A list holds anything | All elements have one type. Use a class hierarchy, an `enum` or `json.Json` for mixed data. |
+| A list holds anything | Numbers, text, `None`, lists and dicts mix; the compiler warns, because mistakes show only when the program runs. Objects of your classes need a common base class, and a declared `list[int]` stays one. |
 | A variable can hold anything | `n = int(n)` is fine: from there on `n` is a number. What a place can see must have one type: `n = "a"`, then `if ok: n = 1`, then `print(n)` is an error. |
 | `xs[99]` and `d["x"]` raise an exception | The same inside a `try` that can catch it. Elsewhere they stop the program with file and line; no other code can catch that. |
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
-| `eval`, `async`, several base classes, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
+| `eval`, `async`, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
 | `pip install`, packages from PyPI | `wear add owner/repo` gets WeaR packages from git, see [PACKAGES.md](PACKAGES.md); Python's are not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
 ## 9. Files and JSON
 
-A dictionary literal with values of several types is JSON data, and what `json.load` gives works like the dictionaries, lists and
+A dictionary with values of several types holds JSON data, and what `json.load` gives works like the dictionaries, lists and
 numbers in it. `**options` collects the named arguments that a function does not know, and `**settings` hands them on.
 
 ```wear

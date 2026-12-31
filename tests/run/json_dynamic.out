@@ -11,10 +11,10 @@ Roti ['ro', 'i'] a / roti 1
   2.50|  roti|004|true -2.5 4 2 16 6 2 1 2.5
 true 7 2.5 nothing false
 {'a': 1, 'b': 10} true false false
-int: an int is needed here, not the JSON value 'roti'
-str: a str is needed here, not the JSON value 5
-half: an int is needed here, not the JSON value 2.5
-add: unsupported operand types for +: JSON string and int
-join: a str is needed here, not the JSON value 5
-cut: a JSON int cannot be sliced
-none: a str is needed here, not the JSON value none
+int: an int is needed here, not 'roti'
+str: a str is needed here, not 5
+half: an int is needed here, not 2.5
+add: can only concatenate str (not "int") to str
+join: a str is needed here, not 5
+cut: 'int' object is not subscriptable
+none: a str is needed here, not none

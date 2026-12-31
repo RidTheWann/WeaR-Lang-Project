@@ -9,8 +9,8 @@ use wear_syntax::ast::*;
 
 #[derive(Default)]
 pub struct ClassAttrs {
-    /// Base class of each class of the program.
-    base: HashMap<Name, Option<Name>>,
+    /// Base classes of each class of the program.
+    bases: HashMap<Name, Vec<Name>>,
     /// (class, attribute) with a value in the class body
     declared: HashSet<(Name, Name)>,
     /// `Dog.count`
@@ -27,11 +27,11 @@ impl ClassAttrs {
         let user = || l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body);
         for s in user() {
             if let StmtKind::Class(d) = &s.kind {
-                let base = match d.base.as_ref().map(|b| &b.kind) {
-                    Some(TypeExprKind::Name { path, .. }) => path.last().map(|p| p.name.clone()),
+                let last = |b: &TypeExpr| match &b.kind {
+                    TypeExprKind::Name { path, .. } => path.last().map(|p| p.name.clone()),
                     _ => None,
                 };
-                c.base.insert(d.name.name.clone(), base);
+                c.bases.insert(d.name.name.clone(), d.bases().filter_map(last).collect());
                 let fields = d.fields.iter().filter(|f| f.default.is_some());
                 c.declared.extend(fields.map(|f| (d.name.name.clone(), f.name.name.clone())));
             }
@@ -59,13 +59,18 @@ impl ClassAttrs {
     }
 
     fn inherits(&self, class: &Name, base: &Name) -> bool {
-        let mut at = Some(class);
-        for _ in 0..=self.base.len() {
-            match at {
-                Some(c) if c == base => return true,
-                Some(c) => at = self.base.get(c).and_then(|b| b.as_ref()),
-                None => return false,
+        let mut line = vec![class];
+        let mut at = 0;
+        while let Some(c) = line.get(at) {
+            if *c == base {
+                return true;
             }
+            for b in self.bases.get(*c).into_iter().flatten() {
+                if !line.contains(&b) {
+                    line.push(b);
+                }
+            }
+            at += 1;
         }
         false
     }
@@ -74,11 +79,11 @@ impl ClassAttrs {
     fn class_of(&self, e: &Expr, class: Option<&Name>, cls: Option<&Name>) -> Option<Name> {
         match &e.kind {
             ExprKind::Name(n) if Some(n) == cls => class.cloned(),
-            ExprKind::Name(n) => self.base.contains_key(n).then(|| n.clone()),
+            ExprKind::Name(n) => self.bases.contains_key(n).then(|| n.clone()),
             ExprKind::Attr { obj, name, .. } => match &*name.name {
                 "__class__" => matches!(&obj.kind, ExprKind::Name(n) if &**n == "self").then(|| class.cloned())?,
                 // `shapes.Circle.LIMIT`
-                _ => (matches!(obj.kind, ExprKind::Name(_)) && self.base.contains_key(&name.name)).then(|| name.name.clone()),
+                _ => (matches!(obj.kind, ExprKind::Name(_)) && self.bases.contains_key(&name.name)).then(|| name.name.clone()),
             },
             ExprKind::Call { callee, args } => match (&callee.kind, &args[..]) {
                 (ExprKind::Name(f), [Arg { value: Expr { kind: ExprKind::Name(x), .. }, .. }]) => {

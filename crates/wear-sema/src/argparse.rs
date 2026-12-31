@@ -942,6 +942,7 @@ impl Pass<'_> {
             protocol: false,
             is_struct: false,
             base: Some(library_type("Namespace", vec![], at)),
+            more: vec![],
             options: vec![],
             fields,
             consts: vec![],

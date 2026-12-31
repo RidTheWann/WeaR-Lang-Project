@@ -519,6 +519,34 @@ pub fn changed_fields(b: &Block, init: bool, out: &mut HashSet<Name>) {
 }
 
 /// Names in this code that may stand for a class that gets an object: all but those in tests.
+/// Every use of `name` is `**name` in a call.
+pub fn only_handed_on(b: &Block, name: &Name) -> bool {
+    fn expr(e: &Expr, name: &Name) -> bool {
+        let handed = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if n == name);
+        match &e.kind {
+            ExprKind::Name(n) => n != name,
+            ExprKind::Call { callee, args } => {
+                let own = |a: &Arg| a.name.as_ref().is_some_and(|n| &*n.name == "**") && handed(&a.value);
+                expr(callee, name) && args.iter().all(|a| own(a) || expr(&a.value, name))
+            }
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => only_handed_on(b, name),
+            _ => {
+                let mut ok = true;
+                each_child(e, &mut |c| ok &= expr(c, name));
+                ok
+            }
+        }
+    }
+    b.iter().all(|s| {
+        let inner = match &s.kind {
+            StmtKind::Func(f) => only_handed_on(&f.body, name),
+            StmtKind::Class(_) | StmtKind::Enum(_) => false,
+            _ => true,
+        };
+        inner && stmt_exprs(s).into_iter().all(|e| expr(e, name)) && child_blocks(s).into_iter().all(|b| only_handed_on(b, name))
+    })
+}
+
 pub fn used_names(b: &Block, out: &mut HashSet<Name>) {
     fn expr(e: &Expr, out: &mut HashSet<Name>) {
         match &e.kind {
@@ -792,7 +820,7 @@ fn globals_in_expr(e: &Expr, out: &mut Vec<Ident>) {
 pub fn init_fields<'a>(b: &'a [Stmt], out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
     fn target<'a>(t: &'a Expr, ty: Option<&'a TypeExpr>, out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>) {
         match &t.kind {
-            ExprKind::Attr { obj, name, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") => {
+            ExprKind::Attr { obj, name, .. } if is_self(obj) => {
                 match out.iter_mut().find(|f| f.0 == name.name) {
                     Some(f) => f.2 = f.2.or(ty),
                     None => out.push((name.name.clone(), name.span, ty)),
@@ -813,6 +841,41 @@ pub fn init_fields<'a>(b: &'a [Stmt], out: &mut Vec<(Name, Span, Option<&'a Type
             init_fields(b, out);
         }
     }
+}
+
+/// `self`, or `object(self)` as `decorate::set_attributes` writes it
+fn is_self(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(n) => &**n == "self",
+        ExprKind::Call { callee, args } => matches!(&callee.kind, ExprKind::Name(n) if &**n == "object") && args.len() == 1 && is_self(&args[0].value),
+        _ => false,
+    }
+}
+
+/// Fields of `self` that have a value whenever the code gets to its end. `None`: it never does.
+pub fn sure_fields(b: &[Stmt]) -> Option<Vec<Name>> {
+    let mut out = vec![];
+    for s in b {
+        match &s.kind {
+            StmtKind::Raise(..) | StmtKind::Return(_) => return None,
+            StmtKind::If { branches, orelse } => {
+                let mut ends: Vec<Vec<Name>> = branches.iter().filter_map(|b| sure_fields(&b.1)).collect();
+                ends.extend(match orelse {
+                    Some(b) => sure_fields(b),
+                    None => Some(vec![]),
+                });
+                let first = ends.pop()?;
+                out.extend(first.into_iter().filter(|n| ends.iter().all(|e| e.contains(n))));
+            }
+            _ if child_blocks(s).is_empty() => {
+                let mut names = vec![];
+                init_fields(std::slice::from_ref(s), &mut names);
+                out.extend(names.into_iter().map(|n| n.0));
+            }
+            _ => {}
+        }
+    }
+    Some(out)
 }
 
 /// Methods called as `self.name()` or `super().name()` in the code. True: with `super()`.

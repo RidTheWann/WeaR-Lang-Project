@@ -248,7 +248,7 @@ def _longest_filled(a, b, c, fill):
             return
         yield (x, y, z)
 
-def _filled[T](xs: iter[T], fill: T) -> (bool, T):
+def _filled(xs, fill):
     for x in xs:
         return (true, x)
     return (false, fill)

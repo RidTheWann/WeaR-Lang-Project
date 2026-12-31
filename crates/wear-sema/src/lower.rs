@@ -8,6 +8,7 @@ use crate::scan::{self, Name};
 use crate::tir::*;
 use crate::ty::*;
 use crate::uses::{self, LamBodies, Uses};
+use crate::views::{Access, Views};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use wear_ir::*;
@@ -47,12 +48,14 @@ struct FnState {
 }
 
 /// The checked instance whose code is being translated.
-struct Source<'a> {
+pub struct Source<'a> {
     vars: Rc<Vec<VarInfo<'a>>>,
     uses: Rc<Uses>,
     lam_funcs: HashMap<LamId, FuncId>,
     /// Called before the end of the program.
     before_exit: Vec<InstId>,
+    /// `self` of a method that never gets another value.
+    pub own: Option<VarId>,
 }
 
 pub struct Lower<'c, 'a> {
@@ -70,7 +73,7 @@ pub struct Lower<'c, 'a> {
     /// Classes of which objects are created.
     pub made: Vec<ClassId>,
     pub glob_ids: HashMap<GlobId, GlobalId>,
-    pub synth: HashMap<(Syn, TypeId), FuncId>,
+    pub synth: HashMap<(Syn, Ty), FuncId>,
     /// Texts of classes are written last, when all subclasses are known.
     pub class_texts: Vec<(Syn, Ty, FuncId)>,
     pub diags: Vec<Diag>,
@@ -79,7 +82,8 @@ pub struct Lower<'c, 'a> {
     pub steppers: Vec<(ClassId, FuncId)>,
     /// Checker type of every IR type, for functions written by the compiler.
     ty_of: HashMap<TypeId, Ty>,
-    ids: HashMap<Ty, TypeId>,
+    pub views: Views,
+    pub ids: HashMap<Ty, TypeId>,
     class_ids: HashMap<Ty, ClassId>,
     struct_ids: HashMap<Ty, StructId>,
     enum_ids: HashMap<Ty, EnumId>,
@@ -87,10 +91,10 @@ pub struct Lower<'c, 'a> {
     func_ids: HashMap<InstId, FuncId>,
     queue: VecDeque<(InstId, FuncId)>,
     ext_ids: HashMap<ExtId, ExternId>,
-    slot_ids: HashMap<(TypeId, Name, Vec<TypeId>), SlotId>,
+    slot_ids: HashMap<((TypeId, Ty), Name, Vec<TypeId>), SlotId>,
     lams: LamBodies,
     changes: HashSet<InstId>,
-    src: Source<'a>,
+    pub src: Source<'a>,
     fns: Vec<FnState>,
     raising: Raising,
 }
@@ -225,6 +229,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let lams = uses::take_lambdas(c);
         let changes = uses::self_changes(c, &lams);
         let raising = raising::analyse(c, &lams, &canon);
+        let views = Views::new(&c.d);
         Lower {
             c,
             types: TypeTable::new(),
@@ -244,6 +249,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             generators: vec![],
             steppers: vec![],
             ty_of: HashMap::new(),
+            views,
             ids: HashMap::new(),
             class_ids: HashMap::new(),
             struct_ids: HashMap::new(),
@@ -255,7 +261,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             slot_ids: HashMap::new(),
             lams,
             changes,
-            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::new(), before_exit: vec![] },
+            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::new(), before_exit: vec![], own: None },
             fns: vec![],
             raising,
         }
@@ -298,7 +304,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let (a, b) = (self.ty(a), self.ty(b));
                 self.types.intern(Type::Dict(a, b))
             }
-            TyK::Tuple(ts) => {
+            TyK::Named(_, ts) if ts.is_empty() => BOOL_T,
+            TyK::Tuple(ts) | TyK::Named(_, ts) => {
                 let ts = ts.iter().map(|t| self.ty(*t)).collect();
                 self.types.intern(Type::Tuple(ts))
             }
@@ -320,14 +327,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                 self.types.intern(Type::Func { params, ret })
             }
             TyK::Weak(c) => {
-                self.ty(c);
                 let c = self.c.t.zonk(c);
-                let w = self.types.intern(Type::Weak(self.class_ids[&c]));
+                let c = self.view(c);
+                let w = self.types.intern(Type::Weak(c));
                 self.types.intern(Type::Optional(w))
             }
             TyK::Nom(d, _) => match self.c.d.ty(d).kind {
                 TypeKind::Class => {
-                    let c = self.class(t);
+                    let c = self.view(t);
                     self.types.intern(Type::Class(c))
                 }
                 TypeKind::Struct => {
@@ -350,12 +357,11 @@ impl<'c, 'a> Lower<'c, 'a> {
         fields.into_iter().map(|(n, t)| Field { name: n.to_string(), ty: self.ty(t) }).collect()
     }
 
-    fn class(&mut self, t: Ty) -> ClassId {
+    pub fn class(&mut self, t: Ty) -> ClassId {
         if let Some(&c) = self.class_ids.get(&t) {
             return c;
         }
-        let base = self.c.base_type(t).map(|b| self.c.t.zonk(b));
-        let base = base.map(|b| self.class(b));
+        let base = self.base_class(t);
         if let Some(&c) = self.class_ids.get(&t) {
             return c;
         }
@@ -480,9 +486,9 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         self.funcs[f.0 as usize].self_inout = self.changes.contains(&i);
         if let InstKind::Ctor { class, .. } = kind {
-            let t = self.ty(class);
-            if let Type::Class(c) = self.types.get(t) {
-                let c = *c;
+            if self.c.is_class(class) {
+                let class = self.c.t.zonk(class);
+                let c = self.class(class);
                 if !self.made.contains(&c) {
                     self.made.push(c);
                 }
@@ -537,7 +543,14 @@ impl<'c, 'a> Lower<'c, 'a> {
         // `os._exit` waits for nobody, but an error and `sys.exit` do.
         let at_end = self.c.at_end.filter(|_| self.c.uncaught == Some(i));
         let before_exit = at_end.into_iter().chain(self.c.close_files).collect();
-        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::new(), before_exit };
+        // `self` of a method, or the new object in a constructor.
+        let own = match (&self.c.insts[i.ix()].kind, body.stmts.first()) {
+            (InstKind::Fn(f), _) if self.c.d.func(*f).has_self() => body.params.first().copied(),
+            (InstKind::Ctor { .. }, Some(TStmt { kind: TS::Let(v, _), .. })) => Some(*v),
+            _ => None,
+        };
+        let own = own.filter(|v| !uses.vars[v.ix()].is_assigned());
+        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::new(), before_exit, own };
         let raises = self.raising.of(i);
         self.function(f, None, raises, &body.params, &body.stmts);
     }
@@ -695,7 +708,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         out
     }
 
-    fn stmts(&mut self, b: &TBlock, out: &mut Block) {
+    pub fn stmts(&mut self, b: &TBlock, out: &mut Block) {
         let uses = self.src.uses.clone();
         let places = uses.places.get(&(b as *const TBlock)).map_or(&[][..], |v| v);
         let mut next = 0;
@@ -769,6 +782,9 @@ impl<'c, 'a> Lower<'c, 'a> {
         match &s.kind {
             TS::Let(v, x) => self.let_stmt(*v, x.as_ref(), span, out),
             TS::Assign(p, x) => {
+                if let Some(call) = self.set_viewed(p, x) {
+                    return out.push(st(StmtKind::Expr(call), span));
+                }
                 let mut pre = vec![];
                 let mut post = vec![];
                 let place = match &p.kind {
@@ -880,7 +896,11 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.f().raises |= raising::caught(self.c, &[], true);
                 }
                 let mut cs = vec![];
-                for c in catches {
+                for (i, c) in catches.iter().enumerate() {
+                    if self.is_viewed(c.class) {
+                        cs.push(self.handlers(&catches[i..], span));
+                        break;
+                    }
                     let class = self.ty(c.class);
                     let Type::Class(class) = *self.types.get(class) else { continue };
                     let mut ss = vec![];
@@ -933,6 +953,20 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let o = self.place(o, pre, post);
                 ex(ExprKind::Field(Box::new(o), *i), ty, span)
             }
+            TK::Field(o, i) if self.is_viewed(o.ty) => {
+                let object = self.expr(o);
+                let object = match self.field(o, *i, object, ty, span) {
+                    Ok(e) => return e,
+                    Err(e) => self.hold(e, "of", pre),
+                };
+                let v = self.new_local("part", ty);
+                let part = ex(ExprKind::Local(v), ty, span);
+                let value = self.ask(o.ty, Access::Get(*i), object.clone(), None, span);
+                pre.push(st(StmtKind::Let(v, Some(value)), span));
+                let back = self.ask(o.ty, Access::Set(*i), object, Some(part.clone()), span);
+                post.insert(0, st(StmtKind::Expr(back), span));
+                part
+            }
             TK::Unwrap(o, checked) if !matches!(self.types.get(ty), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)) => {
                 let o = self.place(o, pre, post);
                 let v = self.new_local("part", ty);
@@ -970,8 +1004,9 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             TK::DictIndex(d, k) => {
                 let d = self.element(d, out);
+                let kt = self.c.t.zonk(k.ty);
                 let k = self.expr(k);
-                let (d, k) = self.has_key(d, k, span, out);
+                let (d, k) = self.has_key(d, k, kt, span, out);
                 ExprKind::DictIndex(Box::new(d), Box::new(k))
             }
             _ => return self.expr(e),
@@ -1079,11 +1114,26 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     pub fn upcast(&mut self, e: Expr, to: TypeId) -> Expr {
-        if e.ty == to {
-            return e;
+        self.convert(e, to)
+    }
+
+    /// `o.x = value` where the object has to be asked which of its fields that is.
+    fn set_viewed(&mut self, place: &TExpr, x: &TExpr) -> Option<Expr> {
+        let TK::Field(o, i) = &place.kind else { return None };
+        if !self.is_viewed(o.ty) {
+            return None;
         }
-        let span = e.span;
-        ex(ExprKind::Upcast(Box::new(e)), to, span)
+        let (ty, span) = (self.ty(place.ty), place.span);
+        let object = self.expr(o);
+        let object = self.field(o, *i, object, ty, span).err()?;
+        let value = if matches!(x.kind, TK::Zero) { self.zero(ty, span)? } else { self.expr(x) };
+        Some(self.ask(o.ty, Access::Set(*i), object, Some(value), span))
+    }
+
+    /// Declares `v` with this value.
+    pub fn let_value(&mut self, v: VarId, value: Expr, span: Span, out: &mut Block) {
+        let l = self.declare(v);
+        out.push(st(StmtKind::Let(l, Some(value)), span));
     }
 
     fn expr(&mut self, e: &TExpr) -> Expr {
@@ -1182,33 +1232,29 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             TK::Downcast(a) => {
                 let a = self.expr(a);
-                if a.ty == ty {
-                    return a;
-                }
-                ExprKind::Downcast(Box::new(a))
+                return self.convert(a, ty);
             }
             TK::DowncastChecked(a) => {
                 let shown = self.c.show(e.ty);
                 let a = self.expr(a);
-                let Type::Class(c) = *self.types.get(ty) else { return a };
-                if a.ty == ty {
+                if a.ty == ty && !self.is_viewed(e.ty) || !self.is_class(ty) {
                     return a;
                 }
                 let mut ss = vec![];
                 let a = self.hold(a, "v", &mut ss);
-                let test = not(ex(ExprKind::IsInstance(Box::new(a.clone()), c), BOOL_T, span));
+                let test = not(self.class_test(a.clone(), e.ty, span));
                 let bad = bi(Builtin::Panic, vec![text(&format!("value is not `{shown}` any more"), span)], UNIT_T, span);
                 ss.push(st(StmtKind::If(test, vec![st(StmtKind::Expr(bad), span)], vec![]), span));
-                return self.with(ss, ex(ExprKind::Downcast(Box::new(a)), ty, span));
+                let v = self.convert(a, ty);
+                return self.with(ss, v);
             }
             TK::IsInstance(a, t) => {
                 let a = self.expr(a);
-                let t = self.ty(*t);
-                let Type::Class(c) = *self.types.get(t) else {
+                if !self.c.is_class(*t) {
                     self.bug(span, "a class test with something else");
                     return boolean(false, span);
-                };
-                ExprKind::IsInstance(Box::new(a), c)
+                }
+                return self.class_test(a, *t, span);
             }
             TK::IsNone(a) => {
                 let a = self.expr(a);
@@ -1261,14 +1307,17 @@ impl<'c, 'a> Lower<'c, 'a> {
                 return self.with(ss, bi(Builtin::Exit, args, ty, span));
             }
             TK::New => {
-                let Type::Class(c) = *self.types.get(ty) else {
+                if !self.is_class(ty) {
                     self.bug(span, "a new object of a type that is no class");
                     return ex(ExprKind::None, ty, span);
-                };
+                }
+                let class = self.c.t.zonk(e.ty);
+                let c = self.class(class);
                 if !self.made.contains(&c) {
                     self.made.push(c);
                 }
-                ExprKind::New(c)
+                let class = self.types.intern(Type::Class(c));
+                return self.upcast(ex(ExprKind::New(c), class, span), ty);
             }
             TK::StructLit(xs) => {
                 let xs = self.exprs(xs);
@@ -1290,6 +1339,13 @@ impl<'c, 'a> Lower<'c, 'a> {
             TK::ListLit(xs) => ExprKind::ListLit(self.exprs(xs)),
             TK::SetLit(xs) => ExprKind::SetLit(self.exprs(xs)),
             TK::DictLit(kvs) => ExprKind::DictLit(kvs.iter().map(|(k, v)| (self.expr(k), self.expr(v))).collect()),
+            TK::Field(o, i) if !self.views.is_empty() => {
+                let object = self.expr(o);
+                return match self.field(o, *i, object, ty, span) {
+                    Ok(e) => e,
+                    Err(object) => self.ask(o.ty, Access::Get(*i), object, None, span),
+                };
+            }
             TK::Field(o, i) => ExprKind::Field(Box::new(self.expr(o)), *i),
             TK::TupleField(o, i) => {
                 let o = self.expr(o);
@@ -1486,8 +1542,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         self.with(ss, xs)
     }
 
-    fn has_key(&mut self, d: Expr, k: Expr, span: Span, out: &mut Block) -> (Expr, Expr) {
-        let Some(kt) = self.checker_type(k.ty).filter(|_| self.f().raises & Stop::Key.bit() != 0) else { return (d, k) };
+    fn has_key(&mut self, d: Expr, k: Expr, kt: Ty, span: Span, out: &mut Block) -> (Expr, Expr) {
+        if self.f().raises & Stop::Key.bit() == 0 {
+            return (d, k);
+        }
         let (d, k) = self.hold_both(d, k, out);
         let has = bi(Builtin::DictHas, vec![d.clone(), k.clone()], BOOL_T, span);
         let raise = self.raise_key(k.clone(), kt, span);
@@ -1659,7 +1717,12 @@ impl<'c, 'a> Lower<'c, 'a> {
         let mut at = self.c.base_type(class);
         while let Some(b) = at {
             if let Some(j) = self.existing(b, &name, &params) {
-                top = (self.c.t.zonk(b), j);
+                // One that nobody calls on such objects may return something else.
+                let result = self.c.insts[j.ix()].ret;
+                let result = self.ty(result);
+                if self.fits(ty, result) {
+                    top = (self.c.t.zonk(b), j);
+                }
             }
             at = self.c.base_type(b);
         }
@@ -1671,6 +1734,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let ret = self.c.insts[top.1.ix()].ret;
         let ret = self.ty(ret);
         let next = SlotId(self.slots.len() as u32);
+        let root = if self.views.is_empty() { (root, ERROR) } else { (root, owner) };
         let slot = *self.slot_ids.entry((root, name.clone(), types)).or_insert(next);
         if slot == next {
             self.slots.push(SlotInfo { class: owner, method: name, params, ret, first: f });
@@ -1707,6 +1771,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         let have = self.funcs[f.0 as usize].ret;
         if have == ret {
             return Some(f);
+        }
+        if !self.fits(have, ret) {
+            // No object of this class gets there: that would have been reported.
+            return None;
         }
         // An override that returns a subclass gets a wrapper with the type of the slot.
         let inst = &self.c.insts[i.ix()];
@@ -1748,7 +1816,9 @@ impl<'c, 'a> Lower<'c, 'a> {
     pub fn synth(&mut self, s: Syn, t: Ty) -> FuncId {
         let t = self.c.t.zonk(t);
         let ty = self.ty(t);
-        if let Some(&f) = self.synth.get(&(s, ty)) {
+        // Two class types can have the same objects in the IR.
+        let key = if self.views.is_empty() { self.checker_type(ty).unwrap_or(t) } else { t };
+        if let Some(&f) = self.synth.get(&(s, key)) {
             return f;
         }
         let (what, ret, two) = match s {
@@ -1770,7 +1840,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         };
         let name = format!("{what} {}", self.c.show(t));
         let f = self.reserve(name, params, ret, span);
-        self.synth.insert((s, ty), f);
+        self.synth.insert((s, key), f);
         if self.is_class(ty) && matches!(s, Syn::Str | Syn::Repr) {
             self.class_texts.push((s, t, f));
             return f;

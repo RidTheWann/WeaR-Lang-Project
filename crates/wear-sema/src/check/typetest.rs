@@ -282,28 +282,6 @@ impl<'a> Checker<'a> {
         Some(boolean(found, span))
     }
 
-    /// `callable(x)`: the type tells.
-    pub(super) fn callable(&mut self, x: &'a Expr) -> bool {
-        if self.names_type(x) || matches!(&x.kind, ExprKind::Name(n) if matches!(self.resolve(n), Res::Fn(_))) {
-            return true;
-        }
-        if self.static_entry(x).is_some_and(|en| en.var.is_none() && !en.funcs.is_empty()) {
-            return true;
-        }
-        if let ExprKind::Attr { obj, name, optional: false } = &x.kind {
-            if self.static_entry(obj).is_none() {
-                let o = self.expr_wide(obj);
-                let ty = self.concrete(o.ty);
-                if self.field(ty, &name.name).is_none() {
-                    return self.find_method(ty, &name.name, None).is_some_and(|f| !self.d.func(f.0).marks.getter);
-                }
-            }
-        }
-        let v = self.expr(x, None);
-        let ty = self.concrete(v.ty);
-        matches!(self.t.get(ty), TyK::Func(..)) || self.find_method(ty, "__call__", None).is_some()
-    }
-
     /// `Dog.__doc__`, `f.__doc__`, `Dog.bark.__doc__`: the text at the start of the body, if there is one.
     pub(super) fn doc_of(&mut self, obj: &'a Expr) -> Option<Option<&'a str>> {
         let en = match &obj.kind {

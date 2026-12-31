@@ -1,0 +1,6 @@
+Circle(r=2.0, area=12.0, names=())
+negative
+a 80 true
+unknown option 'user', use one of host, port
+['size'] 5
+['extra', 'extra', 'name'] c 2.5 2

@@ -6,7 +6,7 @@ class P:
 class Q:
     x: int
 p = P(1, "a")
-print(asdict(p))  # error: the fields have different types (`int` and `str`)
+print(asdict(p))
 print(asdict(p, 3))  # error: `asdict` takes one object
 print(replace(p, z=3))  # error: `P` has no field `z`
 print(replace(p, 5, y="b"))  # error: `replace` takes one object

@@ -871,6 +871,7 @@ impl Pass<'_> {
                 }
                 StmtKind::Class(c) => {
                     let mut c = Rc::unwrap_or_clone(c);
+                    self.several_bases(&mut c);
                     if let Some(k) = self.python_enum(&c) {
                         let more = c.base.as_ref().and_then(|b| self.enum_bases.get(base_name(b)?)).map(|b| b.1.clone()).unwrap_or_default();
                         if c.fields.iter().all(|f| f.default.is_none()) {
@@ -1999,9 +2000,35 @@ impl Pass<'_> {
         crate::enums::kind(self.python_base(c)?)
     }
 
-    /// `Enum` in `class Color(Enum)`, unless the program has a class of its own with that name.
+    /// An enum and a named tuple have no other base class.
+    fn several_bases(&mut self, c: &mut ClassDef) {
+        let special = |s: &Self, b: &TypeExpr| {
+            let base = s.python_class(b, c.is_struct);
+            base == Some("NamedTuple") || base.and_then(crate::enums::kind).is_some() || base_name(b).is_some_and(|n| s.enum_bases.contains_key(n))
+        };
+        if c.more.is_empty() || !c.bases().any(|b| special(self, b)) {
+            return;
+        }
+        let first = c.bases().position(|b| special(self, b)).unwrap_or(0);
+        let other = c.bases().nth(usize::from(first == 0)).map_or(c.span, |b| b.span);
+        self.error(
+            other,
+            "an enum or a NamedTuple cannot have another base class",
+            "enum atau NamedTuple tidak bisa punya kelas induk lain",
+            ("write the methods in the class itself, or as functions", "tulis metodenya di kelas itu sendiri, atau sebagai fungsi"),
+        );
+        let special = c.bases().nth(first).cloned();
+        c.base = special;
+        c.more.clear();
+    }
+
     fn python_base<'c>(&'c self, c: &'c ClassDef) -> Option<&'c str> {
-        let Some(TypeExpr { kind: TypeExprKind::Name { path, args }, .. }) = &c.base else { return None };
+        self.python_class(c.base.as_ref()?, c.is_struct)
+    }
+
+    /// `Enum` in `class Color(Enum)`, unless the program has a class of its own with that name.
+    fn python_class<'c>(&'c self, b: &'c TypeExpr, is_struct: bool) -> Option<&'c str> {
+        let TypeExprKind::Name { path, args } = &b.kind else { return None };
         let last = &path[path.len() - 1].name;
         let known = match self.own.get(&path[0].name) {
             None => path.len() == 1,
@@ -2009,12 +2036,12 @@ impl Pass<'_> {
             Some(What::StdModule) => path.len() == 2,
             Some(_) => false,
         };
-        (known && args.is_empty() && !c.is_struct).then_some(&**last)
+        (known && args.is_empty() && !is_struct).then_some(&**last)
     }
 
     fn class_decorators(&mut self, c: &mut ClassDef) {
-        let fields = self.inherited(c.base.as_ref());
-        if let (false, Some(root)) = (fields.is_empty(), self.root(c.base.as_ref())) {
+        let fields = self.inherited_all(c);
+        if let (false, Some(root)) = (fields.is_empty(), self.root(self.data_base(c))) {
             self.data.insert(c.name.name.clone(), fields);
             self.roots.insert(c.name.name.clone(), root);
         }
@@ -2039,6 +2066,25 @@ impl Pass<'_> {
                 ),
             }
         }
+    }
+
+    /// The fields of all base classes, in the order of Python: those of the last one first.
+    fn inherited_all(&self, c: &ClassDef) -> Vec<DataField> {
+        let mut all: Vec<DataField> = vec![];
+        for b in c.bases().collect::<Vec<_>>().into_iter().rev() {
+            for f in self.inherited(Some(b)) {
+                match all.iter_mut().find(|g| g.name.name == f.name.name) {
+                    Some(g) => *g = f,
+                    None => all.push(f),
+                }
+            }
+        }
+        all
+    }
+
+    /// The first base class that is a data class.
+    fn data_base<'c>(&self, c: &'c ClassDef) -> Option<&'c TypeExpr> {
+        c.bases().find(|b| !self.inherited(Some(b)).is_empty()).or(c.base.as_ref())
     }
 
     /// Fields a class inherits from its data classes.
@@ -2107,7 +2153,7 @@ impl Pass<'_> {
             }
         }
         let on = |n: &str| on.get(n).copied().unwrap_or(false);
-        let mut all = self.inherited(c.base.as_ref());
+        let mut all = self.inherited_all(c);
         let inherits = !all.is_empty();
         let mut named = on("kw_only");
         for f in &mut c.fields {
@@ -2144,7 +2190,8 @@ impl Pass<'_> {
             self.posts.insert(c.name.name.clone(), b.clone());
         }
         // What a base class that is no data class has is not a parameter.
-        let plain_base = c.base.is_some() && !inherits && !all.is_empty();
+        // The fields of several base classes are in another order in memory.
+        let plain_base = c.base.is_some() && (!inherits || !c.more.is_empty()) && !all.is_empty();
         if !has(c, "__init__") && (post.is_some() || plain_base || all.iter().any(|f| !f.init || f.named)) {
             let mut params = vec![me()];
             let mut body = vec![];
@@ -2192,7 +2239,7 @@ impl Pass<'_> {
         let of = |o: &str| all.iter().filter(|f| f.compare).map(|f| attr(o, &f.name, at)).collect::<Vec<_>>();
         if on("eq") && !has(c, "__eq__") {
             // An override has the parameter type of the method in the base class.
-            let root = if inherits && !c.is_struct { self.root(c.base.as_ref()) } else { None };
+            let root = if inherits && !c.is_struct { self.root(self.data_base(c)) } else { None };
             let class = |o: &str| call(name("type", at), vec![name(o, at)], at);
             let equal = |a: Expr, b: Expr| kind(ExprKind::Compare(Box::new(a), vec![(CmpOp::Eq, b)]));
             let mut tests = vec![];
@@ -2226,14 +2273,14 @@ impl Pass<'_> {
             c.decorators.push(Decorator { expr: name("frozen", d.span), span: d.span });
         }
         c.methods.extend(out);
-        let root = if inherits { self.root(c.base.as_ref()) } else { None };
+        let root = if inherits { self.root(self.data_base(c)) } else { None };
         self.roots.insert(c.name.name.clone(), root.unwrap_or(this));
         self.data.insert(c.name.name.clone(), all);
     }
 
     /// The `__post_init__` that the constructor of a data class has to run.
     fn post_init(&self, c: &ClassDef) -> Option<PostInit> {
-        let base = match c.base.as_ref().map(|b| &b.kind) {
+        let base = match self.data_base(c).map(|b| &b.kind) {
             Some(TypeExprKind::Name { path, .. }) if path.len() == 1 && self.data.contains_key(&path[0].name) => self.posts.get(&path[0].name),
             Some(TypeExprKind::Name { path, .. }) => {
                 let (m, n) = match self.own.get(&path[0].name) {

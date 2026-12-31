@@ -1,5 +1,6 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
+use crate::attr_hooks::{hook, GET, HAS};
 use super::calls::{is_pure, Av, CallArg};
 use super::spread::has_star;
 use super::*;
@@ -78,6 +79,10 @@ pub fn builtin(b: Builtin, args: Vec<TExpr>, ty: Ty, span: Span) -> TExpr {
 pub fn is_none(e: TExpr) -> TExpr {
     let span = e.span;
     TExpr::new(TK::IsNone(e.boxed()), BOOL, span)
+}
+
+fn is_container(x: &Expr) -> bool {
+    matches!(x.kind, ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::Tuple(_))
 }
 
 /// The text of an index that has the same value as long as its variables have.
@@ -404,9 +409,23 @@ impl<'a> Checker<'a> {
     /// An element after others of the type `common`. Where a literal may mix types, a list or dict inside that
     /// does not fit gets a type of its own: `{"sizes": [1, 2], "names": ["x"]}`.
     fn next_part(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
-        let is_literal = matches!(x.kind, ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::Tuple(_));
-        if fixed || common.is_none() || !is_literal || self.mixed_type().is_none() {
-            return self.value(x, common);
+        let is_literal = is_container(x);
+        if let (Some(TyK::Func(ps, r)), false) = (common.map(|c| self.t.get(c)), fixed) {
+            // `{"add": add, "div": div}`: functions with the same parameters may give other results.
+            if self.is_data(r) && self.t.open_var(r).is_none() {
+                let r = self.t.fresh();
+                let hint = self.t.func(ps.to_vec(), r);
+                return self.value(x, Some(hint));
+            }
+        }
+        let Some(want) = common.filter(|_| !fixed && is_literal) else { return self.value(x, common) };
+        if self.mixed_type().is_none() {
+            let before = self.mistakes();
+            let v = self.value(x, common);
+            if self.mistakes() > before && self.is_data(want) {
+                self.wants_mix.insert(self.cxr().env.module);
+            }
+            return v;
         }
         self.value_or_other(x, common)
     }
@@ -736,11 +755,13 @@ impl<'a> Checker<'a> {
     /// `self.name` is a method in the `__init__` of a class.
     pub(super) fn is_own_method(&mut self, name: &str) -> bool {
         let Some(c) = self.cxr().init.as_ref().filter(|i| i.struct_fields.is_none()).map(|i| i.class) else { return false };
+        let c = self.visible(c);
         self.find_method(c, name, None).is_some_and(|f| !self.d.func(f.0).is_static)
     }
 
     pub(super) fn this_in_init(&mut self, span: Span) -> TExpr {
         let class = self.cxr().init.as_ref().map_or(ERROR, |i| i.class);
+        let class = self.visible(class);
         match self.resolve("self") {
             Res::Var(v) => TExpr::new(TK::Var(v), class, span),
             _ => TExpr::error(span),
@@ -1023,6 +1044,9 @@ impl<'a> Checker<'a> {
     fn attr_expr(&mut self, e: &'a Expr, obj: &'a Expr, name: &'a ast::Ident, optional: bool, want: Option<Ty>, wide: bool) -> TExpr {
         let span = e.span;
         if !optional {
+            if let Some(x) = self.super_attr(obj, name, span) {
+                return x;
+            }
             if matches!(&*name.name, "__name__" | "__qualname__") {
                 if let Some(x) = self.type_name(obj, &*name.name == "__qualname__", span) {
                     return x;
@@ -1201,7 +1225,8 @@ impl<'a> Checker<'a> {
         if !matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") {
             return None;
         }
-        if let TyK::Nom(d, _) = self.t.get(class) {
+        let object = self.visible(class);
+        if let TyK::Nom(d, _) = self.t.get(object) {
             let mut at = Some(d);
             while let Some(c) = at {
                 if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
@@ -1236,6 +1261,7 @@ impl<'a> Checker<'a> {
             return Some(TExpr::new(TK::Var(vars[i as usize]), ty, span));
         }
         let class = c.class;
+        let class = self.visible(class);
         match self.resolve("self") {
             Res::Var(v) => Some(TExpr::new(TK::Field(TExpr::new(TK::Var(v), class, span).boxed(), i), ty, span)),
             _ => None,
@@ -1422,6 +1448,9 @@ impl<'a> Checker<'a> {
         if self.put_off(ty, name.span) {
             return TExpr::error(span);
         }
+        if let Some((f, owner)) = self.find_method(ty, &hook(GET, &name.name), Some(0)) {
+            return self.call_fn(f, Some(owner), Some(o), &[], vec![], None, span);
+        }
         let shown = self.show(ty);
         let mut d = Diag::error(
             name.span,
@@ -1559,7 +1588,10 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------- literals of containers
 
     fn list_literal(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> TExpr {
-        let want = want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }));
+        let want = want.and_then(|w| match self.is_json(w) {
+            true => Some(w),
+            false => self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }),
+        });
         if has_star(xs) {
             return self.star_list(xs, want, span);
         }
@@ -1578,6 +1610,7 @@ impl<'a> Checker<'a> {
             return (vec![], t);
         }
         let known = want.filter(|w| self.t.open_var(*w).is_none());
+        let before = self.moment();
         let mut items: Vec<TExpr> = vec![];
         let mut common: Option<Ty> = known;
         for x in xs {
@@ -1585,7 +1618,7 @@ impl<'a> Checker<'a> {
             if known.is_none() {
                 common = match common {
                     None => Some(v.ty),
-                    Some(c) => match self.join_types(c, v.ty).or_else(|| self.mixed_type()) {
+                    Some(c) => match self.join_parts(c, v.ty, v.span) {
                         Some(t) => Some(t),
                         None => {
                             self.no_common_type(c, &v);
@@ -1597,6 +1630,11 @@ impl<'a> Checker<'a> {
             items.push(v);
         }
         let mut t = common.unwrap_or(ERROR);
+        if known.is_none() && self.is_json(t) && xs.iter().any(is_container) {
+            // `[[1, 2.5], "a"]`: everything inside keeps its own type.
+            self.go_back(&before);
+            return self.elements(xs, Some(t), span);
+        }
         if self.t.get(t) == TyK::NoneT {
             let v = self.open(span, 0);
             t = self.t.optional(v);
@@ -1618,7 +1656,11 @@ impl<'a> Checker<'a> {
                 return TExpr::new(TK::SetLit(vec![]), ty, span);
             }
         }
-        let want = want.and_then(|w| self.expected(w, |k| if let TyK::Dict(a, b) = k { Some((a, b)) } else { None }));
+        let texts = || kvs.iter().all(|e| e.0.as_ref().is_some_and(|k| matches!(k.kind, ExprKind::Str(_))));
+        let want = want.and_then(|w| match self.is_json(w) {
+            true => texts().then_some((STR, w)),
+            false => self.expected(w, |k| if let TyK::Dict(a, b) = k { Some((a, b)) } else { None }),
+        });
         if kvs.iter().any(|e| e.0.is_none()) {
             return self.star_dict(kvs, want, span);
         }
@@ -1630,6 +1672,7 @@ impl<'a> Checker<'a> {
         kt = kt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
         vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
         let (fixed_k, fixed_v) = (kt.is_some(), vt.is_some());
+        let before = self.moment();
         let mut items = vec![];
         for (k, v) in kvs {
             let Some(k) = k else { continue };
@@ -1641,7 +1684,7 @@ impl<'a> Checker<'a> {
                 }
                 let j = match *common {
                     None => Some(x.ty),
-                    Some(c) if std::ptr::eq(x, &v) => self.join_types(c, x.ty).or_else(|| self.mixed_type()),
+                    Some(c) if std::ptr::eq(x, &v) => self.join_parts(c, x.ty, x.span),
                     Some(c) => self.join_types(c, x.ty),
                 };
                 match j {
@@ -1677,6 +1720,13 @@ impl<'a> Checker<'a> {
                 }
             }
             items.push((k, v));
+        }
+        if let (Some(k), Some(v), false) = (kt, vt, fixed_v) {
+            if self.is_json(v) && kvs.iter().any(|e| is_container(&e.1)) {
+                self.go_back(&before);
+                let ty = self.t.dict(k, v);
+                return self.dict_literal(kvs, Some(ty), span);
+            }
         }
         let mut fix = |t: Option<Ty>, slot: u32| {
             let t = t.unwrap_or(ERROR);
@@ -2121,10 +2171,8 @@ impl<'a> Checker<'a> {
                     if let (Some(Bi::HasAttr), [x, ast::Arg { value: Expr { kind: ExprKind::Str(m), .. }, .. }]) = (builtin, &args[..]) {
                         return self.has_attr(&x.value, m, span);
                     }
-                    if let ("callable", Res::None, [x]) = (&**n, self.resolve(n), &args[..]) {
-                        let k = self.callable(&x.value);
-                        let here = self.cxr().flow.clone();
-                        return Cond { expr: boolean(k, span), yes: here.clone(), no: here, known: Some(k) };
+                    if let (Some(Bi::Callable), [ast::Arg { name: None, value }]) = (builtin, &args[..]) {
+                        return self.callable(value, span);
                     }
                     if self.cxr().env.is_std {
                         if let Some(k) = self.static_call(n, args) {
@@ -2143,6 +2191,46 @@ impl<'a> Checker<'a> {
             }
             _ => self.plain_cond(e),
         }
+    }
+
+    /// `callable(x)`: the type tells.
+    fn callable(&mut self, x: &'a Expr, span: Span) -> Cond {
+        let known = match &x.kind {
+            // A method or a function, whose parameters may have no types yet.
+            ExprKind::Name(n) if matches!(self.resolve(n), Res::Entry(en) if en.is_callable()) => Some(true),
+            ExprKind::Attr { obj, name, optional: false } if self.static_entry(obj).is_none() && !super::calls::is_super(obj) => {
+                let o = self.expr_wide(obj);
+                let ty = self.concrete(o.ty);
+                self.find_method(ty, &name.name, None).filter(|f| !self.d.func(f.0).marks.getter).map(|_| true)
+            }
+            _ => None,
+        };
+        let is = match known {
+            Some(b) => b,
+            None => {
+                let v = self.expr_wide(x);
+                let ty = self.concrete(v.ty);
+                if self.t.open_var(ty).is_some() && self.put_off(ty, x.span) {
+                    let here = std::mem::take(self.flow());
+                    return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
+                }
+                if let TyK::Optional(t) = self.t.get(ty) {
+                    if self.is_callable(t) {
+                        let path = self.test_path(&v);
+                        let no = self.cxr().flow.clone();
+                        if let Some(p) = path {
+                            self.set_narrow(p, t);
+                        }
+                        let yes = std::mem::take(self.flow());
+                        let expr = not(is_none(v));
+                        return Cond { expr, yes, no, known: None };
+                    }
+                }
+                self.is_callable(ty)
+            }
+        };
+        let here = std::mem::take(self.flow());
+        Cond { expr: boolean(is, span), yes: here.clone(), no: here, known: Some(is) }
     }
 
     /// `hasattr(x, "name")`: known now, unless only some subclasses have it.
@@ -2177,19 +2265,26 @@ impl<'a> Checker<'a> {
             }
         }
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
+        if let (false, true, Some((f, owner))) = (has, ty == plain, self.find_method(plain, &hook(HAS, m), Some(0))) {
+            let expr = self.call_fn(f, Some(owner), Some(v), &[], vec![], None, span);
+            let here = std::mem::take(self.flow());
+            return Cond { expr, yes: here.clone(), no: here, known: None };
+        }
         let mut below = vec![];
         let mut todo = match self.t.get(plain) {
-            TyK::Nom(d, _) if !has && v.is_simple() => self.d.ty(d).children.clone(),
+            TyK::Nom(d, _) if !has && v.is_simple() => self.d.real_children(d),
             _ => vec![],
         };
         while let Some(d) = todo.pop() {
-            let c = self.d.ty(d);
-            if c.methods.contains_key(m) || c.fields.iter().any(|f| &*f.name == m) {
-                if c.generics.is_empty() {
-                    below.push(self.t.mk(TyK::Nom(d, Rc::from([]))));
+            if self.d.has_member(d, m) {
+                if self.d.ty(d).generics.is_empty() {
+                    let t = self.t.mk(TyK::Nom(d, Rc::from([])));
+                    if !below.contains(&t) {
+                        below.push(t);
+                    }
                 }
             } else {
-                todo.extend(&c.children);
+                todo.extend(self.d.real_children(d));
             }
         }
         let path = self.test_path(&v);
@@ -2389,7 +2484,7 @@ impl<'a> Checker<'a> {
         for (at, t) in &flow.narrow {
             let TyK::Nom(t, _) = self.t.get(*t) else { continue };
             if *at == not {
-                rest.retain(|c| !std::iter::successors(Some(*c), |c| self.d.ty(*c).base_decl).any(|c| c == t));
+                rest.retain(|c| !self.d.is_a(*c, t));
             }
         }
         if let [one] = rest[..] {
@@ -2468,7 +2563,9 @@ impl<'a> Checker<'a> {
                 let (yes, no) = narrow(self, plain);
                 return Cond { expr: not(is_none(x)), yes, no, known: None };
             }
-            if self.upcast_path(target, plain).is_none() {
+            let across = self.sideways(plain, target);
+            let target = across.unwrap_or(target);
+            if across.is_none() && self.upcast_path(target, plain).is_none() {
                 if !many {
                     self.never_true(plain, target, span);
                 }
@@ -2737,6 +2834,7 @@ impl<'a> Checker<'a> {
             let (x, y) = (self.to_str(x), self.to_str(y));
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), STR, span);
         }
+        let common = common.or_else(|| self.mixed(x.ty, y.ty, span));
         let Some(ty) = common else {
             let (a, b) = (self.show(x.ty), self.show(y.ty));
             self.err(

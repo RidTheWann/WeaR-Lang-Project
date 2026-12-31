@@ -1,5 +1,6 @@
 //! Statements: assignments, control flow, returns, errors; and the checks of code nobody calls.
 
+use crate::attr_hooks::{hook, GET, SET};
 use super::calls::{default_name, is_pure, Av, CallArg};
 use super::exprs::*;
 use super::*;
@@ -196,7 +197,7 @@ impl<'a> Checker<'a> {
                     _ if scan::yields(&f.body) => {
                         let env = &self.cxr().env;
                         let (module, generics) = (env.module, env.generics.clone());
-                        self.generator_ret(f, module, &generics)
+                        self.generator_ret(f, module, &generics, (self.trace(), f.name.span, u32::MAX))
                     }
                     Some(te) => {
                         let env = &self.cxr().env;
@@ -434,6 +435,8 @@ impl<'a> Checker<'a> {
             e.kind,
             ExprKind::Compare(..) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Binary(..)
         );
+        // Reading an attribute may run code that raises an error, and so may an operator of a class.
+        let useless = useless && !matches!((&e.kind, &x.kind), (ExprKind::Attr { .. } | ExprKind::Binary(..), TK::Call(..) | TK::CallMethod(..)));
         if useless && !self.cxr().env.is_std && self.cxr().diags.len() == errors && !matches!(x.kind, TK::Error) {
             let mut d = Diag::warning(e.span, "the value of this expression is not used", "nilai ekspresi ini tidak dipakai");
             let is_func = matches!(self.t.get(x.ty), TyK::Func(..));
@@ -698,6 +701,12 @@ impl<'a> Checker<'a> {
             }
         }
         let on_self = matches!(&obj.kind, ExprKind::Name(n) if &**n == "self");
+        let key = hook(SET, &name.name);
+        if on_self && !thawed && self.cxr().init.is_some() {
+            if let Some(d) = self.init_setter(name, &key, obj.span) {
+                return d;
+            }
+        }
         if let (true, Some(class)) = (on_self, self.cxr().init.as_ref().map(|i| i.class)) {
             if let Some((i, ty)) = self.field(class, &name.name) {
                 if let Some(place) = self.init_place(i, ty, span) {
@@ -706,7 +715,7 @@ impl<'a> Checker<'a> {
             }
         }
         if on_self && self.cxr().init.is_some() {
-            if let Some(d) = self.init_setter(name, obj.span) {
+            if let Some(d) = self.init_setter(name, &setter_name(&name.name), obj.span) {
                 return d;
             }
         }
@@ -714,6 +723,10 @@ impl<'a> Checker<'a> {
         let o = self.needed_object(o, Use::SetAttr(name.name.clone()));
         if matches!(o.kind, TK::Error) {
             return Dest::Bad;
+        }
+        if !thawed && self.find_method(o.ty, &key, Some(1)).is_some() {
+            let ty = self.setter_type(o.ty, &key);
+            return Dest::Setter(o, Setter { key: Ident { name: key.into(), span: name.span }, ty, init: None });
         }
         let of_struct = matches!(self.kind(o.ty), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct);
         if of_struct && !self.is_place(&o) {
@@ -770,6 +783,21 @@ impl<'a> Checker<'a> {
                 return Dest::Place { place, name: name.name.to_string(), init: None };
             }
         }
+        let _ = self.kind(o.ty);
+        let known = |d: DeclId| self.d.has_member(d, &name.name) || self.d.ty(d).consts.iter().any(|c| c.0 == name.name);
+        let missing = matches!(self.t.get(o.ty), TyK::Nom(d, _) if !known(d));
+        if missing && self.find_method(o.ty, &hook(GET, &name.name), Some(0)).is_some() {
+            let shown = self.show(o.ty);
+            self.diag(
+                Diag::error(
+                    span,
+                    format!("`{shown}` has no field `{}` that could be assigned: `__getattr__` only reads", name.name),
+                    format!("`{shown}` tidak punya atribut `{}` yang bisa diisi: `__getattr__` hanya membaca", name.name),
+                )
+                .help("write `__setattr__(self, name, value)` in the class too", "tulis juga `__setattr__(self, name, value)` di kelasnya"),
+            );
+            return Dest::Bad;
+        }
         if self.make_field(o.ty, name) {
             return Dest::Bad;
         }
@@ -802,16 +830,13 @@ impl<'a> Checker<'a> {
     }
 
     /// `self.size = n` in `__init__`: what the setter assigns has a value afterwards.
-    fn init_setter(&mut self, name: &Ident, at: Span) -> Option<Dest> {
+    fn init_setter(&mut self, name: &Ident, key: &str, at: Span) -> Option<Dest> {
         let i = self.cxr().init.as_ref()?;
         let (class, of_struct) = (i.class, i.struct_fields.is_some());
-        let key = Ident { name: setter_name(&name.name).into(), span: name.span };
+        let key = Ident { name: key.into(), span: name.span };
         let (f, _) = self.find_method(class, &key.name, Some(1))?;
-        let mut names = vec![];
-        for s in self.d.func(f).def.body.iter().filter(|s| scan::child_blocks(s).is_empty()) {
-            scan::init_fields(std::slice::from_ref(s), &mut names);
-        }
-        let fields: Vec<u32> = names.iter().filter_map(|n| self.field(class, &n.0)).map(|f| f.0).collect();
+        let names = scan::sure_fields(&self.d.func(f).def.body).unwrap_or_default();
+        let fields: Vec<u32> = names.iter().filter_map(|n| self.field(class, n)).map(|f| f.0).collect();
         let ty = self.setter_type(class, &key.name);
         let o = if of_struct {
             self.struct_self(at)?
@@ -1465,7 +1490,8 @@ impl<'a> Checker<'a> {
                 let of_struct = !self.is_class(o.ty);
                 let (first, o) = if of_struct { (vec![], o) } else { self.hoist(o, "o") };
                 out.extend(first);
-                let name = Ident { name: s.key.name[..s.key.name.len() - 1].into(), span: s.key.span };
+                let name = s.key.name.strip_prefix(SET).map_or(s.key.name.trim_end_matches('='), |n| &n[1..]);
+                let name = Ident { name: name.into(), span: s.key.span };
                 let old = self.field_of(o.clone(), &name, target.span, None);
                 let y = self.value(value, None);
                 let r = self.binary(op, old, y, span);
@@ -2323,13 +2349,21 @@ impl<'a> Checker<'a> {
             if used.contains(&f) || def.span == def.name.span {
                 continue;
             }
+            // A class that others inherit from beside another one may rely on what they have: its methods
+            // are checked there.
+            if matches!(owner, FnOwner::Type(d) if self.d.ty(d).children.iter().any(|c| self.d.real(*c) == d)) {
+                continue;
+            }
             if !self.is_annotated(f) {
                 self.check_names(def, module, owner);
                 continue;
             }
             let owner_ty = match owner {
                 FnOwner::None => None,
-                FnOwner::Type(d) => Some(self.t.mk(TyK::Nom(d, Rc::from([])))),
+                FnOwner::Type(d) => {
+                    let ty = self.t.mk(TyK::Nom(d, Rc::from([])));
+                    Some(self.visible(ty))
+                }
                 FnOwner::Extend(e) => {
                     let te = self.d.extends[e.ix()].ty;
                     Some(self.lower_type_in(te, module, &[]))

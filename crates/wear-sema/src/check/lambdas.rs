@@ -86,10 +86,10 @@ impl<'a> Checker<'a> {
             (LamSrc::Def(d), None) if scan::yields(&d.body) => {
                 let env = &self.cxr().env;
                 let (module, generics) = (env.module, env.generics.clone());
-                self.generator_ret(d, module, &generics)
+                self.generator_ret(d, module, &generics, (self.trace(), span, u32::MAX))
             }
             (LamSrc::Lambda { body: LambdaBody::Block(b), .. }, _) if scan::yields(b) => {
-                let it = self.open_iter(b);
+                let it = self.open_iter(b, (self.trace(), span, u32::MAX));
                 if let Some((_, r)) = &hint {
                     self.t.unify(*r, it);
                 }

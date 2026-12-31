@@ -1,0 +1,19 @@
+value error bad age true
+done 0
+key error missing: 8
+done 1
+value error plain false
+done 2
+value error invalid literal for int() with base 10: 'x' false
+done 3
+app app 9
+done 4
+5
+done 5
+app bad age 7
+app missing: 8 8
+other plain
+other invalid literal for int() with base 10: 'x'
+app app 9
+5
+outer Missing missing: 8

@@ -106,12 +106,18 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
                 continue;
             }
             let Some(t) = l.checker_type(key) else { continue };
-            let ops = KeyOps { hash: l.synth(Syn::KeyHash, t), eq: l.synth(Syn::KeyEq, t) };
+            let ops = match l.key_types(key) {
+                types if types.len() > 1 => l.mixed_key(key, types),
+                _ => KeyOps { hash: l.synth(Syn::KeyHash, t), eq: l.synth(Syn::KeyEq, t) },
+            };
             key_ops.insert(key, ops);
         }
         if before == (l.funcs.len(), l.made.len(), l.slots.len(), l.types.len()) {
             break;
         }
+    }
+    for (t, what, f) in std::mem::take(&mut l.views.made) {
+        l.funcs[f.0 as usize].body = l.answer(t, what, f);
     }
     for (syn, t, f) in std::mem::take(&mut l.class_texts) {
         let body = class_text(&mut l, syn, t, f);
@@ -244,12 +250,14 @@ fn class_text(l: &mut Lower, syn: Syn, t: Ty, f: FuncId) -> Block {
     let own = l.op_inst(op, t);
     let ret = |e: Expr| st(StmtKind::Return(Some(e)), span);
     let mut out = vec![];
+    // An object of another class is none of type `t`.
+    let own = own.filter(|_| !l.is_viewed(t) || found.len() < 2);
     let uniform = own.is_some() && found.iter().all(|f| Some(f.2) == own);
     if !uniform {
         for (_, c, i) in found {
             let class = l.types.intern(Type::Class(c));
             let test = ex(ExprKind::IsInstance(Box::new(a.clone()), c), TypeTable::BOOL, span);
-            let x = if class == ty { a.clone() } else { ex(ExprKind::Downcast(Box::new(a.clone())), class, span) };
+            let x = if class == ty { a.clone() } else { l.convert(a.clone(), class) };
             let v = text_call(l, i, x, span);
             if class == ty {
                 out.push(ret(v));

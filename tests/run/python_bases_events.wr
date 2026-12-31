@@ -1,0 +1,64 @@
+from enum import Enum
+
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+
+class Observable:
+    def __init__(self):
+        self.handlers = []
+
+    def on(self, f):
+        self.handlers.append(f)
+
+    def fire(self, what):
+        for h in self.handlers:
+            h(what)
+
+
+class Bounded:
+    low = 0
+    high = 10
+
+    def clamp(self, v):
+        return max(self.low, min(self.high, v))
+
+
+class Slider(Observable, Bounded):
+    high = 5
+
+    def __init__(self, v, color=Color.RED):
+        super().__init__()
+        self.v = v
+        self.color = color
+
+    def set(self, v):
+        self.v = self.clamp(v)
+        self.fire(f"slider={self.v}")
+
+
+class Switch(Observable):
+    def __init__(self):
+        super().__init__()
+        self.is_on = False
+
+    def flip(self):
+        self.is_on = not self.is_on
+        self.fire("on" if self.is_on else "off")
+
+
+log = []
+s = Slider(3)
+w = Switch()
+sources: list[Observable] = [s, w]
+for o in sources:
+    o.on(log.append)
+    o.on(lambda m: print("heard", m))
+s.set(100)
+s.set(-3)
+w.flip()
+w.flip()
+print(log, s.color, s.v)
+print(len(sources[0].handlers))

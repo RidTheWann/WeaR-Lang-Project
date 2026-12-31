@@ -1,4 +1,3 @@
-p = {"name": "A", "age": 3}     # error: entries must have one type
-q = {"a": 1, 2: 3}              # error: entries must have one type
-r = {1, "a"}                    # error: elements must have one type
+p = {"a": 1, 2: 3}              # error: entries must have one type: `str` and `int` do not go together
 d: dict[list[int], int] = {}    # error: `list[int]` cannot be a dict key or set element
+e: dict[str, int] = {"a": 1, "b": "x"}  # error: elements must have one type: expected `int`, found `str`

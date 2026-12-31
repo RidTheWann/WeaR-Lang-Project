@@ -1,0 +1,54 @@
+class Animal:
+    def __init__(self, name):
+        self.name = name
+
+    def speak(self):
+        raise NotImplementedError
+
+
+class Swimmer:
+    depth = 10
+
+    def swim(self):
+        return f"{self.name} swims {self.depth}"
+
+
+class Flyer:
+    height = 100
+
+    def fly(self):
+        return f"{self.name} flies {self.height}"
+
+    def move(self):
+        return self.fly()
+
+
+class Walker:
+    def move(self):
+        return f"{self.name} walks"
+
+
+class Duck(Animal, Swimmer, Flyer, Walker):
+    height = 50
+
+    def speak(self):
+        return "Quack"
+
+
+class Penguin(Animal, Walker, Swimmer):
+    depth = 500
+
+    def speak(self):
+        return "Honk"
+
+
+zoo = [Duck("Donald"), Penguin("Tux")]
+for z in zoo:
+    print(z.name, z.speak(), z.move(), z.swim())
+    if isinstance(z, Flyer):
+        print(z.fly())
+    match z:
+        case Flyer():
+            print("a flyer")
+        case Walker():
+            print("a walker")

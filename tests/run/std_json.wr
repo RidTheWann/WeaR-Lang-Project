@@ -31,7 +31,7 @@ for path in ["version", "nope"]:
     except ValueError as e: print(e)
     except KeyError as e: print(e)
 try: print(j["tags"][9])
-except ValueError as e: print(e)
+except IndexError as e: print(e)
 deep = "[" * 100000
 try: json.parse(deep)
 except ValueError as e: print(e)

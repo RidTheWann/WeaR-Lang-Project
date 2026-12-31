@@ -2,6 +2,7 @@
 
 mod annotations;
 mod argparse;
+mod attr_hooks;
 mod check;
 mod class_attrs;
 mod decls;
@@ -19,6 +20,7 @@ mod generators;
 mod implied;
 mod inline;
 mod jsonable;
+mod linear;
 mod lower;
 mod logging;
 mod late_fields;
@@ -41,6 +43,7 @@ mod typing;
 mod unite;
 mod unittest;
 mod uses;
+mod views;
 mod walk;
 
 pub use check::MAY_BE_NONE;
@@ -136,22 +139,30 @@ pub fn compile(
     let mut unions = unite::Unions::new(&mut loaded);
     let mut worst: Option<Vec<Diag>> = None;
     let mut split = false;
-    let mut grow = Grow::default();
+    let mut grow = false;
     let result = loop {
-        let (mut apart, mut rebinds) = (vec![], vec![]);
-        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut apart, &mut rebinds, &mut grow)) {
+        let mut wishes = Wishes { grow, ..Wishes::default() };
+        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
             Ok(r) => break Ok(r),
             Err(more) => more,
         };
+        if !wishes.mix.is_empty() {
+            if let Some(at) = modules::mix(&mut loaded, &wishes.mix, map, loader, options, &mut diags) {
+                unions.insert(at);
+            }
+            loaded.implied = Default::default();
+            worst = None;
+            continue;
+        }
         // A common base class that solves nothing would only make the messages harder to read.
         let count = |ds: &[Diag]| ds.iter().filter(|d| d.is_error()).count();
         if worst.as_ref().is_none_or(|w| count(&more) < count(w) + split as usize) {
             worst = Some(more);
         }
-        split = !options.strict && unions.split(&mut loaded, &rebinds);
-        if !split && !unions.learn(&mut loaded, &apart) {
-            if grow.wanted && !grow.on {
-                grow.on = true;
+        split = !options.strict && unions.split(&mut loaded, &wishes.rebinds);
+        if !split && !unions.learn(&mut loaded, &wishes.apart) {
+            if wishes.may_grow && !grow {
+                grow = true;
                 continue;
             }
             break Err(worst.unwrap_or_default());
@@ -214,22 +225,22 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
     f(700 << 10)
 }
 
-/// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
-/// assignment does not make a new variable, see `rebind.rs`.
+/// What could make a program valid that had errors.
 #[derive(Default)]
-struct Grow {
-    on: bool,
-    wanted: bool,
+struct Wishes {
+    /// Classes that need a common base class.
+    apart: Vec<unite::Pair>,
+    /// Modules in which values of several types meet.
+    mix: Vec<modules::ModId>,
+    /// Assignments that do not fit the variable, see `rebind.rs`.
+    rebinds: Vec<rebind::Site>,
+    /// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
+    /// assignment does not make a new variable. `may_grow`: this would help, `grow`: do it.
+    may_grow: bool,
+    grow: bool,
 }
 
-fn analyze(
-    loaded: &modules::Loaded,
-    options: &Options,
-    stack: usize,
-    apart: &mut Vec<unite::Pair>,
-    rebinds: &mut Vec<rebind::Site>,
-    grow: &mut Grow,
-) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
     let mut floats = std::collections::HashSet::new();
     let mut dynamic = std::collections::HashSet::new();
     let mut last: Option<check::Checker> = None;
@@ -240,7 +251,7 @@ fn analyze(
         let mut c = check::Checker::new(loaded, decls, options.target, stack);
         c.endless_defaults = endless;
         c.strict = options.strict;
-        c.grow = grow.on;
+        c.grow = wishes.grow;
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {
@@ -259,9 +270,10 @@ fn analyze(
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
-            rebinds.append(&mut c.rebinds);
-            grow.wanted |= c.may_grow;
-            apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
+            wishes.rebinds.append(&mut c.rebinds);
+            wishes.may_grow |= c.may_grow;
+            wishes.mix.extend(c.wants_mix.iter());
+            wishes.apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
             return Err(diags);
         }
         let program = match finish::finish(&mut c, loaded.std_modules.clone()) {

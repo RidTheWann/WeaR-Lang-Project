@@ -119,6 +119,11 @@ pub struct Parsed {
     pub is_std: bool,
     /// It may contain `A | B`.
     pub unions: bool,
+    /// Literals, lists and the like may hold values of several types, as `Json`. Set when the first try shows
+    /// that the module needs it, see [`mix`].
+    pub mixes: bool,
+    /// Its annotations say that they do.
+    pub says_mixed: bool,
 }
 
 /// Errors that `except Exception` does not catch.
@@ -163,7 +168,25 @@ pub fn load(
         stack: vec![],
         entry: None,
         root: String::new(),
-        out: Loaded {
+        hooks: vec![],
+        out: Loaded::empty(),
+    };
+    l.std_module("prelude");
+    let path = loader.tidy(normalize(&l.map.file(main).path));
+    l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
+    let main = l.module(main, path, false);
+    l.out.main = main;
+    if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && ["cache_info", "cache_clear", "cache_parameters"].iter().any(|n| f.text.contains(n))) {
+        l.out.mods.iter_mut().filter(|m| !m.is_std).for_each(|m| decorate::count_all(&mut m.ast.body));
+    }
+    let hooks = std::mem::take(&mut l.hooks);
+    crate::attr_hooks::run(&mut l.out, hooks, l.diags);
+    l.out
+}
+
+impl Loaded {
+    fn empty() -> Loaded {
+        Loaded {
             mods: vec![],
             imports: HashMap::new(),
             parents: HashMap::new(),
@@ -175,20 +198,45 @@ pub fn load(
             exits: vec![],
             implied: Default::default(),
             nothing: Default::default(),
-        },
-    };
-    l.std_module("prelude");
-    let path = loader.tidy(normalize(&l.map.file(main).path));
-    l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
-    let main = l.module(main, path, false);
-    l.out.main = main;
-    if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && ["cache_info", "cache_clear", "cache_parameters"].iter().any(|n| f.text.contains(n))) {
-        l.out.mods.iter_mut().filter(|m| !m.is_std).for_each(|m| decorate::count_all(&mut m.ast.body));
+        }
     }
-    l.out
+}
+
+/// Values of several types meet in the modules `which`, which do not import `json`: they may use its type `Json`.
+/// Returns the place of the module `json` if it had to be loaded; the modules behind it have moved.
+pub fn mix(l: &mut Loaded, which: &[ModId], map: &mut SourceMap, loader: &dyn Loader, options: &Options, diags: &mut Vec<Diag>) -> Option<usize> {
+    for m in which {
+        l.mods[m.0 as usize].mixes = true;
+    }
+    if l.mods.iter().any(|m| m.is_std && m.name == "json") {
+        return None;
+    }
+    let mut own = ModuleLoader {
+        map,
+        loader,
+        options,
+        diags,
+        done: HashMap::new(),
+        stack: vec![],
+        entry: None,
+        root: String::new(),
+        hooks: vec![],
+        out: Loaded::empty(),
+    };
+    own.std_module("json")?;
+    let json = own.out.mods.pop()?;
+    // Behind the prelude: every module after those it uses.
+    let at = 1;
+    l.mods.insert(at, json);
+    let moved = |m: &mut ModId| m.0 += (m.0 as usize >= at) as u32;
+    l.imports.values_mut().chain(l.parents.values_mut()).for_each(moved);
+    moved(&mut l.main);
+    l.std_modules.push("json".to_string());
+    Some(at)
 }
 
 struct ModuleLoader<'a> {
+    hooks: Vec<crate::attr_hooks::Hook>,
     map: &'a mut SourceMap,
     loader: &'a dyn Loader,
     options: &'a Options,
@@ -274,13 +322,17 @@ impl ModuleLoader<'_> {
         if !is_std {
             decorate::class_bodies(&mut ast.body);
         }
-        if has(&["__setattr__"]) {
-            decorate::set_attributes(&mut ast.body);
-        }
         if has(&["singledispatch", "update_wrapper"]) {
             crate::dispatch::run(&mut ast, &self.out.imports, self.diags);
         }
-        crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
+        let says_mixed = crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
+        let hooks = if has(&["__getattr__", "__setattr__"]) { crate::attr_hooks::take(&mut ast.body) } else { vec![] };
+        if has(&["__dict__"]) {
+            crate::attr_hooks::own_dicts(&mut ast.body);
+        }
+        if has(&["__setattr__"]) {
+            decorate::set_attributes(&mut ast.body);
+        }
         let argparse = has(&["argparse"]) && imports_std(&self.out, &ast.body, "argparse");
         if argparse {
             let main = self.stack.first().unwrap_or(&path);
@@ -321,8 +373,9 @@ impl ModuleLoader<'_> {
         self.out.redirects |= has(&["redirect_stdout"]) || has(&["sys.stdout"]) && decorate::replaced_stdout(&mut ast.body);
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
-        self.out.mods.push(Parsed { ast, name, is_std, unions });
+        self.out.mods.push(Parsed { ast, name, is_std, unions, mixes: false, says_mixed });
         let id = ModId(self.out.mods.len() as u32 - 1);
+        self.hooks.extend(hooks.into_iter().map(|h| h.of(id)));
         self.done.insert(path, id);
         id
     }

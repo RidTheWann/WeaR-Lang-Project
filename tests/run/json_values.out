@@ -29,9 +29,9 @@ null is false
 [{"x": 1, "kind": "p"}, {"x": 2, "kind": "p"}] {"p": {"x": 3, "kind": "p"}, "n": 1}
 [1, 2, 3] 8 4 BUDI
 KeyError: 'zz'
-ValueError: JSON string has no field 'x'
-ValueError: JSON list index out of range: index 7, length 3
-ValueError: JSON int is not a list
+TypeError: string indices must be integers, not 'str'
+IndexError: list index out of range
+TypeError: 'int' object is not subscriptable
 invalid literal for int() with base 10: 'Budi'
-JSON list is not a number
+float() argument must be a string or a real number, not 'list'
 true true false true 2 1.5

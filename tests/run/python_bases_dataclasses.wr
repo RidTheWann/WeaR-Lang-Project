@@ -1,0 +1,48 @@
+from dataclasses import dataclass, field, asdict, replace
+
+
+@dataclass
+class Named:
+    name: str = "?"
+    tags: list[str] = field(default_factory=list)
+
+    def shout(self):
+        return self.name.upper()
+
+
+@dataclass
+class Aged:
+    age: int
+
+    def older(self, n=1):
+        self.age += n
+        return self
+
+
+@dataclass
+class Person(Named, Aged):
+    city: str = "?"
+
+    def describe(self):
+        return f"{self.name} ({self.age}) from {self.city}"
+
+
+p = Person(3, "Ana")
+print(p)
+q = Person(age=4, name="Bob", city="Rome", tags=["x"])
+print(q, q.describe(), q.shout())
+q.older().older(5)
+print(q.age, p == q, p == Person(3, "Ana"))
+import json
+print(json.dumps(asdict(q)))
+print(replace(q, name="Cyd"))
+people: list[Aged] = [Aged(9), q]
+for x in people:
+    x.older()
+    print(x.age, x)
+names: list[Named] = [Named("n"), q]
+for y in names:
+    y.tags.append("t")
+    y.name += "!"
+    print(y.name, y.tags, y.shout())
+print(q)

@@ -32,4 +32,4 @@ print(eval("1 + 2"))              # error: unknown function `eval`
 print(globals())                  # error: unknown function `globals`
 
 def show(name, a, b): return a + b
-people = [{"name": "Ann", "age": 5}, {"name": "Bob", "age": 7}] # error: entries must have one type: `str` and `int` do not go together
+people = [{"name": "Ann", "p": p}] # error: entries must have one type: `str` and `P` do not go together

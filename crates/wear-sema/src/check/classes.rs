@@ -61,7 +61,9 @@ impl<'a> Checker<'a> {
         }
         let module = self.d.ty(d).module;
         let env: Vec<(Name, Ty)> = self.d.ty(d).generics.iter().cloned().zip(args.iter().copied()).collect();
+        let several = self.d.ty(d).direct.len() > 1;
         let base = match (self.d.ty(d).base, self.d.ty(d).base_decl) {
+            (_, Some(b)) if several || self.d.ty(d).link.is_some() => Some(self.next_in_line(d, &args, b)),
             (Some(te), Some(_)) => Some(self.lower_type_in(te, module, &env)),
             _ => None,
         };
@@ -70,12 +72,22 @@ impl<'a> Checker<'a> {
             None => vec![],
         };
         let mut defaults: Vec<(Name, Ty, &'a Expr)> = vec![];
+        // A link has the fields of its class, whose types are the same.
+        let shared = match self.d.ty(d).link {
+            Some(l) => {
+                let real = args[..self.d.ty(l.of).generics.len()].to_vec();
+                let real = self.t.mk(TyK::Nom(l.of, real.into()));
+                self.fields(real)
+            }
+            None => vec![],
+        };
         let own = self.t.mk(TyK::Nom(d, args.clone().into()));
         let trace = self.trace_of(&self.show(own), self.d.ty(d).span, Span::default());
         for i in 0..self.d.ty(d).fields.len() {
             let f = &self.d.ty(d).fields[i];
             let (name, te, default, at, late) = (f.name.clone(), f.ty, f.default, f.span, f.late);
             let ty = match te {
+                _ if shared.iter().any(|f| f.0 == name) => shared.iter().find(|f| f.0 == name).map_or(ERROR, |f| f.1),
                 Some(te) => {
                     let t = self.lower_type_in(te, module, &env);
                     if late { self.t.optional(t) } else { t }
@@ -98,6 +110,9 @@ impl<'a> Checker<'a> {
         self.noms[d.0 as usize].push(Nom { args, fields, base, endless: false });
         self.nom_log.push(d);
         let index = self.noms[d.0 as usize].len() - 1;
+        if several {
+            self.same_fields(own);
+        }
         if !defaults.is_empty() && !self.ctxs.is_empty() {
             // Only the type is wanted; the constructor checks the expression again.
             let errors = self.cxr().diags.len();
@@ -271,7 +286,7 @@ impl<'a> Checker<'a> {
         while let Some(t) = at {
             let TyK::Nom(d, _) = self.t.get(t) else { break };
             if let Some(fs) = self.d.ty(d).methods.get(name) {
-                return Some((self.pick(fs, args), t));
+                return Some((self.pick(fs, args), self.visible(t)));
             }
             at = self.base_type(t);
         }
@@ -281,6 +296,8 @@ impl<'a> Checker<'a> {
         let candidates = self.d.extend_methods.get(name)?.clone();
         let mut at = Some(ty);
         while let Some(t) = at {
+            let link = t;
+            let t = self.real_type(t);
             let mut best: Vec<(u32, FnId)> = vec![];
             for f in &candidates {
                 let FnOwner::Extend(e) = self.d.func(*f).owner else { continue };
@@ -299,7 +316,7 @@ impl<'a> Checker<'a> {
                 });
                 return Some((f.unwrap_or(top[0]), t));
             }
-            at = if matches!(self.t.get(t), TyK::Nom(..)) { self.base_type(t) } else { None };
+            at = if matches!(self.t.get(t), TyK::Nom(..)) { self.base_type(link) } else { None };
         }
         None
     }
@@ -310,7 +327,7 @@ impl<'a> Checker<'a> {
         while let Some(t) = at {
             let TyK::Nom(d, _) = self.t.get(t) else { break };
             if let Some(f) = self.d.ty(d).implied.get(name) {
-                return Some((*f, t));
+                return Some((*f, self.visible(t)));
             }
             at = self.base_type(t);
         }
@@ -424,8 +441,8 @@ impl<'a> Checker<'a> {
     fn type_params(&mut self, f: FnId, owner: Ty) -> Vec<(Name, Ty)> {
         match self.d.func(f).owner {
             FnOwner::None => vec![],
-            FnOwner::Type(d) => match self.t.get(owner) {
-                TyK::Nom(_, args) => self.d.ty(d).generics.iter().cloned().zip(args.iter().copied()).collect(),
+            FnOwner::Type(d) => match self.in_line(owner, d).map(|t| self.t.get(t)) {
+                Some(TyK::Nom(_, args)) => self.d.ty(d).generics.iter().cloned().zip(args.iter().copied()).collect(),
                 _ => vec![],
             },
             FnOwner::Extend(e) => {
@@ -569,8 +586,12 @@ impl<'a> Checker<'a> {
             _ => own_name.to_string(),
         };
         let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
-        let name =
-            if generic { format!("{base_name}({})", self.t.show_all(method_params)) } else { base_name };
+        let shown = self.t.show_all(method_params);
+        let (generic, name) = match base_name.split_once(' ') {
+            Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown)),
+            None if generic => (true, format!("{base_name}({shown})")),
+            None => (false, base_name),
+        };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
         let yields = scan::yields(&def.body) && !is_struct_init;
         let returns = yields || scan::returns_value(&def.body);
@@ -578,7 +599,7 @@ impl<'a> Checker<'a> {
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
         } else if yields {
-            (self.generator_ret(def, module, &env), def.ret.is_none())
+            (self.generator_ret(def, module, &env, (trace, def.name.span, 0)), def.ret.is_none())
         } else {
             match &def.ret {
                 Some(te) => (self.lower_ret_in(te, module, &env), false),
@@ -609,6 +630,7 @@ impl<'a> Checker<'a> {
             generic,
             never_returns: false,
             leaks_self: false,
+            unset: vec![],
             idle: false,
         });
         if params.iter().any(|p| self.t.oversized(*p)) {
@@ -881,6 +903,10 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let Some((_, olds)) = self.d.find_method(base, &name) else { continue };
+                if let Some(link) = self.d.types[i].link {
+                    self.check_both(link.class, f, olds[0]);
+                    continue;
+                }
                 if self.d.func(olds[0]).marks.getter != decl.marks.getter {
                     let n = &decl.def.name;
                     let (en, id) = if decl.marks.getter {
@@ -909,17 +935,46 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `class` gets a method from two of its base classes, and `old` can be called on its objects, too.
+    fn check_both(&mut self, class: DeclId, new: FnId, old: FnId) {
+        let shape = |s: &Self, f: FnId| {
+            let f = s.d.func(f);
+            (f.params().len(), f.is_static, f.marks.getter)
+        };
+        let owner = |s: &Self, f: FnId| match s.d.func(f).owner {
+            FnOwner::Type(d) => Some(s.d.ty(d).name.clone()),
+            _ => None,
+        };
+        if shape(self, new) == shape(self, old) {
+            return;
+        }
+        let (Some(a), Some(b)) = (owner(self, new), owner(self, old)) else { return };
+        // The class says itself what the method is.
+        let (name, key) = (self.d.func(new).name().clone(), self.d.func(new).key());
+        if self.d.ty(class).methods.contains_key(&key) {
+            return;
+        }
+        let t = self.d.ty(class);
+        let d = Diag::error(
+            t.span,
+            format!("`{}` gets two methods `{name}` that are called differently, from `{a}` and from `{b}`", t.name),
+            format!("`{}` mendapat dua metode `{name}` yang dipanggil dengan cara berbeda, dari `{a}` dan dari `{b}`", t.name),
+        )
+        .note(self.d.func(new).def.name.span, "one is here", "yang satu di sini")
+        .note(self.d.func(old).def.name.span, "the other is here", "yang lain di sini")
+        .help("give one of them another name", "beri salah satunya nama lain");
+        self.diags.push(d);
+    }
+
     /// Type of parameter `index` (without `self`) taken from the overridden method, for an
     /// unannotated parameter of an overriding method.
     pub fn inherited_param(&mut self, f: FnId, owner: Ty, index: usize) -> Option<Ty> {
-        if !matches!(self.d.func(f).owner, FnOwner::Type(_)) {
-            return None;
-        }
         let name = self.d.func(f).key();
         if &*name == "__init__" {
             return None;
         }
-        let mut at = self.base_type(owner);
+        let FnOwner::Type(own) = self.d.func(f).owner else { return None };
+        let mut at = self.in_line(owner, own).and_then(|t| self.base_type(t));
         while let Some(t) = at {
             let TyK::Nom(d, _) = self.t.get(t) else { return None };
             if let Some(fs) = self.d.ty(d).methods.get(&name).cloned() {
@@ -1063,6 +1118,8 @@ impl<'a> Checker<'a> {
                     args.push(TExpr::new(TK::Var(v), *t, span));
                 }
                 out.push(stmt(TS::Expr(TExpr::new(TK::Call(init, args), UNIT, span))));
+                let unset = self.insts[init.ix()].unset.clone();
+                self.report_unset(class, unset, span);
             }
         }
         out.push(stmt(TS::Return(Some(this))));
@@ -1111,6 +1168,7 @@ impl<'a> Checker<'a> {
             generic: false,
             never_returns: false,
             leaks_self: false,
+            unset: vec![],
             idle: false,
         });
         if self.is_runaway(id) {
@@ -1164,11 +1222,28 @@ impl<'a> Checker<'a> {
     pub fn init_exit(&mut self, span: Span) {
         let missing = self.unassigned_fields();
         let Some(class) = self.cxr().init.as_ref().map(|i| i.class) else { return };
+        if self.d_of(class).is_some_and(|d| self.d.ty(d).link.is_some()) {
+            // The class that has this one among its base classes can give them a value.
+            let i = self.cxr().inst;
+            self.insts[i.ix()].unset.extend(missing);
+            return;
+        }
+        self.report_unset(class, missing, span);
+    }
+
+    fn report_unset(&mut self, class: Ty, missing: Vec<u32>, span: Span) {
+        let several = self.d_of(class).is_some_and(|d| self.d.ty(d).direct.len() > 1);
         let mut told = false;
+        let mut silent = vec![];
         for f in missing {
             let (name, ty) = self.fields(class)[f as usize].clone();
             let zero = self.has_zero(ty);
-            if let Some(mut d) = self.skipped_init(class, &name) {
+            if let Some((from, d)) = self.other_init(class, &name, zero).filter(|_| several) {
+                if !silent.contains(&(from, zero)) {
+                    self.diag(d);
+                    silent.push((from, zero));
+                }
+            } else if let Some(mut d) = self.skipped_init(class, &name) {
                 // One message for all fields. With a zero value the program can go on without `super()`.
                 if zero {
                     d.severity = wear_syntax::diag::Severity::Warning;
@@ -1204,6 +1279,34 @@ impl<'a> Checker<'a> {
             )
             .help("the method for that is called `__init__`", "metode untuk itu bernama `__init__`"),
         )
+    }
+
+    /// `class D(A, B)`: no `__init__` that runs calls the one of `B`, where the field gets its value.
+    fn other_init(&mut self, class: Ty, field: &Name, zero: bool) -> Option<(DeclId, Diag)> {
+        let d = self.d_of(class)?;
+        let sets = |c: &DeclId| {
+            let t = self.d.ty(*c);
+            let mut names = vec![];
+            let inits = t.methods.get("__init__").into_iter().flatten();
+            inits.for_each(|f| scan::init_fields(&self.d.func(*f).def.body, &mut names));
+            names.iter().any(|n| n.0 == *field)
+        };
+        let from = self.d.ty(d).line.iter().copied().find(sets)?;
+        let (name, above, span) = (&self.d.ty(d).name, &self.d.ty(from).name, self.d.ty(d).span);
+        let own = self.d.ty(d).methods.get("__init__").map(|f| self.d.func(f[0]).def.name.span);
+        let mut diag = Diag::error(
+            own.unwrap_or(span),
+            format!("a new `{name}` never runs the `__init__` of `{above}`: the field `{field}` gets no value"),
+            format!("`{name}` yang baru tidak pernah menjalankan `__init__` milik `{above}`: atribut `{field}` tidak mendapat nilai"),
+        )
+        .help(
+            format!("call `super().__init__(...)` in every `__init__`, or `{above}.__init__(self, ...)` in the one of `{name}`"),
+            format!("panggil `super().__init__(...)` di setiap `__init__`, atau `{above}.__init__(diri, ...)` di milik `{name}`"),
+        );
+        if zero {
+            diag.severity = wear_syntax::diag::Severity::Warning;
+        }
+        Some((from, diag))
     }
 
     /// The field gets its value in the `__init__` of a base class, which the one of `class` forgets to call.
