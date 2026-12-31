@@ -1,0 +1,33 @@
+# A program has one thread, so a lock is always free. Work on several cores is in `multiprocessing` and `concurrent.futures`.
+
+class Lock:
+    _held: bool = false
+
+    def acquire(self, blocking: bool = true, timeout: float = -1.0) -> bool:
+        if self._held:
+            if blocking and timeout < 0.0:
+                raise RuntimeError("the lock is taken and nobody else can release it")
+            return false
+        self._held = true
+        return true
+    def release(self):
+        if not self._held:
+            raise RuntimeError("release unlocked lock")
+        self._held = false
+    def locked(self) -> bool: return self._held
+    def __enter__(self) -> bool: return self.acquire()
+    def __exit__(self, kind, error, trace): self.release()
+
+# The same one may take it several times.
+class RLock:
+    _count: int = 0
+
+    def acquire(self, blocking: bool = true, timeout: float = -1.0) -> bool:
+        self._count += 1
+        return true
+    def release(self):
+        if self._count == 0:
+            raise RuntimeError("cannot release un-acquired lock")
+        self._count -= 1
+    def __enter__(self) -> bool: return self.acquire()
+    def __exit__(self, kind, error, trace): self.release()

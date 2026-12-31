@@ -45,6 +45,14 @@ pub static MODULES: &[Support] = &[
         windows: &[],
     },
     Support {
+        module: "_process",
+        c: Some(include_str!("../../../runtime/c/_process_native.c")),
+        js: None,
+        linux: &[],
+        macos: &[],
+        windows: &[],
+    },
+    Support {
         module: "time",
         c: Some(include_str!("../../../runtime/c/time_native.c")),
         js: None,

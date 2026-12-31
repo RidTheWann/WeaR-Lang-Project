@@ -1,0 +1,66 @@
+# Queues as in Python, for a program with one thread: nobody else can put something into an empty queue, so `get` does not
+# wait there. Queues between processes are in `multiprocessing`; they raise the same `Empty` and `Full`.
+
+import heapq
+
+class Empty(Error): pass
+class Full(Error): pass
+
+class Queue[T]:
+    maxsize: int
+    _items: list[T] = []
+    _first: int = 0
+    _open: int = 0
+
+    def __init__(self, maxsize: int = 0):
+        self.maxsize = maxsize
+
+    def qsize(self) -> int: return len(self._items) - self._first
+    def empty(self) -> bool: return self.qsize() == 0
+    def full(self) -> bool: return self.maxsize > 0 and self.qsize() >= self.maxsize
+
+    def put(self, item: T, block: bool = true, timeout: float? = none):
+        if self.full():
+            if block and timeout is none:
+                raise RuntimeError("the queue is full and nobody else can take something out of it")
+            raise Full()
+        self._open += 1
+        self._add(item)
+
+    def get(self, block: bool = true, timeout: float? = none) -> T:
+        if self.empty():
+            if block and timeout is none:
+                raise RuntimeError("the queue is empty and nobody else can put something into it")
+            raise Empty()
+        return self._take()
+
+    def put_nowait(self, item: T): self.put(item, false)
+    def get_nowait(self) -> T: return self.get(false)
+
+    def task_done(self):
+        if self._open == 0:
+            raise ValueError("task_done() called too many times")
+        self._open -= 1
+    def join(self):
+        if self._open > 0:
+            raise RuntimeError("there are tasks left and nobody else can do them")
+
+    def _add(self, item: T): self._items.append(item)
+    def _take(self) -> T:
+        x = self._items[self._first]
+        self._first += 1
+        if self._first * 2 >= len(self._items):
+            self._items = self._items[self._first:]
+            self._first = 0
+        return x
+
+class SimpleQueue[T](Queue[T]): pass
+
+# The last one first
+class LifoQueue[T](Queue[T]):
+    def _take(self) -> T: return self._items.pop()
+
+# The smallest one first
+class PriorityQueue[T](Queue[T]):
+    def _add(self, item: T): heapq.heappush(self._items, item)
+    def _take(self) -> T: return heapq.heappop(self._items)
