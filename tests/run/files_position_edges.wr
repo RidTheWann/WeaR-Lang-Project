@@ -1,0 +1,102 @@
+import os
+def show(name: str):
+    with open(name, "r", newline="") as f:
+        print(repr(f.read()), os.path.getsize(name))
+with open("a", "w") as f:
+    print(f.tell(), f.write("h\u00e9llo"), f.tell(), f.write(""), f.write("\n\U0001f600"), f.tell())
+    print(f.seek(0), f.write("J"), f.tell())
+    print(f.seek(0, 2), f.write("!"), f.tell(), f.seek(0, 1))
+show("a")
+with open("a", "r+") as f:
+    print(repr(f.read(1)))
+    print(f.seek(0), f.write("ABC"), f.seek(0), repr(f.read()))
+show("a")
+with open("a", "a") as f:
+    print(f.tell(), f.write("zz"), f.tell(), f.seek(0), f.write("yy"), f.tell())
+show("a")
+with open("a", "a+") as f:
+    print(repr(f.read()), f.seek(0), repr(f.read(2)), f.write("Q"), f.seek(0), repr(f.read()))
+show("a")
+with open("a", "w+") as f:
+    print(f.write("0123456789"), f.seek(3), repr(f.read(2)), f.seek(3), f.write("x"), f.seek(0), repr(f.read()))
+    print(f.seek(5), f.truncate(), f.tell(), f.seek(0), repr(f.read()))
+    print(f.truncate(2), f.tell(), f.seek(0), repr(f.read()))
+show("a")
+with open("a", "w") as f:
+    f.write("abcdef")
+    print(f.truncate(3), f.tell())
+show("a")
+with open("a", "x" if not os.path.exists("a") else "r+") as f:
+    print(f.seek(100), repr(f.read()), f.tell())
+with open("e", "x+") as f:
+    print(f.write("abc"), f.seek(1), repr(f.read()))
+for off, wh in [(-1, 0), (1, 1), (-1, 1), (1, 2), (-1, 2), (0, 3), (0, 0), (0, 1), (0, 2)]:
+    with open("e") as f:
+        try:
+            print(off, wh, f.seek(off, wh))
+        except ValueError as e:
+            print(off, wh, type(e).__name__, e)
+        except OSError as e:
+            print(off, wh, type(e).__name__, e)
+with open("t", "w") as f:
+    f.write("line1\nline2\nline3\n")
+with open("t") as f:
+    for i, line in enumerate(f):
+        if i == 1:
+            print(line, end="")
+            break
+    print(repr(f.read()))
+with open("t") as f:
+    print([line.strip() for line in f], [line for line in f])
+with open("t") as f:
+    next(f)
+    print(repr(next(f)), repr(f.readline()), next(f, "end"))
+    try:
+        next(f)
+    except StopIteration:
+        print("stop")
+with open("t") as f:
+    it = iter(f)
+    print(next(it), end="")
+    first, second = f
+    print(repr(first), repr(second))
+print(list(open("t")), len(open("t").read()), sum(1 for _ in open("t")))
+print(sorted(open("t"), reverse=True), max(open("t"), key=len), "line2\n" in open("t"))
+with open("t", "w") as f:
+    f.writelines(["a", "b\n"])
+    f.writelines(x + "," for x in "cde")
+    f.writelines([])
+show("t")
+f = open("t", "w")
+f.write("not closed")
+f.flush()
+show("t")
+f.write("!")
+f.close()
+show("t")
+def leave(name: str) -> int:
+    with open(name, "w") as f:
+        f.write("early")
+        return 1
+print(leave("t"))
+show("t")
+try:
+    with open("t", "w") as f:
+        f.write("before")
+        raise ValueError("x")
+except ValueError as e:
+    print(e, f.closed)
+show("t")
+with open("t", "w") as a, open("t2", "w") as b:
+    a.write("1")
+    b.write("2")
+show("t")
+show("t2")
+big = "0123456789\u00e9" * 20000
+with open("big", "w") as f:
+    print(f.write(big), f.tell())
+with open("big") as f:
+    print(f.read() == big, f.tell())
+with open("big", "r+") as f:
+    print(f.seek(120000), f.write("####"), f.tell(), f.seek(119998), repr(f.read(8)))
+print(os.path.getsize("big"))

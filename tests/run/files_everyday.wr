@@ -1,0 +1,111 @@
+import os, sys, json, csv, glob, shutil, tempfile, subprocess, errno
+from pathlib import Path
+from datetime import datetime
+
+parts = ["a", "b", "c.txt"]
+print(os.path.join(*parts), os.path.join("root", *parts), Path(*parts), Path("r", *parts), Path("r").joinpath(*parts))
+os.makedirs(os.path.join(*parts[:2]), exist_ok=True)
+for i, n in enumerate(["x.txt", "yy.txt", "z.py"]):
+    with open(os.path.join("a", n), "w", encoding="utf-8") as f:
+        f.write("line %d\n" % i * (i + 1))
+print(sorted(Path("a").glob("*.txt"), key=os.path.getsize), max(glob.glob("a/*"), key=os.path.getsize))
+print(sorted(map(os.path.basename, glob.glob("a/*"))), sorted(filter(os.path.isfile, glob.glob("a/*"))))
+print([f for f in sorted(os.listdir("a")) if f.endswith(".txt")], [os.path.splitext(f)[0] for f in sorted(os.listdir("a"))])
+print(sorted(Path("a").iterdir(), key=lambda p: (p.is_dir(), p.name)))
+total = 0
+for root, _, files in os.walk("a"):
+    for name in files:
+        total += os.path.getsize(os.path.join(root, name))
+print(total)
+env = {**os.environ, "EXTRA": "1"}
+print(subprocess.run(["sh", "-c", "echo $EXTRA"], env=env, capture_output=True, text=True).stdout.strip())
+print(subprocess.run("echo a b".split(), capture_output=True, text=True).stdout.strip().split())
+env2 = dict(os.environ)
+print("PATH" in env2)
+with open("d.json", "w") as f:
+    json.dump({"a": [1, 2], "b": None}, f, indent=2)
+with open("d.json") as f:
+    d = json.load(f)
+print(d["a"][1], open("d.json").read())
+with open("t.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["name", "n"])
+    w.writerow(["x, y", 2])
+Path("t.csv").write_text(Path("t.csv").read_text())
+with open("t.csv", newline="") as f:
+    for row in csv.reader(f):
+        print(row)
+with open("t.csv") as f:
+    for r in csv.DictReader(f):
+        print(r["name"], int(r["n"]) + 1)
+with open("n.txt", "w") as f:
+    for i in range(5):
+        print(i, i * i, file=f)
+print(sum(int(line.split()[1]) for line in open("n.txt")), [line.rstrip() for line in open("n.txt")][:2])
+print(*open("n.txt"), sep="", end="")
+with open("n.txt") as src, open("m.txt", "w") as dst:
+    for n, line in enumerate(src, 1):
+        if n % 2:
+            dst.write(line.upper())
+print(Path("m.txt").read_text().splitlines())
+with (open("n.txt") as a, open("m.txt") as b):
+    print(len(a.readlines()), len(b.readlines()))
+def load(path, default=None):
+    try:
+        with open(path) as f:
+            return f.read()
+    except FileNotFoundError:
+        return default
+print(load("nope", "none"), len(load("n.txt", "")))
+def remove(p: str) -> bool:
+    try:
+        os.remove(p)
+    except OSError as e:
+        if e.errno != errno.ENOENT:
+            raise
+        return False
+    return True
+print(remove("nope"), remove("m.txt"), remove("m.txt"))
+for p in ["nope", "a"]:
+    try:
+        open(p)
+    except (FileNotFoundError, IsADirectoryError) as e:
+        print(f"{type(e).__name__}: {e.filename}: {e.strerror}", repr(e))
+    except OSError:
+        print("other")
+print(datetime.fromtimestamp(os.path.getmtime("n.txt")).year >= 2024)
+if not os.path.exists("out"):
+    os.makedirs("out")
+shutil.copy("n.txt", "out")
+shutil.copy2(Path("n.txt"), Path("out") / "k.txt")
+print(sorted(os.listdir("out")))
+target = sys.argv[1] if len(sys.argv) > 1 else "."
+print(target, sys.argv[1:], len(os.listdir(target)) > 3)
+with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
+    json.dump([1, 2], tmp)
+    name = tmp.name
+print(open(name).read())
+os.replace(name, "moved.json")
+print(json.loads(Path("moved.json").read_text()))
+class Store:
+    def __init__(self, path: Path):
+        self.path = path
+        self.items: dict[str, int] = {}
+        if path.exists():
+            for line in path.read_text().splitlines():
+                k, v = line.split("=")
+                self.items[k] = int(v)
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text("\n".join(f"{k}={v}" for k, v in self.items.items()))
+s = Store(Path("deep/er/store.txt"))
+s.items["a"] = 1
+s.items["b"] = 2
+s.save()
+print(Store(Path("deep") / "er" / "store.txt").items)
+by_ext: dict[str, list[str]] = {}
+for p in sorted(Path(".").rglob("*")):
+    if p.is_file():
+        by_ext.setdefault(p.suffix, []).append(p.name)
+print(by_ext)
+print("\n".join(str(p.relative_to(".")) for p in sorted(Path("a").rglob("*"))))
