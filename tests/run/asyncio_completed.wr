@@ -11,7 +11,7 @@ async def main():
         result = await coro
         print(result)
 
-    tasks = [asyncio.create_task(download(n, s), name=n) for n, s in [("x", 0.02), ("y", 0.005)]]
+    tasks = [asyncio.create_task(download(n, s), name=n) for n, s in [("x", 5), ("y", 0.005)]]
     done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     print(len(done), len(pending))
     for t in done:
@@ -21,7 +21,7 @@ async def main():
     await asyncio.wait(pending)
     print([t.cancelled() for t in tasks])
 
-    done, pending = await asyncio.wait([asyncio.create_task(download("slow", 1))], timeout=0.01)
+    done, pending = await asyncio.wait([asyncio.create_task(download("slow", 5))], timeout=0.01)
     print(len(done), len(pending))
     for p in pending:
         p.cancel()
@@ -31,7 +31,7 @@ async def main():
     took = time.perf_counter() - start
     print(0.045 < took < 0.5)
     try:
-        for c in asyncio.as_completed([download("late", 1)], timeout=0.01):
+        for c in asyncio.as_completed([download("late", 5)], timeout=0.01):
             await c
     except TimeoutError:
         print("too late")

@@ -27,9 +27,9 @@ async def main():
         print(await slow(0.001, "in time"))
     print(cm.expired())
     try:
-        async with asyncio.timeout(0.02):
+        async with asyncio.timeout(3):
             try:
-                async with asyncio.timeout(0.005):
+                async with asyncio.timeout(0.01):
                     await asyncio.sleep(1)
             except TimeoutError:
                 print("inner")

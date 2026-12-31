@@ -1,0 +1,32 @@
+enter all
+aenter inner all
+0
+1
+aexit inner all none
+exit all none
+enter find
+aenter inner find
+found 1
+aexit inner find GeneratorExit
+exit find GeneratorExit
+enter find
+aenter inner find
+aexit inner find none
+exit find none
+not found
+after break
+simple finally
+caught in the body
+simple finally
+a
+reader closed
+reader closed
+['a', 'b']
+0
+100
+simple finally
+0
+simple finally
+end of main
+simple finally
+after run
