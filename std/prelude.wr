@@ -1081,6 +1081,10 @@ def __raise_index(text: str): raise IndexError(text)
 def __raise_zero(text: str): raise ZeroDivisionError(text)
 def __raise_assert(text: str): raise AssertionError(text)
 def __raise_value(text: str): raise ValueError(text)
+# For mistakes of the program text that a `try` waits for, see `check/expected.rs`.
+def __raise_type(text: str): raise TypeError(text)
+def __raise_attribute(text: str): raise AttributeError(text)
+def __raise_name(text: str): raise NameError(text)
 
 def next(it):
     if it is iter:

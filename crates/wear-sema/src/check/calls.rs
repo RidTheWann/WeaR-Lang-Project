@@ -4,6 +4,7 @@
 use super::exprs::*;
 use super::order::Acts;
 use super::spread::{Piece, Shape};
+use super::expected::Raised;
 use super::*;
 use wear_ir::dump::BUILTINS as INTRINSICS;
 use wear_ir::{BinOp, Builtin, IntKind};
@@ -871,11 +872,13 @@ impl<'a> Checker<'a> {
                 (false, _) => (format!("{need} to {n} arguments"), format!("menerima {need} sampai {n} argumen")),
             };
             let at = args.iter().filter(|a| a.name.is_none()).nth(n).map_or(span, |a| a.span());
-            self.diag(finish(Diag::error(
+            let d = finish(Diag::error(
                 at,
                 format!("`{name}` takes {en}, found {given}"),
                 format!("`{name}` {id}, ditemukan {given}"),
-            )));
+            ));
+            let text = self.too_many_text(name, need, n, plain);
+            self.wrong_call(text, d, span);
             return None;
         }
         let mut ok = true;
@@ -907,7 +910,8 @@ impl<'a> Checker<'a> {
                     if let Some(b) = scan::best_match(&n.name, params.iter().map(|p| &*p.name)) {
                         d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                     }
-                    self.diag(d);
+                    let text = format!("{}() got an unexpected keyword argument '{}'", self.called_name(name).0, n.name);
+                    self.wrong_call(text, d, span);
                 }
             }
         }
@@ -923,7 +927,8 @@ impl<'a> Checker<'a> {
             } else {
                 (format!("`{name}` is missing the arguments {list}"), format!("`{name}` kekurangan argumen {list}"))
             };
-            self.diag(finish(Diag::error(span, en, id)));
+            let text = self.missing_text(name, missing.iter().map(|m| m.trim_matches('`')).collect());
+            self.wrong_call(text, finish(Diag::error(span, en, id)), span);
             return None;
         }
         Some(slots)
@@ -1044,7 +1049,10 @@ impl<'a> Checker<'a> {
             }
         }
         let at = (!is_std).then_some(def.name.span);
-        let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at)?;
+        self.cx().called = Some(f);
+        let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at);
+        self.cx().called = None;
+        let slots = slots?;
         let mut types: Vec<Option<Ty>> = vec![];
         for (i, p) in params.iter().enumerate() {
             types.push(match (&p.ty, owner) {
@@ -1192,6 +1200,9 @@ impl<'a> Checker<'a> {
             args = self.exit_status(args);
         }
         let Some(mut b) = self.bind(f, owner, targs, args, want, span) else {
+            if let Some(x) = self.cx().miscounted.take() {
+                return x;
+            }
             let decl = self.d.func(f);
             // The result type is still useful for finding further mistakes.
             if let (Some(te), true, FnOwner::None) = (&decl.def.ret, decl.def.generics.is_empty(), decl.owner) {
@@ -1288,6 +1299,10 @@ impl<'a> Checker<'a> {
     /// Calls a function value.
     pub fn call_value(&mut self, f: TExpr, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let f = self.hoped_value(f);
+        if self.is_mistake(&f) {
+            self.check_only(&args);
+            return f;
+        }
         let ty = self.concrete(f.ty);
         let (ps, r) = match self.t.get(ty) {
             TyK::Error => {
@@ -1351,21 +1366,24 @@ impl<'a> Checker<'a> {
         }
         if ps.len() != args.len() {
             let shown = self.show(ty);
+            let text = match args.len() < ps.len() {
+                true => format!("{name}() missing {} required positional argument{}", ps.len() - args.len(), if ps.len() == args.len() + 1 { "" } else { "s" }),
+                false => self.too_many_text(name, ps.len(), ps.len(), args.len()),
+            };
             let d = Diag::error(
                 span,
                 format!("`{name}` (`{shown}`) takes {} argument{}, found {}", ps.len(), if ps.len() == 1 { "" } else { "s" }, args.len()),
                 format!("`{name}` (`{shown}`) menerima {} argumen, ditemukan {}", ps.len(), args.len()),
             );
-            self.diag(if args.len() < ps.len() {
-                d.help(
+            let d = match args.len() < ps.len() {
+                true => d.help(
                     "pass every argument: default values count only when a function is called by its own name",
                     "berikan semua argumen: nilai default hanya berlaku saat fungsi dipanggil dengan namanya sendiri",
-                )
-            } else {
-                d
-            });
+                ),
+                false => d,
+            };
             self.check_only(&args);
-            return TExpr::error(span);
+            return self.mistake(Raised::Type, false, text, d, span);
         }
         let mut out = vec![];
         for (i, (a, p)) in args.iter().zip(&ps).enumerate() {
@@ -1445,9 +1463,9 @@ impl<'a> Checker<'a> {
     pub fn method_call(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         let o = self.hoped_object(o, name);
         let ty = self.concrete(o.ty);
-        if self.t.get(ty) == TyK::Error {
+        if self.t.get(ty) == TyK::Error || self.is_mistake(&o) {
             self.check_only(&args);
-            return TExpr::error(span);
+            return if self.is_mistake(&o) { o } else { TExpr::error(span) };
         }
         if let "__enter" | "__exit" = name {
             return self.with_method(o, ty, name, args, span);
@@ -1520,9 +1538,9 @@ impl<'a> Checker<'a> {
         // A field that holds a function, or an error message.
         let ident = Ident { name: name.into(), span: at };
         let place = self.field_of(o, &ident, at, None);
-        if matches!(place.kind, TK::Error) {
+        if matches!(place.kind, TK::Error) || self.is_mistake(&place) {
             self.check_only(&args);
-            return TExpr::error(span);
+            return TExpr { span, ..place };
         }
         let f = self.narrowed(place);
         self.call_value(f, name, args, span)
@@ -2050,25 +2068,28 @@ impl<'a> Checker<'a> {
         if let Some(f) = self.missing_method(d) {
             let (class, method) = (self.d.ty(d).name.clone(), self.d.func(f).def.name.clone());
             self.check_only(&args);
-            self.diag(
-                Diag::error(
-                    at,
-                    format!("`{class}` is abstract: it has no `{}`", method.name),
-                    format!("`{class}` abstrak: tidak punya `{}`", method.name),
-                )
-                .note(method.span, "the abstract method", "metode abstraknya")
-                .help(
-                    format!("define `{}` in the class, or create an object of a subclass that does", method.name),
-                    format!("definisikan `{}` di kelas itu, atau buat objek dari kelas turunan yang memilikinya", method.name),
-                ),
+            let diag = Diag::error(
+                at,
+                format!("`{class}` is abstract: it has no `{}`", method.name),
+                format!("`{class}` abstrak: tidak punya `{}`", method.name),
+            )
+            .note(method.span, "the abstract method", "metode abstraknya")
+            .help(
+                format!("define `{}` in the class, or create an object of a subclass that does", method.name),
+                format!("definisikan `{}` di kelas itu, atau buat objek dari kelas turunan yang memilikinya", method.name),
             );
-            return failed;
+            let names = self.missing_methods(d);
+            let s = if names.len() > 1 { "s" } else { "" };
+            let names = names.join("', '");
+            let text = format!("Can't instantiate abstract class {class} without an implementation for abstract method{s} '{names}'");
+            let x = self.mistake(Raised::Type, true, text, diag, span);
+            return self.mistake_as(x, ty);
         }
         let named = args.iter().any(|a| a.name.is_some_and(|n| !matches!(&*n.name, "items" | "default_factory")));
         let args = if named && self.takes_names(ty) { self.named_as_dict(args, span) } else { args };
         match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
-                let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return failed };
+                let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return self.cx().miscounted.take().unwrap_or(failed) };
                 let mut params = b.params;
                 params.insert(0, owner);
                 let init = self.instantiate(f, Some(owner), b.env, params, span);

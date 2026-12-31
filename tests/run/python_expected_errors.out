@@ -1,0 +1,18 @@
+Can't instantiate abstract class Shape without an implementation for abstract methods 'area', 'edge'
+TypeError Can't instantiate abstract class Half without an implementation for abstract method 'edge'
+cannot assign to field 'x'
+again cannot assign to field 'x'
+FrozenInstanceError
+AttributeError: property 'radius' of 'Circle' object has no setter
+'tuple' object does not support item assignment
+'str' object does not support item assignment
+can only concatenate list (not "int") to list
+bad: unsupported operand type(s) for -: 'str' and 'int'
+'<' not supported between instances of 'int' and 'str'
+'Circle' object has no attribute 'missing'
+'Circle' object has no attribute 'nothing'
+cannot AttributeError
+done
+true
+can't multiply sequence by non-int of type 'list'
+P(x=1, y=0) 2

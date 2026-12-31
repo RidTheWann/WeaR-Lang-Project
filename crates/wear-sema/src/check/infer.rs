@@ -957,6 +957,12 @@ impl<'a> Checker<'a> {
                 }
                 if self.is_json(*q) {
                     self.concrete(*r);
+                    // Parameters without a type yet are those of the other function.
+                    for (p, q) in ps.iter().zip(qs.iter()) {
+                        if self.t.has_vars(*p) || self.t.has_vars(*q) {
+                            self.t.unify(*p, *q);
+                        }
+                    }
                 }
                 let fits = ps.len() == qs.len()
                     && (*q == UNIT || self.stands_for(*r, *q))
@@ -1002,7 +1008,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A call that never returns, used where a value is expected.
-    fn never_as(&mut self, e: TExpr, to: Ty) -> TExpr {
+    pub(super) fn never_as(&mut self, e: TExpr, to: Ty) -> TExpr {
         let span = e.span;
         if self.t.get(to) == TyK::Unit {
             return e;

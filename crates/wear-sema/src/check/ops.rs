@@ -3,6 +3,7 @@
 use super::calls::{Av, CallArg};
 use super::spread::Piece;
 use super::exprs::*;
+use super::expected::Raised;
 use super::*;
 use wear_ir::{BinOp as Op2, Builtin, FloatKind, IntKind, UnOp};
 use wear_syntax::ast::{BinOp, CmpOp, Expr, ExprKind};
@@ -91,6 +92,9 @@ impl<'a> Checker<'a> {
         }
         let x = self.value(a, want.filter(|w| matches!(self.t.get(*w), TyK::Int(_) | TyK::Float(_))));
         let x = self.hoped_value(x);
+        if self.is_mistake(&x) {
+            return x;
+        }
         let k = if self.t.open_lit(x.ty) && x.is_literal_int() { TyK::Int(IntKind::I64) } else { self.kind(x.ty) };
         let ty = x.ty;
         match (op, &k) {
@@ -195,6 +199,9 @@ impl<'a> Checker<'a> {
 
     pub fn binary(&mut self, op: BinOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
         let (a, b) = (self.hoped_value(a), self.hoped_value(b));
+        if self.is_mistake(&a) || self.is_mistake(&b) {
+            return if self.is_mistake(&a) { a } else { block(vec![TStmt { span: a.span, kind: TS::Expr(a) }], b) };
+        }
         let (a, b) = self.json_operand(op, a, b);
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
         let mut ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
@@ -382,8 +389,8 @@ impl<'a> Checker<'a> {
                 d = d.help(format!("define `{method}(self, other)` in `{x}`"), format!("definisikan `{method}(self, other)` di `{x}`"));
             }
         }
-        self.diag(d);
-        TExpr::error(span)
+        let text = self.operand_text(sign, a.ty, b.ty);
+        self.mistake_with(vec![a, b], Raised::Type, text, d, span)
     }
 
     /// The operator method of `ty` can take `arg` without a type error.
@@ -668,6 +675,10 @@ impl<'a> Checker<'a> {
 
     /// Compares two values.
     pub fn cmp_typed(&mut self, op: CmpOp, a: TExpr, b: TExpr, span: Span) -> TExpr {
+        if self.is_mistake(&a) || self.is_mistake(&b) {
+            let x = if self.is_mistake(&a) { a } else { b };
+            return self.mistake_as(x, BOOL);
+        }
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
         let ka = if la { TyK::Int(IntKind::I64) } else { self.kind(a.ty) };
         let kb = if lb { TyK::Int(IntKind::I64) } else { self.kind(b.ty) };
@@ -821,8 +832,19 @@ impl<'a> Checker<'a> {
             if (ka == TyK::Str && number(&kb)) || (kb == TyK::Str && number(&ka)) {
                 d = d.help("convert one side with `str(...)` or `int(...)`", "ubah salah satu sisi dengan `str(...)` atau `int(...)`");
             }
-            self.diag(d);
-            return TExpr { ty: BOOL, ..TExpr::error(span) };
+            let sign = match op {
+                CmpOp::Lt => "<",
+                CmpOp::Le => "<=",
+                CmpOp::Gt => ">",
+                CmpOp::Ge => ">=",
+                _ => {
+                    self.diag(d);
+                    return TExpr { ty: BOOL, ..TExpr::error(span) };
+                }
+            };
+            let text = self.operand_text(sign, a.ty, b.ty);
+            let x = self.mistake_with(vec![a, b], Raised::Type, text, d, span);
+            return self.mistake_as(x, BOOL);
         };
         let a = self.coerce(a, common, &Why::Value);
         let b = self.coerce(b, common, &Why::Value);

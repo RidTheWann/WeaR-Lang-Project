@@ -7,6 +7,7 @@ use super::calls::{is_super, Av};
 use super::exprs::*;
 use super::infer::Why;
 use super::spread::Piece;
+use super::expected::Raised;
 use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{CompClause, Expr, ExprKind, TypeExpr, TypeExprKind};
@@ -427,8 +428,13 @@ impl<'a> Checker<'a> {
                     ),
                     _ => d,
                 };
-                self.diag(d);
-                None
+                let text = format!("'{}' object is not iterable", self.python_name(ty));
+                let stop = self.mistake(Raised::Type, false, text, d, span);
+                if matches!(stop.kind, TK::Error) {
+                    return None;
+                }
+                let texts = self.t.list(STR);
+                self.iter_value(block(vec![st(TS::Expr(stop), span)], TExpr::new(TK::ListLit(vec![]), texts, span)))
             }
         }
     }

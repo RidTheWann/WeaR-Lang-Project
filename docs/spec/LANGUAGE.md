@@ -537,6 +537,9 @@ The names below need no import; importing them as in Python is fine.
 * A wrong index, a missing key, an integer division by zero, a failed `assert` and `a, b = xs` with a list of another length raise `IndexError`, `KeyError`, `ZeroDivisionError`,
   `AssertionError` and `ValueError` in code that runs inside a `try` (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
   same mistake is a panic.
+* What the compiler refuses raises Python's error where a `try` in the same function waits for it, and is a warning there: with `except TypeError` wrong operands, `t[0] = 1` for a tuple or a `str`,
+  a wrong number of arguments, an index or a loop over an int; with `except AttributeError` a missing attribute; with `except NameError` an unknown name. Creating an object of an abstract class,
+  changing a frozen object (`dataclasses.FrozenInstanceError`) and assigning a property without a setter count for `except Exception` and `except:`, too.
 * **Panics** are programming errors that nobody catches: these five, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
   They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
 * Recursion that is too deep is the panic `stack overflow (infinite recursion?)`, not a `RecursionError`. Release builds for native and wasm turn simple recursion into loops, so there
