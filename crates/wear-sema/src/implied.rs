@@ -28,8 +28,10 @@ pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
     let mut out = vec![];
     let mut done = HashMap::new();
     for i in 0..d.types.len() as u32 {
-        implied(d, l, DeclId(i), &mut done, &mut out);
-        equality(d, l, DeclId(i), &mut out);
+        if d.types[i as usize].link.is_none() {
+            implied(d, l, DeclId(i), &mut done, &mut out);
+            equality(d, l, DeclId(i), &mut out);
+        }
     }
     out
 }
@@ -82,17 +84,22 @@ fn implied<'a>(
     if t.kind != TypeKind::Class || !t.generics.is_empty() {
         return own;
     }
-    for f in &t.fields {
-        own.insert(f.name.clone(), Member::Field);
-    }
-    for (n, fs) in &t.methods {
-        let f = d.func(fs[0]);
-        if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && !n.starts_with("__") && !f.marks.setter {
-            let member = if f.marks.getter { Member::Getter } else { Member::Method };
-            own.insert(n.clone(), member(f.module, f.def));
+    // What a class gets from its second base class is new to the first one.
+    let line = if t.direct.len() > 1 { &t.line[..] } else { &[c] };
+    for t in line.iter().rev().map(|c| d.ty(*c)) {
+        for f in &t.fields {
+            own.insert(f.name.clone(), Member::Field);
+        }
+        for (n, fs) in &t.methods {
+            let f = d.func(fs[0]);
+            if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && !n.starts_with("__") && !f.marks.setter {
+                let member = if f.marks.getter { Member::Getter } else { Member::Method };
+                own.insert(n.clone(), member(f.module, f.def));
+            }
         }
     }
-    let below: Vec<_> = t.children.iter().map(|k| implied(d, l, *k, done, out)).collect();
+    let children = d.real_children(c);
+    let below: Vec<_> = children.iter().map(|k| implied(d, l, *k, done, out)).collect();
     if let (Some((first, rest)), false) = (below.split_first(), l.mods[t.module.0 as usize].is_std) {
         let mut names: Vec<&Name> = first.keys().filter(|n| rest.iter().all(|k| k.contains_key(*n))).collect();
         names.sort();
@@ -104,7 +111,7 @@ fn implied<'a>(
             let Some(def) = common(n, t, &all) else { continue };
             if let Member::Field = all[0] {
                 // The subclasses that declare the field read it.
-                for k in t.children.iter().filter(|k| d.ty(**k).fields.iter().any(|f| f.name == *n)) {
+                for k in children.iter().filter(|k| d.has_field(**k, n)) {
                     let me = expr(ExprKind::Name("self".into()), d.ty(*k).span);
                     let name = Ident { name: n.clone(), span: d.ty(*k).span };
                     let get = expr(ExprKind::Attr { obj: me.into(), name, optional: false }, d.ty(*k).span);

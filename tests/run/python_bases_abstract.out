@@ -1,0 +1,10 @@
+[Item('b', 1), Item('c', 2), Item('a', 3)]
+Item('b', 1) Item('a', 3)
+['<a=3>', '<b=1>', '<c=2>']
+true false
+<a=3>
+<b=1>
+<c=2>
+true false
+second false
+true true

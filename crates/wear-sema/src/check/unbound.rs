@@ -88,9 +88,21 @@ impl<'a> Checker<'a> {
             return None;
         }
         let me = self.av(&args[0].value, Some(ty));
+        // Objects of `class D(A, B)` have their own `A.name`.
+        let class = match self.t.get(ty) {
+            TyK::Nom(d, _) if self.d.has_links(d) => Some(d),
+            _ => None,
+        };
+        let line = class.filter(|_| self.is_class(me.ty)).and_then(|d| self.in_line(me.ty, d));
+        if let Some(at) = line.filter(|t| self.d_of(*t) != class) {
+            let rest = args.split_off(1);
+            let (f, owner) = self.method_for(at, &name.name, &rest)?;
+            let me = self.upcast_to(me, owner);
+            return Some(Self::devirtualize(self.call_fn(f, Some(owner), Some(me), &[], rest, want, span)));
+        }
         let me = self.coerce(me, ty, &Why::Arg { func: name.name.to_string(), param: "self".into() });
         let rest = args.split_off(1);
         let r = self.method_call(me, &name.name, name.span, rest, want, span);
-        Some(Self::devirtualize(r))
+        Some(if class.is_none() { Self::devirtualize(r) } else { r })
     }
 }

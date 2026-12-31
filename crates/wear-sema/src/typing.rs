@@ -510,8 +510,10 @@ impl Typing {
                     let c = Rc::make_mut(c);
                     // `class Pair(Box[T])` has the parameter too.
                     let mut seen = vec![];
-                    if let Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) = &c.base {
-                        args.iter().for_each(|a| self.vars_of(a, &mut seen));
+                    for b in c.bases() {
+                        if let TypeExprKind::Name { args, .. } = &b.kind {
+                            args.iter().for_each(|a| self.vars_of(a, &mut seen));
+                        }
                     }
                     for v in seen {
                         if !c.generics.iter().any(|g| g.name == v.name) {
@@ -623,9 +625,12 @@ impl Typing {
         self.loose.extend(found.iter().filter(|p| several || !strict(&p.1)).map(|p| p.0.name.clone()));
         let classes: HashMap<Name, Rc<ClassDef>> =
             body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some((c.name.name.clone(), c.clone())) } else { None }).collect();
-        let base_of = |c: &ClassDef| match &c.base {
-            Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. }) if path.len() == 1 => classes.get(&path[0].name).cloned(),
-            _ => None,
+        let bases_of = |c: &ClassDef| {
+            let known = |b: &TypeExpr| match &b.kind {
+                TypeExprKind::Name { path, .. } if path.len() == 1 => classes.get(&path[0].name).cloned(),
+                _ => None,
+            };
+            c.bases().filter_map(known).collect::<Vec<_>>()
         };
         for s in body.iter_mut() {
             let StmtKind::Class(c) = &mut s.kind else { continue };
@@ -634,16 +639,23 @@ impl Typing {
             }
             for (name, p) in &found {
                 let mut line = vec![c.clone()];
-                while let Some(b) = base_of(&line[line.len() - 1]).filter(|_| line.len() < 50) {
-                    line.push(b);
+                let mut at = 0;
+                while at < line.len() && line.len() < 50 {
+                    line.extend(bases_of(&line[at]));
+                    at += 1;
                 }
-                let derived = line.iter().any(|c| matches!(&c.base, Some(b) if is(b, &name.name)));
+                let derived = line.iter().any(|c| c.bases().any(|b| is(b, &name.name)));
                 let fits = |m: &FuncDef| line.iter().flat_map(|c| &c.methods).any(|own| own.name.name == m.name.name && own.params.len() == m.params.len());
                 if derived || p.methods.is_empty() || !p.methods.iter().all(|m| fits(m)) {
                     continue;
                 }
-                if c.base.is_none() && !c.is_struct && strict(p) {
-                    Rc::make_mut(c).base = Some(named(&name.name, vec![], c.name.span));
+                if !c.is_struct && strict(p) {
+                    let protocol = named(&name.name, vec![], c.name.span);
+                    let c = Rc::make_mut(c);
+                    match c.base {
+                        Some(_) => c.more.push(protocol),
+                        None => c.base = Some(protocol),
+                    }
                 } else {
                     self.loose.insert(name.name.clone());
                 }

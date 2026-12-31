@@ -1,6 +1,7 @@
 //! Types during inference: interned terms with unification variables, and an undo log so that a
 //! function body can be checked again when an int literal turns out to be a float.
 
+use crate::scan::Name;
 use std::collections::HashMap;
 use std::rc::Rc;
 use wear_ir::{FloatKind, IntKind};
@@ -33,6 +34,8 @@ pub enum TyK {
     Dict(Ty, Ty),
     Set(Ty),
     Tuple(Rc<[Ty]>),
+    /// The arguments in a `**options` that is only handed on. No value of the program has this type.
+    Named(Rc<[Name]>, Rc<[Ty]>),
     Optional(Ty),
     Func(Rc<[Ty]>, Ty),
     Nom(DeclId, Rc<[Ty]>),
@@ -282,7 +285,7 @@ impl Types {
             TyK::Var(w) => *w == v || self.vars[*w as usize].bound.is_some_and(|b| self.mentions(b, v)),
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.mentions(*a, v),
             TyK::Dict(a, b) => self.mentions(*a, v) || self.mentions(*b, v),
-            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.mentions(*t, v)),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => ts.iter().any(|t| self.mentions(*t, v)),
             TyK::Func(ps, r) => ps.iter().any(|t| self.mentions(*t, v)) || self.mentions(*r, v),
             _ => false,
         }
@@ -331,7 +334,7 @@ impl Types {
             TyK::Var(w) => *w == v,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.occurs(v, *a),
             TyK::Dict(a, b) => self.occurs(v, *a) || self.occurs(v, *b),
-            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.occurs(v, *t)),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => ts.iter().any(|t| self.occurs(v, *t)),
             TyK::Func(ps, r) => ps.iter().any(|t| self.occurs(v, *t)) || self.occurs(v, *r),
             _ => false,
         }
@@ -419,6 +422,7 @@ impl Types {
             | (TyK::Step(x), TyK::Step(y)) => self.unify(*x, *y),
             (TyK::Dict(k1, v1), TyK::Dict(k2, v2)) => self.unify(*k1, *k2) && self.unify(*v1, *v2),
             (TyK::Tuple(x), TyK::Tuple(y)) => self.unify_all(x, y),
+            (TyK::Named(m, x), TyK::Named(n, y)) => m == n && self.unify_all(x, y),
             (TyK::Nom(d1, x), TyK::Nom(d2, y)) => d1 == d2 && self.unify_all(x, y),
             (TyK::Func(p1, r1), TyK::Func(p2, r2)) => self.unify_all(p1, p2) && self.unify(*r1, *r2),
             (TyK::Int(IntKind::I64), TyK::Float(_)) if self.lit_var(a).is_some() => self.promote(a, sb),
@@ -466,6 +470,7 @@ impl Types {
             }
             TyK::Dict(a, b) => TyK::Dict(self.without_errors(a), self.without_errors(b)),
             TyK::Tuple(ts) => TyK::Tuple(all(self, &ts)),
+            TyK::Named(ns, ts) => TyK::Named(ns, all(self, &ts)),
             TyK::Nom(d, ts) => TyK::Nom(d, all(self, &ts)),
             TyK::Func(ps, r) => TyK::Func(all(self, &ps), self.without_errors(r)),
             _ => return t,
@@ -504,6 +509,10 @@ impl Types {
             TyK::Tuple(ts) => {
                 let ts = self.zonk_all(&ts);
                 self.mk(TyK::Tuple(ts.into()))
+            }
+            TyK::Named(ns, ts) => {
+                let ts = self.zonk_all(&ts);
+                self.mk(TyK::Named(ns, ts.into()))
             }
             TyK::Nom(d, ts) => {
                 let ts = self.zonk_all(&ts);
@@ -591,6 +600,7 @@ impl Types {
             }
             TyK::Dict(a, b) => TyK::Dict(f(self, a), f(self, b)),
             TyK::Tuple(ts) => TyK::Tuple(ts.iter().map(|t| f(self, *t)).collect()),
+            TyK::Named(ns, ts) => TyK::Named(ns, ts.iter().map(|t| f(self, *t)).collect()),
             TyK::Nom(d, ts) => TyK::Nom(d, ts.iter().map(|t| f(self, *t)).collect()),
             TyK::Func(ps, r) => TyK::Func(ps.iter().map(|t| f(self, *t)).collect(), f(self, r)),
             _ => return t,
@@ -607,7 +617,7 @@ impl Types {
             TyK::Var(_) => true,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.has_vars(*a),
             TyK::Dict(a, b) => self.has_vars(*a) || self.has_vars(*b),
-            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.has_vars(*t)),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => ts.iter().any(|t| self.has_vars(*t)),
             TyK::Func(ps, r) => ps.iter().any(|t| self.has_vars(*t)) || self.has_vars(*r),
             _ => false,
         }
@@ -618,7 +628,7 @@ impl Types {
             TyK::Error => true,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.has_error(*a),
             TyK::Dict(a, b) => self.has_error(*a) || self.has_error(*b),
-            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().any(|t| self.has_error(*t)),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => ts.iter().any(|t| self.has_error(*t)),
             TyK::Func(ps, r) => ps.iter().any(|t| self.has_error(*t)) || self.has_error(*r),
             _ => false,
         }
@@ -637,7 +647,7 @@ impl Types {
                 self.free_vars(*a, out);
                 self.free_vars(*b, out);
             }
-            TyK::Tuple(ts) | TyK::Nom(_, ts) => ts.iter().for_each(|t| self.free_vars(*t, out)),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => ts.iter().for_each(|t| self.free_vars(*t, out)),
             TyK::Func(ps, r) => {
                 ps.iter().for_each(|t| self.free_vars(*t, out));
                 self.free_vars(*r, out);
@@ -657,7 +667,7 @@ impl Types {
             TyK::Var(v) => u32::from(k.lits.iter().any(|l| l.0 == *v)),
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => 1 + self.weight_in(*a, k),
             TyK::Dict(a, b) => 1 + all(&[*a, *b]),
-            TyK::Tuple(ts) | TyK::Nom(_, ts) => 1 + all(ts),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => 1 + all(ts),
             TyK::Func(ps, r) => 1 + all(ps) + self.weight_in(*r, k),
             _ => 1,
         }
@@ -678,7 +688,7 @@ impl Types {
             match s.kind_ref(t) {
                 TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => any(&[*a]),
                 TyK::Dict(a, b) => any(&[*a, *b]),
-                TyK::Tuple(ts) | TyK::Nom(_, ts) => any(ts),
+                TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => any(ts),
                 TyK::Func(ps, r) => any(ps) || any(&[*r]),
                 _ => false,
             }
@@ -706,6 +716,10 @@ impl Types {
             TyK::Dict(k, v) => format!("dict[{}, {}]", self.show(*k), self.show(*v)),
             TyK::Tuple(ts) if ts.len() == 1 => format!("({},)", self.show(ts[0])),
             TyK::Tuple(ts) => format!("({})", self.show_all(ts)),
+            TyK::Named(ns, ts) => {
+                let one = |(n, t): (&Name, &Ty)| format!("{n}: {}", self.show(*t));
+                format!("**({})", ns.iter().zip(ts.iter()).map(one).collect::<Vec<_>>().join(", "))
+            }
             TyK::Optional(a) => match self.kind_ref(*a) {
                 TyK::Func(..) => format!("({})?", self.show(*a)),
                 // Only `none` is known so far; `??` would say nothing.

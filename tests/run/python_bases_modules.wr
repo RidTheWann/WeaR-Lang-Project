@@ -1,0 +1,40 @@
+import lib_bases.parts as parts
+from lib_bases.parts import Box, Logged, Sized, total
+
+
+class Named:
+    def __init__(self, name):
+        self.name = name
+
+    def __str__(self):
+        return "<" + self.name + ">"
+
+
+class NamedBox(Named, Box):
+    prefix = "box"
+
+    def __init__(self, name, size):
+        Named.__init__(self, name)
+        Box.__init__(self, size)
+
+
+class Tag(parts.Logged, Named):
+    def __init__(self, name):
+        parts.Logged.__init__(self)
+        Named.__init__(self, name)
+
+
+n = NamedBox("crate", 3)
+n.grow(4)
+n.log("done").log("again")
+print(n, n.size, n.lines, isinstance(n, Logged), isinstance(n, Sized), isinstance(n, Box))
+b = Box(10)
+b.grow()
+print(total([n, b, Sized(5)]), b.lines)
+for x in [n, b]:
+    x.log("seen")
+    print(x.lines[-1])
+logged: list[Logged] = [n, b]
+for y in logged:
+    y.lines.clear()
+print(n.lines, b.lines)

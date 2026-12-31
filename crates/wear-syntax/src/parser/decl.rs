@@ -6,6 +6,7 @@ struct Header {
     name: Ident,
     generics: Vec<Ident>,
     base: Option<TypeExpr>,
+    more: Vec<TypeExpr>,
     options: Vec<Arg>,
     is_protocol: bool,
     /// Fields that the header itself names.
@@ -440,7 +441,7 @@ impl Parser<'_> {
             }
             p.field(&mut fields, &mut consts)
         })?;
-        let Header { name, generics, base, options, is_protocol, fields: parts } = header?;
+        let Header { name, generics, base, more, options, is_protocol, fields: parts } = header?;
         fields.splice(0..0, parts);
         if is_protocol {
             // `def draw(self) -> str: ...` says what other classes must have.
@@ -462,7 +463,7 @@ impl Parser<'_> {
             self.error(n.span, format!("the field `{}` is defined twice", n.name), format!("field `{}` didefinisikan dua kali", n.name));
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
-        Ok(ClassDef { name, generics, is_struct, base, options, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
+        Ok(ClassDef { name, generics, is_struct, base, more, options, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
     }
 
     /// `namedtuple("Point", "x y")` or `namedtuple("Point", ["x", "y"], defaults=[0])`. The types of the
@@ -529,6 +530,7 @@ impl Parser<'_> {
             generics,
             is_struct: false,
             base: Some(base),
+            more: vec![],
             options: vec![],
             protocol: false,
             fields,
@@ -544,7 +546,7 @@ impl Parser<'_> {
         let name = self.decl_name(what.0, what.1)?;
         let mut generics = self.generics()?;
         let mut base: Option<TypeExpr> = None;
-        let (mut fields, mut options) = (vec![], vec![]);
+        let (mut fields, mut options, mut more) = (vec![], vec![], vec![]);
         let mut is_protocol = false;
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
@@ -616,7 +618,7 @@ impl Parser<'_> {
                         continue;
                     }
                 }
-                if is_struct {
+                if is_struct && base.is_none() {
                     self.error(ty.span, "a struct cannot inherit", "struct tidak bisa mewarisi");
                     self.help("use `class` for inheritance, or put the other struct into a field", "pakai `class` (`kelas`) untuk pewarisan, atau simpan struct lain sebagai field");
                 }
@@ -635,17 +637,10 @@ impl Parser<'_> {
                     base = None;
                     ty.kind = TypeExprKind::Name { path: vec![both], args: vec![] };
                 }
-                if base.is_some() {
-                    self.error(ty.span, "a class has at most one base class", "kelas hanya boleh punya satu kelas induk");
-                    let other = last(&ty).unwrap_or_else(|| "Other".into());
-                    let field = other.to_lowercase();
-                    self.help(
-                        format!("keep the other one in a field: write `self.{field} = {other}()` in `__init__` and call `self.{field}.method()`"),
-                        format!("simpan yang lain di sebuah atribut: tulis `self.{field} = {other}()` di `__init__` dan panggil `self.{field}.metode()`"),
-                    );
-                    return Err(Reported);
+                match base {
+                    Some(_) if !is_struct => more.push(ty),
+                    _ => base = Some(ty),
                 }
-                base = Some(ty);
                 if !self.more(b.0) {
                     break;
                 }
@@ -658,7 +653,7 @@ impl Parser<'_> {
             self.help(format!("write `class {}({parent})`", name.name), format!("tulis `kelas {}({parent})`", name.name));
             return Err(Reported);
         }
-        Ok(Header { name, generics, base, options, is_protocol, fields })
+        Ok(Header { name, generics, base, more, options, is_protocol, fields })
     }
 
     /// `x: int = 0`, `x = 0` or `const X = 0` in a class body.
@@ -678,6 +673,9 @@ impl Parser<'_> {
             return Err(Reported);
         }
         let name = self.plain_name("a field", "field")?;
+        if !constant && self.here(Op::Comma) {
+            return self.several_fields(name, fields);
+        }
         let ty = if self.eat(Op::Colon) { Some(self.ty()?) } else { None };
         let mut default = None;
         if self.eat(Op::Eq) {
@@ -723,6 +721,30 @@ impl Parser<'_> {
         let mut ty = ty;
         ty.iter_mut().for_each(|t| super::stmt::special_dict(t, default.as_ref()));
         fields.push(FieldDef { name, ty, default });
+        Ok(())
+    }
+
+    /// `low, high = 0, 10` in a class body
+    fn several_fields(&mut self, first: Ident, fields: &mut Vec<FieldDef>) -> P<()> {
+        let at = first.span;
+        let mut names = vec![first];
+        while self.eat(Op::Comma) {
+            names.push(self.plain_name("a field", "field")?);
+        }
+        if !self.eat(Op::Eq) {
+            return self.expected("`=` after the names", "`=` setelah nama-nama itu");
+        }
+        let mut values = vec![self.expr()?];
+        while self.eat(Op::Comma) {
+            values.push(self.expr()?);
+        }
+        if names.len() != values.len() {
+            let (n, m) = (names.len(), values.len());
+            self.error(at, format!("{n} names, but {m} value{}", if m == 1 { "" } else { "s" }), format!("{n} nama, tetapi {m} nilai"));
+            self.help("in a class body write every value behind the `=`", "di isi kelas tulis setiap nilai di belakang `=`");
+            return Err(Reported);
+        }
+        fields.extend(names.into_iter().zip(values).map(|(name, v)| FieldDef { name, ty: None, default: Some(v) }));
         Ok(())
     }
 

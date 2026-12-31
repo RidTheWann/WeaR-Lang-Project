@@ -232,7 +232,7 @@ fn s(st: &Stmt) -> String {
                     format!(" const {}", param(&p))
                 })
                 .collect();
-            let base = c.base.as_ref().map_or(String::new(), |b| format!("<{}>", ty(b)));
+            let base: String = c.bases().map(|b| format!("<{}>", ty(b))).collect();
             let generics: String = c.generics.iter().map(|g| format!("[{}]", g.name)).collect();
             let what = if c.is_struct { "struct" } else { "class" };
             format!("({what} {}{generics}{base}{fields}{consts}{})", c.name.name, methods(&c.methods))

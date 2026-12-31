@@ -1,0 +1,4 @@
+{"name": "ann"} {"name": "bob", "rights": "r,w"}
+true false true
+['[DEBUG] User: created ann', '[DEBUG] Admin: created bob', '[DEBUG] Admin: admin', '[DEBUG] User: created ann']
+3 2 true true true

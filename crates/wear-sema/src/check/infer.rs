@@ -2,6 +2,8 @@
 //! (`==`, `<`, hashing, conversion to text) a type must support.
 
 use super::*;
+use crate::decls::FnOwner;
+use wear_ir::Builtin;
 use super::exprs::{block, is_none, unwrap};
 use wear_ir::{FloatKind, IntKind};
 use wear_syntax::ast::{Ident, TypeExpr, TypeExprKind};
@@ -628,6 +630,7 @@ impl<'a> Checker<'a> {
             Ok(e) => e,
             // Checked again later with the right type.
             Err(e) if self.grows_to_float(e.ty, to, why) => TExpr { ty: to, ..e },
+            Err(e) if is_new_list(self, &e) && self.fits_items(e.ty, to) => self.collected(e, to),
             Err(e) if self.widen(e.ty, to, why, e.span) => {
                 let span = e.span;
                 self.try_coerce(e, to).unwrap_or(TExpr::error(span))
@@ -642,6 +645,13 @@ impl<'a> Checker<'a> {
                 TExpr::error(e.span)
             }
         }
+    }
+
+    /// A `list[Circle]` whose elements can be put into a `list[Shape]`.
+    fn fits_items(&mut self, from: Ty, to: Ty) -> bool {
+        let (TyK::List(a), TyK::List(b)) = (self.t.get(from), self.t.get(to)) else { return false };
+        let (a, b) = (self.concrete(a), self.concrete(b));
+        self.is_class(a) && self.is_class(b) && a != b && self.upcast_path(a, b).is_some()
     }
 
     /// `size /= 1024` where the call gave an int for the parameter `size`: it is a float from the start, like a
@@ -999,6 +1009,10 @@ impl<'a> Checker<'a> {
             if d == target {
                 return self.t.unify(at, base).then_some(moved);
             }
+            if self.d.real(d) == target {
+                let real = self.real_type(at);
+                return self.t.unify(real, base).then_some(true);
+            }
             at = self.base_type(at)?;
             moved = true;
         }
@@ -1080,8 +1094,9 @@ impl<'a> Checker<'a> {
             (TyK::Nom(..), TyK::Nom(..)) if self.is_class(sa) && self.is_class(sb) => {
                 let mut at = Some(sa);
                 while let Some(c) = at {
-                    if self.upcast_path(sb, c).is_some() {
-                        return Some(c);
+                    let real = self.real_type(c);
+                    if self.upcast_path(sb, real).is_some() {
+                        return Some(real);
                     }
                     at = self.base_type(c);
                 }
@@ -1168,7 +1183,7 @@ impl<'a> Checker<'a> {
             }
             TyK::NoneT | TyK::Unit => matches!(op, Op::Str | Op::Repr),
             TyK::Func(..) => matches!(op, Op::Str | Op::Repr | Op::Eq),
-            TyK::Ptr | TyK::JsVal => matches!(op, Op::Str | Op::Repr),
+            TyK::Ptr | TyK::JsVal | TyK::Named(..) => matches!(op, Op::Str | Op::Repr),
             TyK::Weak(c) => {
                 let o = self.t.optional(c);
                 inner_ok &= self.check_op(op, o, span);
@@ -1311,7 +1326,7 @@ impl<'a> Checker<'a> {
         let base = self.t.zonk(base);
         let mut at = Some(self.t.zonk(sub));
         while let Some(c) = at {
-            if c == base {
+            if c == base || self.real_type(c) == base {
                 return true;
             }
             at = self.base_type(c);
@@ -1368,5 +1383,18 @@ impl<'a> Checker<'a> {
             return Some(i);
         }
         None
+    }
+}
+
+/// A list that a function of the library has just made, so nobody else can hold it.
+fn is_new_list(c: &Checker, e: &TExpr) -> bool {
+    match &e.kind {
+        TK::Block(_, x) => is_new_list(c, x),
+        TK::Builtin(b, _) => matches!(b, Builtin::ListCopy | Builtin::ListSlice | Builtin::ListConcat | Builtin::ListRepeat),
+        TK::Call(i, _) => matches!(c.insts[i.ix()].kind, InstKind::Fn(f) if {
+            let f = c.d.func(f);
+            f.is_std && f.owner == FnOwner::None && matches!(&**f.name(), "list" | "sorted" | "reversed" | "filter")
+        }),
+        _ => false,
     }
 }

@@ -461,6 +461,7 @@ fn flags(class: Ident, all: Vec<(Ident, Expr)>, own: Vec<Rc<FuncDef>>, kind: Kin
         generics: vec![],
         is_struct: true,
         base: None,
+        more: vec![],
         options: vec![],
         protocol: false,
         methods,

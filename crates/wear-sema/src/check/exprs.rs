@@ -725,11 +725,13 @@ impl<'a> Checker<'a> {
     /// `self.name` is a method in the `__init__` of a class.
     pub(super) fn is_own_method(&mut self, name: &str) -> bool {
         let Some(c) = self.cxr().init.as_ref().filter(|i| i.struct_fields.is_none()).map(|i| i.class) else { return false };
+        let c = self.visible(c);
         self.find_method(c, name, None).is_some_and(|f| !self.d.func(f.0).is_static)
     }
 
     pub(super) fn this_in_init(&mut self, span: Span) -> TExpr {
         let class = self.cxr().init.as_ref().map_or(ERROR, |i| i.class);
+        let class = self.visible(class);
         match self.resolve("self") {
             Res::Var(v) => TExpr::new(TK::Var(v), class, span),
             _ => TExpr::error(span),
@@ -1003,6 +1005,9 @@ impl<'a> Checker<'a> {
     fn attr_expr(&mut self, e: &'a Expr, obj: &'a Expr, name: &'a ast::Ident, optional: bool, want: Option<Ty>, wide: bool) -> TExpr {
         let span = e.span;
         if !optional {
+            if let Some(x) = self.super_attr(obj, name, span) {
+                return x;
+            }
             if matches!(&*name.name, "__name__" | "__qualname__") {
                 if let Some(x) = self.type_name(obj, span) {
                     return x;
@@ -1179,7 +1184,8 @@ impl<'a> Checker<'a> {
         if !matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") {
             return None;
         }
-        if let TyK::Nom(d, _) = self.t.get(class) {
+        let object = self.visible(class);
+        if let TyK::Nom(d, _) = self.t.get(object) {
             let mut at = Some(d);
             while let Some(c) = at {
                 if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
@@ -1213,6 +1219,7 @@ impl<'a> Checker<'a> {
             return Some(TExpr::new(TK::Var(vars[i as usize]), ty, span));
         }
         let class = c.class;
+        let class = self.visible(class);
         match self.resolve("self") {
             Res::Var(v) => Some(TExpr::new(TK::Field(TExpr::new(TK::Var(v), class, span).boxed(), i), ty, span)),
             _ => None,
@@ -2101,17 +2108,19 @@ impl<'a> Checker<'a> {
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
         let mut below = vec![];
         let mut todo = match self.t.get(plain) {
-            TyK::Nom(d, _) if !has && v.is_simple() => self.d.ty(d).children.clone(),
+            TyK::Nom(d, _) if !has && v.is_simple() => self.d.real_children(d),
             _ => vec![],
         };
         while let Some(d) = todo.pop() {
-            let c = self.d.ty(d);
-            if c.methods.contains_key(m) || c.fields.iter().any(|f| &*f.name == m) {
-                if c.generics.is_empty() {
-                    below.push(self.t.mk(TyK::Nom(d, Rc::from([]))));
+            if self.d.has_member(d, m) {
+                if self.d.ty(d).generics.is_empty() {
+                    let t = self.t.mk(TyK::Nom(d, Rc::from([])));
+                    if !below.contains(&t) {
+                        below.push(t);
+                    }
                 }
             } else {
-                todo.extend(&c.children);
+                todo.extend(self.d.real_children(d));
             }
         }
         let path = self.test_path(&v);
@@ -2299,7 +2308,7 @@ impl<'a> Checker<'a> {
         for (at, t) in &flow.narrow {
             let TyK::Nom(t, _) = self.t.get(*t) else { continue };
             if *at == not {
-                rest.retain(|c| !std::iter::successors(Some(*c), |c| self.d.ty(*c).base_decl).any(|c| c == t));
+                rest.retain(|c| !self.d.is_a(*c, t));
             }
         }
         if let [one] = rest[..] {
@@ -2378,7 +2387,9 @@ impl<'a> Checker<'a> {
                 let (yes, no) = narrow(self, plain);
                 return Cond { expr: not(is_none(x)), yes, no, known: None };
             }
-            if self.upcast_path(target, plain).is_none() {
+            let across = self.sideways(plain, target);
+            let target = across.unwrap_or(target);
+            if across.is_none() && self.upcast_path(target, plain).is_none() {
                 if !many {
                     self.never_true(plain, target, span);
                 }

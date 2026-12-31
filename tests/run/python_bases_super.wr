@@ -1,0 +1,50 @@
+class Shape:
+    pass
+
+
+class A:
+    def f(self):
+        return "A.f"
+
+
+class B:
+    def f(self):
+        return "B.f"
+
+    def g(self):
+        return "B.g"
+
+
+class C(A, B):
+    def f(self):
+        return "C.f " + super().f() + " " + B.f(self) + " " + A.f(self)
+
+    def g(self):
+        return "C.g " + super().g() + " " + super(A, self).f()
+
+
+c = C()
+print(c.f(), c.g())
+print(isinstance(c, (A, Shape)), isinstance(c, Shape), issubclass(C, (Shape, B)))
+
+
+def kind(x):
+    if isinstance(x, C):
+        return "c"
+    if isinstance(x, A):
+        return "a"
+    if isinstance(x, B):
+        return "b"
+    return "other"
+
+
+print(kind(c), kind(A()), kind(B()), kind(3), kind(Shape()))
+xs = [A(), C()]
+ys = [B(), C()]
+for x in xs:
+    print(x.f(), kind(x))
+for y in ys:
+    print(y.f(), y.g(), kind(y))
+a: A = c
+if isinstance(a, B):
+    print("also b", a.g())

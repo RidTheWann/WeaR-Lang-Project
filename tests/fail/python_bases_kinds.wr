@@ -1,0 +1,6 @@
+from enum import Enum
+class A: pass
+class Z: pass
+class D(A, Enum): pass  # error: an enum or a NamedTuple cannot have another base class
+struct S(A, Z):         # error: a struct cannot inherit
+    x: int

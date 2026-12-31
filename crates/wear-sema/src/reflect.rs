@@ -18,7 +18,7 @@ pub const HAS: &str = "__hasattr";
 pub const FROM_TABLE: &str = "__attr_of";
 
 struct Class {
-    base: Option<Name>,
+    bases: Vec<Name>,
     methods: Vec<Rc<FuncDef>>,
 }
 
@@ -33,11 +33,11 @@ pub fn module(body: &mut Block) {
     let mut classes = HashMap::new();
     for s in body.iter() {
         if let StmtKind::Class(c) = &s.kind {
-            let base = c.base.as_ref().and_then(|b| match &b.kind {
+            let last = |b: &TypeExpr| match &b.kind {
                 TypeExprKind::Name { path, .. } => path.last().map(|n| n.name.clone()),
                 _ => None,
-            });
-            classes.insert(c.name.name.clone(), Class { base, methods: c.methods.clone() });
+            };
+            classes.insert(c.name.name.clone(), Class { bases: c.bases().filter_map(last).collect(), methods: c.methods.clone() });
         }
     }
     block(body, &Pass { classes: Rc::new(classes), class: None, body: vec![] });
@@ -198,7 +198,7 @@ impl Pass {
     fn methods(&self, begin: &str) -> Vec<Rc<FuncDef>> {
         let mut out: Vec<Rc<FuncDef>> = vec![];
         let Some(class) = &self.class else { return out };
-        let mut names: Vec<Name> = self.classes.keys().filter(|c| self.depth(c, class).is_some() || self.depth(class, c).is_some()).cloned().collect();
+        let mut names: Vec<Name> = self.classes.keys().filter(|c| self.is_below(c, class) || self.is_below(class, c)).cloned().collect();
         names.sort();
         for m in names.iter().flat_map(|n| &self.classes[n].methods) {
             let rest = m.name.name.strip_prefix(begin);
@@ -209,13 +209,18 @@ impl Pass {
         out
     }
 
-    /// How many steps `class` is below `base`.
-    fn depth(&self, class: &Name, base: &Name) -> Option<usize> {
-        if class == base {
-            return Some(0);
+    fn is_below(&self, class: &Name, base: &Name) -> bool {
+        let mut line = vec![class];
+        let mut at = 0;
+        while let Some(c) = line.get(at).filter(|c| **c != base) {
+            for b in self.classes.get(*c).into_iter().flat_map(|c| &c.bases) {
+                if !line.contains(&b) {
+                    line.push(b);
+                }
+            }
+            at += 1;
         }
-        let above = self.classes.get(class)?.base.as_ref().filter(|b| *b != class)?;
-        Some(self.depth(above, base)? + 1)
+        at < line.len()
     }
 
     #[allow(clippy::too_many_arguments)]

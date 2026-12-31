@@ -275,8 +275,8 @@ impl<'a> Checker<'a> {
                 }
             },
             ExprKind::Attr { obj, name, optional } => {
-                if is_super(obj) {
-                    return self.super_call(name, args, want, span);
+                if let Some(base) = self.super_base(obj) {
+                    return self.super_call(base, name, args, want, span);
                 }
                 if !optional {
                     if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
@@ -1039,7 +1039,9 @@ impl<'a> Checker<'a> {
         } else if let Some(p) = params.last().filter(|p| p.rest) {
             let typed = p.ty.as_ref().filter(|t| matches!(&t.kind, TypeExprKind::Name { args, .. } if !args.is_empty()));
             let ty = typed.map(|t| self.lower_type_in(t, module, &full));
-            self.pack_options(params, ty, &mut args, span);
+            if ty.is_some() || !self.hand_on(def, &mut args, span) {
+                self.pack_options(params, ty, &mut args, span);
+            }
         }
         let at = (!is_std).then_some(def.name.span);
         let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at)?;
@@ -1710,19 +1712,18 @@ impl<'a> Checker<'a> {
             if decl.is_static {
                 let mut owner = self.open_type(d, None, span);
                 self.cls = Some(owner);
-                while let (FnOwner::Type(t), TyK::Nom(at, _)) = (self.d.func(f).owner, self.t.get(owner)) {
-                    match self.base_type(owner) {
-                        Some(b) if at != t => owner = b,
-                        _ => break,
-                    }
+                if let FnOwner::Type(t) = self.d.func(f).owner {
+                    let at = self.in_line(owner, t).unwrap_or(owner);
+                    owner = self.visible(at);
                 }
                 return self.call_fn(f, Some(owner), None, &[], args, want, span);
             }
             // `Base.__init__(self, x)` is `super().__init__(x)`.
             let on_self = matches!(args.first(), Some(CallArg { name: None, value: Av::E(e) }) if matches!(&e.kind, ExprKind::Name(n) if &**n == "self"));
-            let base = self.cxr().env.owner.and_then(|o| self.d.ty(o).base_decl);
-            if &*name.name == "__init__" && on_self && base == Some(d) {
-                return self.super_call(name, args.split_off(1), want, span);
+            let above = if on_self { self.class_above().and_then(|b| self.in_line(b, d)) } else { None };
+            let is_link = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::Nom(c, _) if *c != d);
+            if let Some(base) = above.filter(|b| &*name.name == "__init__" || is_link(self, *b)) {
+                return self.call_above(Some(base), name, args.split_off(1), want, span);
             }
             if &*name.name != "__init__" {
                 let ty = self.open_type(d, None, span);
@@ -1791,9 +1792,80 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn super_call(&mut self, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+    /// The class where `super()` begins to look.
+    fn class_above(&mut self) -> Option<Ty> {
+        let (class, owner) = (self.cxr().env.self_ty?, self.cxr().env.owner?);
+        let at = self.in_line(class, owner)?;
+        self.base_type(at)
+    }
+
+    /// `e` is `super()` or `super(A, self)`: the class where it begins to look.
+    fn super_base(&mut self, e: &'a Expr) -> Option<Option<Ty>> {
+        if is_super(e) {
+            return Some(self.class_above());
+        }
+        let ExprKind::Call { callee, args } = &e.kind else { return None };
+        let [ast::Arg { value: class, name: None }, ast::Arg { value: me, name: None }] = &args[..] else { return None };
+        let named = |e: &Expr, name: &str| matches!(&e.kind, ExprKind::Name(n) if &**n == name);
+        if !named(callee, "super") || !named(me, "self") {
+            return None;
+        }
+        let from = self.static_entry(class)?.ty?;
+        let own = self.cxr().env.self_ty?;
+        let at = self.in_line(own, from)?;
+        Some(self.base_type(at))
+    }
+
+    /// `super().size`: a property, a class attribute or a field of a class above.
+    pub(super) fn super_attr(&mut self, obj: &'a Expr, name: &'a Ident, span: Span) -> Option<TExpr> {
+        let base = self.super_base(obj)??;
+        let (Some(class), Res::Var(me)) = (self.cxr().env.self_ty, self.resolve("self")) else { return None };
+        let me = TExpr::new(TK::Var(me), class, span);
+        if let Some((f, owner)) = self.getter(base, &name.name) {
+            let me = self.upcast_to(me, owner);
+            let r = self.call_fn(f, Some(owner), Some(me), &[], vec![], None, span);
+            return Some(Self::devirtualize(r));
+        }
+        let mut at = Some(base);
+        while let Some(t) = at {
+            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            if let Some(g) = self.d.ty(d).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
+                return Some(self.read_global(g, span, false));
+            }
+            at = self.base_type(t);
+        }
+        let i = self.fields(base).iter().position(|f| f.0 == name.name)?;
+        let ty = self.fields(class)[i].1;
+        Some(TExpr::new(TK::Field(me.boxed(), i as u32), ty, span))
+    }
+
+    fn super_call(&mut self, base: Option<Ty>, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
+        if base.is_none() && &*name.name == "__init__" && self.cxr().init.is_some() {
+            // The one of `object`; a class with other base classes may come between.
+            let mut setup = vec![];
+            for a in &args {
+                match (&a.value, a.name) {
+                    (Av::T(d), Some(n)) if is_named_rest(n) => self.names_in(d.clone(), "__init__", vec![], &mut setup, span),
+                    (_, Some(n)) if self.arg_names.contains_key(&n.name) => {
+                        let class = self.cxr().env.self_ty.map(|t| self.show(t)).unwrap_or_default();
+                        self.err(
+                            n.span,
+                            format!("no `__init__` of `{class}` and its base classes takes the argument `{}`", n.name),
+                            format!("tidak ada `__init__` milik `{class}` dan kelas-kelas induknya yang menerima argumen `{}`", n.name),
+                        );
+                        return TExpr::error(span);
+                    }
+                    _ => return self.call_above(base, name, args, want, span),
+                }
+            }
+            return block(setup, nothing(span));
+        }
+        self.call_above(base, name, args, want, span)
+    }
+
+    /// Calls the method that `base` has, for `self`.
+    fn call_above(&mut self, base: Option<Ty>, name: &'a Ident, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         let class = self.cxr().env.self_ty.filter(|_| self.cxr().env.owner.is_some());
-        let base = class.and_then(|c| self.base_type(c));
         if &*name.name == "__init_subclass__" {
             // `object` has one that does nothing.
             let found = base.and_then(|b| self.method_for(b, &name.name, &args));
@@ -1814,7 +1886,8 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         };
-        let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), base);
+        let seen = self.visible(base);
+        let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), seen);
         if &*name.name != "__init__" {
             let from = match self.t.get(base) {
                 TyK::Nom(d, _) => Some(d),
@@ -1852,7 +1925,8 @@ impl<'a> Checker<'a> {
                 let mut params = b.params;
                 params.insert(0, owner);
                 let i = self.instantiate(f, Some(owner), b.env, params, span);
-                self.flow().fields.extend(0..count);
+                let unset = self.insts[i.ix()].unset.clone();
+                self.flow().fields.extend((0..count).filter(|i| !unset.contains(i)));
                 if self.insts[i.ix()].leaks_self {
                     let from = match self.t.get(base) {
                         TyK::Nom(d, _) => Some(d),
@@ -1867,6 +1941,8 @@ impl<'a> Checker<'a> {
                 let call = TExpr::new(TK::Call(i, args), UNIT, span);
                 TExpr::new(TK::Block(b.setup, call.boxed()), UNIT, span)
             }
+            // The one of `object`: the fields that a mixin only declares are set by the class.
+            None if args.is_empty() && self.d_of(base).is_some_and(|d| !self.d.is_method(d, "__is_data")) => nothing(span),
             None => {
                 // The constructor the base class gets by itself: one parameter per field.
                 let Some((mut ss, values)) = self.field_args(base, args, span) else { return TExpr::error(span) };
