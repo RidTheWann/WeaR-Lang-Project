@@ -566,7 +566,7 @@ impl<'a> Checker<'a> {
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
         let yields = scan::yields(&def.body) && !is_struct_init;
         let returns = yields || scan::returns_value(&def.body);
-        let trace = self.trace_of(&name, def.name.span, at);
+        let trace = self.trace_of(&self.told_apart(&name, &env), def.name.span, at);
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
         } else if yields {

@@ -27,6 +27,7 @@ mod mixed;
 mod ops;
 mod order;
 mod patterns;
+mod sending;
 mod spread;
 mod stmts;
 mod tuples;
@@ -503,6 +504,8 @@ pub struct Checker<'a> {
     pub raisers: Vec<InstId>,
     /// `__close_files` of the prelude, in programs that open files.
     pub close_files: Option<InstId>,
+    /// `__at_end` of `std/_process.wr`, in programs with that module.
+    pub at_end: Option<InstId>,
     /// Types of places that had to become wider, for the next pass.
     pub widened: HashMap<late::Site, late::Learned>,
     /// The types of some global or field were too narrow.
@@ -621,6 +624,7 @@ impl<'a> Checker<'a> {
             uncaught: None,
             raisers: vec![],
             close_files: None,
+            at_end: None,
             widened: HashMap::new(),
             start_again: false,
             pass: 0,
@@ -797,7 +801,7 @@ impl<'a> Checker<'a> {
     pub fn new_inst(&mut self, mut inst: Inst<'a>) -> InstId {
         let id = InstId(self.insts.len() as u32);
         let (name, def) = match &inst.kind {
-            InstKind::Fn(f) => (inst.name.clone(), self.d.func(*f).def.name.span),
+            InstKind::Fn(f) => (self.told_apart(&inst.name, &inst.generics), self.d.func(*f).def.name.span),
             InstKind::Ctor { .. } => (format!("new {}({})", inst.name, self.t.show_all(&inst.params)), Span::default()),
             InstKind::Module(m) => (format!("module {}", m.0), Span::default()),
         };
@@ -1273,6 +1277,10 @@ impl<'a> Checker<'a> {
                 let i = self.instantiate(f, None, vec![], params, Span::default());
                 self.raisers.push(i);
             }
+        }
+        let processes = self.loaded.mods.iter().position(|m| m.is_std && m.name == "_process");
+        if let Some(f) = processes.and_then(|m| self.d.scopes[m].get("__at_end")?.funcs.first().copied()) {
+            self.at_end = Some(self.instantiate(f, None, vec![], vec![], Span::default()));
         }
         self.drain(false);
         self.check_unused();
