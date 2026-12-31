@@ -1,0 +1,32 @@
+# Files with a number: `tempfile.mkstemp`, `os.fdopen`, `os.open`.
+import os
+import tempfile
+
+fd, path = tempfile.mkstemp(suffix=".txt", prefix="note")
+print(type(fd).__name__, os.path.exists(path), path.endswith(".txt"), os.path.basename(path).startswith("note"))
+with os.fdopen(fd, "w") as f:
+    f.write("first\nsecond\n")
+with open(path) as f: print(f.read().split())
+fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+print(os.write(fd, b"third\n"))
+os.close(fd)
+fd = os.open(path, os.O_RDONLY)
+print(os.read(fd, 8), os.read(fd, 100))
+os.close(fd)
+try: os.close(fd)
+except OSError as e: print(e.errno, e.strerror)
+try: os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+except FileExistsError: print("exists")
+fd, other = tempfile.mkstemp()
+with os.fdopen(fd, "wb") as f: f.write(bytes([1, 2, 255]))
+with open(other, "rb") as f: print(list(f.read()))
+fd = os.open(other, os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+os.write(fd, b"x")
+os.close(fd)
+print(os.path.getsize(other))
+os.unlink(path)
+os.remove(other)
+print(os.path.exists(path), os.path.exists(other))
+os.write(1, b"out\n")
+try: os.open("/no/such/file", os.O_RDONLY)
+except FileNotFoundError as e: print(e)

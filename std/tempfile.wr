@@ -39,6 +39,11 @@ def _make(suffix: str, prefix: str, dir: str, folder: bool) -> str:
 # A new empty folder that only its owner can use. Nobody removes it.
 def mkdtemp(suffix: str = "", prefix: str = "tmp", dir = "") -> str: return _make(suffix, prefix, __path(dir), true)
 
+# A new empty file that only its owner can use, and its number, see `os.fdopen` and `os.close`. Nobody removes it.
+def mkstemp(suffix: str = "", prefix: str = "tmp", dir = "", text: bool = false) -> (int, str):
+    path = _make(suffix, prefix, __path(dir), false)
+    return (os.open(path, os.O_RDWR), path)
+
 # `with TemporaryDirectory() as path:` removes the folder and everything in it at the end.
 class TemporaryDirectory:
     name: str

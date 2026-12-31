@@ -165,9 +165,71 @@ environ = _Environ()
 
 # ---- whole files
 
-def read(path) -> str: return read_file(path)
-def write(path, text: str): write_file(path, text)
+# With a number from `open` or `tempfile.mkstemp`: `read(fd, 100)` gives bytes, `write(fd, data)` how many were written.
+def read(path, size: int = -1):
+    if path is int:
+        return _open_file(path).read(size)
+    else:
+        return read_file(path)
+def write(path, data):
+    if path is int:
+        text = bytes(data)
+        if path == 1 or path == 2:
+            shown = text.decode(errors="replace")
+            print(shown, end="") if path == 1 else eprint(shown, end="")
+        else:
+            f = _open_file(path)
+            f.write(text)
+            f.flush()
+        return len(text)
+    else:
+        write_file(path, data)
 def append(path, text: str): append_file(path, text)
+
+# ---- files with a number: `fd, path = tempfile.mkstemp()`, then `with os.fdopen(fd, "w") as f:` or `os.close(fd)`
+
+O_RDONLY = 0
+O_WRONLY = 1
+O_RDWR = 2
+O_CREAT = 0o100
+O_EXCL = 0o200
+O_TRUNC = 0o1000
+O_APPEND = 0o2000
+
+_numbered: dict[int, BinaryFile] = {}
+var _last_number = 2
+
+def _open_file(fd: int) -> BinaryFile:
+    f = _numbered.get(fd)
+    if f is none:
+        raise OSError(9, "Bad file descriptor")
+    return f
+def _number_of(f: BinaryFile) -> int:
+    global _last_number
+    _last_number += 1
+    _numbered[_last_number] = f
+    return _last_number
+def open(path, flags: int, mode: int = 0o777) -> int:
+    name = __path(path)
+    if flags & O_CREAT != 0:
+        if not _host.create(name) and (flags & O_EXCL != 0 or _host.failure() != 17):
+            _host.fail(name)
+    how = flags & 3
+    if how == O_RDONLY:
+        return _number_of(BinaryFile(name, "rb"))
+    start = "a" if flags & O_APPEND != 0 else "w" if flags & O_TRUNC != 0 else "r+"
+    return _number_of(BinaryFile(name, start + "b" if how == O_WRONLY or start == "r+" else start + "+b"))
+def close(fd: int):
+    _open_file(fd).close()
+    del _numbered[fd]
+def fdopen(fd: int, mode: str = "r", buffering: int = -1, encoding: str? = none, errors: str? = none, newline: str? = none) -> File:
+    name = _open_file(fd).name
+    close(fd)
+    return File(name, mode, encoding ?? "utf-8", errors ?? "strict", newline)
+def __fdopen_bytes(fd: int, mode: str, buffering: int = -1) -> BinaryFile:
+    name = _open_file(fd).name
+    close(fd)
+    return BinaryFile(name, mode)
 
 # ---- files and folders
 
