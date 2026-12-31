@@ -16,7 +16,7 @@ pub fn doc(opts: &Opts) -> Result<i32, i32> {
     let text = if std_module_names().any(|m| m == path) {
         let source = std_source(&path).unwrap_or_default();
         format!("{}{}", intro(source), entries(source))
-    } else if let Some(text) = type_methods(name).or_else(|| function(name)) {
+    } else if let Some(text) = type_methods(name).or_else(|| function(name)).or_else(|| member(name)).or_else(|| anywhere(name)) {
         text
     } else {
         ui::error(&tr!("there is no module, type or function `{name}`", "tidak ada modul, tipe, atau fungsi `{name}`"));
@@ -64,6 +64,62 @@ fn function(name: &str) -> Option<String> {
     Some(format!("{}\n    {}\n", d.signature, if ui::lang() == Lang::Id { d.id } else { d.en }))
 }
 
+/// `math.sqrt`, `json.Json.get`, `str.upper`
+fn member(name: &str) -> Option<String> {
+    let (owner, last) = name.rsplit_once('.')?;
+    let path = owner.replace('.', "/");
+    if std_module_names().any(|m| m == path) {
+        return in_module(&path, last);
+    }
+    let whole = type_methods(owner).or_else(|| member(owner))?;
+    let inside: String = whole.lines().filter_map(|l| l.strip_prefix("    ")).map(|l| format!("{l}\n")).collect();
+    select(&inside, last)
+}
+
+/// A name without its module: `Path` is `pathlib.Path`.
+fn anywhere(name: &str) -> Option<String> {
+    let found = std_module_names().filter_map(|m| {
+        let text = select(&entries(std_source(m)?), name)?;
+        Some(format!("from {} import {name}\n\n{text}", m.replace('/', ".")))
+    });
+    Some(found.collect::<Vec<_>>().join("\n")).filter(|t| !t.is_empty())
+}
+
+fn in_module(module: &str, name: &str) -> Option<String> {
+    let source = std_source(module)?;
+    // `os.join` comes from `os.path`.
+    let imported = || {
+        source.lines().find_map(|l| {
+            let (from, names) = l.strip_prefix("from ")?.split_once(" import ")?;
+            let is_it = |n: &&str| n.trim().rsplit(" as ").next() == Some(name);
+            let original = names.split(',').find(is_it)?.trim().split(" as ").next()?;
+            in_module(&from.replace('.', "/"), original)
+        })
+    };
+    select(&entries(source), name).or_else(imported)
+}
+
+/// The declarations called `name` from the output of [`entries`], with everything that belongs to them.
+fn select(entries: &str, name: &str) -> Option<String> {
+    let mut on = false;
+    let mut out = String::new();
+    for line in entries.lines() {
+        if !line.starts_with(' ') {
+            on = declared(line) == Some(name);
+        }
+        if on {
+            out += &format!("{line}\n");
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The name in the header of a declaration.
+fn declared(header: &str) -> Option<&str> {
+    let words = header.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
+    words.skip_while(|w| matches!(*w, "extern" | "js" | "c" | "def" | "class" | "struct" | "enum" | "const" | "alias" | "extend" | "static")).next()
+}
+
 /// Methods from the `extend` blocks and classes of the prelude.
 fn type_methods(name: &str) -> Option<String> {
     let source = std_source("prelude")?;
@@ -86,7 +142,8 @@ fn type_methods(name: &str) -> Option<String> {
 
 /// The comment at the top of a module.
 fn intro(source: &str) -> String {
-    let lines: Vec<&str> = source.lines().map_while(|l| l.strip_prefix('#')).map(str::trim).collect();
+    let lines = source.lines().map_while(|l| l.strip_prefix('#'));
+    let lines: Vec<&str> = lines.map(|l| l.strip_prefix(' ').unwrap_or(l).trim_end()).collect();
     if lines.is_empty() { String::new() } else { format!("{}\n\n", lines.join("\n")) }
 }
 
@@ -103,9 +160,7 @@ fn entries(source: &str) -> String {
             hidden = false;
         }
         let Some(header) = header(text).or_else(|| if depth == 0 { variable(text) } else { None }) else { continue };
-        let name = header.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
-        let name = name.skip_while(|w| matches!(*w, "extern" | "js" | "c" | "def" | "class" | "struct" | "enum" | "const" | "alias" | "extend" | "static"));
-        if depth > 4 || hidden || name.clone().next().is_some_and(|n| n.starts_with('_')) {
+        if depth > 4 || hidden || declared(header).is_some_and(|n| n.starts_with('_')) {
             hidden |= depth == 0;
             continue;
         }
@@ -181,6 +236,32 @@ mod tests {
     fn shows_variables() {
         let source = "# About.\n\n# Not found.\nENOENT = 2\n_cache = 1\nargv: list[str] = f()\nname = \"nt\" if w else \"posix\"\nsep = \"/\"\ndef f():\n    inner = 1\nf(a = 1)\n";
         assert_eq!(entries(source), "ENOENT = 2\n    Not found.\nargv: list[str]\nname\nsep = \"/\"\ndef f()\n");
+    }
+
+    #[test]
+    fn code_in_the_introduction_keeps_its_form() {
+        assert_eq!(intro("# Web.\n#\n#   def f():\n#       go()\n\nx = 1\n"), "Web.\n\n  def f():\n      go()\n\n");
+    }
+
+    #[test]
+    fn finds_single_names() {
+        for (name, first) in [
+            ("math.sqrt", "def sqrt(x: float) -> float"),
+            ("json.loads", "def loads(text: str) -> Json"),
+            ("os.path.join", "def join("),
+            ("os.join", "def join("),
+            ("math.pi", "const pi = 3.14"),
+            ("str.upper", "def upper(self) -> str\n"),
+            ("pathlib.Path", "class Path"),
+        ] {
+            assert!(member(name).unwrap_or_default().starts_with(first), "{name}: {:?}", member(name));
+        }
+        assert!(member("json.Json.get").unwrap().contains("def get("));
+        assert!(anywhere("Path").unwrap().starts_with("from pathlib import Path\n\nclass Path"));
+        for name in ["math.nothing", "nothing.sqrt", "str.nothing", "math."] {
+            assert_eq!(member(name), None, "{name}");
+        }
+        assert_eq!(anywhere("nothing"), None);
     }
 
     #[test]

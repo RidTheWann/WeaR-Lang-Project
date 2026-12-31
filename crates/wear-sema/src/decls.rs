@@ -530,6 +530,12 @@ impl<'a> Collector<'a, '_> {
                             );
                             if let Some((en, id)) = instead(&module, &name.name) {
                                 d = d.help(en, id);
+                            } else if self.l.parts.contains(&name.span) {
+                                let part = &name.name;
+                                d = d.help(
+                                    format!("`{part}` is a file of the package; write `import {module}.{part} as {part}`"),
+                                    format!("`{part}` adalah berkas di dalam paket; tulis `impor {module}.{part} sebagai {part}`"),
+                                );
                             } else if let Some(b) = scan::best_match(&name.name, source.keys().map(|k| &**k)) {
                                 d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                             }

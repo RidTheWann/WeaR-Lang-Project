@@ -432,12 +432,13 @@ fn repl_prints_only_new_output() {
     let dir = Dir::new("repl");
     let mut child = dir.wear(&["repl", "--msg", "en"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let session = "x = 20\nprint(\"once\")\ndef twice(n):\n    return n * 2\n\ntwice(x) + 2\nx = \"no\" +\nundefined_name\n\
-                   xs = [1]\nxs.append(2)\nxs\ndef twice(n):\n    return n * 3\n\ntwice(1)\n:quit\nprint(9)\n";
+                   xs = [1]\nxs.append(2)\nxs\nys = []\nz = none\nys\nys.append(\"a\")\nys\nz = 2.5\nz\ndef twice(n):\n    return n * 3\n\ntwice(1)\n:quit\nprint(9)\n";
     child.stdin.take().unwrap().write_all(session.as_bytes()).unwrap();
     let got = child.wait_with_output().unwrap();
-    assert_eq!(text(&got.stdout), "once\n42\n[1, 2]\n3\n", "{}", text(&got.stderr));
+    assert_eq!(text(&got.stdout), "once\n42\n[1, 2]\n[]\n['a']\n2.5\n3\n", "{}", text(&got.stderr));
     let errors = text(&got.stderr);
     assert!(errors.contains("undefined_name") && errors.contains("<repl>:1:"), "{errors}");
+    assert!(!errors.contains("is not known"), "{errors}");
 }
 
 #[test]
@@ -448,6 +449,19 @@ fn bench_reports_times() {
         let out = dir.ok(&["bench", "a.wr", "-n", "3"]);
         assert!(out.contains("3 runs") && out.contains("median"), "{out}");
     }
+}
+
+#[test]
+fn submodules_of_a_package_get_a_hint() {
+    let dir = Dir::new("package");
+    std::fs::create_dir_all(dir.0.join("pkg")).unwrap();
+    dir.write("pkg/mod.wr", "def hello(): return 1\n");
+    dir.write("pkg/util.wr", "def f(): return 2\n");
+    dir.write("a.wr", "from pkg import hello, util\nprint(util.f())\n");
+    let shown = text(&dir.run(&["check", "a.wr"]).stderr);
+    assert!(shown.contains("write `import pkg.util as util`"), "{shown}");
+    dir.write("a.wr", "from pkg import hello\nimport pkg.util as util\nprint(util.f() + hello())\n");
+    dir.ok(&["check", "a.wr"]);
 }
 
 #[test]
