@@ -491,7 +491,8 @@ enum Shape:
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
 * `class D(A, B)` has several base classes. Names are looked up in Python's order (C3; an order that does not exist is an error), and `super()` goes on in that order: in a method of
   `A` it means `B` when the object is a `D`. The fields and methods of all of them belong to `D`, and a `D` fits wherever an `A` or a `B` is expected: in `list[B]`, as an argument, in `isinstance`
-  and `match`. `ABC`, `object`, `Generic[T]` and `Protocol` may stand among them. A class that is only meant as a part of others may use what they have; its methods are checked there.
+  and `match`. `ABC`, `object`, `Generic[T]` and `Protocol` may stand among them. A class that is only meant as a part of others may use what they have; its methods are checked there,
+  and `if hasattr(super(), "save"):` asks whether another class follows that has the method.
   `def __init__(self, a, **kw): super().__init__(**kw)` works, with arguments of any types, and what is left over at the end is an error. A new object must run the
   `__init__` of every base class whose fields need a value. Two base classes may not have a method of the same name with other parameters unless `D` has its own. Enums, structs and named tuples have no other base class.
   A field or a method of an object whose static type is a further base class costs a test of its class; everything else is as fast as with one base class.

@@ -1925,7 +1925,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `e` is `super()` or `super(A, self)`: the class where it begins to look.
-    fn super_base(&mut self, e: &'a Expr) -> Option<Option<Ty>> {
+    pub(super) fn super_base(&mut self, e: &'a Expr) -> Option<Option<Ty>> {
         if is_super(e) {
             return Some(self.class_above());
         }
@@ -2930,6 +2930,14 @@ pub fn wrap(v: i128, k: IntKind) -> i128 {
 /// `super()`
 pub fn is_super(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Call { callee, args } if args.is_empty() && matches!(&callee.kind, ExprKind::Name(n) if &**n == "super"))
+}
+
+/// `object(self)`, which stands for the object without its `__setattr__`, see `decorate::set_attributes`
+pub fn without_object(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "object") && args.len() == 1 => Some(&args[0].value),
+        _ => None,
+    }
 }
 
 /// `*args` or `**options` without a type
