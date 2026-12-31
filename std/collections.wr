@@ -257,7 +257,7 @@ class Counter[K]:
     def setdefault(self, x: K, default: int = 0) -> int: return self.counts.setdefault(x, default)
     def pop(self, x: K) -> int:
         if x not in self.counts:
-            raise KeyError(repr(x))
+            raise KeyError(x)
         return self.counts.pop(x, 0)
     def pop(self, x: K, default: int) -> int: return self.counts.pop(x, default)
     def popitem(self) -> (K, int): return self.counts.popitem()
@@ -509,7 +509,7 @@ class OrderedDict[K, V]:
     # To the end, or to the front.
     def move_to_end(self, k: K, last: bool = true):
         if k not in self.items_:
-            raise KeyError(repr(k))
+            raise KeyError(k)
         v = self.items_[k]
         self.items_.remove(k)
         if last:
@@ -526,7 +526,7 @@ class OrderedDict[K, V]:
         for k, v in self.items_.items():
             self.items_.remove(k)
             return (k, v)
-        raise KeyError("'dictionary is empty'")
+        raise KeyError("dictionary is empty")
 
     def __getitem__(self, k: K) -> V: return self.items_[k]
     def __setitem__(self, k: K, v: V):
@@ -593,7 +593,7 @@ class ChainMap[K, V]:
         for m in self.maps:
             if k in m:
                 return m[k]
-        raise KeyError(repr(k))
+        raise KeyError(k)
     def __setitem__(self, k: K, v: V):
         self.maps[0][k] = v
     def __delitem__(self, k: K):
@@ -615,11 +615,11 @@ class ChainMap[K, V]:
     def pop(self, k: K, default: V) -> V: return self.maps[0].pop(k, default)
     def popitem(self) -> (K, V):
         if len(self.maps[0]) == 0:
-            raise KeyError("'No keys found in the first mapping.'")
+            raise KeyError("No keys found in the first mapping.")
         return self.maps[0].popitem()
     def _first(self, k: K):
         if k not in self.maps[0]:
-            raise KeyError('"Key not found in the first mapping: ' + repr(k) + '"')
+            raise KeyError("Key not found in the first mapping: " + repr(k))
     def clear(self): self.maps[0].clear()
     def update(self, o):
         for k, v in _pairs(o):

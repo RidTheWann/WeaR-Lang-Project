@@ -1,0 +1,11 @@
+# In a call `*` takes a whole expression, in a list only what binds tighter than a comparison.
+def show(*xs, sep="-"):
+    print(sep.join(str(x) for x in xs))
+
+items: list[int] = []
+more = [3, 1]
+show(*items or [0])
+show(*items if items else [1, 2], sep="+")
+show(0, *more if more else items, 9)
+print(max(*items or [7, 8]), *[1] + more, *more and [5])
+print([*items, *more], (*more, 4))

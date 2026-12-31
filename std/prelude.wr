@@ -19,11 +19,11 @@ class Error:
         return self.message
 
     def __repr__(self) -> str:
-        return __class_name(self) + "(" + __repr_str(self.message) + ")"
+        return __class_name(self) + "(" + (__repr_str(self.message) if self.message != "" else "") + ")"
 
     # Python has all arguments here, WeaR only the message.
     @property
-    def args(self) -> (str,): return (self.message,)
+    def args(self) -> tuple[str, ...]: return (self.message,) if self.message != "" else ()
 
 class ValueError(Error):
     pass
@@ -31,8 +31,23 @@ class ValueError(Error):
 class LookupError(Error):
     pass
 
+# The message is the key. As in Python the text of the error shows it the way `repr` does.
 class KeyError(LookupError):
-    pass
+    # The key was no text: the message is its `repr` already.
+    __bare: bool = false
+
+    def __init__(self): pass
+    def __init__(self, key):
+        if key is str:
+            self.message = key
+        else:
+            self.message = repr(key)
+            self.__bare = true
+
+    def __shown(self) -> str:
+        return self.message if self.__bare or self.message == "" else __repr_str(self.message)
+    def __str__(self) -> str: return self.__shown()
+    def __repr__(self) -> str: return __class_name(self) + "(" + self.__shown() + ")"
 
 class IndexError(LookupError):
     pass
@@ -142,8 +157,82 @@ class NameError(Error):
 class SyntaxError(Error):
     pass
 
+# At the end of the input `input()` raises it in programs that name it.
+class EOFError(Error):
+    pass
+
+# The library never raises the ones from here on. Programs name them in `except`, or raise them themselves.
+class ImportError(Error):
+    pass
+
+class ModuleNotFoundError(ImportError):
+    pass
+
+class MemoryError(Error):
+    pass
+
+class RecursionError(RuntimeError):
+    pass
+
+class BufferError(Error):
+    pass
+
+class ReferenceError(Error):
+    pass
+
+class SystemError(Error):
+    pass
+
+class FloatingPointError(ArithmeticError):
+    pass
+
+class StopAsyncIteration(Error):
+    pass
+
+class UnboundLocalError(NameError):
+    pass
+
+class IndentationError(SyntaxError):
+    pass
+
+class BlockingIOError(OSError):
+    pass
+
+class ChildProcessError(OSError):
+    pass
+
+class InterruptedError(OSError):
+    pass
+
+class ProcessLookupError(OSError):
+    pass
+
+class ConnectionAbortedError(ConnectionError):
+    pass
+
+class ConnectionRefusedError(ConnectionError):
+    pass
+
+class ConnectionResetError(ConnectionError):
+    pass
+
+class Warning(Error):
+    pass
+
+class UserWarning(Warning):
+    pass
+
+class DeprecationWarning(Warning):
+    pass
+
+class RuntimeWarning(Warning):
+    pass
+
+class FutureWarning(Warning):
+    pass
+
 alias Exception = Error
-# `except BaseException` also catches SystemExit, `except Exception` does not.
+# `except BaseException` also catches SystemExit and KeyboardInterrupt, `except Exception` does not.
 alias BaseException = Error
 alias IOError = OSError
 alias EnvironmentError = OSError
@@ -265,8 +354,12 @@ def __int_base(text: str, base: int) -> int:
         raise ParseError(f"invalid integer for base {base}: {repr(text)}")
     return value
 
+# Ctrl-C ends the program without it. `except Exception` does not catch it (`exit_classes` in check/stmts.rs).
+class KeyboardInterrupt(Error):
+    pass
+
 # `raise SystemExit(2)` and `sys.exit(2)` end the program with this status if nobody catches it. `except Exception` does not
-# (`exit_class` in check/stmts.rs), and `exit(2)` ends the program at once, without this error.
+# (`exit_classes` in check/stmts.rs), and `exit(2)` ends the program at once, without this error.
 class SystemExit(Error):
     code: int       # 1 for a text
     __said: bool = false
@@ -290,10 +383,12 @@ def __uncaught(e: Error):
         if e.__said:
             eprint(e.message)
         __exit(e.code)
-    if e.message == "":
-        eprint("error: " + __class_name(e))
-    else:
-        eprint("error: " + __class_name(e) + ": " + e.message)
+    var text = e.message
+    try:
+        text = str(e)
+    except:
+        pass
+    eprint("error: " + __class_name(e) + (": " + text if text != "" else ""))
     at = __site_of(e)
     if at != "":
         eprint("  at " + at)
@@ -338,7 +433,11 @@ def abs(x):
 def input(prompt: str = "") -> str:
     if prompt != "":
         print(prompt, end="")
-    return __input_line(false) ?? ""
+    line = __input_line(false)
+    if __wants_eof():
+        if line is none:
+            raise EOFError("EOF when reading a line")
+    return line ?? ""
 
 # The end of a line of which `sys.stdin.read(n)` took the start.
 __input_rest = ""
@@ -956,7 +1055,11 @@ def __first(xs, n: int):
     return out
 
 # What stops the program raises these errors where a `try` catches them.
-def __raise_key(text: str): raise KeyError(text)
+# `shown`: the text is the `repr` of the key.
+def __raise_key(text: str, shown: bool):
+    e = KeyError(text)
+    e.__bare = shown
+    raise e
 def __raise_index(text: str): raise IndexError(text)
 def __raise_zero(text: str): raise ZeroDivisionError(text)
 def __raise_assert(text: str): raise AssertionError(text)
@@ -3338,7 +3441,7 @@ extend str:
                 __list_push(out, text)
                 text = ""
                 if name not in values:
-                    raise KeyError(repr(name))
+                    raise KeyError(name)
                 value = values[name]
                 form = spec.format_map(values) if "{" in spec else spec
                 match how:
@@ -4673,7 +4776,7 @@ extend dict[K, V]:
     def popitem(self) -> (K, V):
         at = __dict_last(self)
         if at < 0:
-            raise KeyError("'popitem(): dictionary is empty'")
+            raise KeyError("popitem(): dictionary is empty")
         found = (__dict_key_at(self, at), __dict_value_at(self, at))
         __dict_remove(self, found[0])
         return found

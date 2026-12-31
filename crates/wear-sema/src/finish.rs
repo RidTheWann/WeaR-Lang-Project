@@ -325,30 +325,35 @@ fn raising(p: &mut Program) {
     p.any_closure_raises = closures != 0;
 }
 
-/// The checker puts `except SystemExit: raise` before every `except Exception`. Removes it where no
-/// `SystemExit` can leave the body of the `try`.
+/// The checker puts `except SystemExit: raise` before every `except Exception`, and the same for
+/// `KeyboardInterrupt`. Removes it where no such error can leave the body of the `try`.
 fn exit_handlers(p: &mut Program) {
-    let Some(exit) = p.classes.iter().position(|c| c.name == "SystemExit") else { return };
+    crate::modules::EXITS.iter().for_each(|name| exit_handler(p, name));
+}
+
+fn exit_handler(p: &mut Program, name: &str) {
+    let Some(exit) = p.classes.iter().position(|c| c.name == name) else { return };
     let exit = ClassId(exit as u32);
     let again = |c: &Catch| matches!(&c.body[..], [Stmt { kind: StmtKind::Raise(e), .. }] if matches!(e.kind, ExprKind::Local(v) if Some(v) == c.var));
-    let mut useless: HashSet<*const Stmt> = HashSet::new();
+    let mut useless: HashMap<*const Stmt, usize> = HashMap::new();
     let e = Errors::new(p);
     for f in &p.funcs {
         each_stmt(Node::Block(&f.body), &mut |s| {
             if let StmtKind::Try { body, catches, .. } = &s.kind {
-                if catches.len() > 1 && catches[0].class == exit && again(&catches[0]) && e.block(body) & e.raised(exit) == 0 {
-                    useless.insert(s);
+                let at = catches.iter().position(|c| c.class == exit && again(c)).filter(|_| catches.len() > 1);
+                if let Some(at) = at.filter(|_| e.block(body) & e.raised(exit) == 0) {
+                    useless.insert(s, at);
                 }
             }
         });
     }
-    struct Drop(HashSet<*const Stmt>);
+    struct Drop(HashMap<*const Stmt, usize>);
     impl Visit for Drop {
         fn stmt(&mut self, s: &mut Stmt) {
             walk_stmt(self, s);
             let at: *const Stmt = s;
-            if let (true, StmtKind::Try { catches, .. }) = (self.0.contains(&at), &mut s.kind) {
-                catches.remove(0);
+            if let (Some(i), StmtKind::Try { catches, .. }) = (self.0.get(&at), &mut s.kind) {
+                catches.remove(*i);
             }
         }
     }

@@ -95,7 +95,7 @@ class Template:
             elif safe:
                 out.append(text)
             else:
-                raise KeyError(repr(name))
+                raise KeyError(name)
         return "".join(out)
 
     def is_valid(self) -> bool: return all(name is not none or at < 0 for _, name, at in self._parts())

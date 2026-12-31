@@ -339,7 +339,7 @@ class ConfigParser:
         self.__own(section if section != "" else self.default_section)[self.optionxform(option)] = value
 
     def __getitem__(self, section: str) -> SectionProxy:
-        if section != self.default_section and section not in self.__sections: raise KeyError(repr(section))
+        if section != self.default_section and section not in self.__sections: raise KeyError(section)
         return SectionProxy(self, section)
     def __setitem__(self, section: str, values: dict[str, str]):
         if section == self.default_section: self.__defaults.clear()
@@ -347,7 +347,7 @@ class ConfigParser:
         self.read_dict({section: values})
     def __delitem__(self, section: str):
         if section == self.default_section: raise ValueError("Cannot remove the default section.")
-        if not self.remove_section(section): raise KeyError(repr(section))
+        if not self.remove_section(section): raise KeyError(section)
     def __contains__(self, section: str) -> bool: return section == self.default_section or section in self.__sections
     def __len__(self) -> int: return len(self.__sections) + 1
     def __iter__(self) -> list[str]: return self.keys()
@@ -498,11 +498,11 @@ struct SectionProxy:
     name: str
 
     def __getitem__(self, key: str) -> str:
-        if not self.parser.has_option(self.name, key): raise KeyError(repr(key))
+        if not self.parser.has_option(self.name, key): raise KeyError(key)
         return self.parser.get(self.name, key)
     def __setitem__(self, key: str, value: str): self.parser.set(self.name, key, value)
     def __delitem__(self, key: str):
-        if not self.parser.has_option(self.name, key) or not self.parser.remove_option(self.name, key): raise KeyError(repr(key))
+        if not self.parser.has_option(self.name, key) or not self.parser.remove_option(self.name, key): raise KeyError(key)
     def __contains__(self, key: str) -> bool: return self.parser.has_option(self.name, key)
     def __len__(self) -> int: return len(self.keys())
     def __iter__(self) -> list[str]: return self.keys()
