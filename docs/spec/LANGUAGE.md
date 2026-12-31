@@ -508,7 +508,7 @@ The names below need no import; importing them as in Python is fine.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
   ArithmeticError ZeroDivisionError(ArithmeticError) OverflowError(ArithmeticError) AssertionError AttributeError NameError SyntaxError StopIteration RuntimeError
   NotImplementedError(RuntimeError) ParseError(ValueError) EOFError`. User code raises them; the library raises `ValueError`, `ParseError`, `OSError`, and `next(it)` raises `StopIteration`.
-* `input()` raises `EOFError` at the end of the input in a program that names `EOFError` somewhere (in any of its files, also in a comment); in all others it returns `""`.
+* `input()` raises `EOFError` at the end of the input.
 * These exist so that programs can name them in `except` or raise them themselves; WeaR never raises them: `KeyboardInterrupt` (Ctrl-C ends the program at once, without `finally`),
   `ImportError ModuleNotFoundError(ImportError)` (a missing module is a compile error), `MemoryError`, `RecursionError(RuntimeError)`, `BufferError ReferenceError SystemError FloatingPointError
   StopAsyncIteration UnboundLocalError IndentationError`, the subclasses `BlockingIOError ChildProcessError InterruptedError ProcessLookupError` of `OSError` and `ConnectionAbortedError
@@ -765,7 +765,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 
 ## 9. Built-in functions and methods
 
-`print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` ("" at the end of input, or `EOFError`, see section 7),
+`print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` (`EOFError` at the end of the input),
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ParseError; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash`, `id`,

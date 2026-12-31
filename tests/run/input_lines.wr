@@ -6,4 +6,5 @@ while true:
     if line == "": break
     total += int(line)
 print(total)
-print("[" + input() + "]", "[" + input("again? ") + "]")
+print("[" + input("again? ") + "]")
+input("and again? ")

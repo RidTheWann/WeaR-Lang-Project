@@ -115,8 +115,6 @@ pub struct Loaded {
     pub syntax_ok: bool,
     /// Those of [`EXITS`] that some module names.
     pub exits: Vec<&'static str>,
-    /// The program names `EOFError`, so `input()` raises it.
-    pub wants_eof: bool,
     /// Methods of base classes that only their subclasses define.
     pub implied: std::cell::OnceCell<Vec<(crate::ty::DeclId, wear_syntax::ast::FuncDef)>>,
 }
@@ -147,7 +145,6 @@ pub fn load(
             syntax_ok: true,
             redirects: false,
             exits: vec![],
-            wants_eof: false,
             implied: Default::default(),
         },
     };
@@ -208,7 +205,6 @@ impl ModuleLoader<'_> {
         let here = EXITS.into_iter().filter(|e| path != "<std>/prelude.wr" && text.contains(e));
         let more: Vec<_> = here.filter(|e| !self.out.exits.contains(e)).collect();
         self.out.exits.extend(more);
-        self.out.wants_eof |= !is_std && text.contains("EOFError");
         self.diags.extend(diags);
         for s in &ast.body {
             if let StmtKind::Import(import) = &s.kind {
