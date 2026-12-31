@@ -12,9 +12,12 @@ use super::exprs::*;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind};
 
-/// Classes of the library whose objects stand for something that the system gave to this process.
-const BOUND: [&str; 17] =
-    ["File", "BinaryFile", "iter", "__Steps", "__Context", "__Passing", "Process", "Pool", "AsyncResult", "Queue", "Connection", "Lock", "Future", "Team", "_Channel", "ProcessPoolExecutor", "ThreadPoolExecutor"];
+/// Classes of the library whose objects stand for something that the system gave to this process, or for code that is
+/// running. They can be neither copied nor sent.
+const BOUND: [&str; 19] = [
+    "File", "BinaryFile", "iter", "__Steps", "__Context", "__Passing", "Process", "Pool", "ThreadPool", "AsyncResult", "IMapIterator", "Queue", "Connection", "Lock", "Future", "Team", "_Channel",
+    "ProcessPoolExecutor", "ThreadPoolExecutor",
+];
 
 /// A class below the static type of an object.
 struct Member {
@@ -55,6 +58,18 @@ impl<'a> Checker<'a> {
         };
         let base = self.base_type(ty);
         base.into_iter().chain(parts).find_map(|t| self.unsendable(t, seen))
+    }
+
+    /// Is `ty` one of the classes `BOUND` or below one?
+    pub(super) fn is_bound(&mut self, ty: Ty) -> bool {
+        let mut at = Some(self.concrete(ty));
+        while let Some(t) = at {
+            if matches!(self.t.get(t), TyK::Nom(d, _) if self.is_std_mod(self.d.ty(d).module) && BOUND.contains(&&*self.d.ty(d).name)) {
+                return true;
+            }
+            at = self.base_type(t);
+        }
+        false
     }
 
     pub(super) fn is_sendable(&mut self, ty: Ty) -> bool {

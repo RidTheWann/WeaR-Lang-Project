@@ -42,3 +42,13 @@ class Branch(Node, Printable):
 t = Branch("a").add(Leaf("1")).add(Branch("b").add(Leaf("2")))
 t.show()
 print(t.children[1].children[0].depth())
+
+
+# Parents and children keep each other alive, which debug builds report.
+def free(n):
+    n.parent = None
+    for c in n.children:
+        free(c)
+
+
+free(t)

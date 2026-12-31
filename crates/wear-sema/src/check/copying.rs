@@ -165,7 +165,7 @@ impl<'a> Checker<'a> {
                 self.coerce(new, ty, &Why::Value)
             } else {
                 let text = format!("cannot copy a {}: the types of its fields are not known", self.show(t));
-                TExpr { ty, ..builtin(Builtin::Panic, vec![str_lit(&text, span)], NEVER, span) }
+                self.coerce(builtin(Builtin::Panic, vec![str_lit(&text, span)], NEVER, span), ty, &Why::Value)
             };
             let test = TExpr::new(TK::IsInstance(x.clone().boxed(), t), BOOL, span);
             r = TExpr::new(TK::Cond(test.boxed(), new.boxed(), r.boxed()), ty, span);
