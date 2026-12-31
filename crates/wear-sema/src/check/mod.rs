@@ -1100,6 +1100,10 @@ impl<'a> Checker<'a> {
             TyK::Optional(_) => {
                 body.push(TStmt { kind: TS::Return(Some(TExpr::new(TK::None, rt, at))), span: at });
             }
+            // As in Python an `__exit__` without an answer lets the error go on.
+            TyK::Bool if name == "__exit__" => {
+                body.push(TStmt { kind: TS::Return(Some(exprs::boolean(false, at))), span: at });
+            }
             _ => {
                 let shown = self.show(rt);
                 let mut d = Diag::error(

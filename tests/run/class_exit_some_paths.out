@@ -1,0 +1,4 @@
+rollback because of ValueError - no more
+{'nail': 5}
+{'nail': 2}
+passed on: other {'nail': 3}
