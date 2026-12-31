@@ -4,7 +4,7 @@ use crate::diag::Diag;
 use crate::dialect::Words;
 use crate::source::{FileId, Span};
 use crate::token::{Comment, FTok, Kw, Op, Spec, Tok, Token, OPS};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub struct Lexed {
@@ -908,7 +908,7 @@ impl<'a> Lexer<'a> {
                 return Tok::Bad;
             }
         }
-        let d = self.error(lo, open_hi, "this string is never closed", "string ini tidak pernah ditutup");
+        let d = self.error(lo, open_hi, UNCLOSED, "string ini tidak pernah ditutup");
         if triple {
             *d = d.clone().help(format!("add `{close}` at its end"), format!("tambahkan `{close}` di ujungnya"));
         } else {
@@ -1170,12 +1170,19 @@ impl<'a> Lexer<'a> {
 /// others become `Bad`, which stands for the operand that may be missing.
 pub(crate) const NO_PAIR: u32 = u32::MAX;
 
+const UNCLOSED: &str = "this string is never closed";
+
 pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut Vec<Diag>) -> Vec<u32> {
     let span = |t: &Token| Span { file, lo: t.lo, hi: t.hi };
     let mut pairs = vec![NO_PAIR; tokens.len()];
     let mut stack: Vec<usize> = vec![];
     let mut unmatched: Vec<usize> = vec![];
     let mut unclosed: Vec<(usize, Option<usize>)> = vec![];
+    // `[1, 2)`: the closer that stands where the one of this opener belongs.
+    let mut wrong: HashMap<usize, usize> = HashMap::new();
+    // `print("abc)`: the string took the closer, and that is the error to show.
+    let torn: HashSet<u32> = diags.iter().filter(|d| d.msg.en == UNCLOSED).map(|d| d.span.lo).collect();
+    let torn: HashMap<u32, u32> = tokens.iter().filter(|t| torn.contains(&t.lo)).map(|t| (t.line, t.lo)).collect();
     for i in 0..tokens.len() {
         let t = &tokens[i];
         if t.first && t.hard_kw().is_some_and(Kw::starts_statement) {
@@ -1204,6 +1211,9 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
                 pairs[stack.pop().expect("checked")] = i as u32;
             } else {
                 unmatched.push(i);
+                if let Some(&o) = stack.last().filter(|&&o| !tokens[o].is(Op::LBrace) || tokens[o].line == t.line) {
+                    wrong.entry(o).or_insert(i);
+                }
             }
         }
     }
@@ -1211,6 +1221,7 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
     unclosed.sort();
     // One missing bracket often leaves several open; the innermost of a run is the one to blame.
     let mut shown = 0;
+    let mut told: HashSet<usize> = HashSet::new();
     for (k, &(o, closer)) in unclosed.iter().enumerate() {
         let text = tokens[o].op().map_or("", Op::text);
         let close = match text {
@@ -1218,6 +1229,9 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
             "[" => "]",
             _ => "}",
         };
+        if torn.get(&tokens[o].line).is_some_and(|lo| *lo > tokens[o].lo) {
+            continue;
+        }
         if shown == 3 || (text == "{" && k > 0 && tokens[unclosed[k - 1].0].is(Op::LBrace)) {
             continue;
         }
@@ -1233,6 +1247,14 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
                 span(&tokens[c]),
                 format!("expected `{close}` before this `{found}`"),
                 format!("seharusnya ada `{close}` sebelum `{found}` ini"),
+            );
+        } else if let Some(&c) = wrong.get(&o) {
+            let found = tokens[c].op().map_or("", Op::text);
+            told.insert(c);
+            d = d.note(
+                span(&tokens[c]),
+                format!("expected `{close}` instead of this `{found}`"),
+                format!("seharusnya `{close}`, bukan `{found}` ini"),
             );
         }
         if text == "{" {
@@ -1260,7 +1282,7 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
         }
         diags.push(d);
     }
-    for &i in unmatched.iter().take(3) {
+    for &i in unmatched.iter().filter(|i| !told.contains(i)).take(3) {
         let text = tokens[i].op().map_or("", Op::text);
         diags.push(Diag::error(
             span(&tokens[i]),
