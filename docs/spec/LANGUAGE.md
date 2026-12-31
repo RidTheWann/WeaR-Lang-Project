@@ -226,6 +226,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `x is none` / `x is not none` (also `== none`), `obj is Dog` (type test, true for subclasses), `a is b` (identity of
   references).
 * `in` / `not in`: substring, list/set element, dict key, range, tuple element, or `__contains__`.
+* `d.keys()` works like a set: `a.keys() & b.keys()`, `|`, `-`, `^`, `==`, `in`.
 * Sets compare with `<=`, `<`, `>=`, `>`, and with a `frozenset`. `a.union(xs, ys)`, `intersection`, `difference`, `update`, `issubset`, `issuperset` and `isdisjoint` take
   anything that can be iterated; `set().union(*groups)` works.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
@@ -330,7 +331,7 @@ statement between the two uses a function of that block.
 caught by the same `try`.
 
 `for` iterates over: `range(end)`, `range(start, end)`, `range(start, end, step)` (compiled to a counting loop),
-list, str (characters), dict (keys), set, tuple with equal element types, `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
+list, str (characters), dict (keys), set, tuple (with elements of different types the body is compiled for each of them), `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
 `d.items()`, `d.keys()`, `d.values()` generators, and any object with `__iter__`; an iterator is an object with
 `def __next__(self) -> T?` that returns none at the end. The way of Python works too: `__next__` returns a `T` and does
 `raise StopIteration` at the end. A class with only `__getitem__` gives the elements 0, 1, 2, ... up to the first `IndexError`, and `reversed` uses `__reversed__` if there is one. None of the built-in forms allocates an intermediate list.
@@ -524,6 +525,8 @@ The names below need no import; importing them as in Python is fine.
   same mistake is a panic.
 * **Panics** are programming errors that nobody catches: these five, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
   They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
+* Recursion that is too deep is the panic `stack overflow (infinite recursion?)`, not a `RecursionError`. Release builds for native and wasm turn simple recursion into loops, so there
+  `def f(n): return f(n + 1)` runs for ever; `--debug` shows the mistake.
 
 ## 8. Modules
 
