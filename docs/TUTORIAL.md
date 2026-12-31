@@ -334,7 +334,35 @@ example.org 80 {'timeout': 3, 'retries': 2}
 missing: 'nothing'
 ```
 
-## 10. Everywhere
+## 10. All the cores
+
+A program has one thread. Heavy work is shared between processes, with the names Python has for it:
+
+```wear
+from concurrent.futures import ProcessPoolExecutor
+
+def count_primes(start: int, stop: int) -> int:
+    n = 0
+    for x in range(max(start, 2), stop):
+        if all(x % d != 0 for d in range(2, int(x ** 0.5) + 1)):
+            n += 1
+    return n
+
+if __name__ == "__main__":
+    parts = range(0, 20_000, 1000)
+    with ProcessPoolExecutor() as ex:
+        counts = ex.map(count_primes, parts, [p + 1000 for p in parts])
+        print(sum(counts))
+```
+```output
+2262
+```
+
+`multiprocessing` has `Pool`, `Process`, `Queue` and `Pipe`. The processes share nothing: a task gets values and returns a value, and a global that it changes
+is not changed in the program. Give tasks that take milliseconds or more, not single additions. On Windows, in the browser and in Node the same program runs, on one core.
+`examples/v2/parallel.wr` measures how much faster several processes are.
+
+## 11. Everywhere
 
 | Command | Result |
 |---|---|

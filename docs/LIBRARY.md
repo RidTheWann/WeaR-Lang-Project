@@ -4,7 +4,7 @@ Written by `tools/library_docs.py` from the source of the library; `wear doc <na
 The rules of the language are in [LANGUAGE.md](spec/LANGUAGE.md). Modules with the name of a Python module behave like Python's,
 except where section 8 of that document says otherwise.
 
-[abc](#abc) · [argparse](#argparse) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [collections](#collections) · [collections.abc](#collectionsabc) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [glob](#glob) · [hashlib](#hashlib) · [heapq](#heapq) · [html](#html) · [http](#http) · [io](#io) · [itertools](#itertools) · [json](#json) · [logging](#logging) · [math](#math) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [random](#random) · [re](#re) · [secrets](#secrets) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [time](#time) · [typing](#typing) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [unittest](#unittest) · [web](#web) · [zlib](#zlib)
+[abc](#abc) · [argparse](#argparse) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [collections](#collections) · [collections.abc](#collectionsabc) · [concurrent](#concurrent) · [concurrent.futures](#concurrentfutures) · [concurrent.futures.process](#concurrentfuturesprocess) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [glob](#glob) · [hashlib](#hashlib) · [heapq](#heapq) · [html](#html) · [http](#http) · [io](#io) · [itertools](#itertools) · [json](#json) · [logging](#logging) · [math](#math) · [multiprocessing](#multiprocessing) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [queue](#queue) · [random](#random) · [re](#re) · [secrets](#secrets) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [threading](#threading) · [time](#time) · [typing](#typing) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [unittest](#unittest) · [web](#web) · [zlib](#zlib)
 
 ## Functions
 
@@ -799,6 +799,58 @@ alias defaultdict = DefaultDict
 ### `collections.abc`
 
 Names for type annotations in Python programs, see the module `typing`.
+
+### `concurrent`
+
+A package with one module, `concurrent.futures`.
+
+### `concurrent.futures`
+
+Work on several cores, as in Python: `ProcessPoolExecutor` gives its tasks to other processes (std/_process.wr).
+`ThreadPoolExecutor` does each task at `submit` and `map`: a program has one thread.
+
+```
+FIRST_COMPLETED = "FIRST_COMPLETED"
+FIRST_EXCEPTION = "FIRST_EXCEPTION"
+ALL_COMPLETED = "ALL_COMPLETED"
+class CancelledError(Error)
+class InvalidStateError(Error)
+class Future[T]
+    What will come of a task.
+    def result(self, timeout: float? = none) -> T
+        `timeout` in seconds
+    def exception(self, timeout: float? = none) -> Error?
+    def done(self) -> bool
+    def running(self) -> bool
+    def cancelled(self) -> bool
+    def cancel(self) -> bool
+        Only a task that no process has begun can be withdrawn.
+    def add_done_callback(self, fn: fn(Future[T]))
+        `fn(future)` is called when the result is there, at once if it is there already.
+    def set_result(self, result: T)
+    def set_exception(self, exception: Error)
+class ProcessPoolExecutor
+    def submit(self, fn, *args)
+        The task begins at once if a worker is free. The arguments are copied.
+    def map(self, fn, *iterables, timeout: float? = none, chunksize: int = 1)
+        `fn(x, y, ...)` for the elements of the iterables, `chunksize` of them in one task.
+    def shutdown(self, wait: bool = true, *, cancel_futures: bool = false)
+        `cancel_futures` withdraws what no process has begun.
+class ThreadPoolExecutor
+    def submit(self, fn, *args)
+    def map(self, fn, *iterables, timeout: float? = none, chunksize: int = 1)
+    def shutdown(self, wait: bool = true, *, cancel_futures: bool = false)
+def as_completed(fs, timeout: float? = none)
+    The futures as they are finished.
+struct DoneAndNotDoneFutures[T]
+    `done, not_done = wait(fs)`
+def wait(fs, timeout: float? = none, return_when: str = ALL_COMPLETED)
+    Waits for all futures, for the first one, or for the first error.
+```
+
+### `concurrent.futures.process`
+
+For `from concurrent.futures.process import BrokenProcessPool`
 
 ### `configparser`
 
@@ -1865,6 +1917,87 @@ def stdev(xs) -> float
     Population standard deviation.
 ```
 
+### `multiprocessing`
+
+Processes with memory of their own, as in Python. Results, errors and what goes through a queue or a pipe are copied.
+On Linux and macOS a new process is a copy of the program (`fork`); elsewhere the work is done here, one after the other.
+
+```
+class TimeoutError(_process.ProcessError)
+def cpu_count() -> int
+def set_start_method(method: str?, force: bool = false)
+    Accepted for Python programs.
+def get_start_method(allow_none: bool = false) -> str
+def freeze_support()
+class Process
+    def run(self)
+    def start(self)
+    def join(self, timeout: float? = none)
+        `timeout` in seconds
+    def is_alive(self) -> bool
+    def pid(self) -> int?
+    def ident(self) -> int?
+    def exitcode(self) -> int?
+    def terminate(self)
+    def kill(self)
+    def close(self)
+def current_process() -> _Main
+    The name is all that both kinds have in common.
+def active_children() -> list[Process]
+class AsyncResult[T]
+    def get(self, timeout: float? = none) -> T
+    def wait(self, timeout: float? = none)
+    def ready(self) -> bool
+    def successful(self) -> bool
+class Pool
+    def map(self, func, iterable, chunksize: int? = none)
+        `func(x)` for every x, `chunksize` of them in one task. Waits for all results.
+    def starmap(self, func, iterable, chunksize: int? = none)
+        `func(a, b)` for every (a, b)
+    def map_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none)
+    def starmap_async(self, func, iterable, chunksize: int? = none, callback=none, error_callback=none)
+    def imap(self, func, iterable, chunksize: int = 1)
+        The results one by one, in order.
+    def imap_unordered(self, func, iterable, chunksize: int = 1)
+        The results one by one, as they are done.
+    def apply(self, func, args=())
+    def apply_async(self, func, args=(), callback=none, error_callback=none)
+    def close(self)
+        No more tasks; those that are there will be done.
+    def terminate(self)
+        Ends the workers at once.
+    def join(self)
+        Waits for the end of all tasks, after `close` or `terminate`.
+class Queue[T]
+    Between any processes. What is put there is copied; `put` only waits when `maxsize` things are in the queue.
+    def put(self, obj: T, block: bool = true, timeout: float? = none)
+    def get(self, block: bool = true, timeout: float? = none) -> T
+    def put_nowait(self, obj: T)
+    def get_nowait(self) -> T
+    def qsize(self) -> int
+    def empty(self) -> bool
+    def full(self) -> bool
+    def close(self)
+    def join_thread(self)
+    def cancel_join_thread(self)
+class SimpleQueue[T](Queue[T])
+class Connection[A, B]
+    One end of a pipe: sends A, receives B.
+    def send(self, obj: A)
+    def recv(self) -> B
+        EOFError when nothing is left and the other end is closed.
+    def poll(self, timeout: float? = 0.0) -> bool
+        Whether `recv` would find something, or the end.
+    def close(self)
+def Pipe[A, B](duplex: bool = true) -> (Connection[A, B], Connection[B, A])
+    Two ends that are connected. With duplex=False the first one only receives and the second one only sends.
+class Lock
+    def acquire(self, block: bool = true, timeout: float? = none) -> bool
+    def release(self)
+def RLock() -> Lock
+    The process that has it may take it again.
+```
+
 ### `operator`
 
 Operators as functions, as in Python: `reduce(mul, xs)`, `map(neg, xs)`. `itemgetter(1)`,
@@ -2146,6 +2279,31 @@ def pp(object, stream: sys.TextIO? = none, indent: int = 1, width: int = 80, dep
     Like pprint, but the keys keep their order.
 def saferepr(object) -> str
     One line, with sorted keys.
+```
+
+### `queue`
+
+Queues as in Python, for a program with one thread: nobody else can put something into an empty queue, so `get` does not
+wait there. Queues between processes are in `multiprocessing`; they raise the same `Empty` and `Full`.
+
+```
+class Empty(Error)
+class Full(Error)
+class Queue[T]
+    def qsize(self) -> int
+    def empty(self) -> bool
+    def full(self) -> bool
+    def put(self, item: T, block: bool = true, timeout: float? = none)
+    def get(self, block: bool = true, timeout: float? = none) -> T
+    def put_nowait(self, item: T)
+    def get_nowait(self) -> T
+    def task_done(self)
+    def join(self)
+class SimpleQueue[T](Queue[T])
+class LifoQueue[T](Queue[T])
+    The last one first
+class PriorityQueue[T](Queue[T])
+    The smallest one first
 ```
 
 ### `random`
@@ -2567,6 +2725,21 @@ def dedent(text: str) -> str
 def indent(text: str, prefix: str) -> str
 def shorten(text: str, width: int, placeholder: str = " [...]") -> str
     White space becomes one blank; words that do not fit are left out at the end.
+```
+
+### `threading`
+
+A program has one thread, so a lock is always free. Work on several cores is in `multiprocessing` and `concurrent.futures`.
+
+```
+class Lock
+    def acquire(self, blocking: bool = true, timeout: float = -1.0) -> bool
+    def release(self)
+    def locked(self) -> bool
+class RLock
+    The same one may take it several times.
+    def acquire(self, blocking: bool = true, timeout: float = -1.0) -> bool
+    def release(self)
 ```
 
 ### `time`
