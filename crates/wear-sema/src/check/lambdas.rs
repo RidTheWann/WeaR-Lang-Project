@@ -7,6 +7,7 @@
 use super::calls::{Av, CallArg};
 use super::infer::Why;
 use super::*;
+use crate::decls::FnOwner;
 use wear_syntax::ast::LambdaBody;
 
 /// Parameters without a default value.
@@ -153,6 +154,67 @@ impl<'a> Checker<'a> {
         class.or(en.ext.map(|x| format!("extern {}", x.0))).or(en.builtin.map(|_| super::calls::callee_name(e)))
     }
 
+    /// `__qualname__` of a declared function: `area`, `Shape.area`
+    pub fn called(&self, f: FnId) -> String {
+        let decl = self.d.func(f);
+        if let Some(name) = &decl.marks.called {
+            return name.to_string();
+        }
+        let name = decl.name().split(['.', '@']).next().unwrap_or_default();
+        match decl.owner {
+            FnOwner::None => name.to_string(),
+            FnOwner::Type(d) => format!("{}.{name}", self.d.ty(d).name),
+            FnOwner::Extend(e) => format!("{}.{name}", super::calls::show_te(self.d.extends[e.ix()].ty).split('[').next().unwrap_or_default()),
+        }
+    }
+
+    /// `__qualname__` of a function value that is made here
+    fn called_by(&mut self, src: &LamSrc<'a>) -> String {
+        let e = match src {
+            LamSrc::Lambda { .. } => return self.called_here("<lambda>"),
+            LamSrc::Gen { .. } => return self.called_here("<genexpr>"),
+            LamSrc::Def(d) => return crate::decls::called_mark(d).map_or_else(|| self.called_here(&d.name.name), |n| n.to_string()),
+            LamSrc::Method(v, name) => {
+                let ty = self.var_ty(*v);
+                return self.find_method(ty, name, None).map_or(name.to_string(), |(f, _)| self.called(f));
+            }
+            LamSrc::Name(e) => *e,
+        };
+        if let ast::ExprKind::Name(n) = &e.kind {
+            if let super::exprs::Res::Fn(f) = self.resolve(n) {
+                return self.called(f);
+            }
+        }
+        let text = super::calls::callee_name(e);
+        if let Some(en) = self.static_entry(e) {
+            let last = text.rsplit('.').next().unwrap_or_default();
+            return match (en.funcs.first(), en.ty) {
+                (Some(f), _) => self.called(*f),
+                (_, Some(d)) => self.d.ty(d).name.to_string(),
+                _ => last.to_string(),
+            };
+        }
+        if let ast::ExprKind::Attr { obj, name, .. } = &e.kind {
+            // `Dog.speak`, perhaps of a class above `Dog`
+            let d = self.static_entry(obj).and_then(|en| en.ty);
+            if let Some((_, fs)) = d.and_then(|d| self.d.find_method(d, &name.name)) {
+                return self.called(fs[0]);
+            }
+        }
+        text
+    }
+
+    /// `name` in the function that is checked now: `outer.<locals>.name`
+    pub fn called_here(&self, name: &str) -> String {
+        let cx = self.cxr();
+        let outer = match (cx.env.frames.iter().rev().find_map(|f| f.lambda), &self.insts[cx.inst.ix()].kind) {
+            (Some(l), _) => self.lambdas[l.ix()].called.clone(),
+            (None, InstKind::Fn(f)) => self.called(*f),
+            _ => return name.to_string(),
+        };
+        format!("{outer}.<locals>.{name}")
+    }
+
     /// `e` names a class without type parameters: the type of its objects, unless they can be
     /// returned as `want`.
     fn other_class(&mut self, e: &ast::Expr, want: Option<Ty>) -> Option<Ty> {
@@ -220,6 +282,7 @@ impl<'a> Checker<'a> {
             LamSrc::Name(e) => self.named_origin(e),
             _ => None,
         };
+        let called = self.called_by(&src);
         let env = Rc::new((self.cxr().env.clone(), flow));
         let id = LamId(self.lambdas.len() as u32);
         self.lambdas.push(Lam {
@@ -236,6 +299,7 @@ impl<'a> Checker<'a> {
             name,
             arity: None,
             origin,
+            called,
         });
         TExpr::new(TK::Lambda(id), ty, span)
     }

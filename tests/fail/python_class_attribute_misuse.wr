@@ -10,4 +10,4 @@ class B:
     m: int
 print(B.m)                   # error: `m` is a field: every `B` object has its own
 x = type(A())()              # error: the type of an object cannot be called: which class it is would be known only when the program runs
-print((lambda: 1).__name__)  # error: a function value has no `__name__`: it may be a lambda
+print((lambda: 1).__doc__)   # error: a function value has no `__doc__`: it may be a lambda

@@ -62,6 +62,15 @@ function $origin(f, name, object) {
   return f;
 }
 
+function $called(f, name) {
+  f.$called = name;
+  return f;
+}
+
+function $fnName(f) {
+  return f.$called ?? "<function>";
+}
+
 function $sameFn(a, b) {
   return a === b || a.$name !== undefined && a.$name === b.$name && a.$object === b.$object;
 }

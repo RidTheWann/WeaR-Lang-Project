@@ -2750,6 +2750,7 @@ impl<'a> Checker<'a> {
                 'n' => good(matches!(self.t.get(ty), TyK::Int(_) | TyK::Bool)),
                 'x' => good(matches!(self.t.get(ty), TyK::Float(_))),
                 'R' => good(true),
+                'F' => good(matches!(self.t.get(ty), TyK::Func(..))),
                 'C' => good(self.is_class(ty)),
                 'W' => good(true),
                 _ => None,

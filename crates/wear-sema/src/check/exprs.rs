@@ -1008,7 +1008,7 @@ impl<'a> Checker<'a> {
         let span = e.span;
         if !optional {
             if matches!(&*name.name, "__name__" | "__qualname__") {
-                if let Some(x) = self.type_name(obj, span) {
+                if let Some(x) = self.type_name(obj, &*name.name == "__qualname__", span) {
                     return x;
                 }
             }
@@ -1370,16 +1370,23 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        if matches!(self.t.get(ty), TyK::Func(..)) && matches!(&*name.name, "__name__" | "__qualname__" | "__doc__") {
-            self.diag(
-                Diag::error(
-                    name.span,
-                    format!("a function value has no `{}`: it may be a lambda", name.name),
-                    format!("nilai fungsi tidak punya `{}`: bisa jadi berupa lambda", name.name),
-                )
-                .help("pass the name as another argument of type `str`", "berikan namanya sebagai argumen lain bertipe `str`"),
-            );
-            return TExpr::error(span);
+        if let TyK::Func(..) = self.t.get(ty) {
+            match &*name.name {
+                "__name__" => return self.prelude_call("__fn_short_name", vec![o], span),
+                "__qualname__" => return self.prelude_call("__fn_long_name", vec![o], span),
+                "__doc__" => {
+                    self.diag(
+                        Diag::error(
+                            name.span,
+                            "a function value has no `__doc__`: it may be a lambda",
+                            "nilai fungsi tidak punya `__doc__`: bisa jadi berupa lambda",
+                        )
+                        .help("pass the text as another argument of type `str`", "berikan teksnya sebagai argumen lain bertipe `str`"),
+                    );
+                    return TExpr::error(span);
+                }
+                _ => {}
+            }
         }
         // A method used as a value: `f = obj.method`.
         if self.find_method(ty, &name.name, None).is_some() {

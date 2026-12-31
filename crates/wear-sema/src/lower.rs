@@ -442,6 +442,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             self_inout: false,
             is_closure: false,
             origin: None,
+            called: None,
             export: None,
             defaults: vec![],
             span,
@@ -470,6 +471,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         self.func_ids.insert(i, f);
         if let InstKind::Fn(d) = kind {
             self.funcs[f.0 as usize].origin = Some(wear_ir::Origin { name: crate::check::origin_of(d), bound: false });
+            self.funcs[f.0 as usize].called = Some(self.c.called(d));
             if scan::yields(&self.c.d.func(d).def.body) {
                 self.generators.push(f);
             }
@@ -1601,10 +1603,11 @@ impl<'c, 'a> Lower<'c, 'a> {
             None => {
                 let lam = &self.c.lambdas[l.ix()];
                 let (name, ret, params, at) = (lam.name.clone(), lam.ret, lam.param_vars.clone(), lam.span);
-                let (yields, origin) = (lam.yields(), lam.origin.clone());
+                let (yields, origin, called) = (lam.yields(), lam.origin.clone(), lam.called.clone());
                 let ret = self.ty(ret);
                 let f = self.reserve(name, vec![], ret, at);
                 self.funcs[f.0 as usize].is_closure = true;
+                self.funcs[f.0 as usize].called = Some(called);
                 if yields {
                     self.generators.push(f);
                 }

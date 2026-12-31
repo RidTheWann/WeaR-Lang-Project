@@ -1,0 +1,34 @@
+bubble       [1, 2, 3] bubble
+insertion    [1, 2, 3] insertion
+quick        [3, 2, 1] quick
+four -> 20
+two -> 6
+sqrt -> 4.0
+<lambda> -> 7
+len -> 3
+inner outer.<locals>.inner
+inner -> 7
+speak -> w
+speak -> w
+run -> r
+speak Dog.speak Dog.make Dog.speak speak Dog.speak speak Dog.speak
+four two three <lambda> print len upper str.upper
+four four
+four
+b bubble
+i insertion
+bubble
+['int', 'str', 'float'] ['sin', 'cos']
+press save
+saving
+press <lambda>
+x
+['<lambda>', 'four'] ['<lambda>', 'four']
+['make_all.<locals>.<lambda>', 'make_all.<locals>.<lambda>', 'make_all.<locals>.add']
+call 1 twice
+wrapper 1 wrapper
+#336699
+A-B
+A-B A-B a-b
+1.2.3
+plain.<locals>.wrapper
