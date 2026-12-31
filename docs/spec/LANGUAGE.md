@@ -493,13 +493,15 @@ The names below need no import; importing them as in Python is fine.
 * `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered, those of `lru_cache` for the last `maxsize` calls (128 without it, `none`: all). Parameters must be hashable; a method also remembers its object.
   `f.cache_info()`, `f.cache_clear()`, `f.cache_parameters()` and `f.__wrapped__(...)` need the name of the function or method (`Grid.best.cache_info()`); a variable with the function does not have them. A function that is called with
   arguments of different types has one cache of `maxsize` results for each; `f(1)` and `f(1, 2)` are one entry if 2 is the default value. `fast = cache(slow)` works for a function of the same file.
+* `@singledispatch`: `@show.register` above `def _(x: int):`, `@show.register(int)` and `show.register(int, function)` in the same file, outside functions, choose the function by the type of the first argument, the closest class first. `show.dispatch` and `singledispatchmethod`
+  do not exist.
 * `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
 * `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it at the top of a file (`g = partial(f, 1, end="!")`) keeps
   their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
 * `@contextmanager`: a function with one `yield` becomes something for `with`. The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
-  `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `args` is a tuple of all of them, with the defaults filled in;
+  `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `@wraps(f)` or `update_wrapper(wrapper, f)` gives it to `wrapper`, `update_wrapper(self, f)` to an object. `args` is a tuple of all of them, with the defaults filled in;
   `kwargs` is always empty. When `wrapper` has other parameters than `f`, it must name their types; they become the parameters of `f`. Decorators with arguments, stacked ones, local ones,
   imported ones, decorators for methods and classes with `__call__` work. `__init__`, class methods, methods of generic classes and methods that use `super()` cannot be decorated this way.
 
@@ -575,26 +577,28 @@ implementation for is a compile error at the call.
 | module | contents |
 |---|---|
 | `math` `cmath` `random` `statistics` `fractions` `decimal` | numbers, see 8.11 |
-| `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions with groups. `re.findall` with several groups gives tuples, if the pattern is written in the call or in `NAME = ...`; a group without a part in the match is `""` in `m[1]` and `re.split`, none in `m.groups()` |
-| `hashlib` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
-| `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
+| `string` `text` `re` | character classes, `Template`; `wrap dedent table`; regular expressions |
+| `hashlib` `hmac` `secrets` `uuid` | `md5 sha1 sha224 sha256 sha384 sha512 pbkdf2_hmac`; random values from the system's secure source; `UUID uuid3 uuid4 uuid5` |
+| `base64` `binascii` `zlib` | Base64 (also `urlsafe_`), Base85, Base32, Base16; `hexlify unhexlify`; `crc32 adler32` (no compression) |
 | `struct` `array` | numbers as bytes: `pack unpack unpack_from pack_into iter_unpack calcsize Struct`; lists of numbers of one size |
-| `difflib` `textwrap` `shlex` | `SequenceMatcher get_close_matches unified_diff context_diff ndiff`; `wrap fill shorten dedent indent`; `split quote join` |
+| `difflib` `textwrap` `shlex` | `SequenceMatcher get_close_matches unified_diff context_diff ndiff`; `wrap fill shorten dedent indent TextWrapper`; `split quote join` |
 | `types` | `SimpleNamespace(x=1, name="a")`: an object with these attributes; `MappingProxyType` |
 | `queue` `sched` | `Queue LifoQueue PriorityQueue SimpleQueue`; `scheduler` |
 | `tomllib` | `loads` and `load` give a `Json`, as `json.loads` |
 | `ipaddress` `colorsys` `getpass` | addresses and networks of IPv4; RGB, HSV, HLS, YIQ; `getpass getuser` |
+| `graphlib` `keyword` `timeit` | `TopologicalSorter`; `kwlist iskeyword`; `timeit repeat Timer` for functions |
+| `warnings` `traceback` | `warn simplefilter filterwarnings catch_warnings`; `format_exc print_exc format_exception` |
 | `html` `urllib.parse` | `escape unescape`; `quote unquote urlencode parse_qs urlsplit urlparse urljoin` and the like |
 | `io` | files in memory: `StringIO`, `BytesIO` |
 | `contextlib` | `closing nullcontext redirect_stdout`; `suppress` and `@contextmanager` are part of the language |
 | `collections` `heapq` `bisect` `itertools` `functools` | collections and iteration, see 8.10 |
 | `copy` | `copy(x)`: a new object with the same parts; `deepcopy(x)`: copies the parts too and keeps what is shared or cyclic. A class can define `__copy__(self)` and `__deepcopy__(self, memo)` |
 | `operator` | the operators as functions: `itemgetter(0)`, `attrgetter("name")`, `methodcaller("strip")`, `add mul lt eq not_ ...` |
-| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter` with their options; lines end with `\n` unless `lineterminator` says otherwise), base64, hex, URL encoding, `sha256`, `crc32` |
+| `json` `csv` `encoding` | `parse`/`stringify` (also `loads`/`dumps`), CSV (also `reader writer DictReader DictWriter Sniffer` and dialects), base64, hex, URL encoding, `sha256`, `crc32` |
 | `os` `os.path` `pathlib` `shutil` `glob` `fnmatch` `tempfile` | files and folders, see 8.4 |
 | `sys` `platform` `errno` `subprocess` | the process, the system, other programs, see 8.5 |
 | `time` `datetime` `calendar` | clocks, dates, months as text, see 8.6 |
-| `argparse` `configparser` `logging` `pprint` | command lines, INI files, log messages, large values in lines |
+| `argparse` `getopt` `configparser` `logging` `pprint` | command lines, INI files, log messages, large values in lines |
 | `testing` `unittest` `typing` | assertions and test suites; names that Python programs import, without effect |
 | `http` | a small HTTP server (native, js and wasm in Node) |
 | `game` | window, drawing, keys, mouse, sound (native, web) |
@@ -624,6 +628,12 @@ Where these modules differ from Python:
 * `SimpleNamespace` takes names with values, or gets its attributes in the lines directly after `n = SimpleNamespace()`; later ones and `**options` are not possible.
 * A queue never waits, for there are no threads: `get()` of an empty and `put(x)` to a full one raise `Empty` and `Full` at once.
 * `tomllib` gives dates and times as texts (`str(datetime)`). `ipaddress` has no IPv6. `getpass` shows the input on Windows. There is no class `shlex`.
+* `re` has the syntax of Python (3.13), also named groups, look-around, `(?(1)a|b)`, `a++`, `(?>...)` and `(?i:...)`, and its error messages. Flags are ints. `finditer` gives a list. With several groups
+  `findall` gives tuples, if the pattern is written in the call or in `NAME = ...`. A group without a part in the match is `""` in `m[1]` and `re.split`, none in `m.groups()`. Patterns are texts, not `bytes`; `{m,n}` counts to 1000 at most,
+  and `\N{...}` does not exist.
+* `csv` ends lines with `\n` unless `lineterminator` says otherwise. A dialect is a class derived from `csv.Dialect`, an object or a name. `DictReader` ignores fields without a name, and `QUOTE_NONNUMERIC` does not make numbers when it reads.
+* `traceback` knows the line of the last `raise`, not the calls that led to it. `format_exc` and `print_exc` belong inside `except`. `warnings` do not say where they come from; `category` of a recorded one is a name.
+* `timeit` takes functions, not program texts.
 * `secrets` and `uuid4` raise `OSError` if the host has no secure source. On JavaScript `randbits(k)` and `randbelow(n)` are limited to the 53 bits of an int.
 
 ### 8.3 JSON
@@ -640,7 +650,8 @@ Where these modules differ from Python:
 * `del j["name"]`, `j is None`, `isinstance(j, dict)`, `type(j).__name__` and `match` (5) look at the kind of the value. A `Json` counts as true if the value inside does.
 
 `loads` raises `JSONDecodeError` with Python's text and `msg`, `pos`, `lineno`, `colno`, and reads `NaN` and `Infinity`; `parse` says what it expected and takes only what the JSON standard allows.
-`dumps` has `indent` (a number or a text), `sort_keys`, `separators` and `ensure_ascii`. `default=` does not exist: give the class a method `to_json`.
+`dumps` has `indent` (a number or a text), `sort_keys`, `separators` and `ensure_ascii`. `default=function` and `cls=Encoder` (a class derived from `JSONEncoder` with a method `default`) are asked for values that JSON does not know. They see the values that stand in the call, in lists
+and dicts with elements of one type and in `asdict(x)`; everywhere else give the class a method `to_json`. `JSONDecoder` and `object_hook` do not exist.
 
 Where a `Json` is expected every value is accepted: numbers, bool, str, none, lists, tuples, sets, dicts, and objects with `to_json(self) -> Json`.
 
@@ -662,12 +673,12 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 * **`pathlib`**: `PurePath` and `Path` with `/`, `name stem suffix suffixes parent parents parts anchor`, `joinpath with_name with_stem with_suffix relative_to is_relative_to match full_match as_uri`;
   `Path` also has `exists is_file is_dir is_symlink stat samefile absolute resolve expanduser cwd home`, `open read_text write_text read_bytes write_bytes`,
   `touch mkdir rmdir unlink rename replace chmod symlink_to readlink`, `iterdir glob rglob walk`. `repr` says `PosixPath('a')`, as in Python.
-* **`os`**: `listdir scandir walk mkdir makedirs rmdir removedirs remove rename replace stat access chmod utime symlink readlink getcwd chdir`, `environ getenv putenv`, `system getpid cpu_count`.
+* **`os`**: `listdir scandir walk mkdir makedirs rmdir removedirs remove rename replace stat access chmod utime symlink readlink getcwd chdir`, `environ getenv putenv`, `system getpid cpu_count urandom get_exec_path`.
   WeaR's own `read write append args env` are there as well. The result of `stat` has the fields, without an index.
 * **`os.path`**: `join split splitext basename dirname normpath abspath realpath relpath commonprefix commonpath expanduser expandvars isabs`, `exists isfile isdir islink getsize getmtime samefile`,
   and `ext`, `stem`, `normalize` of WeaR. `expanduser` knows `~`, not `~name`. `realpath(path, strict=True)` and `Path.resolve(strict=True)` raise for a part that does not exist.
 * **`shutil`**: `copy copy2 copyfile copyfileobj copytree copymode copystat ignore_patterns rmtree move which get_terminal_size`. `which` gives `str?`.
-* **`glob`** and **`fnmatch`**: `glob(pattern, root_dir, recursive, include_hidden)`, `iglob`, `escape`; `fnmatch fnmatchcase filter`. `fnmatch.translate` does not exist.
+* **`glob`** and **`fnmatch`**: `glob(pattern, root_dir, recursive, include_hidden)`, `iglob`, `escape`; `fnmatch fnmatchcase filter translate`.
 * **`tempfile`**: `TemporaryDirectory` and `NamedTemporaryFile` for `with`, `mkdtemp gettempdir`. `NamedTemporaryFile()` is a file of text unless its mode has a `b`; Python's default is `"w+b"`.
 
 ### 8.5 The process and other programs
@@ -675,7 +686,7 @@ in a browser too. Every function takes a `str` or a `Path`, results have `/` bet
 * **`sys`**: `argv` (`argv[0]` is the program), `exit`, `platform` (`"linux"`, `"darwin"`, `"win32"` or `"browser"`), `stdin` (`read(size) readline(size) readlines`,
   `for line in sys.stdin`; `\r\n` is read as `\n`), `stdout` and `stderr` (`write writelines flush`; `sys.stdout = out` sends the output of `print` to any object with `write`, until `sys.stdout = sys.__stdout__`), `maxsize`, `version_info` (3.13, the Python whose rules WeaR follows). `sys.exit` raises `SystemExit` (section 7), so `finally` blocks and
   `with` run; `e.code` is an int, 1 when the status was a text. The built-in `exit` and `os._exit` end the program at once.
-* **`platform`**: `system machine node release version python_version`. **`errno`**: the usual constants and `errorcode`.
+* **`platform`**: `system machine node release version python_version uname`. **`errno`**: the usual constants and `errorcode`.
 * **`subprocess`**: `run check_output call check_call getoutput getstatusoutput` with `CompletedProcess`, `CalledProcessError` and `TimeoutExpired`. A list or tuple of texts goes to the program as it is (write `str(path)` for
   a `Path` among them); a line for the shell needs `shell=True`. A file without `#!` is run by `sh`. `run` takes `input capture_output check cwd env timeout stdin stdout stderr` with `PIPE`, `DEVNULL`, `STDOUT` or an open file.
   Differences from Python: output is always text, `text=True` changes nothing and `.decode()` gives the text itself; `stdout` is `""`, not `None`, when it was not captured; there is no `Popen`. On Windows a program that is a
@@ -768,7 +779,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
   and `product(xs, repeat=n)` give pairs or triples when the size is the literal 2 or 3, otherwise, like `batched`, `tuple[T, ...]`. `product` takes up to 4 different lists, `zip_longest` up to 3; without `fillvalue` its
   elements are optional. `groupby` yields `(key, [elements])`; `repeat(x, n)` is a list. As in Python, wrong arguments raise at the call and `combinations`, `permutations` and `product` copy their
   input then; the other functions read it bit by bit. `flatten(lists)` is `chain.from_iterable(lists)`.
-* `functools`: `reduce cmp_to_key partial cache lru_cache cached_property total_ordering wraps` (the last ones: 6.1).
+* `functools`: `reduce cmp_to_key partial cache lru_cache cached_property total_ordering wraps update_wrapper singledispatch` (the last ones: 6.1).
 
 ### 8.11 Numbers
 
@@ -777,7 +788,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 * Complex numbers: `3 + 4j`, `complex(3, 4)`, `complex("3+4j")`, with `+ - * / **`, `==`, `abs`, `real`, `imag`, `conjugate()` and the format specs of Python (3.13). They have no order. A variable that
   starts as `z = 0` is complex if it gets a complex number later, and prints as `0j` then; so is every element of `[1, 2j]`. `cmath` has all functions of Python and raises its errors:
   `cmath.sqrt(-1)` is `1j`, `cmath.log(0)` a `ValueError`.
-* `random`: all functions of Python except `randbytes`. A seed gives the same numbers on every target, but not those of CPython. `Random(seed)` is a generator of its own.
+* `random`: all functions of Python. A seed (an int, float, text or bytes) gives the same numbers as in Python; the last digits of `gauss`, `expovariate` and other results of `log` and `exp` may differ between targets. `Random(seed)` is a generator of its own.
 * `statistics`: all functions of Python. Averages, medians and variances of ints are always floats (`mean([1, 3])` is 2.0), because a function has one result type.
 * `fractions`: `Fraction(3, 4)`, `Fraction("0.75")`, `Fraction(0.75)`. Numerator and denominator are ints of 64 bits (on JavaScript up to 2**53 - 1): a result that does not fit raises `OverflowError`. That
   happens soon with floats: `Fraction(0.0001)` is the exact value of the float, which needs 66 bits; `Fraction("0.0001")` is 1/10000. A whole exponent gives a fraction, `f ** 0.5` and `f ** other` a float.
