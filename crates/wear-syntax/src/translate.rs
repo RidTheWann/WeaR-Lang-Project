@@ -335,6 +335,7 @@ mod tests {
         assert_eq!(translate("si a: b", Some("es"), "en").expect("a program"), "if a: b");
         assert_eq!(to("f\"{a if a is not none else 'none'}\"", "id"), "f\"{a jika a bukan kosong lainnya 'none'}\"");
         assert_eq!(to("f\"{a jika a bukan kosong lainnya 'none'}\"", "en"), "f\"{a if a is not none else 'none'}\"");
+        assert_eq!(to("if func is none: a", "id"), "jika func adalah kosong: a");
         // "is not" is one word in Indonesian.
         let id = "jika a bukan kosong dan bukan b: c";
         let en = "if a is not none and not b: c";
