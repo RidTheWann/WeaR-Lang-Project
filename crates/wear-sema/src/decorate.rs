@@ -431,15 +431,37 @@ fn context_manager(f: &mut FuncDef) {
     f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)];
 }
 
+const EXIT: [&str; 3] = ["__kind", "__error", "__trace"];
+
+/// `args` of `def __exit__(self, *args)` is the tuple of the three parameters, `args[1]` one of them.
+fn exit_part(e: &mut Expr, args: &str) {
+    let span = e.span;
+    match &e.kind {
+        ExprKind::Name(n) if **n == *args => e.kind = ExprKind::Tuple(EXIT.map(|n| name(n, span)).into()),
+        ExprKind::Index { obj, index } => {
+            let whole = match &obj.kind {
+                ExprKind::Name(n) => **n == *args,
+                ExprKind::Tuple(xs) => matches!(&xs[..], [Expr { kind: ExprKind::Name(n), .. }, ..] if &**n == EXIT[0]),
+                _ => false,
+            };
+            if let (true, ExprKind::Int(i @ 0..=2)) = (whole, &index.kind) {
+                *e = name(EXIT[*i as usize], span);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `def __exit__(self, kind, error, trace)`: `kind` is a class in Python. Questions about it become
 /// questions about `error`; as a value it is the name of the class.
 fn exit_method(f: &mut FuncDef) {
     let at = f.name.span;
     if let [_, args] = &f.params[..] {
         if args.star {
-            // `*args` is of use only for another `__exit__`.
+            let args = args.name.name.clone();
             f.params.truncate(1);
-            f.params.extend(["__kind", "__error", "__trace"].map(|n| param(n, None, at)));
+            f.params.extend(EXIT.map(|n| param(n, None, at)));
+            rewrite(&mut f.body, &mut |e| exit_part(e, &args));
         }
     }
     let [_, kind, error, trace] = &mut f.params[..] else { return };
