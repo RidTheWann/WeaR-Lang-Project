@@ -451,14 +451,26 @@ impl<'a> Checker<'a> {
         (st(TS::Let(v, None), span), TExpr::new(TK::Var(v), ty, span))
     }
 
+    /// `def __next__(self) -> T` with StopIteration at the end: T may be `int?`, so none is an element.
+    pub(super) fn only_stops(&mut self, ty: Ty) -> bool {
+        let Some((f, _)) = self.find_method(ty, "__next__", Some(0)) else { return false };
+        let def = self.d.func(f).def;
+        def.ret.as_ref().is_some_and(|t| !matches!(t.kind, TypeExprKind::Optional(_))) && scan::stops(&def.body)
+    }
+
     /// `while (o = it.__next__()) is not none`
     fn next_walk(&mut self, it: TExpr, span: Span) -> Option<IterSrc> {
         let def = self.find_method(it.ty, "__next__", Some(0)).map(|(f, _)| self.d.func(f).def);
         let stops = def.is_some_and(|d| scan::stops(&d.body));
+        let only_stops = self.only_stops(it.ty);
         let (s1, it) = self.temp("it", it);
         let call = self.method_call_typed(it, "__next__", vec![], span);
         let ty = self.concrete(call.ty);
-        let TyK::Optional(t) = self.t.get(ty) else {
+        let optional = match self.t.get(ty) {
+            TyK::Optional(t) if !only_stops => Some(t),
+            _ => None,
+        };
+        let Some(t) = optional else {
             if self.t.has_error(ty) {
                 return None;
             }

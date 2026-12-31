@@ -109,7 +109,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_sendable" | "__only_stops"),
                 _ => false,
             };
             if is_test {
@@ -1077,7 +1077,10 @@ impl<'a> Checker<'a> {
                     let want = types[p].or_else(|| self.stored_param(def, owner?, &params[p]));
                     let mut value = a.value.clone();
                     if let (Av::Pack(items, at), true) = (&mut value, any_values(&params[p])) {
-                        if let Some(x) = self.pack_mixed(items, *at) {
+                        // `submit(greet, "Ana", "Hi")`: a list does not tell how many arguments `greet` gets,
+                        // and in `submit(round, 2.5, 1)` it makes the second one a float.
+                        let counted = order.iter().any(|(_, x): &(usize, TExpr)| self.needs_count(x.ty, items.len()) || is_std && self.is_func(x.ty));
+                        if let Some(x) = self.pack_mixed(items, counted, *at) {
                             types[p] = Some(x.ty);
                             order.push((p, x));
                             continue;
