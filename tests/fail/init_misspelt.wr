@@ -1,0 +1,13 @@
+class A:
+    def __int__(self, x):   # error: `__int__` is not called when an object is made
+        self.x = x
+print(A(3).x)
+class B:
+    def _init_(self):       # error: `_init_` is not called when an object is made
+        self.y = 1
+b = B()
+print(b.y)
+# `int(c)` calls this one.
+class C:
+    def __int__(self): return 4
+print(int(C()))

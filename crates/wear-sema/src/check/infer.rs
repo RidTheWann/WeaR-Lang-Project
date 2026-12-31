@@ -33,6 +33,8 @@ pub enum Why {
     /// An element of a comprehension over values of different types.
     Mixed,
     Index,
+    /// The third argument of `range`.
+    Step,
 }
 
 impl<'a> Checker<'a> {
@@ -441,6 +443,11 @@ impl<'a> Checker<'a> {
                 "keep the values in a tuple or a struct, or give them one type first: `[str(x) for x in values]`",
                 "simpan nilainya dalam tuple atau struct, atau samakan dulu tipenya: `[str(x) for x in nilai]`",
             ),
+            Why::Step => Diag::error(
+                span,
+                format!("the step of `range` must be `{t}`, not `{f}`"),
+                format!("langkah `range` harus `{t}`, bukan `{f}`"),
+            ),
             Why::Index => Diag::error(span, format!("the index must be `{t}`, not `{f}`"), format!("indeks harus `{t}`, bukan `{f}`")),
         };
         let (fk, tk) = (self.t.get(from), self.t.get(to));
@@ -448,6 +455,10 @@ impl<'a> Checker<'a> {
         let related = number(&fk) && number(&tk) || matches!(fk, TyK::NoneT | TyK::Optional(_));
         d = match (&fk, &tk) {
             _ if matches!(why, Why::Mixed) => d,
+            (TyK::Float(_), _) if matches!(why, Why::Step) => d.help(
+                "count with whole numbers and compute the value in the loop: `for i in range(10): x = i * 0.1`",
+                "hitung dengan bilangan bulat dan hitung nilainya di dalam perulangan: `untuk i dalam rentang(10): x = i * 0.1`",
+            ),
             _ if !related && self.class_of_field(to).is_some() => {
                 let (c, field, with) = self.class_of_field(to).unwrap_or_default();
                 let how = match with.contains('T') && with != "T" {
@@ -611,7 +622,6 @@ impl<'a> Checker<'a> {
     }
 
     pub fn try_coerce(&mut self, mut e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
-        let span = e.span;
         let sto = self.t.shallow(to);
         let sfrom = self.t.shallow(e.ty);
         if sfrom == sto {
@@ -629,8 +639,7 @@ impl<'a> Checker<'a> {
             if matches!(kt, TyK::Unit) {
                 return Ok(e);
             }
-            self.err(span, "this call returns no value", "pemanggilan ini tidak mengembalikan nilai");
-            return Ok(TExpr::error(span));
+            return Ok(self.no_value(e));
         }
         // The target is the type of a variable that started as an int literal.
         if self.t.lit_var(to).is_some() {

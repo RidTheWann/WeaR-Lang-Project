@@ -1,0 +1,6 @@
+from dataclasses import dataclass
+@dataclass
+@dataclass   # error: `P` is a data class already
+class P:
+    x: int
+print(P(1))

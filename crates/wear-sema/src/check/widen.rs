@@ -139,7 +139,7 @@ impl<'a> Checker<'a> {
         let any = match why {
             Why::Field(_) | Why::Element | Why::Arg { .. } => true,
             Why::Assign(_) | Why::Return(_) | Why::Part | Why::Mixed => false,
-            Why::Value | Why::Index => return false,
+            Why::Value | Why::Index | Why::Step => return false,
         };
         match (self.t.get(from), self.t.get(to)) {
             (TyK::Error | TyK::Never | TyK::Unit, _) | (TyK::NoneT, TyK::Optional(_)) => return false,

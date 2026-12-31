@@ -1178,6 +1178,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A method that was meant to be the `__init__` the class does not have: `_init_`, `__int__`.
+    pub(super) fn misspelt_init(&self, class: Ty) -> Option<Diag> {
+        let TyK::Nom(id, _) = self.t.get(class) else { return None };
+        if self.d.find_method(id, "__init__").is_some() {
+            return None;
+        }
+        let meant = |n: &str| n.starts_with('_') && n.ends_with('_') && matches!(n.trim_matches('_'), "init" | "int" | "inti" | "intit" | "innit");
+        // `__int__(self)` is what `int(x)` calls.
+        let meant = |f: &ast::FuncDef| meant(&f.name.name) && (f.params.len() > 1 || &*f.name.name != "__int__");
+        let f = self.d.ty(id).methods.values().flatten().map(|f| self.d.func(*f).def).find(|f| meant(f))?;
+        let name = &f.name.name;
+        Some(
+            Diag::error(
+                f.name.span,
+                format!("`{name}` is not called when an object is made"),
+                format!("`{name}` tidak dipanggil saat objek dibuat"),
+            )
+            .help("the method for that is called `__init__`", "metode untuk itu bernama `__init__`"),
+        )
+    }
+
     /// The field gets its value in the `__init__` of a base class, which the one of `class` forgets to call.
     pub(super) fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
         let TyK::Nom(id, _) = self.t.get(class) else { return None };
