@@ -51,9 +51,18 @@ fn plus(a: TExpr, n: i64) -> TExpr {
 impl<'a> Checker<'a> {
     // -------------------------------------------------------------- sources
 
+    /// The same for a loop that `run_loop` runs: its elements may have different types.
+    pub fn iter_any(&mut self, e: &'a Expr) -> Option<IterSrc> {
+        self.mixed_loop = true;
+        let i = self.iter_expr(e);
+        self.mixed_loop = false;
+        i
+    }
+
     /// The iteration an expression after `in` stands for.
     pub fn iter_expr(&mut self, e: &'a Expr) -> Option<IterSrc> {
         let span = e.span;
+        let mixed = std::mem::take(&mut self.mixed_loop);
         if let ExprKind::Tuple(xs) = &e.kind {
             // `for x in *a, *b`
             if super::spread::has_star(xs) {
@@ -75,7 +84,7 @@ impl<'a> Checker<'a> {
             if let ExprKind::Name(n) = &callee.kind {
                 if let Res::Entry(en) = self.resolve(n) {
                     if en.var.is_none() {
-                        if let Some(r) = self.iter_call(&en, args, span) {
+                        if let Some(r) = self.iter_call(&en, args, mixed, span) {
                             return r;
                         }
                     }
@@ -83,11 +92,14 @@ impl<'a> Checker<'a> {
             }
         }
         let x = self.value(e, None);
-        self.iter_value(x)
+        self.mixed_loop = mixed;
+        let i = self.iter_value(x);
+        self.mixed_loop = false;
+        i
     }
 
     /// `range`, `enumerate`, `zip` and `reversed`; `None` when the call is something else.
-    fn iter_call(&mut self, en: &Entry, args: &'a [ast::Arg], span: Span) -> Option<Option<IterSrc>> {
+    fn iter_call(&mut self, en: &Entry, args: &'a [ast::Arg], mixed: bool, span: Span) -> Option<Option<IterSrc>> {
         let plain = args.iter().all(|a| a.name.is_none());
         if args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
             return None;
@@ -112,11 +124,13 @@ impl<'a> Checker<'a> {
                     2 if args[1].name.as_ref().is_none_or(|n| &*n.name == "start") => Some(&args[1].value),
                     _ => return None,
                 };
+                self.mixed_loop = mixed;
                 Some(self.enumerate(&first.value, start, span))
             }
             "zip" if plain && !args.is_empty() => {
                 let mut parts = vec![];
                 for a in args {
+                    self.mixed_loop = mixed;
                     match self.iter_expr(&a.value) {
                         Some(i) => parts.push(self.to_walk(i, span)),
                         None => return Some(None),
@@ -300,10 +314,12 @@ impl<'a> Checker<'a> {
                 Some(IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond, elem, step, index: None }, len: None })
             }
             TyK::Tuple(ts) => {
+                let mixed = std::mem::take(&mut self.mixed_loop);
                 let mut t = ts[0];
                 for u in &ts[1..] {
                     match self.join_types(t, *u) {
                         Some(j) => t = j,
+                        None if mixed && ts.len() <= super::mixed::MOST => return self.mixed_walk(x, &ts, span),
                         None => {
                             let shown = self.show(ty);
                             self.err(
@@ -624,9 +640,15 @@ impl<'a> Checker<'a> {
                 out.push(st(TS::ForRange { var, start, end, step, body: b }, span));
             }
             Src::Walk { cond, elem, step, .. } => {
-                let mut b = vec![];
-                self.bind_target(target, elem, &mut b);
-                b.extend(body(self));
+                let b = match self.mixed_body(target, &elem, body, span) {
+                    Some(b) => b,
+                    None => {
+                        let mut b = vec![];
+                        self.bind_target(target, elem, &mut b);
+                        b.extend(body(self));
+                        b
+                    }
+                };
                 out.push(st(TS::Loop { cond, body: b, step }, span));
             }
         }
@@ -819,7 +841,7 @@ impl<'a> Checker<'a> {
         orelse: Option<&'a ast::Block>,
         span: Span,
     ) -> TBlock {
-        let src = self.iter_expr(iter);
+        let src = self.iter_any(iter);
         let w = scan::writes(body);
         let sure = self.never_empty(iter);
         self.cx().next_loop = LoopCx { sure, ..self.start_loop(&w, span) };
@@ -920,7 +942,7 @@ impl<'a> Checker<'a> {
     pub fn clauses(&mut self, clauses: &'a [CompClause], inner: &mut dyn FnMut(&mut Self) -> TBlock) -> TBlock {
         let Some((first, rest)) = clauses.split_first() else { return inner(self) };
         match first {
-            CompClause::For { target, iter } => match self.iter_expr(iter) {
+            CompClause::For { target, iter } => match self.iter_any(iter) {
                 Some(i) => self.run_loop(i, target, &mut |s| s.clauses(rest, inner), None, iter.span),
                 None => {
                     self.frame().scopes.push(HashMap::new());
@@ -1004,7 +1026,7 @@ impl<'a> Checker<'a> {
         let mut ss = vec![s];
         let loops = match clauses {
             // One loop without a filter: the size is known.
-            [CompClause::For { target, iter }] => match self.iter_expr(iter) {
+            [CompClause::For { target, iter }] => match self.iter_any(iter) {
                 Some(mut i) => {
                     if let Some(n) = i.len.take() {
                         i.setup.push(Self::reserve(&out, n, span));

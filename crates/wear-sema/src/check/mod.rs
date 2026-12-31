@@ -20,6 +20,7 @@ mod infer;
 mod iter;
 mod lambdas;
 mod late;
+mod mixed;
 mod ops;
 mod order;
 mod patterns;
@@ -485,6 +486,8 @@ pub struct Checker<'a> {
     pub valueless: HashSet<Span>,
     /// Globals that are assigned once, with a number that is written in the program.
     fixed_globals: HashMap<GlobId, i64>,
+    /// The loop that asks for a source can run over elements of different types (`mixed.rs`).
+    mixed_loop: bool,
     /// Classes without a common base class that are used in the same place.
     pub apart: Vec<(DeclId, DeclId)>,
     /// Globals that functions read.
@@ -571,6 +574,7 @@ impl<'a> Checker<'a> {
             shadows: vec![],
             valueless: HashSet::new(),
             fixed_globals: HashMap::new(),
+            mixed_loop: false,
             apart: vec![],
             read_in_fns: HashSet::new(),
             put_off: vec![],

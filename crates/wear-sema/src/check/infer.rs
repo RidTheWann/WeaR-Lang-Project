@@ -923,6 +923,15 @@ impl<'a> Checker<'a> {
             return self.join_lengths(a, b);
         }
         self.t.rollback(mark);
+        // `tuple[str, ...]` with `tuple[int, ...]` or with a number
+        for (x, y) in [(a, b), (b, a)] {
+            let Some(elem) = self.long_tuple(x) else { continue };
+            let fits = match self.t.get(y) {
+                TyK::Tuple(ts) => ts.is_empty() || self.all_fit(&ts, elem),
+                _ => false,
+            };
+            return fits.then_some(x);
+        }
         Some(if self.from_hook(a).is_some() { a } else { b })
     }
 

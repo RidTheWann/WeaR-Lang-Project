@@ -318,7 +318,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn repr_of(&mut self, x: TExpr, span: Span) -> TExpr {
+    pub(super) fn repr_of(&mut self, x: TExpr, span: Span) -> TExpr {
         let ty = self.concrete(x.ty);
         self.need(Op::Repr, ty, span);
         TExpr::new(TK::Repr(x.boxed()), STR, span)

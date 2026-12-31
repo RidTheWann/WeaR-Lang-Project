@@ -21,6 +21,10 @@ class Error:
     def __repr__(self) -> str:
         return __class_name(self) + "(" + __repr_str(self.message) + ")"
 
+    # Python has all arguments here, WeaR only the message.
+    @property
+    def args(self) -> (str,): return (self.message,)
+
 class ValueError(Error):
     pass
 
