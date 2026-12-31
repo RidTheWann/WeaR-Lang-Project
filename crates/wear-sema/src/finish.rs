@@ -70,13 +70,14 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         let before = (l.funcs.len(), l.made.len(), l.slots.len(), l.types.len());
         for c in l.made.clone() {
             let ty = l.class_ty[c.0 as usize];
-            // `check/sending.rs` makes objects of classes that the program may never use: none of those arrives.
-            if l.c.unused_class(ty) {
-                continue;
-            }
+            // The program never makes an `async_iter` itself, but its generators get the method from there.
             if let Some(i) = l.c.ops.get(&(Op::Del, ty)).copied().flatten() {
                 let f = l.func(i);
                 dels.insert(c, f);
+            }
+            // `check/sending.rs` makes objects of classes that the program may never use: none of those arrives.
+            if l.c.unused_class(ty) {
+                continue;
             }
             for s in 0..l.slots.len() {
                 let base = l.slots[s].class;
