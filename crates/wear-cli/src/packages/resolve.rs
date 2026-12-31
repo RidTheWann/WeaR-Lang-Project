@@ -122,28 +122,49 @@ impl<'a> Resolver<'a> {
     /// All packages for the project whose `wear.toml` this is, in the order of their names.
     pub fn run(&mut self, manifest: &Manifest) -> Done<Vec<Package>> {
         let mut chosen: BTreeMap<String, (Choice, Package)> = BTreeMap::new();
+        let mut restless = vec![];
         for _ in 0..ROUNDS {
             let wishes = self.wishes(manifest, &chosen);
-            let mut changed = false;
+            let mut changed = vec![];
+            let mut problem = None;
             for (name, wishes) in &wishes {
-                if manifest.name.as_ref() == Some(name) {
-                    let by = &wishes[0].by;
-                    return Err(tr!("{by} needs the package `{name}`, which is this project", "{by} membutuhkan paket `{name}`, yaitu proyek ini").into());
-                }
-                let choice = self.choose(name, wishes)?;
-                if chosen.get(name).is_none_or(|(c, _)| *c != choice) {
-                    let package = self.obtain(name, &choice).map_err(|f| self.blame(f, wishes))?;
-                    chosen.insert(name.clone(), (choice, package));
-                    changed = true;
+                match self.settle(manifest, name, wishes, chosen.get(name).map(|c| &c.0)) {
+                    Ok(None) => {}
+                    Ok(Some(new)) => {
+                        chosen.insert(name.clone(), new);
+                        changed.push(name.clone());
+                    }
+                    Err(failure) if failure.is_final => return Err(failure),
+                    // Perhaps the one who asks for this is replaced by another version in this round.
+                    Err(failure) => {
+                        problem.get_or_insert(failure);
+                    }
                 }
             }
             chosen.retain(|name, _| wishes.contains_key(name));
-            if !changed {
-                return Ok(chosen.into_values().map(|(_, package)| package).collect());
+            match problem {
+                _ if !changed.is_empty() => restless = changed,
+                Some(failure) => return Err(failure),
+                None => return Ok(chosen.into_values().map(|(_, package)| package).collect()),
             }
         }
-        Err(Failure::from(tr!("the packages ask for each other's versions in a circle", "paket-paket saling meminta versi secara melingkar"))
-            .with(tr!("write the versions you want into {MANIFEST} with `tag`", "tulis versi yang diinginkan di {MANIFEST} dengan `tag`")))
+        let names = restless.join("`, `");
+        Err(Failure::from(tr!("the packages ask for each other's versions in a circle: `{names}`", "paket-paket saling meminta versi secara melingkar: `{names}`"))
+            .with(tr!("a `rev` in the {MANIFEST} of the project decides which commit of a package is taken", "`rev` di {MANIFEST} proyek menentukan commit mana dari sebuah paket yang dipakai")))
+    }
+
+    /// The state of one package that suits `wishes`; None if it is the one that was chosen before.
+    fn settle(&mut self, manifest: &Manifest, name: &str, wishes: &[Wish], before: Option<&Choice>) -> Done<Option<(Choice, Package)>> {
+        if manifest.name.as_deref() == Some(name) {
+            let by = &wishes[0].by;
+            return Err(tr!("{by} needs the package `{name}`, which is this project", "{by} membutuhkan paket `{name}`, yaitu proyek ini").into());
+        }
+        let choice = self.choose(name, wishes)?;
+        if before == Some(&choice) {
+            return Ok(None);
+        }
+        let package = self.obtain(name, &choice).map_err(|f| self.blame(f, wishes))?;
+        Ok(Some((choice, package)))
     }
 
     /// Everything that the project and the packages it reaches ask for.
@@ -276,7 +297,10 @@ impl<'a> Resolver<'a> {
             At::Rev(rev) => return self.known(url)?.repository.fetch(rev),
             At::Tag(tag) => self.remote(url)?.tag(tag).map(String::from),
             At::Branch(branch) => self.remote(url)?.branch(branch).map(String::from),
-            At::Head => self.remote(url)?.head.as_ref().map(|h| h.1.clone()),
+            At::Head => match &self.remote(url)?.head {
+                Some((_, commit)) => return Ok(commit.clone()),
+                None => return Err(no_head(url, self.remote(url)?)),
+            },
             At::Version(_) => None,
         };
         let what = at.shown();
@@ -324,7 +348,7 @@ impl<'a> Resolver<'a> {
         if let Some(known) = self.read.get(&key) {
             return Ok(known.clone().package(url, at));
         }
-        let repository = &self.known(url)?.repository;
+        let repository = &mut self.known(url)?.repository;
         let commit = repository.fetch(commit)?;
         let files = repository.files(&commit)?;
         let mut found = contents(&files, url, &commit)?;
@@ -369,6 +393,15 @@ pub fn known_versions(url: &str, versions: &[(Version, String)]) -> String {
         return tr!("{url} has no tags like v1.2.0", "{url} tidak punya tag seperti v1.2.0");
     }
     tr!("the newest versions in {url} are {some}", "versi terbaru di {url} adalah {some}")
+}
+
+/// The server does not say which branch is the main one: there is nothing at all, or its name has another branch.
+pub fn no_head(url: &str, remote: &Remote) -> Failure {
+    let branches: Vec<&str> = remote.branches.iter().map(|b| b.0.as_str()).take(5).collect();
+    let Some(first) = branches.first() else { return tr!("{url} is empty", "{url} kosong").into() };
+    let list = branches.join(", ");
+    Failure::from(tr!("{url} does not say which of its branches is the main one: {list}", "{url} tidak menyebutkan mana cabang utamanya: {list}"))
+        .with(tr!("name the branch you want, as in {url}@{first}", "sebutkan cabang yang diinginkan, seperti {url}@{first}"))
 }
 
 fn no_name(place: &str) -> Failure {

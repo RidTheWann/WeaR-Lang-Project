@@ -331,6 +331,54 @@ fn packages_need_packages() {
     assert!(w.fails("app", &["add", &w.url("wrong")]).contains("standard library"));
 }
 
+/// What a version asks for that is replaced in the end must not count, whatever the packages are called.
+#[test]
+fn replaced_versions_ask_for_nothing() {
+    let Some(w) = World::new("replaced") else { return };
+    for (from, with) in [("base", "chart"), ("chart", "base")] {
+        for old in ["base", "chart", "menu", "app"] {
+            let _ = std::fs::remove_dir_all(w.0.join(old));
+        }
+        w.release(from, Some("v1.0.0"), "", &says(100));
+        w.release(from, Some("v2.0.0"), "", &says(200));
+        w.release(with, Some("v1.2.0"), &w.needs(from, "version = \"1.0\""), "");
+        w.release(with, Some("v1.5.0"), &w.needs(from, "version = \"2.0\""), "");
+        w.release("menu", Some("v1.0.0"), &(w.needs(with, "tag = \"v1.2.0\"") + &w.needs(from, "version = \"1.0\"")), "");
+        w.write("app/wear.toml", &format!("[dependencies]\n{}{}", w.needs(with, "version = \"1\""), w.needs("menu", "version = \"1\"")));
+        let out = w.ok("app", &["install"]);
+        assert!(out.contains(&format!("added {with} 1.2.0")) && out.contains(&format!("added {from} 1.0.0")), "{out}");
+        assert!(w.ok("app", &["update"]).contains("everything is in place (3 packages)"));
+    }
+}
+
+/// Repositories that are not like most others.
+#[test]
+fn unusual_repositories() {
+    let Some(w) = World::new("unusual") else { return };
+    w.ok(".", &["new", "app"]);
+    // The main branch of a server often has another name than the one that was pushed.
+    w.release("colors", None, "", &says(1));
+    w.git(".", &["init", "-q", "--bare", "-b", "master", "server"]);
+    w.git("colors", &["push", "-q", "../server", "trunk"]);
+    let message = w.fails("app", &["add", &w.url("server")]);
+    assert!(message.contains("which of its branches is the main one: trunk") && message.contains("server@trunk"), "{message}");
+    w.ok("app", &["add", &format!("{}@trunk", w.url("server"))]);
+    // Commits with SHA-256 numbers, which older versions of git do not know.
+    let mut cmd = Command::new("git");
+    w.clean(&mut cmd, ".");
+    if cmd.args(["init", "-q", "--object-format=sha256", "wide"]).output().unwrap().status.success() {
+        let commit = w.release("wide", Some("v1.0.0"), "", &says(2));
+        assert_eq!(commit.len(), 64);
+        w.ok("app", &["add", &w.url("wide")]);
+        assert!(w.read("app/wear.lock").contains(&format!("commit = \"{commit}\"")));
+        std::fs::remove_dir_all(w.0.join("app/wear_modules")).unwrap();
+        w.ok("app", &["install"]);
+        w.write("app/wear.toml", &format!("[dependencies]\n{}", w.needs("wide", &format!("rev = \"{}\"", &commit[..8]))));
+        w.ok("app", &["install"]);
+        assert!(w.read("app/wear_modules/wide/mod.wr").contains("return 2"));
+    }
+}
+
 /// `import` finds packages from every file, for every target, and inside packages.
 #[test]
 fn imports_find_packages() {
@@ -339,7 +387,7 @@ fn imports_find_packages() {
     let code = "import words\nimport colors.codes\nfrom colors.codes import RED\nimport helper\nimport \"local.wr\"\n\
                 class Color:\n    def __init__(self, name: str): self.name = name\n    def show(self) -> str: return words.twice(self.name) + RED + helper.where() + local()\n\
                 def where() -> str: return __name__\n";
-    w.write("colors/codes.wr", "RED = \"[red]\"\n");
+    w.write("colors/codes.wr", "RED = \"[red]\"\nexport def name() -> str: return __name__\n");
     w.write("colors/helper.wr", "def where() -> str: return \" helper of colors\"\n");
     w.write("colors/local.wr", "def local() -> str: return \"!\"\n");
     w.write("colors/deep/mod.wr", "import helper\nfrom colors.codes import RED\ndef dive() -> str: return RED + helper.where()\n");
@@ -351,10 +399,13 @@ fn imports_find_packages() {
     let main = "import colors\nimport colors.codes\nimport colors.deep as deep\nfrom colors import Color, where as origin\nfrom words import *\nimport helper\n\
                 print(Color(\"ab\").show(), colors.Color(\"x\").name, colors.codes.RED, deep.dive(), twice(\"y\"), helper.where(), origin())\n";
     let shown = "abab[red] helper of colors! x [red] [red] helper of colors yy helper of app, colors colors\n";
+    // A part makes the package itself known as well, and both have the names that Python gives them.
+    w.write("app/part.wr", "import colors.codes\nprint(colors.codes.RED, colors.where(), colors.codes.name())\n");
     w.write("app/start.wr", main);
     w.write("app/tests/inner/start.wr", main);
     for target in targets() {
         assert_eq!(w.ok("app", &["run", "--target", target, "start.wr"]), shown, "{target}");
+        assert_eq!(w.ok("app", &["run", "--target", target, "part.wr"]), "[red] colors colors.codes\n", "{target}");
         if target == "native" {
             assert_eq!(w.ok("app", &["run", "--debug", "start.wr"]), shown, "native-debug");
         }
@@ -367,7 +418,12 @@ fn imports_find_packages() {
     }
     w.ok("app", &["build", "start.wr", "--target", "web"]);
     assert!(w.read("app/start.html").contains("[red]"));
-    w.ok("app", &["build", "start.wr", "--target", "js", "--lib"]);
+    // What a package exports is not part of the library, unless the library is the package.
+    w.write("app/part.wr", "import colors.codes\nexport def shown() -> str: return colors.codes.name()\n");
+    w.ok("app", &["build", "part.wr", "--target", "js", "--lib"]);
+    assert!(w.read("app/part.d.mts").contains("shown") && !w.read("app/part.d.mts").contains("name()"), "{}", w.read("app/part.d.mts"));
+    w.ok("colors", &["build", "codes.wr", "--target", "js", "--lib"]);
+    assert!(w.read("colors/codes.d.mts").contains("name()"));
     // The files of a package can be checked where they are.
     w.ok("app", &["check", "wear_modules/colors/mod.wr", "wear_modules/colors/deep/mod.wr"]);
     w.ok("app/wear_modules/colors", &["check", "mod.wr", "deep/mod.wr"]);
@@ -388,6 +444,8 @@ fn imports_find_packages() {
     assert!(w.fails("app", &["check", "bad.wr"]).contains("module `colors.none` not found"));
     w.write("app/bad.wr", "from colors import deep\n");
     assert!(w.fails("app", &["check", "bad.wr"]).contains("write `import colors.deep as deep`"));
+    w.write("app/bad.wr", "import colours\n");
+    assert!(w.fails("app", &["check", "bad.wr"]).contains("did you mean `colors`?"));
     w.write("app/wear.toml", "[package\n");
     w.write("app/bad.wr", "import nowhere\n");
     assert!(w.fails("app", &["check", "bad.wr"]).contains("wear.toml:1: expected `]`"));
@@ -446,6 +504,15 @@ fn folders_as_packages() {
     // The own name of the project, from a test in a folder of its own.
     w.write("app/tests/t.wr", "from app import greet\nprint(greet(\"test\"))\n");
     assert_eq!(w.ok("app/tests", &["run", "--target", target, "t.wr"]), "Hello, test!\n");
+    // A package in a folder needs something new.
+    w.write("extra/wear.toml", "[package]\nname = \"extra\"\n");
+    w.write("extra/mod.wr", &says(5));
+    w.ok("low", &["add", "../extra"]);
+    w.write("low/mod.wr", "import extra\ndef number() -> int: return extra.number()\n");
+    let missing = w.fails("app", &["check", "a.wr"]);
+    assert!(missing.contains("module `extra` not found") && missing.contains("run `wear install`"), "{missing}");
+    assert!(w.ok("app", &["install"]).contains("added extra 0.0.0"));
+    assert_eq!(w.ok("app", &["run", "--target", target, "a.wr"]), "Hello, Budi! 5\n");
 
     assert!(w.fails("app", &["add", "../nothing"]).contains("there is no package in ../nothing"));
     assert!(w.fails("app", &["add", "."]).contains("the name of this project"));
@@ -507,6 +574,11 @@ fn hostile_packages() {
         assert!(!w.has("app/wear_modules"), "{name}");
     }
     assert!(!mark.exists() && !w.has("app/mark"));
+    // The message shows a part of the file, but not commands for the terminal.
+    w.write("evil/wear.toml", "[package]\nname = \"evil\"\nversion = \"\\u001b]0;x\\u0007\"\n");
+    w.git("evil", &["commit", "-q", "-m", "x", "--", "wear.toml"]);
+    let message = w.fails("app", &["add", &format!("{}@trunk", w.url("evil"))]);
+    assert!(message.contains("is not a version") && !message.contains('\u{1b}'), "{message:?}");
     assert_eq!((w.read("app/wear.toml"), w.has("app/wear.lock")), (toml, false));
 
     // The lock is checked like everything else.
@@ -517,6 +589,16 @@ fn hostile_packages() {
         assert!(w.fails("app", &["install"]).contains("wear.lock:2:"));
     }
     assert!(!mark.exists());
+    // What is replaced in `wear_modules` is deleted. A link must not lead that to other folders.
+    #[cfg(unix)]
+    {
+        w.release("colors", Some("v1.0.0"), "", &says(1));
+        w.write("mine/colors/precious", "");
+        std::fs::remove_file(w.0.join("app/wear.lock")).unwrap();
+        std::os::unix::fs::symlink(w.0.join("mine"), w.0.join("app/wear_modules")).unwrap();
+        assert!(w.fails("app", &["add", &w.url("colors")]).contains("wear_modules is a link"));
+        assert!(w.has("mine/colors/precious"));
+    }
 }
 
 #[test]
@@ -594,9 +676,17 @@ fn watch_notices_an_installation() {
     let missing = wait_for("not found");
     w.ok("app", &["add", &w.url("colors")]);
     let found = wait_for("4711");
+    // The two files of the project stay the same when only the package is missing.
+    std::fs::remove_dir_all(w.0.join("app/wear_modules")).unwrap();
+    let gone = wait_for("run `wear install`");
+    w.ok("app", &["install"]);
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while w.read("log").matches("4711").count() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let _ = watch.kill();
     let _ = watch.wait();
-    assert!(missing && found, "{}", w.read("log"));
+    assert!(missing && found && gone && w.read("log").matches("4711").count() == 2, "{}", w.read("log"));
 }
 
 #[test]

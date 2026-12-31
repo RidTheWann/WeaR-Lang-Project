@@ -60,10 +60,14 @@ pub fn name_for(folder: &str) -> String {
 /// Whether a file or folder can have this name on every system, and stays where it is put.
 pub fn is_portable(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_lowercase();
-    let numbered = |s: &str| s.len() == 4 && (s.starts_with("com") || s.starts_with("lpt")) && s.as_bytes()[3].is_ascii_digit();
-    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul") || numbered(&stem);
+    let numbered = |s: &str| {
+        let number = s.strip_prefix("com").or(s.strip_prefix("lpt")).unwrap_or("");
+        number.chars().count() == 1 && number.chars().all(|c| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'))
+    };
+    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$") || numbered(&stem);
     let ends_well = !name.ends_with(['.', ' ']);
-    !name.is_empty() && !device && ends_well && !name.contains(['/', '\\', ':']) && !name.contains(char::is_control)
+    let has_bad = name.contains(|c: char| c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'));
+    !name.is_empty() && !device && ends_well && !has_bad
 }
 
 /// Checks the path of a file inside a package. It names something in the folder of the package on every system.
@@ -212,11 +216,11 @@ mod tests {
 
     #[test]
     fn paths_inside_a_package() {
-        for good in ["mod.wr", "a/b/c.wr", ".gitignore", "a b.txt", "é.wr", "..a", "console.wr", "com10.wr"] {
+        for good in ["mod.wr", "a/b/c.wr", ".gitignore", "a b.txt", "é.wr", "..a", "console.wr", "com10.wr", "com.wr", "comé.wr"] {
             assert_eq!(check_inner_path(good), Ok(()), "{good}");
         }
         for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "a/", "./a", "C:/x", "C:x", "a\\..\\b", "x:stream", ".git/config", "a/.GIT/hooks/x", "git~1/x", "aux.wr",
-                    "a/NUL", "x.", "x ", "a\u{1}", "a\0"] {
+                    "a/NUL", "com¹.txt", "lpt3", "CONIN$", "what?.txt", "a*", "<b>", "\"q\"", "a|b", "x.", "x ", "a\u{1}", "a\0"] {
             assert!(check_inner_path(bad).is_err(), "{bad:?}");
         }
     }

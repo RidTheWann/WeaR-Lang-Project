@@ -18,11 +18,13 @@ use std::process::{Command, Stdio};
 pub struct Failure {
     pub text: String,
     pub help: Vec<String>,
+    /// Git could not do its work. Trying the same with other packages would only take more time.
+    pub is_final: bool,
 }
 
 impl From<String> for Failure {
     fn from(text: String) -> Failure {
-        Failure { text, help: vec![] }
+        Failure { text, help: vec![], is_final: false }
     }
 }
 
@@ -58,6 +60,12 @@ impl Remote {
         let mut found: Vec<(Version, &str)> = self.tags.iter().filter_map(|t| Some((Version::of_tag(&t.0)?, t.0.as_str()))).collect();
         found.sort_by(|a, b| b.cmp(a));
         found
+    }
+
+    /// Whether the numbers of the commits are SHA-256.
+    fn is_sha256(&self) -> bool {
+        let first = self.head.as_ref().map(|h| &h.1).or(self.branches.first().or(self.tags.first()).map(|b| &b.1));
+        first.is_some_and(|commit| commit.len() == 64)
     }
 
     fn parse(listing: &str) -> Remote {
@@ -98,6 +106,8 @@ pub struct Repository {
     program: PathBuf,
     dir: PathBuf,
     url: String,
+    /// `dir` is for commits with SHA-256 numbers.
+    is_sha256: bool,
 }
 
 impl Repository {
@@ -105,14 +115,30 @@ impl Repository {
     pub fn new(url: &str, dir: PathBuf) -> Done<Repository> {
         check_url(url)?;
         let program = toolchain::find_program("git").ok_or_else(|| {
-            Failure::from(tr!("the program `git` was not found; packages are fetched with it", "program `git` tidak ditemukan; paket diambil dengan program itu"))
-                .with(tr!("install it from https://git-scm.com", "pasang dari https://git-scm.com"))
+            let text = tr!("the program `git` was not found; packages are fetched with it", "program `git` tidak ditemukan; paket diambil dengan program itu");
+            let help = vec![tr!("install it from https://git-scm.com", "pasang dari https://git-scm.com")];
+            Failure { text, help, is_final: true }
         })?;
-        let made = Repository { program, dir, url: url.to_string() };
-        let mut cmd = made.plain();
-        cmd.args(["init", "--quiet", "--bare", "--template="]).arg(&made.dir);
-        made.finish(cmd, &[], &tr!("git could not make a folder", "git tidak bisa membuat folder"))?;
+        let made = Repository { program, dir, url: url.to_string(), is_sha256: false };
+        made.init("sha1")?;
         Ok(made)
+    }
+
+    fn init(&self, hash: &str) -> Done<()> {
+        let mut cmd = self.plain();
+        cmd.env("GIT_DEFAULT_HASH", hash).args(["init", "--quiet", "--bare", "--template="]).arg(&self.dir);
+        self.finish(cmd, &[], &tr!("git could not make a folder", "git tidak bisa membuat folder")).map(|_| ())
+    }
+
+    /// Git keeps commits with SHA-1 and SHA-256 numbers apart; which ones a repository has shows only when it is read.
+    fn suit(&mut self, commit: &str) -> Done<()> {
+        let is_sha256 = if is_full_commit(commit) { commit.len() == 64 } else { self.remote()?.is_sha256() };
+        if is_sha256 && !self.is_sha256 {
+            self.dir.set_extension("sha256");
+            self.init("sha256")?;
+            self.is_sha256 = true;
+        }
+        Ok(())
     }
 
     /// Git without anything that this process happens to have in its environment, in a hook for example.
@@ -135,7 +161,7 @@ impl Repository {
 
     /// Runs git with `input` and gives its output; `failed` says what did not work.
     fn finish(&self, mut cmd: Command, input: &[u8], failed: &str) -> Done<Vec<u8>> {
-        let problem = |e: std::io::Error| Failure::from(format!("{failed}: {e}"));
+        let problem = |e: std::io::Error| Failure { text: format!("{failed}: {e}"), help: vec![], is_final: true };
         cmd.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() }).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(problem)?;
         let pipe = child.stdin.take();
@@ -148,7 +174,7 @@ impl Repository {
         if got.status.success() {
             return Ok(got.stdout);
         }
-        let mut failure = Failure::from(failed.to_string());
+        let mut failure = Failure { text: failed.to_string(), help: vec![], is_final: true };
         let said = String::from_utf8_lossy(&got.stderr);
         // The server may send anything, also commands for the terminal.
         let clean = |l: &str| l.chars().filter(|c| !c.is_control()).collect::<String>();
@@ -163,16 +189,27 @@ impl Repository {
 
     pub fn remote(&self) -> Done<Remote> {
         let cmd = self.git(&["ls-remote", "--symref", "--", &self.url]);
-        let listing = self.finish(cmd, &[], &self.unreadable())?;
+        let listing = self.finish(cmd, &[], &self.unreadable()).map_err(|mut failure| {
+            // GitHub asks for a password when a repository does not exist.
+            if failure.help.iter().any(|h| h.contains("terminal prompts disabled")) {
+                failure.help.push(tr!(
+                    "either there is no such repository, or it is private: let git remember the password (git help credentials) or use its ssh address",
+                    "repositori itu tidak ada, atau bersifat pribadi: simpan kata sandinya lewat git (git help credentials) atau pakai alamat ssh"
+                ));
+            }
+            failure
+        })?;
         Ok(Remote::parse(&String::from_utf8_lossy(&listing)))
     }
 
     /// Gets a commit and gives its full number.
-    pub fn fetch(&self, commit: &str) -> Done<String> {
+    pub fn fetch(&mut self, commit: &str) -> Done<String> {
+        self.suit(commit)?;
+        let this = &*self;
         let fetch = |more: &[&str], what: &[&str]| {
             let start = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--force"];
-            let args = [&start[..], more, &["--", &self.url], what].concat();
-            self.finish(self.git(&args), &[], &self.unreadable())
+            let args = [&start[..], more, &["--", &this.url], what].concat();
+            this.finish(this.git(&args), &[], &this.unreadable())
         };
         if is_full_commit(commit) && fetch(&["--depth", "1"], &[commit]).is_ok() {
             return self.resolve(commit);
@@ -259,7 +296,8 @@ mod tests {
         assert_eq!((r.branch("x/y"), r.branch("short"), r.tag("v1.10.0"), r.tag("nightly")), (Some(&*b), None, Some(&*c), Some(&*c)));
         assert_eq!(r.versions().iter().map(|v| v.1).collect::<Vec<_>>(), ["v2.0.0-rc.1", "v1.10.0", "v1.9.0", "v1.0.0"]);
         assert_eq!(r.tags.len(), 5);
-        assert!(Remote::parse("").head.is_none());
+        assert!(Remote::parse("").head.is_none() && !Remote::parse("").is_sha256() && !r.is_sha256());
+        assert!(Remote::parse(&format!("{}\trefs/tags/v1.0.0\n", "a".repeat(64))).is_sha256());
     }
 
     #[test]
