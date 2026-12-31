@@ -403,11 +403,19 @@ def run(main, *, debug = none, loop_factory = none):
     if isfuture(main):
         raise ValueError(f"a coroutine was expected, got {main!r}")
     _loop = EventLoop()
+    failed: Error? = none
+    var at = 0
     try:
         return _loop.run_until_complete(main)
+    except BaseException as e:
+        failed, at = e, __site_at(e)
+        raise
     finally:
         _loop._finish()
         _loop = EventLoop()
+        if failed is not none:
+            # Other errors were raised since.
+            __site_raise(failed, at)
 
 # `run(...)` as a statement: nobody needs the result.
 def __run_only(main, *, debug = none, loop_factory = none):
@@ -423,7 +431,11 @@ class Runner:
         global _loop
         _loop = EventLoop()
         return self
-    def __exit__(self, kind, error, trace): self.close()
+    def __exit__(self, kind, error, trace):
+        at = 0 if error is none else __site_at(error)
+        self.close()
+        if error is not none:
+            __site_raise(error, at)
     def run(self, coro): return _loop.run_until_complete(coro)
     def get_loop(self) -> EventLoop: return _loop
     def close(self):
@@ -441,6 +453,8 @@ const _FINISHED = 2
 class _Waitable(_Caller):
     _state: int = _PENDING
     _error: Error? = none
+    # Where the error was raised, for the report about it.
+    _at: int = 0
     # Somebody has looked at the error.
     _seen: bool = false
     _message: str = ""
@@ -469,6 +483,7 @@ class _Waitable(_Caller):
     def set_exception(self, exception: Error):
         self._need_open()
         self._error = exception
+        self._at = __site_at(exception)
         self._finish(_FINISHED)
 
     def get_loop(self) -> EventLoop: return _loop
@@ -488,7 +503,10 @@ class _Waitable(_Caller):
         if self._state == _CANCELLED:
             return self._cancel_error()
         self._seen = true
-        return self._error
+        e = self._error
+        if e is not none and self._at != 0:
+            __site_raise(e, self._at)
+        return e
 
     def _need_result(self):
         self._need_end()
@@ -693,6 +711,8 @@ class AnyTask(_Waitable):
 
     def _end(self, state: int, error: Error?):
         self._error = error
+        if error is not none:
+            self._at = __site_at(error)
         self._drop()
         _loop._tasks.pop(self._id)
         if self._closes:
