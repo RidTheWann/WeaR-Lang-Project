@@ -1132,6 +1132,147 @@ class iter[T]:
     def __str__(self) -> str:
         return "<generator>"
 
+# What `next` raises at the end of a generator with `return value`.
+class __StopWith[R](StopIteration):
+    value: R
+
+    def __init__(self, value: R):
+        super().__init__(__Sends.text(value))
+        self.value = value
+
+# What the caller of a generator and the generator tell each other; see `sends.rs` in the compiler.
+class __Mail[S, R]:
+    # What `send` brought: nothing or one value.
+    __sent: list[S?] = []
+    __thrown: Error? = none
+    __results: list[R] = []
+    # The function has an `except GeneratorExit`.
+    exits: bool = false
+
+    def put(self, value: S?): self.__sent = [value]
+    def give(self, e: Error): self.__thrown = e
+
+    def skip(self):
+        self.__sent = []
+        e = self.__thrown
+        if e is not none:
+            self.__thrown = none
+            raise e
+
+    def take(self) -> S?:
+        sent = self.__sent
+        self.skip()
+        return sent[0] if sent else none
+
+    def need(self) -> S:
+        sent = self.__sent
+        self.skip()
+        if sent:
+            v = sent[0]
+            if v is not none:
+                return v
+        raise TypeError("the generator needs a value here: call send(value), not next()")
+
+    def finish(self, value: R): self.__results = [value]
+    # Only gives the result a type.
+    def endless(self, value: R): pass
+    def finished(self) -> bool: return len(self.__results) > 0
+    def result(self) -> R: return self.__results[0]
+
+    def pass_on(self, to):
+        to.__sent = self.__sent
+        to.__thrown = self.__thrown
+        self.__sent = []
+        self.__thrown = none
+
+# A generator that gets values.
+class __Sending[T, S, R]:
+    __steps: iter[T]
+    __mail: __Mail[S, R]
+    __started: bool = false
+
+    def steps(self) -> iter[T]:
+        self.__started = true
+        return self.__steps
+    def mail(self) -> __Mail[S, R]: return self.__mail
+
+    def __iter__(self) -> __Sending[T, S, R]: return self
+
+    def __next__(self) -> T:
+        self.__started = true
+        for v in self.__steps:
+            return v
+        if self.__mail.finished():
+            raise __StopWith(self.__mail.result())
+        raise StopIteration()
+
+    def send(self, value: S?) -> T:
+        if not self.__started and value is not none:
+            raise TypeError("can't send non-None value to a just-started generator")
+        self.__mail.put(value)
+        return self.__next__()
+
+    def throw(self, e: Error) -> T:
+        if not self.__started:
+            self.__steps.close()
+            raise e
+        self.__mail.give(e)
+        return self.__next__()
+
+    # Runs the `finally` blocks around the `yield` where the function waits, and ends it.
+    def close(self):
+        if self.__mail.exits and self.__started and not self.__mail.finished():
+            self.__mail.give(GeneratorExit())
+            try:
+                for _ in self.__steps:
+                    raise RuntimeError("generator ignored GeneratorExit")
+            except GeneratorExit:
+                pass
+        self.__steps.close()
+
+    def __str__(self) -> str: return "<generator>"
+
+def __elements_of(g):
+    for v in g:
+        yield v
+
+struct __Sends:
+    @static
+    def nothing() -> __Nothing?: return none
+    @static
+    def maybe[T](x: T) -> T?: return x
+
+    @static
+    def text(x) -> str:
+        t = str(x)
+        return "" if t == "none" else t
+
+    # For `r = yield from g`.
+    @static
+    def source(g):
+        if g is __Sending:
+            return g
+        else:
+            return iter(g)
+    @static
+    def steps(g):
+        if g is __Sending:
+            return g.steps()
+        else:
+            return g
+    @static
+    def hand_on(mail, g):
+        if g is __Sending:
+            mail.pass_on(g.mail())
+        else:
+            mail.skip()
+    @static
+    def outcome(g):
+        if g is __Sending:
+            return g.mail().result()
+        else:
+            return __Sends.nothing()
+
 # --------------------------------------------------------------- async
 
 # What the call of an `async def` function gives. The compiler makes a class of each such function, as it does with

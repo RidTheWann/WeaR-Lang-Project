@@ -309,6 +309,8 @@ pub struct Ctx<'a> {
     pub init: Option<InitCx>,
     /// Variables of the enclosing `except` blocks, for a bare `raise`.
     pub caught: Vec<VarId>,
+    /// What the generators return whose ends the `except` blocks around this place may catch.
+    pub ended: Vec<Vec<Ty>>,
     /// Of the `try` statements whose bodies are being checked.
     pub handlers: Vec<&'a ast::Handler>,
     /// The function whose arguments are being counted, and what raises an error because they are wrong.
@@ -952,6 +954,7 @@ impl<'a> Checker<'a> {
                 writes: Rc::default(),
                 init: None,
                 caught: vec![],
+                ended: vec![],
                 handlers: vec![],
                 called: None,
                 miscounted: None,

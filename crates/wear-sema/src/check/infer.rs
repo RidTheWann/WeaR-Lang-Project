@@ -872,6 +872,10 @@ impl<'a> Checker<'a> {
         if self.outcome(e.ty).is_some_and(|t| self.t.zonk(t) == self.t.zonk(to)) {
             return Ok(self.settled(e));
         }
+        let e = match self.plain_generator(e, to) {
+            Err(e) => e,
+            done => return done,
+        };
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
         self.shares(&e, to);

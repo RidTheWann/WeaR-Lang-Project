@@ -381,8 +381,7 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
         a, b = b, a + b                         yield from walk(t.right)
 ```
 
-* `yield x` hands out one element, `yield from it` all elements of anything a `for` can walk over. Both are statements: a
-  generator cannot be sent values. `return` ends it and takes no value. All elements have one type, which is inferred, or
+* `yield x` hands out one element, `yield from it` all elements of anything a `for` can walk over. `return` ends it. All elements have one type, which is inferred, or
   given as `-> iter[T]`; the first `yield` counts, with int and float as in 2.1. A recursive generator needs the annotation.
 * `from typing import Iterator, Iterable, Generator` (also `collections.abc`) gives `Iterator[T]`, `Generator[T]` and
   `Generator[T, None, None]` as other names of `iter[T]`. A bare `iter`, `Iterator` or `Generator` leaves the element to be
@@ -396,7 +395,14 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   when the loop that made it ends (`for x in gen()`, also in `yield from`), on `it.close()`, and otherwise with its
   last reference; the last case not on JavaScript (section 10). An error raised there cannot reach anybody and
   is written to stderr, except by `close()` and the end of a loop, which raise it. `yield` inside `finally` is an error.
-  No `except` sees that the generator is left: Python raises `GeneratorExit` there, which a bare `except:` around the `yield` catches.
+  No `except` sees that the generator is left: Python raises `GeneratorExit` there, which a bare `except:` around the `yield` catches. Only `except GeneratorExit` in a generator that gets values
+  works, and only for `close()`.
+* A generator can get values, too: `x = yield v` waits for what `g.send(x)` brings, `g.throw(e)` raises an error at the `yield`, and `r = yield from g()` gives what `g` returned, which is also the
+  `value` of the `StopIteration` at its end. Such a generator is an object of its own class; where an `iter[T]` is needed, only its elements count. `Generator[Y, S, R]` names the three types; without
+  it they are inferred.
+  * `next(g)` sends nothing. If the function tests the value for none, or only prints it, it gets none there. If it needs one, as in `total += yield`, the `yield` raises a TypeError.
+  * `yield` can stand in any expression that is evaluated once, not in one half of `a and b` or in a comprehension.
+  * All generators that a `try` asks for values have to return the same type if its `except StopIteration as e` uses `e.value`.
 * Functions of the library that take a list or an iterable also take a generator and do not store its elements if the task does not
   need it: `sum min max any all in` run in constant memory, `any all in next` stop as soon as the answer is known. `map`, `filter`,
   `enumerate` and `zip` of a generator are generators; of other things they are lists.

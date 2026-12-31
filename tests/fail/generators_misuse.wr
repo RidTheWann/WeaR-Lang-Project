@@ -2,7 +2,8 @@ def a() -> list[int]:  # error: `a` contains `yield`, so it returns a generator,
     yield 1
 def b():
     yield 1
-    return 5  # error: a generator hands its values out with `yield`; `return` only ends it
+    return 5
+for x in b(): x.upper()  # error: `int` has no
 def c():
     yield 1
     yield F()  # error: `c` yields `F` here, but its elements are `int`

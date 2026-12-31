@@ -1007,6 +1007,27 @@ impl Parser<'_> {
         Ok(Expr { kind, span: self.span_from(start) })
     }
 
+    /// `x = yield v`: also gives the value that the caller sends in.
+    fn yield_value(&mut self, span: Span) -> P<Expr> {
+        let start = self.bump_kw();
+        if !self.in_func && self.resumed.is_none() {
+            self.error(span, "`yield` outside a function", "`yield` (`hasilkan`) di luar fungsi");
+        }
+        let next = self.ahead(1);
+        let source = !next.first && starts_operand(next) && !next.is(Op::Minus) && !next.is(Op::Plus);
+        let (name, value) = if !self.at_end() && self.here_kw(Kw::From) && (source || self.tok().hard_kw().is_some()) {
+            self.bump_kw();
+            (YIELD_FROM, Some(self.expr()?))
+        } else if self.at_end() || !starts_operand(self.tok()) {
+            (YIELD, None)
+        } else {
+            (YIELD, Some(self.expr_list()?))
+        };
+        let callee = Box::new(Expr { kind: ExprKind::Name(name.into()), span });
+        let args = value.into_iter().map(|value| Arg { name: None, value }).collect();
+        Ok(Expr { kind: ExprKind::Call { callee, args }, span: self.span_from(start) })
+    }
+
     fn word_operand(&mut self, text: Rc<str>, kw: Option<Kw>, soft: bool) -> P<Expr> {
         let start = self.pos;
         let span = self.span();
@@ -1052,13 +1073,9 @@ impl Parser<'_> {
                 self.help("write `a if condition else b`", "tulis `a jika syarat lainnya b`");
                 return Err(Reported);
             }
-            Some(Kw::Yield) if !self.ahead(1).first && (self.ahead(1).kw() == Some(Kw::From) || starts_value(self.ahead(1))) => {
-                self.error(span, format!("`{text}` is a statement here, it has no value"), format!("`{text}` adalah pernyataan, tidak punya nilai"));
-                self.help(
-                    "a generator only sends values out; write `yield x` on a line of its own",
-                    "generator hanya mengirim nilai keluar; tulis `hasilkan x` pada barisnya sendiri",
-                );
-                return Err(Reported);
+            // `hasilkan` may also be the name of a variable or function.
+            Some(Kw::Yield) if &*text == "yield" && self.in_func || !self.ahead(1).first && (self.ahead(1).kw() == Some(Kw::From) || starts_value(self.ahead(1))) => {
+                return self.yield_value(span);
             }
             Some(_) if !soft => return self.expected("an expression", "ekspresi"),
             _ => {}

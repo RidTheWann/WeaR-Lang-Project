@@ -169,6 +169,11 @@ impl Types {
         t
     }
 
+    /// The arguments of all types made of a class so far.
+    pub fn args_of(&self, d: DeclId) -> Vec<Rc<[Ty]>> {
+        self.terms.iter().filter_map(|t| if let TyK::Nom(e, args) = t { (*e == d).then(|| args.clone()) } else { None }).collect()
+    }
+
     pub fn fresh(&mut self) -> Ty {
         self.vars.push(VarData { bound: None, origins: vec![], vague: false });
         let v = self.vars.len() as u32 - 1;

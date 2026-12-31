@@ -36,6 +36,7 @@ mod rebind;
 mod reflect;
 mod regex;
 mod scan;
+mod sends;
 mod sites;
 mod star_args;
 #[cfg(test)]
