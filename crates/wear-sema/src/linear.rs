@@ -194,8 +194,20 @@ impl<'a> Decls<'a> {
         if rest.is_empty() || (!data || keeps.is_some()) && self.same_methods(d, order, &short) {
             return (rest, first);
         }
+        let order = self.before_error(d, order).unwrap_or_else(|| order.to_vec());
         let at = (0..order.len()).find(|i| self.ty(order[*i]).line == order[*i..]).unwrap_or(order.len() - 1);
         (order[..at].to_vec(), order[at])
+    }
+
+    /// `class Lost(NetError, Tag)`: Python searches `Tag` after `Exception`. The same order with `Tag` before it, as far
+    /// up as every name still means the same, so that few classes are copied.
+    fn before_error(&self, d: DeclId, order: &[DeclId]) -> Option<Vec<DeclId>> {
+        let at = order.iter().position(|c| Some(*c) == self.error_class)?;
+        let (line, behind) = order.split_at(at + 1);
+        if behind.is_empty() {
+            return None;
+        }
+        (0..=at).map(|i| [&line[..i], behind, &line[i..]].concat()).find(|new| self.same_methods(d, order, new))
     }
 
     /// Every name means the same in both orders of the classes above `d`.

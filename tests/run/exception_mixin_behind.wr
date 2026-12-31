@@ -1,0 +1,25 @@
+# A mixin behind an exception class that has methods of the same names: the first one counts.
+class AppError(Exception):
+    code = 1
+    def to_dict(self): return {"m": str(self), "c": str(self.code)}
+class Mixin:
+    code = 2
+    def to_dict(self): return {"mixin": "yes"}
+    def extra(self): return "extra" + str(self.code)
+class NotFound(AppError, Mixin): pass
+class Late(AppError, Mixin):
+    code = 3
+    def to_dict(self): d = super().to_dict(); d["late"] = "y"; return d
+class Twice(Late, KeyError): pass
+def go(i):
+    if i == 0: raise NotFound("x")
+    if i == 1: raise Late("x")
+    raise Twice("x")
+for i in range(3):
+    try: go(i)
+    except Late as e: print("late", e.to_dict(), e.extra())
+    except AppError as e: print(e.to_dict(), isinstance(e, Mixin))
+ms: list[Mixin] = [NotFound("a"), Late("b"), Mixin()]
+print([m.extra() for m in ms], [m.to_dict() for m in ms])
+try: raise Twice("k")
+except KeyError as e: print(e, type(e).__name__)
