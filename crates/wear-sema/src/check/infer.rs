@@ -568,6 +568,10 @@ impl<'a> Checker<'a> {
         self.d.scopes[0].get("complex").and_then(|e| e.ty) == Some(d)
     }
 
+    pub(super) fn is_complex_type(&self, t: Ty) -> bool {
+        matches!(self.t.get(t), TyK::Nom(d, _) if self.is_complex(d))
+    }
+
     pub(super) fn complex_type(&mut self) -> Option<Ty> {
         let d = self.d.scopes[0].get("complex")?.ty?;
         Some(self.t.mk(TyK::Nom(d, Rc::from([]))))
@@ -664,7 +668,7 @@ impl<'a> Checker<'a> {
     /// `size /= 1024` where the call gave an int for the parameter `size`: it is a float from the start, like a
     /// variable that begins with an int literal. The same with a complex number.
     fn grows_to_float(&mut self, from: Ty, to: Ty, why: &Why) -> bool {
-        let complex = matches!(self.t.get(from), TyK::Nom(d, _) if self.is_complex(d));
+        let complex = self.is_complex_type(from);
         let to = self.t.shallow(to);
         if !(complex && to == FLOAT || (complex || self.t.shallow(from) == FLOAT) && to == INT) {
             return false;

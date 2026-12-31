@@ -227,7 +227,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `x is none` / `x is not none` (also `== none`), `obj is Dog` (type test, true for subclasses), `a is b` (identity of
   references).
 * `in` / `not in`: substring, list/set element, dict key, range, tuple element, or `__contains__`.
-* `d.keys()` works like a set: `a.keys() & b.keys()`, `|`, `-`, `^`, `==`, `in`.
+* `d.keys()` and `d.items()` work like sets: `a.keys() & b.keys()`, `|`, `-`, `^`, `==`, `<=`, `in`, `isdisjoint`; so does a variable that gets them (`old = d.keys()`). They are lists of that moment, which later changes of `d` do not
+  change. `print`, `str`, `repr` and `f"{d.keys()}"` show them as `dict_keys(['a', 'b'])`.
 * Sets compare with `<=`, `<`, `>=`, `>`, and with a `frozenset`. `a.union(xs, ys)`, `intersection`, `difference`, `update`, `issubset`, `issuperset` and `isdisjoint` take
   anything that can be iterated; `set().union(*groups)` works.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set

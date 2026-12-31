@@ -144,7 +144,7 @@ impl<'a> Checker<'a> {
         match (self.t.get(from), self.t.get(to)) {
             (TyK::Error | TyK::Never | TyK::Unit, _) | (TyK::NoneT, TyK::Optional(_)) => return false,
             (TyK::NoneT | TyK::Optional(_), k) if !any && !matches!(k, TyK::Optional(_)) => {
-                if !matches!(why, Why::Assign(n) if self.may_be_none(n, to)) {
+                if !matches!(why, Why::Part) && !matches!(why, Why::Assign(n) if self.may_be_none(n, to)) {
                     return false;
                 }
             }
