@@ -1066,6 +1066,7 @@ impl<'a> Checker<'a> {
     fn partly_ordered(&mut self, ty: Ty) -> bool {
         match self.t.get(ty) {
             TyK::Tuple(ts) => ts.first().is_some_and(|t| self.partly_ordered(*t)),
+            TyK::Optional(t) => !self.strict && self.partly_ordered(t),
             _ => self.ordered(ty),
         }
     }
@@ -1088,7 +1089,15 @@ impl<'a> Checker<'a> {
             let part = |x: &TExpr| TExpr::new(TK::TupleField(x.clone().boxed(), i as u32), *t, span);
             let less = if matches!(op, Op2::Lt | Op2::Le) { CmpOp::Lt } else { CmpOp::Gt };
             let differ = self.cmp_typed(CmpOp::Ne, part(&a), part(&b), span);
-            tests.push((differ, self.cmp_typed(less, part(&a), part(&b), span)));
+            let (mut x, mut y) = (part(&a), part(&b));
+            if let TyK::Optional(t) = self.t.get(*t) {
+                // Only one of them can be none, they are not equal.
+                let (sign, name) = (if less == CmpOp::Lt { "<" } else { ">" }, self.python_name(t));
+                let text = |a: &str, b: &str| Use::Other(format!("'{sign}' not supported between instances of '{a}' and '{b}'"));
+                x = self.or_raise(x, t, &text("NoneType", &name));
+                y = self.or_raise(y, t, &text(&name, "NoneType"));
+            }
+            tests.push((differ, self.cmp_typed(less, x, y, span)));
         }
         let r = tests.into_iter().rev().fold(last, |rest, (differ, less)| {
             TExpr::new(TK::Cond(differ.boxed(), less.boxed(), rest.boxed()), BOOL, span)

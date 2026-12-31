@@ -3,6 +3,7 @@
 mod annotations;
 mod argparse;
 mod attr_hooks;
+mod callables;
 mod check;
 mod class_attrs;
 mod decls;
@@ -140,6 +141,7 @@ pub fn compile(
     let mut worst: Option<Vec<Diag>> = None;
     let mut split = false;
     let mut grow = false;
+    let mut callables = false;
     let result = loop {
         let mut wishes = Wishes { grow, ..Wishes::default() };
         let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
@@ -164,6 +166,12 @@ pub fn compile(
             if wishes.may_grow && !grow {
                 grow = true;
                 continue;
+            }
+            if wishes.callables && !callables {
+                callables = true;
+                if unions.callables(&mut loaded) {
+                    continue;
+                }
             }
             break Err(worst.unwrap_or_default());
         }
@@ -238,6 +246,8 @@ struct Wishes {
     /// assignment does not make a new variable. `may_grow`: this would help, `grow`: do it.
     may_grow: bool,
     grow: bool,
+    /// A function value is called with names or with another number of arguments, see `callables.rs`.
+    callables: bool,
 }
 
 fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
@@ -272,6 +282,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
             wishes.may_grow |= c.may_grow;
+            wishes.callables |= c.wants_callables;
             wishes.mix.extend(c.wants_mix.iter());
             wishes.apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
             return Err(diags);

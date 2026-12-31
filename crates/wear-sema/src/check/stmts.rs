@@ -1892,7 +1892,7 @@ impl<'a> Checker<'a> {
             }
             _ => self.value(e, None),
         };
-        let cause = cause.map_or_else(Vec::new, |c| self.cause(c, base));
+        let cause = cause.map(|c| self.cause(c, base));
         self.flow().dead = true;
         let mut ty = self.concrete(x.ty);
         let x = match self.t.get(ty) {
@@ -1913,11 +1913,22 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         if self.t.has_error(base) || (self.is_class(x.ty) && self.upcast_path(x.ty, base).is_some()) {
-            if cause.is_empty() {
+            let Some(cause) = cause.filter(|c| !matches!(c.kind, TK::Error)) else {
+                return vec![st(TS::Raise(x), span)];
+            };
+            let kept = self.field(x.ty, crate::modules::CAUSE);
+            if kept.is_none() && cause.is_simple() {
                 return vec![st(TS::Raise(x), span)];
             }
             let (mut out, x) = self.hoist(x, "e");
-            out.extend(cause);
+            match kept {
+                Some((i, t)) => {
+                    let place = TExpr::new(TK::Field(x.clone().boxed(), i), t, span);
+                    let cause = self.coerce(cause, t, &Why::Value);
+                    out.extend(self.assignment(place, cause, span));
+                }
+                None => out.push(st(TS::Expr(cause), span)),
+            }
             out.push(st(TS::Raise(x), span));
             return out;
         }
@@ -1936,12 +1947,15 @@ impl<'a> Checker<'a> {
         vec![]
     }
 
-    /// `raise e from cause`: errors do not remember their cause, it is only evaluated.
-    fn cause(&mut self, c: &'a Expr, base: Ty) -> TBlock {
-        if self.static_entry(c).is_some_and(|en| en.ty.is_some()) {
-            return vec![];
-        }
-        let x = self.value(c, None);
+    /// `raise e from cause`: errors remember their cause only in a program that asks for it, see `modules::causes`.
+    fn cause(&mut self, c: &'a Expr, base: Ty) -> TExpr {
+        let x = match self.static_entry(c).and_then(|en| en.ty) {
+            Some(d) if self.d.ty(d).kind == TypeKind::Class => {
+                let ty = self.open_type(d, None, c.span);
+                self.construct_type(ty, c.span)
+            }
+            _ => self.value(c, None),
+        };
         let is_error = self.is_class(x.ty) && self.upcast_path(x.ty, base).is_some();
         if !is_error && !matches!(self.kind(x.ty), TyK::NoneT | TyK::Error) && !self.t.has_error(base) {
             let shown = self.show(x.ty);
@@ -1950,9 +1964,9 @@ impl<'a> Checker<'a> {
                 format!("the cause of an error is another error or `none`, not `{shown}`"),
                 format!("penyebab galat adalah galat lain atau `none` (`kosong`), bukan `{shown}`"),
             );
-            return vec![];
+            return TExpr::error(c.span);
         }
-        if x.is_simple() || matches!(x.kind, TK::Error) { vec![] } else { vec![st(TS::Expr(x), c.span)] }
+        x
     }
 
     fn try_stmt(

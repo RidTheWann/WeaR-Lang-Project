@@ -1,0 +1,14 @@
+(2, 1, (0, 1), (4, 5))
+(2, 1, (0, 1), (5, 5))
+(3, 1, (0, 0), none)
+(3, 1, (0, 1), none)
+[(0, none), (1, 'a'), (1, 'b'), (1, 'c')] (1, 'c') (0, none)
+[(1, none), (1, none)] false true
+true
+'>' not supported between instances of 'str' and 'NoneType'
+a
+true false
+'<' not supported between instances of 'int' and 'NoneType'
+sort
+[3, 5]
+5 3

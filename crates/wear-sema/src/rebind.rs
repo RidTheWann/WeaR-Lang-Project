@@ -26,7 +26,7 @@ use wear_syntax::source::Span;
 pub type Site = (ModId, Name, Span);
 
 /// Separates the name that the user wrote from the number of the variable. No identifier contains it.
-const MARK: char = '\u{2063}';
+pub const MARK: char = '\u{2063}';
 
 /// Shows variables under the name that they have in the program.
 pub fn plain_names(d: &mut Diag) {
