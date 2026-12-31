@@ -439,7 +439,7 @@ enum Shape:
   take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so
   `Rect.area` returning an int gives a float when `Circle.area` does. `super().m(...)` calls the base version.
 * A method that every subclass has with the same number of parameters can be called on the base class without a declaration there
-  (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. On an object of the base class
+  (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. `__lt__` counts too: `sorted(shapes)`. On an object of the base class
   itself that panics with `NotImplementedError`. The same holds for a method of the base class with nothing but `pass`, `...` or a text in it, when the subclasses return a value.
 * `shapes[2].side = 5` where only one subclass of the element type has `side` gets a warning, and the running program raises an `AttributeError` for other objects;
   from there on the variable has the type of the subclass. When several subclasses have the member but not all, it is an error: test with `isinstance` first.

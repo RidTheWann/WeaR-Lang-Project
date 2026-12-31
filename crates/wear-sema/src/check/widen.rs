@@ -158,12 +158,16 @@ impl<'a> Checker<'a> {
         }
         let (a, b) = if matches!(self.t.get(from), TyK::Float(_)) { ("float", "int") } else { ("int", "float") };
         self.floats.entry(name.into()).or_insert_with(|| {
-            Diag::warning(
+            let d = Diag::warning(
                 span,
                 format!("`{name}` returns `{a}` here but `{b}` in another place: every result is a `float`"),
                 format!("`{name}` mengembalikan `{a}` di sini tetapi `{b}` di tempat lain: semua hasilnya menjadi `float`"),
-            )
-            .help(
+            );
+            // A lambda has no place for a type.
+            if name == "lambda" {
+                return d;
+            }
+            d.help(
                 "write `-> float` behind the parameters if that is meant",
                 "tulis `-> float` di belakang parameter jika memang itu maksudnya",
             )

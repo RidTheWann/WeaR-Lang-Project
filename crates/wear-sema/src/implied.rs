@@ -92,7 +92,7 @@ fn implied<'a>(
         }
         for (n, fs) in &t.methods {
             let f = d.func(fs[0]);
-            if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && !n.starts_with("__") && !f.marks.setter {
+            if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && (!n.starts_with("__") || &**n == "__lt__") && !f.marks.setter {
                 let member = if f.marks.getter { Member::Getter } else { Member::Method };
                 own.insert(n.clone(), member(f.module, f.def));
             }
