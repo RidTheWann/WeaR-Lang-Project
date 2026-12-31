@@ -436,6 +436,11 @@ enum Shape:
   arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
   start with 0, false, "", empty, none; others must be assigned in `__init__` before `self` is used for anything else.
+* An attribute may get its first value later, as in Python: in another method (`self.start = time.time()` in `__enter__`) or in code outside the class (`node.seen = True`).
+  It is a field of the class like the others, with one type. Reading it before raises `AttributeError: 'Timer' object has no attribute 'start'`, `hasattr(self, "start")`
+  tells whether it has a value, and `getattr(self, "start", 0)` gives the other value then. If the program also assigns none to it, reading it before gives none and `hasattr`
+  is false for none. A name that nothing reads and that is almost the name of another field is a typing mistake and an error. Structs, frozen classes and classes of the library
+  get no new fields, and with `--strict` no class does.
 * `__init__` may leave fields to methods that it calls, as in `self.reset()`. A method called before all fields have a value may only read those that have one.
 * Methods may be overridden; calls dispatch on the dynamic type. An override must have the same parameter types (unannotated ones
   take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so

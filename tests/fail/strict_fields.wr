@@ -1,0 +1,7 @@
+# strict: every field gets its first value in `__init__`
+class Timer:
+    def __init__(self): self.name = "t"
+    def start(self): self.began = 1  # error: `Timer` has no field or method `began`
+t = Timer()
+t.start()
+t.mark = 2                           # error: `Timer` has no field or method `mark`

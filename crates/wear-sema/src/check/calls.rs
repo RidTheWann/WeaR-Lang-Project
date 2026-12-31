@@ -1517,6 +1517,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         let f = self.narrowed(place);
+        let f = self.late_read(f);
         self.call_value(f, name, args, span)
     }
 

@@ -831,6 +831,14 @@ pub fn self_calls(b: &Block, out: &mut Vec<(Name, bool)>) {
     }
 }
 
+/// `_init_`, `__int__(self, n)`: a method that was meant to be `__init__`.
+pub fn meant_as_init(f: &FuncDef) -> bool {
+    let n = &*f.name.name;
+    let like = n.starts_with('_') && n.ends_with('_') && matches!(n.trim_matches('_'), "init" | "int" | "inti" | "intit" | "innit");
+    // `__int__(self)` is what `int(x)` calls.
+    like && n != "__init__" && (f.params.len() > 1 || n != "__int__")
+}
+
 /// Edit distance where swapping two neighbours counts as one edit, for "did you mean".
 pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();

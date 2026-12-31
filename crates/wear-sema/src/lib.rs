@@ -18,6 +18,7 @@ mod implied;
 mod inline;
 mod lower;
 mod logging;
+mod late_fields;
 mod modules;
 mod nested;
 mod outlive;
@@ -85,7 +86,7 @@ pub fn compile(
     if diags.iter().any(Diag::is_error) {
         if loaded.syntax_ok {
             // A module is missing: the other imports can still be checked.
-            decls::collect(&loaded, &mut diags);
+            decls::collect(&loaded, (!options.strict).then_some(&[]), &mut diags);
         }
         // Half-parsed code would only cause misleading follow-up errors.
         return Err(diags);
@@ -166,7 +167,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, apart: &mu
     let mut last: Option<check::Checker> = None;
     loop {
         let mut diags = vec![];
-        let decls = decls::collect(loaded, &mut diags);
+        let decls = decls::collect(loaded, (!options.strict).then_some(last.as_ref().map_or(&[], |l| &l.outside)), &mut diags);
         let endless = defaults::endless(&decls, &mut diags);
         let mut c = check::Checker::new(loaded, decls, options.target, stack);
         c.endless_defaults = endless;

@@ -2,5 +2,5 @@ class A:
     n: int = 0
 a = A()
 a.n = "x"         # error: cannot store a value of type `str`
-a.m = 1           # error: `A` has no field or method `m`
+print(a.m)        # error: `A` has no field or method `m`
 A.n = 3           # error: fields belong to objects

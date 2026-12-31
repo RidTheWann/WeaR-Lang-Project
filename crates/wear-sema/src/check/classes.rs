@@ -74,11 +74,19 @@ impl<'a> Checker<'a> {
         let trace = self.trace_of(&self.show(own), self.d.ty(d).span, Span::default());
         for i in 0..self.d.ty(d).fields.len() {
             let f = &self.d.ty(d).fields[i];
-            let (name, te, default, at) = (f.name.clone(), f.ty, f.default, f.span);
+            let (name, te, default, at, late) = (f.name.clone(), f.ty, f.default, f.span, f.late);
             let ty = match te {
-                Some(te) => self.lower_type_in(te, module, &env),
+                Some(te) => {
+                    let t = self.lower_type_in(te, module, &env);
+                    if late { self.t.optional(t) } else { t }
+                }
                 None => {
                     let v = self.open_at((trace, at, i as u32));
+                    if late {
+                        let t = self.t.optional(v);
+                        fields.push((name, t));
+                        continue;
+                    }
                     if let Some(e) = default {
                         defaults.push((name.clone(), v, e));
                     }
@@ -1186,10 +1194,7 @@ impl<'a> Checker<'a> {
         if self.d.find_method(id, "__init__").is_some() {
             return None;
         }
-        let meant = |n: &str| n.starts_with('_') && n.ends_with('_') && matches!(n.trim_matches('_'), "init" | "int" | "inti" | "intit" | "innit");
-        // `__int__(self)` is what `int(x)` calls.
-        let meant = |f: &ast::FuncDef| meant(&f.name.name) && (f.params.len() > 1 || &*f.name.name != "__int__");
-        let f = self.d.ty(id).methods.values().flatten().map(|f| self.d.func(*f).def).find(|f| meant(f))?;
+        let f = self.d.ty(id).methods.values().flatten().map(|f| self.d.func(*f).def).find(|f| scan::meant_as_init(f))?;
         let name = &f.name.name;
         Some(
             Diag::error(

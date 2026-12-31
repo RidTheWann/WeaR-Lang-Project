@@ -768,6 +768,9 @@ impl<'a> Checker<'a> {
                 return Dest::Place { place, name: name.name.to_string(), init: None };
             }
         }
+        if self.make_field(o.ty, name) {
+            return Dest::Bad;
+        }
         let place = self.field_of(o, name, span, None);
         match &place.kind {
             TK::Field(..) => Dest::Place { place, name: name.name.to_string(), init: None },
@@ -926,6 +929,7 @@ impl<'a> Checker<'a> {
             }
             Dest::Place { place, name, init } => {
                 let from = self.t.shallow(value.ty);
+                self.late_store(&place, from);
                 let hope = self.hope(&value);
                 let (place, value) = self.first_value(place, value);
                 let value = if self.t.open_var(place.ty).is_some() { self.none_is_optional(value) } else { value };
@@ -1461,7 +1465,8 @@ impl<'a> Checker<'a> {
                             }
                         }
                         let ty = self.concrete(place.ty);
-                        self.narrowed(TExpr { ty, ..place.clone() })
+                        let read = self.narrowed(TExpr { ty, ..place.clone() });
+                        self.late_read(read)
                     }
                 };
                 // Only what a test found out before some call allows the calculation, see `hopes.rs`.

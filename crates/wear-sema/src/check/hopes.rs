@@ -16,6 +16,8 @@ pub(super) enum Use {
     Attr(Name),
     /// `x.name = value`
     SetAttr(Name),
+    /// A field without a value, with the name of the class
+    Unset(String, Name),
     Item,
     Store,
     Walk,
@@ -42,6 +44,7 @@ impl Use {
         let none = "'NoneType' object";
         let text = match self {
             Use::Attr(n) | Use::SetAttr(n) => return ("AttributeError", format!("{none} has no attribute '{n}'")),
+            Use::Unset(class, n) => return ("AttributeError", format!("'{class}' object has no attribute '{n}'")),
             Use::Item => format!("{none} is not subscriptable"),
             Use::Store => format!("{none} does not support item assignment"),
             Use::Walk => format!("{none} is not iterable"),
@@ -221,6 +224,61 @@ impl<'a> Checker<'a> {
             TyK::Optional(t) => self.python_name(*t),
             _ if self.t.open_lit(t) => "int".into(),
             _ => "NoneType".into(),
+        }
+    }
+
+    /// The field that gets its first value outside `__init__`, see `late_fields.rs`.
+    pub(super) fn late_field(&mut self, of: Ty, index: u32) -> Option<(DeclId, Name)> {
+        let of = self.concrete(of);
+        if !matches!(self.t.get(of), TyK::Nom(..)) {
+            return None;
+        }
+        let (owner, own) = self.field_decl(of, index)?;
+        let TyK::Nom(d, _) = self.t.get(owner) else { return None };
+        self.d.ty(d).fields.get(own).filter(|f| f.late).map(|f| (d, f.name.clone()))
+    }
+
+    /// Reads a field that may have no value yet.
+    pub(super) fn late_read(&mut self, place: TExpr) -> TExpr {
+        let TK::Field(o, i) = &place.kind else { return place };
+        let (TyK::Optional(t), of, i) = (self.t.get(place.ty), o.ty, *i) else { return place };
+        let Some(f) = self.late_field(of, i).filter(|f| !self.late_none.contains(f)) else { return place };
+        if matches!(self.t.get(t), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct) {
+            // `self.pos.x = 1` changes the struct where it is.
+            return unwrap(place, t, true);
+        }
+        let how = Use::Unset(self.python_name(of), f.1);
+        self.or_raise(place, t, &how)
+    }
+
+    /// `node.seen = True`, where the class of `node` has no such field: everything starts again with one.
+    pub(super) fn make_field(&mut self, of: Ty, name: &ast::Ident) -> bool {
+        let of = self.concrete(of);
+        let TyK::Nom(d, _) = self.t.get(of) else { return false };
+        let t = self.d.ty(d);
+        let open = !self.strict && t.kind == TypeKind::Class && !t.frozen && !self.is_std_mod(t.module) && !self.cxr().env.is_std;
+        if !open || self.field(of, &name.name).is_some() || self.find_method(of, &name.name, None).is_some() {
+            return false;
+        }
+        if self.outside.iter().any(|o| o.0 == d && o.1 == name.name) || self.misspelt_init(of).is_some() {
+            return false;
+        }
+        self.outside.push((d, name.name.clone(), name.span));
+        self.start_again = true;
+        true
+    }
+
+    /// `self.job = None`: the field may be none from now on.
+    pub(super) fn late_store(&mut self, place: &TExpr, from: Ty) {
+        let TK::Field(o, i) = &place.kind else { return };
+        if !matches!(self.t.get(from), TyK::Optional(_) | TyK::NoneT) {
+            return;
+        }
+        let (of, i) = (o.ty, *i);
+        if let Some(f) = self.late_field(of, i) {
+            if self.late_none.insert(f) {
+                self.start_again = true;
+            }
         }
     }
 

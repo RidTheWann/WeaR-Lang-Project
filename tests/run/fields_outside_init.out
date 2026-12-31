@@ -1,0 +1,11 @@
+true 4950
+'Tx' object has no attribute 'backup'
+{'a': 1, 'b': 2} ['b']
+1 {'a': 1}
+compute
+42 42 1 2 true false
+none 1
+O 2 [['X', ' ', ' '], [' ', 'O', ' '], [' ', ' ', ' ']]
+o
+base 1 sub 5
+3 3 3

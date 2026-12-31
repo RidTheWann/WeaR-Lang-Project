@@ -1052,11 +1052,13 @@ impl<'a> Checker<'a> {
         if optional {
             return self.optional_chain(o, span, |s, o| {
                 let place = s.field_of(o, name, span, want);
+                let place = s.late_read(place);
                 s.rvalue(place)
             });
         }
         let place = self.field_of(o, name, span, want);
-        if wide { place } else { self.narrowed(place) }
+        let place = if wide { place } else { self.narrowed(place) };
+        self.late_read(place)
     }
 
     fn module_member(&mut self, e: &'a Expr, m: ModId, name: &ast::Ident, want: Option<Ty>, wide: bool) -> TExpr {
@@ -1205,7 +1207,8 @@ impl<'a> Checker<'a> {
             }
         }
         let place = self.init_place(i, ty, span)?;
-        Some(self.narrowed(place))
+        let place = self.narrowed(place);
+        Some(self.late_read(place))
     }
 
     /// The storage of a field of `self` inside `__init__`.
@@ -2113,6 +2116,12 @@ impl<'a> Checker<'a> {
             let here = std::mem::take(self.flow());
             return Cond { expr: boolean(false, span), yes: here.clone(), no: here, known: None };
         }
+        if let Some((i, t)) = self.field(plain, m) {
+            if v.is_simple() && self.late_field(plain, i).is_some() {
+                let o = if ty == plain { v } else { unwrap(v, plain, true) };
+                return self.cond_of_test(TExpr::new(TK::Field(o.boxed(), i), t, span));
+            }
+        }
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some();
         let mut below = vec![];
         let mut todo = match self.t.get(plain) {
@@ -2186,6 +2195,18 @@ impl<'a> Checker<'a> {
     pub(super) fn plain_cond(&mut self, e: &'a Expr) -> Cond {
         let x = self.expr_wide(e);
         self.cond_of(x)
+    }
+
+    /// `x is not none`
+    fn cond_of_test(&mut self, x: TExpr) -> Cond {
+        let TyK::Optional(t) = self.kind(x.ty) else { return self.cond_of(x) };
+        let path = self.test_path(&x);
+        let no = self.cxr().flow.clone();
+        if let Some(p) = path {
+            self.set_narrow(p, t);
+        }
+        let yes = std::mem::take(self.flow());
+        Cond { expr: TExpr { span: x.span, ..not(is_none(x)) }, yes, no, known: None }
     }
 
     fn cond_of(&mut self, x: TExpr) -> Cond {
