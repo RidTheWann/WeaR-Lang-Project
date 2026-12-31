@@ -4,8 +4,8 @@ class Cat:
 class Car:
     def __init__(self): self.speed = 100
 
-things = list((Cat(), Car()))  # error: elements must have one type: `Cat` and `Car` do not go together
-print(things[1].name)
+things = list((Cat(), Car()))
+print(things[1].age)  # error: `Car | Cat` has no field or method `age`
 
 row = ("Budi", Cat())
 print(list(row))  # error: elements must have one type: `str` and `Cat` do not go together

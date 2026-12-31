@@ -42,6 +42,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `row["n"] = int(row["n"])`: if the rows are those of a `csv.DictReader`, they have to hold any plain value.
+    pub(super) fn want_cells(&mut self) {
+        let csv = self.loaded.mods.iter().position(|m| m.is_std && m.name == "csv" && !m.mixes);
+        self.wants_mix.extend(csv.map(|m| ModId(m as u32)));
+    }
+
     /// An object among data in a module that does not know of JSON. With `import json` it is an error at run time, as in Python.
     pub(super) fn is_no_data(&self, ty: Ty) -> bool {
         let TyK::Nom(d, _) = self.t.get(ty) else { return false };
