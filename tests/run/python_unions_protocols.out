@@ -1,0 +1,7 @@
+int 2 str A list 1 [2, 3] empty
+3 8 [2, 2, 6]
+Rect(w=2, h=3, area=6) 6 true
+frozen: cannot assign to field 'w'
+<ab>!! . <house>!!!!!
+[false, true] ['<a>', '<abcd>'] named
+{'a': ['1', "'b'", 'none'], 'c': {'d': '2.5'}, 'e': ['true', '1']}
