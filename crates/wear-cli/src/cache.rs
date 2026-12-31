@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime};
 const MAX_BYTES: u64 = 512 << 20;
 /// Entries used more recently than this may belong to a program that is about to start.
 const IN_USE: Duration = Duration::from_secs(600);
+/// No C compiler takes this long.
+const LEFTOVER: Duration = Duration::from_secs(6 * 3600);
 
 /// Directory for cached programs, or None when no private directory can be created.
 pub fn dir() -> Option<PathBuf> {
@@ -61,9 +63,26 @@ pub fn claim(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Removes the entries that were not used for the longest time. Called only after a new entry was written.
+/// Removes the entries that were not used for the longest time, and what killed processes have left. Called only
+/// after a new entry was written.
 pub fn trim(dir: &Path) {
+    remove_leftovers(dir, LEFTOVER);
     trim_to(dir, MAX_BYTES, IN_USE);
+}
+
+/// Directories in which a program was being compiled, see `build::compile_c`.
+fn remove_leftovers(dir: &Path, age: Duration) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(".wear-") || !name.ends_with(".part") {
+            continue;
+        }
+        let modified = e.metadata().and_then(|m| m.modified());
+        if modified.is_ok_and(|t| t.elapsed().is_ok_and(|a| a > age)) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 fn trim_to(dir: &Path, limit: u64, in_use: Duration) {
@@ -180,6 +199,22 @@ mod tests {
         trim_to(&dir, 400, Duration::ZERO);
         assert_eq!(left(), 3);
         assert!(dir.join("9").exists() && dir.join("5").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn leftovers_are_removed_when_they_are_old() {
+        let dir = std::env::temp_dir().join(format!("wear-leftovers-{}", std::process::id()));
+        for name in [".wear-7-0.part", "other.part", ".wear-8"] {
+            fs::create_dir_all(dir.join(name).join("inside")).unwrap();
+        }
+        let left = || fs::read_dir(&dir).unwrap().count();
+        remove_leftovers(&dir, Duration::from_secs(60));
+        assert_eq!(left(), 3);
+        std::thread::sleep(Duration::from_millis(20));
+        remove_leftovers(&dir, Duration::ZERO);
+        assert_eq!(left(), 2);
+        assert!(!dir.join(".wear-7-0.part").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
