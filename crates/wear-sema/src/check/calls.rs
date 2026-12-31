@@ -1109,7 +1109,8 @@ impl<'a> Checker<'a> {
                             let x = self.as_dict(x, name == "update");
                             if matches!(&*name, "update" | "__or__") { self.wider_values(x, t) } else { x }
                         }
-                        _ if collects => self.collected(x, t),
+                        // An element (`rows.append("ab")`) stays what it is.
+                        _ if collects && !is_element(&params[p], &full) => self.collected(x, t),
                         _ => x,
                     };
                     self.coerce(x, t, &why)
@@ -2899,6 +2900,15 @@ pub fn is_super(e: &Expr) -> bool {
 /// `*args` or `**options` without a type
 fn any_values(p: &ast::Param) -> bool {
     (p.star || p.rest) && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty())
+}
+
+/// The type of the parameter is a `T` of the class or function, not a list or set of the library.
+fn is_element(p: &ast::Param, generics: &[(Name, Ty)]) -> bool {
+    let name = p.ty.as_ref().and_then(|t| match &t.kind {
+        TypeExprKind::Name { path, args } if args.is_empty() => path.first(),
+        _ => None,
+    });
+    name.is_some_and(|n| generics.iter().any(|g| g.0 == n.name))
 }
 
 /// No calls, no panics: nobody can tell when it is evaluated.
