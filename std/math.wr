@@ -506,7 +506,7 @@ def factorial(n: int) -> int:
     if n < 0:
         raise ValueError("factorial() not defined for negative values")
     if n > 20:
-        raise OverflowError("factorial(" + str(n) + ") does not fit in an int")
+        raise ValueError("factorial(" + str(n) + ") does not fit in an int")
     var r = 1
     for i in range(2, n + 1):
         r *= i
