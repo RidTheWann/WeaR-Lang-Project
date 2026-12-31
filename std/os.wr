@@ -105,12 +105,12 @@ class _Environ:
     def __getitem__(self, name: str) -> str:
         value = __env(name)
         if value is none:
-            raise KeyError(repr(name))
+            raise KeyError(name)
         return value
     def __setitem__(self, name: str, value: str): putenv(name, value)
     def __delitem__(self, name: str):
         if __env(name) is none:
-            raise KeyError(repr(name))
+            raise KeyError(name)
         unsetenv(name)
     def __contains__(self, name: str) -> bool: return __env(name) is not none
     def __len__(self) -> int: return len(self._all())

@@ -1,8 +1,8 @@
 # Regular expressions with the syntax of Python's `re` (backtracking matcher).
 #
 # Supported: . ^ $ \A \Z \b \B, \d \w \s and their negations, [classes], (groups), (?:...), (?P<name>...),
-# | , greedy and lazy * + ? {m} {m,n}, \1, (?P=name), (?=...), (?!...), flags i m s as in (?im) or as an
-# argument. `\d`, `\w` and case folding follow str.isdigit() and friends. An invalid pattern raises ValueError.
+# | , greedy and lazy * + ? {m} {m,n}, \1, (?P=name), (?=...), (?!...), (?<=...), (?<!...), flags i m s x
+# as in (?im) or as an argument. `\d`, `\w` and case folding follow str.isdigit() and friends. An invalid pattern raises ValueError.
 
 enum _Op:
     Char(c: int)
@@ -23,7 +23,8 @@ enum _Op:
     Word(wanted: bool)
     # `fold`: upper and lower case are the same.
     Back(group: int, fold: bool)
-    Look(wanted: bool, out: int)
+    # Look-around that starts `back` characters before.
+    Look(wanted: bool, back: int, out: int)
     Done
 
 struct _Set:
@@ -41,7 +42,7 @@ enum _Node:
     Sequence(parts: list[_Node])
     Choice(options: list[_Node])
     Repeat(body: _Node, least: int, most: int, greedy: bool)
-    Ahead(wanted: bool, body: _Node)
+    Look(wanted: bool, back: int, body: _Node)
 
 def _is_word(c: int) -> bool:
     return c == 95 or __is_letter(c) or __is_numeric(c)
@@ -86,6 +87,8 @@ class _Parser:
     ignore_case: bool = false
     multi_line: bool = false
     dot_all: bool = false
+    # Spaces and comments in the pattern mean nothing.
+    verbose: bool = false
 
     def __init__(self, pattern: str, flags: str):
         self.source = pattern
@@ -101,6 +104,7 @@ class _Parser:
             case "i": self.ignore_case = true
             case "m": self.multi_line = true
             case "s": self.dot_all = true
+            case "x": self.verbose = true
             case _: raise self.fail(f"unknown flag '{f}'")
 
     def peek(self) -> int: return self.text[self.at] if self.at < len(self.text) else -1
@@ -121,6 +125,11 @@ class _Parser:
         if not self.accept(s):
             raise self.fail(f"missing '{s}'")
 
+    def skip_layout(self):
+        while self.verbose and (self.peek() == 32 or self.peek() >= 9 and self.peek() <= 13 or self.peek() == 35):
+            if self.next() == 35:
+                while self.peek() >= 0 and self.next() != 10: pass
+
     def whole(self) -> _Node:
         node = self.choice()
         if self.at < len(self.text):
@@ -135,12 +144,15 @@ class _Parser:
 
     def sequence(self) -> _Node:
         parts: list[_Node] = []
+        self.skip_layout()
         while self.at < len(self.text) and self.peek() != 124 and self.peek() != 41:
             start = self.at
             var node = self.atom()
+            self.skip_layout()
             c = self.peek()
             if c == 42 or c == 43 or c == 63 or c == 123:
                 node = self.repeat(node, start)
+                self.skip_layout()
             parts.append(node)
         return parts[0] if len(parts) == 1 else _Node.Sequence(parts)
 
@@ -231,9 +243,13 @@ class _Parser:
         if self.accept("?:"):
             return self.rest_of_group()
         if self.accept("?="):
-            return _Node.Ahead(true, self.rest_of_group())
+            return _Node.Look(true, 0, self.rest_of_group())
         if self.accept("?!"):
-            return _Node.Ahead(false, self.rest_of_group())
+            return _Node.Look(false, 0, self.rest_of_group())
+        if self.accept("?<="):
+            return self.behind(true)
+        if self.accept("?<!"):
+            return self.behind(false)
         if self.accept("?P="):
             name = self.name(")")
             if name not in self.names:
@@ -255,6 +271,31 @@ class _Parser:
             return _Node.Empty
         self.groups += 1
         return _Node.Group(index, self.rest_of_group())
+
+    def behind(self, wanted: bool) -> _Node:
+        body = self.rest_of_group()
+        return _Node.Look(wanted, self.width(body), body)
+
+    # Length of every text that the node matches. As in Python a look-behind needs one that is fixed.
+    def width(self, n: _Node) -> int:
+        match n:
+            case Empty: return 0
+            case Item(op):
+                match op:
+                    case Char(_) | Set(_) | Any | AnyLine: return 1
+                    case Back(_, _): pass
+                    case _: return 0
+            case Group(_, body): return self.width(body)
+            case Sequence(parts): return sum(self.width(p) for p in parts)
+            case Choice(options):
+                widths = {self.width(o) for o in options}
+                if len(widths) == 1:
+                    return widths.pop()
+            case Repeat(body, least, most, _):
+                if least == most:
+                    return least * self.width(body)
+            case Look(_, _, _): return 0
+        raise self.fail("look-behind requires fixed-width pattern")
 
     def rest_of_group(self) -> _Node:
         node = self.choice()
@@ -390,11 +431,11 @@ class _Compiler:
                     self.loop(body, greedy)
                 else:
                     self.options(body, most - least, greedy)
-            case Ahead(wanted, body):
+            case Look(wanted, back, body):
                 look = self.emit(_Op.Done)
                 self.node(body)
                 self.emit(_Op.Done)
-                self.code[look] = _Op.Look(wanted, len(self.code))
+                self.code[look] = _Op.Look(wanted, back, len(self.code))
 
     def split(self, inside: int, out: int, greedy: bool) -> _Op:
         return _Op.Split(inside, out) if greedy else _Op.Split(out, inside)
@@ -435,6 +476,8 @@ class Match:
     # Text of a group by number or name. A group that took no part gives "", so that the text can be used
     # at once; `groups()` and `groupdict()` have none there.
     def group(self, g) -> str: return self._part(self._number(g)) ?? ""
+    def group(self, a, b) -> (str, str): return (self[a], self[b])
+    def group(self, a, b, c) -> (str, str, str): return (self[a], self[b], self[c])
     def _part(self, i: int) -> str?:
         if self._spans[2 * i] < 0:
             return none
@@ -466,9 +509,12 @@ class Match:
         for name, i in self._names.items():
             if i == last: return name
         return ""
-    def start(self, g: int = 0) -> int: return self._spans[2 * self._index(g)]
-    def end(self, g: int = 0) -> int: return self._spans[2 * self._index(g) + 1]
-    def span(self) -> (int, int): return (self._spans[0], self._spans[1])
+    def start(self, g = 0) -> int: return self._spans[2 * self._number(g)]
+    def end(self, g = 0) -> int: return self._spans[2 * self._number(g) + 1]
+    def span(self, g = 0) -> (int, int): return (self.start(g), self.end(g))
+    @property
+    def string(self) -> str: return self._text
+    def expand(self, template: str) -> str: return _expand(self, template)
     def __repr__(self) -> str: return f"<Match {self.span()} {repr(self.group())}>"
 
 # One entry of the backtracking stack: go on at `pc` with position `at`, or (pc = -1) put the old value
@@ -562,10 +608,10 @@ class Pattern:
                                 break
                         at += hi - lo
                     pc += 1
-                case Look(wanted, out):
+                case Look(wanted, back, out):
                     saved = registers.copy()
-                    ok = self._run(text, pc + 1, at, registers, false, false) == wanted
-                    # Groups inside a positive look-ahead keep their text; undo entries restore them on failure.
+                    ok = (at >= back and self._run(text, pc + 1, at - back, registers, false, false)) == wanted
+                    # Groups inside a positive look-around keep their text; undo entries restore them on failure.
                     for i in range(len(saved)):
                         if registers[i] != saved[i]:
                             if ok and wanted:
@@ -636,12 +682,9 @@ class Pattern:
         return [m[g] for m in self.matches(s)]
 
     # `replacement` may contain \1, \g<name> and \\. A count of 0 replaces all matches.
-    def replace(self, s: str, replacement: str, count: int = 0) -> str:
-        if not replacement.contains("\\"):
-            return self.replace_with(s, (m: Match) => replacement, count)
-        return self.replace_with(s, (m: Match) => _expand(m, replacement), count)
-
-    def replace_with(self, s: str, f: fn(Match) -> str, count: int = 0) -> str:
+    def replace(self, s: str, replacement: str, count: int = 0) -> str: return self._replaced(s, _filled(replacement), count)[0]
+    def replace_with(self, s: str, f: fn(Match) -> str, count: int = 0) -> str: return self._replaced(s, f, count)[0]
+    def _replaced(self, s: str, f: fn(Match) -> str, count: int) -> (str, int):
         var out = ""
         var at = 0
         var done = 0
@@ -653,7 +696,7 @@ class Pattern:
             at = m.end()
             done += 1
         out += s[at:]
-        return out
+        return (out, done)
 
     # The names of Python. `replacement` may be a function here.
     def sub(self, replacement, s: str, count: int = 0) -> str:
@@ -661,6 +704,12 @@ class Pattern:
             return self.replace(s, replacement, count)
         else:
             return self.replace_with(s, replacement, count)
+    # The new text and how many matches were replaced.
+    def subn(self, replacement, s: str, count: int = 0) -> (str, int):
+        if replacement is str:
+            return self._replaced(s, _filled(replacement), count)
+        else:
+            return self._replaced(s, replacement, count)
     # With several groups the compiler makes a list of tuples of it, if it can see the pattern.
     def findall(self, s: str) -> list[str]:
         if self._groups > 2:
@@ -668,14 +717,17 @@ class Pattern:
         return self.find_all(s)
     def finditer(self, s: str) -> list[Match]: return self.matches(s)
 
-    # Pieces between the matches, at most `maxsplit` splits (0: no limit). Text of groups is not included.
+    # Pieces between the matches, at most `maxsplit` splits (0: no limit), and between them the texts of the
+    # groups. A group that took no part gives "", where Python has none.
     def split(self, s: str, maxsplit: int = 0) -> list[str]:
         out: list[str] = []
         var at = 0
-        for m in self.matches(s):
-            if maxsplit > 0 and len(out) == maxsplit:
+        for i, m in enumerate(self.matches(s)):
+            if maxsplit > 0 and i == maxsplit:
                 break
             out.append(s[at:m.start()])
+            for g in range(1, self._groups):
+                out.append(m[g])
             at = m.end()
         out.append(s[at:])
         return out
@@ -683,6 +735,11 @@ class Pattern:
     def __repr__(self) -> str: return "re.compile(" + repr(self.pattern) + ")"
 
 def _codes(s: str) -> list[int]: return [ord(c) for c in s]
+
+def _filled(replacement: str) -> fn(Match) -> str:
+    if "\\" not in replacement:
+        return (m: Match) => replacement
+    return (m: Match) => _expand(m, replacement)
 
 def _expand(m: Match, template: str) -> str:
     var out = ""
@@ -719,8 +776,8 @@ def _expand(m: Match, template: str) -> str:
             raise ValueError(f"bad escape '\\{d}' in the replacement")
     return out
 
-# A str with any of i (ignore case), m (^ and $ match at every line) and s (. matches line ends) will do
-# too: `re.compile("a.b", "is")` and `re.compile("a.b", re.IGNORECASE | re.DOTALL)` are the same.
+# A str with any of i (ignore case), m (^ and $ match at every line), s (. matches line ends) and x (spaces
+# and comments in the pattern do not count) will do too: `re.compile("a.b", "is")` and `re.compile("a.b", re.IGNORECASE | re.DOTALL)` are the same.
 struct Flags:
     letters: str
     @static
@@ -730,9 +787,11 @@ struct Flags:
 const IGNORECASE = Flags("i")
 const MULTILINE = Flags("m")
 const DOTALL = Flags("s")
+const VERBOSE = Flags("x")
 const I = IGNORECASE
 const M = MULTILINE
 const S = DOTALL
+const X = VERBOSE
 
 def compile(pattern: str, flags: Flags = Flags("")) -> Pattern:
     parser = _Parser(pattern, flags.letters)
@@ -772,6 +831,8 @@ def replace(pattern: str, replacement: str, s: str, flags: Flags = Flags("")) ->
 # A count of 0 replaces all matches.
 def sub(pattern: str, replacement, s: str, count: int = 0, flags: Flags = Flags("")) -> str:
     return _get(pattern, flags).sub(replacement, s, count)
+def subn(pattern: str, replacement, s: str, count: int = 0, flags: Flags = Flags("")) -> (str, int):
+    return _get(pattern, flags).subn(replacement, s, count)
 # At most `maxsplit` splits; 0: no limit.
 def split(pattern: str, s: str, maxsplit: int = 0, flags: Flags = Flags("")) -> list[str]:
     return _get(pattern, flags).split(s, maxsplit)

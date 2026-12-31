@@ -310,6 +310,7 @@ impl Pass<'_> {
                         protocol: false,
                         is_struct: false,
                         base: None,
+                        options: vec![],
                         fields: vec![],
                         consts: vec![],
                         methods: vec![method("__init__", vec![param("self", None, span)], None, body, span)],

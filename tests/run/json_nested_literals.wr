@@ -1,0 +1,21 @@
+# With `import json` the parts of a literal may mix types at every depth; `update` and `|` take other values too.
+import json
+report = {"scores": [1, 2], "names": ["x"], "nested": {"a": 1, "b": {"c": ["d", 2.5]}}, "none": None, "t": (1, "a")}
+print(json.dumps(report))
+rows = [{"id": 1, "tags": ["a"]}, {"id": 2, "tags": []}, {"id": 3, "tags": [1, 2]}]
+print(json.dumps(rows, indent=1))
+flat = {"a": {"x": 1}, "b": {"y": 2}}
+print(sum(flat["a"].values()) + flat["b"]["y"], flat)
+people = {"ann": {"age": 3, "pets": ["cat"]}, "bob": {"age": 4, "pets": []}}
+print(people["ann"]["pets"][0].upper(), people["bob"]["age"] + 1)
+base = {"debug": False, "port": 80, "name": "x"}
+extra = {"port": 81}
+print({**base, **extra})
+base.update({"port": 82}); base.update(extra)
+print(base, base | extra, base | {"name": "y"})
+base |= {"port": 90}
+print(base)
+prices = {"a": 1.5}
+more = {"b": 2, "c": 3}
+prices.update(more)
+print(prices["b"] / 4)

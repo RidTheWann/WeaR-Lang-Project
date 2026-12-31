@@ -45,12 +45,24 @@ fn is_re(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Name(n) if &**n == "re")
 }
 
+/// `re.VERBOSE` is among the arguments.
+fn is_verbose(args: &[Arg]) -> bool {
+    fn flag(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Binary(_, a, b) => flag(a) || flag(b),
+            ExprKind::Attr { obj, name, .. } => is_re(obj) && matches!(&*name.name, "VERBOSE" | "X"),
+            _ => false,
+        }
+    }
+    args.iter().any(|a| flag(&a.value))
+}
+
 /// The groups of `re.compile("...")` or of a text, 0 for every other value.
-fn compiled(e: &Expr) -> usize {
+fn compiled(e: &Expr, verbose: bool) -> usize {
     match &e.kind {
-        ExprKind::Str(p) => groups(p),
+        ExprKind::Str(p) => groups(p, verbose),
         ExprKind::Call { callee, args } => match (&callee.kind, args.first().map(|a| &a.value.kind)) {
-            (ExprKind::Attr { obj, name, .. }, Some(ExprKind::Str(p))) if is_re(obj) && &*name.name == "compile" => groups(p),
+            (ExprKind::Attr { obj, name, .. }, Some(ExprKind::Str(p))) if is_re(obj) && &*name.name == "compile" => groups(p, is_verbose(args)),
             _ => 0,
         },
         _ => 0,
@@ -59,7 +71,7 @@ fn compiled(e: &Expr) -> usize {
 
 fn collect(b: &Block, known: &mut HashMap<Name, usize>) {
     let mut add = |n: &Name, e: &Expr| {
-        let g = compiled(e);
+        let g = compiled(e, false);
         known.entry(n.clone()).and_modify(|k| *k = if *k == g { g } else { 0 }).or_insert(g);
     };
     for s in b {
@@ -89,7 +101,7 @@ fn findall(e: &mut Expr, known: &HashMap<Name, usize>) {
         return;
     }
     let Some(pattern) = (if is_re(obj) { args.first().map(|a| &a.value) } else { Some(&**obj) }) else { return };
-    let count = last(pattern).and_then(|n| known.get(n)).copied().unwrap_or_else(|| compiled(pattern));
+    let count = last(pattern).and_then(|n| known.get(n)).copied().unwrap_or_else(|| compiled(pattern, is_verbose(args)));
     if count < 2 {
         return;
     }
@@ -104,8 +116,8 @@ fn findall(e: &mut Expr, known: &HashMap<Name, usize>) {
     e.kind = ExprKind::ListComp { elt, clauses: vec![CompClause::For { target: name("__match", span), iter }] };
 }
 
-/// Groups that keep their text.
-fn groups(pattern: &str) -> usize {
+/// Groups that keep their text. The comments of a `verbose` pattern have none.
+fn groups(pattern: &str, verbose: bool) -> usize {
     let c: Vec<char> = pattern.chars().collect();
     let (mut n, mut i, mut set) = (0, 0, false);
     while i < c.len() {
@@ -118,6 +130,7 @@ fn groups(pattern: &str) -> usize {
                 i += usize::from(c.get(i + 1) == Some(&']'));
             }
             ']' => set = false,
+            '#' if verbose && !set => i += c[i..].iter().position(|x| *x == '\n').unwrap_or(c.len()),
             '(' if !set => {
                 let named = c.get(i + 2) == Some(&'P') && c.get(i + 3) == Some(&'<') || c.get(i + 2) == Some(&'<') && !matches!(c.get(i + 3), Some('=' | '!'));
                 n += usize::from(c.get(i + 1) != Some(&'?') || named);

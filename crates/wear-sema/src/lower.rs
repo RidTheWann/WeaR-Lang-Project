@@ -1282,8 +1282,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                 return self.with(ss, x);
             }
             TK::Stop(kind, text) => {
+                let raises = self.f().raises & kind.bit() != 0;
+                if let (true, Stop::Key, TK::Repr(key)) = (raises, kind, &text.kind) {
+                    let k = self.expr(key);
+                    return self.raise_key(k, key.ty, span);
+                }
                 let x = self.expr(text);
-                if self.f().raises & kind.bit() != 0 {
+                if raises {
                     return self.raise(*kind, x, span);
                 }
                 let before = match (kind, &x.kind) {
@@ -1394,7 +1399,19 @@ impl<'c, 'a> Lower<'c, 'a> {
 
     fn raise(&mut self, kind: Stop, text: Expr, span: Span) -> Expr {
         let f = self.func(self.c.raisers[kind as usize]);
-        ex(ExprKind::Call(f, vec![text]), UNIT_T, span)
+        let mut args = vec![text];
+        if let Stop::Key = kind {
+            args.push(ex(ExprKind::Bool(false), BOOL_T, span));
+        }
+        ex(ExprKind::Call(f, args), UNIT_T, span)
+    }
+
+    /// `KeyError` has the key itself if it is a text, else its `repr`.
+    fn raise_key(&mut self, key: Expr, ty: Ty, span: Span) -> Expr {
+        let shown = key.ty != STR_T;
+        let text = if shown { self.text_of(Op::Repr, key, ty) } else { key };
+        let f = self.func(self.c.raisers[Stop::Key as usize]);
+        ex(ExprKind::Call(f, vec![text, ex(ExprKind::Bool(shown), BOOL_T, span)]), UNIT_T, span)
     }
 
     /// Both operands evaluated in this order, so that they can be used twice.
@@ -1449,8 +1466,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let Some(kt) = self.checker_type(k.ty).filter(|_| self.f().raises & Stop::Key.bit() != 0) else { return (d, k) };
         let (d, k) = self.hold_both(d, k, out);
         let has = bi(Builtin::DictHas, vec![d.clone(), k.clone()], BOOL_T, span);
-        let shown = self.text_of(Op::Repr, k.clone(), kt);
-        let raise = self.raise(Stop::Key, shown, span);
+        let raise = self.raise_key(k.clone(), kt, span);
         out.push(st(StmtKind::If(not(has), vec![st(StmtKind::Expr(raise), span)], vec![]), span));
         (d, k)
     }

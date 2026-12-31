@@ -1176,7 +1176,7 @@ def _fill_in(text: str, values: dict[str, str]) -> str:
             end = text.find(")", i)
             name = text[i + 1:end] if end > 0 else ""
             if end + 1 >= len(text) or name not in values:
-                raise KeyError(repr(name))
+                raise KeyError(name)
             var stop = end + 1
             while stop < len(text) - 1 and not text[stop].isalpha():
                 stop += 1

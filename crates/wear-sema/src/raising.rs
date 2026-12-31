@@ -118,7 +118,12 @@ pub fn analyse(c: &mut Checker, lams: &LamBodies, canon: &[InstId]) -> Raising {
     let mut w = Walk { c, calls: vec![], values: vec![closures], any: 0 };
     for i in 0..n {
         let Some(body) = w.c.insts[i].body.take() else { continue };
+        let any = w.any;
         w.block(&body.stmts, i, 0);
+        // The `try` of `__uncaught` is in every program.
+        if w.c.uncaught.is_some_and(|u| u.ix() == i) {
+            w.any = any;
+        }
         w.c.insts[i].body = Some(body);
     }
     for b in lams.values() {

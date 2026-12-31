@@ -1210,7 +1210,8 @@ impl<'a> Checker<'a> {
         }
         for name in ["__raise_key", "__raise_index", "__raise_zero", "__raise_assert", "__raise_value"] {
             if let Some(f) = self.prelude_fn(name) {
-                let i = self.instantiate(f, None, vec![], vec![STR], Span::default());
+                let params = if name == "__raise_key" { vec![STR, BOOL] } else { vec![STR] };
+                let i = self.instantiate(f, None, vec![], params, Span::default());
                 self.raisers.push(i);
             }
         }

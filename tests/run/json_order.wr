@@ -1,0 +1,13 @@
+# Values from JSON have the order and the equality of those of Python: true is 1.
+import json
+tasks = json.loads('[{"done": true, "id": 1}, {"done": false, "id": 2}, {"done": 0, "id": 1.5}]')
+print(sorted(tasks, key=lambda t: (t["done"], t["id"])))
+v = json.loads('[true, false, 1, 0, 1.0, 0.5, null, "a", "b"]')
+print(v[0] == v[2], v[1] == v[3], v[0] == v[4], v[6] == v[1], v[1] < v[0], v[0] > v[5], v[1] <= v[3], v[0] < v[2], v[7] < v[8], v[1] < v[2])
+print(max(v[:6]), min(v[:6]), sorted(v[:6]))
+print(len({v[0]: 1, v[2]: 2, v[4]: 3}), v[0] in [1], 1 == v[0])
+for a, b in [(v[6], v[2]), (v[7], v[2]), (v[2], v[7]), (v[6], v[6])]:
+    try:
+        print(a < b)
+    except TypeError as e:
+        print(e)

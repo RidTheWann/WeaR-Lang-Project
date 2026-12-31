@@ -1,0 +1,37 @@
+# A base class hears of every class that inherits from it, with the options behind the name of the base.
+class Exporter:
+    kinds = {}
+    names = []
+
+    def __init_subclass__(cls, kind=None, **kwargs):
+        super().__init_subclass__(**kwargs)
+        Exporter.names.append(cls.__name__)
+        if kind is not None:
+            cls.kinds[kind] = cls
+
+    def export(self, rows): raise NotImplementedError
+
+class Csv(Exporter, kind="csv"):
+    def export(self, rows): return "\n".join(",".join(r) for r in rows)
+
+class Tsv(Csv, kind="tsv"):
+    def export(self, rows): return "\n".join("\t".join(r) for r in rows)
+
+class Quiet(Exporter):
+    def export(self, rows): return ""
+
+print(Exporter.names, sorted(Exporter.kinds))
+print(repr(Exporter.kinds["tsv"]().export([["a", "b"], ["c", "d"]])))
+
+class Base:
+    log = []
+    def __init_subclass__(cls):
+        super().__init_subclass__()
+        Base.log.append("base " + cls.__name__)
+class Middle(Base):
+    def __init_subclass__(cls, level=1):
+        super().__init_subclass__()
+
+        Base.log.append(f"middle {cls.__name__} {level}")
+class Leaf(Middle, level=3): pass
+print(Base.log)
