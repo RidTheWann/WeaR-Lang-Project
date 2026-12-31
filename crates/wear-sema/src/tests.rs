@@ -464,8 +464,10 @@ fn argument_errors() {
 #[test]
 fn flow_errors() {
     rejects("# strict\ndef f(n: int) -> int:\n    if n > 0: return 1\nprint(f(1))", &["2: not every path of `f` returns a value"]);
-    rejects("def f(n: int):\n    if n > 0: x = 1\n    print(x)\nf(1)", &["3: `x` may not have a value here"]);
-    rejects("def f(n: int):\n    if n > 0: return 1\n    return \"a\"\nprint(f(1))", &["3: "]);
+    rejects("# strict\ndef f(n: int):\n    if n > 0: x = 1\n    print(x)\nf(1)", &["4: `x` may not have a value here"]);
+    rejects("def f(n: int) -> int:\n    if n > 0: return 1\n    return \"a\"\nprint(f(1))", &["3: `f` returns `int`, but this value is `str`"]);
+    let mixed = warnings("def f(n: int):\n    if n > 0: return 1\n    return \"a\"\nprint(f(1))");
+    assert!(matches!(&mixed[..], [w] if w.starts_with("3: values of several types meet here")), "{mixed:?}");
     rejects("# strict\nx: int? = none\nprint(x + 1)", &["3: `+` does not work between `int?` and `int`"]);
 }
 
@@ -496,8 +498,10 @@ fn list_literals_fit_their_neighbours() {
     has("x: float = (6 & 3 | 1 << 2) / 4 + (~1)\nprint(x)", &["/ 4.0"]);
     has("print([1] + [2.5])", &["[1.0]"]);
     has("xs: list[int?] = []\nprint([1] + xs)", &["list_concat([some(1)], xs)"]);
-    rejects("print([1] + [\"a\"])", &["1: cannot join `list[int]` and `list[str]`"]);
+    has("print([1] + [\"a\"])", &["list[Json]"]);
+    rejects("print([1, \"a\"] + 2)", &["1: `+` does not work between `list[Json]` and `int`"]);
     has("xs = [1]\nprint(xs + [none])", &["list[int?]"]);
+    rejects("xs: list[int] = [1]\nxs = xs + [none]", &["2: elements must have one type: expected `int`, found `none`"]);
     rejects("# strict\nx = 1\nx = none", &["3: "]);
     has("s: str? = none\nprint(len(s))", &["raise TypeError("]);
 }
@@ -741,7 +745,7 @@ fn packages() {
     let source = "import colors.indo\nexport def code() -> str: return colors.name() + colors.indo.nama()";
     let mut map = wear_syntax::source::SourceMap::new();
     let main = map.add("a/main.wr", source);
-    let p = compile(&mut map, main, &files, &Options { target: Target::Js, dialect: Some("en".into()) });
+    let p = compile(&mut map, main, &files, &Options { target: Target::Js, dialect: Some("en".into()), strict: false });
     let p = p.unwrap_or_else(|ds| panic!("{}", ds[0].msg.en)).program;
     assert_eq!(p.funcs.iter().filter(|f| f.export.is_some()).count(), 1);
     let p = p.dump();

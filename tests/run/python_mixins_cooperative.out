@@ -1,0 +1,5 @@
+run build ['start', 'end'] 1 ['Job', 'Logged', 'Timed', 'Base', 'object']
+true true true
+3
+1 false 5
+no zzz

@@ -26,6 +26,7 @@ mod jsonable;
 mod linear;
 mod lower;
 mod logging;
+mod lasting;
 mod late_fields;
 mod modules;
 mod namespaces;

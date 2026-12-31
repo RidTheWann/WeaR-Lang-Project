@@ -587,7 +587,8 @@ impl<'a> Checker<'a> {
         };
         let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
         let shown = self.t.show_all(method_params);
-        let (generic, name) = match base_name.split_once(' ') {
+        // `Proxy.__getattr__ size`; the name of a type may have a space, too.
+        let (generic, name) = match base_name.rsplit_once(' ').filter(|_| own_name.contains(' ')) {
             Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown)),
             None if generic => (true, format!("{base_name}({shown})")),
             None => (false, base_name),

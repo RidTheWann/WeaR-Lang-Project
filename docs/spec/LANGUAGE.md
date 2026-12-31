@@ -267,7 +267,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
   `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
-* Calls: positional then `name=value` arguments; defaults are evaluated at each call. In a function inside a function, a default that
+* Calls: positional then `name=value` arguments; defaults are evaluated at each call, but for a list, dict or set that the function itself changes: it is made once, as in Python, so that `def fib(n, memo={})` remembers. In a function inside a function, a default that
   mentions a variable of the outer one (`def add(x, i=i)`) keeps the value that it has when the `def` runs.
 * `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
   It is printed, compared, joined and returned as a tuple.

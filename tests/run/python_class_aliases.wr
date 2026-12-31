@@ -1,0 +1,21 @@
+registry = {}
+def register(name, *aliases):
+    def deco(cls):
+        for n in (name, *aliases):
+            registry[n] = cls
+        return cls
+    return deco
+class Shape:
+
+    def area(self): return 0
+@register("circle", "c")
+class Circle(Shape):
+    def __init__(self, r=1): self.r = r
+    def area(self): return 3 * self.r * self.r
+@register("square")
+class Square(Shape):
+    def __init__(self, s=2): self.s = s
+    def area(self): return self.s ** 2
+for k in ("circle", "c", "square"):
+    s = registry[k]()
+    print(k, type(s).__name__, s.area())

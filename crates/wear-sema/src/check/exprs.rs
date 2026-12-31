@@ -2825,10 +2825,13 @@ impl<'a> Checker<'a> {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         };
-        let x = self.coerce(x, common, &Why::Value);
         let y = self.coerce(y, common, &Why::Value);
+        // `name or None` is none for an empty text, but `some("")` counts as true.
+        let wrapped = matches!(self.t.get(common), TyK::Optional(_)) && !matches!(self.t.get(tx), TyK::Optional(_) | TyK::NoneT);
+        let x = if wrapped { x } else { self.coerce(x, common, &Why::Value) };
         let (st, r) = self.temp("v", x);
         let test = self.truthy(r.clone());
+        let r = if wrapped { self.coerce(r, common, &Why::Value) } else { r };
         let (then, other) = if is_and { (y, r) } else { (r, y) };
         block(vec![st], TExpr::new(TK::Cond(test.boxed(), then.boxed(), other.boxed()), common, span))
     }

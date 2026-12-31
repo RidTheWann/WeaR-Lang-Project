@@ -1,0 +1,38 @@
+# A list, dict or set as default value that the function changes is made once, as in Python.
+def fib(n, memo={}):
+    if n < 2: return n
+    if n not in memo:
+        memo[n] = fib(n - 1) + fib(n - 2)
+    return memo[n]
+print(fib(60))
+def add(x, xs=[]):
+    xs.append(x)
+    return xs
+print(add(1), add(2), add(3, [0]), add(4))
+class Path:
+    def __init__(self, start): self.start = start
+    def walk(self, to, seen=set()):
+        if to in seen: return "again " + str(to)
+        seen.add(to)
+        return f"{self.start}->{to}"
+p = Path("a")
+print(p.walk(1), p.walk(1), Path("b").walk(1), Path("b").walk(1, {5}))
+def fresh(x, xs=[]):
+    xs = xs + [x]
+    return xs
+print(fresh(1), fresh(2))
+def outer():
+    def count(key, table={}):
+        table[key] = table.get(key, 0) + 1
+        return table[key]
+    count("a"); count("a")
+    return count("a"), count("b")
+print(outer(), outer())
+def log(msg: str, lines: list[str] = []) -> int:
+    lines += [msg]
+    return len(lines)
+log("a"); print(log("b"))
+def calls(*args, hist=[]):
+    hist.append(len(args))
+    return list(hist)
+print(calls(1, 2), calls(), calls(1, hist=[]))
