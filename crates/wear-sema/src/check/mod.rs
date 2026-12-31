@@ -1447,7 +1447,7 @@ impl<'a> Checker<'a> {
                     let inner = d.span;
                     d.span = inst.at;
                     let optional = inst.params.iter().find(|t| matches!(self.t.kind_ref(**t), TyK::Optional(_)));
-                    if let (Some(t), true) = (optional, en.contains("?`")) {
+                    if let (Some(t), true) = (optional, names_optional(&en)) {
                         let shown = self.show(*t);
                         d.msg.en = format!("`{}` does not work: this value may be none (`{shown}`)", inst.name);
                         d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)", inst.name);
@@ -1488,6 +1488,11 @@ impl<'a> Checker<'a> {
         }
         d
     }
+}
+
+/// A type like `str?` in a message; `?` alone is a type that is not known.
+fn names_optional(text: &str) -> bool {
+    text.match_indices("?`").any(|(i, _)| !text[..i].ends_with([' ', '`', '(', '[']))
 }
 
 /// `return` occurs in the body.

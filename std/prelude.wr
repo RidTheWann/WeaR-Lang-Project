@@ -1086,6 +1086,8 @@ def next(it):
     if it is iter:
         for x in it:
             return x
+    elif __only_stops(it):
+        return it.__next__()
     else:
         # A method `__next__` returns none at the end or raises StopIteration itself.
         x = it.__next__()
@@ -1098,6 +1100,11 @@ def next(it, default):
         for x in it:
             return x
         return default
+    elif __only_stops(it):
+        try:
+            return it.__next__()
+        except StopIteration:
+            return default
     else:
         try:
             x = it.__next__()

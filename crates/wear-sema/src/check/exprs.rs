@@ -2147,6 +2147,11 @@ impl<'a> Checker<'a> {
                 let ty = self.concrete(x.ty);
                 Some(self.find_method(ty, m, None).is_some())
             }
+            ("__only_stops", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(self.only_stops(ty))
+            }
             // Several variables can hold the same one: a list, a dict, a set or an object of a class.
             ("__is_shared", [x]) => {
                 let x = self.expr(&x.value, None);
@@ -2157,6 +2162,12 @@ impl<'a> Checker<'a> {
                 let x = self.expr(&x.value, None);
                 let ty = self.concrete(x.ty);
                 Some(if name == "__is_flat" { self.is_flat(ty) } else { self.is_lasting(ty, &mut vec![]) })
+            }
+            // Whether `__send` can write the values of this type, or most of them.
+            ("__is_sendable", [x]) => {
+                let v = self.expr(&x.value, None);
+                let ty = self.concrete(v.ty);
+                Some(!(self.t.has_vars(ty) && self.put_off(ty, x.value.span)) && self.is_sendable(ty))
             }
             // An object of a class or a struct.
             ("__is_object", [x]) => {
