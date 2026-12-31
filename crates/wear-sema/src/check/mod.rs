@@ -282,6 +282,8 @@ pub struct Ctx<'a> {
     pub loops: Vec<LoopCx>,
     /// The loop that `run_loop` is about to begin.
     pub next_loop: LoopCx,
+    /// The expression that stands as a statement.
+    pub alone: Option<Span>,
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
@@ -845,6 +847,7 @@ impl<'a> Checker<'a> {
                 flow: Flow::default(),
                 loops: vec![],
                 next_loop: LoopCx::default(),
+                alone: None,
                 fixed: HashMap::new(),
                 promos: promos.clone(),
                 want_ret_opt: false,
@@ -1460,8 +1463,9 @@ impl<'a> Checker<'a> {
                         d.msg.en = format!("`{}` does not work: this value is always none", inst.name);
                         d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini selalu kosong", inst.name);
                     } else {
-                        d.msg.en = format!("`{}` does not work here: {en}", inst.name);
-                        d.msg.id = format!("`{}` tidak bisa dipakai di sini: {id}", inst.name);
+                        let name = inst.name.replace("__run_only(", "run(");
+                        d.msg.en = format!("`{name}` does not work here: {en}");
+                        d.msg.id = format!("`{name}` tidak bisa dipakai di sini: {id}");
                         d = d.note(inner, "inside the library", "di dalam pustaka");
                     }
                     at = inst.parent;

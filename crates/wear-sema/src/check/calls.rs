@@ -552,6 +552,16 @@ impl<'a> Checker<'a> {
 
     // ------------------------------------------------------ plain functions
 
+    /// `asyncio.run(main())` as a statement: on a web page, which cannot wait, this only starts `main`.
+    fn without_result(&self, f: FnId, span: Span) -> FnId {
+        let decl = self.d.func(f);
+        if self.cxr().alone != Some(span) || self.cxr().env.is_std || &**decl.name() != "run" {
+            return f;
+        }
+        let other = self.d.scopes[decl.module.0 as usize].get("__run_only");
+        other.and_then(|e| e.funcs.first().copied()).unwrap_or(f)
+    }
+
     pub(super) fn call_fns(
         &mut self,
         fs: &[FnId],
@@ -585,6 +595,7 @@ impl<'a> Checker<'a> {
         }
         let mut f = self.pick_for(fs, &args);
         if owner.is_none() && self.d.func(f).is_std {
+            f = self.without_result(f, span);
             f = self.for_literal_size(f, &mut args);
         }
         let decl = self.d.func(f);

@@ -438,7 +438,9 @@ impl<'a> Checker<'a> {
             return self.clauses(clauses, &mut |s| s.expr_stmt(elt, elt.span));
         }
         let errors = self.cxr().diags.len();
+        self.cx().alone = Some(e.span);
         let x = self.expr(e, None);
+        self.cx().alone = None;
         let useless = matches!(
             e.kind,
             ExprKind::Compare(..) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Binary(..)

@@ -46,6 +46,14 @@ class _Soon(_Caller):
     def __init__(self, f: fn()): self._f = f
     def _called(self, by: _Waitable?): self._f()
 
+# Begins to close an asynchronous generator that was left early.
+class _Start(_Caller):
+    _coro: coroutine[none]
+    def __init__(self, coro: coroutine[none]): self._coro = coro
+    def _called(self, by: _Waitable?):
+        t = Task(self._coro, none)
+        t._closes = true
+
 # A call that is still to come: the result of `call_soon` and `call_later`.
 class Handle:
     _target: _Caller?
@@ -161,9 +169,9 @@ class EventLoop:
     def _round(self):
         self._sweep()
         for c in __take_closers():
-            Task(c, none)
+            self._soon(_Start(c))
         if len(self._ready) == 0:
-            if len(self._timers) == 0 and _net_open == 0:
+            if len(self._timers) == 0 and len(_net_open) == 0:
                 raise RuntimeError("all tasks are waiting and nothing is left that could wake one of them")
             pause = self._timers[0]._when - self.time() if len(self._timers) > 0 else 3600.0
             if pause > 0.0:
@@ -221,6 +229,8 @@ class EventLoop:
 
     def run_forever(self):
         global _loop
+        if _on_page():
+            return
         _loop = self
         self._running = true
         try:
@@ -234,7 +244,7 @@ class EventLoop:
     def _finish(self):
         self._running = true
         try:
-            left = [t for t in self._tasks.values()]
+            left = [t for t in self._tasks.values() if not t._closes]
             if len(left) > 0:
                 for t in left:
                     t.cancel()
@@ -476,6 +486,8 @@ class AnyTask(_Waitable):
     _waiter: _Waitable? = none
     # The next step raises CancelledError.
     _must_cancel: bool = false
+    # It closes a generator, also when the others are cancelled at the end.
+    _closes: bool = false
     _cancels: int = 0
 
     def _enroll(self, name: str?):
@@ -519,6 +531,15 @@ class AnyTask(_Waitable):
     def _take(self): pass
     # Lets the coroutine go.
     def _drop(self): pass
+
+    # `await t` where the type of the result is not known: waits for the end, and raises the error if there is one.
+    async def __await_any(self):
+        global _waiting
+        if self._state == _PENDING:
+            _waiting = self
+            __pause()
+            _raise_thrown()
+        self._need_result()
 
     def _called(self, by: _Waitable?): self._step(none if by is none else by._outcome())
 
@@ -633,6 +654,8 @@ def ensure_future(x, *, loop = none): return _future(x)
 def _future(x):
     if __has_method(x, "add_done_callback"):
         return x
+    elif __has_method(x, "__await_any"):
+        return Task(x.__await_any(), none)
     else:
         return Task(x.__await__(), none)
 
@@ -647,7 +670,7 @@ def current_task(loop = none) -> AnyTask:
     return t
 
 # The tasks that have not ended, the oldest first.
-def all_tasks(loop = none) -> list[AnyTask]: return list(_loop._tasks.values())
+def all_tasks(loop = none) -> set[AnyTask]: return set(_loop._tasks.values())
 
 # ------------------------------------------------------------ waiting
 
@@ -1462,9 +1485,175 @@ class LifoQueue[T](Queue[T]):
 
 # --------------------------------------------------------- pages and nets
 
-def _on_page() -> bool: return false
-def _wake(loop: EventLoop): pass
-def _start_on_page(main): pass
-var _net_open = 0
-def _net_answers(): pass
-def _pause(seconds: float): __sleep(seconds)
+extern js def _has_page() -> bool = "() => typeof document === 'object'"
+extern js def _set_alarm(milliseconds: float, f: fn()) = "(ms, f) => { setTimeout(() => f(), ms); }"
+extern js def _net_start(id: int, url: str, method: str, headers: str, body: str, answer: fn(int, int, str, str)) = "wear_net.start"
+extern js def _net_take(answer: fn(int, int, str, str)) = "wear_net.take"
+extern js def _net_wait(seconds: float) = "wear_net.wait"
+
+_PAGE = _has_page() if __is_js_host() else false
+
+def _on_page() -> bool: return __is_js_host() and _PAGE
+
+# The browser calls the loop when something is to be done.
+def _wake(loop: EventLoop):
+    if __is_js_host():
+        if _PAGE and not loop._running:
+            _plan(loop)
+
+def _plan(loop: EventLoop):
+    loop._sweep()
+    var when = 0.0
+    if len(loop._ready) == loop._next and len(__closers) == 0:
+        if len(loop._timers) == 0:
+            return
+        when = loop._timers[0]._when
+    if loop._alarm < 0.0 or when < loop._alarm:
+        loop._alarm = when
+        loop._alarm_number += 1
+        n = loop._alarm_number
+        # Browsers cut the fraction off, and it would be too early then.
+        delay = (when - loop.time()) * 1000.0 + 1.0
+        _set_alarm(delay if when > 0.0 and delay > 0.0 else 0.0, () => _go_on(loop, n))
+
+# One turn on a page. It ends when nothing is ready any more, or after a while, so that the page can do its own work.
+def _go_on(loop: EventLoop, number: int):
+    # An earlier alarm took its place.
+    if number != loop._alarm_number or loop._running:
+        return
+    loop._alarm = -1.0
+    loop._running = true
+    end = loop.time() + 0.008
+    try:
+        while true:
+            for c in __take_closers():
+                loop._soon(_Start(c))
+            loop._run_ready()
+            if len(loop._ready) == 0 and len(__closers) == 0 or loop.time() > end:
+                break
+    finally:
+        loop._running = false
+        _wake(loop)
+    if loop._alarm < 0.0 and len(loop._tasks) == 0:
+        loop._report()
+
+var _page_runs = 0
+
+# The end of a coroutine that `run` started on a page.
+class _PageEnd(_Caller):
+    def _called(self, by: _Waitable?):
+        global _page_runs
+        _page_runs -= 1
+        e = none if by is none else by._outcome()
+        if e is not none:
+            _loop._report()
+        if _page_runs == 0:
+            for t in [t for t in _loop._tasks.values() if not t._closes]:
+                t.cancel()
+        if e is not none:
+            raise e
+
+def _start_on_page(main):
+    global _page_runs
+    _page_runs += 1
+    _future(main)._watch(_PageEnd())
+
+def _pause(seconds: float):
+    if __is_js_host() and len(_net_open) > 0:
+        # Shows what the program has printed.
+        __sleep(0.0)
+        _net_wait(seconds)
+    else:
+        __sleep(seconds)
+
+# What the server answered.
+class Response:
+    status: int
+    # Names are lower case.
+    headers: dict[str, str]
+    text: str
+
+    def __init__(self, status: int, headers: dict[str, str], text: str):
+        self.status = status
+        self.headers = headers
+        self.text = text
+
+    # The status says that all went well.
+    @property
+    def ok(self) -> bool: return 200 <= self.status < 300
+
+    # The text as JSON; raises ParseError.
+    def json(self) -> Json: return _parse_json(self.text)
+
+    def __repr__(self) -> str: return f"<Response {self.status}>"
+
+# Requests without an answer so far.
+var _net_open: dict[int, Future[Response]] = {}
+var _net_count = 0
+
+def _net_answers():
+    if __is_js_host() and len(_net_open) > 0:
+        _net_take(_net_done)
+
+def _net_done(id: int, status: int, headers: str, text: str):
+    f = _net_open.get(id)
+    if f is none or f.done():
+        return
+    if status == 0:
+        f.set_exception(ConnectionError(text))
+    else:
+        f.set_result(Response(status, {k: str(v) for k, v in _parse_json(headers).items()}, text))
+
+# Asks a web server. Raises ConnectionError if it does not answer. Native programs use the program `curl`, and the other
+# tasks wait until it is done.
+async def fetch(url: str, method: str = "GET", body: str = "", headers: dict[str, str] = {}) -> Response:
+    global _net_count
+    if not __is_js_host():
+        return _curl(url, method, body, headers)
+    _net_count += 1
+    id = _net_count
+    f: Future[Response] = Future()
+    _net_open[id] = f
+    try:
+        _net_start(id, url, method, _stringify(headers), body, _net_done)
+        return await f
+    finally:
+        del _net_open[id]
+
+def _curl(url: str, method: str, body: str, headers: dict[str, str]) -> Response:
+    words = ["curl", "--silent", "--show-error", "--include", "--suppress-connect-headers", "--location", "--proto", "=http,https"]
+    if method == "HEAD":
+        words.append("--head")
+    else:
+        words += ["--request", method]
+    for name, value in headers.items():
+        words += ["--header", f"{name}: {value}"]
+    if body != "":
+        words += ["--data-binary", "@-"]
+        if "content-type" not in {name.lower() for name in headers}:
+            words += ["--header", "content-type: text/plain;charset=UTF-8"]
+    words += ["--url", url]
+    for w in words:
+        if "\0" in w:
+            raise ValueError("embedded null byte")
+    code = _host.run("\0".join(words), "", "", body, _host.INPUT | _host.OUT | _host.ERR, 0.0)
+    if code >= _host.NOT_STARTED:
+        raise ConnectionError("fetch needs the program `curl`")
+    if code != 0:
+        raise ConnectionError(_host.run_text(1).strip())
+    var rest = _host.run_text(0)
+    var status = 0
+    found: dict[str, str] = {}
+    # A redirection has headers of its own in front.
+    while rest.startswith("HTTP/"):
+        head, _, after = rest.partition("\r\n\r\n")
+        lines = head.split("\r\n")
+        status = int(lines[0].split(" ")[1])
+        found.clear()
+        for line in lines[1:]:
+            name, _, value = line.partition(":")
+            found[name.strip().lower()] = value.strip()
+        rest = after
+        if not (status < 200 or 300 <= status < 400):
+            break
+    return Response(status, found, rest)

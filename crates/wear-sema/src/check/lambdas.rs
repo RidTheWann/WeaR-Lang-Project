@@ -613,6 +613,10 @@ impl<'a> Checker<'a> {
             return vec![TStmt { kind: TS::Expr(x), span }];
         }
         if self.t.get(ret) == TyK::Unit {
+            let written = self.frame().lambda.is_some_and(|l| matches!(self.lambdas[l.ix()].src, LamSrc::Lambda { .. }));
+            if written && self.coro_result(x.ty).is_some() && !self.cxr().env.is_std {
+                self.never_awaited(x.ty, span);
+            }
             return vec![TStmt { kind: TS::Expr(x), span }];
         }
         if let (TyK::Unit, TyK::Optional(_)) = (self.t.get(x.ty), self.t.get(ret)) {

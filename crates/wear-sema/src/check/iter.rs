@@ -883,12 +883,19 @@ impl<'a> Checker<'a> {
         orelse: Option<&'a ast::Block>,
         span: Span,
     ) -> TBlock {
-        let src = self.iter_any(iter);
+        let mut src = self.iter_any(iter);
+        let left = src.as_mut().filter(|_| matches!(iter.kind, ExprKind::AsyncIter(_))).and_then(|i| self.closed_later(i));
         let w = scan::writes(body);
         let sure = self.never_empty(iter);
         self.cx().next_loop = LoopCx { sure, ..self.start_loop(&w, span) };
         match src {
-            Some(i) => self.run_loop(i, target, &mut |s| s.block(body), orelse, span),
+            Some(i) => {
+                let out = self.run_loop(i, target, &mut |s| s.block(body), orelse, span);
+                match left {
+                    Some((first, last)) => vec![first, st(TS::Try { body: out, catches: vec![], finally: Some(vec![last]) }, span)],
+                    None => out,
+                }
+            }
             None => {
                 // Look for more mistakes with loop variables of unknown type.
                 self.frame().scopes.push(HashMap::new());

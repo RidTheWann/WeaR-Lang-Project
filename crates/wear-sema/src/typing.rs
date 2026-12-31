@@ -41,6 +41,10 @@ const ABILITIES: &[&str] = &[
     "SupportsRound",
 ];
 
+/// What `async` functions give. The last argument is the type of the results or, for the second group, the first one.
+const RESULTS: [&str; 2] = ["Awaitable", "Coroutine"];
+const STREAMS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncGenerator"];
+
 const CONTAINERS: [&str; 9] = ["list", "dict", "set", "daftar", "kamus", "himpunan", "List", "Dict", "Set"];
 
 pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) {
@@ -196,7 +200,7 @@ fn describes_type(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Index { obj, .. } => dotted(obj).is_some_and(|n| {
             let word = n.rsplit('.').next().unwrap_or(&n);
-            CONTAINERS.contains(&word) || matches!(word, "tuple" | "Tuple" | "Optional" | "Union" | "Callable" | "Literal") || ABILITIES.contains(&word)
+            CONTAINERS.contains(&word) || matches!(word, "tuple" | "Tuple" | "Optional" | "Union" | "Callable" | "Literal") || ABILITIES.contains(&word) || RESULTS.contains(&word)
         }),
         ExprKind::Binary(BinOp::BitOr, a, b) => {
             let plain = |e: &Expr| matches!(&e.kind, ExprKind::None) || matches!(&e.kind, ExprKind::Name(n) if matches!(&**n, "int" | "float" | "str" | "bool" | "bulat" | "desimal" | "teks" | "logika"));
@@ -209,7 +213,7 @@ fn describes_type(e: &Expr) -> bool {
 impl Typing {
     fn import(&mut self, i: &Import) {
         let known = |path: &[Ident]| MODULES.contains(&&*path.iter().map(|p| &*p.name).collect::<Vec<_>>().join("/"));
-        let all = || KNOWN.iter().chain(ABILITIES).copied();
+        let all = || KNOWN.iter().chain(ABILITIES).chain(&RESULTS).chain(&STREAMS).copied();
         match i {
             Import::From { path, names } if known(path) => {
                 for n in all() {
@@ -355,6 +359,14 @@ impl Typing {
                             _ => return None,
                         };
                         return Some(named(of, all(args).unwrap_or_default(), span));
+                    }
+                    // Tasks and other objects with `__await__` or `__aiter__` are accepted as well.
+                    Some(a) if RESULTS.contains(&a) || STREAMS.contains(&a) => {
+                        if param {
+                            return None;
+                        }
+                        let (of, part) = if RESULTS.contains(&a) { ("coroutine", args.into_iter().last()) } else { ("async_iter", args.into_iter().next()) };
+                        return Some(named(of, vec![self.normal(part?, false)?], span));
                     }
                     Some("Iterator" | "Generator") if path.len() > 2 => {
                         let mut args = all(args)?;

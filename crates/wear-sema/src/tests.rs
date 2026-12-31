@@ -542,6 +542,14 @@ fn warnings_do_not_stop() {
 }
 
 #[test]
+fn forgotten_await() {
+    let src = "import asyncio\nasync def f(): return 1\ndef each(g: fn()): g()\nasync def main():\n    f()\n    x = f()\n    if x: print(await x)\n    each(f)\n    each(lambda: f())\n    each(lambda: asyncio.create_task(f()))\nasyncio.run(main())";
+    let w = warnings(src);
+    let wants = ["5: this coroutine never runs", "7: this condition is always true", "8: this function is `async`", "9: this coroutine never runs"];
+    assert!(w.len() == wants.len() && w.iter().zip(wants).all(|(g, w)| g.starts_with(w)), "{w:#?}");
+}
+
+#[test]
 fn help_fits_the_mistake() {
     // An annotated result does not become optional through a `return none`.
     let f = |result: &str| format!("def f(x: int){result}:\n    if x > 0: return 1\nprint(f(0))");
