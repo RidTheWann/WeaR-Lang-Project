@@ -1912,7 +1912,8 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         let x = self.value(c, None);
-        let is_error = self.is_class(x.ty) && self.upcast_path(x.ty, base).is_some();
+        let ty = if let TyK::Optional(t) = self.kind(x.ty) { t } else { x.ty };
+        let is_error = self.is_class(ty) && self.upcast_path(ty, base).is_some();
         if !is_error && !matches!(self.kind(x.ty), TyK::NoneT | TyK::Error) && !self.t.has_error(base) {
             let shown = self.show(x.ty);
             self.err(

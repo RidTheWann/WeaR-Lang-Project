@@ -113,6 +113,7 @@ impl<'a> Checker<'a> {
     pub fn await_expr(&mut self, e: &'a Expr, want: Option<Ty>, span: Span) -> TExpr {
         let hint = want.filter(|w| !self.t.has_vars(*w)).map(|w| self.coro_type(w));
         let x = self.expr(e, hint);
+        let x = self.hoped_value(x);
         if !self.frame().ret.is_async && !self.t.has_error(x.ty) {
             self.diag(
                 Diag::error(span, "`await` cannot be used in a generator expression", "`await` (`tunggu`) tidak bisa dipakai di dalam ekspresi generator").help(
@@ -186,6 +187,10 @@ impl<'a> Checker<'a> {
                 "`tunggu asyncio.gather(*xs)` menunggu semuanya",
             ),
             TyK::Nom(..) if self.async_elem(ty).is_some() => self.about_coroutine(d, ty),
+            TyK::Optional(t) if self.coro_result(t).is_some() || self.find_method(t, "__await__", Some(0)).is_some() => d.help(
+                "the value may be none: test it with `if x is not none`, or use `x!`",
+                "nilainya mungkin kosong: periksa dengan `if x is not none`, atau pakai `x!`",
+            ),
             _ => d.help(
                 "only the call of an `async def` function has to be awaited; leave `await` out",
                 "hanya pemanggilan fungsi `async def` (`asinkron fungsi`) yang perlu ditunggu; hapus `await`",
@@ -220,6 +225,7 @@ impl<'a> Checker<'a> {
     pub fn async_iter_expr(&mut self, e: &'a Expr) -> Option<IterSrc> {
         let span = e.span;
         let x = self.value(e, None);
+        let x = self.hoped_value(x);
         if !self.frame().ret.is_async {
             self.no_async_generator(span);
             return None;
