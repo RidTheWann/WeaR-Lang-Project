@@ -1807,6 +1807,9 @@ impl<'a> Checker<'a> {
         }
         // Before the first `return` the type is a guess from an earlier pass.
         let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
+        if self.takes_any(from, ret.ty, &why, x.span) {
+            return vec![];
+        }
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
             Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],

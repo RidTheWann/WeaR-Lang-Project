@@ -1113,6 +1113,7 @@ impl<'a> Checker<'a> {
                         _ if collects && !is_element(&params[p], &full) => self.collected(x, t),
                         _ => x,
                     };
+                    let x = if is_std && full.is_empty() { self.plain_elements(x, t) } else { x };
                     self.coerce(x, t, &why)
                 }
                 None => {
