@@ -1,0 +1,30 @@
+import re
+def must(m):
+    assert m is not None
+    return m
+print(re.findall(r"\b\w+@\w+\.com\b", "a@b.com x c@d.com"), re.sub(r"(\w+) (\w+)", r"\2 \1", "hello world foo bar"), re.sub(r"(?P<a>\w)(?P<b>\d)", r"\g<b>\g<a>", "a1 b2"), re.sub(r"\d+", lambda m: str(int(m.group()) * 2), "a 5 b 10"), re.subn("a", "b", "banana"), re.sub("a", "b", "banana", count=2))
+m = must(re.match(r"(?P<year>\d{4})-(?P<month>\d\d)(-(?P<day>\d\d))?", "2024-05 rest"))
+print(m, m.group(), m.group(0), m.group("year"), m["month"], m.group(1, 2), m.groups(), m.groups("-"), m.groupdict(), m.start(), m.end(1), m.span("month"), m.lastindex, m.lastgroup, m.string, m.re.pattern, m.pos, m.endpos, m.expand(r"\g<month>/\1"))
+p = re.compile(r"(\d+)\s*(kg|g)?", re.IGNORECASE | re.VERBOSE); print(p, p.pattern, p.flags, p.groups, p.groupindex, p.findall("5 KG 10g 3"), bool(p.search("x")), must(p.search("ab 12 kg", 4)).group(), p.fullmatch("12kg"), p.match("x12"))
+print(re.split(r"[,;]\s*", "a, b;c,d"), re.split(r"(,)", "a,b,c", maxsplit=1), re.split(r"\s+", " a b "), re.escape("a.b*c d-e_f"), re.split("x*", "axbc"))
+for m in re.finditer(r"(?i)the", "The cat the dog"): print(m.start(), m.group(), m.span())
+print(re.findall(r"^(\w+)=(.*)$", "a=1\nb=2", re.M), re.findall(r"a.b", "a\nb", re.DOTALL), re.findall(r"a.b", "a\nb"), must(re.search(r"(?<!\d)\d{2}(?!\d)", "123 45 6")).group(), must(re.search("(a)|(b)", "b")).groups())
+tok = re.compile(r"""
+   (?P<NUM>\d+(\.\d*)?)   # number
+ | (?P<ID>[A-Za-z_]\w*)
+ | (?P<OP>[+\-*/=()])
+ | (?P<WS>\s+)
+""", re.X)
+print([(m.lastgroup, m.group()) for m in tok.finditer("x = 3.14 * (y2 + 1)") if m.lastgroup != "WS"])
+for bad in ["(", "[a", "a**", "(?P<x>a)(?P<x>b)", "*a", "a{2,1}", "\\", "(?z)", ")", "(?P<1a>x)", "[b-a]", r"\2(a)"]:
+    try: re.compile(bad)
+    except re.error as e: print(repr(bad), e, e.msg, e.pos, e.pattern)
+print(re.sub(r"(a)(b)?", r"[\1\2]", "ab a"), re.sub("", "-", "abc"), re.sub(r"x*", "-", "abxd"), re.sub(r"\n", r"\\n", "a\nb"), re.findall("", "ab"), re.findall(r"(a)(b)?", "ab a"))
+print(re.match(r"\d+", "abc") is None, re.fullmatch("[a-c]+", "abcab") is not None, must(re.search(r"[^\W\d_]+", "12_abé9")).group(), re.search(r"\w+", "é", re.ASCII), re.A | re.M)
+print(re.sub(r"(?P<w>\w+)", lambda m: m.group("w").capitalize(), "hello big world"), re.sub("(a)", r"\g<1>0", "a"), re.findall(r"(?:ab)+?", "ababab"), re.findall(r"[\w.+-]+", "a.b+c d-e"), re.sub(r"\s{2,}", " ", "a   b    c"), must(re.search(r"(\w)\1", "hello")).group())
+def conv(m): return {"a": "1", "b": "2"}.get(m.group(0), "?")
+print(re.sub("[a-z]", conv, "abc"), re.compile("a").sub("b", "aaa", 1), re.compile("(?m)^x").flags, re.compile("a") == re.compile("a"), re.compile(r"(\d)(\d)").sub(r"\2\1", "1234"), re.findall(r"\d(?=€)", "5€ 6$"))
+pat = re.compile(r"(\w+):\s*(\d+)"); d = {k: int(v) for k, v in pat.findall("a: 1, b: 22")}; print(d); print(dict(re.findall(r"(\w)=(\w)", "a=b c=d")))
+if (m := re.search(r"id=(\d+)", "x id=42")): print(m.group(1), int(m[1]) + 1)
+print(must(re.search("a", "ba", flags=re.I)).start(), len(re.findall(r".", "日本語")), re.sub(r"\bfoo\b", "bar", "foo foobar foo"), must(re.match(r"(a+)+b", "aaaab")).span(1), must(re.search("a|ab", "ab")).group(), re.search(r"\A\d+\Z", "12") is not None)
+print(re.findall(r"(?s:.)b(?-i:c)", "\nbc", re.I), re.findall(r"(?>a+)b", "aab"), re.findall("a++b", "aab"), must(re.match(r"(?P<q>['\"]).*?(?P=q)", "'it' x")).group(), re.sub(r"(?<=a)b", "X", "ab cb"), re.findall(r"(a)?(?(1)b|c)", "ab c"))

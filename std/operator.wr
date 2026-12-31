@@ -28,3 +28,45 @@ def concat(a, b): return a + b
 def contains(a, b) -> bool: return b in a
 def getitem(a, i): return a[i]
 def setitem(a, i, x): a[i] = x
+def delitem(a, i): del a[i]
+def is_(a, b) -> bool:
+    if b is none:
+        return a is none
+    else:
+        return a is b
+def is_not(a, b) -> bool: return not is_(a, b)
+def index(a: int) -> int: return a
+def inv(a): return ~a
+def countOf(a, b) -> int: return sum([1 for x in a if x == b])
+def indexOf(a, b) -> int:
+    for i, x in enumerate(a):
+        if x == b:
+            return i
+    raise ValueError("sequence.index(x): x not in sequence")
+def length_hint(a, default: int = 0) -> int: return len(a)
+# The value of `a += b`: a list changes, a number does not.
+def iadd(a, b):
+    var x = a
+    x += b
+    return x
+def isub(a, b):
+    var x = a
+    x -= b
+    return x
+def imul(a, b):
+    var x = a
+    x *= b
+    return x
+def iand(a, b):
+    var x = a
+    x &= b
+    return x
+def ior(a, b):
+    var x = a
+    x |= b
+    return x
+def ixor(a, b):
+    var x = a
+    x ^= b
+    return x
+def iconcat(a, b): return iadd(a, b)

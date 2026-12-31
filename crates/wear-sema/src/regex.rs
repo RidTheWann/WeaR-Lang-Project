@@ -131,6 +131,9 @@ fn groups(pattern: &str, verbose: bool) -> usize {
             }
             ']' => set = false,
             '#' if verbose && !set => i += c[i..].iter().position(|x| *x == '\n').unwrap_or(c.len()),
+            '(' if !set && c[i..].starts_with(&['(', '?', '#']) => i += c[i..].iter().position(|x| *x == ')').unwrap_or(c.len()),
+            // `(?(1)yes|no)` has a parenthesis that is no group.
+            '(' if !set && c[i..].starts_with(&['(', '?', '(']) => i += 2,
             '(' if !set => {
                 let named = c.get(i + 2) == Some(&'P') && c.get(i + 3) == Some(&'<') || c.get(i + 2) == Some(&'<') && !matches!(c.get(i + 3), Some('=' | '!'));
                 n += usize::from(c.get(i + 1) != Some(&'?') || named);

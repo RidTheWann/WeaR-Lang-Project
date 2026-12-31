@@ -1,15 +1,15 @@
 Order #24: 6 apples, 20 Pears; order #14: 2 kiwi
 Order ###: 3 apples, 10 Pears; order #7: 1 kiwi
 ['Order', 'order'] ['order']
-3 apples 3 ['3', 'apples'] {'n': '3', 'what': 'apples'} 11 (11, 19)
-10 Pears 10 ['10', 'Pears'] {'n': '10', 'what': 'Pears'} 21 (21, 29)
-1 kiwi 1 ['1', 'kiwi'] {'n': '1', 'what': 'kiwi'} 41 (41, 47)
+3 apples 3 ('3', 'apples') {'n': '3', 'what': 'apples'} 11 (11, 19)
+10 Pears 10 ('10', 'Pears') {'n': '10', 'what': 'Pears'} 21 (21, 29)
+1 kiwi 1 ('1', 'kiwi') {'n': '1', 'what': 'kiwi'} 41 (41, 47)
 Order #12: apples=3, Pears=10; order #7: kiwi=1
 ['Order #12', '3 apples', '10 Pears', 'order #7', '1 kiwi'] ['Order #12', '3 apples, 10 Pears; order #7: 1 kiwi']
 Order #12 12 Order
 none false true
 AB 1 cd
-[['a', '1'], ['bb', 'two words']]
+[('a', '1'), ('bb', 'two words')]
 ['Pears'] ['Pears'] ['ABC'] ['x', 'BCd'] ['Pears']
 ['10 Pears'] ['10 Pears']
 ['10 Pears']
