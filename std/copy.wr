@@ -22,20 +22,20 @@ def deepcopy[T](x: T, memo: _Memo? = none) -> T:
     elif __is_flat(x):
         return x.copy()
     else:
-        return _whole(x, _Memo(false))
+        all = _Memo(false)
+        new = _deep(x, all)
+        all.end()
+        return new
 
 # The same with the generators, files and locks themselves inside the copy.
 def _around[T](x: T) -> T:
     if __is_fixed(x):
         return x
     else:
-        return _whole(x, _Memo(true))
-
-def _whole[T](x: T, memo: _Memo) -> T:
-    try:
-        return _deep(x, memo)
-    finally:
-        memo.end()
+        all = _Memo(true)
+        new = _deep(x, all)
+        all.end()
+        return new
 
 def _refuse[T](x: T) -> T:
     kind = "generator"
@@ -82,7 +82,10 @@ class _Memo:
             known[k] = (x, new)
             return new
         elif __is_bound(x):
-            return x if self._lenient else _refuse(x)
+            if self._lenient:
+                return x
+            self.end()
+            return _refuse(x)
         else:
             new = __clone(x)
             known[k] = (x, new)

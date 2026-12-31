@@ -106,12 +106,14 @@ impl<'a> Checker<'a> {
         }
         for p in items.iter() {
             let Piece::One(v) = p else { continue };
-            let x = self.av(v, common.filter(|_| !mixed && !counted));
+            let x = self.av(v, common.filter(|_| !mixed));
             let x = self.require_value(x);
             if matches!(x.kind, TK::Error) {
                 return Some(x);
             }
             common = match common {
+                // Looking for a common type would make `[1] * 2` a list of floats if there is one beside it.
+                _ if counted => None,
                 None => Some(x.ty),
                 Some(c) => self.join_types(c, x.ty).or_else(|| {
                     mixed = true;
