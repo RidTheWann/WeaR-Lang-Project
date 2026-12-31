@@ -51,6 +51,8 @@ struct Source<'a> {
     vars: Rc<Vec<VarInfo<'a>>>,
     uses: Rc<Uses>,
     lam_funcs: HashMap<LamId, FuncId>,
+    /// Called before the end of the program.
+    before_exit: Vec<InstId>,
 }
 
 pub struct Lower<'c, 'a> {
@@ -253,7 +255,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             slot_ids: HashMap::new(),
             lams,
             changes,
-            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::new() },
+            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::new(), before_exit: vec![] },
             fns: vec![],
             raising,
         }
@@ -530,7 +532,10 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
             }
         }
-        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::new() };
+        // `os._exit` waits for nobody, but an error and `sys.exit` do.
+        let at_end = self.c.at_end.filter(|_| self.c.uncaught == Some(i));
+        let before_exit = at_end.into_iter().chain(self.c.close_files).collect();
+        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::new(), before_exit };
         let raises = self.raising.of(i);
         self.function(f, None, raises, &body.params, &body.stmts);
     }
@@ -1236,14 +1241,16 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             TK::Builtin(b, args) => {
                 let mut args = self.exprs(args);
-                let (Builtin::Exit, Some(close)) = (b, self.c.close_files) else {
+                if !matches!(b, Builtin::Exit) || self.src.before_exit.is_empty() {
                     return self.builtin(*b, args, ty, span);
-                };
+                }
                 // `exit` does not release the variables, so open files are closed first.
                 let mut ss = vec![];
                 args = args.into_iter().map(|a| self.hold(a, "code", &mut ss)).collect();
-                let close = ex(ExprKind::Call(self.func(close), vec![]), UNIT_T, span);
-                ss.push(st(StmtKind::Expr(close), span));
+                for f in self.src.before_exit.clone() {
+                    let call = ex(ExprKind::Call(self.func(f), vec![]), UNIT_T, span);
+                    ss.push(st(StmtKind::Expr(call), span));
+                }
                 return self.with(ss, bi(Builtin::Exit, args, ty, span));
             }
             TK::New => {

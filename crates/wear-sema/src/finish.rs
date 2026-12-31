@@ -34,7 +34,7 @@ fn literal(e: &wear_syntax::ast::Expr) -> Option<ExprKind> {
 /// Turns a checked program into IR.
 pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<Diag>> {
     let modules = c.module_insts.clone();
-    let uncaught = c.uncaught;
+    let (uncaught, at_end) = (c.uncaught, c.at_end);
     let mut exports = vec![];
     for i in 0..c.insts.len() {
         if let (InstKind::Fn(f), false) = (&c.insts[i].kind, c.insts[i].generic) {
@@ -52,6 +52,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         (l.funcs[f].export, l.funcs[f].defaults) = (Some(name), defaults);
     }
     let uncaught = uncaught.map(|i| l.func(i));
+    let at_end = at_end.map(|i| l.func(i));
     let error = l.c.error_type();
     let error = l.ty(error);
     let Type::Class(error_class) = *l.types.get(error) else {
@@ -158,6 +159,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
     let call = |f: FuncId, args: Vec<Expr>| ex(ExprKind::Call(f, args), TypeTable::UNIT, Span::default());
     let start: Block = inits
         .iter()
+        .chain(&at_end)
         .filter(|f| !p.funcs[f.0 as usize].body.is_empty())
         .map(|f| st(StmtKind::Expr(call(*f, vec![])), Span::default()))
         .collect();
