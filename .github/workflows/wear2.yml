@@ -30,11 +30,17 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Unit tests
-        run: cargo test --release --workspace
+        run: cargo test --release --workspace --no-fail-fast
       - name: Build the compiler
+        if: ${{ !cancelled() }}
         run: cargo build --release -p wear-cli
       - name: Language tests on every available target
+        if: ${{ !cancelled() }}
         run: ./target/release/wear selftest tests
+        shell: bash
+      - name: Language tests with the compiler and libraries of Visual Studio
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: WEAR_CC=clang ./target/release/wear selftest tests --target native
         shell: bash
       - uses: actions/upload-artifact@v4
         with:

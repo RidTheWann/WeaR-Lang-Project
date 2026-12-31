@@ -117,12 +117,17 @@ pub fn cc_flags(cc: &Cc, mode: Mode, opts: &Opts, modules: &[String]) -> (Vec<St
     if opts.minimal {
         after.extend(match cc.os {
             Os::Macos => ["-Wl,-dead_strip", "-Wl,-x"],
+            Os::Windows if cc.is_msvc => ["-Wl,/OPT:REF", "-Wl,/OPT:ICF"],
             _ => ["-Wl,--gc-sections", "-s"],
         });
     }
     if cc.os == Os::Windows {
-        // Otherwise the program needs the compiler's own DLLs on the user's machine.
-        after.push("-static");
+        // As much stack as on the other systems; the default is 1 or 2 MB.
+        after.push(if cc.is_msvc { "-Wl,/STACK:8388608" } else { "-Wl,--stack,8388608" });
+        if !cc.is_msvc {
+            // Otherwise the program needs the compiler's own DLLs on the user's machine.
+            after.push("-static");
+        }
     } else {
         after.push("-lm");
     }

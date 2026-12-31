@@ -271,6 +271,10 @@ impl B {
     }
 }
 
+/// On Windows gcc is MinGW; the sanitizers need more than is there.
+#[cfg(windows)]
+const COMPILERS: &[(&str, &[&str])] = &[("gcc", &["-O1"]), ("gcc", &["-O2"])];
+#[cfg(not(windows))]
 const COMPILERS: &[(&str, &[&str])] = &[
     ("clang", &["-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DWR_LIBC_MALLOC"]),
     ("clang", &["-O2"]),
@@ -282,7 +286,7 @@ pub fn compile(source: &str, cc: &str, flags: &[&str]) -> PathBuf {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("wear-c-tests-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (c, exe) = (dir.join(format!("t{id}.c")), dir.join(format!("t{id}")));
+    let (c, exe) = (dir.join(format!("t{id}.c")), dir.join(format!("t{id}{}", std::env::consts::EXE_SUFFIX)));
     std::fs::write(&c, source).unwrap();
     // For looking at the generated code: the file named after the test.
     if let (Ok(keep), Some(test)) = (std::env::var("WEAR_KEEP_C"), std::thread::current().name()) {

@@ -55,9 +55,12 @@ fn native_library() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     };
-    run("clang", &["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O2", "-fwrapv", "-shared", "-fPIC", "-o", "libx.so", "lib.c", "-lm"]);
-    run("clang++", &["-o", "main", "main.cpp", "./libx.so"]);
-    assert_eq!(run("./main", &[]), "loaded\nhi wö 1|\nhi wö hi wö 2|\n2.5 5\n");
+    let (cc, cpp, lib) = if cfg!(windows) { ("gcc", "g++", "x.dll") } else { ("clang", "clang++", "./libx.so") };
+    let flags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O2", "-fwrapv", "-shared"];
+    let position = if cfg!(windows) { &[][..] } else { &["-fPIC"] };
+    run(cc, &[&flags[..], position, &["-o", lib, "lib.c", "-lm"]].concat());
+    run(cpp, &["-o", "main", "main.cpp", lib]);
+    assert_eq!(run(&dir.join("main").display().to_string(), &[]), "loaded\nhi wö 1|\nhi wö hi wö 2|\n2.5 5\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -85,8 +88,9 @@ fn c_functions() {
     });
     let mut out = b.emit(CTarget::Native, false, false).source;
     out.push_str("wr_str *wr_str_chr_test(int64_t c) { return wr_str_chr(c, 0); }\n");
-    let flags = ["-O1", "-fsanitize=address,undefined", "-DWR_LIBC_MALLOC"];
-    assert_eq!(compile_and_run(&out, "clang", &flags), ("one\ntwo\n2.0\n[]\nA\n".into(), String::new(), 0));
+    let sanitized = ["-O1", "-fsanitize=address,undefined", "-DWR_LIBC_MALLOC"];
+    let (cc, flags) = if cfg!(windows) { ("gcc", &["-O1"][..]) } else { ("clang", &sanitized[..]) };
+    assert_eq!(compile_and_run(&out, cc, flags), ("one\ntwo\n2.0\n[]\nA\n".into(), String::new(), 0));
 }
 
 #[test]
@@ -142,7 +146,8 @@ fn wasm_module_with_glue() {
         .unwrap();
     let errors = String::from_utf8_lossy(&cc.stderr);
     assert!(cc.status.success() && errors.is_empty(), "{errors}");
-    let loader = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/js/wasm_loader.js");
+    let loader = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/js/wasm_loader.js").replace('\\', "/");
+    let loader = if cfg!(windows) { format!("file:///{loader}") } else { loader };
     let main = format!(
         "import * as loader from {loader:?};\nimport fs from 'node:fs';\n\
          const app = await loader.instantiate(fs.readFileSync('a.wasm'), {{ glue: {} }});\napp.run();\n\
