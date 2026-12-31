@@ -129,7 +129,12 @@ impl<'a> Cx<'a> {
 
     pub fn call_extern(&mut self, id: ExternId, args: &[Js]) -> Js {
         let e = &self.p.externs[id.0 as usize];
-        let args: Vec<String> = args.iter().zip(&e.params).map(|(a, ty)| self.export_value(&a.arg(), *ty)).collect();
+        let mut args: Vec<String> = args.iter().zip(&e.params).map(|(a, ty)| self.export_value(&a.arg(), *ty)).collect();
+        // The support code of the standard modules (`wear_game.rect`) shows nothing that competes with printed text.
+        let shows = self.prints && !matches!(&self.externs[id.0 as usize], Callee::Path(path) if path.starts_with("wear_"));
+        if let (true, Some(last)) = (shows, args.last_mut()) {
+            *last = format!("{}({last})", self.rt("$flushed"));
+        }
         let args = args.join(", ");
         let callee = match &self.externs[id.0 as usize] {
             Callee::Path(path) => path.clone(),
@@ -140,7 +145,11 @@ impl<'a> Cx<'a> {
                 return Js::call(format!("{panic}({text}, 0)"), Kind::Effect);
             }
         };
-        let text = self.import_value(&format!("{callee}({args})"), e.ret);
+        let call = match shows && args.is_empty() {
+            true => format!("({}(), {callee}())", self.rt("$flush")),
+            false => format!("{callee}({args})"),
+        };
+        let text = self.import_value(&call, e.ret);
         let mut out = Js::call(text, Kind::Effect);
         if out.text.ends_with("| 0") || out.text.ends_with(">>> 0") || out.text.contains(" & ") {
             out = out.with_prec(prec::BIT_OR.min(prec::BIT_AND));
@@ -192,9 +201,12 @@ impl<'a> Cx<'a> {
             }
             Type::Func { .. } => {
                 let adapter = self.adapter(ty);
-                let root = self.error_root();
+                let report = match p.uncaught {
+                    Some(f) => format!(", {}, {}", self.error_root(), self.funcs[f.0 as usize]),
+                    None => String::new(),
+                };
                 let f = self.rt("$callback");
-                format!("{f}({v}, {adapter}, {root})")
+                format!("{f}({v}, {adapter}{report})")
             }
             _ => v.to_string(),
         }
