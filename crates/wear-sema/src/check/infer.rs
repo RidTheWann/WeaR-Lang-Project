@@ -882,8 +882,11 @@ impl<'a> Checker<'a> {
         if let Some(v) = self.json_variant(e.ty, to) {
             return Ok(TExpr::new(TK::EnumLit(v, vec![e]), to, span));
         }
-        if self.is_json(to) && self.is_no_data(e.ty) {
-            return Err(e);
+        if self.is_json(to) && matches!(self.t.get(e.ty), TyK::Func(..)) && !self.strict {
+            return self.function_value(e.clone(), span).ok_or(e);
+        }
+        if self.is_json(to) && !self.strict && !self.cxr().env.is_std {
+            self.any_parts(e.ty, to);
         }
         // In the library `__from_tuple__` tells a tuple from a list.
         let of_tuple = match (self.t.get(e.ty), self.t.get(to)) {
@@ -909,7 +912,7 @@ impl<'a> Checker<'a> {
             }
             _ => match (long, self.long_tuple(e.ty)) {
                 (Some(to), Some(from)) if self.t.zonk(from) != self.t.zonk(to) && !self.t.has_vars(to) && !self.t.has_vars(from) => {
-                    let fits = self.is_json(to) && self.is_data(from) || self.join_types(from, to).is_some_and(|t| self.t.zonk(t) == self.t.zonk(to));
+                    let fits = self.is_json(to) && self.can_be_any(from) || self.join_types(from, to).is_some_and(|t| self.t.zonk(t) == self.t.zonk(to));
                     if !fits {
                         return Err(e);
                     }
@@ -979,6 +982,10 @@ impl<'a> Checker<'a> {
                 let b = *b;
                 let inner = self.try_coerce(e, b)?;
                 Ok(TExpr::new(TK::Some(inner.boxed()), to, span))
+            }
+            (TyK::Func(..), TyK::Var(_)) if self.any_functions && !self.t.open_lit(sto) && !self.cxr().env.is_std => {
+                let Some(json) = self.program_json().filter(|j| self.t.unify(sto, *j)) else { return Err(e) };
+                self.function_value(e.clone(), span).map(|x| TExpr { ty: json, ..x }).ok_or(e)
             }
             (_, TyK::Var(_)) | (TyK::Var(_), _) => {
                 if self.t.unify(e.ty, to) {
@@ -1087,7 +1094,7 @@ impl<'a> Checker<'a> {
             (_, TyK::Optional(b)) => self.stands_for(a, b),
             (TyK::Int(a), TyK::Int(b)) => Self::int_fits(a, b),
             (TyK::Int(_), TyK::Float(_)) => true,
-            _ if self.is_json(b) => self.is_data(a),
+            _ if self.is_json(b) => self.can_be_any(a),
             _ => self.is_class(a) && self.is_class(b) && self.upcast_path(a, b).is_some(),
         }
     }
@@ -1155,13 +1162,24 @@ impl<'a> Checker<'a> {
             let fits = match self.t.get(y) {
                 TyK::Tuple(ts) => ts.is_empty() || self.all_fit(&ts, elem),
                 // The columns of a table: `("Name", "Apple")` and `("Qty", 3)`.
-                TyK::Nom(..) if self.is_json(elem) => self.long_tuple(y).is_some_and(|t| self.is_data(t)),
-                TyK::Nom(..) if self.long_tuple(y).is_some_and(|t| self.is_json(t) && self.is_data(elem)) => continue,
+                TyK::Nom(..) if self.is_json(elem) => self.long_tuple(y).is_some_and(|t| self.can_be_any(t)),
+                TyK::Nom(..) if self.long_tuple(y).is_some_and(|t| self.is_json(t) && self.can_be_any(elem)) => continue,
                 _ => false,
             };
             return fits.then_some(x);
         }
-        Some(if self.from_hook(a).is_some() { a } else { b })
+        [(a, b), (b, a)].into_iter().find(|(x, y)| self.can_make(*x, *y)).map(|(x, _)| x)
+    }
+
+    /// `to` has a `__from__` that may take a value of type `t`: that of `Decimal` declares that it wants an int.
+    fn can_make(&mut self, to: Ty, t: Ty) -> bool {
+        let Some((f, _)) = self.from_hook(to) else { return false };
+        let Some(want) = self.hook_param(f, to) else { return true };
+        let t = match self.t.get(t) {
+            TyK::Optional(t) => t,
+            _ => t,
+        };
+        self.t.has_vars(t) || self.stands_for(t, want)
     }
 
     fn join_plain(&mut self, a: Ty, b: Ty) -> Option<Ty> {
@@ -1234,7 +1252,7 @@ impl<'a> Checker<'a> {
                 Some(self.t.func(x.to_vec(), r))
             }
             // One gives an int and the other a float or a str: closures around them convert the results.
-            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_data(*r) && self.is_data(*q) => {
+            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.can_be_any(*r) && self.can_be_any(*q) => {
                 let (x, y, r, q) = (x.clone(), y.clone(), *r, *q);
                 if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
                     return None;
@@ -1272,6 +1290,18 @@ impl<'a> Checker<'a> {
     /// Makes sure that `op` works on type `ty`, checking the methods it uses.
     pub fn need(&mut self, op: Op, ty: Ty, span: Span) {
         self.check_op(op, ty, span);
+    }
+
+    /// The key of a literal. `expected`: its type has been checked where it was written, or else the last round has found
+    /// it out, and then nobody has looked at it yet.
+    pub(super) fn need_key(&mut self, ty: Ty, expected: bool, span: Span) {
+        match expected {
+            true => {
+                self.told_keys.insert(span);
+                self.needs.push((Op::Hash, ty, span));
+            }
+            false => self.need(Op::Hash, ty, span),
+        }
     }
 
     fn check_op(&mut self, op: Op, ty: Ty, span: Span) -> bool {

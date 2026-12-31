@@ -122,7 +122,7 @@ impl Parser<'_> {
     }
 
     /// The brackets at `i` are followed by an assignment operator.
-    fn element_assigned(&self, i: usize) -> bool {
+    pub(super) fn element_assigned(&self, i: usize) -> bool {
         let close = self.toks[i].is(Op::LBracket).then(|| self.pair(i)).flatten();
         close.is_some_and(|c| self.toks[c + 1].op().is_some_and(|o| o == Op::Eq || assign_op(o).is_some()))
     }

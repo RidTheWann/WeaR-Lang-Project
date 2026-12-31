@@ -17,6 +17,7 @@ fn basic_kind(k: &TyK) -> Option<&'static str> {
         TyK::Str => "str",
         TyK::List(_) => "list",
         TyK::Dict(..) => "dict",
+        TyK::Set(_) => "set",
         TyK::Tuple(_) => "tuple",
         _ => return None,
     })
@@ -370,7 +371,7 @@ impl<'a> Checker<'a> {
                 Res::Var(v) => {
                     let def = self.cxr().vars[v.ix()].def.filter(|_| !long)?;
                     let mark = crate::decls::called_mark(def);
-                    let name = mark.as_deref().map_or(&*def.name.name, |m| m.rsplit('.').next().unwrap_or(m));
+                    let name = mark.as_deref().map_or(crate::star_lambdas::shown(&def.name.name), |m| m.rsplit('.').next().unwrap_or(m));
                     return Some(str_lit(name, span));
                 }
                 Res::Entry(en) if en.var.is_none() => en.funcs.first().copied(),

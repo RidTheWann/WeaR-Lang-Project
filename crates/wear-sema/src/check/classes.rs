@@ -609,6 +609,10 @@ impl<'a> Checker<'a> {
                     (self.t.optional(v), true)
                 }
                 None if returns || self.is_abstract(f) => (self.open_at((trace, def.name.span, 0)), true),
+                None if self.gives_none.contains(&def.name.span) => {
+                    let v = self.open_at((trace, def.name.span, 0));
+                    (self.t.optional(v), true)
+                }
                 None => (UNIT, true),
             };
             (if def.is_async { self.coro_type(ret) } else { ret }, inferred)
@@ -634,6 +638,7 @@ impl<'a> Checker<'a> {
             leaks_self: false,
             unset: vec![],
             idle: false,
+            wider: vec![],
         });
         if params.iter().any(|p| self.t.oversized(*p)) {
             self.report_runaway(&def.name.name, at, None);
@@ -836,6 +841,15 @@ impl<'a> Checker<'a> {
         let (r0, r1) = (self.insts[req.inst.ix()].ret, self.insts[i.ix()].ret);
         if self.t.has_error(r0) || self.t.has_error(r1) || self.upcast_ret(r1, r0) || self.widen_results(req.inst, i) {
             return;
+        }
+        // One of them has no `return`: the result may be none.
+        for (r, other, g) in [(r1, r0, f), (r0, r1, base_fn)] {
+            let g = self.d.func(g);
+            let silent = !self.strict && !g.is_std && g.def.ret.is_none() && self.pass <= super::widen::MAX_PASSES;
+            if silent && self.t.get(r) == TyK::Unit && self.t.get(other) != TyK::Unit && self.gives_none.insert(g.def.name.span) {
+                self.start_again = true;
+                return;
+            }
         }
         let (s0, s1) = (self.show(r0), self.show(r1));
         let (n0, n1) = (self.insts[req.inst.ix()].name.clone(), self.insts[i.ix()].name.clone());
@@ -1189,6 +1203,7 @@ impl<'a> Checker<'a> {
             leaks_self: false,
             unset: vec![],
             idle: false,
+            wider: vec![],
         });
         if self.is_runaway(id) {
             let name = self.show(class);

@@ -11,6 +11,8 @@ enum Json:
     Object(fields: dict[str, Json])
     # Only from a tuple in the program: JSON text has none.
     Tuple(items: list[Json])
+    # What a program puts among its data and JSON does not know: objects of classes, sets, functions.
+    Other(thing: _Thing)
 
     # Numbers, bool, str, none, lists, tuples, sets and dicts of these, and objects that have a method
     # `to_json(self) -> Json`. Called where another type is given for a Json.
@@ -27,11 +29,13 @@ enum Json:
                     if key in fields:
                         return fields[key]
                     raise KeyError(key)
+                case Other(x): return x.item(Json.Str(key))
                 case _: raise self._no_index("str")
         elif key is Json:
-            match key:
-                case Str(name): return self[name]
-                case Int(i): return self[i]
+            match (self, key):
+                case (Other(x), _): return x.item(key)
+                case (_, Str(name)): return self[name]
+                case (_, Int(i)): return self[i]
                 case _: raise self._no_index(key.__type_name())
         else:
             match self:
@@ -39,6 +43,7 @@ enum Json:
                 case Tuple(items): return items[_index(key, len(items), "tuple")]
                 case Str(text): return Json.Str(text[_index(key, len(text), "string")])
                 case Object(_): raise KeyError(key)
+                case Other(x): return x.item(Json.Int(key))
                 case _: raise self._no_index("int")
 
     def __slice__(self, lo: int?, hi: int?, step: int?) -> Json:
@@ -59,6 +64,11 @@ enum Json:
 
     # j["name"] = value and j[0] = value
     def __setitem__(self, key, value: Json):
+        match self:
+            case Other(x):
+                x.set_item(to_json(key), value)
+                return
+            case _: pass
         if key is str:
             self._own_dict("item assignment")[key] = value
         elif key is Json:
@@ -70,6 +80,11 @@ enum Json:
             items[_index(key, len(items), "list assignment")] = value
 
     def __delitem__(self, key):
+        match self:
+            case Other(x):
+                x.remove_item(to_json(key))
+                return
+            case _: pass
         if key is str:
             fields = self._own_dict("item deletion")
             if key not in fields:
@@ -115,6 +130,7 @@ enum Json:
             case List(items): return any(x == value for x in items)
             case Tuple(items): return any(x == value for x in items)
             case Str(text): return value.__as_str() in text
+            case Other(x): return any(y == value for y in x.each())
             case _: raise TypeError(f"argument of type '{self.__type_name()}' is not iterable")
 
     # The elements of a list, the names of the fields of an object or the characters of a text.
@@ -124,6 +140,7 @@ enum Json:
             case Str(text): return [Json.Str(c) for c in text]
             case List(items): return items
             case Tuple(items): return items
+            case Other(x): return x.each()
             case _: raise TypeError(f"'{self.__type_name()}' object is not iterable")
     def keys(self) -> list[str]: return list(self._fields("keys").keys())
     def values(self) -> list[Json]: return list(self._fields("values").values())
@@ -172,6 +189,7 @@ enum Json:
             case Tuple(items): return len(items)
             case Object(fields): return len(fields)
             case Str(v): return len(v)
+            case Other(x): return x.size()
             case _: raise TypeError(f"object of type '{self.__type_name()}' has no len()")
 
     # false for null, false, 0, "", [] and {}
@@ -181,9 +199,10 @@ enum Json:
             case Bool(v): return v
             case Int(v): return v != 0
             case Float(v): return v != 0.0
+            case Other(x): return x.is_true()
             case _: return len(self) > 0
 
-    # null, bool, int, float, string, list, object or tuple
+    # null, bool, int, float, string, list, object, tuple or the name of a class
     def kind(self) -> str:
         match self:
             case Null: return "null"
@@ -194,6 +213,7 @@ enum Json:
             case List(_): return "list"
             case Object(_): return "object"
             case Tuple(_): return "tuple"
+            case Other(x): return x.type_name()
 
     # type(j).__name__
     def __type_name(self) -> str:
@@ -216,6 +236,12 @@ enum Json:
             case _: return self.kind() == name
     # `j is none`
     def __is_none__(self) -> bool: return self.is_null()
+    def __has_kind(self, name: str) -> bool:
+        match self:
+            case Int(_): return name == "int"
+            case Float(_): return name == "float"
+            case Str(_): return name == "str"
+            case _: return false
     def is_null(self) -> bool:
         match self:
             case Null: return true
@@ -281,6 +307,10 @@ enum Json:
             case Float(v): return str(v)
             case Bool(v): return str(v)
             case _: raise self._needs("a str")
+    def __as_set(self) -> set[Json]:
+        match self:
+            case Other(x) if isinstance(x, _Held[set[Json]]): return x.value
+            case _: raise self._needs("a set")
     def _needs(self, wanted: str) -> TypeError:
         return TypeError(f"{wanted} is needed here, not {self!r}")
 
@@ -398,13 +428,14 @@ enum Json:
             case Null: return 7
             case Bool(v): return hash(v)
             case Int(v): return hash(v)
-            case Float(v): return hash(int(v)) if v.is_integer() and v.abs() < 1e15 else hash(v)
+            case Float(v): return _hash_float(v)
             case Str(v): return hash(v)
             case Tuple(items):
                 var h = 11
                 for x in items:
                     h = hash((h, x))
                 return h
+            case Other(x): return x.code()
             case _: panic("unhashable type: '" + ("dict" if self.kind() == "object" else "list") + "'")
 
     def __format__(self, spec: str) -> str:
@@ -443,9 +474,18 @@ enum Json:
             case (List(a), List(b)): return a == b
             case (Tuple(a), Tuple(b)): return a == b
             case (Object(a), Object(b)): return a == b
+            case (Other(a), _): return a.same(o)
+            case (_, Other(b)): return b.same(self)
             case _:
                 x, y = self._real(), o._real()
                 return x is not none and y is not none and x == y
+    # `self is o`
+    def __is(self, o: Json) -> bool:
+        match (self, o):
+            case (List(a), List(b)): return a is b
+            case (Object(a), Object(b)): return a is b
+            case (Other(a), _): return a.is_same(o)
+            case _: return self.kind() == o.kind() and self == o
     def __lt__(self, o: Json) -> bool: return self._before(o, "<")
     def __le__(self, o: Json) -> bool: return self._before(o, "<=") or self == o
     def __gt__(self, o: Json) -> bool: return o._before(self, ">")
@@ -456,6 +496,8 @@ enum Json:
             case (Str(a), Str(b)): return a < b
             case (List(a), List(b)): return a < b
             case (Tuple(a), Tuple(b)): return a < b
+            case (Other(a), _) if a.has_order(o): return a.before(o)
+            case (_, Other(b)) if b.has_order(self): return b.after(self)
             case _: pass
         a, b = self._whole(), o._whole()
         if a is not none and b is not none:
@@ -472,6 +514,7 @@ enum Json:
     def __str__(self) -> str:
         match self:
             case Str(v): return v
+            case Other(x): return x.text()
             case _: return repr(self)
     def __repr__(self) -> str:
         match self:
@@ -483,7 +526,318 @@ enum Json:
             case List(v): return repr(v)
             case Object(v): return repr(v)
             case Tuple(v): return "(" + ", ".join([repr(x) for x in v]) + (",)" if len(v) == 1 else ")")
+            case Other(x): return x.shown()
 
+    # What the compiler calls for `j(a, name=b)`.
+    def __run__(self, args: list[Json], names: dict[str, Json]) -> Json:
+        match self:
+            case Other(x): return x.run(args, names)
+            case _: raise TypeError(f"'{self.__type_name()}' object is not callable")
+    def __can_run__(self) -> bool:
+        match self:
+            case Other(x): return x.can_run()
+            case _: return false
+    # `subprocess.run(["cat", Path("notes.txt")])`
+    def __fspath__(self) -> str:
+        match self:
+            case Str(s): return s
+            case Other(x): return x.path()
+            case _: raise TypeError(f"expected str, bytes or os.PathLike object, not {self.__type_name()}")
+    # `j.__name__` of a function
+    def __fn_name(self) -> str:
+        match self:
+            case Other(x) if x.can_run(): return x.shown().removeprefix("<function ").removesuffix(">")
+            case _: raise self._lacks("__name__")
+
+    # `vars(j)`, `getattr(j, name)` and the like
+    def __vars(self) -> dict[str, Json]:
+        match self:
+            case Other(x): return x.vars()
+            case _: raise TypeError("vars() argument must have __dict__ attribute")
+    def __dir(self) -> list[str]:
+        match self:
+            case Other(x): return x.dir()
+            case _: return []
+    def __get_attr(self, key: str) -> Json:
+        match self:
+            case Other(x): return x.get_attr(key)
+            case _: raise self._lacks(key)
+    def __set_attr(self, key: str, value: Json):
+        match self:
+            case Other(x): x.set_attr(key, value)
+            case _: raise self._lacks(key)
+    def __has_attr(self, key: str) -> bool:
+        match self:
+            case Other(x): return x.has_attr(key)
+            case _: return false
+    # `hasattr(j, "__dict__")`
+    def __has_dict(self) -> bool:
+        match self:
+            case Other(x): return x.has_dict()
+            case _: return false
+
+# A value of any type in a `Json`. Which types there are the compiler sees in the uses of `_Held`; where a program reads
+# a field of a `Json` or calls a method, it asks for each of them, see `check/things.rs`.
+class _Thing:
+    def type_name(self) -> str: return "object"
+    def shown(self) -> str: return self.type_name()
+    def text(self) -> str: return self.shown()
+    def same(self, o: Json) -> bool:
+        match o:
+            case Other(x): return x is self
+            case _: return false
+    def is_same(self, o: Json) -> bool:
+        match o:
+            case Other(x): return x is self
+            case _: return false
+    def has_order(self, o: Json) -> bool: return false
+    def before(self, o: Json) -> bool: return false
+    def after(self, o: Json) -> bool: return false
+    def code(self) -> int: return __hash_ref(self)
+    def is_true(self) -> bool: return true
+    def size(self) -> int: raise TypeError(f"object of type '{self.type_name()}' has no len()")
+    def each(self) -> list[Json]: raise TypeError(f"'{self.type_name()}' object is not iterable")
+    def item(self, key: Json) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
+    def set_item(self, key: Json, value: Json): raise TypeError(f"'{self.type_name()}' object does not support item assignment")
+    def remove_item(self, key: Json): raise TypeError(f"'{self.type_name()}' object doesn't support item deletion")
+    def is_table(self) -> bool: return false
+    # The same as JSON.
+    def plain(self) -> Json: raise TypeError(f"Object of type {self.type_name()} is not JSON serializable")
+    def can_run(self) -> bool: return false
+    def run(self, args: list[Json], names: dict[str, Json]) -> Json: raise TypeError(f"'{self.type_name()}' object is not callable")
+    def vars(self) -> dict[str, Json]: raise TypeError("vars() argument must have __dict__ attribute")
+    def dir(self) -> list[str]: return []
+    def get_attr(self, key: str) -> Json: raise AttributeError(f"'{self.type_name()}' object has no attribute '{key}'")
+    def set_attr(self, key: str, value: Json): raise AttributeError(f"'{self.type_name()}' object has no attribute '{key}'")
+    def has_attr(self, key: str) -> bool: return false
+    def has_dict(self) -> bool: return false
+    def path(self) -> str: raise TypeError(f"expected str, bytes or os.PathLike object, not {self.type_name()}")
+
+class _Held[T](_Thing):
+    value: T
+    def __init__(self, value: T): self.value = value
+    def type_name(self) -> str: return type(self.value).__name__
+    def shown(self) -> str: return repr(self.value)
+    def text(self) -> str: return str(self.value)
+    # `o` as a value of this type; some, such as Decimal, take ints, too.
+    def _other(self, o: Json) -> T?:
+        match o:
+            case Other(x): return x.value if isinstance(x, _Held[T]) else none
+            case Int(n):
+                if __takes_int(self.value):
+                    x: T = n
+                    return x
+                else:
+                    return none
+            case _: return none
+    def same(self, o: Json) -> bool:
+        # A dict that compares its keys cannot give an error back.
+        try:
+            x = self._other(o)
+            return x is not none and self.value == x
+        except Exception as e:
+            panic(type(e) + " in __eq__")
+    def is_same(self, o: Json) -> bool:
+        match o:
+            case Other(x) if isinstance(x, _Held[T]):
+                if __is_class(self.value):
+                    return self.value is x.value
+                else:
+                    return self.value == x.value
+            case _: return false
+    def has_order(self, o: Json) -> bool: return __has_method(self.value, "__lt__") and self._other(o) is not none
+    def before(self, o: Json) -> bool:
+        if __has_method(self.value, "__lt__"):
+            x = self._other(o)
+            return x is not none and self.value < x
+        else:
+            return false
+    def after(self, o: Json) -> bool:
+        if __has_method(self.value, "__lt__"):
+            x = self._other(o)
+            return x is not none and x < self.value
+        else:
+            return false
+    def code(self) -> int:
+        if __has_method(self.value, "__hash__"):
+            try:
+                return hash(self.value)
+            except Exception as e:
+                panic(type(e) + " in __hash__")
+        elif __is_class(self.value):
+            return __hash_ref(self.value)
+        else:
+            panic("unhashable type: '" + self.type_name() + "'")
+    def is_true(self) -> bool:
+        if __has_method(self.value, "__bool__"):
+            return self.value.__bool__()
+        elif __has_method(self.value, "__len__"):
+            return len(self.value) > 0
+        else:
+            return true
+    def size(self) -> int:
+        if __has_method(self.value, "__len__"):
+            return len(self.value)
+        else:
+            raise TypeError(f"object of type '{self.type_name()}' has no len()")
+    def each(self) -> list[Json]:
+        if __has_method(self.value, "__iter__") or __has_method(self.value, "__next__"):
+            return [to_json(x) for x in self.value]
+        elif self.value is dict or self.value is set:
+            return [to_json(x) for x in self.value]
+        else:
+            raise TypeError(f"'{self.type_name()}' object is not iterable")
+    # A dict whose keys are not texts is a `dict[Json, Json]` here.
+    def item(self, key: Json) -> Json:
+        if self.value is dict:
+            return self.value[key]
+        else:
+            return super().item(key)
+    def set_item(self, key: Json, value: Json):
+        if self.value is dict:
+            self.value[key] = value
+        else:
+            super().set_item(key, value)
+    def remove_item(self, key: Json):
+        if self.value is dict:
+            del self.value[key]
+        else:
+            super().remove_item(key)
+    def vars(self) -> dict[str, Json]:
+        if __has_method(self.value, "__vars"):
+            return self.value.__vars()
+        else:
+            return super().vars()
+    def dir(self) -> list[str]:
+        if __has_method(self.value, "__dir"):
+            return self.value.__dir()
+        else:
+            return []
+    def get_attr(self, key: str) -> Json:
+        if __has_method(self.value, "__get_attr"):
+            return self.value.__get_attr(key)
+        else:
+            return super().get_attr(key)
+    def set_attr(self, key: str, value: Json):
+        if __has_method(self.value, "__set_attr"):
+            self.value.__set_attr(key, value)
+        else:
+            super().set_attr(key, value)
+    def has_attr(self, key: str) -> bool:
+        if __has_method(self.value, "__has_attr"):
+            return self.value.__has_attr(key)
+        else:
+            return false
+    def has_dict(self) -> bool: return __has_method(self.value, "__vars")
+    def path(self) -> str:
+        if __has_method(self.value, "__fspath__"):
+            return self.value.__fspath__()
+        else:
+            return super().path()
+    def is_table(self) -> bool: return self.value is dict or __has_method(self.value, "items") and __has_method(self.value, "keys")
+    def plain(self) -> Json:
+        if self.value is dict or __has_method(self.value, "items") and __has_method(self.value, "keys"):
+            fields: dict[str, Json] = {}
+            for k, v in self.value.items():
+                fields[str(k)] = to_json(v)
+            return Json.Object(fields)
+        elif self.value is set:
+            return Json.List([to_json(x) for x in self.value])
+        else:
+            raise TypeError(f"Object of type {self.type_name()} is not JSON serializable")
+
+    # The value in `j`, if it has this type.
+    @static
+    def __in__(j: Json) -> T?:
+        match j:
+            case Other(x): return x.value if isinstance(x, _Held[T]) else none
+            case _: return none
+    # For `j.name` and for places that need the type `wanted`.
+    @static
+    def __get__(j: Json, name: str, wanted: str) -> T:
+        match j:
+            case Other(x) if isinstance(x, _Held[T]): return x.value
+            case _: raise _unfit(j, name, wanted)
+
+# 2.0 is the same key as 2.
+def _hash_float(v: float) -> int:
+    if v.is_integer() and v.abs() < 1e15:
+        try:
+            return hash(int(v))
+        except ValueError:
+            return 0
+    return v.__hash__()
+
+def _unfit(j: Json, name: str, wanted: str) -> Error:
+    if wanted == "":
+        return j._lacks(name)
+    return j._needs(wanted)
+def __no_names(function: str, names: dict[str, Json]):
+    for name in names:
+        raise TypeError(f"{function}() takes no argument '{name}' here")
+def __wrong_count(function: str, n: int) -> Json: raise TypeError(f"{function}() does not take {n} arguments")
+def __check_fit(ok: bool, j: Json, name: str, wanted: str):
+    if not ok:
+        raise _unfit(j, name, wanted)
+def __hold(value) -> Json: return Json.Other(_Held(value))
+
+# A function: `run` converts the arguments and the result.
+class _Function(_Thing):
+    name: str
+    call: fn(list[Json], dict[str, Json]) -> Json
+    def __init__(self, name: str, call: fn(list[Json], dict[str, Json]) -> Json):
+        self.name = name
+        self.call = call
+    def type_name(self) -> str: return "function"
+    def shown(self) -> str: return f"<function {self.name}>"
+    def can_run(self) -> bool: return true
+    def run(self, args: list[Json], names: dict[str, Json]) -> Json: return self.call(args, names)
+def __function(name: str, call: fn(list[Json], dict[str, Json]) -> Json) -> Json: return Json.Other(_Function(name, call))
+
+# The arguments of a call by the names of the parameters. `needed`: those without a default value, `named`: those that
+# can only be given by name.
+def __by_name(function: str, params: list[str], needed: list[str], named: list[str], args: list[Json], names: dict[str, Json], star: bool, rest: bool) -> dict[str, Json]:
+    if len(args) > len(params) and not star:
+        least = len(params) - len([p for p in params if p not in needed])
+        takes = str(len(params)) if least == len(params) else f"from {least} to {len(params)}"
+        raise TypeError(f"{function}() takes {takes} positional argument{'' if len(params) == 1 else 's'} but {len(args)} {'was' if len(args) == 1 else 'were'} given")
+    out: dict[str, Json] = {}
+    for i, x in enumerate(args[:len(params)]):
+        if params[i] in names:
+            raise TypeError(f"{function}() got multiple values for argument '{params[i]}'")
+        out[params[i]] = x
+    for name in names:
+        if not rest and name not in params and name not in named:
+            raise TypeError(f"{function}() got an unexpected keyword argument '{name}'")
+    out.update(names)
+    _check_given(function, "positional", [p for p in needed if p not in named and p not in out])
+    _check_given(function, "keyword-only", [p for p in needed if p in named and p not in out])
+    return out
+def _check_given(function: str, kind: str, missing: list[str]):
+    n = len(missing)
+    if n > 0:
+        shown = [f"'{p}'" for p in missing]
+        text = shown[0] if n == 1 else f"{shown[0]} and {shown[1]}" if n == 2 else ", ".join(shown[:-1]) + f", and {shown[-1]}"
+        raise TypeError(f"{function}() missing {n} required {kind} argument{'' if n == 1 else 's'}: {text}")
+
+# For the methods that the compiler makes for `vars(x)`, `getattr(x, name)` and the like, see `check/attrs.rs`.
+def __put(all: dict[str, Json], key: str, value: Json): all[key] = value
+def __put_all(all: dict[str, Json], more: dict[str, Json]):
+    for k, v in more.items(): all[k] = v
+def __names_of(all: dict[str, Json], more: list[str]) -> list[str]:
+    names = all.keys()
+    names.extend([n for n in more if n not in all])
+    names.sort()
+    return names
+def __no_attr(kind: str, key: str) -> Json: raise AttributeError(f"'{kind}' object has no attribute '{key}'")
+def __not_new(kind: str, key: str): raise AttributeError(f"'{kind}' object has no attribute '{key}', and its class does not say that there can be others")
+def __is_fixed_attr(kind: str, key: str): raise AttributeError(f"cannot assign to field '{key}'")
+def __no_value_for(kind: str, key: str, value: Json): raise TypeError(f"attribute '{key}' of '{kind}' does not take a value of type '{value.__type_name()}'")
+def __more(all: dict[str, Json], key: str, kind: str) -> Json:
+    if key in all: return all[key]
+    return __no_attr(kind, key)
+
+def __no_operator(sign: str, a: Json, b: Json) -> Json: raise _unsupported(sign, a, b)
 def _unsupported(sign: str, a: Json, b: Json) -> TypeError:
     left, right = a.__type_name(), b.__type_name()
     if left in ("str", "list", "tuple") and sign == "+":
@@ -836,20 +1190,17 @@ def to_json(value) -> Json:
     elif value is float:
         return Json.Float(value)
     elif value is dict:
-        fields: dict[str, Json] = {}
-        for k, v in value.items():
-            fields[str(k)] = to_json(v)
-        return Json.Object(fields)
+        if __has_names(value):
+            return Json.Object({str(k): to_json(v) for k, v in value.items()})
+        else:
+            return __hold({k: to_json(v) for k, v in value.items()})
     elif __has_method(value, "to_json"):
         return value.to_json()
     elif __has_method(value, "items") and __has_method(value, "keys"):
         # defaultdict, Counter
-        entries: dict[str, Json] = {}
-        for k, v in value.items():
-            entries[str(k)] = to_json(v)
-        return Json.Object(entries)
+        return __hold(value)
     elif value is set:
-        return Json.List([to_json(x) for x in value])
+        return __hold({to_json(x) for x in value})
     elif value is list:
         return Json.List([to_json(x) for x in value])
     elif value is tuple:
@@ -861,10 +1212,13 @@ def to_json(value) -> Json:
             case _: return parts
     elif __has_method(value, "__plain__"):
         return to_json(value.__plain__())
-    elif __has_method(value, "__named__") or __is_object(value) and not __has_method(value, "__int__"):
-        raise TypeError("Object of type " + type(value).__name__ + " is not JSON serializable")
-    else:
+    elif __is_whole(value):
         return Json.Int(int(value))
+    elif __is_function(value):
+        f: Json = value
+        return f
+    else:
+        return __hold(__top(value))
 
 # Like `to_json`; the compiler calls it for `dumps(x, default=f)`. `encoder.default` is asked for values that
 # Python cannot write as JSON either.
@@ -872,7 +1226,10 @@ def _with(value, encoder) -> Json:
     if value is none:
         return Json.Null
     if value is Json:
-        return value
+        if __holds_any():
+            return _walk(value, encoder)
+        else:
+            return value
     elif value is str or value is bool or value is float:
         return to_json(value)
     elif value is dict or __has_method(value, "items") and __has_method(value, "keys"):
@@ -894,6 +1251,19 @@ def _with(value, encoder) -> Json:
         return _with(encoder.default(value), encoder)
     else:
         return to_json(value)
+
+# The same for the objects among values of any kind.
+def _walk(j: Json, encoder) -> Json:
+    match j:
+        case List(items): return Json.List([_walk(x, encoder) for x in items])
+        case Tuple(items): return Json.List([_walk(x, encoder) for x in items])
+        case Object(fields): return Json.Object({k: _walk(v, encoder) for k, v in fields.items()})
+        case Other(x):
+            if x.is_table():
+                return _walk(x.plain(), encoder)
+            made: Json = encoder.default(j)
+            return _walk(made, encoder)
+        case _: return j
 
 # Where `asdict(x)` was given: data classes are dicts.
 struct _Data[E]:
@@ -943,6 +1313,7 @@ def _emit(j: Json, style: _Style, level: int, parts: list[str]):
         case Float(v): parts.append(str(v) if v - v == 0.0 else _not_finite(v) if style.nan else "null")
         case Str(v): parts.append(quote(v, style.ascii))
         case Tuple(items): _emit(Json.List(items), style, level, parts)
+        case Other(x): _emit(x.plain(), style, level, parts)
         case List(items):
             if len(items) == 0:
                 parts.append("[]")

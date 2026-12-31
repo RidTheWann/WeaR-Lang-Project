@@ -1,0 +1,6 @@
+from collections import defaultdict, Counter, deque
+from datetime import date
+from decimal import Decimal
+a = {1, "x"}
+s = {"n": 1, "q": Counter("ab")}
+print(len(a), s["q"]["a"])

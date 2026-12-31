@@ -25,6 +25,9 @@ use std::rc::Rc;
 pub struct ParseOptions {
     /// Extra dialect (`es`, `Deutsch`, ...) for files without a `#lang` line.
     pub dialect: Option<String>,
+    /// `**kwargs` behind `*args` of a function inside another one is a parameter. Else such a function takes no names:
+    /// function values get their arguments by position.
+    pub keep_names: bool,
 }
 
 /// Parses a file of `map`. The module is complete when no diagnostic is an error.
@@ -182,6 +185,7 @@ pub(crate) fn parse_source(src: &str, file: FileId, opts: &ParseOptions, track: 
     let run = |hidden: HashSet<(usize, Rc<str>)>| {
         let mut p = Parser::new(src, file, &words, lexed.tokens.clone(), early.clone());
         p.track = track;
+        p.keep_names = opts.keep_names;
         p.hidden = hidden;
         let body = p.module();
         (body, p)
@@ -280,6 +284,7 @@ pub(crate) struct Parser<'a> {
     nested: bool,
     /// Names of the `**kwargs` parameters that are visible.
     kwargs: Vec<Ident>,
+    keep_names: bool,
     /// Inside `__getattr__`, whose functions are called where the names are known.
     in_getattr: bool,
     in_loop: bool,
@@ -334,6 +339,7 @@ impl<'a> Parser<'a> {
             in_async: false,
             nested: false,
             kwargs: vec![],
+            keep_names: false,
             in_getattr: false,
             in_loop: false,
             in_handler: false,

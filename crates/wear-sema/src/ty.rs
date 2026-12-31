@@ -122,6 +122,32 @@ pub const JSVAL: Ty = Ty(10);
 
 impl Types {
     /// Forgets all variables. The types stay valid, for the next pass over the program.
+    /// All `T` for which there has been a `d[T]`, in earlier passes, too. Those with variables do not count.
+    pub fn arguments_of(&self, d: DeclId) -> Vec<Ty> {
+        let argument = |k: &TyK| match k {
+            TyK::Nom(n, args) if *n == d => args.first().copied().filter(|t| self.is_closed(*t)),
+            _ => None,
+        };
+        self.terms.iter().filter_map(argument).collect()
+    }
+
+    /// How many different types there have been.
+    pub fn count(&self) -> usize {
+        self.terms.len()
+    }
+
+    /// No variable is written in it, bound or not.
+    fn is_closed(&self, t: Ty) -> bool {
+        match &self.terms[t.0 as usize] {
+            TyK::Var(_) | TyK::Error => false,
+            TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.is_closed(*a),
+            TyK::Dict(a, b) => self.is_closed(*a) && self.is_closed(*b),
+            TyK::Tuple(ts) | TyK::Nom(_, ts) | TyK::Named(_, ts) => ts.iter().all(|t| self.is_closed(*t)),
+            TyK::Func(ps, r) => ps.iter().all(|t| self.is_closed(*t)) && self.is_closed(*r),
+            _ => true,
+        }
+    }
+
     pub fn restart(&mut self) {
         self.vars.clear();
         self.trail.clear();

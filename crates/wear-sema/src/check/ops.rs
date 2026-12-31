@@ -275,6 +275,11 @@ impl<'a> Checker<'a> {
             let (a, b) = (self.plain_value(a), self.plain_value(b));
             return self.binary(op, a, b, span);
         }
+        if matches!(ka, TyK::Nom(..)) && self.is_json(a.ty) || matches!(kb, TyK::Nom(..)) && self.is_json(b.ty) {
+            if let Some(x) = self.thing_binary(op, &a, &b, span) {
+                return x;
+            }
+        }
         let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_));
         if number(&ka) && number(&kb) {
             return self.arithmetic(op, a, b, &ka, &kb, span);
@@ -460,7 +465,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The operator method of `ty` can take `arg` without a type error.
-    fn accepts(&mut self, ty: Ty, method: &str, arg: &TExpr) -> bool {
+    pub(super) fn accepts(&mut self, ty: Ty, method: &str, arg: &TExpr) -> bool {
         let Some((f, owner)) = self.find_method(ty, method, Some(1)) else { return false };
         let decl = self.d.func(f);
         let Some(te) = decl.params().first().and_then(|p| p.ty.clone()) else { return true };
@@ -1154,6 +1159,12 @@ impl<'a> Checker<'a> {
             if t.kind == TypeKind::Enum && t.variants.iter().all(|v| v.fields.is_empty()) {
                 return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
             }
+        }
+        if inner.is_some_and(|t| self.is_json(t)) && !self.strict {
+            let json = inner.unwrap_or(ERROR);
+            let [a, b] = [a, b].map(|x| self.coerce(x, json, &Why::Value));
+            let e = self.method_call_typed(a, "__is", vec![b], span);
+            return if negated { not(e) } else { e };
         }
         if matches!(inner.map(|t| self.kind(t)), Some(TyK::Func(..))) {
             return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);

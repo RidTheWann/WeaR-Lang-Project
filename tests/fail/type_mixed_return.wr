@@ -1,3 +1,4 @@
+# strict
 class Cat: pass
 fungsi unstable(flag: int) {
     jika (flag) {

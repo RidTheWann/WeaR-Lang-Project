@@ -133,6 +133,7 @@ impl<'a> Checker<'a> {
         let decl = self.d.func(f);
         let own = &decl.def.name.name;
         match decl.owner {
+            FnOwner::Type(d) if self.d.ty(d).name.contains(crate::rebind::MARK) => (name.into(), 0),
             FnOwner::Type(d) => (format!("{}.{own}", self.d.ty(d).name), usize::from(decl.has_self())),
             _ => (own.to_string(), 0),
         }

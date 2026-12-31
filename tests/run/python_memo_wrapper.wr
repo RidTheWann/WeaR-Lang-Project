@@ -1,0 +1,10 @@
+def memo(fn):
+    cache = {}
+    def wrap(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        if key not in cache: cache[key] = fn(*args, **kwargs)
+        return cache[key]
+    return wrap
+@memo
+def power(b, e=2): print("compute"); return b ** e
+print(power(3), power(3), power(3, e=3), power(3, e=3))

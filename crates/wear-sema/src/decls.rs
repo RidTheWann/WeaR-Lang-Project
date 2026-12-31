@@ -1,6 +1,7 @@
 //! Declaration tables: every function, type, alias, extern and global of the program, and the
 //! scope of each module.
 
+use crate::open_attrs::Attrs;
 use crate::tir::Stop;
 use crate::class_attrs::ClassAttrs;
 use crate::late_fields::Outside;
@@ -53,6 +54,8 @@ pub enum Bi {
     DataTuple,
     /// Library: `__clone`, `__parts` and `__refill` of the module `copy`.
     Clone,
+    /// Library: an object as one of the first class above its own.
+    Top,
     Parts,
     Refill,
     /// Library: values for other processes, see check/sending.rs.
@@ -68,6 +71,11 @@ pub enum Bi {
     Unstep,
     /// Library: `(f(x[0]), f(x[1]), ...)` for a tuple of different types.
     EachPart,
+    /// `vars(x)`, `getattr(x, name)` and the like, and what the methods do that answer, see check/attrs.rs.
+    Attrs(Attrs),
+    DictOf,
+    OwnAttrs(Attrs),
+    MoreOf,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -103,6 +111,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__asdict", Bi::DataDict),
     ("__astuple", Bi::DataTuple),
     ("__clone", Bi::Clone),
+    ("__top", Bi::Top),
     ("__parts", Bi::Parts),
     ("__refill", Bi::Refill),
     ("__sendable", Bi::Sendable),
@@ -113,6 +122,18 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__step", Bi::Step),
     ("__unstep", Bi::Unstep),
     ("__each_part", Bi::EachPart),
+    ("vars", Bi::Attrs(Attrs::Vars)),
+    ("dir", Bi::Attrs(Attrs::Dir)),
+    ("getattr", Bi::Attrs(Attrs::Get)),
+    ("setattr", Bi::Attrs(Attrs::Set)),
+    ("hasattr", Bi::Attrs(Attrs::Has)),
+    (crate::open_attrs::DICT, Bi::DictOf),
+    ("__own_vars", Bi::OwnAttrs(Attrs::Vars)),
+    ("__own_dir", Bi::OwnAttrs(Attrs::Dir)),
+    ("__own_get", Bi::OwnAttrs(Attrs::Get)),
+    ("__own_set", Bi::OwnAttrs(Attrs::Set)),
+    ("__own_has", Bi::OwnAttrs(Attrs::Has)),
+    (crate::open_attrs::GET_MORE, Bi::MoreOf),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.

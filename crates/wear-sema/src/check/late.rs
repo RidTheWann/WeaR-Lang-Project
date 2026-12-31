@@ -346,6 +346,17 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// `f` is a function with default values, and no call has told how many arguments it gets.
+    pub(super) fn open_count(&mut self, f: Ty) -> bool {
+        self.pending.clone().into_iter().any(|id| {
+            let l = &self.lambdas[id.ix()];
+            l.arity.is_some() && {
+                let ty = self.t.func(l.params.clone(), l.ret);
+                self.t.zonk(ty) == self.t.zonk(f)
+            }
+        })
+    }
+
     pub(super) fn is_func(&mut self, t: Ty) -> bool {
         let t = self.concrete(t);
         matches!(self.t.get(t), TyK::Func(..))

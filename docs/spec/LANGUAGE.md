@@ -277,10 +277,13 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   arguments: `print(*xs, sep=", ")`, `max(*xs)`, `zip(*rows)`. `zip(*rows)` gives `tuple[T, ...]`, or fixed tuples if the rows are fixed tuples.
 * `dict(a=1, b=2)` and `d.update(a=1)` make the keys from the names.
 * `f(x, **d)`, `Item(**row)`: every parameter without an argument of its own gets the value of its name in the dict or in the JSON object `d`. A missing name without a default and a
-  name that is no parameter raise TypeError. One `**d` per call, and no `*xs` next to it.
+  name that is no parameter raise TypeError.
+* `f(*xs, **d)` with a list and a dict, or with several dicts: which parameter gets what, defaults included, is found out when the program runs. The arguments and the result are `Json` (8.3) then.
 * `def f(x, **options)`: the arguments whose names are no parameters become the dict `options`, `f(1, size=2)` gives `{"size": 2}`; without any it is empty. `**options: float`
   is a `dict[str, float]`; without a type the call decides it, and values of different types make it a JSON object. `**options` comes last. `f(1, **options)` passes the names on, and
-  `fn(*args, **options)` calls a function value, which has no names, so `options` must be empty then (TypeError). A lambda, `extern` or `export` function has neither `*args` nor `**options`.
+  `fn(*args, **options)` calls a function value, which has no names, so `options` must be empty then (TypeError), unless the function is a value of any kind (8.3). `extern` and `export` functions have neither `*args` nor `**options`.
+* `lambda *args, sep=" ", **options: ...` is a function in front of the statement, so it cannot stand behind the `for` of a comprehension. `/` in a list of parameters is read and has no effect.
+* `inc = twice(inc)` after `def inc` means the same as `@twice` above it (6.1); the lines between the two still call the undecorated function.
 * `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program are translated to the f-string machinery;
   the result is Python's. The number of values and their types are checked by the compiler. A format that is a variable is an error: use an f-string.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
@@ -299,8 +302,12 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
   `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`. They must have the same parameters then, or all calls are `method(*args)` with one list:
-  its length is checked when the program runs. Other names that the program makes up are an error.
-  `self.__dict__["x"]` is the field `x`.
+  its length is checked when the program runs. `self.__dict__["x"]` is the field `x`.
+* With any other name that the program makes up, `getattr(p, name)` looks through the fields and methods of the object's own class and gives a `Json` (8.3); an unknown name raises AttributeError or gives the
+  default. `setattr(p, name, v)` sets a field (a value that does not fit its type raises TypeError), and `hasattr(p, name)` asks for both. `vars(p)` and `p.__dict__` are a new `dict[str, Json]` with the fields: changing it does not change
+  the object. `dir(p)` lists the names of the fields and methods that the program declares, without the `__...__` ones.
+* A class that writes `setattr(self, name, v)`, `self.__dict__[name] = v` or `self.__dict__.update(options)` in one of its methods can have attributes that no line of the program names; `x.color` of such an object
+  is looked up when the program runs. In other classes `setattr` with an unknown name raises AttributeError.
 
 ### 4.1 Evaluation order
 
@@ -748,7 +755,7 @@ Where these modules differ from Python:
 `dumps` has `indent` (a number or a text), `sort_keys`, `separators` and `ensure_ascii`. `default=function` and `cls=Encoder` (a class derived from `JSONEncoder` with a method `default`) are asked for values that JSON does not know. They see the values that stand in the call, in lists
 and dicts with elements of one type and in `asdict(x)`; everywhere else give the class a method `to_json`. `JSONDecoder` and `object_hook` do not exist.
 
-Where a `Json` is expected every value is accepted: numbers, bool, str, none, lists, tuples, sets, dicts, and objects with `to_json(self) -> Json`.
+Where a `Json` is expected every value is accepted: numbers, bool, str, none, lists, tuples, sets, dicts, objects and functions.
 
 ```
 import json
@@ -756,13 +763,18 @@ person = {"name": "Budi", "age": 20, "tags": ["a", "b"]}     # dict[str, Json]
 print(json.dumps(person))
 ```
 
-**Values of several types.** No import is needed for `row = {"name": "Ann", "age": 30}` or `[1, "two", none]`: where int, float, bool, str, none and lists, tuples or dicts (with `str` keys) of
-these meet in one list, dict, field or function result whose type is not declared, the type is `Json`, in the example `dict[str, Json]`. The compiler warns once per file, because mistakes with such
+**Values of several types.** No import is needed for `row = {"name": "Ann", "age": 30}` or `[1, "two", none]`: where int, float, bool, str, none, lists, tuples, sets, dicts, objects and functions
+meet in one list, dict, field or function result whose type is not declared, the type is `Json`, in the example `dict[str, Json]`. The compiler warns once per file, because mistakes with such
 values show only when the program runs; a module that imports `json`, `csv`, `logging`, `pprint` or `unittest`, or has annotations such as `dict[str, Any]`, gets no warning. The rest of the
 program keeps its types and its speed.
 
-* A declared type stays as it is: with `xs: list[int] = []`, `xs.append("x")` is an error. So are objects, sets or functions among data (give the classes a common base, or use a dataclass), and keys of
-  several types in a dict, and dicts with numbers as keys.
+* A declared type stays as it is: with `xs: list[int] = []`, `xs.append("x")` is an error. `wear run --strict` treats all of this as errors.
+* **Objects** among data, `{"id": 1, "owner": player}`, stay the same objects: `row["owner"].hp -= 1` changes `player`. Fields, methods, operators, `len`, `in`, `for`, indexing
+  and `isinstance` work on them; which class it is, is found out when the program runs. Objects of classes with a common base in one list do not need this: the list has the type of the base.
+  `json.dumps` writes objects with `to_json(self)`, and asks `default=` for others.
+* **Functions** among data, `{"title": "Main", "action": start}`, and functions with different parameters in one table, `{"add": add, "neg": neg}`, can be called with positional and named arguments, `*xs` and `**d`.
+  A call that does not fit raises TypeError with Python's text. Functions of the library and functions behind a variable take no names in such a call.
+* **Sets, and dicts with other keys than texts**, `{1: "a", "b": 2.5}`, `{1, "x"}`, keep their kind; a set is written by `dumps` only through `default=`.
 * A variable that is a number on one way and a text on the other, `x = 1`, then `if ok: x = "a"`, then `print(x)`, holds such values, too. With `x: int = 1` that is an error.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
 * Methods without `->` that give an int in one class and a str in another return `Json`. So does `a or b` with an int and a str. `d = {"name": "Ann"}` with `d["age"] = 30` behind it is a `dict[str, Json]`.

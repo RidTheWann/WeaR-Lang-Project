@@ -322,11 +322,11 @@ Yang berbeda:
 | Di Python | Di WeaR |
 |---|---|
 | Apa saja bisa `None` | Hanya `T?` yang bisa kosong. Tanpa pemeriksaan ada peringatan, dan jika ternyata kosong program menimbulkan `TypeError` atau `AttributeError` seperti Python; dengan `--strict` pemeriksaan wajib. `simpul.kiri!` berarti "pasti ada". |
-| Isi list boleh campur | Angka, teks, `None`, daftar, dan kamus boleh campur; compiler memberi peringatan karena kesalahannya baru terlihat saat program berjalan. Objek dari kelas Anda perlu kelas induk yang sama, dan `list[int]` yang dideklarasikan tetap berisi `int`. |
-| Variabel boleh berisi apa saja | `n = int(n)` boleh: sejak baris itu `n` adalah angka. `n = "a"`, lalu `jika ok: n = 1`, lalu `cetak(n)` juga jalan, dengan peringatan: `n` lalu menampung nilai apa saja, lebih lambat dan baru diperiksa saat program berjalan. Objek dan angka tidak bisa bercampur. |
+| Isi list boleh campur | Sama: angka, teks, `None`, daftar, kamus, himpunan, objek, dan fungsi boleh campur. Compiler memberi peringatan karena kesalahannya baru terlihat saat program berjalan, dan nilai seperti itu lebih lambat. `list[int]` yang dideklarasikan tetap berisi `int`. |
+| Variabel boleh berisi apa saja | `n = int(n)` boleh: sejak baris itu `n` adalah angka. `n = "a"`, lalu `jika ok: n = 1`, lalu `cetak(n)` juga jalan, dengan peringatan: `n` lalu menampung nilai apa saja, lebih lambat dan baru diperiksa saat program berjalan. |
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
-| `eval` | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr(self, "visit_" + nama)` memilih di antara metode kelas itu; nama lain ditulis langsung: `setattr(p, "x", 1)`. |
+| `eval` | Tidak ada: program dikompilasi dulu sebelum berjalan. `getattr(p, nama)`, `setattr`, `hasattr`, `vars(p)`, dan `dir(p)` bisa dipakai dengan nama yang baru dibuat saat program berjalan. |
 | `pip install`, paket dari PyPI | `wear add pemilik/repo` mengambil paket WeaR dari git, lihat [PACKAGES.md](PACKAGES.md) (bahasa Inggris); paket Python tidak bisa. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Menunggu beberapa hal sekaligus

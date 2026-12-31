@@ -7,6 +7,7 @@
 //! with that literal marked (`Promos`); the set of marks only grows, so this ends.
 
 mod advice;
+mod attrs;
 mod calls;
 mod classes;
 mod construct;
@@ -36,6 +37,7 @@ mod sending;
 mod shares;
 mod spread;
 mod stmts;
+mod things;
 mod tuples;
 mod typetest;
 mod unbound;
@@ -390,6 +392,9 @@ pub struct Inst<'a> {
     pub unset: Vec<u32>,
     /// Leaves out code that never runs with these arguments, see `is_idle`.
     pub idle: bool,
+    /// `def put(d, k, x): d[k] = x` with a `dict[str, int]` and a str: the type that the elements have, and that of the
+    /// value. The caller may know where the dict comes from.
+    pub wider: Vec<(Ty, Ty)>,
 }
 
 #[derive(Clone)]
@@ -400,6 +405,8 @@ pub enum LamSrc<'a> {
     Name(&'a ast::Expr),
     /// `obj.method` used as a value; the object is in the variable.
     Method(VarId, Name),
+    /// A function among values of any kind, see `things.rs`.
+    Any(things::AnyFn<'a>),
     /// Generator expression.
     Gen { elt: &'a ast::Expr, clauses: &'a [ast::CompClause], head: Rc<gens::GenHead> },
 }
@@ -482,7 +489,8 @@ pub struct Snapshot {
     pending: Vec<LamId>,
     constructed: usize,
     virt: usize,
-    needs: usize,
+    /// Not a length: `drain` takes out some that were there before.
+    needs: Vec<(Op, Ty, Span)>,
     op_log: usize,
     nom_log: usize,
     restarts: usize,
@@ -524,6 +532,8 @@ pub struct Checker<'a> {
     pub ops: HashMap<(Op, Ty), Option<InstId>>,
     /// Operations that some part of the type cannot do; every use is reported.
     failed_ops: HashSet<(Op, Ty)>,
+    /// Literals of sets and dicts whose type is known from elsewhere: a mistake in it may have been reported there.
+    told_keys: HashSet<Span>,
     op_log: Vec<(Op, Ty)>,
     promo_cache: HashMap<InstKey, Promos>,
     pub global_promos: HashSet<Span>,
@@ -533,6 +543,23 @@ pub struct Checker<'a> {
     pub global_dynamic: HashSet<Span>,
     /// `--strict`: a value that may be none has to be tested before it is used.
     pub strict: bool,
+    /// Functions in lists, dicts and variables become values of any kind.
+    pub any_functions: bool,
+    /// Parameters to which functions are given as such a value, and those for which that would help.
+    pub named_params: HashSet<Span>,
+    pub loses_names: HashSet<Span>,
+    /// It would help if functions became values of any kind.
+    pub wants_any_functions: bool,
+    /// Some place asks which values there are among those of any kind, see `things.rs`; how many there were at the end of the last pass.
+    asked_held: bool,
+    held_before: usize,
+    /// A method of a `Json` itself is wanted.
+    plain_json: bool,
+    held_known: (usize, Vec<Ty>),
+    /// Methods without a `return` that give none, because others in their place give a value; by the place of the name.
+    gives_none: HashSet<Span>,
+    /// The type of the result of the call that is being checked, see `linked_result`.
+    linked: Option<Ty>,
     /// An assignment of a float makes a variable that began with an int one for floats. `may_grow`: this would have helped.
     pub grow: bool,
     pub may_grow: bool,
@@ -666,6 +693,8 @@ impl<'a> Checker<'a> {
         self.awake = last.awake;
         self.late_none = last.late_none;
         self.outside = last.outside;
+        self.held_before = last.held_before;
+        self.gives_none = last.gives_none;
         self.nested = last.nested;
         self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
     }
@@ -695,12 +724,23 @@ impl<'a> Checker<'a> {
             needs: vec![],
             ops: HashMap::new(),
             failed_ops: HashSet::new(),
+            told_keys: HashSet::new(),
             op_log: vec![],
             promo_cache: HashMap::new(),
             global_promos: HashSet::new(),
             view_vars: HashMap::new(),
             global_dynamic: HashSet::new(),
             strict: false,
+            any_functions: false,
+            named_params: HashSet::new(),
+            loses_names: HashSet::new(),
+            wants_any_functions: false,
+            asked_held: false,
+            held_before: 0,
+            plain_json: false,
+            held_known: (0, vec![]),
+            gives_none: HashSet::new(),
+            linked: None,
             grow: false,
             may_grow: false,
             mix: false,
@@ -841,7 +881,7 @@ impl<'a> Checker<'a> {
             pending: self.pending.clone(),
             constructed: self.constructed.len(),
             virt: self.virt.len(),
-            needs: self.needs.len(),
+            needs: self.needs.clone(),
             op_log: self.op_log.len(),
             nom_log: self.nom_log.len(),
             restarts: self.t.restarts.len(),
@@ -877,7 +917,7 @@ impl<'a> Checker<'a> {
         self.pending = s.pending.clone();
         self.constructed.truncate(s.constructed);
         self.virt.truncate(s.virt);
-        self.needs.truncate(s.needs);
+        self.needs.clone_from(&s.needs);
         for k in self.op_log.drain(s.op_log..) {
             self.ops.remove(&k);
             self.failed_ops.remove(&k);
@@ -1206,7 +1246,7 @@ impl<'a> Checker<'a> {
                 let error = self.construct_std("NotImplementedError", vec![TExpr::new(TK::Str(text.into()), STR, at)], at);
                 body.push(TStmt { kind: TS::Raise(error), span: at });
                 self.insts[id.ix()].never_returns = true;
-            } else if self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+            } else if self.strict && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
                 self.diag(
                     Diag::error(
                         def.name.span,
@@ -1404,6 +1444,7 @@ impl<'a> Checker<'a> {
                 leaks_self: false,
                 unset: vec![],
                 idle: false,
+                wider: vec![],
             });
             self.module_insts.push(id);
             self.check_inst(id);
@@ -1434,6 +1475,7 @@ impl<'a> Checker<'a> {
         self.settle_open();
         self.drain(true);
         self.check_value_cycles();
+        self.start_again |= self.held_more();
         !self.start_again && !self.t.restarts.iter().chain(&self.t.dynamic).any(|o| o.owner == Owner::Program)
     }
 
@@ -1476,6 +1518,11 @@ impl<'a> Checker<'a> {
                 continue;
             }
             for (op, ty, span) in ready {
+                // Reported already
+                let known = self.settle(ty);
+                if self.told_keys.contains(&span) && self.failed_ops.contains(&(op, known)) {
+                    continue;
+                }
                 self.need(op, ty, span);
             }
         }

@@ -4,6 +4,7 @@ use crate::attr_hooks::{hook, GET, SET};
 use super::calls::{default_name, is_pure, Av, CallArg};
 use super::exprs::*;
 use super::expected::Raised;
+use super::things::Unfit;
 use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{Block, DeclKind, Expr, ExprKind, Handler, Ident, Stmt, StmtKind};
@@ -23,6 +24,8 @@ pub(super) enum Dest {
     SetSlice(TExpr, Vec<TExpr>),
     /// `obj.name` where `name` is a property with a setter.
     Setter(TExpr, Setter),
+    /// `state["player"].hp` where the value of any kind can be an object of several types that have it.
+    Things(TExpr, Vec<Ty>, Ident),
     /// This expression raises an error, see `expected.rs`.
     Raise(TExpr),
     /// Already reported.
@@ -753,9 +756,24 @@ impl<'a> Checker<'a> {
         }
         let o = self.value(obj, None);
         let o = self.needed_object(o, Use::SetAttr(name.name.clone()));
+        self.dest_of(o, name, thawed, span)
+    }
+
+    /// The attribute `name` of the object `o`.
+    pub(super) fn dest_of(&mut self, o: TExpr, name: &Ident, thawed: bool, span: Span) -> Dest {
         if matches!(o.kind, TK::Error) {
             return Dest::Bad;
         }
+        if let Some(all) = self.things_to_set(&o, &name.name) {
+            return match all[..] {
+                [t] => {
+                    let o = self.thing_as(o, t, Unfit::Attr(&name.name)).unwrap_or_else(|| TExpr::error(span));
+                    self.dest_of(o, name, thawed, span)
+                }
+                _ => Dest::Things(o, all, name.clone()),
+            };
+        }
+        let key = hook(SET, &name.name);
         if !thawed && self.find_method(o.ty, &key, Some(1)).is_some() {
             let ty = self.setter_type(o.ty, &key);
             return Dest::Setter(o, Setter { key: Ident { name: key.into(), span: name.span }, ty, init: None });
@@ -819,6 +837,13 @@ impl<'a> Checker<'a> {
         let _ = self.kind(o.ty);
         let known = |d: DeclId| self.d.has_member(d, &name.name) || self.d.ty(d).consts.iter().any(|c| c.0 == name.name);
         let missing = matches!(self.t.get(o.ty), TyK::Nom(d, _) if !known(d));
+        if missing && self.field(o.ty, crate::open_attrs::MORE).is_some() {
+            // The attributes of such an object are in a dict.
+            let more = self.field_of(o, &Ident { name: crate::open_attrs::MORE.into(), span: name.span }, span, None);
+            let TyK::Dict(_, v) = self.t.get(more.ty) else { return Dest::Bad };
+            let place = TExpr::new(TK::DictIndex(more.boxed(), str_lit(&name.name, name.span).boxed()), v, span);
+            return Dest::Place { place, name: name.name.to_string(), init: None };
+        }
         if missing && self.find_method(o.ty, &hook(GET, &name.name), Some(0)).is_some() {
             let shown = self.show(o.ty);
             self.diag(
@@ -976,6 +1001,23 @@ impl<'a> Checker<'a> {
                 if !matches!(x.kind, TK::Error) {
                     out.push(st(TS::Expr(x), span));
                 }
+                out
+            }
+            Dest::Things(o, all, name) => {
+                let mut out = vec![];
+                let value = self.hold(value, &mut out);
+                let (first, o) = self.hoist(o, "o");
+                out.extend(first);
+                let mut rest = vec![];
+                for (i, t) in all.iter().rev().enumerate() {
+                    let test = self.thing_is(o.clone(), *t);
+                    let Some(x) = self.thing_as(o.clone(), *t, Unfit::Attr(&name.name)) else { continue };
+                    let d = self.dest_of(x, &name, false, span);
+                    let ss = self.store(d, value.clone(), span);
+                    // The last one complains if it is something else.
+                    rest = if i == 0 { ss } else { vec![st(TS::If(test, ss, rest), span)] };
+                }
+                out.extend(rest);
                 out
             }
             Dest::Setter(o, s) => {
@@ -1534,6 +1576,15 @@ impl<'a> Checker<'a> {
                 out.extend(self.store(Dest::SetItem(o, i), r, span));
                 out
             }
+            Dest::Things(o, all, name) => {
+                let (first, o) = self.hoist(o, "o");
+                out.extend(first);
+                let old = self.field_of(o.clone(), &name, target.span, None);
+                let y = self.value(value, None);
+                let r = self.binary(op, old, y, span);
+                out.extend(self.store(Dest::Things(o, all, name), r, span));
+                out
+            }
             Dest::Setter(o, s) => {
                 let of_struct = !self.is_class(o.ty);
                 let (first, o) = if of_struct { (vec![], o) } else { self.hoist(o, "o") };
@@ -1884,6 +1935,11 @@ impl<'a> Checker<'a> {
         }
         // Before the first `return` the type is a guess from an earlier pass.
         let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
+        // `return "unknown"` and later `return handlers[name](text)`: nobody knows that this is a text, too.
+        let any = ret.inferred && ret.first.is_some() && !self.strict && !self.cxr().env.is_std && self.is_json(from) && !self.is_json(rt);
+        if any && self.widen(x.ty, ret.ty, &why, x.span) {
+            return vec![];
+        }
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
             Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],

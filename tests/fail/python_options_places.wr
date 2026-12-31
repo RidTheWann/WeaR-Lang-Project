@@ -1,4 +1,3 @@
 export def h(**kw: int) -> int: return 1    # error: an exported function cannot have a `**` parameter
 extern c def puts(**kw: int) -> i32         # error: a foreign function cannot have a `**` parameter
-g = lambda **kw: 1                          # error: a lambda cannot have a `*` parameter
 def twice(**a, **b): pass                   # error: expected the end of the parameters, found `**`

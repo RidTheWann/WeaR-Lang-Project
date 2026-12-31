@@ -27,7 +27,7 @@ pub fn translate(text: &str, from: Option<&str>, to: &str) -> Result<String, Vec
     };
     // The names of the default dialects need no option.
     let from = from.filter(|f| !dialect::find(f).is_some_and(|d| matches!(d.code.as_str(), "en" | "id")));
-    let opts = ParseOptions { dialect: from.map(str::to_string) };
+    let opts = ParseOptions { dialect: from.map(str::to_string), ..Default::default() };
     let source = parse_source(text, FileId(0), &opts, true);
     if source.has_errors() {
         return Err(source.diags);
@@ -160,7 +160,7 @@ fn edits(
             UseKind::Kw(kw) => {
                 // `True`, `function`, ... are fine as they are when the language stays the same.
                 let keeps = to.keywords.iter().any(|(k, ws)| *k == kw && ws.iter().any(|w| w.text == word));
-                if keeps {
+                if keeps || kw == Kw::Yield && word == "yield" && reads_as_name(text, lo, hi) {
                     continue;
                 }
                 name(kw).to_string()
@@ -188,6 +188,12 @@ fn edits(
         }
     }
     clash.map_or(Ok(out), Err)
+}
+
+/// `line = (yield)`, `x = yield (a, b)`: `hasilkan` would be a name there.
+fn reads_as_name(text: &str, lo: usize, hi: usize) -> bool {
+    let statement = matches!(text[..lo].trim_end_matches([' ', '\t']).chars().next_back(), None | Some('\n' | ':' | ';' | '{'));
+    !statement && matches!(text[hi..].trim_start_matches([' ', '\t']).chars().next(), None | Some('\r' | '\n' | ')' | ']' | ',' | ';' | '}' | '#' | '(' | '['))
 }
 
 /// Applies the edits and makes the `#lang` line name `lang`.

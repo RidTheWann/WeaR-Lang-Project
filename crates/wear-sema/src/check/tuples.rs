@@ -60,7 +60,8 @@ impl<'a> Checker<'a> {
             (TyK::Int(_) | TyK::Float(_), _) if c.t.open_lit(elem) => true,
             (_, TyK::Int(_) | TyK::Float(_)) if c.t.open_lit(t) => true,
             (TyK::Tuple(ts), TyK::Nom(..)) => c.long_tuple(elem).is_some_and(|e| c.all_fit(&ts, e)),
-            (a, b) => a == b || c.t.has_vars(elem),
+            // The type of `16` may still become a float, but not a str.
+            (a, b) => a == b || c.t.has_vars(elem) && (c.t.open_lit(t) || !c.t.open_lit(elem)) || c.t.open_var(t).is_some(),
         };
         !ts.is_empty() && ts.iter().all(|t| same(self, *t))
     }

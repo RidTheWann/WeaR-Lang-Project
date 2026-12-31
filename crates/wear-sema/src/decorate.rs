@@ -1583,7 +1583,10 @@ impl Pass<'_> {
         raw.export = false;
         raw.decorators = inner;
         for (i, p) in raw.params.iter_mut().enumerate() {
-            (p.default, p.star, p.named) = (None, false, false);
+            (p.star, p.named) = (false, false);
+            if !open {
+                p.default = None;
+            }
             if i == 0 && has_self {
                 p.ty = method.and_then(|m| m.ty.clone());
             }
@@ -1591,7 +1594,7 @@ impl Pass<'_> {
         let mut names: Vec<Name> = raw.params.iter().map(|p| p.name.name.clone()).collect();
         let unknown = |at: Span| named_type("__Any", at);
         let mut types: Vec<TypeExpr> = raw.params.iter().map(|p| p.ty.clone().unwrap_or_else(|| unknown(at))).collect();
-        let shell: Vec<Param> = raw.params.clone();
+        let shell: Vec<Param> = raw.params.iter().cloned().map(|p| Param { default: None, ..p }).collect();
         let args = |names: &[Name], s: Span| names.iter().map(|n| name(n, s)).collect::<Vec<_>>();
         let raw_name = raw.name.name.clone();
         let mut silent = no_result(&f);

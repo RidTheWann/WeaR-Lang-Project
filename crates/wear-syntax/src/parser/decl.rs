@@ -28,7 +28,7 @@ impl Parser<'_> {
         // Behind `*` or `*args`.
         let mut named = false;
         while self.pair(b.0) != Some(self.pos) {
-            let wrapper = self.nested && !self.in_getattr && out.iter().any(|p| p.star);
+            let wrapper = !self.keep_names && self.nested && !self.in_getattr && out.iter().any(|p| p.star);
             if self.at(Op::StarStar) && wrapper && self.ahead(1).name().is_some() {
                 // `*args, **kwargs`: decorators written for Python have it. No call can pass names to a function
                 // value, so it is always empty: it is no parameter, and its uses are an empty dict.
@@ -84,6 +84,14 @@ impl Parser<'_> {
                     }
                     continue;
                 }
+            }
+            if self.at(Op::Slash) && !out.is_empty() && !named {
+                // `def f(a, /, b)`: here `a` can be given by name too.
+                self.bump();
+                if !self.more(b.0) {
+                    break;
+                }
+                continue;
             }
             if self.at(Op::Ellipsis) || self.at(Op::Slash) {
                 let text = self.word_text(self.pos);

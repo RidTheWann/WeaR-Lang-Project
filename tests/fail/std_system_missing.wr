@@ -11,6 +11,5 @@ fnmatch.compile("*")  # error: module `fnmatch` has no `compile`
 Path("a").owner()  # error: `Path` has no field or method `owner`
 print(os.stat("a")[6])  # error: `stat_result` cannot be indexed
 print(sys.stdin.buffer)  # error: has no field or method `buffer`
-subprocess.run(["echo", Path("a")])  # error: `str` and `Path` do not go together
 subprocess.run(["echo", "a"], bufsize=1)  # error: `run` has no parameter `bufsize`
 open("a", closefd=False)  # error: `open` has no parameter `closefd`

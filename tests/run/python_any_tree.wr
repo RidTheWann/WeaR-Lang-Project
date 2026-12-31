@@ -1,0 +1,20 @@
+class Node:
+    def eval(self, env): raise NotImplementedError
+class Num(Node):
+    def __init__(self, v): self.v = v
+    def eval(self, env): return self.v
+class Say(Node):
+    def __init__(self, v): self.v = v
+    def eval(self, env): print("say", self.v)
+class Maybe(Node):
+    def eval(self, env):
+        if env: return "text"
+for n in [Num(3), Say(4), Maybe(), Num("x")]:
+    r = n.eval({"a": 1})
+    print(r)
+    if r is not None: print("got", r)
+class A:
+    def go(self): print("A")
+class B(A):
+    def go(self): return 5
+print([x.go() for x in [A(), B()]])

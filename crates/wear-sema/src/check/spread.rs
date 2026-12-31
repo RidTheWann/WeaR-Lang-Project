@@ -55,7 +55,7 @@ enum Part {
 }
 
 /// Larger than every length and still exact in JavaScript.
-const END: i128 = (1 << 53) - 1;
+pub(super) const END: i128 = (1 << 53) - 1;
 
 fn st(kind: TS, span: Span) -> TStmt {
     TStmt { kind, span }
@@ -506,6 +506,8 @@ impl<'a> Checker<'a> {
             if named.is_some() {
                 let x = if self.is_json(x.ty) { self.method_call_typed(x, "as_dict", vec![], e.span) } else { x };
                 match self.kind(x.ty) {
+                    // `**{}`, or a parameter that gets only such a dict: nobody has told what its keys are.
+                    TyK::Dict(k, _) if matches!(self.t.get(k), TyK::Var(_)) && self.t.unify(k, STR) => {}
                     TyK::Dict(k, _) if self.t.get(k) == TyK::Str => {}
                     TyK::Named(names, types) => {
                         for (i, (n, t)) in names.iter().zip(types.iter()).enumerate() {
@@ -692,7 +694,13 @@ impl<'a> Checker<'a> {
         if star.is_none() && !args.iter().any(is_rest) {
             return Some((vec![], args));
         }
-        let (mut plain, named): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_none());
+        let (mut plain, mut named): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.name.is_none());
+        // Made by the compiler: the list for `*args`, next to the names of the others.
+        if let Some(i) = named.iter().position(|a| is_rest(a) && a.name.is_some_and(|n| star.is_some_and(|p| p.name == n.name))) {
+            let list = CallArg { name: None, value: named.remove(i).value };
+            plain.push(CallArg { name: star.and_then(|p| p.ident), value: Av::Pack(Self::arg_pieces(vec![list]), span) });
+            return Some((vec![], plain.into_iter().chain(named).collect()));
+        }
         if let (Some(p), Some(n)) = (star, named.iter().filter_map(|a| a.name).find(|n| star.is_some_and(|p| p.name == n.name))) {
             self.diag(
                 Diag::error(

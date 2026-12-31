@@ -1,3 +1,4 @@
+# strict
 # A field of a class without type parameters has one type.
 class Cat: pass
 class Stack:
@@ -9,9 +10,3 @@ a.push(1)
 print(a.pop() + 1)
 b = Stack()
 b.push(Cat())
-def find(xs, x):
-    for i, y in enumerate(xs):
-        if x == y: return (i, y)
-    return none
-i, y = find([1, 2], 2)   # warning: may be none here
-print(i, y)

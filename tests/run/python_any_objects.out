@@ -1,0 +1,25 @@
+Ana ouch!
+8 7 none 1
+<Ana 12> 50 TROLL! 2
+yay yay Bo! yay Bo! yay yay Bo? Cy!
+6 abab 8 2
+11 8 8
+['sword'] 2 true ['a', 'b']
+3 2.5
+p player Ana
+e enemy orc
+b boss troll
+level plain 1
+win function
+sum function
+fmt function
+len function
+bound function
+tags set
+pos plain (1, 2.5)
+100 true true false Player function
+AttributeError: 'Enemy' object has no attribute 'name'
+AttributeError: 'int' object has no attribute 'hit'
+TypeError: 'int' object is not callable
+TypeError
+TypeError

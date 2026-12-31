@@ -1,0 +1,3 @@
+# `lambda *a` becomes a function in front of the statement, where the variables of a comprehension do not exist yet.
+f = [lambda **kw: n for n in range(2)]      # error: a lambda behind `for` cannot have such a parameter
+                                            # help: write a `def`

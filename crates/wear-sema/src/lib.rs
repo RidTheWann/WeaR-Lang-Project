@@ -31,15 +31,18 @@ mod late_fields;
 mod modules;
 mod namespaces;
 mod nested;
+mod open_attrs;
 mod outlive;
 mod raising;
 mod rebind;
 mod reflect;
+mod replaced;
 mod regex;
 mod scan;
 mod sends;
 mod sites;
 mod star_args;
+mod star_lambdas;
 #[cfg(test)]
 mod tests;
 mod tir;
@@ -130,7 +133,7 @@ pub fn compile(
     options: &Options,
 ) -> Result<Output, Vec<Diag>> {
     let mut diags = vec![];
-    let mut loaded = modules::load(map, main, loader, options, &mut diags);
+    let mut loaded = modules::load(map, main, loader, options, false, &mut diags);
     if diags.iter().any(Diag::is_error) {
         if loaded.syntax_ok {
             // A module is missing: the other imports can still be checked.
@@ -148,13 +151,30 @@ pub fn compile(
     let mut mix_variables = false;
     let mut share = true;
     let mut callables = false;
+    let mut any_functions = false;
+    // The program without the `**kwargs` of inner functions, if it is being checked with them.
+    let mut dropped = None;
+    // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.
+    let mut named_params = std::collections::HashSet::new();
+    let mut valid: Option<(Program, Vec<Diag>)> = None;
     let result = loop {
-        let mut wishes = Wishes { grow, mix_variables, share, ..Wishes::default() };
+        let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), ..Wishes::default() };
         let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
+            Ok(r) if !wishes.loses_names.is_subset(&named_params) => {
+                named_params.extend(wishes.loses_names);
+                valid = Some(r);
+                continue;
+            }
+            Ok(r) if wishes.wants_any_functions && !any_functions => {
+                any_functions = true;
+                valid = Some(r);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options);
+                continue;
+            }
             Ok(r) => break Ok(r),
             Err(more) => more,
         };
-        if !wishes.mix.is_empty() {
+        if wishes.mix.iter().any(|m| !loaded.mods[m.0 as usize].mixes) {
             if let Some(at) = modules::mix(&mut loaded, &wishes.mix, map, loader, options, &mut diags) {
                 unions.insert(at);
             }
@@ -187,7 +207,17 @@ pub fn compile(
                     continue;
                 }
             }
-            break Err(worst.unwrap_or_default());
+            if (wishes.callables || callables) && !any_functions {
+                any_functions = true;
+                unions.no_callables(&mut loaded);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options);
+                continue;
+            }
+            if let Some((l, u)) = dropped.take() {
+                (loaded, unions) = (l, u);
+                continue;
+            }
+            break valid.take().ok_or(worst.unwrap_or_default());
         }
     };
     let shown = |mut ds: Vec<Diag>| {
@@ -207,6 +237,27 @@ pub fn compile(
             Err(diags)
         }
     }
+}
+
+/// Reads the program once more with the `**kwargs` of functions inside others. The result: what there was before.
+fn with_names(
+    loaded: &mut modules::Loaded,
+    unions: &mut unite::Unions,
+    map: &mut SourceMap,
+    main: FileId,
+    loader: &dyn Loader,
+    options: &Options,
+) -> Option<(modules::Loaded, unite::Unions)> {
+    if !loaded.drops_names {
+        return None;
+    }
+    let mut diags = vec![];
+    let mut l = modules::load(map, main, loader, options, true, &mut diags);
+    if diags.iter().any(Diag::is_error) {
+        return None;
+    }
+    let u = unite::Unions::new(&mut l);
+    Some((std::mem::replace(loaded, l), std::mem::replace(unions, u)))
 }
 
 /// Function bodies are checked when they are first called, so the depth of the recursion depends
@@ -269,6 +320,15 @@ struct Wishes {
     share: bool,
     /// A function value is called with names or with another number of arguments, see `callables.rs`.
     callables: bool,
+    /// If objects in their place did not help: a function in a list, a dict or a variable is a value of any kind,
+    /// which can be called with names. See `check/things.rs`.
+    any_functions: bool,
+    /// `def command(f): COMMANDS[f.__name__] = f`: a function without the names and the default values of its parameters gets
+    /// into a value of any kind here. The caller has to give it as such a value.
+    named_params: std::collections::HashSet<wear_syntax::source::Span>,
+    loses_names: std::collections::HashSet<wear_syntax::source::Span>,
+    /// The program compiles, but a call of a function value with a dict of names would stop it.
+    wants_any_functions: bool,
 }
 
 fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
@@ -285,6 +345,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.grow = wishes.grow;
         c.mix = wishes.mix_variables;
         c.share = wishes.share;
+        c.any_functions = wishes.any_functions;
+        c.named_params = wishes.named_params.clone();
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {
@@ -339,6 +401,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
                 return Err(diags);
             }
         }
+        wishes.loses_names.extend(&c.loses_names);
+        wishes.wants_any_functions |= c.wants_any_functions;
         return Ok((program, diags));
     }
 }
