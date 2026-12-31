@@ -243,7 +243,8 @@ impl<'a> Checker<'a> {
         if number(&ka) && number(&kb) {
             return self.arithmetic(op, a, b, &ka, &kb, span);
         }
-        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) && (ka == TyK::Bool || kb == TyK::Bool) {
+        let counting = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow);
+        if counting && (ka == TyK::Bool || kb == TyK::Bool) {
             // `count += x > 3`, `"  " * nested`: true is 1, as in Python.
             let counts = |k: &TyK| number(k) || *k == TyK::Bool || (op == BinOp::Mul && matches!(k, TyK::Str | TyK::List(_)));
             if counts(&ka) && counts(&kb) {
@@ -432,7 +433,15 @@ impl<'a> Checker<'a> {
             let narrow = |k: &TyK, x: &TExpr| matches!(k, TyK::Float(FloatKind::F32)) || x.is_literal_int();
             let f32s = [ka, kb].iter().any(|k| matches!(k, TyK::Float(FloatKind::F32)));
             let to = if f32s && narrow(ka, &a) && narrow(kb, &b) { F32 } else { FLOAT };
-            let (a, b) = (self.to_float(a, to), self.to_float(b, to));
+            // `10 / n` stays a division of whole numbers: the error for zero has another text than that of floats.
+            let whole = !floaty && !matches!(b.kind, TK::Int(n) if n != 0);
+            let [a, b] = [a, b].map(|x| match x.kind {
+                TK::Int(_) if whole => {
+                    let at = x.span;
+                    TExpr::new(TK::Cast(x.boxed()), to, at)
+                },
+                _ => self.to_float(x, to),
+            });
             return TExpr { span, ..self.arith(Op2::Div, a, b) };
         }
         let bits = matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr);
