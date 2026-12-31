@@ -205,6 +205,7 @@ impl<'a> Checker<'a> {
                     None if scan::returns_value(&f.body) => self.open(f.name.span, 0),
                     None => UNIT,
                 };
+                let ret = if f.is_async && !scan::yields(&f.body) { self.coro_type(ret) } else { ret };
                 let ty = self.t.func(params, ret);
                 let v = self.declare(&names[i], ty, f.name.span, VarKind::Block);
                 self.cx().vars[v.ix()].def = Some(f);
@@ -404,6 +405,12 @@ impl<'a> Checker<'a> {
         if matches!(e.kind, ExprKind::Str(_)) {
             return vec![];
         }
+        if let ExprKind::Call { callee, .. } = &e.kind {
+            if self.cxr().env.is_std && self.frame().ret.is_async && matches!(&callee.kind, ExprKind::Name(n) if &**n == "__pause") {
+                self.after_call();
+                return vec![st(TS::Pause, span)];
+            }
+        }
         // `f() if ready else None`
         if let ExprKind::Cond { cond, then, other } = &e.kind {
             let c = self.cond(cond);
@@ -443,6 +450,9 @@ impl<'a> Checker<'a> {
                 d = d.help("add `()` to call the function", "tambahkan `()` untuk memanggil fungsinya");
             }
             self.diag(d);
+        }
+        if self.coro_result(x.ty).is_some() || self.async_elem(x.ty).is_some() {
+            self.never_awaited(x.ty, e.span);
         }
         if x.is_simple() || matches!(x.kind, TK::Error | TK::Lambda(_) | TK::Global(_)) {
             return vec![];
@@ -1716,9 +1726,18 @@ impl<'a> Checker<'a> {
         let from = self.concrete_unless_literal(x.ty);
         match self.t.get(from) {
             TyK::Never => return vec![st(TS::Expr(x), span)],
+            // `return await done()` where `done` gives nothing back
+            TyK::NoneT if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async => {
+                return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
+            }
             TyK::Unit => {
                 if self.t.open_var(rt).is_some() {
-                    self.t.unify(rt, UNIT);
+                    // The result of a coroutine can be stored, and then it is none.
+                    let nothing = if self.frame().ret.is_async { self.nothing_type() } else { UNIT };
+                    self.t.unify(rt, nothing);
+                }
+                if self.is_nothing(rt) {
+                    return vec![st(TS::Expr(x), span), st(TS::Return(Some(TExpr::new(TK::None, rt, span))), span)];
                 }
                 if self.t.get(rt) == TyK::Unit {
                     return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];

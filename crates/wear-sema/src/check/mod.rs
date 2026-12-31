@@ -10,6 +10,7 @@ mod advice;
 mod calls;
 mod classes;
 mod construct;
+mod coros;
 mod copying;
 mod data;
 mod dynamic;
@@ -96,6 +97,8 @@ pub struct Ret {
     pub ended: Option<Span>,
     /// Element type, if the body is that of a generator.
     pub gen: Option<Ty>,
+    /// The function is `async`.
+    pub is_async: bool,
     /// `if xs is iter: return xs` / `else: return each(xs)` with an `xs` of unknown type: which `return` counts
     /// is not known, so none of them tells the type of the result. The body is checked again.
     pub undecided: bool,
@@ -400,6 +403,10 @@ pub struct Lam<'a> {
 }
 
 impl Lam<'_> {
+    pub fn is_async(&self) -> bool {
+        matches!(&self.src, LamSrc::Def(d) if d.is_async)
+    }
+
     pub fn yields(&self) -> bool {
         match &self.src {
             LamSrc::Lambda { body: ast::LambdaBody::Block(b), .. } => scan::yields(b),
@@ -822,7 +829,7 @@ impl<'a> Checker<'a> {
             if promos.ret_opt {
                 let v = self.open_at((self.insts[id.ix()].trace, self.insts[id.ix()].at, u32::MAX));
                 let v = self.t.optional(v);
-                self.insts[id.ix()].ret = if self.iter_elem(ret).is_some() { self.iter_type(v) } else { v };
+                self.insts[id.ix()].ret = self.like_ret(ret, v);
             } else {
                 self.insts[id.ix()].ret = ret;
             }
@@ -935,10 +942,11 @@ impl<'a> Checker<'a> {
             }
         }
         let inst = &self.insts[id.ix()];
-        let gen = match inst.kind {
-            InstKind::Fn(f) => self.yield_type(&self.d.func(f).def.body, inst.ret),
-            _ => None,
+        let (gen, is_async) = match inst.kind {
+            InstKind::Fn(f) => (self.yield_type(&self.d.func(f).def.body, inst.ret), self.d.func(f).def.is_async),
+            _ => (None, false),
         };
+        let ret = if is_async && gen.is_none() { self.awaited_ret(inst.ret) } else { inst.ret };
         Env {
             module,
             is_std,
@@ -950,7 +958,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: inst.ret, inferred: inst.ret_inferred, first: None, ended: None, gen, undecided: false },
+                ret: Ret { ty: ret, inferred: inst.ret_inferred, first: None, ended: None, gen, is_async, undecided: false },
             }],
         }
     }

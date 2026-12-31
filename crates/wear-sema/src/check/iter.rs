@@ -64,6 +64,9 @@ impl<'a> Checker<'a> {
     pub fn iter_expr(&mut self, e: &'a Expr) -> Option<IterSrc> {
         let span = e.span;
         let mixed = std::mem::take(&mut self.mixed_loop);
+        if let ExprKind::AsyncIter(e) = &e.kind {
+            return self.async_iter_expr(e);
+        }
         if let ExprKind::Tuple(xs) = &e.kind {
             // `for x in *a, *b`
             if super::spread::has_star(xs) {
@@ -412,6 +415,10 @@ impl<'a> Checker<'a> {
                     format!("nilai bertipe `{shown}` tidak bisa diulang"),
                 );
                 d = match k {
+                    TyK::Nom(..) if self.coro_result(ty).is_some() || self.async_elem(ty).is_some() => self.about_coroutine(d, ty),
+                    TyK::Nom(..) if self.find_method(ty, "__aiter__", Some(0)).is_some() => {
+                        d.help("write `async for`", "tulis `async for` (`asinkron untuk`)")
+                    }
                     TyK::Int(_) => d.help("use `range(n)` to count", "gunakan `range(n)` untuk menghitung"),
                     TyK::Optional(_) => d.help(
                         "the value may be none: test it first, or use `x ?? []`",
@@ -463,7 +470,7 @@ impl<'a> Checker<'a> {
                 return None;
             }
             if stops && ty != UNIT {
-                return Some(self.stop_walk(s1, call, ty, span));
+                return Some(self.stop_walk(s1, call, ty, "StopIteration", span));
             }
             let shown = self.show(ty);
             self.diag(
@@ -488,10 +495,10 @@ impl<'a> Checker<'a> {
 
     /// The same for a `__next__` that raises StopIteration at the end:
     /// `more = true; try: o = it.__next__() except StopIteration: more = false`
-    fn stop_walk(&mut self, first: TStmt, call: TExpr, ty: Ty, span: Span) -> IterSrc {
+    pub(super) fn stop_walk(&mut self, first: TStmt, call: TExpr, ty: Ty, stop: &str, span: Span) -> IterSrc {
         let (s2, more) = self.temp("more", boolean(true, span));
         let (s3, elem) = self.next_var(ty, span);
-        let end = match self.d.scopes[0].get("StopIteration").and_then(|e| e.ty) {
+        let end = match self.d.scopes[0].get(stop).and_then(|e| e.ty) {
             Some(d) => self.t.mk(TyK::Nom(d, Rc::from([]))),
             None => ERROR,
         };

@@ -2166,6 +2166,10 @@ impl<'a> Checker<'a> {
                     _ => self.clone_object(x, span),
                 };
             }
+            Bi::Ended | Bi::Handed => {
+                let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
+                return if b == Bi::Ended { self.coro_ended(x, span) } else { self.handed_over(x, span) };
+            }
             _ => {}
         }
         if let (Bi::Int(IntKind::I64), 2) = (b, args.len()) {
@@ -2236,7 +2240,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Clone | Bi::Parts | Bi::Refill => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Clone | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed => (&[], String::new()),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.

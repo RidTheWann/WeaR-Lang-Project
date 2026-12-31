@@ -203,6 +203,10 @@ impl<'a> Checker<'a> {
             let t = self.lower_te(&args[0], m, generics, depth);
             return self.class_value(t, te.span);
         }
+        if let ("__Step", [t]) = (&**name, args) {
+            let t = self.lower_te(t, m, generics, depth);
+            return self.t.mk(TyK::Step(t));
+        }
         let entry = self.d.lookup_path(m, path);
         let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
         if path.len() == 1 && !own {
@@ -272,7 +276,12 @@ impl<'a> Checker<'a> {
             // the only alias of the library with three parameters.
             let is_gen = e.alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
             let nothing = |a: &TypeExpr| matches!(&a.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
-            let mut lower = |a: &TypeExpr| if is_gen && nothing(a) { NONE_T } else { self.lower_te(a, m, generics, depth) };
+            let mut lower = |a: &TypeExpr| match nothing(a) {
+                true if is_gen => NONE_T,
+                // `Awaitable[None]`, `Task[None]`
+                true => self.nothing_type(),
+                false => self.lower_te(a, m, generics, depth),
+            };
             let mut ts: Vec<Ty> = args.iter().map(&mut lower).collect();
             if let Some(a) = e.alias {
                 let al = &self.d.aliases[a.ix()];

@@ -23,6 +23,11 @@
 //!                              at = 0
 //!                              b
 //! ```
+//!
+//! An `async` function is the same with another class, `coroutine[T]` or `async_iter[T]`. It has
+//! more fields that others look at: the result or the current element, and whether an asynchronous
+//! generator has to end. Its step function tells with a `bool` whether it stopped at a `yield` (true)
+//! or because something it waits for is not there yet (false). `hoist` prepares its body.
 
 use crate::finish::natural;
 use crate::gen_close::Closers;
@@ -40,6 +45,19 @@ const BOOL: TypeId = TypeTable::BOOL;
 /// Field 0 of `iter[T]`: the `yield` where the generator stopped, 0 at the start. While the function
 /// runs and after its end it is -1; `-1 - n` asks the function to leave from `yield` n on.
 const STATE: u32 = 0;
+/// Field 2 of `async_iter[T]`: the generator is asked to end.
+const CLOSING: u32 = 2;
+
+/// What lowering found.
+pub struct Generators {
+    /// All functions with `yield` or `async`.
+    pub all: Vec<FuncId>,
+    /// The functions that lowering calls for the next step, one for every `iter[T]`, `coroutine[T]` and
+    /// `async_iter[T]`; they become virtual methods.
+    pub steppers: Vec<(ClassId, FuncId)>,
+    /// The functions with `async`, with the variable that stands for the object made of them.
+    pub coroutines: HashMap<FuncId, LocalId>,
+}
 
 /// What the other passes and functions need to know about a generator function.
 struct Info {
@@ -78,20 +96,25 @@ struct Expand<'p> {
     uses: Vec<Vec<Consumer>>,
     /// Some function uses this generator in that way.
     local: HashSet<FuncId>,
+    coroutines: HashMap<FuncId, LocalId>,
 }
 
-/// Takes all generator functions of the program apart. `steppers` are the functions that lowering
-/// calls for the next element, one for every `iter[T]`; they become virtual methods.
-pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(ClassId, FuncId)>, defaults: &mut Vec<FuncId>, js: bool) {
-    if steppers.is_empty() && generators.is_empty() {
+/// Takes all generator and `async` functions of the program apart.
+pub fn expand(p: &mut Program, made: Generators, defaults: &mut Vec<FuncId>, js: bool) {
+    let Generators { all, steppers, mut coroutines } = made;
+    if steppers.is_empty() && all.is_empty() {
         return;
     }
     let steps: HashSet<FuncId> = steppers.iter().map(|s| s.1).collect();
-    cells(p, &generators);
+    let (asyncs, mut generators): (Vec<FuncId>, Vec<FuncId>) = all.iter().partition(|f| coroutines.contains_key(f));
+    asyncs.iter().for_each(|f| crate::hoist::hoist(p, *f));
+    cells(p, &all);
     gen_use::lift(p, &generators);
     gen_use::forward(p, &generators);
     gen_use::one_name(p, &steps);
-    gen_use::specialise(p, &mut generators, &steps);
+    gen_use::specialise(p, &mut generators, &mut coroutines, &steps);
+    let mut asyncs: Vec<FuncId> = coroutines.keys().copied().collect();
+    asyncs.sort();
 
     let mut slots: HashMap<ClassId, SlotId> = HashMap::new();
     let mut calls: HashMap<FuncId, SlotId> = HashMap::new();
@@ -134,14 +157,14 @@ pub fn expand(p: &mut Program, mut generators: Vec<FuncId>, steppers: Vec<(Class
     }
     uses.resize_with(p.funcs.len(), Vec::new);
     let local = uses.iter().flatten().map(|c| c.gen).collect();
-    let mut x = Expand { p, slots, infos: HashMap::new(), begun: HashSet::new(), uses, local };
-    for g in &generators {
+    let mut x = Expand { p, slots, infos: HashMap::new(), begun: HashSet::new(), uses, local, coroutines };
+    for g in generators.iter().chain(&asyncs) {
         x.declare(*g, guarded.contains(g));
     }
-    for g in &generators {
+    for g in generators.iter().chain(&asyncs) {
         x.generator(*g);
     }
-    for f in (0..x.uses.len() as u32).map(FuncId).filter(|f| !all.contains(f)) {
+    for f in (0..x.uses.len() as u32).map(FuncId).filter(|f| !all.contains(f) && !asyncs.contains(f)) {
         x.consume(f);
     }
     let mut closed: Vec<(TypeId, TypeId, FuncId)> = vec![];
@@ -658,6 +681,10 @@ struct Gen<'p> {
     next: u32,
     /// Inside a `try` with a `finally`.
     guarded: bool,
+    /// An `async` function: nothing closes it from outside.
+    is_async: bool,
+    /// Some `finally` block asks `pausing`.
+    tells: bool,
     /// Numbers of the `yield`s inside such a `try`.
     protected: Vec<u32>,
 }
@@ -826,6 +853,11 @@ impl Expand<'_> {
         let mut live = Live { across: Set::new(n), loops: vec![], after_error: Set::new(n) };
         let start = live.block(&body, Set::new(n));
         let mut keep = live.across;
+        // The object is the parameter of the step function.
+        let object = self.coroutines.get(&f).copied();
+        if let Some(l) = object {
+            keep.remove(l);
+        }
         // Whatever exists before the first element is asked for has to be kept until then.
         inputs.iter().chain(&me).filter(|l| start.has(**l)).for_each(|l| keep.add(*l));
         let mut watched = HashSet::new();
@@ -840,7 +872,8 @@ impl Expand<'_> {
 
         // The fields. The first ones are those of `iter[T]`.
         let mut fields = p.classes[base.0 as usize].fields.clone();
-        let mut first = vec![Start::Value(int(0, span))];
+        let mut first: Vec<Start> = fields.iter().map(|x| Start::Value(base_start(p, x.ty, span))).collect();
+        let own_fields = first.len();
         let mut kept: HashMap<LocalId, Kept> = HashMap::new();
         let mut optional: HashMap<TypeId, TypeId> = HashMap::new();
         for (i, l) in locals.iter().enumerate() {
@@ -878,14 +911,16 @@ impl Expand<'_> {
         p.classes[id.0 as usize].fields = fields.clone();
         let mut own: Vec<Local> = inputs.iter().map(|l| locals[l.0 as usize].clone()).collect();
         let place = |l: LocalId| inputs.iter().position(|x| *x == l).map(|i| LocalId(i as u32));
-        let object = LocalId(own.len() as u32);
-        let this = local(object, class, span);
+        let made = LocalId(own.len() as u32);
+        let this = local(made, class, span);
         own.push(Local { name: "g".into(), ty: class, boxed: false, mutated: false, hidden: false });
         let field = |i: u32, ty: TypeId| ex(ExprKind::Field(Box::new(this.clone()), i), ty, span);
-        let mut make = vec![
-            st(StmtKind::Let(object, Some(ex(ExprKind::New(id), class, span))), span),
-            st(StmtKind::Assign(field(STATE, INT), int(0, span)), span),
-        ];
+        let mut make = vec![st(StmtKind::Let(made, Some(ex(ExprKind::New(id), class, span))), span)];
+        for (i, v) in first[..own_fields].iter().enumerate() {
+            if let Start::Value(v) = v {
+                make.push(st(StmtKind::Assign(field(i as u32, v.ty), v.clone()), span));
+            }
+        }
         for l in inputs.iter().chain(&me) {
             if let Some(k) = kept.get(l) {
                 let ty = locals[l.0 as usize].ty;
@@ -904,10 +939,14 @@ impl Expand<'_> {
             locals.push(Local { name: name.into(), ty, boxed: false, mutated: false, hidden: false });
             LocalId(locals.len() as u32 - 1)
         };
-        let this = new("self", class);
+        let this = object.unwrap_or_else(|| new("self", class));
         let at = new("at", INT);
         let closing = new("closing", BOOL);
         let pausing = new("pausing", BOOL);
+        if object.is_some() {
+            locals[this.0 as usize].ty = class;
+            Retype { var: this, ty: class }.block(&mut body);
+        }
         let mut g = Gen {
             p,
             locals,
@@ -921,10 +960,12 @@ impl Expand<'_> {
             pausing,
             next: 1,
             guarded: false,
+            is_async: object.is_some(),
+            tells: false,
             protected: vec![],
         };
         let mut inside = g.block(body, &mut true);
-        let Gen { locals, kept, protected, .. } = g;
+        let Gen { locals, kept, protected, tells, .. } = g;
 
         let state = ex(ExprKind::Field(Box::new(local(this, class, span)), STATE), INT, span);
         let here = || local(at, INT, span);
@@ -938,14 +979,20 @@ impl Expand<'_> {
         }
         // `__closing()` asks whether the generator is being closed.
         let marker = p.funcs.iter().position(|f| f.name == "__closing").map(|i| FuncId(i as u32));
-        let answer = if protected.is_empty() { ExprKind::Bool(false) } else { ExprKind::Local(closing) };
+        let answer = match object {
+            Some(_) => ExprKind::Field(Box::new(local(this, class, span)), CLOSING),
+            None if protected.is_empty() => ExprKind::Bool(false),
+            None => ExprKind::Local(closing),
+        };
         Closing { marker, answer }.block(&mut inside);
+        if tells {
+            out.push(st(StmtKind::Let(pausing, Some(ex(ExprKind::Bool(false), BOOL, span))), span));
+        }
         let finished = if protected.is_empty() {
             // Leaving at a `yield` runs nothing.
             vec![end()]
         } else {
             out.push(st(StmtKind::Let(closing, Some(ex(ExprKind::Bool(false), BOOL, span))), span));
-            out.push(st(StmtKind::Let(pausing, Some(ex(ExprKind::Bool(false), BOOL, span))), span));
             let real = ex(ExprKind::Binary(BinOp::Sub, Box::new(int(-1, span)), Box::new(here())), INT, span);
             // The numbers in question, as ranges.
             let mut ranges: Vec<(u32, u32)> = vec![];
@@ -985,7 +1032,7 @@ impl Expand<'_> {
             let ty = p.types.intern(Type::Struct(id));
             let f = stepper(p, &name, ty, step, true, span);
             let mut body = out.clone();
-            Retype { ty }.block(&mut body);
+            Retype { var: LocalId(0), ty }.block(&mut body);
             let g = &mut p.funcs[f.0 as usize];
             (g.body, g.locals) = (body, locals.clone());
             g.locals[0].ty = ty;
@@ -998,6 +1045,20 @@ impl Expand<'_> {
             info.value = value;
         }
     }
+}
+
+/// What a field of the base class holds before the first step. A function without a result gives none.
+fn base_start(p: &Program, t: TypeId, span: Span) -> Expr {
+    if let Type::Optional(step) = p.types.get(t) {
+        if let Type::Tuple(ts) = p.types.get(*step) {
+            if let [part] = ts[..] {
+                let none = ex(ExprKind::None, part, span);
+                let step = ex(ExprKind::TupleLit(vec![none]), *step, span);
+                return ex(ExprKind::Some(Box::new(step)), t, span);
+            }
+        }
+    }
+    natural(&p.types, t, span).unwrap_or(int(0, span))
 }
 
 fn class_of(p: &Program, t: TypeId) -> ClassId {
@@ -1028,15 +1089,16 @@ fn stepper(p: &mut Program, name: &str, this: TypeId, ret: TypeId, inout: bool, 
     FuncId(p.funcs.len() as u32 - 1)
 }
 
-/// The first parameter has another type.
+/// The variable has another type.
 struct Retype {
+    var: LocalId,
     ty: TypeId,
 }
 
 impl Visit for Retype {
     fn expr(&mut self, e: &mut Expr) {
         walk_expr(self, e);
-        if matches!(e.kind, ExprKind::Local(LocalId(0))) {
+        if matches!(e.kind, ExprKind::Local(l) if l == self.var) {
             e.ty = self.ty;
         }
     }
@@ -1403,8 +1465,12 @@ impl Gen<'_> {
                     local(l, self.step, span)
                 };
                 stop.push(st(StmtKind::Assign(state, int(k.into(), span)), span));
+                let closes = self.guarded && !self.is_async;
                 if self.guarded {
-                    self.protected.push(k);
+                    self.tells = true;
+                    if closes {
+                        self.protected.push(k);
+                    }
                     let yes = ex(ExprKind::Bool(true), BOOL, span);
                     stop.push(st(StmtKind::Assign(local(self.pausing, BOOL, span), yes), span));
                 }
@@ -1413,13 +1479,13 @@ impl Gen<'_> {
                 if more {
                     let here = cmp(BinOp::Eq, self.at(span), int(k.into(), span));
                     let mut then = vec![self.arrived(span)];
-                    if self.guarded {
+                    if closes {
                         then.push(self.leave(span));
                     }
                     out.push(when(here, then, span));
                 } else {
                     out.push(self.arrived(span));
-                    if self.guarded {
+                    if closes {
                         out.push(self.leave(span));
                     }
                     *fresh = true;
@@ -1544,6 +1610,7 @@ impl Gen<'_> {
         }
         match finally {
             Some(f) => {
+                self.tells = true;
                 let stop = local(self.pausing, BOOL, span);
                 let finally = Some(vec![when(not(stop), f, span)]);
                 out.push(st(StmtKind::Try { body, catches: handlers, finally }, span));

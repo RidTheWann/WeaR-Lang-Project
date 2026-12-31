@@ -127,7 +127,8 @@ class StopIteration(Error):
 class RuntimeError(Error):
     pass
 
-# What `__exit__` gets when a generator with a `with` around its `yield` is left half way.
+# What `__exit__` gets when a generator with a `with` around its `yield` is left half way. An asynchronous generator that
+# is closed raises it at its `yield`.
 class GeneratorExit(Error):
     pass
 
@@ -1033,6 +1034,86 @@ class iter[T]:
 
     def __str__(self) -> str:
         return "<generator>"
+
+# --------------------------------------------------------------- async
+
+# What the call of an `async def` function gives. The compiler makes a class of each such function, as it does with
+# generators. The function runs when somebody asks for its next step; `asyncio` does that, and `await`.
+class coroutine[T]:
+    # As in `iter`.
+    __state: int = 0
+    # The result, once the function has returned.
+    __value: __Step[T]
+
+    def __await__(self) -> coroutine[T]:
+        return self
+
+    # Runs the function until it has to wait for something; true at its end.
+    def __advance(self) -> bool:
+        return __ended(self)
+
+    def __result(self) -> T:
+        return __handed(self)
+
+    def __started(self) -> bool:
+        return self.__state != 0
+
+    # A coroutine that nobody needs any more never runs again.
+    def close(self):
+        self.__state = -1
+
+    def __str__(self) -> str:
+        return "<coroutine>"
+
+def __unused(c):
+    if c.__started():
+        raise RuntimeError("cannot reuse already awaited coroutine")
+    return c
+
+# The result of an `async def` function without one: always none.
+class __Nothing:
+    pass
+
+# An `async def` function with `yield`.
+class async_iter[T]:
+    __state: int = 0
+    # The current element.
+    __value: __Step[T]
+    # The function has to end: it finds a GeneratorExit where it stopped.
+    __closing: bool = false
+
+    def __aiter__(self) -> async_iter[T]:
+        return self
+
+    async def __anext__(self) -> T:
+        async for x in self:
+            return x
+        raise StopAsyncIteration()
+
+    async def aclose(self) -> none:
+        if self.__state > 0:
+            self.__closing = true
+            try:
+                async for _ in self:
+                    raise RuntimeError("async generator ignored GeneratorExit")
+            except GeneratorExit:
+                pass
+        self.__state = -1
+
+    def __str__(self) -> str:
+        return "<async_generator>"
+
+def aiter(xs):
+    return xs.__aiter__()
+
+async def anext(it):
+    return await it.__anext__()
+
+async def anext(it, default):
+    try:
+        return await it.__anext__()
+    except StopAsyncIteration:
+        return default
 
 def iter(xs):
     if xs is iter:

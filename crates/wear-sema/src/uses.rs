@@ -489,7 +489,7 @@ impl<'t> Walk<'t, '_> {
             TS::Block(b) => self.block(b),
             TS::Expr(e) | TS::Raise(e) | TS::Yield(e) => self.expr(e),
             TS::Return(e) => e.iter().for_each(|e| self.expr(e)),
-            TS::Break | TS::Continue => {}
+            TS::Break | TS::Continue | TS::Pause => {}
         }
     }
 

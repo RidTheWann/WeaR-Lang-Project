@@ -365,6 +365,18 @@ mod tests {
     }
 
     #[test]
+    fn waiting() {
+        let en = "async def f(a):\n    async with a as b:\n        async for x in b:\n            print(await g(x))\n    return [await y for y in a]";
+        let id = "asinkron fungsi f(a):\n    asinkron dengan a sebagai b:\n        asinkron untuk x dalam b:\n            cetak(tunggu g(x))\n    kembalikan [tunggu y untuk y dalam a]";
+        assert_eq!(to(en, "id"), id);
+        assert_eq!(to(id, "en"), en);
+        for lang in ["es", "pt", "fr", "de", "ja", "jv", "ms", "nl"] {
+            assert!(to(&to(en, lang), "en").ends_with(en), "{lang}");
+        }
+        assert_eq!(to("def f(tunggu): return tunggu + 1", "es"), "#lang es\nfunción f(tunggu): devolver tunggu + 1");
+    }
+
+    #[test]
     fn user_names_stay() {
         // `panjang` is a variable in this function, and a library name in the other one.
         let src = "fungsi f(panjang) { kembalikan panjang }\nfungsi g(x) { kembalikan panjang(x) }";

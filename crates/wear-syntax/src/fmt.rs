@@ -421,6 +421,10 @@ mod tests {
             "for x in y:\n  a\nelse :\n  b" => "for x in y:\n    a\nelse:\n    b\n",
             "@ lru_cache( maxsize = None )\ndef f(): pass" => "@lru_cache(maxsize=None)\ndef f(): pass\n",
             "raise A( 1 )from  e" => "raise A(1) from e\n",
+            "async   def f( ):\n  async for x in  y:\n   z=await  g( x )\n  else:\n   w\n  async with a as b:c" =>
+                "async def f():\n    async for x in y:\n        z = await g(x)\n    else:\n        w\n    async with a as b: c\n",
+            "class A:\n  @ b\n  async def f(self): return[await x async for x in y]" =>
+                "class A:\n    @b\n    async def f(self): return [await x async for x in y]\n",
             "f(lambda x:x,key = str.lower)" => "f(lambda x: x, key=str.lower)\n",
         }
     }

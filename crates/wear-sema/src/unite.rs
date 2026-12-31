@@ -159,6 +159,7 @@ fn hidden(name: &Name, compared: bool, span: Span) -> Stmt {
         ret: Some(named(&"bool".into(), span)),
         body: vec![Stmt { kind: StmtKind::Return(Some(same)), span }],
         export: false,
+        is_async: false,
         decorators: vec![],
         cls: None,
         doc: None,

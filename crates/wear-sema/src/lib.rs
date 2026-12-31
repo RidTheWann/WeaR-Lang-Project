@@ -11,6 +11,7 @@ mod finish;
 mod func_attrs;
 mod gen_close;
 mod gen_use;
+mod hoist;
 mod imported;
 mod enums;
 mod generators;

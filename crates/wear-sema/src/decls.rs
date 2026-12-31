@@ -52,6 +52,10 @@ pub enum Bi {
     Clone,
     Parts,
     Refill,
+    /// Library: runs a coroutine up to its next pause and tells whether it has ended.
+    Ended,
+    /// Library: what a coroutine has put into its field for the result.
+    Handed,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -88,6 +92,8 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__clone", Bi::Clone),
     ("__parts", Bi::Parts),
     ("__refill", Bi::Refill),
+    ("__ended", Bi::Ended),
+    ("__handed", Bi::Handed),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -307,6 +313,10 @@ pub struct Decls<'a> {
     pub cls_names: HashSet<Name>,
     /// `iter` of the prelude, the type of generators.
     pub iter_class: Option<DeclId>,
+    /// `coroutine` and `async_iter`, the types of functions with `async`, and `__Nothing`.
+    pub coro_class: Option<DeclId>,
+    pub async_iter_class: Option<DeclId>,
+    pub nothing_class: Option<DeclId>,
 }
 
 pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
@@ -327,6 +337,9 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
             json: vec![],
             cls_names: HashSet::new(),
             iter_class: None,
+            coro_class: None,
+            async_iter_class: None,
+            nothing_class: None,
         },
     };
     for m in 0..l.mods.len() {
@@ -334,6 +347,7 @@ pub fn collect<'a>(l: &'a Loaded, diags: &mut Vec<Diag>) -> Decls<'a> {
         if m == PRELUDE.0 as usize {
             let class = |name: &str| c.d.scopes[m].get(name).and_then(|e| e.ty);
             (c.d.error_class, c.d.iter_class) = (class("Error"), class("iter"));
+            (c.d.coro_class, c.d.async_iter_class, c.d.nothing_class) = (class("coroutine"), class("async_iter"), class("__Nothing"));
         }
     }
     let mut d = c.d;

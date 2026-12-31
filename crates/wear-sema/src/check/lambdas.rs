@@ -94,15 +94,18 @@ impl<'a> Checker<'a> {
                 }
                 it
             }
-            (LamSrc::Def(d), None) => match &d.ret {
-                Some(te) => {
-                    let env = &self.cxr().env;
-                    let (module, generics) = (env.module, env.generics.clone());
-                    self.lower_ret_in(te, module, &generics)
-                }
-                None if scan::returns_value(&d.body) => self.open(span, u32::MAX),
-                None => UNIT,
-            },
+            (LamSrc::Def(d), None) => {
+                let ret = match &d.ret {
+                    Some(te) => {
+                        let env = &self.cxr().env;
+                        let (module, generics) = (env.module, env.generics.clone());
+                        self.lower_ret_in(te, module, &generics)
+                    }
+                    None if scan::returns_value(&d.body) => self.open(span, u32::MAX),
+                    None => UNIT,
+                };
+                if d.is_async { self.coro_type(ret) } else { ret }
+            }
             (LamSrc::Name(e), h) if self.other_class(e, h.as_ref().map(|h| h.1)).is_some() => {
                 self.other_class(e, h.as_ref().map(|h| h.1)).unwrap_or(ERROR)
             }
@@ -462,7 +465,6 @@ impl<'a> Checker<'a> {
             LamSrc::Def(d) => Some(Rc::new(scan::writes(&d.body))),
             _ => None,
         };
-        let inferred = self.t.open_var(ret).is_some();
         let globals = HashSet::new();
         let gen = match &src {
             LamSrc::Lambda { body: LambdaBody::Block(b), .. } => self.yield_type(b, ret),
@@ -470,9 +472,11 @@ impl<'a> Checker<'a> {
             LamSrc::Gen { .. } => self.iter_elem(ret),
             _ => None,
         };
+        let is_async = matches!(&src, LamSrc::Def(d) if d.is_async);
+        let ret = if is_async && gen.is_none() { self.awaited_ret(ret) } else { ret };
         // An annotated element type is never open.
-        let inferred = inferred || gen.is_some_and(|t| self.t.open_var(t).is_some());
-        let ret_info = Ret { ty: ret, inferred, first: None, ended: None, gen, undecided: false };
+        let inferred = self.t.open_var(ret).is_some() || gen.is_some_and(|t| self.t.open_var(t).is_some());
+        let ret_info = Ret { ty: ret, inferred, first: None, ended: None, gen, is_async, undecided: false };
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
         self.cx().env.frames.push(frame);
         let mut vars = vec![];
