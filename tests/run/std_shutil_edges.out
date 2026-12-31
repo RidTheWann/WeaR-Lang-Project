@@ -1,0 +1,60 @@
+t false
+['t/a/b/z.txt', 't/a/y.py', 't/e/', 't/link', 't/x.txt']
+u true x.txt
+FileExistsError | [Errno 17] File exists: 't'
+t
+v
+['v/a/b/z.txt', 'v/link', 'v/x.txt']
+['w/e/', 'w/link', 'w/x.txt']
+nope q 0 FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+nope q 1 FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+nope q 2 FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+s q 0 IsADirectoryError | [Errno 21] Is a directory: 's'
+s q 1 IsADirectoryError | [Errno 21] Is a directory: 's'
+s q 2 IsADirectoryError | [Errno 21] Is a directory: 's'
+s/x.txt nope/q 0 FileNotFoundError | [Errno 2] No such file or directory: 'nope/q'
+s/x.txt nope/q 1 FileNotFoundError | [Errno 2] No such file or directory: 'nope/q'
+s/x.txt nope/q 2 FileNotFoundError | [Errno 2] No such file or directory: 'nope/q'
+s/x.txt s/x.txt 0 SameFileError | 's/x.txt' and 's/x.txt' are the same file
+s/x.txt s/x.txt 1 SameFileError | 's/x.txt' and 's/x.txt' are the same file
+s/x.txt s/x.txt 2 SameFileError | 's/x.txt' and 's/x.txt' are the same file
+s/x.txt s 0 IsADirectoryError | [Errno 21] Is a directory: 's'
+s/x.txt s 1 SameFileError | 's/x.txt' and 's/x.txt' are the same file
+s/x.txt s 2 SameFileError | 's/x.txt' and 's/x.txt' are the same file
+s/x.txt s/link 0 SameFileError | 's/x.txt' and 's/link' are the same file
+s/x.txt s/link 1 SameFileError | 's/x.txt' and 's/link' are the same file
+s/x.txt s/link 2 SameFileError | 's/x.txt' and 's/link' are the same file
+s/x.txt nope/ 0 FileNotFoundError | Directory does not exist: nope/
+s/x.txt nope/ 1 FileNotFoundError | Directory does not exist: nope/
+s/x.txt nope/ 2 FileNotFoundError | Directory does not exist: nope/
+FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+NotADirectoryError | [Errno 20] Not a directory: 's/x.txt'
+false
+m1 0o640
+m2 1000000001.0 true
+m3
+0o640
+1000000001.0
+nope FileNotFoundError 2
+m1 NotADirectoryError 20
+s/link OSError 0
+true
+false true
+['m1', 'm2', 'm3', 's', 'v', 'w']
+dst/m1 dst/new dst/v dst/w2
+['dst/m1', 'dst/new', 'dst/v/a/b/z.txt', 'dst/v/link', 'dst/v/x.txt', 'dst/w2/e/', 'dst/w2/link', 'dst/w2/x.txt']
+dst/v/m3
+Error | Destination path 'dst/m1' already exists
+FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+Error | Cannot move a directory 'dst' into itself 'dst/v'.
+Error | Cannot move a directory 'dst' into itself 'dst/v/q'.
+FileNotFoundError | [Errno 2] No such file or directory: 'm3'
+o2 1 false
+dst/o2
+back true
+true none /bin/sh none none none /bin/sh none none
+none
+./prog none ./prog true
+100 24
+50 10 os.terminal_size(columns=1, lines=2)

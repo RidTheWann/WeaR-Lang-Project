@@ -131,7 +131,7 @@ alias normalize = normpath
 def _cwd() -> str:
     text = _host.cwd()
     if text == "":
-        _host.fail("")
+        _host.fail()
     return text
 
 def abspath(path) -> str:
@@ -140,16 +140,27 @@ def abspath(path) -> str:
         return normpath(p if _drive(p) > 0 or not _host.windows else _cwd()[:2] + p)
     return normpath(_join(_cwd(), p))
 
-# Follows links. Parts that do not exist stay as they are.
-def realpath(path) -> str: return _real(abspath(path) if __path(path) == "" else _join(_cwd(), __path(path)))
-def _real(path: str) -> str:
+# Follows links. Parts that do not exist stay as they are; with `strict` they are an error.
+def realpath(path, strict: bool = false) -> str:
+    p = __path(path)
+    return _real(abspath(p) if p == "" else _join(_cwd(), p), strict, [])
+# `links`: the ones that were followed on the way.
+def _real(path: str, strict: bool, links: list[str]) -> str:
     found = _host.realpath(path)
     if found != "":
         return found
+    why = _host.failure()
     head, tail = split(path)
     if head == path or tail == "" and head == "":
         return normpath(path)
-    return normpath(_join(_real(head), tail))
+    full = normpath(_join(_real(head, strict, links), tail))
+    target = _host.readlink(full) if tail != ".." else ""
+    if target != "" and full not in links:
+        links.append(full)
+        return _real(_join(dirname(full), target), strict, links)
+    if strict:
+        raise __os_error(why, full)
+    return full
 
 # The way from the folder `start` to `path`.
 def relpath(path, start = ".") -> str:
@@ -226,7 +237,7 @@ def expandvars(path) -> str:
             if end < 0:
                 return out + p[i:]
         else:
-            while end < len(p) and (p[end].isalnum() or p[end] == "_"):
+            while end < len(p) and (p[end] == "_" or p[end].isalnum() and __str_ord(p[end]) < 128):
                 end += 1
         name = p[i + 2:end] if braces else p[i + 1:end]
         if braces:

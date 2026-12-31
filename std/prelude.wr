@@ -34,6 +34,7 @@ class IndexError(LookupError):
     pass
 
 # An error of the operating system. `errno` has the numbers of Linux everywhere, 0 without one.
+# `filename` is part of the message as soon as it is given, also when it is empty.
 class OSError(Error):
     errno: int = 0
     strerror: str = ""
@@ -42,15 +43,22 @@ class OSError(Error):
     def __init__(self, message: str = ""):
         self.message = message
 
-    def __init__(self, errno: int, strerror: str, filename: str = "", winerror: int = 0, filename2: str = ""):
+    def __init__(self, errno: int, strerror: str):
+        self.errno = errno
+        self.strerror = strerror
+        self.message = "[Errno " + __int_to_str(errno) + "] " + strerror
+    def __init__(self, errno: int, strerror: str, filename: str, winerror: int = 0, filename2: str = ""):
         self.errno = errno
         self.strerror = strerror
         self.filename = filename
-        self.message = "[Errno " + __int_to_str(errno) + "] " + strerror
-        if filename != "":
-            self.message += ": " + __repr_str(filename)
+        self.message = "[Errno " + __int_to_str(errno) + "] " + strerror + ": " + __repr_str(filename)
         if filename2 != "":
             self.message += " -> " + __repr_str(filename2)
+
+    def __repr__(self) -> str:
+        if self.errno == 0 and self.strerror == "":
+            return super().__repr__()
+        return __class_name(self) + "(" + __int_to_str(self.errno) + ", " + __repr_str(self.strerror) + ")"
 
 class TypeError(Error):
     pass
@@ -130,44 +138,63 @@ def __errno_text(code: int) -> str:
         case 1: return "Operation not permitted"
         case 2: return "No such file or directory"
         case 3: return "No such process"
+        case 4: return "Interrupted system call"
         case 5: return "Input/output error"
         case 7: return "Argument list too long"
         case 8: return "Exec format error"
         case 9: return "Bad file descriptor"
+        case 10: return "No child processes"
         case 11: return "Resource temporarily unavailable"
         case 12: return "Cannot allocate memory"
         case 13: return "Permission denied"
         case 16: return "Device or resource busy"
         case 17: return "File exists"
         case 18: return "Invalid cross-device link"
+        case 19: return "No such device"
         case 20: return "Not a directory"
         case 21: return "Is a directory"
         case 22: return "Invalid argument"
+        case 23: return "Too many open files in system"
         case 24: return "Too many open files"
+        case 25: return "Inappropriate ioctl for device"
         case 26: return "Text file busy"
         case 27: return "File too large"
         case 28: return "No space left on device"
+        case 29: return "Illegal seek"
         case 30: return "Read-only file system"
+        case 31: return "Too many links"
         case 32: return "Broken pipe"
         case 36: return "File name too long"
+        case 38: return "Function not implemented"
         case 39: return "Directory not empty"
         case 40: return "Too many levels of symbolic links"
         case 95: return "Operation not supported"
         case 110: return "Connection timed out"
+        case 122: return "Disk quota exceeded"
         case _: return "Unknown error " + __int_to_str(code)
 
 # The error for a failed call of the system. A browser has neither files nor programs: 95.
-def __os_error(code: int, path: str = "", path2: str = "") -> OSError:
+def __os_error(code: int) -> Error: return __os_named(code)
+def __os_error(code: int, path: str, path2: str = "") -> Error:
+    if __str_find(path, "\0", 0) >= 0 or __str_find(path2, "\0", 0) >= 0:
+        return ValueError("embedded null byte")
+    e = __os_named(code)
+    e.filename = path
+    e.message += ": " + __repr_str(path)
+    if path2 != "":
+        e.message += " -> " + __repr_str(path2)
+    return e
+def __os_named(code: int) -> OSError:
     text = __errno_text(code) if code != 95 else "Not supported here, this needs a native program or Node"
     match code:
-        case 2: return FileNotFoundError(code, text, path, 0, path2)
-        case 17: return FileExistsError(code, text, path, 0, path2)
-        case 20: return NotADirectoryError(code, text, path, 0, path2)
-        case 21: return IsADirectoryError(code, text, path, 0, path2)
-        case 1 | 13: return PermissionError(code, text, path, 0, path2)
-        case 32: return BrokenPipeError(code, text, path, 0, path2)
-        case 110: return TimeoutError(code, text, path, 0, path2)
-        case _: return OSError(code, text, path, 0, path2)
+        case 2: return FileNotFoundError(code, text)
+        case 17: return FileExistsError(code, text)
+        case 20: return NotADirectoryError(code, text)
+        case 21: return IsADirectoryError(code, text)
+        case 1 | 13: return PermissionError(code, text)
+        case 32: return BrokenPipeError(code, text)
+        case 110: return TimeoutError(code, text)
+        case _: return OSError(code, text)
 
 # int(text, base)
 def __int_base(text: str, base: int) -> int:

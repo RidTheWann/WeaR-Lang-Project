@@ -20,7 +20,9 @@ const wear_host = (() => {
   const done = (action) => attempt(() => (action(), true), false);
   const windows = process?.platform === "win32";
   const info = (path, follow) => (follow ? fs.statSync : fs.lstatSync)(path, { bigint: true });
-  const seconds = (ns) => `${ns / 1000000000n}.${String(ns % 1000000000n).padStart(9, "0")}`;
+  const seconds = (ns) => (ns < 0n ? "-" + seconds(-ns) : `${ns / 1000000000n}.${String(ns % 1000000000n).padStart(9, "0")}`);
+  // Node takes a negative number for "now".
+  const moment = (t) => (t < 0 ? new Date(t * 1000) : t);
   let texts = ["", ""];
 
   return {
@@ -58,10 +60,11 @@ const wear_host = (() => {
       fs.writeFileSync(to, fs.readFileSync(from));
     }),
     chmod: (path, mode) => done(() => fs.chmodSync(path, Number(mode))),
-    utime: (path, access, change) => done(() => fs.utimesSync(path, access, change)),
+    utime: (path, access, change) => done(() => fs.utimesSync(path, moment(access), moment(change))),
     symlink: (target, link, folder) => done(() => fs.symlinkSync(target, link, folder ? "dir" : "file")),
     readlink: (path) => attempt(() => fs.readlinkSync(path), ""),
-    realpath: (path) => attempt(() => fs.realpathSync(path), ""),
+    // Without `native`, Node drops `..` before it follows links.
+    realpath: (path) => attempt(() => (fs.realpathSync.native ?? fs.realpathSync)(path), ""),
     access: (path, mode) => done(() => fs.accessSync(path, Number(mode))),
     create: (path) => done(() => fs.writeFileSync(path, "", { flag: "wx", mode: 0o600 })),
     environ: () => (process?.env ? Object.entries(process.env).map(([k, v]) => `${k}=${v}`).join("\0") : ""),
@@ -123,8 +126,9 @@ const wear_host = (() => {
       if (r.error?.code === "ETIMEDOUT") return 2 ** 41;
       if (r.error && r.status == null) {
         // Node reports a missing folder as a missing program.
-        if (options.cwd !== undefined && !fs.statSync(options.cwd, { throwIfNoEntry: false })?.isDirectory()) return 2 ** 42 + 2;
-        return 2 ** 40 + (errnos[r.error.code] ?? 22);
+        const at = options.cwd === undefined ? null : fs.statSync(options.cwd, { throwIfNoEntry: false });
+        if (at !== null && !at?.isDirectory()) return 2 ** 42 + (at ? 20 : 2);
+        return 2 ** 40 + (file === "" ? 2 : errnos[r.error.code] ?? 22);
       }
       return r.signal ? -(os.constants.signals[r.signal] ?? 1) : r.status;
     },

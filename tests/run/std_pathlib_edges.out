@@ -1,0 +1,57 @@
+false false false false true true
+6 7 'hé\nx\n' 7 'hÃ©\nx\n'
+7 true true
+mkdir ok
+mkdir again FileExistsError 17 d | [Errno 17] File exists: 'd'
+mkdir ok ok
+mkdir deep FileNotFoundError 2 d/a/b | [Errno 2] No such file or directory: 'd/a/b'
+mkdir parents ok
+mkdir parents again FileExistsError 17 d/a/b | [Errno 17] File exists: 'd/a/b'
+mkdir parents ok ok
+mkdir on file FileExistsError 17 f.txt | [Errno 17] File exists: 'f.txt'
+mkdir below file NotADirectoryError 20 f.txt/x | [Errno 20] Not a directory: 'f.txt/x'
+rmdir OSError 39 d | [Errno 39] Directory not empty: 'd'
+rmdir file NotADirectoryError 20 f.txt | [Errno 20] Not a directory: 'f.txt'
+unlink none FileNotFoundError 2 no | [Errno 2] No such file or directory: 'no'
+unlink missing ok
+unlink dir IsADirectoryError 21 d | [Errno 21] Is a directory: 'd'
+unlink below file NotADirectoryError 20 f.txt/x | [Errno 20] Not a directory: 'f.txt/x'
+read none FileNotFoundError 2 no | [Errno 2] No such file or directory: 'no'
+read dir IsADirectoryError 21 d | [Errno 21] Is a directory: 'd'
+write dir IsADirectoryError 21 d | [Errno 21] Is a directory: 'd'
+write deep FileNotFoundError 2 no/x | [Errno 2] No such file or directory: 'no/x'
+iterdir none FileNotFoundError 2 no | [Errno 2] No such file or directory: 'no'
+iterdir file NotADirectoryError 20 f.txt | [Errno 20] Not a directory: 'f.txt'
+stat none FileNotFoundError 2 no | [Errno 2] No such file or directory: 'no'
+touch ok
+touch again ok
+touch exist FileExistsError 17 t | [Errno 17] File exists: 't'
+touch deep FileNotFoundError 2 no/t | [Errno 2] No such file or directory: 'no/t'
+rename none FileNotFoundError 2 no | [Errno 2] No such file or directory: 'no' -> 'x'
+PosixPath('t2')
+rename ok
+PosixPath('d/t3')
+rename path ok
+PosixPath('f2')
+replace ok
+readlink OSError 22 f2 | [Errno 22] Invalid argument: 'f2'
+symlink ok
+symlink again FileExistsError 17 f.txt | [Errno 17] File exists: 'f.txt' -> 'l'
+symlink dir ok
+chmod none FileNotFoundError 2 no | [Errno 2] No such file or directory: 'no'
+true true f.txt true [PosixPath('ld/a')] 5
+true true true true true true true true
+resolve strict FileNotFoundError 2 /no | [Errno 2] No such file or directory: '/no'
+/h /h/a /h a/~ /~
+true true false
+['hé\n', 'x\n']
+9
+PosixPath('f.md') PosixPath('.') true ["PosixPath('d')", "PosixPath('.')"] PosixPath('a/f.txt') PosixPath('f.txt/q/r')
+['d', 'f.txt', 'f2', 'l', 'ld'] true true
+true true true 1
+f.txt
+true 11 d/x f.txt f.txt
+[PosixPath('a'), PosixPath('b')] [PosixPath('b'), PosixPath('a')] a
+3 true 4
+dir d
+file f.txt 4

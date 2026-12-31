@@ -1,0 +1,89 @@
+mkdir d FileExistsError 17 d | [Errno 17] File exists: 'd'
+mkdir f FileExistsError 17 f | [Errno 17] File exists: 'f'
+mkdir n/x FileNotFoundError 2 n/x | [Errno 2] No such file or directory: 'n/x'
+mkdir f/x NotADirectoryError 20 f/x | [Errno 20] Not a directory: 'f/x'
+mkdir '' FileNotFoundError 2  | [Errno 2] No such file or directory: ''
+makedirs '' FileNotFoundError 2  | [Errno 2] No such file or directory: ''
+makedirs d FileExistsError 17 d | [Errno 17] File exists: 'd'
+makedirs d ok ok
+makedirs f ok FileExistsError 17 f | [Errno 17] File exists: 'f'
+makedirs f/x/y NotADirectoryError 20 f/x | [Errno 20] Not a directory: 'f/x'
+makedirs g/h/ ok
+makedirs g/i/. ok
+makedirs g/i/. ok ok
+rmdir d OSError 39 d | [Errno 39] Directory not empty: 'd'
+rmdir f NotADirectoryError 20 f | [Errno 20] Not a directory: 'f'
+rmdir n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+remove d IsADirectoryError 21 d | [Errno 21] Is a directory: 'd'
+remove n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+unlink f/x NotADirectoryError 20 f/x | [Errno 20] Not a directory: 'f/x'
+remove '' FileNotFoundError 2  | [Errno 2] No such file or directory: ''
+rename f d IsADirectoryError 21 f | [Errno 21] Is a directory: 'f' -> 'd'
+rename d f NotADirectoryError 20 d | [Errno 20] Not a directory: 'd' -> 'f'
+rename d e ok
+rename n x FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n' -> 'x'
+rename e e/x OSError 22 e | [Errno 22] Invalid argument: 'e' -> 'e/x'
+rename e f/x NotADirectoryError 20 e | [Errno 20] Not a directory: 'e' -> 'f/x'
+replace n x FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n' -> 'x'
+listdir n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+listdir f NotADirectoryError 20 f | [Errno 20] Not a directory: 'f'
+listdir '' FileNotFoundError 2  | [Errno 2] No such file or directory: ''
+['h', 'i']
+listdir g ok
+chdir n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+chdir f NotADirectoryError 20 f | [Errno 20] Not a directory: 'f'
+stat n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+lstat f/x NotADirectoryError 20 f/x | [Errno 20] Not a directory: 'f/x'
+chmod n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+utime n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+symlink f d ok
+symlink f l ok
+readlink f OSError 22 f | [Errno 22] Invalid argument: 'f'
+f
+readlink l ok
+readlink n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+removedirs n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+removedirs g OSError 39 g | [Errno 39] Directory not empty: 'g'
+removedirs g/i ok
+scandir n FileNotFoundError 2 n | [Errno 2] No such file or directory: 'n'
+mkdir nul ValueError true
+remove nul ValueError true
+listdir nul ValueError true
+stat nul ValueError true
+rename nul ValueError true
+chdir nul ValueError true
+long OSError 36 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | [Errno 36] File name too long: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+mkdir uni ok
+['d', 'e', 'f', 'g', 'l', 'é😀']
+1 1 0o100000 true true true
+0o100444 true false true false false
+1.5 2.25 2.25 1.5
+-20.5 -10.0
+true
+0o120777 1
+a=b '' none z  true false
+a=b gone  yes yes
+true ['X2=', 'X4=yes', 'X5=5', 'X6=é 6']
+KeyError | 'X1'
+KeyError | 'X1'
+KeyError | 'x1'
+KeyError | 'x1'
+ValueError | illegal environment variable name
+OSError | [Errno 22] Invalid argument
+ValueError | embedded null byte
+1 true true
+Permission denied Unknown error 9999 true true / posix
+true
+<DirEntry 'q'> q dd/q true false false 2
+['d', 'f', 'l'] ['d', 'l']
+[Errno 2] No such: 'x' [Errno 5] abc just text  FileNotFoundError(2, 'x') true
+['EPERM', 'ENOENT', 'EAGAIN', 'EDEADLOCK', 'ENOTSUP', 'ECONNREFUSED']
+4 Interrupted system call
+19 No such device
+31 Too many links
+34 Numerical result out of range
+98 Address already in use
+104 Connection reset by peer
+125 Operation canceled
+0 
+-1 
