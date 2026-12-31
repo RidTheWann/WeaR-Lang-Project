@@ -1,0 +1,60 @@
+from __future__ import annotations
+from dataclasses import dataclass, field, FrozenInstanceError
+from typing import Union, Protocol, Any, Optional
+from abc import ABC, abstractmethod
+
+Number = Union[int, str]
+
+def describe(v: int | str | list[int]) -> str:
+    match v:
+        case int(): return f"int {v + 1}"
+        case str(): return f"str {v.upper()}"
+        case [first, *rest]: return f"list {first} {rest}"
+        case _: return "empty"
+print(describe(1), describe("a"), describe([1, 2, 3]), describe([]))
+
+def norm(x: Number) -> int:
+    if isinstance(x, str):
+        return len(x)
+    return x * 2
+print(norm("abc"), norm(4), [norm(v) for v in (1, "zz", 3)])
+
+@dataclass(frozen=True)
+class Rect:
+    w: int
+    h: int
+    area: int = field(init=False)
+    def __post_init__(self):
+        object.__setattr__(self, "area", self.w * self.h)
+r = Rect(2, 3)
+print(r, r.area, hash(r) == hash(Rect(2, 3)))
+try:
+    r.w = 5
+except FrozenInstanceError as e:
+    print("frozen:", e)
+
+class Drawable(Protocol):
+    def draw(self) -> str: ...
+class Named:
+    kind = "named"
+    def label(self): return f"<{self.name}>"
+class Sized(ABC):
+    @abstractmethod
+    def size(self): ...
+    def big(self): return self.size() > 3
+class Icon(Named, Sized):
+    def __init__(self, name): self.name = name
+    def size(self): return len(self.name)
+    def draw(self): return self.label() + "!" * self.size()
+class Dot:
+    def draw(self): return "."
+def render(items: list[Drawable]) -> str:
+    return " ".join(i.draw() for i in items)
+print(render([Icon("ab"), Dot(), Icon("house")]))
+sized: list[Sized] = [Icon("a"), Icon("abcd")]
+print([s.big() for s in sized], [s.label() for s in sized if isinstance(s, Named)], Icon.kind)
+def show(x: Any):
+    if isinstance(x, dict): return {k: show(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)): return [show(v) for v in x]
+    return repr(x)
+print(show({"a": [1, "b", None], "c": {"d": 2.5}, "e": (True, 1)}))

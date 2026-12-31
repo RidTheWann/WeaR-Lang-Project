@@ -397,7 +397,7 @@ impl<'a> Checker<'a> {
                 (self.cmp_typed(CmpOp::Eq, v.clone(), x, span), None)
             }
             PatternKind::Dict(_) => (self.is_kind(v.clone(), "dict", span), Some((p, "as_dict"))),
-            PatternKind::List(_) | PatternKind::Tuple(_) => (self.is_kind(v.clone(), "list", span), Some((p, "as_list"))),
+            PatternKind::List(_) | PatternKind::Tuple(_) => (self.is_kind(v.clone(), "sequence", span), Some((p, "as_list"))),
             PatternKind::Variant { path, args } if path.len() == 1 => {
                 let name = &*path[0].name;
                 let get = match name {
@@ -405,7 +405,7 @@ impl<'a> Checker<'a> {
                     "int" => "__int__",
                     "float" => "as_float",
                     "bool" => "as_bool",
-                    "list" => "as_list",
+                    "list" | "tuple" => "as_list",
                     "dict" => "as_dict",
                     _ => return None,
                 };
@@ -421,6 +421,8 @@ impl<'a> Checker<'a> {
         let test = match more {
             Some((q, get)) => {
                 let x = method(self, get);
+                let of_tuple = matches!(&p.kind, PatternKind::Variant { path, .. } if &*path[0].name == "tuple");
+                let x = if of_tuple { self.prelude_call("tuple", vec![x], span) } else { x };
                 let (inner, _) = self.pattern(q, x, false, binds);
                 and(test, inner)
             }
