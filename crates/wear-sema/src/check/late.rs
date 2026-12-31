@@ -405,14 +405,16 @@ impl<'a> Checker<'a> {
 
     /// Tries `int` for types that nothing will tell any more: `total([])`.
     fn guess(&mut self, s: &Snapshot, r: &mut Rounds) -> bool {
-        // A function whose result is unknown never returns: `def f(n): return f(n - 1) + 1`.
-        let endless = |s: &Self, v: u32| {
+        // A function whose result is unknown never returns: `def f(n): return f(n - 1) + 1`. A field of unknown type never
+        // gets a value. Both are mistakes.
+        let never_there = |s: &Self, v: u32| {
             let user = |i: &Inst| matches!(i.kind, InstKind::Fn(f) if !s.d.func(f).is_std);
             let given = |i: &Inst| i.params.iter().any(|p| s.t.occurs(v, *p));
-            s.insts.iter().any(|i| user(i) && s.t.open_var(i.ret) == Some(v) && !given(i))
+            let empty = |n: &Nom| n.fields.iter().any(|f| s.t.open_var(f.1) == Some(v)) && !n.args.iter().any(|a| s.t.occurs(v, *a));
+            s.insts.iter().any(|i| user(i) && s.t.open_var(i.ret) == Some(v) && !given(i)) || s.noms.iter().flatten().any(empty)
         };
         let mut waiting = self.waiting_types(s);
-        waiting.retain(|v| !endless(self, *v));
+        waiting.retain(|v| !never_there(self, *v));
         let is_waiting = |t: Ty| self.t.open_var(t).is_some_and(|v| waiting.contains(&v));
         let sites: Vec<Site> = self.sites[s.sites..].iter().filter(|x| is_waiting(x.1) && !self.hints.contains_key(&x.0)).map(|x| x.0).collect();
         if sites.is_empty() {
