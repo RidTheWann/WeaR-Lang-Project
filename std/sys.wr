@@ -2,7 +2,7 @@
 
 # The name of the program is not known: argv[0] is "".
 argv: list[str] = [""] + __args()
-maxsize = 9223372036854775807 if not __is_js_host() else 9007199254740991
+maxsize = 9223372036854775807 if not __is_js() else 9007199254740991
 
 # `exit("text")` reports an error, as in Python.
 def exit(code = 0):
