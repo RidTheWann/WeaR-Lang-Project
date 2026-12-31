@@ -661,6 +661,34 @@ fn language_server_knows_scopes_and_types() {
 }
 
 #[test]
+fn language_server_knows_packages() {
+    let dir = Dir::new("lsp_packages");
+    std::fs::create_dir_all(dir.0.join("wear_modules/colors")).unwrap();
+    std::fs::create_dir_all(dir.0.join("src")).unwrap();
+    dir.write("wear.toml", "[package]\nname = \"app\"\n");
+    dir.write("wear_modules/colors/mod.wr", "from colors.codes import code\n# Red text.\ndef red(s: str) -> str: return code() + s\n");
+    dir.write("wear_modules/colors/codes.wr", "def code() -> str: return \"31\"\n");
+    let main = "import colors\nimport colors.codes\nprint(colors.red(\"a\"))\n";
+    let questions = [
+        ("definition", main.replace("red(", "re|d(")),
+        ("definition", format!("{main}print(colors.codes.co|de())\n")),
+        ("hover", main.replace("red(", "re|d(")),
+        ("completion", format!("{main}colors.|\n")),
+        ("completion", format!("{main}import co|\n")),
+        ("definition", format!("{main}colors.no|ne()\n")),
+    ];
+    let questions: Vec<(&str, &str)> = questions.iter().map(|(m, t)| (*m, t.as_str())).collect();
+    let answers = ask_server(&dir, &[("src/main.wr", main)], &questions);
+    for (answer, needle) in answers.iter().zip(["wear_modules/colors/mod.wr", "wear_modules/colors/codes.wr", "Red text.", "\"red\"", "\"colors\"", "\"result\":null"]) {
+        assert!(answer.contains(needle), "{needle} is missing in {answer}");
+    }
+    // A file of the package sees its own files and the package.
+    let inner = "from colors.codes import code\nimport colors\nimport codes\nprint(co|de())\n";
+    let answers = ask_server(&dir, &[("wear_modules/colors/extra.wr", "")], &[("definition", inner)]);
+    assert!(answers[0].contains("wear_modules/colors/codes.wr"), "{}", answers[0]);
+}
+
+#[test]
 fn vscode_extension_uses_the_server() {
     if !has("node") {
         return;

@@ -290,7 +290,7 @@ What is different:
 | Integers grow without limit | 64 bits. `wear run --debug` reports an overflow. |
 | `True` and `None` in the output | `true` and `none`; programs may use both spellings. |
 | `eval`, `async`, several base classes, `getattr` with a name that is made up at run time | Not available: names and types are fixed before the program runs. |
-| Packages from PyPI | Not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
+| `pip install`, packages from PyPI | `wear add owner/repo` gets WeaR packages from git, see [PACKAGES.md](PACKAGES.md); Python's are not available. `extern` functions call C or JavaScript, see the [specification](spec/LANGUAGE.md). |
 
 ## 9. Files and JSON
 
@@ -369,6 +369,8 @@ is not changed in the program. Give tasks that take milliseconds or more, not si
 | `wear build app.wr --target web` | one HTML file |
 | `wear build app.wr --target js` | JavaScript module for Node, Deno, Bun, browsers |
 | `wear build app.wr --target wasm` | WebAssembly |
+| `wear new app` | a project of its own, which other programs can also use as a package |
+| `wear add owner/repo` | use a package from GitHub, another git address or a folder: [PACKAGES.md](PACKAGES.md) |
 
 Games: `examples/v2/games/breakout.wr`. Web pages: `examples/v2/web/todo.wr`. Every function of the library: [LIBRARY.md](LIBRARY.md).
 Full rules: [language specification](spec/LANGUAGE.md).

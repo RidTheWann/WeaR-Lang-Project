@@ -285,7 +285,8 @@ Oyen 4
 {"nama": "Belang", "umur": 2, "warna": ["putih", "hitam"]}
 ```
 
-Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, lalu dipakai sebagai `alat.fungsi_ku()`.
+Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, lalu dipakai sebagai `alat.fungsi_ku()`. Paket buatan orang lain
+ditambahkan dengan `wear add pemilik/repo`, lalu diimpor dengan cara yang sama.
 
 ## 11. Bagi yang sudah kenal Python
 
@@ -326,7 +327,7 @@ Yang berbeda:
 | `xs[99]` dan `d["x"]` melempar exception | Sama, kalau ada `coba` yang bisa menangkapnya. Di luar itu program berhenti dan menunjukkan berkas serta barisnya. |
 | Bilangan bulat tanpa batas | 64 bit. `wear run --debug` melaporkan hasil yang terlalu besar. |
 | `eval`, `async`, beberapa kelas induk | Tidak ada: nama dan tipe sudah pasti sebelum program berjalan. `getattr` dan `setattr` perlu nama yang ditulis langsung: `setattr(p, "x", 1)`. |
-| Paket dari PyPI | Tidak ada. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
+| `pip install`, paket dari PyPI | `wear add pemilik/repo` mengambil paket WeaR dari git, lihat [PACKAGES.md](PACKAGES.md) (bahasa Inggris); paket Python tidak bisa. Fungsi C dan JavaScript bisa dipanggil lewat `extern`. |
 
 ## 12. Berkas dan JSON
 
@@ -399,6 +400,8 @@ browser, dan di Node program yang sama tetap jalan, hanya di satu core. `example
 | `wear build app.wr --target web` | satu berkas HTML yang bisa dibuka di browser |
 | `wear build app.wr --target js` | modul JavaScript untuk Node, Deno, Bun, browser |
 | `wear build app.wr --target wasm` | WebAssembly |
+| `wear new app` | proyek baru, yang juga bisa dipakai program lain sebagai paket |
+| `wear add pemilik/repo` | pakai paket dari GitHub, alamat git lain, atau sebuah folder: [PACKAGES.md](PACKAGES.md) |
 
 Untuk game lihat `examples/v2/games/ular.wr`, untuk halaman web lihat `examples/v2/web/todo.wr`. Semua fungsi pustaka ada di
 [LIBRARY.md](LIBRARY.md), aturan lengkap bahasa di [spesifikasi](spec/LANGUAGE.md).

@@ -4,7 +4,7 @@ use crate::args::Opts;
 use crate::front::{EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::toolchain;
 use crate::ui::{self, tr};
-use crate::build;
+use crate::{build, packages};
 use std::path::Path;
 use wear_syntax::diag::Lang;
 
@@ -13,10 +13,11 @@ const MAIN_EN: &str = r#"# {project}: run with `wear run`
 def greet(name: str) -> str:
     return f"Hello, {name}!"
 
-print(greet("world"))
-
-for i in range(1, 4):
-    print(f"{i} squared is {i * i}")
+# Another program can use this file as the package `{package}`; what follows runs only here.
+if __name__ == "__main__":
+    print(greet("world"))
+    for i in range(1, 4):
+        print(f"{i} squared is {i * i}")
 "#;
 
 const MAIN_ID: &str = r#"# {project}: jalankan dengan `wear run`
@@ -24,10 +25,11 @@ const MAIN_ID: &str = r#"# {project}: jalankan dengan `wear run`
 fungsi sapa(nama: teks) -> teks:
     kembalikan f"Halo, {nama}!"
 
-cetak(sapa("dunia"))
-
-untuk i dalam rentang(1, 4):
-    cetak(f"{i} kuadrat adalah {i * i}")
+# Program lain bisa memakai berkas ini sebagai paket `{package}`; yang di bawah hanya berjalan di sini.
+jika __name__ == "__main__":
+    cetak(sapa("dunia"))
+    untuk i dalam rentang(1, 4):
+        cetak(f"{i} kuadrat adalah {i * i}")
 "#;
 
 const README_EN: &str = "# {project}
@@ -40,6 +42,7 @@ wear watch                    # run again after every change
 wear build main.wr            # optimised program
 wear build main.wr --target web   # one HTML file
 wear fmt main.wr              # tidy up the source
+wear add owner/repo           # use a package from GitHub
 ```
 ";
 
@@ -53,10 +56,11 @@ wear watch                    # jalankan lagi setiap ada perubahan
 wear build main.wr            # program teroptimasi
 wear build main.wr --target web   # satu berkas HTML
 wear fmt main.wr              # rapikan kode
+wear add pemilik/repo         # pakai paket dari GitHub
 ```
 ";
 
-const GITIGNORE: &str = "/build/\n*.exe\n*.o\n*.wasm\n";
+const GITIGNORE: &str = "/build/\n/wear_modules/\n*.exe\n*.o\n*.wasm\n";
 
 pub fn new(opts: &Opts) -> Result<i32, i32> {
     let [target] = opts.files.as_slice() else {
@@ -84,9 +88,12 @@ pub fn new(opts: &Opts) -> Result<i32, i32> {
         Lang::En => (MAIN_EN, README_EN),
         Lang::Id => (MAIN_ID, README_ID),
     };
-    for (file, text) in [("main.wr", main), ("README.md", readme), (".gitignore", GITIGNORE)] {
+    let package = packages::name_for(&name);
+    let manifest = packages::new_manifest(&package);
+    for (file, text) in [("main.wr", main), ("wear.toml", &manifest), ("README.md", readme), (".gitignore", GITIGNORE)] {
         let path = dir.join(file);
-        std::fs::write(&path, text.replace("{project}", &name)).map_err(|e| fail(&path, e))?;
+        let text = text.replace("{project}", &name).replace("{package}", &package);
+        std::fs::write(&path, text).map_err(|e| fail(&path, e))?;
     }
     ui::outln(&tr!("Created {target}. Next: cd {target} && wear run", "{target} dibuat. Lanjut: cd {target} && wear run"));
     Ok(0)
