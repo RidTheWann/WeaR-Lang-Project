@@ -431,6 +431,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             raises: false,
             self_inout: false,
             is_closure: false,
+            origin: None,
             export: None,
             span,
         });
@@ -457,6 +458,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let f = self.reserve(name, vec![], ret, span);
         self.func_ids.insert(i, f);
         if let InstKind::Fn(d) = kind {
+            self.funcs[f.0 as usize].origin = Some(wear_ir::Origin { name: crate::check::origin_of(d), bound: false });
             if scan::yields(&self.c.d.func(d).def.body) {
                 self.generators.push(f);
             }
@@ -1572,7 +1574,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             None => {
                 let lam = &self.c.lambdas[l.ix()];
                 let (name, ret, params, at) = (lam.name.clone(), lam.ret, lam.param_vars.clone(), lam.span);
-                let yields = lam.yields();
+                let (yields, origin) = (lam.yields(), lam.origin.clone());
                 let ret = self.ty(ret);
                 let f = self.reserve(name, vec![], ret, at);
                 self.funcs[f.0 as usize].is_closure = true;
@@ -1584,6 +1586,10 @@ impl<'c, 'a> Lower<'c, 'a> {
                     Some(b) => self.function(f, Some(l), self.raising.any, &params, &b),
                     None => self.bug(span, "a closure without a body"),
                 }
+                let captured = &self.funcs[f.0 as usize];
+                let object = captured.captures.first().map(|l| captured.locals[l.0 as usize].ty);
+                let bound = object.is_some_and(|t| matches!(self.types.get(t), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)));
+                self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none()).map(|name| wear_ir::Origin { name, bound });
                 f
             }
         };
@@ -1770,6 +1776,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         match &k {
             TyK::Int(_) | TyK::Float(_) | TyK::Bool => ex(ExprKind::Binary(BinOp::Eq, Box::new(a), Box::new(b)), BOOL_T, span),
             TyK::Str => bi(Builtin::StrEq, vec![a, b], BOOL_T, span),
+            TyK::Func(..) => bi(Builtin::SameFn, vec![a, b], BOOL_T, span),
             _ => {
                 if let Some(i) = self.op_inst(Op::Eq, t) {
                     return self.op_call(i, vec![a, b], BOOL_T, span);

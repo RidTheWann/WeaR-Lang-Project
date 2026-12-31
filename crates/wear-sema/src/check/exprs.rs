@@ -596,7 +596,10 @@ impl<'a> Checker<'a> {
             return self.init_self(e.span);
         }
         match self.resolve(n) {
-            Res::Var(v) => self.read_var(v, e.span, wide),
+            Res::Var(v) => match self.local_fn_value(e, v, want) {
+                Some(f) => f,
+                None => self.read_var(v, e.span, wide),
+            },
             Res::Later(at) => self.unassigned(n, e.span, Some(at), None),
             Res::Fn(f) => self.fn_value(e, &[f], want),
             Res::Entry(en) => {

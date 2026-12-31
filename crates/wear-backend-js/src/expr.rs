@@ -60,7 +60,10 @@ impl<'c, 'a> Fx<'c, 'a> {
                 let unset = self.cx.rt("$unset");
                 Js::nullish(&name, &Js::call(format!("{unset}({}, {at})", js::quote(&global.name)), Kind::Panics))
             }
-            ExprKind::FuncRef(f) => Js::atom(self.cx.funcs[f.0 as usize].clone(), Kind::Const),
+            ExprKind::FuncRef(f) => {
+                let name = Js::atom(self.cx.funcs[f.0 as usize].clone(), Kind::Const);
+                self.with_origin(*f, name, "null")
+            }
             ExprKind::CurrentClosure => match &mut self.self_name {
                 Some((name, used)) => {
                     *used = true;
@@ -68,7 +71,11 @@ impl<'c, 'a> Fx<'c, 'a> {
                 }
                 None => Js::atom(self.cx.funcs[self.id.0 as usize].clone(), Kind::Const),
             },
-            ExprKind::Closure { func, captures } => self.closure(*func, captures),
+            ExprKind::Closure { func, captures } => {
+                let object = captures.first().and_then(|l| self.locals[l.0 as usize].clone()).unwrap_or_default();
+                let closure = self.closure(*func, captures);
+                self.with_origin(*func, closure, &object)
+            }
             ExprKind::Unary(op, a) => self.unary(*op, a, e),
             ExprKind::Binary(op, a, b) => {
                 let at = self.at(e.span);
@@ -272,6 +279,17 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     // ------------------------------------------------------------- closures
+
+    /// The function value `f`, marked for `$sameFn`.
+    fn with_origin(&mut self, func: FuncId, f: Js, object: &str) -> Js {
+        let origin = match &self.cx.p.funcs[func.0 as usize].origin {
+            Some(o) if self.cx.compares_functions => o,
+            _ => return f,
+        };
+        let (name, object) = (js::quote(&origin.name), if origin.bound { object } else { "null" });
+        let mark = self.cx.rt("$origin");
+        Js::call(format!("{mark}({}, {name}, {object})", f.text), Kind::Pure)
+    }
 
     fn closure(&mut self, func: FuncId, captures: &[LocalId]) -> Js {
         let g = &self.cx.p.funcs[func.0 as usize];
@@ -1094,6 +1112,10 @@ impl<'c, 'a> Fx<'c, 'a> {
             SetAdd => call(format!("{o0}.add({rest})"), Kind::Effect),
 
             RefEq => Js::compare(&v[0], "===", &v[1], true),
+            SameFn => {
+                let same = self.cx.rt("$sameFn");
+                call(format!("{same}({}, {})", v[0].text, v[1].text), Kind::Pure)
+            }
             // The object stays alive for JavaScript's collector to decide about.
             WeakNew | WeakGet => v.swap_remove(0),
             ClassName => {

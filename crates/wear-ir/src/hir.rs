@@ -190,9 +190,19 @@ pub struct Func {
     pub self_inout: bool,
     /// Is only ever called through a closure value.
     pub is_closure: bool,
+    /// Which function of the program it is when it is used as a value, see `Builtin::SameFn`.
+    pub origin: Option<Origin>,
     /// Name under which the function is visible to the host (JS module export, wasm export, C symbol).
     pub export: Option<String>,
     pub span: Span,
+}
+
+/// `button.on_click` makes a new closure every time, and all of them are the same method.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Origin {
+    pub name: String,
+    /// A method of the object in the only captured variable.
+    pub bound: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -517,6 +527,8 @@ pub enum Builtin {
     // ---- references
     /// (ref, ref) -> b identity
     RefEq,
+    /// (function, function) -> b: the same function, or the same method of the same object
+    SameFn,
     /// (C) -> weak C
     WeakNew,
     /// (weak C) -> C?; none once the object is gone

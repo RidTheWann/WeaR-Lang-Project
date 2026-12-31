@@ -244,7 +244,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
   `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
-* Calls: positional then `name=value` arguments; defaults are evaluated at each call.
+* Calls: positional then `name=value` arguments; defaults are evaluated at each call. In a function inside a function, a default that
+  mentions a variable of the outer one (`def add(x, i=i)`) keeps the value that it has when the `def` runs.
 * `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
   It is printed, compared, joined and returned as a tuple.
   What follows is passed by name only, also after a bare `*`. If the parameter has no type, a call may give it values of different types, `log("total", 3, 2.5)`: then it is a tuple.
@@ -262,6 +263,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Closures capture variables, not values: a change after the capture is visible on both sides.
 * Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`);
   their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).
+  Function values are equal, for `==`, `is`, `in` and `handlers.remove(f)`, when they are the same function or the same method of the same object
+  (`b.on_click == b.on_click`); a closure is equal only to itself. They cannot be keys of a dict.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
@@ -484,7 +487,7 @@ The names below need no import; importing them as in Python is fine.
 
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
-  object, `raise` alone passes the caught error on. `raise A from b` is accepted; the cause is not kept.
+  object, `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. `raise A from b` is accepted; the cause is not kept.
 * `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
   while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
@@ -775,7 +778,8 @@ Built-in names are ordinary names in the outermost scope: user definitions shado
   `(a * b + c) % m` with intermediate values outside that range is still exact when the compiler can see the whole expression; a product stored in a variable first panics.
 * Release builds on native/wasm wrap on overflow; debug builds panic.
 * `__del__` and `weak` depend on deterministic release and are exact on native/wasm; on JavaScript `__del__` never runs and a weak reference stays valid.
-* For the same reason a generator that is dropped half way, without `close()` and outside of the `for` that made it, runs its `finally` blocks only on native/wasm.
+* For the same reason a generator that is dropped half way, without `close()` and outside of the `for` that made it, runs its `finally` blocks only on native/wasm. "Made it" includes calls of closures and methods, unless some function
+  that could be meant returns a generator which a variable or a field holds.
 * A method that changes `self` and appends to the list that holds `self` sees its own changes through the list at once on JavaScript, on
   native/wasm only after it returned.
 * Results of `sin`, `exp`, ... may differ in the last digit between math libraries.

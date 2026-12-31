@@ -8,6 +8,7 @@ mod decls;
 mod decorate;
 mod finish;
 mod func_attrs;
+mod gen_close;
 mod gen_use;
 mod imported;
 mod enums;

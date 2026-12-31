@@ -161,7 +161,7 @@ bad value: age cannot be negative
 not a number
 ```
 
-Bugs such as an index out of range are not errors to catch: they stop the program with the file and line.
+A wrong index or a missing key is an `IndexError` or a `KeyError` where a `try` around it can catch it. Elsewhere such a mistake stops the program with the file and line.
 
 ## 7. Memory
 

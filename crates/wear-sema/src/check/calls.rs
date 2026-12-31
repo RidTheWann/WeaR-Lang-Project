@@ -1373,6 +1373,23 @@ impl<'a> Checker<'a> {
     }
 
     /// Calls a closure that is a local function: names and defaults of its parameters count.
+    /// `out.append(add)` where `def add(x, i=i)` is a function in this one: without the default values.
+    pub(super) fn local_fn_value(&mut self, e: &'a Expr, v: VarId, want: Option<Ty>) -> Option<TExpr> {
+        let def = self.cxr().vars[v.ix()].def?;
+        let (least, most) = (def.params.iter().filter(|p| p.default.is_none()).count(), def.params.len());
+        if least == most || def.params.iter().any(|p| p.star || p.rest || p.named) {
+            return None;
+        }
+        let count = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, _) = k { Some(ps.len()) } else { None }));
+        let count = count.or_else(|| self.known_arity(e.span));
+        let ty = self.var_ty(v);
+        let TyK::Func(ps, _) = self.t.get(ty) else { return None };
+        if count == Some(most) {
+            return None;
+        }
+        Some(self.lambda_of(LamSrc::Name(e), want, ps.iter().map(|t| Some(*t)).collect(), e.span))
+    }
+
     fn call_local(&mut self, f: TExpr, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let name = def.name.name.to_string();
         let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
@@ -1399,7 +1416,11 @@ impl<'a> Checker<'a> {
         for (p, param) in def.params.iter().enumerate() {
             if let (None, Some(default)) = (slots[p], &param.default) {
                 let why = Why::Arg { func: name.clone(), param: param.name.name.clone() };
-                order.push((p, self.expr_to(default, ps[p], &why)));
+                let x = match self.resolve(&default_name(def, param)) {
+                    Res::Var(v) => self.read_var(v, span, false),
+                    _ => self.expr_to(default, ps[p], &why),
+                };
+                order.push((p, self.coerce(x, ps[p], &why)));
             }
         }
         let (setup, out) = self.arrange(order, ps.len());
@@ -2617,6 +2638,11 @@ impl<'a> Checker<'a> {
     pub fn arith(&mut self, op: BinOp, a: TExpr, b: TExpr) -> TExpr {
         binary(op, a, b)
     }
+}
+
+/// The variable with the default value of a parameter of a local function.
+pub fn default_name(f: &ast::FuncDef, p: &ast::Param) -> Name {
+    format!("{}.{}", f.name.name, p.name.name).into()
 }
 
 /// Wraps a number to an int kind.

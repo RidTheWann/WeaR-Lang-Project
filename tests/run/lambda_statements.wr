@@ -1,0 +1,14 @@
+# A lambda for a function without a result may choose or do several things.
+log = []
+def start(): log.append("start")
+def stop(): log.append("stop")
+def call(f: fn()): f()
+on = True
+call(lambda: start() if on else None)
+call(lambda: None if on else start())
+call(lambda: stop() if not on else start())
+call(lambda: (start(), stop()))
+call(lambda: [stop(), start()])
+call(lambda: on and stop())
+call(lambda: on or start())
+print(log)

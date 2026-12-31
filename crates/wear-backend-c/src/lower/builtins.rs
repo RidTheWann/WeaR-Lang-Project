@@ -400,6 +400,10 @@ impl<'a> Lower<'a> {
                 let vals = self.reads(args);
                 return self.combine(e.ty, format!("{} == {}", vals[0].op(), vals[1].op()), 0, &vals);
             }
+            SameFn => {
+                let vals = self.reads(args);
+                return self.combine(e.ty, format!("wr_fn_same({}, {})", vals[0].code, vals[1].code), 0, &vals);
+            }
             WeakNew => "wr_weak_new",
             WeakGet => "wr_weak_get",
             ClassName => {

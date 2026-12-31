@@ -1,0 +1,72 @@
+# Function values are equal when they are the same function, or the same method of the same object.
+def hello(name): return "hello " + name
+def bye(name): return "bye " + name
+def shout(name, mark="!"): return name + mark
+
+print(hello == hello, hello == bye, hello != bye)
+f = hello
+print(f("Eva"), f == hello, f is hello, f is not bye)
+
+class Event:
+    def __init__(self): self.handlers = []
+    def __iadd__(self, h):
+        self.handlers.append(h)
+        return self
+    def __isub__(self, h):
+        if h in self.handlers: self.handlers.remove(h)
+        return self
+    def fire(self, name):
+        for h in self.handlers: print("  " + h(name))
+
+class Button:
+    def __init__(self, label): self.label = label
+    def on_click(self, name): return self.label + " clicked by " + name
+    def on_key(self, name): return self.label + " key from " + name
+
+a, b = Button("A"), Button("B")
+e = Event()
+e += hello
+e += a.on_click
+e += b.on_click
+e += shout
+e.fire("Ana")
+print("without")
+e -= a.on_click
+e -= a.on_click
+e -= b.on_key
+e -= shout
+e -= hello
+e.fire("Budi")
+print(a.on_click == a.on_click, a.on_click == b.on_click, a.on_click == a.on_key)
+print([hello, bye].index(bye), [hello, bye, hello].count(hello))
+
+# Subclasses: the method belongs to the object.
+class Toggle(Button):
+    def on_click(self, name): return "toggle " + name
+t = Toggle("T")
+u: Button = t
+print(u.on_click == t.on_click, u.on_click("Cici"))
+
+# Closures are equal only to themselves.
+def make(n):
+    def add(x): return x + n
+    return add
+one, other = make(1), make(1)
+print(one == one, one == other, one(1), other(2))
+same = one
+print(same == one)
+
+# `None` or a function.
+class Timer:
+    def __init__(self): self.callback = None
+    def start(self, f): self.callback = f
+    def stop(self, f):
+        if self.callback == f: self.callback = None
+def tick(): print("tick")
+def tock(): print("tock")
+timer = Timer()
+timer.start(tick)
+timer.stop(tock)
+print(timer.callback is None)
+timer.stop(tick)
+print(timer.callback is None)

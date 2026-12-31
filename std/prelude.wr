@@ -456,6 +456,10 @@ def __greatest(xs, key, other):
     else:
         return other[0]
 
+# A list of circles as a list of shapes; `other` only tells the type.
+def __as_items_of[T, U](xs: list[U], other: list[T]) -> list[T]:
+    return [x for x in xs]
+
 # The values of the members of an `IntEnum` or `StrEnum`.
 def __plain_items(xs):
     return [x.__plain__() for x in xs]

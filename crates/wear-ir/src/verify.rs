@@ -768,6 +768,7 @@ impl<'p, 'e> Verifier<'p, 'e> {
                 ('K', _) => meet(&mut vars, 1, t),
                 ('V', _) => meet(&mut vars, 2, t),
                 ('R', Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Class(_) | Type::Func { .. }) => true,
+                ('F', Type::Func { .. }) => true,
                 ('R', Type::Optional(t)) => matches!(types.get(*t), Type::Class(_)),
                 ('C', Type::Class(c)) | ('W', Type::Weak(c)) => *class.get_or_insert(*c) == *c,
                 _ => false,
@@ -785,7 +786,7 @@ impl<'p, 'e> Verifier<'p, 'e> {
             (c, Some('?')) => matches!(types.get(ret), Type::Optional(t) if one(c, *t)),
             (c, _) => one(c, ret),
         };
-        if b == Builtin::RefEq && args[0].ty != args[1].ty {
+        if matches!(b, Builtin::RefEq | Builtin::SameFn) && args[0].ty != args[1].ty {
             return fail("operands of different types");
         }
         if ok { Ok(()) } else { fail("result type") }
@@ -840,6 +841,7 @@ mod tests {
                 raises: false,
                 self_inout: false,
                 is_closure: false,
+                origin: None,
                 export: None,
                 span: Span::default(),
             }],

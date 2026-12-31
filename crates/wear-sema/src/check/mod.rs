@@ -21,6 +21,7 @@ mod hopes;
 mod infer;
 mod iter;
 mod lambdas;
+pub use lambdas::origin_of;
 mod late;
 mod mixed;
 mod ops;
@@ -389,6 +390,8 @@ pub struct Lam<'a> {
     pub name: String,
     /// Smallest and largest number of arguments of a named function, until a call decides.
     pub arity: Option<(usize, usize)>,
+    /// The function or method that it calls, for comparing function values.
+    pub origin: Option<String>,
 }
 
 impl Lam<'_> {

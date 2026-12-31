@@ -1,0 +1,25 @@
+# `raise last` after a loop that may not have failed.
+def load(n):
+    if n < 3: raise ConnectionError("try " + str(n))
+    return "data " + str(n)
+def retry(first, times):
+    last = None
+    for i in range(first, first + times):
+        try:
+            return load(i)
+        except ConnectionError as e:
+            last = e
+    raise last
+print(retry(0, 5))
+try:
+    print(retry(0, 2))
+except ConnectionError as e:
+    print("failed:", e)
+def checked():
+    last: Exception? = None
+    for t in ["1", "x", "y"]:
+        try: int(t)
+        except ValueError as e: last = e
+    if last: raise last
+try: checked()
+except ValueError: print("ValueError")

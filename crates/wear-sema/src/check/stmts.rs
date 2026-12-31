@@ -1,6 +1,6 @@
 //! Statements: assignments, control flow, returns, errors; and the checks of code nobody calls.
 
-use super::calls::{is_pure, Av, CallArg};
+use super::calls::{default_name, is_pure, Av, CallArg};
 use super::exprs::*;
 use super::*;
 use wear_ir::{BinOp, Builtin};
@@ -295,10 +295,14 @@ impl<'a> Checker<'a> {
                 for w in self.cxr().vars[v.ix()].friends.clone() {
                     self.flow().set_var(w);
                 }
+                let mut out = self.local_defaults(f, ty);
                 let x = self.lambda(LamSrc::Def(f), Some(ty), f.name.span);
-                self.cx().flow = before;
+                let mut after = before;
+                std::mem::swap(self.flow(), &mut after);
+                self.flow().gain(after);
                 self.t.unify(ty, x.ty);
-                vec![st(TS::Let(v, Some(x)), span)]
+                out.push(st(TS::Let(v, Some(x)), span));
+                out
             }
             StmtKind::Class(c) if self.at_module_top() => self.class_consts(c, span),
             StmtKind::Import(_)
@@ -354,7 +358,24 @@ impl<'a> Checker<'a> {
         out
     }
 
-    fn expr_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
+    /// `def add(x, i=i)` in a function: the default is the value that `i` has now.
+    fn local_defaults(&mut self, f: &'a ast::FuncDef, ty: Ty) -> TBlock {
+        let TyK::Func(ps, _) = self.t.get(ty) else { return vec![] };
+        let mut out = vec![];
+        for (p, ty) in f.params.iter().zip(ps.iter()) {
+            let Some(d) = &p.default else { continue };
+            if !scan::free_in_expr(d).iter().any(|n| matches!(self.resolve(n), Res::Var(_))) {
+                continue;
+            }
+            let x = self.expr_to(d, *ty, &Why::Assign(p.name.name.to_string()));
+            let v = self.declare(&default_name(f, p), *ty, p.name.span, VarKind::Block);
+            self.flow().set_var(v);
+            out.push(st(TS::Let(v, Some(x)), p.name.span));
+        }
+        out
+    }
+
+    pub(super) fn expr_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
         // Descriptions in quotes and `...` do nothing.
         if matches!(e.kind, ExprKind::Str(_)) {
             return vec![];
@@ -369,6 +390,12 @@ impl<'a> Checker<'a> {
             let last = std::mem::take(self.flow());
             self.cx().flow = after.join(last);
             return vec![st(TS::If(c.expr, yes, no), span)];
+        }
+        // `(start(), beep())` and `[start(), beep()]` in a lambda: one after the other.
+        if let ExprKind::Tuple(parts) | ExprKind::List(parts) = &e.kind {
+            if !parts.is_empty() && parts.iter().all(|p| matches!(p.kind, ExprKind::Call { .. } | ExprKind::None | ExprKind::Cond { .. })) {
+                return parts.iter().flat_map(|p| self.branch_stmt(p)).collect();
+            }
         }
         // `[print(x) for x in xs]` is a loop.
         if let ExprKind::ListComp { elt, clauses } = &e.kind {
@@ -839,6 +866,7 @@ impl<'a> Checker<'a> {
                     if !matches!(self.kind(value.ty), TyK::List(_)) {
                         value = self.prelude_call("list", vec![value], span);
                     }
+                    value = self.collected(value, o.ty);
                     value = self.coerce(value, o.ty, &Why::Value);
                 }
                 let value = self.hold(value, &mut out);
@@ -867,6 +895,7 @@ impl<'a> Checker<'a> {
             Dest::Place { place, name, init } => {
                 let from = self.t.shallow(value.ty);
                 let hope = self.hope(&value);
+                let (place, value) = self.first_value(place, value);
                 let value = if self.t.open_var(place.ty).is_some() { self.none_is_optional(value) } else { value };
                 let why = match &place.kind {
                     TK::Field(..) => Why::Field(name),
@@ -897,6 +926,29 @@ impl<'a> Checker<'a> {
                     return vec![];
                 }
                 self.assignment(place, x, span)
+            }
+        }
+    }
+
+    /// `before = account.balance` was an `int` in the last round, and meanwhile the field has become a
+    /// `float`: what the last round found out about the variable does not count any more.
+    fn first_value(&mut self, place: TExpr, value: TExpr) -> (TExpr, TExpr) {
+        let TK::Var(v) = place.kind else { return (place, value) };
+        let var = &self.cxr().vars[v.ix()];
+        let site = (self.trace(), var.span, 0);
+        let first = var.kind == VarKind::Plain && var.span == place.span && !self.cxr().flow.has_var(v);
+        if !first || !self.hints.contains_key(&site) || self.t.open_var(value.ty).is_some() {
+            return (place, value);
+        }
+        match self.try_coerce(value, place.ty) {
+            Ok(x) => (place, x),
+            Err(x) if self.hope(&x).is_some() => (place, x),
+            Err(x) => {
+                self.hints.remove(&site);
+                self.widened.remove(&site);
+                let ty = self.open_at(site);
+                self.cx().vars[v.ix()].ty = ty;
+                (TExpr { ty, ..place }, x)
             }
         }
     }
@@ -1713,7 +1765,15 @@ impl<'a> Checker<'a> {
         };
         let cause = cause.map_or_else(Vec::new, |c| self.cause(c, base));
         self.flow().dead = true;
-        let ty = self.concrete(x.ty);
+        let mut ty = self.concrete(x.ty);
+        let x = match self.t.get(ty) {
+            // `raise last` after a loop that may not have failed: none cannot be raised.
+            TyK::Optional(t) if self.is_class(t) && self.upcast_path(t, base).is_some() => {
+                ty = t;
+                unwrap(x, t, true)
+            }
+            _ => x,
+        };
         let x = match self.t.get(ty) {
             TyK::Error => return vec![],
             TyK::Never => return vec![st(TS::Expr(x), span)],
