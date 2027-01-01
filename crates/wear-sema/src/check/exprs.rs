@@ -293,6 +293,8 @@ impl<'a> Checker<'a> {
                             TyK::Tuple(ts) => !ts.is_empty() && !self.all_fit(&ts, t),
                             _ => false,
                         });
+                        // `return row["name"], 1` where another `return` gives a `str` here.
+                        let other = other || !self.strict && w.is_some_and(|w| self.is_inferred(w) && self.became_any(v.ty, w));
                         match w {
                             Some(w) if !other && !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
                             _ => self.none_is_optional(v),
@@ -1741,6 +1743,7 @@ impl<'a> Checker<'a> {
         } else if known.is_none() && (self.is_class(t) || self.may_mix(t) && !self.open_count(t)) {
             // Objects of other classes, or values of another type, may be added later.
             let v = self.open(span, 0);
+            self.gives_any(t, v, true, &Why::Element, span);
             if self.t.open_var(v).is_none() || self.t.unify(v, t) {
                 t = v;
             }
@@ -2500,6 +2503,19 @@ impl<'a> Checker<'a> {
                 let x = self.expr(&x.value, None);
                 let ty = self.concrete(x.ty);
                 Some(self.only_stops(ty))
+            }
+            // One of the arguments makes its elements when they are asked for, and may be endless.
+            ("__is_lazy", args) => {
+                let mut found = false;
+                for a in args {
+                    let x = self.expr(&a.value, None);
+                    found |= self.is_lazy(x.ty);
+                }
+                Some(found)
+            }
+            ("__is_sequence", [x]) => {
+                let x = self.expr(&x.value, None);
+                Some(self.is_sequence(x.ty))
             }
             // Several variables can hold the same one: a list, a dict, a set or an object of a class.
             ("__is_shared", [x]) => {

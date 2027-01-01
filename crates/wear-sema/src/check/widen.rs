@@ -240,7 +240,45 @@ impl<'a> Checker<'a> {
     /// of value. A plain variable keeps its type.
     pub(super) fn takes_any(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
         let place = matches!(why, Why::Return(_) | Why::Element | Why::Field(_) | Why::Arg { .. });
-        place && self.is_json(from) && self.t.get(to) == TyK::Str && self.is_inferred(to) && self.widen(from, to, why, span)
+        place && self.is_any_text(from, to) && self.is_inferred(to) && self.widen(from, to, why, span)
+    }
+
+    /// A value of any kind where a `str` is expected, or a tuple with one.
+    fn is_any_text(&self, from: Ty, to: Ty) -> bool {
+        match (self.t.get(from), self.t.get(to)) {
+            (TyK::Tuple(xs), TyK::Tuple(ys)) if xs.len() == ys.len() => xs.iter().zip(ys.iter()).any(|(a, b)| self.is_any_text(*a, *b)),
+            (_, k) => k == TyK::Str && self.is_json(from),
+        }
+    }
+
+    /// The function without a declared result gives a value of any kind here, and `to` elsewhere: then that is its type
+    /// from the next round on. `first`: nothing gave this `to` in this round yet, so it is only a guess.
+    pub(super) fn gives_any(&mut self, from: Ty, to: Ty, first: bool, why: &Why, span: Span) -> bool {
+        if self.strict || !first && self.cxr().env.is_std && !self.got_any() || !self.became_any(from, to) {
+            return false;
+        }
+        let root = self.t.root(to).filter(|r| first && !self.t.mentions(from, *r));
+        match root.and_then(|r| Some((r, self.first_site(r)?))) {
+            Some((root, site)) if !self.is_hopeless(span) && self.pass <= MAX_PASSES => {
+                let new = self.t.zonk(from);
+                self.new_type(root, site, new, span);
+                true
+            }
+            _ => self.widen(from, to, why, span),
+        }
+    }
+
+    /// A value of any kind, or something with one in it, where there was a plain type: `(Json, int)` and `(str, int)`.
+    pub(super) fn became_any(&self, from: Ty, to: Ty) -> bool {
+        let pairs = |xs: &[Ty], ys: &[Ty]| xs.len() == ys.len() && xs.iter().zip(ys.iter()).any(|(a, b)| self.became_any(*a, *b));
+        match (self.t.get(from), self.t.get(to)) {
+            (TyK::Optional(a), TyK::Optional(b)) | (TyK::List(a), TyK::List(b)) | (TyK::Set(a), TyK::Set(b)) => self.became_any(a, b),
+            (TyK::Dict(k, a), TyK::Dict(l, b)) => pairs(&[k, a], &[l, b]),
+            (TyK::Tuple(xs), TyK::Tuple(ys)) => pairs(&xs, &ys),
+            (TyK::Nom(d, xs), TyK::Nom(e, ys)) if d == e => pairs(&xs, &ys),
+            (_, TyK::Var(_) | TyK::Error) => false,
+            _ => self.is_json(from) && !self.is_json(to),
+        }
     }
 
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a

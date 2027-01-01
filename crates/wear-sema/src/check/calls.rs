@@ -108,6 +108,11 @@ const NEED_VALUE: [&str; 30] = [
     "abs", "round", "divmod", "pow", "ord", "extend", "update", "join", "__map", "__filter", "__zip", "__enumerate",
 ];
 
+/// Their parameters that may be none all the same: `next(it, default)`, `filter(none, xs)`, `sorted(xs, key=none)`.
+fn may_be_none(name: &str, at: usize, param: &str) -> bool {
+    matches!(param, "default" | "key") || at == 0 && matches!(name, "filter" | "__filter")
+}
+
 impl<'a> Checker<'a> {
     pub fn call(&mut self, e: &'a Expr, callee: &'a Expr, args: &'a [ast::Arg], want: Option<Ty>) -> TExpr {
         if let (ExprKind::Name(n), [first, ..]) = (&callee.kind, args) {
@@ -122,7 +127,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__is_lazy" | "__is_sequence"),
                 _ => false,
             };
             if is_test {
@@ -720,6 +725,7 @@ impl<'a> Checker<'a> {
             f = self.for_literal_size(f, &mut args);
         }
         if owner.is_none() {
+            f = self.own_iterator(f, &args);
             self.lazy_args(f, &mut args);
         }
         let decl = self.d.func(f);
@@ -1252,7 +1258,7 @@ impl<'a> Checker<'a> {
                 }
                 None => {
                     let x = self.require_value(x);
-                    let x = if is_std && NEED_VALUE.contains(&&*name) { self.needed(x, Use::of_function(&name)) } else { x };
+                    let x = if is_std && NEED_VALUE.contains(&&*name) && !may_be_none(&name, p, &params[p].name.name) { self.needed(x, Use::of_function(&name)) } else { x };
                     let x = if is_std && self.only_walks(module, &name) { self.steps_of(x) } else { x };
                     if self.t.get(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
@@ -1856,7 +1862,7 @@ impl<'a> Checker<'a> {
             matches!(&e.kind, ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "float")
                 && matches!(&args[..], [ast::Arg { name: None, value: Expr { kind: ExprKind::Str(s), .. } }] if matches!(s.trim_start_matches('-'), "inf" | "nan")))
         };
-        let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. });
+        let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. });
         let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
         if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) {
             return Err(args);
@@ -1872,7 +1878,7 @@ impl<'a> Checker<'a> {
             (false, true) => is_real(self, v),
             _ => self.t.get(v) == self.t.get(x.ty) || is_real(self, v) && is_real(self, x.ty),
         };
-        if fits || !scalar(self, x.ty) {
+        if fits || !scalar(self, x.ty) && !self.is_json(x.ty) {
             self.go_back(&before);
             return Err(args);
         }

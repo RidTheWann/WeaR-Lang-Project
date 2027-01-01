@@ -166,6 +166,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `iter(obj)` in the program is what `obj.__iter__()` returns. The library itself wants a generator, which a second
+    /// loop goes on with.
+    pub(super) fn own_iterator(&mut self, f: FnId, args: &[CallArg<'a>]) -> FnId {
+        let decl = self.d.func(f);
+        if decl.module != crate::modules::PRELUDE || &**decl.name() != "iter" || self.cxr().env.is_std || args.len() != 1 {
+            return f;
+        }
+        self.d.scopes[0].get("__iter_of").and_then(|e| e.funcs.first().copied()).unwrap_or(f)
+    }
+
+    /// An object whose elements come from `obj[0]`, `obj[1]` and so on, by methods that the program wrote.
+    pub(super) fn is_sequence(&mut self, t: Ty) -> bool {
+        let t = self.concrete(t);
+        ["__len__", "__getitem__"].iter().all(|m| self.find_method(t, m, None).is_some_and(|(f, _)| !self.d.func(f).is_std))
+    }
+
     /// Arguments of the library function `f` that are better made one by one.
     pub(super) fn lazy_args(&mut self, f: FnId, args: &mut [CallArg<'a>]) {
         let decl = self.d.func(f);
