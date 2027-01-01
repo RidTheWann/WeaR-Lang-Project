@@ -1696,12 +1696,13 @@ impl<'a> Checker<'a> {
                 let inst = &self.insts[i.ix()];
                 if inst.parent.is_some() && !self.is_std_span(inst.at) {
                     let (en, id) = (d.msg.en.clone(), d.msg.id.clone());
+                    let name = library_name(&inst.name);
                     let inner = d.span;
                     d.span = inst.at;
                     let optional = inst.params.iter().find(|t| matches!(self.t.kind_ref(**t), TyK::Optional(_)) && en.contains(&self.show(**t)));
                     if !d.is_error() && en.contains(MAY_BE_NONE) {
-                        d.msg.en = format!("a value in `{}` {MAY_BE_NONE}", inst.name);
-                        d.msg.id = format!("sebuah nilai di `{}` mungkin kosong di sini", inst.name);
+                        d.msg.en = format!("a value in `{name}` {MAY_BE_NONE}");
+                        d.msg.id = format!("sebuah nilai di `{name}` mungkin kosong di sini");
                         d.help = None;
                         d = d.help(
                             "then this raises TypeError; test it first with `if x is not None:`, or use `x ?? default`",
@@ -1709,17 +1710,16 @@ impl<'a> Checker<'a> {
                         );
                     } else if let (Some(t), true) = (optional, names_optional(&en)) {
                         let shown = self.show(*t);
-                        d.msg.en = format!("`{}` does not work: this value may be none (`{shown}`)", inst.name);
-                        d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)", inst.name);
+                        d.msg.en = format!("`{name}` does not work: this value may be none (`{shown}`)");
+                        d.msg.id = format!("`{name}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)");
                         d = d.help(
                             "test it with `if x is not none` first, or use `x ?? default` or `x!`",
                             "periksa dulu dengan `if x is not none`, atau pakai `x ?? nilai_lain` atau `x!`",
                         );
                     } else if en.starts_with("`none` has no") {
-                        d.msg.en = format!("`{}` does not work: this value is always none", inst.name);
-                        d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini selalu kosong", inst.name);
+                        d.msg.en = format!("`{name}` does not work: this value is always none");
+                        d.msg.id = format!("`{name}` tidak bisa dipakai: nilai ini selalu kosong");
                     } else {
-                        let name = inst.name.replace("__run_only(", "run(");
                         d.msg.en = format!("`{name}` does not work here: {en}");
                         d.msg.id = format!("`{name}` tidak bisa dipakai di sini: {id}");
                         d = d.note(inner, "inside the library", "di dalam pustaka");
@@ -1755,6 +1755,19 @@ impl<'a> Checker<'a> {
         }
         d
     }
+}
+
+/// The name under which a program calls a function of the library: `__map(f, xs)` is what `map(f, xs)` does in a loop.
+fn library_name(name: &str) -> String {
+    let (own, rest) = name.split_at(name.find('(').unwrap_or(name.len()));
+    let public = match own {
+        "__map" | "__filter" | "__enumerate" | "__zip" | "__iter" => &own[2..],
+        "__iter_of" => "iter",
+        "__minus_sum" => "sum",
+        "__run_only" => "run",
+        _ => own,
+    };
+    format!("{public}{rest}")
 }
 
 /// A type like `str?` in a message; `?` alone is a type that is not known.

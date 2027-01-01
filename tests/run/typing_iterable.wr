@@ -31,12 +31,30 @@ def even(n) -> Iterable[int]: return filter(lambda x: x % 2 == 0, range(n))
 print(list(even(5)))
 def up(ws) -> Iterable[str]: return (w.upper() for w in ws)
 print(list(up("ab")))
+from typing import Iterable, Iterator, Optional
 from abc import ABC, abstractmethod
 class Source(ABC):
     @abstractmethod
     def rows(self) -> Iterable[int]: ...
-class Steps(Source):
+class Lst(Source):
+    def rows(self) -> Iterable[int]: return [1, 2]
+class Gen(Source):
     def rows(self) -> Iterable[int]:
-        yield 1
-        yield 2
-print(list(Steps().rows()))
+        yield 3
+        yield 4
+for s in [Lst(), Gen()]:
+    for r in s.rows(): print(r)
+print([list(s.rows()) for s in (Lst(), Gen())])
+class Holder:
+    items: Iterable[str]
+    def __init__(self, items: Iterable[str]): self.items = items
+    def show(self): print(",".join(self.items))
+Holder(["a", "b"]).show()
+Holder(c for c in "xy").show()
+def total(xs: Iterable[int], start: int = 0) -> int:
+    for x in xs: start += x
+    return start
+print(total([1]), total(range(3)), total(x for x in (4, 5)), total({1: 2}))
+def first(it: Iterator[int]) -> Optional[int]:
+    return next(it, None)
+print(first(iter([])), first(iter([3])))

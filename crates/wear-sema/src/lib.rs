@@ -15,6 +15,7 @@ mod defaults;
 mod finish;
 mod formats;
 mod func_attrs;
+mod gen_beside;
 mod gen_close;
 mod gen_use;
 mod hoist;

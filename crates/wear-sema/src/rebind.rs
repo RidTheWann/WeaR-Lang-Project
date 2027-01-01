@@ -28,9 +28,13 @@ pub type Site = (ModId, Name, Span);
 /// Separates the name that the user wrote from the number of the variable. No identifier contains it.
 pub const MARK: char = '\u{2063}';
 
-/// Shows variables under the name that they have in the program.
+/// Shows variables under the name that they have in the program, and the class of generators that get values as
+/// `Generator[Y, S, R]`.
 pub fn plain_names(d: &mut Diag) {
     let clean = |t: &mut String| {
+        if t.contains("__Sending[") {
+            *t = t.replace("__Sending[", "Generator[");
+        }
         if t.contains(MARK) {
             let mut parts = t.split(MARK);
             let first = parts.next().unwrap_or_default().to_string();

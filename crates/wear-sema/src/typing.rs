@@ -568,7 +568,7 @@ impl Typing {
         self.without_overloads(b);
         for s in b {
             match &mut s.kind {
-                StmtKind::Func(f) => self.function(f, bound),
+                StmtKind::Func(f) => self.function(f, bound, false),
                 StmtKind::Class(c) => {
                     let c = Rc::make_mut(c);
                     // `class Pair(Box[T])` has the parameter too.
@@ -622,10 +622,11 @@ impl Typing {
 
     fn methods(&mut self, fs: &mut Vec<Rc<FuncDef>>, bound: &[Ident]) {
         fs.retain(|f| !self.is_overload(f));
-        fs.iter_mut().for_each(|f| self.function(f, bound));
+        fs.iter_mut().for_each(|f| self.function(f, bound, true));
     }
 
-    fn function(&mut self, f: &mut Rc<FuncDef>, bound: &[Ident]) {
+    /// A method without a value tells nothing with `-> Iterable[int]`: one that overrides it may return a list.
+    fn function(&mut self, f: &mut Rc<FuncDef>, bound: &[Ident], method: bool) {
         let f = Rc::make_mut(f);
         let inner: Vec<Ident> = bound.iter().chain(&f.generics).cloned().collect();
         self.within(&inner, |t| {
@@ -633,7 +634,7 @@ impl Typing {
                 t.annotation(&mut p.ty, true, false);
                 t.or_none(&mut p.ty, p.default.as_ref());
             }
-            if scan::yields(&f.body) || !scan::returns_value(&f.body) {
+            if scan::yields(&f.body) || !method && !scan::returns_value(&f.body) {
                 f.ret.iter_mut().for_each(|r| t.stream(r));
             }
             t.annotation(&mut f.ret, false, false);
