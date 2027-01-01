@@ -304,6 +304,17 @@ impl<'a> Checker<'a> {
                 return self.binary(op, a, b, span);
             }
         }
+        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr) && (ka == TyK::Bool || kb == TyK::Bool) {
+            // `ok &= test()`: both sides are computed.
+            let counts = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Bool);
+            if counts(&ka) && counts(&kb) {
+                let logic = ka == kb && !matches!(op, BinOp::Shl | BinOp::Shr);
+                let a = if ka == TyK::Bool { self.cast(a, INT) } else { a };
+                let b = if kb == TyK::Bool { self.cast(b, INT) } else { b };
+                let x = self.binary(op, a, b, span);
+                return if logic { binary(Op2::Ne, x, int_lit(0, span)) } else { x };
+            }
+        }
         let texty = |k: &TyK| matches!(k, TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
         if op == BinOp::Add && (ka == TyK::Str || kb == TyK::Str) && texty(&ka) && texty(&kb) {
             let (x, y) = (self.to_str(a), self.to_str(b));
@@ -354,9 +365,20 @@ impl<'a> Checker<'a> {
                 return block(setup, TExpr::new(TK::TupleLit(parts), ty, span));
             }
         }
-        if let (BinOp::Mul, TyK::Tuple(_), TyK::Int(_)) = (op, &ka, &kb) {
-            let all = self.prelude_call("tuple", vec![a], span);
-            return self.binary(op, all, b, span);
+        if let (BinOp::Mul, TyK::Tuple(ts), TyK::Int(_)) = (op, &ka, &kb) {
+            if ts.is_empty() {
+                let (st, r) = self.temp("v", a);
+                return block(vec![st, TStmt { span, kind: TS::Expr(b) }], r);
+            }
+            return match self.tuple_binary(op, a, b, span) {
+                Ok(x) => x,
+                Err((a, b)) => {
+                    // `("a", 1) * n`
+                    let all = self.prelude_call("list", vec![a], span);
+                    let all = self.prelude_call("tuple", vec![all], span);
+                    self.binary(op, all, b, span)
+                }
+            };
         }
         if let (BinOp::BitOr, TyK::Dict(k, x), TyK::Dict(l, y)) = (op, &ka, &kb) {
             // `{"a": 1} | {"b": "x"}`
@@ -1191,6 +1213,18 @@ impl<'a> Checker<'a> {
             let json = if self.is_json(a.ty) { a.ty } else { b.ty };
             let (a, b) = (self.coerce(a, json, &Why::Value), self.coerce(b, json, &Why::Value));
             return answer(self.method_call_typed(a, "__is__", vec![b], span));
+        }
+        // `done is True`: there is only one of each bool, and nothing else is one.
+        let inner = |c: &Self, t: Ty| if let TyK::Optional(t) = c.t.get(t) { c.t.get(t) } else { c.t.get(t) };
+        let (ka, kb) = (inner(self, a.ty), inner(self, b.ty));
+        if ka == TyK::Bool || kb == TyK::Bool {
+            if ka == kb {
+                return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
+            }
+            if !matches!((&ka, &kb), (TyK::Var(_) | TyK::Error, _) | (_, TyK::Var(_) | TyK::Error)) && !self.is_json(a.ty) && !self.is_json(b.ty) {
+                let steps = [a, b].map(|x| TStmt { span, kind: TS::Expr(x) }).into();
+                return block(steps, boolean(negated, span));
+            }
         }
         let (x, y) = (self.show(a.ty), self.show(b.ty));
         let common = self.join_types(a.ty, b.ty);
