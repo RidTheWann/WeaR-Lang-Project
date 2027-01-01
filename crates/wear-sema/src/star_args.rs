@@ -155,3 +155,47 @@ fn is_quiet(callee: &Expr) -> bool {
 }
 
 const QUIET: &[&str] = &["len", "sum", "min", "max", "sorted", "list", "tuple", "set", "any", "all", "enumerate", "zip", "map", "filter", "reversed", "iter"];
+
+/// `map("{:02}".format, xs)`, `show = "{}: {}".format`: a lambda with one parameter for each value that the text asks for.
+pub fn formats(b: &mut Block) {
+    let mut called: Vec<Span> = vec![];
+    crate::decorate::rewrite_all(b, &mut |e| {
+        if let ExprKind::Call { callee, .. } = &e.kind {
+            called.push(callee.span);
+        }
+        let ExprKind::Attr { obj, name, optional: false } = &e.kind else { return };
+        let ExprKind::Str(s) = &obj.kind else { return };
+        let Some(n) = values_of(s).filter(|_| &*name.name == "format" && !called.contains(&e.span)) else { return };
+        let names: Vec<Name> = (0..n).map(|i| format!("__value{i}").into()).collect();
+        let args = names.iter().map(|n| Arg { name: None, value: expr(ExprKind::Name(n.clone()), e.span) }).collect();
+        let params = names.iter().map(|n| crate::decorate::param(n.clone(), None, e.span)).collect();
+        let text = expr(ExprKind::Call { callee: Box::new(e.clone()), args }, e.span);
+        called.push(e.span);
+        e.kind = ExprKind::Lambda { params, body: LambdaBody::Expr(Box::new(text)) };
+    });
+}
+
+/// How many arguments a text for `format` needs; none if it asks for names.
+fn values_of(s: &str) -> Option<usize> {
+    let (mut next, mut most, mut depth) = (0, 0, 0);
+    let mut cs = s.chars().peekable();
+    while let Some(c) = cs.next() {
+        match c {
+            '{' if depth == 0 && cs.peek() == Some(&'{') => drop(cs.next()),
+            '{' => {
+                depth += 1;
+                let mut field = String::new();
+                while let Some(d) = cs.peek().filter(|d| !matches!(d, '}' | ':' | '!' | '.' | '[')) {
+                    field.push(*d);
+                    cs.next();
+                }
+                let i = if field.is_empty() { next } else { field.parse::<usize>().ok()? };
+                next += usize::from(field.is_empty());
+                most = most.max(i + 1);
+            }
+            '}' if depth > 0 => depth -= 1,
+            _ => {}
+        }
+    }
+    (most < 20).then_some(most)
+}

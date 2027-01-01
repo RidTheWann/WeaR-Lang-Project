@@ -374,6 +374,9 @@ impl ModuleLoader<'_> {
             if self.map.file(file).text.contains("map(") && !crate::kinds::defines(&ast.body, "map") {
                 crate::star_args::map_rows(&mut ast.body);
             }
+            if [".format,", ".format)", ".format\n", ".format\r"].iter().any(|w| self.map.file(file).text.contains(w)) {
+                crate::star_args::formats(&mut ast.body);
+            }
             if self.map.file(file).text.contains("next(") {
                 crate::kept_steps::module(&mut ast.body);
             }

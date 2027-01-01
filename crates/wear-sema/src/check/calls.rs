@@ -2040,7 +2040,9 @@ impl<'a> Checker<'a> {
         };
         let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. });
         let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
-        if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) {
+        // `row.get(key, default)` with `default: str | None`
+        let plain = !self.t.has_vars(v) && !matches!(self.t.get(v), TyK::Optional(_)) && !self.is_json(v);
+        if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) && !plain {
             return Err(args);
         }
         let as_text = self.cxr().as_text == Some(span);
@@ -2054,7 +2056,11 @@ impl<'a> Checker<'a> {
             (false, true) => is_real(self, v),
             _ => self.t.get(v) == self.t.get(x.ty) || is_real(self, v) && is_real(self, x.ty),
         };
-        if fits || !scalar(self, x.ty) && !self.is_json(x.ty) {
+        let hoped = match self.t.get(x.ty) {
+            TyK::Optional(t) => plain && self.t.get(t) == self.t.get(v),
+            _ => false,
+        };
+        if fits || !hoped && (!scalar(self, v) || !scalar(self, x.ty) && !self.is_json(x.ty)) {
             self.go_back(&before);
             return Err(args);
         }
