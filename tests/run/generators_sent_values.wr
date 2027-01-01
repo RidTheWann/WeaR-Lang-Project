@@ -1,0 +1,147 @@
+# a `yield` without a sent value gives none, wherever it stands
+def avg():
+    tot = 0
+    while (v := (yield tot)) is not None: tot += v
+    return tot
+a = avg()
+next(a)
+print(a.send(1), a.send(2))
+try: a.send(None)
+except StopIteration as e: print(e.value)
+def steps():
+    i = 0
+    while i < 6:
+        i += (yield i) or 1
+g = steps()
+print(next(g), g.send(2), next(g))
+def steps2():
+    i = 0
+    while i < 6:
+        cmd = yield i
+        i += cmd if cmd else 1
+rs = steps2()
+print(next(rs), rs.send(2), next(rs))
+def steps3():
+    i = 0
+    while i < 6:
+        if (cmd := (yield i)) is not None:
+            i = cmd
+        else:
+            i += 1
+rs = steps3()
+print(next(rs), rs.send(2), next(rs))
+def steps4():
+    i = 0
+    while i < 6:
+        if (yield i):
+            i += 10
+        i += 1
+rs = steps4()
+print(next(rs), next(rs), next(rs, "x"))
+def steps5():
+    i = 0
+    while True:
+        i += 2 if (yield i) is None else 5
+rs = steps5()
+print(next(rs), next(rs), rs.send(1), next(rs))
+def echo():
+    while True:
+        print("got", (yield))
+e = echo()
+next(e); next(e); e.send("x"); e.send(None)
+def echo2():
+    while True:
+        print(f"got {(yield)}!")
+e = echo2()
+next(e); next(e); e.send("x"); e.send(None)
+def ask():
+    return (yield "name?")
+def dialog():
+    n = yield from ask()
+    yield f"hi {n}"
+d = dialog()
+print(next(d), d.send("Ann"))
+d = dialog()
+print(next(d), next(d))
+def until():
+    n = 0
+    while (word := (yield n)) != "stop":
+        n += len(word)
+    return n
+u = until()
+next(u)
+print(u.send("ab"), u.send("cde"))
+try:
+    u.send("stop")
+except StopIteration as e:
+    print("total", e.value)
+def not_(): 
+    while True:
+        print(not (yield), bool((yield)))
+n = not_()
+next(n); next(n); next(n); n.send(1); n.send(1)
+def strict():
+    total = 0
+    while True:
+        total += yield total
+s = strict()
+print(next(s), s.send(3), s.send(4))
+def match_it():
+    while True:
+        match (yield):
+            case None: print("nothing")
+            case "a": print("A")
+            case x: print("other", x)
+m = match_it()
+next(m); next(m); m.send("a"); m.send("b")
+def countdown(n):
+    while n > 0:
+        v = yield n
+        n = v if v is not None else n - 1
+c = countdown(5)
+print(next(c), next(c), c.send(10), next(c), list(c))
+def asserting():
+    while True:
+        assert (yield) is None, "only next"
+        print("ok")
+a = asserting()
+next(a); next(a)
+try: a.send(1)
+except AssertionError as e: print("E", e)
+def two(a, b=(1, 2), *c, k=3, **d):
+    x = yield (a, b, c, k, sorted(d))
+    return x
+t = two(1, 2, 3, 4, k=5, z=1, y=2)
+print(next(t))
+try: t.send(7)
+except StopIteration as e: print(e.value)
+class C:
+    def __init__(self): self.log = []
+    def run(self, *xs):
+        for x in xs:
+            got = yield x
+            self.log.append(got)
+        return len(xs)
+    @staticmethod
+    def st(*xs):
+        yield from xs
+        return "st"
+    @classmethod
+    def cl(cls, *xs):
+        for x in xs: yield x, cls.__name__
+        return "cl"
+c = C()
+r = c.run("a", "b")
+print(next(r), r.send(1))
+try: r.send(2)
+except StopIteration as e: print(e.value, c.log)
+print(list(C.st(1, 2)), list(C.cl(3, 4)), list(c.run()))
+from typing import Generator
+def sink() -> Generator[None, str, None]:
+    while True:
+        line = yield
+        print("got", line)
+k = sink()
+next(k)
+k.send("a")
+k.send("b")

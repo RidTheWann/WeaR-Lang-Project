@@ -240,15 +240,69 @@ impl<'a> Checker<'a> {
     /// of value. So is a variable: `port = 80`, `port = config["port"]`.
     pub(super) fn takes_any(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
         let plain = matches!(self.t.get(to), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
-        let ok = match why {
-            Why::Return(_) | Why::Element | Why::Field(_) | Why::Part => self.t.get(to) == TyK::Str || plain && !self.strict,
-            Why::Arg { .. } => self.t.get(to) == TyK::Str,
-            Why::Assign(_) => !self.strict && !self.cxr().env.is_std && plain,
+        let any = match why {
+            Why::Return(_) | Why::Element | Why::Field(_) | Why::Part => self.is_any_text(from, to) || plain && !self.strict && self.is_json(from),
+            Why::Arg { .. } => self.is_any_text(from, to),
+            Why::Assign(_) => !self.strict && !self.cxr().env.is_std && plain && self.is_json(from),
             _ => false,
         };
         // `reduce(lambda total, row: total + row["n"], rows, 0)`: the parameter gets an int first.
-        let ok = ok || self.is_json(from) && matches!(why, Why::Arg { .. }) && !self.strict && self.t.root(to).is_some_and(|r| self.is_lambda_param(r));
-        ok && self.is_json(from) && self.is_inferred(to) && self.widen(from, to, why, span) || self.takes_numbers(from, to, why, span)
+        let any = any || self.is_json(from) && matches!(why, Why::Arg { .. }) && !self.strict && self.t.root(to).is_some_and(|r| self.is_lambda_param(r));
+        any && self.is_inferred(to) && self.widen(from, to, why, span) || self.takes_numbers(from, to, why, span)
+    }
+
+    /// A value of any kind where a `str` is expected, or a tuple with one.
+    fn is_any_text(&self, from: Ty, to: Ty) -> bool {
+        match (self.t.get(from), self.t.get(to)) {
+            (TyK::Tuple(xs), TyK::Tuple(ys)) if xs.len() == ys.len() => xs.iter().zip(ys.iter()).any(|(a, b)| self.is_any_text(*a, *b)),
+            (_, k) => k == TyK::Str && self.is_json(from),
+        }
+    }
+
+    /// The function without a declared result gives a value of any kind here, and `to` elsewhere: then that is its type
+    /// from the next round on. `first`: nothing gave this `to` in this round yet, so it is only a guess.
+    pub(super) fn gives_any(&mut self, from: Ty, to: Ty, first: bool, why: &Why, span: Span) -> bool {
+        if self.strict || !first && self.cxr().env.is_std && !self.got_any() || !self.became_any(from, to) {
+            return false;
+        }
+        let root = self.t.root(to).filter(|r| first && !self.t.mentions(from, *r));
+        match root.and_then(|r| Some((r, self.first_site(r)?))) {
+            Some((root, site)) if !self.is_hopeless(span) && self.pass <= MAX_PASSES => {
+                let new = self.t.zonk(from);
+                self.new_type(root, site, new, span);
+                true
+            }
+            _ => self.widen(from, to, why, span),
+        }
+    }
+
+    /// A value of any kind, or something with one in it, where there was a plain type: `(Json, int)` and `(str, int)`.
+    pub(super) fn became_any(&self, from: Ty, to: Ty) -> bool {
+        let pairs = |xs: &[Ty], ys: &[Ty]| xs.len() == ys.len() && xs.iter().zip(ys.iter()).any(|(a, b)| self.became_any(*a, *b));
+        match (self.t.get(from), self.t.get(to)) {
+            (TyK::Optional(a), TyK::Optional(b)) | (TyK::List(a), TyK::List(b)) | (TyK::Set(a), TyK::Set(b)) => self.became_any(a, b),
+            (TyK::Dict(k, a), TyK::Dict(l, b)) => pairs(&[k, a], &[l, b]),
+            (TyK::Tuple(xs), TyK::Tuple(ys)) => pairs(&xs, &ys),
+            (TyK::Nom(d, xs), TyK::Nom(e, ys)) if d == e => pairs(&xs, &ys),
+            (_, TyK::Var(_) | TyK::Error) => false,
+            _ => self.is_json(from) && !self.is_json(to),
+        }
+    }
+
+    /// An earlier round found out the type parameters of the call at `call`, `T = int`, from an argument that holds
+    /// values of any kind now: the next round finds them out again.
+    pub(super) fn forget_guess(&mut self, from: Ty, to: Ty, call: Span) -> bool {
+        if self.pass > MAX_PASSES || !self.became_any(from, to) {
+            return false;
+        }
+        let trace = self.trace();
+        let here = |s: &super::late::Site| s.0 == trace && s.1 == call;
+        let guesses = self.hints.len();
+        self.hints.retain(|s, _| !here(s));
+        self.widened.retain(|s, _| !here(s));
+        let found = self.hints.len() < guesses;
+        self.start_again |= found;
+        found
     }
 
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
@@ -307,7 +361,7 @@ impl<'a> Checker<'a> {
             None => self.t.shallow(to),
         };
         let Some(first) = self.first_site(root) else { return false };
-        let new = self.join_deep(old, from).or_else(|| if let Why::Return(_) = why { self.newer_parts(old, from, first) } else { None }).or_else(|| {
+        let new = self.join_deep(old, from).or_else(|| self.better_steps(old, from)).or_else(|| {
             // A variable holds values of all kinds only if several variables do not help.
             let variable = matches!(why, Why::Assign(_));
             if variable && self.typed_store {
@@ -359,6 +413,23 @@ impl<'a> Checker<'a> {
         self.make_type(to, json, span)
     }
 
+    /// `iter[(int, int?)]` where an earlier round saw `iter[(int, int)]`.
+    fn better_steps(&mut self, old: Ty, new: Ty) -> Option<Ty> {
+        let (a, b) = (self.iter_elem(old)?, self.iter_elem(new)?);
+        self.covers(b, a).then_some(new)
+    }
+
+    /// Each value of type `part` is one of type `all`, apart from how it is stored.
+    fn covers(&mut self, all: Ty, part: Ty) -> bool {
+        match (self.t.get(all), self.t.get(part)) {
+            (TyK::Tuple(xs), TyK::Tuple(ys)) if xs.len() == ys.len() => xs.iter().zip(ys.iter()).all(|(x, y)| self.covers(*x, *y)),
+            (TyK::Optional(_), TyK::NoneT) => true,
+            (TyK::Optional(x), TyK::Optional(y)) => self.covers(x, y),
+            (TyK::Optional(x), _) => self.covers(x, part),
+            _ => self.is_json(all) || self.t.zonk(all) == self.t.zonk(part),
+        }
+    }
+
     pub(super) fn ask_caller(&mut self, from: Ty, to: Ty) {
         let id = self.cxr().inst;
         let wish = (self.t.zonk(to), self.t.zonk(from));
@@ -405,17 +476,6 @@ impl<'a> Checker<'a> {
         }
         self.new_type(root, first, new, span);
         true
-    }
-
-    /// An earlier round has found out that a function returns a `list[int]`, and now it is a `list[Json]`: what was
-    /// known is out of date. Only once for each place: a function may return both, which a list of its own cannot be.
-    fn newer_parts(&mut self, old: Ty, from: Ty, first: usize) -> Option<Ty> {
-        let parts = match (self.t.get(old), self.t.get(from)) {
-            (TyK::Nom(d, a), TyK::Nom(e, b)) if d == e && !a.is_empty() => a.iter().copied().zip(b.iter().copied()).collect(),
-            _ => self.parts_of_both(old, from)?,
-        };
-        let newer = parts.iter().all(|&(a, b)| self.t.zonk(a) == self.t.zonk(b) || self.is_json(b) && self.can_be_any(a));
-        (newer && !self.cxr().env.is_std && self.renewed.insert(self.sites[first].0)).then_some(from)
     }
 
     fn new_type(&mut self, root: u32, first: usize, new: Ty, span: Span) {

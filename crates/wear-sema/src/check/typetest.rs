@@ -401,7 +401,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `isinstance(j, dict)` where `j` is a `Json`: only the running program knows.
-    fn kind_test(&mut self, x: &TExpr, target: Ty, exact: bool, span: Span) -> Option<Cond> {
+    pub(super) fn kind_test(&mut self, x: &TExpr, target: Ty, exact: bool, span: Span) -> Option<Cond> {
         let (ty, optional) = match self.t.get(x.ty) {
             TyK::Optional(p) => (p, true),
             _ => (x.ty, false),
@@ -499,7 +499,7 @@ impl<'a> Checker<'a> {
             return block(vec![st], TExpr::new(TK::Cond(test, none, name), STR, span));
         }
         let shown = self.show(ty);
-        if let (TyK::Nom(d, args), true) = (self.t.get(ty), self.is_class(ty)) {
+        if let (TyK::Nom(d, args), true) = (self.t.get(ty), self.is_class(ty) && !self.is_generator(ty)) {
             let generic = !args.is_empty() || self.d.ty(d).children.iter().any(|c| !self.d.ty(*c).generics.is_empty());
             let full = TExpr::new(TK::TypeName(x.boxed()), STR, span);
             return if generic { self.prelude_call("__short_name", vec![full], span) } else { full };
@@ -507,6 +507,7 @@ impl<'a> Checker<'a> {
         let name = match self.t.get(ty) {
             TyK::Tuple(_) => "tuple",
             TyK::NoneT => "NoneType",
+            _ if self.is_generator(ty) => "generator",
             _ => shown.split('[').next().unwrap_or(&shown),
         };
         let name = str_lit(name, span);

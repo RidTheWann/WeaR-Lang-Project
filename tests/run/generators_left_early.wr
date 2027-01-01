@@ -1,0 +1,68 @@
+# the `finally` of a generator with a result, in a program that also uses `throw`, when its loop is left
+# generator return & for-break JS cleanup variants; itertools on send-generators
+import itertools
+from functools import reduce
+def res(name, n):
+    print("open", name)
+    try:
+        for i in range(n): yield f"{name}{i}"
+        return n
+    finally: print("close", name)
+def use1():
+    for x in res("a", 3):
+        if x == "a1": return x
+print(use1())
+def use2():
+    for x in res("b", 3):
+        try:
+            if x == "b1": raise ValueError(x)
+        except ValueError as e:
+            print("E", e)
+            break
+    print("after")
+use2()
+def use3():
+    try:
+        for x in res("c", 3): raise KeyError(x)
+    except KeyError as e: print("K", e)
+use3()
+print(any(x == "d0" for x in res("d", 2)))
+print("next")
+print(list(itertools.islice(res("e", 2), 5)))
+for a, b in zip(res("f", 2), "xyz"): print(a, b)
+for i, x in enumerate(res("g", 5)):
+    if i: break
+print("end")
+def relay():
+    n = yield from res("h", 2)
+    yield str(n)
+for x in relay():
+    if x == "h0": break
+print("end2")
+first, *others = res("i", 3)
+print(first, others)
+print(max(res("j", 2)), sorted(res("k", 2))[::-1], reduce(lambda a, b: a + b, res("l", 2)), dict(enumerate(res("m", 1))))
+def inner():
+    try:
+        x = yield 1
+        yield 2
+    finally:
+        print("inner finally")
+    return 5
+def outer():
+    r = yield from inner()
+    yield r
+o = outer()
+print(next(o))
+o.close()
+print("closed")
+def gen():
+    try:
+        yield 1; yield 2
+    finally: print("gen fin")
+for b in gen(): break
+def coro():
+    try: yield 0
+    except ValueError: yield 1
+c = coro(); next(c)
+print(c.throw(ValueError("x")))

@@ -1,0 +1,57 @@
+# `zip`, `map`, `filter` and `enumerate` of objects that make their elements, `reversed` with `__len__` and `__getitem__`
+class Ids:
+    def __init__(self, at=0): self.at = at
+    def __iter__(self):
+        n = self.at
+        while True:
+            print("make", n)
+            yield n
+            n += 1
+class Ticks:
+    def __init__(self): self.t = 0
+    def __iter__(self): return self
+    def __next__(self):
+        self.t += 10
+        return self.t
+ids = Ids()
+z = zip("ab", ids)
+print(next(z))
+print(list(z))
+m = map(lambda n: n * 2, Ids(5))
+print(next(m), next(m))
+f = filter(lambda n: n % 2, Ids())
+print(next(f), next(f))
+e = enumerate(Ids(3), 1)
+print(next(e), next(e))
+t = Ticks()
+print(dict(zip(["a", "b", "c"], t)), t.t)
+print([p for p, _ in zip(enumerate(t), "ab")])
+print(dict(zip("abc", Ids(7))))
+from itertools import islice, takewhile
+print(list(islice(map(str, Ids(1)), 2)), list(takewhile(lambda x: x < 60, Ticks())))
+def named(names, xs): return {n: x for n, x in zip(names, xs)}
+print(named("xy", Ids(1)), named("xy", [3, 4]))
+pairs = zip("ab", Ids(), Ticks())
+print(list(pairs))
+class Seq:
+    def __init__(self, n): self.n = n
+    def __len__(self): return self.n
+    def __getitem__(self, i):
+        print("get", i)
+        return i * 10
+for x in reversed(Seq(3)): print(x)
+r = reversed(Seq(4))
+print(next(r), next(r))
+print(list(reversed(Seq(2))))
+class Both(Seq):
+    def __iter__(self): yield from "never"
+print(list(reversed(Both(2))))
+class Own(Seq):
+    def __reversed__(self): return iter(["own"])
+print(list(reversed(Own(2))))
+class Deck(list): pass
+print(list(reversed(Deck([1, 2, 3]))))
+from collections import deque, OrderedDict
+print(list(reversed(deque([1, 2]))), list(reversed({"a": 1, "b": 2})), list(reversed("abc")), list(reversed((1, 2))), list(reversed(range(3))))
+print([(i, x) for i, x in enumerate(reversed(Seq(2)))])
+print("-".join(str(x) for x in reversed(Seq(2))))

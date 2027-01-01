@@ -103,10 +103,15 @@ pub fn nothing(span: Span) -> TExpr {
 }
 
 /// Functions of the library that take any type, but not none.
-const NEED_VALUE: [&str; 26] = [
+const NEED_VALUE: [&str; 30] = [
     "len", "sorted", "sum", "min", "max", "enumerate", "reversed", "zip", "map", "filter", "any", "all", "list", "set", "tuple", "dict", "iter", "next",
-    "abs", "round", "divmod", "pow", "ord", "extend", "update", "join",
+    "abs", "round", "divmod", "pow", "ord", "extend", "update", "join", "__map", "__filter", "__zip", "__enumerate",
 ];
+
+/// Their parameters that may be none all the same: `next(it, default)`, `filter(none, xs)`, `sorted(xs, key=none)`.
+fn may_be_none(name: &str, at: usize, param: &str) -> bool {
+    matches!(param, "default" | "key") || at == 0 && matches!(name, "filter" | "__filter")
+}
 
 impl<'a> Checker<'a> {
     pub fn call(&mut self, e: &'a Expr, callee: &'a Expr, args: &'a [ast::Arg], want: Option<Ty>) -> TExpr {
@@ -122,7 +127,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence"),
                 _ => false,
             };
             if is_test {
@@ -722,11 +727,9 @@ impl<'a> Checker<'a> {
             f = self.without_result(f, span);
             f = self.for_literal_size(f, &mut args);
         }
-        let decl = self.d.func(f);
-        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "next" {
-            if let Some(a) = args.first_mut() {
-                self.one_by_one(a);
-            }
+        if owner.is_none() {
+            self.lazy_args(f, &mut args);
+            f = self.own_iterator(f, &args);
         }
         let decl = self.d.func(f);
         // `pow(2, -1)` is `2 ** -1`: a negative literal gives a float.
@@ -778,38 +781,6 @@ impl<'a> Checker<'a> {
             }
         }
         self.call_fn(f, owner, None, targs, args, want, span)
-    }
-
-    /// `next(filter(f, xs))`: `map`, `filter`, `zip` and `enumerate` give lists for lists, but here they
-    /// go only as far as it is needed.
-    fn one_by_one(&mut self, a: &mut CallArg<'a>) {
-        let Av::E(Expr { kind: ExprKind::Call { callee, args }, span }) = a.value else { return };
-        let ExprKind::Name(n) = &callee.kind else { return };
-        // The arguments that are walked over; `reversed` needs the whole list.
-        let walked = match &**n {
-            "map" | "filter" => 1..args.len(),
-            "zip" => 0..args.len(),
-            "enumerate" => 0..1,
-            "reversed" => 0..0,
-            _ => return,
-        };
-        let Res::Entry(en) = self.resolve(n) else { return };
-        let ours = en.funcs.first().is_some_and(|f| self.d.func(*f).module == crate::modules::PRELUDE);
-        if !ours || args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
-            return;
-        }
-        let mut inner = vec![];
-        for (i, a) in args.iter().enumerate() {
-            let mut value = Av::E(&a.value);
-            if walked.contains(&i) && a.name.is_none() {
-                let x = self.value(&a.value, None);
-                value = Av::T(self.prelude_call("iter", vec![x], a.value.span));
-            }
-            inner.push(CallArg { name: a.name.as_ref(), value });
-        }
-        let x = self.call_fns(&en.funcs, None, &[], inner, None, *span);
-        let x = if self.is_iterator(x.ty) { x } else { self.prelude_call("iter", vec![x], *span) };
-        a.value = Av::T(x);
     }
 
     /// `combinations(xs, 2)` is `_combinations_2(xs)`, which gives pairs: the type of a tuple contains its
@@ -1299,11 +1270,15 @@ impl<'a> Checker<'a> {
                         _ => x,
                     };
                     let x = if is_std && full.is_empty() { self.plain_elements(x, t) } else { x };
+                    if !full.is_empty() && self.forget_guess(x.ty, t, span) {
+                        return None;
+                    }
                     self.coerce(x, t, &why)
                 }
                 None => {
                     let x = self.require_value(x);
-                    let x = if is_std && NEED_VALUE.contains(&&*name) { self.needed(x, Use::of_function(&name)) } else { x };
+                    let x = if is_std && NEED_VALUE.contains(&&*name) && !may_be_none(&name, p, &params[p].name.name) { self.needed(x, Use::of_function(&name)) } else { x };
+                    let x = if is_std && self.only_walks(module, &name) { self.steps_of(x) } else { x };
                     if self.t.get(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
@@ -1416,7 +1391,7 @@ impl<'a> Checker<'a> {
             b.env.push((cls.name.clone(), c));
         }
         let is_std = self.d.func(f).is_std;
-        if is_std && owner.is_none() && &**self.d.func(f).name() == "next" && !self.is_iterator(b.params[0]) {
+        if is_std && owner.is_none() && &**self.d.func(f).name() == "next" && !self.may_step(b.params[0]) {
             let shown = self.show(b.params[0]);
             self.diag(
                 Diag::error(span, format!("`{shown}` is not an iterator"), format!("`{shown}` bukan iterator"))
@@ -1741,6 +1716,10 @@ impl<'a> Checker<'a> {
             Ok(x) => return x,
             Err(args) => args,
         };
+        let args = match self.add_each(&o, ty, name, args, span) {
+            Ok(x) => return x,
+            Err(args) => args,
+        };
         let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty, name) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
             if self.d.func(f).is_static {
@@ -1902,7 +1881,7 @@ impl<'a> Checker<'a> {
             matches!(&e.kind, ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "float")
                 && matches!(&args[..], [ast::Arg { name: None, value: Expr { kind: ExprKind::Str(s), .. } }] if matches!(s.trim_start_matches('-'), "inf" | "nan")))
         };
-        let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. });
+        let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. });
         let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
         if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) {
             return Err(args);
@@ -1918,7 +1897,7 @@ impl<'a> Checker<'a> {
             (false, true) => is_real(self, v),
             _ => self.t.get(v) == self.t.get(x.ty) || is_real(self, v) && is_real(self, x.ty),
         };
-        if fits || !scalar(self, x.ty) {
+        if fits || !scalar(self, x.ty) && !self.is_json(x.ty) {
             self.go_back(&before);
             return Err(args);
         }
@@ -2482,6 +2461,9 @@ impl<'a> Checker<'a> {
             let x = self.or_default(&a.value, x, &mut Some(t), &why, |s, _| {
                 s.field_default(ty, p as u32).unwrap_or_else(|| TExpr::error(span))
             });
+            if self.forget_guess(x.ty, t, span) {
+                return None;
+            }
             let x = self.coerce(x, t, &why);
             self.share_literals(t);
             failed |= matches!(x.kind, TK::Error);

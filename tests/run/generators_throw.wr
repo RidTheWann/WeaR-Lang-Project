@@ -1,0 +1,73 @@
+# `throw`, `send` and `close` at every stage of a generator, also when it has ended
+import contextlib
+def reader(name):
+    print("open", name)
+    try:
+        while True:
+            try:
+                cmd = yield name
+                print("cmd", cmd)
+            except KeyError as e:
+                print("key", e)
+            except ValueError:
+                print("val"); return "bye"
+    finally: print("close", name)
+r = reader("f")
+print(next(r), r.send("x"), r.throw(KeyError("k")))
+try: r.throw(ValueError())
+except StopIteration as e: print("ret", e.value)
+print(next(r, "done"))
+r = reader("g"); next(r); r.close(); r.close()
+try: r.send(1)
+except StopIteration as e: print("stopped", e.value)
+@contextlib.contextmanager
+def ctx(n):
+    print("in"); 
+    try: yield n + 1
+    except ZeroDivisionError: print("swallowed")
+    finally: print("out")
+with ctx(1) as v: print(v); 1 // 0
+def sub():
+    try:
+        a = yield 1
+        b = yield a
+    except RuntimeError as e:
+        yield "caught " + str(e)
+    return a
+def main():
+    r = yield from sub()
+    print("r", r)
+    yield "last"
+m = main()
+print(next(m), m.send("A"), m.throw(RuntimeError("boom")), next(m))
+try: next(m)
+except StopIteration as e: print(e.value)
+g = (i for i in range(3)); next(g); g.close(); print(list(g))
+try: m.throw(ValueError("late"))
+except ValueError as e: print("late", e)
+class Worker:
+    def __init__(self):
+        self.g = self.loop(); next(self.g)
+    def loop(self):
+        while True:
+            try:
+                x = yield
+                print("got", x)
+            except ValueError as e: print("E", e)
+    def put(self, x): self.g.send(x)
+    def fail(self, text): self.g.throw(ValueError(text))
+w = Worker(); w.put(1); w.fail("bad"); w.put(2)
+class Plain:
+    def gen(self):
+        try: yield 1
+        except KeyError: print("key"); yield 2
+    def run(self):
+        g = self.gen(); print(next(g)); print(g.throw(KeyError))
+Plain().run()
+def told():
+    yield 1
+    return 5
+t = told(); next(t)
+for _ in range(2):
+    try: next(t)
+    except StopIteration as e: print("told", e.value)

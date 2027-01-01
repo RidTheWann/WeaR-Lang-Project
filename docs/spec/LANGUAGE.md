@@ -385,7 +385,7 @@ caught by the same `try`.
 list, str (characters), dict (keys), set, tuple (with elements of different types the body is compiled for each of them), `enumerate(it)`, `enumerate(it, start)`, `zip(a, b, ...)`, `reversed(list|str|range)`,
 `d.items()`, `d.keys()`, `d.values()` generators, and any object with `__iter__`; an iterator is an object with
 `def __next__(self) -> T?` that returns none at the end. The way of Python works too: `__next__` returns a `T` and does
-`raise StopIteration` at the end. A class with only `__getitem__` gives the elements 0, 1, 2, ... up to the first `IndexError`, and `reversed` uses `__reversed__` if there is one. None of the built-in forms allocates an intermediate list.
+`raise StopIteration` at the end. A class with only `__getitem__` gives the elements 0, 1, 2, ... up to the first `IndexError`, and `reversed` uses `__reversed__` if there is one, else `__len__` and `__getitem__`. A `__next__` without none and `StopIteration` never ends. None of the built-in forms allocates an intermediate list.
 As a value `range(...)` is the list of its numbers: `r = range(3)` and then `print(r)` shows `[0, 1, 2]`; only `print(range(3))` itself shows `range(0, 3)`.
 Changing a list while iterating is allowed: the loop checks the current length before every step.
 Adding or removing entries of a dict or set in a loop over it panics before the next round, as in Python; new values
@@ -408,10 +408,12 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   given as `-> iter[T]`; the first `yield` counts, with int and float as in 2.1. A recursive generator needs the annotation.
 * `from typing import Iterator, Iterable, Generator` (also `collections.abc`) gives `Iterator[T]`, `Generator[T]` and
   `Generator[T, None, None]` as other names of `iter[T]`. A bare `iter`, `Iterator` or `Generator` leaves the element to be
-  inferred. A parameter `xs: Iterable[T]` takes everything that can be iterated, as if it had no type.
-* `iter(x)` makes an iterator over anything a `for` accepts. `next(it)` gives the next element, or raises `StopIteration` at the
+  inferred. A parameter `xs: Iterable[T]` takes everything that can be iterated, as if it had no type. As the type of a field, a variable or the
+  result of a function without `yield`, `Iterable[T]` says nothing either: the value may be a list.
+* `iter(x)` makes an iterator over anything a `for` accepts; of an object with `__iter__` it is what that method returns. `next(it)` gives the next element, or raises `StopIteration` at the
   end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error,
-  but `next(filter(f, xs))`, also with `map`, `zip`, `enumerate` and `reversed`, works and goes only as far as needed.
+  but `next(filter(f, xs))`, also with `map`, `zip`, `enumerate` and `reversed`, works and goes only as far as needed. If the file calls `next(pairs)`, `pairs = zip(a, b)` keeps an iterator
+  instead of a list, and so does a field `self.pairs`.
 * `for` over an iterator goes on where it stands; a finished one gives nothing. `x in it` asks for elements until it finds `x`.
 * An error raised in the body reaches whoever asked for the element, and ends the generator.
 * A generator that is left half way frees its variables with its last reference. Its `finally` blocks and `with` files run
@@ -422,13 +424,16 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   works, and only for `close()`.
 * A generator can get values, too: `x = yield v` waits for what `g.send(x)` brings, `g.throw(e)` raises an error at the `yield`, and `r = yield from g()` gives what `g` returned, which is also the
   `value` of the `StopIteration` at its end. Such a generator is an object of its own class; where an `iter[T]` is needed, only its elements count. `Generator[Y, S, R]` names the three types; without
-  it they are inferred.
-  * `next(g)` sends nothing. If the function tests the value for none, or only prints it, it gets none there. If it needs one, as in `total += yield`, the `yield` raises a TypeError.
+  it they are inferred. As the type of a variable, a field, a parameter or the elements of a list it says nothing: the generator itself tells them.
+  * `next(g)` sends nothing. If the function tests the value (`(yield x) or 1`, `while (v := (yield x)) is not none`), or only prints it, it gets none there. If it needs one, as in `total += yield`, the `yield` raises a TypeError.
   * `yield` can stand in any expression that is evaluated once, not in one half of `a and b` or in a comprehension.
   * All generators that a `try` asks for values have to return the same type if its `except StopIteration as e` uses `e.value`.
 * Functions of the library that take a list or an iterable also take a generator and do not store its elements if the task does not
-  need it: `sum min max any all in` run in constant memory, `any all in next` stop as soon as the answer is known. `map`, `filter`,
-  `enumerate` and `zip` of a generator are generators; of other things they are lists.
+  need it: `sum min max any all in` run in constant memory, `any all in next` stop as soon as the answer is known. `xs.extend(g)`, `xs += g`,
+  `s.update(g)` and `d.update(g)` add each element before they ask for the next one. `map`, `filter`, `enumerate` and `zip` of a generator, or of an object of a class
+  with `__iter__`, are generators; of other things they are lists. In `for x in map(f, xs)`, `any(map(f, xs))`, `x in map(f, xs)`, `next(filter(f, xs))` and the like `f` is called for
+  one element at a time in any case.
+* Where a generator and a list meet, as in `return gen() if live else [1, 2]`, `[[7], gen()]` or two classes whose method `rows` has a `yield` in one and returns a list in the other, the values are of type `Json` (8.3), and the generator stays one: a loop over it goes step by step.
 * A generator is compiled to a class whose fields are the variables that live across a `yield`. In a `for` that makes it itself
   it needs no memory allocation and costs about as much as the loop written by hand.
 * The functions of `itertools` (8.10) give generators, as in Python.
@@ -1045,7 +1050,7 @@ the program with status 1. `run` as an expression (`x = asyncio.run(f())`) raise
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` (`EOFError` at the end of the input),
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ValueError with the text of Python; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
-`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash` (of ints and whole floats as in Python; the hash of a text is the same in every run), `id`, `ascii`, `callable(x)` (known when the program is compiled),
+`reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (as values: lists, or generators if an argument is one, see 5.1), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash` (of ints and whole floats as in Python; the hash of a text is the same in every run), `id`, `ascii`, `callable(x)` (known when the program is compiled),
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
 **str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex

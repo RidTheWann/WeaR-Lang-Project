@@ -71,12 +71,13 @@ impl Unions {
         !new.is_empty()
     }
 
-    /// Assignments that did not fit: values that never meet get variables of their own. False: there are none.
-    pub fn split(&mut self, l: &mut Loaded, sites: &[Site]) -> bool {
+    /// Assignments that did not fit, or, without `sure`, for which nobody knows: values that never meet get variables of
+    /// their own. False: there are none.
+    pub fn split(&mut self, l: &mut Loaded, sites: &[Site], sure: bool) -> bool {
         let mut new = BTreeSet::new();
         for (m, name, at) in sites {
             let m = m.0 as usize;
-            if self.plain[m].as_mut().is_some_and(|b| rebind::split(b, name, *at, &mut self.variables)) {
+            if self.plain[m].as_mut().is_some_and(|b| rebind::split(b, name, *at, sure, &mut self.variables)) {
                 new.insert(m);
             }
         }

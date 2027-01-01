@@ -777,21 +777,27 @@ pub fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
-/// `rewrite` for a whole module: also in the methods of classes.
+/// Like [`rewrite`], with the methods of classes.
 pub fn rewrite_all(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
-    fn methods(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    each_block(block, &mut |b| {
         for s in b {
-            match &mut s.kind {
-                StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| rewrite_all(&mut Rc::make_mut(m).body, f)),
-                StmtKind::Enum(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| rewrite_all(&mut Rc::make_mut(m).body, f)),
-                StmtKind::Extend(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| rewrite_all(&mut Rc::make_mut(m).body, f)),
-                StmtKind::Func(d) => methods(&mut Rc::make_mut(d).body, f),
-                _ => blocks_mut(s, &mut |b| methods(b, f)),
-            }
+            exprs_mut(s, &mut |e| rewrite_expr(e, f));
+        }
+    });
+}
+
+/// Every block of a module: those of its functions, methods and statements, outer ones first.
+pub fn each_block(block: &mut Block, f: &mut dyn FnMut(&mut Block)) {
+    f(block);
+    for s in block {
+        match &mut s.kind {
+            StmtKind::Func(d) => each_block(&mut Rc::make_mut(d).body, f),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| each_block(&mut Rc::make_mut(m).body, f)),
+            StmtKind::Enum(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| each_block(&mut Rc::make_mut(m).body, f)),
+            StmtKind::Extend(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| each_block(&mut Rc::make_mut(m).body, f)),
+            _ => blocks_mut(s, &mut |b| each_block(b, f)),
         }
     }
-    rewrite(block, f);
-    methods(block, f);
 }
 
 fn functions_of(b: &Block) -> HashMap<Name, Rc<FuncDef>> {

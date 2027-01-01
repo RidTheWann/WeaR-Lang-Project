@@ -92,6 +92,11 @@ impl<'a> Checker<'a> {
                         if let Some(r) = self.iter_call(&en, args, mixed, span) {
                             return r;
                         }
+                        if matches!(&**n, "map" | "filter") {
+                            if let Some(x) = self.one_by_one(e) {
+                                return self.iter_value(x);
+                            }
+                        }
                     }
                 }
             }
@@ -290,6 +295,7 @@ impl<'a> Checker<'a> {
     /// The iteration over a value.
     pub fn iter_value(&mut self, x: TExpr) -> Option<IterSrc> {
         let x = self.needed(x, Use::Walk);
+        let x = self.steps_of(x);
         let span = x.span;
         let walks = self.find_method(x.ty, "__iter__", Some(0)).is_some();
         let x = if walks { x } else { self.plain_tuple(x) };
@@ -372,6 +378,10 @@ impl<'a> Checker<'a> {
             TyK::Nom(..) if self.iter_elem(ty).is_some() => {
                 let elem = self.iter_elem(ty)?;
                 Some(self.gen_walk(x, elem, span))
+            }
+            _ if self.is_json(ty) && self.holds_steps() => {
+                let steps = self.method_call_typed(x, "__walk", vec![], span);
+                self.iter_value(steps)
             }
             k => {
                 // An object that is its own iterator may start again in `__iter__`.
@@ -474,8 +484,6 @@ impl<'a> Checker<'a> {
 
     /// `while (o = it.__next__()) is not none`
     fn next_walk(&mut self, it: TExpr, span: Span) -> Option<IterSrc> {
-        let def = self.find_method(it.ty, "__next__", Some(0)).map(|(f, _)| self.d.func(f).def);
-        let stops = def.is_some_and(|d| scan::stops(&d.body));
         let only_stops = self.only_stops(it.ty);
         let (s1, it) = self.temp("it", it);
         let call = self.method_call_typed(it, "__next__", vec![], span);
@@ -488,7 +496,8 @@ impl<'a> Checker<'a> {
             if self.t.has_error(ty) {
                 return None;
             }
-            if stops && ty != UNIT {
+            // A method that it calls may raise the error, or there is no end at all.
+            if ty != UNIT {
                 return Some(self.stop_walk(s1, call, ty, "StopIteration", span));
             }
             let shown = self.show(ty);
@@ -1063,6 +1072,10 @@ impl<'a> Checker<'a> {
         let x = self.expr(e, known.then_some(t));
         let x = self.or_none(x);
         if known {
+            // What an earlier round found out, or the type of a variable without a declared type.
+            if !self.strict && self.is_inferred(t) && self.became_any(x.ty, t) && self.widen(x.ty, t, &Why::Element, x.span) {
+                return x;
+            }
             return self.coerce(x, t, &Why::Part);
         }
         if self.t.has_error(x.ty) {
@@ -1070,6 +1083,9 @@ impl<'a> Checker<'a> {
             return x;
         }
         let x = self.none_is_optional(x);
+        if self.gives_any(x.ty, t, true, &Why::Element, x.span) {
+            return x;
+        }
         // In a loop over `(1, "a")` the element is checked once for every type (`mixed.rs`).
         self.coerce(x, t, &Why::Mixed)
     }

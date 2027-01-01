@@ -8,7 +8,7 @@
 
 use crate::decorate::{blocks_mut, rewrite, OPEN};
 use crate::modules::{ModId, Parsed};
-use crate::scan::Name;
+use crate::scan::{self, Name};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
@@ -48,6 +48,12 @@ const RESULTS: [&str; 2] = ["Awaitable", "Coroutine"];
 const STREAMS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncGenerator"];
 
 const CONTAINERS: [&str; 9] = ["list", "dict", "set", "daftar", "kamus", "himpunan", "List", "Dict", "Set"];
+
+/// `Generator[int, str, None]`: the type of a generator that gets or returns values. Only the function knows it exactly,
+/// so the annotation of a variable or a list says nothing.
+fn gets_values(path: &[Ident], args: &[TypeExpr]) -> bool {
+    path.last().is_some_and(|n| &*n.name == "Generator") && args.len() == 3 && !args[1..].iter().all(|a| is(a, "none") || crate::decorate::is_any(a))
+}
 
 /// Returns whether an annotation says that values of several plain types are meant: `int | str`, `dict[str, Any]`.
 pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) -> bool {
@@ -365,7 +371,6 @@ impl Typing {
                     Some(a) if ABILITIES.contains(&a) => {
                         let of = match a {
                             _ if param => return None,
-                            "Iterable" => "iter",
                             "Sequence" | "MutableSequence" | "Collection" => "list",
                             "Mapping" | "MutableMapping" => "dict",
                             "AbstractSet" | "MutableSet" => "set",
@@ -381,6 +386,7 @@ impl Typing {
                         let (of, part) = if RESULTS.contains(&a) { ("coroutine", args.into_iter().last()) } else { ("async_iter", args.into_iter().next()) };
                         return Some(named(of, vec![self.normal(part?, false)?], span));
                     }
+                    _ if !self.is_std && gets_values(&path, &args) => return None,
                     Some("Iterator" | "Generator") if path.len() > 2 => {
                         let mut args = all(args)?;
                         args.truncate(1);
@@ -569,7 +575,7 @@ impl Typing {
         self.without_overloads(b);
         for s in b {
             match &mut s.kind {
-                StmtKind::Func(f) => self.function(f, bound),
+                StmtKind::Func(f) => self.function(f, bound, false),
                 StmtKind::Class(c) => {
                     let c = Rc::make_mut(c);
                     // `class Pair(Box[T])` has the parameter too.
@@ -623,10 +629,11 @@ impl Typing {
 
     fn methods(&mut self, fs: &mut Vec<Rc<FuncDef>>, bound: &[Ident]) {
         fs.retain(|f| !self.is_overload(f));
-        fs.iter_mut().for_each(|f| self.function(f, bound));
+        fs.iter_mut().for_each(|f| self.function(f, bound, true));
     }
 
-    fn function(&mut self, f: &mut Rc<FuncDef>, bound: &[Ident]) {
+    /// A method without a value tells nothing with `-> Iterable[int]`: one that overrides it may return a list.
+    fn function(&mut self, f: &mut Rc<FuncDef>, bound: &[Ident], method: bool) {
         let f = Rc::make_mut(f);
         let inner: Vec<Ident> = bound.iter().chain(&f.generics).cloned().collect();
         self.within(&inner, |t| {
@@ -634,9 +641,23 @@ impl Typing {
                 t.annotation(&mut p.ty, true, false);
                 t.or_none(&mut p.ty, p.default.as_ref());
             }
+            if scan::yields(&f.body) || !method && !scan::returns_value(&f.body) {
+                f.ret.iter_mut().for_each(|r| t.stream(r));
+            }
             t.annotation(&mut f.ret, false, false);
             t.block(&mut f.body, &inner, false);
         });
+    }
+
+    /// `-> Iterable[int]` of a generator. Another function may return a list. In the same way `Generator[int, str, None]`
+    /// tells what this one yields.
+    fn stream(&self, t: &mut TypeExpr) {
+        if let TypeExprKind::Name { path, args } = &mut t.kind {
+            if self.names.get(&joined(path)) == Some(&"Iterable") || gets_values(path, args) {
+                *path = vec![Ident { name: "iter".into(), span: t.span }];
+                args.truncate(1);
+            }
+        }
     }
 
     /// Runs `f` while these names are types.

@@ -1,0 +1,55 @@
+# `iter(obj)` is what `obj.__iter__()` returns, which may start again in every loop
+class Count:
+    def __init__(self, n): self.n = n
+    def __iter__(self):
+        print("start")
+        self.a = 0
+        return self
+    def __next__(self):
+        if self.a >= self.n: raise StopIteration
+        self.a += 1
+        return self.a
+class Cursor:
+    def __init__(self, xs): self.xs, self.i = xs, 0
+    def __next__(self):
+        if self.i >= len(self.xs): raise StopIteration()
+        self.i += 1
+        return self.xs[self.i - 1]
+    def __iter__(self): return self
+class Box:
+    def __init__(self, xs): self.xs = xs
+    def __iter__(self):
+        print("new cursor")
+        return Cursor(self.xs)
+class Lines:
+    def __init__(self, xs): self.xs = xs
+    def __iter__(self):
+        for x in self.xs: yield x
+class Bag:
+    def __init__(self, xs): self.xs = xs
+    def __iter__(self): return iter(self.xs)
+it = iter(Count(3))
+print(next(it))
+for x in it: print(x)
+print(next(it, "end"))
+c = iter(Box(["a", "b", "c"]))
+print(next(c), c.i)
+print(list(c), next(c, None))
+def first_two(obj):
+    it = iter(obj)
+    return next(it), next(it)
+print(first_two(Count(5)), first_two(Box([1, 2])), first_two(Lines("xyz")), first_two(Bag([7, 8])), first_two([4, 5]), first_two({"k": 1, "l": 2}))
+a = iter(Lines([1, 2, 3]))
+b = iter(a)
+print(a is b, next(a), next(b), list(a))
+k = Cursor([1, 2, 3])
+print(iter(k) is k)
+print(list(zip(*[iter(Lines([1, 2, 3, 4]))] * 2)))
+m = iter([1, 2, 3, 4])
+print(list(zip(m, m)))
+m = iter(Box([1, 2, 3, 4]))
+print(list(zip(m, m)))
+print(max(iter(Box([3, 1]))), sum(iter(Count(4))), sorted(iter(Lines([2, 1]))))
+class Deck(list): pass
+d = iter(Deck([1, 2]))
+print(next(d), list(d))

@@ -1,0 +1,10 @@
+# Messages about functions of the library show the name that the program uses
+def f(x): return x + 1
+for x in map(f, 5): print(x)  # error: `map(fn(?) -> ?, int)` does not work here: cannot iterate over a value of type `int`
+print(iter(5))  # error: `iter(int)` does not work here: cannot iterate over a value of type `int`
+print(-sum(5))  # error: `sum(int)` does not work here: cannot iterate over a value of type `int`
+def g():
+    x = yield 1
+    print(x)
+    return 2
+g().foo()  # error: `Generator[int, ?, int]` has no field or method `foo`

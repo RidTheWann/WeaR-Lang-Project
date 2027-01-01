@@ -1219,8 +1219,9 @@ fn closer(p: &mut Program, step: FuncId, this_ty: TypeId, step_ty: TypeId, inout
     ];
     let message = ex(ExprKind::Field(Box::new(local(LocalId(1), error_ty, span)), 0), TypeTable::STR, span);
     let text = |s: String| ex(ExprKind::Str(s.into()), TypeTable::STR, span);
+    let shown = name.split(['(', '~']).next().unwrap_or(name);
     let report = StmtKind::Print {
-        parts: vec![text(format!("error while the generator {name} was closed: ")), message, text("\n".into())],
+        parts: vec![text(format!("error while the generator {shown} was closed: ")), message, text("\n".into())],
         stderr: true,
     };
     let catches = vec![Catch { class: p.error_class, var: Some(LocalId(1)), body: vec![st(report, span)] }];
