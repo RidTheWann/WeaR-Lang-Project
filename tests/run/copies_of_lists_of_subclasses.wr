@@ -1,0 +1,52 @@
+# A field that holds list(kids), sorted(kids) or reversed(kids) of objects of several subclasses
+class Widget:
+    def __init__(self, *kids): self.kids = list(kids)
+    def names(self): return [type(k).__name__ for k in self.kids]
+class Row(Widget): pass
+class Label(Widget): pass
+root = Widget(Row(Label()), Row())
+print(len(root.kids), root.names(), root.kids[0].names(), Widget(Label(), Row(Row())).names())
+class Group:
+    def __init__(self, kids): self.kids = list(kids)
+class Sub(Group): pass
+class A1: 
+    def hi(self): return "A1"
+class B1(A1):
+    def hi(self): return "B1"
+class C1(A1):
+    def hi(self): return "C1"
+g = Group([B1(), B1()]); h = Group([C1()]); i = Group([A1(), B1()])
+print([x.hi() for x in g.kids + h.kids + i.kids])
+class T2:
+    def __init__(self, *kids): self.kids = tuple(kids); self.rev = list(reversed(kids)); self.two = kids
+print([x.hi() for x in T2(B1(), B1()).kids], [x.hi() for x in T2(C1()).rev], len(T2(A1()).two))
+class Srt:
+    def __init__(self, xs): self.xs = sorted(xs, key=lambda x: x.hi())
+print([x.hi() for x in Srt([B1()]).xs], [x.hi() for x in Srt([C1(), A1()]).xs])
+xs: list[A1] = list([B1(), B1()])
+def copied(bs: list[B1]) -> list[A1]: return list(bs)
+print(len(xs), len(copied([B1()])))
+class Part: pass
+class Bar(Part): pass
+class Text(Part): pass
+class Held:
+    def __init__(self, kids): self.kids = list(kids)
+a = Held([])
+b = Held([Bar()])
+c = Held([Text()])
+print(len(a.kids), len(b.kids), len(c.kids))
+class Any:
+    def __init__(self, kids): self.kids = list(kids)
+b = Any([1])
+c = Any(["a"])
+print(b.kids, c.kids)
+class Num:
+    def __init__(self, kids): self.kids = list(kids)
+b = Num([1])
+c = Num([2.5])
+print(b.kids, c.kids)
+def whole(xs): return list(xs)
+def either(flag):
+    if flag: return whole([1])
+    return whole(["a"])
+print(either(True), either(False))

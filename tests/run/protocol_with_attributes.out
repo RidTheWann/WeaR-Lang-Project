@@ -1,0 +1,11 @@
+[('double', 10)]
+[('double', 10), ('prop', 5), ('cls', 6)]
+['tom', 'rex', 'fox', 'owl'] Cat(age=3, name='tom')
+hi a hi b ['hi tom', 'hi rex', 'hi fox', 'hi owl']
+y 3
+s 2.0 4.0
+r 1.5 3.0
+z
+15 mul 1 none
+[(2, 'mul'), (1, 'inc')] Add(name='inc', version=1)
+mul

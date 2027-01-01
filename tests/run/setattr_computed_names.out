@@ -1,0 +1,19 @@
+1
+1 2
+set a 1
+set b two
+1 two
+1 two true
+private _z
+5
+host h
+port 80
+nope none
+data {'host': 'h', 'port': 80}
+host true
+h
+nope false
+E no nope
+h 80
+bad negative
+5 z

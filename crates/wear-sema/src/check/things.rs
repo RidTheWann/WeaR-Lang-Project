@@ -274,6 +274,11 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// Tests whether `j` is an object with the attribute, one for every class.
+    pub(super) fn things_with(&mut self, j: &TExpr, name: &str) -> Vec<TExpr> {
+        self.held_with(name, false).into_iter().map(|t| self.thing_is(j.clone(), t)).collect()
+    }
+
     fn has_own(&mut self, t: Ty, name: &str, call: bool) -> bool {
         if matches!(self.t.get(t), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Enum && !call && matches!(name, "name" | "value")) {
             return true;
@@ -778,6 +783,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.note_lost_names(&f);
+        self.note_class_type(&f);
         let json = self.json_type()?;
         if let TyK::Func(ps, _) = self.t.get(f.ty) {
             for p in ps.iter() {

@@ -24,6 +24,13 @@ impl<'a> Checker<'a> {
         matches!(self.t.kind_ref(t), TyK::Nom(d, _) if Some(*d) == self.json_decl())
     }
 
+    /// `fn(int) -> Json`, `dict[str, Json]`
+    pub(super) fn mentions_json(&self, t: Ty) -> bool {
+        let mut all = vec![];
+        self.t.decls(t, &mut all);
+        self.json_decl().is_some_and(|d| all.contains(&d.0))
+    }
+
     /// A `Json`, or a list, set or dict of them.
     pub(super) fn holds_json(&self, t: Ty) -> bool {
         match self.t.get(t) {
