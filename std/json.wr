@@ -147,6 +147,15 @@ enum Json:
         match self:
             case Other(x): return x.steps()
             case _: return iter(self.__iter__())
+    # The elements for a place that wants an `iter[str]`, ...
+    def __walk_str(self) -> iter[str]:
+        for v in self.__walk(): yield v.__as_str()
+    def __walk_int(self) -> iter[int]:
+        for v in self.__walk(): yield v.__as_int()
+    def __walk_float(self) -> iter[float]:
+        for v in self.__walk(): yield v.__as_float()
+    def __walk_bool(self) -> iter[bool]:
+        for v in self.__walk(): yield v.__as_bool()
     # `next(j)`
     def __advance(self) -> Json:
         match self:

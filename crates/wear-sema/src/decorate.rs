@@ -777,6 +777,27 @@ pub fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
+/// Like [`rewrite`], with the methods of classes.
+pub fn rewrite_all(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    each_block(block, &mut |b| {
+        for s in b {
+            exprs_mut(s, &mut |e| rewrite_expr(e, f));
+        }
+    });
+}
+
+/// Every block of a module: those of its functions, methods and statements, outer ones first.
+pub fn each_block(block: &mut Block, f: &mut dyn FnMut(&mut Block)) {
+    f(block);
+    for s in block {
+        match &mut s.kind {
+            StmtKind::Func(d) => each_block(&mut Rc::make_mut(d).body, f),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| each_block(&mut Rc::make_mut(m).body, f)),
+            _ => blocks_mut(s, &mut |b| each_block(b, f)),
+        }
+    }
+}
+
 fn functions_of(b: &Block) -> HashMap<Name, Rc<FuncDef>> {
     let own = b.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some((f.name.name.clone(), f.clone())) } else { None });
     own.collect()

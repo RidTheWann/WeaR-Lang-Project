@@ -279,6 +279,10 @@ impl<'a> Checker<'a> {
             if let TyK::Func(..) = self.t.get(to) {
                 return Ok(self.json_as_function(e, to, span));
             }
+            if let Some(reader) = self.iter_elem(to).and_then(|t| self.plain_reader(t)) {
+                // The value may be a generator of another type, or a list.
+                return Ok(self.method_call_typed(e, &reader.replace("__as_", "__walk_"), vec![], span));
+            }
             let shown = self.show(to);
             // `Decimal("1.5") + j` with an int in `j`
             if self.takes_int(to) {
@@ -303,6 +307,7 @@ impl<'a> Checker<'a> {
         }
         match self.t.get(to) {
             TyK::Func(..) => true,
+            TyK::Nom(..) if self.iter_elem(to).is_some_and(|t| self.plain_reader(t).is_some()) => true,
             TyK::Set(_) | TyK::Nom(..) => !self.is_json(to) && self.held_as(to).is_some(),
             _ => false,
         }

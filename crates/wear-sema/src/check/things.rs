@@ -85,7 +85,10 @@ impl<'a> Checker<'a> {
     /// The program puts a generator, or an object that makes its elements when it is asked for them, into a value of any
     /// kind: then a loop over such a value goes step by step.
     pub(super) fn holds_steps(&mut self) -> bool {
-        let found = self.held_now().into_iter().any(|t| self.is_lazy(t));
+        let found = self.held_now().into_iter().any(|t| {
+            let t = self.concrete(t);
+            !self.is_json(t) && self.is_lazy(t)
+        });
         self.missed_steps |= !found;
         found
     }
