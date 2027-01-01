@@ -55,6 +55,10 @@ impl<'a> Checker<'a> {
     /// The types of the values that the program puts into a `Json`, except for plain data.
     fn held(&mut self) -> Vec<Ty> {
         self.asked_held = true;
+        self.held_now()
+    }
+
+    fn held_now(&mut self) -> Vec<Ty> {
         if self.held_known.0 != self.t.count() {
             let all = self.find_held();
             self.held_known = (self.t.count(), all);
@@ -78,8 +82,19 @@ impl<'a> Checker<'a> {
         self.held().into_iter().any(|t| matches!(self.t.get(t), TyK::Nom(..)))
     }
 
+    /// The program puts a generator, or an object that makes its elements when it is asked for them, into a value of any
+    /// kind: then a loop over such a value goes step by step.
+    pub(super) fn holds_steps(&mut self) -> bool {
+        let found = self.held_now().into_iter().any(|t| self.is_lazy(t));
+        self.missed_steps |= !found;
+        found
+    }
+
     /// At the end of a pass. Some place would have found more now.
     pub(super) fn held_more(&mut self) -> bool {
+        if std::mem::take(&mut self.missed_steps) && self.pass <= MAX_PASSES && self.holds_steps() {
+            return true;
+        }
         if !self.asked_held || self.pass > MAX_PASSES {
             return false;
         }

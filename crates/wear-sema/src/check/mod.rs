@@ -565,6 +565,8 @@ pub struct Checker<'a> {
     /// Some place asks which values there are among those of any kind, see `things.rs`; how many there were at the end of the last pass.
     asked_held: bool,
     held_before: usize,
+    /// A loop over a value of any kind took it for a list, see [`Checker::holds_steps`].
+    missed_steps: bool,
     /// A method of a `Json` itself is wanted.
     plain_json: bool,
     held_known: (usize, Vec<Ty>),
@@ -763,6 +765,7 @@ impl<'a> Checker<'a> {
             wants_any_functions: false,
             asked_held: false,
             held_before: 0,
+            missed_steps: false,
             plain_json: false,
             held_known: (0, vec![]),
             gives_none: HashSet::new(),

@@ -115,6 +115,7 @@ impl<'a> Checker<'a> {
             TyK::Func(..) => "function".into(),
             TyK::Optional(t) => self.python_name(t),
             _ if self.t.open_lit(ty) => "int".into(),
+            _ if self.is_generator(ty) => "generator".into(),
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
             _ => self.show(ty),
         }

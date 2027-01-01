@@ -379,6 +379,10 @@ impl<'a> Checker<'a> {
                 let elem = self.iter_elem(ty)?;
                 Some(self.gen_walk(x, elem, span))
             }
+            _ if self.is_json(ty) && self.holds_steps() => {
+                let steps = self.method_call_typed(x, "__walk", vec![], span);
+                self.iter_value(steps)
+            }
             k => {
                 // An object that is its own iterator may start again in `__iter__`.
                 if self.find_method(ty, "__iter__", Some(0)).is_some() {

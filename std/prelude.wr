@@ -1503,6 +1503,8 @@ def __iter(xs):
 def __iter_of(xs):
     if xs is iter:
         return xs
+    elif __has_method(xs, "__walk"):
+        return xs.__walk()
     elif __has_method(xs, "__next__"):
         if __has_method(xs, "__iter__"):
             return xs.__iter__()
@@ -1570,6 +1572,9 @@ def next(it):
     if it is iter:
         for x in it:
             return x
+    elif __has_method(it, "__advance"):
+        # A generator among values of any kind.
+        return it.__advance()
     elif __only_stops(it):
         return it.__next__()
     else:
@@ -1584,6 +1589,11 @@ def next(it, default):
         for x in it:
             return x
         return default
+    elif __has_method(it, "__advance"):
+        try:
+            return it.__advance()
+        except StopIteration:
+            return default
     elif __only_stops(it):
         try:
             return it.__next__()

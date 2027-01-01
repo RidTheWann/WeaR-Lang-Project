@@ -56,6 +56,16 @@ impl<'a> Checker<'a> {
         self.t.has_error(t) || self.find_method(t, "__next__", Some(0)).is_some()
     }
 
+    /// What a function with `yield` gives.
+    pub(super) fn is_generator(&self, t: Ty) -> bool {
+        self.iter_elem(t).is_some() || matches!(self.t.kind_ref(t), TyK::Nom(d, _) if self.d.stop_classes.is_some_and(|c| c[2] == *d))
+    }
+
+    /// [`Checker::is_iterator`], or a value of any kind in a program that puts generators among them.
+    pub(super) fn may_step(&mut self, t: Ty) -> bool {
+        self.is_iterator(t) || self.is_json(t) && self.holds_steps()
+    }
+
     /// Return type of a function with `yield`.
     pub fn generator_ret(&mut self, def: &FuncDef, module: ModId, generics: &[(Name, Ty)], site: late::Site) -> Ty {
         let Some(te) = &def.ret else {
