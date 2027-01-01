@@ -1,0 +1,28 @@
+# `key=j["d"].get` where a Counter or an object with such a method is among the mixed values too
+from collections import Counter
+j = {"n": 1, "d": {"a": 3, "b": 2}, "c": Counter("aab"), "l": [3, 1]}
+print(max(j["d"], key=j["d"].get))
+g = j["d"].get
+print(g("a"), g("zz"))
+print(sorted(j["d"], key=j["d"].get))
+print(list(map(j["d"].get, ["a", "b", "q"])))
+add = j["l"].append
+add(5)
+print(j["l"])
+print(max(j["c"], key=j["c"].get))
+up = "abc".upper
+print(up())
+j2 = {"n": 1, "d": {"a": 3, "b": 2}, "l": [3, 1], "s": "a,b"}
+print(max(j2["d"], key=j2["d"].get))
+add = j2["l"].append
+add(5)
+print(j2["l"])
+up = j2["s"].upper
+print(up())
+class Bag:
+    def __init__(self): self.items = [1]
+    def keys(self): return ["k"]
+b = [Bag(), {"items": 2}]
+print(b[0].items, b[0].keys(), list(b[1].keys()))
+k = b[0].keys
+print(k())

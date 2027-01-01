@@ -253,12 +253,18 @@ impl Types {
         }
     }
 
-    /// Follows variable bindings at the top of the type.
+    /// Follows variable bindings at the top of the type. `T?` for a `T` that has turned out to be `int?` is `int?`.
     pub fn shallow(&self, mut t: Ty) -> Ty {
         while let TyK::Var(v) = self.terms[t.0 as usize] {
             match self.vars[v as usize].bound {
                 Some(b) => t = b,
                 None => break,
+            }
+        }
+        if let TyK::Optional(inner) = self.terms[t.0 as usize] {
+            let inner = self.shallow(inner);
+            if matches!(self.terms[inner.0 as usize], TyK::Optional(_)) {
+                return inner;
             }
         }
         t

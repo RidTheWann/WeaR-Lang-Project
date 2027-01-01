@@ -1,0 +1,8 @@
+[] ['a', 'b', 'c', 'd'] 4
+['a']
+{'k': 3}
+defaultdict(<class 'int'>, {'pen': 3, 'ink': 1}) ['pen']
+2 0 defaultdict(<class 'int'>, {'a': 2, 'b': 1, 'nope': 0})
+0 {} defaultdict(<class 'int'>, {})
+[1, 0]
+{'a': 3, 'b': 1, 'nope': 0} {'a': 3, 'b': 1, 'nope': 0} defaultdict(<class 'int'>, {'a': 2, 'b': 1, 'nope': 0, 'q': 1}) defaultdict(<class 'int'>, {'q': 1, 'a': 2, 'b': 1, 'nope': 0})

@@ -1,0 +1,67 @@
+# `d["a"] = d["b"] = [3]`, `self.view = self.items = []`: one list with two names inside mixed values
+d = {"n": 1}
+d["a"] = d["b"] = [3]
+d["a"].append(4)
+x = d["c"] = {"z": 1}
+d["c"]["y"] = 2
+x["w"] = 3
+print(d, x, d["a"] is d["b"])
+class A:
+    def __init__(self):
+        self.items = self.view = [1]
+        self.data = {"n": "a", "v": 1}
+        self.data["l"] = self.log = []
+    def go(self):
+        self.data["l"].append("x")
+        self.log.append("y")
+        return self
+a = A().go()
+print(a.data, a.log)
+def chain():
+    out = {"k": "v", "n": 0}
+    out["p"] = out["q"] = {1, 2}
+    out["p"].add(3)
+    return out
+print(chain())
+def tree(words):
+    root = {"count": 0, "kids": {}}
+    for w in words:
+        node = root
+        for c in w:
+            if c not in node["kids"]:
+                node["kids"][c] = {"count": 0, "kids": {}}
+            node = node["kids"][c]
+        node["count"] += 1
+    return root
+print(tree(["ab", "a"]))
+nodes = {1: {"id": 1, "parent": None, "kids": []}, 2: {"id": 2, "parent": 1, "kids": []}}
+roots = []
+for n in nodes.values():
+    if n["parent"] is None:
+        roots.append(n)
+    else:
+        nodes[n["parent"]]["kids"].append(n)
+print(roots)
+base = [1, 2]
+reports = [{"id": i, "base": base} for i in range(2)]
+reports[0]["base"].append(9)
+print(reports, base)
+def run(cfg):
+    opts = cfg["opts"]
+    opts["deep"] = True
+    return cfg
+opts = {"fast": False}
+print(run({"name": "n", "opts": opts}), opts)
+g = [0]
+def use(): 
+    return {"g": g, "s": "t"}
+u = use()
+u["g"][0] += 5
+print(g, u)
+hist = []
+def log(ev, data):
+    hist.append({"ev": ev, "data": data})
+payload = [1]
+log("a", payload)
+hist[0]["data"].append(2)
+print(hist, payload)

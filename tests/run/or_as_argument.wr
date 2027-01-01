@@ -1,0 +1,11 @@
+# `print(inv or "nothing")`, also for *args: one value, not its elements
+inv = ["lamp"]
+x = inv or "nothing"
+print(x)
+def one(p): print(p)
+one(inv or "nothing")
+def say(*parts): print(len(parts), parts[0])
+say(inv or "nothing")
+say(inv if inv else "nothing")
+def second(*parts): print(len(parts), parts[1])
+second("a", inv or "nothing")

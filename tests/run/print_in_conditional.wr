@@ -1,0 +1,33 @@
+# `f = lambda u: print(u) if u > 1 else None`: a branch that returns nothing is none
+def show(x): print("show", x)
+def pick(u):
+    return show(u) if u > 1 else None
+f = lambda u: print(u) if u > 1 else None
+f(2)
+f(1)
+print(f(3))
+print(pick(2), pick(0))
+x = show(5) if 2 > 1 else None
+print(x is None)
+y = None if x is None else show(7)
+print(y)
+def num(u):
+    return show(u) if u > 1 else 5
+print(num(1), num(2))
+class A:
+    def go(self, k): return self.stop() if k else None
+    def stop(self): print("stopped")
+A().go(True)
+A().go(False)
+fs = [lambda: show(1) if x else None, lambda: show(2)]
+for g in fs: g()
+z = show(1) if x else None if y else show(3)
+print(z)
+def typed(u: int) -> None:
+    return show(u) if u > 1 else None
+typed(4)
+typed(1)
+xs = [print(i) if i else None for i in range(3)]
+print(xs)
+w = {"a": show(1) if x is None else None}
+print(w)

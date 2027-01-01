@@ -41,4 +41,5 @@ print(later())
 value = 10
 def value_of(v): return v
 def value(n: int) -> int: return n + 1
-print(value, value(1))
+# As in Python the function takes over from here.
+print(callable(value), value(1))

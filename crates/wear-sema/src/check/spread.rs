@@ -146,7 +146,7 @@ impl<'a> Checker<'a> {
             let mut now = vec![];
             match p {
                 Piece::One(v) => {
-                    let x = self.av(&v, common);
+                    let x = self.av(&v, if is_choice(&v) { known } else { common });
                     now.push(Part::One(self.require_value(x)));
                 }
                 Piece::All(Av::E(e)) if matches!(e.kind, ExprKind::Call { .. }) => now.push(Part::Each(self.iter_expr(e)?)),
@@ -401,7 +401,9 @@ impl<'a> Checker<'a> {
                 None => {
                     let hint = common.map(|c| self.t.dict(c.0, c.1));
                     let d = self.value(v, hint);
-                    let d = if matches!(self.kind(d.ty), TyK::Nom(..)) { self.as_dict(d, false) } else { d };
+                    let texts = common.is_some_and(|c| fixed.is_some() && self.t.get(c.0) == TyK::Str);
+                    let any = if texts { None } else { self.copied_any_dict(&d) };
+                    let d = any.unwrap_or_else(|| if matches!(self.kind(d.ty), TyK::Nom(..)) { self.as_dict(d, false) } else { d });
                     match self.kind(d.ty) {
                         TyK::Dict(a, b) => {
                             let part = |t: Ty| TExpr { ty: t, ..TExpr::error(v.span) };
@@ -949,6 +951,11 @@ impl<'a> Checker<'a> {
         }
         block(ss, builtin(Builtin::StrJoin, vec![sep, out], STR, span))
     }
+}
+
+/// `say("You carry:", inv or "nothing")`: the values in front say nothing about the type of such a one.
+pub(super) fn is_choice(v: &Av) -> bool {
+    matches!(v, Av::E(e) if matches!(e.kind, ExprKind::Cond { .. } | ExprKind::And(..) | ExprKind::Or(..)))
 }
 
 fn e_span(v: &Av) -> Span {

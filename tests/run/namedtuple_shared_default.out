@@ -1,0 +1,7 @@
+W(a=1, b=[5]) W(a=2, b=[5]) true W(a=3, b=[7])
+V(a=1, b=[5, 9], c={9: 2}) V(a=2, b=[5, 9], c={9: 2}) V(a=3, b=[5, 9], c={9: 2}) V(a=0, b=[1], c={9: 2}) V(a=1, b=[2], c={})
+T(name='b', tags={'x'})
+P(x=0, seen={'k': 1}) P(x=5, seen={'k': 1}) P(x=3, seen={'k': 1})
+T(name='b', tags={'x'})
+P(x=0, seen={'k': 1}) P(x=5, seen={'k': 1}) P(x=3, seen={'k': 1})
+Row(id=3, cells=['p', 'q'])

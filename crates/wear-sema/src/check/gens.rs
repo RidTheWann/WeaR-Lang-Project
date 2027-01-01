@@ -487,10 +487,11 @@ impl<'a> Checker<'a> {
     /// `d.update(o)`, `d | o` with values in `o` that fit into those of `d` but have another type: a copy of `o`
     /// with the type `to`.
     pub fn wider_values(&mut self, x: TExpr, to: Ty) -> TExpr {
-        let (TyK::Dict(k, from), TyK::Dict(to_k, v)) = (self.t.get(x.ty), self.t.get(to)) else { return x };
+        let (TyK::Dict(k, from), TyK::Dict(key_to, v)) = (self.t.get(x.ty), self.t.get(to)) else { return x };
         let into_json = self.is_json(v) && !self.is_json(from) && self.t.get(from) != TyK::Error;
         let grows = matches!((self.t.get(from), self.t.get(v)), (TyK::Int(_), TyK::Float(_))) && !self.t.open_lit(from);
-        if !into_json && !grows {
+        let any_keys = self.is_json(key_to) && !self.is_json(k) && self.can_be_any(k);
+        if !into_json && !grows && !any_keys || !any_keys && !self.t.unify(k, key_to) {
             return x;
         }
         let span = x.span;
@@ -499,7 +500,7 @@ impl<'a> Checker<'a> {
         let Src::Walk { cond, elem, step, .. } = src else { return TExpr::error(span) };
         let TK::TupleLit(kv) = elem.kind else { return TExpr::error(span) };
         let [key, value] = <[TExpr; 2]>::try_from(kv).expect("a key and a value");
-        let (key, value) = (self.coerce(key, to_k, &Why::Part), self.coerce(value, v, &Why::Part));
+        let (key, value) = (self.coerce(key, key_to, &Why::Part), self.coerce(value, v, &Why::Part));
         let place = TExpr::new(TK::DictIndex(out.clone().boxed(), key.boxed()), v, span);
         let body = vec![st(TS::Assign(place, value), span)];
         setup.insert(0, s);

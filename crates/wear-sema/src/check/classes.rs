@@ -265,7 +265,7 @@ impl<'a> Checker<'a> {
     /// Runs `f` with names looked up at the top level of a module.
     pub fn in_module<R>(&mut self, module: ModId, generics: Vec<(Name, Ty)>, f: impl FnOnce(&mut Self) -> R) -> R {
         let is_std = self.is_std_mod(module);
-        let ret = Ret { ty: UNIT, inferred: false, first: None, ended: None, gen: None, is_async: false, undecided: false };
+        let ret = Ret { ty: UNIT, inferred: false, written: None, first: None, ended: None, gen: None, is_async: false, undecided: false };
         let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
         let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
@@ -858,9 +858,11 @@ impl<'a> Checker<'a> {
         let (module, def) = (self.d.func(f).module, self.d.func(f).def);
         // The `__eq__` of a data class tests the class of the other object first.
         let any = def.span == def.name.span && &*def.name.name == "__eq__";
-        for (p, want) in def.params[1..].iter().zip(&params) {
+        for (i, (p, want)) in def.params[1..].iter().zip(&params).enumerate() {
             if let Some(te) = p.ty.as_ref().filter(|_| !any) {
                 let t = self.lower_type_in(te, module, &env);
+                self.keeps_default(*want, t, Some(te));
+                self.keeps_default(t, *want, self.d.func(base_fn).def.params[i + 1].ty.as_ref());
                 if !self.t.unify(t, *want) {
                     let (t, w) = (self.show(t), self.show(*want));
                     let base = self.d.func(base_fn).def.name.span;
@@ -878,6 +880,8 @@ impl<'a> Checker<'a> {
         }
         let i = self.instantiate_method(f, owner, params, at);
         let (r0, r1) = (self.insts[req.inst.ix()].ret, self.insts[i.ix()].ret);
+        self.keeps_default(r1, r0, self.d.func(base_fn).def.ret.as_ref());
+        self.keeps_default(r0, r1, def.ret.as_ref());
         if self.t.has_error(r0) || self.t.has_error(r1) || self.upcast_ret(r1, r0) || self.widen_results(req.inst, i) {
             return;
         }
@@ -1089,7 +1093,13 @@ impl<'a> Checker<'a> {
         let decl = self.d.ty(d);
         let module = decl.module;
         let env = decl.generics.iter().cloned().zip(args.iter().copied()).collect();
-        Some(self.in_module(module, env, |s| s.default_value(&name, e, |s| s.expr_to(e, ty, &Why::Field(name.to_string())))))
+        Some(self.in_module(module, env, |s| {
+            s.default_value(&name, e, |s| {
+                let x = s.expr(e, Some(ty));
+                s.field_keeps_default(x.ty, class, index);
+                s.coerce(x, ty, &Why::Field(name.to_string()))
+            })
+        }))
     }
 
     /// Checks the default `e` of the field `name`. A constructor call contains the defaults that it uses, so

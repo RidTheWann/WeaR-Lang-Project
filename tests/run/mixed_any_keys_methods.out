@@ -1,0 +1,17 @@
+['ab', 'ac', 'b'] {"end": false, "kids": {"a": {"end": false, "kids": {"b": {"end": true, "kids": {}}, "c": {"end": true, "kids": {}}}}, "b": {"end": true, "kids": {}}}}
+{'y': 2, 'z': [5]} 3 ['x', 'y', 'z'] [('x', 1), ('y', 2), ('z', [5])] 1 false
+y 2
+z [5]
+y 2
+z [5]
+true dict none 3 {'y': 2, 'z': [5]} {'y': 2, 'z': [5], 'w': 1}
+{'m': {'y': 2, 'z': [5]}, 'n': 1} {'m': {'y': 99, 'z': [5]}, 'n': 1} false true
+{'m': {}, 'n': 1} true false
+KeyError 'nope'
+{1: 'one', '1': 'uno', (1, 2): 'pair', none: 0, 2.5: 'f'} one uno pair 0 f true true true
+{"a": {"1": 2}} [1]
+none
+1 ['one', 'uno', 'pair', 0, 'f']
+one gone 4
+{1: 'one', 2: 'two', 'x': 3, 'y': 3, 5: 6, 7: 8, 'k': 1} {1: 'one', 2: 'two', 'x': 3, 'y': 3, 5: 6, 7: 8, 'k': 1} [1, 2, 'x', 'y', 5, 7, 'k'] ['one', 'two', 3, 3, 6, 8, 1]
+('k', 1) {1: 'one', 2: 'two', 'x': 3, 'y': 3, 5: 6, 7: 8, 9: 9} {1: 'one', 2: 'two', 'x': 3, 'y': 3, 5: 6, 7: 8, 'a': 8} {1: 'one', 2: 'two', 'x': 3, 'y': 3, 5: 6, 7: 8}

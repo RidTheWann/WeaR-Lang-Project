@@ -1,0 +1,14 @@
+0 defaultdict(<class 'int'>, {'a': 1, 'b': 1, 'c': 0})
+defaultdict(<class 'int'>, {'a': 11, 'b': 1, 'c': 0}) {'z': 2}
+Base {}
+Kid defaultdict(<class 'int'>, {'k': 1})
+KeyError 'q'
+0
+Cfg(name='c', n=defaultdict(<class 'int'>, {'x': 1}))
+defaultdict(<class 'int'>, {'a': 11, 'b': 1, 'c': 0, 'n': 1}) defaultdict(<class 'int'>, {'a': 11, 'b': 1, 'c': 0}) 0
+[('a', 11), ('b', 1), ('c', 0)] [('p', 1)]
+a ['ab', 'ac']
+b ['b']
+true true ['q']
+defaultdict(<class 'int'>, {'c': 0, 'u': 1}) ['c', 'u', 's'] [0, 1, 4] false ('s', 4)
+defaultdict(<class 'int'>, {}) false 0

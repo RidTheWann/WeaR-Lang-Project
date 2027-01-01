@@ -60,6 +60,8 @@ pub enum Bi {
     Top,
     /// Library: `<class 'collections.Counter'>` for a list of them.
     ClassOfAll,
+    /// Library: a method of an object of any class, see check/asking.rs.
+    Ask,
     Parts,
     Refill,
     /// Library: values for other processes, see check/sending.rs.
@@ -128,6 +130,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__clone", Bi::Clone),
     ("__top", Bi::Top),
     ("__class_of_all", Bi::ClassOfAll),
+    ("__ask", Bi::Ask),
     ("__parts", Bi::Parts),
     ("__refill", Bi::Refill),
     ("__sendable", Bi::Sendable),

@@ -436,6 +436,32 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `"Shop " + j["name"]` where the program puts objects with `__radd__` into such values.
+    pub(super) fn text_and_any(&mut self, op: BinOp, a: &TExpr, b: &TExpr, span: Span) -> Option<TExpr> {
+        let (ja, jb) = (self.is_json(a.ty), self.is_json(b.ty));
+        let text = *self.t.kind_ref(if ja { b.ty } else { a.ty }) == TyK::Str;
+        if op != BinOp::Add || ja == jb || !text || self.cxr().env.is_std || !self.some_have(if ja { "__add__" } else { "__radd__" }) {
+            return None;
+        }
+        let json = if ja { a.ty } else { b.ty };
+        let mut setup = vec![];
+        let (a, b) = (self.hold(a.clone(), &mut setup), self.hold(b.clone(), &mut setup));
+        let object = self.json_call("__is_thing", vec![if ja { a.clone() } else { b.clone() }], span);
+        let [x, y] = [&a, &b].map(|x| self.coerce(x.clone(), json, &Why::Value));
+        let asked = self.binary(op, x, y, span);
+        let [x, y] = [a, b].map(|x| if self.is_json(x.ty) { self.as_operand(x, ("__as_text", STR), "+", ja) } else { x });
+        let text = self.binary(op, x, y, span);
+        let (asked, text) = (self.coerce(asked, json, &Why::Value), self.coerce(text, json, &Why::Value));
+        Some(block(setup, TExpr::new(TK::Cond(object.boxed(), asked.boxed(), text.boxed()), json, span)))
+    }
+
+    /// The value in a `Json` as one of the type that the operator needs. `first`: it is on the left side.
+    fn as_operand(&mut self, j: TExpr, (reader, ty): (&str, Ty), sign: &str, first: bool) -> TExpr {
+        let span = j.span;
+        let args = vec![str_lit(sign, span), boolean(first, span)];
+        TExpr { ty, ..self.method_call_typed(j, reader, args, span) }
+    }
+
     /// `"Shop " + j["name"]`, `2.5 * j["count"]`: where the other side decides, the result has a plain type.
     /// Otherwise `Json` has the operators itself.
     pub(super) fn json_operand(&mut self, op: BinOp, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
@@ -447,14 +473,17 @@ impl<'a> Checker<'a> {
         let plain = if ja { &b } else { &a };
         let want = match (op, self.t.kind_ref(plain.ty)) {
             (BinOp::Add, TyK::Str) => ("__as_text", STR),
-            (BinOp::Mul, TyK::Str | TyK::List(_)) => ("__as_int", INT),
-            (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow, TyK::Float(_)) => ("__as_float", FLOAT),
+            (BinOp::Mul, TyK::Str | TyK::List(_)) => ("__as_times", INT),
+            (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow, TyK::Float(_)) => ("__as_real", FLOAT),
             _ => return (a, b),
         };
-        let mut read = |j: TExpr| {
-            let span = j.span;
-            TExpr { ty: want.1, ..self.method_call_typed(j, want.0, vec![], span) }
-        };
+        let (sign, first, second) = super::ops::op_name(op);
+        // `2.5 * j["size"]` where the program puts objects with `__rmul__` into such values.
+        if !self.cxr().env.is_std && self.some_have(if ja { first } else { second }) {
+            return (a, b);
+        }
+        let sign = if op == BinOp::FloorDiv { "//" } else { sign };
+        let mut read = |j: TExpr| self.as_operand(j, want, sign, ja);
         if ja { (read(a), b) } else { (a, read(b)) }
     }
 

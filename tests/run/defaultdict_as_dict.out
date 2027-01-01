@@ -1,0 +1,12 @@
+6 a [('a', 3), ('b', 2), ('c', 1)] 3
+zz=0 no 'zz' q=1 defaultdict(<class 'int'>, {'a': 3, 'b': 2, 'c': 1, 'zz': 0})
+{'a': 6} 6 a [('a', 6)]
+KeyError 'new' {'a': 6}
+true 1 defaultdict(<class 'int'>, {'a': 3, 'b': 2, 'c': 1, 'zz': 0, 'on': 1, 'more': 1})
+{'a': 3, 'b': 2, 'c': 1, 'zz': 0, 'on': 1, 'more': 1, 'x': 1} {'a': 3, 'b': 2, 'c': 1, 'zz': 0, 'on': 1, 'more': 1} ['a', 'b', 'c', 'zz', 'on', 'more'] {"a": 3, "b": 2, "c": 1, "zz": 0, "on": 1, "more": 1} true true
+-1 2 4
+Stats(name='s', hits=defaultdict(<class 'int'>, {'x': 2, 'y': 1, 'none': 0}), groups={'x': [1, 2], 'y': [1]}) 0 ['none', 'x', 'y']
+true
+Stats(name='t', hits={'x': 6}, groups={'x': [6]})
+KeyError 'new'
+{'a': {'b': 1, 'c': 2}, 'z': {'y': 3}}

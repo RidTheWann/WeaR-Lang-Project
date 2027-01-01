@@ -8,6 +8,8 @@
 
 mod advice;
 mod andor;
+mod any_keys;
+mod asking;
 mod attrs;
 mod by_class;
 mod calls;
@@ -19,6 +21,7 @@ mod coros;
 mod copying;
 mod data;
 mod data_class;
+mod default_dicts;
 mod dynamic;
 mod direct;
 mod errors;
@@ -112,6 +115,8 @@ pub struct Ret {
     pub ty: Ty,
     /// The type is not annotated.
     pub inferred: bool,
+    /// The annotation in programs with a `defaultdict`, see `default_dicts.rs`.
+    pub written: Option<Rc<ast::TypeExpr>>,
     /// First `return` with a value, or first `yield`.
     pub first: Option<Span>,
     /// A `with` whose `__exit__` may end the error of a block that never reaches its end.
@@ -608,7 +613,21 @@ pub struct Checker<'a> {
     /// A list that is changed after it got into a `Json` holds such values itself. `may_share`: there is one.
     pub share: bool,
     pub may_share: bool,
-    changed_later: Option<HashSet<Span>>,
+    /// What the program does with variables that get into values of any kind, see `aliases.rs`.
+    aliases: Option<Rc<crate::aliases::Aliases>>,
+    /// Lists and dicts that were copied into a `Json` although their variable is used afterwards, and the ways to
+    /// values of any kind that change, see `shares.rs`.
+    copied: Vec<Span>,
+    inner_changes: Vec<crate::ways::Key>,
+    /// Every `{}` that becomes a `Json`, and the ways to dicts that get keys that may be no texts.
+    empties: Vec<Span>,
+    /// Annotations `dict[K, V]` that get a `defaultdict`, see `default_dicts.rs`.
+    defaults_at: Vec<Span>,
+    default_dict: Option<DeclId>,
+    other_keys: Vec<crate::ways::Key>,
+    /// Places where such a copy would make a difference. `share_placed`: they can be shared without errors.
+    pub placed: HashSet<Span>,
+    pub share_placed: bool,
     /// A function value is called in a way that only an object with `__call__` allows.
     pub wants_callables: bool,
     pub globals: Vec<GlobState>,
@@ -680,6 +699,8 @@ pub struct Checker<'a> {
     pub mix_anyway: bool,
     /// What to say about places where values of several types got a common type.
     mixtures: HashMap<Span, Diag>,
+    /// The warnings about copies, see `shares.rs`.
+    copies: HashMap<Span, Diag>,
     /// Functions that return an `int` in one place and a `float` in another, with the note about it.
     floats: HashMap<String, Diag>,
     /// Globals that functions read.
@@ -769,6 +790,7 @@ impl<'a> Checker<'a> {
         let mut t = Types::new();
         t.decl_names = d.types.iter().map(|x| x.name.clone()).collect();
         let noms = d.types.iter().map(|_| vec![]).collect();
+        let default_dict = default_dicts::class_of(loaded, &d);
         Checker {
             d,
             loaded,
@@ -823,7 +845,15 @@ impl<'a> Checker<'a> {
             typed_store: false,
             share: true,
             may_share: false,
-            changed_later: None,
+            aliases: None,
+            copied: vec![],
+            inner_changes: vec![],
+            empties: vec![],
+            defaults_at: vec![],
+            default_dict,
+            other_keys: vec![],
+            placed: HashSet::new(),
+            share_placed: true,
             wants_callables: false,
             late_none: HashSet::new(),
             outside: vec![],
@@ -864,6 +894,7 @@ impl<'a> Checker<'a> {
             loose_tests: HashSet::new(),
             mix_anyway: false,
             mixtures: HashMap::new(),
+            copies: HashMap::new(),
             floats: HashMap::new(),
             read_in_fns: HashSet::new(),
             put_off: vec![],
@@ -1180,6 +1211,10 @@ impl<'a> Checker<'a> {
             }
         }
         let inst = &self.insts[id.ix()];
+        let written = match inst.kind {
+            InstKind::Fn(f) if !self.d.func(f).is_std => self.written_result(self.d.func(f).def.ret.as_ref()),
+            _ => None,
+        };
         let (gen, is_async) = match inst.kind {
             InstKind::Fn(f) => (self.yield_type(&self.d.func(f).def.body, inst.ret), self.d.func(f).def.is_async),
             _ => (None, false),
@@ -1196,7 +1231,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: ret, inferred: inst.ret_inferred, first: None, ended: None, gen, is_async, undecided: false },
+                ret: Ret { ty: ret, inferred: inst.ret_inferred, written, first: None, ended: None, gen, is_async, undecided: false },
             }],
         }
     }
@@ -1722,6 +1757,7 @@ impl<'a> Checker<'a> {
         // One for every file will do.
         mixtures.dedup_by_key(|d| d.span.file);
         mixtures.extend(std::mem::take(&mut self.floats).into_values());
+        mixtures.extend(std::mem::take(&mut self.copies).into_values());
         mixtures.sort_by_key(|d| (d.span.file, d.span.lo));
         out.extend(mixtures);
         let mut seen = HashSet::new();

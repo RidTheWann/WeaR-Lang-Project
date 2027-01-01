@@ -266,6 +266,9 @@ impl<'a> Checker<'a> {
         if self.is_mistake(&a) || self.is_mistake(&b) {
             return if self.is_mistake(&a) { a } else { block(vec![TStmt { span: a.span, kind: TS::Expr(a) }], b) };
         }
+        if let Some(x) = self.text_and_any(op, &a, &b, span) {
+            return x;
+        }
         let (a, b) = self.json_operand(op, a, b);
         let (a, b) = self.sets_with_none(op, a, b);
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));
@@ -1075,6 +1078,7 @@ impl<'a> Checker<'a> {
         };
         let (a, b) = self.both_frozen(a, b);
         let (a, b) = self.ints_and_floats(a, b);
+        let (a, b) = if equality { self.with_none(a, b) } else { (a, b) };
         let mark = self.t.mark();
         let Some(common) = self.join_types(a.ty, b.ty) else {
             self.t.rollback(mark);
@@ -1152,6 +1156,21 @@ impl<'a> Checker<'a> {
             TK::Unwrap(x, _) => self.of_free_param(x),
             _ => false,
         }
+    }
+
+    /// `m == None`, `m in ("+", 3, None)` with a `Json`: its none is equal to every other one.
+    fn with_none(&mut self, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
+        let none = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::NoneT | TyK::Optional(_));
+        let (to_a, to_b) = (self.is_json(a.ty) && none(self, b.ty), self.is_json(b.ty) && none(self, a.ty));
+        if to_a {
+            let b = self.coerce(b, a.ty, &Why::Value);
+            return (a, b);
+        }
+        if to_b {
+            let a = self.coerce(a, b.ty, &Why::Value);
+            return (a, b);
+        }
+        (a, b)
     }
 
     /// `sys.version_info >= (3, 8)`: when the shorter tuple is the beginning of the other one, it is the smaller one.
@@ -1284,6 +1303,9 @@ impl<'a> Checker<'a> {
         }
         if inner.is_some_and(|t| self.is_json(t)) && !self.strict {
             let json = inner.unwrap_or(ERROR);
+            for x in [&a, &b] {
+                self.changes_inside(x);
+            }
             let [a, b] = [a, b].map(|x| self.coerce(x, json, &Why::Value));
             let e = self.method_call_typed(a, "__is", vec![b], span);
             return if negated { not(e) } else { e };
@@ -1364,7 +1386,7 @@ impl<'a> Checker<'a> {
                 let mut out: Option<TExpr> = None;
                 for i in items {
                     let y = self.value(i, Some(x.ty));
-                    let t = self.cmp_typed(CmpOp::Eq, x.clone(), y, span);
+                    let t = self.equal_element(x.clone(), y, span);
                     out = Some(match out {
                         Some(o) => or(o, t),
                         None => t,
@@ -1444,7 +1466,22 @@ impl<'a> Checker<'a> {
         TExpr { ty, ..x }
     }
 
-    fn contained(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
+    /// `x in (y, z)`: an object is found without asking its `__eq__`, and so is a nan.
+    fn equal_element(&mut self, x: TExpr, y: TExpr, span: Span) -> TExpr {
+        let number = |s: &Self, t: &TExpr| matches!(s.t.get(t.ty), TyK::Float(_)) && !t.is_literal();
+        let floats = number(self, &x) && number(self, &y);
+        let objects = self.is_class(x.ty) && self.t.zonk(x.ty) == self.t.zonk(y.ty) && self.find_method(x.ty, "__eq__", Some(1)).is_some();
+        if floats || objects {
+            return self.prelude_call("__alike", vec![x, y], span);
+        }
+        self.cmp_typed(CmpOp::Eq, x, y, span)
+    }
+
+    pub(super) fn contained(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
+        let (x, c) = match self.any_among(x, c, span) {
+            Ok(found) => return found,
+            Err(pair) => pair,
+        };
         if let (TyK::Float(_), false) = (self.t.get(x.ty), self.cxr().env.is_std) {
             let of = match self.kind(c.ty) {
                 TyK::List(t) | TyK::Set(t) | TyK::Dict(t, _) => Some(t),
@@ -1475,7 +1512,7 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     let y = TExpr::new(TK::TupleField(c.clone().boxed(), i as u32), *t, span);
-                    let t = self.cmp_typed(CmpOp::Eq, x.clone(), y, span);
+                    let t = self.equal_element(x.clone(), y, span);
                     out = Some(match out {
                         Some(o) => or(o, t),
                         None => t,
