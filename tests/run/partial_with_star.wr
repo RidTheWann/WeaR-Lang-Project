@@ -1,0 +1,28 @@
+# partial(f, *args): nobody knows how many parameters are left
+from functools import partial
+def add(a, b): return a + b
+def neg(a): return -a
+def hello(): print("hello")
+class Q:
+    def __init__(self): self.jobs = []
+    def at(self, f, *args):
+        self.jobs.append((len(args), partial(f, *args)))
+    def show(self, *xs): print("show", *xs)
+q = Q()
+q.at(add, 2, 3)
+q.at(neg, 2)
+q.at(hello)
+q.at(q.show, 1)
+q.at(print, "a", 2)
+for n, j in q.jobs: print(n, j())
+def go(f, *args):
+    return partial(f, *args)
+print(go(add, 2, 3)())
+print(go(add, 2)(5))
+print(list(map(partial(add, *[2]), [5, 6])))
+xs = (1, 2)
+p = partial(add, *xs)
+print(p())
+class M:
+    def go(self, rows): return list(map(max, *rows))
+print(M().go([[1, 5], [4, 2]]))

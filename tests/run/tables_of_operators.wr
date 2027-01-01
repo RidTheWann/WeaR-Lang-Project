@@ -1,0 +1,31 @@
+# Functions in a dict or a list: ints stay ints and floats stay floats
+import operator
+ops = {"+": lambda a, b: a + b, "-": lambda a, b: a - b, "/": lambda a, b: a / b}
+print(ops["+"](2, 3), ops["/"](7, 2), ops["-"](2.5, 1))
+def rpn(text):
+    stack = []
+    for t in text.split():
+        if t in ops:
+            b = stack.pop(); a = stack.pop()
+            stack.append(ops[t](a, b))
+        else: stack.append(int(t))
+    return stack[0]
+print(rpn("3 4 + 2 -"), rpn("7 2 /"))
+o2 = {"+": operator.add, "/": operator.truediv}
+print(o2["+"](2, 3), o2["/"](6, 3))
+def add(a, b): return a + b
+def div(a, b): return a / b
+o3 = {"add": add, "div": div}
+for name, f in o3.items(): print(name, f(6, 3))
+for name, f in [("add", add), ("div", div)]: print(name, f(6, 3))
+stats = [("n", len), ("total", sum), ("avg", lambda v: sum(v) / len(v))]
+for name, g in stats: print(name, g([1, 2, 4]))
+fs = [len, lambda v: sum(v) / len(v)]
+print([f([1, 2]) for f in fs])
+ops = {"+": lambda a, b: a + b, "/": lambda a, b: a / b}
+print(ops["+"](2, 3), ops["/"](7, 2), ops["+"](2.5, 1))
+stack = [3, 4]
+stack.append(ops["+"](stack[0], stack[1]))
+stack.append(ops["/"](stack[0], stack[1]))
+stack.append(ops["+"](stack[-1], stack[1]))
+print(stack)

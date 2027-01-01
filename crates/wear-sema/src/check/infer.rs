@@ -35,6 +35,8 @@ pub enum Why {
     /// An element of a comprehension over values of different types.
     Mixed,
     Index,
+    /// The key of `d[k] = v`.
+    Key,
     /// The third argument of `range`.
     Step,
 }
@@ -474,7 +476,7 @@ impl<'a> Checker<'a> {
                 format!("the step of `range` must be `{t}`, not `{f}`"),
                 format!("langkah `range` harus `{t}`, bukan `{f}`"),
             ),
-            Why::Index => Diag::error(span, format!("the index must be `{t}`, not `{f}`"), format!("indeks harus `{t}`, bukan `{f}`")),
+            Why::Index | Why::Key => Diag::error(span, format!("the index must be `{t}`, not `{f}`"), format!("indeks harus `{t}`, bukan `{f}`")),
         };
         let (fk, tk) = (self.t.get(from), self.t.get(to));
         let number = |k: &TyK| matches!(k, TyK::Int(_) | TyK::Float(_) | TyK::Bool);
@@ -1323,7 +1325,11 @@ impl<'a> Checker<'a> {
                 if !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
                     return None;
                 }
-                let r = self.join_types(r, q)?;
+                // `{"n": len, "average": mean}`: every result keeps its type.
+                let numbers = [r, q].map(|t| self.t.get(t));
+                let apart = matches!(numbers, [TyK::Int(_), TyK::Float(_)] | [TyK::Float(_), TyK::Int(_)]) && !self.strict && !self.cxr().env.is_std;
+                let any = if apart { self.program_json() } else { None };
+                let r = if any.is_some() { any? } else { self.join_types(r, q)? };
                 Some(self.t.func(x.to_vec(), r))
             }
             (TyK::Tuple(x), TyK::Tuple(y)) if x.len() == y.len() => {

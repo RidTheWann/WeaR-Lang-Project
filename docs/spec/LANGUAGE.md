@@ -209,6 +209,7 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
 * After `if isinstance(other, int): other = Vec(other)` the name stands for a `Vec` behind the `if`: a branch that asks for the type and gives the name another one
   makes a new variable on every way.
 * A `def` in a branch, a loop or a `try` belongs to the whole function or file, like a variable: `if fast: def area(r): ...`, `else: def area(r): ...`, then `area(2)`. All of them need the same parameters.
+  A name may mean a function first and something else further down: `def count(xs): ...`, `print(count(a))`, `count = 3`, also a second `def count`. A second `def` is an error where nothing used the first one.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
   creates a local unless the function says `global x`. `x += 1` on an undeclared global is an error with that
   hint. Modifying (`items.append`, `state.hp = 1`) needs no `global`. A lambda in top-level code is part of that code:
@@ -919,7 +920,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 * Each test has a new object, and `setUp` is its constructor: only there it gets fields, and as in `__init__` every field needs a value before
   `self.method()` is called. What `setUpClass` stores in `cls` can be read by all tests.
 * `assertRaises` and `subTest` are used with `with` and the names of the errors, or as `assertRaises(ValueError, f, 1)`.
-* A comparison that can never be true, like `assertIsInstance("a", int)`, is a compile error, as elsewhere.
+* A comparison that can never be true, like `assertIsInstance("a", int)`, is a compile error, as elsewhere. Only a parameter without a type may be compared with anything: `if node == "root":` is false where a call gives an object.
 * `assert` in the module raises `AssertionError`. Every other panic (an index out of range, `x!` of none) ends the whole run.
 * There are no `assertWarns`, `mock`, test discovery or async tests (`IsolatedAsyncioTestCase`); call `asyncio.run` in the test.
 

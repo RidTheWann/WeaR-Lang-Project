@@ -1,0 +1,26 @@
+# Lambdas keep a variable that gets another type later
+def f(a, b):
+    c = "-".join(str(q) for q in str(a))
+    g1 = lambda: str(c)
+    print(str(c) + "!")
+    c = int(len(str(b)) + 5)
+    print(g1())
+f(4, "t")
+def h(a):
+    for c in [1, 2]:
+        b = [a, 6]
+        g1 = lambda: str(b)
+        b = sum(ord(q) for q in str(a))
+        print(g1())
+h(3)
+seen = "ab"
+def show(name, f):
+    print(name, f())
+for i in range(2):
+    a = i * 2.5
+    if i % 1 == 0:
+        c = a + 1 if a != 0 else a
+        show("exp", lambda: c ** 2)
+    h = 0
+    for c in seen.replace("True", "true"): h = (h * 31 + ord(c)) % 1000003
+    print(h)

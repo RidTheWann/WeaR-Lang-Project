@@ -977,11 +977,12 @@ impl<'a> Checker<'a> {
         let test = boolean(equality, span);
         let differs = self.t.zonk(a.ty) != self.t.zonk(b.ty);
         // `price > 5` for a number type of the library, or an order in which not everything has a place.
-        if self.compares(a.ty) && (differs || self.find_method(a.ty, "__lt__", Some(1)).is_none()) {
+        let mixed = self.is_json(a.ty) || self.is_json(b.ty);
+        if !mixed && self.compares(a.ty) && (differs || self.find_method(a.ty, "__lt__", Some(1)).is_none()) {
             let r = self.method_call_typed(a, "__cmp__", vec![b, test], span);
             return TExpr::new(TK::Binary(machine, r.boxed(), TExpr::new(TK::Float(0.0), FLOAT, span).boxed()), BOOL, span);
         }
-        if differs && self.compares(b.ty) {
+        if !mixed && differs && self.compares(b.ty) {
             let mut out = vec![];
             let a = self.hold(a, &mut out);
             let r = self.method_call_typed(b, "__cmp__", vec![a, test], span);
@@ -1027,8 +1028,9 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        // `{"x": 1} == OrderedDict(x=1)`: the object on the right side knows how.
-        if let (true, TyK::Dict(..) | TyK::List(_), TyK::Nom(..)) = (equality, &ka, &kb) {
+        // `{"x": 1} == OrderedDict(x=1)`, `"if" == symbol`: the object on the right side knows how.
+        let plain = matches!(ka, TyK::Dict(..) | TyK::List(_) | TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Tuple(_));
+        if let (true, TyK::Nom(..)) = (equality && plain, &kb) {
             let any = |c: &Self, f| c.d.func(f).params()[0].ty.is_none();
             if self.find_method(b.ty, "__eq__", Some(1)).is_some_and(|(f, _)| any(self, f)) {
                 let mut out = vec![];
@@ -1076,6 +1078,11 @@ impl<'a> Checker<'a> {
                 CmpOp::Le => "<=",
                 CmpOp::Gt => ">",
                 CmpOp::Ge => ">=",
+                _ if self.of_free_param(&a) || self.of_free_param(&b) => {
+                    // `def show(self, node="root")`, `if node == "root"`: false where a call gives an object.
+                    let out = [a, b].into_iter().map(|x| TStmt { span, kind: TS::Expr(x) }).collect();
+                    return block(out, boolean(op == CmpOp::Ne, span));
+                }
                 _ => {
                     self.diag(d);
                     return TExpr { ty: BOOL, ..TExpr::error(span) };
@@ -1113,6 +1120,22 @@ impl<'a> Checker<'a> {
             _ => Cmp::Ge,
         };
         TExpr::new(TK::Cmp(c, a.boxed(), b.boxed()), BOOL, span)
+    }
+
+    /// A parameter without a type: every call decides which one it has.
+    fn of_free_param(&self, x: &TExpr) -> bool {
+        match &x.kind {
+            TK::Var(v) if !self.strict => {
+                // Also where the parameter gets another value and so has become a variable of its own.
+                let name = &self.cxr().vars[v.ix()].name;
+                let name = name.split(crate::rebind::MARK).next().unwrap_or(name);
+                let InstKind::Fn(f) = self.insts[self.cxr().inst.ix()].kind else { return false };
+                let d = self.d.func(f);
+                !d.is_std && d.def.params.iter().any(|p| *p.name.name == *name && p.ty.is_none())
+            }
+            TK::Unwrap(x, _) => self.of_free_param(x),
+            _ => false,
+        }
     }
 
     /// `sys.version_info >= (3, 8)`: when the shorter tuple is the beginning of the other one, it is the smaller one.

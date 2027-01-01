@@ -1767,9 +1767,17 @@ impl<'c, 'a> Lower<'c, 'a> {
         let uses = self.src.uses.clone();
         let captures: Vec<VarId> = uses.captures.get(&l).cloned().unwrap_or_default();
         let mut from = vec![];
+        let mut made = vec![];
         for v in &captures {
             match self.f().map.get(v) {
                 Some(id) => from.push(*id),
+                None if uses.vars[v.ix()].closure.is_some() => {
+                    // `atom` calls `add`, which calls `mul`, and both are defined after `atom`: it makes both.
+                    let value = self.var(*v, span);
+                    let id = self.local(*v, false);
+                    made.push(st(StmtKind::Let(id, Some(value)), span));
+                    from.push(id);
+                }
                 None => {
                     let name = self.src.vars[v.ix()].name.clone();
                     self.bug(span, &format!("captured variable `{name}` has no place"));
@@ -1805,7 +1813,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                 f
             }
         };
-        ex(ExprKind::Closure { func, captures: from }, ty, span)
+        let made_it = ex(ExprKind::Closure { func, captures: from }, ty, span);
+        self.with(made, made_it)
     }
 
     /// Runs a generator or coroutine up to its next stop.

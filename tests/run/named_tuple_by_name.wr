@@ -1,0 +1,8 @@
+# getattr of named tuples with a name from a variable
+from collections import namedtuple
+Row = namedtuple("Row", "sku qty")
+rows = [Row("a", 3), Row("b", 5)]
+for f in ["sku", "qty"]:
+    print([getattr(r, f) for r in rows])
+def width(rows, c): return max(len(str(getattr(r, c))) for r in rows + [Row(*Row._fields)])
+print(width(rows, "sku"), width(rows, "qty"))

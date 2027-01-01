@@ -1,0 +1,59 @@
+# A dict whose keys are of several types: found out by the keys that are stored
+e = {"a": 1}
+e[2] = 3
+print(e, 2 in e, e["a"])
+f = {1: "x"}
+f["k"] = "y"
+print(f)
+g = {1: "x", 2: "y"}
+g[(1, 2)] = 5
+print(g[1], g[(1, 2)])
+cache = {}
+def put(k, v): cache[k] = v
+put("a", 1); put(5, 2); put(("x", 1), 3); put(None, 4); put(2.5, 5)
+print(cache, len(cache), cache[None])
+for k in cache:
+    print(type(k).__name__, k)
+counts = {"ann": 1}
+counts["bob"] = counts.get("bob", 0) + 1
+print(counts)
+h = {"a": {"b": 1}}
+h["a"][2] = 3
+h[7] = {"c": 4}
+print(h)
+del e[2]
+print(e)
+from enum import Enum, auto
+from dataclasses import dataclass, field
+class Dir(Enum):
+    N = auto()
+    S = auto()
+@dataclass
+class Room:
+    name: str
+    exits: dict = field(default_factory=dict)
+    locked: set = field(default_factory=set)
+class P:
+    def __init__(self, x): self.x = x
+    def __eq__(self, o): return self.x == o.x
+    def __hash__(self): return hash(self.x)
+    def __repr__(self): return f"P{self.x}"
+a = Room("a"); b = Room("b")
+a.exits[Dir.N] = b
+a.exits["s"] = 3
+a.exits[P(1)] = "p"
+a.locked.add(Dir.S)
+a.locked.add(4)
+print(Dir.N in a.exits, Dir.S in a.exits, a.exits[Dir.N].name, a.exits[P(1)], P(2) in a.exits)
+print([d.name for d in a.exits if isinstance(d, Dir)], Dir.S in a.locked, len(a.locked))
+d = {Dir.N: 1, "x": 2, P(3): [1], (1, 2): 5, None: 6, 2.5: 7}
+print(d[Dir.N], d["x"], d[P(3)], d[(1, 2)], d[None], d[2.5], len(d))
+d[Dir.N] += 1
+print(d)
+d = {}
+d["a"] = 1
+d[2] = 3
+print(d, 2 in d, d.get("a"))
+e = {"a": 1}
+e[(1, 2)] = 3
+print(e, (1, 2) in e)

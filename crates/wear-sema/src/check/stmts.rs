@@ -663,7 +663,7 @@ impl<'a> Checker<'a> {
                         Dest::SetItem(o, i)
                     }
                     _ => {
-                        let place = self.index_place(o, index, span);
+                        let place = self.index_place(o, index, &Why::Key, span);
                         if matches!(place.kind, TK::Error) {
                             return Dest::Bad;
                         }

@@ -1,0 +1,22 @@
+# A parameter without a type compared with a value of another type: false
+class Node:
+    def __init__(self, v):
+        self.v = v
+        self.next = None
+class L:
+    def __init__(self): self.head = Node(1); self.head.next = Node(2)
+    def show(self, node="root", depth=0):
+        if node == "root": node = self.head
+        if node is None: return
+        self.show(node.next, depth + 1)
+        print("  " * depth + str(node.v))
+L().show()
+def kind(x):
+    if x == 0: return "zero"
+    if x == "": return "empty"
+    if x != [] and x == "a": return "a"
+    return "other"
+print(kind(0), kind(""), kind([]), kind("a"), kind(2.5), kind({}))
+def pick(x, skip=-1):
+    return x if skip != "no" else None
+print(pick(3))

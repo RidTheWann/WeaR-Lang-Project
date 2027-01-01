@@ -239,12 +239,16 @@ impl<'a> Checker<'a> {
     /// `if k not in row: return "?"` and then `return row[k]`: as nobody declared a `str`, the place is for any kind
     /// of value. So is a variable: `port = 80`, `port = config["port"]`.
     pub(super) fn takes_any(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
+        let plain = matches!(self.t.get(to), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
         let ok = match why {
-            Why::Return(_) | Why::Element | Why::Field(_) | Why::Arg { .. } => self.t.get(to) == TyK::Str,
-            Why::Assign(_) => !self.strict && !self.cxr().env.is_std && matches!(self.t.get(to), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool),
+            Why::Return(_) | Why::Element | Why::Field(_) | Why::Part => self.t.get(to) == TyK::Str || plain && !self.strict,
+            Why::Arg { .. } => self.t.get(to) == TyK::Str,
+            Why::Assign(_) => !self.strict && !self.cxr().env.is_std && plain,
             _ => false,
         };
-        ok && self.is_json(from) && self.is_inferred(to) && self.widen(from, to, why, span)
+        // `reduce(lambda total, row: total + row["n"], rows, 0)`: the parameter gets an int first.
+        let ok = ok || self.is_json(from) && matches!(why, Why::Arg { .. }) && !self.strict && self.t.root(to).is_some_and(|r| self.is_lambda_param(r));
+        ok && self.is_json(from) && self.is_inferred(to) && self.widen(from, to, why, span) || self.takes_numbers(from, to, why, span)
     }
 
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
@@ -253,7 +257,7 @@ impl<'a> Checker<'a> {
         // A plain variable becomes a float because of a later value only if nothing else helps (`Checker::grow`),
         // and optional only if the function tests it for none.
         let any = match why {
-            Why::Field(_) | Why::Element | Why::Arg { .. } => true,
+            Why::Field(_) | Why::Element | Why::Key | Why::Arg { .. } => true,
             Why::Assign(_) | Why::Return(_) | Why::Part | Why::Mixed => false,
             Why::Value | Why::Index | Why::Step => return false,
         };
@@ -303,7 +307,7 @@ impl<'a> Checker<'a> {
             None => self.t.shallow(to),
         };
         let Some(first) = self.first_site(root) else { return false };
-        let new = self.join_deep(old, from).or_else(|| {
+        let new = self.join_deep(old, from).or_else(|| if let Why::Return(_) = why { self.newer_parts(old, from, first) } else { None }).or_else(|| {
             // A variable holds values of all kinds only if several variables do not help.
             let variable = matches!(why, Why::Assign(_));
             if variable && self.typed_store {
@@ -327,6 +331,32 @@ impl<'a> Checker<'a> {
         self.joined += u32::from(matches!(why, Why::Assign(_)) && self.is_class_result(new));
         self.new_type(root, first, new, span);
         true
+    }
+
+    fn is_lambda_param(&self, root: u32) -> bool {
+        self.lambdas.iter().any(|l| matches!(l.src, LamSrc::Lambda { .. }) && l.params.iter().any(|t| self.t.root(*t) == Some(root)))
+    }
+
+    /// Several functions in a dict or a list have this type for a parameter or for their results.
+    fn is_shared_root(&self, root: u32) -> bool {
+        let mut shared = self.lambdas.iter().filter(|l| l.params.iter().chain([&l.ret]).any(|t| self.t.root(*t) == Some(root))).map(|l| l.span);
+        let first = shared.next();
+        shared.any(|s| Some(s) != first)
+    }
+
+    /// `OPS["+"](2, 3)` and `OPS["+"](2.5, 1)`: the parameter takes both, as an int and as a float. And
+    /// `{"+": lambda a, b: a + b, "/": lambda a, b: a / b}`: every function keeps the type of its result.
+    fn takes_numbers(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
+        if !matches!(why, Why::Arg { .. } | Why::Return(_)) || self.strict || self.cxr().env.is_std {
+            return false;
+        }
+        let kinds = [from, to].map(|t| self.t.shallow(t) == FLOAT);
+        let numbers = [from, to].iter().all(|t| self.t.open_lit(*t) || matches!(self.t.get(*t), TyK::Int(_) | TyK::Float(_)));
+        if !numbers || kinds[0] == kinds[1] || !self.t.root(to).is_some_and(|r| self.is_shared_root(r)) {
+            return false;
+        }
+        let Some(json) = self.program_json() else { return false };
+        self.make_type(to, json, span)
     }
 
     pub(super) fn ask_caller(&mut self, from: Ty, to: Ty) {
@@ -375,6 +405,17 @@ impl<'a> Checker<'a> {
         }
         self.new_type(root, first, new, span);
         true
+    }
+
+    /// An earlier round has found out that a function returns a `list[int]`, and now it is a `list[Json]`: what was
+    /// known is out of date. Only once for each place: a function may return both, which a list of its own cannot be.
+    fn newer_parts(&mut self, old: Ty, from: Ty, first: usize) -> Option<Ty> {
+        let parts = match (self.t.get(old), self.t.get(from)) {
+            (TyK::Nom(d, a), TyK::Nom(e, b)) if d == e && !a.is_empty() => a.iter().copied().zip(b.iter().copied()).collect(),
+            _ => self.parts_of_both(old, from)?,
+        };
+        let newer = parts.iter().all(|&(a, b)| self.t.zonk(a) == self.t.zonk(b) || self.is_json(b) && self.can_be_any(a));
+        (newer && !self.cxr().env.is_std && self.renewed.insert(self.sites[first].0)).then_some(from)
     }
 
     fn new_type(&mut self, root: u32, first: usize, new: Ty, span: Span) {

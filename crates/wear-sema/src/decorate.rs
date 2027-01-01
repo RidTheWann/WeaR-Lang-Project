@@ -777,6 +777,23 @@ pub fn rewrite(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
+/// `rewrite` for a whole module: also in the methods of classes.
+pub fn rewrite_all(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    fn methods(b: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+        for s in b {
+            match &mut s.kind {
+                StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| rewrite_all(&mut Rc::make_mut(m).body, f)),
+                StmtKind::Enum(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| rewrite_all(&mut Rc::make_mut(m).body, f)),
+                StmtKind::Extend(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| rewrite_all(&mut Rc::make_mut(m).body, f)),
+                StmtKind::Func(d) => methods(&mut Rc::make_mut(d).body, f),
+                _ => blocks_mut(s, &mut |b| methods(b, f)),
+            }
+        }
+    }
+    rewrite(block, f);
+    methods(block, f);
+}
+
 fn functions_of(b: &Block) -> HashMap<Name, Rc<FuncDef>> {
     let own = b.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some((f.name.name.clone(), f.clone())) } else { None });
     own.collect()
