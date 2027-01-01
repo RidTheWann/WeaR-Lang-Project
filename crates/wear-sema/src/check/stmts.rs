@@ -2573,6 +2573,11 @@ impl<'a> Checker<'a> {
             None => str_lit("", span),
         };
         self.cx().flow = c.yes;
+        if c.known == Some(false) && !matches!(cond.kind, ExprKind::Bool(_)) {
+            // `assert isinstance(n, int)` in a call with a text: the rest may not fit.
+            self.flow().dead = true;
+            self.cx().quiet = true;
+        }
         let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text.boxed()), NEVER, span)), span);
         vec![st(TS::If(not(c.expr), vec![panic], vec![]), span)]
     }
