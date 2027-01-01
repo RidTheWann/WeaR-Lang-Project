@@ -46,7 +46,7 @@ mod tables;
 mod versions;
 mod widen;
 
-pub(crate) use calls::show_te;
+pub(crate) use calls::{same_literal, show_te};
 
 pub use hopes::MAY_BE_NONE;
 use hopes::Use;

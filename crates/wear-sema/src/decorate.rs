@@ -1697,7 +1697,8 @@ impl Pass<'_> {
         }
         // Without types the first call decides them, as for a lambda in a variable.
         let local = calls.iter().any(|(_, t)| matches!(t, Target::Func(_, _, true)));
-        let any_count = f.params.iter().any(|p| p.star || p.rest);
+        let by_name = calls.iter().any(|(_, t)| matches!(t, Target::Func(g, ..) if takes_names(&g.body)));
+        let any_count = by_name || f.params.iter().any(|p| p.star || p.rest);
         let open = untyped.is_some() && !local && !any_count && inner.is_empty();
         if method.is_none() && (any_count || untyped.is_some() && !open) {
             return self.replaced(f, calls, outer.into_iter().chain(inner).collect(), span, out);
@@ -1846,6 +1847,7 @@ impl Pass<'_> {
     /// `def total(self, *xs)` with decorators: a method that calls what they make of a function with `self` and `*xs`.
     fn replaced_method(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, class: &ClassInfo, marks: Vec<Decorator>, span: Span, out: &mut Block) {
         let at = f.name.span;
+        let by_name = calls.iter().any(|(_, t)| matches!(t, Target::Func(g, ..) if takes_names(&g.body)));
         let of = match class.ty.as_ref().map(|t| &t.kind) {
             Some(TypeExprKind::Name { path, .. }) => format!("{}.{}", path[0].name, f.name.name),
             _ => f.name.name.to_string(),
@@ -1858,6 +1860,12 @@ impl Pass<'_> {
         let value = self.applied(raw, format!("{of}{MARK}raw"), calls, span, out);
         out.push(stmt(StmtKind::Decl { kind: DeclKind::Const, target: name(&decorated.name, at), ty: None, value: Some(value) }, at));
         let mut front = f;
+        if by_name {
+            // The wrapper gets the arguments as the call gives them.
+            front.params.truncate(1);
+            front.params.push(Param { star: true, ..param("args", None, at) });
+            front.params.push(Param { rest: true, named: true, default: Some(Expr { kind: ExprKind::Dict(vec![]), span: at }), ..param("options", Some(named_type("dict", at)), at) });
+        }
         let run = crate::callables::passed(name(&decorated.name, at), &front);
         front.body = vec![stmt(if no_result(&front) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
         (front.ret, front.is_async) = (None, false);
@@ -2010,7 +2018,9 @@ impl Pass<'_> {
                 hand_over(&mut copy.body, &func.name, later);
                 let ty = sig.ty(at);
                 let ty = if later { TypeExpr { kind: TypeExprKind::Func { params: vec![], ret: Some(Box::new(ty)) }, span: at } } else { ty };
-                copy.params.push(Param { named: true, ..param(func.name.clone(), Some(ty), at) });
+                // `**options` stays the last one.
+                let end = copy.params.iter().position(|p| p.rest).unwrap_or(copy.params.len());
+                copy.params.insert(end, Param { named: true, ..param(func.name.clone(), Some(ty), at) });
                 copy.ret = None;
                 let value = match later {
                     true => Expr { kind: ExprKind::Lambda { params: vec![], body: LambdaBody::Expr(Box::new(value)) }, span: at },
@@ -2074,6 +2084,18 @@ fn returns_function(b: &Block) -> bool {
         }
         _ => false,
     })
+}
+
+/// A decorator whose wrapper `def w(**options)` takes nothing by place: the names count, which a wrapper with the
+/// parameters of the decorated function would not have.
+fn takes_names(b: &Block) -> bool {
+    let inside = |n: &Name| {
+        b.iter().any(|s| match &s.kind {
+            StmtKind::Func(f) if f.name.name == *n => f.params.iter().any(|p| p.rest) && !f.params.iter().any(|p| p.star) || takes_names(&f.body),
+            _ => false,
+        })
+    };
+    b.iter().any(|s| matches!(&s.kind, StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) if inside(n)))
 }
 
 /// It returns a function inside it whose parameters have no types, as decorators do.

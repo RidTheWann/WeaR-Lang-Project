@@ -50,7 +50,9 @@ impl Pass<'_> {
             }
             let (args, span) = (args.clone(), b[at].span);
             let Some(r) = self.rest(&args, value.span, false) else { continue };
-            if r.params.iter().any(|p| scan::mentions(&args[0].value, &p.name.name)) {
+            // A lambda gets a variable of its own in front of the function.
+            let stays = !matches!(args[0].value.kind, ExprKind::Lambda { .. });
+            if stays && r.params.iter().any(|p| scan::mentions(&args[0].value, &p.name.name)) {
                 continue;
             }
             let mut f = method(&target, r.params, None, vec![stmt(StmtKind::Return(Some(r.call)), span)], name_at);
@@ -90,7 +92,12 @@ impl Pass<'_> {
         if !self.is_partial(callee) {
             return;
         }
-        let (span, places) = (e.span, (callee.span, args.first().map_or(e.span, |f| f.value.span)));
+        // The place of a lambda belongs to the lambda.
+        let used = match args.first().map(|f| &f.value) {
+            Some(f) if matches!(f.kind, ExprKind::Name(_) | ExprKind::Attr { .. }) => f.span,
+            _ => Span { hi: callee.span.lo + 1, ..callee.span },
+        };
+        let (span, places) = (e.span, (callee.span, used));
         let Some(r) = self.rest(args, span, true) else { return };
         if r.def {
             *e = self.maker(r, places, span);
@@ -156,7 +163,16 @@ impl Pass<'_> {
                 return vec![x];
             }
             let names = Param { name: ident("names", span), ty: Some(named_type("dict", span)), default: Some(Expr { kind: ExprKind::Dict(vec![]), span }), star: false, named: true, rest: true };
-            vec![Param { star: true, ..x }, names].into_iter().filter(|p| !builtin || p.star).collect()
+            let text = |n: &str, d: &str| {
+                let default = Some(Expr { kind: ExprKind::Str(d.into()), span });
+                Param { name: ident(n, span), ty: None, default, star: false, named: true, rest: false }
+            };
+            let rest = Param { star: true, ..x };
+            match builtin {
+                true if print => vec![rest, text("sep", " "), text("end", "\n")],
+                true => vec![rest],
+                false => vec![rest, names],
+            }
         });
         let several = known.iter().any(|p| p.default.is_some() || p.star || p.named || p.rest);
         let def = lambda && several;
@@ -228,6 +244,9 @@ impl Pass<'_> {
         }
         params.extend(again);
         whole.splice(first_named..first_named, places);
+        if let ExprKind::Lambda { params, .. } = &f.kind {
+            by_place(&mut whole, params);
+        }
         let call = Expr { kind: ExprKind::Call { callee: Box::new(callee), args: whole }, span };
         Some(Rest { params, def, call, given })
     }
@@ -245,6 +264,9 @@ impl Pass<'_> {
             rest.extend(ps.iter().filter(|p| p.named).cloned());
             Some(rest)
         };
+        if let ExprKind::Lambda { params, .. } = &f.kind {
+            return skip(params);
+        }
         if let Target::Func(f, ..) = self.target(&Decorator { expr: f.clone(), span: f.span }) {
             return skip(&f.params);
         }
@@ -287,4 +309,20 @@ impl Pass<'_> {
 /// `**options` in a call
 fn is_names(a: &Arg) -> bool {
     a.name.as_ref().is_some_and(|n| &*n.name == "**")
+}
+
+/// The arguments for a lambda with the parameters `params` in their order: a function in a variable takes no names.
+/// They stay as they are if one is missing.
+fn by_place(args: &mut Vec<Arg>, params: &[Param]) {
+    let first_named = args.iter().position(|a| a.name.is_some()).unwrap_or(args.len());
+    let at = |(i, p): (usize, &Param)| match i < first_named {
+        true => Some(i),
+        false => args.iter().position(|a| a.name.as_ref().is_some_and(|n| n.name == p.name.name)),
+    };
+    let order: Option<Vec<usize>> = params.iter().enumerate().map(at).collect();
+    let star = |a: &Arg| matches!(a.value.kind, ExprKind::Star(_)) || is_names(a);
+    let simple = params.iter().all(|p| !p.star && !p.rest && !p.named) && args.len() == params.len() && !args.iter().any(star);
+    if let (true, Some(order)) = (simple, order) {
+        *args = order.into_iter().map(|i| Arg { name: None, value: args[i].value.clone() }).collect();
+    }
 }

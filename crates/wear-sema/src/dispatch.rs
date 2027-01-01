@@ -11,9 +11,20 @@
 //! update_wrapper(g, f)          =>     def g(): ...
 //! ```
 //!
+//! Each of these functions uses its own default values. Where they differ, there is one more function for calls without
+//! the argument, which the checker finds by its name, see `without`:
+//!
+//! ```text
+//! def show(x, sep=","): ...            def show(x, sep=none): ...
+//! @show.register                =>     def show.without.sep(x):
+//! def _(x: int, sep=" "): ...              if isinstance(x, int): return show.0(x)
+//!                                          else: return show.other(x)
+//! ```
+//!
 //! In a class whose objects replace a function, `update_wrapper(self, f)` keeps the name of `f`.
 
 use crate::argparse::{expr, field};
+use crate::check::same_literal;
 use crate::decorate::{blocks_mut, call, ident, name, param, rewrite, stmt};
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
@@ -173,10 +184,50 @@ fn dispatches(b: &mut Block, lib: &Imported, diags: &mut Vec<Diag>) {
         f.name = ident(new.clone(), f.name.span);
         found[i].parts.splice(0..0, types.into_iter().map(|t| (t, new.clone())));
     }
-    b.extend(found.into_iter().map(|f| {
-        let span = f.span;
-        stmt(StmtKind::Func(Rc::new(chooser(f, &bases))), span)
-    }));
+    let defs: HashMap<Name, Rc<FuncDef>> = b
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StmtKind::Func(f) => Some((f.name.name.clone(), f.clone())),
+            _ => None,
+        })
+        .collect();
+    for mut f in found {
+        f.parts.sort_by_key(|(t, _)| std::cmp::Reverse(depth(t, &bases)));
+        let open = own_defaults(&f, &defs);
+        if open.len() > MOST_OPEN {
+            let p = &f.func.params[open[0]].name;
+            diags.push(Diag::error(
+                p.span,
+                format!("too many parameters of `{}` have other default values in the functions of `register`", f.func.name.name),
+                format!("terlalu banyak parameter `{}` punya nilai default lain di fungsi-fungsi `register`", f.func.name.name),
+            ));
+            continue;
+        }
+        // One function for each choice of arguments that a call leaves out
+        b.extend((0..1usize << open.len()).map(|bits| {
+            let left_out: Vec<usize> = (0..open.len()).filter(|i| bits >> i & 1 == 1).map(|i| open[i]).collect();
+            stmt(StmtKind::Func(Rc::new(chooser(&f, &defs, &open, &left_out))), f.span)
+        }));
+    }
+}
+
+/// Parameters with other default values than the one in the function for all types, or with a value that is made once.
+const MOST_OPEN: usize = 4;
+
+/// The name of the function for calls of `func` without the arguments `names`
+pub fn without<'n>(func: &str, names: impl Iterator<Item = &'n Name>) -> String {
+    names.fold(format!("{func}.without"), |all, n| format!("{all}.{n}"))
+}
+
+/// The places of the parameters whose default value is that of the function that is chosen
+fn own_defaults(f: &Family, defs: &HashMap<Name, Rc<FuncDef>>) -> Vec<usize> {
+    let plain = |d: &Expr| matches!(d.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None);
+    let same = |i: usize, d: &Expr| {
+        let others = f.parts.iter().filter_map(|(_, n)| defs.get(n)?.params.get(i));
+        plain(d) && others.into_iter().all(|p| p.default.as_ref().is_some_and(|e| same_literal(d, e)))
+    };
+    let params = f.func.params.iter().enumerate();
+    params.filter(|(i, p)| !p.star && !p.rest && p.default.as_ref().is_some_and(|d| !same(*i, d))).map(|p| p.0).collect()
 }
 
 fn family(found: &[Family], callee: &Expr) -> Option<usize> {
@@ -226,20 +277,28 @@ fn depth(t: &Expr, bases: &HashMap<Name, Name>) -> usize {
     count
 }
 
-/// The function that looks at the type of the first argument
-fn chooser(mut f: Family, bases: &HashMap<Name, Name>) -> FuncDef {
-    f.parts.sort_by_key(|(t, _)| std::cmp::Reverse(depth(t, bases)));
+/// The function that looks at the type of the first argument. `open`: see `own_defaults`; the call has no arguments for
+/// the parameters `left_out`.
+fn chooser(f: &Family, defs: &HashMap<Name, Rc<FuncDef>>, open: &[usize], left_out: &[usize]) -> FuncDef {
     let at = f.func.name.span;
-    let params: Vec<Param> = f.func.params.iter().enumerate().map(|(i, p)| if i == 0 { param(p.name.name.clone(), None, at) } else { p.clone() }).collect();
-    let args = || -> Vec<Arg> {
-        let one = |p: &Param| Arg {
-            name: p.named.then(|| p.name.clone()),
+    let args = |n: &str| -> Vec<Arg> {
+        // `show.0(x, end=end)` without `sep`, which stands in front of `end`
+        let shown = |i: usize, p: &Param| defs.get(n).and_then(|d| d.params.get(i)).map_or(p.name.clone(), |p| p.name.clone());
+        let one = |(i, p): (usize, &Param)| Arg {
+            name: if p.named { Some(p.name.clone()) } else { left_out.iter().any(|l| *l < i).then(|| shown(i, p)) },
             value: if p.star { expr(ExprKind::Star(Box::new(name(&p.name.name, at))), at) } else { name(&p.name.name, at) },
         };
-        params.iter().map(one).collect()
+        f.func.params.iter().enumerate().filter(|(i, _)| !left_out.contains(i)).map(one).collect()
     };
-    let run = |n: &str| vec![stmt(StmtKind::Return(Some(expr(ExprKind::Call { callee: Box::new(name(n, at)), args: args() }, at))), at)];
-    let first = params.first().map_or("".into(), |p| p.name.name.clone());
+    let run = |n: &str| vec![stmt(StmtKind::Return(Some(expr(ExprKind::Call { callee: Box::new(name(n, at)), args: args(n) }, at))), at)];
+    let first = f.func.params.first().map_or("".into(), |p| p.name.name.clone());
+    let params = f.func.params.iter().enumerate().filter(|(i, _)| !left_out.contains(i)).map(|(i, p)| match i {
+        0 => param(p.name.name.clone(), None, at),
+        // No call uses this value.
+        _ if open.contains(&i) => Param { default: Some(expr(ExprKind::None, at)), ..p.clone() },
+        _ => p.clone(),
+    });
+    let params = params.collect();
     let mut body = run(&format!("{}.other", f.func.name.name));
     for (t, n) in f.parts.iter().rev() {
         let cond = match &t.kind {
@@ -249,5 +308,9 @@ fn chooser(mut f: Family, bases: &HashMap<Name, Name>) -> FuncDef {
         };
         body = vec![stmt(StmtKind::If { branches: vec![(cond, run(n))], orelse: Some(body) }, at)];
     }
-    FuncDef { params, body, ret: None, ..(*f.func).clone() }
+    let own = match left_out {
+        [] => f.func.name.clone(),
+        _ => ident(without(&f.func.name.name, left_out.iter().map(|i| &f.func.params[*i].name.name)), at),
+    };
+    FuncDef { name: own, params, body, ret: None, ..(*f.func).clone() }
 }

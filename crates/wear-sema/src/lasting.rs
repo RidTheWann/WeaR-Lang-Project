@@ -207,7 +207,8 @@ impl Defs {
 
     /// The function changes the value of its parameter `p`, or puts it where others can.
     fn lasts(&self, f: &FuncDef, p: &Param, depth: u32) -> bool {
-        let mut u = Use { defs: self, name: &p.name.name, full: !p.default.as_ref().is_some_and(is_empty), depth, changed: false, replaced: false };
+        let (full, deep) = (!p.default.as_ref().is_some_and(is_empty), p.default.as_ref().is_some_and(is_deep));
+        let mut u = Use { defs: self, name: &p.name.name, full, deep, depth, changed: false, replaced: false };
         u.block(&f.body);
         u.changed && !u.replaced
     }
@@ -318,11 +319,24 @@ fn block_names(b: &Block, out: &mut HashSet<Name>) {
     }
 }
 
-/// A new list, set or dict.
+/// A new list, set or dict, or a tuple with one.
 fn is_new(e: &Expr) -> bool {
     match &e.kind {
+        ExprKind::Tuple(xs) => xs.iter().any(is_new),
         ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::ListComp { .. } | ExprKind::SetComp { .. } | ExprKind::DictComp { .. } => true,
         ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Name(n) if matches!(&**n, "list" | "dict" | "set" | "deque" | "defaultdict" | "Counter" | "OrderedDict")),
+        _ => false,
+    }
+}
+
+/// `[[0], [1]]`: a new list, set or dict inside another value
+fn is_deep(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().any(is_new),
+        ExprKind::Dict(xs) => xs.iter().any(|x| is_new(&x.1)),
+        ExprKind::ListComp { elt, .. } => is_new(elt),
+        ExprKind::DictComp { value, .. } => is_new(value),
+        ExprKind::Call { args, .. } => args.iter().any(|a| is_deep(&a.value)),
         _ => false,
     }
 }
@@ -357,6 +371,8 @@ struct Use<'d> {
     name: &'d Name,
     /// The default has elements.
     full: bool,
+    /// The default has lists, sets or dicts inside: a part of it counts like the whole value.
+    deep: bool,
     /// Calls that were followed.
     depth: u32,
     /// Something changes it, or somebody else gets it, who may do that.
@@ -382,13 +398,27 @@ impl Use<'_> {
             ExprKind::Tuple(xs) | ExprKind::List(xs) => xs.iter().any(|x| self.gives(x)),
             ExprKind::Dict(xs) => xs.iter().any(|x| x.0.is_some() && self.gives(&x.1)),
             ExprKind::Walrus { value, .. } => self.gives(value),
-            _ => self.is(e),
+            _ => self.is(e) || self.deep && self.holds(e),
+        }
+    }
+
+    /// `rows[0]`, `rows[0][1:]`, `rows.values()`, `enumerate(rows)`, `*rows`
+    fn holds(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Index { obj, .. } | ExprKind::Slice { obj, .. } | ExprKind::Attr { obj, .. } => self.is(obj) || self.holds(obj),
+            ExprKind::Star(x) => self.is(x) || self.holds(x),
+            ExprKind::Call { callee, args } => match &callee.kind {
+                ExprKind::Name(n) => matches!(&**n, "enumerate" | "zip" | "reversed" | "list" | "tuple" | "iter" | "next" | "sorted") && args.iter().any(|a| self.is(&a.value) || self.holds(&a.value)),
+                _ => self.holds(callee),
+            },
+            _ => false,
         }
     }
 
     fn block(&mut self, b: &Block) {
         for s in b {
             match &s.kind {
+                StmtKind::For { iter, .. } => self.changed |= self.deep && self.gives(iter),
                 StmtKind::Assign { targets, value } => {
                     let mut names = vec![];
                     targets.iter().for_each(|t| scan::target_names(t, &mut names));
