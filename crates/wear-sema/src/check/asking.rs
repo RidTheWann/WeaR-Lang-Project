@@ -26,7 +26,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         };
         let x = self.av(&x.value, None);
-        let all = self.classes_with(x.ty, name);
+        let all = if self.is_class(x.ty) { self.classes_with(x.ty, name) } else { vec![] };
         if all.is_empty() {
             return nothing;
         }
