@@ -341,6 +341,23 @@ impl<'a> Checker<'a> {
         found.into_iter().filter_map(|t| of(self, t)).collect()
     }
 
+    /// `return e.value` in a function that declares its result: only a generator that has ended before has no value.
+    pub(super) fn sure_stop_value(&mut self, x: TExpr, name: &str) -> TExpr {
+        fn is_stop(x: &TExpr, with: DeclId, t: &Types) -> bool {
+            match &x.kind {
+                TK::Block(_, x) => is_stop(x, with, t),
+                TK::Cond(test, ..) => matches!(&test.kind, TK::IsInstance(_, c) if matches!(t.kind_ref(*c), TyK::Nom(d, _) if *d == with)),
+                _ => false,
+            }
+        }
+        let (Some([_, with, _]), TyK::Optional(t)) = (self.d.stop_classes, self.t.get(x.ty)) else { return x };
+        if self.strict || !is_stop(&x, with, &self.t) {
+            return x;
+        }
+        let how = Use::Other(format!("{name}() must return {}, not None", self.python_name(t)));
+        self.or_raise(x, t, &how)
+    }
+
     /// `e.value` of a `StopIteration`: what the generator returned. The calls in the `try` tell its type, or if
     /// there are none all generators of the program together.
     pub fn stop_value(&mut self, e: TExpr, span: Span) -> TExpr {

@@ -404,7 +404,8 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   result of a function without `yield`, `Iterable[T]` says nothing either: the value may be a list.
 * `iter(x)` makes an iterator over anything a `for` accepts; of an object with `__iter__` it is what that method returns. `next(it)` gives the next element, or raises `StopIteration` at the
   end; `next(it, default)` gives the default. A yielded none is an element, not the end. A list is not an iterator: `next(xs)` is an error,
-  but `next(filter(f, xs))`, also with `map`, `zip`, `enumerate` and `reversed`, works and goes only as far as needed.
+  but `next(filter(f, xs))`, also with `map`, `zip`, `enumerate` and `reversed`, works and goes only as far as needed. If the file calls `next(pairs)`, `pairs = zip(a, b)` keeps an iterator
+  instead of a list, and so does a field `self.pairs`.
 * `for` over an iterator goes on where it stands; a finished one gives nothing. `x in it` asks for elements until it finds `x`.
 * An error raised in the body reaches whoever asked for the element, and ends the generator.
 * A generator that is left half way frees its variables with its last reference. Its `finally` blocks and `with` files run
@@ -415,7 +416,7 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   works, and only for `close()`.
 * A generator can get values, too: `x = yield v` waits for what `g.send(x)` brings, `g.throw(e)` raises an error at the `yield`, and `r = yield from g()` gives what `g` returned, which is also the
   `value` of the `StopIteration` at its end. Such a generator is an object of its own class; where an `iter[T]` is needed, only its elements count. `Generator[Y, S, R]` names the three types; without
-  it they are inferred.
+  it they are inferred. As the type of a variable, a field, a parameter or the elements of a list it says nothing: the generator itself tells them.
   * `next(g)` sends nothing. If the function tests the value (`(yield x) or 1`, `while (v := (yield x)) is not none`), or only prints it, it gets none there. If it needs one, as in `total += yield`, the `yield` raises a TypeError.
   * `yield` can stand in any expression that is evaluated once, not in one half of `a and b` or in a comprehension.
   * All generators that a `try` asks for values have to return the same type if its `except StopIteration as e` uses `e.value`.

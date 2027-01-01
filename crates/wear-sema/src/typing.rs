@@ -49,6 +49,12 @@ const STREAMS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncGenerator"];
 
 const CONTAINERS: [&str; 9] = ["list", "dict", "set", "daftar", "kamus", "himpunan", "List", "Dict", "Set"];
 
+/// `Generator[int, str, None]`: the type of a generator that gets or returns values. Only the function knows it exactly,
+/// so the annotation of a variable or a list says nothing.
+fn gets_values(path: &[Ident], args: &[TypeExpr]) -> bool {
+    path.last().is_some_and(|n| &*n.name == "Generator") && args.len() == 3 && !args[1..].iter().all(|a| is(a, "none") || crate::decorate::is_any(a))
+}
+
 /// Returns whether an annotation says that values of several plain types are meant: `int | str`, `dict[str, Any]`.
 pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) -> bool {
     let mut t = Typing { is_std, ..Typing::default() };
@@ -380,6 +386,7 @@ impl Typing {
                         let (of, part) = if RESULTS.contains(&a) { ("coroutine", args.into_iter().last()) } else { ("async_iter", args.into_iter().next()) };
                         return Some(named(of, vec![self.normal(part?, false)?], span));
                     }
+                    _ if !self.is_std && gets_values(&path, &args) => return None,
                     Some("Iterator" | "Generator") if path.len() > 2 => {
                         let mut args = all(args)?;
                         args.truncate(1);
@@ -642,11 +649,13 @@ impl Typing {
         });
     }
 
-    /// `-> Iterable[int]` of a generator. Another function may return a list.
+    /// `-> Iterable[int]` of a generator. Another function may return a list. In the same way `Generator[int, str, None]`
+    /// tells what this one yields.
     fn stream(&self, t: &mut TypeExpr) {
-        if let TypeExprKind::Name { path, .. } = &mut t.kind {
-            if self.names.get(&joined(path)) == Some(&"Iterable") {
+        if let TypeExprKind::Name { path, args } = &mut t.kind {
+            if self.names.get(&joined(path)) == Some(&"Iterable") || gets_values(path, args) {
                 *path = vec![Ident { name: "iter".into(), span: t.span }];
+                args.truncate(1);
             }
         }
     }
