@@ -289,10 +289,21 @@ impl<'a> Checker<'a> {
             TyK::Nom(d, args) if d == sending && self.t.unify(args[0], elem) => {
                 let span = e.span;
                 let e = self.settled(e);
-                Ok(self.prelude_call("__elements_of", vec![e], span))
+                Ok(self.prelude_call("__steps_of", vec![e], span))
             }
             _ => Err(e),
         }
+    }
+
+    /// `for x in g`, `sum(g)` where `g` is a generator that can get values: these only ask for its elements.
+    pub fn steps_of(&mut self, x: TExpr) -> TExpr {
+        let ty = self.concrete(x.ty);
+        let sending = self.d.stop_classes.map(|c| c[2]);
+        if !matches!(self.t.get(ty), TyK::Nom(d, _) if Some(d) == sending) {
+            return x;
+        }
+        let span = x.span;
+        self.prelude_call("__steps_of", vec![x], span)
     }
 
     /// The results of the generators that are asked for a value in a block.

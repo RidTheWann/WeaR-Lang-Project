@@ -1244,6 +1244,11 @@ impl<'a> Checker<'a> {
                 let own = self.own_param(&d);
                 let x = if own.is_some() { self.value_or_other(value, want) } else { self.value(value, want) };
                 self.note_view(t, value, &x);
+                if let (Some(have), ExprKind::Name(n)) = (want, &t.kind) {
+                    if self.t.open_var(x.ty).is_some() && self.t.open_var(have).is_none() {
+                        self.open_rebinds.push((self.cxr().env.module, n.clone(), t.span));
+                    }
+                }
                 if let Some(name) = own.filter(|_| want.is_some_and(|w| self.is_new_type(&x, w))) {
                     return self.store(Dest::Rebind(name, t.span), x, span);
                 }

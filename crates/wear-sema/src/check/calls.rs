@@ -1253,6 +1253,7 @@ impl<'a> Checker<'a> {
                 None => {
                     let x = self.require_value(x);
                     let x = if is_std && NEED_VALUE.contains(&&*name) { self.needed(x, Use::of_function(&name)) } else { x };
+                    let x = if is_std && self.only_walks(module, &name) { self.steps_of(x) } else { x };
                     if self.t.get(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
