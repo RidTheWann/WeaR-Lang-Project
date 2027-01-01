@@ -14,7 +14,7 @@
 //! In a function inside another one, `def add(x, i=i)` with a variable of the outer one is the work of
 //! `check/stmts.rs::local_defaults`.
 
-use crate::decorate::{blocks_mut, name, stmt};
+use crate::decorate::{attr, blocks_mut, ident, name, rewrite_expr, stmt};
 use crate::scan::{self, each_child, Name};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -32,10 +32,54 @@ const KEEPS: &[&str] = &["append", "insert", "add", "setdefault", "appendleft", 
 /// Functions whose result for a literal is always the same value: `float("inf")`.
 const PLAIN: &[&str] = &["float", "int", "str", "bool", "abs", "len", "min", "max", "round", "frozenset", "Decimal", "Fraction", "pecahan", "bulat", "teks"];
 
+/// Stands between the names of the parameter and the function in the name of such a variable.
+const OF: &str = ".of.";
+
 pub fn module(b: &mut Block) {
     let mut defs = Defs::default();
     defs.block(b, false);
-    block(b, &Around { defs: &defs, locals: None, class: None });
+    let mut early = HashSet::new();
+    for s in std::mem::take(b) {
+        let own = match &s.kind {
+            StmtKind::Func(f) => Some(&f.name.name),
+            StmtKind::Class(c) => Some(&c.name.name),
+            _ => None,
+        };
+        if own.is_none_or(|n| !early.contains(n) || defs.times.get(n).is_some_and(|n| *n > 1)) {
+            calls(&s, &mut early);
+            let mut one = vec![s];
+            block(&mut one, &Around { defs: &defs, locals: None, class: None });
+            b.append(&mut one);
+        } else {
+            b.push(s);
+        }
+    }
+}
+
+/// The names of the functions that the top-level statement calls itself. `main()` above `def main(n=size())` is no
+/// Python, but runs here; the defaults do not exist at that point, so they are evaluated by the call.
+fn calls(s: &Stmt, out: &mut HashSet<Name>) {
+    fn expr(e: &Expr, out: &mut HashSet<Name>) {
+        match &e.kind {
+            ExprKind::Lambda { .. } => return,
+            ExprKind::Call { callee, .. } => {
+                if let ExprKind::Name(n) = &callee.kind {
+                    out.insert(n.clone());
+                }
+            }
+            _ => {}
+        }
+        each_child(e, &mut |c| expr(c, out));
+    }
+    if !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) {
+        scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, out));
+        scan::child_blocks(s).into_iter().flatten().for_each(|s| calls(s, out));
+    }
+}
+
+/// The parameter and the function of a variable that holds a default value.
+pub fn default_of(name: &str) -> Option<(&str, &str)> {
+    name.split_once(OF)
 }
 
 /// What the module has.
@@ -43,6 +87,8 @@ pub fn module(b: &mut Block) {
 struct Defs {
     /// Functions, and the `__init__` of classes, under the name of the function or class.
     funcs: HashMap<Name, Rc<FuncDef>>,
+    /// How many functions or classes have the name.
+    times: HashMap<Name, u32>,
     methods: HashMap<Name, Vec<Rc<FuncDef>>>,
     /// Variables with the number of their assignments; one in a loop counts as several.
     writes: HashMap<Name, u32>,
@@ -66,10 +112,12 @@ impl Defs {
             let mut times = 1 + u32::from(in_loop);
             match &s.kind {
                 StmtKind::Func(f) => {
+                    *self.times.entry(f.name.name.clone()).or_insert(0) += 1;
                     self.funcs.insert(f.name.name.clone(), f.clone());
                     self.block(&f.body, false);
                 }
                 StmtKind::Class(c) => {
+                    *self.times.entry(c.name.name.clone()).or_insert(0) += 1;
                     for m in &c.methods {
                         if &*m.name.name == "__init__" {
                             self.funcs.insert(c.name.name.clone(), m.clone());
@@ -149,21 +197,21 @@ impl Defs {
 fn block(b: &mut Block, around: &Around) {
     for mut s in std::mem::take(b) {
         let span = s.span;
-        let mut kept = vec![];
+        let (mut kept, mut behind) = (vec![], vec![]);
         match &mut s.kind {
-            StmtKind::Func(f) => func(f, around, &mut kept),
+            StmtKind::Func(f) => func(f, around, &mut kept, &mut behind),
             StmtKind::Class(c) => {
                 let c = Rc::make_mut(c);
                 let known = c.fields.iter().map(|f| &f.name).chain(c.consts.iter().map(|c| &c.0)).map(|n| n.name.clone()).collect();
                 let locals = around.locals.clone();
-                let around = Around { defs: around.defs, locals, class: Some((c.name.name.clone(), known)) };
+                let around = Around { locals, class: Some((c.name.name.clone(), known)), ..*around };
                 let open = !c.generics.is_empty();
                 for m in &mut c.methods {
                     // `Stack[T]`: every `T` would need a default of its own.
                     if open || around.locals.is_some() && !m.params.iter().any(|p| p.default.as_ref().is_some_and(is_new)) {
                         body(m, &around);
                     } else {
-                        func(m, &around, &mut kept);
+                        func(m, &around, &mut kept, &mut behind);
                     }
                 }
             }
@@ -171,14 +219,21 @@ fn block(b: &mut Block, around: &Around) {
         }
         b.extend(kept.into_iter().map(|d| stmt(d, span)));
         b.push(s);
+        b.extend(behind.into_iter().map(|d| stmt(d, span)));
     }
 }
 
-fn func(f: &mut Rc<FuncDef>, around: &Around, kept: &mut Vec<StmtKind>) {
+/// `behind`: defaults that use a variable of the class, which exists behind the class.
+fn func(f: &mut Rc<FuncDef>, around: &Around, kept: &mut Vec<StmtKind>, behind: &mut Vec<StmtKind>) {
+    let of_class = |d: &Expr| around.class.as_ref().is_some_and(|c| c.1.iter().any(|n| scan::mentions(d, n)));
+    let changed = |d: &Expr| around.class.as_ref().is_some_and(|c| c.1.iter().any(|n| around.defs.attrs.contains(n) && scan::mentions(d, n)));
     let once = |p: &Param| {
         let Some(d) = &p.default else { return false };
-        if around.class.as_ref().is_some_and(|c| c.1.iter().any(|n| scan::mentions(d, n))) || around.locals.as_ref().is_some_and(|l| l.iter().any(|n| scan::mentions(d, n))) {
+        if around.locals.as_ref().is_some_and(|l| of_class(d) || l.iter().any(|n| scan::mentions(d, n))) {
             return false;
+        }
+        if changed(d) {
+            return true;
         }
         if is_new(d) && around.defs.steady_parts(d) { around.defs.lasts(f, p, 0) } else { !around.defs.steady(d) }
     };
@@ -192,11 +247,22 @@ fn func(f: &mut Rc<FuncDef>, around: &Around, kept: &mut Vec<StmtKind>) {
     for i in found {
         let p = &mut f.params[i];
         let span = p.default.as_ref().map_or(p.name.span, |d| d.span);
-        let own = name(&format!("{}.{owner}{}", p.name.name, f.name.name), span);
+        let own = name(&format!("{}{OF}{owner}{}", p.name.name, f.name.name), span);
         // The type may name a parameter of the function itself.
         let ty = p.ty.clone().filter(|_| f.generics.is_empty() && p.default.as_ref().is_some_and(is_new));
         let value = p.default.replace(own.clone());
-        kept.push(StmtKind::Decl { kind: DeclKind::Var, target: own, ty, value });
+        let late = value.as_ref().is_some_and(of_class);
+        let value = value.map(|mut v| {
+            if let Some((class, names)) = around.class.as_ref().filter(|_| late) {
+                rewrite_expr(&mut v, &mut |e| match &e.kind {
+                    ExprKind::Name(n) if names.contains(n) => *e = attr(class, &ident(n.clone(), e.span), e.span),
+                    _ => {}
+                });
+            }
+            v
+        });
+        let out = if late { &mut *behind } else { &mut *kept };
+        out.push(StmtKind::Decl { kind: DeclKind::Var, target: own, ty, value });
     }
 }
 
@@ -209,7 +275,7 @@ fn body(f: &mut Rc<FuncDef>, around: &Around) {
         locals.extend(scan::plain_locals(&f.body, &params, false).into_keys());
         block_names(&f.body, &mut locals);
         locals.extend(params);
-        block(&mut f.body, &Around { defs: around.defs, locals: Some(locals), class: None });
+        block(&mut f.body, &Around { locals: Some(locals), class: None, ..*around });
     }
 }
 
