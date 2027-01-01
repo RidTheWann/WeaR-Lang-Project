@@ -132,6 +132,34 @@ struct Fresh {
     kept: HashSet<TypeId>,
     /// Parameters whose argument is always fresh and that only one place uses.
     params: HashSet<(usize, LocalId)>,
+    senders: Senders,
+}
+
+/// Generators that can get values are objects with the steps inside, see `sends.rs`.
+struct Senders {
+    /// Types of these objects.
+    types: HashSet<TypeId>,
+    mails: HashSet<TypeId>,
+    /// Functions that give the steps of such an object.
+    steps: HashSet<FuncId>,
+}
+
+impl Senders {
+    fn new(p: &Program) -> Self {
+        let named = |start: &str| {
+            let is = |t: &TypeId| matches!(p.types.get(*t), Type::Class(c) if p.classes[c.0 as usize].name.starts_with(start));
+            p.funcs.iter().flat_map(|f| f.params.iter().map(|l| f.locals[l.0 as usize].ty)).filter(is).collect::<HashSet<TypeId>>()
+        };
+        let types = named("__Sending[");
+        let hands = |f: &Func| f.name.starts_with("__steps_of(") && f.params.len() == 1 && types.contains(&f.locals[f.params[0].0 as usize].ty);
+        let steps = (0..p.funcs.len()).filter(|i| hands(&p.funcs[*i])).map(|i| FuncId(i as u32)).collect();
+        Senders { mails: named("__Mail["), steps, types }
+    }
+
+    /// `__Sending(steps, mail, false)`: the object is made here.
+    fn makes(&self, e: &Expr, args: &[Expr]) -> bool {
+        self.types.contains(&e.ty) && args.get(1).is_some_and(|m| self.mails.contains(&m.ty))
+    }
 }
 
 /// Positions of the parameters that are nothing but asked for the next element: the function itself is
@@ -194,7 +222,7 @@ impl Fresh {
             });
         }
         let params = single_use(p, &values, steps);
-        let mut f = Fresh { funcs: vec![true; n], slots: vec![true; p.slots.len()], kept: HashSet::new(), params };
+        let mut f = Fresh { funcs: vec![true; n], slots: vec![true; p.slots.len()], kept: HashSet::new(), params, senders: Senders::new(p) };
         loop {
             let mut change = false;
             for (i, g) in p.funcs.iter().enumerate() {
@@ -251,6 +279,8 @@ impl Fresh {
     fn expr(&self, at: usize, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Local(l) => self.params.contains(&(at, *l)),
+            ExprKind::Call(f, args) if self.senders.steps.contains(f) => self.expr(at, &args[0]),
+            ExprKind::Call(_, args) if self.senders.makes(e, args) => true,
             ExprKind::Call(f, _) => self.funcs[f.0 as usize],
             ExprKind::CallVirtual(s, _) => self.slots[s.0 as usize],
             ExprKind::CallClosure(..) => !self.kept.contains(&e.ty),

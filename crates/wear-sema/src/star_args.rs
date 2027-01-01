@@ -117,7 +117,7 @@ impl Uses<'_> {
             ExprKind::Attr { obj, name, .. } if self.is(obj) => self.list |= !matches!(&*name.name, "index" | "count"),
             ExprKind::Index { obj, index } if self.is(obj) => self.expr(index),
             ExprKind::Star(x) | ExprKind::Not(x) if self.is(x) => {}
-            ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(f) if QUIET.contains(&&**f)) => {
+            ExprKind::Call { callee, args } if is_quiet(callee) => {
                 for a in args {
                     if !self.is(&a.value) {
                         self.expr(&a.value);
@@ -148,5 +148,13 @@ impl Uses<'_> {
     }
 }
 
-/// Functions that only read the elements.
+/// A function that only reads the elements, or the steps of a generator, see `sends.rs`.
+fn is_quiet(callee: &Expr) -> bool {
+    match &callee.kind {
+        ExprKind::Name(f) => QUIET.contains(&&**f) || f.contains('~'),
+        ExprKind::Attr { name, .. } => name.name.contains('~'),
+        _ => false,
+    }
+}
+
 const QUIET: &[&str] = &["len", "sum", "min", "max", "sorted", "list", "tuple", "set", "any", "all", "enumerate", "zip", "map", "filter", "reversed", "iter"];

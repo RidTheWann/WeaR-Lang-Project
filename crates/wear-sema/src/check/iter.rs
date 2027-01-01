@@ -295,6 +295,7 @@ impl<'a> Checker<'a> {
     /// The iteration over a value.
     pub fn iter_value(&mut self, x: TExpr) -> Option<IterSrc> {
         let x = self.needed(x, Use::Walk);
+        let x = self.steps_of(x);
         let span = x.span;
         let walks = self.find_method(x.ty, "__iter__", Some(0)).is_some();
         let x = if walks { x } else { self.plain_tuple(x) };

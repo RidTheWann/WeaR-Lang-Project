@@ -627,6 +627,9 @@ pub struct Checker<'a> {
     pub apart: Vec<(DeclId, DeclId)>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     pub rebinds: Vec<crate::rebind::Site>,
+    /// `g = make()` where nobody knows yet what `make` returns: if it is not of the type of `g`, the mistake shows
+    /// somewhere else.
+    pub open_rebinds: Vec<crate::rebind::Site>,
     /// `xs = [x / 2 for x in xs]` where `xs` holds ints.
     pub float_lists: Vec<crate::rebind::Site>,
     /// How often the type of a variable became the common base class of two values.
@@ -797,6 +800,7 @@ impl<'a> Checker<'a> {
             mixed_loop: false,
             apart: vec![],
             rebinds: vec![],
+            open_rebinds: vec![],
             float_lists: vec![],
             joined: 0,
             super_at: None,

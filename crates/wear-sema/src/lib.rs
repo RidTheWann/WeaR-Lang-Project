@@ -178,6 +178,11 @@ pub fn compile(
             Ok(r) => break Ok(r),
             Err(more) => more,
         };
+        if !options.strict && unions.split(&mut loaded, &wishes.open_rebinds) {
+            split = true;
+            worst = worst.or(Some(more));
+            continue;
+        }
         if wishes.mix.iter().any(|m| !loaded.mods[m.0 as usize].mixes) {
             if let Some(at) = modules::mix(&mut loaded, &wishes.mix, map, loader, options, &mut diags) {
                 unions.insert(at);
@@ -311,6 +316,8 @@ struct Wishes {
     mix: Vec<modules::ModId>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     rebinds: Vec<rebind::Site>,
+    /// Assignments of something of unknown type to a variable with a type.
+    open_rebinds: Vec<rebind::Site>,
     /// Lists of ints that get floats, see `rebind::float_list`.
     float_lists: Vec<rebind::Site>,
     /// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
@@ -373,6 +380,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
+            wishes.open_rebinds.append(&mut c.open_rebinds);
             wishes.float_lists.append(&mut c.float_lists);
             wishes.may_grow |= c.may_grow;
             wishes.may_mix_variables |= c.may_mix;

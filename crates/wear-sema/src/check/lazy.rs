@@ -153,6 +153,19 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// The library function only asks its arguments for their elements.
+    pub(super) fn only_walks(&self, module: ModId, name: &str) -> bool {
+        const ALL: [&str; 15] = ["any", "all", "sum", "min", "max", "list", "set", "tuple", "dict", "sorted", "enumerate", "zip", "map", "filter", "reversed"];
+        let name = name.strip_prefix("__").unwrap_or(name);
+        match &*self.loaded.mods[module.0 as usize].name {
+            "itertools" => name != "repeat",
+            "functools" => name == "reduce",
+            "collections" => !matches!(name, "append" | "appendleft" | "insert"),
+            "heapq" | "statistics" => true,
+            _ => module == crate::modules::PRELUDE && ALL.contains(&name),
+        }
+    }
+
     /// Arguments of the library function `f` that are better made one by one.
     pub(super) fn lazy_args(&mut self, f: FnId, args: &mut [CallArg<'a>]) {
         let decl = self.d.func(f);

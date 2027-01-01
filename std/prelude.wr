@@ -1298,9 +1298,8 @@ class __Sending[T, S, R]:
 
     def __str__(self) -> str: return "<generator>"
 
-def __elements_of(g):
-    for v in g:
-        yield v
+# For a loop over the elements alone.
+def __steps_of(g): return g.steps()
 
 struct __Sends:
     @static
@@ -1332,6 +1331,9 @@ struct __Sends:
             mail.pass_on(g.mail())
         else:
             mail.skip()
+    @static
+    def leave(g):
+        if __has_method(g, "close"): g.close()
     @static
     def outcome(g):
         if g is __Sending:
