@@ -35,7 +35,7 @@ async def two():
     await take(gen("b", 0.05))
 
 async def three():
-    await take(gen("c", 0.05))
+    await take(gen("c", 1))
     await asyncio.sleep(0.01)
 
 async def four():
