@@ -20,6 +20,7 @@ mod direct;
 mod expected;
 pub(crate) mod exprs;
 mod format;
+mod free_format;
 mod gens;
 mod hopes;
 mod unset;
@@ -328,6 +329,8 @@ pub struct Ctx<'a> {
     pub tested: Vec<unset::Tested>,
     /// Only the text of the expression at this place matters: `a if c else b` may mix types.
     pub as_text: Option<Span>,
+    /// The library takes anything that can be iterated for the expression at this place, a list or a set is made of it.
+    pub collecting: Option<Span>,
     /// The next expression is the result of this function, whose return type is not known yet.
     pub result: Option<Name>,
     first_var: usize,
@@ -535,6 +538,8 @@ pub struct Checker<'a> {
     needs: Vec<(Op, Ty, Span)>,
     /// Type-directed operations that are possible, with the method that implements them (if any).
     pub ops: HashMap<(Op, Ty), Option<InstId>>,
+    /// See `free_format.rs`.
+    texts: Option<HashMap<Span, Name>>,
     /// Operations that some part of the type cannot do; every use is reported.
     failed_ops: HashSet<(Op, Ty)>,
     /// Literals of sets and dicts whose type is known from elsewhere: a mistake in it may have been reported there.
@@ -741,6 +746,7 @@ impl<'a> Checker<'a> {
             constructed: vec![],
             virt: vec![],
             needs: vec![],
+            texts: None,
             ops: HashMap::new(),
             failed_ops: HashSet::new(),
             told_keys: HashSet::new(),
@@ -1029,6 +1035,7 @@ impl<'a> Checker<'a> {
                 skipping: false,
                 tested: vec![],
                 as_text: None,
+                collecting: None,
                 result: None,
                 first_var: self.t.vars.len(),
                 first_site: snap.sites,

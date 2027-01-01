@@ -52,19 +52,19 @@ class _Node:
             for x in v: n.items.append(x)
             return n
         elif __has_method(v, "most_common"):
-            n = _Node(_Kind.Dict, repr(v), name="Counter")
+            n = _Node(_Kind.Dict, repr(v), name=type(v).__name__)
             for k, x in v.most_common():
                 n.keys.append(k)
                 n.items.append(x)
             return n
         elif __has_method(v, "appendleft"):
-            n = _Node(_Kind.Queue, repr(v), f"maxlen={v._limit}" if v._limit >= 0 else "", name="deque")
+            n = _Node(_Kind.Queue, repr(v), f"maxlen={v._limit}" if v._limit >= 0 else "", name=type(v).__name__)
             for x in v: n.items.append(x)
             return n
         elif __has_method(v, "move_to_end"):
             pairs = _Node(_Kind.List)
             for k, x in v.items(): pairs.items.append(_Node.__from_tuple__([k, x]))
-            n = _Node(_Kind.Ordered, repr(v), name="OrderedDict")
+            n = _Node(_Kind.Ordered, repr(v), name=type(v).__name__)
             if len(v) > 0: n.items.append(pairs)
             return n
         elif __has_method(v, "__is_data"): return _of_data(repr(v), __asdict(v, _none))
@@ -194,7 +194,9 @@ class PrettyPrinter:
 
     # `indent`: the column where the value begins, `allowance`: what must still fit behind it.
     def __put(self, n: _Node, out: list[str], indent: int, allowance: int, level: int):
-        if len(n.line) <= self.__width - indent - allowance or n.kind != _Kind.Str and len(n.items) == 0:
+        # Python indents what an empty dict, list or tuple does not have, too, if there is no room for it.
+        bare = len(n.items) == 0 and n.kind != _Kind.Str and (n.name != "" or n.kind not in (_Kind.Dict, _Kind.List, _Kind.Tuple))
+        if len(n.line) <= self.__width - indent - allowance or bare:
             out.append(n.line)
             return
         let (open, close) = _brackets(n)
