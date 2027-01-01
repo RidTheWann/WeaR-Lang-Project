@@ -741,6 +741,16 @@ impl<'a> Checker<'a> {
             let first = self.call_fns(fs, None, targs, args, want, span);
             return self.binary(ast::BinOp::BitOr, first, named, span);
         }
+        let copies_dict = decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "dict" && args.len() == 1;
+        if copies_dict && self.holds_any_keys() {
+            let before = self.moment();
+            let x = self.av(&args[0].value, None);
+            if let Some(d) = self.copied_any_dict(&x) {
+                return d;
+            }
+            self.go_back(&before);
+        }
+        let decl = self.d.func(f);
         // `list(x for x in xs)` is a list comprehension.
         if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "list" {
             if let [CallArg { name: None, value: Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) }] = &args[..] {
@@ -1704,6 +1714,9 @@ impl<'a> Checker<'a> {
         if self.is_json(ty) {
             if crate::aliases::CHANGES.contains(&name) {
                 self.changes_inside(&o);
+            }
+            if matches!(name, "setdefault" | "update") {
+                self.takes_key_of(&o, name, &args);
             }
             if let Some(x) = self.thing_method(&o, name, at, &mut args, want, span) {
                 return x;

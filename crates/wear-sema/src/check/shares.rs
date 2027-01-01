@@ -1,5 +1,6 @@
 //! A list or dict that gets into a `Json` under one name and is changed under another one, see `aliases.rs`.
 
+use super::calls::{Av, CallArg};
 use super::*;
 use crate::aliases::Aliases;
 use crate::ways::Key;
@@ -92,13 +93,66 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The copies that are noticed: what was put under the key `"inv"` changes under such a key.
+    /// `state["seen"][3] = "x"`: `state["seen"]`, here `o`, gets a key that may be no text.
+    pub(super) fn takes_key(&mut self, o: &TExpr, key: Ty) {
+        if !self.is_json(o.ty) || self.strict || self.cxr().env.is_std || matches!(self.kind(key), TyK::Str | TyK::Error) {
+            return;
+        }
+        let keys = self.aliases().last.get(&o.span).cloned().unwrap_or_else(|| vec![Key::Any]);
+        self.other_keys.extend(keys);
+    }
+
+    /// The same for `state["seen"].setdefault(3, [])` and `state["seen"].update({3: "x"})`.
+    pub(super) fn takes_key_of(&mut self, o: &TExpr, name: &str, args: &[CallArg<'a>]) {
+        let Some(CallArg { name: None, value: Av::E(e) }) = args.first() else { return };
+        if !self.is_json(o.ty) || self.cxr().env.is_std {
+            return;
+        }
+        let before = self.moment();
+        let ty = self.value(e, None).ty;
+        let ty = if name == "update" { self.key_of(ty) } else { Some(ty) };
+        let other = ty.is_some_and(|t| !matches!(self.kind(t), TyK::Str | TyK::Error));
+        self.go_back(&before);
+        if other {
+            self.takes_key(o, INT);
+        }
+    }
+
+    /// The type of the keys of a dict.
+    pub(super) fn key_of(&self, dict: Ty) -> Option<Ty> {
+        match self.t.get(dict) {
+            TyK::Dict(k, _) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// `{}` gets into a `Json`, where only its span tells whether it will get other keys than texts. True: it can hold them.
+    pub(super) fn opens_dict(&mut self, e: &TExpr, json: Ty) -> bool {
+        let (TK::DictLit(items), TyK::Dict(k, v)) = (&e.kind, self.t.get(e.ty)) else { return false };
+        if !items.is_empty() || !self.is_json(json) || self.strict || self.cxr().env.is_std {
+            return false;
+        }
+        if self.gets_any_keys(e.span) {
+            return self.t.unify(k, json) && self.t.unify(v, json);
+        }
+        self.empties.push(e.span);
+        false
+    }
+
+    pub(super) fn gets_any_keys(&self, at: Span) -> bool {
+        self.share_placed && self.placed.contains(&at)
+    }
+
+    /// The copies that are noticed: what was put under the key `"inv"` changes under such a key. And every `{}` that gets
+    /// keys that are no texts.
     pub fn unshared(&mut self) -> HashSet<Span> {
-        if self.copied.is_empty() || self.inner_changes.is_empty() {
+        let (copies, empties) = (!self.copied.is_empty() && !self.inner_changes.is_empty(), !self.empties.is_empty() && !self.other_keys.is_empty());
+        if !copies && !empties {
             return HashSet::new();
         }
         let aliases = self.aliases();
         let noticed = |at: &&Span| aliases.placed.get(at).is_some_and(|place| self.inner_changes.iter().any(|k| k.may_be(place)));
-        self.copied.iter().filter(noticed).copied().collect()
+        let opened = |at: &&Span| self.other_keys.iter().any(|k| k.may_be(aliases.empty.get(at).unwrap_or(&Key::Any)));
+        self.copied.iter().filter(noticed).chain(self.empties.iter().filter(opened)).copied().collect()
     }
 }

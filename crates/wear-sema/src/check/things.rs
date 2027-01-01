@@ -73,6 +73,22 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// `dict(j)` and `{**j}` with a `Json` in `x`, which may be a dict with keys of any kind: a copy of that one.
+    pub(super) fn copied_any_dict(&mut self, x: &TExpr) -> Option<TExpr> {
+        if !self.is_json(x.ty) || !self.holds_any_keys() {
+            return None;
+        }
+        Some(self.method_call_typed(x.clone(), "__copied_dict", vec![], x.span))
+    }
+
+    /// Something puts a dict whose keys are no texts into a value of any kind.
+    pub(super) fn holds_any_keys(&mut self) -> bool {
+        let any_keys = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Dict(k, _) if s.t.get(k) != TyK::Str);
+        let env = &self.cxr().env;
+        let mixes = !env.is_std && self.d.json[env.module.0 as usize].is_some();
+        mixes && self.held().into_iter().any(|t| any_keys(self, t))
+    }
+
     /// Something puts an object into a value of any kind.
     pub(super) fn holds_any(&mut self) -> bool {
         self.held().into_iter().any(|t| matches!(self.t.get(t), TyK::Nom(..)))
@@ -465,7 +481,8 @@ impl<'a> Checker<'a> {
         let has = |s: &mut Self, t: Ty, m: &str| s.find_method(t, m, Some(1)).is_some();
         let with = |s: &mut Self, x: &TExpr, m: &str| -> Vec<Ty> {
             let all = if s.is_json(x.ty) { s.held() } else { vec![] };
-            all.into_iter().filter(|t| has(s, *t, m)).collect()
+            // `Json.__or__` itself knows dicts.
+            all.into_iter().filter(|t| !matches!(s.t.get(*t), TyK::Dict(..)) && has(s, *t, m)).collect()
         };
         let (left, right) = (with(self, a, method), with(self, b, reflected));
         let typed = !self.is_json(a.ty) && !matches!(self.t.get(a.ty), TyK::List(_) | TyK::Dict(..)) && has(self, a.ty, method);

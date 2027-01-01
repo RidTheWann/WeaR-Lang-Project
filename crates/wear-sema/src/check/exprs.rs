@@ -536,7 +536,8 @@ impl<'a> Checker<'a> {
         } else if dict {
             // `{}` says nothing about its keys.
             let empty = matches!(&e.kind, ExprKind::Dict(items) if items.is_empty());
-            let key = if empty { STR } else { self.t.fresh() };
+            let any = empty && self.is_json(owner) && self.gets_any_keys(e.span);
+            let key = if any { owner } else if empty { STR } else { self.t.fresh() };
             self.t.dict(key, owner)
         } else {
             want

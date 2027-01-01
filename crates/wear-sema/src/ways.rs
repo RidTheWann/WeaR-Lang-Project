@@ -69,6 +69,14 @@ impl Ways {
         }
     }
 
+    /// The key under which the value of `e` is in its container: that of `state["rows"][0]` is `Item`.
+    pub fn last(&self, e: &Expr) -> Vec<Key> {
+        match &e.kind {
+            ExprKind::Index { index, .. } => vec![Key::of(index)],
+            _ => self.to(e),
+        }
+    }
+
     /// The keys on the way to the value of `e`; none if it is not in a container.
     pub fn to(&self, e: &Expr) -> Vec<Key> {
         let any = vec![Key::Any];

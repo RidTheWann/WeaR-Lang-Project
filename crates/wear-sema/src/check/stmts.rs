@@ -661,6 +661,7 @@ impl<'a> Checker<'a> {
                         }
                         self.changes_inside(&o);
                         let i = self.value(index, None);
+                        self.takes_key(&o, i.ty);
                         Dest::SetItem(o, i)
                     }
                     _ => {

@@ -901,6 +901,7 @@ impl<'a> Checker<'a> {
         if self.waits_for_keys(&e, to) {
             return Ok(TExpr::new(TK::Zero, to, span));
         }
+        self.opens_dict(&e, to);
         self.shares(&e, to);
         if let Some(v) = self.json_variant(e.ty, to) {
             return Ok(TExpr::new(TK::EnumLit(v, vec![e]), to, span));
