@@ -3327,9 +3327,10 @@ extend int:
     def __plain_hash(self) -> int:
         n = self
         if not __is_js():
+            # The divisor is written out: a variable could be 0, and the hash of a key must not raise errors.
             m = 2305843009213693951
-            if n >= m: n = n % m
-            elif n <= -m: n = -(-(n + m) % m)
+            if n >= m: n = n % 2305843009213693951
+            elif n <= -m: n = -(-(n + m) % 2305843009213693951)
         return -2 if n == -1 else n
     def __format__(self, spec: str) -> str: return __format_int(self, spec)
 

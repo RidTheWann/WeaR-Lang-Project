@@ -2644,6 +2644,10 @@ impl<'a> Checker<'a> {
             if owner_ty.into_iter().chain(params.iter().copied()).any(|t| self.t.has_error(t)) {
                 continue;
             }
+            if owner_ty.into_iter().chain(params.iter().copied()).any(|t| self.is_never_made(t, def.name.span)) {
+                self.check_names(def, module, owner);
+                continue;
+            }
             match owner_ty {
                 Some(o) => self.instantiate_method(f, o, params, def.name.span),
                 None => self.instantiate(f, None, vec![], params, def.name.span),
@@ -2660,6 +2664,15 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+    }
+
+    /// `class C` with `def __init__(self, v): self.v = v`, and the program makes no `C`: nobody can tell the type of `v`.
+    fn is_never_made(&mut self, class: Ty, at: Span) -> bool {
+        if !self.is_class(class) || !self.unused_class(class) {
+            return false;
+        }
+        self.infer_fields(class, at);
+        self.fields(class).into_iter().any(|f| self.t.open_var(f.1).is_some())
     }
 
     fn check_export(&mut self, f: FnId) {

@@ -50,14 +50,16 @@ fn equality(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) 
     let t = d.ty(c);
     let plain = |t: &TypeDecl| t.generics.is_empty() && t.kind == TypeKind::Class;
     let eq = |t: &TypeDecl| t.methods.get("__eq__").map(|fs| d.func(fs[0]).def);
-    if t.base.is_some() || !plain(t) || eq(t).is_some() || l.mods[t.module.0 as usize].is_std {
+    // The class `Lit | Name`, see `unite.rs`, has only an `__eq__`.
+    let made = eq(t).is_some() && t.name.contains(" | ") && !t.methods.contains_key("__hash__");
+    if t.base.is_some() || !plain(t) || eq(t).is_some() && !made || l.mods[t.module.0 as usize].is_std {
         return;
     }
     // One that takes only objects of its own class cannot be asked about others.
     let narrow = |t: &TypeDecl| {
         eq(t).is_some_and(|f| !plain(t) || (f.span != f.name.span && f.params.get(1).is_none_or(|p| p.ty.is_some())))
     };
-    if d.subclass_with(c, |t| eq(t).is_some()).is_none() || d.subclass_with(c, narrow).is_some() {
+    if !made && (d.subclass_with(c, |t| eq(t).is_some()).is_none() || d.subclass_with(c, narrow).is_some()) {
         return;
     }
     let ident = |n: &str| Ident { name: n.into(), span: t.span };
@@ -71,7 +73,9 @@ fn equality(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) 
         out.push((c, def));
     };
     let other = Param { name: ident("other"), ty: ty(&t.name), default: None, star: false, named: false, rest: false };
-    add("__eq__", "bool", vec![other], ExprKind::Compare(name("self").into(), vec![(CmpOp::Is, name("other"))]));
+    if !made {
+        add("__eq__", "bool", vec![other], ExprKind::Compare(name("self").into(), vec![(CmpOp::Is, name("other"))]));
+    }
     if d.subclass_with(c, |t| t.methods.contains_key("__hash__")).is_some() {
         let me = vec![Arg { name: None, value: name("self") }];
         add("__hash__", "int", vec![], ExprKind::Call { callee: name("__hash_ref").into(), args: me });
