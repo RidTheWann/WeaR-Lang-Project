@@ -1,0 +1,26 @@
+# Sequence patterns without parentheses.
+def fizz(i):
+    match i % 3, i % 5:
+        case 0, 0: return "FB"
+        case 0, _: return "F"
+        case _, 0: return "B"
+        case _: return i
+print([fizz(i) for i in (15, 3, 5, 1)])
+def move(cmd):
+    match cmd.split():
+        case "go", ("north" | "south") as d: return f"go {d}"
+        case "get", *things if things: return things
+        case "say",: return "nothing"
+        case *_, "!": return "shout"
+        case first, *_, last: return first + last
+        case [one]: return one
+        case _: return None
+for c in ["go north", "go west", "get a b", "get", "say", "x y !", "", "quit"]: print(c, move(c))
+def loc(p):
+    match p:
+        case 0, 0: return "origin"
+        case x, 0 | 1 as y if x > 5: return f"far {x} {y}"
+        case x, y: return x + y
+print(loc((0, 0)), loc((7, 1)), loc((7, 2)))
+match 1, 2:
+    case a, b: print(a, b)

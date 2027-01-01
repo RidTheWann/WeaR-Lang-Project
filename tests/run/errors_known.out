@@ -1,0 +1,10 @@
+tuple index out of range
+too many values to unpack (expected 2)
+not enough values to unpack (expected 3, got 2)
+too many values to unpack (expected 2)
+too many values to unpack (expected 2)
+too many values to unpack (expected 2)
+not enough values to unpack (expected 2, got 1)
+integer division or modulo by zero
+list index out of range
+te

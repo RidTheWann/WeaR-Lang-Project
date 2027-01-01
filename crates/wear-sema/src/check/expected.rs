@@ -14,6 +14,8 @@ pub(super) enum Raised {
     Attribute,
     Frozen,
     Name,
+    Index,
+    Value,
 }
 
 impl<'a> Checker<'a> {
@@ -24,6 +26,8 @@ impl<'a> Checker<'a> {
             Raised::Type => &["TypeError"],
             Raised::Attribute => &["AttributeError"],
             Raised::Name => &["NameError"],
+            Raised::Index => &["IndexError", "LookupError"],
+            Raised::Value => &["ValueError"],
             Raised::Frozen => &["AttributeError", "FrozenInstanceError"],
         };
         let takes = |h: &&Handler| {
@@ -60,6 +64,8 @@ impl<'a> Checker<'a> {
         let (module, function, name) = match (error, of_data) {
             (Raised::Type, _) => (0, "__raise_type", "TypeError"),
             (Raised::Name, _) => (0, "__raise_name", "NameError"),
+            (Raised::Index, _) => (0, "__raise_index", "IndexError"),
+            (Raised::Value, _) => (0, "__raise_value", "ValueError"),
             (Raised::Frozen, Some(m)) => (m, "__raise_frozen", "FrozenInstanceError"),
             _ => (0, "__raise_attribute", "AttributeError"),
         };

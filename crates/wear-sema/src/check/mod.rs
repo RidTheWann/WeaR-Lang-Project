@@ -594,7 +594,7 @@ pub struct Checker<'a> {
     pub module_insts: Vec<InstId>,
     /// `__uncaught` of the prelude.
     pub uncaught: Option<InstId>,
-    /// `__raise_key`, `__raise_index`, `__raise_zero`, `__raise_assert` and `__raise_value`, in the order of [`Stop`].
+    /// `__raise_key`, `__raise_index` and so on, in the order of [`Stop`].
     pub raisers: Vec<InstId>,
     /// `__close_files` of the prelude, in programs that open files.
     pub close_files: Option<InstId>,
@@ -1485,7 +1485,7 @@ impl<'a> Checker<'a> {
             let error = self.error_type();
             self.uncaught = Some(self.instantiate(f, None, vec![], vec![error], Span::default()));
         }
-        for name in ["__raise_key", "__raise_index", "__raise_zero", "__raise_assert", "__raise_value"] {
+        for name in ["__raise_key", "__raise_index", "__raise_zero", "__raise_assert", "__raise_value", "__raise_type", "__raise_overflow", "__raise_runtime"] {
             if let Some(f) = self.prelude_fn(name) {
                 let params = if name == "__raise_key" { vec![STR, BOOL] } else { vec![STR] };
                 let i = self.instantiate(f, None, vec![], params, Span::default());

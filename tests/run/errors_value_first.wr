@@ -1,0 +1,27 @@
+# The value comes before the place, and its error too.
+d = {"a": 1}
+ys = [1]
+grid = [[0]]
+def t(f):
+    try: f()
+    except KeyError as e: print("KeyError", e)
+    except IndexError as e: print("IndexError", e)
+    except ZeroDivisionError as e: print("Zero", e)
+def a(): ys[3] = d["zz"]
+def b(): grid[5][1] = d["zz"]
+def c(): grid[0][d["q"]] = 1 // (ys[0] - 1)
+def e(): ys[7] += d["zz"]
+def f(): d[str(grid[3][0])] = d["zz"]
+def g(): ys[3] = [1, 2][d["a"] + 5]
+def h(): ys[0], ys[9] = d["a"], d["zz"]
+class P:
+    def __init__(self): self.x = [1]
+p = P()
+def i(): p.x[4] = d["zz"]
+def j(): ys[d["a"]] = 5
+for k in (a, b, c, e, f, g, h, i, j): t(k)
+m = {"x": {"y": 1}}
+def k1(): m["q"]["y"] = d["zz"]
+def k2(): m["q"]["y"] = 5
+t(k1); t(k2)
+print(ys, grid, p.x, m)

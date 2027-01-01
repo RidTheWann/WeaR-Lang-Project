@@ -737,6 +737,17 @@ def all(xs) -> bool:
             return false
     return true
 
+# `a ** b` for floats
+def __power(a: float, b: float) -> float:
+    if __raises_zero() and a == 0.0 and b < 0.0: __stop_zero("0.0 cannot be raised to a negative power")
+    if __raises_overflow(): return __tested_power(a, b)
+    return __pow(a, b)
+def __tested_power(a: float, b: float) -> float:
+    r = __pow(a, b)
+    if (r == __infinity or r == -__infinity) and a - a == 0.0 and b - b == 0.0 and a != 0.0:
+        __stop_overflow("(34, 'Numerical result out of range')")
+    return r
+
 # `pow(2, -1)` is written as `2 ** -1` by the compiler, which gives a float for a negative literal.
 def pow(base, exp):
     return base ** exp
@@ -1524,8 +1535,14 @@ def __raise_index(text: str): raise IndexError(text)
 def __raise_zero(text: str): raise ZeroDivisionError(text)
 def __raise_assert(text: str): raise AssertionError(text)
 def __raise_value(text: str): raise ValueError(text)
-# For mistakes of the program text that a `try` waits for, see `check/expected.rs`.
 def __raise_type(text: str): raise TypeError(text)
+# The text may show the two arguments that Python gives the error.
+def __raise_overflow(text: str):
+    e = OverflowError(text)
+    e.__many = text[0] == "("
+    raise e
+def __raise_runtime(text: str): raise RuntimeError(text)
+# For mistakes of the program text that a `try` waits for, see `check/expected.rs`. So is `__raise_type`.
 def __raise_attribute(text: str): raise AttributeError(text)
 def __raise_name(text: str): raise NameError(text)
 # `return NotImplemented` in the method of an operator, see `refusal.rs`.
@@ -1547,7 +1564,7 @@ def next(it):
         x = it.__next__()
         if x is not none:
             return x
-    raise StopIteration("the iterator has no more elements")
+    raise StopIteration()
 
 def next(it, default):
     if it is iter:
@@ -1568,6 +1585,11 @@ def next(it, default):
             pass
         return default
 
+# The place of the element i among n, where a `try` waits for the error of a wrong index.
+def __place(i: int, n: int, what: str) -> int:
+    if i >= n or i < -n: __stop_index(what + "index out of range")
+    return i + n if i < 0 else i
+
 # `tuple[T, ...]`: a tuple whose length is known only when the program runs, made by `tuple(xs)`.
 # It cannot be changed, so it can be a key.
 struct __Tuple[T]:
@@ -1580,7 +1602,8 @@ struct __Tuple[T]:
         return __Tuple(items)
 
     def __len__(self) -> int: return __list_len(self._items)
-    def __getitem__(self, i: int) -> T: return self._items[i]
+    def __getitem__(self, i: int) -> T:
+        return __index_unchecked(self._items, __place(i, __list_len(self._items), "tuple ")) if __raises_index() else self._items[i]
     def __slice__(self, lo: int?, hi: int?, step: int?) -> __Tuple[T]: return __Tuple(self._items.__slice__(lo, hi, step))
     def __iter__(self): return iter(self._items)
     def __contains__(self, x: T) -> bool: return self._items.__contains__(x)
@@ -1596,7 +1619,11 @@ struct __Tuple[T]:
     def __repr__(self) -> str:
         n = __list_len(self._items)
         return "(" + ", ".join([repr(x) for x in self._items]) + ("," if n == 1 else "") + ")"
-    def index(self, x: T) -> int: return self._items.index(x)
+    def index(self, x: T, start: int = 0) -> int:
+        try:
+            return self._items.index(x, start)
+        except ValueError:
+            raise ValueError("tuple.index(x): x not in tuple")
     def count(self, x: T) -> int: return self._items.count(x)
 
 # A complex number, `2j` in a program is `__Imag.literal(2.0)`. As in Python 3.13 a real number in a calculation
@@ -4580,7 +4607,8 @@ struct bytes:
         return bytes(__Octets(table))
 
     def __len__(self) -> int: return __list_len(self.__data)
-    def __getitem__(self, i: int) -> int: return int(self.__data[i])
+    def __getitem__(self, i: int) -> int:
+        return int(__index_unchecked(self.__data, __place(i, __list_len(self.__data), "")) if __raises_index() else self.__data[i])
     def __slice__(self, lo: int?, hi: int?, step: int?) -> bytes: return bytes(__Octets(self.__data.__slice__(lo, hi, step)))
     def __iter__(self) -> iter[int]:
         for x in self.__data:
@@ -4826,9 +4854,10 @@ class bytearray:
     def __view(self) -> bytes: return bytes(__Octets(self.__data))
 
     def __len__(self) -> int: return __list_len(self.__data)
-    def __getitem__(self, i: int) -> int: return int(self.__data[i])
-    def __setitem__(self, i: int, x: int): self.__data[i] = __byte(x)
-    def __delitem__(self, i: int): __list_remove_at(self.__data, i)
+    def __at(self, i: int) -> int: return __place(i, __list_len(self.__data), "bytearray ") if __raises_index() else i
+    def __getitem__(self, i: int) -> int: return int(self.__data[self.__at(i)])
+    def __setitem__(self, i: int, x: int): self.__data[self.__at(i)] = __byte(x)
+    def __delitem__(self, i: int): __list_remove_at(self.__data, self.__at(i))
     def __slice__(self, lo: int?, hi: int?, step: int?) -> bytearray: return bytearray(__Octets(self.__data.__slice__(lo, hi, step)))
     def __setslice__(self, lo: int?, hi: int?, step: int?, items): self.__data.__setslice__(lo, hi, step, __more_data(items))
     def __delslice__(self, lo: int?, hi: int?, step: int?): self.__data.__delslice__(lo, hi, step)
@@ -5252,7 +5281,7 @@ def __decode_utf16(data: list[u8], codec: str, errors: str) -> str:
 # Elements lo, lo+by, ... before hi, with Python's rules for missing and out-of-range bounds.
 def __list_step[T](xs: list[T], lo: int?, hi: int?, by: int) -> list[T]:
     if by == 0:
-        __panic("slice step cannot be zero")
+        __stop_value("slice step cannot be zero")
     n = __list_len(xs)
     first = 0 if by > 0 else -1
     last = n if by > 0 else n - 1
@@ -5860,7 +5889,8 @@ extend set[T]:
     def __xor__(self, o: set[T]) -> set[T]: return self.symmetric_difference(o)
 
     def add(self, x: T): __set_add(self, x)
-    def remove(self, x: T) -> bool: return __set_remove(self, x)
+    def remove(self, x: T):
+        if not __set_remove(self, x): __stop_key(repr(x))
     def discard(self, x: T): __set_remove(self, x)
     # Removes and returns the oldest element.
     def pop(self) -> T:

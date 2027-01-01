@@ -989,20 +989,23 @@ impl Parser<'_> {
             return self.expected("a pattern", "pola");
         }
         let at = self.pos;
-        let mut patterns = vec![self.pattern()?];
-        while self.eat(Op::Pipe) {
+        let mut patterns = vec![];
+        if self.at(Op::Star) {
+            patterns.push(self.rest_pattern(false)?);
+            if !self.here(Op::Comma) {
+                return self.expected("`,` behind the rest", "`,` di belakang sisanya");
+            }
+        } else {
             patterns.push(self.pattern()?);
+            while self.eat(Op::Pipe) {
+                patterns.push(self.pattern()?);
+            }
+            if self.here_kw(Kw::As) {
+                patterns = vec![self.as_pattern(at, patterns)?];
+            }
         }
         if self.here(Op::Comma) {
-            self.error(self.span(), "it is not clear what `,` means here", "arti `,` di sini tidak jelas");
-            self.help(
-                "write `case 1 | 2` for alternatives, or `case (a, b)` for a tuple",
-                "tulis `kasus 1 | 2` untuk pilihan, atau `kasus (a, b)` untuk tuple",
-            );
-            return Err(Reported);
-        }
-        if self.here_kw(Kw::As) {
-            patterns = vec![self.as_pattern(at, patterns)?];
+            patterns = vec![self.open_pattern(at, patterns)?];
         }
         let mut guard = None;
         if self.here_kw(Kw::If) {
@@ -1014,6 +1017,24 @@ impl Parser<'_> {
             guard = Some(e);
         }
         Ok((patterns, guard))
+    }
+
+    /// `case 0, *rest:`, a tuple without parentheses; `first`: the alternatives of its first part, already read.
+    fn open_pattern(&mut self, at: usize, first: Vec<Pattern>) -> P<Pattern> {
+        let mut parts = vec![self.as_pattern(at, first)?];
+        while self.here(Op::Comma) {
+            self.bump();
+            if self.at(Op::Colon) || self.at(Op::LBrace) || self.broke() || self.at_kw(Kw::If) {
+                break;
+            }
+            if self.at(Op::Star) {
+                let seen = parts.iter().any(|p| matches!(p.kind, PatternKind::Rest(_)));
+                parts.push(self.rest_pattern(seen)?);
+            } else {
+                parts.push(self.inner_pattern()?);
+            }
+        }
+        Ok(Pattern { kind: PatternKind::Tuple(parts), span: self.span_from(at) })
     }
 
     /// `a | b as name` with the alternatives already read.

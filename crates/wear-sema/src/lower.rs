@@ -851,15 +851,27 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
                 let mut pre = vec![];
                 let mut post = vec![];
+                // `xs[9] = d["z"]`: the error of the value comes before that of the place.
+                let first = self.may_raise(p) && self.may_raise(x);
+                let first = if first {
+                    let value = self.expr(x);
+                    Some(self.hold(value, "value", &mut pre))
+                } else {
+                    None
+                };
                 let place = match &p.kind {
                     // A new key is added.
                     TK::DictIndex(d, k) => {
-                        let (d, k) = (self.expr(d), self.expr(k));
+                        let d = self.element(d, &mut pre);
+                        let k = self.expr(k);
                         ex(ExprKind::DictIndex(Box::new(d), Box::new(k)), self.ty(p.ty), p.span)
                     }
+                    TK::Index(xs, i, unchecked) => self.list_item(xs, i, *unchecked, "list assignment index out of range", p, &mut pre),
                     _ => self.place(p, &mut pre, &mut post),
                 };
-                let value = if matches!(x.kind, TK::Zero) {
+                let value = if let Some(value) = first {
+                    value
+                } else if matches!(x.kind, TK::Zero) {
                     match self.zero(place.ty, span) {
                         Some(z) => z,
                         None => return,
@@ -878,7 +890,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let (mut pre, mut post) = (vec![], vec![]);
                 let place = self.place(p, &mut pre, &mut post);
                 let value = self.expr(x);
-                let value = self.divisor(*op, value, false, span);
+                let value = self.right_operand(*op, value, false, span);
                 pre.push(st(StmtKind::OpAssign(place, *op, value), span));
                 self.wrap(pre, post, span, out);
             }
@@ -1064,14 +1076,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn element(&mut self, e: &TExpr, out: &mut Block) -> Expr {
         let (ty, span) = (self.ty(e.ty), e.span);
         let kind = match &e.kind {
-            TK::Index(xs, i, unchecked) => {
-                let xs = self.element(xs, out);
-                let (mut xs, mut i) = (xs, self.expr(i));
-                if !unchecked {
-                    (xs, i) = self.in_range(xs, i, Builtin::ListLen, "list index out of range", span, out);
-                }
-                ExprKind::Index { list: Box::new(xs), index: Box::new(i), unchecked: *unchecked }
-            }
+            TK::Index(xs, i, unchecked) => return self.list_item(xs, i, *unchecked, "list index out of range", e, out),
             TK::DictIndex(d, k) => {
                 let d = self.element(d, out);
                 let kt = self.c.t.zonk(k.ty);
@@ -1082,6 +1087,33 @@ impl<'c, 'a> Lower<'c, 'a> {
             _ => return self.expr(e),
         };
         ex(kind, ty, span)
+    }
+
+    /// `xs[i]`, which is `e`, with the text of the error for a wrong index.
+    fn list_item(&mut self, xs: &TExpr, i: &TExpr, unchecked: bool, message: &str, e: &TExpr, out: &mut Block) -> Expr {
+        let (ty, span) = (self.ty(e.ty), e.span);
+        let xs = self.element(xs, out);
+        let (mut xs, mut i) = (xs, self.expr(i));
+        if !unchecked {
+            (xs, i) = self.in_range(xs, i, Builtin::ListLen, message, span, out);
+        }
+        ex(ExprKind::Index { list: Box::new(xs), index: Box::new(i), unchecked }, ty, span)
+    }
+
+    /// Evaluating `e` can end with an error that a `try` waits for.
+    fn may_raise(&mut self, e: &TExpr) -> bool {
+        if self.f().raises == 0 || e.is_simple() {
+            return false;
+        }
+        match &e.kind {
+            TK::Index(..) | TK::DictIndex(..) | TK::Stop(..) | TK::Block(..) | TK::Await(_) => return true,
+            TK::Call(..) | TK::CallMethod(..) | TK::CallClosure(..) | TK::CallExtern(..) | TK::Builtin(..) => return true,
+            TK::Binary(BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Shl | BinOp::Shr, ..) => return true,
+            _ => {}
+        }
+        let mut parts = vec![];
+        walk_expr(e, &mut |x| parts.push(x), &mut |_| {});
+        parts.into_iter().any(|x| self.may_raise(x))
     }
 
     /// Runs an expression whose value nobody wants.
@@ -1132,6 +1164,15 @@ impl<'c, 'a> Lower<'c, 'a> {
                 self.effect(a, out)
             }
             TK::Zero | TK::Error | TK::Lambda(_) | TK::Global(_) => {}
+            // `del xs[i]`
+            TK::Builtin(Builtin::ListRemoveAt, args) if args.len() == 2 && self.f().raises & Stop::Index.bit() != 0 => {
+                let (xs, i) = (self.expr(&args[0]), self.expr(&args[1]));
+                let mut ss = vec![];
+                let (xs, i) = self.in_range(xs, i, Builtin::ListLen, "list assignment index out of range", span, &mut ss);
+                let ty = self.ty(e.ty);
+                ss.push(st(StmtKind::Expr(bi(Builtin::ListRemoveAt, vec![xs, i], ty, span)), span));
+                self.scoped(ss, span, out);
+            }
             _ => {
                 let x = self.expr(e);
                 if is_simple(&x) {
@@ -1253,7 +1294,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let whole = |e: &TExpr| matches!(&e.kind, TK::Cast(x) if !matches!(self.c.t.get(x.ty), TyK::Float(_)));
                 let ints = whole(a) && whole(b);
                 let (a, b) = (self.expr(a), self.expr(b));
-                let b = self.divisor(*op, b, ints, span);
+                let b = self.right_operand(*op, b, ints, span);
                 ExprKind::Binary(*op, Box::new(a), Box::new(b))
             }
             TK::And(a, b) | TK::Or(a, b) => {
@@ -1289,6 +1330,11 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let a = self.expr(a);
                 if a.ty == ty {
                     return a;
+                }
+                if matches!((self.types.get(a.ty), self.types.get(ty)), (Type::Float(_), Type::Int(_))) {
+                    let mut ss = vec![];
+                    let a = self.is_finite(a, &mut ss);
+                    return self.with(ss, ex(ExprKind::Cast(Box::new(a)), ty, span));
                 }
                 match (&a.kind, self.types.get(ty)) {
                     (ExprKind::Int(v), Type::Float(_)) => ExprKind::Float(*v as f64),
@@ -1440,6 +1486,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let x = self.element(e, &mut ss);
                 return self.with(ss, x);
             }
+            TK::Raises(kind) => ExprKind::Bool(self.f().raises & kind.bit() != 0),
             TK::Stop(kind, text) => {
                 let raises = self.f().raises & kind.bit() != 0;
                 if let (true, Stop::Key, TK::Repr(key)) = (raises, kind, &text.kind) {
@@ -1660,34 +1707,93 @@ impl<'c, 'a> Lower<'c, 'a> {
         (d, k)
     }
 
-    /// The right operand of a division. `ints`: the operands were whole numbers.
-    fn divisor(&mut self, op: BinOp, b: Expr, ints: bool, span: Span) -> Expr {
+    /// A test that raises the error; `out` gets it. The caller knows that the error is caught.
+    fn raise_if(&mut self, test: Expr, kind: Stop, message: Expr, out: &mut Block) {
+        let span = test.span;
+        let raise = self.raise(kind, message, span);
+        out.push(st(StmtKind::If(test, vec![st(StmtKind::Expr(raise), span)], vec![]), span));
+    }
+
+    /// The right operand of a division or a shift. `ints`: the operands were whole numbers.
+    fn right_operand(&mut self, op: BinOp, b: Expr, ints: bool, span: Span) -> Expr {
         let float = matches!(self.types.get(b.ty), Type::Float(_));
-        let message = match op {
-            BinOp::Div if ints => "division by zero",
-            BinOp::Div => "float division by zero",
-            BinOp::FloorDiv if float => "float floor division by zero",
-            BinOp::FloorDiv => "integer division or modulo by zero",
-            BinOp::Mod if float => "float modulo by zero",
-            BinOp::Mod => "integer modulo by zero",
+        let (kind, compare, message) = match op {
+            BinOp::Div if ints => (Stop::Zero, BinOp::Eq, "division by zero"),
+            BinOp::Div => (Stop::Zero, BinOp::Eq, "float division by zero"),
+            BinOp::FloorDiv if float => (Stop::Zero, BinOp::Eq, "float floor division by zero"),
+            BinOp::FloorDiv => (Stop::Zero, BinOp::Eq, "integer division or modulo by zero"),
+            BinOp::Mod if float => (Stop::Zero, BinOp::Eq, "float modulo by zero"),
+            BinOp::Mod => (Stop::Zero, BinOp::Eq, "integer modulo by zero"),
+            BinOp::Shl | BinOp::Shr => (Stop::Value, BinOp::Lt, "negative shift count"),
             _ => return b,
         };
         let known = match b.kind {
-            ExprKind::Int(n) => n != 0,
+            ExprKind::Int(n) => n > 0 || kind == Stop::Zero && n != 0,
             ExprKind::Float(x) => x != 0.0,
             _ => false,
         };
-        if known || self.f().raises & Stop::Zero.bit() == 0 {
+        if known || self.f().raises & kind.bit() == 0 {
             return b;
         }
         let mut ss = vec![];
         let b = self.hold(b, "by", &mut ss);
         let zero = ex(if float { ExprKind::Float(0.0) } else { ExprKind::Int(0) }, b.ty, span);
-        let test = ex(ExprKind::Binary(BinOp::Eq, Box::new(b.clone()), Box::new(zero)), BOOL_T, span);
-        let raise = self.raise(Stop::Zero, text(message, span), span);
-        ss.push(st(StmtKind::If(test, vec![st(StmtKind::Expr(raise), span)], vec![]), span));
+        let test = ex(ExprKind::Binary(compare, Box::new(b.clone()), Box::new(zero)), BOOL_T, span);
+        self.raise_if(test, kind, text(message, span), &mut ss);
         // A block even around a simple value: the test runs after the left operand.
         self.with(ss, b)
+    }
+
+    /// `int(x)` of an infinity or nan.
+    fn is_finite(&mut self, x: Expr, out: &mut Block) -> Expr {
+        let (value, overflow) = (self.f().raises & Stop::Value.bit() != 0, self.f().raises & Stop::Overflow.bit() != 0);
+        if !value && !overflow || matches!(x.kind, ExprKind::Float(_)) {
+            return x;
+        }
+        let x = self.hold(x, "x", out);
+        let (ty, span) = (x.ty, x.span);
+        let two = |op: BinOp, a: &Expr, b: &Expr, ty: TypeId| ex(ExprKind::Binary(op, Box::new(a.clone()), Box::new(b.clone())), ty, span);
+        if value {
+            let test = two(BinOp::Ne, &x, &x, BOOL_T);
+            self.raise_if(test, Stop::Value, text("cannot convert float NaN to integer", span), out);
+        }
+        if overflow {
+            let nothing = two(BinOp::Sub, &x, &x, ty);
+            let zero = ex(ExprKind::Float(0.0), ty, span);
+            let strange = two(BinOp::Ne, &nothing, &zero, BOOL_T);
+            let test = ex(ExprKind::And(Box::new(two(BinOp::Eq, &x, &x, BOOL_T)), Box::new(strange)), BOOL_T, span);
+            self.raise_if(test, Stop::Overflow, text("cannot convert float infinity to integer", span), out);
+        }
+        x
+    }
+
+    /// `chr(code)` for a number that is no character.
+    fn is_character(&mut self, code: Expr, out: &mut Block) -> Expr {
+        if self.f().raises & Stop::Value.bit() == 0 {
+            return code;
+        }
+        let code = self.hold(code, "code", out);
+        let span = code.span;
+        let against = |op: BinOp, n: i128| ex(ExprKind::Binary(op, Box::new(code.clone()), Box::new(ex(ExprKind::Int(n), code.ty, span))), BOOL_T, span);
+        let test = ex(ExprKind::Or(Box::new(against(BinOp::Lt, 0)), Box::new(against(BinOp::Gt, 0x10ffff))), BOOL_T, span);
+        self.raise_if(test, Stop::Value, text("chr() arg not in range(0x110000)", span), out);
+        code
+    }
+
+    /// `ord(c)` for a text that is not one character.
+    fn is_one_character(&mut self, c: Expr, out: &mut Block) -> Expr {
+        if self.f().raises & Stop::Type.bit() == 0 {
+            return c;
+        }
+        let c = self.hold(c, "c", out);
+        let span = c.span;
+        let count = bi(Builtin::StrLen, vec![c.clone()], INT_T, span);
+        let one = ex(ExprKind::Int(1), INT_T, span);
+        let test = ex(ExprKind::Binary(BinOp::Ne, Box::new(count.clone()), Box::new(one)), BOOL_T, span);
+        let count = bi(Builtin::IntToStr, vec![count], STR_T, span);
+        let message = vec![text("ord() expected a character, but string of length ", span), count, text(" found", span)];
+        self.raise_if(test, Stop::Type, concat(message, span), out);
+        c
     }
 
     fn call(&mut self, i: InstId, args: &[TExpr], ty: TypeId, span: Span) -> Expr {
@@ -1750,6 +1856,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                 };
                 let (xs, i) = self.in_range(xs, i, len, message, span, &mut ss);
                 args = vec![xs, i];
+            }
+            (Builtin::StrChr, 1) => {
+                let code = args.pop().expect("one argument");
+                args = vec![self.is_character(code, &mut ss)];
+            }
+            (Builtin::StrOrd, 1) => {
+                let c = args.pop().expect("one argument");
+                args = vec![self.is_one_character(c, &mut ss)];
             }
             (Builtin::ListPop, 1) => {
                 let xs = args.pop().expect("one argument");

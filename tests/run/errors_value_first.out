@@ -1,0 +1,12 @@
+KeyError 'zz'
+KeyError 'zz'
+Zero integer division or modulo by zero
+IndexError list index out of range
+KeyError 'zz'
+IndexError list index out of range
+KeyError 'zz'
+KeyError 'zz'
+IndexError list assignment index out of range
+KeyError 'zz'
+KeyError 'q'
+[1] [[0]] [1] {'x': {'y': 1}}
