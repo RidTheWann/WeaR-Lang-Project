@@ -234,27 +234,38 @@ impl<'a> Checker<'a> {
     }
 
     /// The types among them that have an attribute: `T` itself or, where only some subclasses have it, those.
-    fn held_with(&mut self, name: &str, call: bool) -> Vec<Ty> {
+    pub(super) fn held_with(&mut self, name: &str, call: bool) -> Vec<Ty> {
         let mut out = vec![];
         for t in self.held() {
-            let mut todo = vec![t];
-            while let Some(t) = todo.pop() {
-                if self.has_own(t, name, call) {
-                    if !out.contains(&t) {
-                        out.push(t);
-                    }
-                } else if self.is_class(t) {
-                    let TyK::Nom(d, _) = self.t.get(t) else { continue };
-                    for c in self.d.real_children(d) {
-                        if self.d.ty(c).generics.is_empty() {
-                            let c = self.t.mk(TyK::Nom(c, Rc::from([])));
-                            todo.push(c);
-                        }
+            self.nearest_with(t, name, call, &mut out);
+        }
+        out
+    }
+
+    /// The type of an object or the classes below it that have the method `name`.
+    pub(super) fn classes_with(&mut self, t: Ty, name: &str) -> Vec<Ty> {
+        let mut out = vec![];
+        self.nearest_with(t, name, true, &mut out);
+        out
+    }
+
+    fn nearest_with(&mut self, t: Ty, name: &str, call: bool, out: &mut Vec<Ty>) {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            if self.has_own(t, name, call) {
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            } else if self.is_class(t) {
+                let TyK::Nom(d, _) = self.t.get(t) else { continue };
+                for c in self.d.real_children(d) {
+                    if self.d.ty(c).generics.is_empty() {
+                        let c = self.t.mk(TyK::Nom(c, Rc::from([])));
+                        todo.push(c);
                     }
                 }
             }
         }
-        out
     }
 
     fn has_own(&mut self, t: Ty, name: &str, call: bool) -> bool {
@@ -331,7 +342,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Asks which of the types `all` the value in `j` has and does `act` with it. `plain`: if none of them, with `j` itself.
-    fn by_thing(&mut self, j: TExpr, all: &[Ty], unfit: Unfit, plain: bool, span: Span, act: &mut dyn FnMut(&mut Self, TExpr) -> TExpr) -> Option<TExpr> {
+    pub(super) fn by_thing(&mut self, j: TExpr, all: &[Ty], unfit: Unfit, plain: bool, span: Span, act: &mut dyn FnMut(&mut Self, TExpr) -> TExpr) -> Option<TExpr> {
         if all.is_empty() {
             return None;
         }
@@ -425,9 +436,17 @@ impl<'a> Checker<'a> {
         Some(self.held_with(name, false)).filter(|all| !all.is_empty())
     }
 
+    /// In `std/json.wr` an operator means the data. The rest of the library adds up objects, too: `accumulate(rows)`.
+    fn in_json(&self) -> bool {
+        let env = &self.cxr().env;
+        env.is_std
+            && self.json_entry("_Held").and_then(|e| e.ty).is_some_and(|d| self.d.ty(d).module == env.module)
+            && !matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).name().starts_with("__any_"))
+    }
+
     /// `row["price"] * row["n"]`, `today - row["when"]`: the operator of the object that the `Json` holds.
     pub(super) fn thing_binary(&mut self, op: ast::BinOp, a: &TExpr, b: &TExpr, span: Span) -> Option<TExpr> {
-        if std::mem::take(&mut self.plain_json) || self.cxr().env.is_std || self.strict {
+        if std::mem::take(&mut self.plain_json) || self.strict || self.in_json() {
             return None;
         }
         let (sign, method, reflected) = super::ops::op_name(op);

@@ -2542,6 +2542,11 @@ impl<'a> Checker<'a> {
                 })
             }
             ("__holds_any", []) => Some(self.holds_any()),
+            // Some object that the program puts into a `Json` has this method.
+            ("__some_have", [m]) => {
+                let ExprKind::Str(m) = &m.value.kind else { return None };
+                Some(self.some_have(m))
+            }
             // The type of `x`, which is not evaluated, is some `T?`.
             ("__takes_none", [x]) => {
                 let x = self.expr(&x.value, None);

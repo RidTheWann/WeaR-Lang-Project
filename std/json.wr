@@ -36,6 +36,11 @@ enum Json:
                 case (Other(x), _): return x.item(key)
                 case (_, Str(name)): return self[name]
                 case (_, Int(i)): return self[i]
+                case (Object(_), _): raise KeyError(key)
+                case (_, Other(k)):
+                    i = k.asked("__index__")
+                    if i is not none: return self[i]
+                    raise self._no_index(key.__type_name())
                 case _: raise self._no_index(key.__type_name())
         else:
             match self:
@@ -51,6 +56,7 @@ enum Json:
             case List(items): return Json.List(items.__slice__(lo, hi, step))
             case Tuple(items): return Json.Tuple(items.__slice__(lo, hi, step))
             case Str(text): return Json.Str(text.__slice__(lo, hi, step))
+            case Other(x): return x.cut(lo, hi, step)
             case Object(_): raise TypeError("unhashable type: 'slice'")
             case _: raise self._no_index("slice")
 
@@ -112,13 +118,13 @@ enum Json:
     # A method that values of this kind do not have.
     def _lacks(self, name: str) -> AttributeError: return AttributeError(f"'{self.__type_name()}' object has no attribute '{name}'")
 
-    # none when this is not an object or has no such field.
-    def get(self, name: str) -> Json?:
-        match self:
-            case Object(fields): return fields.get(name)
-            case _: return none
+    # none if there is no such field. AttributeError if this is not an object at all.
+    def get(self, name: str) -> Json?: return self._fields("get").get(name)
     def get(self, name: str, default: Json) -> Json: return self.get(name) ?? default
-    def has(self, name: str) -> bool: return self.get(name) is not none
+    def has(self, name: str) -> bool:
+        match self:
+            case Object(fields): return name in fields
+            case _: return false
 
     # A field of an object, an element of a list or a part of a text.
     def __contains__(self, value: Json) -> bool:
@@ -130,7 +136,7 @@ enum Json:
             case List(items): return any(x == value for x in items)
             case Tuple(items): return any(x == value for x in items)
             case Str(text): return value.__as_str() in text
-            case Other(x): return any(y == value for y in x.each())
+            case Other(x): return x.holds(value)
             case _: raise TypeError(f"argument of type '{self.__type_name()}' is not iterable")
 
     # The elements of a list, the names of the fields of an object or the characters of a text.
@@ -182,6 +188,21 @@ enum Json:
             case _: return Json.List(self.as_list().copy())
     def floor(self) -> int: return self.__as_float().floor()
     def ceil(self) -> int: return self.__as_float().ceil()
+    def __floor__(self) -> int: return int(self._asked("__floor__") ?? Json.Int(self.floor()))
+    def __ceil__(self) -> int: return int(self._asked("__ceil__") ?? Json.Int(self.ceil()))
+    def __trunc__(self) -> int: return int(self._asked("__trunc__") ?? self)
+    # From the last element to the first.
+    def __reversed__(self) -> list[Json]:
+        r = self._asked("__reversed__")
+        if r is not none: return list(r)
+        out = list(self.__iter__())
+        out.reverse()
+        return out
+    # What the method with this name gives if this is an object that has it: `abs(j)` asks for `__abs__`.
+    def _asked(self, method: str) -> Json?:
+        match self:
+            case Other(x): return x.asked(method)
+            case _: return none
 
     # Elements of a list, fields of an object or characters of a string.
     def __len__(self) -> int:
@@ -297,6 +318,10 @@ enum Json:
         match self:
             case Int(v): return v
             case Bool(v): return int(v)
+            case Other(x):
+                i = x.asked("__index__")
+                if i is not none: return i.__as_int()
+                raise self._needs("an int")
             case _: raise self._needs("an int")
     def __as_float(self) -> float:
         match self:
@@ -343,6 +368,34 @@ enum Json:
             case Bool(v): return float(v)
             case _: return none
 
+    # The value after `self += o` and the like if that changes a list, a dict, a set or an object, else none.
+    def __change(self, sign: str, o: Json) -> Json?:
+        match self:
+            case List(items):
+                n = o._whole()
+                if sign == "+":
+                    items.extend(list(o.__iter__()))
+                elif sign == "*" and n is not none:
+                    items.__times(n)
+                else:
+                    return none
+                return self
+            case Object(fields):
+                if sign != "|": return none
+                match o:
+                    case Object(more): fields.update(more)
+                    case List(pairs):
+                        for p in pairs: self[p[0]] = p[1]
+                    case _: return none
+                return self
+            case Other(x): return self if x.change(sign, o) else none
+            case _: return none
+    # `a | b` and the like if both are sets
+    def _sets(self, sign: str, o: Json) -> Json?:
+        match self:
+            case Other(x): return x.set_with(sign, o)
+            case _: return none
+
     def __add__(self, o: Json) -> Json:
         match (self, o):
             case (Str(s), Str(t)): return Json.Str(s + t)
@@ -363,6 +416,8 @@ enum Json:
         x, y = self._real(), o._real()
         if x is not none and y is not none:
             return Json.Float(x - y)
+        rest = self._sets("-", o)
+        if rest is not none: return rest
         raise _unsupported("-", self, o)
     def __mul__(self, o: Json) -> Json:
         a, b = self._whole(), o._whole()
@@ -424,15 +479,21 @@ enum Json:
             case (Bool(_), Bool(_)): return Json.Bool(x != 0)
             case _: return Json.Int(x)
     def __and__(self, o: Json) -> Json:
+        both = self._sets("&", o)
+        if both is not none: return both
         a, b = self._bits("&", o)
         return self._bit_result(o, a & b)
     def __or__(self, o: Json) -> Json:
         match (self, o):
             case (Object(a), Object(b)): return Json.Object(a | b)
             case _: pass
+        all = self._sets("|", o)
+        if all is not none: return all
         a, b = self._bits("|", o)
         return self._bit_result(o, a | b)
     def __xor__(self, o: Json) -> Json:
+        one = self._sets("^", o)
+        if one is not none: return one
         a, b = self._bits("^", o)
         return self._bit_result(o, a ^ b)
     def __lshift__(self, o: Json) -> Json:
@@ -446,7 +507,18 @@ enum Json:
     def __rxor__(self, o: Json) -> Json: return o ^ self
     def __rlshift__(self, o: Json) -> Json: return o << self
     def __rrshift__(self, o: Json) -> Json: return o >> self
+    def __divmod__(self, o: Json) -> (Json, Json):
+        r: Json? = none
+        match (self, o):
+            case (Other(x), _): r = x.asked_about("__divmod__", o)
+            case (_, Other(x)): r = x.asked_about("__rdivmod__", self)
+            case _: pass
+        if r is not none: return (r[0], r[1])
+        return (self // o, self % o)
+    def __rdivmod__(self, o: Json) -> (Json, Json): return divmod(o, self)
     def __invert__(self) -> Json:
+        r = self._asked("__invert__")
+        if r is not none: return r
         x = self._whole()
         if x is none:
             raise TypeError(f"bad operand type for unary ~: '{self.__type_name()}'")
@@ -459,15 +531,29 @@ enum Json:
     def __rmod__(self, o: Json) -> Json: return o % self
     def __rpow__(self, o: Json) -> Json: return o ** self
     def __neg__(self) -> Json:
+        r = self._asked("__neg__")
+        if r is not none: return r
         if self._real() is none:
             raise TypeError(f"bad operand type for unary -: '{self.__type_name()}'")
         return Json.Int(0) - self if self._whole() is not none else Json.Float(-self.__as_float())
+    def __pos__(self) -> Json:
+        r = self._asked("__pos__")
+        if r is not none: return r
+        if self._real() is none:
+            raise TypeError(f"bad operand type for unary +: '{self.__type_name()}'")
+        return self + Json.Int(0)
     def __abs__(self) -> Json:
+        r = self._asked("__abs__")
+        if r is not none: return r
         x = self._real()
         if x is none:
             raise TypeError(f"bad operand type for abs(): '{self.__type_name()}'")
         return -self if x < 0.0 else self + Json.Int(0)
-    def __round__(self) -> int:
+    # An int, unless the program has objects that say themselves what it is.
+    def __round__(self):
+        if __some_have("__round__"): return self._asked("__round__") ?? Json.Int(self._rounded())
+        else: return self._rounded()
+    def _rounded(self) -> int:
         match self:
             case Int(v): return v
             case _: return round(self._real() ?? self._no_round())
@@ -475,6 +561,7 @@ enum Json:
     def __round__(self, digits: int) -> Json:
         match self:
             case Float(v): return Json.Float(round(v, digits))
+            case Other(x): return x.asked_about("__round__", Json.Int(digits)) ?? Json.Float(self._no_round())
             case _: return Json.Int(round(self.__as_int(), digits))
 
     def __hash__(self) -> int:
@@ -497,6 +584,7 @@ enum Json:
             case Int(v): return __format(v, spec)
             case Float(v): return __format(v, spec)
             case Bool(v): return __format(v, spec)
+            case Other(x): return x.formatted(spec)
             case _: return __format(str(self), spec)
 
     # int(j) and float(j) also accept text that holds a number, as in Python.
@@ -506,14 +594,23 @@ enum Json:
             case Float(v): return int(v)
             case Bool(v): return int(v)
             case Str(v): return int(v)
-            case _: raise TypeError(f"int() argument must be a string, a bytes-like object or a real number, not '{self.__type_name()}'")
+            case Other(x):
+                r = x.asked("__int__") ?? x.asked("__index__") ?? x.asked("__trunc__")
+                if r is not none: return r.__as_int()
+                raise self._not_a_number("int() argument must be a string, a bytes-like object")
+            case _: raise self._not_a_number("int() argument must be a string, a bytes-like object")
     def __float__(self) -> float:
         match self:
             case Float(v): return v
             case Int(v): return float(v)
             case Bool(v): return float(v)
             case Str(v): return float(v)
-            case _: raise TypeError(f"float() argument must be a string or a real number, not '{self.__type_name()}'")
+            case Other(x):
+                r = x.asked("__float__") ?? x.asked("__index__")
+                if r is not none: return r.__as_float()
+                raise self._not_a_number("float() argument must be a string")
+            case _: raise self._not_a_number("float() argument must be a string")
+    def _not_a_number(self, text: str) -> TypeError: return TypeError(f"{text} or a real number, not '{self.__type_name()}'")
 
     # 1, 1.0 and true are equal. Only two numbers or bools, two strings or two lists have an order.
     def __eq__(self, o: Json) -> bool:
@@ -528,6 +625,7 @@ enum Json:
             case (List(a), List(b)): return a == b
             case (Tuple(a), Tuple(b)): return a == b
             case (Object(a), Object(b)): return a == b
+            case (Other(a), Other(b)): return a.same(o) or a.type_name() != b.type_name() and b.same(self)
             case (Other(a), _): return a.same(o)
             case (_, Other(b)): return b.same(self)
             case _:
@@ -660,6 +758,14 @@ class _Thing:
     def is_true(self) -> bool: return true
     def size(self) -> int: raise TypeError(f"object of type '{self.type_name()}' has no len()")
     def each(self) -> list[Json]: raise TypeError(f"'{self.type_name()}' object is not iterable")
+    def holds(self, x: Json) -> bool: return any(y == x for y in self.each())
+    def formatted(self, spec: str) -> str: return __format(self.text(), spec)
+    # What the method of the object gives, or none if it has no such method.
+    def asked(self, method: str) -> Json?: return none
+    def asked_about(self, method: str, x: Json) -> Json?: return none
+    def cut(self, lo: int?, hi: int?, step: int?) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
+    def set_with(self, sign: str, o: Json) -> Json?: return none
+    def change(self, sign: str, o: Json) -> bool: return false
     def item(self, key: Json) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
     def set_item(self, key: Json, value: Json): raise TypeError(f"'{self.type_name()}' object does not support item assignment")
     def remove_item(self, key: Json): raise TypeError(f"'{self.type_name()}' object doesn't support item deletion")
@@ -697,7 +803,9 @@ class _Held[T](_Thing):
         # A dict that compares its keys cannot give an error back.
         try:
             x = self._other(o)
-            return x is not none and self.value == x
+            if x is not none: return self.value == x
+            r = __ask(self.value, "__eq__", o)
+            return r is not none and bool(r)
         except Exception as e:
             panic(type(e) + " in __eq__")
     def is_same(self, o: Json) -> bool:
@@ -708,9 +816,12 @@ class _Held[T](_Thing):
                 else:
                     return self.value == x.value
             case _: return false
-    def has_order(self, o: Json) -> bool: return __has_method(self.value, "__lt__") and self._other(o) is not none
+    def has_order(self, o: Json) -> bool: return (self.value is set or __has_method(self.value, "__lt__")) and self._other(o) is not none
     def before(self, o: Json) -> bool:
-        if __has_method(self.value, "__lt__"):
+        if self.value is set:
+            x = self._other(o)
+            return x is not none and self.value < x
+        elif __has_method(self.value, "__lt__"):
             x = self._other(o)
             return x is not none and self.value < x
         else:
@@ -737,19 +848,85 @@ class _Held[T](_Thing):
         elif __has_method(self.value, "__len__"):
             return len(self.value) > 0
         else:
-            return true
+            r = __ask(self.value, "__bool__") ?? __ask(self.value, "__len__")
+            return r is none or bool(r)
     def size(self) -> int:
         if __has_method(self.value, "__len__"):
             return len(self.value)
         else:
-            raise TypeError(f"object of type '{self.type_name()}' has no len()")
+            n = __ask(self.value, "__len__")
+            if n is none: raise TypeError(f"object of type '{self.type_name()}' has no len()")
+            return n.__as_int()
     def each(self) -> list[Json]:
         if __has_method(self.value, "__iter__") or __has_method(self.value, "__next__"):
             return [to_json(x) for x in self.value]
         elif self.value is dict or self.value is set:
             return [to_json(x) for x in self.value]
         else:
-            raise TypeError(f"'{self.type_name()}' object is not iterable")
+            r = __ask(self.value, "__iter__")
+            if r is none: raise TypeError(f"'{self.type_name()}' object is not iterable")
+            return r.__iter__()
+    def holds(self, x: Json) -> bool:
+        if self.value is set[Json]:
+            return x in self.value
+        elif self.value is dict[Json, Json]:
+            return x in self.value
+        elif __has_method(self.value, "keys"):
+            return super().holds(x)
+        else:
+            r = __ask(self.value, "__contains__", x)
+            return super().holds(x) if r is none else bool(r)
+    def formatted(self, spec: str) -> str:
+        r = __ask(self.value, "__format__", spec)
+        return super().formatted(spec) if r is none else str(r)
+    def asked(self, method: str) -> Json?:
+        match method:
+            case "__abs__": return __ask(self.value, "__abs__")
+            case "__neg__": return __ask(self.value, "__neg__")
+            case "__pos__": return __ask(self.value, "__pos__")
+            case "__invert__": return __ask(self.value, "__invert__")
+            case "__index__": return __ask(self.value, "__index__")
+            case "__int__": return __ask(self.value, "__int__")
+            case "__float__": return __ask(self.value, "__float__")
+            case "__round__": return __ask(self.value, "__round__")
+            case "__floor__": return __ask(self.value, "__floor__")
+            case "__ceil__": return __ask(self.value, "__ceil__")
+            case "__trunc__": return __ask(self.value, "__trunc__")
+            case "__reversed__": return __ask(self.value, "__reversed__")
+            case _: return none
+    def asked_about(self, method: str, x: Json) -> Json?:
+        match method:
+            case "__round__": return __ask(self.value, "__round__", x)
+            case "__divmod__": return __ask(self.value, "__divmod__", x)
+            case "__rdivmod__": return __ask(self.value, "__rdivmod__", x)
+            case _: return none
+    def cut(self, lo: int?, hi: int?, step: int?) -> Json:
+        r = __ask(self.value, "__slice__", lo, hi, step) ?? __ask(self.value, "__getitem__", __slice_of(lo, hi, step))
+        return super().cut(lo, hi, step) if r is none else r
+    def set_with(self, sign: str, o: Json) -> Json?:
+        if self.value is set:
+            x = self._other(o)
+            if x is none: return none
+            match sign:
+                case "|": return __hold(self.value | x)
+                case "&": return __hold(self.value & x)
+                case "-": return __hold(self.value - x)
+                case _: return __hold(self.value ^ x)
+        else:
+            return none
+    def change(self, sign: str, o: Json) -> bool:
+        if self.value is set:
+            x = self._other(o)
+            if x is none: return false
+            match sign:
+                case "|": self.value |= x
+                case "&": self.value &= x
+                case "-": self.value -= x
+                case "^": self.value ^= x
+                case _: return false
+            return true
+        else:
+            return false
     # A dict whose keys are not texts is a `dict[Json, Json]` here.
     def item(self, key: Json) -> Json:
         if self.value is dict:
@@ -903,6 +1080,8 @@ def __more(all: dict[str, Json], key: str, kind: str) -> Json:
     if key in all: return all[key]
     return __no_attr(kind, key)
 
+# `a + b` in the library, with the operators of objects
+def __any_sum(a: Json, b: Json) -> Json: return a + b
 def __no_operator(sign: str, a: Json, b: Json) -> Json: raise _unsupported(sign, a, b)
 def _unsupported(sign: str, a: Json, b: Json) -> TypeError:
     left, right = a.__type_name(), b.__type_name()
@@ -918,7 +1097,7 @@ extend list[Json]:
     def sum(self) -> Json:
         var total = Json.Int(0)
         for x in self:
-            total = total + x
+            total = __any_sum(total, x)
         return total
 
 def _index(i: int, n: int, what: str) -> int:
