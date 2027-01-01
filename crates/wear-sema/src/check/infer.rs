@@ -687,6 +687,7 @@ impl<'a> Checker<'a> {
                 let span = e.span;
                 self.try_coerce(e, to).unwrap_or(TExpr::error(span))
             }
+            Err(e) if to == INT && matches!(why, Why::Index) && self.t.get(e.ty) == TyK::Bool => self.cast(e, INT),
             Err(e) if to == INT && self.stands_for_index(e.ty, why) => {
                 let span = e.span;
                 let n = self.method_call_typed(e, "__index__", vec![], span);
