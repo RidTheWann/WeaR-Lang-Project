@@ -30,6 +30,7 @@ pub fn made_name(class: &str) -> String {
 pub const BARE: &str = "__bare";
 const NEW: &str = "new@";
 const INIT: &str = "init@";
+const PLAIN: &str = "plain@";
 
 struct Known {
     bases: Vec<Name>,
@@ -52,7 +53,7 @@ fn method<'a>(c: &'a ClassDef, n: &str) -> Option<&'a Rc<FuncDef>> {
 /// ```
 ///
 /// `Config` and the classes below it get a copy of this method, `new@Config`, where `cls._all` is `Singleton._all` and
-/// `super().__call__(...)` is `cls(..., __bare=True)`.
+/// `super().__call__(...)` is `cls(..., __bare=True)` or `cls.plain@Config(...)`.
 pub fn metaclasses(l: &mut Loaded, diags: &mut Vec<Diag>) {
     let is_type = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, args } if args.is_empty() && path.len() == 1 && &*path[0].name == "type");
     let user = || l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body);
@@ -87,7 +88,7 @@ pub fn metaclasses(l: &mut Loaded, diags: &mut Vec<Diag>) {
         }
         None
     };
-    let mut makers: HashMap<Name, [Rc<FuncDef>; 2]> = HashMap::new();
+    let mut makers: HashMap<Name, [Rc<FuncDef>; 3]> = HashMap::new();
     for c in classes.values() {
         let Some(m) = of(c).and_then(|n| metas.get(&n)) else { continue };
         if let Some(f) = method(m, "__call__").filter(|f| f.params.first().is_some_and(|p| !p.star)) {
@@ -95,7 +96,8 @@ pub fn metaclasses(l: &mut Loaded, diags: &mut Vec<Diag>) {
             let run = called(m, f, c, init(c).as_deref());
             // `made` leaves out `cls`, which `run` has no more.
             let all = FuncDef { params: std::iter::once(crate::decorate::param("cls", None, at)).chain(run.params.iter().cloned()).collect(), ..(*run).clone() };
-            makers.insert(n.clone(), [run, made(&n, true, Some((n.clone(), Rc::new(all))), None, at)]);
+            let plain = plain(&n, init(c).as_deref(), at);
+            makers.insert(n.clone(), [run, plain, made(&n, true, Some((n.clone(), Rc::new(all))), None, at)]);
         }
     }
     for s in l.mods.iter_mut().filter(|m| !m.is_std).flat_map(|m| &mut m.ast.body) {
@@ -161,14 +163,15 @@ fn called(meta: &ClassDef, f: &FuncDef, c: &ClassDef, init: Option<&FuncDef>) ->
         match &mut e.kind {
             ExprKind::Call { callee, args } if makes => {
                 let of_type = matches!(&callee.kind, ExprKind::Attr { obj, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "type"));
-                **callee = name(&cls.name, span);
                 if of_type && !args.is_empty() {
                     args.remove(0);
                 }
                 if simple {
-                    *args = handed(&own, span);
+                    **callee = name(&cls.name, span);
+                    *args = bare_args(&own, span);
+                } else {
+                    **callee = attr(&cls.name, &ident(format!("{PLAIN}{}", c.name.name), span), span);
                 }
-                args.push(Arg { name: Some(ident(BARE, span)), value: Expr { kind: ExprKind::Bool(true), span } });
             }
             ExprKind::Attr { obj, name: n, .. } if matches!(&obj.kind, ExprKind::Name(x) if *x == cls.name) && meta.fields.iter().any(|f| f.name.name == n.name) => {
                 **obj = name(&meta.name.name, obj.span);
@@ -179,6 +182,21 @@ fn called(meta: &ClassDef, f: &FuncDef, c: &ClassDef, init: Option<&FuncDef>) ->
     f.name = ident(format!("{NEW}{}", c.name.name), c.name.span);
     f.cls = Some(cls);
     Rc::new(f)
+}
+
+fn bare_args(params: &[Param], span: Span) -> Vec<Arg> {
+    let mut args = handed(params, span);
+    args.push(Arg { name: Some(ident(BARE, span)), value: Expr { kind: ExprKind::Bool(true), span } });
+    args
+}
+
+/// `def plain@Config(cls, path): return cls(path, __bare=True)` for a `__call__` that does more with its arguments: the
+/// function can be called with a list and a dict.
+fn plain(class: &Name, init: Option<&FuncDef>, span: Span) -> Rc<FuncDef> {
+    let params: Vec<Param> = init.map_or(vec![], |f| f.params[1..].to_vec());
+    let value = Expr { kind: ExprKind::Call { callee: Box::new(name("cls", span)), args: bare_args(&params, span) }, span };
+    let f = crate::decorate::method(&format!("{PLAIN}{class}"), params, Some(class), vec![stmt(StmtKind::Return(Some(value)), span)], span);
+    Rc::new(FuncDef { cls: Some(ident("cls", span)), ..(*f).clone() })
 }
 
 /// The parameters as the arguments of another call

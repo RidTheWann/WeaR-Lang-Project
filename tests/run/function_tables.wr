@@ -1,0 +1,94 @@
+# Lists, tuples and dicts of functions that take and give values of different types
+steps = [str.strip, lambda s: s.split(), lambda ws: "-".join(ws)]
+v = "  Hello World "
+for f in steps:
+    v = f(v)
+print(v)
+def compose(*fs):
+    def run(x):
+        for f in fs:
+            x = f(x)
+        return x
+    return run
+print(compose(str.strip, lambda s: s.split(), len, lambda n: n * 2)("  a b c "))
+def run(fs, x):
+    for f in fs:
+        x = f(x)
+    return x
+print(run([str.split, sorted, lambda ws: ", ".join(ws), str.upper], "b c a"))
+print(run([lambda x: x + 1, str, lambda s: s + "!", list, len], 41))
+def parse(s): return [int(x) for x in s.split(",")]
+def total(xs): return sum(xs)
+def show(n): return f"<{n}>"
+print(run([parse, total, show], "1,2,3"), run((parse, max), "4,9"))
+import operator as op
+OPS = {"+": lambda a, b: a + b, "<": lambda a, b: a < b, "max": max}
+row = [1, "x", 2, 2.5]
+print(OPS["<"](row[0], row[2]), OPS["+"](row[0], row[2]), OPS["+"](row[1], "y"), OPS["max"](row[0], row[3]))
+TABLE = {"+": op.add, "<": op.lt, "*": op.mul, "neg": op.neg}
+print(TABLE["+"](row[0], row[2]), TABLE["<"](row[3], row[0]), TABLE["*"](row[1], 3), TABLE["neg"](row[3]))
+def one(): return 1
+xs = [1, 2, 3]
+fs = [("a", one), ("b", lambda: xs.append(4)), ("c", lambda: xs.pop())]
+for name, f in fs:
+    print(name, f())
+gs = [lambda: xs.append(5), one, lambda: "s"]
+print([g() for g in gs], xs)
+hs = {"log": lambda: print("log"), "n": one}
+for k, h in hs.items():
+    r = h()
+    print(k, r)
+def evaluate(rpn):
+    ops = {"+": lambda a, b: a + b, "-": lambda a, b: a - b, ">": lambda a, b: a > b, "and": lambda a, b: a and b}
+    stack = []
+    for t in rpn.split():
+        if t in ops:
+            b, a = stack.pop(), stack.pop()
+            stack.append(ops[t](a, b))
+        else:
+            stack.append(float(t) if "." in t else int(t))
+    return stack[0]
+print(evaluate("1 2 + 3 -"), evaluate("1 2.5 +"), evaluate("3 2 > 1 2 > and"))
+x = "3.0"
+for f in (float, int, str): x = f(x)
+print(x)
+checks = [("int", lambda x: isinstance(x, int)), ("len", lambda x: len(x)), ("up", lambda x: x.upper())]
+for (name, check), value in zip(checks, [5, [1, 2], "abc"]):
+    print(name, check(value))
+print(compose(str.strip, lambda s: s.split(), len, lambda n: n * 2)("  a b c "))
+# tables with other shapes
+class Parser:
+    def __init__(self):
+        self.ops = {"add": self.add, "low": str.lower, "size": len}
+        self.rows = [("n", int), ("s", str), ("f", float)]
+    def add(self, x): return x + x
+    def go(self, k, x): return self.ops[k](x)
+    def read(self, text):
+        out = {}
+        for (name, kind), part in zip(self.rows, text.split()):
+            out[name] = kind(part)
+        return out
+p = Parser()
+print(p.go("add", 2), p.go("add", "b"), p.go("low", "AB"), p.go("size", [1, 2]))
+print(p.read("1 a 2.5"))
+p.ops.clear()
+CONV = {"int": int, "list": lambda s: s.split(","), "bool": lambda s: s == "yes"}
+def convert(kind, s): return CONV[kind](s)
+v = convert("list", "a,b")
+print(convert("int", "4") + 1, v[0], convert("bool", "yes"))
+pipe = [lambda s: s.split(), lambda xs: [int(x) for x in xs], sum]
+res = "1 2 3"
+for i, step in enumerate(pipe):
+    res = step(res)
+    print(i, res)
+tests = [(lambda x: x * 2, 4), (lambda s: s.upper(), "a"), (len, [1, 2, 3])]
+for f, a in tests:
+    print(f(a))
+from functools import reduce
+print(reduce(lambda v, f: f(v), [str.split, len, lambda n: n + 0.5], "a b"))
+actions = {1: lambda: 5, 2: lambda: "x", 3: lambda: None, 4: lambda: [1]}
+for k in actions: print(k, actions[k]())
+def visit(node, handlers):
+    return handlers[type(node).__name__](node)
+H = {"int": lambda n: n + 1, "str": lambda s: s + "!", "list": lambda xs: [visit(x, H) for x in xs]}
+print(visit([1, "a", [2]], H))

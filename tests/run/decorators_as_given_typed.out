@@ -1,0 +1,22 @@
+info add (1,) {'b': 4}
+info add (5,) {}
+warn greet ('bob',) {'punct': '?'}
+warn greet ('al',) {}
+19 HI BOB? h
+info add (1,) {}
+info add (0,) {}
+info add (1,) {}
+info add (0,) {'b': 1}
+info add (1,) {'b': 1}
+info add (2,) {'b': 1}
+4 [2, 3] 6
+list items (3,) {'start': 1}
+1
+2
+list items (4,) {}
+list items (3,) {}
+4 [2, 1, 0]
+m add (Shop, 'a') {'n': 3}
+m add (Shop, 'b') {}
+p find (Shop, 'zz') {'default': 7}
+5 8 {'a': 4, 'b': 1}

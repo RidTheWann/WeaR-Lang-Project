@@ -256,6 +256,9 @@ pub fn setter_name(name: &str) -> String {
     format!("{name}=")
 }
 
+/// The mark of a function whose value keeps its type, see `decorate.rs::keep_types`.
+pub const KEEPS_TYPES: &str = "keeps_types";
+
 /// The function has the decorator `mark` (after `decorate.rs` has simplified them).
 pub fn has_mark(def: &FuncDef, mark: &str) -> bool {
     def.decorators.iter().any(|d| matches!(&d.expr.kind, ExprKind::Name(n) if &**n == mark))
@@ -270,6 +273,25 @@ pub fn called_mark(def: &FuncDef) -> Option<Name> {
         },
         _ => None,
     })
+}
+
+/// `f` in the mark `@called(f)`, which `decorate.rs` writes for `@wraps(f)`.
+pub fn wrapped_name(def: &FuncDef) -> Option<&Name> {
+    def.decorators.iter().find_map(|d| match &d.expr.kind {
+        ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "called") => match args.first().map(|a| &a.value.kind) {
+            Some(ExprKind::Name(f)) => Some(f),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// `__name__` of the function
+pub fn short_name(def: &FuncDef) -> String {
+    match called_mark(def) {
+        Some(m) => m.rsplit('.').next().unwrap_or(&m).to_string(),
+        None => crate::star_lambdas::shown(def.name.name.split(['.', '@']).next().unwrap_or_default()).to_string(),
+    }
 }
 
 pub struct NestedEnv {

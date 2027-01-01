@@ -1,0 +1,9 @@
+# None, numbers, texts and tuples as keys of a dict inside a mixed dict
+d = {"m": {}, "n": 1}
+m = d["m"]
+m[1] = "one"
+m["1"] = "uno"
+m[(1, 2)] = "pair"
+m[None] = 0
+m[2.5] = "f"
+print(m, m[1], m["1"], m[(1, 2)], m[None], m[2.5], 1 in m, (1, 2) in m, None in m)

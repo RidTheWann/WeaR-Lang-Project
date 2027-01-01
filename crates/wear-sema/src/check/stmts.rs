@@ -1,7 +1,7 @@
 //! Statements: assignments, control flow, returns, errors; and the checks of code nobody calls.
 
 use crate::attr_hooks::{hook, GET, SET};
-use super::calls::{default_name, is_pure, Av, CallArg};
+use super::calls::{default_name, wrapped_text, is_pure, Av, CallArg};
 use super::exprs::*;
 use super::expected::Raised;
 use super::things::Unfit;
@@ -202,7 +202,7 @@ impl<'a> Checker<'a> {
             if !closes[i] {
                 let id = FnId(self.d.fns.len() as u32);
                 let nested = Some(nested.clone());
-                let called = crate::decls::called_mark(f).unwrap_or_else(|| self.called_here(names[i].split(['.', '@']).next().unwrap_or_default()).into());
+                let called = self.local_called(f).into();
                 let marks = Marks { cache: has_mark(f, "cache"), called: Some(called), ..Marks::default() };
                 self.d.fns.push(FnDecl { module, owner: FnOwner::None, def: f, is_static: false, marks, is_std, nested });
                 self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
@@ -214,28 +214,19 @@ impl<'a> Checker<'a> {
                 let mut params = vec![];
                 for p in &f.params {
                     params.push(match &p.ty {
-                        Some(te) => self.lower_type(te),
-                        None => self.open(p.name.span, 0),
+                        Some(te) if !super::calls::any_values(p) => self.lower_type(te),
+                        _ => self.open(p.name.span, 0),
                     });
+                    if p.star || p.rest {
+                        self.rest_places.insert(p.name.span);
+                        self.rest_types.extend(params.last().filter(|_| p.ty.is_some() && !super::calls::any_values(p)));
+                    }
                 }
-                let ret = match &f.ret {
-                    _ if scan::yields(&f.body) => {
-                        let env = &self.cxr().env;
-                        let (module, generics) = (env.module, env.generics.clone());
-                        self.generator_ret(f, module, &generics, (self.trace(), f.name.span, u32::MAX))
-                    }
-                    Some(te) => {
-                        let env = &self.cxr().env;
-                        let (module, generics) = (env.module, env.generics.clone());
-                        self.lower_ret_in(te, module, &generics)
-                    }
-                    None if scan::returns_value(&f.body) => self.open(f.name.span, 0),
-                    None => UNIT,
-                };
-                let ret = if f.is_async && !scan::yields(&f.body) { self.coro_type(ret) } else { ret };
+                let ret = self.local_ret(f, self.trace());
                 let ty = self.t.func(params, ret);
                 let v = self.declare(&names[i], ty, f.name.span, VarKind::Block);
                 self.cx().vars[v.ix()].def = Some(f);
+                self.has_open_locals |= !self.cxr().env.is_std && f.params.iter().any(|p| p.ty.is_none());
                 made.push((v, f.name.span));
             }
         }
@@ -343,6 +334,7 @@ impl<'a> Checker<'a> {
                 std::mem::swap(self.flow(), &mut after);
                 self.flow().gain(after);
                 self.t.unify(ty, x.ty);
+                self.first_version(v, &x);
                 out.push(st(TS::Let(v, Some(x)), span));
                 out
             }
@@ -438,7 +430,7 @@ impl<'a> Checker<'a> {
     /// `def add(x, i=i)` in a function: the default is the value that `i` has now.
     fn local_defaults(&mut self, f: &'a ast::FuncDef, ty: Ty) -> TBlock {
         let TyK::Func(ps, _) = self.t.get(ty) else { return vec![] };
-        let mut out = vec![];
+        let mut out = self.wrapped_text(f);
         for (p, ty) in f.params.iter().zip(ps.iter()) {
             let Some(d) = &p.default else { continue };
             if !scan::free_in_expr(d).iter().any(|n| matches!(self.resolve(n), Res::Var(_))) {
@@ -450,6 +442,21 @@ impl<'a> Checker<'a> {
             out.push(st(TS::Let(v, Some(x)), p.name.span));
         }
         out
+    }
+
+    /// `@wraps(f)` where `f` is a function as a value of any kind: a variable with the name of the function.
+    fn wrapped_text(&mut self, f: &'a ast::FuncDef) -> TBlock {
+        let Some(n) = crate::decls::wrapped_name(f) else { return vec![] };
+        let span = f.name.span;
+        let Res::Var(v) = self.resolve(n) else { return vec![] };
+        if !self.is_json(self.var_ty(v)) {
+            return vec![];
+        }
+        let of = self.read_var(v, span, false);
+        let x = self.method_call_typed(of, "__fn_name", vec![], span);
+        let v = self.declare(&wrapped_text(f), STR, span, VarKind::Block);
+        self.flow().set_var(v);
+        vec![st(TS::Let(v, Some(x)), span)]
     }
 
     pub(super) fn expr_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
@@ -794,7 +801,11 @@ impl<'a> Checker<'a> {
         let o = self.value(obj, None);
         let o = self.needed_object(o, Use::SetAttr(name.name.clone()));
         let may_be_class = matches!(self.kind(o.ty), TyK::Func(..)) || self.is_json(o.ty) && self.things_to_set(&o, &name.name).is_none();
-        if may_be_class && self.sets_class_value(&o, name, span) {
+        let object = may_be_class && self.is_json(o.ty) && self.is_made(obj);
+        if may_be_class && (object || !self.any_class_values()) && self.make_held_field(name) {
+            return Dest::Bad;
+        }
+        if may_be_class && !object && self.sets_class_value(&o, name, span) {
             let n = &name.name;
             self.diag(
                 Diag::error(span, format!("the class that gets `{n}` here has no such attribute"), format!("kelas yang diberi `{n}` di sini tidak punya atribut itu"))
@@ -1258,10 +1269,11 @@ impl<'a> Checker<'a> {
     }
 
     fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
-        let (before, joined) = (self.mistakes(), self.joined);
+        let (before, joined, stuck) = (self.mistakes(), self.joined, self.tables.stuck);
         let out = self.assignments(targets, value, span);
         if let [t] = targets {
             self.note_rebind(t, before, joined);
+            self.note_any_param(t, stuck);
             if self.mistakes() > before {
                 self.note_float_list(t, value);
             }
@@ -1353,6 +1365,7 @@ impl<'a> Checker<'a> {
             x = self.value(value, None);
         }
         let x = self.none_is_optional(x);
+        let x = self.any_function_part(x);
         let x = if x.is_literal() {
             x
         } else {
@@ -1412,6 +1425,7 @@ impl<'a> Checker<'a> {
                 if matches!(p.kind, TK::TupleLit(_)) {
                     return self.fix_parts(p, out);
                 }
+                let p = self.any_function_part(p);
                 let (s, r) = self.temp("v", p);
                 out.push(s);
                 r
@@ -2114,6 +2128,11 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         if self.t.open_var(rt).is_some() {
+            // `return bad(2)` and below `return "x"`, where nobody knows yet what the local function `bad` gives.
+            let waits = own && lenient && matches!(x.kind, TK::CallClosure(..)) && self.t.open_var(from).is_some() && !self.t.open_lit(from);
+            if waits && self.put_off(from, e.span) {
+                return vec![st(TS::Return(Some(x)), span)];
+            }
             if self.frame().ret.is_async && self.t.get(from) == TyK::NoneT && !matches!(x.kind, TK::None) {
                 // `return await done()`: the result of `done`, which has none.
                 let nothing = self.nothing_type();

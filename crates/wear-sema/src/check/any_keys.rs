@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
             return false;
         }
         let unknown = self.t.open_var(k).is_some() && !self.t.open_lit(k);
-        !unknown && !matches!(self.t.get(k), TyK::Optional(_) | TyK::NoneT | TyK::Error | TyK::Func(..)) && (self.t.open_lit(k) || self.can_be_any(k))
+        !unknown && !matches!(self.t.get(k), TyK::Optional(_) | TyK::NoneT | TyK::Error) && (self.t.open_lit(k) || self.can_be_any(k))
     }
 
     /// `x` as a key of type `k`, none if it is of another kind.

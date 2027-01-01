@@ -1,0 +1,88 @@
+# Decorators of functions and methods with *args and **options, and of local functions without types
+from functools import wraps
+def log(f):
+    @wraps(f)
+    def w(*args, **kwargs):
+        print("call", f.__name__, args, kwargs)
+        r = f(*args, **kwargs)
+        print("->", r)
+        return r
+    return w
+@log
+def total(*xs: int) -> int: return sum(xs)
+@log
+def tag(name, *parts, sep=" ", **attrs): return name + sep.join(parts) + str(attrs)
+@log
+def note(*lines): print("note", *lines)
+print(total(1, 2), total(), total(5))
+print(tag("a", "b", "c", sep="+", id=3), tag("z"), tag("q", size="big"))
+note("x", 1); note()
+print(total.__name__, tag.__name__)
+def repeat(n):
+    def deco(f):
+        @wraps(f)
+        def w(*a, **k): return [f(*a, **k) for _ in range(n)]
+        return w
+    return deco
+@repeat(2)
+@log
+def mix(a, *rest): return a, rest
+print(mix(1, 2, 3))
+def outer(k):
+    def plus(f):
+        def w(x): return f(x) + k
+        return w
+    @plus
+    def g(x): return x * 2
+    @plus
+    @plus
+    def h(x): return x * 3
+    @log
+    def j(*x): return len(x) + k
+    return g(3), h(1), j(1, 2)
+print(outer(10))
+class Count:
+    def __init__(self, f): self.f, self.n = f, 0
+    def __call__(self, *a):
+        self.n += 1
+        return self.f(*a)
+@Count
+def many(*xs): return max(xs)
+print(many(1, 5), many(7, 2), many.n)
+@log
+def rec(n, *more): return 0 if n == 0 else n + rec(n - 1, *more)
+print(rec(2, "x"))
+class Bag:
+    def __init__(self, k): self.k, self.items = k, []
+    def __repr__(self): return f"Bag {self.k}"
+    @log
+    def add(self, *xs):
+        self.items.extend(xs)
+        return len(self.items)
+    @log
+    def note(self, text, *more, sep="-"):
+        print(text + sep + sep.join(more))
+    @log
+    def opts(self, a, **o): return a, o, self.k
+    @log
+    def plain(self, a, b=2): return a * b + self.k
+b = Bag(10)
+print(b.add(1, 2), b.add(), b.add(3))
+b.note("t", "a", sep="/"); b.note("u", sep="+")
+print(b.opts(1, z=2), b.opts(5))
+print(b.plain(1, 2), b.plain(1, 3))
+class Sub(Bag):
+    def add(self, *xs): return -super().add(*xs)
+print(Sub(1).add(4, 5))
+def quiet(f):
+    def w(*args, **kwargs):
+        r = f(*args, **kwargs)
+        return r
+    return w
+def outer2(k):
+    def j(*x, sep=""): return len(x) + k, sep
+    def i(**x): return len(x) + k
+    def p(*x): return sum(x) + k
+    j2, i2, p2 = quiet(j), quiet(i), quiet(p)
+    return j2(1, 2), j2(1, sep="u"), i2(z=1), p2(1, 2, 3)
+print(outer2(10))

@@ -651,10 +651,11 @@ impl<'a> Checker<'a> {
             ExprKind::Name(n) => match self.resolve(n) {
                 Res::Fn(f) => Some(f),
                 Res::Var(v) => {
-                    let def = self.cxr().vars[v.ix()].def.filter(|_| !long)?;
-                    let mark = crate::decls::called_mark(def);
-                    let name = mark.as_deref().map_or(crate::star_lambdas::shown(&def.name.name), |m| m.rsplit('.').next().unwrap_or(m));
-                    return Some(str_lit(name, span));
+                    let def = self.cxr().vars[v.ix()].def?;
+                    if let (true, Some(l)) = (long, self.cxr().made.get(&v).and_then(|l| self.lambdas.get(l.ix()))) {
+                        return Some(str_lit(&l.called.clone(), span));
+                    }
+                    return Some(str_lit(&crate::decls::short_name(def), span));
                 }
                 Res::Entry(en) if en.var.is_none() => en.funcs.first().copied(),
                 _ => None,

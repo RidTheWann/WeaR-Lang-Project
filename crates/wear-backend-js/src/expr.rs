@@ -62,7 +62,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             ExprKind::FuncRef(f) => {
                 let name = Js::atom(self.cx.funcs[f.0 as usize].clone(), Kind::Const);
-                self.with_origin(*f, name, "null")
+                self.with_origin(*f, name, &[])
             }
             ExprKind::CurrentClosure => match &mut self.self_name {
                 Some((name, used)) => {
@@ -72,9 +72,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                 None => Js::atom(self.cx.funcs[self.id.0 as usize].clone(), Kind::Const),
             },
             ExprKind::Closure { func, captures } => {
-                let object = captures.first().and_then(|l| self.locals[l.0 as usize].clone()).unwrap_or_default();
+                let captured: Vec<String> = captures.iter().map(|l| self.locals[l.0 as usize].clone().unwrap_or_default()).collect();
                 let closure = self.closure(*func, captures);
-                self.with_origin(*func, closure, &object)
+                self.with_origin(*func, closure, &captured)
             }
             ExprKind::Unary(op, a) => self.unary(*op, a, e),
             ExprKind::Binary(op, a, b) => {
@@ -281,8 +281,14 @@ impl<'c, 'a> Fx<'c, 'a> {
     // ------------------------------------------------------------- closures
 
     /// The function value `f`, marked for `$sameFn` and `$fnName`.
-    fn with_origin(&mut self, func: FuncId, f: Js, object: &str) -> Js {
+    fn with_origin(&mut self, func: FuncId, f: Js, captured: &[String]) -> Js {
+        let object = captured.first().map_or("null", |s| s);
+        let after = self.cx.p.funcs[func.0 as usize].called_as;
         let f = match &self.cx.p.funcs[func.0 as usize].called {
+            Some(_) if self.cx.names_functions && after.is_some() => {
+                let name = after.and_then(|i| captured.get(i as usize)).map_or("null", |s| s);
+                Js::call(format!("{}({}, {}({name}))", self.cx.rt("$called"), f.text, self.cx.rt("$nameOf")), Kind::Pure)
+            }
             Some(name) if self.cx.names_functions => {
                 let name = js::quote(name);
                 Js::call(format!("{}({}, {name})", self.cx.rt("$called"), f.text), Kind::Pure)

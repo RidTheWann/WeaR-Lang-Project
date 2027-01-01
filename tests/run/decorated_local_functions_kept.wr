@@ -1,0 +1,96 @@
+# Decorated local functions that call themselves and that somebody has when the function around them has ended
+import functools
+def memo(f):
+    seen = {}
+    @functools.wraps(f)
+    def w(*a):
+        if a not in seen: seen[a] = f(*a)
+        return seen[a]
+    return w
+TABLE = {}
+def register(f):
+    def w(*a): return f(*a)
+    TABLE[f.__name__] = w
+    return w
+def keep_raw(f):
+    TABLE["raw"] = f
+    def w(*a): return f(*a) + 100
+    return w
+def make():
+    @memo
+    def fib(k): return k if k < 2 else fib(k - 1) + fib(k - 2)
+    return fib
+print(make()(20))
+def use():
+    @register
+    def down(k): return 0 if k == 0 else 1 + down(k - 1)
+    print(down(3))
+use()
+print(TABLE["down"](5))
+def use2():
+    @keep_raw
+    def up(k): return 0 if k == 0 else 1 + up(k - 1)
+    print(up(3))
+use2()
+print(TABLE["raw"](2))
+def later():
+    @memo
+    def tri(k): return 0 if k == 0 else k + tri(k - 1)
+    return lambda n: tri(n)
+print(later()(4))
+def lazily():
+    @memo
+    def tri(k): return 0 if k == 0 else k + tri(k - 1)
+    return (tri(i) for i in range(4))
+print(list(lazily()))
+def mapped():
+    @memo
+    def tri(k): return 0 if k == 0 else k + tri(k - 1)
+    return map(tri, [3, 4])
+print(list(mapped()))
+def gen():
+    @memo
+    def tri(k): return 0 if k == 0 else k + tri(k - 1)
+    for i in range(3): yield tri(i)
+print(list(gen()))
+class Solver:
+    def __init__(self, n): self.n = n
+    def run(self):
+        @memo
+        def tri(k): return 0 if k == 0 else k + tri(k - 1)
+        self.f = tri
+        return tri(self.n)
+s = Solver(5)
+print(s.run(), s.f(6))
+def fails():
+    @memo
+    def bad(k): return 1 // k + bad(k - 1)
+    try: return bad(2)
+    except ZeroDivisionError as e: return str(e)
+print(fails())
+def raises():
+    @memo
+    def bad(k): return 1 // k + bad(k - 1)
+    return bad(2)
+try: raises()
+except ZeroDivisionError as e: print("out", e)
+def holder():
+    @memo
+    def tree(k): return [] if k == 0 else [k, lambda: tree(k - 1)]
+    return tree(2)
+print(holder()[1]()[0])
+def times(n):
+    def deco(f):
+        @functools.wraps(f)
+        def w(*a, **k): return [f(*a, **k) for _ in range(n)][-1]
+        return w
+    return deco
+def helper_first(n):
+    def start(): return go(n)
+    @times(2)
+    def go(k): return 0 if k == 0 else 1 + go(k - 1)
+    return start()
+print(helper_first(3))
+# These functions live until the program ends.
+import sys
+sys.exit(3)

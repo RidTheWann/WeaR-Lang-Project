@@ -4,7 +4,7 @@ def deco(f):
         return f(x)
     return w
 @deco
-def a(*x): return x            # error: `a` needs a type for `x`, because it is passed to the decorator `@deco`
+def a(*x): return x
 @nope                         # error: unknown decorator `@nope`
 def b(x: int) -> int: return x
 @staticmethod                 # error: `@staticmethod` belongs in front of a method
@@ -19,7 +19,8 @@ def g(x: int) -> int: return x
 def h(x: int, y: int) -> int: return x
 class A:
     @deco
-    def m(self, *x): return x  # error: `m` needs a type for `x`, because it is passed to the decorator `@deco`
+    @functools.cache
+    def m(self, x): return x   # error: `m` needs a type for `x`, because it is passed to the decorator `@deco`
     @deco                     # error: `@deco` cannot be used for this method
     def __init__(self): pass
     @classmethod

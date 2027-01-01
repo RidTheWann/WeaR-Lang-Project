@@ -1,0 +1,35 @@
+Hello-World
+6
+A, B, C
+3
+<6> 9
+true 3 xy 2.5
+3 false xxx -2.5
+a 1
+b none
+c 4
+[none, 1, 's'] [1, 2, 3, 5]
+log
+log none
+n 1
+0 3.5 false
+3
+int true
+len 2
+up ABC
+6
+4 bb ab 2
+{'n': 1, 's': 'a', 'f': 2.5}
+5 a true
+0 ['1', '2', '3']
+1 [1, 2, 3]
+2 6
+8
+A
+3
+2.5
+1 5
+2 x
+3 none
+4 [1]
+[2, 'a!', [3]]

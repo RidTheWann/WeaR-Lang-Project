@@ -4,7 +4,7 @@
 use crate::open_attrs::Attrs;
 use super::exprs::*;
 use super::order::Acts;
-use super::spread::{Piece, Shape};
+use super::spread::{inert, Piece, Shape};
 use super::expected::Raised;
 use super::*;
 use wear_ir::dump::BUILTINS as INTRINSICS;
@@ -197,9 +197,25 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `sorted(xs, key=key)` where `key` is a value of any kind: the library looks for the none of an optional type.
+    fn key_or_none(&mut self, x: TExpr) -> TExpr {
+        let span = x.span;
+        let inner = if let TyK::Optional(t) = self.t.get(x.ty) { Some(t) } else { None };
+        if !self.is_json(inner.unwrap_or(x.ty)) {
+            return x;
+        }
+        let to = if inner.is_some() { x.ty } else { self.t.optional(x.ty) };
+        let (first, x) = self.temp("j", x);
+        let j = inner.map_or(x.clone(), |t| unwrap(x.clone(), t, false));
+        let null = self.method_call_typed(j.clone(), "is_null", vec![], span);
+        let null = if inner.is_some() { or(is_none(x), null) } else { null };
+        let [none, some] = [TK::None, TK::Some(j.boxed())].map(|k| TExpr::new(k, to, span));
+        block(vec![first], TExpr::new(TK::Cond(null.boxed(), none.boxed(), some.boxed()), to, span))
+    }
+
     /// The value of an argument; where a list was too short for it, the default counts.
     /// `ty` is the type of the parameter, fixed here if it was unknown.
-    fn or_default(&mut self, v: &Av<'a>, x: TExpr, ty: &mut Option<Ty>, why: &Why, default: impl FnOnce(&mut Self, Option<Ty>) -> TExpr) -> TExpr {
+    pub(super) fn or_default(&mut self, v: &Av<'a>, x: TExpr, ty: &mut Option<Ty>, why: &Why, default: impl FnOnce(&mut Self, Option<Ty>) -> TExpr) -> TExpr {
         let Av::Maybe(Some(test), _) = v else { return x };
         let span = x.span;
         if self.t.has_error(x.ty) {
@@ -251,10 +267,10 @@ impl<'a> Checker<'a> {
             ExprKind::Name(n) => match self.resolve(n) {
                 Res::Var(v) => {
                     let ty = self.var_ty(v);
-                    if self.is_callable(ty) {
+                    if self.is_called(ty) {
                         let f = self.read_var(v, callee.span, false);
                         if let Some(def) = self.cxr().vars[v.ix()].def {
-                            return self.call_local(f, def, args, span);
+                            return self.call_local(f, v, def, args, span);
                         }
                         return self.call_value(f, n, args, span);
                     }
@@ -278,7 +294,7 @@ impl<'a> Checker<'a> {
                 Res::Entry(en) => {
                     if let Some(g) = en.var {
                         let ty = self.globals[g.ix()].ty;
-                        if self.is_callable(ty) || !(en.is_callable() || en.alias.is_some()) {
+                        if self.is_called(ty) || !(en.is_callable() || en.alias.is_some()) {
                             let f = self.read_global(g, callee.span, false);
                             return self.call_value(f, n, args, span);
                         }
@@ -337,7 +353,7 @@ impl<'a> Checker<'a> {
                         if let Some(m) = en.module {
                             return match self.d.scopes[m.0 as usize].get(&name.name).cloned() {
                                 Some(en) => match en.var {
-                                    Some(g) if !en.is_callable() || self.is_callable(self.globals[g.ix()].ty) => {
+                                    Some(g) if !en.is_callable() || self.is_called(self.globals[g.ix()].ty) => {
                                         let f = self.read_global(g, callee.span, false);
                                         self.call_value(f, &name.name, args, span)
                                     }
@@ -587,6 +603,11 @@ impl<'a> Checker<'a> {
             _ => return TExpr::error(span),
         };
         TExpr::new(kind, ty, span)
+    }
+
+    /// `f` in `def run(f): return f(1)` is the variable, also if the module has a function `f`. A `Json` may hold one.
+    fn is_called(&mut self, ty: Ty) -> bool {
+        self.is_json(ty) || self.is_callable(ty)
     }
 
     pub fn is_callable(&mut self, ty: Ty) -> bool {
@@ -898,6 +919,11 @@ impl<'a> Checker<'a> {
         sig: &str,
         def: Option<Span>,
     ) -> Option<Vec<Option<usize>>> {
+        // `def f(*args, **options)` inside a function: the parser may have dropped the second one.
+        self.wants_names |= self.loaded.drops_names
+            && params.iter().any(|p| p.star)
+            && !params.iter().any(|p| p.rest)
+            && args.iter().any(|a| a.is_named_rest() || a.name.is_some_and(|n| !params.iter().any(|p| p.name == n.name)));
         let own = |a: &CallArg| a.is_named_rest() || a.name.is_some_and(|n| params.iter().any(|p| p.rest && p.name == n.name));
         let given = args.iter().filter(|a| !own(a)).count();
         if args.iter().any(CallArg::is_named_rest) {
@@ -936,44 +962,60 @@ impl<'a> Checker<'a> {
 
     /// `def f(a, **options)`: the arguments with other names, and what `**d` has besides, become the dict `options`.
     /// `ty`: its type, if known.
-    fn pack_options(&mut self, params: &'a [ast::Param], ty: Option<Ty>, args: &mut Vec<CallArg<'a>>, span: Span) {
+    fn pack_options(&mut self, params: &'a [ast::Param], ty: Option<Ty>, args: &mut Vec<CallArg<'a>>, setup: &mut TBlock, span: Span) {
         let Some((last, others)) = params.split_last().filter(|p| p.0.rest) else { return };
-        let fixed = |a: &CallArg| a.is_named_rest() || a.name.is_none_or(|n| others.iter().any(|p| p.name.name == n.name));
-        let (known, extra): (Vec<_>, Vec<_>) = std::mem::take(args).into_iter().partition(fixed);
-        *args = known;
-        let spread = args.iter().find(|a| a.is_named_rest()).and_then(|a| if let Av::T(d) = &a.value { Some(d.clone()) } else { None });
-        let own = match (extra.is_empty(), ty.map(|t| self.t.get(t))) {
-            (true, _) if spread.is_some() => None,
-            (true, _) => {
-                let ty = ty.unwrap_or_else(|| {
-                    let v = self.open(span, REST_SLOT);
-                    self.t.dict(STR, v)
-                });
-                Some(TExpr::new(TK::DictLit(vec![]), ty, span))
+        let extra = |a: &CallArg| !a.is_named_rest() && a.name.is_some_and(|n| others.iter().all(|p| p.name.name != n.name));
+        self.in_turn(args, &extra, setup);
+        let mut parts: Vec<TExpr> = vec![];
+        let mut run = vec![];
+        let mut place = None;
+        let all = std::mem::take(args);
+        let count = all.len();
+        for (i, a) in all.into_iter().enumerate() {
+            let is_extra = extra(&a);
+            let rest = if let (true, Av::T(d)) = (a.is_named_rest(), &a.value) { Some(d.clone()) } else { None };
+            if is_extra {
+                place = Some(args.len());
+                run.push(a);
+            } else {
+                args.push(a);
             }
-            (false, Some(TyK::Dict(_, item))) => {
-                let mut items = vec![];
-                for a in &extra {
-                    let Some(n) = a.name else { continue };
-                    let x = self.av(&a.value, Some(item));
-                    let x = self.coerce(x, item, &Why::Arg { func: last.name.name.to_string(), param: n.name.clone() });
-                    items.push((str_lit(&n.name, n.span), x));
-                }
-                ty.map(|ty| TExpr::new(TK::DictLit(items), ty, span))
+            if (rest.is_some() || i + 1 == count) && !run.is_empty() {
+                parts.extend(self.options_of(last, ty, std::mem::take(&mut run), span));
             }
-            _ => self.named_as_dict(extra, span).pop().and_then(|a| if let Av::T(d) = a.value { Some(d) } else { None }),
+            if let Some(d) = rest {
+                let names = others.iter().filter(|p| !p.star).map(|p| str_lit(&p.name.name, span)).collect();
+                let texts = self.t.list(STR);
+                parts.push(self.prelude_call("__other_names", vec![d, TExpr::new(TK::ListLit(names), texts, span)], span));
+            }
+        }
+        if parts.is_empty() {
+            let ty = ty.unwrap_or_else(|| {
+                let v = self.open(span, REST_SLOT);
+                self.t.dict(STR, v)
+            });
+            parts.push(TExpr::new(TK::DictLit(vec![]), ty, span));
+        }
+        // The entries have the order of the call: `f(a=1, **d, b=2)`
+        let all = parts.into_iter().reduce(|a, b| self.binary(ast::BinOp::BitOr, a, b, span));
+        let arg = all.map(|d| CallArg { name: Some(&last.name), value: Av::T(d) });
+        let at = place.unwrap_or(args.len());
+        args.splice(at..at, arg);
+    }
+
+    /// The dict that arguments with names of their own become.
+    fn options_of(&mut self, param: &'a ast::Param, ty: Option<Ty>, extra: Vec<CallArg<'a>>, span: Span) -> Option<TExpr> {
+        let Some((ty, TyK::Dict(_, item))) = ty.map(|t| (t, self.t.get(t))) else {
+            return self.named_as_dict(extra, span).pop().and_then(|a| if let Av::T(d) = a.value { Some(d) } else { None });
         };
-        let rest = spread.map(|d| {
-            let names = others.iter().filter(|p| !p.star).map(|p| str_lit(&p.name.name, span)).collect();
-            let texts = self.t.list(STR);
-            self.prelude_call("__other_names", vec![d, TExpr::new(TK::ListLit(names), texts, span)], span)
-        });
-        let all = match (rest, own) {
-            (Some(a), Some(b)) => self.binary(ast::BinOp::BitOr, a, b, span),
-            (Some(x), None) | (None, Some(x)) => x,
-            (None, None) => return,
-        };
-        args.push(CallArg { name: Some(&last.name), value: Av::T(all) });
+        let mut items = vec![];
+        for a in &extra {
+            let Some(n) = a.name else { continue };
+            let x = self.av(&a.value, Some(item));
+            let x = self.coerce(x, item, &Why::Arg { func: param.name.name.to_string(), param: n.name.clone() });
+            items.push((str_lit(&n.name, n.span), x));
+        }
+        Some(TExpr::new(TK::DictLit(items), ty, span))
     }
 
     /// All names in the dict must be in `names`.
@@ -1199,8 +1241,8 @@ impl<'a> Checker<'a> {
             let typed = p.ty.as_ref().filter(|t| matches!(&t.kind, TypeExprKind::Name { args, .. } if !args.is_empty()));
             let ty = typed.map(|t| self.lower_type_in(t, module, &full));
             let ty = ty.or_else(|| self.json_type().filter(|_| self.any_kind.contains(&p.name.span)).map(|t| self.t.dict(STR, t)));
-            if ty.is_some() || !self.hand_on(def, &mut args, span) {
-                self.pack_options(params, ty, &mut args, span);
+            if ty.is_some() || !self.hand_on(def, &mut args, &mut first, span) {
+                self.pack_options(params, ty, &mut args, &mut first, span);
             }
         }
         let at = (!is_std).then_some(def.name.span);
@@ -1287,12 +1329,17 @@ impl<'a> Checker<'a> {
                             }
                             x
                         }
-                        _ => self.av(&value, want),
+                        _ => {
+                            let x = self.av(&value, want);
+                            // A local function with `*args` or `**options`
+                            if want.is_some_and(|w| self.is_json(w)) { self.any_function_part(x) } else { x }
+                        }
                     }
                 }
             };
             let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
             let x = self.named_value(&a.value, x, types[p]);
+            let x = if is_std && types[p].is_none() && &*params[p].name.name == "key" && params[p].default.is_some() { self.key_or_none(x) } else { x };
             let x = match &params[p].default {
                 Some(d) => {
                     self.or_default(&a.value, x, &mut types[p], &why, |s, w| s.in_module(module, full.clone(), |s| s.expr(d, w)))
@@ -1347,7 +1394,11 @@ impl<'a> Checker<'a> {
             let x = match types[p] {
                 Some(t) => self.in_module(module, full.clone(), |s| s.expr_to(default, t, &why)),
                 None => {
-                    let x = self.in_module(module, full.clone(), |s| s.expr(default, None));
+                    // `log=print`: as an argument, a function may be a value of any kind.
+                    let x = self.in_module(module, full.clone(), |s| {
+                        let want = s.any_kind_of_function(default);
+                        s.expr(default, want)
+                    });
                     types[p] = Some(self.settle(x.ty));
                     x
                 }
@@ -1412,6 +1463,11 @@ impl<'a> Checker<'a> {
     ) -> TExpr {
         let class_of = self.cls.take();
         let f = self.for_bytes(f, &args).unwrap_or(f);
+        let f = match self.chosen_defaults(f, &args, span) {
+            Some(Some(g)) => g,
+            Some(None) => f,
+            None => return TExpr::error(span),
+        };
         if self.d.func(f).is_std && &**self.d.func(f).name() == "exit" {
             args = self.exit_status(args);
         }
@@ -1560,6 +1616,10 @@ impl<'a> Checker<'a> {
                 self.check_only(&args);
                 return TExpr::error(span);
             }
+            // A decorated local function that calls itself, with values of several types
+            TyK::Var(_) if self.any_functions && self.is_slot(&f) && self.program_json().is_some_and(|json| self.t.unify(ty, json)) => {
+                return self.run_any(f, args, span);
+            }
             TyK::Var(_) => {
                 let ps: Vec<Ty> = args.iter().map(|_| self.t.fresh()).collect();
                 let r = self.t.fresh();
@@ -1647,9 +1707,25 @@ impl<'a> Checker<'a> {
             return self.mistake(Raised::Type, false, text, d, span);
         }
         let mut out = vec![];
+        let early = self.is_slot(&f);
         for (i, (a, p)) in args.iter().zip(&ps).enumerate() {
             let x = self.av(&a.value, Some(*p));
             let x = self.require_value(x);
+            if early && self.apart(x.ty, *p) {
+                // `visit(c)` in a decorated `visit` that was called with a value of another type
+                self.wants_callables |= !self.strict;
+            }
+            if self.is_rest(*p) && self.apart(x.ty, *p) {
+                self.wants_callables |= !self.strict;
+                self.err(
+                    x.span,
+                    format!("`{name}` may be a function with `*args`: as a value it takes a list for them"),
+                    format!("`{name}` mungkin fungsi dengan `*args`: sebagai nilai ia menerima sebuah list untuk itu"),
+                );
+                continue;
+            }
+            self.note_misfit(x.ty, *p);
+            self.note_wrong_argument(f.ty, x.ty, *p);
             out.push(self.coerce(x, *p, &Why::Arg { func: name.into(), param: (i + 1).to_string().into() }));
         }
         self.after_call();
@@ -1661,58 +1737,51 @@ impl<'a> Checker<'a> {
         block(setup, TExpr::new(kind, r, span))
     }
 
+    /// The parameter type `p` of a function value may be that of `*args`: one argument must not be taken for the list.
+    fn is_rest(&mut self, p: Ty) -> bool {
+        if self.rest_types.contains(&p) {
+            return true;
+        }
+        if self.rest_places.is_empty() {
+            return false;
+        }
+        let p = self.t.zonk(p);
+        let places: Vec<Ty> = self.sites.iter().filter(|s| s.0.2 == 0 && self.rest_places.contains(&s.0.1)).map(|s| s.1).collect();
+        places.into_iter().any(|t| self.t.zonk(t) == p)
+    }
+
     /// Calls a closure that is a local function: names and defaults of its parameters count.
     /// `out.append(add)` where `def add(x, i=i)` is a function in this one: without the default values.
     pub(super) fn local_fn_value(&mut self, e: &'a Expr, v: VarId, want: Option<Ty>) -> Option<TExpr> {
         let def = self.cxr().vars[v.ix()].def?;
-        let (least, most) = (def.params.iter().filter(|p| p.default.is_none()).count(), def.params.len());
-        if least == most || def.params.iter().any(|p| p.star || p.rest || p.named) {
+        let (least, all) = (def.params.iter().filter(|p| p.default.is_none()).count(), def.params.len());
+        if least == all || def.params.iter().any(|p| p.star || p.rest || p.named && p.default.is_none()) {
             return None;
         }
         let count = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, _) = k { Some(ps.len()) } else { None }));
         let count = count.or_else(|| self.known_arity(e.span));
-        let ty = self.var_ty(v);
-        let TyK::Func(ps, _) = self.t.get(ty) else { return None };
-        if count == Some(most) {
+        if count == Some(all) {
             return None;
         }
-        Some(self.lambda_of(LamSrc::Name(e), want, ps.iter().map(|t| Some(*t)).collect(), e.span))
+        let declared = self.version_declared(v, def);
+        Some(self.lambda_of(LamSrc::Name(e), want, declared, e.span))
     }
 
-    pub(super) fn call_local(&mut self, f: TExpr, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    pub(super) fn call_local(&mut self, f: TExpr, v: VarId, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let name = def.name.name.to_string();
         let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
         let mut first = vec![];
         let shape = Shape::of(&def.params);
-        let TyK::Func(ps, r) = self.t.get(f.ty) else { return TExpr::error(span) };
-        let known = ps.last().copied().filter(|t| matches!(self.t.get(*t), TyK::Dict(_, v) if self.t.open_var(v).is_none()));
-        self.pack_options(&def.params, known, &mut args, span);
+        let TyK::Func(ps, _) = self.t.get(f.ty) else { return TExpr::error(span) };
+        let typed = |s: &Self, v: Ty| s.t.open_var(v).is_none() && (s.is_json(v) || !def.params.last().is_some_and(any_values));
+        let known = ps.last().copied().filter(|t| matches!(self.t.get(*t), TyK::Dict(_, v) if typed(self, v)));
+        self.pack_options(&def.params, known, &mut args, &mut first, span);
         let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
-        let mut order = vec![];
-        for (i, a) in args.iter().enumerate() {
-            let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
-            let x = self.av(&a.value, Some(ps[p]));
-            let x = self.require_value(x);
-            let why = Why::Arg { func: name.clone(), param: def.params[p].name.name.clone() };
-            let x = match &def.params[p].default {
-                Some(d) => self.or_default(&a.value, x, &mut Some(ps[p]), &why, |s, w| s.expr(d, w)),
-                None => x,
-            };
-            self.keeps_default(x.ty, ps[p], def.params[p].ty.as_ref());
-            order.push((p, self.coerce(x, ps[p], &why)));
-        }
-        for (p, param) in def.params.iter().enumerate() {
-            if let (None, Some(default)) = (slots[p], &param.default) {
-                let why = Why::Arg { func: name.clone(), param: param.name.name.clone() };
-                let x = match self.resolve(&default_name(def, param)) {
-                    Res::Var(v) => self.read_var(v, span, false),
-                    _ => self.expr_to(default, ps[p], &why),
-                };
-                order.push((p, self.coerce(x, ps[p], &why)));
-            }
-        }
+        let (w, order) = self.version_args(v, def, &args, &slots, span);
+        let f = if w == v { f } else { TExpr::new(TK::Var(w), self.var_ty(w), f.span) };
+        let TyK::Func(ps, r) = self.t.get(f.ty) else { return TExpr::error(span) };
         let (setup, out) = self.arrange(order, ps.len());
         first.extend(setup);
         self.after_call();
@@ -1830,7 +1899,9 @@ impl<'a> Checker<'a> {
             }
         }
         if self.each_below_has(ty, name) {
-            return self.call_by_class(o, name, at, args, want, span);
+            let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+            let below = self.d.real_children(d);
+            return self.call_by_class(o, below, name, at, args, want, span);
         }
         // A field that holds a function, or an error message.
         let ident = Ident { name: name.into(), span: at };
@@ -1856,14 +1927,71 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// `show(x)` with a `@singledispatch` whose functions have default values of their own: the function for calls without
+    /// these arguments, see `dispatch.rs`. `None`: a mistake.
+    fn chosen_defaults(&mut self, f: FnId, args: &[CallArg<'a>], span: Span) -> Option<Option<FnId>> {
+        let decl = self.d.func(f);
+        if decl.is_std || decl.owner != FnOwner::None || decl.params().iter().all(|p| p.default.is_none() || p.rest) {
+            return Some(None);
+        }
+        let find = |names: &[&Name]| {
+            let n = crate::dispatch::without(decl.name(), names.iter().copied());
+            self.d.scopes[decl.module.0 as usize].get(&*n).and_then(|e| e.funcs.first().copied())
+        };
+        let own = decl.params();
+        let open: Vec<usize> = (0..own.len()).filter(|i| own[*i].default.is_some() && find(&[&own[*i].name.name]).is_some()).collect();
+        if open.is_empty() {
+            return Some(None);
+        }
+        let starred = args.iter().any(|a| a.is_named_rest() || matches!(a.value, Av::Rest(..) | Av::E(Expr { kind: ExprKind::Star(_), .. })));
+        let count = args.iter().filter(|a| a.name.is_none()).count();
+        let given = |i: usize| !own[i].named && i < count || args.iter().any(|a| a.name.is_some_and(|n| n.name == own[i].name.name));
+        let left_out: Vec<&Name> = open.iter().filter(|i| !given(**i)).map(|i| &own[*i].name.name).collect();
+        if !starred || left_out.is_empty() {
+            return Some(if left_out.is_empty() { None } else { find(&left_out) });
+        }
+        let p = left_out[0].clone();
+        self.err(
+            span,
+            format!("this call may leave out `{p}`, which has several default values: pass it by name"),
+            format!("panggilan ini mungkin tidak memberikan `{p}`, yang punya beberapa nilai default: berikan dengan namanya"),
+        );
+        None
+    }
+
+    /// Where there is an object of the class, the `def` of its method has run and made the default values, see `lasting.rs`.
+    pub(super) fn defaults_exist(&mut self, f: FnId) {
+        let decl = self.d.func(f);
+        let scope = &self.d.scopes[decl.module.0 as usize];
+        let names = decl.params().iter().filter_map(|p| match &p.default.as_ref()?.kind {
+            ExprKind::Name(n) => crate::lasting::default_of(n).and_then(|_| scope.get(n)?.var),
+            _ => None,
+        });
+        let made: Vec<GlobId> = names.collect();
+        for g in made {
+            if !self.cxr().flow.globs.contains(&g) {
+                self.flow().globs.push(g);
+            }
+        }
+    }
+
     /// Asks for the class of the object and calls the method of that class.
-    fn call_by_class(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
-        let TyK::Nom(d, _) = self.t.get(o.ty) else { return TExpr::error(span) };
+    #[allow(clippy::too_many_arguments)]
+    fn call_by_class(
+        &mut self,
+        o: TExpr,
+        below: Vec<DeclId>,
+        name: &str,
+        at: Span,
+        args: Vec<CallArg<'a>>,
+        want: Option<Ty>,
+        span: Span,
+    ) -> TExpr {
         let (first, o) = self.temp("o", o);
         let mut setup = vec![first];
         let all = self.held_args(args, &mut setup);
         let mut calls = vec![];
-        for c in self.d.real_children(d) {
+        for c in below {
             let t = self.t.mk(TyK::Nom(c, Rc::from([])));
             let sub = TExpr::new(TK::Downcast(o.clone().boxed()), t, span);
             calls.push((t, self.method_call(sub, name, at, all.clone(), want, span)));
@@ -3102,13 +3230,17 @@ impl<'a> Checker<'a> {
         matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).is_std && &**self.d.func(f).name() == "__put_out")
     }
 
-    fn print(&mut self, name: &str, args: Vec<CallArg<'a>>, stderr: bool, span: Span) -> TExpr {
+    fn print(&mut self, name: &str, mut args: Vec<CallArg<'a>>, stderr: bool, span: Span) -> TExpr {
         let (mut sep, mut end) = (str_lit(" ", span), str_lit("\n", span));
         let mut parts = vec![];
         let mut setup = vec![];
         let mut run = false;
         let (mut file, mut flush) = (None, None);
         let star = args.iter().any(|a| matches!(a.value, Av::Rest(..)));
+        if star && args.iter().any(|a| matches!(a.value, Av::E(e) if a.name.is_some() && !inert(e))) {
+            // `print(*xs, total(), sep=line())`
+            args = args.into_iter().map(|a| if a.name.is_none() { self.evaluated(a, &mut setup) } else { a }).collect();
+        }
         let mut values: Vec<Option<TExpr>> = vec![];
         for a in args.iter().filter(|a| a.name.is_none() && !star) {
             if let Av::E(e) = &a.value {
@@ -3387,6 +3519,27 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// Two default values that are surely the same.
+pub fn same_literal(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
+        (ExprKind::Float(x), ExprKind::Float(y)) => x == y,
+        (ExprKind::Str(x), ExprKind::Str(y)) | (ExprKind::Name(x), ExprKind::Name(y)) => x == y,
+        (ExprKind::Bool(x), ExprKind::Bool(y)) => x == y,
+        (ExprKind::None, ExprKind::None) => true,
+        (ExprKind::Unary(x, a), ExprKind::Unary(y, b)) => x == y && same_literal(a, b),
+        (ExprKind::Attr { obj: a, name: x, .. }, ExprKind::Attr { obj: b, name: y, .. }) => x.name == y.name && same_literal(a, b),
+        (ExprKind::List(x), ExprKind::List(y)) | (ExprKind::Tuple(x), ExprKind::Tuple(y)) => x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_literal(a, b)),
+        (ExprKind::Dict(x), ExprKind::Dict(y)) => x.is_empty() && y.is_empty(),
+        _ => false,
+    }
+}
+
+/// The variable with the name of the function that the local function `f` stands for, see `Checker::wrapped_text`.
+pub fn wrapped_text(f: &ast::FuncDef) -> Name {
+    format!("{}.name", f.name.name).into()
+}
+
 /// The variable with the default value of a parameter of a local function.
 pub fn default_name(f: &ast::FuncDef, p: &ast::Param) -> Name {
     format!("{}.{}", f.name.name, p.name.name).into()
@@ -3413,7 +3566,7 @@ pub fn without_object(e: &Expr) -> Option<&Expr> {
 }
 
 /// `*args` or `**options` without a type
-fn any_values(p: &ast::Param) -> bool {
+pub(super) fn any_values(p: &ast::Param) -> bool {
     (p.star || p.rest) && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty())
 }
 

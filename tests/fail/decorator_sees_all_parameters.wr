@@ -1,0 +1,20 @@
+# Wrappers that look at their arguments, where they cannot get them as the call gives them
+import functools
+def show(f):
+    @functools.wraps(f)
+    def w(*args, **kwargs):
+        print(len(args), kwargs)
+        return f(*args, **kwargs)
+    return w
+class Base:
+    @show                          # warning: `@show` gets the values of all parameters of `size` by position here
+    def size(self, scale=1): return 2 * scale
+class Sub(Base):
+    def size(self, scale=1): return super().size(scale=scale + 1)
+class Box[T]:
+    def __init__(self, v: T): self.v = v
+    def size(self, n=1): return n
+@show
+def plain(a, b=1): return a + b
+print(Sub().size(), plain(1, b=2), Box(1).size())
+x: int = "a"                       # error: `x` is `int`; cannot assign a value of type `str`

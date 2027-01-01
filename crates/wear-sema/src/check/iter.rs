@@ -643,6 +643,7 @@ impl<'a> Checker<'a> {
     /// again without it.
     pub fn start_loop(&mut self, w: &Writes, span: Span) -> LoopCx {
         let c = self.cxr();
+        let at = self.own_place(span);
         let kept: Vec<(Path, Ty)> = c
             .flow
             .narrow
@@ -653,7 +654,7 @@ impl<'a> Checker<'a> {
                 p.fields.is_empty()
                     && w.names.contains_key(name)
                     && !c.writes.in_closures.contains(name)
-                    && !c.promos.loops.contains(&(span, name.clone()))
+                    && !c.promos.loops.contains(&(at, name.clone()))
             })
             .cloned()
             .collect();
@@ -672,7 +673,8 @@ impl<'a> Checker<'a> {
             let ty = self.t.zonk(ty);
             if !now.iter().any(|(q, t)| *q == p && self.t.zonk(*t) == ty) {
                 let name = self.cxr().vars[v.ix()].name.clone();
-                self.cx().promos.loops.insert((span, name));
+                let at = self.own_place(span);
+                self.cx().promos.loops.insert((at, name));
             }
         }
     }
@@ -711,7 +713,7 @@ impl<'a> Checker<'a> {
             Src::Walk { cond, elem, step, .. } => {
                 let b = match self.mixed_body(target, &elem, body, span) {
                     Some(b) => b,
-                    None if self.is_idle(elem.ty, self.cur, span) => {
+                    None if self.is_idle(elem.ty, self.trace(), self.cur, span) => {
                         let text = str_lit("an element of unknown type", span);
                         vec![st(TS::Expr(builtin(Builtin::Panic, vec![text], NEVER, span)), span)]
                     }

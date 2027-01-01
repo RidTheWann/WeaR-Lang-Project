@@ -5,83 +5,33 @@
 //!                                                 bus.on("saved", lambda1)
 //! ```
 
-use crate::decorate::{blocks_mut, exprs_mut, ident, name, param, parts_mut, stmt};
+use crate::decorate::{blocks_mut, exprs_mut, ident, name, parts_mut, stmt};
 use crate::rebind::MARK;
-use crate::scan::Name;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
 pub fn module(b: &mut Block) {
-    let names = partial_names(b);
-    if names.iter().any(|n| n.is_some()) {
-        let mut count = 0;
-        crate::decorate::rewrite_all(b, &mut |e| partial(e, &names, &mut count));
-    }
-    block(b, &mut 0);
+    block(b, &mut Names { count: &mut 0, before: "", wanted: has_star, top: true });
 }
 
-/// What `partial` and `functools` are called here.
-fn partial_names(b: &Block) -> [Option<Name>; 2] {
-    let mut names = [None, None];
-    for s in b {
-        match &s.kind {
-            StmtKind::Import(Import::Module { path, alias }) if matches!(&path[..], [m] if &*m.name == "functools") => {
-                names[1] = Some(alias.as_ref().unwrap_or(&path[0]).name.clone());
-            }
-            StmtKind::Import(Import::From { path, names: found }) if matches!(&path[..], [m] if &*m.name == "functools") => {
-                if let Some((n, alias)) = found.iter().find(|n| &*n.0.name == "partial") {
-                    names[0] = Some(alias.as_ref().unwrap_or(n).name.clone());
-                }
-            }
-            _ => {}
-        }
-    }
-    names
+/// The same for `lambda x, y=2: x + y`, for a program that calls it with one value and with two. False: there is none.
+pub fn with_defaults(b: &mut Block, count: &mut usize) -> bool {
+    let first = *count;
+    let wanted = |ps: &[Param]| ps.iter().any(|p| p.default.is_some());
+    block(b, &mut Names { count, before: "0", wanted, top: true });
+    *count > first
 }
 
-/// `partial(f, *args)` is `lambda *more, f=f, args=args: f(*args, *more)`: nobody knows how many parameters are left.
-fn partial(e: &mut Expr, names: &[Option<Name>; 2], count: &mut usize) {
-    let span = e.span;
-    // Each element of a comprehension would need a function of its own: see `decorate::partial`.
-    if matches!(e.kind, ExprKind::ListComp { .. } | ExprKind::SetComp { .. } | ExprKind::DictComp { .. } | ExprKind::GenExp { .. }) {
-        return;
-    }
-    let ExprKind::Call { callee, args } = &mut e.kind else { return };
-    let is_it = match &callee.kind {
-        ExprKind::Name(n) => names[0].as_ref() == Some(n),
-        ExprKind::Attr { obj, name, .. } => &*name.name == "partial" && matches!(&obj.kind, ExprKind::Name(m) if names[1].as_ref() == Some(m)),
-        _ => false,
-    };
-    let starred = args.iter().skip(1).any(|a| matches!(a.value.kind, ExprKind::Star(_)));
-    if !is_it || !starred || args[0].name.is_some() || matches!(args[0].value.kind, ExprKind::Star(_)) {
-        return;
-    }
-    let mut params = vec![Param { star: true, ..param(format!("more{MARK}"), None, span) }];
-    let mut keep = |x: Expr| {
-        *count += 1;
-        let n: Name = format!("given{MARK}{count}").into();
-        params.push(Param { default: Some(x), named: true, ..param(n.clone(), None, span) });
-        name(&n, span)
-    };
-    let mut given = std::mem::take(args).into_iter();
-    let Some(f) = given.next() else { return };
-    let f = keep(f.value);
-    let mut whole = vec![];
-    for a in given {
-        let value = match a.value.kind {
-            ExprKind::Star(x) => Expr { kind: ExprKind::Star(Box::new(keep(*x))), span: a.value.span },
-            _ => keep(a.value),
-        };
-        whole.push(Arg { name: a.name, value });
-    }
-    let more = Expr { kind: ExprKind::Star(Box::new(name(&params[0].name.name, span))), span };
-    let at = whole.iter().position(|a| a.name.is_some()).unwrap_or(whole.len());
-    whole.insert(at, Arg { name: None, value: more });
-    let call = Expr { kind: ExprKind::Call { callee: Box::new(f), args: whole }, span };
-    e.kind = ExprKind::Lambda { params, body: LambdaBody::Expr(Box::new(call)) };
+struct Names<'a> {
+    count: &'a mut usize,
+    /// Stands in front of the number.
+    before: &'static str,
+    wanted: fn(&[Param]) -> bool,
+    /// Not inside a function
+    top: bool,
 }
 
-fn block(b: &mut Block, count: &mut usize) {
+fn block(b: &mut Block, count: &mut Names) {
     let mut out = Vec::with_capacity(b.len());
     for mut s in std::mem::take(b) {
         let mut first = vec![];
@@ -90,6 +40,7 @@ fn block(b: &mut Block, count: &mut usize) {
             StmtKind::Func(f) => function(Rc::make_mut(f), &mut first, count),
             StmtKind::Class(c) => {
                 let c = Rc::make_mut(c);
+                c.decorators.iter_mut().for_each(|d| expr(&mut d.expr, &mut first, count));
                 c.fields.iter_mut().filter_map(|f| f.default.as_mut()).for_each(|e| expr(e, &mut first, count));
                 c.methods.iter_mut().for_each(|m| function(Rc::make_mut(m), &mut first, count));
             }
@@ -101,9 +52,13 @@ fn block(b: &mut Block, count: &mut usize) {
     *b = out;
 }
 
-fn function(f: &mut FuncDef, first: &mut Block, count: &mut usize) {
+fn function(f: &mut FuncDef, first: &mut Block, count: &mut Names) {
+    // `@timed(log=lambda *a: seen.append(a))`
+    f.decorators.iter_mut().for_each(|d| expr(&mut d.expr, first, count));
     f.params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(|e| expr(e, first, count));
+    let top = std::mem::replace(&mut count.top, false);
     block(&mut f.body, count);
+    count.top = top;
 }
 
 /// The name that the program shows for a function.
@@ -119,17 +74,17 @@ fn has_star(ps: &[Param]) -> bool {
 }
 
 /// Such a lambda stands in the expression, but not behind `for`, whose variables it could use.
-fn within(e: &mut Expr) -> bool {
+fn within(e: &mut Expr, wanted: fn(&[Param]) -> bool) -> bool {
     if matches!(e.kind, ExprKind::ListComp { .. } | ExprKind::SetComp { .. } | ExprKind::DictComp { .. } | ExprKind::GenExp { .. }) {
         return false;
     }
-    let mut found = matches!(&e.kind, ExprKind::Lambda { params, .. } if has_star(params));
-    parts_mut(e, &mut |x| found = found || within(x));
+    let mut found = matches!(&e.kind, ExprKind::Lambda { params, .. } if wanted(params));
+    parts_mut(e, &mut |x| found = found || within(x, wanted));
     found
 }
 
-fn expr(e: &mut Expr, first: &mut Block, count: &mut usize) {
-    if !within(e) {
+fn expr(e: &mut Expr, first: &mut Block, count: &mut Names) {
+    if !within(e, count.wanted) {
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
             block(Rc::make_mut(b), count);
         }
@@ -142,9 +97,14 @@ fn expr(e: &mut Expr, first: &mut Block, count: &mut usize) {
         LambdaBody::Expr(x) => vec![stmt(StmtKind::Return(Some((**x).clone())), x.span)],
         LambdaBody::Block(b) => (**b).clone(),
     };
+    let top = std::mem::replace(&mut count.top, false);
     block(&mut body, count);
-    *count += 1;
-    let own = format!("lambda{MARK}{count}");
+    count.top = top;
+    *count.count += 1;
+    let own = format!("lambda{MARK}{}{}", count.before, count.count);
+    if count.top && !count.before.is_empty() {
+        params.iter_mut().for_each(|p| crate::lasting::keep(p, &own, first));
+    }
     let def = FuncDef {
         name: ident(&*own, span),
         generics: vec![],

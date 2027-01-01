@@ -559,6 +559,13 @@ impl Host<'_> {
         out.push_str("static wr_str *wr_fn_name(const wr_closure *c) {\n  c = wr_fn_base(c);\n");
         for (i, f) in self.p().funcs.iter().enumerate() {
             if let (Some(called), Some(test)) = (&f.called, Self::is_function(f, i, named)) {
+                let source = f.called_as.map(|n| (n, &f.locals[f.captures[n as usize].0 as usize])).filter(|l| !l.1.boxed);
+                if let Some((n, l)) = source {
+                    let held = format!("((const V_{} *)c)->c{n}", f.symbol);
+                    let held = if l.ty == TypeTable::STR { held } else { format!("wr_fn_name({held})") };
+                    let _ = writeln!(out, "  if ({test}) return {held};");
+                    continue;
+                }
                 let _ = writeln!(out, "  if ({test}) return {};", name(called));
             }
         }

@@ -1,0 +1,36 @@
+# Wrappers that show args and kwargs of functions with types
+import functools, time
+def log(level="info"):
+    def deco(f):
+        @functools.wraps(f)
+        def w(*args, **kwargs):
+            print(level, f.__name__, args, kwargs)
+            return f(*args, **kwargs)
+        return w
+    return deco
+@log()
+def add(a: int, b: int = 2) -> int: return a + b
+@log("warn")
+def greet(name: str, *, punct: str = "!") -> str: return "hi " + name + punct
+x: int = add(1, b=4)
+y = add(5) * 2
+print(x + y, greet("bob", punct="?").upper(), greet("al")[0])
+def use(n: int) -> int: return n + 1
+print(use(add(1)), [add(i) for i in range(2)], sum(add(i, b=1) for i in range(3)))
+@log("list")
+def items(n, start=0): return list(range(start, n))
+for v in items(3, start=1): print(v)
+print(len(items(4)), sorted(items(3), reverse=True))
+class Shop:
+    total = 0
+    def __init__(self): self.stock = {"a": 1}
+    def __repr__(self): return "Shop"
+    @log("m")
+    def add(self, name, n=1):
+        self.stock[name] = self.stock.get(name, 0) + n
+        return self.stock[name]
+    @log("p")
+    def find(self, name: str, default: int = 0) -> int: return self.stock.get(name, default)
+s = Shop()
+s2 = s.add("a", n=3) + s.add("b")
+print(s2, s.find("zz", default=7) + 1, s.stock)

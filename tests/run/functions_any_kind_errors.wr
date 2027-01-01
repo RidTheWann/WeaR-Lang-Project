@@ -1,0 +1,25 @@
+# Exception classes and division errors in programs with functions as values of any kind
+def call(f, *a, **k): return f(*a, **k)
+def split(s, sep=","): a, b = s.split(sep); return a, b
+print(call(split, "1-2", sep="-"))
+def retry(catch=(ValueError,)):
+    def w(f, *args, **kwargs):
+        try: return f(*args, **kwargs)
+        except catch as e: print("try", e, kwargs)
+    return w
+def div(a, b=0): return a / b
+print(retry(catch=(KeyError, ZeroDivisionError))(div, 1))
+print(retry()(div, 1, b=4))
+cs = {"a": ValueError, "b": 1}
+print(cs["a"]("x"))
+def f(a, b):
+    try: return a / b
+    except ZeroDivisionError as e: return str(e)
+print(f(1, 0), f(1.5, 0), f(1, 0.0), f(4, 2))
+for d in [{"a": 1, "b": 0, "c": "x"}, {"a": 1.5, "b": 0, "c": [1]}]:
+    try: print(d["a"] / d["b"])
+    except ZeroDivisionError as e: print(e)
+    try: print(d["a"] // d["b"])
+    except ZeroDivisionError as e: print(e)
+    try: print(d["a"] % d["b"])
+    except ZeroDivisionError as e: print(e)

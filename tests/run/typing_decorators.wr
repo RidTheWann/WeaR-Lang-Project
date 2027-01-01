@@ -1,0 +1,34 @@
+# The names of typing for decorators: TypeVar with bound=Callable[..., Any], ParamSpec, cast
+import typing
+from typing import Any, Callable, TypeVar, Optional, Union, ParamSpec, cast, NewType
+F = TypeVar("F", bound=Callable[..., Any])
+G = typing.TypeVar("G", bound=typing.Callable[..., Any])
+H = TypeVar("H", bound="Callable[..., Any]")
+P = ParamSpec("P")
+T = TypeVar("T", int, str)
+R = TypeVar("R")
+Handler = Callable[..., int]
+Maybe = Optional[Callable[..., None]]
+handlers: dict[str, Callable[..., int]] = {}
+def call(h: Handler, *a) -> int:
+    return h(*a)
+print(call(lambda x, y: x + y, 1, 2))
+def twice(f: F) -> F:
+    return f
+def thrice(f: G) -> G:
+    return cast(Callable[..., Any], f)
+def first(x: T) -> T: return x
+def logged(f: Callable[P, R]) -> Callable[P, R]:
+    def inner(*args: P.args, **kwargs: P.kwargs) -> R:
+        print("call", f.__name__)
+        return f(*args, **kwargs)
+    return inner
+print(twice(lambda x: x + 1)(3), first("a"), first(1), thrice(len)([1]))
+@logged
+def add(a: int, b: int = 2) -> int:
+    return a + b
+print(add(1), add(1, b=5))
+@twice
+def hello(name: str, loud: bool = False) -> str:
+    return name.upper() if loud else name
+print(hello("ann"), hello("bob", loud=True))

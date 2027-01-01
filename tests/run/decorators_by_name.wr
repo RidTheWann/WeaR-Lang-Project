@@ -1,0 +1,83 @@
+# Decorators with **rules and wrappers that take arguments by name only
+import functools
+def need(*keys):
+    def deco(f):
+        @functools.wraps(f)
+        def w(**kw):
+            missing = [k for k in keys if k not in kw]
+            if missing: return "missing " + ",".join(missing)
+            return f(**kw)
+        return w
+    return deco
+@need("a", "b")
+def add(a: int, b: int = 1, c=0) -> int: return a + b + c
+print(add(a=1), add(a=1, b=2), add(c=3, b=1, a=1), add.__name__)
+def first_by_place(f):
+    def w(x, **kw): return f(x, **kw), sorted(kw)
+    return w
+@first_by_place
+def scale(x, by=2, off=0): return x * by + off
+print(scale(3), scale(3, by=5), scale(3, off=1, by=4))
+class Api:
+    def __init__(self): self.base = "/v1"
+    def no_self(self, **kw): return kw
+def logged(f):
+    def w(self, **kw):
+        self.calls.append(sorted(kw))
+        return f(self, **kw)
+    return w
+class Client:
+    def __init__(self): self.calls = []
+    @logged
+    def get(self, path="/", page=1): return f"{path}?{page}"
+c = Client()
+print(c.get(path="/a"), c.get(page=3), c.get(), c.calls)
+
+def validate2(**rules):
+    def deco(f):
+        @functools.wraps(f)
+        def w(**kw):
+            for k, r in rules.items():
+                if not r(kw[k]): raise ValueError(f"bad {k}: {kw[k]!r}")
+            return f(**kw)
+        return w
+    return deco
+@validate2(age=lambda a: a > 0, name=lambda s: len(s) > 1)
+def person(name, age): return f"{name} ({age})"
+print(person(name="Bob", age=3))
+try: person(name="B", age=3)
+except ValueError as e: print(e)
+def debug(f):
+    @functools.wraps(f)
+    def w(*args, **kwargs):
+        shown = ", ".join([repr(a) for a in args] + [f"{k}={v!r}" for k, v in kwargs.items()])
+        print(f"{f.__name__}({shown})")
+        r = f(*args, **kwargs)
+        print("->", repr(r))
+        return r
+    return w
+@debug
+def join(a, b, *rest, sep="-"): return sep.join([a, b, *rest])
+join("x", "y"); join("x", "y", "z", sep="+")
+class Limiter:
+    def __init__(self, most): self.most, self.n = most, 0
+    def __call__(self, f):
+        def w(*a):
+            self.n += 1
+            if self.n > self.most: return None
+            return f(*a)
+        return w
+@Limiter(2)
+def ping(x): return x
+print([ping(i) for i in range(4)])
+class Temp:
+    def __init__(self, c): self._c = c
+    @property
+    def f(self): return self._c * 9 / 5 + 32
+    @f.setter
+    def f(self, v): self._c = (v - 32) * 5 / 9
+    @staticmethod
+    def of(f, scale=1): t = Temp(0); t.f = f * scale; return t
+    @classmethod
+    def zero(cls, c=0): return cls(c)
+t = Temp.of(212); print(t.f, round(t._c, 2), Temp.zero().f, Temp.zero(c=100).f)

@@ -473,6 +473,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             is_closure: false,
             origin: None,
             called: None,
+            called_as: None,
             export: None,
             defaults: vec![],
             span,
@@ -1888,16 +1889,15 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn closure(&mut self, l: LamId, ty: TypeId, span: Span) -> Expr {
         let uses = self.src.uses.clone();
         let captures: Vec<VarId> = uses.captures.get(&l).cloned().unwrap_or_default();
-        let mut from = vec![];
-        let mut made = vec![];
+        let (mut from, mut first) = (vec![], vec![]);
         for v in &captures {
             match self.f().map.get(v) {
                 Some(id) => from.push(*id),
+                // `expr` calls `term`, and this function, which stands above both, calls `expr`.
                 None if uses.vars[v.ix()].closure.is_some() => {
-                    // `atom` calls `add`, which calls `mul`, and both are defined after `atom`: it makes both.
-                    let value = self.var(*v, span);
-                    let id = self.local(*v, false);
-                    made.push(st(StmtKind::Let(id, Some(value)), span));
+                    let x = self.var(*v, span);
+                    let id = self.new_local(&self.src.vars[v.ix()].name.clone(), x.ty);
+                    first.push(st(StmtKind::Let(id, Some(x)), span));
                     from.push(id);
                 }
                 None => {
@@ -1913,6 +1913,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let lam = &self.c.lambdas[l.ix()];
                 let (name, ret, params, at) = (lam.name.clone(), lam.ret, lam.param_vars.clone(), lam.span);
                 let (yields, is_async, origin, called) = (lam.yields(), lam.is_async(), lam.origin.clone(), lam.called.clone());
+                let named_as = lam.called_as;
                 let ret = self.ty(ret);
                 let f = self.reserve(name, vec![], ret, at);
                 self.funcs[f.0 as usize].is_closure = true;
@@ -1929,6 +1930,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                     None => self.bug(span, "a closure without a body"),
                 }
                 let captured = &self.funcs[f.0 as usize];
+                let has_name = |i: &usize| matches!(self.types.get(captured.locals[captured.captures[*i].0 as usize].ty), Type::Func { .. } | Type::Str);
+                let called_as = named_as.and_then(|v| captures.iter().position(|c| *c == v)).filter(has_name);
                 let object = captured.captures.first().map(|l| captured.locals[l.0 as usize].ty);
                 let wraps = origin.as_deref() == Some(wear_ir::WRAPPER);
                 let bound = object.is_some_and(|t| match self.types.get(t) {
@@ -1936,12 +1939,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                     Type::Func { .. } => wraps,
                     _ => false,
                 });
-                self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none()).map(|name| wear_ir::Origin { name, bound });
+                self.funcs[f.0 as usize].called_as = called_as.map(|i| i as u32);
+                self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none() && !wraps).map(|name| wear_ir::Origin { name, bound });
                 f
             }
         };
-        let made_it = ex(ExprKind::Closure { func, captures: from }, ty, span);
-        self.with(made, made_it)
+        let closure = ex(ExprKind::Closure { func, captures: from }, ty, span);
+        self.with(first, closure)
     }
 
     /// Runs a generator or coroutine up to its next stop.

@@ -680,9 +680,15 @@ impl Parser<'_> {
         if self.pair(b.0) == Some(self.pos) {
             return self.expected("an index", "indeks");
         }
+        // `bound=Callable[..., Any]`
+        let of_types = matches!(&obj.kind, ExprKind::Name(n) if &**n == "Callable") || matches!(&obj.kind, ExprKind::Attr { name, .. } if &*name.name == "Callable");
         let part = |p: &mut Self| -> P<Option<Box<Expr>>> {
             if p.at(Op::Colon) || p.at(Op::Comma) || p.pair(b.0) == Some(p.pos) {
                 return Ok(None);
+            }
+            if of_types && p.at(Op::Ellipsis) {
+                p.bump();
+                return Ok(Some(Box::new(Expr { kind: ExprKind::None, span: p.span_from(p.pos - 1) })));
             }
             Ok(Some(Box::new(p.named_expr()?)))
         };

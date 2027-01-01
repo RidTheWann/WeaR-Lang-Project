@@ -178,9 +178,18 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What a decorated local function that calls itself is, see `decorate.rs::is_early`
+    pub(super) fn is_slot(&mut self, e: &TExpr) -> bool {
+        let e = if let TK::Index(list, ..) = &e.kind { list } else { e };
+        self.place_text(e).is_some_and(|p| crate::decorate::is_slot(&p))
+    }
+
     pub(super) fn warn_none(&mut self, e: &TExpr, how: &Use) {
         let shown = self.show(e.ty);
         let place = self.place_text(e);
+        if self.is_slot(e) {
+            return;
+        }
         let (class, _) = how.error();
         let (en, id) = match &place {
             Some(p) => (format!("`{p}` {MAY_BE_NONE} (`{shown}`)"), format!("`{p}` mungkin kosong di sini (`{shown}`)")),

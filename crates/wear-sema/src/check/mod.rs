@@ -55,9 +55,11 @@ mod things;
 mod tuples;
 mod typetest;
 mod unbound;
+mod tables;
+mod versions;
 mod widen;
 
-pub(crate) use calls::show_te;
+pub(crate) use calls::{same_literal, show_te};
 
 pub use hopes::MAY_BE_NONE;
 use hopes::Use;
@@ -352,6 +354,9 @@ pub struct Ctx<'a> {
     pub counters: HashSet<VarId>,
     /// The next expression is the result of this function, whose return type is not known yet.
     pub result: Option<Name>,
+    /// Local functions with more than one closure, and the first closures, see `versions.rs`.
+    pub versions: Vec<versions::Version>,
+    pub made: HashMap<VarId, LamId>,
     first_var: usize,
     /// Places that create types from this one on belong to this check.
     first_site: usize,
@@ -466,6 +471,10 @@ pub struct Lam<'a> {
     pub origin: Option<String>,
     /// `__qualname__`
     pub called: String,
+    /// The function in this variable gives it its name.
+    pub called_as: Option<VarId>,
+    /// Not 0: one more closure of a local function, see `versions.rs`.
+    pub version: u64,
 }
 
 impl Lam<'_> {
@@ -529,6 +538,7 @@ pub struct Snapshot {
     sites: usize,
     /// Number of type variables.
     vars_total: usize,
+    tables: [usize; 4],
     globals: usize,
     /// Variables of every suspended function: closures checked meanwhile add to them.
     vars: Vec<usize>,
@@ -605,6 +615,16 @@ pub struct Checker<'a> {
     held_known: (usize, Vec<Ty>),
     /// Methods without a `return` that give none, because others in their place give a value; by the place of the name.
     gives_none: HashSet<Span>,
+    tables: tables::Tables,
+    /// Functions in literals that are values of any kind, see `tables.rs`.
+    pub any_parts: HashSet<Span>,
+    /// A function inside another one that uses its variables has parameters without a type.
+    has_open_locals: bool,
+    /// Such a function is given away as a closure that calls it, see `versions.rs`. `wants_wraps`: this would help.
+    pub wrap_locals: bool,
+    pub wants_wraps: bool,
+    /// How many arguments around this one are tried without the type of the parameter, see `versions.rs`.
+    tries: u32,
     /// The type of the result of the call that is being checked, see `linked_result`.
     linked: Option<Ty>,
     /// An assignment of a float makes a variable that began with an int one for floats. `may_grow`: this would have helped.
@@ -635,6 +655,13 @@ pub struct Checker<'a> {
     pub share_placed: bool,
     /// A function value is called in a way that only an object with `__call__` allows.
     pub wants_callables: bool,
+    /// Places and types of `*args` and `**options` of local functions, see `is_rest`.
+    rest_places: HashSet<Span>,
+    rest_types: HashSet<Ty>,
+    /// Where the call in the body of a function as a value of any kind is being checked.
+    any_body_in: Option<usize>,
+    /// A function inside another one needs the `**options` that the parser has dropped, see `ParseOptions::keep_names`.
+    pub wants_names: bool,
     pub globals: Vec<GlobState>,
     /// Diagnostics that do not belong to an instance.
     pub diags: Vec<Diag>,
@@ -684,6 +711,8 @@ pub struct Checker<'a> {
     /// `g = make()` where nobody knows yet what `make` returns: if it is not of the type of `g`, the mistake shows
     /// somewhere else.
     pub open_rebinds: Vec<crate::rebind::Site>,
+    /// Parameters that get values of any kind later, see `tables.rs`.
+    pub own_params: Vec<crate::rebind::Site>,
     /// `xs = [x / 2 for x in xs]` where `xs` holds ints.
     pub float_lists: Vec<crate::rebind::Site>,
     /// How often the type of a variable became the common base class of two values.
@@ -751,6 +780,8 @@ pub struct Checker<'a> {
     pub endless_defaults: HashSet<Span>,
     /// Defaults that are being checked, each with the function it is checked in.
     defaults: Vec<(usize, Span)>,
+    /// The same around the function that is being checked, which runs later.
+    outer_defaults: Vec<(usize, Span)>,
     /// How many instances functions and constructors (the flag) have asked for while they were compiled themselves.
     nested: HashMap<(Name, Span, bool), u32>,
 }
@@ -847,6 +878,12 @@ impl<'a> Checker<'a> {
             plain_json: false,
             held_known: (0, vec![]),
             gives_none: HashSet::new(),
+            tables: Default::default(),
+            any_parts: HashSet::new(),
+            has_open_locals: false,
+            wrap_locals: false,
+            wants_wraps: false,
+            tries: 0,
             linked: None,
             grow: false,
             may_grow: false,
@@ -865,6 +902,10 @@ impl<'a> Checker<'a> {
             placed: HashSet::new(),
             share_placed: true,
             wants_callables: false,
+            rest_places: HashSet::new(),
+            rest_types: HashSet::new(),
+            any_body_in: None,
+            wants_names: false,
             late_none: HashSet::new(),
             outside: vec![],
             globals: vec![],
@@ -895,6 +936,7 @@ impl<'a> Checker<'a> {
             apart: vec![],
             rebinds: vec![],
             open_rebinds: vec![],
+            own_params: vec![],
             float_lists: vec![],
             joined: 0,
             super_at: None,
@@ -924,6 +966,7 @@ impl<'a> Checker<'a> {
             cls: None,
             endless_defaults: HashSet::new(),
             defaults: vec![],
+            outer_defaults: vec![],
             nested: HashMap::new(),
         }
     }
@@ -1019,6 +1062,7 @@ impl<'a> Checker<'a> {
             skipped: self.skipped.len(),
             sites: self.sites.len(),
             vars_total: self.t.vars.len(),
+            tables: self.tables.sizes(),
             globals: self.globals.len(),
             vars: self.ctxs.iter().map(|c| c.vars.len()).collect(),
         }
@@ -1032,6 +1076,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.queue.truncate(s.queue);
+        self.tables.truncate(s.tables);
         for l in self.lam_log.drain(s.lam_log..) {
             // Lambdas of functions further out go back to waiting.
             if l.ix() < s.lambdas {
@@ -1065,6 +1110,8 @@ impl<'a> Checker<'a> {
         self.globals.truncate(s.globals);
         for (c, n) in self.ctxs.iter_mut().zip(&s.vars) {
             c.vars.truncate(*n);
+            c.versions.retain(|w| w.var.ix() < *n);
+            c.versions.iter_mut().for_each(|w| w.undo(s.lambdas));
         }
     }
 
@@ -1135,6 +1182,8 @@ impl<'a> Checker<'a> {
                 collecting: None,
                 counters: HashSet::new(),
                 result: None,
+                versions: vec![],
+                made: HashMap::new(),
                 first_var: self.t.vars.len(),
                 first_site: snap.sites,
                 first_lam: self.lambdas.len(),
@@ -1143,6 +1192,7 @@ impl<'a> Checker<'a> {
             self.apply_early(&snap, &rounds);
             let (params, mut stmts) = self.inst_body(id);
             self.finish_lambdas();
+            self.place_versions(&mut stmts);
             self.mark_tested(&mut stmts);
             let next = self.next_round(id, &snap, &mut rounds);
             self.default_literals(id);

@@ -1,0 +1,7 @@
+# An object with __getitem__ by name among mixed values
+class Shop:
+    def __init__(self): self.by = {"a": 1}
+    def __getitem__(self, k): return self.by[k]
+xs = [Shop(), 2, [3]]
+print(xs[0]["a"], list(xs[2]), sorted(xs[2]))
+for x in xs[2]: print(x)

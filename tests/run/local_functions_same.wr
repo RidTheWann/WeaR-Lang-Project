@@ -1,0 +1,19 @@
+# A function inside a function is one value: it is found in a list, equal to itself, and has one name
+def sub():
+    hs = []
+    log = []
+    def on(x):
+        log.append(x)
+        return x
+    def call(f, x):
+        return f(x)
+    on(1)
+    hs.append(on)
+    print(on in hs, hs[0] == on, hs.index(on), hs[0] is on)
+    print(call(on, 2), call(on, "s"))
+    hs.remove(on)
+    print(len(hs), log, on.__name__, on.__qualname__)
+    print(on == on, on is on)
+    other = on
+    print(other is on, other == on, other(3))
+sub()

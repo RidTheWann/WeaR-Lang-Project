@@ -85,6 +85,11 @@ function $fnIsClass(f) {
   return String((f.$inner ?? f).$name).startsWith("class ");
 }
 
+/** The name of the function `f`, or `f` if it is a name. */
+function $nameOf(f) {
+  return typeof f === "string" ? f : $fnName(f);
+}
+
 function $sameFn(a, b) {
   a = a.$inner ?? a;
   b = b.$inner ?? b;

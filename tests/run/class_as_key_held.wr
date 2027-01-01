@@ -1,0 +1,7 @@
+# A class used as a key and then looked up through a mixed dict
+class A: pass
+def key(c): return c
+m = {}
+m[key(A)] = 1
+x = {"a": A, "n": 1}
+print(m[x["a"]])

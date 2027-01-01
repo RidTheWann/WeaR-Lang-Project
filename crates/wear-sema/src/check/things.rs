@@ -182,9 +182,16 @@ impl<'a> Checker<'a> {
         all.into_iter().find(|h| self.is_class(*h) && (self.upcast_path(t, *h).is_some() || self.sideways(*h, t).is_some()))
     }
 
+    /// Like `held_as`. A function as a value of any kind may also take an object of a class that no such value has: that
+    /// fails only if somebody calls it.
+    pub(super) fn readable_as(&mut self, t: Ty) -> Option<Ty> {
+        let called = self.any_body_in == Some(self.cur) && self.is_class(t);
+        self.held_as(t).or_else(|| called.then(|| self.top(t)))
+    }
+
     /// The value in `j` as a `t`, or an error at run time.
     pub(super) fn thing_as(&mut self, j: TExpr, t: Ty, unfit: Unfit) -> Option<TExpr> {
-        let top = self.held_as(t)?;
+        let top = self.readable_as(t)?;
         let span = j.span;
         let owner = self.held_type(top)?;
         let get = self.static_method(owner, "__get__")?;
@@ -289,7 +296,20 @@ impl<'a> Checker<'a> {
     /// The types among them that have an attribute: `T` itself or, where only some subclasses have it, those.
     pub(super) fn held_with(&mut self, name: &str, call: bool) -> Vec<Ty> {
         let asks = hook(GET, name);
-        self.held_where(&mut |s, t| s.has_own(t, name, call) || s.find_method(t, &asks, Some(0)).is_some())
+        self.held_where(&mut |s, t| s.has_own(t, name, call) || s.find_method(t, &asks, Some(0)).is_some() || !call && s.has_class_variable(t, name))
+    }
+
+    /// `p.count` where `count` is a variable of the class of `p`
+    fn has_class_variable(&self, t: Ty, name: &str) -> bool {
+        let mut at = if let TyK::Nom(d, _) = self.t.get(t) { Some(d) } else { None };
+        while let Some(d) = at {
+            let c = self.d.ty(d);
+            if !self.is_std_mod(c.module) && c.consts.iter().any(|c| &*c.0 == name) {
+                return true;
+            }
+            at = c.base_decl;
+        }
+        false
     }
 
     /// The type of an object or the classes below it that have the method `name`.
@@ -544,7 +564,8 @@ impl<'a> Checker<'a> {
 
     /// `row["price"] * row["n"]`, `today - row["when"]`: the operator of the object that the `Json` holds.
     pub(super) fn thing_binary(&mut self, op: ast::BinOp, a: &TExpr, b: &TExpr, span: Span) -> Option<TExpr> {
-        if std::mem::take(&mut self.plain_json) || self.strict || self.in_json() {
+        let any = self.is_json(a.ty) || self.is_json(b.ty);
+        if std::mem::take(&mut self.plain_json) || !any || self.strict || self.in_json() {
             return None;
         }
         let (sign, method, reflected) = super::ops::op_name(op);
@@ -680,22 +701,29 @@ impl<'a> Checker<'a> {
             self.pack(Self::arg_pieces(plain), Some(json), span)
         };
         let ty = self.t.dict(STR, json);
+        // In the order of the call.
+        let mut parts: Vec<TExpr> = vec![];
         let mut items = vec![];
-        let mut more = vec![];
         for a in named {
             let Some(n) = a.name else { continue };
             if a.is_named_rest() {
                 let Av::T(d) = a.value else { continue };
                 let d = self.coerce(d, json, &Why::Value);
-                more.push(self.method_call_typed(d, "as_dict", vec![], span));
+                if !items.is_empty() || parts.is_empty() {
+                    parts.push(TExpr::new(TK::DictLit(std::mem::take(&mut items)), ty, span));
+                }
+                parts.push(self.method_call_typed(d, "as_dict", vec![], span));
                 continue;
             }
             let x = self.av(&a.value, Some(json));
             let x = self.coerce(x, json, &Why::Value);
             items.push((str_lit(&n.name, n.span), x));
         }
-        let names = TExpr::new(TK::DictLit(items), ty, span);
-        let names = more.into_iter().fold(names, |names, m| self.method_call_typed(names, "__or__", vec![m], span));
+        if !items.is_empty() || parts.is_empty() {
+            parts.push(TExpr::new(TK::DictLit(items), ty, span));
+        }
+        let first = parts.remove(0);
+        let names = parts.into_iter().fold(first, |names, m| self.method_call_typed(names, "__or__", vec![m], span));
         self.after_call();
         self.method_call_typed(j, "__run__", vec![list, names], span)
     }
@@ -720,16 +748,22 @@ impl<'a> Checker<'a> {
                 return self.function_value(f, span);
             }
         };
-        let name = self.any_name(&f);
+        let name = match self.name_after(&f, span) {
+            Some(name) => name,
+            None => str_lit(&self.any_name(&f), span),
+        };
         if let AnyFn::Expr(e) = f {
             self.note_class_value(e);
         }
         let f = self.any_closure(f, span)?;
-        Some(self.json_call("__function", vec![str_lit(&name, span), f], span))
+        Some(self.json_call("__function", vec![name, f], span))
     }
 
     /// The type of a function or a class as a value if functions are values of any kind.
     pub(super) fn any_kind_of_function(&mut self, e: &'a Expr) -> Option<Ty> {
+        if let Some(json) = self.any_part(e) {
+            return Some(json);
+        }
         if !self.any_functions {
             self.wants_callables |= !self.wants_callables && !self.strict && !self.cxr().env.is_std && self.is_function_name(e);
             return None;
@@ -738,6 +772,11 @@ impl<'a> Checker<'a> {
             return self.program_json();
         }
         self.function_as_any(e)
+    }
+
+    /// The function `e` in a literal is a value of any kind, see `tables.rs`.
+    pub(super) fn any_part(&mut self, e: &'a Expr) -> Option<Ty> {
+        if self.any_parts.contains(&e.span) { self.program_json() } else { None }
     }
 
     pub(super) fn function_as_any(&mut self, e: &'a Expr) -> Option<Ty> {
@@ -775,6 +814,11 @@ impl<'a> Checker<'a> {
     fn is_function_name(&mut self, e: &'a Expr) -> bool {
         if !matches!(e.kind, ExprKind::Name(_) | ExprKind::Attr { .. }) {
             return false;
+        }
+        if let ExprKind::Name(n) = &e.kind {
+            if matches!(self.resolve(n), super::exprs::Res::Var(v) if self.cxr().vars[v.ix()].def.is_some()) {
+                return true;
+            }
         }
         self.any_params(&AnyFn::Expr(e)).is_some() || self.static_entry(e).is_some_and(|en| en.var.is_none() && (en.ty.is_some() || en.builtin.is_some() || !en.funcs.is_empty()))
     }
@@ -835,6 +879,10 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         self.unsure_counts.push((param, f.ty));
+        // `log=print`, and no call before this one tells how many arguments it gets.
+        if self.open_count(f.ty) {
+            self.some_arity.push(f.ty);
+        }
     }
 
     /// Calls with a list of arguments that may call a function with default values: another attempt with functions as
@@ -846,12 +894,44 @@ impl<'a> Checker<'a> {
             if several.contains(&self.t.zonk(ty)) {
                 any = true;
                 match param {
-                    Some(at) => drop(self.loses_names.insert(at)),
-                    None => self.wants_any_functions = true,
+                    // `call(make(), 1, 2)` where `make` returns a function: only its type gets to `call`.
+                    Some(at) if !self.named_params.contains(&at) => drop(self.loses_names.insert(at)),
+                    _ => self.wants_any_functions = true,
                 }
             }
         }
         any
+    }
+
+    /// The wrapper of a decorated function, or what makes it: `w`, `timer.add(add.raw)`
+    pub(super) fn keeps_type(&self, x: &TExpr) -> bool {
+        let keeps = |d: &wear_syntax::ast::FuncDef| crate::decls::has_mark(d, crate::decls::KEEPS_TYPES);
+        let var = |v: VarId| self.cxr().vars[v.ix()].def.is_some_and(keeps);
+        match &x.kind {
+            TK::Var(v) => var(*v),
+            TK::CallClosure(f, _) => matches!(f.kind, TK::Var(v) if var(v)),
+            TK::Call(i, _) => matches!(self.insts[i.ix()].kind, InstKind::Fn(f) if keeps(self.d.func(f).def)),
+            TK::Block(_, x) => self.keeps_type(x),
+            _ => false,
+        }
+    }
+
+    /// `f = g = add`: the variable in between must not lose what only the function itself tells.
+    pub(super) fn any_function_part(&mut self, x: TExpr) -> TExpr {
+        if !self.any_functions || self.cxr().env.is_std || !matches!(self.t.get(x.ty), TyK::Func(..)) || self.keeps_type(&x) {
+            return x;
+        }
+        let span = x.span;
+        match self.program_json() {
+            Some(json) => self.function_value(x.clone(), span).map_or(x, |y| TExpr { ty: json, ..y }),
+            None => x,
+        }
+    }
+
+    /// `d.get("run") or start`, where nobody knows what the dict `d` holds: another dict may have a function of another
+    /// kind. `other`: type of the value that stands in the same place.
+    pub(super) fn function_beside(&mut self, x: TExpr, other: Ty) -> TExpr {
+        if self.t.open_var(other).is_some() { self.any_function_part(x) } else { x }
     }
 
     /// A function value as a `Json`.
@@ -885,10 +965,10 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        // A variable of its own: `row = [f, 1]` keeps the function if `f` gets another one later.
+        let (st, f) = self.temp("f", f);
+        let first = vec![st];
         let name = self.prelude_call("__fn_short_name", vec![f.clone()], span);
-        let is_var = matches!(f.kind, TK::Var(_));
-        let (first, f) = if is_var { (vec![], f) } else { self.hoist(f, "f") };
-        let name = if is_var || f.is_literal() { name } else { self.prelude_call("__fn_short_name", vec![f.clone()], span) };
         let TK::Var(v) = f.kind else { return None };
         let run = self.any_closure(AnyFn::Value(v), span)?;
         let r = self.json_call("__function", vec![name, run], span);
@@ -897,20 +977,58 @@ impl<'a> Checker<'a> {
 
     fn any_closure(&mut self, f: AnyFn<'a>, span: Span) -> Option<TExpr> {
         let json = self.json_type()?;
+        // It may be called with names that the parser has dropped.
+        let open = self.loaded.drops_names && self.any_params(&f).is_some_and(|ps| ps.iter().any(|p| p.star) && !ps.iter().any(|p| p.rest));
+        self.wants_names |= open;
         let (list, dict) = (self.t.list(json), self.t.dict(STR, json));
         let ty = self.t.func(vec![list, dict], json);
         Some(self.lambda(LamSrc::Any(f), Some(ty), span))
     }
 
+    /// The name of a local function with `@wraps(f)`, where `f` is a function value.
+    fn name_after(&mut self, f: &AnyFn<'a>, span: Span) -> Option<TExpr> {
+        let v = match f {
+            AnyFn::Local(v) => *v,
+            AnyFn::Expr(Expr { kind: ExprKind::Name(n), .. }) => match self.resolve(n) {
+                Res::Var(v) => v,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let def = self.cxr().vars[v.ix()].def?;
+        if let Res::Var(name) = self.resolve(&super::calls::wrapped_text(def)) {
+            return Some(self.read_var(name, span, false));
+        }
+        let Res::Var(of) = self.resolve(crate::decls::wrapped_name(def)?) else { return None };
+        if !matches!(self.t.get(self.var_ty(of)), TyK::Func(..)) {
+            return None;
+        }
+        let of = self.read_var(of, span, false);
+        Some(self.prelude_call("__fn_short_name", vec![of], span))
+    }
+
     fn any_name(&self, f: &AnyFn<'a>) -> String {
         match f {
             AnyFn::Expr(e) => {
+                let own = match &e.kind {
+                    ExprKind::Name(n) => match self.resolve(n) {
+                        Res::Fn(f) => Some(self.d.func(f).def),
+                        Res::Var(v) => self.cxr().vars[v.ix()].def,
+                        Res::Entry(en) if en.var.is_none() => en.funcs.first().map(|f| self.d.func(*f).def),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(m) = own.filter(|d| crate::decls::called_mark(d).is_some()) {
+                    return crate::decls::short_name(m);
+                }
                 let name = super::calls::callee_name(e);
                 let name = name.strip_suffix(".raw").or(name.strip_suffix(".none")).unwrap_or(&name);
+                let name = name.split(crate::rebind::MARK).next().unwrap_or_default();
                 crate::star_lambdas::shown(name.rsplit('.').next().unwrap_or_default()).to_string()
             }
             AnyFn::Value(_) => "function".into(),
-            AnyFn::Local(v) => self.cxr().vars[v.ix()].def.map_or(String::new(), |d| crate::star_lambdas::shown(&d.name.name).to_string()),
+            AnyFn::Local(v) => self.cxr().vars[v.ix()].def.map_or(String::new(), crate::decls::short_name),
             AnyFn::Method(_, n) => n.to_string(),
         }
     }
@@ -961,12 +1079,25 @@ impl<'a> Checker<'a> {
                         Res::Entry(en) if en.var.is_none() => en,
                         _ => return None,
                     },
-                    _ => self.static_entry(e)?,
+                    _ => match self.static_entry(e) {
+                        Some(en) => en,
+                        None => return self.method_params(e),
+                    },
                 };
                 match (en.ty, &en.funcs[..]) {
                     (Some(d), _) => match self.d.find_method(d, "__init__") {
                         Some((_, fs)) => (fs[0], true),
-                        None if self.d.ty(d).fields.is_empty() => return Some(vec![]),
+                        None if self.d.ty(d).fields.is_empty() => {
+                            // `ValueError("no")` fills a field of a class above.
+                            let mut at = Some(d);
+                            while let Some(c) = at {
+                                if !self.d.ty(c).fields.is_empty() {
+                                    return None;
+                                }
+                                at = self.d.ty(c).base_decl;
+                            }
+                            return Some(vec![]);
+                        }
                         None => return self.data_params(d, span),
                     },
                     (None, [f]) => (*f, false),
@@ -982,8 +1113,28 @@ impl<'a> Checker<'a> {
         Some(Shape::of(if skip && decl.has_self() { &params[1..] } else { params }))
     }
 
+    /// Of `cls.make` or `self.add`
+    fn method_params(&mut self, e: &'a Expr) -> Option<Vec<Shape<'a>>> {
+        if !matches!(&e.kind, ExprKind::Attr { obj, .. } if matches!(obj.kind, ExprKind::Name(_))) {
+            return None;
+        }
+        let (def, f, object) = self.known_def(e)?;
+        let f = self.d.func(f?);
+        if f.is_std || object.is_none() && f.has_self() {
+            return None;
+        }
+        Some(Shape::of(&def.params[usize::from(f.has_self())..]))
+    }
+
     /// The body of the closure: calls the function with the values in the list `args` and the dict `names`.
     pub(super) fn any_body(&mut self, f: &AnyFn<'a>, args: TExpr, names: TExpr, span: Span) -> TBlock {
+        let before = self.any_body_in.replace(self.cur);
+        let body = self.any_call(f, args, names, span);
+        self.any_body_in = before;
+        body
+    }
+
+    fn any_call(&mut self, f: &AnyFn<'a>, args: TExpr, names: TExpr, span: Span) -> TBlock {
         let Some(json) = self.json_type() else { return vec![] };
         let name = self.any_name(f);
         let params = self.any_params(f);
@@ -997,7 +1148,7 @@ impl<'a> Checker<'a> {
             AnyFn::Local(v) => {
                 let f = s.read_var(*v, span, false);
                 match s.cxr().vars[v.ix()].def {
-                    Some(d) => s.call_local(f, d, args, span),
+                    Some(d) => s.call_local(f, *v, d, args, span),
                     None => s.call_value(f, &name, args, span),
                 }
             }
@@ -1034,21 +1185,6 @@ impl<'a> Checker<'a> {
                     given.push(CallArg { name: Some(rest), value: Av::T(all) });
                 }
                 run(self, given)
-            }
-            None if matches!(f, AnyFn::Value(_)) || self.names_error(f) => {
-                let check = self.json_call("__no_names", vec![str_lit(&name, span), names], span);
-                out.push(TStmt { kind: TS::Expr(check), span });
-                let before = self.moment();
-                let outer = std::mem::replace(&mut self.calls_any, true);
-                let x = run(self, vec![CallArg { name: None, value: Av::Rest(args, true) }]);
-                self.calls_any = outer;
-                if matches!(f, AnyFn::Value(_)) && self.failed_since(&before) {
-                    // `fn(User)` where the program puts no `User` among values of any kind: nothing could be given to it.
-                    self.go_back(&before);
-                    self.raise_type(&format!("{name}() does not take values of any kind"), span)
-                } else {
-                    x
-                }
             }
             None if matches!(&*name, "print" | "max" | "min") => {
                 let check = self.json_call("__no_names", vec![str_lit(&name, span), names], span);
@@ -1090,12 +1226,20 @@ impl<'a> Checker<'a> {
     fn by_count(&mut self, f: &AnyFn<'a>, args: TExpr, name: &str, run: &dyn Fn(&mut Self, Vec<CallArg<'a>>) -> TExpr, span: Span) -> TExpr {
         let Some(json) = self.json_type() else { return TExpr::error(span) };
         let (least, most) = match f {
-            AnyFn::Expr(e) => self.arity_of(e),
+            AnyFn::Expr(e) => {
+                let (least, most) = self.arity_of(e);
+                (if self.makes_empty(e) { 0 } else { least }, most)
+            }
             AnyFn::Method(v, m) => {
                 let ty = self.var_ty(*v);
                 self.find_method(ty, m, None).map_or((0, 0), |(f, _)| self.d.func(f).arity())
             }
-            AnyFn::Value(_) | AnyFn::Local(_) => (0, 0),
+            AnyFn::Value(v) => {
+                let ty = self.var_ty(*v);
+                let n = if let TyK::Func(ps, _) = self.t.get(ty) { ps.len() } else { 0 };
+                (n, n)
+            }
+            AnyFn::Local(_) => (0, 0),
         };
         let len = builtin(Builtin::ListLen, vec![args.clone()], INT, span);
         let wrong = self.json_call("__wrong_count", vec![str_lit(name, span), len.clone()], span);
@@ -1108,7 +1252,9 @@ impl<'a> Checker<'a> {
                 let x = TExpr::new(TK::Index(args.clone().boxed(), int_lit(i as i128, span).boxed(), true), json, span);
                 CallArg { name: None, value: Av::T(x) }
             };
+            let outer = std::mem::replace(&mut self.calls_any, matches!(f, AnyFn::Value(_)));
             let x = run(self, (0..n).map(one).collect());
+            self.calls_any = outer;
             if self.cxr().diags[before.2..].iter().any(Diag::is_error) {
                 failed.get_or_insert_with(|| self.cxr().diags[before.2..].to_vec());
                 self.go_back(&before);
@@ -1124,6 +1270,10 @@ impl<'a> Checker<'a> {
             let test = binary(BinOp::Eq, len.clone(), int_lit(n as i128, span));
             r = TExpr::new(TK::Cond(test.boxed(), x.boxed(), r.boxed()), json, span);
         }
+        if !any && matches!(f, AnyFn::Value(_)) {
+            // `fn(User)` where the program puts no `User` among values of any kind: nothing could be given to it.
+            return self.raise_type(&format!("{name}() does not take values of any kind"), span);
+        }
         if !any {
             self.cx().diags.extend(failed.unwrap_or_default());
             return TExpr::error(span);
@@ -1131,8 +1281,16 @@ impl<'a> Checker<'a> {
         r
     }
 
+    /// `f: Callable[[], float] = FakeClock()`, where the class has a `__call__`: an object that can be called is a function.
+    pub(super) fn is_called_object(&mut self, from: Ty, to: Ty) -> bool {
+        let (TyK::Nom(..), TyK::Func(ps, _)) = (self.t.get(from), self.t.get(to)) else { return false };
+        let Some((f, _)) = self.find_method(from, "__call__", None) else { return false };
+        let (least, most) = self.d.func(f).arity();
+        !self.is_json(from) && (least..=most).contains(&ps.len())
+    }
+
     /// `f: Callable = state["on_win"]`: a closure that calls the function in the variable.
-    pub(super) fn json_as_function(&mut self, j: TExpr, to: Ty, span: Span) -> TExpr {
+    pub(super) fn called_object(&mut self, j: TExpr, to: Ty, span: Span) -> TExpr {
         let (first, j) = self.temp("f", j);
         let TK::Var(v) = j.kind else { return j };
         let f = self.lambda(LamSrc::Method(v, "__call__".into()), Some(to), span);

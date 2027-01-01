@@ -1,0 +1,87 @@
+# Functions inside a function that call each other, also those that are defined later
+def calc(text):
+    toks = list(text.replace(" ", ""))
+    def peek():
+        return toks[0] if toks else ""
+    def atom():
+        t = toks.pop(0)
+        if t == "(":
+            v = expr()
+            toks.pop(0)
+            return v
+        if t == "-":
+            return -atom()
+        while peek().isdigit():
+            t += toks.pop(0)
+        return int(t)
+    def term():
+        v = atom()
+        while peek() in ("*", "/"):
+            if toks.pop(0) == "*":
+                v *= atom()
+            else:
+                v //= atom()
+        return v
+    def expr():
+        v = term()
+        while peek() in ("+", "-"):
+            if toks.pop(0) == "+":
+                v += term()
+            else:
+                v -= term()
+        return v
+    return expr()
+print(calc("1+2*(3-4)*10 - -5"), calc("(2)"), calc("((7/2))*2"))
+def count(n):
+    seen = []
+    def a(k):
+        seen.append("a")
+        return b(k - 1) if k > 0 else 0
+    def b(k):
+        seen.append("b")
+        return [c(x) for x in range(k, k + 1)][0] if k > 0 else 1
+    def c(k):
+        seen.append("c")
+        return (lambda: d(k - 1))() if k > 0 else 2
+    def d(k):
+        seen.append("d")
+        return a(k - 1) if k % 3 else b(k - 1)
+    return a(n), "".join(seen), d(n + 1)
+print(count(9), count(8))
+class P:
+    def __init__(self, s):
+        self.s = s
+        self.i = 0
+    def run(self):
+        out = []
+        def value():
+            c = self.s[self.i]
+            self.i += 1
+            if c == "[":
+                return seq()
+            out.append(c)
+            return 1
+        def item():
+            return value() + 1
+        def seq():
+            n = 0
+            while self.s[self.i] != "]":
+                n += item()
+            self.i += 1
+            return n
+        return value(), out
+print(P("[a[bc]d]").run())
+def deep():
+    def one(n):
+        def inner():
+            return three(n - 1)
+        return inner() if n else "end"
+    def two(n):
+        return one(n)
+    def three(n):
+        return two(n)
+    base = 3
+    def start():
+        return three(base)
+    return start()
+print(deep())

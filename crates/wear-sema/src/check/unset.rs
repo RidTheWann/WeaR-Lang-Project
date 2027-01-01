@@ -96,6 +96,7 @@ impl<'a> Checker<'a> {
     /// `e`, or an error as long as `set` is false.
     pub(super) fn or_unset(&mut self, set: VarId, e: TExpr, name: &str) -> TExpr {
         let span = e.span;
+        let name = crate::lasting::default_of(name).map_or(name, |(_, f)| f.split('.').next().unwrap_or(f));
         let (class, text) = match e.kind {
             TK::Global(_) => ("NameError", format!("name '{name}' is not defined")),
             _ => ("UnboundLocalError", format!("cannot access local variable '{name}' where it is not associated with a value")),

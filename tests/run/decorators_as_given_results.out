@@ -1,0 +1,47 @@
+-> make 1 ['hp']
+<- make
+-> make 1 []
+<- make
+4 4 true
+-> make 1 ['hp']
+<- make
+-> make 1 ['hp']
+<- make
+1 b
+-> heal 1 ['by']
+<- heal
+-> heal 1 []
+<- heal
+9 a
+-> heal 1 ['by']
+<- heal
+13
+-> rows 1 ['start']
+<- rows
+1 2
+2 4
+-> split 1 ['sep']
+<- split
+-> split 1 []
+<- split
+3 b
+-> gen 1 ['step']
+<- gen
+-> gen 1 []
+<- gen
+[0, 2, 4] 3
+-> nothing 0 ['a']
+<- nothing
+-> nothing 0 []
+<- nothing
+none none
+-> d 0 ['k']
+<- d
+{'z': 1, 'q': 2} 2 true
+try 0 f {'strict': false}
+try 1 f {'strict': false}
+['f', false]
+try 0 division by zero {}
+try 1 division by zero {}
+gave up
+0.25

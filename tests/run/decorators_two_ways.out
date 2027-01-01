@@ -1,0 +1,34 @@
+hi ann
+hi ann
+3 hi
+bye bob ?
+bye bob ?
+bye bob ?
+bye x !
+bye x !
+bye x !
+INFO: add (1, 2) {}
+DEBUG: sub (5, 1) {}
+WARN - nothing () {}
+3 4 none
+3.0 25.0
+2000 > 10
+2000 > 100
+[]
+['Dog', 'kitty'] meow woof
+[(0, 'start'), (3, 'stop'), (2, 'rest')] (1, 2) 3 8
+in 1
+in 1
+again 2
+again 2
+3
+.4
+() 0 {}
+nothing2()  [] ('nothing2', ()) ()
+(3,) 1 {}
+arg 3
+has 3
+one2(3) 3 ['3'] ('one2', (3,)) (3,)
+5 3
+load
+3 3
