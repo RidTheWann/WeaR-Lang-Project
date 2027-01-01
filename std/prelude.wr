@@ -5870,6 +5870,11 @@ extend dict[K, V]:
     def remove(self, k: K) -> bool: return __dict_remove(self, k)
     def is_empty(self) -> bool: return __dict_len(self) == 0
 
+# `case {"kind": k, **rest}`
+def __dict_without[K, V](d: dict[K, V], keys: list[K]) -> dict[K, V]:
+    rest = d.copy()
+    for k in keys: rest.pop(k, none)
+    return rest
 def __dict_fromkeys(keys, value):
     out = {}
     for k in keys:

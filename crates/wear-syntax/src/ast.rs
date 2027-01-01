@@ -129,7 +129,7 @@ pub enum PatternKind {
     Rest(Option<Ident>),
     /// `x=0` inside `Point(x=0)`
     Field(Ident, Box<Pattern>),
-    /// `{"kind": "circle", "r": r}`: these keys exist and their values match.
+    /// `{"kind": "circle", "r": r}`: these keys exist and their values match. `**rest` is a `Rest` at the end with the key `None`.
     Dict(Vec<(Expr, Pattern)>),
     /// `1 | 2` inside another pattern; alternatives of a whole arm are in `MatchArm::patterns`.
     Or(Vec<Pattern>),

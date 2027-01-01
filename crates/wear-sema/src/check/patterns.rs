@@ -235,14 +235,24 @@ impl<'a> Checker<'a> {
             (PatternKind::Literal(_), _) if is_none => true,
             (PatternKind::Literal(e), _) => !self.may_equal(e, ty),
             (PatternKind::List(ps) | PatternKind::Tuple(ps), TyK::Tuple(ts)) => {
-                let star = ps.iter().any(|p| matches!(p.kind, PatternKind::Rest(_)));
-                !star && (ps.len() != ts.len() || ps.iter().zip(ts.iter()).any(|(p, t)| self.never_matches(p, *t)))
+                let star = ps.iter().position(|p| matches!(p.kind, PatternKind::Rest(_)));
+                let (front, back) = ps.split_at(star.unwrap_or(ps.len()));
+                let back = back.get(1..).unwrap_or_default();
+                let need = front.len() + back.len();
+                ts.len() < need
+                    || star.is_none() && ts.len() != need
+                    || front.iter().zip(&ts[..]).chain(back.iter().zip(&ts[ts.len() - back.len()..])).any(|(p, t)| self.never_matches(p, *t))
             }
             (PatternKind::List(ps) | PatternKind::Tuple(ps), _) if self.is_named_tuple(ty) => {
                 ps.iter().any(|p| matches!(p.kind, PatternKind::Rest(_))) || ps.len() != self.fields(ty).len()
             }
-            (PatternKind::List(_) | PatternKind::Tuple(_), k) => !matches!(k, TyK::List(_)) && self.long_tuple(ty).is_none(),
-            (PatternKind::Dict(kvs), TyK::Dict(k, _)) => kvs.iter().any(|(e, _)| !self.may_equal(e, k)),
+            (PatternKind::List(ps) | PatternKind::Tuple(ps), k) => {
+                let elem = if let TyK::List(t) = k { Some(t) } else { self.long_tuple(ty) };
+                elem.is_none_or(|t| ps.iter().any(|p| self.never_matches(p, t)))
+            }
+            (PatternKind::Dict(kvs), TyK::Dict(k, t)) => {
+                kvs.iter().any(|(e, p)| !matches!(p.kind, PatternKind::Rest(_)) && (!self.may_equal(e, k) || self.never_matches(p, t)))
+            }
             (PatternKind::Dict(_), _) => true,
             (PatternKind::Variant { path, args, .. }, k) => {
                 if let [n] = &path[..] {
@@ -662,21 +672,34 @@ impl<'a> Checker<'a> {
                     return self.bad_pattern(p, binds);
                 };
                 let mut test = yes;
+                let mut keys = vec![];
                 for (key, q) in kvs {
+                    if let PatternKind::Rest(rest) = &q.kind {
+                        if let Some(rest) = rest {
+                            let all = TExpr::new(TK::ListLit(std::mem::take(&mut keys)), self.t.list(k), q.span);
+                            let others = self.prelude_call("__dict_without", vec![v.clone(), all], q.span);
+                            binds.push((rest.clone(), others));
+                        }
+                        continue;
+                    }
                     let key = self.expr_to(key, k, &Why::Index);
+                    keys.push(key.clone());
                     test = and(test, builtin(Builtin::DictHas, vec![v.clone(), key.clone()], BOOL, q.span));
                     let value = TExpr::new(TK::DictIndex(v.clone().boxed(), key.boxed()), t, q.span);
                     let (x, _) = self.pattern(q, value, false, binds);
                     test = and(test, x);
                 }
                 // No two of them are compared: other keys may always be missing.
-                let pat = if kvs.is_empty() { Pat::Any } else { Pat::Con(Con::Literal(format!("{span:?}")), vec![]) };
+                let pat = if kvs.iter().all(|(_, q)| matches!(q.kind, PatternKind::Rest(_))) { Pat::Any } else { Pat::Con(Con::Literal(format!("{span:?}")), vec![]) };
                 (TExpr { span, ..test }, pat)
             }
             PatternKind::Or(ps) => {
                 let mut test = boolean(false, span);
                 let mut pats = vec![];
                 for q in ps {
+                    if self.is_open(ty) && self.never_matches(q, ty) {
+                        continue;
+                    }
                     let mut own = vec![];
                     let (x, pat) = self.pattern(q, v.clone(), false, &mut own);
                     if let Some((n, _)) = own.first() {

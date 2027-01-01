@@ -471,7 +471,7 @@ match shape:                     match n:
 
 Patterns: literals, `_`, names (bind, or name a variant without payload), variants with sub-patterns, tuples, `none`, class names with
 optional binding (`case Dog(d)`), lists `[]`, `[x, 1]`, `[first, *rest]`, `[_, *_]` (one star; `rest` is a new list), dicts `{"kind": "circle", "r": r}` (these keys exist;
-others may too), `p | q` with the same names on both sides, `p as name`. `(a, b)` also matches a list of two and may stand without parentheses: `case 0, *rest:`. Data classes, NamedTuples and classes with `__match_args__ = ("x", "y")`
+others may too; `**rest` at the end is a new dict with them), `p | q` with the same names on both sides, `p as name`. `(a, b)` also matches a list of two and may stand without parentheses: `case 0, *rest:`. Data classes, NamedTuples and classes with `__match_args__ = ("x", "y")`
 match by position and by name: `case Point(0, y)`, `case Point(x=0)`. A name with dots that is no class or variant is a value: `case Config.LIMIT:`, `case math.pi:`, `case self.limit:`. `case True:` takes only `True`, not the 1 in a `Json`. `case str(s)`, `case int() | float()`, `case dict()` ask for a basic type. They, `case None` and patterns for lists and dicts also sort the values
 of a `Json` (8.3). In a function without a type for the parameter, cases that the type of a call cannot match are left out: `def show(x): match x: case str(): ... case [a, *_]: ...`. A match over an enum, bool or optional must cover every case or have `_`; the error lists the missing
 ones. Other types need no `_`; nothing happens when no case fits. Brace form: `match x { case 1 { ... } case _ { ... } }`.

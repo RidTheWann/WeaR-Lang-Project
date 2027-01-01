@@ -1,0 +1,46 @@
+# `**rest` in the pattern of a dict, fields of any type and keyword fields in the pattern of a data class.
+from dataclasses import dataclass, field
+@dataclass
+class Token:
+    kind: str
+    value: object = None
+@dataclass
+class Opt:
+    name: str
+    size: int = field(default=1, kw_only=True)
+    color: str = "red"
+def token(t):
+    match t:
+        case Token("num", n): return n
+        case Token("x"): return "x"
+        case Token(k, None): return k
+        case Token(k, v): return f"{k} {v}"
+print(token(Token("num", 3)), token(Token("x")), token(Token("y")), token(Token("z", "q")))
+def opt(o):
+    match o:
+        case Opt("a", "red"): return f"red a {o.size}"
+        case Opt(n, c): return f"{n} {c}"
+print(opt(Opt("a", size=3)), opt(Opt("b", "blue")))
+def config(d):
+    match d:
+        case {"type": "db", "host": h, **rest}: return f"db {h} {sorted(rest)} {rest}"
+        case {"type": str(t)}: return f"type {t}"
+        case {"type": int() | float() as n, **rest} if len(rest) > 1: return f"number {n} {rest}"
+        case {**rest}: return f"other {rest}"
+for d in [{"type": "db", "host": "x", "port": 1, "user": "u"}, {"type": "q"}, {"type": 3, "a": 1, "b": [2]}, {"type": 3}, {}]: print(config(d))
+def typed(d: dict[str, int]) -> dict[str, int]:
+    match d:
+        case {"a": 1, **others}:
+            others["new"] = 5
+            return others
+        case {"b": b, **others}: return {"b": b * 2, **others}
+        case _: return {}
+x = {"a": 1, "c": 3}
+print(typed(x), x, typed({"b": 2, "z": 1}), typed({"q": 1}))
+def last(d):
+    rest = {}
+    match d:
+        case {"k": v, **rest}: pass
+        case _: v = 0
+    return v, rest
+print(last({"k": 1, "l": 2}), last({"m": 2}))
