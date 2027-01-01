@@ -213,6 +213,8 @@ pub struct Origin {
     pub name: String,
     /// A method of the object in the only captured variable.
     pub bound: bool,
+    /// It calls the function value in the only captured variable, and stands for the same as that one.
+    pub through: bool,
 }
 
 #[derive(Clone, Debug)]

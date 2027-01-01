@@ -106,7 +106,11 @@ impl<'a> Checker<'a> {
         }
         for p in items.iter() {
             let Piece::One(v) = p else { continue };
-            let x = self.av(v, common.filter(|_| !mixed));
+            let any = if let Av::E(e) = v { self.any_part(e) } else { None };
+            let x = self.av(v, any.or(common.filter(|_| !mixed)));
+            if let Av::E(e) = v {
+                self.in_table(span, |s| s.note_part(e, x.ty));
+            }
             let x = self.require_value(x);
             if matches!(x.kind, TK::Error) {
                 return Some(x);

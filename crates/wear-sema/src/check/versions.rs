@@ -320,7 +320,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A parameter of the type `b` cannot take a value of the type `a`, and no common type is at hand.
-    fn apart(&mut self, a: Ty, b: Ty) -> bool {
+    pub(super) fn apart(&mut self, a: Ty, b: Ty) -> bool {
         let (a, b) = (self.t.shallow(a), self.t.shallow(b));
         if a == b || self.t.open_lit(a) && self.t.open_lit(b) {
             return false;

@@ -56,6 +56,25 @@ pub fn module(b: &mut Block) {
     }
 }
 
+/// `lambda x, y=k: x + y` that has become a function of the module: its default value gets a variable in front of it.
+pub fn keep(p: &mut Param, func: &str, before: &mut Block) {
+    let Some(d) = p.default.as_mut().filter(|d| !is_constant(d)) else { return };
+    let at = d.span;
+    let n = name(&format!("{}{OF}{func}", p.name.name), at);
+    let value = Some(std::mem::replace(d, n.clone()));
+    before.push(stmt(StmtKind::Decl { kind: DeclKind::Var, target: n, ty: p.ty.clone(), value }, at));
+}
+
+fn is_constant(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None => true,
+        ExprKind::Unary(_, x) => is_constant(x),
+        ExprKind::Tuple(xs) => xs.iter().all(is_constant),
+        ExprKind::Name(n) => default_of(n).is_some(),
+        _ => false,
+    }
+}
+
 /// The names of the functions that the top-level statement calls itself. `main()` above `def main(n=size())` is no
 /// Python, but runs here; the defaults do not exist at that point, so they are evaluated by the call.
 fn calls(s: &Stmt, out: &mut HashSet<Name>) {

@@ -147,6 +147,14 @@ fn assigned(b: &Block, inner: bool, out: &mut HashMap<Name, u32>) {
     }
 }
 
+/// The body of a function or module has one statement that gives `name` a value.
+pub fn has_one_value(b: &Block, name: &Name) -> bool {
+    let (mut times, mut shared) = (HashMap::new(), HashSet::new());
+    assigned(b, false, &mut times);
+    b.iter().for_each(|s| globals(s, &mut shared));
+    times.get(name) == Some(&1) && !shared.contains(name)
+}
+
 /// Names behind `global` and `nonlocal`.
 fn globals(s: &Stmt, out: &mut HashSet<Name>) {
     match &s.kind {

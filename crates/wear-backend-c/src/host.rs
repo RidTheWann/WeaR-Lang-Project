@@ -599,6 +599,10 @@ impl Host<'_> {
                 origins.push(o);
                 origins.len() - 1
             });
+            if o.through {
+                let _ = writeln!(out, "  if ({test}) {{ const wr_closure *g = ((const V_{s} *)c)->c0; int n = wr_fn_origin(g, object); if (!n) *object = g; return n ? n : -1; }}");
+                continue;
+            }
             let object = if o.bound { format!("*object = ((const V_{s} *)c)->c0; ") } else { String::new() };
             let _ = writeln!(out, "  if ({test}) {{ {object}return {}; }}", n + 1);
         }

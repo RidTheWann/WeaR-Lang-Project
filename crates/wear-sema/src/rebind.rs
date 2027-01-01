@@ -167,23 +167,51 @@ pub fn float_list(body: &mut Block, name: &Name, at: Span, count: &mut usize) ->
                 *value = crate::decorate::call(crate::decorate::name(FLOATS, old.span), vec![old.clone()], old.span);
             }
         });
-        if let Some(p) = params.and_then(|ps| ps.iter().find(|p| p.name.name == *name)).filter(|_| found) {
-            *count += 1;
-            let new: Name = format!("{}{MARK}{count}", name.split(MARK).next().unwrap_or(name)).into();
-            let at = p.name.span;
-            crate::decorate::rewrite(body, &mut |e| {
-                if let ExprKind::Name(n) = &mut e.kind {
-                    if n == name {
-                        *n = new.clone();
-                    }
-                }
+        if found {
+            copy_param(body, params, name, count, &|x| {
+                let at = x.span;
+                crate::decorate::call(crate::decorate::name(FLOATS, at), vec![x], at)
             });
-            let value = crate::decorate::call(crate::decorate::name(FLOATS, at), vec![crate::decorate::name(name, at)], at);
-            body.insert(0, Stmt { kind: StmtKind::Assign { targets: vec![crate::decorate::name(&new, at)], value }, span: at });
         }
         found
     };
     inner_with(body, at, count, &mut change).unwrap_or_else(|| change(body, None, count))
+}
+
+/// `x = f(x)` in a loop, where `f` comes from a list of functions of different types:
+///
+/// ```text
+/// def run(fs, x):                 def run(fs, x):
+///     for f in fs:                    y = x
+///         x = f(x)         =>         for f in fs: y = f(y)
+///     return x                        return y
+/// ```
+///
+/// A parameter has the type of its argument; the new variable can hold more. False if `name` is no parameter.
+pub fn own_param(body: &mut Block, name: &Name, at: Span, count: &mut usize) -> bool {
+    let mut change = |body: &mut Block, params: Option<&[Param]>, count: &mut usize| {
+        let untyped = params.is_some_and(|ps| ps.iter().any(|p| p.name.name == *name && p.ty.is_none()));
+        untyped && copy_param(body, params, name, count, &|x| x)
+    };
+    inner_with(body, at, count, &mut change).unwrap_or(false)
+}
+
+/// The function uses a new variable with the value `first(name)` in the place of the parameter `name`.
+fn copy_param(body: &mut Block, params: Option<&[Param]>, name: &Name, count: &mut usize, first: &dyn Fn(Expr) -> Expr) -> bool {
+    let Some(p) = params.and_then(|ps| ps.iter().find(|p| p.name.name == *name)) else { return false };
+    *count += 1;
+    let new: Name = format!("{}{MARK}{count}", name.split(MARK).next().unwrap_or(name)).into();
+    let at = p.name.span;
+    crate::decorate::rewrite(body, &mut |e| {
+        if let ExprKind::Name(n) = &mut e.kind {
+            if n == name {
+                *n = new.clone();
+            }
+        }
+    });
+    let value = first(crate::decorate::name(name, at));
+    body.insert(0, Stmt { kind: StmtKind::Assign { targets: vec![crate::decorate::name(&new, at)], value }, span: at });
+    true
 }
 
 /// In the prelude: the same with floats in the place of ints.

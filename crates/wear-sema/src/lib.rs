@@ -161,11 +161,12 @@ pub fn compile(
     let mut dropped = None;
     let mut named = false;
     let mut wraps = false;
+    let mut any_parts = std::collections::HashSet::new();
     // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.
     let mut named_params = std::collections::HashSet::new();
     let mut valid: Option<(Program, Vec<Diag>)> = None;
     let result = loop {
-        let mut wishes = Wishes { wrap_locals: wraps, grow, mix_variables, share, any_functions, named_params: named_params.clone(), ..Wishes::default() };
+        let mut wishes = Wishes { wrap_locals: wraps, grow, mix_variables, share, any_functions, named_params: named_params.clone(), any_parts: any_parts.clone(), ..Wishes::default() };
         let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
             Ok(r) if !wishes.loses_names.is_subset(&named_params) => {
                 named_params.extend(wishes.loses_names);
@@ -176,6 +177,16 @@ pub fn compile(
                 any_functions = true;
                 valid = Some(r);
                 dropped = with_names(&mut loaded, &mut unions, map, main, loader, options).or(dropped);
+                unions.lambdas(&mut loaded);
+                continue;
+            }
+            Ok(r) if !wishes.parts.is_subset(&any_parts) => {
+                any_parts.extend(wishes.parts);
+                valid = Some(r);
+                continue;
+            }
+            Ok(r) if unions.own_params(&mut loaded, &wishes.own_params) => {
+                valid = Some(r);
                 continue;
             }
             Ok(r) if wishes.wraps && !wraps => {
@@ -190,6 +201,15 @@ pub fn compile(
             }
             Err(more) => more,
         };
+        if !wishes.parts.is_subset(&any_parts) {
+            any_parts.extend(wishes.parts);
+            worst.get_or_insert(more);
+            continue;
+        }
+        if unions.own_params(&mut loaded, &wishes.own_params) {
+            worst.get_or_insert(more);
+            continue;
+        }
         if wishes.wraps && !wraps {
             wraps = true;
             worst = Some(more);
@@ -237,10 +257,11 @@ pub fn compile(
                     continue;
                 }
             }
-            if (wishes.callables || callables) && !any_functions {
+            if (wishes.callables || callables || !any_parts.is_empty()) && !any_functions {
                 any_functions = true;
                 unions.no_callables(&mut loaded);
                 dropped = with_names(&mut loaded, &mut unions, map, main, loader, options).or(dropped);
+                unions.lambdas(&mut loaded);
                 continue;
             }
             if let Some((l, u)) = dropped.take() {
@@ -337,6 +358,8 @@ struct Wishes {
     mix: Vec<modules::ModId>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     rebinds: Vec<rebind::Site>,
+    /// Parameters that need a variable of their own, see `rebind::own_param`.
+    own_params: Vec<rebind::Site>,
     /// Lists of ints that get floats, see `rebind::float_list`.
     float_lists: Vec<rebind::Site>,
     /// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
@@ -361,6 +384,9 @@ struct Wishes {
     loses_names: std::collections::HashSet<wear_syntax::source::Span>,
     /// A function inside another one is called with names for its `**kwargs`.
     names: bool,
+    /// Functions in literals that get or give values of other types, see `check/tables.rs`.
+    parts: std::collections::HashSet<wear_syntax::source::Span>,
+    any_parts: std::collections::HashSet<wear_syntax::source::Span>,
     /// A function inside another one that is given away is called with values of other types, see `check/versions.rs`.
     wraps: bool,
     wrap_locals: bool,
@@ -385,6 +411,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.any_functions = wishes.any_functions;
         c.wrap_locals = wishes.wrap_locals;
         c.named_params = wishes.named_params.clone();
+        c.any_parts = wishes.any_parts.clone();
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         if let Some(l) = last.take() {
@@ -403,6 +430,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         diags.extend(c.report());
         wishes.names |= c.wants_names;
         wishes.wraps |= c.wants_wraps;
+        wishes.parts.extend(c.judge_tables());
+        wishes.own_params.append(&mut c.own_params);
         if diags.iter().any(Diag::is_error) {
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());

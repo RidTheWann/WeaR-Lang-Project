@@ -424,6 +424,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.note_apart(from, to);
+        self.note_odd_parts(from, to);
         self.same_kinds(from, to);
         if matches!(why, Why::Element) && self.t.get(to) == TyK::Str && self.is_data(from) {
             self.want_cells();
@@ -668,7 +669,7 @@ impl<'a> Checker<'a> {
 
     /// Converts `e` to type `to` where the language allows it, else reports an error.
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
-        if self.takes_any(e.ty, to, why, e.span) {
+        if self.takes_any(e.ty, to, why, e.span) || self.grows_to_any(e.ty, to, why, e.span) {
             let span = e.span;
             return self.try_coerce(e, to).unwrap_or(TExpr::error(span));
         }

@@ -108,6 +108,7 @@ impl<'a> Checker<'a> {
     // ---------------------------------------------------------- literals
 
     pub(super) fn no_common_type(&mut self, a: Ty, b: &TExpr) {
+        self.note_odd_parts(a, b.ty);
         let (x, y) = (self.show(a), self.show(b.ty));
         self.diag(
             Diag::error(
@@ -139,7 +140,11 @@ impl<'a> Checker<'a> {
             let mut now = vec![];
             match p {
                 Piece::One(v) => {
-                    let x = self.av(&v, common);
+                    let any = if let (Av::E(e), true) = (&v, want.is_none()) { self.any_part(e) } else { None };
+                    let x = self.av(&v, any.or(common));
+                    if let Av::E(e) = &v {
+                        self.note_part(e, x.ty);
+                    }
                     now.push(Part::One(self.require_value(x)));
                 }
                 Piece::All(Av::E(e)) if matches!(e.kind, ExprKind::Call { .. }) => now.push(Part::Each(self.iter_expr(e)?)),
@@ -227,7 +232,7 @@ impl<'a> Checker<'a> {
         if let ([Piece::All(Av::Rest(x, true))], None) = (&pieces[..], want) {
             return x.clone();
         }
-        let Some((parts, t)) = self.parts(pieces, want, false) else { return TExpr::error(span) };
+        let Some((parts, t)) = self.in_table(span, |s| s.parts(pieces, want, false)) else { return TExpr::error(span) };
         let ty = self.t.list(t);
         let mut parts = parts.into_iter().peekable();
         let mut head = vec![];

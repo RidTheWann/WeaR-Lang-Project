@@ -293,6 +293,10 @@ impl<'c, 'a> Fx<'c, 'a> {
             Some(o) if self.cx.compares_functions => o,
             _ => return f,
         };
+        if origin.through {
+            let mark = self.cx.rt("$through");
+            return Js::call(format!("{mark}({}, {object})", f.text), Kind::Pure);
+        }
         let (name, object) = (js::quote(&origin.name), if origin.bound { object } else { "null" });
         let mark = self.cx.rt("$origin");
         Js::call(format!("{mark}({}, {name}, {object})", f.text), Kind::Pure)
