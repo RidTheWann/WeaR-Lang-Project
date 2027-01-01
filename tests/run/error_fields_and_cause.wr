@@ -1,0 +1,7 @@
+# Fields of an error class are parameters, next to the cause that the error keeps.
+class Bad(Exception):
+    code: int = 3
+try:
+    try: raise KeyError("x")
+    except KeyError as k: raise Bad("m", 5) from k
+except Bad as e: print(e, e.code, repr(e.__cause__))

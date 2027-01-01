@@ -1443,3 +1443,25 @@ def _spaces(indent) -> str:
         return indent
     else:
         return " " * int(indent)
+
+# ------------------------------------------------------------------ errors with several arguments
+
+class __ErrorArgs(Error):
+    items: tuple[Json, ...]
+    def __init__(self, items: tuple[Json, ...]): self.items = items
+
+def __error_with(e, args: Json):
+    e.message = repr(args)
+    e.__many = true
+    match args:
+        case Tuple(items): e.__more = __ErrorArgs(tuple(items))
+        case _: pass
+    return e
+
+def __error_args(e):
+    if e is Error:
+        more = e.__more
+        if more is __ErrorArgs: return more.items
+        return tuple([to_json(a) for a in e.args])
+    else:
+        return e.args

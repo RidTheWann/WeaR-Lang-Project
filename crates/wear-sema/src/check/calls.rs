@@ -2425,12 +2425,16 @@ impl<'a> Checker<'a> {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
             _ => String::new(),
         };
+        let mut given = vec![];
         let mut shape = vec![];
         let mut shown = vec![];
         for (i, (n, t)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
-            shape.push(Shape::plain(n.clone(), default));
-            shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
+            if !crate::error_args::HIDDEN_FIELDS.contains(&&**n) {
+                given.push(i);
+                shape.push(Shape::plain(n.clone(), default));
+                shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
+            }
         }
         let sig = format!("{name}({})", shown.join(", "));
         let def = match self.t.get(ty) {
@@ -2438,7 +2442,9 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let mut first = vec![];
-        let slots = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, def)?;
+        let found = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, def)?;
+        let mut slots = vec![None; fields.len()];
+        given.into_iter().zip(found).for_each(|(i, s)| slots[i] = s);
         let mut order = vec![];
         let mut failed = false;
         for (i, a) in args.iter().enumerate() {
