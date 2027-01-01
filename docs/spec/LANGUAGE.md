@@ -577,7 +577,7 @@ enum Shape:
   `Enum("Color", "RED GREEN")` does not exist. A `dict` with `StrEnum` or `IntEnum` keys is read with members, not with plain values.
 * `class Perm(Flag):` with `READ = auto()` gives `|`, `&`, `^`, `~`, `in`, iteration over the members that are set, `Perm(3)` and `Perm["READ"]`; `IntFlag` also stands for its number.
 * `class Point(NamedTuple):` is a frozen `struct` that also unpacks (`x, y = p`), takes an index (`p[0]`), a slice and `len`, has an order, equals the plain tuple and has `_replace`, `_asdict`, `_make`, `_fields`.
-  `Point = namedtuple("Point", "x y", defaults=[0])` is a generic one: the types of the fields follow from each call. The names must be written out. No class can inherit from a NamedTuple,
+  `Point = namedtuple("Point", "x y", defaults=[0])` is a generic one: the types of the fields follow from each call. The names must be written out. A list, set or dict as default belongs to all tuples, as in Python. No class can inherit from a NamedTuple,
   but `class Point(namedtuple("Point", "x y")):` adds methods.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
 * `class D(A, B)` has several base classes. Names are looked up in Python's order (C3; an order that does not exist is an error), and `super()` goes on in that order: in a method of
@@ -770,7 +770,7 @@ Where these modules differ from Python:
 
 * Where a `str`, `int`, `float`, `bool` or an optional one of these is needed a `Json` can stand: `name: str = j["name"]`, `math.sqrt(j["x"])`, `", ".join(j["tags"])`. The value
   is checked: another kind raises TypeError, and only a `T?` accepts null. An `int` fits a `float`, and a `float` without a fraction an `int`.
-* An operator with a `str` or `float` on the other side gives that type, otherwise a `Json`. `total = 0` with `total += j["n"]` later is a `Json`, too, so that a float can be added.
+* An operator with a `str` or `float` on the other side gives that type, otherwise a `Json`; where objects with operators stand among the values (`"a" + row["owner"]` and its `__radd__`) always a `Json`. `total = 0` with `total += j["n"]` later is a `Json`, too, so that a float can be added.
 * A list or dict inside does not turn into a `list[str]` by itself, for changes to the copy would be lost: write `list(j["tags"])`, `dict(j["sizes"])`, `set(...)`, `sorted(...)`.
   Functions of the library take a `list[Json]` for a `list[str]`, as they do not change it: `", ".join([r["name"] for r in rows])`.
 * `Item(**j)` hands the names of an object on as arguments (6).
@@ -801,7 +801,8 @@ program keeps its types and its speed.
   `json.dumps` writes objects with `to_json(self)`, and asks `default=` for others.
 * **Functions** among data, `{"title": "Main", "action": start}`, and functions with different parameters in one table, `{"add": add, "neg": neg}`, can be called with positional and named arguments, `*xs` and `**d`.
   A call that does not fit raises TypeError with Python's text. Functions of the library and functions behind a variable take no names in such a call.
-* **Sets, and dicts with other keys than texts**, `{1: "a", "b": 2.5}`, `{1, "x"}`, keep their kind; a set is written by `dumps` only through `default=`.
+* **Sets, and dicts with other keys than texts**, `{1: "a", "b": 2.5}`, `{1, "x"}`, keep their kind and have their operators: `row["perms"] & need`, `row["ids"] |= {3}`; a set is written by `dumps` only through `default=`.
+  A `{}` inside takes any keys if the program stores some there: `state = {"n": 1, "seen": {}}`, then `state["seen"][3] = "x"`.
 * A variable that is a number on one way and a text on the other, `x = 1`, then `if ok: x = "a"`, then `print(x)`, holds such values, too. With `x: int = 1` that is an error.
 * `if k not in row: return "?"` with `return row[k]` behind it returns a `Json`, and so are the elements of `names = ["x"]` with `names.append(row[k])` and a field that begins as `self.name = ""`.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
@@ -810,9 +811,10 @@ program keeps its types and its speed.
 * `d.get(k, default)` with a default of another type leaves the type of the dict alone: `ages.get(name, "unknown")` is a `Json`, `dist.get(node, float("inf"))` a float.
 * A function that gets `{"user": "ana"}` in one call and `{"user": "bo", "price": 2.5}` in another gets a `dict[str, Json]` in both when it hands the dict on to a function value; the same for `**options`.
 * A tuple in such a value stays a tuple (`isinstance(v, tuple)`, `case tuple(t)`; `case (a, b)` takes lists and tuples, as in Python; `kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
-* A list, set or dict that is put into such a value stays the same object if the function, or one inside it, changes it later under its name: `rec = {"id": 1, "tags": tags}`, then `tags.append("x")`; `tags` is a `list[Json]` then.
-  So does a field that is put into another field or a list, `self.meta = {"items": self.items}`, if some method changes it. If its
-  type is declared, or if it is changed only elsewhere (`return {"items": self.items}`), the value has a copy. The compiler warns where it sees that this makes a difference.
+* A list, set or dict that is put into such a value stays the same object if the program changes it later, under its name, `rec = {"id": 1, "tags": tags}`, then `tags.append("x")`, or through the value, `rec["tags"].append("x")`,
+  also in another function; `tags` is a `list[Json]` then. The same for `d["a"] = d["b"] = [3]`, for the argument of a function and for a field, `self.meta = {"items": self.items}`.
+  If its type is declared, the value has a copy, and the compiler warns where it sees that this makes a difference.
+* `copy.copy` and `copy.deepcopy` copy sets, objects and dicts of any keys inside, too. A value that contains itself is written as `[...]` or `{...}`, and `dumps` raises ValueError for it.
 
 ### 8.4 Files and folders
 
@@ -922,6 +924,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 
 * `collections`: `Counter deque defaultdict OrderedDict ChainMap UserDict UserList` with the methods and operators of Python, and `Heap`, `PriorityQueue`. Keyword arguments become entries:
   `Counter(a=3)`, `OrderedDict(x=1, y=2)`, `c.update(a=1)`. `Counter.get(k)` gives none for a missing key, `c[k]` gives 0. The factory of a `defaultdict` is a type or a function.
+  A `defaultdict` keeps its default where a parameter, a result or a field is declared as `dict[K, V]`; as an element, in `list[dict[K, V]]`, it becomes a plain dict.
   `d.update(x)`, `d | x` and `{**x}` take all of them, and `d.update(x)` also takes pairs. Taking entries from either end of a dict (`popitem`, `popitem(last=False)`) takes the same time for every size.
 * `heapq`: `heappush heappop heapify heappushpop heapreplace merge nlargest nsmallest`, the last three with `key=`.
 * `bisect`: `bisect_left bisect_right insort_left insort_right` with `lo`, `hi` and `key=`.
