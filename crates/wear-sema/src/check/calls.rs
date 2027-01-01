@@ -1855,6 +1855,23 @@ impl<'a> Checker<'a> {
         found
     }
 
+    /// Where there is an object of the class, the `def` of its method has run and made the default values, see `lasting.rs`.
+    fn defaults_exist(&mut self, class: DeclId, method: &str) {
+        let Some(f) = self.d.ty(class).methods.get(method).and_then(|fs| fs.first().copied()) else { return };
+        let decl = self.d.func(f);
+        let scope = &self.d.scopes[decl.module.0 as usize];
+        let names = decl.params().iter().filter_map(|p| match &p.default.as_ref()?.kind {
+            ExprKind::Name(n) => crate::lasting::default_of(n).and_then(|_| scope.get(n)?.var),
+            _ => None,
+        });
+        let made: Vec<GlobId> = names.collect();
+        for g in made {
+            if !self.cxr().flow.globs.contains(&g) {
+                self.flow().globs.push(g);
+            }
+        }
+    }
+
     /// Asks for the class of the object and calls the method of that class. `other`: the method for objects of none of the classes `below`.
     #[allow(clippy::too_many_arguments)]
     fn call_by_class(
@@ -1885,6 +1902,7 @@ impl<'a> Checker<'a> {
         for c in below {
             let t = self.t.mk(TyK::Nom(c, Rc::from([])));
             let sub = TExpr::new(TK::Downcast(o.clone().boxed()), t, span);
+            self.defaults_exist(c, name);
             calls.push((t, self.method_call(sub, name, at, all.clone(), want, span)));
         }
         if let Some((f, owner)) = other {
