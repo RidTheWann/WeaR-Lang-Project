@@ -15,7 +15,7 @@ use ast::{TypeExpr, TypeExprKind};
 impl<'a> Checker<'a> {
     /// A value of the type `ty` gets to a place with the annotation `te`, whose type is `to`.
     pub(super) fn keeps_default(&mut self, ty: Ty, to: Ty, te: Option<&TypeExpr>) {
-        let (Some(te), Some(class)) = (te, self.default_dict()) else { return };
+        let (Some(te), Some(class)) = (te, self.default_dict) else { return };
         self.look_for_defaults(ty, to, te, class);
     }
 
@@ -43,7 +43,7 @@ impl<'a> Checker<'a> {
 
     /// The same for the field number `index` of `class`.
     pub(super) fn field_keeps_default(&mut self, ty: Ty, class: Ty, index: u32) {
-        let Some((owner, own)) = self.field_decl(class, index).filter(|_| self.default_dict().is_some()) else { return };
+        let Some((owner, own)) = self.field_decl(class, index).filter(|_| self.default_dict.is_some()) else { return };
         let TyK::Nom(d, _) = self.t.get(owner) else { return };
         let te = self.d.ty(d).fields.get(own).and_then(|f| f.ty);
         let Some(to) = self.fields(class).get(index as usize).map(|f| f.1) else { return };
@@ -52,20 +52,20 @@ impl<'a> Checker<'a> {
 
     /// The annotation of a result, if it may matter here.
     pub(super) fn written_result(&self, te: Option<&TypeExpr>) -> Option<Rc<TypeExpr>> {
-        te.filter(|_| self.default_dict().is_some()).map(|t| Rc::new(t.clone()))
+        te.filter(|_| self.default_dict.is_some()).map(|t| Rc::new(t.clone()))
     }
 
     /// What the annotation at `at` means, if its type is `t` otherwise.
     pub(super) fn with_default(&mut self, t: Ty, at: Span) -> Ty {
-        match (self.t.get(t), self.default_dict().filter(|_| self.is_placed(at))) {
+        match (self.t.get(t), self.default_dict.filter(|_| self.is_placed(at))) {
             (TyK::Dict(k, v), Some(d)) => self.t.mk(TyK::Nom(d, Rc::from([k, v]))),
             _ => t,
         }
     }
+}
 
-    /// The class behind `defaultdict`, if the program uses `collections`.
-    fn default_dict(&self) -> Option<DeclId> {
-        let is = |t: &crate::decls::TypeDecl| &*t.name == "DefaultDict" && self.is_std_mod(t.module);
-        self.d.types.iter().position(is).map(|i| DeclId(i as u32))
-    }
+/// The class behind `defaultdict`, if the program uses `collections`.
+pub(super) fn class_of(loaded: &Loaded, d: &Decls) -> Option<DeclId> {
+    let is = |t: &crate::decls::TypeDecl| &*t.name == "DefaultDict" && loaded.mods[t.module.0 as usize].is_std;
+    d.types.iter().position(is).map(|i| DeclId(i as u32))
 }
