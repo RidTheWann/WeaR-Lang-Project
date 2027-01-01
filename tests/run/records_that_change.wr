@@ -1,0 +1,34 @@
+# dicts of ints and floats that the program changes
+from dataclasses import dataclass
+settings = {"volume": 7, "speed": 1.5}
+def change(name, by): settings[name] += by
+change("volume", 1); change("speed", 0.25)
+print(settings)
+class Player:
+    def __init__(self):
+        self.stats = {"hp": 100, "mana": 50, "speed": 1.5}
+        self.count = {"kills": 0, "ratio": 0}
+    def hit(self, n):
+        self.stats["hp"] -= n
+        self.count["kills"] += 1
+        self.count["ratio"] = self.count["kills"] / 4
+        return self.stats["hp"] > 0
+p = Player()
+print(p.hit(30), p.hit(5), p.stats, p.count)
+if p.stats["hp"] < 70 and p.stats["speed"] > 1: print("low", p.stats["hp"] / 10, int(p.stats["speed"]), round(p.stats["hp"] * 1.1, 2))
+inv = {"apple": {"price": 1.25, "qty": 10}, "pear": {"price": 2, "qty": 4}}
+for name, item in inv.items():
+    print(f"{name:<8}{item['qty']:>4}{item['price']:>8.2f}{item['qty'] * item['price']:>8.2f}")
+inv["apple"]["qty"] -= 3
+print(inv, sum(i["qty"] for i in inv.values()))
+best = max(inv, key=lambda n: inv[n]["price"])
+print(best, {n: i["qty"] for n, i in inv.items()}, [i["price"] * 2 for i in inv.values()])
+t = dict(a=1, b=2.5)
+print(t, t["a"])
+pos = {"x": 0, "y": 0}
+for _ in range(3): pos["x"] += 0.5
+print(pos, abs(pos["x"]), -pos["y"], pos["x"] ** 2, pos["y"] == 0, pos["x"] == 1.5)
+merged = {**settings, "extra": 1}
+print(merged, {**pos, **settings})
+copy = dict(settings); copy["volume"] = 1
+print(copy, settings, "volume" in settings, settings.get("volume"), settings.get("nope", 0), list(settings.values()))

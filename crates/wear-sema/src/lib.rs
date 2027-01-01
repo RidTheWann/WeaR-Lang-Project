@@ -182,6 +182,8 @@ pub fn compile(
     let mut valid: Option<(Program, Vec<Diag>)> = None;
     let mut rounds = 0;
     let mut error_values = false;
+    // Whether records make errors is tried out once in the beginning and once when nothing else helps.
+    let (mut plain_records, mut tried_plain) = (false, false);
     let result = loop {
         // Every round makes the program better or ends the search, as far as we know.
         rounds += 1;
@@ -191,6 +193,7 @@ pub fn compile(
         let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), error_values, ..Wishes::default() };
         wishes.placed = placed.clone();
         wishes.share_placed = share_placed;
+        wishes.plain_records = plain_records;
         let found = with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes));
         if wishes.wants_error_values && !error_values && !options.strict {
             error_values = true;
@@ -219,6 +222,15 @@ pub fn compile(
             }
             Err(more) => more,
         };
+        let failed = more.iter().any(Diag::is_error);
+        if plain_records && !tried_plain {
+            (plain_records, tried_plain) = (false, true);
+            continue;
+        }
+        if wishes.records && failed && !tried_plain {
+            plain_records = true;
+            continue;
+        }
         if !options.strict && unions.split(&mut loaded, &wishes.open_rebinds, false) {
             split = true;
             worst = worst.or(Some(more));
@@ -270,6 +282,10 @@ pub fn compile(
             }
             if let Some((l, u)) = dropped.take() {
                 (loaded, unions) = (l, u);
+                continue;
+            }
+            if wishes.records {
+                plain_records = true;
                 continue;
             }
             break valid.take().ok_or(worst.unwrap_or_default());
@@ -393,6 +409,9 @@ struct Wishes {
     loses_names: std::collections::HashSet<wear_syntax::source::Span>,
     /// The program compiles, but a call of a function value with a dict of names would stop it.
     wants_any_functions: bool,
+    /// The program has records, see `check/records.rs`, or is to be compiled without them.
+    records: bool,
+    plain_records: bool,
     /// The program asks for the arguments of errors that are more than one text, see `check/errors.rs`.
     wants_error_values: bool,
     error_values: bool,
@@ -416,6 +435,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.placed = wishes.placed.clone();
         c.any_functions = wishes.any_functions;
         c.error_values = wishes.error_values;
+        c.records.plain = wishes.plain_records;
         c.named_params = wishes.named_params.clone();
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
@@ -435,6 +455,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             }
         }
         wishes.wants_error_values |= c.errors.needs_values();
+        wishes.records |= c.records.used;
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();

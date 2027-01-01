@@ -1092,6 +1092,7 @@ impl<'a> Checker<'a> {
                 if let TK::Field(o, i) = &place.kind {
                     self.field_keeps_default(value.ty, o.ty, *i);
                 }
+                self.store_number(&place, value.ty);
                 let x = self.coerce(value, place.ty, &why);
                 match &place.kind {
                     TK::Var(v) => self.flow().set_var(*v),
@@ -1745,6 +1746,7 @@ impl<'a> Checker<'a> {
                 if let Some(y) = &early {
                     let ty = y.ty;
                     if matches!(self.t.get(ty), TyK::Float(_)) {
+                        self.store_number(&place, ty);
                         self.t.unify(place.ty, ty);
                     }
                 }

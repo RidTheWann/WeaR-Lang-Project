@@ -1851,6 +1851,7 @@ impl<'a> Checker<'a> {
                 return TExpr::new(TK::SetLit(vec![]), ty, span);
             }
         }
+        let hint = want;
         let texts = || kvs.iter().all(|e| e.0.as_ref().is_some_and(|k| matches!(k.kind, ExprKind::Str(_))));
         let want = want.and_then(|w| match self.is_json(w) {
             true => texts().then_some((STR, w)),
@@ -1865,7 +1866,10 @@ impl<'a> Checker<'a> {
             None => (None, None),
         };
         kt = kt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
-        vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none()).or_else(|| self.converters(&kvs.iter().map(|e| &e.1).collect::<Vec<_>>()));
+        vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none() && !self.is_open_number(*k));
+        if !kvs.is_empty() {
+            vt = vt.or_else(|| self.record_values(span)).or_else(|| self.converters(&kvs.iter().map(|e| &e.1).collect::<Vec<_>>()));
+        }
         let (fixed_k, fixed_v) = (kt.is_some(), vt.is_some());
         let before = self.moment();
         let mut items = vec![];
@@ -1873,6 +1877,10 @@ impl<'a> Checker<'a> {
             let Some(k) = k else { continue };
             let k = self.value(k, kt);
             let v = self.next_part(v, vt, fixed_v);
+            if !fixed_v && vt.is_some_and(|t| self.makes_record(t, v.ty, span)) {
+                self.go_back(&before);
+                return self.dict_literal(kvs, hint, span);
+            }
             for (x, common, fixed) in [(&k, &mut kt, fixed_k), (&v, &mut vt, fixed_v)] {
                 if fixed {
                     continue;
@@ -1935,8 +1943,11 @@ impl<'a> Checker<'a> {
                 t
             }
         };
-        let (mut kt, mut vt) = (fix(kt, 0), fix(vt, 1));
-        for (fixed, t, slot) in [(fixed_k, &mut kt, 0), (fixed_v, &mut vt, 1)] {
+        let (mut kt, mut vt) = (fix(kt, 0), fix(vt, records::VALUES));
+        if !fixed_v {
+            self.note_ints(vt, &kvs.iter().map(|e| e.1.span).collect::<Vec<_>>(), span);
+        }
+        for (fixed, t, slot) in [(fixed_k, &mut kt, 0), (fixed_v, &mut vt, records::VALUES)] {
             if !fixed && (self.is_class(*t) || self.may_mix(*t) && !self.open_count(*t)) {
                 let v = self.open(span, slot);
                 if self.t.open_var(v).is_none() || self.t.unify(v, *t) {

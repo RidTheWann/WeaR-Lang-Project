@@ -239,6 +239,9 @@ impl<'a> Checker<'a> {
     /// `if k not in row: return "?"` and then `return row[k]`: as nobody declared a `str`, the place is for any kind
     /// of value. So is a variable: `port = 80`, `port = config["port"]`.
     pub(super) fn takes_any(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
+        if self.same_record(from, to) {
+            return true;
+        }
         let plain = matches!(self.t.get(to), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
         let any = match why {
             Why::Return(_) | Why::Element | Why::Field(_) | Why::Part => self.is_any_text(from, to) || plain && !self.strict && self.is_json(from),

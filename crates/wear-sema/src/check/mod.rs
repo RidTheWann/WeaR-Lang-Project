@@ -42,6 +42,7 @@ mod late;
 mod lazy;
 mod mixed;
 mod ops;
+mod records;
 mod reflected;
 mod order;
 mod outcomes;
@@ -724,6 +725,8 @@ pub struct Checker<'a> {
     hints: HashMap<late::Site, late::Learned>,
     /// Places that keep ints and floats apart.
     numbers: crate::numbers::Numbers,
+    /// Dicts with ints and floats, see `records.rs`.
+    pub records: records::Records,
     /// A place has become a `Json` in this round, and what was found out about others may depend on its old type.
     outdated: bool,
     /// Number of arguments that function names used as values are called with.
@@ -763,6 +766,7 @@ impl<'a> Checker<'a> {
         self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
         self.widened = last.widened;
         self.numbers = last.numbers;
+        self.records = last.records;
         self.mixtures = last.mixtures;
         self.floats = last.floats;
         self.any_kind = last.any_kind;
@@ -868,6 +872,7 @@ impl<'a> Checker<'a> {
             at_end: None,
             widened: HashMap::new(),
             numbers: Default::default(),
+            records: Default::default(),
             start_again: false,
             pass: 0,
             items: Default::default(),
