@@ -1407,6 +1407,11 @@ impl<'a> Checker<'a> {
     ) -> TExpr {
         let class_of = self.cls.take();
         let f = self.for_bytes(f, &args).unwrap_or(f);
+        let f = match self.chosen_defaults(f, &args, span) {
+            Some(Some(g)) => g,
+            Some(None) => f,
+            None => return TExpr::error(span),
+        };
         if self.d.func(f).is_std && &**self.d.func(f).name() == "exit" {
             args = self.exit_status(args);
         }
@@ -1879,6 +1884,38 @@ impl<'a> Checker<'a> {
             }
         }
         found
+    }
+
+    /// `show(x)` with a `@singledispatch` whose functions have default values of their own: the function for calls without
+    /// these arguments, see `dispatch.rs`. `None`: a mistake.
+    fn chosen_defaults(&mut self, f: FnId, args: &[CallArg<'a>], span: Span) -> Option<Option<FnId>> {
+        let decl = self.d.func(f);
+        if decl.is_std || decl.owner != FnOwner::None || decl.params().iter().all(|p| p.default.is_none() || p.rest) {
+            return Some(None);
+        }
+        let find = |names: &[&Name]| {
+            let n = crate::dispatch::without(decl.name(), names.iter().copied());
+            self.d.scopes[decl.module.0 as usize].get(&*n).and_then(|e| e.funcs.first().copied())
+        };
+        let own = decl.params();
+        let open: Vec<usize> = (0..own.len()).filter(|i| own[*i].default.is_some() && find(&[&own[*i].name.name]).is_some()).collect();
+        if open.is_empty() {
+            return Some(None);
+        }
+        let starred = args.iter().any(|a| a.is_named_rest() || matches!(a.value, Av::Rest(..) | Av::E(Expr { kind: ExprKind::Star(_), .. })));
+        let count = args.iter().filter(|a| a.name.is_none()).count();
+        let given = |i: usize| !own[i].named && i < count || args.iter().any(|a| a.name.is_some_and(|n| n.name == own[i].name.name));
+        let left_out: Vec<&Name> = open.iter().filter(|i| !given(**i)).map(|i| &own[*i].name.name).collect();
+        if !starred || left_out.is_empty() {
+            return Some(if left_out.is_empty() { None } else { find(&left_out) });
+        }
+        let p = left_out[0].clone();
+        self.err(
+            span,
+            format!("this call may leave out `{p}`, which has several default values: pass it by name"),
+            format!("panggilan ini mungkin tidak memberikan `{p}`, yang punya beberapa nilai default: berikan dengan namanya"),
+        );
+        None
     }
 
     /// Where there is an object of the class, the `def` of its method has run and made the default values, see `lasting.rs`.
@@ -3400,7 +3437,7 @@ impl<'a> Checker<'a> {
 }
 
 /// Two default values that are surely the same.
-fn same_literal(a: &Expr, b: &Expr) -> bool {
+pub fn same_literal(a: &Expr, b: &Expr) -> bool {
     match (&a.kind, &b.kind) {
         (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
         (ExprKind::Float(x), ExprKind::Float(y)) => x == y,

@@ -1,0 +1,33 @@
+# singledispatch: every function uses its own default values
+from functools import singledispatch
+ticks = []
+def tick(x): ticks.append(x); return x
+@singledispatch
+def show(x, sep=",", *, end="."): return f"{x}{sep}{end}"
+@show.register
+def _(x: int, sep=" ", *, end="!"): return f"i{x}{sep}{end}"
+@show.register(list)
+def _(x, sep="/", *, end="."): return sep.join(show(y) for y in x) + end
+@show.register
+def _(x: float, sep=tick("f"), *, end="e"): return f"f{x}{sep}{end}"
+print(show("a"), show(3), show([1, "b"]), show(2.5))
+print(show("a", "+"), show(3, "+"), show(3, end="?"), show(3, "-", end="?"), show([1, 2], sep="_"), show(1.5, end="_"))
+print(ticks, [show(v) for v in (1, 2)], list(map(show, ["a", "b"])))
+@singledispatch
+def keep(x, into=[]): into.append(x); return into
+@keep.register
+def _(x: str, into=["s"]): into.append(x); return into
+keep(1); keep("a")
+print(keep(2), keep("b"), keep(3, [0]))
+@singledispatch
+def same(x, n=1): return x, n
+@same.register
+def _(x: int, n=1): return -x, n
+print(same("a"), same(1), same(1, 2), same(*[5, 6]))
+@singledispatch
+def size(x): return "?"
+@size.register
+def _(x: list, unit="items"): return f"{len(x)} {unit}"
+@size.register
+def _(x: str, unit="chars"): return f"{len(x)} {unit}"
+print(size(1.5), size([1]), size("abc"))
