@@ -208,6 +208,8 @@ pub fn load(
     }
     let hooks = std::mem::take(&mut l.hooks);
     crate::attr_hooks::run(&mut l.out, hooks, l.diags);
+    crate::attr_props::run(&mut l.out);
+    crate::class_vars::run(&mut l.out);
     crate::class_attrs::keep_places(&mut l.out);
     if l.out.reflects {
         crate::open_attrs::add(&mut l.out);

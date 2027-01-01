@@ -902,6 +902,9 @@ impl<'a> Checker<'a> {
             // Tests may have relied on it.
             self.start_again = true;
         }
+        if let Some(d) = of.filter(|d| self.left_out.remove(d)) {
+            self.start_again |= self.made_before.insert(d);
+        }
         let mut i = 0;
         while i < self.virt.len() {
             let req = self.virt[i].clone();
@@ -955,6 +958,11 @@ impl<'a> Checker<'a> {
                 }
                 let old = self.d.func(olds[0]);
                 let name = decl.name();
+                // Calls ask for the class of the object, see `by_class.rs`. The library and operators call it as it was.
+                let more = decl.params().len() > old.params().len() && decl.arity().0 <= old.arity().0 && decl.is_static == old.is_static;
+                if !(name.starts_with("__") && name.ends_with("__")) && (more || !old.is_std) {
+                    continue;
+                }
                 let d = Diag::error(
                     decl.def.name.span,
                     format!("`{name}` must have the same parameters as the method it overrides"),
@@ -1104,7 +1112,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The default of a field, which a subclass may have changed, and the class that gives it.
-    fn default_expr(&mut self, class: Ty, index: u32) -> Option<(&'a Expr, Ty)> {
+    pub(super) fn default_expr(&mut self, class: Ty, index: u32) -> Option<(&'a Expr, Ty)> {
         let (owner, own) = self.field_decl(class, index)?;
         let name = self.fields(class).get(index as usize)?.0.clone();
         let mut at = class;

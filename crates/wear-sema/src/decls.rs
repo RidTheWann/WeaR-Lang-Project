@@ -805,6 +805,10 @@ impl<'a> Collector<'a, '_> {
                 TypeExprKind::Name { path, args } if &*path[path.len() - 1].name == "ClassVar" => Some(args.first()),
                 _ => None,
             });
+            // `name: ClassVar[str]` only says that the classes below have such a variable.
+            if class_var.is_some() && f.default.is_none() {
+                continue;
+            }
             // An annotated field without `__init__` is a parameter of the constructor. `Dog.legs` can
             // still tell its default if that is a literal.
             let is_literal = |e: &Expr| matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None);

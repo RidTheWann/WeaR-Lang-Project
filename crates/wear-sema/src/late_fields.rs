@@ -51,7 +51,11 @@ pub fn add<'a>(d: &mut Decls<'a>, l: &'a Loaded, ids: &[usize], outside: &[Outsi
             while let Some(c) = below.pop() {
                 let c = &mut d.types[c.0 as usize];
                 if let Some(at) = c.fields.iter().position(|f| f.name == name) {
-                    ty = ty.or(c.fields.remove(at).ty);
+                    ty = ty.or(c.fields[at].ty);
+                    // `n = 1` in the body of the subclass is what its objects have from the start.
+                    if c.fields[at].default.is_none() {
+                        c.fields.remove(at);
+                    }
                 }
                 below.extend(&c.children);
             }

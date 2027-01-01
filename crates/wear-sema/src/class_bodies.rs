@@ -11,6 +11,7 @@
 //!
 //! Values that are the same at any time, such as `0` or `math.pi`, stay where they are.
 
+use crate::class_attrs::is_class_var;
 use crate::decorate::{attr, ident, stmt};
 use crate::scan::{self, each_child, Name};
 use std::collections::{HashMap, HashSet};
@@ -144,10 +145,6 @@ pub fn keep(c: &mut ClassDef, field: usize) {
     let kept = ident(format!("{}{ONCE}", f.name.name), value.span);
     f.default = Some(attr(&class, &kept, value.span));
     c.consts.push((kept, None, value));
-}
-
-fn is_class_var(t: &TypeExpr) -> bool {
-    matches!(&t.kind, TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "ClassVar"))
 }
 
 /// The type contains one of these names.

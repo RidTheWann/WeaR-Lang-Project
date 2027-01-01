@@ -36,7 +36,7 @@ impl<'a> Checker<'a> {
     /// The fields a data class knows as such: with a type, and not those of a base class that is no
     /// data class. For other classes all of them.
     pub(super) fn data_fields(&mut self, ty: Ty) -> Vec<(Name, Ty)> {
-        let all = self.fields(ty);
+        let all: Vec<(Name, Ty)> = self.fields(ty);
         let TyK::Nom(d, _) = self.t.get(ty) else { return all };
         if self.d.find_method(d, "__is_data").is_none() {
             return all;
@@ -46,7 +46,7 @@ impl<'a> Checker<'a> {
             .filter(|t| t.methods.contains_key("__is_data"))
             .flat_map(|t| t.fields.iter().filter(|f| f.ty.is_some()).map(|f| &f.name))
             .collect();
-        all.into_iter().filter(|f| known.contains(&&f.0)).collect()
+        all.into_iter().filter(|f| known.contains(&&f.0)).map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect()
     }
 
     fn one_object(&mut self, name: &str, span: Span) {

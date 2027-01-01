@@ -1,0 +1,96 @@
+# Variables of classes: each class below may have its own, through cls, type(self) and objects.
+from typing import ClassVar
+from dataclasses import dataclass
+class Animal:
+    count = 0
+    def __init__(self): type(self).count += 1
+class Bird(Animal): pass
+class Owl(Bird): pass
+Animal(); Bird(); Bird(); Owl(); Animal()
+print(Animal.count, Bird.count, Owl.count, Owl().count, Bird.count)
+class Shape:
+    made = 0
+    log = []
+    @classmethod
+    def bump(cls):
+        cls.made += 1
+        return cls.made
+    def __init__(self):
+        self.id = self.bump()
+        self.log.append(self.id)
+class Box(Shape): pass
+class Cube(Box):
+    made = 10
+print(Shape().id, Box().id, Box().id, Shape().id, Cube().id, Cube().id, Shape.made, Box.made, Cube.made, Shape.log)
+class Base:
+    name: ClassVar[str]
+    size: ClassVar[int] = 3
+    def show(self): return self.name + str(self.size)
+class A(Base): name = "a"
+class B(Base):
+    name = "b"
+    size = 5
+class C(B): name = "c"
+print([x.show() for x in [A(), B(), C()]], C.size, C.name, A().name)
+try: print(Base().show())
+except AttributeError as e: print(e)
+class Conf:
+    level = 1
+    tags = []
+class Sub(Conf): pass
+class SubSub(Sub): pass
+print(Sub.level, SubSub.level)
+Conf.level = 2
+print(Sub.level, SubSub.level, SubSub().level)
+Sub.level = 7
+Conf.level = 3
+print(Conf.level, Sub.level, SubSub.level, Conf().level, SubSub().level)
+SubSub.level += 1
+Sub.level = 0
+print(Conf.level, Sub.level, SubSub.level)
+Sub.tags.append(1); print(Conf.tags)
+Sub.tags = [5]
+print(Conf.tags, Sub.tags, SubSub.tags)
+SubSub.tags += [6]; print(Conf.tags, Sub.tags, SubSub.tags)
+class Single:
+    _inst = None
+    val = 0
+    @classmethod
+    def get(cls):
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst
+class One(Single):
+    def hey(self): return "one"
+One.get().val += 5
+print(One.get().val, One.get() is One.get())
+class Reg:
+    registry = {}
+    def __init__(self, name):
+        self.name = name
+        type(self).registry[name] = self
+        self.__class__.registry[name + "2"] = self
+class Reg2(Reg): registry = {}
+Reg("x"); Reg2("y"); Reg2("z")
+print(sorted(Reg.registry), sorted(Reg2.registry))
+class Leg:
+    legs = 4
+    def kind(self): return type(self).legs, self.__class__.legs, type(self).__name__
+class Bipe(Leg): legs = 2
+print(Leg().kind(), Bipe().kind(), [type(x).legs for x in [Leg(), Bipe()]])
+class V:
+    def __init__(self, x, y): self.x = x; self.y = y
+    def __add__(self, o): return type(self)(self.x + o.x, self.y + o.y)
+    def copy(self): return self.__class__(self.x, self.y)
+    def __repr__(self): return f"{type(self).__name__}({self.x}, {self.y})"
+class W(V): pass
+print(V(1, 2) + V(3, 4), W(1, 2) + V(3, 4), W(5, 6).copy(), [v.copy() for v in [V(0, 0), W(1, 1)]])
+@dataclass
+class P:
+    x: int
+    kinds: ClassVar[int] = 0
+    def __post_init__(self): P.kinds += 1
+@dataclass
+class Q(P):
+    kinds: ClassVar[int] = 100
+print(P(1), Q(2), P.kinds, Q.kinds)
