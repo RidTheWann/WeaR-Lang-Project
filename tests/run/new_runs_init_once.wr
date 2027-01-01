@@ -1,0 +1,19 @@
+# `__new__` with super(Class, cls) and an `__init__` that runs once.
+class Logger:
+    _one = None
+    _ready = False
+    def __new__(cls, *args, **kwargs):
+        if not cls._one:
+            cls._one = super(Logger, cls).__new__(cls)
+        return cls._one
+    def __init__(self, name="root"):
+        if self._ready: return
+        self.name = name
+        self.lines = []
+        self._ready = True
+    def log(self, m):
+        self.lines.append(f"[{self.name}] {m}")
+        return self
+x = Logger("app"); y = Logger("other")
+x.log("hi"); y.log("there")
+print(x.lines, x.name, y.name, x is y)

@@ -53,9 +53,20 @@ impl<'a> Checker<'a> {
         self.method_call_typed(x, reader, vec![], span)
     }
 
+    /// `Cat in kinds` after `kinds.add(type(pet))` and `AREA[Circle]`: what `type(x)` gives is the name, and so are the
+    /// keys of `AREA = {Circle: 3, Square: 4}`, see `kinds.rs`.
+    pub(super) fn class_like(&mut self, x: TExpr, k: Ty) -> TExpr {
+        let span = x.span;
+        match self.t.get(x.ty) {
+            TyK::Func(_, made) if self.is_class(made) && matches!(self.kind(k), TyK::Str) && !self.cxr().env.is_std => self.prelude_call("__kind_key", vec![x], span),
+            _ => x,
+        }
+    }
+
     /// `(3, 4) in points` with `Point` objects and `Point(3, 4) in cells` with tuples: a named tuple is equal to the
     /// tuple with the same parts.
     pub(super) fn tuple_like(&mut self, x: TExpr, k: Ty) -> TExpr {
+        let x = self.class_like(x, k);
         let parts = |s: &Self, t: Ty| if let TyK::Tuple(ts) = s.t.get(t) { Some(ts.to_vec()) } else { None };
         match (parts(self, x.ty), parts(self, k)) {
             (None, Some(ts)) if self.is_named_tuple(x.ty) => {

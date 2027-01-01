@@ -657,9 +657,17 @@ impl Parser<'_> {
                 }
                 if self.tok().word().is_some_and(|w| &**w == "metaclass") && self.ahead(1).is(Op::Eq) {
                     // `metaclass=ABCMeta` says nothing that `@abstractmethod` does not say.
+                    let name = self.plain_name("an option", "opsi")?;
                     self.bump();
-                    self.bump();
-                    self.ty()?;
+                    let value = self.expr()?;
+                    let last = match &value.kind {
+                        ExprKind::Name(n) => n,
+                        ExprKind::Attr { name, .. } => &name.name,
+                        _ => &name.name,
+                    };
+                    if !matches!(&**last, "ABCMeta" | "type" | "EnumMeta" | "EnumType") {
+                        options.push(Arg { name: Some(name), value });
+                    }
                     if !self.more(b.0) {
                         break;
                     }

@@ -1569,6 +1569,10 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        // `for kind, n in counts.items(): print(kind.__name__, n)` with `counts[type(x)] += 1`: a class is its name there.
+        if matches!(self.t.get(ty), TyK::Str) && matches!(&*name.name, "__name__" | "__qualname__") && !self.strict && !self.cxr().env.is_std {
+            return if &*name.name == "__name__" { self.prelude_call("__last_name", vec![o], span) } else { o };
+        }
         if let TyK::Func(..) = self.t.get(ty) {
             match &*name.name {
                 "__name__" => return self.prelude_call("__fn_short_name", vec![o], span),
@@ -2852,6 +2856,25 @@ impl<'a> Checker<'a> {
     /// `x is T`
     fn is_type(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
         let x = self.expr_wide(x);
+        // `kind is Cat`, where `kind` is a class
+        let ty = self.concrete(x.ty);
+        let class = match self.static_entry(t).and_then(|en| en.ty) {
+            Some(d) if matches!(self.d.ty(d).kind, TypeKind::Class) && !self.strict && !self.cxr().env.is_std => d,
+            _ => return self.type_test(x, t, false, span),
+        };
+        if matches!(self.t.get(ty), TyK::Func(..) | TyK::Str) {
+            let class = self.value(t, None);
+            let same = self.cmp_typed(CmpOp::Eq, x, class, span);
+            let here = std::mem::take(self.flow());
+            return Cond { expr: same, yes: here.clone(), no: here, known: None };
+        }
+        if self.is_json(ty) && self.any_class_value(class) {
+            let (setup, x) = self.hoist(x, "x");
+            let same = self.is_class_value(&x, class, span);
+            let c = self.type_test(x, t, false, span);
+            let expr = block(setup, or(c.expr, same));
+            return Cond { expr: TExpr { span, ..expr }, yes: c.no.clone(), no: c.no, known: None };
+        }
         self.type_test(x, t, false, span)
     }
 

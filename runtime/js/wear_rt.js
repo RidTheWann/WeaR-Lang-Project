@@ -66,16 +66,28 @@ function $origin(f, name, object) {
   return f;
 }
 
+// `f` only converts what `inner` takes and gives: for the program it is the same function.
+function $wraps(f, inner) {
+  f.$inner = inner.$inner ?? inner;
+  return f;
+}
+
 function $called(f, name) {
   f.$called = name;
   return f;
 }
 
 function $fnName(f) {
-  return f.$called ?? "<function>";
+  return (f.$inner ?? f).$called ?? "<function>";
+}
+
+function $fnIsClass(f) {
+  return String((f.$inner ?? f).$name).startsWith("class ");
 }
 
 function $sameFn(a, b) {
+  a = a.$inner ?? a;
+  b = b.$inner ?? b;
   return a === b || a.$name !== undefined && a.$name === b.$name && a.$object === b.$object;
 }
 
@@ -806,6 +818,13 @@ function $hashText(s) {
 let $lastRef = 0;
 function $hashRef(o) {
   return $hashInt((o.ref$ ??= ++$lastRef));
+}
+
+// The same number for functions that are the same for `$sameFn`.
+function $hashFn(f) {
+  f = f.$inner ?? f;
+  if (f.$name === undefined) return $hashRef(f);
+  return $hashCombine($hashText(f.$name), f.$object ? $hashRef(f.$object) : 0);
 }
 
 function $refId(o) {

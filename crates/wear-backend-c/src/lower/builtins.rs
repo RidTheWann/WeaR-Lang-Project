@@ -445,6 +445,10 @@ impl<'a> Lower<'a> {
                 let v = self.combine(e.ty, code, 0, &[v]);
                 return Val { own: Own::Borrowed, fixed: true, ..v };
             }
+            FnIsClass => {
+                let vals = self.reads(args);
+                return self.combine(e.ty, format!("wr_fn_is_class({})", vals[0].code), 0, &vals);
+            }
             FnId => "wr_fn_id",
             FnOf => "wr_fn_of",
             RefShared => {
@@ -474,6 +478,10 @@ impl<'a> Lower<'a> {
             HashRef => {
                 let vals = self.reads(args);
                 return self.combine(e.ty, format!("wr_hash_i64((int64_t)(uintptr_t){})", vals[0].op()), 0, &vals);
+            }
+            HashFn => {
+                let vals = self.reads(args);
+                return self.combine(e.ty, format!("wr_fn_hash({})", vals[0].code), 0, &vals);
             }
             RefId => {
                 let vals = self.reads(args);

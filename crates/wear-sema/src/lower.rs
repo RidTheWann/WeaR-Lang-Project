@@ -1930,7 +1930,12 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
                 let captured = &self.funcs[f.0 as usize];
                 let object = captured.captures.first().map(|l| captured.locals[l.0 as usize].ty);
-                let bound = object.is_some_and(|t| matches!(self.types.get(t), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)));
+                let wraps = origin.as_deref() == Some(wear_ir::WRAPPER);
+                let bound = object.is_some_and(|t| match self.types.get(t) {
+                    Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_) => !wraps,
+                    Type::Func { .. } => wraps,
+                    _ => false,
+                });
                 self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none()).map(|name| wear_ir::Origin { name, bound });
                 f
             }
@@ -2352,6 +2357,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             TyK::Int(_) | TyK::Bool => bi(Builtin::HashInt, vec![a], INT_T, span),
             TyK::Float(_) => bi(Builtin::HashFloat, vec![a], INT_T, span),
             TyK::Str => bi(Builtin::HashStr, vec![a], INT_T, span),
+            TyK::Func(..) => bi(Builtin::HashFn, vec![a], INT_T, span),
             _ => {
                 if let Some(i) = self.op_inst(Op::Hash, t) {
                     return self.op_call(i, vec![a], INT_T, span);

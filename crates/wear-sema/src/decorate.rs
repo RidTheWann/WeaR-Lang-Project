@@ -211,12 +211,13 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), with_init: HashSet::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks, attrs: Default::default() };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), with_init: HashSet::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks, attrs: Default::default(), replaced: vec![] };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
     body.append(&mut p.extra);
     crate::func_attrs::everywhere(&mut body, &p.attrs);
+    crate::replaced_classes::uses(&mut body, &p.replaced);
     ast.body = body;
 }
 
@@ -280,6 +281,8 @@ struct Pass<'a> {
     tasks: bool,
     /// What the wrappers of decorated functions keep, see `func_attrs.rs`.
     attrs: crate::func_attrs::Attrs,
+    /// Classes whose names stand for what a decorator gives, see `replaced_classes.rs`.
+    replaced: Vec<Name>,
 }
 
 /// The function a decorator names.
@@ -2230,6 +2233,11 @@ impl Pass<'_> {
                     if self.gives_back(&t, &d) {
                         // The lowest one is called first.
                         calls.insert(0, stmt(StmtKind::Expr(call(d.expr.clone(), vec![name(&c.name.name, d.span)], d.span)), d.span));
+                        continue;
+                    }
+                    if matches!(t, Target::Func(..) | Target::Value(true)) && calls.is_empty() {
+                        calls.push(crate::replaced_classes::replace(&d, &c.name));
+                        self.replaced.push(c.name.name.clone());
                         continue;
                     }
                     "".into()

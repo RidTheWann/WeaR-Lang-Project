@@ -1,0 +1,8 @@
+# `is` and `==` with classes in variables.
+class A: pass
+class B: pass
+for c in [A, B, A]: print(c is A, c == A, c is not B)
+def same(x, y): return x is y
+print(same(A, A), same(A, B))
+m = {"k": A, "n": 2}
+print(m["k"] is A, m["k"] is B, m["k"] == A, m["n"] is A)

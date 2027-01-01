@@ -43,11 +43,13 @@ mod namespaces;
 mod nested;
 mod open_attrs;
 mod outlive;
+mod own_new;
 mod raising;
 mod rebind;
 mod reflect;
 mod refusal;
 mod replaced;
+mod replaced_classes;
 mod regex;
 mod scan;
 mod sends;
@@ -144,8 +146,25 @@ pub fn compile(
     loader: &dyn Loader,
     options: &Options,
 ) -> Result<Output, Vec<Diag>> {
+    let files = map.files.len();
+    let mut sets = ClassSets::new();
+    loop {
+        match compile_with(map, main, loader, options, &mut sets) {
+            Some(result) => return result,
+            // The files get the same numbers again, so the places in `sets` stay right.
+            None => map.files.truncate(files),
+        }
+    }
+}
+
+/// Assignments to an attribute of a class that is a value, `cls.title = name` in a decorator, and the classes that
+/// do not have the attribute. Only the types of the program tell them from those to an object, see `class_vars.rs`.
+pub(crate) type ClassSets = std::collections::HashMap<wear_syntax::source::Span, Vec<std::rc::Rc<str>>>;
+
+/// None: `sets` has grown, and the program has to be read once more.
+fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options: &Options, sets: &mut ClassSets) -> Option<Result<Output, Vec<Diag>>> {
     let mut diags = vec![];
-    let mut loaded = modules::load(map, main, loader, options, false, &mut diags);
+    let mut loaded = modules::load(map, main, loader, options, false, sets, &mut diags);
     if diags.iter().any(Diag::is_error) {
         if loaded.syntax_ok {
             // A module is missing: the other imports can still be checked.
@@ -153,7 +172,7 @@ pub fn compile(
         }
         // Half-parsed code would only cause misleading follow-up errors.
         diags.iter_mut().for_each(rebind::plain_names);
-        return Err(diags);
+        return Some(Err(diags));
     }
     diags.iter_mut().for_each(rebind::plain_names);
     let mut unions = unite::Unions::new(&mut loaded);
@@ -195,6 +214,10 @@ pub fn compile(
         wishes.share_placed = share_placed;
         wishes.plain_records = plain_records;
         let found = with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes));
+        if wishes.class_sets.keys().any(|k| !sets.contains_key(k)) {
+            sets.extend(wishes.class_sets);
+            return None;
+        }
         if wishes.wants_error_values && !error_values && !options.strict {
             error_values = true;
             valid = found.ok().or(valid);
@@ -212,7 +235,7 @@ pub fn compile(
             Ok(r) if wishes.wants_any_functions && !any_functions => {
                 any_functions = true;
                 valid = Some(r);
-                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options, sets);
                 continue;
             }
             Ok(r) => break Ok(r),
@@ -277,7 +300,7 @@ pub fn compile(
             if (wishes.callables || callables) && !any_functions {
                 any_functions = true;
                 unions.no_callables(&mut loaded);
-                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options, sets);
                 continue;
             }
             if let Some((l, u)) = dropped.take() {
@@ -295,7 +318,7 @@ pub fn compile(
         ds.iter_mut().for_each(rebind::plain_names);
         ds
     };
-    match result {
+    Some(match result {
         Ok((mut program, warnings)) => {
             inline::inline(&mut program, &|f| sites::is_std(map, f));
             finish::prune(&mut program);
@@ -307,7 +330,7 @@ pub fn compile(
             diags.extend(shown(more));
             Err(diags)
         }
-    }
+    })
 }
 
 /// Reads the program once more with the `**kwargs` of functions inside others. The result: what there was before.
@@ -318,12 +341,13 @@ fn with_names(
     main: FileId,
     loader: &dyn Loader,
     options: &Options,
+    sets: &ClassSets,
 ) -> Option<(modules::Loaded, unite::Unions)> {
     if !loaded.drops_names {
         return None;
     }
     let mut diags = vec![];
-    let mut l = modules::load(map, main, loader, options, true, &mut diags);
+    let mut l = modules::load(map, main, loader, options, true, sets, &mut diags);
     if diags.iter().any(Diag::is_error) {
         return None;
     }
@@ -415,6 +439,8 @@ struct Wishes {
     /// The program asks for the arguments of errors that are more than one text, see `check/errors.rs`.
     wants_error_values: bool,
     error_values: bool,
+    /// New ones for the next round.
+    class_sets: ClassSets,
 }
 
 fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
@@ -458,6 +484,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         wishes.records |= c.records.used;
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
+            wishes.class_sets.extend(c.class_sets.drain());
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();
             wishes.placed.extend(c.unshared());
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());

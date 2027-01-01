@@ -1,0 +1,19 @@
+# Attributes of classes set by decorators, methods and functions.
+class Model:
+    table = None
+    count = 0
+def entity(cls):
+    cls.table = cls.__name__.lower() + "s"
+    return cls
+@entity
+class User(Model):
+    def __init__(self, n): self.n = n; type(self).count += 1
+@entity
+class Post(Model): pass
+class Plain(Model): pass
+User("a"); User("b"); Post()
+for m in [User, Post, Plain, Model]: print(m.__name__, m.table, m.count)
+def reset(*classes):
+    for c in classes: c.count = 0
+reset(User, Model)
+print(User.count, Post.count, Model.count)

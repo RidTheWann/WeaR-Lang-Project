@@ -917,6 +917,20 @@ impl<'a> Checker<'a> {
         if !self.cxr().env.is_std && (self.outcome(a.ty).is_some() || self.outcome(b.ty).is_some()) {
             return self.outcome_cmp(op, a, b, span);
         }
+        // `kind == Dog` after `kind = type(pet)`
+        if matches!(op, CmpOp::Eq | CmpOp::Ne) && !self.cxr().env.is_std && !self.strict {
+            let class = |s: &Self, k: &TyK| matches!(k, TyK::Func(_, made) if s.is_class(*made));
+            let (name, kind) = (TyK::Str, |x: &TExpr, f: &TExpr| vec![f.clone(), x.clone()]);
+            let args = match (ka == name && class(self, &kb), kb == name && class(self, &ka)) {
+                (true, _) => Some(kind(&a, &b)),
+                (_, true) => Some(kind(&b, &a)),
+                _ => None,
+            };
+            if let Some(args) = args {
+                let same = self.prelude_call("__is_kind", args, span);
+                return if op == CmpOp::Ne { not(same) } else { same };
+            }
+        }
         let hopeful = orders(op) && [&ka, &kb].iter().any(|k| matches!(k, TyK::Optional(_)));
         if hopeful && [&a, &b].iter().any(|x| self.hope(x).is_some()) {
             let (a, b) = (self.hoped_value(a), self.hoped_value(b));
@@ -1485,6 +1499,14 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn contained(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
+        // `type(x) in kinds`
+        let classes = |s: &mut Self| match s.kind(c.ty) {
+            TyK::List(k) | TyK::Set(k) | TyK::Dict(k, _) => matches!(s.kind(k), TyK::Func(_, made) if s.is_class(made)),
+            _ => false,
+        };
+        if matches!(self.t.get(x.ty), TyK::Str) && !self.cxr().env.is_std && classes(self) {
+            return self.prelude_call("__has_kind", vec![c, x], span);
+        }
         let (x, c) = match self.any_among(x, c, span) {
             Ok(found) => return found,
             Err(pair) => pair,

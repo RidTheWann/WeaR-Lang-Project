@@ -1,8 +1,8 @@
 # Special methods that would silently do nothing.
-class One:
-    _it: One? = none
+class One: pass
+class Row(list):
     def __new__(cls):  # error: `__new__` does not work in WeaR: nothing calls it
-        return One._it
+        return []
 
 class Guard:
     def __init__(self): self.x = 1

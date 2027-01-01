@@ -1,0 +1,31 @@
+# Attributes set by __init_subclass__ and class methods.
+# attributes of classes set in other ways
+class Config:
+    debug = False
+    names = ["a"]
+    level: int = 1
+    def show(self): return (self.debug, self.names, self.level)
+def setup(cfg, **kw):
+    for k, v in kw.items(): setattr(cfg, k, v)
+c = Config()
+c.level = 5
+print(c.show(), Config.level)
+class Base:
+    handlers = {}
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        cls.key = cls.__name__.lower()
+        Base.handlers[cls.key] = cls
+    def who(self): return self.key
+class Foo(Base): pass
+class Bar(Foo): pass
+print(Foo.key, Bar.key, Foo().who(), Bar().who(), sorted(Base.handlers))
+class Meta:
+    made = 0
+    @classmethod
+    def create(cls):
+        cls.made += 1
+        return cls()
+class Sub(Meta): pass
+Meta.create(); Sub.create(); Sub.create()
+print(Meta.made, Sub.made)

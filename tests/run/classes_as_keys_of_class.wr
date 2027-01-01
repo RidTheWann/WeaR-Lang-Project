@@ -1,0 +1,10 @@
+# A class method that keeps one object for every class.
+class Single:
+    _all = {}
+    @classmethod
+    def get(cls):
+        if cls not in cls._all: cls._all[cls] = cls()
+        return cls._all[cls]
+class P(Single): x = 1
+class Q(Single): x = 2
+print(P.get() is P.get(), P.get() is Q.get(), Q.get().x)

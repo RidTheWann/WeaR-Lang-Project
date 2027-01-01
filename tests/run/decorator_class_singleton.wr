@@ -1,0 +1,17 @@
+# A decorator that is a class.
+class Singleton:
+    def __init__(self, cls):
+        self._cls = cls
+        self._one = None
+    def __call__(self, *args, **kw):
+        if self._one is None:
+            self._one = self._cls(*args, **kw)
+        return self._one
+@Singleton
+class Settings:
+    def __init__(self, name="x"):
+        self.name = name
+        self.values = {"a": 1}
+    def get(self, k): return self.values.get(k, 0)
+s = Settings("main")
+print(s.get("a"), Settings() is s, Settings().name)

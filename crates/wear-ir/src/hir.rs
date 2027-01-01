@@ -207,6 +207,10 @@ pub struct Func {
     pub span: Span,
 }
 
+/// `Origin::name` of a closure that only converts what the function in its captured variable takes and gives. For the
+/// program it is that function.
+pub const WRAPPER: &str = "=";
+
 /// `button.on_click` makes a new closure every time, and all of them are the same method.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Origin {
@@ -542,6 +546,8 @@ pub enum Builtin {
     SameFn,
     /// (function) -> s: `Func::called` of the function in the value
     FnName,
+    /// (function) -> b: the function in the value makes the objects of a class, whose name `FnName` gives
+    FnIsClass,
     /// (function) -> i: number of a function that uses no variables of another one, 0 for the others. Every
     /// process of a running program has the same numbers. That of a function without a name that uses
     /// variables of the program is negative.
@@ -565,6 +571,8 @@ pub enum Builtin {
     HashStr,
     /// (C) -> i: by identity
     HashRef,
+    /// (function) -> i: the same number for functions that `SameFn` finds equal
+    HashFn,
     /// (ref) -> i: another number for every object that is alive
     RefId,
     /// (i, i) -> i

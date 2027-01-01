@@ -17,6 +17,7 @@ use crate::class_attrs::ClassAttrs;
 use crate::decorate::{blocks_mut, call, ident, name, param, stmt};
 use crate::modules::Loaded;
 use crate::scan::{self, Name};
+use std::collections::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -39,11 +40,13 @@ pub fn of_type(e: &Expr) -> Option<(&Expr, &Ident)> {
 }
 
 pub fn run(l: &mut Loaded) {
+    new_attrs(l);
     let attrs = ClassAttrs::collect(l);
     if !attrs.has_any() {
         return;
     }
-    let mut setters = Setters { attrs: &attrs, made: vec![] };
+    let sets = l.class_sets.clone();
+    let mut setters = Setters { attrs: &attrs, sets: &sets, made: vec![] };
     for m in l.mods.iter_mut().filter(|m| !m.is_std) {
         setters.block(&mut m.ast.body);
     }
@@ -59,6 +62,60 @@ pub fn run(l: &mut Loaded) {
         }
     }
     followers(l);
+}
+
+/// The class gets an attribute that its body does not have: it is none before.
+fn new_attrs(l: &mut Loaded) {
+    let attrs = ClassAttrs::collect(l);
+    let mut new = attrs.undeclared();
+    // `hasattr(cls, "_one")` asks for the value from now on. Another class may not have the attribute at all.
+    let asked = |a: &Name| -> Vec<&(Name, Option<Name>, Span)> { attrs.asked.iter().filter(|x| x.0 == *a).collect() };
+    new.retain(|(c, a)| !attrs.asks_any && asked(a).iter().all(|x| x.1.as_ref().is_some_and(|k| attrs.inherits(k, c))));
+    let tests: HashSet<Span> = new.iter().flat_map(|(_, a)| asked(a).into_iter().map(|x| x.2)).collect();
+    for v in l.class_sets.values().filter(|v| !attrs.asks_any && asked(&v[0]).is_empty()) {
+        new.extend(v[1..].iter().map(|c| (c.clone(), v[0].clone())));
+    }
+    if new.is_empty() {
+        return;
+    }
+    new.sort();
+    new.dedup();
+    let has_method = |c: &ClassDef, n: &str| c.methods.iter().any(|m| &*m.name.name == n);
+    let mut methods = vec![];
+    for s in l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body) {
+        if let StmtKind::Class(c) = &s.kind {
+            methods.extend(new.iter().filter(|(_, a)| has_method(c, a)).map(|(_, a)| (c.name.name.clone(), a.clone())));
+        }
+    }
+    new.retain(|(c, a)| !methods.iter().any(|(d, n)| n == a && (attrs.inherits(c, d) || attrs.inherits(d, c))));
+    for s in l.mods.iter_mut().filter(|m| !m.is_std).flat_map(|m| &mut m.ast.body) {
+        let StmtKind::Class(c) = &mut s.kind else { continue };
+        let found: Vec<&Name> = new.iter().filter(|(d, _)| *d == c.name.name).map(|x| &x.1).collect();
+        for (i, n) in found.into_iter().enumerate() {
+            let at = Span { hi: c.name.span.hi + 1 + i as u32, ..c.name.span };
+            let none = Expr { kind: ExprKind::None, span: at };
+            let c = Rc::make_mut(c);
+            // `key: str` without a value
+            match c.fields.iter_mut().find(|f| f.name.name == *n) {
+                Some(f) => (f.ty, f.default) = (None, Some(none)),
+                None => c.fields.push(FieldDef { name: ident(n.clone(), at), ty: None, default: Some(none) }),
+            }
+        }
+    }
+    if tests.is_empty() {
+        return;
+    }
+    let mut ask = |e: &mut Expr| {
+        let ExprKind::Call { args, .. } = &e.kind else { return };
+        let [x, Arg { value: Expr { kind: ExprKind::Str(n), .. }, .. }] = &args[..] else { return };
+        if tests.contains(&e.span) {
+            let value = Expr { kind: ExprKind::Attr { obj: Box::new(x.value.clone()), name: ident(n.clone(), e.span), optional: false }, span: e.span };
+            e.kind = ExprKind::Compare(Box::new(value), vec![(CmpOp::IsNot, Expr { kind: ExprKind::None, span: e.span })]);
+        }
+    };
+    for m in l.mods.iter_mut().filter(|m| !m.is_std) {
+        crate::decorate::rewrite_all(&mut m.ast.body, &mut ask);
+    }
 }
 
 /// Classes whose variable is the one of the class above until it is set.
@@ -91,6 +148,7 @@ fn followers(l: &mut Loaded) {
 
 struct Setters<'t> {
     attrs: &'t ClassAttrs,
+    sets: &'t crate::ClassSets,
     made: Vec<(Name, Rc<FuncDef>)>,
 }
 
@@ -99,9 +157,13 @@ impl Setters<'_> {
         for s in b {
             self.stmt(s);
             match &mut s.kind {
-                StmtKind::Func(f) if holds(&f.body) => self.block(&mut Rc::make_mut(f).body),
-                StmtKind::Class(c) if c.methods.iter().any(|m| holds(&m.body)) => {
-                    Rc::make_mut(c).methods.iter_mut().filter(|m| holds(&m.body)).for_each(|m| self.block(&mut Rc::make_mut(m).body));
+                StmtKind::Func(f) if self.holds(&f.body) => self.block(&mut Rc::make_mut(f).body),
+                StmtKind::Class(c) if c.methods.iter().any(|m| self.holds(&m.body)) => {
+                    for m in &mut Rc::make_mut(c).methods {
+                        if self.holds(&m.body) {
+                            self.block(&mut Rc::make_mut(m).body);
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -116,7 +178,11 @@ impl Setters<'_> {
             StmtKind::AugAssign { target, value, .. } => (target, value),
             _ => return,
         };
-        let Some((x, attr)) = of_type(target).map(|(x, n)| (x.clone(), n.clone())) else { return };
+        let of_value = || match &target.kind {
+            ExprKind::Attr { obj, name, .. } if self.sets.contains_key(&target.span) => Some((&**obj, name)),
+            _ => None,
+        };
+        let Some((x, attr)) = of_type(target).or_else(of_value).map(|(x, n)| (x.clone(), n.clone())) else { return };
         if !self.attrs.is_declared(&attr.name) {
             return;
         }
@@ -150,15 +216,18 @@ impl Setters<'_> {
     }
 }
 
-/// The block assigns something like `type(x).count`.
-fn holds(b: &Block) -> bool {
-    b.iter().any(|s| {
-        let found = match &s.kind {
-            StmtKind::Assign { targets, .. } => targets.iter().any(|t| of_type(t).is_some()),
-            StmtKind::AugAssign { target, .. } => of_type(target).is_some(),
-            StmtKind::Func(f) => holds(&f.body),
-            _ => false,
-        };
-        found || scan::child_blocks(s).into_iter().any(holds)
-    })
+impl Setters<'_> {
+    /// The block assigns something like `type(x).count`.
+    fn holds(&self, b: &Block) -> bool {
+        let is_one = |t: &Expr| of_type(t).is_some() || self.sets.contains_key(&t.span);
+        b.iter().any(|s| {
+            let found = match &s.kind {
+                StmtKind::Assign { targets, .. } => targets.iter().any(is_one),
+                StmtKind::AugAssign { target, .. } => is_one(target),
+                StmtKind::Func(f) => self.holds(&f.body),
+                _ => false,
+            };
+            found || scan::child_blocks(s).into_iter().any(|b| self.holds(b))
+        })
+    }
 }

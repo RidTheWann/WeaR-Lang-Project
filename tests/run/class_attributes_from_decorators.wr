@@ -1,0 +1,22 @@
+# A decorator gives classes attributes that they do not have yet.
+registry = {}
+def tag(name, **more):
+    def deco(cls):
+        cls.tag = name
+        cls.order = more.get("order", 0)
+        registry[name] = cls
+        return cls
+    return deco
+class Shape:
+    def __init__(self, n): self.n = n
+    def describe(self): return f"{self.tag}#{self.n} {type(self).order}"
+@tag("circle", order=2)
+class Circle(Shape): pass
+@tag("square")
+class Square(Shape):
+    def area(self): return self.n ** 2
+print(Circle.tag, Square.tag, Circle.order, Square.order)
+for name, cls in registry.items():
+    s = cls(3)
+    print(name, cls.tag, s.tag, s.describe(), cls.__name__)
+print(sorted(registry.values(), key=lambda c: c.order)[0].tag)

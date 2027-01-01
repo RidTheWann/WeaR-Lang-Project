@@ -793,6 +793,15 @@ impl<'a> Checker<'a> {
         }
         let o = self.value(obj, None);
         let o = self.needed_object(o, Use::SetAttr(name.name.clone()));
+        let may_be_class = matches!(self.kind(o.ty), TyK::Func(..)) || self.is_json(o.ty) && self.things_to_set(&o, &name.name).is_none();
+        if may_be_class && self.sets_class_value(&o, name, span) {
+            let n = &name.name;
+            self.diag(
+                Diag::error(span, format!("the class that gets `{n}` here has no such attribute"), format!("kelas yang diberi `{n}` di sini tidak punya atribut itu"))
+                    .help(format!("give it one in its body: `{n} = None`"), format!("beri di badan kelasnya: `{n} = kosong`")),
+            );
+            return Dest::Bad;
+        }
         self.dest_of(o, name, thawed, span)
     }
 

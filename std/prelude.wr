@@ -1206,11 +1206,14 @@ def id(x) -> int:
 def __fn_long_name(f) -> str: return __fn_name(f)
 # `isinstance(x, kinds)` with classes in a variable
 def __kind_names(kinds) -> list[str]: return [__fn_short_name(k) for k in kinds]
+# What `type(x)` gives is the name of the class. It is equal to the class itself.
+def __is_kind(f, name: str) -> bool: return __fn_is_class(f) and __fn_long_name(f) == name
+def __has_kind(kinds, name: str) -> bool: return any(__is_kind(k, name) for k in kinds)
+def __kind_key(f) -> str: return __fn_long_name(f) if __fn_is_class(f) else f"<function {__hash_fn(f)}>"
 def __is_among(name: str, names: list[str]) -> bool: return name in names
 
-def __fn_short_name(f) -> str:
-    name = __fn_name(f)
-    return __str_slice(name, name.rfind(".") + 1, __str_len(name))
+def __fn_short_name(f) -> str: return __last_name(__fn_name(f))
+def __last_name(name: str) -> str: return __str_slice(name, name.rfind(".") + 1, __str_len(name))
 
 def hex(n) -> str:
     return __with_prefix(n, "0x", 16)

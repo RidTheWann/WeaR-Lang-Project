@@ -166,6 +166,8 @@ pub struct Loaded {
     pub unpacks: bool,
     /// `T` for the name of the parameter `kind: type[T]`
     pub classes: HashMap<Span, crate::scan::Name>,
+    /// See [`crate::ClassSets`].
+    pub class_sets: crate::ClassSets,
     pub main: ModId,
     /// Every file could be parsed.
     pub syntax_ok: bool,
@@ -185,6 +187,7 @@ pub fn load(
     loader: &dyn Loader,
     options: &Options,
     keep_names: bool,
+    sets: &crate::ClassSets,
     diags: &mut Vec<Diag>,
 ) -> Loaded {
     let mut l = ModuleLoader {
@@ -198,7 +201,7 @@ pub fn load(
         entry: None,
         root: String::new(),
         hooks: vec![],
-        out: Loaded::empty(),
+        out: Loaded { class_sets: sets.clone(), ..Loaded::empty() },
     };
     l.std_module("prelude");
     let path = loader.tidy(normalize(&l.map.file(main).path));
@@ -214,6 +217,8 @@ pub fn load(
     let hooks = std::mem::take(&mut l.hooks);
     crate::attr_hooks::run(&mut l.out, hooks, l.diags);
     crate::attr_props::run(&mut l.out);
+    crate::own_new::metaclasses(&mut l.out, l.diags);
+    crate::own_new::run(&mut l.out);
     crate::class_vars::run(&mut l.out);
     crate::class_attrs::keep_places(&mut l.out);
     crate::gen_beside::run(&mut l.out);
@@ -239,6 +244,7 @@ impl Loaded {
             reflects: false,
             unpacks: false,
             classes: HashMap::new(),
+            class_sets: HashMap::new(),
             exits: vec![],
             implied: Default::default(),
             nothing: Default::default(),
