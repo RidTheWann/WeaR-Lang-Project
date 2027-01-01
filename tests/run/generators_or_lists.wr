@@ -1,0 +1,82 @@
+# a generator where there may also be a list stays lazy
+def noisy(n=2):
+    for i in range(n):
+        print("make", i)
+        yield i
+def forever():
+    i = 0
+    while True:
+        yield i
+        i += 1
+class Ids:
+    def __iter__(self):
+        for i in range(3):
+            print("id", i)
+            yield i
+mixed = [[7, 8], noisy(), "ab", Ids(), (1, 2), {"k": 1}, {5}]
+for m in mixed:
+    for x in m:
+        print("use", x)
+        if x == 1: break
+def pick(live): return forever() if live else [1, 2]
+src = pick(True)
+print(next(src), next(src), [x for _, x in zip("ab", src)])
+for i, x in enumerate(pick(True)):
+    if i > 2: break
+    print(i, x)
+for a, b in zip(pick(False), pick(True)): print(a, b)
+it = iter(pick(True))
+print(next(it), next(it))
+it = iter(pick(False))
+print(next(it), next(it), next(it, "end"))
+print(7 in pick(True), 2 in pick(False))
+print(any(x > 3 for x in pick(True)))
+from itertools import islice, chain
+print(list(islice(pick(True), 3)))
+print(list(chain(pick(False), islice(pick(True), 2))))
+try: next(pick(False))
+except TypeError as e: print(e)
+try: len(pick(True))
+except TypeError as e: print(e)
+print(isinstance(pick(False), list), isinstance(pick(True), list))
+print(sum(pick(False)), sorted(pick(False), reverse=True), max(pick(False)))
+def flat(x):
+    for y in x:
+        if isinstance(y, (list, tuple)): yield from flat(y)
+        else: yield y
+print(list(flat([1, [2, (3, [4])], 5])))
+out = []
+out.extend(pick(False))
+out += pick(False)
+print(out)
+data = {"rows": noisy(1), "n": 3}
+for r in data["rows"]: print("row", r)
+print(data["n"])
+print(list(map(lambda v: v * 2, pick(False))))
+def loud():
+    for i in range(2):
+        print("make", i)
+        yield i
+class S:
+    def __init__(self, src=None):
+        self.src = src if src is not None else []
+    def run(self):
+        for x in self.src: print("use", x)
+S(loud()).run()
+S([1]).run()
+S().run()
+class R:
+    def __init__(self): self.src = []
+    def run(self):
+        for x in self.src: print("use", x)
+r = R()
+r.src = loud()
+r.run()
+def quiet(n=2):
+    for i in range(n): yield i
+def talk():
+    x = yield 1
+    print(x)
+print(type(quiet()).__name__, type(talk()).__name__, type(x for x in [1]).__name__)
+def choose(live): return quiet() if live else [1, 2]
+print(type(choose(True)).__name__, type(choose(False)).__name__)

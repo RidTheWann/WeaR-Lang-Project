@@ -725,8 +725,8 @@ impl<'a> Checker<'a> {
             f = self.for_literal_size(f, &mut args);
         }
         if owner.is_none() {
-            f = self.own_iterator(f, &args);
             self.lazy_args(f, &mut args);
+            f = self.own_iterator(f, &args);
         }
         let decl = self.d.func(f);
         // `pow(2, -1)` is `2 ** -1`: a negative literal gives a float.
