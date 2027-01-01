@@ -23,7 +23,7 @@ class CalledProcessError(SubprocessError):
         self.stdout = output
         self.stderr = stderr
         shown = line if line != "" else str(cmd)
-        self.message = f"Command '{shown}' " + (f"died with {_signal(-returncode)}." if returncode < 0 else f"returned non-zero exit status {returncode}.")
+        self.__say(f"Command '{shown}' " + (f"died with {_signal(-returncode)}." if returncode < 0 else f"returned non-zero exit status {returncode}."))
 
 class TimeoutExpired(SubprocessError):
     cmd: list[str]
@@ -38,7 +38,7 @@ class TimeoutExpired(SubprocessError):
         self.output = output
         self.stdout = output
         self.stderr = stderr
-        self.message = f"Command '{line if line != "" else str(cmd)}' timed out after {timeout:g} seconds"
+        self.__say(f"Command '{line if line != "" else str(cmd)}' timed out after {timeout:g} seconds")
 
 def _signal(n: int) -> str:
     names = {1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 8: "SIGFPE", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 14: "SIGALRM", 15: "SIGTERM"}

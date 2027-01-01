@@ -704,7 +704,7 @@ def chunks[T](xs: list[T], size: int) -> list[list[T]]: return [xs[i:i + size] f
 
 # As `__uncaught` in the prelude does it. It raises nothing itself.
 def report(e: Error):
-    var text = e.message
+    var text = e.__text
     at = ""
     try:
         text = str(e)

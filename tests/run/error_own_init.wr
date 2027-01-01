@@ -1,0 +1,64 @@
+# The text of an error comes from its arguments, not from a field `message`; classes that do not call the `__init__` above them.
+class ValidationError(Exception):
+    def __init__(self, field, message):
+        super().__init__(f"{field}: {message}")
+        self.field = field
+        self.message = message
+try: raise ValidationError("age", "too low")
+except ValidationError as e: print(e, "|", e.message, "|", e.field, e.args, repr(e))
+class Before(Exception):
+    def __init__(self, message):
+        self.message = message
+        super().__init__(f"<{message}>")
+e = Before("m"); print(e, e.message)
+class Bad(Exception):
+    def __init__(self, message, code=0):
+        self.message = message
+        self.code = code
+for e in [Bad("x", 3), Bad("x"), Bad("x", code=4)]: print([str(e), repr(e), e.message, e.code, e.args])
+class One(Exception):
+    def __init__(self, msg): self.msg = msg
+class Two(One):
+    def __init__(self, msg, n):
+        super().__init__(msg)
+        self.n = n
+class Three(Two): pass
+class Shown(One):
+    def __str__(self): return f"shown {self.msg}"
+for e in [One("a"), Two("a", 2), Three("b", 3), Shown("c")]: print([str(e), repr(e), e.msg, len(e.args)])
+class Rest(Exception):
+    def __init__(self, a, *more, flag=False):
+        self.a, self.more, self.flag = a, more, flag
+for e in [Rest("a"), Rest("a", 1), Rest("a", 1, 2, flag=True), Rest(5)]: print([str(e), repr(e)])
+class Default(Exception):
+    message = "default text"
+e = Default(); print([str(e), e.message, repr(e)])
+e = Default("given"); print([str(e), e.message, repr(e)])
+class NoArgs(Exception):
+    def __init__(self):
+        super().__init__("fixed text")
+class Nothing(Exception):
+    def __init__(self, x):
+        super().__init__()
+        self.x = x
+for e in [NoArgs(), Nothing(3)]: print([str(e), repr(e), e.args])
+class Late(Exception):
+    def __init__(self, x): Exception.__init__(self, x, "late")
+print([str(Late(1)), repr(Late("q"))])
+def check(n):
+    if n > 2: raise Bad(f"big {n}", n)
+    return n
+for i in range(5):
+    try: check(i)
+    except Exception as e: print(type(e).__name__, e)
+class Parts(Exception):
+    def __init__(self, parts): super().__init__(", ".join(parts))
+print(repr(Parts([])), repr(Parts(["a", "b"])))
+class Http(Exception):
+    def __init__(self, status: int, reason: str = "") -> None:
+        self.status = status
+        self.reason = reason
+try: raise Http(404, "gone")
+except Http as e: print(f"{e}", e.status, e.reason, repr(e))
+try: raise Http(status=404)
+except Http as e: print([f"{e}"], e.status, repr(e))

@@ -145,7 +145,7 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   omitted. A recursive function whose return type cannot be found from the first `return` that is reached
   needs an annotation. In a recursive call, `[]`, `{}` and lambda parameters without a type have the types of the call that is
   running. A function that calls itself with ever new types (`f([x])` inside `f(x)`) is an error.
-* A function that returns a value on one path and can reach its end without `return` gives none there: its result is a `T?`. If the result is
+* A function that returns a value on one path and can reach its end without `return`, or has a `return` without a value, gives none there: its result is a `T?`. If the result is
   declared as a `T`, this is a warning, and the end raises `TypeError: f() must return int, not None`; `raise` or `assert false` says that it is never
   reached. With `--strict` both are errors.
 * A call of a function that returns nothing can stand where a value is needed (`x = log("a")`, `[show(p) for p in people]`): it is none, with a warning,
@@ -642,9 +642,13 @@ The names below need no import; importing them as in Python is fine.
   `ImportError ModuleNotFoundError(ImportError)` (a missing module is a compile error), `MemoryError`, `RecursionError(RuntimeError)`, `BufferError ReferenceError SystemError FloatingPointError
   UnboundLocalError IndentationError`, the subclasses `BlockingIOError ChildProcessError InterruptedError ProcessLookupError` of `OSError` and `ConnectionAbortedError
   ConnectionRefusedError ConnectionResetError` of `ConnectionError`, and `Warning UserWarning DeprecationWarning RuntimeWarning FutureWarning`.
-* `e.args` is `(message,)`, or `()` without a message. `raise ParseFailed("no digits", 7)` keeps all its arguments, if neither the class nor its base classes have an `__init__` or fields with a type; so does
-  `super().__init__("no digits", 7)`. Then `str(e)` is the tuple `('no digits', 7)`, as in Python, and every `e.args` in the program is a tuple of `Json` (8.3): `text, place = e.args`. The message of a `KeyError` is the key: `str(e)` and `print(e)` show its `repr`, `'pen'`, as in Python.
-  Only for keys that are no text is `e.args[0]` the text of the key and not the key.
+* An error keeps the values it is made with, as in Python: `raise ValueError("bad")`, `raise ParseFailed("no digits", 7)`, `raise ValueError(42)`. `str(e)` is the text of one value and the tuple of several, `('no digits', 7)`;
+  `repr(e)` is `ParseFailed('no digits', 7)`. That holds for classes without an `__init__` and without fields with a type, for the values given to `super().__init__("no digits", 7)`, and for a class
+  whose `__init__` never calls the one above it: it keeps its own positional arguments. A field `message` of the program is a field like any other: after
+  `super().__init__(f"{field}: {message}")` and `self.message = message` the text of the error is still the first one.
+* `e.args` is the tuple of these values, of type `tuple[str, ...]` as long as all errors of the program have one text. Otherwise it is a tuple of `Json` (8.3) everywhere: `text, place = e.args`. The argument of a `KeyError` is the
+  key, and `str(e)` and `print(e)` show its `repr`, `'pen'`. With `--strict`, `e.args` holds only texts. The `code` of a `SystemExit` is a number, or a `Json` if the program also calls `sys.exit("text")` or `sys.exit()`.
+* Classes of errors are values: `raise TABLE[code]("text")`. `raise x` with a `Json` raises the error in it, and a `TypeError` if it is none.
 * The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
   (0 and `""` where Python has `None`; `errno` has the numbers of Linux everywhere, see the module `errno`). A NUL in a path is a `ValueError`. Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
   PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.

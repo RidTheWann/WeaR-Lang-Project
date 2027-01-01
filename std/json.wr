@@ -835,6 +835,8 @@ def _hash_float(v: float) -> int:
     return v.__hash__()
 
 def _unfit(j: Json, name: str, wanted: str) -> Error:
+    # `raise` of something that is no error
+    if wanted == "BaseException": return TypeError("exceptions must derive from BaseException")
     if wanted == "":
         return j._lacks(name)
     return j._needs(wanted)
@@ -1446,22 +1448,102 @@ def _spaces(indent) -> str:
 
 # ------------------------------------------------------------------ errors with several arguments
 
-class __ErrorArgs(Error):
+class __ErrorItems(Error):
     items: tuple[Json, ...]
     def __init__(self, items: tuple[Json, ...]): self.items = items
+    def __str__(self) -> str: return __given_text(self.items, false)
+    def __repr__(self) -> str: return __given_repr(self.items)
+    def __inside(self) -> str: return __given_text(self.items, true)
 
-def __error_with(e, args: Json):
-    e.message = repr(args)
-    e.__many = true
+def __error_items(args: Json) -> Error:
     match args:
-        case Tuple(items): e.__more = __ErrorArgs(tuple(items))
-        case _: pass
-    return e
+        case Tuple(items): return __ErrorItems(tuple(items))
+        case _: return __ErrorItems((args,))
 
-def __error_args(e):
-    if e is Error:
-        more = e.__more
-        if more is __ErrorArgs: return more.items
-        return tuple([to_json(a) for a in e.args])
-    else:
-        return e.args
+# `e.args`
+def __error_args(e: Error) -> tuple[Json, ...]:
+    more = e.__more
+    if more is __ErrorItems: return more.items
+    # Made in the library: only the texts are known. That of one argument is `(9)`, which is no tuple.
+    if more is not none:
+        text = more.__repr__()
+        return tuple(_Shown(text[1:-1] + ",").all("")) if text != "()" else ()
+    if e is OSError and e.strerror != "": return (Json.Int(e.errno), Json.Str(e.strerror))
+    if e is KeyError and e.__bare: return tuple(_Shown(e.__text + ",").all(""))
+    return (Json.Str(e.__text),) if e.__given else ()
+
+# `e.code` of a SystemExit
+def __exit_code(e: Error) -> Json:
+    args = __error_args(e)
+    return Json.Null if len(args) == 0 else args[0]
+
+def __exit_with(code: Json) -> SystemExit:
+    match code:
+        case Null: return SystemExit()
+        case Str(s): return SystemExit(s)
+        case Bool(b): return SystemExit(1 if b else 0)
+        case Int(n): return SystemExit(n)
+        case _: return SystemExit(str(code))
+
+# Values from their `repr`: numbers, texts, true, false, none and tuples. Everything else stays a text.
+class _Shown:
+    text: str
+    at: int = 0
+    def __init__(self, text: str): self.text = text
+
+    # The values up to `end`, with a comma behind each but the last.
+    def all(self, end: str) -> list[Json]:
+        out: list[Json] = []
+        while self.at < len(self.text) and (end == "" or self.text[self.at] != end):
+            out.append(self.one())
+            if self.at < len(self.text) and self.text[self.at] == ",": self.at += 1
+            while self.at < len(self.text) and self.text[self.at] == " ": self.at += 1
+        self.at += 1
+        return out
+
+    def one(self) -> Json:
+        c = self.text[self.at]
+        if c == "(":
+            self.at += 1
+            return Json.Tuple(self.all(")"))
+        if c == "'" or c == '"': return Json.Str(self.quoted(c))
+        start = self.at
+        depth = 0
+        while self.at < len(self.text):
+            c = self.text[self.at]
+            if depth == 0 and (c == "," or c == ")"): break
+            if c in "([{<": depth += 1
+            if c in ")]}>": depth -= 1
+            self.at += 1
+        word = self.text[start:self.at]
+        match word:
+            case "true": return Json.Bool(true)
+            case "false": return Json.Bool(false)
+            case "none": return Json.Null
+            case _: pass
+        try: return Json.Int(int(word))
+        except ValueError: pass
+        try: return Json.Float(float(word))
+        except ValueError: return Json.Str(word)
+
+    def quoted(self, end: str) -> str:
+        out = ""
+        self.at += 1
+        while self.at < len(self.text) and self.text[self.at] != end:
+            c = self.text[self.at]
+            self.at += 1
+            if c == "\\":
+                c = self.text[self.at]
+                self.at += 1
+                match c:
+                    case "n": c = "\n"
+                    case "t": c = "\t"
+                    case "r": c = "\r"
+                    case "x" | "u" | "U":
+                        n = {"x": 2, "u": 4, "U": 8}[c]
+                        c = chr(int(self.text[self.at:self.at + n], 16))
+                        self.at += n
+                    case _: pass
+            out += c
+        self.at += 1
+        return out

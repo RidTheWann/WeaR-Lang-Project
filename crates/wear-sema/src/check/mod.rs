@@ -17,6 +17,7 @@ mod copying;
 mod data;
 mod dynamic;
 mod direct;
+mod errors;
 mod expected;
 pub(crate) mod exprs;
 mod format;
@@ -552,6 +553,9 @@ pub struct Checker<'a> {
     pub any_functions: bool,
     /// Parameters to which functions are given as such a value, and those for which that would help.
     pub named_params: HashSet<Span>,
+    /// Errors keep arguments of any kind and `e.args` gives them, see `errors.rs`; `errors`: what the program does with them.
+    pub error_values: bool,
+    pub errors: errors::ErrorUse,
     pub loses_names: HashSet<Span>,
     /// The types of functions with default values that are used as values, and those of the function values (parameters, or
     /// `None` for other places) that are called with a list of arguments.
@@ -752,6 +756,8 @@ impl<'a> Checker<'a> {
             strict: false,
             any_functions: false,
             named_params: HashSet::new(),
+            error_values: false,
+            errors: Default::default(),
             loses_names: HashSet::new(),
             some_arity: vec![],
             truths: HashSet::new(),

@@ -1,0 +1,18 @@
+app code 1 AppErr('code 1')
+net code 2
+unknown 3
+KE 'k'
+ValueError ['text', "ValueError('text')"] true
+ValueError ["('a', 2)", "ValueError('a', 2)"] true
+ValueError ['', 'ValueError()'] true
+AppErr ['text', "AppErr('text')"] false
+AppErr ["('a', 2)", "AppErr('a', 2)"] false
+AppErr ['', 'AppErr()'] false
+OverflowError ['text', "OverflowError('text')"] false
+OverflowError ["('a', 2)", "OverflowError('a', 2)"] false
+OverflowError ['', 'OverflowError()'] false
+('ValueError', 'x') ('AppErr', "(1, 'y')") ('NetErr', '') ('Coded', 'c') ('Coded', 'c')
+ValueError a
+no error
+AppErr ('b', 2)
+no error

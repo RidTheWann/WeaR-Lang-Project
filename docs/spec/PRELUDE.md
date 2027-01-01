@@ -109,6 +109,8 @@ extend list[T]:
 * The static method `__from__(x)` of a type converts values where that type is expected. If the type of `x` is written, only such values are converted.
 * `__entropy()` gives 32 random bits of the system's secure source, or -1 if there is none.
 * `Error` and its subclasses are declared in the prelude. `__uncaught(e: Error)` prints `error: Class: message` and the position to stderr and exits with status 1; sema wraps `main` with it.
+  The text of an error is its field `__text` (`message` belongs to the program); `__given` says that it has an argument, and `__more` holds other arguments than one text, see `check/errors.rs`. Classes of the
+  library that make their own text call `self.__say(text)` or `super().__init__(text)`.
 * `SystemExit` is an `Error` too. If a module of the program contains that name (`Loaded.exits`), `try_blocks` puts `except SystemExit: raise` before each `except Error`; a later handler that
   takes it (`except SystemExit`, `except BaseException`, `except:`) stands there instead. `finish.rs::exit_handlers` removes the ones that can never run.
 * `input()` and `sys.stdin` read lines with `__input_line(keep)`, never with `__read_line`: `sys.stdin.read(n)` leaves the rest of a line in `__input_rest`.

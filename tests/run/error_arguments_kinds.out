@@ -1,0 +1,18 @@
+["('h', 3)", "Net('h', 3)"]
+["('h', 2.5)", "Timed('h', 2.5)"]
+['', 'Net()']
+['in', "Wrapped(ValueError('in'))"]
+['(ValueError(1), 2)', 'Wrapped(ValueError(1), 2)']
+hint 2 hint 0 hint 2
+['Kind.A', 'ValueError(<Kind.A: 1>)']
+['P(x=3)', 'ValueError(P(x=3))']
+['1.50', "ValueError(Decimal('1.50'))"]
+["b'ab'", "ValueError(b'ab')"]
+first 0 ValueError(0) (0,)
+first 1 KeyError(1) (1,)
+other ('two', 2) TypeError('two', 2) ('two', 2)
+other ('h3', 3) Timed('h3', 3) ('h3', 3)
+4
+6
+(1, 1) none
+["('a', 1)", "Stop('a', 1)"]

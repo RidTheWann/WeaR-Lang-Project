@@ -1,0 +1,34 @@
+# An `__exit__` that answers only sometimes, with a bare `return` or none.
+class T:
+    def __enter__(self): return self
+    def __exit__(self, kind, err, tb):
+        if kind is ValueError:
+            return True
+        print("other", kind is None)
+with T(): raise ValueError("x")
+with T(): pass
+class U:
+    def __enter__(self): return self
+    def __exit__(self, kind, err, tb):
+        if kind is None:
+            return None
+        return True
+with U(): raise ValueError("x")
+with U(): pass
+class V:
+    def __enter__(self): return self
+    def __exit__(self, kind, err, tb):
+        if kind:
+            return True
+        return
+with V(): raise ValueError("x")
+with V(): pass
+class W:
+    def __enter__(self): return self
+    def __exit__(self, kind, err, tb):
+        if kind is None:
+            print("commit")
+            return
+        print("rollback")
+        return True
+with W(): raise ValueError("x")
