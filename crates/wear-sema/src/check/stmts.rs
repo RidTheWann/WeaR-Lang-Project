@@ -1085,6 +1085,9 @@ impl<'a> Checker<'a> {
     /// `before = account.balance` was an `int` in the last round, and meanwhile the field has become a
     /// `float`: what the last round found out about the variable does not count any more.
     fn first_value(&mut self, place: TExpr, value: TExpr) -> (TExpr, TExpr) {
+        if let TK::Global(g) = place.kind {
+            return self.first_global(g, place, value);
+        }
         let TK::Var(v) = place.kind else { return (place, value) };
         let var = &self.cxr().vars[v.ix()];
         let site = (self.trace(), var.span, 0);
@@ -1092,7 +1095,9 @@ impl<'a> Checker<'a> {
         if !first || !self.hints.contains_key(&site) || self.t.open_var(value.ty).is_some() {
             return (place, value);
         }
-        match self.try_coerce(value, place.ty) {
+        // A value of any kind would fit, but it is no `str` any more.
+        let fits = if self.became_any(value.ty, place.ty) { Err(value) } else { self.try_coerce(value, place.ty) };
+        match fits {
             Ok(x) => (place, x),
             Err(x) if self.hope(&x).is_some() => (place, x),
             Err(x) => {
@@ -1103,6 +1108,22 @@ impl<'a> Checker<'a> {
                 (TExpr { ty, ..place }, x)
             }
         }
+    }
+
+    /// The same for a variable at the top level, which functions may have read already: everything starts again.
+    fn first_global(&mut self, g: GlobId, place: TExpr, value: TExpr) -> (TExpr, TExpr) {
+        let at = self.d.globals[g.ix()].span;
+        let site = (0, at, 0);
+        let first = at == place.span && self.d.globals[g.ix()].ty.is_none() && !self.cxr().flow.globs.contains(&g);
+        if !first || self.pass > super::widen::MAX_PASSES || !self.hints.contains_key(&site) || !self.became_any(value.ty, place.ty) {
+            return (place, value);
+        }
+        self.hints.remove(&site);
+        self.widened.remove(&site);
+        self.start_again = true;
+        let ty = self.open_at(site);
+        self.globals[g.ix()].ty = ty;
+        (TExpr { ty, ..place }, value)
     }
 
     /// `words = set(words)` directly in the body of a function whose parameter `words` has no type: from here on
@@ -2014,8 +2035,7 @@ impl<'a> Checker<'a> {
         // Before the first `return` the type is a guess from an earlier pass.
         let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
         // `return "unknown"` and later `return handlers[name](text)`: nobody knows that this is a text, too.
-        let any = ret.inferred && ret.first.is_some() && !self.strict && !self.cxr().env.is_std && self.is_json(from) && !self.is_json(rt);
-        if any && self.widen(x.ty, ret.ty, &why, x.span) || self.takes_any(from, ret.ty, &why, x.span) {
+        if ret.inferred && self.gives_any(x.ty, ret.ty, ret.first.is_none(), &why, x.span) || self.takes_any(from, ret.ty, &why, x.span) {
             return vec![];
         }
         match self.try_coerce(x, ret.ty) {

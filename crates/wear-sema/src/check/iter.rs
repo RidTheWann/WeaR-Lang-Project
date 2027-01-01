@@ -480,8 +480,6 @@ impl<'a> Checker<'a> {
 
     /// `while (o = it.__next__()) is not none`
     fn next_walk(&mut self, it: TExpr, span: Span) -> Option<IterSrc> {
-        let def = self.find_method(it.ty, "__next__", Some(0)).map(|(f, _)| self.d.func(f).def);
-        let stops = def.is_some_and(|d| scan::stops(&d.body));
         let only_stops = self.only_stops(it.ty);
         let (s1, it) = self.temp("it", it);
         let call = self.method_call_typed(it, "__next__", vec![], span);
@@ -494,7 +492,8 @@ impl<'a> Checker<'a> {
             if self.t.has_error(ty) {
                 return None;
             }
-            if stops && ty != UNIT {
+            // A method that it calls may raise the error, or there is no end at all.
+            if ty != UNIT {
                 return Some(self.stop_walk(s1, call, ty, "StopIteration", span));
             }
             let shown = self.show(ty);
@@ -1068,6 +1067,10 @@ impl<'a> Checker<'a> {
         let x = self.expr(e, known.then_some(t));
         let x = self.or_none(x);
         if known {
+            // What an earlier round found out, or the type of a variable without a declared type.
+            if !self.strict && self.is_inferred(t) && self.became_any(x.ty, t) && self.widen(x.ty, t, &Why::Element, x.span) {
+                return x;
+            }
             return self.coerce(x, t, &Why::Part);
         }
         if self.t.has_error(x.ty) {
@@ -1075,6 +1078,9 @@ impl<'a> Checker<'a> {
             return x;
         }
         let x = self.none_is_optional(x);
+        if self.gives_any(x.ty, t, true, &Why::Element, x.span) {
+            return x;
+        }
         // In a loop over `(1, "a")` the element is checked once for every type (`mixed.rs`).
         self.coerce(x, t, &Why::Mixed)
     }

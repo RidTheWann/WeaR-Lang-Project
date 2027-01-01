@@ -199,6 +199,9 @@ impl<'a> Checker<'a> {
                 self.after_call();
                 return vec![];
             }
+            if ret.inferred && self.gives_any(x.ty, elem, ret.first.is_none(), &Why::Element, at) {
+                return vec![];
+            }
             match self.try_coerce(x, elem) {
                 Ok(x) => x,
                 Err(x) if self.widen(x.ty, elem, &Why::Return(name.clone()), at) => return vec![],

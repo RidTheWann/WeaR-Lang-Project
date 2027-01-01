@@ -672,6 +672,15 @@ def sum(xs):
     else:
         return list(xs).sum()
 
+# `-sum(xs)`: the sum of no numbers is the int 0 in Python, which has no -0.0.
+def __minus_sum(xs):
+    if xs is list[float]:
+        return -__sum_floats(xs, -0.0)
+    elif xs is iter[float]:
+        return -__sum_floats(xs, -0.0)
+    else:
+        return __minus_sum(list(xs))
+
 def sum(iterable, start):
     if iterable is list:
         for i in range(__list_len(iterable)):
@@ -713,7 +722,8 @@ def __sum_from(first, xs, at: int):
         total = total + xs[i]
     return total
 
-# As in Python, the rounding errors of the additions are collected and added at the end.
+# As in Python, the rounding errors of the additions are collected and added at the end. Without elements the result is
+# `start`, even if that is -0.0.
 def __sum_floats(xs, start: float) -> float:
     var total = start
     var lost = 0.0
@@ -723,7 +733,7 @@ def __sum_floats(xs, start: float) -> float:
         y = t - total
         lost += (total - (t - y)) + (x - y)
         total = t
-    return total + lost if lost - lost == 0.0 else total
+    return total + lost if lost - lost == 0.0 and lost != 0.0 else total
 
 def any(xs) -> bool:
     for x in xs:
@@ -872,32 +882,32 @@ def sorted(xs, key=none, reverse: bool = false):
 def reversed(xs):
     if __has_method(xs, "__reversed__"):
         return xs.__reversed__()
+    elif __is_sequence(xs):
+        return __backwards(xs)
     else:
         out = list(xs)
         __list_reverse(out)
         return out
 
-# These give a list, but a generator when they get one: it may be endless.
+def __backwards(xs):
+    for i in range(len(xs) - 1, -1, -1):
+        yield xs[i]
+
+# These give a list, but a generator when they get one or an object that makes its elements: it may be endless.
 def map(f, xs):
-    if xs is iter:
+    if __is_lazy(xs):
         return __map(f, xs)
     else:
         return [f(x) for x in xs]
 
 def map(f, xs, ys):
-    if xs is iter:
-        return __map(f, xs, ys)
-    elif ys is iter:
+    if __is_lazy(xs, ys):
         return __map(f, xs, ys)
     else:
         return [f(x, y) for x, y in zip(xs, ys)]
 
 def map(f, xs, ys, zs):
-    if xs is iter:
-        return __map(f, xs, ys, zs)
-    elif ys is iter:
-        return __map(f, xs, ys, zs)
-    elif zs is iter:
+    if __is_lazy(xs, ys, zs):
         return __map(f, xs, ys, zs)
     else:
         return [f(x, y, z) for x, y, z in zip(xs, ys, zs)]
@@ -916,7 +926,7 @@ def __map(f, xs, ys, zs):
 
 # `filter(none, xs)` keeps what counts as true.
 def filter(f, xs):
-    if xs is iter:
+    if __is_lazy(xs):
         return __filter(f, xs)
     elif f is none:
         return [x for x in xs if __counts(x)]
@@ -1003,7 +1013,7 @@ def __slice_part(s: slice, i: int) -> int?: return s.start if i == 0 else s.stop
 def __sliced(xs, s: slice): return xs.__slice__(s.start, s.stop, s.step)
 
 def enumerate(iterable, start: int = 0):
-    if iterable is iter:
+    if __is_lazy(iterable):
         return __enumerate(iterable, start)
     else:
         var i = start - 1
@@ -1021,12 +1031,14 @@ def __enumerate(xs, start: int = 0):
 
 # A loop over `zip(...)` never gets here, whatever the number of arguments; `strict` excepted.
 def zip(): return iter([0][:0])
-def zip(a): return [(x,) for x in a]
+def zip(a):
+    if __is_lazy(a):
+        return ((x,) for x in a)
+    else:
+        return [(x,) for x in a]
 
 def zip(a, b):
-    if a is iter:
-        return __zip(a, b)
-    elif b is iter:
+    if __is_lazy(a, b):
         return __zip(a, b)
     else:
         xs = list(a)
@@ -1034,28 +1046,22 @@ def zip(a, b):
         return [(xs[i], ys[i]) for i in range(min(len(xs), len(ys)))]
 
 def zip(a, b, c):
-    if a is iter:
-        return __zip(a, b, c)
-    elif b is iter:
-        return __zip(a, b, c)
-    elif c is iter:
+    if __is_lazy(a, b, c):
         return __zip(a, b, c)
     else:
         return [t for t in zip(a, b, c)]
 
 def zip(a, b, c, d):
-    if a is iter:
-        return __zip(a, b, c, d)
-    elif b is iter:
-        return __zip(a, b, c, d)
-    elif c is iter:
-        return __zip(a, b, c, d)
-    elif d is iter:
+    if __is_lazy(a, b, c, d):
         return __zip(a, b, c, d)
     else:
         return [t for t in zip(a, b, c, d)]
 
-def zip(a, b, c, d, e): return [t for t in zip(a, b, c, d, e)]
+def zip(a, b, c, d, e):
+    if __is_lazy(a, b, c, d, e):
+        return __zip(a, b, c, d, e)
+    else:
+        return [t for t in zip(a, b, c, d, e)]
 
 def __zip(a, b):
     for x, y in zip(a, b):
@@ -1068,6 +1074,10 @@ def __zip(a, b, c):
 def __zip(a, b, c, d):
     for x, y, z, w in zip(a, b, c, d):
         yield (x, y, z, w)
+
+def __zip(a, b, c, d, e):
+    for x, y, z, v, w in zip(a, b, c, d, e):
+        yield (x, y, z, v, w)
 
 # Generators in any case, because the first elements are of use before the error is found.
 def zip(a, b, *, strict: bool):
@@ -1488,6 +1498,24 @@ def iter(xs):
 def __iter(xs):
     for x in xs:
         yield x
+
+# The same in a program: an object with `__iter__` decides itself what it gives.
+def __iter_of(xs):
+    if xs is iter:
+        return xs
+    elif __has_method(xs, "__next__"):
+        if __has_method(xs, "__iter__"):
+            return xs.__iter__()
+        else:
+            return xs
+    elif __has_method(xs, "__iter__"):
+        it = xs.__iter__()
+        if it is iter or __has_method(it, "__next__"):
+            return it
+        else:
+            return __iter(it)
+    else:
+        return __iter(xs)
 
 # `x in xs` for objects that can only be iterated.
 # The elements of an object that only has `__getitem__`.
@@ -5588,6 +5616,9 @@ extend list[T]:
             return __plain_items(self).sum()
         n = __list_len(self)
         if n == 0:
+            if __takes_int(self[0]):
+                nothing: T = 0
+                return nothing
             raise ValueError("sum() of an empty list")
         var total = self[0]
         for i in range(1, n):
