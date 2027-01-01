@@ -19,6 +19,7 @@ use crate::scan::{self, Name};
 mod as_given;
 mod counted;
 mod partial;
+mod recursion;
 mod tasks;
 mod second_name;
 mod two_ways;
@@ -217,7 +218,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, misses_names: false, calls: as_given::calls(&ast.body), count: 0, tasks, attrs: Default::default() };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, misses_names: false, calls: as_given::calls(&ast.body), slots: vec![], count: 0, tasks, attrs: Default::default() };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
@@ -290,6 +291,8 @@ struct Pass<'a> {
     /// A wrapper reads the `**kwargs` that the parser has dropped, and some call gives it names.
     misses_names: bool,
     calls: HashMap<Name, as_given::Calls>,
+    /// Of local functions that call themselves
+    slots: Vec<recursion::Slot>,
     count: u32,
     /// The module works with other processes.
     tasks: bool,
@@ -355,6 +358,8 @@ fn is_type(t: &TypeExpr, n: &str) -> bool {
 
 /// The type of a field that is written `Any`: its uses tell.
 pub const OPEN: &str = "__Any";
+
+pub use recursion::is_slot;
 
 pub fn is_any(t: &TypeExpr) -> bool {
     matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == OPEN)
@@ -1239,7 +1244,9 @@ impl Pass<'_> {
         self.partial_defs(&f.params, &mut f.body, false);
         self.scopes.pop();
         self.inside.push(f.name.span);
+        let slots = self.slots.len();
         self.block(&mut f.body, false);
+        self.empty_slots(&mut f.body, slots);
         self.inside.pop();
         self.locals.pop();
         let decorators = std::mem::take(&mut f.decorators);
@@ -1713,12 +1720,23 @@ impl Pass<'_> {
         if keeps {
             let mut own = f;
             own.decorators = outer.into_iter().chain(inner).collect();
+            let several = calls.len() > 1;
+            let mut decos = vec![];
+            for (d, t) in calls {
+                let at = d.span;
+                let mut deco = self.own_call(d, t, None, out);
+                // `@tag("a")` above `@tag("b")`: `tag("a")` runs first, and what it gives back gets the function last.
+                if several && matches!(deco.kind, ExprKind::Call { .. }) {
+                    self.count += 1;
+                    let kept = name(&format!("{n}{MARK}{}", self.count), Span { hi: at.lo, ..at });
+                    out.push(stmt(StmtKind::Assign { targets: vec![kept.clone()], value: deco }, at));
+                    deco = kept;
+                }
+                decos.push((at, deco));
+            }
             out.push(stmt(StmtKind::Func(Rc::new(own)), span));
-            // The lowest one is called first.
-            for (d, t) in calls.into_iter().rev() {
-                let given = name(&n, d.span);
-                let run = self.direct_call(d, t, given, out);
-                out.push(run);
+            for (at, deco) in decos.into_iter().rev() {
+                out.push(stmt(StmtKind::Expr(call(deco, vec![name(&n, at)], at)), at));
             }
             return;
         }
@@ -1803,6 +1821,7 @@ impl Pass<'_> {
         let mut object = false;
         let mut shown = n.clone();
         let mut called: Option<String> = None;
+        let simple = nested && self.is_simple(&f, &calls);
         let mut changed = None;
         for (d, target) in calls.into_iter().rev() {
             let renamed = match &target {
@@ -1839,7 +1858,7 @@ impl Pass<'_> {
             out.push(stmt(StmtKind::Assign { targets: vec![name(&n, at)], value }, at));
             return;
         }
-        let decorated = format!("{base}.decorated");
+        let decorated = if nested { self.slot_of(&n) } else { format!("{base}.decorated") };
         let target = name(&decorated, at);
         // Recursive calls need the type before the decorator has run.
         let ty = (!nested && !open && method.is_none() && self.is_recursive(&n))
@@ -1865,10 +1884,14 @@ impl Pass<'_> {
         }
         front.decorators = outer;
         if let Some(long) = called {
-            let mark = call(name("called", at), vec![Expr { kind: ExprKind::Str(long.into()), span: at }], at);
-            front.decorators.push(Decorator { expr: mark, span: at });
+            front.decorators.push(called_mark(long, at));
         }
-        out.push(stmt(StmtKind::Func(Rc::new(front)), span));
+        let front = stmt(StmtKind::Func(Rc::new(front)), span);
+        if nested {
+            self.front_first((&n, names.len()), front, at, simple, out);
+        } else {
+            out.push(front);
+        }
     }
 
     /// `def total(self, *xs)` with decorators: a method that calls what they make of a function with `self` and `*xs`.
@@ -1890,8 +1913,7 @@ impl Pass<'_> {
         if as_given {
             // The wrapper gets the arguments as the call gives them.
             front.params.truncate(1);
-            front.params.push(Param { star: true, ..param("args", None, at) });
-            front.params.push(Param { rest: true, named: true, default: Some(Expr { kind: ExprKind::Dict(vec![]), span: at }), ..param("options", Some(named_type("dict", at)), at) });
+            front.params.extend(any_params(true, at));
         }
         let run = crate::callables::passed(name(&decorated.name, at), &front);
         front.body = vec![stmt(if no_result(&front) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
@@ -1904,8 +1926,15 @@ impl Pass<'_> {
         // The variable has a place of its own.
         let place = Span { hi: f.name.span.lo, ..calls[0].0.span };
         let shown = f.name.name.clone();
+        // What the highest decorator makes of it has the name of its wrapper, if nothing changes that.
+        let long = calls.iter().find_map(|c| if let Target::Func(def, ..) = &c.1 { wrapper_name(def) } else { None });
+        let simple = self.is_simple(&f, &calls);
         let value = self.applied(FuncDef { decorators: marks, ..f }, format!("{shown}{MARK}raw"), calls, top.then_some(&shown), span, out);
-        out.push(stmt(StmtKind::Assign { targets: vec![name(&shown, place)], value }, place));
+        let Some(i) = recursion::first_user(out, &shown).filter(|_| !top) else {
+            out.push(stmt(StmtKind::Assign { targets: vec![name(&shown, place)], value }, place));
+            return;
+        };
+        self.slot_first((i, &shown), value, long, place, simple, out);
     }
 
     /// Adds the function under another name. The result: what its decorators make of it. `of`: see `own_call`.
@@ -2097,6 +2126,11 @@ fn wrapper_name(deco: &FuncDef) -> Option<String> {
         _ => None,
     })?;
     let def = defs().find(|f| f.name.name == *name)?;
+    // `def deco(f): ...; return f`: the function keeps its name.
+    let same = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if def.params.first().is_some_and(|p| p.name.name == *n));
+    if def.body.iter().any(|s| matches!(&s.kind, StmtKind::Return(Some(e)) if same(e))) {
+        return None;
+    }
     // `return deco` of a decorator with arguments: what matters is what `deco` returns.
     let inner = match def.params.len() == 1 && !def.params[0].star && returns_function(&def.body) {
         true => wrapper_name(def)?,
@@ -2227,12 +2261,32 @@ fn specialise(deco: &mut FuncDef, sig: &Signature) -> Option<Wrapper> {
         });
         let fixed: Block = fixed.collect();
         w.body.splice(0..0, fixed);
-        if w.params.iter().all(|p| p.ty.is_some()) {
+        if w.params.iter().all(|p| p.ty.as_ref().is_some_and(|t| !is_any(t)) && !p.star && !p.rest) {
             keep_types(w);
         }
         result = Some(Wrapper { result: has_result, params: other_count(&w.params, sig) });
     }
     result
+}
+
+/// What follows after [`MARK`] in the names of this file
+pub const ENDS: [&str; 3] = ["raw", recursion::SLOT, recursion::EARLY];
+
+/// The mark of a function that has the name `n` when the program runs
+fn called_mark(n: String, at: Span) -> Decorator {
+    Decorator { expr: call(name("called", at), vec![Expr { kind: ExprKind::Str(n.into()), span: at }], at), span: at }
+}
+
+/// `*args, **options`. `names`: with the second one
+fn any_params(names: bool, at: Span) -> Vec<Param> {
+    let mut all = vec![Param { star: true, ..param("args", None, at) }];
+    if names {
+        // Every parameter has a place of its own, and so has the dict.
+        let (before, behind) = (Span { hi: at.lo, ..at }, Span { lo: at.hi, ..at });
+        let empty = Expr { kind: ExprKind::Dict(vec![]), span: before };
+        all.push(Param { rest: true, named: true, default: Some(empty), ..param("options", Some(named_type("dict", before)), behind) });
+    }
+    all
 }
 
 /// Marks a function in the copy of a decorator whose parameters have the types of the decorated function: as a value it

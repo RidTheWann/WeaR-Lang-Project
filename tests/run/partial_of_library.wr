@@ -1,0 +1,27 @@
+# partial of max, min, sorted and pow, and a key that is none
+import functools
+def call(f, *a): return f(*a)
+print(call(lambda s: s + "!", "a"), call(functools.partial(max, 3), 1))
+print(call(functools.partial(min, 3, 2), 9, 8))
+print(call(functools.partial(max, [3, 4])))
+from functools import partial
+print(list(map(partial(max, 2), [1, 2, 3])))
+n = 2
+print(list(map(partial(min, n), [1, 2, 3])))
+from functools import partial
+m = partial(max, 3)
+print(list(map(partial(max, 2), [1, 2, 3])))
+fs = {"s": functools.partial(sorted, reverse=True), "m": functools.partial(pow, 2)}
+print(fs["s"]([1, 2]), fs["m"](5))
+def group(xs, key=None, pick=None):
+    xs = list(xs)
+    xs.sort(key=key, reverse=True)
+    return xs, min(xs, key=key), max(xs, key=key)
+fs = {"s": group, "m": lambda y: pow(2, y)}
+print(fs["s"]([2, -3, 1]), fs["s"]([2, -3, 1], key=abs), fs["s"](["b", "aa"], key=len), fs["m"](5))
+from itertools import groupby
+def runs(xs, key=None): return [(k, len(list(g))) for k, g in groupby(xs, key)]
+def runs2(xs, key=None): return [(k, len(list(g))) for k, g in groupby(xs, key=key)]
+fs["r"] = runs
+fs["r2"] = runs2
+print(fs["r"]([1, 1, 2]), fs["r2"]([1, 2, 3], key=lambda x: x > 1), fs["r2"]([1]))

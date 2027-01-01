@@ -444,6 +444,12 @@ impl<'a> Checker<'a> {
         v
     }
 
+    /// A function that is an argument with a name of a call that puts it into a dict
+    pub(super) fn entry(&mut self, x: &'a Expr, common: Option<Ty>) -> TExpr {
+        let function = common.is_some_and(|c| matches!(self.t.get(c), TyK::Func(..)));
+        if function { self.next_value(x, common, false) } else { self.value(x, common) }
+    }
+
     fn next_value(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
         if let Some(json) = self.any_kind_of_function(x).filter(|_| !fixed) {
             return self.value(x, Some(json));

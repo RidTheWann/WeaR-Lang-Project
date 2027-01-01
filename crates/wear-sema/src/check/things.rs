@@ -741,6 +741,10 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         self.unsure_counts.push((param, f.ty));
+        // `log=print`, and no call before this one tells how many arguments it gets.
+        if self.open_count(f.ty) {
+            self.some_arity.push(f.ty);
+        }
     }
 
     /// Calls with a list of arguments that may call a function with default values: another attempt with functions as
@@ -752,8 +756,9 @@ impl<'a> Checker<'a> {
             if several.contains(&self.t.zonk(ty)) {
                 any = true;
                 match param {
-                    Some(at) => drop(self.loses_names.insert(at)),
-                    None => self.wants_any_functions = true,
+                    // `call(make(), 1, 2)` where `make` returns a function: only its type gets to `call`.
+                    Some(at) if !self.named_params.contains(&at) => drop(self.loses_names.insert(at)),
+                    _ => self.wants_any_functions = true,
                 }
             }
         }
@@ -880,6 +885,7 @@ impl<'a> Checker<'a> {
                 }
                 let name = super::calls::callee_name(e);
                 let name = name.strip_suffix(".raw").or(name.strip_suffix(".none")).unwrap_or(&name);
+                let name = name.split(crate::rebind::MARK).next().unwrap_or_default();
                 crate::star_lambdas::shown(name.rsplit('.').next().unwrap_or_default()).to_string()
             }
             AnyFn::Value(_) => "function".into(),

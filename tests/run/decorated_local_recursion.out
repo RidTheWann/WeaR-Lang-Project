@@ -1,0 +1,49 @@
+go
+-> go (0, 2) {}
+-> go (1,) {'hi': 2}
+-> go (2,) {'hi': 2}
+-> go (1,) {}
+-> go (2,) {'hi': 3}
+-> go (3,) {'hi': 3}
+[0, 1, 1, 2]
+even 3
+odd 2
+even 1
+odd 0
+odd 3
+even 2
+odd 1
+even 0
+(false, true)
+[0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
+add 1 2 3
+add 2 3
+add 3
+add
+6
+(24, [4, 3, 2, 1, 0])
+0
+3
+add 1 2 3
+add 2 3
+add 3
+add
+6
+visit {'v': 1, 'kids': [{'v': 2, 'kids': []}, {'v': 3, 'kids': [{'v': 4, 'kids': []}]}]}
+visit {'v': 2, 'kids': []} 1
+visit {'v': 3, 'kids': [{'v': 4, 'kids': []}]} 1
+visit {'v': 4, 'kids': []} 2
+4
+go 0 2
+go 1 2
+go 2 2
+[0, 1]
+fact 2
+fact 1
+fact 0
+2
+832040
+-> go (0, 2) {}
+-> go (1,) {'hi': 2}
+-> go (2,) {'hi': 2}
+[0, 1]

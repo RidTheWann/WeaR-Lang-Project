@@ -130,7 +130,11 @@ impl<'a> Checker<'a> {
                 common = None;
                 continue;
             }
-            let v = self.av(&a.value, common);
+            let v = match &a.value {
+                // `dict(hi=lambda me: me, add=lambda me, a: a)`: as in a literal, a function may have other parameters.
+                Av::E(x) => self.entry(x, common),
+                value => self.av(value, common),
+            };
             let v = self.require_value(v);
             let joined = match common {
                 None => Some(v.ty),

@@ -40,6 +40,7 @@ fn block(b: &mut Block, count: &mut Names) {
             StmtKind::Func(f) => function(Rc::make_mut(f), &mut first, count),
             StmtKind::Class(c) => {
                 let c = Rc::make_mut(c);
+                c.decorators.iter_mut().for_each(|d| expr(&mut d.expr, &mut first, count));
                 c.fields.iter_mut().filter_map(|f| f.default.as_mut()).for_each(|e| expr(e, &mut first, count));
                 c.methods.iter_mut().for_each(|m| function(Rc::make_mut(m), &mut first, count));
             }
@@ -52,6 +53,8 @@ fn block(b: &mut Block, count: &mut Names) {
 }
 
 fn function(f: &mut FuncDef, first: &mut Block, count: &mut Names) {
+    // `@timed(log=lambda *a: seen.append(a))`
+    f.decorators.iter_mut().for_each(|d| expr(&mut d.expr, first, count));
     f.params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(|e| expr(e, first, count));
     let top = std::mem::replace(&mut count.top, false);
     block(&mut f.body, count);

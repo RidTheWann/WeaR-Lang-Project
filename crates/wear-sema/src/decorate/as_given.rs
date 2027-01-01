@@ -81,29 +81,70 @@ fn wrappers(b: &Block) -> Vec<&FuncDef> {
         .collect()
 }
 
+/// What a decorator calls with `*args` is the function that it gets, or something that it makes of it.
+#[derive(Default)]
+struct Own {
+    func: HashSet<Name>,
+    locals: HashSet<Name>,
+}
+
+impl Own {
+    /// `def deco(f): ...; return w`, or a function that returns one
+    fn add(&mut self, def: &FuncDef) {
+        let inner: Vec<&Rc<FuncDef>> = def.body.iter().filter_map(|s| if let StmtKind::Func(f) = &s.kind { Some(f) } else { None }).collect();
+        if !wrappers(&def.body).is_empty() && inner.iter().all(|f| wrappers(&f.body).is_empty()) {
+            self.func.extend(def.params.iter().map(|p| p.name.name.clone()).find(|n| &**n != "self"));
+            self.locals.extend(inner.iter().flat_map(|f| scan::plain_locals(&f.body, &[], false).into_keys()));
+            self.locals.extend(scan::plain_locals(&def.body, &[], false).into_keys());
+        }
+        inner.iter().for_each(|f| self.add(f));
+    }
+
+    fn is_func(&self, x: &Expr) -> bool {
+        match &x.kind {
+            ExprKind::Name(m) => self.func.contains(m),
+            ExprKind::Attr { obj, .. } => matches!(&obj.kind, ExprKind::Name(m) if &**m == "self"),
+            _ => false,
+        }
+    }
+
+    /// `f(*args)`, `self.f(*args)`, `pool.submit(f, *args)`, but not `print(f, *args)`
+    fn gets(&self, callee: &Expr, args: &[Arg]) -> bool {
+        let shows = matches!(&callee.kind, ExprKind::Name(m) | ExprKind::Attr { name: Ident { name: m, .. }, .. } if SHOW.contains(&&**m));
+        let is_local = matches!(&callee.kind, ExprKind::Name(m) if self.locals.contains(m));
+        is_local || self.is_func(callee) || !shows && args.iter().any(|a| self.is_func(&a.value))
+    }
+}
+
+/// Functions and methods that show their arguments or keep them
+const SHOW: [&str; 16] =
+    ["print", "cetak", "format", "log", "debug", "info", "warning", "error", "critical", "exception", "write", "append", "str", "repr", "list", "tuple"];
+
 /// `b` does more with the variable `n` than to pass it on, `f(*n)`, or to use it as a key, `cache[n]`.
-fn reads(b: &Block, n: &Name) -> bool {
-    fn expr(e: &Expr, n: &Name) -> bool {
+fn reads(b: &Block, n: &Name, own: &Own) -> bool {
+    fn expr(e: &Expr, n: &Name, own: &Own) -> bool {
         let is = |x: &Expr| matches!(&x.kind, ExprKind::Name(m) if m == n);
         let passed = |a: &Arg| matches!(&a.value.kind, ExprKind::Star(x) if is(x)) || is_names(a) && is(&a.value);
         match &e.kind {
             ExprKind::Name(m) => m == n,
             ExprKind::Call { callee, args } => {
                 let key = matches!(&callee.kind, ExprKind::Attr { name, .. } if matches!(&*name.name, "get" | "setdefault" | "pop"));
-                expr(callee, n) || args.iter().enumerate().any(|(i, a)| !passed(a) && !(key && i == 0 && is(&a.value)) && expr(&a.value, n))
+                let hands_on = own.gets(callee, args);
+                let harmless = |i: usize, a: &Arg| hands_on && passed(a) || key && i == 0 && is(&a.value);
+                expr(callee, n, own) || args.iter().enumerate().any(|(i, a)| !harmless(i, a) && expr(&a.value, n, own))
             }
-            ExprKind::Index { obj, index } if is(index) => expr(obj, n),
-            ExprKind::Compare(a, rest) if is(a) && rest.iter().all(|r| matches!(r.0, CmpOp::In | CmpOp::NotIn)) => rest.iter().any(|r| expr(&r.1, n)),
-            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => reads(b, n),
+            ExprKind::Index { obj, index } if is(index) => expr(obj, n, own),
+            ExprKind::Compare(a, rest) if is(a) && rest.iter().all(|r| matches!(r.0, CmpOp::In | CmpOp::NotIn)) => rest.iter().any(|r| expr(&r.1, n, own)),
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => reads(b, n, own),
             _ => {
                 let mut found = false;
-                scan::each_child(e, &mut |x| found |= expr(x, n));
+                scan::each_child(e, &mut |x| found |= expr(x, n, own));
                 found
             }
         }
     }
     b.iter().any(|s| {
-        matches!(&s.kind, StmtKind::Func(f) if reads(&f.body, n)) || scan::stmt_exprs(s).into_iter().any(|e| expr(e, n)) || scan::child_blocks(s).into_iter().any(|b| reads(b, n))
+        matches!(&s.kind, StmtKind::Func(f) if reads(&f.body, n, own)) || scan::stmt_exprs(s).into_iter().any(|e| expr(e, n, own)) || scan::child_blocks(s).into_iter().any(|b| reads(b, n, own))
     })
 }
 
@@ -140,8 +181,10 @@ impl Pass<'_> {
                     None => continue,
                 },
             };
+            let mut own = Own::default();
+            own.add(g);
             for w in wrappers(&g.body) {
-                let sees = |p: Option<&Param>| p.is_some_and(|p| reads(&w.body, &p.name.name));
+                let sees = |p: Option<&Param>| p.is_some_and(|p| reads(&w.body, &p.name.name, &own));
                 let (args, names) = (sees(w.params.iter().find(|p| p.star)), sees(w.params.iter().find(|p| p.rest)));
                 self.misses_names |= by_name && !self.keep_names && reads_dropped(&w.body);
                 let differs = by_name && (args || names) || fills && args;

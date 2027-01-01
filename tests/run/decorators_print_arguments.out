@@ -1,0 +1,19 @@
+t area 3
+t area 3 4
+t area
+6 12 10
+6 24 [('s', 'vol', 3), ('s', 'vol', 3)]
+-2 0
+2 6 2
+add2 1
+add2 1 2
+2 3
+add (1,)
+add (2,)
+add (3,)
+add (4,)
+add (1, 2)
+add (2,)
+add (3,)
+add (4,)
+5 5
