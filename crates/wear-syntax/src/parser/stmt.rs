@@ -841,7 +841,8 @@ impl Parser<'_> {
         }
         self.bump_kw();
         let target = if self.at(Op::LParen) {
-            self.loop_target()?
+            // `with pair() as (a, b), open(path) as f:`
+            self.loop_name()?
         } else if self.ahead(1).is(Op::Dot) {
             // `with open(path) as self.file:`
             self.expr()?

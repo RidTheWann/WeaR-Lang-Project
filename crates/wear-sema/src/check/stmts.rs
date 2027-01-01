@@ -1877,11 +1877,22 @@ impl<'a> Checker<'a> {
         }
         let rt = self.t.shallow(ret.ty);
         let done = |s: &mut Self| s.flow().dead = true;
+        let open = ret.inferred && !self.strict && !self.cxr().env.is_std;
+        let lenient = open && !self.frame().ret.is_async;
         let Some(e) = e else {
             done(self);
             return match self.t.get(rt) {
                 TyK::Unit | TyK::Error => vec![st(TS::Return(None), span)],
                 TyK::Optional(_) => vec![st(TS::Return(Some(TExpr::new(TK::None, rt, span))), span)],
+                // As in Python an `__exit__` without an answer lets the error go on.
+                TyK::Bool | TyK::Var(_) if matches!(&*name, "__exit__" | "__aexit__") && self.t.unify(rt, BOOL) => {
+                    vec![st(TS::Return(Some(boolean(false, span))), span)]
+                }
+                // `return` and elsewhere `return 5`: checked again with an optional result.
+                _ if open && own => {
+                    self.cx().want_ret_opt = true;
+                    vec![]
+                }
                 k => {
                     let mut d = Diag::error(
                         span,
@@ -1928,7 +1939,6 @@ impl<'a> Checker<'a> {
         if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async && self.is_nothing(from) {
             return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
         }
-        let lenient = ret.inferred && !self.strict && !self.cxr().env.is_std && !self.frame().ret.is_async;
         match self.t.get(from) {
             TyK::Never => return vec![st(TS::Expr(x), span)],
             // `return await done()` where `done` gives nothing back
@@ -2087,6 +2097,15 @@ impl<'a> Checker<'a> {
         let cause = cause.map(|c| self.cause(c, base));
         self.flow().dead = true;
         let mut ty = self.concrete(x.ty);
+        // `raise table[code]("text")`
+        let thing = if self.is_json(ty) { self.thing_as(x.clone(), base, Unfit::Type("BaseException")) } else { None };
+        let x = match thing {
+            Some(x) => {
+                ty = base;
+                x
+            }
+            None => x,
+        };
         let x = match self.t.get(ty) {
             // `raise last` after a loop that may not have failed: none cannot be raised.
             TyK::Optional(t) if self.is_class(t) && self.upcast_path(t, base).is_some() => {
@@ -2499,6 +2518,7 @@ impl<'a> Checker<'a> {
                 out.extend(s1.into_iter().chain(s2));
                 let kt = self.concrete(key.ty);
                 self.need(Op::Repr, kt, span);
+                self.note_key(kt);
                 let gone = builtin(Builtin::DictRemove, vec![o, key.clone()], BOOL, span);
                 let text = TExpr::new(TK::Repr(TExpr { ty: kt, ..key }.boxed()), STR, span);
                 let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Key, text.boxed()), NEVER, span)), span);

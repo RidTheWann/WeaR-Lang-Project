@@ -45,7 +45,7 @@ class ArgumentError(Error):
     argument_name: str?
     def __init__(self, argument_name: str?, message: str):
         self.argument_name = argument_name
-        self.message = message if argument_name is none else f"argument {argument_name}: {message}"
+        self.__say(message if argument_name is none else f"argument {argument_name}: {message}")
 
 # `--help` and `--version` end the program, but only the parser can show them.
 class _Stop(Error):
@@ -482,7 +482,7 @@ def _converted(a: _Action, text: str, convert):
     try:
         return convert(text)
     except ArgumentTypeError as e:
-        raise a.fail(e.message)
+        raise a.fail(str(e))
     except TypeError, ValueError:
         raise a.fail(f"invalid {a.type_name} value: {repr(text)}")
 
@@ -768,7 +768,7 @@ class ArgumentParser[N](_Container[N]):
         except ArgumentError as e:
             if not self.exit_on_error:
                 raise
-            self.error(e.message)
+            self.error(str(e))
         return []
 
     def __from_files(self, args: list[str]) -> list[str]:
@@ -906,7 +906,7 @@ class FileType:
         try:
             return open(path, self.__mode)
         except IOError as e:
-            raise ArgumentTypeError(f"can't open '{path}': {e.message}")
+            raise ArgumentTypeError(f"can't open '{path}': {e}")
 
 # -------------------------------------------------------------------- help
 

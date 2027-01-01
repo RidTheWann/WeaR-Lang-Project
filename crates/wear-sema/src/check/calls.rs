@@ -2325,7 +2325,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         };
         let named = matches!(&*name.name, "__init__" | "update") && args.iter().any(|a| a.name.is_some());
-        let args = if named && self.takes_names(base, &name.name) { self.named_as_dict(args, span) } else { args };
+        let mut args = if named && self.takes_names(base, &name.name) { self.named_as_dict(args, span) } else { args };
         let seen = self.visible(base);
         let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), seen);
         if &*name.name != "__init__" {
@@ -2358,6 +2358,9 @@ impl<'a> Checker<'a> {
                 "`super().__init__` hanya bisa dipanggil langsung di `__init__`",
             );
             return TExpr::error(span);
+        }
+        if let Some(r) = self.error_init(&me, base, &mut args, span) {
+            return r;
         }
         let count = self.fields(base).len() as u32;
         match self.method_for(base, "__init__", &args) {
@@ -2428,7 +2431,7 @@ impl<'a> Checker<'a> {
     // --------------------------------------------------------- constructors
 
     /// Values for all fields of a type without `__init__`, in field order.
-    fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
+    pub(super) fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
         let fields = self.fields(ty);
         let name = match self.t.get(ty) {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
@@ -2439,7 +2442,7 @@ impl<'a> Checker<'a> {
         let mut shown = vec![];
         for (i, (n, t)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
-            if !crate::error_args::HIDDEN_FIELDS.contains(&&**n) {
+            if !super::errors::HIDDEN_FIELDS.contains(&&**n) {
                 given.push(i);
                 shape.push(Shape::plain(n.clone(), default));
                 shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
@@ -2481,8 +2484,15 @@ impl<'a> Checker<'a> {
         if failed {
             return None;
         }
-        let (setup, values) = self.arrange(order, fields.len());
+        let (setup, mut values) = self.arrange(order, fields.len());
         first.extend(setup);
+        // `Problem(message="bad", code=5)`
+        let at = |n: &str| fields.iter().position(|f| &*f.0 == n);
+        if let (Some(message), Some(text), Some(is)) = (at("message").filter(|i| slots[*i].is_some()), at("__text"), at("__given")) {
+            values[message] = self.hold(values[message].clone(), &mut first);
+            values[text] = values[message].clone();
+            values[is] = boolean(true, span);
+        }
         Some((first, values))
     }
 
@@ -2527,9 +2537,17 @@ impl<'a> Checker<'a> {
             return self.mistake_as(x, ty);
         }
         let named = args.iter().any(|a| a.name.is_some_and(|n| !matches!(&*n.name, "items" | "default_factory")));
-        let args = if named && self.takes_names(ty, "__init__") { self.named_as_dict(args, span) } else { args };
+        let mut args = if named && self.takes_names(ty, "__init__") { self.named_as_dict(args, span) } else { args };
+        if let Some(x) = self.exit_object(ty, &mut args, span) {
+            return x;
+        }
+        self.note_os_error(ty, args.len());
+        if let Some(x) = self.error_object(ty, &mut args, span) {
+            return x;
+        }
         match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
+                let lost = self.lost_args(ty, f, &args);
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return self.cx().miscounted.take().unwrap_or(failed) };
                 let mut params = b.params;
                 params.insert(0, owner);
@@ -2540,6 +2558,11 @@ impl<'a> Checker<'a> {
                 } else {
                     let c = self.ctor(ty, Some(init), span);
                     self.mark_constructed(ty, span);
+                    if let Some(n) = lost {
+                        let made = |args| TExpr::new(TK::Call(c, args), ty, span);
+                        let e = self.with_lost_args(ty, f, n, b.args, made, span);
+                        return block(b.setup, e);
+                    }
                     TK::Call(c, b.args)
                 };
                 block(b.setup, TExpr::new(call, ty, span))
@@ -2870,6 +2893,9 @@ impl<'a> Checker<'a> {
             Bi::Raises(kind) => TExpr::new(TK::Raises(kind), BOOL, span),
             Bi::Stop(kind) => {
                 let x = arg.map_or(TExpr::error(span), |a| self.av(&a, Some(STR)));
+                if let (Stop::Key, TK::Repr(key)) = (kind, &x.kind) {
+                    self.note_key(key.ty);
+                }
                 TExpr::new(TK::Stop(kind, x.boxed()), NEVER, span)
             }
             _ => {

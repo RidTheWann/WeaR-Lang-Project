@@ -12,22 +12,56 @@
 
 # ------------------------------------------------------------------ errors
 
+# `message`, `__text` and `__given` get their values from `ValueError("text")`, `__more` from `ValueError(42)` and
+# `Problem("text", 5)`, see `check/errors.rs`.
 class Error:
     message: str = ""
-    # It was made with several arguments; the message is their tuple.
-    __many: bool = false
+    # What `str(e)` shows. The classes of a program may use `message` for something else.
+    __text: str = ""
+    # It has an argument, maybe an empty text.
+    __given: bool = false
+    # The arguments if they are something else than one text: a `__Given`.
+    __more: Error? = none
 
     def __str__(self) -> str:
-        return self.message
+        more = self.__more
+        return self.__text if more is none else more.__str__()
 
     def __repr__(self) -> str:
-        return __class_name(self) + (self.message if self.__many else "(" + (__repr_str(self.message) if self.message != "" else "") + ")")
+        more = self.__more
+        if more is not none: return __class_name(self) + more.__repr__()
+        return __class_name(self) + ("(" + __repr_str(self.__text) + ")" if self.__given else "()")
 
-    # Python has all arguments here, WeaR only the message.
+    # With `__more` the checker makes a tuple of `Json` of it.
     @property
-    def args(self) -> tuple[str, ...]: return (self.message,) if self.message != "" else ()
+    def args(self) -> tuple[str, ...]: return (str(self),) if self.__given or self.__more is not none else ()
+
+    # For the classes of the library: `super().__init__(text)`.
+    def __say(self, text: str):
+        self.message = text
+        self.__text = text
+        self.__given = true
+
+    # The arguments of a `__Given` as a KeyError shows them.
+    def __inside(self) -> str: return ""
 
     def __parts(self) -> __ErrorParts: return __ErrorParts(self)
+
+# The arguments of an error, a tuple. Their texts are made when somebody asks for them, as in Python.
+class __Given[T](Error):
+    items: T
+    def __init__(self, items: T): self.items = items
+    def __str__(self) -> str: return __given_text(self.items, false)
+    def __repr__(self) -> str: return __given_repr(self.items)
+    def __inside(self) -> str: return __given_text(self.items, true)
+
+def __given(items) -> Error: return __Given(items)
+def __given_text(items, shown: bool) -> str:
+    match len(items):
+        case 0: return ""
+        case 1: return repr(items[0]) if shown else str(items[0])
+        case _: return repr(items)
+def __given_repr(items) -> str: return "(" + repr(items[0]) + ")" if len(items) == 1 else repr(items)
 
 class ValueError(Error):
     pass
@@ -35,23 +69,17 @@ class ValueError(Error):
 class LookupError(Error):
     pass
 
-# The message is the key. As in Python the text of the error shows it the way `repr` does.
+# The text is the key. As in Python the text of the error shows it the way `repr` does.
 class KeyError(LookupError):
-    # The key was no text: the message is its `repr` already.
+    # The key was no text: the text is its `repr` already.
     __bare: bool = false
 
-    def __init__(self): pass
-    def __init__(self, key):
-        if key is str:
-            self.message = key
-        else:
-            self.message = repr(key)
-            self.__bare = true
-
-    def __shown(self) -> str:
-        return self.message if self.__bare or self.__many or self.message == "" else __repr_str(self.message)
-    def __str__(self) -> str: return self.__shown()
-    def __repr__(self) -> str: return __class_name(self) + (self.message if self.__many else "(" + self.__shown() + ")")
+    def __str__(self) -> str:
+        more = self.__more
+        if more is not none: return more.__inside()
+        return self.__text if self.__bare or not self.__given else __repr_str(self.__text)
+    def __repr__(self) -> str:
+        return __class_name(self) + "(" + self.__text + ")" if self.__bare else super().__repr__()
 
 class IndexError(LookupError):
     pass
@@ -63,20 +91,18 @@ class OSError(Error):
     strerror: str = ""
     filename: str = ""
 
-    def __init__(self, message: str = ""):
-        self.message = message
+    def __init__(self): pass
+    def __init__(self, message: str): self.__say(message)
 
     def __init__(self, errno: int, strerror: str):
         self.errno = errno
         self.strerror = strerror
-        self.message = "[Errno " + __int_to_str(errno) + "] " + strerror
+        self.__say("[Errno " + __int_to_str(errno) + "] " + strerror)
     def __init__(self, errno: int, strerror: str, filename: str, winerror: int = 0, filename2: str = ""):
         self.errno = errno
         self.strerror = strerror
         self.filename = filename
-        self.message = "[Errno " + __int_to_str(errno) + "] " + strerror + ": " + __repr_str(filename)
-        if filename2 != "":
-            self.message += " -> " + __repr_str(filename2)
+        self.__say("[Errno " + __int_to_str(errno) + "] " + strerror + ": " + __repr_str(filename) + (" -> " + __repr_str(filename2) if filename2 != "" else ""))
 
     def __repr__(self) -> str:
         if self.errno == 0 and self.strerror == "":
@@ -253,7 +279,7 @@ class ExceptionGroup(Error):
         n = len(exceptions)
         if n == 0:
             raise ValueError("second argument (exceptions) must be a non-empty sequence")
-        self.message = message
+        self.__say(message)
         self.exceptions = tuple(exceptions)
 
     def __str__(self) -> str:
@@ -358,9 +384,7 @@ def __os_error(code: int, path: str, path2: str = "") -> Error:
         return ValueError("embedded null byte")
     e = __os_named(code)
     e.filename = path
-    e.message += ": " + __repr_str(path)
-    if path2 != "":
-        e.message += " -> " + __repr_str(path2)
+    e.__say(e.__text + ": " + __repr_str(path) + (" -> " + __repr_str(path2) if path2 != "" else ""))
     return e
 def __os_named(code: int) -> OSError:
     text = __errno_text(code) if code != 95 else "Not supported here, this needs a native program or Node"
@@ -443,25 +467,21 @@ class SystemExit(Error):
     __said: bool = false
     def __init__(self, code = none):
         if code is str:
-            self.message = code
+            self.__say(code)
             self.code = 1
             self.__said = true
         elif code is none:
-            self.message = ""
             self.code = 0
-        elif code is bool:
-            self.message = str(code)
-            self.code = 1 if code else 0
         else:
-            self.message = str(code)
-            self.code = code
+            self.code = int(code)
+            self.__more = __Given((code,))
 
 def __uncaught(e: Error):
     if isinstance(e, SystemExit):
         if e.__said:
-            eprint(e.message)
+            eprint(e.__text)
         __exit(e.code)
-    var text = e.message
+    var text = e.__text
     try:
         text = str(e)
     except:
@@ -1474,7 +1494,7 @@ class __Outcome[T]:
         if e is none:
             return repr(self.__got())
         # `gather` of Python makes these with an empty message.
-        return "CancelledError('')" if e is CancelledError and e.message == "" else repr(e)
+        return "CancelledError('')" if e is CancelledError and not e.__given else repr(e)
 
 def aiter(xs):
     return xs.__aiter__()
@@ -1543,7 +1563,7 @@ def __raise_type(text: str): raise TypeError(text)
 # The text may show the two arguments that Python gives the error.
 def __raise_overflow(text: str):
     e = OverflowError(text)
-    e.__many = text[0] == "("
+    if text[0] == "(": e.__more = __Given((34, "Numerical result out of range"))
     raise e
 def __raise_runtime(text: str): raise RuntimeError(text)
 # For mistakes of the program text that a `try` waits for, see `check/expected.rs`. So is `__raise_type`.
@@ -2698,7 +2718,7 @@ class File:
         try:
             self.close()
         except Error as e:
-            eprint("error: " + e.message)
+            eprint("error: " + e.__text)
 
 # `open(path, "rb")` and the other modes with a `b`. The data are `bytes`; a `bytearray` can be written, too.
 class BinaryFile:
@@ -2879,7 +2899,7 @@ class BinaryFile:
         try:
             self.close()
         except Error as e:
-            eprint("error: " + e.message)
+            eprint("error: " + e.__text)
 
 class __OpenFile:
     text: weak File?
@@ -2906,7 +2926,7 @@ def __close_files():
             if f.data is not none:
                 f.data.close()
         except Error as e:
-            eprint("error: " + e.message)
+            eprint("error: " + e.__text)
 
 # `buffering` is accepted for Python programs. The compiler calls `__open_bytes` when the mode has a `b`.
 def open(file, mode: str = "r", buffering: int = -1, encoding: str? = none, errors: str? = none, newline: str? = none) -> File:

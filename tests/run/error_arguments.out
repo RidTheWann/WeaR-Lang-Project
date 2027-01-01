@@ -1,0 +1,58 @@
+['', 'ValueError()', (), 0]
+['a', "ValueError('a')", ('a',), 1]
+['', "ValueError('')", ('',), 1]
+['42', 'ValueError(42)', (42,), 1]
+['none', 'ValueError(none)', (none,), 1]
+["(1.5, 'x')", "ValueError(1.5, 'x')", (1.5, 'x'), 2]
+["[1, 'b']", "ValueError([1, 'b'])", ([1, 'b'],), 1]
+['(1, 2)', 'ValueError((1, 2))', ((1, 2),), 1]
+["{'a': 1}", "ValueError({'a': 1})", ({'a': 1},), 1]
+['', 'KeyError()', (), 0]
+["'a'", "KeyError('a')", ('a',), 1]
+["''", "KeyError('')", ('',), 1]
+['9', 'KeyError(9)', (9,), 1]
+['(1, 2)', 'KeyError((1, 2))', ((1, 2),), 1]
+["('a', 1)", "KeyError('a', 1)", ('a', 1), 2]
+['none', 'KeyError(none)', (none,), 1]
+["(3, 'x')", "Found(3, 'x')", (3, 'x'), 2]
+['Node(3)', 'Child(Node(3))', (Node(3),), 1]
+['text', "Base('text')", ('text',), 1]
+['[Errno 5] no', "OSError(5, 'no')", (5, 'no'), 2]
+['-1', 'IndexError(-1)', (-1,), 1]
+['', 'StopIteration()', (), 0]
+['true', 'AssertionError(true)', (true,), 1]
+index 2 5
+nothing ()
+7 Node(7)
+["[Errno 2] No such file or directory: '/nonexistent/x'", "FileNotFoundError(2, 'No such file or directory')", (2, 'No such file or directory'), 2]
+['1', 'Code(1)', (1,), 1]
+1
+["(1, 'a')", "Code(1, 'a')", (1, 'a'), 2]
+1
+["('x', 2, 3)", "Code('x', 2, 3)", ('x', 2, 3), 3]
+x
+['code', "Chain('code')", ('code',), 1]
+["('code', 'x')", "Chain('code', 'x')", ('code', 'x'), 2]
+["('code', 'x', 'y')", "Deep('code', 'x', 'y')", ('code', 'x', 'y'), 3]
+['(1, 2)', 'ValueError(1, 2)', (1, 2), 2]
+["('s', 1, 2)", "ValueError('s', 1, 2)", ('s', 1, 2), 3]
+['', 'ValueError()', (), 0]
+['9', 'KeyError(9)', (9,), 1]
+true
+['(2, "b\'c")', 'KeyError((2, "b\'c"))', ((2, "b'c"),), 1]
+true
+['-1', 'KeyError(-1)', (-1,), 1]
+true
+2.5
+['"it\'s"', 'KeyError("it\'s")', ("it's",), 1]
+IT'S
+['false', 'KeyError(false)', (false,), 1]
+['3', 'KeyError(3)', (3,), 1]
+5
+['bad', 'bad', false, false]
+[3, '3', true, false]
+[none, '', false, true]
+[none, '', false, true]
+[0, '0', false, false]
+['2', 'RuntimeError(2)', (2,), 1]
+(1, 2)

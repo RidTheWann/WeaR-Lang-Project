@@ -198,7 +198,7 @@ def _answer(req: Request, handler: fn(Request) -> Response) -> Response:
         return r
     except Error as e:
         # The path is quoted, because it can contain line breaks and terminal codes.
-        eprint(f"http: {repr(req.method)[1:-1]} {repr(req.path)[1:-1]}: {e.message}")
+        eprint(f"http: {repr(req.method)[1:-1]} {repr(req.path)[1:-1]}: {e}")
         return Response("Internal server error", 500)
 
 def _status_line(status: int) -> str: return f"{status} {_REASONS.get(status, 'Status')}"
