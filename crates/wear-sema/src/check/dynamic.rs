@@ -228,6 +228,9 @@ impl<'a> Checker<'a> {
                 return Some(x);
             }
         }
+        if self.same_record(a, b) {
+            return Some(a);
+        }
         self.join_types(a, b).or_else(|| self.mixed(a, b, span))
     }
 
