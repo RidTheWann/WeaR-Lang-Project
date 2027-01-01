@@ -269,10 +269,11 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Braces after `lambda x:` are a dict or a set. Parameter types come from the
   context. In a lambda or inner function that nobody calls, also one that a decorator replaces, only the names are checked.
   The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
-  `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
+  `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda in a variable and a local function that are
+  called with values of several types are compiled once for each of them, like a `def` of the module; a function that is passed on has one type. A parameter with a
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
-* Calls: positional then `name=value` arguments; defaults are evaluated at each call, but for a list, dict or set that the function itself changes: it is made once, as in Python, so that `def fib(n, memo={})` remembers. In a function inside a function, a default that
-  mentions a variable of the outer one (`def add(x, i=i)`) keeps the value that it has when the `def` runs.
+* Calls: positional then `name=value` arguments. Defaults are evaluated once, when the `def` runs, as in Python: `def add(x, i=i)` keeps the value that `i` has there, `def now(t=time.time())` gives the same time at each call, and
+  `def fib(n, memo={})` remembers. A call through a base class uses the default values of the method that runs.
 * `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
   It is printed, compared, joined and returned as a tuple.
   What follows is passed by name only, also after a bare `*`. If the parameter has no type, a call may give it values of different types, `log("total", 3, 2.5)`: then it is a tuple.
@@ -297,7 +298,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   Function values are equal, for `==`, `is`, `in` and `handlers.remove(f)`, when they are the same function or the same method of the same object
   (`b.on_click == b.on_click`); a closure is equal only to itself. They cannot be keys of a dict.
   A function value has a fixed number of parameters without names. Where a program calls `ops["add"](1)` and `ops["add"](1, b=2)` of `def add(a, b=10)`, the function becomes an object with `__call__`,
-  which can do both; the default values have to be literals.
+  which can do both. Functions with different parameters in one table, `{"add": add, "neg": neg}`, take and give values of any kind (8.3) if nothing else fits; a wrong number of arguments is a TypeError then.
+  An object whose class has `__call__` stands for a function where one is expected.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
@@ -512,7 +514,7 @@ enum Shape:
 * The type of a field without annotation is the type of its default or of the first value assigned in `__init__`, possibly from the
   arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
-  start with 0, false, "", empty, none; others must be assigned in `__init__` before `self` is used for anything else.
+  start with 0, false, "", empty, none. If `self` is used as a whole before the others are assigned (`self.state = self.idle`), reading one of them too early raises AttributeError; with `--strict` this is an error.
 * An attribute may get its first value later, as in Python: in another method (`self.start = time.time()` in `__enter__`) or in code outside the class (`node.seen = True`).
   It is a field of the class like the others, with one type. Reading it before raises `AttributeError: 'Timer' object has no attribute 'start'`, `hasattr(self, "start")`
   tells whether it has a value, and `getattr(self, "start", 0)` gives the other value then. If the program also assigns none to it, reading it before gives none and `hasattr`
@@ -610,15 +612,16 @@ The names below need no import; importing them as in Python is fine.
 * `@singledispatch`: `@show.register` above `def _(x: int):`, `@show.register(int)` and `show.register(int, function)` in the same file, outside functions, choose the function by the type of the first argument, the closest class first. `show.dispatch` and `singledispatchmethod`
   do not exist.
 * `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
-* `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it at the top of a file (`g = partial(f, 1, end="!")`) keeps
-  their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
+* `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it (`g = partial(f, 1, end="!")`) keeps
+  their names and defaults, and `g(2, end="?")` replaces a value that was given by name. Passed on as a value it takes the ones without a default by position, or any arguments where the program calls it in several ways.
+  `f` may also be a function that the compiler does not know, a parameter for example; a name given to `partial` cannot be given again then.
 * `@contextmanager` (`@asynccontextmanager` for an `async def`): a function with one `yield` becomes something for `with` (`async with`). The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
 * In front of a class also stands a function that returns the class it gets: `@register`, `@registry.add("dog")`. It is called with the class behind the definition. Others, which change or replace the
   class, are an error.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
   `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `@wraps(f)` or `update_wrapper(wrapper, f)` gives it to `wrapper`, `update_wrapper(self, f)` to an object. `args` is a tuple of all of them, with the defaults filled in;
-  `kwargs` is always empty. A decorator that only keeps the function in a table and gives it back, `@register("sum", kind="math")`, leaves it as it is; `TABLE[name](*args, **options)` calls
+  `kwargs` is always empty. A decorator with optional arguments, `def debug(fn=None, *, prefix="")` that gives back `deco(fn) if fn else deco` or calls itself in `lambda f: debug(f, prefix=prefix)`, is written as `@debug` and as `@debug(prefix="> ")`. A decorator that only keeps the function in a table and gives it back, `@register("sum", kind="math")`, leaves it as it is; `TABLE[name](*args, **options)` calls
   functions with different parameters, with their default values, and the program checks the number and the names when it runs. When `wrapper` has other parameters than `f`, it must name their types; they become the parameters of `f`. Decorators with arguments, stacked ones, local ones,
   imported ones, decorators for methods and classes with `__call__` work. `__init__`, class methods, methods of generic classes and methods that use `super()` cannot be decorated this way.
 

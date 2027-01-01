@@ -1311,7 +1311,14 @@ impl Pass<'_> {
     }
 
     /// The decorator gives its argument back, so that it is enough to call it.
-    fn direct_call(&mut self, mut d: Decorator, target: Target, given: Expr, out: &mut Block) -> Stmt {
+    fn direct_call(&mut self, d: Decorator, target: Target, given: Expr, out: &mut Block) -> Stmt {
+        let span = d.span;
+        let deco = self.own_call(d, target, out);
+        stmt(StmtKind::Expr(call(deco, vec![given], span)), span)
+    }
+
+    /// The expression behind the `@`. `@debug(prefix="> ")` calls the version of `debug` that only takes the options.
+    fn own_call(&mut self, mut d: Decorator, target: Target, out: &mut Block) -> Expr {
         if let Target::Func(def, module, local) = target {
             if matches!(self.target(&d), Target::Func(own, ..) if !Rc::ptr_eq(&own, &def)) {
                 let copy = self.copy_of(&def);
@@ -1321,7 +1328,7 @@ impl Pass<'_> {
                 self.place(copy, module, local, d.span, vec![], out);
             }
         }
-        stmt(StmtKind::Expr(call(d.expr, vec![given], d.span)), d.span)
+        d.expr
     }
 
     /// The function under a name of its own
@@ -1688,7 +1695,11 @@ impl Pass<'_> {
         }
         // Without types the first call decides them, as for a lambda in a variable.
         let local = calls.iter().any(|(_, t)| matches!(t, Target::Func(_, _, true)));
-        let open = untyped.is_some() && !local && f.params.iter().all(|p| !p.star) && inner.is_empty();
+        let any_count = f.params.iter().any(|p| p.star || p.rest);
+        let open = untyped.is_some() && !local && !any_count && inner.is_empty();
+        if method.is_none() && (any_count || untyped.is_some() && !open) {
+            return self.replaced(f, calls, outer.into_iter().chain(inner).collect(), span, out);
+        }
         if let Some((_, p)) = untyped.filter(|_| !open) {
             let p = &p.name.name;
             fail(
@@ -1825,6 +1836,23 @@ impl Pass<'_> {
             front.decorators.push(Decorator { expr: mark, span: at });
         }
         out.push(stmt(StmtKind::Func(Rc::new(front)), span));
+    }
+
+    /// `f = deco(f)` behind the function, for `*args` and where nothing but the calls tells the types.
+    fn replaced(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, marks: Vec<Decorator>, span: Span, out: &mut Block) {
+        let (at, shown) = (f.name.span, f.name.name.clone());
+        let mut raw = f;
+        raw.name = ident(format!("{shown}.raw"), at);
+        raw.export = false;
+        let mark = call(name("called", at), vec![Expr { kind: ExprKind::Str(shown.clone()), span: at }], at);
+        raw.decorators = marks.into_iter().chain([Decorator { expr: mark, span: at }]).collect();
+        let mut value = name(&raw.name.name, at);
+        out.push(stmt(StmtKind::Func(Rc::new(raw)), span));
+        for (d, target) in calls.into_iter().rev() {
+            let deco = self.own_call(d, target, out);
+            value = call(deco, vec![value], at);
+        }
+        out.push(stmt(StmtKind::Assign { targets: vec![name(&shown, at)], value }, at));
     }
 
     /// The function of this module can call itself, directly or through others.
