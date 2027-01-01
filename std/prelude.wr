@@ -5451,6 +5451,15 @@ extend list[T]:
     def pop(self, i: int) -> T: return __list_remove_at(self, i)
     def insert(self, i: int, x: T): __list_insert(self, i, x)
     def extend(self, xs: list[T]): __list_extend(self, xs)
+    # `xs *= n`
+    def __times(self, n: int):
+        if n < 1:
+            __list_clear(self)
+            return
+        once = __list_copy(self)
+        __list_reserve(self, n * __list_len(once))
+        for _ in range(1, n):
+            __list_extend(self, once)
     def clear(self): __list_clear(self)
     def reserve(self, n: int): __list_reserve(self, n)
     def copy(self) -> list[T]: return __list_copy(self)

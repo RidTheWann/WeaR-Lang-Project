@@ -352,6 +352,8 @@ impl<'a> Checker<'a> {
             TyK::List(a) | TyK::Set(a) => vec![a],
             TyK::Dict(k, v) => vec![k, v],
             TyK::Optional(a) => return self.elements_like(a, want, out),
+            // `q.extend([node.left, None])` for a deque
+            TyK::Nom(d, args) if self.is_std_mod(self.d.ty(d).module) => args.to_vec(),
             _ => return,
         };
         for p in parts {
