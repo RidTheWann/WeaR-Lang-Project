@@ -345,6 +345,7 @@ impl<'a> Checker<'a> {
                     return self.binary(*op, x, y, span);
                 }
                 let x = self.value(a, hint);
+                let x = if *op == ast::BinOp::Mod { self.sure_text(x, Use::Other("unsupported operand type(s) for %: 'NoneType'".into())) } else { x };
                 if *op == ast::BinOp::Mod && self.t.get(x.ty) == TyK::Str {
                     return match self.constant_text(a, &x) {
                         Some(text) => self.percent(&text, b, a.span, span),

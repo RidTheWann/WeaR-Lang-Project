@@ -355,6 +355,7 @@ impl<'a> Checker<'a> {
                 }
                 let o = self.value(obj, None);
                 let o = if &*name.name == "isdisjoint" { self.views(obj, o, obj, TExpr::error(span), Some(ast::CmpOp::In)).0 } else { o };
+                let o = if &*name.name == "format" && !*optional { self.as_format(o) } else { o };
                 if &*name.name == "format" && self.kind(o.ty) == TyK::Str {
                     if let TK::Str(s) = &o.kind {
                         return self.str_format(&s.clone(), args, obj.span, span);

@@ -40,3 +40,25 @@ ann 012 2.5
 a is 1
 a=1
 <1:> <2:abc> P(3) 'te P(4)
+(5) [6] 7
+         x     x
+1! unbound
+     1 1      22/2
+short 3
+long     3 kg
+['a0', 'b1']
+2.00
+002.5|3 1
+%05.1F|%S
+3 items 1 items 2 items
+a has [1] x has y x has 1
+ann is 3.
+1
+name     value
+x          1.5
+y          2.0
+       right         3.14          old
+1 3
+x-2 [1, 2] 5 1
+'int' object has no attribute 'format'
+not all arguments converted during string formatting
