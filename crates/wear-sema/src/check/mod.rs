@@ -683,6 +683,8 @@ pub struct Checker<'a> {
     sites: Vec<(late::Site, Ty, std::ops::Range<u32>)>,
     /// Types that earlier rounds have found out for such places. Never undone.
     hints: HashMap<late::Site, late::Learned>,
+    /// A place has become a `Json` in this round, and what was found out about others may depend on its old type.
+    outdated: bool,
     /// Number of arguments that function names used as values are called with.
     arities: HashMap<(u64, Span), usize>,
     /// What the functions that are done do besides returning a value.
@@ -839,6 +841,7 @@ impl<'a> Checker<'a> {
             awake: HashSet::new(),
             sites: vec![],
             hints: HashMap::new(),
+            outdated: false,
             arities: HashMap::new(),
             inst_acts: HashMap::new(),
             waiting: vec![],

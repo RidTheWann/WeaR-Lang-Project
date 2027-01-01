@@ -396,6 +396,15 @@ impl<'a> Checker<'a> {
         if !any {
             return false;
         }
+        if ready && std::mem::take(&mut self.outdated) {
+            // `out` in `def take(xs)` was a `list[int]` before the field that `xs` reads became a `Json`.
+            for (site, ..) in &self.sites[s.sites..] {
+                if !self.widened.contains_key(site) {
+                    self.hints.remove(site);
+                }
+            }
+            return true;
+        }
         // One site may be checked more than once; two different answers are none.
         let mut found: HashMap<Site, Option<Learned>> = HashMap::new();
         for i in s.sites..self.sites.len() {
