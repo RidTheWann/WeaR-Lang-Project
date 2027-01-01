@@ -2493,6 +2493,12 @@ impl<'a> Checker<'a> {
                 let ty = self.concrete(x.ty);
                 Some(self.find_method(ty, m, None).is_some())
             }
+            // A data class, or a class with such classes below it.
+            ("__may_be_data", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(self.may_be_data(ty))
+            }
             ("__only_stops", [x]) => {
                 let x = self.expr(&x.value, None);
                 let ty = self.concrete(x.ty);

@@ -2133,7 +2133,7 @@ def __attr_of(methods, name: str):
 def __data_value(x):
     if __has_method(x, "__tuple__"):
         return x
-    elif __has_method(x, "__is_data"):
+    elif __may_be_data(x):
         return __asdict(x)
     elif x is list:
         return [__data_value(v) for v in x]
@@ -2148,7 +2148,7 @@ def __data_value(x):
 def __tuple_value(x):
     if __has_method(x, "__tuple__"):
         return x
-    elif __has_method(x, "__is_data"):
+    elif __may_be_data(x):
         return __astuple(x)
     elif x is list:
         return [__tuple_value(v) for v in x]

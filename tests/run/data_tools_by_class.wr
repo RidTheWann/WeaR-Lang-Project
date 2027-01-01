@@ -1,0 +1,61 @@
+# asdict, astuple and replace use the fields of the class that the object has.
+import json
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, asdict, astuple, replace, field
+@dataclass
+class Shape:
+    name: str
+@dataclass
+class Circle(Shape):
+    r: float = 1.5
+@dataclass
+class Box(Shape):
+    w: int = 1
+    tags: list[str] = field(default_factory=list)
+@dataclass
+class Cube(Box):
+    d: int = 2
+    def volume(self): return self.w * self.d
+@dataclass
+class Scene:
+    title: str
+    main: Shape
+    shapes: list[Shape]
+    by_name: dict[str, Shape]
+    extra: Shape | None = None
+shapes = [Circle("c"), Shape("x"), Box("b", 3, ["t"]), Cube("q", 4)]
+for s in shapes:
+    print(asdict(s), replace(s, name="n"), astuple(s))
+sc = Scene("t", shapes[0], shapes[2:], {"a": shapes[3]}, shapes[0])
+print(asdict(sc))
+print(astuple(sc))
+print(json.dumps(asdict(sc)))
+print(json.dumps([asdict(s) for s in shapes]))
+print([vars(s) for s in shapes], shapes[3].__dict__)
+t = replace(sc, title="u")
+t.main.name = "changed"
+print(sc.main.name, t.shapes is sc.shapes)
+for s in shapes:
+    try: print(replace(s, w=9))
+    except TypeError as e: print("TypeError", e)
+class Event(ABC):
+    @abstractmethod
+    def kind(self) -> str: ...
+    def dump(self): return {"kind": self.kind(), **asdict(self)}
+@dataclass
+class Click(Event):
+    x: int
+    def kind(self): return "click"
+@dataclass
+class Key(Event):
+    code: str
+    def kind(self): return "key"
+for e in [Click(1), Key("a")]: print(e.dump(), asdict(e), replace(e))
+@dataclass
+class Node:
+    v: int
+    kids: list["Node"] = field(default_factory=list)
+@dataclass
+class Tagged(Node):
+    tag: str = "t"
+print(asdict(Node(1, [Tagged(2, [Node(3)], "z"), Node(4)])))

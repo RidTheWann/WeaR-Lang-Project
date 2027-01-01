@@ -209,7 +209,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks, attrs: Default::default() };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), with_init: HashSet::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks, attrs: Default::default() };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
@@ -265,6 +265,8 @@ struct Pass<'a> {
     roots: HashMap<Name, TypeExpr>,
     /// What `__post_init__` does in the classes of this module, own or inherited.
     posts: HashMap<Name, Block>,
+    /// Classes of this module that have an `__init__`.
+    with_init: HashSet<Name>,
     /// `class Shown(Enum)` without members, and its methods: other enums inherit them.
     enum_bases: HashMap<Name, (crate::enums::Kind, Vec<Rc<FuncDef>>)>,
     /// Local functions that were copied as decorators.
@@ -960,6 +962,9 @@ impl Pass<'_> {
                     }
                     if self.python_base(&c) == Some("NamedTuple") {
                         named_tuple(&mut c);
+                    }
+                    if c.methods.iter().any(|m| &*m.name.name == "__init__") {
+                        self.with_init.insert(c.name.name.clone());
                     }
                     let after = self.class_decorators(&mut c);
                     self.cached_properties(&mut c);
@@ -2343,7 +2348,7 @@ impl Pass<'_> {
         // What a base class that is no data class has is not a parameter.
         // The fields of several base classes are in another order in memory.
         let plain_base = c.base.is_some() && (!inherits || !c.more.is_empty()) && !all.is_empty();
-        if !has(c, "__init__") && (post.is_some() || plain_base || all.iter().any(|f| !f.init || f.named)) {
+        if !has(c, "__init__") && (post.is_some() || plain_base || self.base_has_init(c) || all.iter().any(|f| !f.init || f.named)) {
             let mut params = vec![me()];
             let mut body = vec![];
             let (last, first): (Vec<_>, Vec<_>) = all.iter().filter(|f| f.init).partition(|f| f.named);
@@ -2369,6 +2374,7 @@ impl Pass<'_> {
                 None => {}
             }
             out.push(method("__init__", params, None, body, at));
+            self.with_init.insert(c.name.name.clone());
         }
         out.push(method("__is_data", vec![me()], None, vec![stmt(StmtKind::Pass, at)], at));
         if on("repr") && !has(c, "__repr__") {
@@ -2427,6 +2433,20 @@ impl Pass<'_> {
         let root = if inherits { self.root(self.data_base(c)) } else { None };
         self.roots.insert(c.name.name.clone(), root.unwrap_or(this));
         self.data.insert(c.name.name.clone(), all);
+    }
+
+    /// A class above this data class has an `__init__`: this one needs its own, with its own fields.
+    fn base_has_init(&self, c: &ClassDef) -> bool {
+        let has_init = |s: &Stmt, n: &Name| matches!(&s.kind, StmtKind::Class(c) if c.name.name == *n && c.methods.iter().any(|m| &*m.name.name == "__init__"));
+        c.bases().any(|b| {
+            let TypeExprKind::Name { path, .. } = &b.kind else { return false };
+            let (m, n) = match self.own.get(&path[0].name) {
+                Some(What::From(m, n)) if path.len() == 1 => (*m, n),
+                Some(What::Module(m)) if path.len() == 2 => (*m, &path[1].name),
+                _ => return path.len() == 1 && self.with_init.contains(&path[0].name),
+            };
+            self.mods[m.0 as usize].ast.body.iter().any(|s| has_init(s, n))
+        })
     }
 
     /// The `__post_init__` that the constructor of a data class has to run.
