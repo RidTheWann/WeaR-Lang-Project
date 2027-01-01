@@ -3616,6 +3616,52 @@ extend f32:
     def __hash__(self) -> int: return __hash_float(float(self))
     def __format__(self, spec: str) -> str: return __format_float(float(self), spec, true)
 
+# The compiler calls these where ints have 64 bits. A float rounds an int beyond 2**53, Python calculates and compares
+# without that.
+
+# `a / b` where one of them is beyond 2**53 and `b` is not 0
+def __far_ratio(a: int, b: int) -> float:
+    if a == 0: return 0.0 / float(b)
+    x = __without_sign(a)
+    y = __without_sign(b)
+    # Enough binary digits that the float below is rounded once; the last digit also stands for all that follow.
+    var whole = x div y
+    var rest = x % y
+    var scale = 1.0
+    while whole < 18014398509481984:
+        whole *= 2
+        rest *= 2
+        scale *= 2.0
+        if rest >= y:
+            rest -= y
+            whole += 1
+    if rest != 0: whole |= 1
+    ratio = float(whole) / scale
+    return ratio if (a < 0) == (b < 0) else -ratio
+
+def __without_sign(n: int) -> u64: return u64(n) if n >= 0 else u64(-(n + 1)) + 1
+
+# `n == x`
+def __whole_is(n: int, x: float) -> bool: return float(n) == x and (-9007199254740992.0 < x < 9007199254740992.0 or __far_equal(n, x))
+def __far_equal(n: int, x: float) -> bool: return x < 9223372036854775808.0 and int(x) == n
+
+# `n < x`, or `n <= x` if `same`
+def __whole_below(n: int, x: float, same: bool) -> bool:
+    # No other number beside such an `x` is rounded to it.
+    if -9007199254740992.0 < x < 9007199254740992.0: return float(n) <= x if same else float(n) < x
+    return __far_below(n, x, same)
+def __far_below(n: int, x: float, same: bool) -> bool:
+    if float(n) != x: return float(n) < x
+    return x >= 9223372036854775808.0 or n < int(x) or same and n == int(x)
+
+# `n > x`, or `n >= x` if `same`
+def __whole_above(n: int, x: float, same: bool) -> bool:
+    if -9007199254740992.0 < x < 9007199254740992.0: return float(n) >= x if same else float(n) > x
+    return __far_above(n, x, same)
+def __far_above(n: int, x: float, same: bool) -> bool:
+    if float(n) != x: return float(n) > x
+    return x < 9223372036854775808.0 and (n > int(x) or same and n == int(x))
+
 # --------------------------------------------------------------- formatting
 
 # [[fill]align][sign][#][0][width][,|_][.precision][type]
@@ -4714,6 +4760,10 @@ def __fill_percents(text: str, values: list[fn(str, str, int) -> str], named: (d
         if ch != "%":
             __list_push(out, ch)
             continue
+        if r.among("%"):
+            r.i += 1
+            __list_push(out, "%")
+            continue
         key = r.key()
         if key is not none and named is none: raise TypeError("format requires a mapping")
         var flags = r.run("-+ #0")
@@ -4729,9 +4779,6 @@ def __fill_percents(text: str, values: list[fn(str, str, int) -> str], named: (d
         if not r.more(): raise ValueError("incomplete format")
         kind = r.chars[r.i]
         r.i += 1
-        if kind == "%":
-            __list_push(out, "%")
-            continue
         if kind not in "diuxXoeEfFgGcrsa": raise ValueError(f"unsupported format character '{kind}' ({__str_ord(kind):#x}) at index {r.i - 1}")
         if key is none:
             show = r.take()

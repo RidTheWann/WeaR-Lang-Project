@@ -1,0 +1,40 @@
+# re: `lastindex` and `lastgroup` without a group, letters with several forms under IGNORECASE, groups that match nothing
+import re
+m = re.match("(a)|b", "b")
+print(m.lastindex, m.lastgroup, m.lastindex is None)
+if m.lastindex: print("has")
+else: print("no group")
+TOKENS = re.compile(r"(?P<NUM>\d+)|(?P<OP>[+*/-])|(?P<SKIP>\s+)|(?P<BAD>.)")
+class Token:
+    def __init__(self, kind, value): self.kind, self.value = kind, value
+    def __repr__(self): return f"{self.kind}:{self.value}"
+def scan(text):
+    for m in TOKENS.finditer(text):
+        kind = m.lastgroup
+        value = m.group(kind)
+        if kind == "SKIP": continue
+        elif kind == "NUM": value = int(value)
+        yield Token(kind, value)
+print(list(scan("12 + 3*x")))
+names = {"NUM": "number", "OP": "operator", "BAD": "?", "SKIP": ""}
+print([names[m.lastgroup] for m in TOKENS.finditer("1 + 2")])
+print([(m.lastindex, m.start(m.lastgroup), m[m.lastgroup], m.groupdict()[m.lastgroup]) for m in TOKENS.finditer("1+2")])
+m = re.match("(a)(b)?", "a")
+print(m.lastindex, m.lastgroup, m.group(m.lastindex))
+def table(text):
+    counts = {}
+    for m in TOKENS.finditer(text):
+        k = m.lastgroup
+        counts[k] = counts.get(k, 0) + 1
+    return counts
+print(table("1 + 2 * 3"))
+print(re.findall("(?i)σας", "ΣΑΣ σασ"), re.findall("(?i)straße", "STRAẞE"), re.findall("(?i)[a-z]+", "aſKelİx1ı"), re.findall("(?ai)[a-z]+", "aſKelİx1ı"), re.findall("(?i)[^k]", "kKKa"))
+print(re.sub("(?i)strasse|straße", "x", "STRAßE StraẞE STRASSE"), re.search("(?i)ǆ", "ǅ"), re.search("(?i)ss", "ſS"))
+print(re.match(r"(a*?){,2}$", "a").groups(), re.match(r"(a*?){1,3}$", "aa").groups(), re.match(r"(a|b*){0,3}c", "abc").groups(), re.match(r"(a*){2,4}", "aaa").groups(), re.match(r"(a*?){0,2}?$", "a").groups())
+all = ['Iiİı', 'KkK', 'Ssſ', 'µΜμ', 'ßẞ', 'ÅåÅ', 'Ǆǅǆ', 'Ǉǈǉ', 'Ǌǋǌ', 'Ǳǲǳ', 'ͅΙιι', 'ΐΐ', 'ΰΰ', 'Ββϐ', 'Εεϵ', 'Θθϑϴ', 'Κκϰ', 'Ππϖ', 'Ρρϱ', 'Σςσ', 'Φφϕ', 'ΩωΩ', 'Ввᲀ', 'Ддᲁ', 'Ооᲂ', 'Ссᲃ', 'Ттᲄᲅ', 'Ъъᲆ', 'Ѣѣᲇ', 'ᲈꙊꙋ', 'Ṡṡẛ', 'ᾀᾈ', 'ᾁᾉ', 'ᾂᾊ', 'ᾃᾋ', 'ᾄᾌ', 'ᾅᾍ', 'ᾆᾎ', 'ᾇᾏ', 'ᾐᾘ', 'ᾑᾙ', 'ᾒᾚ', 'ᾓᾛ', 'ᾔᾜ', 'ᾕᾝ', 'ᾖᾞ', 'ᾗᾟ', 'ᾠᾨ', 'ᾡᾩ', 'ᾢᾪ', 'ᾣᾫ', 'ᾤᾬ', 'ᾥᾭ', 'ᾦᾮ', 'ᾧᾯ', 'ᾳᾼ', 'ῃῌ', 'ῳῼ', 'ﬅﬆ']
+for group in all:
+    for c in group:
+        got = "".join(re.findall(c, group + "x", re.I))
+        if got != group: print(group, c, got, [hex(ord(x)) for x in group])
+        got = "".join(re.findall("[" + c + "]", group + "x", re.I))
+        if got != group: print("class", group, c, got)
