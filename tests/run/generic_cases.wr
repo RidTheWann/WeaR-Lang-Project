@@ -1,0 +1,49 @@
+# case Ok(v) for a generic class, %f of values that may be none, json.loads(bytes), is between optional lists
+import json
+from dataclasses import dataclass
+from typing import Generic, TypeVar
+T = TypeVar("T")
+@dataclass
+class Ok(Generic[T]):
+    value: T
+@dataclass
+class Err:
+    error: str
+def half(n):
+    return Ok(n // 2) if n % 2 == 0 else Err(f"{n} is odd")
+def name(n):
+    if n == 0: return Err("none")
+    return Ok("n" * n) if n < 3 else Ok(n)
+for n in (4, 5):
+    match half(n):
+        case Ok(v): print("ok", v)
+        case Err(msg) as e: print("err", msg, e)
+for n in range(5):
+    match name(n):
+        case Ok(value=int(k)): print("int", k + 1)
+        case Ok(v): print("ok", v)
+        case Err(msg): print("err", msg)
+row = {"name": "x", "ratio": 0.75, "n": 3}
+r = row.get("ratio")
+print("%.2f" % r, "%5d|" % row.get("n"))
+prices = {"a": 1.5}
+print("%.1f" % prices.get("a"))
+try: print("%.1f" % prices.get("b"))
+except TypeError as e: print(e)
+try: print("%d" % {"a": 1}.get("b"))
+except TypeError as e: print(e)
+print(json.loads(b"[1, 2]"), json.loads('{"a": 1}'), json.loads(bytearray(b"true")))
+a = [1]
+u = [None, a]
+print(u[1] is a, u[0] is a, u[0] is u[0], u[1] is not a)
+m = {"k": a}
+print(m.get("k") is a, m.get("z") is a, m.get("z") is None, [1] is m.get("k"))
+def f(vals):
+    last = None
+    for v in vals:
+        match last:
+            case int(): print("int", last)
+            case None: print("none")
+            case _: print("other", last)
+        last = v
+f([1, 2]); f(["a", "b"])

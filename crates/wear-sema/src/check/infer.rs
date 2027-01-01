@@ -205,7 +205,7 @@ impl<'a> Checker<'a> {
         }
         if &**name == "__Class" {
             let t = self.lower_te(&args[0], m, generics, depth);
-            return self.class_value(t, te.span);
+            return self.class_value(t, m, te.span);
         }
         if &**name == "__Cell" && !self.loaded.mods[m.0 as usize].mixes {
             return STR;
@@ -351,10 +351,20 @@ impl<'a> Checker<'a> {
 
     /// `type[Shape]`: a class that makes a `Shape`, which is a function. Subclasses are made with the
     /// arguments of the first class that takes some.
-    fn class_value(&mut self, t: Ty, span: Span) -> Ty {
+    fn class_value(&mut self, t: Ty, m: ModId, span: Span) -> Ty {
         let TyK::Nom(d, _) = self.t.get(t) else { return self.open(span, 0) };
         if !self.is_class(t) {
             return self.open(span, 0);
+        }
+        // `KINDS["a"](5)` and `KINDS["a"]()`, or an argument with a name: a class as a value of any kind knows its default values.
+        if self.any_functions && self.optional_args(d) {
+            match self.d.json[m.0 as usize] {
+                Some(_) => return self.json_type().unwrap_or(ERROR),
+                None => {
+                    self.wants_mix.insert(m);
+                    self.mix_anyway = true;
+                }
+            }
         }
         let mut todo = vec![d];
         let mut params = vec![];
@@ -386,6 +396,13 @@ impl<'a> Checker<'a> {
             todo.extend(&self.d.ty(c).children);
         }
         self.t.func(params, t)
+    }
+
+    /// The class or one below it can be made with different numbers of arguments.
+    fn optional_args(&self, d: DeclId) -> bool {
+        let init = self.d.find_method(d, "__init__").is_some_and(|(_, fs)| self.d.func(fs[0]).def.params.iter().any(|p| p.default.is_some() || p.star || p.rest));
+        let t = self.d.ty(d);
+        init || t.fields.iter().any(|f| f.default.is_some()) || t.children.iter().any(|c| self.optional_args(*c))
     }
 
     fn type_args(&mut self, te: &TypeExpr, name: &str, mut ts: Vec<Ty>, n: usize) -> Option<Vec<Ty>> {
@@ -798,7 +815,25 @@ impl<'a> Checker<'a> {
             if matches!(kt, TyK::Unit) {
                 return Ok(e);
             }
-            return Ok(self.no_value(e));
+            let none = self.no_value(e);
+            // `return log(x)` in a function with `-> str`
+            let declared = matches!(none.kind, TK::Block(..)) && matches!(kt, TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::List(_) | TyK::Set(_) | TyK::Dict(..) | TyK::Tuple(_));
+            return match none.kind {
+                TK::Block(ss, _) if declared => {
+                    let ty = self.t.optional(to);
+                    Err(exprs::block(ss, TExpr::new(TK::None, ty, none.span)))
+                }
+                kind => Ok(TExpr { kind, ..none }),
+            };
+        }
+        if self.looped.contains(&e.span) && is_bare(&e) && !self.t.has_vars(sto) {
+            // `for x in graph.get(node, ()):` with a dict of lists: nobody sees which kind of empty it is.
+            if matches!(kt, TyK::List(_) | TyK::Set(_) | TyK::Dict(..)) {
+                return Ok(self.empty_container(to, e.span));
+            }
+            if self.long_tuple(sto).is_some() {
+                return Ok(self.empty_tuple(to, e.span));
+            }
         }
         // `return func(*args)` in a decorator, where `func` has no result and others give a text
         if matches!(kt, TyK::Optional(_)) && self.is_nothing(sfrom) && !self.is_nothing(sto) && !self.t.has_vars(sto) {
@@ -1710,5 +1745,14 @@ pub(super) fn none_as(e: TExpr, to: Ty) -> TExpr {
         TK::Block(st, x) => block(st, none_as(*x, to)),
         _ if e.is_simple() || matches!(e.kind, TK::None) => TExpr::new(TK::None, to, span),
         _ => block(vec![TStmt { kind: TS::Expr(e), span }], TExpr::new(TK::None, to, span)),
+    }
+}
+
+/// `()` or `[]`
+fn is_bare(e: &TExpr) -> bool {
+    match &e.kind {
+        TK::ListLit(xs) | TK::TupleLit(xs) => xs.is_empty(),
+        TK::StructLit(xs) => matches!(&xs[..], [x] if is_bare(x)),
+        _ => false,
     }
 }

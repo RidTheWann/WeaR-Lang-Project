@@ -544,6 +544,12 @@ impl<'a> Checker<'a> {
         false
     }
 
+    fn overrides(&self, f: FnId) -> bool {
+        let d = self.d.func(f);
+        let FnOwner::Type(owner) = d.owner else { return false };
+        !d.is_std && self.d.ty(owner).base_decl.is_some_and(|b| self.d.find_method(b, &d.key()).is_some_and(|(_, fs)| fs.iter().any(|g| !self.d.func(*g).is_std && self.is_abstract(*g))))
+    }
+
     /// An object whose method is `def on_hit(self): pass` really gets this call, not only one of a subclass with a
     /// result: the result is none then.
     pub(super) fn runs_empty(&mut self, f: FnId) {
@@ -634,9 +640,10 @@ impl<'a> Checker<'a> {
                 None if self.gives_none.contains(&def.name.span) => {
                     let v = self.open_at((trace, def.name.span, 0));
                     // `def area(self): raise NotImplementedError("todo")` has the result of the methods it overrides.
-                    let raises = matches!(def.body.last().map(|s| &s.kind), Some(ast::StmtKind::Raise(..))) && !scan_has_return(&def.body);
-                    (if raises { v } else { self.t.optional(v) }, true)
+                    (if only_raises(def) { v } else { self.t.optional(v) }, true)
                 }
+                // `class Done(State): def next(self, event): raise RuntimeError("finished")`, where the others give a state.
+                None if only_raises(def) && self.overrides(f) => (self.open_at((trace, def.name.span, 0)), true),
                 None => (UNIT, true),
             };
             (if def.is_async { self.coro_type(ret) } else { ret }, inferred)
@@ -1574,4 +1581,9 @@ impl<'a> Checker<'a> {
 /// `def area(self): pass`, perhaps with a docstring.
 pub(super) fn is_empty(def: &ast::FuncDef) -> bool {
     def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })))
+}
+
+/// Every way through the function that it shows ends with an error.
+fn only_raises(f: &ast::FuncDef) -> bool {
+    matches!(f.body.last().map(|s| &s.kind), Some(ast::StmtKind::Raise(..))) && !scan_has_return(&f.body)
 }

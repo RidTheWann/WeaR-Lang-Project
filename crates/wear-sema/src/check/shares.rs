@@ -119,7 +119,9 @@ impl<'a> Checker<'a> {
             return;
         }
         let before = self.moment();
+        let plain = std::mem::take(&mut self.plain_json);
         let ty = self.value(e, None).ty;
+        self.plain_json = plain;
         let ty = if name == "update" { self.key_of(ty) } else { Some(ty) };
         let other = ty.is_some_and(|t| !matches!(self.kind(t), TyK::Str | TyK::Error));
         self.go_back(&before);

@@ -26,3 +26,4 @@ print(p())
 class M:
     def go(self, rows): return list(map(max, *rows))
 print(M().go([[1, 5], [4, 2]]))
+q.jobs.clear()    # `q.at(q.show, 1)` is a reference cycle

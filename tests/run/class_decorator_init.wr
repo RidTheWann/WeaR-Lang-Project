@@ -1,0 +1,28 @@
+# a class decorator around __init__ with parameters of its own, and around an inherited method
+from functools import wraps
+def timed_init(cls):
+    orig_init = cls.__init__
+    @wraps(orig_init)
+    def __init__(self, name, *args, **kwargs):
+        print("making", name)
+        orig_init(self, name, *args, **kwargs)
+    cls.__init__ = __init__
+    return cls
+@timed_init
+class A:
+    def __init__(self, name, n=0): self.name = name; self.n = n
+print(A("x", 4).n, A("y").name)
+class Base:
+    def __init__(self, v): self.v = v
+    def show(self): return f"base {self.v}"
+def shouting(cls):
+    old = cls.show
+    def show(self): return old(self).upper() + "!"
+    cls.show = show
+    return cls
+@shouting
+class D(Base): pass
+@shouting
+class E(Base):
+    def show(self): return "e " + super().show()
+print(D(1).show(), E(2).show(), Base(3).show())

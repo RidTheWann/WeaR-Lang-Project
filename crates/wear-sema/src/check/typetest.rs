@@ -291,6 +291,11 @@ impl<'a> Checker<'a> {
             TyK::Str => v,
             _ if self.is_json(ty) => self.method_call_typed(v, "__kind_names", vec![], span),
             TyK::List(t) | TyK::Set(t) if matches!(self.t.get(t), TyK::Func(..)) => self.prelude_call("__kind_names", vec![v], span),
+            // `*catch: type[Exception]`
+            _ if self.long_tuple(ty).is_some_and(|t| matches!(self.t.get(t), TyK::Func(..))) => {
+                let items = self.fields(ty)[0].1;
+                self.prelude_call("__kind_names", vec![TExpr::new(TK::Field(v.boxed(), 0), items, span)], span)
+            }
             k => {
                 let json = self.json_type();
                 match json.filter(|_| matches!(k, TyK::List(_) | TyK::Set(_) | TyK::Nom(..))).map(|j| self.try_coerce(v, j)) {
@@ -486,6 +491,68 @@ impl<'a> Checker<'a> {
     }
 
     /// The name of the class of `x` without its type arguments, as Python has it.
+    /// What `type(x)` gives.
+    pub(super) fn type_text(&mut self, x: TExpr, span: Span) -> TExpr {
+        let ty = self.concrete(x.ty);
+        // `last = None` in front of the loop that gives it a value: the answer depends on what is there.
+        if let (TyK::Optional(t), false) = (self.t.get(ty), self.cxr().env.is_std) {
+            if self.t.open_var(t).is_some() && self.put_off(t, x.span) {
+                return TExpr { ty: STR, ..TExpr::error(span) };
+            }
+            return self.name_of_type(x, span);
+        }
+        if self.is_json(ty) { self.name_of_type(x, span) } else { TExpr::new(TK::TypeName(x.boxed()), STR, span) }
+    }
+
+    /// `t == int` and `t in (Dog, str)` after `t = type(x)`: the variable has the name of a class.
+    pub(super) fn asks_class_name(&self, a: &'a Expr, op: CmpOp, b: &'a Expr) -> bool {
+        let has_name = |s: &Self, e: &Expr| !s.class_names.is_empty() && s.view_place(e).is_some_and(|p| s.class_names.contains(&p));
+        match op {
+            CmpOp::Eq | CmpOp::Ne | CmpOp::Is | CmpOp::IsNot => has_name(self, a) && self.names_type(b) || has_name(self, b) && self.names_type(a),
+            CmpOp::In | CmpOp::NotIn => match &b.kind {
+                ExprKind::Tuple(ts) | ExprKind::List(ts) | ExprKind::Set(ts) => !ts.is_empty() && has_name(self, a) && ts.iter().all(|t| self.names_type(t)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    pub(super) fn class_name_is(&mut self, a: &'a Expr, b: &'a Expr, span: Span) -> TExpr {
+        let (var, kinds) = match &b.kind {
+            ExprKind::Tuple(ts) | ExprKind::List(ts) | ExprKind::Set(ts) => (a, &ts[..]),
+            _ if self.names_type(a) => (b, std::slice::from_ref(a)),
+            _ => (a, std::slice::from_ref(b)),
+        };
+        let mut found = boolean(false, span);
+        for k in kinds {
+            let name = self.value(var, None);
+            let next = self.is_named_type(name, k, span);
+            found = if matches!(found.kind, TK::Bool(false)) { next } else { or(found, next) };
+        }
+        found
+    }
+
+    /// The text `name` is what `type(x)` gives for objects of exactly the class `k`.
+    pub(super) fn is_named_type(&mut self, name: TExpr, k: &'a Expr, span: Span) -> TExpr {
+        let basic = match &k.kind {
+            ExprKind::Name(n) if self.static_entry(k).is_none_or(|en| en.ty.is_none()) && is_basic_type(n) => match &**n {
+                "list" | "set" | "dict" | "tuple" => Some(n.to_string()),
+                _ => self.expr_type(k).map(|t| self.show(t)),
+            },
+            _ => None,
+        };
+        let Some(basic) = basic else {
+            let class = self.value(k, None);
+            return self.cmp_typed(CmpOp::Eq, name, class, span);
+        };
+        if self.kind(name.ty) != TyK::Str {
+            let kind = str_lit(&basic, span);
+            return self.cmp_typed(CmpOp::Eq, name, kind, span);
+        }
+        let name = self.prelude_call("__short_name", vec![name], span);
+        builtin(Builtin::StrEq, vec![name, str_lit(&basic, span)], BOOL, span)
+    }
+
     pub(super) fn name_of_type(&mut self, x: TExpr, span: Span) -> TExpr {
         self.long_name_of_type(x, false, span)
     }

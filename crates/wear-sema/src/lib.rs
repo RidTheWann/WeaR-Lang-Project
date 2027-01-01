@@ -1,5 +1,6 @@
 //! Semantic analysis: modules, names, types, monomorphization, lowering to IR.
 
+mod added_methods;
 mod aliases;
 mod annotations;
 mod argparse;

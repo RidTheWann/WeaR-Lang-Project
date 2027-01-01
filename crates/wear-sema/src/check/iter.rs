@@ -61,10 +61,22 @@ impl<'a> Checker<'a> {
         i
     }
 
+    /// `rows.get(key, ())` whose elements are all that counts
+    pub(super) fn note_looped(&mut self, e: &Expr) {
+        let ExprKind::Call { callee, args } = &e.kind else { return };
+        if let (ExprKind::Attr { name, .. }, [_, d]) = (&callee.kind, &args[..]) {
+            let bare = matches!(&d.value.kind, ExprKind::List(xs) | ExprKind::Tuple(xs) if xs.is_empty());
+            if bare && &*name.name == "get" && !self.strict && !self.cxr().env.is_std {
+                self.looped.insert(d.value.span);
+            }
+        }
+    }
+
     /// The iteration an expression after `in` stands for.
     pub fn iter_expr(&mut self, e: &'a Expr) -> Option<IterSrc> {
         let span = e.span;
         let mixed = std::mem::take(&mut self.mixed_loop);
+        self.note_looped(e);
         if let ExprKind::AsyncIter(e) = &e.kind {
             return self.async_iter_expr(e);
         }

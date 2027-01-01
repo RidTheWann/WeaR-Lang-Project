@@ -599,6 +599,14 @@ impl Typing {
                         args.push(named("none", vec![], t.span));
                     }
                 }
+                // `_one: ClassVar[One] = None`
+                "ClassVar" | "Final" => {
+                    if let Some(a) = args.first_mut() {
+                        let mut ty = Some(a.clone());
+                        self.or_none(&mut ty, value);
+                        *a = ty.unwrap_or_else(|| a.clone());
+                    }
+                }
                 _ => *t = optional(t.clone()),
             },
             _ => *t = optional(t.clone()),

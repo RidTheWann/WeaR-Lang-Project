@@ -463,14 +463,55 @@ impl<'a> Checker<'a> {
         let (module, span) = (self.cxr().env.module, p.span);
         let of = |s: &Self, path: &[Ident]| if path.is_empty() { None } else { s.d.lookup_path(module, path).and_then(|e| e.ty) };
         let d = of(self, path).or_else(|| of(self, &path[..path.len() - 1]))?;
-        let ty = self.t.mk(TyK::Nom(d, Rc::from([])));
-        if !self.d.ty(d).generics.is_empty() || self.is_json(ty) {
+        let mut ty = self.t.mk(TyK::Nom(d, Rc::from([])));
+        if self.is_json(ty) {
             return None;
+        }
+        let known = self.d.ty(d).generics.len();
+        if known > 0 {
+            // `class Ok(Generic[T])`: there may be an `Ok[int]` and an `Ok[str]` among the values.
+            let args: Vec<Ty> = (0..known).map(|_| self.t.fresh()).collect();
+            let open = self.t.mk(TyK::Nom(d, args.into()));
+            let all = self.kinds_of(open);
+            let [one] = all[..] else { return self.any_thing_pattern(p, open, &all, v, binds) };
+            ty = one;
         }
         let test = self.thing_is(v.clone(), ty);
         let x = self.thing_unchecked(v.clone(), ty).unwrap_or_else(|| TExpr::new(TK::Zero, ty, span));
         let (inner, _) = self.pattern(p, x, false, binds);
         Some((TExpr { span, ..and(test, inner) }, Pat::Con(Con::Literal(format!("{span:?}")), vec![])))
+    }
+
+    /// `case Ok(x)` where the value may be one of several kinds of `Ok`: what its fields have is of any kind, too.
+    fn any_thing_pattern(&mut self, p: &'a Pattern, open: Ty, all: &[Ty], v: &TExpr, binds: &mut Binds) -> Option<(TExpr, Pat)> {
+        let PatternKind::Variant { path, args, .. } = &p.kind else { return None };
+        let span = p.span;
+        let mut test = boolean(false, span);
+        for (i, t) in all.iter().enumerate() {
+            let is = self.thing_is(v.clone(), *t);
+            test = if i == 0 { is } else { or(test, is) };
+        }
+        let args = args.as_deref().unwrap_or_default();
+        let order: Vec<Ident> = match self.positions(open) {
+            Some(names) => names,
+            None => self.data_fields(open).into_iter().map(|f| Ident { name: f.0, span }).collect(),
+        };
+        for (at, q) in args.iter().enumerate() {
+            let (n, q) = match &q.kind {
+                PatternKind::Field(n, q) => (n.clone(), &**q),
+                _ => match order.get(at) {
+                    Some(n) => (n.clone(), q),
+                    None => {
+                        self.wrong_parts(&path[path.len() - 1].name, order.len(), args.len(), span);
+                        return Some((TExpr::error(span), Pat::Any));
+                    }
+                },
+            };
+            let x = self.thing_field(v, &n, q.span, None).unwrap_or_else(|| v.clone());
+            let (x, _) = self.pattern(q, x, false, binds);
+            test = and(test, x);
+        }
+        Some((TExpr { span, ..test }, Pat::Con(Con::Literal(format!("{span:?}")), vec![])))
     }
 
     /// An error or a result: what an element of `gather(..., return_exceptions=True)` can be.
@@ -519,6 +560,12 @@ impl<'a> Checker<'a> {
             return (yes, Pat::Any);
         }
         // `case ["go", x]` for a list without elements: they would be texts.
+        if let (TyK::Optional(t), PatternKind::Variant { .. }) = (&kind, &p.kind) {
+            // `last = None` in front of the loop that gives it a value
+            if self.t.open_var(*t).is_some() && self.put_off(*t, span) {
+                return self.bad_pattern(p, binds);
+            }
+        }
         if let (TyK::Var(_), PatternKind::Literal(e)) = (&kind, &p.kind) {
             if self.put_off(ty, span) {
                 return self.bad_pattern(p, binds);

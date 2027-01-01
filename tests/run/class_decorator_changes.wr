@@ -1,0 +1,58 @@
+# class decorators with arguments, methods around older ones, properties and static methods
+def tagged(tag, *, loud=False):
+    def deco(cls):
+        cls.tag = tag
+        cls.describe = lambda self: f"{cls.__name__}:{self.tag}{'!' if loud else ''}"
+        return cls
+    return deco
+@tagged("red")
+class P:
+    pass
+@tagged("blue", loud=True)
+class Q:
+    def __init__(self): self.n = 1
+print(P().describe(), P.tag, Q().describe(), Q().tag)
+def logged(cls):
+    first = cls.area
+    def area(self, *args, **kwargs):
+        print("area of", type(self).__name__)
+        r = first(self, *args, **kwargs)
+        print("->", r)
+        return r
+    cls.area = area
+    setattr(cls, "twice", lambda self: self.area() * 2)
+    cls.kind = property(lambda self: "shape " + type(self).__name__.lower())
+    cls.make = staticmethod(lambda n: n * 10)
+    return cls
+@logged
+class Sq:
+    def __init__(self, s): self.s = s
+    def area(self): return self.s ** 2
+@logged
+class Re:
+    def __init__(self, a, b): self.a = a; self.b = b
+    def area(self, scale=1): return self.a * self.b * scale
+class Big(Re): pass
+print(Sq(3).area(), Re(2, 3).area(2), Re(2, 3).area(scale=3), Big(1, 2).area())
+print(Sq(2).twice(), Sq(2).kind, Big(1, 1).kind, Sq.make(4))
+REG = {}
+def register(cls):
+    REG[cls.__name__] = cls
+    cls.registered = True
+    return cls
+@register
+class One:
+    def hi(self): return "one"
+@register
+class Two:
+    def hi(self): return "two"
+print(sorted(REG), One.registered, [REG[k]().hi() for k in REG])
+def total(cls):
+    def ge(self, other): return not self < other
+    cls.__ge__ = ge
+    return cls
+@total
+class V:
+    def __init__(self, v): self.v = v
+    def __lt__(self, o): return self.v < o.v
+print(V(1) >= V(2), V(2) >= V(2))

@@ -1185,8 +1185,7 @@ impl<'a> Checker<'a> {
             if let Some(x) = self.type_of(e) {
                 let x = self.value(x, None);
                 let x = self.require_value(x);
-                self.concrete(x.ty);
-                return if self.is_json(x.ty) { self.name_of_type(x, span) } else { TExpr::new(TK::TypeName(x.boxed()), STR, span) };
+                return self.type_text(x, span);
             }
             if let Some(t) = self.basic_type(obj) {
                 if self.find_method(t, &name.name, None).is_some() {
@@ -1489,7 +1488,7 @@ impl<'a> Checker<'a> {
                     return x;
                 }
                 if let Some((i, mut fty)) = self.field(ty, &name.name) {
-                    if self.t.open_var(fty).is_some() && self.infer_fields(ty, span) {
+                    if self.t.open_var(fty).is_some() && (self.infer_fields(ty, span) || self.infer_field(ty, &name.name, span)) {
                         if let Some((_, t)) = self.field(ty, &name.name) {
                             fty = t;
                         }
@@ -1744,6 +1743,25 @@ impl<'a> Checker<'a> {
             tys.into_iter().map(|t| self.lower_type_in(t, module, &[])).collect();
         let i = self.instantiate_method(f, owner, params, at);
         self.insts[i.ix()].state == InstState::Done
+    }
+
+    /// `def setup(self): self.more = []` in a subclass, which the `__init__` of the base class calls: checks the methods
+    /// that give the field a value and need no arguments.
+    fn infer_field(&mut self, ty: Ty, field: &Name, at: Span) -> bool {
+        let Some(d) = self.d_of(ty).filter(|d| !self.is_std_mod(self.d.ty(*d).module)) else { return false };
+        let names: Vec<Name> = self.d.ty(d).method_list.iter().map(|f| self.d.func(*f).def.name.name.clone()).collect();
+        let mut done = false;
+        for n in names {
+            let Some((f, owner)) = self.find_method(ty, &n, Some(0)) else { continue };
+            let def = self.d.func(f).def;
+            let mut set = vec![];
+            scan::init_fields(&def.body, &mut set);
+            if def.params.len() == 1 && &*n != "__init__" && set.iter().any(|s| s.0 == *field) {
+                let i = self.instantiate_method(f, owner, vec![], at);
+                done |= self.insts[i.ix()].state == InstState::Done;
+            }
+        }
+        done
     }
 
     fn variant_name(&mut self, o: TExpr, d: DeclId, span: Span) -> TExpr {
@@ -2453,6 +2471,12 @@ impl<'a> Checker<'a> {
             ExprKind::Compare(a, rest) if rest.len() == 1 => {
                 let (op, b) = &rest[0];
                 let negated = matches!(op, CmpOp::Ne | CmpOp::IsNot | CmpOp::NotIn);
+                if self.asks_class_name(a, *op, b) {
+                    let same = self.class_name_is(a, b, span);
+                    let here = std::mem::take(self.flow());
+                    let expr = if negated { not(same) } else { same };
+                    return Cond { expr, yes: here.clone(), no: here, known: None };
+                }
                 if self.asks_type(a, *op, b) {
                     let c = self.type_question(a, *op, b, span);
                     return match negated {
@@ -2572,6 +2596,10 @@ impl<'a> Checker<'a> {
             let here = std::mem::take(self.flow());
             return Cond { expr: boolean(has, span), yes: here.clone(), no: here, known: Some(has) };
         }
+        if let Some(has) = self.class_has(x, m) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: boolean(has, span), yes: here.clone(), no: here, known: Some(has) };
+        }
         let v = self.expr_wide(x);
         if v.is_simple() || matches!(v.kind, TK::Error) {
             return self.has_attr_of(v, x.span, m, span);
@@ -2583,6 +2611,34 @@ impl<'a> Checker<'a> {
             return c;
         }
         Cond { expr: block(vec![first], c.expr), ..c }
+    }
+
+    /// `hasattr(Dog, "bark")`, `hasattr(Color, "RED")`: what the class itself has, not its objects.
+    fn class_has(&mut self, x: &'a Expr, m: &str) -> Option<bool> {
+        const ALL: &[&str] = &[
+            "__name__", "__qualname__", "__module__", "__doc__", "__class__", "__init__", "__new__", "__eq__", "__ne__", "__hash__", "__str__", "__repr__", "__mro__",
+            "__bases__", "__subclasses__", "mro", "__dict__",
+        ];
+        if self.cxr().env.is_std || self.strict || !self.names_type(x) {
+            return None;
+        }
+        let Some(d) = self.static_entry(x).and_then(|en| en.ty) else {
+            let t = self.basic_type(x)?;
+            return Some(ALL.contains(&m) && m != "__dict__" || self.find_method(t, m, None).is_some());
+        };
+        if self.is_std_mod(self.d.ty(d).module) || !matches!(self.d.ty(d).kind, TypeKind::Class | TypeKind::Struct | TypeKind::Enum) {
+            return None;
+        }
+        let mut at = Some(d);
+        while let Some(t) = at.map(|d| self.d.ty(d)) {
+            let own = t.methods.get(m).is_some_and(|fs| !fs.iter().all(|f| self.is_implied(*f))) || t.consts.iter().any(|c| &*c.0 == m);
+            let values = t.fields.iter().chain(&t.defaults).any(|f| &*f.name == m && f.default.is_some());
+            if own || values || t.variants.iter().any(|v| v.is_named(m)) || t.kind == TypeKind::Enum && m == "__members__" {
+                return Some(true);
+            }
+            at = t.base_decl;
+        }
+        Some(ALL.contains(&m))
     }
 
     fn has_attr_of(&mut self, v: TExpr, at: Span, m: &str, span: Span) -> Cond {
@@ -3331,7 +3387,7 @@ impl<'a> Checker<'a> {
         }
         let found = self.mixed(a, b, span);
         // Without a `Json` this is a bool, which is no error, but not what Python gives.
-        self.mix_anyway |= found.is_none() && self.can_be_any(a) && self.can_be_any(b);
+        self.mix_anyway |= !self.strict && found.is_none() && self.can_be_any(a) && self.can_be_any(b);
         found
     }
 

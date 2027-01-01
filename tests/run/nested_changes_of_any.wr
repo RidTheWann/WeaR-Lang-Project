@@ -1,0 +1,13 @@
+# changes deep inside values of any kind, in statements that the compiler checks several times
+st = {'a': [1, 'x', [2, 3]], 'b': {'a': 1, 'l': [1, 2]}, 'c': (1, 'z'), 'n': 5, 's': 'text', 'l': [3, 1, 2]}
+li = [1, 'b', [1, 2], {'a': 3}, None, 2.5]
+w = st['a']
+def show():
+    print(st, li, w)
+try:
+    print({'l': {}, 's': '', 'a': li[0]}, type(li[0]).__name__)
+except Exception as ex:
+    print('47', type(ex).__name__.replace('Attribute', 'Type'))
+    z = (li[2] if st['c'] else st['b']); assert isinstance(st['l'], list); st['l'][-2] = z
+    assert isinstance(li[3], dict); li[3].update({'n': bool(st['c']['s']), 'a': True})
+show()

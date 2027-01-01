@@ -123,6 +123,9 @@ impl<'a> Checker<'a> {
                 _ => None,
             };
             self.truths.extend(truth);
+            if matches!(&**n, "sum" | "len" | "sorted" | "list" | "set" | "tuple" | "min" | "max" | "any" | "all" | "enumerate" | "reversed") {
+                self.note_looped(&first.value);
+            }
         }
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
@@ -3133,10 +3136,7 @@ impl<'a> Checker<'a> {
                         }
                         TExpr::new(TK::Repr(x.boxed()), STR, span)
                     }
-                    Bi::Type => {
-                        self.concrete(x.ty);
-                        if self.is_json(x.ty) { self.name_of_type(x, span) } else { TExpr::new(TK::TypeName(x.boxed()), STR, span) }
-                    }
+                    Bi::Type => self.type_text(x, span),
                     Bi::Bool => {
                         let r = self.truthy(x);
                         TExpr { span, ..r }

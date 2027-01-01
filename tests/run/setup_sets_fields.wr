@@ -1,0 +1,30 @@
+# fields that an overridden setup() sets, a singleton in a ClassVar[Optional[...]]
+class Base:
+    def __init__(self): self.setup()
+    def setup(self): pass
+class Kid(Base):
+    extra = 4
+    def setup(self): self.more = [self.extra]
+k = Kid()
+k.more.append(5)
+print(k.more)
+class Root:
+    def __init__(self): self.setup()
+    def setup(self): pass
+class Leaf(Root):
+    extra = 4
+    def setup(self): self.more = self.extra
+k = Leaf()
+print(k.more)
+from typing import ClassVar, Optional
+class Singleton:
+    _inst: ClassVar[Optional["Singleton"]] = None
+    n: ClassVar[int] = 0
+    def __init__(self, v: int) -> None:
+        self.v = v
+    @classmethod
+    def get(cls, v: int = 1) -> "Singleton":
+        if cls._inst is None:
+            cls._inst = Singleton(v)
+        return cls._inst
+print(Singleton.get(5).v, Singleton.get(7).v)
