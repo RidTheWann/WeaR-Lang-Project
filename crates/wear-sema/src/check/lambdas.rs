@@ -221,6 +221,11 @@ impl<'a> Checker<'a> {
                     _ => None,
                 })
             }
+            // A closure that calls such a function
+            LamSrc::Name(ast::Expr { kind: ast::ExprKind::Name(n), .. }) => match self.resolve(n) {
+                super::exprs::Res::Var(v) => self.cxr().vars[v.ix()].def.and_then(crate::decls::wrapped_name).map(|_| v),
+                _ => None,
+            },
             _ => None,
         }
     }

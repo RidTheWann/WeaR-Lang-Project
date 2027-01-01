@@ -1,0 +1,43 @@
+# Functions with *args that other functions give back: one argument is not taken for the list
+def ints():
+    def g(*xs: int) -> int: return sum(xs)
+    return g
+k = ints()
+print(k(3), k(3, 4))
+def one():
+    def g(*xs: int) -> int: return sum(xs)
+    return g
+print(one()(3))
+def rest():
+    def g(*a, **k): return a, k
+    return g
+r = rest()
+print(r(1, 2))
+def both(f):
+    def g(*a, **k): return f(*a, **k)
+    return g
+def add(x, y): return x + y
+b = both(add)
+print(b(1, 2), b("a", "b"))
+def deco(f):
+    def g(*args): return len(args), f(*args)
+    return g
+def total(n: list[int]) -> int: return sum(n) * 2
+t = deco(total)
+print(t([1, 2, 3]))
+from functools import wraps
+def memo(fn):
+    @wraps(fn)
+    def inner(n): return fn(n)
+    return inner
+def slow(n: int) -> int: return n * 2
+fast = memo(slow)
+print(fast.__name__, fast(4), slow.__name__)
+def deco3(prefix):
+    def make(f):
+        @wraps(f)
+        def g(*args): return prefix, f(*args)
+        return g
+    return make
+k = deco3("p")(slow)
+print(k(3), k.__name__)
