@@ -221,7 +221,11 @@ def __at_end():
         except BaseException as e:
             report(e)
     if not __is_js_host():
-        for team in list(_teams.values()):
+        try:
+            teams = list(_teams.values())
+        except BaseException:
+            teams = []
+        for team in teams:
             if team.fragile and team.broken is none:
                 try:
                     team.close()

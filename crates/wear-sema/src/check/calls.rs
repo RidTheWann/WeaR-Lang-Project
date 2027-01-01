@@ -272,6 +272,9 @@ impl<'a> Checker<'a> {
                             return self.call_value(f, n, args, span);
                         }
                     }
+                    if let Some(x) = self.refused_by_library(&en, n, &args, span) {
+                        return x;
+                    }
                     self.call_entry(&en, n, &[], args, want, span, callee.span)
                 }
                 Res::None => {
@@ -1552,12 +1555,13 @@ impl<'a> Checker<'a> {
             _ => {
                 self.check_only(&args);
                 let shown = self.show(ty);
-                self.err(
+                let d = Diag::error(
                     f.span,
                     format!("`{name}` is a value of type `{shown}`, not a function"),
                     format!("`{name}` adalah nilai bertipe `{shown}`, bukan fungsi"),
                 );
-                return TExpr::error(span);
+                let text = format!("'{}' object is not callable", self.python_name(ty));
+                return self.mistake(Raised::Type, false, text, d, span);
             }
         };
         if let Some(n) = args.iter().filter(|a| !a.is_named_rest()).find_map(|a| a.name) {
@@ -3014,16 +3018,19 @@ impl<'a> Checker<'a> {
             TyK::Never => self.coerce(x, to, &Why::Value),
             k => {
                 let shown = self.show(ty);
-                let mut d = Diag::error(
+                let d = Diag::error(
                     x.span,
                     format!("`{name}()` cannot convert `{shown}`"),
                     format!("`{name}()` tidak bisa mengubah `{shown}`"),
                 );
                 if matches!(k, TyK::Optional(_)) {
-                    d = d.help("the value may be none: use `x ?? 0` or `x!`", "nilainya mungkin kosong: pakai `x ?? 0` atau `x!`");
+                    self.diag(d.help("the value may be none: use `x ?? 0` or `x!`", "nilainya mungkin kosong: pakai `x ?? 0` atau `x!`"));
+                    return TExpr::error(span);
                 }
-                self.diag(d);
-                TExpr::error(span)
+                let wanted = if whole { "a string, a bytes-like object or a real number" } else { "a string or a real number" };
+                let text = format!("{name}() argument must be {wanted}, not '{}'", self.python_name(ty));
+                let r = self.mistake_with(vec![x], Raised::Type, text, d, span);
+                self.mistake_as(r, to)
             }
         }
     }
