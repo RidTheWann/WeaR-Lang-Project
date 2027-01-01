@@ -1,0 +1,59 @@
+# Base.__init__(self, ...) of a data class sets the fields of that class only.
+from dataclasses import dataclass, field
+@dataclass
+class HasTags:
+    tags: list[str] = field(default_factory=list)
+    n: int = 3
+class Ver(HasTags):
+    def __init__(self, tag):
+        HasTags.__init__(self, [tag])
+        self.v = 1
+class Ver2(HasTags):
+    def __init__(self, tag):
+        super().__init__([tag], n=4)
+        self.v = 1
+a = Ver("x"); b = Ver2("y")
+print(a.tags, a.n, a.v, b.tags, b.n)
+from dataclasses import dataclass, field
+class Mixin:
+    def hello(self): return "hello " + self.name
+@dataclass
+class HasId:
+    id: int
+@dataclass
+class Tagged:
+    tags: list[str] = field(default_factory=list)
+class User(HasId, Tagged, Mixin):
+    def __init__(self, name, id):
+        HasId.__init__(self, id)
+        Tagged.__init__(self, [name])
+        Mixin.__init__(self)
+        self.name = name
+u = User("ani", 3); v = User("budi", 4)
+u.tags.append("x")
+print(u.id, u.tags, v.tags, u.hello(), u == u)
+class T2(Tagged):
+    def __init__(self): Tagged.__init__(self); self.k = 1
+p = T2(); q = T2(); p.tags.append("q"); print(p.tags, q.tags, p.k)
+from dataclasses import dataclass
+@dataclass
+class A1:
+    a: int = 1
+@dataclass
+class B1:
+    b: str = "b"
+@dataclass
+class C(A1):
+    c: float = 2.5
+class X(C, B1):
+    def __init__(self, n):
+        super().__init__(n)
+        B1.__init__(self, "B" + str(n))
+        self.x = [n]
+class Y(B1, C):
+    def __init__(self):
+        C.__init__(self, c=1.5)
+        B1.__init__(self)
+x = X(5); y = Y()
+print(x.a, x.b, x.c, x.x, y.a, y.b, y.c)
+print(isinstance(x, B1), [o.b for o in [x, y]], [o.a for o in [x, y]])

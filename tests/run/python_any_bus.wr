@@ -1,0 +1,9 @@
+class Bus:
+    def __init__(self): self.handlers = {}
+    def on(self, event, f): self.handlers.setdefault(event, []).append(f)
+    def emit(self, event, *args):
+        for f in self.handlers.get(event, []): f(*args)
+bus = Bus()
+bus.on("login", lambda user: print("hi", user))
+bus.on("buy", lambda user, n: print(user, "buys", n))
+bus.emit("login", "ana"); bus.emit("buy", "ana", 3)

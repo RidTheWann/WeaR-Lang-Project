@@ -1,0 +1,32 @@
+class Vec:
+    def __init__(self, x, y): self.x, self.y = x, y
+    def __add__(self, o): return Vec(self.x + o.x, self.y + o.y)
+    def __mul__(self, k): return Vec(self.x * k, self.y * k)
+    def __rmul__(self, k): return self * k
+    def __getitem__(self, i): return self.x if i == 0 else self.y
+    def __eq__(self, o): return isinstance(o, Vec) and self.x == o.x and self.y == o.y
+    def __repr__(self): return f"Vec({self.x}, {self.y})"
+    def __neg__(self): return Vec(-self.x, -self.y)
+    def __len__(self): return 2
+    def __iter__(self): return iter([self.x, self.y])
+d = {"v": Vec(1, 2), "w": Vec(3, 4), "k": 2, "s": "ab"}
+print(d["v"] + d["w"], d["v"] * d["k"], d["k"] * d["v"], d["v"] * 3, 3 * d["v"], d["v"] + Vec(1, 1), Vec(1, 1) + d["v"])
+print(d["v"][0], d["w"][1], d["s"][0], -d["v"], len(d["v"]), list(d["v"]))
+print(d["v"] == Vec(1, 2), d["v"] == d["w"], d["v"] == 3, d["k"] * d["k"], d["s"] * d["k"])
+d["v"] += Vec(5, 5)
+print(d["v"], d["k"] + 1)
+try: print(d["v"] + d["k"])
+except AttributeError as e: print("AttributeError", e)
+try: print(d["s"] - d["k"])
+except TypeError as e: print("TypeError", e)
+for n in sorted(d, key=lambda k: len(k)): print(n, type(d[n]).__name__)
+def f(x):
+    if isinstance(x, Vec): return x.x
+    if isinstance(x, str): return x.upper()
+    return x + 1
+print([f(v) for v in d.values()])
+match d["w"]:
+    case Vec(x=3): print("matched")
+    case _: print("no")
+match d["w"]:
+    case Vec() as v: print("vec", v.y)

@@ -1,0 +1,238 @@
+from dataclasses import dataclass
+from typing import NamedTuple
+@dataclass
+class Point:
+    x: int
+    y: int
+class P3(NamedTuple):
+    a: int
+    b: str
+class Plain:
+    def __init__(self, n): self.n = n
+class Sub(Plain):
+    def __init__(self, n, k):
+        super().__init__(n)
+        self.k = k
+def where(p):
+    match p:
+        case Point(0, 0): return "origin"
+        case Point(x=0, y=yy): return f"y axis {yy}"
+        case Point(xx, 0): return f"x axis {xx}"
+        case Point(a, b) if a == b: return "diagonal"
+        case Point(): return "elsewhere"
+for p in [Point(0, 0), Point(0, 3), Point(4, 0), Point(5, 5), Point(1, 2)]: print(where(p))
+def w2(q):
+    match q:
+        case P3(1, s): return "one " + s
+        case P3(a=n, b="z"): return f"z {n}"
+        case _: return "?"
+print(w2(P3(1, "k")), w2(P3(3, "z")), w2(P3(3, "y")))
+def w3(o):
+    match o:
+        case Sub(n=1, k=kk): return f"sub1 {kk}"
+        case Sub(k=5): return "k5"
+        case Plain(n=n): return f"plain {n}"
+xs = [Plain(3)]
+xs.append(Sub(1, 2)); xs.append(Sub(2, 5)); xs.append(Sub(2, 6))
+print([w3(x) for x in xs])
+
+from abc import ABC, abstractmethod
+class Shape(ABC):
+    @abstractmethod
+    def area(self): ...
+class C(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return self.r * 3
+class Q(Shape):
+    def __init__(self, s): self.s = s
+    def area(self): return self.s * self.s
+class R(Q): pass
+def name(s: Shape) -> str:
+    match s:
+        case C(): return "c"
+        case Q(): return "q"
+def n2(s):
+    match s:
+        case C(): print("c")
+for x in [C(1), Q(2), R(3)]:
+    print(name(x), x.area())
+    n2(x)
+
+class Duck:
+    def __init__(self): self.name = "Donald"
+    def speak(self): return "Quack"
+class Person:
+    def __init__(self, name): self.name = name
+    def speak(self): return "Hello"
+class Robot:
+    def __init__(self, id):
+        self.id = id
+        self.name = "R" + str(id)
+    def speak(self): return "Beep"
+for x2 in [Duck(), Person("Eva"), Robot(7)]:
+    print(x2.name, x2.speak())
+def talk(thing): print(thing.speak())
+talk(Duck()); talk(Person("a"))
+for t in (Duck(), Person("Bo")):
+    t.speak()
+    print(t.name, isinstance(t, Duck))
+pets = []
+pets.append(Duck())
+pets.append(Person("Zoe"))
+print([p.name for p in pets])
+
+class Dog:
+    def speak(self): return "Woof"
+class Cat:
+    def speak(self): return "Meow"
+def make(kind):
+    if kind == "dog":
+        return Dog()
+    elif kind == "cat":
+        return Cat()
+    return None
+for k in ["dog", "cat", "cow"]:
+    a = make(k)
+    if a is None: print("none")
+    else: print(a.speak(), type(a).__name__)
+a = Dog()
+print(a.speak())
+a = Cat()
+print(a.speak())
+table = {"d": Dog(), "c": Cat()}
+for k, v in table.items(): print(k, v.speak())
+
+from typing import Union, Optional
+from dataclasses import dataclass
+@dataclass
+class Num:
+    value: float
+@dataclass
+class Add:
+    left: "Expr"
+    right: "Expr"
+@dataclass
+class Mul:
+    left: "Expr"
+    right: "Expr"
+Expr = Union[Num, Add, Mul]
+def ev(e: Expr) -> float:
+    if isinstance(e, Num): return e.value
+    if isinstance(e, Add): return ev(e.left) + ev(e.right)
+    if isinstance(e, Mul): return ev(e.left) * ev(e.right)
+    raise TypeError("bad")
+print(ev(Add(Num(1.5), Mul(Num(2.0), Num(3.0)))))
+print(Add(Num(1.5), Mul(Num(2.0), Num(3.0))))
+def show(e: Num | Add | Mul | None) -> str:
+    match e:
+        case Num(v): return str(v)
+        case Add(a, b): return f"({show(a)} + {show(b)})"
+        case Mul(a, b): return f"({show(a)} * {show(b)})"
+        case None: return "nothing"
+print(show(Add(Num(1.0), Mul(Num(2.0), Num(3.0)))), show(None))
+x3: Optional[Union[Num, Add]] = None
+print(x3 is None)
+
+class A:
+    def __init__(self, v): self.v = v
+    def __str__(self): return f"A{self.v}"
+    def __eq__(self, o): return isinstance(o, A) and self.v == o.v
+class B:
+    def __init__(self, v): self.v = v
+    def __str__(self): return f"B{self.v}"
+xs2 = [A(1), B(2), A(3)]
+for x4 in xs2: print(x4)
+print(xs2[0] == A(1), xs2[0] == xs2[2])
+print(sum(x4.v for x4 in xs2))
+xs2.sort(key=lambda x4: -x4.v)
+print([str(x4) for x4 in xs2])
+class Circle:
+    def __init__(self, r): self.r = r
+    def area(self): return 3 * self.r ** 2
+class Sq:
+    def __init__(self, s): self.s = s
+    def area(self): return self.s ** 2
+best = max([Circle(1), Sq(2)], key=lambda s: s.area())
+print(best.area())
+shapes = [("c", Circle(2)), ("s", Sq(3))]
+for n, s in shapes: print(n, s.area())
+s = Circle(1) if len(shapes) > 5 else Sq(9)
+print(s.area())
+
+def add(a: int | float, b: int | float) -> int | float:
+    return a + b
+print(add(1, 2))
+def p2(x: str | None = None): print(x)
+p2(); p2("a")
+
+class A2: pass
+class B2(A2): pass
+class C2: pass
+a2 = A2()
+print(isinstance(a2, A2), isinstance(a2, B2), isinstance(a2, C2), isinstance(5, str))
+print(isinstance(B2(), (A2, C2)))
+
+from typing import Union
+class Circle2:
+    def __init__(self, r): self.r = r
+class Square:
+    def __init__(self, a): self.a = a
+class Rect:
+    def __init__(self, w, h):
+        self.w = w
+        self.h = h
+def area(s2: Union[Circle2, Square, Rect]):
+    if isinstance(s2, Circle2):
+        return 3 * s2.r
+    elif isinstance(s2, Square):
+        return s2.a * s2.a
+    else:
+        return s2.w * s2.h
+for s2 in [Circle2(1), Square(2), Rect(3, 4)]: print(area(s2))
+def name2(s2):
+    if isinstance(s2, (Circle2, Square)): return "round or square"
+    return "rect " + str(s2.w)
+for s2 in [Circle2(1), Square(2), Rect(3, 4)]: print(name2(s2))
+
+from abc import ABC, abstractmethod
+class Shape2(ABC):
+    @abstractmethod
+    def f(self): pass
+class A3(Shape2):
+    x = 1
+    def f(self): return 1
+class B3(Shape2):
+    def __init__(self): self.y = 5
+    def f(self): return 2
+def g(s: Shape2):
+    if type(s) is not A3:
+        return s.y
+    return s.x
+print(g(A3()), g(B3()))
+def opt(s):
+    if s is None: return -1
+    if isinstance(s, A3): return 0
+    return s.y
+xs3 = [A3(), None, B3()]
+print([opt(x) for x in xs3])
+
+class Base:
+    def __eq__(self, other): return self is other
+class A4(Base):
+    def __init__(self, v): self.v = v
+    def __eq__(self, o): return isinstance(o, A4) and self.v == o.v
+class B4(Base):
+    def __init__(self, v): self.v = v
+xs4 = [A4(1), B4(2), A4(1)]
+print(xs4[0] == A4(1), xs4[0] == xs4[2], xs4[1] == xs4[1], xs4[0] == xs4[1], xs4[1] == B4(2), xs4.index(A4(1)), B4(2) in xs4)
+
+from dataclasses import dataclass
+@dataclass
+class A5:
+    v: int
+@dataclass
+class B5:
+    v: int
+xs5 = [A5(1), B5(2), A5(1)]
+print(xs5[0] == A5(1), xs5[0] == xs5[2], xs5[1] == xs5[1], xs5[0] == xs5[1], xs5[1] == B5(2), xs5.index(A5(1)), B5(2) in xs5)
+print(xs5)

@@ -1,0 +1,34 @@
+import types
+from types import SimpleNamespace, MappingProxyType
+p = SimpleNamespace(x=1, name="a", tags=["q"])
+print(p, p.x, p.name.upper(), p.tags)
+p.x += 5; p.tags.append("r"); p.name = "b"
+print(p, p == SimpleNamespace(x=6, name="b", tags=["q", "r"]), p != SimpleNamespace(x=6, name="b", tags=["q"]))
+q = types.SimpleNamespace(x=1.5, name="float")
+print(q, q.x * 2)
+cfg = SimpleNamespace()
+cfg.width = 80
+cfg.height = 24
+cfg.title = "hi"
+print(cfg, cfg.width * cfg.height)
+print(SimpleNamespace())
+def area(r): return r.w * r.h
+def move(r: SimpleNamespace, dx: int) -> None: r.w += dx
+r = SimpleNamespace(w=2, h=3)
+move(r, 3); print(area(r), area(SimpleNamespace(w=1.5, h=2)), r)
+people = [SimpleNamespace(name=n, age=a) for n, a in [("Budi", 30), ("Ani", 25)]]
+people.sort(key=lambda p: p.age)
+for x in people: print(f"{x.name:>6} {x.age}")
+print(people)
+class Game:
+    def __init__(self):
+        self.state = SimpleNamespace(score=0, lives=3, over=False)
+    def hit(self):
+        self.state.lives -= 1
+        self.state.over = self.state.lives == 0
+g = Game(); g.hit(); g.hit(); print(g.state.lives, g.state.over); g.hit(); print(g.state.score, g.state.over)
+nested = SimpleNamespace(pos=SimpleNamespace(x=1, y=2), n=None)
+nested.pos.x = 9; print(nested.pos.x + nested.pos.y, nested)
+d = {"a": 1, "b": 2}
+m = MappingProxyType(d)
+print(m, m["a"], len(m), "b" in m, list(m), m.get("z"), m.get("z", 5), dict(m.items())); d["c"] = 3; print(m, list(m.values()))

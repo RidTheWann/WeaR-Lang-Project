@@ -1,0 +1,14 @@
+3m 4m 5m 31 true false true
+3m [1m, 3m] false 6
+TypeError: unsupported operand type(s) for +: 'Meter' and 'str'
+TypeError: can only concatenate str (not "Meter") to str
+TypeError: '<' not supported between instances of 'Meter' and 'int'
+TypeError: unsupported operand type(s) for *: 'Feet' and 'float'
+3 true false
+true false true true false false false
+2 7 6
+TypeError: unsupported operand type(s) for -: 'Num' and 'int'
+TypeError: unsupported operand type(s) for -: 'str' and 'Num'
+ok
+TypeError: '<=' not supported between instances of 'In2' and 'int'
+true true

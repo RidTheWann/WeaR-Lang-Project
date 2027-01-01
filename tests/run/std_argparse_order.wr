@@ -1,0 +1,16 @@
+import argparse
+
+p = argparse.ArgumentParser(prog="p", exit_on_error=False, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+g = p.add_mutually_exclusive_group()
+g.add_argument("--size", type=int, help="a number")
+g.add_argument("--all", action="store_true", help="")
+g.add_argument("--no-default")
+p.add_argument("files", nargs="*", help="files to read")
+p.add_argument("more", nargs="?", help=" ")
+print(p.format_help())
+# A value of the wrong kind is reported before the conflict.
+for argv in [["--all", "--size", "x"], ["--all", "--size", "1"], ["--size", "1", "--size", "2"], ["--all", "a", "b"]]:
+    try:
+        print(p.parse_args(argv))
+    except argparse.ArgumentError as e:
+        print(e)

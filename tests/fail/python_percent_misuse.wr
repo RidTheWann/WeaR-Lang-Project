@@ -1,0 +1,14 @@
+f = "%d %d"
+print(f % 3)                  # error: this format needs 2 values, found 1
+print("%d" % "a")             # error: `%d` needs a number, not `str`
+print("%s %s" % ("a",))       # error: this format needs 2 values, found 1
+print("%s" % (1, 2))          # error: this format needs 1 value, found 2
+print("%q" % 1)               # error: `%q` is not a known format
+print("%5" % 3)               # error: the format ends in the middle of `%`
+g = "{} {x}"
+print(g.format(1))            # error: this format uses `x`, but no `x=...` is given
+print("{} {}".format(1))      # error: this format uses value number 2, but only 1 is given
+print("{a}".format(b=1))      # error: this format uses `a`, but no `a=...` is given
+print("{0} {}".format(1, 2))  # error: `{}` and `{0}` cannot be mixed in one format
+print("{".format(1))          # error: this format has a `{` that is not closed
+print("{0.x}".format(1))      # error: `int` has no field or method `x`

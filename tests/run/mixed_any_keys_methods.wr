@@ -1,0 +1,57 @@
+# Methods of a dict inside a mixed value that starts empty and gets keys of any kind
+import json, copy
+root = {"end": False, "kids": {}}
+for w in ["ab", "ac", "b"]:
+    node = root
+    for c in w:
+        if c not in node["kids"]:
+            node["kids"][c] = {"end": False, "kids": {}}
+        node = node["kids"][c]
+    node["end"] = True
+def words(n, pre):
+    out = []
+    if n["end"]: out.append(pre)
+    for c in sorted(n["kids"].keys()):
+        out += words(n["kids"][c], pre + c)
+    return out
+print(words(root, ""), json.dumps(root))
+d = {"m": {}, "n": 1}
+d["m"]["x"] = 1
+d["m"].update({"y": 2})
+d["m"].setdefault("z", []).append(5)
+print(d["m"], len(d["m"]), list(d["m"]), list(d["m"].items()), d["m"].pop("x"), "x" in d["m"])
+m = d["m"]
+for k in list(m): print(k, m[k])
+for k, v in m.items(): print(k, v)
+print(isinstance(m, dict), type(m).__name__, m.get("q"), m.get("q", 3), dict(m), {**m, "w": 1})
+m2 = copy.deepcopy(d)
+m2["m"]["y"] = 99
+print(d, m2, d == m2, d["m"] != m2["m"])
+del m["y"]
+m.clear()
+print(d, not m, bool(m))
+try:
+    m["nope"]
+except KeyError as e:
+    print("KeyError", e)
+m[1] = "one"
+m["1"] = "uno"
+m[(1, 2)] = "pair"
+m[None] = 0
+m[2.5] = "f"
+print(m, m[1], m["1"], m[(1, 2)], m[None], m[2.5], 1 in m, (1, 2) in m, None in m)
+print(json.dumps({"a": {"1": 2}}), sorted([k for k in m if isinstance(k, int)]))
+print(max({"n": {}, "k": 2}["n"], default="none"))
+print(json.dumps(d["n"]), [x for x in m.values()])
+print(m.pop(1), m.pop(77, "gone"), len(m))
+u = {"m": {}, "n": 1}
+m = u["m"]
+m[1] = "one"
+m.update({2: "two", "x": 3})
+m.update({"y": 3})
+m.update([(5, 6)])
+m |= {7: 8}
+k = {"k": 1}
+m |= k
+print(m, m.copy(), list(m.keys()), list(m.values()))
+print(m.popitem(), u["m"] | {9: 9}, m | {"a": 8}, dict(m))

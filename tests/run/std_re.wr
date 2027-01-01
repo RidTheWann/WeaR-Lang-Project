@@ -1,0 +1,30 @@
+import re
+print(re.match(r"\d+", "123abc")?.group(), re.match(r"\d+", "abc") is none)
+m = re.search(r"(\w+)=(\w+)\.txt", "open bob=example.txt now")!
+print(m.group(), m.group(1), m[2], m.start(), m.end(), m.span(), m.groups())
+print(re.find_all(r"\d+", "a1 b22 c333"), re.find_all(r"(\w)\d", "a1 b2"), re.find_all("x*", "axb"))
+print(re.replace(r"(\w+) (\w+)", r"\2 \1", "hello world"), re.replace(r"\s+", " ", "a  b \t c"), re.replace("a", "b", "aaa"))
+print(re.split(r"[,;]\s*", "a, b;c,d"), re.split("x", "abc"))
+date = re.compile(r"(?P<year>\d{4})-(?P<month>\d\d?)")
+d = date.search("on 2024-03")!
+print(d["year"], d["month"], d.group_dict(), date)
+print(re.test(r"^abc$", "abc"), re.test(r"^abc$", "xabc"), re.test("b", "abc"), re.fullmatch(r"[a-c]+", "abcd") is none)
+print(re.find_all(r"<.+>", "<a><b>"), re.find_all(r"<.+?>", "<a><b>"), re.find_all("a{2,3}", "aaaaaaa"), re.find_all("a{2}", "aaaaa"), re.find_all("a{,2}b", "aaab b"))
+print(re.find_all(r"\bcat\b", "cat concat cat"), re.find_all("cat|dog|bird", "dogcatbird"), re.find_all("gr(?:a|e)y", "gray grey"))
+print(re.find_all("[^aeiou ]+", "hello world"), re.find_all(r"[\w.-]+", "a.b-c d"), re.find_all(r"[]x]", "a]x"), re.find_all("[a-]", "a-b"))
+print(re.test(r"(a+)\1b", "aaaab"), re.find_all(r"(\w)\1", "aabbcd"), re.test(r"(?P<q>['\"]).*(?P=q)", "say 'x'"))
+print(re.find_all(r"\w+(?=!)", "hey! you there!"), re.find_all(r"\b\w+\b(?!!)", "hey! you there!"))
+print(re.find_all("(?i)abc", "ABC abc aBc"), re.find_all("^\\w+", "one\ntwo", "m"), re.test("a.b", "a\nb"), re.test("a.b", "a\nb", "s"))
+print(re.match("(a|b*)*", "c")!.groups(), re.match("(a*)*b", "aaab")!.group(), re.match("(?:a|ab)(?:c|bcd)(d*)", "abcd")!.groups())
+print(re.match("(a)|(b)", "b")!.groups(), re.match("(a)|b", "b")![1] == "")
+print(re.compile("(a)(b)?").search("xa")!, re.escape("a.b*c"), re.test(re.escape("1+1=2"), "x 1+1=2"))
+print(re.compile("[0-9]+").replace_with("a1b22", m => str(int(m.group()) * 2)), re.compile("a").replace("aaa", "b", 2))
+print(re.find_all("[à-ü]+", "déjà vu"), re.find_all(".", "日本"), re.search("本", "日本")!.start())
+print(re.test("(x+x+)+y", "xxxxxxxxxxxxy"), re.match(".*", "")!.span(), re.find_all("$", "ab"))
+long = "a" * 20000 + "b"
+print(re.match("(a|b)*", long)!.end(), re.match("a*b", long)!.end())
+for bad in ["(", ")", "[a", "*a", "a**", "(?P<1>a)", r"\q", "a{3,2}", r"(a)\2", "[z-a]", "(?q)", "a\\"]:
+    try:
+        re.compile(bad)
+        print("accepted", bad)
+    except ValueError as e: print(e)

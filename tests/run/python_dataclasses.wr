@@ -1,0 +1,123 @@
+# `@dataclass`: constructor, text, equality, order.
+from dataclasses import dataclass, field
+import dataclasses
+from typing import ClassVar, Optional, List
+
+
+@dataclass
+class Point:
+    x: int
+    y: int = 0
+
+
+@dataclass
+class Named(Point):
+    name: str = "?"
+    tags: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Key:
+    a: str
+    b: float
+
+
+@dataclass(order=True)
+class Version:
+    major: int
+    minor: int = 0
+    note: str = field(default="", compare=False)
+
+
+@dataclass
+class Rect:
+    COUNT: ClassVar[int] = 3
+    w: float
+    h: float
+    area: float = field(init=False)
+    secret: int = field(default=7, repr=False)
+
+    def __post_init__(self):
+        self.area = self.w * self.h
+
+    def scale(self, k: float) -> "Rect":
+        return Rect(self.w * k, self.h * k)
+
+
+@dataclass
+class Shown:
+    v: int
+
+    def __repr__(self):
+        return f"<{self.v}>"
+
+
+@dataclass(eq=False)
+class Loose:
+    v: int
+
+
+@dataclasses.dataclass
+class Empty:
+    pass
+
+
+@dataclass
+class Tree:
+    value: int
+    left: Optional["Tree"] = None
+    right: Optional["Tree"] = None
+
+    def total(self) -> int:
+        return self.value + (self.left.total() if self.left else 0) + (self.right.total() if self.right else 0)
+
+
+p = Point(1, 2)
+print(p, Point(y=5, x=4), Point(3))
+print(p == Point(1, 2), p != Point(1, 2), p == Point(2, 1), p is Point(1, 2))
+n = Named(1, 2, "n", ["a", "b"])
+print(n, n == Named(1, 2, "n", ["a", "b"]), n == Named(1, 2))
+n.tags.append("it's")
+print(n.tags, Named(0).tags, n)
+print([Point(1), Point(2)], {"k": Point(1)}, (p, 1.0), f"{p}", str(p) + "!", f"{p!r}")
+k = {Key("a", 1.0): 1, Key("b", 2.5): 2}
+print(k[Key("a", 1.0)], Key("b", 2.5) in k, Key("c", 2.5) in k, k)
+print(sorted([Version(2, 1), Version(1, 5), Version(1, 2, "x")]), Version(1, 2, "p") == Version(1, 2, "q"))
+print(Version(1) < Version(1, 1), Version(2) >= Version(1, 9), max(Version(1), Version(0, 9)))
+r = Rect(2.0, 3.0)
+print(r, r.secret, Rect.COUNT, r.scale(2.0).area)
+print(Shown(4), Empty(), Empty() == Empty(), Loose(1) == Loose(1))
+t = Tree(1, Tree(2), Tree(3, None, Tree(4)))
+print(t, t.total(), t == Tree(1, Tree(2), Tree(3, None, Tree(4))), t == Tree(1))
+print(Point(1, 2) in [Point(0), Point(1, 2)], [Point(0), Point(1, 2)].index(Point(1, 2)))
+
+
+@dataclass
+class Shape:
+    name: str
+
+    def area(self) -> float:
+        return 0.0
+
+
+@dataclass
+class Circle(Shape):
+    r: float = 1.0
+
+    def area(self) -> float:
+        return 3.0 * self.r**2
+
+
+@dataclass
+class Square(Shape):
+    s: float = 1.0
+
+    def area(self) -> float:
+        return self.s**2
+
+
+shapes: list[Shape] = [Circle("c", 2.0), Square("s", 3.0), Shape("none")]
+for s in shapes:
+    print(s, s.area())
+print(shapes[0] == Circle("c", 2.0), shapes[0] == shapes[1], shapes[0] == Shape("c"), Shape("c") == shapes[0])
+print(shapes.index(Square("s", 3.0)))

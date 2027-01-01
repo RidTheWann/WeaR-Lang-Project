@@ -1,0 +1,8 @@
+xs = [1, 2, 3]
+y = *xs                 # error: `*` unpacks values only inside a list, tuple, set or call
+a, *b, *c = xs          # error: only one name can have a `*`
+def f(*a, *b): pass     # error: only one parameter can have a `*`
+def g(*a, a): pass      # error: the parameter `a` appears twice
+def h(**options, b): pass  # error: expected the end of the parameters, found `b`
+n = [**{1: 2}]          # error: `**` cannot unpack values here
+s = lambda *v, *w: v    # error: only one parameter can have a `*`

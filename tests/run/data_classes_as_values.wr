@@ -1,0 +1,14 @@
+# Data classes as values that are called with names
+from dataclasses import dataclass
+@dataclass
+class User:
+    id: int = 0
+    name: str = ""
+@dataclass
+class Item:
+    id: int
+    name: str = ""
+kinds = {"u": User, "i": Item}
+def make(k, **values): return kinds[k](**values)
+print(make("i", id=3), make("i", name="q", id=3))
+print(make("u", name="x"), make("u", id=4, name="x"), make("u"))

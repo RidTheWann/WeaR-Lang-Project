@@ -1,0 +1,42 @@
+# What the results of another process can be made of.
+import math
+from multiprocessing import Pool
+
+def maybe(x: int) -> str | None:
+    if x % 2 == 0:
+        return f"n{x}"
+    return None
+
+def flags(x: int):
+    return [x > 1, x > 2]
+
+def nested(i: int):
+    return {f"k{i}": [(j, {str(j): [j] * j}) for j in range(i)]}
+
+def raw(i: int):
+    return bytes([i, 255 - i, 0])
+
+def big(i: int):
+    return "é" * 100000 + str(i)
+
+def number(i: int):
+    return [0.1 + 0.2, -0.0, math.inf, -math.inf, 5e-324, 1.7976931348623157e308][i]
+
+def whole(i: int):
+    return [0, 1, -1, 63, 64, -64, -65, 127, 128, -129, 2**31, -2**31, 2**53 - 1][i]
+
+def table(n: int):
+    return [[(x, y, float(x * y)) for x in range(n)] for y in range(n)]
+
+if __name__ == "__main__":
+    with Pool(3) as pool:
+        print(pool.map(maybe, [1, 2, 3]))
+        print(pool.map(flags, [1, 2, 3]))
+        print(pool.map(nested, range(4)))
+        print(pool.map(raw, [0, 7]))
+        texts = pool.map(big, range(3))
+        print([len(t) for t in texts], [t[-2:] for t in texts])
+        print(pool.map(number, range(6)), math.isnan(pool.apply(float, ("nan",))))
+        print(pool.map(whole, range(13)))
+        t = pool.apply(table, (200,))
+        print(len(t), t[199][198], sum([z for row in t for x, y, z in row]))

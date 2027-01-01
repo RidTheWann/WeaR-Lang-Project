@@ -1,0 +1,7 @@
+name='Ana'
+age=31
+h=1.7
+tags=['a', 'b']
+ok=true
+{'name': 'Ana', 'age': 31, 'h': 1.7, 'tags': ['a', 'b'], 'ok': true}
+32 3.4 b

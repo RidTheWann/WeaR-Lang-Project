@@ -1,0 +1,8 @@
+a+V V+b V(5.0) V(5.0)
+ax xb ababab ababab [1, 1, 1] 4.5 3.5
+TypeError can't multiply sequence by non-int of type 'float'
+TypeError unsupported operand type(s) for +: 'float' and 'str'
+TypeError unsupported operand type(s) for -: 'str' and 'float'
+TypeError can only concatenate str (not "NoneType") to str
+TypeError unsupported operand type(s) for +: 'NoneType' and 'str'
+TypeError can't multiply sequence by non-int of type 'str'

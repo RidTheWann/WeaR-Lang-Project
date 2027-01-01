@@ -1,0 +1,4 @@
+struct A:
+    x: int = 0
+struct B(A):              # error: a struct cannot inherit
+    y: int = 0

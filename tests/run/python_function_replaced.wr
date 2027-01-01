@@ -1,0 +1,12 @@
+def twice(fn):
+    def wrap(x): return fn(fn(x))
+    return wrap
+def inc(x): return x + 1
+print(inc(1))
+inc = twice(inc)
+print(inc(1))
+def main():
+    def dec(x): return x - 1
+    dec = twice(dec)
+    print(dec(5), inc(5))
+main()

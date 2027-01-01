@@ -1,0 +1,53 @@
+class Player:
+    def __init__(self, name, hp=10):
+        self.name = name
+        self.hp = hp
+        self.items = []
+    def hit(self, n=1, *, loud=False):
+        self.hp -= n
+        if loud: print(self.name, "ouch!")
+        return self.hp
+    def __repr__(self): return f"<{self.name} {self.hp}>"
+class Enemy:
+    def __init__(self, kind): self.kind = kind; self.hp = 3
+    def hit(self, n): self.hp -= n * 2
+class Boss(Enemy):
+    def roar(self): return self.kind.upper() + "!"
+def cheer(name, times=2, *, end="!"): return "yay " * times + name + end
+def total(*xs): return sum(xs)
+state = {"p": Player("Ana"), "e": Enemy("orc"), "b": Boss("troll"), "level": 1, "win": cheer, "sum": total,
+         "fmt": lambda x: x * 2, "len": len, "bound": None, "tags": {"a", "b"}, "pos": (1, 2.5)}
+state["bound"] = state["p"].hit
+print(state["p"].hit(2), state["p"].hit(loud=True), state["e"].hit(1), state["e"].hp)
+state["p"].hp += 5
+state["b"].hp = 50
+print(state["p"], state["b"].hp, state["b"].roar(), state["level"] + 1)
+print(state["win"]("Bo"), state["win"]("Bo", 1), state["win"]("Bo", end="?"), state["win"](name="Cy", times=0))
+print(state["sum"](1, 2, 3), state["fmt"]("ab"), state["fmt"](4), state["len"]([1, 2]))
+print(state["bound"](), state["bound"](3), state["p"].hp)
+state["p"].items.append("sword")
+print(state["p"].items, len(state["tags"]), "a" in state["tags"], sorted(state["tags"]))
+state["tags"].add("c")
+print(len(state["tags"]), state["pos"][1])
+for k, v in state.items():
+    if isinstance(v, Boss): print(k, "boss", v.kind)
+    elif isinstance(v, Enemy): print(k, "enemy", v.kind)
+    elif isinstance(v, Player): print(k, "player", v.name)
+    elif callable(v): print(k, "function")
+    elif isinstance(v, set): print(k, "set")
+    elif isinstance(v, (int, tuple)): print(k, "plain", v)
+    else: print(k, "?", v)
+def heal(p: Player): p.hp = 100
+heal(state["p"])
+me = state["p"]
+print(me.hp, me is state["p"], me == state["p"], state["e"] == state["b"], type(me).__name__, type(state["win"]).__name__)
+try: print(state["e"].name)
+except AttributeError as e: print("AttributeError:", e)
+try: state["level"].hit(1)
+except AttributeError as e: print("AttributeError:", e)
+try: state["level"]()
+except TypeError as e: print("TypeError:", e)
+try: state["win"]()
+except TypeError as e: print("TypeError")
+try: state["win"]("a", 1, 2)
+except TypeError as e: print("TypeError")

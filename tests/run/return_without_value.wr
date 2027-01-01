@@ -1,0 +1,38 @@
+# `return` without a value next to `return value`; `with` with several items that unpack.
+def outer(n):
+    def inner(x):
+        if x > 2: return
+        return x * 2
+    return inner(n)
+print(outer(1), outer(5))
+class A:
+    def find(self, x):
+        for i in range(5):
+            if i == x: return i
+            if i > 3: return
+    def find2(self, x):
+        if x < 0:
+            return
+        return [x]
+a = A(); print(a.find(2), a.find(9), a.find2(-1), a.find2(3))
+def rec(n):
+    if n == 0: return
+    if n == 1: return 1
+    return rec(n - 1)
+print(rec(0), rec(4))
+async def co(x):
+    if x: return
+    return 5
+import asyncio
+print(asyncio.run(co(0)), asyncio.run(co(1)))
+class P:
+    def __init__(self, n): self.n = n
+    def __enter__(self): return self.n, self.n + 1
+    def __exit__(self, *a): print("exit", self.n)
+class Q(P):
+    def __enter__(self): return self
+with P(1) as (x, y), Q(5) as d: print(x, y, d.n)
+with Q(5) as d, P(1) as (x, y): print(x, y, d.n)
+with (P(1) as (x, y), P(3) as (z, w)): print(x, y, z, w)
+with P(1) as (x, y), P(3) as (z, w), Q(0): print(x, y, z, w)
+with P(7) as (x, *r): print(x, r)

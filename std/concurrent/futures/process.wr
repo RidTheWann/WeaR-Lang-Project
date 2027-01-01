@@ -1,0 +1,3 @@
+# For `from concurrent.futures.process import BrokenProcessPool`
+
+from _process import BrokenProcessPool

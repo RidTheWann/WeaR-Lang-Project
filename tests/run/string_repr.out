@@ -1,0 +1,5 @@
+["it's", 'say "hi"', 'both \' and "', 'a\nb\tc\rd', 'back\\slash']
+['\x00', '\x1b', '\x7f', '\xa0', 'é', '😀', '\u200b']
+'x' '' 1 1.5 true "a'b"
+{"k'": 'v"'} ('a',) ('a', 'b')
+plain 'text'

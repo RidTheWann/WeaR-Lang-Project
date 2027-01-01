@@ -1,0 +1,7 @@
+class Dog:
+    name: str
+d = Dog("Rex")
+print(d.nmae)     # error: `Dog` has no field or method `nmae`
+d.bark()          # error: `Dog` has no field or method `bark`
+"abc".uper()      # error: `str` has no field or method `uper`
+[1].push_all(2)   # error: `list[int]` has no field or method `push_all`

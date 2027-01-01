@@ -1,0 +1,98 @@
+import os, sys, errno
+def put(name: str, text: str):
+    with open(name, "w", newline="") as f:
+        f.write(text)
+def err(e: OSError):
+    print(type(e).__name__, e.errno, e.strerror, e.filename, "|", e)
+# line ends
+put("a.txt", "one\r\ntwo\rthree\nfour")
+for nl in ["", "\n", "\r", "\r\n"]:
+    with open("a.txt", newline=nl) as f:
+        print(repr(nl), f.readlines())
+    with open("a.txt", newline=nl) as f:
+        print(repr(f.read()))
+with open("a.txt") as f:
+    print(f.readlines(), f.read() == "", f.readline() == "", f.readlines())
+for nl in ["", "\n", "\r", "\r\n"]:
+    with open("b.txt", "w", newline=nl) as f:
+        print(f.write("x\ny\r\nz\r"))
+    with open("b.txt", newline="") as f:
+        print(repr(nl), repr(f.read()))
+try:
+    open("a.txt", newline="x")
+except ValueError as e:
+    print(e)
+# reading
+put("c.txt", "h\u00e9llo\nw\u00f6rld \U0001f600!\n\nlast")
+f = open("c.txt")
+print(repr(f.read(0)), repr(f.read(3)), repr(f.readline()), repr(f.readline(4)), repr(f.readline(0)), repr(f.readline(100)), f.readlines(), repr(f.read(5)))
+print(f.closed, f.name, f.mode, f.readable(), f.writable(), f.seekable())
+f.close()
+print(f.closed)
+f.close()
+for what in ["read", "readline", "write", "tell", "flush", "seek", "iter", "readlines", "truncate"]:
+    try:
+        if what == "read": f.read()
+        elif what == "readline": f.readline()
+        elif what == "write": f.write("")
+        elif what == "tell": f.tell()
+        elif what == "flush": f.flush()
+        elif what == "seek": f.seek(0)
+        elif what == "readlines": f.readlines()
+        elif what == "truncate": f.truncate()
+        elif what == "iter":
+            for line in f:
+                print(line)
+        print(what, "fine")
+    except ValueError as e:
+        print(what, e)
+with open("c.txt") as f:
+    try:
+        f.write("x")
+    except OSError as e:
+        print(e, type(e).__name__)
+    try:
+        f.writelines(["x"])
+    except OSError as e:
+        print(e)
+    try:
+        f.truncate(1)
+    except OSError as e:
+        print(e)
+with open("d.txt", "w") as f:
+    for g in range(3):
+        try:
+            if g == 0: f.read()
+            elif g == 1: f.readline()
+            else: f.readlines()
+        except OSError as e:
+            print(e, type(e).__name__)
+    print(f.readable(), f.writable())
+# hint
+with open("c.txt") as f:
+    print(f.readlines(1), f.readlines(8), f.readlines(0))
+# modes
+for m in ["", "rw", "z", "r+w", "wx", "rr", "r++", "+", "t", "U", "rU", "wt+", "+w", "t+r", "rt+", "xx"]:
+    try:
+        h = open("m.txt", m)
+        print(m, "ok", h.mode)
+        h.close()
+    except ValueError as e:
+        print(repr(m), e)
+    except OSError as e:
+        print(repr(m), type(e).__name__, e)
+    if os.path.exists("m.txt"):
+        os.remove("m.txt")
+# errors
+os.mkdir("dir")
+for name, m in [("nope", "r"), ("nope/x", "w"), ("dir", "r"), ("dir", "w"), ("dir", "a"), ("c.txt", "x"), ("c.txt/x", "r"), ("c.txt/x", "w"), ("", "r"), ("", "w"), ("nope", "r+"), ("dir", "x"), ("dir/", "w"), ("n" * 300, "w"), ("new/", "w"), ("dir", "r+")]:
+    try:
+        open(name, m)
+        print("opened", name, m)
+    except OSError as e:
+        err(e)
+try:
+    open("a\0b")
+except ValueError as e:
+    print("ValueError", e)
+print(sorted(os.listdir(".")))

@@ -1,0 +1,69 @@
+# Attributes that a method other than `__init__` makes, as in Python.
+import time
+class Timer:
+    def __init__(self, name): self.name = name
+    def __enter__(self):
+        self._start = time.perf_counter()
+        return self
+    def __exit__(self, *exc):
+        self.elapsed = time.perf_counter() - self._start
+        return False
+with Timer("a") as t:
+    n = sum(range(100))
+print(t.elapsed >= 0, n)
+class Tx:
+    def __init__(self, data): self.data = data
+    def begin(self):
+        self.backup = dict(self.data)
+        self.log = []
+    def set(self, k, v):
+        self.data[k] = v
+        self.log.append(k)
+    def undo(self):
+        self.data = self.backup
+        return len(self.log)
+x = Tx({"a": 1})
+try:
+    x.undo()
+except AttributeError as e:
+    print(e)
+x.begin(); x.set("b", 2); print(x.data, x.log); print(x.undo(), x.data)
+class Lazy:
+    def value(self):
+        if not hasattr(self, "_v"):
+            print("compute")
+            self._v = 42
+        return self._v
+    def count(self):
+        self.n = getattr(self, "n", 0) + 1
+        return self.n
+l = Lazy()
+print(l.value(), l.value(), l.count(), l.count(), hasattr(l, "_v"), hasattr(l, "zz"))
+class Game:
+    def reset(self):
+        self.score = 0
+        self.winner = None
+        self.board = [[" "] * 3 for _ in range(3)]
+    def play(self, r, c, who):
+        self.board[r][c] = who
+        self.score += 1
+        if self.score == 2: self.winner = who
+g = Game()
+g.reset(); g.play(0, 0, "X"); print(g.winner, g.score); g.play(1, 1, "O"); print(g.winner, g.score, g.board)
+if g.winner: print(g.winner.lower())
+class Base:
+    def setup(self): self.size = 1
+    def show(self): return f"{self.kind()} {self.size}"
+    def kind(self): return "base"
+class Sub(Base):
+    def __init__(self): self.size = 5
+    def kind(self): return "sub"
+b = Base(); b.setup(); print(b.show(), Sub().show())
+class Cb:
+    def run(self, xs):
+        def add(v):
+            self.last = v
+        for v in xs: add(v)
+        self.done = lambda: len(xs)
+        return self.last
+c = Cb(); print(c.run([1, 2, 3]), c.last, c.done())

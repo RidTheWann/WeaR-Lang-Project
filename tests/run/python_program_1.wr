@@ -1,0 +1,104 @@
+# The Python syntax in one program: classes, decorators, stars, comprehensions.
+from functools import cache, lru_cache, wraps
+from dataclasses import dataclass, field
+from abc import ABC, abstractmethod
+import functools
+
+def log(prefix: str):
+    def deco(f):
+        @wraps(f)
+        def w(*args, **kwargs):
+            print(prefix, f.__name__, end=" ")
+            r = f(*args, **kwargs)
+            print("->", r)
+            return r
+        return w
+    return deco
+
+class Shape(ABC):
+    registry: list[str] = []
+    total = 0
+    def __init__(self, name: str):
+        self.name = name
+        Shape.registry.append(name)
+        Shape.total += 1
+    @abstractmethod
+    def area(self) -> float: ...
+    @property
+    def label(self) -> str: return f"{self.name}:{self.area():.1f}"
+    @classmethod
+    def count(cls) -> int: return cls.total
+    def __repr__(self): return f"{type(self).__name__}({self.name!r})"
+
+class Sq(Shape):
+    def __init__(self, s: float):
+        super().__init__("sq")
+        self.s = s
+    def area(self): return self.s ** 2
+
+class Circle(Shape):
+    def __init__(self, r: float):
+        super().__init__("circle")
+        self.r = r
+    def area(self): return 3.0 * self.r * self.r
+    @log("circle")
+    def scaled(self, k: float) -> float: return self.r * k
+
+shapes: list[Shape] = [Sq(2.0), Circle(1.0), Sq(1.5)]
+first, *rest = sorted(shapes, key=lambda s: s.area())
+print(first, rest, Shape.count(), Shape.registry)
+print("; ".join(s.label for s in shapes))
+for s in shapes:
+    if isinstance(s, Circle): s.scaled(3.0); break
+else: print("no circle")
+
+@dataclass
+class Item:
+    name: str
+    price: float = 1.0
+    tags: list[str] = field(default_factory=list)
+    def total(self, *extra: float, rate: float = 1.0) -> float: return (self.price + sum(extra)) * rate
+
+items = [Item("a"), Item("b", 2.5, ["x"]), Item("c", tags=["y", "z"])]
+items[0].tags.append("new")
+print(items, items[0] == Item("a", 1.0, ["new"]), items[1].total(1.0, 2.0, rate=2.0), items[1].total(*[0.5, 0.5]))
+match [i.name for i in items]:
+    case ["a", *others] if (n := len(others)) > 1: print("others", others, n)
+    case _: print("nothing")
+
+@cache
+def grid(r: int, c: int) -> int:
+    return 1 if r == 0 or c == 0 else grid(r - 1, c) + grid(r, c - 1)
+print(grid(16, 16))
+
+@lru_cache(maxsize=None)
+def words(s: str) -> list[str]:
+    print("split", end=" ")
+    return s.split()
+print(words("a b c"), words("a b c"), words("d"))
+
+def chunks(*parts: list[int], size: int = 2):
+    flat = [x for p in parts for x in p]
+    return [flat[i:i + size] for i in range(0, len(flat), size)]
+print(chunks([1, 2, 3], [4, 5]), chunks(*[[1], [2]], size=1), chunks())
+rows = chunks([1, 2, 3, 4], [5, 6])
+print([sum(c) for c in zip(*rows)], [list(r) for r in zip(*rows)], max(*[sum(r) for r in rows]))
+inventory = {"a": 1, **{k: v for k, v in zip("bc", [2, 3])}, "a": 10}
+print(inventory, sorted({*inventory, "z"} - {"b"}), [*inventory.values()], *inventory)
+def parse(line: str):
+    try:
+        key, *vals = line.split(":")
+        num = int(vals[0]) if vals else 0
+    except ValueError as e:
+        print("bad number", end=" ")
+        return None
+    else:
+        return key, num
+    finally:
+        print("done", end=" ")
+print(parse("a:1"), parse("b"), parse("c:x"))
+i = 0
+while (i := i + 1) < 10:
+    if i % 7 == 0: break
+else: print("never")
+print(i, "%s=%05.1f%%" % ("p", 12.345), "{0:>{1}}|{0!r}".format("x", 4))

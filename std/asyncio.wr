@@ -1,0 +1,1817 @@
+# Many tasks in one thread that wait at the same time: for time to pass, for each other, for the net. As in Python an
+# `async def` function gives a coroutine when it is called. `await` runs it, `create_task` lets it run beside the others,
+# and `run` starts the first one:
+#
+#   import asyncio
+#
+#   async def greet(name, delay):
+#       await asyncio.sleep(delay)
+#       return f"Hello {name}"
+#
+#   async def main():
+#       print(await asyncio.gather(greet("Ana", 0.2), greet("Budi", 0.1)))
+#
+#   asyncio.run(main())
+#
+# A task runs until its next `await` that has to wait; then the next one runs that is ready, in the order in which they
+# became ready. On a web page nothing can block: there `run` starts the coroutine and returns at once, and the page
+# goes on with the tasks through its timers.
+
+from json import Json, parse as _parse_json, stringify as _stringify
+import heapq
+import _host
+
+
+class InvalidStateError(Error): pass
+class QueueEmpty(Error): pass
+class QueueFull(Error): pass
+class QueueShutDown(Error): pass
+class BrokenBarrierError(RuntimeError): pass
+alias TimeoutError = __TimeoutError
+alias CancelledError = __CancelledError
+
+const FIRST_COMPLETED = "FIRST_COMPLETED"
+const FIRST_EXCEPTION = "FIRST_EXCEPTION"
+const ALL_COMPLETED = "ALL_COMPLETED"
+
+# ---------------------------------------------------------------- the loop
+
+# What the loop can call.
+class _Caller:
+    # `by` is what this was waiting for, if anything.
+    def _called(self, by: _Waitable?): pass
+
+class _Soon(_Caller):
+    _f: fn()
+    def __init__(self, f: fn()): self._f = f
+    def _called(self, by: _Waitable?):
+        try:
+            self._f()
+        except Exception as e:
+            _callback_failed(e)
+
+# A function that the program gave to the loop has raised an error. The loop goes on, as in Python.
+def _callback_failed(e: Error): eprint(f"Exception in callback: {type(e)}: {e}")
+
+# An `async for` left the asynchronous generator `g`. The compiler puts this at the end of loops that made their generator.
+def __leave(g):
+    if g.__state > 0 and g.__keeper is not none:
+        g.__keeper = none
+        _loop.__left(g.aclose())
+
+# The compiler calls these at the start and at the end of asynchronous generators with a `finally`.
+def __begun(g):
+    if _loop._running:
+        g.__keeper = _loop
+        _loop._remember(_OpenOne(g))
+def __over(g): g.__keeper = none
+
+# A generator that is to be closed when `run` ends, if it is still there.
+class _Open:
+    def _over(self) -> bool: return true
+    def _close(self) -> coroutine[none]?: return none
+
+class _OpenOne[T](_Open):
+    _g: weak async_iter[T]
+    def __init__(self, g: async_iter[T]): self._g = g
+    def _over(self) -> bool:
+        g = self._g
+        return g is none or g.__keeper is none
+    def _close(self) -> coroutine[none]?:
+        g = self._g
+        if g is none or g.__keeper is none or g.__state <= 0 or g.__busy:
+            return none
+        g.__keeper = none
+        return g.aclose()
+
+class _Close(_Caller):
+    _coro: coroutine[none]
+    def __init__(self, coro: coroutine[none]): self._coro = coro
+    def _called(self, by: _Waitable?):
+        t = Task(self._coro, none)
+        t._closes = true
+
+# A call that is still to come: the result of `call_soon` and `call_later`.
+class Handle:
+    _target: _Caller?
+    _by: _Waitable?
+    _when: float
+    _number: int
+    _cancelled: bool = false
+    # Among the timers of the loop.
+    _waits: bool = false
+
+    def __init__(self, target: _Caller, by: _Waitable?, when: float, number: int):
+        self._target = target
+        self._by = by
+        self._when = when
+        self._number = number
+
+    def cancel(self):
+        if not self._cancelled:
+            self._cancelled = true
+            self._target = none
+            self._by = none
+            if self._waits:
+                _loop._dead += 1
+
+    def cancelled(self) -> bool: return self._cancelled
+    def when(self) -> float: return self._when
+
+    def __lt__(self, other: Handle) -> bool:
+        return self._when < other._when or self._when == other._when and self._number < other._number
+
+    def _run(self):
+        target, by = self._target, self._by
+        self._target = none
+        self._by = none
+        if target is not none:
+            target._called(by)
+
+type TimerHandle = Handle
+
+# How a task tells the loop what it waits for, and the loop tells the task which error to raise there.
+var _waiting: _Waitable? = none
+var _thrown: Error? = none
+
+def _raise_thrown():
+    global _thrown
+    e = _thrown
+    if e is not none:
+        _thrown = none
+        raise e
+
+# Runs the tasks and calls what is due.
+class EventLoop(__Keeper):
+    # The first `_next` of them have run.
+    _ready: list[Handle] = []
+    _next: int = 0
+    # A heap.
+    _timers: list[Handle] = []
+    # Timers that were cancelled.
+    _dead: int = 0
+    _count: int = 0
+    _running: bool = false
+    _stopping: bool = false
+    _current: AnyTask? = none
+    _tasks: dict[int, AnyTask] = {}
+    _task_count: int = 0
+    _failed: list[AnyTask] = []
+    _failed_limit: int = 16
+    # The number of generators that are to be closed.
+    _closing: int = 0
+    _open: list[_Open] = []
+    _open_limit: int = 16
+    _closed: bool = false
+    # On a page: when the browser is to call the loop, or -1, and the number of that call.
+    _alarm: float = -1.0
+    _alarm_number: int = 0
+
+    # Seconds from an arbitrary start.
+    def time(self) -> float: return __time_mono()
+
+    def is_running(self) -> bool: return self._running
+    def is_closed(self) -> bool: return self._closed
+    def close(self):
+        if self._running:
+            raise RuntimeError("Cannot close a running event loop")
+        if not self._closed:
+            self._closed = true
+            self._report()
+            self._abandon()
+    def get_debug(self) -> bool: return false
+    def set_debug(self, enabled: bool): pass
+
+    def _soon(self, target: _Caller, by: _Waitable? = none) -> Handle:
+        self._count += 1
+        h = Handle(target, by, 0.0, self._count)
+        self._ready.append(h)
+        _wake(self)
+        return h
+
+    def _at(self, when: float, target: _Caller) -> Handle:
+        self._count += 1
+        h = Handle(target, none, when, self._count)
+        h._waits = true
+        heapq.heappush(self._timers, h)
+        _wake(self)
+        return h
+
+    def call_soon(self, callback, *args, context = none) -> Handle: return self._soon(_Soon(() => { callback(*args) }))
+    def call_later(self, delay: float, callback, *args, context = none) -> Handle:
+        return self._at(self.time() + delay, _Soon(() => { callback(*args) }))
+    def call_at(self, when: float, callback, *args, context = none) -> Handle: return self._at(when, _Soon(() => { callback(*args) }))
+
+    def create_future(self): return Future()
+    def create_task(self, coro, name: str? = none, context = none):
+        global _loop
+        if not _loop._running:
+            _loop = self
+        return Task(coro.__await__(), name)
+    # There are no threads: the function runs at once, and the others wait for it.
+    def run_in_executor(self, executor, func, *args):
+        f = Future()
+        try:
+            f.set_result(func(*args))
+        except Error as e:
+            f.set_exception(e)
+        return f
+
+    # Runs all that is ready now. If nothing is, it first waits for the next timer.
+    def _round(self):
+        self._sweep()
+        if len(self._ready) == 0:
+            if len(self._timers) == 0 and len(_net_open) == 0:
+                raise RuntimeError("all tasks are waiting and nothing is left that could wake one of them")
+            pause = self._timers[0]._when - self.time() if len(self._timers) > 0 else 3600.0
+            if pause > 0.0:
+                _pause(pause)
+        self._run_ready()
+
+    # Drops cancelled timers.
+    def _sweep(self):
+        if self._dead > 100 and self._dead * 2 > len(self._timers):
+            self._timers = [h for h in self._timers if not h._cancelled]
+            heapq.heapify(self._timers)
+            self._dead = 0
+        while len(self._timers) > 0 and self._timers[0]._cancelled:
+            heapq.heappop(self._timers)
+            self._dead -= 1
+
+    def _run_ready(self):
+        _net_answers()
+        now = self.time()
+        while len(self._timers) > 0 and self._timers[0]._when <= now:
+            h = heapq.heappop(self._timers)
+            h._waits = false
+            if h._cancelled:
+                self._dead -= 1
+            else:
+                self._ready.append(h)
+        end = len(self._ready)
+        while self._next < end:
+            h = self._ready[self._next]
+            self._next += 1
+            h._run()
+        del self._ready[:self._next]
+        self._next = 0
+
+    def run_until_complete(self, main):
+        global _loop
+        if self._running or _loop._running:
+            raise RuntimeError("this event loop is already running")
+        if _on_page():
+            raise RuntimeError("a web page cannot wait for a coroutine; start it with the statement `asyncio.run(...)`")
+        _loop = self
+        self._running = true
+        try:
+            task = _future(main)
+            task._watch(_Stop())
+            self._run_until_stopped()
+            return task.result()
+        finally:
+            self._running = false
+
+    def _run_until_stopped(self):
+        self._stopping = false
+        while not self._stopping:
+            self._round()
+
+    def run_forever(self):
+        global _loop
+        if _on_page():
+            return
+        _loop = self
+        self._running = true
+        try:
+            self._run_until_stopped()
+        finally:
+            self._running = false
+
+    def stop(self): self._stopping = true
+
+    # Nobody refers to this asynchronous generator any more.
+    def __left(self, closing: coroutine[none]):
+        if not self._closed:
+            self._closing += 1
+            self._count += 1
+            self._ready.append(Handle(_Close(closing), none, 0.0, self._count))
+
+    def _remember(self, g: _Open):
+        if len(self._open) >= self._open_limit:
+            self._open = [o for o in self._open if not o._over()]
+            self._open_limit = 16 + 2 * len(self._open)
+        self._open.append(g)
+
+    # Closes the generators that others still have.
+    def _close_open(self):
+        open = self._open
+        self._open = []
+        for o in open:
+            c = o._close()
+            if c is not none:
+                self.__left(c)
+
+    # Cancels the tasks that are left at the end. One that is about to close a generator has to start first, or the `finally`
+    # blocks of the generator would never run.
+    def _cancel_left(self) -> list[AnyTask]:
+        left = list(self._tasks.values())
+        for t in left:
+            if t._started() or not t._closes:
+                t.cancel()
+        return left
+
+    # What `run` does when its coroutine has ended.
+    def _finish(self):
+        self._running = true
+        try:
+            left = self._cancel_left()
+            if len(left) > 0:
+                end = _AllDone(left)
+                end._watch(_Stop())
+                self._run_until_stopped()
+            self._close_open()
+            while self._closing > 0:
+                self._round()
+            self._report()
+        finally:
+            self._running = false
+            self._closed = true
+            self._abandon()
+
+    # Tasks that were started when the others were cancelled already, or that are left when the loop is closed, never go on.
+    # They and what they wait for hold each other.
+    def _abandon(self):
+        for t in list(self._tasks.values()):
+            eprint(f"Task was destroyed but it is pending: {t.get_name()}")
+            t._drop()
+            t._waiter = none
+            t._watchers.clear()
+        self._tasks.clear()
+        self._timers.clear()
+        self._dead = 0
+        self._ready.clear()
+        self._open.clear()
+        self._next = 0
+
+    # Tells about errors that nobody has looked at.
+    def _report(self):
+        for t in self._failed:
+            e = t._error
+            if e is not none and not t._seen:
+                t._seen = true
+                eprint(f"Task exception was never retrieved: {t.get_name()}: {type(e)}: {e}")
+        self._failed.clear()
+
+    def _note_failed(self, t: AnyTask):
+        if len(self._failed) >= self._failed_limit:
+            self._failed = [f for f in self._failed if not f._seen]
+            self._failed_limit = 16 + 2 * len(self._failed)
+        self._failed.append(t)
+
+    def shutdown_asyncgens(self) -> coroutine[none]: return _nothing()
+    def shutdown_default_executor(self) -> coroutine[none]: return _nothing()
+
+type AbstractEventLoop = EventLoop
+type BaseEventLoop = EventLoop
+
+async def _nothing(): pass
+
+class _Stop(_Caller):
+    def _called(self, by: _Waitable?): _loop._stopping = true
+
+var _loop = EventLoop()
+
+def get_running_loop() -> EventLoop:
+    if not _loop._running:
+        raise RuntimeError("no running event loop")
+    return _loop
+
+def get_event_loop() -> EventLoop: return _loop
+def new_event_loop() -> EventLoop: return EventLoop()
+def set_event_loop(loop: EventLoop?):
+    global _loop
+    if loop is not none:
+        _loop = loop
+
+# Runs a coroutine and all tasks that it starts, and gives its result. Tasks that are left at its end are cancelled. In a
+# web page it only starts the coroutine and returns at once.
+def run(main, *, debug = none, loop_factory = none):
+    global _loop
+    if _loop._running:
+        raise RuntimeError("asyncio.run() cannot be called from a running event loop")
+    if isfuture(main):
+        raise ValueError(f"a coroutine was expected, got {main!r}")
+    _loop = EventLoop()
+    failed: Error? = none
+    var at = 0
+    try:
+        return _loop.run_until_complete(main)
+    except BaseException as e:
+        failed, at = e, __site_at(e)
+        raise
+    finally:
+        _loop._finish()
+        _loop = EventLoop()
+        if failed is not none:
+            # Other errors were raised since.
+            __site_raise(failed, at)
+
+# `run(...)` as a statement: nobody needs the result.
+def __run_only(main, *, debug = none, loop_factory = none):
+    if _on_page():
+        _start_on_page(main)
+    else:
+        run(main)
+
+# `with asyncio.Runner() as runner: runner.run(main())`
+class Runner:
+    def __init__(self, *, debug = none, loop_factory = none): pass
+    def __enter__(self) -> Runner:
+        global _loop
+        _loop = EventLoop()
+        return self
+    def __exit__(self, kind, error, trace):
+        at = 0 if error is none else __site_at(error)
+        self.close()
+        if error is not none:
+            __site_raise(error, at)
+    def run(self, coro): return _loop.run_until_complete(coro)
+    def get_loop(self) -> EventLoop: return _loop
+    def close(self):
+        global _loop
+        _loop._finish()
+        _loop = EventLoop()
+
+# --------------------------------------------------------- futures, tasks
+
+const _PENDING = 0
+const _CANCELLED = 1
+const _FINISHED = 2
+
+# What a task can wait for.
+class _Waitable(_Caller):
+    _state: int = _PENDING
+    _error: Error? = none
+    # Where the error was raised, for the report about it.
+    _at: int = 0
+    # Somebody has looked at the error.
+    _seen: bool = false
+    _message: str = ""
+    # Are called when it is done.
+    _watchers: list[_Caller] = []
+
+    def done(self) -> bool: return self._state != _PENDING
+    def cancelled(self) -> bool: return self._state == _CANCELLED
+
+    # True if it was not done yet.
+    def cancel(self, msg: str? = none) -> bool:
+        if self._state != _PENDING:
+            return false
+        self._message = msg ?? ""
+        self._finish(_CANCELLED)
+        return true
+
+    # The error that ended it, or none.
+    def exception(self) -> Error?:
+        self._need_end()
+        if self._state == _CANCELLED:
+            raise self._cancel_error()
+        self._seen = true
+        return self._error
+
+    def set_exception(self, exception: Error):
+        self._need_open()
+        self._error = exception
+        self._at = __site_at(exception)
+        self._finish(_FINISHED)
+
+    def get_loop(self) -> EventLoop: return _loop
+
+    def _need_open(self):
+        if self._state != _PENDING:
+            raise InvalidStateError("invalid state")
+
+    def _need_end(self):
+        if self._state == _PENDING:
+            raise InvalidStateError("Result is not set.")
+
+    def _cancel_error(self) -> Error: return CancelledError(self._message) if self._message != "" else CancelledError()
+
+    # What `result` raises.
+    def _outcome(self) -> Error?:
+        if self._state == _CANCELLED:
+            return self._cancel_error()
+        self._seen = true
+        e = self._error
+        if e is not none and self._at != 0:
+            __site_raise(e, self._at)
+        return e
+
+    def _need_result(self):
+        self._need_end()
+        e = self._outcome()
+        if e is not none:
+            raise e
+
+    def _finish(self, state: int):
+        self._state = state
+        watchers = self._watchers
+        self._watchers = []
+        for w in watchers:
+            _loop._soon(w, self)
+
+    def _watch(self, w: _Caller):
+        if self._state == _PENDING:
+            self._watchers.append(w)
+        else:
+            _loop._soon(w, self)
+
+    def _unwatch(self, w: _Caller): self._watchers = [x for x in self._watchers if x is not w]
+
+# A function that the program wants to be called at the end.
+class _Done[F](_Caller):
+    _f: fn(F)
+    def __init__(self, f: fn(F)): self._f = f
+    def _called(self, by: _Waitable?):
+        if by is F:
+            try:
+                self._f(by)
+            except Exception as e:
+                _callback_failed(e)
+
+# Something without a value that others wait for.
+class _Flag(_Waitable):
+    # As a timer.
+    def _called(self, by: _Waitable?): self._set()
+
+    def _set(self):
+        if self._state == _PENDING:
+            self._finish(_FINISHED)
+
+    async def _wait(self):
+        global _waiting
+        if self._state == _PENDING:
+            _waiting = self
+            __pause()
+            _raise_thrown()
+        self._need_result()
+
+# A result that somebody will set.
+class Future[T](_Waitable):
+    _value: __Step[T] = none
+
+    def result(self) -> T:
+        self._need_result()
+        return __unstep(self._value)
+
+    def set_result(self, result: T):
+        self._need_open()
+        self._value = __step(result)
+        self._finish(_FINISHED)
+
+    def add_done_callback(self, callback: fn(Future[T]), context = none): self._watch(_Done(callback))
+    def remove_done_callback(self, callback: fn(Future[T])) -> int:
+        before = len(self._watchers)
+        self._watchers = [w for w in self._watchers if not (w is _Done[Future[T]] and w._f == callback)]
+        return before - len(self._watchers)
+
+    async def _wait(self) -> T:
+        global _waiting
+        if self._state == _PENDING:
+            _waiting = self
+            __pause()
+            _raise_thrown()
+        return self.result()
+
+    def __await__(self) -> coroutine[T]: return self._wait()
+
+    def __repr__(self) -> str: return f"<Future {_shown(self)}>"
+
+def _shown(f) -> str:
+    if f._state == _PENDING:
+        return "pending"
+    if f._state == _CANCELLED:
+        return "cancelled"
+    e = f._error
+    if e is not none:
+        return f"finished exception={repr(e)}"
+    return f"finished result={repr(__unstep(f._value))}"
+
+# What all tasks have in common, whatever their results are.
+class AnyTask(_Waitable):
+    _name: str
+    _id: int
+    # What it waits for.
+    _waiter: _Waitable? = none
+    # The next step raises CancelledError.
+    _must_cancel: bool = false
+    # It closes a generator.
+    _closes: bool = false
+    _cancels: int = 0
+
+    def _enroll(self, name: str?):
+        _loop._task_count += 1
+        self._id = _loop._task_count
+        self._name = name ?? f"Task-{self._id}"
+        _loop._tasks[self._id] = self
+        _loop._soon(self)
+
+    def get_name(self) -> str: return self._name
+    def set_name(self, name): self._name = str(name)
+
+    # Raises CancelledError where the task waits. The task may catch it.
+    def cancel(self, msg: str? = none) -> bool:
+        if self._state != _PENDING:
+            return false
+        self._cancels += 1
+        w = self._waiter
+        if w is not none and w.cancel(msg):
+            return true
+        self._must_cancel = true
+        self._message = msg ?? ""
+        return true
+
+    # The number of requests to cancel it.
+    def cancelling(self) -> int: return self._cancels
+
+    def uncancel(self) -> int:
+        if self._cancels > 0:
+            self._cancels -= 1
+            if self._cancels == 0:
+                self._must_cancel = false
+        return self._cancels
+
+    # Runs the coroutine until it waits; true at its end.
+    def _advance(self) -> bool: return true
+    def _started(self) -> bool: return true
+    # Takes the result over from the coroutine.
+    def _take(self): pass
+    # Lets the coroutine go.
+    def _drop(self): pass
+
+    # `await t` where the type of the result is not known: waits for the end, and raises the error if there is one.
+    async def __await_any(self) -> __Lost:
+        global _waiting
+        if self._state == _PENDING:
+            _waiting = self
+            __pause()
+            _raise_thrown()
+        self._need_result()
+        return __Lost()
+
+    def _called(self, by: _Waitable?): self._step(none if by is none else by._outcome())
+
+    def _step(self, thrown: Error?):
+        global _thrown, _waiting
+        if self._state != _PENDING:
+            return
+        var e = thrown
+        if self._must_cancel:
+            if not (e is CancelledError):
+                e = self._cancel_error()
+            self._must_cancel = false
+        self._waiter = none
+        before = _loop._current
+        _loop._current = self
+        try:
+            if e is not none:
+                if not self._started():
+                    raise e
+                _thrown = e
+            if self._advance():
+                if self._must_cancel:
+                    self._must_cancel = false
+                    self._end(_CANCELLED, none)
+                else:
+                    self._take()
+                    self._end(_FINISHED, none)
+            else:
+                w = _waiting
+                _waiting = none
+                if w is none:
+                    _loop._soon(self)
+                else:
+                    w._watch(self)
+                    self._waiter = w
+                    if self._must_cancel and w.cancel(self._message):
+                        self._must_cancel = false
+        except CancelledError as c:
+            self._message = c.__text
+            self._end(_CANCELLED, none)
+        except (KeyboardInterrupt, SystemExit) as c:
+            self._end(_FINISHED, c)
+            self._seen = true
+            raise
+        except BaseException as c:
+            self._end(_FINISHED, c)
+            _loop._note_failed(self)
+        finally:
+            _loop._current = before
+
+    def _end(self, state: int, error: Error?):
+        self._error = error
+        if error is not none:
+            self._at = __site_at(error)
+        self._drop()
+        _loop._tasks.pop(self._id)
+        if self._closes:
+            _loop._closing -= 1
+        self._finish(state)
+
+# A coroutine that runs beside the others.
+class Task[T](AnyTask):
+    _value: __Step[T] = none
+    _coro: coroutine[T]?
+    _new: bool = true
+
+    def __init__(self, coro: coroutine[T], name: str? = none):
+        self._coro = coro
+        self._enroll(name)
+
+    def result(self) -> T:
+        self._need_result()
+        return __unstep(self._value)
+
+    def set_result(self, result: T): raise RuntimeError("Task does not support set_result operation")
+    def set_exception(self, exception: Error): raise RuntimeError("Task does not support set_exception operation")
+    def get_coro(self) -> coroutine[T]?: return self._coro
+
+    def add_done_callback(self, callback: fn(Task[T]), context = none): self._watch(_Done(callback))
+    def remove_done_callback(self, callback: fn(Task[T])) -> int:
+        before = len(self._watchers)
+        self._watchers = [w for w in self._watchers if not (w is _Done[Task[T]] and w._f == callback)]
+        return before - len(self._watchers)
+
+    async def _wait(self) -> T:
+        global _waiting
+        if self._state == _PENDING:
+            if _loop._current is self:
+                raise RuntimeError("Task cannot await on itself")
+            _waiting = self
+            __pause()
+            _raise_thrown()
+        return self.result()
+
+    def __await__(self) -> coroutine[T]: return self._wait()
+
+    def _advance(self) -> bool:
+        c = self._coro
+        if self._new:
+            self._new = false
+            if c is not none and c.__started():
+                raise RuntimeError("cannot reuse already awaited coroutine")
+        return c is none or c.__advance()
+    def _started(self) -> bool:
+        c = self._coro
+        return c is none or c.__started()
+    def _take(self):
+        c = self._coro
+        if c is not none:
+            self._value = c.__value
+    def _drop(self): self._coro = none
+
+    def __repr__(self) -> str: return f"<Task {_shown(self)} name={repr(self._name)}>"
+
+# A task runs from now on, whether somebody waits for it or not.
+def create_task(coro, *, name: str? = none, context = none):
+    if not _loop._running and not _on_page():
+        raise RuntimeError("no running event loop")
+    return Task(coro.__await__(), name)
+
+# A coroutine becomes a task; tasks and futures stay what they are.
+def ensure_future(x, *, loop = none): return _future(x)
+
+def _future(x):
+    if __has_method(x, "add_done_callback"):
+        return x
+    elif __has_method(x, "__await_any"):
+        return Task(x.__await_any(), none)
+    else:
+        return Task(x.__await__(), none)
+
+def isfuture(x) -> bool: return __has_method(x, "add_done_callback")
+def iscoroutine(x) -> bool: return __has_method(x, "__advance")
+
+# The task that is running.
+def current_task(loop = none) -> AnyTask:
+    t = _loop._current
+    if t is none:
+        raise RuntimeError("no running event loop")
+    return t
+
+# The tasks that have not ended, the oldest first.
+def all_tasks(loop = none) -> set[AnyTask]: return set(_loop._tasks.values())
+
+# ------------------------------------------------------------ waiting
+
+# Waits for `delay` seconds; 0 lets the others run once. `await sleep(1, x)` gives x.
+async def sleep(delay: float):
+    if delay <= 0.0:
+        __pause()
+        _raise_thrown()
+    else:
+        f = _Flag()
+        h = _loop._at(_loop.time() + delay, f)
+        try:
+            await f._wait()
+        finally:
+            h.cancel()
+
+async def sleep(delay: float, result):
+    await sleep(delay)
+    return result
+
+# Is done when all of them are, however they end.
+class _AllDone(_Flag):
+    _left: int
+    def __init__(self, all):
+        self._left = len(all)
+        for x in all:
+            x._watch(self)
+        if self._left == 0:
+            self._set()
+    def _called(self, by: _Waitable?):
+        self._left -= 1
+        if self._left == 0:
+            self._set()
+
+def gather() -> _Gathering[list[str]]: return _Gathering([], () => [], false)
+
+# Runs coroutines side by side and gives their results in the order of the arguments: a list, or a tuple if they have different
+# types. The first error is raised here at once; the others go on. With `return_exceptions` the errors stand among the results.
+def gather(*aws):
+    if __is_parts(aws):
+        all = __each_part(aws, _future)
+        return _Gathering(_waitables(all), () => __each_part(all, _result_of), false)
+    else:
+        all = _each_once(aws)
+        return _Gathering(_waitables(all), () => [f.result() for f in all], false)
+
+def gather(*aws, return_exceptions: bool = false):
+    if __is_parts(aws):
+        all = __each_part(aws, _future)
+        return _Gathering(_waitables(all), () => __each_part(all, _outcome_of), return_exceptions)
+    else:
+        all = _each_once(aws)
+        return _Gathering(_waitables(all), () => [_outcome_of(f) for f in all], return_exceptions)
+
+def _each_once(aws): return [_future(x) for x in aws]
+
+def _result_of(f): return f.result()
+def _outcome_of(f):
+    e = f._outcome()
+    return __Outcome(e, f._value)
+
+def _waitables(all) -> list[_Waitable]:
+    out: list[_Waitable] = []
+    for x in all:
+        out.append(x)
+    return out
+
+class _Gathering[R](Future[R]):
+    _parts: list[_Waitable]
+    _collect: (fn() -> R)?
+    _left: int
+    _keep_errors: bool
+    _cancel_asked: bool = false
+
+    def __init__(self, parts: list[_Waitable], collect: fn() -> R, keep_errors: bool):
+        self._parts = parts
+        self._collect = collect
+        self._left = len(parts)
+        self._keep_errors = keep_errors
+        for p in parts:
+            if not p.done():
+                p._watch(self)
+        for p in list(parts):
+            if p.done():
+                self._called(p)
+        if len(parts) == 0:
+            self._called(none)
+
+    def cancel(self, msg: str? = none) -> bool:
+        if self._state != _PENDING:
+            return false
+        var any = false
+        for p in list(self._parts):
+            if p.cancel(msg):
+                any = true
+        if any:
+            self._cancel_asked = true
+        return any
+
+    def _called(self, by: _Waitable?):
+        self._left -= 1
+        if by is not none:
+            by._seen = true
+            if self._state == _PENDING and not self._keep_errors:
+                e = by._outcome()
+                if e is not none:
+                    self.set_exception(e)
+        collect = self._collect
+        if self._state == _PENDING and self._left <= 0 and collect is not none:
+            if self._cancel_asked:
+                self.set_exception(CancelledError())
+            else:
+                self.set_result(collect())
+
+    def _finish(self, state: int):
+        self._parts = []
+        self._collect = none
+        super()._finish(state)
+
+# Waits for `aw`, but not longer than `timeout` seconds: then it is cancelled and TimeoutError is raised.
+async def wait_for(aw, timeout: float?):
+    if timeout is not none and timeout <= 0.0:
+        f = _future(aw)
+        if f.done():
+            return f.result()
+        await _cancel_and_wait(f)
+        try:
+            return f.result()
+        except CancelledError:
+            raise TimeoutError()
+    async with Timeout(none if timeout is none else _loop.time() + timeout):
+        return await aw
+
+async def _cancel_and_wait(f):
+    waiter = _Flag()
+    f._watch(waiter)
+    try:
+        f.cancel()
+        await waiter._wait()
+    finally:
+        f._unwatch(waiter)
+
+# `async with asyncio.timeout(5):` cancels its block after that time and raises TimeoutError.
+class Timeout(_Caller):
+    _when: float?
+    _timer: Handle? = none
+    _task: AnyTask? = none
+    _cancels: int = 0
+    # 0 new, 1 the block runs, 2 the time is over and the block still runs, 3 the time was over, 4 the block has ended
+    _stage: int = 0
+
+    def __init__(self, when: float?): self._when = when
+
+    def when(self) -> float?: return self._when
+    def expired(self) -> bool: return self._stage == 2 or self._stage == 3
+
+    def reschedule(self, when: float?):
+        if self._stage != 1:
+            raise RuntimeError("Timeout has not been entered" if self._stage == 0 else "Cannot change state of finished Timeout")
+        self._when = when
+        t = self._timer
+        if t is not none:
+            t.cancel()
+        self._timer = none
+        if when is not none:
+            self._timer = _loop._soon(self) if when <= _loop.time() else _loop._at(when, self)
+
+    async def __aenter__(self) -> Timeout:
+        if self._stage != 0:
+            raise RuntimeError("Timeout has already been entered")
+        t = _loop._current
+        if t is none:
+            raise RuntimeError("Timeout should be used inside a task")
+        self._stage = 1
+        self._task = t
+        self._cancels = t.cancelling()
+        self.reschedule(self._when)
+        return self
+
+    async def __aexit__(self, kind, error, trace):
+        h = self._timer
+        if h is not none:
+            h.cancel()
+        self._timer = none
+        t = self._task
+        self._task = none
+        if self._stage == 2:
+            self._stage = 3
+            if t is not none and t.uncancel() <= self._cancels and error is CancelledError:
+                raise TimeoutError()
+        else:
+            self._stage = 4
+
+    def _called(self, by: _Waitable?):
+        self._timer = none
+        t = self._task
+        if self._stage == 1 and t is not none:
+            t.cancel()
+            self._stage = 2
+
+def timeout(delay: float?) -> Timeout: return Timeout(none if delay is none else _loop.time() + delay)
+def timeout_at(when: float?) -> Timeout: return Timeout(when)
+
+# Waits for some or all tasks of a list and gives two sets: `done, pending = await wait(tasks, timeout=5)`.
+async def wait(fs, *, timeout: float? = none, return_when: str = ALL_COMPLETED):
+    all = list(fs)
+    if len(all) == 0:
+        raise ValueError("Set of Tasks/Futures is empty.")
+    if return_when != ALL_COMPLETED and return_when != FIRST_COMPLETED and return_when != FIRST_EXCEPTION:
+        raise ValueError(f"Invalid return_when value: {return_when}")
+    waiter = _Some(len(all), return_when)
+    h = none if timeout is none else _loop._at(_loop.time() + timeout, waiter)
+    for f in all:
+        f._watch(waiter)
+    try:
+        await waiter._wait()
+    finally:
+        if h is not none:
+            h.cancel()
+        for f in all:
+            f._unwatch(waiter)
+    return {f for f in all if f.done()}, {f for f in all if not f.done()}
+
+class _Some(_Flag):
+    _left: int
+    _when: str
+    def __init__(self, left: int, when: str):
+        self._left = left
+        self._when = when
+    def _called(self, by: _Waitable?):
+        self._left -= 1
+        if by is none or self._left <= 0 or self._when == FIRST_COMPLETED or self._when == FIRST_EXCEPTION and by._state == _FINISHED and by._error is not none:
+            self._set()
+
+# Gives the results in the order in which they arrive: `for c in as_completed(aws): print(await c)`, or the tasks themselves
+# with `async for`.
+def as_completed(aws, *, timeout: float? = none):
+    all = [_future(x) for x in aws]
+    return _Completed(_Arrivals(all, timeout), all)
+
+class _Arrivals(_Caller):
+    # Of those that are done, in the order in which they were.
+    _numbers: list[int] = []
+    _waiter: _Flag? = none
+    _timer: Handle? = none
+    _late: bool = false
+    _left: int
+
+    def __init__(self, all, timeout: float?):
+        self._left = len(all)
+        for i, f in enumerate(all):
+            f._watch(_Arrival(self, i))
+        if timeout is not none and self._left > 0:
+            self._timer = _loop._at(_loop.time() + timeout, self)
+
+    # The time is over.
+    def _called(self, by: _Waitable?):
+        self._late = true
+        self._timer = none
+        self._wake()
+
+    def _came(self, number: int):
+        if self._late:
+            return
+        self._numbers.append(number)
+        self._left -= 1
+        h = self._timer
+        if self._left == 0 and h is not none:
+            h.cancel()
+            self._timer = none
+        self._wake()
+
+    def _wake(self):
+        w = self._waiter
+        if w is not none:
+            w._set()
+
+    # The number of the one that was done as number `at`.
+    async def _number(self, at: int) -> int:
+        while at >= len(self._numbers):
+            if self._late:
+                raise TimeoutError()
+            w = self._waiter
+            if w is none or w.done():
+                w = _Flag()
+                self._waiter = w
+            await w._wait()
+        return self._numbers[at]
+
+class _Arrival(_Caller):
+    _all: _Arrivals
+    _number: int
+    def __init__(self, all: _Arrivals, number: int):
+        self._all = all
+        self._number = number
+    def _called(self, by: _Waitable?): self._all._came(self._number)
+
+class _Completed[F]:
+    _arrivals: _Arrivals
+    _futures: list[F]
+    _at: int = 0
+
+    def __init__(self, arrivals: _Arrivals, futures: list[F]):
+        self._arrivals = arrivals
+        self._futures = futures
+
+    def __iter__(self):
+        for i in range(len(self._futures)):
+            yield _arrived(self._arrivals, self._futures, i)
+
+    def __aiter__(self) -> _Completed[F]: return self
+    async def __anext__(self) -> F:
+        if self._at >= len(self._futures):
+            raise StopAsyncIteration()
+        self._at += 1
+        return self._futures[await self._arrivals._number(self._at - 1)]
+
+async def _arrived(arrivals: _Arrivals, futures, at: int): return futures[await arrivals._number(at)].result()
+
+# `await shield(task)`: when the waiting task is cancelled, `task` goes on.
+def shield(aw):
+    inner = _future(aw)
+    if inner.done():
+        outer = Future()
+        _pass_on(inner, outer)
+        return outer
+    outer = Future()
+    inner._watch(_Soon(() => { _pass_on(inner, outer) }))
+    return outer
+
+def _pass_on(inner, outer):
+    if outer.done():
+        inner._seen = true
+        return
+    if inner.cancelled():
+        outer.cancel()
+    else:
+        e = inner.exception()
+        if e is not none:
+            outer.set_exception(e)
+        else:
+            outer.set_result(inner.result())
+
+# WeaR has no threads: the function runs at once, and all others wait for it.
+async def to_thread(func, *args): return func(*args)
+
+# Tasks that belong together: the block ends when all of them have ended. If one fails, the others are cancelled, and the errors come
+# as an ExceptionGroup.
+class TaskGroup(_Caller):
+    _tasks: dict[int, AnyTask] = {}
+    _errors: list[Error] = []
+    _parent: AnyTask? = none
+    _entered: bool = false
+    _exiting: bool = false
+    _aborting: bool = false
+    _parent_asked: bool = false
+    _exit: Error? = none
+    _waiter: _Flag? = none
+
+    async def __aenter__(self) -> TaskGroup:
+        if self._entered:
+            raise RuntimeError("TaskGroup has already been entered")
+        self._entered = true
+        self._parent = current_task()
+        return self
+
+    def create_task(self, coro, *, name: str? = none, context = none):
+        if not self._entered:
+            raise RuntimeError("TaskGroup has not been entered")
+        if self._exiting and len(self._tasks) == 0:
+            raise RuntimeError("TaskGroup is finished")
+        if self._aborting:
+            raise RuntimeError("TaskGroup is shutting down")
+        t = Task(coro.__await__(), name)
+        self._tasks[t._id] = t
+        t._watch(self)
+        return t
+
+    async def __aexit__(self, kind, error, trace):
+        self._exiting = true
+        var cancelled: Error? = none
+        if error is not none:
+            if error is SystemExit or error is KeyboardInterrupt:
+                self._exit = error
+            if error is CancelledError:
+                cancelled = error
+            if not self._aborting:
+                self._abort()
+        while len(self._tasks) > 0:
+            w = _Flag()
+            self._waiter = w
+            try:
+                await w._wait()
+            except CancelledError as c:
+                if not self._aborting:
+                    cancelled = c
+                    self._abort()
+            self._waiter = none
+        parent = self._parent
+        self._parent = none
+        errors = self._errors
+        self._errors = []
+        exit = self._exit
+        self._exit = none
+        if exit is not none:
+            raise exit
+        if parent is none:
+            return
+        if self._parent_asked and parent.uncancel() == 0:
+            cancelled = none
+        if cancelled is not none and len(errors) == 0:
+            raise cancelled
+        if error is not none and not (error is CancelledError):
+            errors.append(error)
+        if len(errors) > 0:
+            if parent.cancelling() > 0:
+                parent.uncancel()
+                parent.cancel()
+            raise ExceptionGroup("unhandled errors in a TaskGroup", errors)
+
+    def _abort(self):
+        self._aborting = true
+        for t in list(self._tasks.values()):
+            if not t.done():
+                t.cancel()
+
+    def _called(self, by: _Waitable?):
+        if by is AnyTask:
+            self._tasks.pop(by._id)
+            w = self._waiter
+            if w is not none and len(self._tasks) == 0:
+                w._set()
+            if by.cancelled():
+                return
+            e = by.exception()
+            if e is none:
+                return
+            self._errors.append(e)
+            if self._exit is none and (e is SystemExit or e is KeyboardInterrupt):
+                self._exit = e
+            parent = self._parent
+            if parent is not none and not self._aborting and not self._parent_asked:
+                self._abort()
+                self._parent_asked = true
+                parent.cancel()
+
+# --------------------------------------------------------------- locks
+
+class Lock:
+    _locked: bool = false
+    _waiters: list[_Flag] = []
+
+    def locked(self) -> bool: return self._locked
+
+    async def acquire(self) -> bool:
+        if not self._locked and all(w.cancelled() for w in self._waiters):
+            self._locked = true
+            return true
+        w = _Flag()
+        self._waiters.append(w)
+        try:
+            try:
+                await w._wait()
+            finally:
+                _forget(self._waiters, w)
+        except CancelledError:
+            if not self._locked:
+                self._wake_first()
+            raise
+        self._locked = true
+        return true
+
+    def release(self):
+        if not self._locked:
+            raise RuntimeError("Lock is not acquired.")
+        self._locked = false
+        self._wake_first()
+
+    def _wake_first(self):
+        if len(self._waiters) > 0:
+            self._waiters[0]._set()
+
+    async def __aenter__(self): await self.acquire()
+    async def __aexit__(self, kind, error, trace): self.release()
+
+def _forget(waiters: list[_Flag], w: _Flag):
+    for i, x in enumerate(waiters):
+        if x is w:
+            del waiters[i]
+            return
+
+class Event:
+    _value: bool = false
+    _waiters: list[_Flag] = []
+
+    def is_set(self) -> bool: return self._value
+    def set(self):
+        if not self._value:
+            self._value = true
+            for w in self._waiters:
+                w._set()
+    def clear(self): self._value = false
+
+    async def wait(self) -> bool:
+        if not self._value:
+            w = _Flag()
+            self._waiters.append(w)
+            try:
+                await w._wait()
+            finally:
+                _forget(self._waiters, w)
+        return true
+
+class Condition:
+    _lock: Lock
+    _waiters: list[_Flag] = []
+
+    def __init__(self, lock: Lock? = none): self._lock = lock ?? Lock()
+
+    def locked(self) -> bool: return self._lock.locked()
+    async def acquire(self) -> bool: return await self._lock.acquire()
+    def release(self): self._lock.release()
+    async def __aenter__(self): await self._lock.acquire()
+    async def __aexit__(self, kind, error, trace): self._lock.release()
+
+    async def wait(self) -> bool:
+        if not self.locked():
+            raise RuntimeError("cannot wait on un-acquired lock")
+        w = _Flag()
+        self.release()
+        try:
+            try:
+                self._waiters.append(w)
+                try:
+                    await w._wait()
+                finally:
+                    _forget(self._waiters, w)
+            finally:
+                var again: Error? = none
+                while true:
+                    try:
+                        await self.acquire()
+                        break
+                    except CancelledError as c:
+                        again = c
+                if again is not none:
+                    raise again
+        except BaseException:
+            self._notify(1)
+            raise
+        return true
+
+    async def wait_for(self, predicate):
+        var result = predicate()
+        while not result:
+            await self.wait()
+            result = predicate()
+        return result
+
+    def notify(self, n: int = 1):
+        if not self.locked():
+            raise RuntimeError("cannot notify on un-acquired lock")
+        self._notify(n)
+    def notify_all(self): self.notify(len(self._waiters))
+
+    def _notify(self, n: int):
+        var left = n
+        for w in self._waiters:
+            if left <= 0:
+                break
+            if not w.done():
+                left -= 1
+                w._set()
+
+class Semaphore:
+    _value: int
+    _waiters: list[_Flag] = []
+
+    def __init__(self, value: int = 1):
+        if value < 0:
+            raise ValueError("Semaphore initial value must be >= 0")
+        self._value = value
+
+    def locked(self) -> bool: return self._value == 0 or any(not w.cancelled() for w in self._waiters)
+
+    async def acquire(self) -> bool:
+        if not self.locked():
+            self._value -= 1
+            return true
+        w = _Flag()
+        self._waiters.append(w)
+        try:
+            try:
+                await w._wait()
+            finally:
+                _forget(self._waiters, w)
+        except CancelledError:
+            if w.done() and not w.cancelled():
+                self._value += 1
+            raise
+        finally:
+            while self._value > 0 and self._wake_next(): pass
+        return true
+
+    def release(self):
+        self._value += 1
+        self._wake_next()
+
+    def _wake_next(self) -> bool:
+        for w in self._waiters:
+            if not w.done():
+                self._value -= 1
+                w._set()
+                return true
+        return false
+
+    async def __aenter__(self): await self.acquire()
+    async def __aexit__(self, kind, error, trace): self.release()
+
+class BoundedSemaphore(Semaphore):
+    _bound: int
+    def __init__(self, value: int = 1):
+        super().__init__(value)
+        self._bound = value
+    def release(self):
+        if self._value >= self._bound:
+            raise ValueError("BoundedSemaphore released too many times")
+        super().release()
+
+# `await barrier.wait()` waits until `parties` tasks do so.
+class Barrier:
+    _cond: Condition
+    _parties: int
+    _count: int = 0
+    # 0 filling, 1 draining, 2 resetting, 3 broken
+    _phase: int = 0
+
+    def __init__(self, parties: int):
+        if parties < 1:
+            raise ValueError("parties must be >= 1")
+        self._parties = parties
+        self._cond = Condition()
+
+    @property
+    def parties(self) -> int: return self._parties
+    @property
+    def n_waiting(self) -> int: return self._count if self._phase == 0 else 0
+    @property
+    def broken(self) -> bool: return self._phase == 3
+
+    async def __aenter__(self) -> int: return await self.wait()
+    async def __aexit__(self, kind, error, trace): pass
+
+    # The number of the task among those that waited, from 0.
+    async def wait(self) -> int:
+        async with self._cond:
+            while self._phase == 1 or self._phase == 2:
+                await self._cond.wait()
+            if self._phase == 3:
+                raise BrokenBarrierError("Barrier aborted")
+            try:
+                index = self._count
+                self._count += 1
+                if index + 1 == self._parties:
+                    self._phase = 1
+                    self._cond.notify_all()
+                else:
+                    while self._phase == 0:
+                        await self._cond.wait()
+                    if self._phase >= 2:
+                        raise BrokenBarrierError("Abort or reset of barrier")
+                return index
+            finally:
+                self._count -= 1
+                if self._count == 0:
+                    if self._phase == 1 or self._phase == 2:
+                        self._phase = 0
+                    self._cond.notify_all()
+
+    async def reset(self):
+        async with self._cond:
+            self._phase = 2 if self._count > 0 else 0
+            self._cond.notify_all()
+
+    async def abort(self):
+        async with self._cond:
+            self._phase = 3
+            self._cond.notify_all()
+
+# -------------------------------------------------------------- queues
+
+class Queue[T]:
+    _items: list[T] = []
+    # The first `_first` of them are gone.
+    _first: int = 0
+    _maxsize: int
+    _getters: list[_Flag] = []
+    _putters: list[_Flag] = []
+    _unfinished: int = 0
+    _finished: Event = Event()
+    _shut: bool = false
+
+    def __init__(self, maxsize: int = 0):
+        self._maxsize = maxsize
+        self._finished.set()
+
+    # The two that the other kinds of queues replace.
+    def _put(self, item: T): self._items.append(item)
+    def _get(self) -> T:
+        x = self._items[self._first]
+        self._first += 1
+        if self._first == len(self._items):
+            self._items.clear()
+            self._first = 0
+        elif self._first > 64 and self._first * 2 > len(self._items):
+            del self._items[:self._first]
+            self._first = 0
+        return x
+
+    @property
+    def maxsize(self) -> int: return self._maxsize
+    def qsize(self) -> int: return len(self._items) - self._first
+    def __bool__(self) -> bool: return true
+    def empty(self) -> bool: return self.qsize() == 0
+    def full(self) -> bool: return self._maxsize > 0 and self.qsize() >= self._maxsize
+
+    async def put(self, item: T):
+        while self.full():
+            if self._shut:
+                raise QueueShutDown()
+            w = _Flag()
+            self._putters.append(w)
+            try:
+                await w._wait()
+            except BaseException:
+                w.cancel()
+                _forget(self._putters, w)
+                if not self.full() and not w.cancelled():
+                    _wake_next(self._putters)
+                raise
+        self.put_nowait(item)
+
+    def put_nowait(self, item: T):
+        if self._shut:
+            raise QueueShutDown()
+        if self.full():
+            raise QueueFull()
+        self._put(item)
+        self._unfinished += 1
+        self._finished.clear()
+        _wake_next(self._getters)
+
+    async def get(self) -> T:
+        while self.empty():
+            if self._shut:
+                raise QueueShutDown()
+            w = _Flag()
+            self._getters.append(w)
+            try:
+                await w._wait()
+            except BaseException:
+                w.cancel()
+                _forget(self._getters, w)
+                if not self.empty() and not w.cancelled():
+                    _wake_next(self._getters)
+                raise
+        return self.get_nowait()
+
+    def get_nowait(self) -> T:
+        if self.empty():
+            if self._shut:
+                raise QueueShutDown()
+            raise QueueEmpty()
+        x = self._get()
+        _wake_next(self._putters)
+        return x
+
+    # Says that the work on an element that came out of the queue is done.
+    def task_done(self):
+        if self._unfinished <= 0:
+            raise ValueError("task_done() called too many times")
+        self._unfinished -= 1
+        if self._unfinished == 0:
+            self._finished.set()
+
+    # Waits until `task_done` was called for every element.
+    async def join(self):
+        if self._unfinished > 0:
+            await self._finished.wait()
+
+    # From now on `put` raises QueueShutDown, and `get` does when the queue is empty.
+    def shutdown(self, immediate: bool = false):
+        self._shut = true
+        if immediate:
+            while not self.empty():
+                self._get()
+                if self._unfinished > 0:
+                    self._unfinished -= 1
+            if self._unfinished == 0:
+                self._finished.set()
+        for w in self._getters + self._putters:
+            w._set()
+        self._getters.clear()
+        self._putters.clear()
+
+def _wake_next(waiters: list[_Flag]):
+    while len(waiters) > 0:
+        w = waiters.pop(0)
+        if not w.done():
+            w._set()
+            break
+
+# The smallest element comes out first.
+class PriorityQueue[T](Queue[T]):
+    def _put(self, item: T): heapq.heappush(self._items, item)
+    def _get(self) -> T: return heapq.heappop(self._items)
+
+# The element that came in last comes out first.
+class LifoQueue[T](Queue[T]):
+    def _put(self, item: T): self._items.append(item)
+    def _get(self) -> T: return self._items.pop()
+
+# --------------------------------------------------------- pages and nets
+
+extern js def _has_page() -> bool = "() => typeof document === 'object'"
+extern js def _set_alarm(milliseconds: float, f: fn()) = "(ms, f) => { setTimeout(() => f(), ms); }"
+extern js def _net_start(id: int, url: str, method: str, headers: str, body: str, answer: fn(int, int, str, str)) = "wear_net.start"
+extern js def _net_take(answer: fn(int, int, str, str)) = "wear_net.take"
+extern js def _net_wait(seconds: float) = "wear_net.wait"
+
+_PAGE = _has_page() if __is_js_host() else false
+
+def _on_page() -> bool: return __is_js_host() and _PAGE
+
+# The browser calls the loop when something is to be done.
+def _wake(loop: EventLoop):
+    if __is_js_host():
+        if _PAGE and not loop._running:
+            _plan(loop)
+
+def _plan(loop: EventLoop):
+    loop._sweep()
+    var when = 0.0
+    if len(loop._ready) == loop._next:
+        if len(loop._timers) == 0:
+            return
+        when = loop._timers[0]._when
+    if loop._alarm < 0.0 or when < loop._alarm:
+        loop._alarm = when
+        loop._alarm_number += 1
+        n = loop._alarm_number
+        # Browsers cut the fraction off, and it would be too early then.
+        delay = (when - loop.time()) * 1000.0 + 1.0
+        _set_alarm(delay if when > 0.0 and delay > 0.0 else 0.0, () => _go_on(loop, n))
+
+# One turn on a page. It ends when nothing is ready any more, or after a while, so that the page can do its own work.
+def _go_on(loop: EventLoop, number: int):
+    # An earlier alarm took its place.
+    if number != loop._alarm_number or loop._running:
+        return
+    loop._alarm = -1.0
+    loop._running = true
+    end = loop.time() + 0.008
+    try:
+        while true:
+            loop._run_ready()
+            if len(loop._ready) == 0 or loop.time() > end:
+                break
+    finally:
+        loop._running = false
+        _wake(loop)
+    if loop._alarm < 0.0 and len(loop._tasks) == 0:
+        if _page_runs == 0 and len(loop._open) > 0:
+            loop._running = true
+            loop._close_open()
+            loop._running = false
+            _wake(loop)
+        else:
+            loop._report()
+
+var _page_runs = 0
+
+# The end of a coroutine that `run` started on a page.
+class _PageEnd(_Caller):
+    def _called(self, by: _Waitable?):
+        global _page_runs
+        _page_runs -= 1
+        e = none if by is none else by._outcome()
+        if e is not none:
+            _loop._report()
+        if _page_runs == 0:
+            _loop._cancel_left()
+        if e is not none:
+            raise e
+
+def _start_on_page(main):
+    global _page_runs
+    _page_runs += 1
+    _future(main)._watch(_PageEnd())
+
+def _pause(seconds: float):
+    if __is_js_host() and len(_net_open) > 0:
+        # Shows what the program has printed.
+        __sleep(0.0)
+        _net_wait(seconds)
+    else:
+        __sleep(seconds)
+
+# What the server answered.
+class Response:
+    status: int
+    # Names are lower case.
+    headers: dict[str, str]
+    text: str
+
+    def __init__(self, status: int, headers: dict[str, str], text: str):
+        self.status = status
+        self.headers = headers
+        self.text = text
+
+    # The status says that all went well.
+    @property
+    def ok(self) -> bool: return 200 <= self.status < 300
+
+    # The text as JSON; raises ParseError.
+    def json(self) -> Json: return _parse_json(self.text)
+
+    def __repr__(self) -> str: return f"<Response {self.status}>"
+
+# Requests without an answer so far.
+var _net_open: dict[int, Future[Response]] = {}
+var _net_count = 0
+
+def _net_answers():
+    if __is_js_host() and len(_net_open) > 0:
+        _net_take(_net_done)
+
+def _net_done(id: int, status: int, headers: str, text: str):
+    f = _net_open.get(id)
+    if f is none or f.done():
+        return
+    if status == 0:
+        f.set_exception(ConnectionError(text))
+    else:
+        f.set_result(Response(status, {k: str(v) for k, v in _parse_json(headers).items()}, text))
+
+# Asks a web server. Raises ConnectionError if it does not answer. Native programs use the program `curl`, and the other
+# tasks wait until it is done.
+async def fetch(url: str, method: str = "GET", body: str = "", headers: dict[str, str] = {}) -> Response:
+    global _net_count
+    for name, value in headers.items():
+        if any(c in "\r\n\0" for c in name + value) or name.startswith("@"):
+            raise ValueError(f"invalid header: {name!r}")
+    verb = method.upper()
+    if not __is_js_host():
+        return _curl(url, verb, body, headers)
+    _net_count += 1
+    id = _net_count
+    f: Future[Response] = Future()
+    _net_open[id] = f
+    try:
+        _net_start(id, url, verb, _stringify(headers), body, _net_done)
+        return await f
+    finally:
+        del _net_open[id]
+
+def _curl(url: str, method: str, body: str, headers: dict[str, str]) -> Response:
+    words = ["curl", "--silent", "--show-error", "--include", "--suppress-connect-headers", "--location", "--proto", "=http,https"]
+    # Brackets in the address are no patterns.
+    words.append("--globoff")
+    if method == "HEAD":
+        words.append("--head")
+    elif method != "POST":
+        words += ["--request", method]
+    for name, value in headers.items():
+        words += ["--header", f"{name}: {value}"]
+    # With data and without `--request` it is a POST, and becomes a GET when the answer sends it to another address.
+    if body != "" or method == "POST":
+        words += ["--data-binary", "@-"]
+        if "content-type" not in {name.lower() for name in headers}:
+            words += ["--header", "content-type:" if body == "" else "content-type: text/plain;charset=UTF-8"]
+    words += ["--url", url]
+    for w in words:
+        if "\0" in w:
+            raise ValueError("embedded null byte")
+    code = _host.run("\0".join(words), "", "", body, _host.INPUT | _host.OUT | _host.ERR, 0.0)
+    if code >= _host.NOT_STARTED:
+        raise ConnectionError("fetch needs the program `curl`")
+    if code != 0:
+        raise ConnectionError(_host.run_text(1).strip())
+    var rest = _host.run_text(0)
+    var status = 0
+    found: dict[str, str] = {}
+    # A redirection has headers of its own in front.
+    while rest.startswith("HTTP/"):
+        # Some servers end their lines without `\r`.
+        end, short = rest.find("\r\n\r\n"), rest.find("\n\n")
+        plain = short >= 0 and (end < 0 or short < end)
+        head, _, after = rest.partition("\n\n" if plain else "\r\n\r\n")
+        lines = head.splitlines()
+        words = lines[0].split()
+        if len(words) < 2 or not words[1].isdigit():
+            raise ConnectionError(f"the answer of the server is not HTTP: {lines[0]!r}")
+        status = int(words[1])
+        found.clear()
+        for line in lines[1:]:
+            title, _, value = line.partition(":")
+            name = title.strip().lower()
+            found[name] = f"{found[name]}, {value.strip()}" if name in found and name != "set-cookie" else value.strip()
+        rest = after
+        if not (status < 200 or 300 <= status < 400):
+            break
+    return Response(status, found, rest)

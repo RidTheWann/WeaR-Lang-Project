@@ -1,0 +1,169 @@
+# Runs other programs and waits for them. A program gets its arguments as they are, no shell looks at them, unless
+# shell=true. Output that is kept is always text; it is "" when it was not kept.
+
+import _host
+
+PIPE = -1
+STDOUT = -2
+DEVNULL = -3
+
+class SubprocessError(Error): pass
+
+class CalledProcessError(SubprocessError):
+    returncode: int
+    cmd: list[str]
+    output: str
+    stdout: str
+    stderr: str
+
+    def __init__(self, returncode: int, cmd: list[str], output: str = "", stderr: str = "", line: str = ""):
+        self.returncode = returncode
+        self.cmd = cmd
+        self.output = output
+        self.stdout = output
+        self.stderr = stderr
+        shown = line if line != "" else str(cmd)
+        self.__say(f"Command '{shown}' " + (f"died with {_signal(-returncode)}." if returncode < 0 else f"returned non-zero exit status {returncode}."))
+
+class TimeoutExpired(SubprocessError):
+    cmd: list[str]
+    timeout: float
+    output: str
+    stdout: str
+    stderr: str
+
+    def __init__(self, cmd: list[str], timeout: float, output: str = "", stderr: str = "", line: str = ""):
+        self.cmd = cmd
+        self.timeout = timeout
+        self.output = output
+        self.stdout = output
+        self.stderr = stderr
+        self.__say(f"Command '{line if line != "" else str(cmd)}' timed out after {timeout:g} seconds")
+
+def _signal(n: int) -> str:
+    names = {1: "SIGHUP", 2: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 8: "SIGFPE", 9: "SIGKILL", 11: "SIGSEGV", 13: "SIGPIPE", 14: "SIGALRM", 15: "SIGTERM"}
+    system = _host.uname(0)
+    if system == "Linux":
+        names.update({7: "SIGBUS", 10: "SIGUSR1", 12: "SIGUSR2", 24: "SIGXCPU", 25: "SIGXFSZ", 31: "SIGSYS"})
+    elif system == "Darwin":
+        names.update({7: "SIGEMT", 10: "SIGBUS", 12: "SIGSYS", 24: "SIGXCPU", 25: "SIGXFSZ", 30: "SIGUSR1", 31: "SIGUSR2"})
+    return f"<Signals.{names[n]}: {n}>" if n in names else f"unknown signal {n}"
+
+class CompletedProcess:
+    args: list[str]
+    returncode: int
+    stdout: str
+    stderr: str
+    _kept: int       # flags: OUT, ERR
+    _line: str       # the command with shell=true
+
+    def check_returncode(self):
+        if self.returncode != 0:
+            raise CalledProcessError(self.returncode, self.args, self.stdout, self.stderr, self._line)
+
+    def __repr__(self) -> str:
+        out = f"CompletedProcess(args={repr(self._line) if self._line != '' else str(self.args)}, returncode={self.returncode}"
+        if self._kept & _host.OUT != 0:
+            out += f", stdout={repr(self.stdout)}"
+        if self._kept & _host.ERR != 0:
+            out += f", stderr={repr(self.stderr)}"
+        return out + ")"
+
+def _words(args) -> list[str]:
+    if args is str:
+        return [args]
+    elif args is list or args is tuple:
+        return [__path(a) for a in args]
+    else:
+        return [__path(args)]
+
+def _target(what, pipe: int, nothing: int) -> int:
+    if what is none:
+        return 0
+    elif what is int:
+        if what == STDOUT and pipe == _host.ERR:
+            return _host.JOIN
+        return pipe if what == PIPE else (nothing if what == DEVNULL else 0)
+    else:
+        return pipe
+
+def _give(what, text: str) -> str:
+    if what is none:
+        return text
+    elif what is int:
+        return text
+    else:
+        what.write(text)
+        return ""
+
+# `args` is a list of str (or of Path), or only the name of a program; a line for the shell with shell=true. The outputs
+# may be PIPE, DEVNULL, a file that is open for writing and, for `stderr`, STDOUT. Programs print to the terminal
+# otherwise. `encoding` and `errors` are accepted for Python programs.
+def run(args, input: str? = none, capture_output: bool = false, text: bool = true, check: bool = false, cwd = "", env = none,
+        timeout: float? = none, shell: bool = false, stdin = none, stdout = none, stderr = none, encoding: str? = none,
+        errors: str? = none, universal_newlines: bool = true) -> CompletedProcess:
+    words = _words(args)
+    var flags = _target(stdout, _host.OUT, _host.NO_OUT) | _target(stderr, _host.ERR, _host.NO_ERR)
+    if capture_output:
+        if flags != 0:
+            raise ValueError("stdout and stderr arguments may not be used with capture_output.")
+        flags = _host.OUT | _host.ERR
+    given = input ?? ""
+    if input is not none:
+        flags |= _host.INPUT
+    if stdin is none:
+        pass
+    elif stdin is int:
+        flags |= _host.NO_INPUT if stdin == DEVNULL else 0
+    else:
+        given = stdin.read()
+        flags |= _host.INPUT
+    var vars = ""
+    if env is not none:
+        flags |= _host.ENV
+        vars = "\0".join([k + "=" + v for k, v in env.items()])
+    command = words
+    if shell:
+        command = (["cmd", "/c"] if _host.windows else ["/bin/sh", "-c"]) + words
+        flags |= _host.SHELL
+    for w in command:
+        if "\0" in w:
+            raise ValueError("embedded null byte")
+    if len(command) == 0:
+        raise ValueError("the list of the arguments is empty")
+    folder = __path(cwd)
+    _host.flush()
+    r = _host.run("\0".join(command), folder, vars, given, flags, timeout ?? 0.0)
+    out = _give(stdout, _lines(_host.run_text(0)))
+    err = _give(stderr, _lines(_host.run_text(1)))
+    line = words[0] if shell else ""
+    if r == _host.TIMEOUT:
+        raise TimeoutExpired(words, timeout ?? 0.0, out, err, line)
+    if r >= _host.NO_FOLDER:
+        raise __os_error(r & 0xFFFF, folder)
+    if r >= _host.NOT_STARTED:
+        raise __os_error(r & 0xFFFF, command[0])
+    done = CompletedProcess(words, r, out, err, flags & (_host.OUT | _host.ERR), line)
+    if check:
+        done.check_returncode()
+    return done
+
+def _lines(text: str) -> str: return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+# The output of a program; a status other than 0 is an error.
+def check_output(args, input: str? = none, text: bool = true, cwd = "", env = none, timeout: float? = none, shell: bool = false,
+        stdin = none, stderr = none, encoding: str? = none, errors: str? = none, universal_newlines: bool = true) -> str:
+    return run(args, input, false, text, true, cwd, env, timeout, shell, stdin, PIPE, stderr).stdout
+
+# The status of a program.
+def call(args, cwd = "", env = none, timeout: float? = none, shell: bool = false, stdin = none, stdout = none, stderr = none) -> int:
+    return run(args, none, false, true, false, cwd, env, timeout, shell, stdin, stdout, stderr).returncode
+
+def check_call(args, cwd = "", env = none, timeout: float? = none, shell: bool = false, stdin = none, stdout = none, stderr = none) -> int:
+    return run(args, none, false, true, true, cwd, env, timeout, shell, stdin, stdout, stderr).returncode
+
+# Status and output of a line in the shell, without the last line break.
+def getstatusoutput(cmd: str) -> (int, str):
+    r = run(cmd, shell=true, stdout=PIPE, stderr=STDOUT)
+    return (r.returncode, r.stdout.removesuffix("\n"))
+def getoutput(cmd: str) -> str: return getstatusoutput(cmd)[1]

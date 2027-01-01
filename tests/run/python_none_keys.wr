@@ -1,0 +1,17 @@
+# none as an element of sets and as a key of dicts, also where nothing else says of which type they are
+print(sorted([2, 1]))
+print(len({1, None}))
+print({None, None}, {None: 3})
+xs = [3, 1, 2]
+xs.sort()
+d = {}
+for x in [1, None, 1]:
+    d[x] = d.get(x, 0) + 1
+print(d)
+xs = [None, None]
+ys = [None]
+print(xs == ys, xs == [None, None], (1, None) == (1, None), {(1, None): 2}, {None}, {None} == {None}, len({(None, None), (None, None)}))
+print(sorted([3, 1]), None in {None: 1}, None in [None], [None].index(None), [None, None].count(None))
+d = {None: 1}
+d[None] = 5
+print(d, d[None], d.get(None), sorted({(2, None), (1, None)}, key=lambda t: t[0]))

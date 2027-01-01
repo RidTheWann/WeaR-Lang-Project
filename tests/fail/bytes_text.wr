@@ -1,0 +1,13 @@
+import hashlib
+from base64 import b64encode
+print(hashlib.md5("abc").hexdigest())  # error: argument `data` of `md5` must be `bytes`, not `str`
+print(b64encode("abc"))  # error: argument `s` of `b64encode` must be `bytes`, not `str`
+print(b"a" + "b")  # error: must be `bytes`, not `str`
+data = b"abc"
+data[0] = 65  # error: `bytes` does not support assignment to elements
+data[0:1] = b"x"  # error: a slice of `bytes` cannot be changed
+del data[0]  # error: elements of `bytes` cannot be deleted
+text: str = b"abc"  # error: `text` is `str`; cannot assign a value of type `bytes`
+print(b"abc" == "abc")  # error: cannot compare `bytes` with `str`
+print("%s" % b"x", b"%d" % 3)  # error: `%` does not work between `bytes` and `int`
+print("a" + b"b")  # error: `+` does not work between `str` and `bytes`

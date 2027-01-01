@@ -1,0 +1,37 @@
+import asyncio
+# Restoran: koki, pelayan, dan pelanggan
+class Dapur:
+    def __init__(self, koki):
+        self.kompor = asyncio.Semaphore(koki)
+        self.selesai = []
+
+    async def masak(self, menu, lama):
+        async with self.kompor:
+            print("mulai", menu)
+            await asyncio.sleep(lama)
+            self.selesai.append(menu)
+            print("siap", menu)
+            return menu
+
+async def pelayan(nama, pesanan, dapur, hasil):
+    while True:
+        nomor, menu, lama = await pesanan.get()
+        hasil[nomor] = (nama, await dapur.masak(menu, lama))
+        pesanan.task_done()
+
+async def main():
+    pesanan = asyncio.PriorityQueue()
+    for i, (menu, lama) in enumerate([("nasi goreng", 0.18), ("teh", 0.04), ("sate", 0.25), ("bakso", 0.04)]):
+        pesanan.put_nowait((i, menu, lama))
+    dapur = Dapur(2)
+    hasil = {}
+    staf = [asyncio.create_task(pelayan(n, pesanan, dapur, hasil)) for n in ("Ana", "Budi")]
+    await pesanan.join()
+    for s in staf:
+        s.cancel()
+    print(await asyncio.gather(*staf, return_exceptions=True) != [])
+    print(dapur.selesai)
+    for k in sorted(hasil):
+        print(k, *hasil[k])
+
+asyncio.run(main())

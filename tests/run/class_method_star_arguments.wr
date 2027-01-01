@@ -1,0 +1,15 @@
+# Class methods and methods called with *args and **kwargs at once
+class P:
+    def __init__(self, x, y=2): self.x = x; self.y = y
+    @classmethod
+    def make(cls, x, y=2): return cls(x, y)
+    @classmethod
+    def go(cls, *args, **kw):
+        print(args, kw)
+        return P.make(*args, **kw)
+    def add(self, a, b=1): return self.x + a * b
+    def both(self, *args, **kw):
+        print(args, kw)
+        return self.add(*args, **kw)
+p = P.go(1); q = P.go(3, y=4)
+print(p.x + p.y, q.x * q.y, p.both(3), p.both(3, b=4))

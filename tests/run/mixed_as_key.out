@@ -1,0 +1,89 @@
+3 false false false false false false false false true
+none 0 none none - none ?
+0 0
+KeyError 3
+KeyError 3
+KeyError 3
+ValueError 3 is not in list
++ true true false false false false true false false
+1 1 none none - none ?
+1 0
+1
+KeyError '+'
+KeyError '+'
+0
+2 false false true true false false false true true
+none 0 two two two none ?
+0 2
+KeyError 2
+two
+KeyError 2
+ValueError 2 is not in list
+2.0 false false true true false false false true true
+none 0 two two two none ?
+0 2
+KeyError 2.0
+two
+KeyError 2.0
+ValueError 2.0 is not in list
+0.5 false false false true false false false false true
+none 0 none none half none ?
+0 0
+KeyError 0.5
+KeyError 0.5
+KeyError 0.5
+ValueError 0.5 is not in list
+true false false true false true false false true true
+none 0 one one - none ?
+0 1
+KeyError true
+one
+KeyError true
+ValueError true is not in list
+none false false false false false false false false true
+none 0 none none - none ?
+0 0
+KeyError none
+KeyError none
+KeyError none
+ValueError none is not in list
+(0, 1) false false false false false true false false true
+none 0 none none - a a
+0 0
+KeyError (0, 1)
+KeyError (0, 1)
+a
+ValueError (0, 1) is not in list
+x false false false false false false true false true
+none 0 none none - none ?
+1 0
+KeyError 'x'
+KeyError 'x'
+KeyError 'x'
+1
+(2, 'a') false false false false false false false false true
+none 0 none none - none ?
+0 0
+KeyError (2, 'a')
+KeyError (2, 'a')
+KeyError (2, 'a')
+ValueError (2, 'a') is not in list
+-1 none
+list.remove(x): x not in list
+del 1
+2 none
+del 'b'
+-1 none
+list.remove(x): x not in list
+del none
+['*', '-', 'a'] {'a': 1} ['a', 'a']
+unhashable type: 'list'
+14
+true 5
+false none
+false s
+false none
+true true false false true
+true true true true false
+true true false false true
+[false, true, true, false, false, false]

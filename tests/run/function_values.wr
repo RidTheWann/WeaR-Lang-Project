@@ -1,0 +1,25 @@
+def shout(s: str) -> str: return s.upper() + "!"
+f = shout
+print(f("hi"), ["a", "b"].map(shout))
+class Greeter:
+    word: str
+    def greet(self, name: str) -> str: return self.word + " " + name
+g = Greeter("Hello")
+m = g.greet          # captures g
+print(m("Ana"))
+g.word = "Bye"
+print(m("Ana"), ["x", "y"].map(g.greet))
+print(map(str, [1, 2]), map(len, ["a", "bcd"]), ["1", "2"].map(int))
+class Point:
+    x: int
+    def __str__(self) -> str: return f"P{self.x}"
+points = [1, 2, 3].map(Point)
+print(points[2], len(points))
+def pick(name: str) -> fn(float) -> float:
+    if name == "double": return x => x * 2
+    return x => x
+print(pick("double")(4), pick("same")(4))
+table = [("up", 1), ("down", -1)]
+handlers: dict[str, fn() -> int] = {}
+for name, step in table: handlers[name] = () => step
+print(handlers["up"](), handlers["down"]())

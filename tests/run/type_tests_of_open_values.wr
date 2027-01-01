@@ -1,0 +1,48 @@
+# isinstance of values whose type is known only later
+def longest(vals):
+    best = None
+    for v in vals:
+        if best is None or isinstance(best, int) and best < v:
+            best = v
+    return best
+print(longest([3, 9, 2]), longest([]))
+def kinds(vals):
+    last = None
+    out = []
+    for v in vals:
+        out.append((isinstance(last, str), type(last).__name__, callable(last)))
+        last = v
+    return out
+print(kinds(["a", "b"]), kinds([1, 2]), kinds([1, "a"]))
+st = {}
+def look(key):
+    v = st.get(key)
+    if isinstance(v, int): return "int"
+    return "no"
+print(look("a"))
+st["a"] = 5
+print(look("a"))
+class Box:
+    def __init__(self): self.v = None
+    def put(self, x):
+        if isinstance(self.v, str): self.v += x
+        else: self.v = x
+        return self.v
+b = Box()
+print(b.put("a"), b.put("b"))
+def m(vals):
+    last = None
+    n = 0
+    for v in vals:
+        match last:
+            case int(): n += 1
+            case None: n += 100
+            case _: n += 10
+        last = v
+    return n
+print(m([1, 2, 3]))
+last = None
+for v in [1, "a", 2]:
+    print(isinstance(last, str))
+    last = v
+print(isinstance(longest([1]), int), hasattr(last, "x"))

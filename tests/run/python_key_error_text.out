@@ -1,0 +1,14 @@
+1
+missing: 'pen' KeyError('pen') ('pen',) true 'pen'|KeyError('pen')
+missing: "it's" KeyError("it's") ("it's",) true "it's"|KeyError("it's")
+missing: 'pen' KeyError('pen') ('pen',) 3
+missing: 'pen'
+missing: 7 KeyError(7) 7!
+'a' | KeyError('a')
+5 | KeyError(5)
+ | KeyError()
+'b' | NoUser('b')
+'item 3' | NoItem('item 3')
+no room left | NoRoom('c')
+ValueError() ValueError('x') () ('x',) 0
+'dictionary is empty'

@@ -1,0 +1,13 @@
+2 4
+1
+2
+2
+3
+7
+3
+{'host': 'h', 'port': 80, 'debug': false}
+{'a': 1, 'b': 2} {'a': 1, 'c': 3}
+5 8
+(8, 5, [1, 5, 2])
+Namespace(n=3, rasio=0.5)
+argument n: invalid int value: 'x'

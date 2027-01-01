@@ -1,0 +1,26 @@
+# What a class forbids raises an error inside a `try` that takes it; other mistakes only if the handler names the error.
+from abc import ABC, abstractmethod
+class Shape(ABC):
+    @abstractmethod
+    def area(self) -> float: ...
+def g(a, b): return a + b
+try:
+    Shape()          # warning: `Shape` is abstract: it has no `area`
+except TypeError as e:
+    print(e)
+try:
+    print("a" - 1)   # error: `-` does not work between `str` and `int`
+    g(1)             # error: `g` is missing the argument `b`
+    print(unknown)   # error: unknown name `unknown`
+except Exception as e:
+    print(e)
+try:
+    Shape()          # error: `Shape` is abstract: it has no `area`
+    print([1].size)  # error: `list[int]` has no field or method `size`
+except ValueError as e:
+    print(e)
+try:
+    def inner(): return g(1, 2, 3)   # error: `g` takes 2 arguments, found 3
+    inner()
+except TypeError as e:
+    print(e)

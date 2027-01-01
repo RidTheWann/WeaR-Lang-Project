@@ -1,0 +1,24 @@
+11
+'hai\n'
+'dünya\n'
+'akhir'
+'hai\n' 'dünya\nakhir' '' ''
+['hai\n', 'dünya\n', 'akhir!\n', 'x'] true
+[Errno 2] No such file or directory: 'missing.txt'
+I/O operation on closed file.
+not writable
+ValueError the mode of a file of bytes must be written out in the call: open(path, "rb")
+FileExistsError [Errno 17] File exists: 'a.txt'
+opened
+5 b c
+stop before
+kept
+199990000
+closing a
+in b
+closing b
+no name
+closing unnamed
+hai
+2 1 true
+out

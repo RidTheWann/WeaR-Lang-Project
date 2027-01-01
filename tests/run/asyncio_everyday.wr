@@ -1,0 +1,170 @@
+# Callbacks, shared state, streams of values and cleanup with asyncio, as people write it for Python.
+import asyncio
+import random
+from typing import Optional, AsyncIterator, Callable, Awaitable
+from contextlib import asynccontextmanager
+from collections import defaultdict
+
+class EventBus:
+    def __init__(self):
+        self.handlers = defaultdict(list)
+    def on(self, name):
+        def deco(fn):
+            self.handlers[name].append(fn)
+            return fn
+        return deco
+    async def emit(self, name, value):
+        for h in self.handlers[name]:
+            await h(value)
+
+bus = EventBus()
+log = []
+
+@bus.on("saved")
+async def note(v):
+    await asyncio.sleep(0)
+    log.append(f"note {v}")
+
+@bus.on("saved")
+async def note2(v):
+    log.append(f"note2 {v}")
+
+class Account:
+    def __init__(self, balance: int):
+        self.balance = balance
+        self.lock = asyncio.Lock()
+    async def withdraw(self, n: int) -> bool:
+        async with self.lock:
+            if self.balance >= n:
+                await asyncio.sleep(0)
+                self.balance -= n
+                return True
+            return False
+
+@asynccontextmanager
+async def session(name: str):
+    log.append(f"open {name}")
+    try:
+        yield name.upper()
+    finally:
+        log.append(f"close {name}")
+
+async def retry(fn: Callable[[], Awaitable[int]], times: int = 3) -> int:
+    last: Optional[Exception] = None
+    for i in range(times):
+        try:
+            return await fn()
+        except ConnectionError as e:
+            last = e
+            await asyncio.sleep(0)
+    raise last
+
+calls = 0
+async def flaky() -> int:
+    global calls
+    calls += 1
+    if calls < 3:
+        raise ConnectionError(f"try {calls}")
+    return calls * 10
+
+async def always() -> int:
+    raise ConnectionError("down")
+
+class Pages:
+    def __init__(self, n): self.n = n; self.i = 0
+    def __aiter__(self): return self
+    async def __anext__(self):
+        if self.i >= self.n: raise StopAsyncIteration
+        self.i += 1
+        await asyncio.sleep(0)
+        return f"page{self.i}"
+
+async def numbers(n: int) -> AsyncIterator[int]:
+    for i in range(n):
+        yield i
+
+def later(cb):
+    loop = asyncio.get_event_loop()
+    loop.call_soon(cb, 5)
+
+async def pipeline():
+    a: asyncio.Queue = asyncio.Queue(maxsize=2)
+    b: asyncio.Queue = asyncio.Queue()
+    async def produce():
+        for i in range(5):
+            await a.put(i)
+        await a.put(None)
+    async def square():
+        while (x := await a.get()) is not None:
+            await b.put(x * x)
+        await b.put(None)
+    async def consume():
+        out = []
+        while True:
+            x = await b.get()
+            if x is None:
+                return out
+            out.append(x)
+    _, _, out = await asyncio.gather(produce(), square(), consume())
+    return out
+
+async def main():
+    await bus.emit("saved", 7)
+    print(log)
+    acc = Account(100)
+    print(await asyncio.gather(*[acc.withdraw(30) for _ in range(5)]), acc.balance)
+    async with session("db") as s:
+        print(s)
+    print(log[-2:])
+    print(await retry(flaky))
+    try:
+        await retry(always)
+    except ConnectionError as e:
+        print("gave up:", e)
+    async for p in Pages(3): print(p, end=" ")
+    print([n async for n in numbers(3)])
+    got = []
+    later(got.append)
+    await asyncio.sleep(0)
+    print(got)
+    print(await pipeline())
+    t = asyncio.create_task(asyncio.sleep(10, "x"), name="sleeper")
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        print(t.get_name(), "cancelled", t.done())
+    async def cleanup():
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            print("cleaning")
+            raise
+        finally:
+            print("finally")
+    t = asyncio.create_task(cleanup())
+    await asyncio.sleep(0)
+    t.cancel()
+    r = await asyncio.gather(t, return_exceptions=True)
+    print(type(r[0]).__name__)
+    t = asyncio.create_task(retry(always))
+    t.add_done_callback(lambda t: print("done:", t.exception()))
+    await asyncio.wait([t])
+    print(await asyncio.shield(flaky()))
+    cond = asyncio.Condition()
+    items = []
+    async def cons():
+        async with cond:
+            await cond.wait_for(lambda: len(items) > 0)
+            return items.pop()
+    c = asyncio.create_task(cons())
+    await asyncio.sleep(0)
+    async with cond:
+        items.append("item")
+        cond.notify()
+    print(await c)
+    return "end"
+
+if __name__ == "__main__":
+    print(asyncio.run(main()))

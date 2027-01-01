@@ -1,0 +1,15 @@
+done 0
+ok
+done 1
+base Abort('a', 3)
+done 2
+base Stopped('s')
+done 3
+exception v
+abort stopped s exception v
+ok
+out ('a', 3)
+stopped s
+pop from empty list
+pop index out of range
+pop index out of range

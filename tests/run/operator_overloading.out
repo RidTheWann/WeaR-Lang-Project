@@ -1,0 +1,8 @@
+Vec(x=7.0, y=10.0) Vec(x=14.0, y=20.0) Vec(x=3.5, y=5.0) Vec(x=-7.0, y=-10.0) Vec(x=6.0, y=9.0) 2 7.0 10.0
+Vec(x=8.0, y=11.0) true false
+9 true false true
+10 90
+30 40
+yes no
+true false true false true $1.99 [$1.99, $2.50] 50 $1.25 $396.01
+a true false {$2.50: 'a', $1.99: 'b'}

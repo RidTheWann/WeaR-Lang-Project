@@ -1,0 +1,65 @@
+> look
+HALL
+A dusty hall.
+You see a lamp, a statue.
+Exits: east, north
+> get lamp
+Taken: a lamp.
+> take statue
+It won't move.
+> n
+CAVE
+Dark and wet.
+You see a chest.
+Exits: south
+Thunder rolls over the cave.
+> open chest
+It is locked.
+> s
+HALL
+You see a statue.
+Exits: east, north
+> e
+ATTIC
+Spiders.
+You see a key, a bag.
+Exits: west
+> take the key
+Taken: a key.
+> open bag
+Empty.
+> w
+HALL
+You see a statue.
+Exits: east, north
+> north
+I don't know how to north.
+> open chest
+Open what?
+> take orb
+There is no orb here.
+> take
+Take what?
+> dance
+I don't know how to dance.
+> i
+Carrying: lamp, key
+> take chest
+There is no chest here.
+> drop lamp
+Dropped.
+> l
+HALL
+You see a statue, a lamp.
+Exits: east, north
+> west
+I don't know how to west.
+> 
+Pardon?
+> take coin
+There is no coin here.
+> open lamp
+You can't open the lamp.
+{"room": "Hall", "bag": ["key"], "turn": 19, "used": {"take": 7, "go": 4}} ['west', 'take coin', 'open lamp'] 3 11
+['key'] 12 ['a chest'] ['EAST', 'NORTH', 'SOUTH', 'WEST']
+over: 19 turns

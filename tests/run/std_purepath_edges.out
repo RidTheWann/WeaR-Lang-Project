@@ -1,0 +1,296 @@
+'' . PurePosixPath('.') () '' '' '' [] '' '' '' false
+   . [] 0 . x /x . ../y
+   wn PurePosixPath('.') has an empty name
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('.') has an empty name
+   ws PurePosixPath('.') has an empty name
+   ws PurePosixPath('.') has an empty name
+   ws PurePosixPath('.') has an empty name
+   ws PurePosixPath('.') has an empty name
+   ws PurePosixPath('.') has an empty name
+   wt Invalid name ''
+   wt PurePosixPath('.') has an empty name
+'..' .. PurePosixPath('..') ('..',) '..' '..' '' [] '' '' '' false
+   . ['.'] 1 .. ../x /x .. ../../y
+   wn PurePosixPath('n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('..')
+   ws PurePosixPath('...x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('...x.y')
+   ws Invalid name '...x/'
+   wt Invalid name ''
+   wt PurePosixPath('s.t')
+'/' / PurePosixPath('/') ('/',) '' '' '' [] '/' '/' '' true
+   / [] 0 / /x /x / /../y
+   wn PurePosixPath('/') has an empty name
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('/') has an empty name
+   ws PurePosixPath('/') has an empty name
+   ws PurePosixPath('/') has an empty name
+   ws PurePosixPath('/') has an empty name
+   ws PurePosixPath('/') has an empty name
+   ws PurePosixPath('/') has an empty name
+   wt Invalid name ''
+   wt PurePosixPath('/') has an empty name
+'//' // PurePosixPath('//') ('//',) '' '' '' [] '//' '//' '' true
+   // [] 0 // //x /x // //../y
+   wn PurePosixPath('//') has an empty name
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('//') has an empty name
+   ws PurePosixPath('//') has an empty name
+   ws PurePosixPath('//') has an empty name
+   ws PurePosixPath('//') has an empty name
+   ws PurePosixPath('//') has an empty name
+   ws PurePosixPath('//') has an empty name
+   wt Invalid name ''
+   wt PurePosixPath('//') has an empty name
+'///a' /a PurePosixPath('/a') ('/', 'a') 'a' 'a' '' [] '/' '/' '' true
+   / ['/'] 1 /a /a/x /x /a /a/../y
+   wn PurePosixPath('/n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('/a')
+   ws PurePosixPath('/a.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('/a.x.y')
+   ws Invalid name 'a.x/'
+   wt Invalid name ''
+   wt PurePosixPath('/s.t')
+'//a/b' //a/b PurePosixPath('//a/b') ('//', 'a', 'b') 'b' 'b' '' [] '//' '//' '' true
+   //a ['//a', '//'] 2 //a/b //a/b/x /x //a/b //a/b/../y
+   wn PurePosixPath('//a/n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('//a/b')
+   ws PurePosixPath('//a/b.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('//a/b.x.y')
+   ws Invalid name 'b.x/'
+   wt Invalid name ''
+   wt PurePosixPath('//a/s.t')
+'a//b/' a/b PurePosixPath('a/b') ('a', 'b') 'b' 'b' '' [] '' '' '' false
+   a ['a', '.'] 2 a/b a/b/x /x a/b a/b/../y
+   wn PurePosixPath('a/n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('a/b')
+   ws PurePosixPath('a/b.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('a/b.x.y')
+   ws Invalid name 'b.x/'
+   wt Invalid name ''
+   wt PurePosixPath('a/s.t')
+'a/../b' a/../b PurePosixPath('a/../b') ('a', '..', 'b') 'b' 'b' '' [] '' '' '' false
+   a/.. ['a/..', 'a', '.'] 3 a/../b a/../b/x /x a/../b a/../b/../y
+   wn PurePosixPath('a/../n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('a/../b')
+   ws PurePosixPath('a/../b.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('a/../b.x.y')
+   ws Invalid name 'b.x/'
+   wt Invalid name ''
+   wt PurePosixPath('a/../s.t')
+'/./a' /a PurePosixPath('/a') ('/', 'a') 'a' 'a' '' [] '/' '/' '' true
+   / ['/'] 1 /a /a/x /x /a /a/../y
+   wn PurePosixPath('/n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('/a')
+   ws PurePosixPath('/a.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('/a.x.y')
+   ws Invalid name 'a.x/'
+   wt Invalid name ''
+   wt PurePosixPath('/s.t')
+'.a.b' .a.b PurePosixPath('.a.b') ('.a.b',) '.a.b' '.a' '.b' ['.b'] '' '' '' false
+   . ['.'] 1 .a.b .a.b/x /x .a.b .a.b/../y
+   wn PurePosixPath('n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('.a')
+   ws PurePosixPath('.a.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('.a.x.y')
+   ws Invalid name '.a.x/'
+   wt PurePosixPath('.a.b') has a non-empty suffix
+   wt PurePosixPath('s.t.b')
+'a.' a. PurePosixPath('a.') ('a.',) 'a.' 'a.' '' [] '' '' '' false
+   . ['.'] 1 a. a./x /x a. a./../y
+   wn PurePosixPath('n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('a.')
+   ws PurePosixPath('a..x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('a..x.y')
+   ws Invalid name 'a..x/'
+   wt Invalid name ''
+   wt PurePosixPath('s.t')
+'a..b' a..b PurePosixPath('a..b') ('a..b',) 'a..b' 'a.' '.b' ['.', '.b'] '' '' '' false
+   . ['.'] 1 a..b a..b/x /x a..b a..b/../y
+   wn PurePosixPath('n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('a.')
+   ws PurePosixPath('a..x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('a..x.y')
+   ws Invalid name 'a..x/'
+   wt PurePosixPath('a..b') has a non-empty suffix
+   wt PurePosixPath('s.t.b')
+'a.b/.c' a.b/.c PurePosixPath('a.b/.c') ('a.b', '.c') '.c' '.c' '' [] '' '' '' false
+   a.b ['a.b', '.'] 2 a.b/.c a.b/.c/x /x a.b/.c a.b/.c/../y
+   wn PurePosixPath('a.b/n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('a.b/.c')
+   ws PurePosixPath('a.b/.c.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('a.b/.c.x.y')
+   ws Invalid name '.c.x/'
+   wt Invalid name ''
+   wt PurePosixPath('a.b/s.t')
+'éè.tüt' éè.tüt PurePosixPath('éè.tüt') ('éè.tüt',) 'éè.tüt' 'éè' '.tüt' ['.tüt'] '' '' '' false
+   . ['.'] 1 éè.tüt éè.tüt/x /x éè.tüt éè.tüt/../y
+   wn PurePosixPath('n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('éè')
+   ws PurePosixPath('éè.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('éè.x.y')
+   ws Invalid name 'éè.x/'
+   wt PurePosixPath('éè.tüt') has a non-empty suffix
+   wt PurePosixPath('s.t.tüt')
+'a\nb.c' a
+b.c PurePosixPath('a\nb.c') ('a\nb.c',) 'a\nb.c' 'a\nb' '.c' ['.c'] '' '' '' false
+   . ['.'] 1 a
+b.c a
+b.c/x /x a
+b.c a
+b.c/../y
+   wn PurePosixPath('n.x')
+   wn Invalid name ''
+   wn Invalid name '.'
+   wn Invalid name 'a/b'
+   ws PurePosixPath('a\nb')
+   ws PurePosixPath('a\nb.x')
+   ws Invalid suffix 'x'
+   ws Invalid suffix '.'
+   ws PurePosixPath('a\nb.x.y')
+   ws Invalid name 'a\nb.x/'
+   wt PurePosixPath('a\nb.c') has a non-empty suffix
+   wt PurePosixPath('s.t.c')
+'' '' true true false . | .
+'' '/' false false false '.' is not in the subpath of '/' | '.' and '/' have different anchors
+'' 'a' false false true '.' is not in the subpath of 'a' | ..
+'' 'a/b' false false true '.' is not in the subpath of 'a/b' | ../..
+'' '/a/b' false false false '.' is not in the subpath of '/a/b' | '.' and '/a/b' have different anchors
+'' '//a' false false false '.' is not in the subpath of '//a' | '.' and '//a' have different anchors
+'' '..' false false true '.' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'' 'ab' false false true '.' is not in the subpath of 'ab' | ..
+'' 'a/../b' false false true '.' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'/' '' false false true '/' is not in the subpath of '.' | '/' and '.' have different anchors
+'/' '/' true true false . | .
+'/' 'a' false false true '/' is not in the subpath of 'a' | '/' and 'a' have different anchors
+'/' 'a/b' false false true '/' is not in the subpath of 'a/b' | '/' and 'a/b' have different anchors
+'/' '/a/b' false false true '/' is not in the subpath of '/a/b' | ../..
+'/' '//a' false false true '/' is not in the subpath of '//a' | '/' and '//a' have different anchors
+'/' '..' false false true '/' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'/' 'ab' false false true '/' is not in the subpath of 'ab' | '/' and 'ab' have different anchors
+'/' 'a/../b' false false true '/' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'a' '' true false false a | a
+'a' '/' false false false 'a' is not in the subpath of '/' | 'a' and '/' have different anchors
+'a' 'a' true true false . | .
+'a' 'a/b' false false true 'a' is not in the subpath of 'a/b' | ..
+'a' '/a/b' false false false 'a' is not in the subpath of '/a/b' | 'a' and '/a/b' have different anchors
+'a' '//a' false false false 'a' is not in the subpath of '//a' | 'a' and '//a' have different anchors
+'a' '..' false false false 'a' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'a' 'ab' false false true 'a' is not in the subpath of 'ab' | ../a
+'a' 'a/../b' false false true 'a' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'a/b' '' true false false a/b | a/b
+'a/b' '/' false false false 'a/b' is not in the subpath of '/' | 'a/b' and '/' have different anchors
+'a/b' 'a' true false false b | b
+'a/b' 'a/b' true true false . | .
+'a/b' '/a/b' false false false 'a/b' is not in the subpath of '/a/b' | 'a/b' and '/a/b' have different anchors
+'a/b' '//a' false false false 'a/b' is not in the subpath of '//a' | 'a/b' and '//a' have different anchors
+'a/b' '..' false false false 'a/b' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'a/b' 'ab' false false true 'a/b' is not in the subpath of 'ab' | ../a/b
+'a/b' 'a/../b' false false false 'a/b' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'/a/b' '' false false true '/a/b' is not in the subpath of '.' | '/a/b' and '.' have different anchors
+'/a/b' '/' true false false a/b | a/b
+'/a/b' 'a' false false true '/a/b' is not in the subpath of 'a' | '/a/b' and 'a' have different anchors
+'/a/b' 'a/b' false false true '/a/b' is not in the subpath of 'a/b' | '/a/b' and 'a/b' have different anchors
+'/a/b' '/a/b' true true false . | .
+'/a/b' '//a' false false false '/a/b' is not in the subpath of '//a' | '/a/b' and '//a' have different anchors
+'/a/b' '..' false false true '/a/b' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'/a/b' 'ab' false false true '/a/b' is not in the subpath of 'ab' | '/a/b' and 'ab' have different anchors
+'/a/b' 'a/../b' false false true '/a/b' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'//a' '' false false true '//a' is not in the subpath of '.' | '//a' and '.' have different anchors
+'//a' '/' false false false '//a' is not in the subpath of '/' | '//a' and '/' have different anchors
+'//a' 'a' false false true '//a' is not in the subpath of 'a' | '//a' and 'a' have different anchors
+'//a' 'a/b' false false true '//a' is not in the subpath of 'a/b' | '//a' and 'a/b' have different anchors
+'//a' '/a/b' false false true '//a' is not in the subpath of '/a/b' | '//a' and '/a/b' have different anchors
+'//a' '//a' true true false . | .
+'//a' '..' false false true '//a' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'//a' 'ab' false false true '//a' is not in the subpath of 'ab' | '//a' and 'ab' have different anchors
+'//a' 'a/../b' false false true '//a' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'..' '' true false false .. | ..
+'..' '/' false false false '..' is not in the subpath of '/' | '..' and '/' have different anchors
+'..' 'a' false false true '..' is not in the subpath of 'a' | ../..
+'..' 'a/b' false false true '..' is not in the subpath of 'a/b' | ../../..
+'..' '/a/b' false false false '..' is not in the subpath of '/a/b' | '..' and '/a/b' have different anchors
+'..' '//a' false false false '..' is not in the subpath of '//a' | '..' and '//a' have different anchors
+'..' '..' true true false . | .
+'..' 'ab' false false true '..' is not in the subpath of 'ab' | ../..
+'..' 'a/../b' false false true '..' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'ab' '' true false false ab | ab
+'ab' '/' false false false 'ab' is not in the subpath of '/' | 'ab' and '/' have different anchors
+'ab' 'a' false false false 'ab' is not in the subpath of 'a' | ../ab
+'ab' 'a/b' false false false 'ab' is not in the subpath of 'a/b' | ../../ab
+'ab' '/a/b' false false false 'ab' is not in the subpath of '/a/b' | 'ab' and '/a/b' have different anchors
+'ab' '//a' false false false 'ab' is not in the subpath of '//a' | 'ab' and '//a' have different anchors
+'ab' '..' false false false 'ab' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'ab' 'ab' true true false . | .
+'ab' 'a/../b' false false false 'ab' is not in the subpath of 'a/../b' | '..' segment in 'a/../b' cannot be walked
+'a/../b' '' true false false a/../b | a/../b
+'a/../b' '/' false false false 'a/../b' is not in the subpath of '/' | 'a/../b' and '/' have different anchors
+'a/../b' 'a' true false false ../b | ../b
+'a/../b' 'a/b' false false true 'a/../b' is not in the subpath of 'a/b' | ../../b
+'a/../b' '/a/b' false false false 'a/../b' is not in the subpath of '/a/b' | 'a/../b' and '/a/b' have different anchors
+'a/../b' '//a' false false false 'a/../b' is not in the subpath of '//a' | 'a/../b' and '//a' have different anchors
+'a/../b' '..' false false false 'a/../b' is not in the subpath of '..' | '..' segment in '..' cannot be walked
+'a/../b' 'ab' false false true 'a/../b' is not in the subpath of 'ab' | ../a/../b
+'a/../b' 'a/../b' true true false . | .

@@ -1,0 +1,26 @@
+# `raise A from b`: `e.__cause__`.
+class AppError(Exception):
+    def __init__(self, code, msg): super().__init__(msg); self.code = code
+def load(s):
+    try: return int(s)
+    except ValueError as e: raise AppError(3, "bad number") from e
+try: load("x")
+except AppError as e:
+    print(e, e.code, repr(e.__cause__), type(e.__cause__).__name__, isinstance(e.__cause__, ValueError))
+    if e.__cause__: print("because", e.__cause__)
+try: raise RuntimeError("a") from None
+except RuntimeError as e: print(e.__cause__ is None)
+try: raise RuntimeError("a")
+except RuntimeError as e: print(e.__cause__)
+try: raise KeyError("k") from ValueError
+except KeyError as e: print(repr(e), repr(e.__cause__))
+def chain(e):
+    out = []
+    while e is not None: out.append(str(e)); e = e.__cause__
+    return out
+try:
+    try:
+        try: 1 // 0
+        except ZeroDivisionError as e: raise ValueError("two") from e
+    except ValueError as e: raise TypeError("three") from e
+except TypeError as e: print(chain(e))

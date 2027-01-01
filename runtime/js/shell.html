@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<!-- Page of `wear build --target web`. TITLE is replaced by HTML-escaped text (in two places), SCRIPT by an
+     ES module that contains no end tag of a script. Everything the page needs is in this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{TITLE}}</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f6f7f9; --panel: #ffffff; --line: #d9dde3; --text: #1c2128; --faint: #6a737d; --error: #c4262e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #0f1216; --panel: #171b21; --line: #2b313a; --text: #dfe4ea; --faint: #8b949e; --error: #ff7b72; }
+  }
+  * { box-sizing: border-box; }
+  html { height: 100%; }
+  body {
+    margin: 0; min-height: 100%; padding: clamp(8px, 2.5vw, 24px); display: flex; flex-direction: column; gap: 16px;
+    background: var(--page); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  [hidden] { display: none !important; }
+  #wear-canvas { max-width: 100%; margin: 0 auto; border-radius: 8px; background: #000; }
+  #wear-console {
+    display: flex; flex-direction: column; min-height: 3rem; max-height: calc(100vh - 2 * clamp(8px, 2.5vw, 24px));
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  }
+  #wear-canvas:not([hidden]) ~ #wear-console { max-height: 40vh; }
+  #wear-console header {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--line);
+    color: var(--faint); font-size: 13px;
+  }
+  #wear-console header span:first-child { font-weight: 600; color: var(--text); margin-right: auto; }
+  #wear-console button {
+    font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 6px; padding: 2px 8px; cursor: pointer;
+  }
+  #wear-console button:hover, #wear-console button:focus-visible { border-color: var(--line); color: var(--text); }
+  #wear-output {
+    margin: 0; padding: 12px 14px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere;
+    tab-size: 4; font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  }
+  #wear-output .error { color: var(--error); }
+</style>
+</head>
+<body>
+<canvas id="wear-canvas" hidden></canvas>
+<section id="wear-console" aria-label="Console" hidden>
+  <header><span>{{TITLE}}</span><span id="wear-status" role="status"></span><button type="button" id="wear-clear">Clear</button></header>
+  <pre id="wear-output" tabindex="0"></pre>
+</section>
+<script>
+(() => {
+  const byId = (id) => document.getElementById(id);
+  const panel = byId("wear-console"), output = byId("wear-output"), status = byId("wear-status");
+  const LIMIT = 2000000; // characters kept, so that a program that prints forever does not fill the memory
+  let queue = [], timer = 0, frame = 0, size = 0, unread = "";
+
+  // Text is collected and added once per frame, one node per run of the same kind.
+  const show = () => {
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    timer = 0;
+    const parts = queue;
+    queue = [];
+    if (!parts.length) return;
+    const follow = output.scrollTop + output.clientHeight >= output.scrollHeight - 8;
+    const added = document.createDocumentFragment();
+    for (const { fd, text } of parts) {
+      const all = text.join("");
+      size += all.length;
+      if (fd === 2) {
+        const span = document.createElement("span");
+        span.className = "error";
+        span.textContent = all;
+        added.append(span);
+      } else {
+        added.append(all);
+      }
+    }
+    output.append(added);
+    while (size > LIMIT && output.childNodes.length > 1) {
+      size -= output.firstChild.textContent.length;
+      output.firstChild.remove();
+    }
+    panel.hidden = false;
+    if (follow) output.scrollTop = output.scrollHeight;
+  };
+  const schedule = () => {
+    if (timer) return;
+    frame = requestAnimationFrame(show);
+    timer = setTimeout(show, 250); // hidden tabs get no animation frames
+  };
+
+  globalThis.__wear_write = (fd, text) => {
+    const last = queue[queue.length - 1];
+    if (last && last.fd === fd) last.text.push(text);
+    else queue.push({ fd, text: [text] });
+    unread = (unread + text).slice(-2000);
+    schedule();
+  };
+  // `input()`. The page is not drawn while the dialog is open, so the dialog shows what was printed since the last one.
+  globalThis.__wear_read = () => {
+    show();
+    const line = prompt(unread.split("\n").slice(-15).join("\n"));
+    __wear_write(1, `${line ?? ""}\n`);
+    unread = "";
+    return line;
+  };
+  globalThis.__wear_exit = (code) => {
+    status.textContent = code === 0 ? "finished" : `stopped with status ${code}`;
+    if (code !== 0) schedule();
+  };
+  // What the program itself could not report, for example a syntax error or a failed download.
+  const report = (e) => {
+    const head = String(e), stack = String(e?.stack ?? ""); // only some browsers repeat the message in the stack
+    __wear_write(2, `${(stack.includes(head) ? stack : `${head}\n${stack}`).trimEnd()}\n`);
+  };
+  addEventListener("error", (e) => { if (e.message) report(e.error ?? e.message); });
+  addEventListener("unhandledrejection", (e) => report(e.reason));
+  byId("wear-clear").addEventListener("click", () => {
+    output.textContent = "";
+    size = 0;
+  });
+})();
+</script>
+<script type="module">
+{{SCRIPT}}
+</script>
+</body>
+</html>

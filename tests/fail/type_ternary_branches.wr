@@ -1,0 +1,4 @@
+# strict
+class Cat: pass
+x = 1 if true else Cat()    # error: the two branches have different types
+print(x)

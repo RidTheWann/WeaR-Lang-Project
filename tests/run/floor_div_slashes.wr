@@ -1,0 +1,21 @@
+# `//` divides as in Python, if the file does not use it for comments.
+x = 17
+y = 5
+print(x // y, -x // y, x // -y, 17.5 // 2, (x + 1) // (y - 2))
+print([n // 2 for n in range(6)], f"{x // y} {x//y:03d}", x//y)
+x //= 3
+print(x)
+xs = [1, 2, 3, 4, 5]
+print(xs[len(xs) // 2], xs[: len(xs) // 2], xs[len(xs) // 2:])
+if x // 2 == 2: print("two")
+while x // 2: x -= 1
+print(x)    // two words are still a comment
+half = (x + 9
+        // 2)
+print(half, x // 1 if y // 2 else 0)
+d = {x // 1: "a", y // 1: "b"}
+print(d, "http://example.com // text")
+minutes = 135
+print(f"{minutes // 60}:{minutes % 60:02d}")
+def mid(lo: int, hi: int) -> int: return (lo + hi) // 2
+print(mid(3, 8))

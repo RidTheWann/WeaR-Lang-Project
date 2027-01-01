@@ -1,0 +1,5 @@
+<crate> 7 ['box:grow 4', 'box:done', 'box:again'] true true true
+23 ['log:grow 1']
+box:seen
+log:seen
+[] []

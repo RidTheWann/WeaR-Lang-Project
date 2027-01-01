@@ -1,0 +1,13 @@
+# A value of any kind in a conditional expression, among texts
+import json
+j = json.loads("[1, 2.5]")
+def f(j): return {"a": "x", "b": j[0], "c": "y"}
+print(f(j))
+d = {"a": "x", "b": j[0], "c": "y"}
+print(d, ["a", j[1]], {"a": 1, "b": j[1]}, [1, j[1]], [0.5, j[0]])
+def g(j, t): return {"a": "x", "b": j[0] if t else j[1], "c": "y"}
+print(g(j, True))
+def h(j, t): return ["x", j[0] if t else j[1]]
+print(h(j, True))
+def k(j, t): return [1, j[0] if t else j[1]]
+print(k(j, False))

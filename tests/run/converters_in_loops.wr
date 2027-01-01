@@ -1,0 +1,31 @@
+# `for t in (int, float)`: every function keeps the type of its result
+def convert(v):
+    for t in (int, float):
+        try: return t(v)
+        except ValueError: pass
+    return v
+def second(v):
+    for t in [int, float, str]:
+        try:
+            return t(v)
+        except ValueError:
+            continue
+def third(v):
+    for conv in (int, float):
+        try:
+            x = conv(v)
+            break
+        except ValueError: pass
+    else:
+        x = v
+    return x
+def four(v, types=(int, float)):
+    for t in types:
+        try: return t(v)
+        except ValueError: pass
+    return None
+fs = {"i": int, "f": float, "s": str}
+print([convert(x) for x in ["8080", "1.5", "abc"]], second("1"), second("x"), second("2.5"), third("4"), third("4.5"), third("q"), four("3"), four("1.5"))
+print(fs["i"]("3"), fs["f"]("3"), fs["s"](3))
+types = [int, float, int]
+print([t(x) for t, x in zip(types, ["1", "2", "3"])])

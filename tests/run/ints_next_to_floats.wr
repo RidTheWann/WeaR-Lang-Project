@@ -1,0 +1,19 @@
+# Comparing ints with floats, or looking for a float among ints, leaves the ints as they are
+xs = [1, 2, 3]
+print(2.5 in xs, 2.0 in xs, xs, 2.0 in {1, 2}, 2.0 in (1, 2), float("nan") in xs, float("inf") in xs, 1e300 in xs)
+print(xs == [1.0, 2.0, 3.0], xs != [1.5], xs < [1.5], xs)
+ages = {"a": 7}
+print(ages.get("a") == 7.5, ages["a"] > 7.5, ages["a"] + 0.5, ages)
+ages["b"] = 8
+g = ages.get("a")
+if g is not None and g < 7.5: print(g)
+print(max(ages["a"], 7.5), min(ages["a"], 0.5), ages)
+mean = sum(xs) / len(xs)
+print(mean in xs, mean == xs[1], xs)
+print(2.5 in range(4), 2.0 in range(4), 3.0 in range(1, 9, 2), 4.0 in range(1, 9, 2), 2.0 not in range(1, 9))
+ys = [x * 1.0 for x in xs]
+print(ys == xs, xs == ys, xs, ys)
+a = 1
+print(a == 1.0, a, a < 1.5)
+def has(v, vs): return v in vs
+print(has(2.0, [1, 2]), has(2, [1, 2]), has(0.5, {3: "x"}), has(3.0, {3: "x"}))

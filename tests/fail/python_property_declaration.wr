@@ -1,0 +1,10 @@
+class B:
+    @x.setter                   # error: `x` has a setter, but there is no `@property` of that name
+    def x(self, v): pass
+    @property
+    def two(self, n): return n  # error: `two` must take only `self`
+class C:
+    @property
+    def p(self): return 1
+    @p.deleter                  # error: unknown decorator `@p.deleter`
+    def q(self): pass

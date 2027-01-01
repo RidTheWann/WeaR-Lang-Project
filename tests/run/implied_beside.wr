@@ -1,0 +1,16 @@
+# A method that a class has from its other base class is one that all subclasses of the first have.
+class Named:
+    def who(self) -> str: return "I am " + self.title()
+    def parts(self): return [self.title()]
+    def title(self): return "?"
+class Loud:
+    def shout(self): return self.title().upper() + "!"
+    def title(self): return "loud"
+class Up(Named, Loud):
+    def title(self): return "up"
+class Down(Loud, Named): pass
+class Own(Loud):
+    def who(self): return "own"
+    def parts(self): return ["a", "b"]
+xs = [Up(), Down(), Own()]
+for p in xs: print(p.who(), p.shout(), p.parts())

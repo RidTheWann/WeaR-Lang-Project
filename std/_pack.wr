@@ -1,0 +1,78 @@
+# Numbers as bytes, for `struct` and `array`
+import math
+
+def get_int(data: list[u8], at: int, size: int, big: bool, signed: bool) -> int:
+    first = int(data[at if big else at + size - 1])
+    if size == 8 and first >= 128 and not signed:
+        raise OverflowError("the number does not fit in 64 bits")
+    var n = first - 256 if signed and first >= 128 else first
+    if big:
+        for i in range(at + 1, at + size):
+            n = n * 256 + int(data[i])
+    else:
+        for i in range(at + size - 2, at - 1, -1):
+            n = n * 256 + int(data[i])
+    return n
+
+# The lowest `size` bytes of `n`
+def put_int(out: list[u8], at: int, n: int, size: int, big: bool):
+    var rest = n
+    for i in range(size):
+        out[at + size - 1 - i if big else at + i] = u8(rest % 256)
+        rest = rest div 256
+
+# Exponent bits, fraction bits and bias of the numbers with 2, 4 and 8 bytes
+def _form(size: int) -> (int, int): return (52, 1023) if size == 8 else ((23, 127) if size == 4 else (10, 15))
+
+def get_float(data: list[u8], at: int, size: int, big: bool) -> float:
+    fraction, bias = _form(size)
+    top = get_int(data, at if big else at + size - 2, 2, big, false)
+    rest = get_int(data, at + 2 if big else at, size - 2, big, true) if size > 2 else 0
+    low = fraction - 8 * (size - 2)
+    part = 1 << low
+    # The lower bytes were read with a sign, so that 6 of them fit everywhere.
+    whole = 1 << (fraction - low)
+    m = top % part * whole + (rest + whole if rest < 0 else rest)
+    e = top % 32768 div part
+    var x = 0.0
+    if e == 2 * bias + 1:
+        x = __infinity if m == 0 else __infinity - __infinity
+    elif e == 0:
+        x = math.ldexp(float(m), 1 - bias - fraction)
+    else:
+        x = math.ldexp(float(m + (1 << fraction)), e - bias - fraction)
+    return -x if top >= 32768 else x
+
+# False if the number is too large for the size
+def put_float(out: list[u8], at: int, x: float, size: int, big: bool) -> bool:
+    fraction, bias = _form(size)
+    var e = 0
+    var m = 0
+    a = abs(x)
+    if x != x:
+        e = 2 * bias + 1
+        m = 1 << (fraction - 1)
+    elif a - a != 0.0:
+        e = 2 * bias + 1
+    elif a != 0.0:
+        half, two = math.frexp(a)
+        e = two - 1 + bias
+        if e > 0:
+            m = _even(math.ldexp(2.0 * half - 1.0, fraction))
+        else:
+            m = _even(math.ldexp(a, bias - 1 + fraction))
+            e = 0
+        if m == 1 << fraction:
+            m = 0
+            e += 1
+        if e > 2 * bias:
+            return false
+    low = fraction - 8 * (size - 2)
+    whole = 1 << (fraction - low)
+    sign = 32768 if math.copysign(1.0, x) < 0.0 and x == x else 0
+    put_int(out, at if big else at + size - 2, sign + e * (1 << low) + m div whole, 2, big)
+    if size > 2:
+        put_int(out, at + 2 if big else at, m % whole, size - 2, big)
+    return true
+
+def _even(x: float) -> int: return int(__round_even(x))

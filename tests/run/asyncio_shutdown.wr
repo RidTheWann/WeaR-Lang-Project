@@ -1,0 +1,84 @@
+import asyncio
+import contextlib
+
+async def worker(name):
+    try:
+        while True:
+            await asyncio.sleep(0.01)
+    except asyncio.CancelledError:
+        print(name, "stopping")
+        await asyncio.sleep(0)
+        raise
+    finally:
+        print(name, "stopped")
+
+async def main():
+    t0 = asyncio.current_task()
+    print(t0.get_name(), asyncio.current_task().get_name() == t0.get_name())
+    ws = [asyncio.create_task(worker(n), name=f"w-{n}") for n in "ab"]
+    await asyncio.sleep(0)
+    others = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+    others.sort(key=lambda t: t.get_name())
+    print(len(others), sorted(t.get_name() for t in others))
+    for t in others:
+        t.cancel()
+    results = await asyncio.gather(*others, return_exceptions=True)
+    print(len(results), all(isinstance(r, asyncio.CancelledError) for r in results))
+    x = asyncio.create_task(worker("x"))
+    await asyncio.sleep(0)
+    x.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await x
+    print(x.cancelled(), x.done(), len(asyncio.all_tasks()))
+    y = asyncio.create_task(asyncio.sleep(0.01, "y result"))
+    for t in asyncio.all_tasks():
+        if t is not asyncio.current_task():
+            await t
+    print(y.result())
+    z = [asyncio.create_task(worker(n)) for n in "z"]
+    await asyncio.sleep(0)
+    rest = asyncio.all_tasks() - {asyncio.current_task()}
+    for t in rest:
+        t.cancel()
+    await asyncio.gather(*rest, return_exceptions=True)
+    print(len(rest), z[0].cancelled())
+    # a task that ends with an error while the others go on
+    async def fails():
+        await asyncio.sleep(0)
+        raise ValueError("oops")
+    f = asyncio.create_task(fails())
+    done, _ = await asyncio.wait({f})
+    print(f in done, repr(f.exception()))
+    try:
+        await f
+    except ValueError as e:
+        print("again", e)
+    try:
+        async with asyncio.timeout(None):
+            print("no limit")
+    except TimeoutError:
+        print("never")
+    async with asyncio.timeout(10) as cm:
+        cm.reschedule(asyncio.get_running_loop().time() + 0.01)
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            print("inside")
+            raise asyncio.TimeoutError("custom")
+
+try:
+    asyncio.run(main())
+except TimeoutError as e:
+    print("out", e)
+
+loop = asyncio.new_event_loop()
+try:
+    print(loop.run_until_complete(asyncio.sleep(0, 5)))
+finally:
+    loop.close()
+
+async def value():
+    return "v"
+print(asyncio.run(value()))
+with asyncio.Runner() as runner:
+    print(runner.run(value()), runner.run(value()))

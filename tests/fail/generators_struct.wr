@@ -1,0 +1,7 @@
+struct S:
+    n: int
+    def up(self):  # error: a generator cannot change `self` of a struct
+        self.n += 1
+        yield self.n
+s = S(1)
+print(list(s.up()))

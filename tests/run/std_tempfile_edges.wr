@@ -1,0 +1,56 @@
+import os, tempfile
+from pathlib import Path
+from tempfile import TemporaryDirectory, NamedTemporaryFile, mkdtemp, gettempdir
+with TemporaryDirectory() as d:
+    print(type(d).__name__, os.path.isdir(d), os.path.dirname(d) == gettempdir(), os.path.basename(d).startswith("tmp"), len(os.path.basename(d)), oct(os.stat(d).st_mode & 0o777))
+    Path(d, "x").write_text("a")
+    os.makedirs(d + "/a/b/c")
+print(os.path.exists(d))
+with TemporaryDirectory(prefix="pre", suffix="suf", dir=".") as d:
+    n = os.path.basename(d)
+    print(n[:3], n[-3:], os.path.isabs(d), os.path.isdir(d))
+t = TemporaryDirectory()
+print(t.name.startswith(gettempdir()), os.path.isdir(t.name))
+t.cleanup()
+print(os.path.isdir(t.name))
+t.cleanup()
+with TemporaryDirectory() as d:
+    os.rmdir(d)
+print("gone", os.path.exists(d))
+try:
+    with TemporaryDirectory() as d:
+        raise ValueError("inside")
+except ValueError as e:
+    print(e, os.path.exists(d))
+with NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+    f.write("abc")
+    print(f.name.endswith(".txt"), f.closed)
+print(f.closed, Path(f.name).read_text(), oct(os.stat(f.name).st_mode & 0o777))
+os.unlink(f.name)
+with NamedTemporaryFile("w+", dir=".", prefix="q", encoding="utf-8") as f:
+    print(f.write("\u00e9x"), f.seek(0), repr(f.read()), os.path.exists(f.name), os.path.basename(f.name)[0])
+print(os.path.exists(f.name), os.listdir("."))
+f = NamedTemporaryFile("w")
+f.write("x")
+f.flush()
+print(os.path.getsize(f.name))
+f.close()
+print(os.path.exists(f.name))
+f.close()
+p = mkdtemp()
+q = mkdtemp("-s", "p-", ".")
+print(os.path.isdir(p), p != q, os.path.isdir(q), os.path.basename(q)[:2], q[-2:], os.path.isabs(q))
+os.rmdir(p)
+os.rmdir(q)
+for i in range(2):
+    try:
+        if i == 0:
+            mkdtemp(dir="nope")
+        else:
+            NamedTemporaryFile("w", dir="nope")
+    except FileNotFoundError as e:
+        print(type(e).__name__, e.errno, e.strerror)
+print(len({mkdtemp(dir=".") for _ in range(50)}), len(os.listdir(".")))
+with NamedTemporaryFile("w") as f:
+    os.unlink(f.name)
+    print("removed by hand")

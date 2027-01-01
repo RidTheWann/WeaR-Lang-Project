@@ -1,0 +1,67 @@
+class A:
+    def __init__(self):
+        print("A init")
+        self.a = 1
+        super().__init__()
+
+    def who(self):
+        return "A"
+
+    def chain(self):
+        return ["A"]
+
+
+class B(A):
+    def __init__(self):
+        print("B init")
+        super().__init__()
+        self.b = 2
+
+    def who(self):
+        return "B>" + super().who()
+
+    def chain(self):
+        return ["B"] + super().chain()
+
+
+class C(A):
+    def __init__(self):
+        print("C init")
+        super().__init__()
+        self.c = 3
+
+    def who(self):
+        return "C>" + super().who()
+
+    def chain(self):
+        return ["C"] + super().chain()
+
+
+class D(B, C):
+    def __init__(self):
+        print("D init")
+        super().__init__()
+        self.d = 4
+
+    def who(self):
+        return "D>" + super().who()
+
+    def chain(self):
+        return ["D"] + super().chain()
+
+
+d = D()
+print(d.who(), d.chain())
+print(d.a, d.b, d.c, d.d)
+b = B()
+print(b.who(), b.chain())
+xs: list[B] = [b, d]
+for x in xs:
+    x.b += 10
+    print(x.b, x.who())
+ys: list[C] = [C(), d]
+for y in ys:
+    y.c += 100
+    print(y.c, y.who())
+for z in [A(), b, d]:
+    print(z.a, z.who(), isinstance(z, B), isinstance(z, C), isinstance(z, D))

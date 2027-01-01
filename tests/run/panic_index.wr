@@ -1,0 +1,4 @@
+xs = [1, 2, 3]
+print(xs[-3])
+print(xs[len(xs)])
+print("not reached")

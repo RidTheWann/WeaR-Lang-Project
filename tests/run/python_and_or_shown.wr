@@ -1,0 +1,20 @@
+def size(n):
+    return n > 3 and "big" or "small"
+print(size(5), size(1))
+for n in (1, 5):
+    word = n > 3 and "many" or "few"
+    print(word, n % 2 == 1 and "odd" or "even")
+a = 0
+b = 7
+print((b > 3 and a) or b)
+c = b > 3 and a or 9
+print(c, c + 1)
+name = "x"
+print(name and "yes" or "no", "" and "yes" or "no")
+print(b > 3 and "big")
+print(b > 30 and "big")
+if b > 3 and name or a:
+    print("cond")
+print(name and b > 3, a and b > 3, b > 3 and a > 0, name == "x" or 5)
+print(f"{b > 3 and name} {a or b > 9} {not b and 1}")
+print(b > 3 and None, None or 5, None and 5)

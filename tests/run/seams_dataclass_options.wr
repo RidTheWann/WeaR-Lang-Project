@@ -1,0 +1,89 @@
+# Tree and linked structures as data classes; equality, repr of nested and recursive types, kw_only.
+from dataclasses import dataclass, field, KW_ONLY
+from typing import Optional, Iterator, Callable
+
+@dataclass
+class Node:
+    key: int
+    left: "Optional[Node]" = None
+    right: "Optional[Node]" = None
+    def insert(self, key: int) -> None:
+        if key < self.key:
+            if self.left is None: self.left = Node(key)
+            else: self.left.insert(key)
+        elif key > self.key:
+            if self.right is None: self.right = Node(key)
+            else: self.right.insert(key)
+    def __iter__(self) -> Iterator[int]:
+        if self.left: yield from self.left
+        yield self.key
+        if self.right: yield from self.right
+    def depth(self) -> int:
+        return 1 + max([c.depth() for c in (self.left, self.right) if c] + [0])
+
+def build(keys):
+    root = Node(keys[0])
+    for k in keys[1:]: root.insert(k)
+    return root
+t = build([5, 2, 8, 1, 9, 3])
+print(list(t), t.depth(), t == build([5, 8, 2, 1, 3, 9]), t == build([1, 2]))
+print(t)
+
+@dataclass(kw_only=True)
+class Options:
+    verbose: bool = False
+    level: int
+    names: tuple[str, ...] = ()
+print(Options(level=3), Options(level=1, names=("a", "b"), verbose=True))
+
+@dataclass(slots=True)
+class Event:
+    name: str
+    _: KW_ONLY
+    prio: int = 0
+    tags: set[str] = field(default_factory=set)
+print(Event("x", prio=2), Event("y", tags={"q"}).tags)
+
+@dataclass(eq=False)
+class Token:
+    text: str
+a, b = Token("x"), Token("x")
+print(a == b, a == a, len({a, b}), a)
+
+@dataclass(unsafe_hash=True)
+class Key:
+    a: int
+    b: str = "b"
+    note: str = field(default="", hash=False, compare=False)
+print({Key(1): "one"}[Key(1, note="z")], Key(1, "c") == Key(1, "c", "d"))
+
+@dataclass
+class Command:
+    name: str
+    run: Callable[[int], int]
+    aliases: list[str] = field(default_factory=lambda: ["none"])
+commands = [Command("double", lambda n: n * 2), Command("inc", lambda n: n + 1, ["i", "plus"])]
+print([(c.name, c.run(10), c.aliases) for c in commands])
+
+@dataclass(frozen=True)
+class Path:
+    parts: tuple[str, ...]
+    def __truediv__(self, name: str) -> "Path": return Path(self.parts + (name,))
+    def __str__(self): return "/" + "/".join(self.parts)
+    @property
+    def parent(self) -> "Path": return Path(self.parts[:-1])
+home = Path(("home", "ann"))
+print(home / "docs" / "a.txt", (home / "x").parent == home, home, {home: 1}[Path(("home", "ann"))], repr(home.parent.parent))
+
+numbers = iter(range(1, 100))
+@dataclass(frozen=True)
+class Range:
+    lo: int
+    hi: int
+    id: int = field(default_factory=lambda: next(numbers), compare=False)
+    def __post_init__(self):
+        if self.lo > self.hi:
+            lo, hi = self.hi, self.lo
+            object.__setattr__(self, "lo", lo)
+            super().__setattr__("hi", hi)
+print(Range(5, 2), Range(1, 2), Range(3, 3, id=0), len({Range(1, 2), Range(2, 1)}))

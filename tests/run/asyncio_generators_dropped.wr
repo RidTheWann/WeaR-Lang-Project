@@ -1,0 +1,66 @@
+import asyncio
+
+async def gen(name):
+    try:
+        yield 1
+        yield 2
+    finally:
+        await asyncio.sleep(0)
+        print(name, "closed")
+
+class Source:
+    def __init__(self, name): self.name = name
+    async def rows(self):
+        try:
+            yield 1
+            yield 2
+        finally:
+            print(self.name, "closed")
+
+class Rows:
+    def __init__(self, name): self.name = name
+    async def __aiter__(self):
+        try:
+            yield 1
+            yield 2
+        finally:
+            print(self.name, "closed")
+
+def make(name):
+    return gen(name)
+
+async def pause():
+    for _ in range(4): await asyncio.sleep(0)
+
+async def param(g):
+    async for x in g: break
+
+async def main():
+    async for x in gen("call"): break
+    await pause(); print("- call")
+    await param(gen("param"))
+    await pause(); print("- param")
+    async for x in make("factory"): break
+    await pause(); print("- factory")
+    async for x in Source("method").rows(): break
+    await pause(); print("- method")
+    async for x in Rows("aiter"): break
+    await pause(); print("- aiter")
+    g = gen("variable")
+    async for x in g: break
+    await pause(); print("- variable, still there")
+    async for x in g: print("goes on", x)
+    await pause(); print("- variable, used up")
+    h = gen("anext")
+    print(await anext(h))
+    h = gen("other")
+    await pause(); print("- anext, replaced")
+    fs = {"a": gen}
+    async for x in fs["a"]("function value"): break
+    await pause(); print("- function value")
+    k = gen("at the end")
+    async for x in k: break
+    print("main ends")
+
+asyncio.run(main())
+print("end")

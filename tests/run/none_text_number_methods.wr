@@ -1,0 +1,26 @@
+# The same as a method whose results are kept in rows.
+class T:
+    def __init__(self, cols): self.cols, self.rows = cols, []
+    def insert(self, vals): self.rows.append(dict(zip(self.cols, vals)))
+class DB:
+    def value(self, s):
+        if s.startswith("'"): return s.strip("'")
+        if s.lower() == "null": return None
+        return int(s) if s.lstrip("-").isdigit() else float(s)
+    def where(self, rows, cond):
+        col, op, val = cond.split()
+        v = self.value(val)
+        out = []
+        for r in rows:
+            if r[col] is None or v is None:
+                if op == "=" and r[col] is v: out.append(r)
+                continue
+            if r[col] == v: out.append(r)
+        return out
+    def run(self, s):
+        self.t.insert([self.value(v) for v in s.split(",")])
+        return 1
+db = DB()
+db.t = T(["a", "b"])
+print(db.run("'x',5"), db.run("1.5,null"))
+print(db.t.rows)

@@ -1,0 +1,44 @@
+open a
+close a
+a1
+open b
+E b1
+close b
+after
+open c
+close c
+K 'c0'
+open d
+close d
+true
+next
+open e
+close e
+['e0', 'e1']
+open f
+f0 x
+f1 y
+close f
+open g
+close g
+end
+open h
+close h
+end2
+open i
+close i
+i0 ['i1', 'i2']
+open j
+close j
+open k
+close k
+open l
+close l
+open m
+close m
+j1 ['k1', 'k0'] l0l1 {0: 'm0'}
+1
+inner finally
+closed
+gen fin
+1

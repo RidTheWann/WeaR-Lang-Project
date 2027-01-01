@@ -1,0 +1,22 @@
+Animal Animal: exactly Animal, no puppy, not in
+Dog Dog: dog or cat, exactly Dog, no puppy, not in
+Puppy Puppy: dog or cat, in
+Cat Cat: dog or cat, no puppy, in, cat
+[false, true, false, false] true
+number number text sequence sequence dict bool other
+true true true false false
+true true false
+int Dog kind int str
+true false true
+255 255 -5 35 3 12 63
+511 15 31 -549755813887
+bad 12x
+bad 
+bad 0x
+bad _1
+bad 1__2
+bad 9
+a   bc  d| x       y| 1
+12  3 |
+[1, 3, 2] 3 true false
+1 5 7 x [1, 2, 3]

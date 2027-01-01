@@ -1,0 +1,82 @@
+import asyncio
+from contextlib import asynccontextmanager
+
+class Connection:
+    def __init__(self, name):
+        self.name = name
+        self.queries = 0
+
+    async def __aenter__(self):
+        print("open", self.name)
+        await asyncio.sleep(0.001)
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        print("close", self.name, exc_type is None)
+        await asyncio.sleep(0)
+
+    async def query(self, sql):
+        self.queries += 1
+        await asyncio.sleep(0)
+        if "bad" in sql:
+            raise ValueError("bad sql")
+        return [sql.upper()]
+
+class Swallow:
+    async def __aenter__(self):
+        return None
+    async def __aexit__(self, exc_type, exc, tb):
+        if exc_type is not None and issubclass(exc_type, ZeroDivisionError):
+            print("swallowed", exc)
+            return True
+        return False
+
+@asynccontextmanager
+async def transaction(conn, log):
+    log.append("begin")
+    try:
+        yield conn
+        log.append("commit")
+    except ValueError:
+        log.append("rollback")
+        raise
+    finally:
+        await asyncio.sleep(0)
+        log.append("end")
+
+@asynccontextmanager
+async def timer(label):
+    print("start", label)
+    yield
+    print("stop", label)
+
+async def main():
+    log = []
+    async with Connection("db") as conn:
+        print(await conn.query("select 1"))
+        async with transaction(conn, log) as c:
+            print(c.queries)
+    print(log)
+    log.clear()
+    try:
+        async with Connection("db2") as conn, transaction(conn, log):
+            await conn.query("bad")
+    except ValueError as e:
+        print("error", e)
+    print(log)
+    async with Swallow():
+        print(1 // 0)
+    print("after")
+    async with timer("t"):
+        await asyncio.sleep(0.001)
+    async def early():
+        async with Connection("early") as c:
+            return await c.query("x")
+    print(await early())
+    for i in range(3):
+        async with Connection(f"loop{i}"):
+            if i == 0:
+                continue
+            break
+
+asyncio.run(main())

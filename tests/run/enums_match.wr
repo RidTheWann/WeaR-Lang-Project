@@ -1,0 +1,42 @@
+enum Shape:
+    Circle(r: float)
+    Rect(w: float, h: float)
+    Tagged(str, int)
+    Empty
+    def area(self) -> float:
+        match self:
+            case Circle(r): return 3 * r * r
+            case Rect(w, h) if w == h:
+                print("square")
+                return w * h
+            case Rect(w, h): return w * h
+            case Tagged(_, n): return n
+            case Empty: return 0
+shapes = [Shape.Circle(1), Shape.Rect(2, 2), Rect(2, 3), Tagged("t", 5), Shape.Empty, Empty]
+for s in shapes: print(s, s.area())
+print(shapes[0] == Circle(1.0), shapes[0] == Circle(2), Empty == Shape.Empty, shapes[1] != shapes[2], shapes[0].name)
+enum Color:
+    Red
+    Green
+    Blue
+c = Color.Green
+print(c, int(c), c.name, Color.values(), c == Color.Green, c == Color.Red, type(c))
+match c:
+    case Red: print("r")
+    case Green | Blue: print("g or b")
+names = {Color.Red: "merah", Color.Blue: "biru"}
+print(names[Color.Blue], Color.Green in names, names)
+enum Expr:
+    Num(value: int)
+    Add(left: Expr, right: Expr)
+    Mul(left: Expr, right: Expr)
+    Neg(of: Expr)
+def eval(e: Expr) -> int:
+    match e:
+        case Num(v): return v
+        case Add(a, b): return eval(a) + eval(b)
+        case Mul(a, b): return eval(a) * eval(b)
+        case Neg(x): return -eval(x)
+tree = Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Neg(Expr.Num(4))))
+print(eval(tree))
+print(tree)

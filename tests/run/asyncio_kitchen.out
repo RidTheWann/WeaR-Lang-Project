@@ -1,0 +1,14 @@
+mulai nasi goreng
+mulai teh
+siap teh
+mulai sate
+siap nasi goreng
+mulai bakso
+siap bakso
+siap sate
+true
+['teh', 'nasi goreng', 'bakso', 'sate']
+0 Ana nasi goreng
+1 Budi teh
+2 Budi sate
+3 Ana bakso

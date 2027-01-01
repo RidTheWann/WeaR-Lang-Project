@@ -1,0 +1,16 @@
+# Weak references to living objects work on every target.
+class Parent:
+    name: str
+    kids: list[Child] = []
+    def add(self, name: str):
+        self.kids.append(Child(name, self))
+class Child:
+    name: str
+    parent: weak Parent
+    def path(self) -> str:
+        p = self.parent
+        return (p?.name ?? "?") + "/" + self.name
+p = Parent("root")
+p.add("a")
+p.add("b")
+print([k.path() for k in p.kids])

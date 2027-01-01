@@ -1,0 +1,17 @@
+# Overriding methods that take other arguments raise a TypeError only when such an object is called wrongly.
+class Sh:
+    def area(self): return 1
+    def go(self, a, b): return a - b
+class Sq(Sh):
+    def area(self, scale): return scale
+    def go(self, a): return a
+class Re(Sh):
+    def area(self, w, h=2): return w * h
+print(Sh().area(), Sq().area(3), Re().area(4), Re().area(1, 1), Sq().go(1), Sh().go(4, 1))
+for s in [Sh(), Sq(), Re()]:
+    try: print(s.area())
+    except TypeError as e: print("TypeError", e)
+    try: print(s.go(5, 4))
+    except TypeError as e: print("TypeError", e)
+    try: print(s.area(h=3, w=1))
+    except TypeError as e: print("TypeError", e)

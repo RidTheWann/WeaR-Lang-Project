@@ -1,0 +1,9 @@
+def w(fn):
+    def wrapper(*args):
+        return str(fn(*args)) + "!"
+    return wrapper
+@w
+def h(x):
+    return x + 1
+c = h(2)
+print(c.upper())

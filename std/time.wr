@@ -1,0 +1,624 @@
+# Clocks, pauses and calendar dates. The first part has what is WeaR's own, all of it in UTC and in the
+# proleptic Gregorian calendar; the functions of Python's `time` follow at the end.
+
+extern def _zone_offset(seconds: float) -> int:
+    c "wr_time_offset"
+    js "(s) => { const d = new Date(s * 1000); return Number.isNaN(d.getTime()) ? 0 : -d.getTimezoneOffset() * 60; }"
+extern def _zone_name(seconds: float) -> str:
+    c "wr_time_zone"
+    js "(s) => { const d = new Date(Math.abs(s) > 8.64e12 ? 0 : s * 1000); const p = new Intl.DateTimeFormat('en', { timeZoneName: 'short' }).formatToParts(d); return p.find((x) => x.type === 'timeZoneName')?.value ?? ''; }"
+extern def _is_summer(seconds: float) -> bool:
+    c "wr_time_summer"
+    js "(s) => { const y = new Date(s * 1000).getFullYear(); const at = (m) => new Date(y, m, 1).getTimezoneOffset(); return new Date(s * 1000).getTimezoneOffset() < Math.max(at(0), at(6)); }"
+extern def _cpu_time() -> float:
+    c "wr_time_cpu"
+    js "() => globalThis.process?.cpuUsage ? (process.cpuUsage().user + process.cpuUsage().system) / 1e6 : performance.now() / 1000"
+extern def _process_id() -> int:
+    c "wr_time_pid"
+    js "() => globalThis.process?.pid ?? 0"
+
+# Seconds since 1970-01-01 00:00 UTC.
+def now() -> float: return __time_now()
+# Seconds from an arbitrary start; never goes back. For measuring.
+def monotonic() -> float: return __time_mono()
+# The names of Python's time module.
+alias time = now
+alias perf_counter = monotonic
+# No effect in browsers.
+def sleep(seconds: float):
+    if seconds < 0.0: raise ValueError("sleep length must be non-negative")
+    if seconds > 0.0:
+        __sleep(seconds)
+
+# 0.0000042 -> "4.2 us", 0.0125 -> "12.5 ms", 3.5 -> "3.50 s", 75 -> "1m 15s", 93784 -> "1d 2h 3m 4s"
+def format_duration(seconds: float) -> str:
+    if seconds < 0.0:
+        return "-" + format_duration(-seconds)
+    if seconds < 0.000001:
+        return f"{seconds * 1e9:.0f} ns"
+    if seconds < 0.001:
+        return f"{seconds * 1e6:.1f} us"
+    if seconds < 1.0:
+        return f"{seconds * 1e3:.1f} ms"
+    if seconds < 59.995:
+        return f"{seconds:.2f} s"
+    total = round(seconds)
+    days = total div 86400
+    hours = total div 3600 % 24
+    minutes = total div 60 % 60
+    parts: list[str] = []
+    if days > 0:
+        parts.append(f"{days}d")
+    if hours > 0:
+        parts.append(f"{hours}h")
+    if minutes > 0:
+        parts.append(f"{minutes}m")
+    if total % 60 > 0 or len(parts) == 0:
+        parts.append(f"{total % 60}s")
+    return " ".join(parts)
+
+# Measures: `watch = Stopwatch()` ... `watch.elapsed()`.
+class Stopwatch:
+    _start: float = 0.0
+    def __init__(self):
+        self._start = __time_mono()
+    def reset(self):
+        self._start = __time_mono()
+    def elapsed(self) -> float:
+        return __time_mono() - self._start
+    def __str__(self) -> str:
+        return format_duration(self.elapsed())
+
+def is_leap(year: int) -> bool:
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+def days_in_month(year: int, month: int) -> int:
+    if month < 1 or month > 12:
+        raise ValueError(f"month must be 1 to 12, not {month}")
+    if month == 2:
+        return 29 if is_leap(year) else 28
+    return 30 if month == 4 or month == 6 or month == 9 or month == 11 else 31
+
+# Days since 1970-01-01. Years are counted from March so that the leap day comes last.
+def days_from_civil(year: int, month: int, day: int) -> int:
+    y = year - 1 if month <= 2 else year
+    era = y div 400
+    yoe = y - era * 400
+    doy = (153 * (month - 3 if month > 2 else month + 9) + 2) div 5 + day - 1
+    doe = yoe * 365 + yoe div 4 - yoe div 100 + doy
+    return era * 146097 + doe - 719468
+
+def civil_from_days(days: int) -> (int, int, int):
+    z = days + 719468
+    era = z div 146097
+    doe = z - era * 146097
+    yoe = (doe - doe div 1460 + doe div 36524 - doe div 146096) div 365
+    doy = doe - (365 * yoe + yoe div 4 - yoe div 100)
+    mp = (5 * doy + 2) div 153
+    day = doy - (153 * mp + 2) div 5 + 1
+    month = mp + 3 if mp < 10 else mp - 9
+    year = yoe + era * 400
+    return (year + 1 if month <= 2 else year, month, day)
+
+const _weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const _months = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December"]
+
+struct DateTime:
+    year: int = 1970
+    month: int = 1
+    day: int = 1
+    hour: int = 0
+    minute: int = 0
+    second: int = 0
+
+    # Whole seconds since 1970-01-01 00:00 UTC.
+    def to_epoch(self) -> int:
+        return days_from_civil(self.year, self.month, self.day) * 86400 + self.hour * 3600 + self.minute * 60 + self.second
+
+    # 0 = Monday ... 6 = Sunday
+    def weekday(self) -> int:
+        return (days_from_civil(self.year, self.month, self.day) + 3) % 7
+    def weekday_name(self) -> str:
+        return _weekdays[self.weekday()]
+    def month_name(self) -> str:
+        return _months[self.month - 1]
+    # 1 = January 1st
+    def day_of_year(self) -> int:
+        return days_from_civil(self.year, self.month, self.day) - days_from_civil(self.year, 1, 1) + 1
+
+    def add_days(self, n: int) -> DateTime:
+        return from_epoch(self.to_epoch() + n * 86400)
+    def add_seconds(self, n: int) -> DateTime:
+        return from_epoch(self.to_epoch() + n)
+
+    def date(self) -> str:
+        return f"{self.year:04d}-{self.month:02d}-{self.day:02d}"
+    def time(self) -> str:
+        return f"{self.hour:02d}:{self.minute:02d}:{self.second:02d}"
+    # 2024-02-29T12:30:00Z
+    def iso(self) -> str:
+        return self.date() + "T" + self.time() + "Z"
+    def __str__(self) -> str:
+        return self.date() + " " + self.time()
+    def __lt__(self, o: DateTime) -> bool:
+        return self.to_epoch() < o.to_epoch()
+
+# Fractions of a second are dropped (toward the past).
+def from_epoch(seconds: float) -> DateTime:
+    total = int(__floor(seconds))
+    y, m, d = civil_from_days(total div 86400)
+    rest = total % 86400
+    return DateTime(y, m, d, rest div 3600, rest div 60 % 60, rest % 60)
+
+# Current date and time in UTC.
+def utc() -> DateTime:
+    return from_epoch(__time_now())
+
+# Checks the ranges, unlike the constructor.
+def datetime(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> DateTime:
+    if day < 1 or day > days_in_month(year, month):
+        raise ValueError(f"day {day} is not in month {year:04d}-{month:02d}")
+    if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
+        raise ValueError(f"no such time of day: {hour}:{minute}:{second}")
+    return DateTime(year, month, day, hour, minute, second)
+
+# "2024-02-29", "2024-02-29T12:30:00", also with a space for the T, with a fraction (ignored), and with
+# "Z" or an offset such as "+07:00". The result is in UTC.
+def parse_iso(text: str) -> DateTime:
+    s = text.strip()
+    n = len(s)
+    if n < 10 or s[4] != "-" or s[7] != "-":
+        raise _bad_date(text)
+    year = _digits(s, 0, 4, text)
+    month = _digits(s, 5, 7, text)
+    day = _digits(s, 8, 10, text)
+    if n == 10:
+        return datetime(year, month, day)
+    if n < 16 or s[10] not in "Tt " or s[13] != ":":
+        raise _bad_date(text)
+    hour = _digits(s, 11, 13, text)
+    minute = _digits(s, 14, 16, text)
+    var second = 0
+    var i = 16
+    if i < n and s[i] == ":":
+        second = _digits(s, 17, 19, text)
+        i = 19
+        if i < n and s[i] == ".":
+            i += 1
+            while i < n and s[i].isdigit():
+                i += 1
+    var offset = 0
+    if i < n:
+        if s[i] == "Z" or s[i] == "z":
+            i += 1
+        elif (s[i] == "+" or s[i] == "-") and n >= i + 5:
+            minutes_at = i + 4 if s[i + 3] == ":" else i + 3
+            offset = _digits(s, i + 1, i + 3, text) * 3600 + _digits(s, minutes_at, minutes_at + 2, text) * 60
+            if s[i] == "-":
+                offset = -offset
+            i = minutes_at + 2
+    if i != n:
+        raise _bad_date(text)
+    return from_epoch(datetime(year, month, day, hour, minute, second).to_epoch() - offset)
+
+def _bad_date(text: str) -> ValueError:
+    return ValueError(f"not an ISO 8601 date: '{text}'")
+
+def _digits(s: str, lo: int, hi: int, text: str) -> int:
+    part = s[lo:hi]
+    if len(part) != hi - lo or not part.isdigit():
+        raise _bad_date(text)
+    return int(part)
+
+# ------------------------------------------------------------ Python's time
+
+def time_ns() -> int: return int(__time_now() * 1e6) * 1000
+def perf_counter_ns() -> int: return int(__time_mono() * 1e9)
+def monotonic_ns() -> int: return int(__time_mono() * 1e9)
+# Seconds that the processor worked for this program.
+def process_time() -> float: return _cpu_time()
+def process_time_ns() -> int: return int(_cpu_time() * 1e9)
+
+struct struct_time:
+    tm_year: int
+    tm_mon: int
+    tm_mday: int
+    tm_hour: int
+    tm_min: int
+    tm_sec: int
+    # 0 = Monday
+    tm_wday: int
+    tm_yday: int
+    tm_isdst: int
+    tm_zone: str
+    tm_gmtoff: int
+
+    # As in Python it is made from a tuple of nine numbers.
+    def __init__(self, parts: (int, int, int, int, int, int, int, int, int), zone: str = "", offset: int = 0):
+        self.tm_year, self.tm_mon, self.tm_mday, self.tm_hour, self.tm_min, self.tm_sec, self.tm_wday, self.tm_yday, self.tm_isdst = parts
+        self.tm_zone = zone
+        self.tm_gmtoff = offset
+
+    @static
+    def __from__(parts: (int, int, int, int, int, int, int, int, int)) -> struct_time: return struct_time(parts)
+
+    def __tuple__(self) -> (int, int, int, int, int, int, int, int, int):
+        return (self.tm_year, self.tm_mon, self.tm_mday, self.tm_hour, self.tm_min, self.tm_sec, self.tm_wday, self.tm_yday, self.tm_isdst)
+    def __iter__(self) -> list[int]:
+        return [self.tm_year, self.tm_mon, self.tm_mday, self.tm_hour, self.tm_min, self.tm_sec, self.tm_wday, self.tm_yday, self.tm_isdst]
+    def __len__(self) -> int: return 9
+    def __getitem__(self, i: int) -> int: return self.__iter__()[i]
+    def __slice__(self, lo: int?, hi: int?, step: int?): return tuple(self.__iter__()).__slice__(lo, hi, step)
+    def __eq__(self, o: struct_time) -> bool: return self.__iter__() == o.__iter__()
+    def __lt__(self, o: struct_time) -> bool: return self.__iter__() < o.__iter__()
+    def __hash__(self) -> int: return hash(self.__tuple__())
+    def __repr__(self) -> str:
+        names = ["year", "mon", "mday", "hour", "min", "sec", "wday", "yday", "isdst"]
+        return "time.struct_time(" + ", ".join([f"tm_{n}={v}" for n, v in zip(names, self.__iter__())]) + ")"
+
+def _split(seconds: float, offset: int, summer: int, zone: str) -> struct_time:
+    t = from_epoch(seconds + float(offset))
+    return struct_time((t.year, t.month, t.day, t.hour, t.minute, t.second, t.weekday(), t.day_of_year(), summer), zone, offset)
+
+def _in_range(seconds: float) -> float:
+    if seconds != seconds: raise ValueError("Invalid value NaN (not a number)")
+    if abs(seconds) > 1e15: raise OverflowError("timestamp out of range for platform time_t")
+    return seconds
+
+def gmtime(seconds: float? = none) -> struct_time: return _split(_in_range(seconds ?? now()), 0, 0, "GMT")
+def localtime(seconds: float? = none) -> struct_time:
+    s = _in_range(seconds ?? now())
+    return _split(s, _zone_offset(s), int(_is_summer(s)), _zone_name(s))
+
+# Seconds since 1970 for a local time.
+def mktime(t: struct_time) -> float:
+    months = t.tm_mon - 1
+    days = days_from_civil(t.tm_year + months div 12, months % 12 + 1, 1) + t.tm_mday - 1
+    at = _from_local(days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
+    # `tm_isdst` decides about an hour that comes twice.
+    if t.tm_isdst >= 0 and _is_summer(float(at)) != (t.tm_isdst > 0):
+        step = timezone - altzone if daylight == 1 else 3600
+        return float(at - step if t.tm_isdst > 0 else at + step)
+    return float(at)
+
+# `seconds` counts like UTC, but on a clock of the local zone. In the hour that occurs twice the first one is meant.
+def _from_local(seconds: int) -> int:
+    before = _zone_offset(float(seconds - 86400))
+    after = _zone_offset(float(seconds + 86400))
+    for offset in [before, after]:
+        if _zone_offset(float(seconds - offset)) == offset:
+            return seconds - offset
+    return seconds - before
+
+def asctime(t: struct_time? = none) -> str: return _format("%a %b %e %H:%M:%S %Y", t ?? localtime(), 0, none)
+def ctime(seconds: float? = none) -> str: return asctime(localtime(seconds))
+def strftime(format: str, t: struct_time? = none) -> str:
+    var x = t ?? localtime()
+    if x.tm_mon < 0 or x.tm_mon > 12: raise ValueError("month out of range")
+    if x.tm_mday < 0 or x.tm_mday > 31: raise ValueError("day of month out of range")
+    if x.tm_hour < 0 or x.tm_hour > 23: raise ValueError("hour out of range")
+    if x.tm_min < 0 or x.tm_min > 59: raise ValueError("minute out of range")
+    if x.tm_sec < 0 or x.tm_sec > 61: raise ValueError("seconds out of range")
+    if x.tm_wday < -1: raise ValueError("day of week out of range")
+    if x.tm_yday < 0 or x.tm_yday > 366: raise ValueError("day of year out of range")
+    # A 0 for the month or a day counts as 1.
+    x.tm_mon = max(x.tm_mon, 1)
+    x.tm_mday = max(x.tm_mday, 1)
+    x.tm_yday = max(x.tm_yday, 1)
+    x.tm_wday %= 7
+    return _format(format, x, 0, x.tm_zone if x.tm_zone != "" else "UTC", offset=x.tm_gmtoff, plain=true)
+def strptime(text: str, format: str = "%a %b %d %H:%M:%S %Y") -> struct_time: return _parse(text, format).time
+
+# In the south summer is in January.
+_january = _zone_offset(1704067200.0)
+_july = _zone_offset(1719792000.0)
+timezone = -min(_january, _july)
+altzone = -max(_january, _july)
+daylight = int(_january != _july)
+tzname = (_zone_name(1704067200.0), _zone_name(1719792000.0)) if _january <= _july else (_zone_name(1719792000.0), _zone_name(1704067200.0))
+
+# +0700, +07:00 or +07:00:30
+def _offset_text(offset: int, colon: str) -> str:
+    n = abs(offset)
+    text = ("-" if offset < 0 else "+") + f"{n div 3600:02d}{colon}{n div 60 % 60:02d}"
+    return text if n % 60 == 0 else text + f"{colon}{n % 60:02d}"
+
+# The week of the year whose weeks begin on Monday (`first` = 0) or on Sunday (6).
+def _week(t: struct_time, first: int) -> int: return (t.tm_yday + 6 - (t.tm_wday - first) % 7) div 7
+
+# Year and week as in ISO 8601.
+def _iso_week(t: struct_time) -> (int, int):
+    week = (t.tm_yday - t.tm_wday + 9) div 7
+    if week < 1:
+        return (t.tm_year - 1, _iso_weeks(t.tm_year - 1))
+    if week > _iso_weeks(t.tm_year):
+        return (t.tm_year + 1, 1)
+    return (t.tm_year, week)
+
+def _iso_weeks(year: int) -> int:
+    first = (days_from_civil(year, 1, 1) + 3) % 7
+    return 53 if first == 3 or first == 2 and is_leap(year) else 52
+
+# `strftime` of Python and of the C library on Linux: also `%-d`, `%_d`, `%5d` and `%^a`. `zone` is none for a
+# `datetime` that knows no zone; `plain`: the codes that only `datetime` has stay as they are.
+def _format(format: str, t: struct_time, micro: int, zone: str?, offset: int = 0, plain: bool = false) -> str:
+    var out = ""
+    var i = 0
+    n = len(format)
+    while i < n:
+        if format[i] != "%":
+            out += format[i]
+            i += 1
+            continue
+        start = i
+        i += 1
+        var flag = ""
+        var upper = false
+        while i < n and format[i] in "-_0^#":
+            if format[i] == "^" or format[i] == "#":
+                upper = true
+            else:
+                flag = format[i]
+            i += 1
+        var width = 0
+        while i < n and format[i].isdigit():
+            width = width * 10 + ord(format[i]) - 48
+            i += 1
+        var colon = ""
+        if not plain and i + 1 < n and format[i] == ":" and format[i + 1] == "z":
+            colon = ":"
+            i += 1
+        if i < n - 1 and format[i] in "EO":
+            i += 1
+        if i == n:
+            out += format[start:]
+            break
+        code = format[i]
+        i += 1
+        var text = ""
+        # Numbers have a usual width and are filled with zeros or blanks.
+        var number: int? = none
+        var digits = 2
+        var fill = "0"
+        again = (f: str) => _format(f, t, micro, zone, offset, plain)
+        if code == "Y":
+            number = t.tm_year
+            digits = 1
+        elif code == "m": number = t.tm_mon
+        elif code == "d": number = t.tm_mday
+        elif code == "H": number = t.tm_hour
+        elif code == "M": number = t.tm_min
+        elif code == "S": number = t.tm_sec
+        elif code == "y": number = t.tm_year % 100
+        elif code == "C":
+            number = t.tm_year div 100
+            digits = 1
+        elif code == "I": number = (t.tm_hour + 11) % 12 + 1
+        elif code == "e" or code == "k" or code == "l":
+            number = t.tm_mday if code == "e" else (t.tm_hour if code == "k" else (t.tm_hour + 11) % 12 + 1)
+            fill = " "
+        elif code == "j":
+            number = t.tm_yday
+            digits = 3
+        elif code == "u" or code == "w":
+            number = t.tm_wday + 1 if code == "u" else (t.tm_wday + 1) % 7
+            digits = 1
+        elif code == "U": number = _week(t, 6)
+        elif code == "W": number = _week(t, 0)
+        elif code == "V": number = _iso_week(t)[1]
+        elif code == "G":
+            number = _iso_week(t)[0]
+            digits = 1
+        elif code == "g": number = _iso_week(t)[0] % 100
+        elif code == "s":
+            number = _from_local(days_from_civil(t.tm_year, t.tm_mon, t.tm_mday) * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
+            digits = 1
+        elif code == "f" and not plain:
+            number = micro
+            digits = 6
+        elif code == "p" or code == "P":
+            text = "AM" if t.tm_hour < 12 else "PM"
+            if code == "P": text = text.lower()
+        elif code == "A": text = _weekdays[t.tm_wday]
+        elif code == "a": text = _weekdays[t.tm_wday][:3]
+        elif code == "B": text = _months[t.tm_mon - 1]
+        elif code == "b" or code == "h": text = _months[t.tm_mon - 1][:3]
+        elif code == "z": text = "" if zone is none else _offset_text(offset, colon)
+        elif code == "Z": text = zone ?? ""
+        elif code == "n": text = "\n"
+        elif code == "t": text = "\t"
+        elif code == "%": text = "%"
+        elif code == "c": text = again("%a %b %e %H:%M:%S %Y")
+        elif code == "x" or code == "D": text = again("%m/%d/%y")
+        elif code == "F": text = again("%Y-%m-%d")
+        elif code == "X" or code == "T": text = again("%H:%M:%S")
+        elif code == "R": text = again("%H:%M")
+        elif code == "r": text = again("%I:%M:%S %p")
+        else: text = format[start:i]
+        if number is not none:
+            wide = width if width > 0 else digits
+            text = str(number)
+            if flag != "-":
+                text = text.zfill(wide) if (flag == "0" or flag == "" and fill == "0") else text.rjust(wide)
+        elif width > len(text):
+            text = text.rjust(width, "0" if flag == "0" else " ")
+        out += text.upper() if upper else text
+    return out
+
+struct _Parsed:
+    time: struct_time
+    micro: int = 0
+    zone: str = ""
+    offset: int? = none
+    # The microseconds of the offset, with its sign.
+    offset_micro: int = 0
+
+def _is_digit(c: str) -> bool: return c >= "0" and c <= "9" and len(c) == 1
+
+# What a text says, by the letter of its code; `week`, `iso_year` and so on count only together.
+class _Reader:
+    text: str
+    format: str
+    numbers: dict[str, int] = {}
+    zone: str = ""
+    offset: int? = none
+    offset_micro: int = 0
+
+    # Whether the format from `i` on fits the text from `at` on. Gives the end, or -1.
+    def match(self, i: int, at: int) -> int:
+        f = self.format
+        if i >= len(f):
+            return at
+        if f[i].isspace():
+            var j = i
+            while j < len(f) and f[j].isspace():
+                j += 1
+            var end = at
+            while end < len(self.text) and self.text[end].isspace():
+                end += 1
+            return -1 if end == at else self.match(j, end)
+        if f[i] != "%":
+            if at < len(self.text) and self.text[at].lower() == f[i].lower():
+                return self.match(i + 1, at + 1)
+            return -1
+        code = f[i + 1]
+        rest = i + 2
+        whole = {"c": "%a %b %d %H:%M:%S %Y", "x": "%m/%d/%y", "X": "%H:%M:%S", "D": "%m/%d/%y", "F": "%Y-%m-%d", "T": "%H:%M:%S", "R": "%H:%M", "r": "%I:%M:%S %p", "e": "%d", "k": "%H", "l": "%I", "P": "%p"}
+        if code in whole:
+            self.format = f[:i] + whole[code] + f[rest:]
+            return self.match(i, at)
+        if code == "%":
+            return self.match(rest, at + 1) if self.text[at:at + 1] == "%" else -1
+        if code in "AaBbp":
+            words = ["AM", "PM"] if code == "p" else (_weekdays if code in "Aa" else _months)
+            for n, w in enumerate(words):
+                word = w[:3] if code in "ab" else w
+                if self.text[at:at + len(word)].lower() == word.lower():
+                    end = self.match(rest, at + len(word))
+                    if end >= 0:
+                        self.numbers.setdefault("b" if code == "B" else ("a" if code == "A" else code), n)
+                        return end
+            return -1
+        if code == "Z":
+            for name in ["utc", "gmt", tzname[0].lower(), tzname[1].lower()]:
+                if name != "" and self.text[at:at + len(name)].lower() == name:
+                    self.zone = self.text[at:at + len(name)]
+                    return self.match(rest, at + len(name))
+            return -1
+        if code == "z":
+            return self.match_offset(rest, at)
+        most = 4 if code in "YG" else (3 if code == "j" else (6 if code == "f" else (1 if code in "wu" else 2)))
+        low = 1 if code in "dmjIuV" else 0
+        high = {"d": 31, "m": 12, "j": 366, "H": 23, "I": 12, "M": 59, "S": 61, "w": 6, "u": 7, "U": 53, "W": 53, "V": 53}.get(code, 999999)
+        if code in "dHI" and self.text[at:at + 1] == " " and _is_digit(self.text[at + 1:at + 2]) and int(self.text[at + 1]) >= low:
+            self.numbers.setdefault(code, int(self.text[at + 1]))
+            return self.match(rest, at + 2)
+        var digits = 0
+        while digits < most and _is_digit(self.text[at + digits:at + digits + 1]):
+            digits += 1
+        for n in range(digits, 0, -1):
+            if n < most and code in "YGy":
+                break
+            value = int(self.text[at:at + n])
+            if value >= low and value <= high:
+                end = self.match(rest, at + n)
+                if end >= 0:
+                    self.numbers.setdefault(code, value * 10 ** (6 - n) if code == "f" else value)
+                    return end
+        return -1
+
+    def match_offset(self, rest: int, at: int) -> int:
+        t = self.text
+        if t[at:at + 1] == "Z":
+            self.offset = 0
+            return self.match(rest, at + 1)
+        if t[at:at + 1] != "+" and t[at:at + 1] != "-":
+            return -1
+        sign = -1 if t[at] == "-" else 1
+        colon = 1 if t[at + 3:at + 4] == ":" else 0
+        hours = _two_digits(t, at + 1, 99)
+        minutes = _two_digits(t, at + 3 + colon, 59)
+        if hours < 0 or minutes < 0:
+            return -1
+        var end = at + 5 + colon
+        whole = hours * 3600 + minutes * 60
+        more = 1 if t[end:end + 1] == ":" else 0
+        seconds = _two_digits(t, end + more, 59)
+        if seconds >= 0:
+            if more != colon: raise ValueError(f"Inconsistent use of : in {t[at:end + more + 2]}")
+            end += more + 2
+            self.offset = sign * (whole + seconds)
+            var part = end + 1
+            while part < end + 7 and _is_digit(t[part:part + 1]):
+                part += 1
+            if t[end:end + 1] == "." and part > end + 1:
+                self.offset_micro = sign * int(t[end + 1:part].ljust(6, "0"))
+                end = part
+        else:
+            self.offset = sign * whole
+        return self.match(rest, end)
+
+# -1 if there are no two digits, or if they are more than `most`.
+def _two_digits(text: str, at: int, most: int) -> int:
+    if not _is_digit(text[at:at + 1]) or not _is_digit(text[at + 1:at + 2]): return -1
+    n = int(text[at:at + 2])
+    return n if n <= most else -1
+
+def _parse(text: str, format: str) -> _Parsed:
+    for i, c in enumerate(format):
+        if c == "%" and (i == 0 or format[i - 1] != "%" or i > 1 and format[i - 2] == "%"):
+            if i + 1 == len(format):
+                raise ValueError(f"stray % in format '{format}'")
+            if format[i + 1] not in "aAbBcdDefFGHIjklmMpPrRSTuUVwWxXyYzZ%":
+                raise ValueError(f"'{format[i + 1]}' is a bad directive in format '{format}'")
+    r = _Reader(text, format)
+    end = r.match(0, 0)
+    if end < 0:
+        raise ValueError(f"time data {repr(text)} does not match format {repr(format)}")
+    if end < len(text):
+        raise ValueError(f"unconverted data remains: {text[end:]}")
+    got = r.numbers
+    var year = got.get("Y", 1900)
+    if "y" in got:
+        year = got["y"] + (2000 if got["y"] <= 68 else 1900)
+    var month = got.get("m", got.get("b", 0) + 1)
+    var day = got.get("d", 1)
+    var hour = got.get("H", 0)
+    if "I" in got:
+        hour = got["I"] % 12 + (12 if got.get("p", 0) == 1 else 0)
+    weekday = got["a"] if "a" in got else ((got["w"] + 6) % 7 if "w" in got else (got["u"] - 1 if "u" in got else -1))
+    var days: int? = none
+    if "G" in got:
+        if "j" in got: raise ValueError("Day of the year directive '%j' is not compatible with ISO year directive '%G'. Use '%Y' instead.")
+        if "V" not in got or weekday < 0:
+            raise ValueError("ISO year directive '%G' must be used with the ISO week directive '%V' and a weekday directive ('%A', '%a', '%w', or '%u').")
+        if got["V"] > _iso_weeks(got["G"]): raise ValueError(f"Invalid week: {got['V']}")
+    elif "V" in got:
+        if "Y" not in got and "y" not in got or weekday < 0:
+            raise ValueError("ISO week directive '%V' must be used with the ISO year directive '%G' and a weekday directive ('%A', '%a', '%w', or '%u').")
+        raise ValueError("ISO week directive '%V' is incompatible with the year directive '%Y'. Use the ISO year '%G' instead.")
+    if "j" in got:
+        days = days_from_civil(year, 1, 1) + got["j"] - 1
+    elif weekday >= 0 and ("U" in got or "W" in got):
+        first = (days_from_civil(year, 1, 1) + 3) % 7
+        start = 0 if "W" in got else 6
+        week = got["W"] if "W" in got else got["U"]
+        days = days_from_civil(year, 1, 1) + (7 * week + (weekday - start) % 7 - (first - start) % 7)
+        if (first - start) % 7 == 0 and week > 0:
+            days = days! - 7
+    elif "G" in got:
+        jan4 = days_from_civil(got["G"], 1, 4)
+        days = jan4 - (jan4 + 3) % 7 + (got["V"] - 1) * 7 + weekday
+    if days is not none:
+        year, month, day = civil_from_days(days)
+    if year < 1: raise ValueError(f"year {year} is out of range")
+    # Without a year February 29 is a day, but `datetime` does not take it.
+    if day > days_in_month(year, month) and (month != 2 or day != 29 or "Y" in got or "y" in got):
+        raise ValueError("day is out of range for month")
+    number = days_from_civil(year, month, day)
+    # A weekday in the text stays, even a wrong one. Python takes the one of February 29 without a year from 1904.
+    from_monday = weekday if weekday >= 0 else (0 if day == 29 and month == 2 and not is_leap(year) else (number + 3) % 7)
+    parts = (year, month, day, hour, got.get("M", 0), got.get("S", 0), from_monday, number - days_from_civil(year, 1, 1) + 1,
+        0 if r.zone != "" and r.offset is none else -1)
+    return _Parsed(struct_time(parts, r.zone, r.offset ?? 0), got.get("f", 0), r.zone, r.offset, r.offset_micro)

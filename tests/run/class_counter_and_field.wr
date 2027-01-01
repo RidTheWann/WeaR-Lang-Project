@@ -1,0 +1,7 @@
+# `A.count += 1` next to another class with a field of the same name.
+class A:
+    count = 0
+    def __init__(self): A.count += 1
+class B:
+    def __init__(self): self.count = 7
+A(); A(); b = B(); b.count = 8; print(A.count, b.count)

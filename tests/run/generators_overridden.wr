@@ -1,0 +1,31 @@
+# a method with `yield` and a method of the same name that returns a list, in related classes
+class Source:
+    def rows(self, n): raise NotImplementedError
+    def head(self):
+        for r in self.rows(3): return r
+class Lst(Source):
+    def rows(self, n): return list(range(n))
+class Gen(Source):
+    def rows(self, n):
+        for i in range(n):
+            print("make", i)
+            yield i * 10
+class Gen2(Gen):
+    def rows(self, n):
+        yield from super().rows(n)
+        yield 99
+class Snd(Source):
+    def rows(self, n):
+        x = yield n
+        print("sent", x)
+        return 5
+for s in [Lst(), Gen(), Gen2(), Snd()]:
+    print(type(s).__name__, s.head())
+    for r in s.rows(2): print(r)
+    print(sum(s.rows(2)), list(s.rows(1)), [x + 1 for x in s.rows(1)])
+g = Gen().rows(3)
+print(next(g), next(g)); g.close()
+def chk(s: Source):
+    a, *b = s.rows(4)
+    print(a, b, 1 in s.rows(3), max(s.rows(3)), sorted(s.rows(3), reverse=True))
+chk(Gen()); chk(Lst())

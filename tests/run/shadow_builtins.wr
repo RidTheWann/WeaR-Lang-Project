@@ -1,0 +1,12 @@
+# Built-in names are ordinary names: user definitions win.
+def len(x: int) -> int: return x * 100
+print(len(3))
+sum = 5
+print(sum + 1)
+def max(a: int, b: int) -> str: return "mine"
+print(max(1, 2), min(1, 2))
+def f(str: int, list: int) -> int: return str + list
+print(f(1, 2))
+class Error2(Error): pass
+input = "text"
+print(input, "abc".upper())

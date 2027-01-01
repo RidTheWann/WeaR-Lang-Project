@@ -1,0 +1,300 @@
+# game — 2D games for native windows and the browser with one API.
+#
+#   import game
+#
+#   game.window("Hello", 640, 360)
+#   var x = 0.0
+#
+#   def frame(dt: float):
+#       global x
+#       x += 120 * dt
+#       game.clear(0x101820)
+#       game.circle(x, 180, 20, game.YELLOW)
+#
+#   game.run(frame)
+#
+# Colors are 0xRRGGBB integers; `rgba` adds transparency. Coordinates are floats in pixels, (0, 0) is
+# the top left corner. The frame function is called once per screen refresh with the seconds since the
+# previous frame.
+#
+# Native programs draw with a built-in software renderer and show the picture through SDL2 (loaded at
+# run time) or the Windows API. For tests and servers, WEAR_GAME_HEADLESS=<frames> runs that many
+# frames of 1/60 s without a window, WEAR_GAME_KEYS="right@0-30,space@10-11" presses and releases keys
+# at these frames (the first one is 0), and WEAR_GAME_SHOT=<file.ppm> saves the last picture when the game ends, by
+# `quit()` too.
+
+const BLACK = 0x000000
+const WHITE = 0xFFFFFF
+const GRAY = 0x808080
+const DARK = 0x202028
+const RED = 0xE74C3C
+const GREEN = 0x2ECC71
+const BLUE = 0x3498DB
+const YELLOW = 0xF1C40F
+const ORANGE = 0xE67E22
+const PURPLE = 0x9B59B6
+const CYAN = 0x1ABC9C
+const PINK = 0xFF6FA8
+const BROWN = 0x8E5A3C
+
+extern def _open(title: str, w: int, h: int) -> bool:
+    c "wr_game_open"
+    js "wear_game.open"
+extern def _begin() -> bool:
+    c "wr_game_begin"
+    js "wear_game.begin"
+extern def _end():
+    c "wr_game_end"
+    js "wear_game.end"
+extern js def _loop(frame: fn(float) -> bool) = "wear_game.loop"
+extern def _delta() -> float:
+    c "wr_game_delta"
+    js "wear_game.delta"
+extern def _width() -> int:
+    c "wr_game_width"
+    js "wear_game.width"
+extern def _height() -> int:
+    c "wr_game_height"
+    js "wear_game.height"
+extern def _clear(color: int):
+    c "wr_game_clear"
+    js "wear_game.clear"
+extern def _rect(x: float, y: float, w: float, h: float, color: int):
+    c "wr_game_rect"
+    js "wear_game.rect"
+extern def _circle(x: float, y: float, r: float, color: int):
+    c "wr_game_circle"
+    js "wear_game.circle"
+extern def _line(x1: float, y1: float, x2: float, y2: float, width: float, color: int):
+    c "wr_game_line"
+    js "wear_game.line"
+extern def _triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, color: int):
+    c "wr_game_triangle"
+    js "wear_game.triangle"
+extern def _text(s: str, x: float, y: float, size: float, color: int):
+    c "wr_game_text"
+    js "wear_game.text"
+extern c def _image_new(w: int, h: int) -> int = "wr_game_image_new"
+extern c def _image_set(id: int, x: int, y: int, color: int) = "wr_game_image_set"
+extern c def _image_draw(id: int, x: float, y: float, w: float, h: float, flip: bool) = "wr_game_image_draw"
+extern c def _image_free(id: int) = "wr_game_image_free"
+extern js def _canvas_new(w: int, h: int) -> jsval = "wear_game.imageNew"
+extern js def _canvas_set(image: jsval, x: int, y: int, color: int) = "wear_game.imageSet"
+extern js def _canvas_draw(image: jsval, x: float, y: float, w: float, h: float, flip: bool) = "wear_game.imageDraw"
+extern def _key(name: str, mode: int) -> int:
+    c "wr_game_key"
+    js "wear_game.key"
+extern def _mouse(what: int) -> float:
+    c "wr_game_mouse"
+    js "wear_game.mouse"
+extern def _beep(freq: float, seconds: float, volume: float, shape: int):
+    c "wr_game_beep"
+    js "wear_game.beep"
+extern def _quit():
+    c "wr_game_quit"
+    js "wear_game.quit"
+
+
+# ---------------------------------------------------------------- window and loop
+
+# Opens the window. Call it once, before anything else in this module.
+def window(title: str, width: int = 800, height: int = 600):
+    if width <= 0 or height <= 0:
+        raise ValueError("game.window: the size must be positive")
+    if not _open(title, width, height):
+        if __is_js_host():
+            raise Error("game.window: there is no page to draw on; open the game with `wear serve` or build it with `--target web`")
+        raise Error("game.window: cannot open a window (native programs need SDL2 on Linux and macOS)")
+
+# Calls `frame(dt)` until the window is closed or `quit()` is called. In the browser the call returns at
+# once and the frames follow, so make it the last statement of the program. A frame function can call `run`
+# with another one, for the next level or a menu: that one gets all further frames.
+def run(frame: fn(float)):
+    if __is_js_host():
+        def step(dt: float) -> bool:
+            frame(dt)
+            return true
+        _loop(step)
+    else:
+        while _begin():
+            frame(_delta())
+            _end()
+
+def quit(): _quit()
+def width() -> int: return _width()
+def height() -> int: return _height()
+
+
+# ------------------------------------------------------------------------- colors
+
+def rgb(r: int, g: int, b: int) -> int:
+    return (r & 255) << 16 | (g & 255) << 8 | (b & 255)
+
+# `alpha` goes from 0 (invisible) to 255 (solid).
+def rgba(r: int, g: int, b: int, alpha: int) -> int:
+    return (255 - (alpha & 255)) << 24 | rgb(r, g, b)
+
+# The same color with another opacity from 0.0 to 1.0.
+def fade(color: int, opacity: float) -> int:
+    var a = int(opacity * 255)
+    a = 0 if a < 0 else (255 if a > 255 else a)
+    return (255 - a) << 24 | color & 0xFFFFFF
+
+# Color between `a` and `b`; `t` goes from 0.0 to 1.0.
+def mix(a: int, b: int, t: float) -> int:
+    var out = 0
+    for shift in range(0, 24, 8):
+        x = float(a >> shift & 255)
+        y = float(b >> shift & 255)
+        out |= (int(x + (y - x) * t) & 255) << shift
+    return out
+
+# `hue` in degrees, `saturation` and `value` from 0.0 to 1.0.
+def hsv(hue: float, saturation: float, value: float) -> int:
+    h = hue % 360 / 60
+    c = value * saturation
+    x = c * (1 - __abs(h % 2 - 1))
+    m = value - c
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    if h < 1: r = c; g = x
+    elif h < 2: r = x; g = c
+    elif h < 3: g = c; b = x
+    elif h < 4: g = x; b = c
+    elif h < 5: r = x; b = c
+    else: r = c; b = x
+    return rgb(int((r + m) * 255), int((g + m) * 255), int((b + m) * 255))
+
+
+# ------------------------------------------------------------------------ drawing
+
+# Fills the whole window; the opacity of the color is ignored.
+def clear(color: int = BLACK): _clear(color)
+def rect(x: float, y: float, w: float, h: float, color: int = WHITE): _rect(x, y, w, h, color)
+def circle(x: float, y: float, r: float, color: int = WHITE): _circle(x, y, r, color)
+
+def line(x1: float, y1: float, x2: float, y2: float, color: int = WHITE, width: float = 1):
+    _line(x1, y1, x2, y2, width, color)
+
+def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, color: int = WHITE):
+    _triangle(x1, y1, x2, y2, x3, y3, color)
+
+def frame_rect(x: float, y: float, w: float, h: float, color: int = WHITE, width: float = 1):
+    _rect(x, y, w, width, color)
+    _rect(x, y + h - width, w, width, color)
+    _rect(x, y + width, width, h - 2 * width, color)
+    _rect(x + w - width, y + width, width, h - 2 * width, color)
+
+# Text in a fixed-width font. (x, y) is the top left corner; every character is 0.6 * size wide. The font of
+# native programs has the ASCII characters only and shows a box for every other one; browsers show them all.
+def text(s: str, x: float, y: float, size: float = 20, color: int = WHITE): _text(s, x, y, size, color)
+def text_width(s: str, size: float = 20) -> float: return len(s) * size * 0.6
+def text_center(s: str, x: float, y: float, size: float = 20, color: int = WHITE):
+    _text(s, x - text_width(s, size) / 2, y, size, color)
+
+
+# A picture made of pixels, drawn at any size. Its memory is released with the last reference to the Image; on
+# `--target js` the garbage collector of the browser does it some time later.
+class Image:
+    width: int
+    height: int
+    __id: int = -1             # native programs
+    __canvas: jsval? = none    # the others
+
+    def __init__(self, width: int, height: int):
+        self.width = width
+        self.height = height
+        if __is_js_host(): self.__canvas = _canvas_new(width, height)
+        else: self.__id = _image_new(width, height)
+
+    def __del__(self):
+        if not __is_js_host(): _image_free(self.__id)
+
+    def set(self, x: int, y: int, color: int):
+        if 0 <= x < self.width and 0 <= y < self.height:
+            if __is_js_host(): _canvas_set(self.__canvas!, x, y, color)
+            else: _image_set(self.__id, x, y, color)
+
+    # Nothing is drawn if `scale` is not above 0.
+    def draw(self, x: float, y: float, scale: float = 1, flip: bool = false):
+        w = self.width * scale
+        h = self.height * scale
+        if __is_js_host(): _canvas_draw(self.__canvas!, x, y, w, h, flip)
+        else: _image_draw(self.__id, x, y, w, h, flip)
+
+# Builds an image from rows of characters. Characters missing from the palette stay transparent.
+#
+#   heart = game.sprite([".x.x.", "xxxxx", ".xxx.", "..x.."], {"x": game.RED})
+def sprite(rows: list[str], palette: dict[str, int]) -> Image:
+    var w = 0
+    for row in rows:
+        w = len(row) if len(row) > w else w
+    img = Image(w, len(rows))
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            color = palette.get(ch)
+            if color is not none:
+                img.set(x, y, color)
+    return img
+
+
+# -------------------------------------------------------------------------- input
+
+# Key names: "a".."z", "0".."9", "left", "right", "up", "down", "space", "enter", "escape", "shift",
+# "ctrl", "alt", "tab", "backspace" and the punctuation characters of a US keyboard: ` - = [ ] \ ; ' , . /
+# A name stands for a place on the keyboard, whatever the system writes with that key. "A" is the key "a", "+"
+# the key "=" and "?" the key "/", with or without Shift. Any other name is a ValueError.
+def key_down(name: str) -> bool: return _key_is(name, 0)
+# True only in the frame in which the key goes down.
+def key_pressed(name: str) -> bool: return _key_is(name, 1)
+def key_released(name: str) -> bool: return _key_is(name, 2)
+
+def _key_is(name: str, mode: int) -> bool:
+    answer = _key(name, mode)
+    if answer < 0: raise ValueError(f"game: there is no key named {repr(name)}")
+    return answer > 0
+
+def mouse_x() -> float: return _mouse(0)
+def mouse_y() -> float: return _mouse(1)
+# Buttons: 0 = left (also touch), 1 = middle, 2 = right.
+def mouse_down(button: int = 0) -> bool: return _mouse(2 + button) != 0
+def mouse_pressed(button: int = 0) -> bool: return _mouse(5 + button) != 0
+
+
+# -------------------------------------------------------------------------- sound
+
+# Plays a tone without waiting; several sound together (native programs: up to 32). Shapes: "square", "sine",
+# "saw", "noise". A browser is silent until the first key press or click: tones from before are not played later.
+def beep(freq: float = 440, seconds: float = 0.1, volume: float = 0.3, shape: str = "square"):
+    var kind = 0
+    if shape == "sine": kind = 1
+    elif shape == "saw": kind = 2
+    elif shape == "noise": kind = 3
+    _beep(freq, seconds, volume, kind)
+
+
+# --------------------------------------------------------------------- geometry
+
+# Do two rectangles overlap?
+def overlap(ax: float, ay: float, aw: float, ah: float, bx: float, by: float, bw: float, bh: float) -> bool:
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+struct Vec2:
+    x: float = 0
+    y: float = 0
+
+    def __add__(self, o: Vec2) -> Vec2: return Vec2(self.x + o.x, self.y + o.y)
+    def __sub__(self, o: Vec2) -> Vec2: return Vec2(self.x - o.x, self.y - o.y)
+    def __mul__(self, k: float) -> Vec2: return Vec2(self.x * k, self.y * k)
+    def __neg__(self) -> Vec2: return Vec2(-self.x, -self.y)
+    def dot(self, o: Vec2) -> float: return self.x * o.x + self.y * o.y
+    def length(self) -> float: return __sqrt(self.x * self.x + self.y * self.y)
+    def normalized(self) -> Vec2:
+        n = self.length()
+        return Vec2(self.x / n, self.y / n) if n > 0 else Vec2()
+    def distance(self, o: Vec2) -> float: return (self - o).length()
+    def rotated(self, angle: float) -> Vec2:
+        c = __cos(angle)
+        s = __sin(angle)
+        return Vec2(self.x * c - self.y * s, self.x * s + self.y * c)

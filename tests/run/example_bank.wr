@@ -1,0 +1,2 @@
+# Runs examples/v2/bank.wr.
+import "../../examples/v2/bank.wr"

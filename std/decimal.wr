@@ -1,0 +1,1498 @@
+# Decimal numbers as in Python: exact decimal digits, 28 of them unless the context says otherwise.
+# Results are rounded as the current context says; making a Decimal from text, an int or a float never rounds.
+# Invalid operations, division by zero and overflow always raise; there are no flags and traps to set.
+
+import math
+
+ROUND_DOWN = "ROUND_DOWN"
+ROUND_HALF_UP = "ROUND_HALF_UP"
+ROUND_HALF_EVEN = "ROUND_HALF_EVEN"
+ROUND_CEILING = "ROUND_CEILING"
+ROUND_FLOOR = "ROUND_FLOOR"
+ROUND_UP = "ROUND_UP"
+ROUND_HALF_DOWN = "ROUND_HALF_DOWN"
+ROUND_05UP = "ROUND_05UP"
+
+MAX_PREC = 999999999999999 if __is_js() else 999999999999999999
+MAX_EMAX = MAX_PREC
+MIN_EMIN = -MAX_PREC
+
+class DecimalException(ArithmeticError): pass
+class InvalidOperation(DecimalException): pass
+class Overflow(DecimalException): pass
+class DivisionByZero(ZeroDivisionError): pass
+
+def _invalid(why: str = "InvalidOperation") -> InvalidOperation:
+    return InvalidOperation(f"[<class 'decimal.{why}'>]")
+
+# ---- contexts
+
+class Context:
+    prec: int
+    rounding: str
+    Emin: int
+    Emax: int
+    capitals: int
+    clamp: int
+
+    def __init__(self, prec: int = 28, rounding: str = ROUND_HALF_EVEN, Emin: int = -999999, Emax: int = 999999, capitals: int = 1, clamp: int = 0):
+        self.prec = prec
+        self.rounding = rounding
+        self.Emin = Emin
+        self.Emax = Emax
+        self.capitals = capitals
+        self.clamp = clamp
+
+    def Etiny(self) -> int: return self.Emin - self.prec + 1
+    def Etop(self) -> int: return self.Emax - self.prec + 1
+    def copy(self) -> Context:
+        return Context(self.prec, self.rounding, self.Emin, self.Emax, self.capitals, self.clamp)
+    def clear_flags(self): pass
+
+    # The same as the operators and methods of Decimal, with this context instead of the current one.
+    def create_decimal(self, num=0) -> Decimal: return _fix(Decimal(num), self)
+    def create_decimal_from_float(self, f: float) -> Decimal: return _fix(Decimal(f), self)
+    def plus(self, a: Decimal) -> Decimal: return _add(_zero(0, a._exp), a, self)
+    def minus(self, a: Decimal) -> Decimal: return _subtract(_zero(0, a._exp), a, self)
+    def abs(self, a: Decimal) -> Decimal: return _nan_of(a, a, self) if a._special >= _QUIET else _fix(a.copy_abs(), self)
+    def add(self, a: Decimal, b: Decimal) -> Decimal: return _add(a, b, self)
+    def subtract(self, a: Decimal, b: Decimal) -> Decimal: return _subtract(a, b, self)
+    def multiply(self, a: Decimal, b: Decimal) -> Decimal: return _multiply(a, b, self)
+    def divide(self, a: Decimal, b: Decimal) -> Decimal: return _divide(a, b, self)
+    def divide_int(self, a: Decimal, b: Decimal) -> Decimal: return _divide_whole(a, b, self)
+    def remainder(self, a: Decimal, b: Decimal) -> Decimal: return _remainder(a, b, self)
+    def remainder_near(self, a: Decimal, b: Decimal) -> Decimal: return a.remainder_near(b, self)
+    def divmod(self, a: Decimal, b: Decimal) -> (Decimal, Decimal):
+        # The rest first: for x / 0 its error is the one that counts.
+        rest = _remainder(a, b, self)
+        return (_divide_whole(a, b, self), rest)
+    def power(self, a: Decimal, b: Decimal) -> Decimal: return _power(a, b, self)
+    def fma(self, a: Decimal, b: Decimal, c: Decimal) -> Decimal: return a.fma(b, c, self)
+    def sqrt(self, a: Decimal) -> Decimal: return _sqrt(a, self)
+    def exp(self, a: Decimal) -> Decimal: return _exp(a, self)
+    def ln(self, a: Decimal) -> Decimal: return _ln(a, self)
+    def log10(self, a: Decimal) -> Decimal: return _log10(a, self)
+    def compare(self, a: Decimal, b: Decimal) -> Decimal: return a.compare(b, self)
+    def max(self, a: Decimal, b: Decimal) -> Decimal: return a.max(b, self)
+    def min(self, a: Decimal, b: Decimal) -> Decimal: return a.min(b, self)
+    def normalize(self, a: Decimal) -> Decimal: return a.normalize(self)
+    def quantize(self, a: Decimal, b: Decimal) -> Decimal: return a.quantize(b, none, self)
+    def next_minus(self, a: Decimal) -> Decimal: return a.next_minus(self)
+    def next_plus(self, a: Decimal) -> Decimal: return a.next_plus(self)
+    def to_integral_value(self, a: Decimal) -> Decimal: return a.to_integral_value(none, self)
+    def to_sci_string(self, a: Decimal) -> str: return _text(a, self.capitals, false)
+    def to_eng_string(self, a: Decimal) -> str: return _text(a, self.capitals, true)
+
+    def __repr__(self) -> str:
+        return f"Context(prec={self.prec}, rounding={self.rounding}, Emin={self.Emin}, Emax={self.Emax}, capitals={self.capitals}, clamp={self.clamp})"
+
+    def __enter__(self) -> Context:
+        global _current
+        _outer.append(_current)
+        _current = self
+        return self
+    def __exit__(self):
+        global _current
+        _current = _outer.pop()
+
+DefaultContext = Context()
+BasicContext = Context(9, ROUND_HALF_UP)
+ExtendedContext = Context(9)
+
+var _current = Context()
+var _outer: list[Context] = []
+
+def getcontext() -> Context: return _current
+
+def _operand(x: Decimal) -> Decimal: return x
+
+# A Decimal can be compared with a float, but not with a text.
+def _comparable(x) -> Decimal:
+    if x is float: return Decimal(x)
+    else: return _operand(x)
+
+def _use(ctx: Context?) -> Context:
+    c = ctx ?? _current
+    if c.prec < 1:
+        raise ValueError("valid range for prec is [1, MAX_PREC]")
+    return c
+def setcontext(ctx: Context):
+    global _current
+    _current = ctx
+
+# with localcontext(prec=50): ...
+def localcontext(ctx: Context? = none, *, prec: int? = none, rounding: str? = none, Emin: int? = none, Emax: int? = none, capitals: int? = none, clamp: int? = none) -> Context:
+    c = (ctx ?? _current).copy()
+    c.prec = prec ?? c.prec
+    c.rounding = rounding ?? c.rounding
+    c.Emin = Emin ?? c.Emin
+    c.Emax = Emax ?? c.Emax
+    c.capitals = capitals ?? c.capitals
+    c.clamp = clamp ?? c.clamp
+    return c
+
+# ---- the number
+
+struct DecimalTuple:
+    sign: int
+    digits: tuple[int, ...]
+    exponent: int
+    def __tuple__(self): return (self.sign, self.digits, self.exponent)
+
+_FINITE = 0
+_INFINITE = 1
+_QUIET = 2
+_SIGNALING = 3
+
+# The largest coefficient that is kept in one int, and the powers of ten up to it.
+_SMALL = 999999999999999 if __is_js() else 999999999999999999
+_TEN = [10 ** i for i in range(16 if __is_js() else 19)]
+
+struct Decimal:
+    # (-1)**_sign * coefficient * 10**_exp. The coefficient is _n, or _big when it is larger than _SMALL.
+    _sign: int
+    _exp: int
+    _special: int
+    _n: int
+    _big: list[int]?
+
+    # Decimal("1.10"), Decimal(3), Decimal(0.1) with all digits of the float, Decimal((0, (1, 4), -1)).
+    # The names with a line in front are for this module.
+    def __init__(self, value=0, context: Context? = none, _sign: int = 0, _exp: int = 0, _special: int = 0, _big: list[int]? = none):
+        if value is int:
+            if value >= 0 and value <= _SMALL:
+                self._sign = _sign
+                self._exp = _exp
+                self._special = _special
+                self._n = value
+                self._big = _big
+                return
+            d = _of_int(value)
+        elif value is Decimal:
+            d = value
+        elif value is str:
+            d = _parse(value)
+        elif value is float:
+            d = _of_float(value)
+        elif value is bool:
+            d = _small(0, int(value), 0)
+        elif __has_method(value, "bit_count") and not __has_method(value, "__as_text"):
+            d = _of_int(int(value))
+        elif __has_method(value, "__as_text"):
+            # A value from JSON
+            if value.__is_kind__("str"):
+                d = _parse(value.__as_str())
+            elif value.__is_kind__("int"):
+                d = _of_int(value.__as_int())
+            else:
+                d = _of_float(value.__as_float())
+        else:
+            d = _of_digits(value[0], list(value[1]), value[2])
+        self._sign = d._sign
+        self._exp = d._exp
+        self._special = d._special
+        self._n = d._n
+        self._big = d._big
+
+    @static
+    def __from__(n: int) -> Decimal: return Decimal(n)
+    @static
+    def from_float(x) -> Decimal: return Decimal(x)
+
+    # ---- operators
+
+    def __add__(self, o: Decimal) -> Decimal: return _add(self, o, _use(none))
+    def __radd__(self, o: Decimal) -> Decimal: return _add(o, self, _use(none))
+    def __sub__(self, o: Decimal) -> Decimal: return _subtract(self, o, _use(none))
+    def __rsub__(self, o: Decimal) -> Decimal: return _subtract(o, self, _use(none))
+    def __mul__(self, o: Decimal) -> Decimal: return _multiply(self, o, _use(none))
+    def __rmul__(self, o: Decimal) -> Decimal: return _multiply(o, self, _use(none))
+    def __truediv__(self, o: Decimal) -> Decimal: return _divide(self, o, _use(none))
+    def __rtruediv__(self, o: Decimal) -> Decimal: return _divide(o, self, _use(none))
+    # Not as for int: `//` cuts towards zero and `%` has the sign of the left side.
+    def __floordiv__(self, o: Decimal) -> Decimal: return _divide_whole(self, o, _use(none))
+    def __rfloordiv__(self, o: Decimal) -> Decimal: return _divide_whole(o, self, _use(none))
+    def __mod__(self, o: Decimal) -> Decimal: return _remainder(self, o, _use(none))
+    def __rmod__(self, o: Decimal) -> Decimal: return _remainder(o, self, _use(none))
+    def __divmod__(self, o: Decimal) -> (Decimal, Decimal): return _use(none).divmod(self, o)
+    def __rdivmod__(self, o: Decimal) -> (Decimal, Decimal): return _use(none).divmod(o, self)
+    def __pow__(self, o: Decimal) -> Decimal: return _power(self, o, _use(none))
+    def __rpow__(self, o: Decimal) -> Decimal: return _power(o, self, _use(none))
+    def __neg__(self) -> Decimal: return _use(none).minus(self)
+    def __pos__(self) -> Decimal: return _use(none).plus(self)
+    def __abs__(self) -> Decimal: return _use(none).abs(self)
+
+    def __bool__(self) -> bool: return self._special != _FINITE or not _is_zero(self)
+    def __eq__(self, o: Decimal) -> bool:
+        return self._special < _QUIET and o._special < _QUIET and _compare(self, o) == 0
+    def __lt__(self, o: Decimal) -> bool:
+        if self._special >= _QUIET or o._special >= _QUIET:
+            raise _invalid()
+        return _compare(self, o) < 0
+    def __cmp__(self, o, equality: bool) -> float:
+        d = _comparable(o)
+        if self._special >= _QUIET or d._special >= _QUIET:
+            if not equality or self._special == _SIGNALING or d._special == _SIGNALING:
+                raise _invalid()
+            return math.nan
+        return float(_compare(self, d))
+    def __hash__(self) -> int:
+        if self._special != _FINITE:
+            return hash((self._special, self._sign))
+        d = _without_zeros(self)
+        b = d._big
+        if b is none:
+            return hash((d._sign, d._n, d._exp))
+        return hash((d._sign, _nat_text(b), d._exp))
+
+    # ---- to other types
+
+    def __int__(self) -> int: return _to_int(self, ROUND_DOWN, "convert")
+    def __trunc__(self) -> int: return _to_int(self, ROUND_DOWN, "convert")
+    def __floor__(self) -> int: return _to_int(self, ROUND_FLOOR, "round")
+    def __ceil__(self) -> int: return _to_int(self, ROUND_CEILING, "round")
+    def __round__(self) -> int: return _to_int(self, ROUND_HALF_EVEN, "round")
+    def __round__(self, ndigits: int) -> Decimal: return self.quantize(_small(0, 1, -ndigits))
+    def __float__(self) -> float:
+        if self._special == _SIGNALING:
+            raise ValueError("cannot convert signaling NaN to float")
+        return math.nan if self._special == _QUIET else float(str(self))
+    def __str__(self) -> str: return _text(self, _current.capitals, false)
+    def __repr__(self) -> str: return f"Decimal('{self}')"
+    def __format__(self, spec: str) -> str: return _format(self, spec)
+    def to_eng_string(self) -> str: return _text(self, _current.capitals, true)
+    def as_tuple(self) -> DecimalTuple:
+        text = "" if self.is_nan() and _is_zero(self) else _digits(self)
+        return DecimalTuple(self._sign, tuple([int(c) for c in text]), self._exp)
+    # The same value as a fraction in lowest terms, if it fits into two ints.
+    def as_integer_ratio(self) -> (int, int):
+        if self._special != _FINITE:
+            if self._special == _INFINITE:
+                raise OverflowError("cannot convert Infinity to integer ratio")
+            raise ValueError("cannot convert NaN to integer ratio")
+        d = _without_zeros(self)
+        var n = _limbs(d)
+        var bottom = [1]
+        for _ in range(max(-d._exp, 0)):
+            var ten = 10
+            for p in [2, 5]:
+                q, r = _nat_divide_small(n, p)
+                if r == 0:
+                    n = q
+                    ten = ten div p
+            bottom = _nat_times_small(bottom, ten, 0)
+            if len(bottom) > 3:
+                break
+        if d._exp > 20:
+            raise _no_int()
+        n = _nat_shift(n, max(d._exp, 0))
+        return (_nat_int(n, d._sign), _nat_int(bottom, 0))
+
+    # ---- what kind of number
+
+    def is_nan(self) -> bool: return self._special >= _QUIET
+    def is_qnan(self) -> bool: return self._special == _QUIET
+    def is_snan(self) -> bool: return self._special == _SIGNALING
+    def is_infinite(self) -> bool: return self._special == _INFINITE
+    def is_finite(self) -> bool: return self._special == _FINITE
+    def is_zero(self) -> bool: return self._special == _FINITE and _is_zero(self)
+    def is_signed(self) -> bool: return self._sign == 1
+    def is_canonical(self) -> bool: return true
+    def is_normal(self, context: Context? = none) -> bool:
+        return self._special == _FINITE and not _is_zero(self) and _use(context).Emin <= self.adjusted()
+    def is_subnormal(self, context: Context? = none) -> bool:
+        return self._special == _FINITE and not _is_zero(self) and self.adjusted() < _use(context).Emin
+    def number_class(self, context: Context? = none) -> str:
+        if self._special >= _QUIET:
+            return "NaN" if self._special == _QUIET else "sNaN"
+        sign = "-" if self._sign == 1 else "+"
+        if self._special == _INFINITE:
+            return sign + "Infinity"
+        if _is_zero(self):
+            return sign + "Zero"
+        return sign + ("Subnormal" if self.is_subnormal(context) else "Normal")
+    # The power of ten of the first digit.
+    def adjusted(self) -> int:
+        return self._exp + _length(self) - 1 if self._special == _FINITE else 0
+    def radix(self) -> Decimal: return Decimal(10)
+
+    # ---- the sign, without rounding
+
+    def copy_abs(self) -> Decimal: return _with_sign(self, 0)
+    def copy_negate(self) -> Decimal: return _with_sign(self, 1 - self._sign)
+    def copy_sign(self, other: Decimal) -> Decimal: return _with_sign(self, other._sign)
+    def canonical(self) -> Decimal: return self
+    def conjugate(self) -> Decimal: return self
+
+    # ---- comparing
+
+    # -1, 0 or 1 as a Decimal, NaN if one side is NaN.
+    def compare(self, other: Decimal, context: Context? = none) -> Decimal:
+        if self._special >= _QUIET or other._special >= _QUIET:
+            return _nan_of(self, other, _use(context))
+        return Decimal(_compare(self, other))
+    def compare_signal(self, other: Decimal, context: Context? = none) -> Decimal:
+        if self._special >= _QUIET or other._special >= _QUIET:
+            raise _invalid()
+        return Decimal(_compare(self, other))
+    # An order in which numbers of the same value differ by their exponent: 12.0 < 12.
+    def compare_total(self, other: Decimal) -> Decimal: return Decimal(_compare_total(self, other))
+    def compare_total_mag(self, other: Decimal) -> Decimal:
+        return Decimal(_compare_total(self.copy_abs(), other.copy_abs()))
+    def same_quantum(self, other: Decimal) -> bool:
+        if self._special != _FINITE or other._special != _FINITE:
+            return self.is_nan() and other.is_nan() or self.is_infinite() and other.is_infinite()
+        return self._exp == other._exp
+    def max(self, other: Decimal, context: Context? = none) -> Decimal: return _pick(self, other, 1, false, _use(context))
+    def min(self, other: Decimal, context: Context? = none) -> Decimal: return _pick(self, other, -1, false, _use(context))
+    def max_mag(self, other: Decimal, context: Context? = none) -> Decimal: return _pick(self, other, 1, true, _use(context))
+    def min_mag(self, other: Decimal, context: Context? = none) -> Decimal: return _pick(self, other, -1, true, _use(context))
+
+    # ---- rounding
+
+    # The value with the exponent of `exp`: x.quantize(Decimal("0.01")).
+    def quantize(self, exp: Decimal, rounding: str? = none, context: Context? = none) -> Decimal:
+        ctx = _use(context)
+        mode = _mode(rounding, ctx)
+        if self._special != _FINITE or exp._special != _FINITE:
+            if self._special >= _QUIET or exp._special >= _QUIET:
+                return _nan_of(self, exp, ctx)
+            if self._special == _INFINITE and exp._special == _INFINITE:
+                return self
+            raise _invalid()
+        if exp._exp < ctx.Etiny() or exp._exp > ctx.Emax:
+            raise _invalid()
+        if _is_zero(self):
+            return _fix(_zero(self._sign, exp._exp), ctx)
+        if self.adjusted() > ctx.Emax or self.adjusted() - exp._exp + 1 > ctx.prec:
+            raise _invalid()
+        d = _rescale(self, exp._exp, mode)
+        if _length(d) > ctx.prec or d.adjusted() > ctx.Emax:
+            raise _invalid()
+        return _fix(d, ctx)
+    def to_integral_value(self, rounding: str? = none, context: Context? = none) -> Decimal:
+        ctx = _use(context)
+        if self._special >= _QUIET:
+            return _nan_of(self, self, ctx)
+        if self._special == _INFINITE or self._exp >= 0:
+            return self
+        return _rescale(self, 0, _mode(rounding, ctx))
+    def to_integral_exact(self, rounding: str? = none, context: Context? = none) -> Decimal:
+        return self.to_integral_value(rounding, context)
+    def to_integral(self, rounding: str? = none, context: Context? = none) -> Decimal:
+        return self.to_integral_value(rounding, context)
+    # Rounded, and without zeros at the end.
+    def normalize(self, context: Context? = none) -> Decimal:
+        ctx = _use(context)
+        d = _fix(_checked(self), ctx)
+        return d if d._special != _FINITE else _without_zeros(d)
+    def next_minus(self, context: Context? = none) -> Decimal: return _next(self, _use(context), 1)
+    def next_plus(self, context: Context? = none) -> Decimal: return _next(self, _use(context), 0)
+    def next_toward(self, other: Decimal, context: Context? = none) -> Decimal:
+        ctx = _use(context)
+        if self._special >= _QUIET or other._special >= _QUIET:
+            return _nan_of(self, other, ctx)
+        order = _compare(self, other)
+        if order == 0:
+            return _with_sign(self, other._sign)
+        return _next(self, ctx, 0 if order < 0 else 1)
+
+    # ---- calculating
+
+    def sqrt(self, context: Context? = none) -> Decimal: return _sqrt(self, _use(context))
+    def exp(self, context: Context? = none) -> Decimal: return _exp(self, _use(context))
+    def ln(self, context: Context? = none) -> Decimal: return _ln(self, _use(context))
+    def log10(self, context: Context? = none) -> Decimal: return _log10(self, _use(context))
+    # self * other + third, rounded once.
+    def fma(self, other: Decimal, third: Decimal, context: Context? = none) -> Decimal:
+        ctx = _use(context)
+        if self._special != _FINITE or other._special != _FINITE:
+            return _add(_multiply(self, other, ctx), third, ctx)
+        product = _of_nat(self._sign ^ other._sign, _nat_times(_limbs(self), _limbs(other)), self._exp + other._exp)
+        return _add(product, third, ctx)
+    # The rest of the division whose quotient is rounded to the nearest whole number.
+    def remainder_near(self, other: Decimal, context: Context? = none) -> Decimal:
+        ctx = _use(context)
+        if self._special != _FINITE or other._special != _FINITE:
+            if self._special >= _QUIET or other._special >= _QUIET:
+                return _nan_of(self, other, ctx)
+            if self._special == _INFINITE:
+                raise _invalid()
+            return _fix(self, ctx)
+        if _is_zero(other):
+            raise _invalid("DivisionUndefined" if _is_zero(self) else "InvalidOperation")
+        exp = min(self._exp, other._exp)
+        if _is_zero(self):
+            return _fix(_zero(self._sign, exp), ctx)
+        apart = self.adjusted() - other.adjusted()
+        if apart >= ctx.prec + 1:
+            raise _invalid("DivisionImpossible")
+        if apart <= -2:
+            return _fix(_rescale(self, exp, ctx.rounding), ctx)
+        b = _nat_shift(_limbs(other), other._exp - exp)
+        q, r = _nat_divide(_nat_shift(_limbs(self), self._exp - exp), b)
+        order = _nat_compare(_nat_plus(r, r), b)
+        odd = len(q) > 0 and q[0] % 2 == 1
+        up = order > 0 or order == 0 and odd
+        if _nat_length(_nat_plus(q, [1]) if up else q) > ctx.prec:
+            raise _invalid("DivisionImpossible")
+        if up:
+            return _fix(_of_nat(1 - self._sign, _nat_minus(b, r), exp), ctx)
+        return _fix(_of_nat(self._sign, r, exp), ctx)
+    # The exponent as a Decimal.
+    def logb(self, context: Context? = none) -> Decimal:
+        if self._special >= _QUIET:
+            return _nan_of(self, self, _use(context))
+        if self._special == _INFINITE:
+            return self.copy_abs()
+        if _is_zero(self):
+            raise DivisionByZero("[<class 'decimal.DivisionByZero'>]")
+        return Decimal(self.adjusted())
+    # self * 10**other
+    def scaleb(self, other: Decimal, context: Context? = none) -> Decimal:
+        ctx = _use(context)
+        if self._special >= _QUIET or other._special >= _QUIET:
+            return _nan_of(self, other, ctx)
+        if other._exp != 0 or other._special != _FINITE or other._big is not none or other._n > 2 * (ctx.Emax + ctx.prec):
+            raise _invalid()
+        if self._special == _INFINITE:
+            return self
+        by = -other._n if other._sign == 1 else other._n
+        return _fix(Decimal(self._n, none, self._sign, self._exp + by, _FINITE, self._big), ctx)
+
+# ---- making numbers
+
+def _small(sign: int, n: int, exp: int) -> Decimal: return Decimal(n, none, sign, exp)
+def _zero(sign: int, exp: int) -> Decimal: return Decimal(0, none, sign, exp)
+def _infinity(sign: int) -> Decimal: return Decimal(0, none, sign, 0, _INFINITE)
+def _with_sign(d: Decimal, sign: int) -> Decimal: return Decimal(d._n, none, sign, d._exp, d._special, d._big)
+def _is_zero(d: Decimal) -> bool: return d._n == 0 and d._big is none
+
+def _of_nat(sign: int, a: list[int], exp: int) -> Decimal:
+    if len(a) > 3 or len(a) == 3 and a[2] >= _TEN[len(_TEN) - 15]:
+        return Decimal(0, none, sign, exp, _FINITE, a)
+    var n = 0
+    for i in range(len(a) - 1, -1, -1):
+        n = n * _BASE + a[i]
+    return _small(sign, n, exp)
+
+def _of_int(n: int) -> Decimal:
+    if n >= -_SMALL and n <= _SMALL:
+        return _small(1, -n, 0) if n < 0 else _small(0, n, 0)
+    var a: list[int] = []
+    var rest = n
+    while rest != 0:
+        # The least int has no opposite, so the sign stays until the end.
+        r = rest % _BASE if n > 0 else rest % -_BASE
+        a.append(abs(r))
+        rest = (rest - r) div _BASE
+    return _of_nat(1 if n < 0 else 0, a, 0)
+
+def _of_float(x: float) -> Decimal:
+    sign = 1 if math.copysign(1.0, x) < 0.0 else 0
+    if x != x:
+        return Decimal(0, none, 0, 0, _QUIET)
+    if math.isinf(x):
+        return _infinity(sign)
+    m, e = math.frexp(abs(x))
+    var top = math.ldexp(m, 53)
+    var k = e - 53
+    while k < 0 and top % 2.0 == 0.0 and top != 0.0:
+        top /= 2.0
+        k += 1
+    if top == 0.0:
+        return _zero(sign, 0)
+    high = math.floor(top / 10000000.0)
+    var a = _nat_trim([int(top - high * 10000000.0), high % _BASE, high div _BASE])
+    # n / 2**k is n * 5**k / 10**k.
+    factor, step = (1024, 10) if k > 0 else (9765625, 10)
+    for _ in range(abs(k) div step):
+        a = _nat_times_small(a, factor, 0)
+    for _ in range(abs(k) % step):
+        a = _nat_times_small(a, 2 if k > 0 else 5, 0)
+    return _of_nat(sign, a, min(k, 0))
+
+def _of_digits(sign: int, digits: list[int], exp: int) -> Decimal:
+    for d in digits:
+        if d < 0 or d > 9:
+            raise ValueError("coefficient must be a tuple of digits")
+    return _of_nat(sign, _nat_parse("".join([str(d) for d in digits])), exp)
+
+def _parse(text: str) -> Decimal:
+    s = text.strip().replace("_", "").lower()
+    n = len(s)
+    var i = 0
+    var sign = 0
+    if n > 0 and (s[0] == "-" or s[0] == "+"):
+        sign = 1 if s[0] == "-" else 0
+        i = 1
+    if i < n and s[i] in "ins":
+        return _parse_special(sign, s[i:])
+    start = i
+    while i < n and s[i] >= "0" and s[i] <= "9":
+        i += 1
+    var digits = s[start:i]
+    var exp = 0
+    if i < n and s[i] == ".":
+        point = i + 1
+        i = point
+        while i < n and s[i] >= "0" and s[i] <= "9":
+            i += 1
+        digits += s[point:i]
+        exp = point - i
+    if digits == "":
+        raise _invalid("ConversionSyntax")
+    if i < n and s[i] == "e":
+        i += 1
+        negative = i < n and s[i] == "-"
+        if i < n and (s[i] == "-" or s[i] == "+"):
+            i += 1
+        first = i
+        var e = 0
+        while i < n and s[i] >= "0" and s[i] <= "9":
+            e = min(e * 10 + int(s[i]), 1000000000000000)
+            i += 1
+        if i == first or e >= 1000000000000000:
+            raise _invalid("ConversionSyntax" if i == first else "InvalidOperation")
+        exp += -e if negative else e
+    if i != n:
+        raise _invalid("ConversionSyntax")
+    return _of_nat(sign, _nat_parse(digits), exp)
+
+def _parse_special(sign: int, s: str) -> Decimal:
+    if s == "inf" or s == "infinity":
+        return _infinity(sign)
+    kind = _SIGNALING if s[0] == "s" else _QUIET
+    rest = s[1:] if s[0] == "s" else s
+    if rest[:3] != "nan" or rest[3:] != "" and not rest[3:].isdigit():
+        raise _invalid("ConversionSyntax")
+    d = _of_nat(sign, _nat_parse(rest[3:]), 0)
+    return Decimal(d._n, none, sign, 0, kind, d._big)
+
+# ---- NaN
+
+def _checked(d: Decimal) -> Decimal:
+    if d._special == _SIGNALING:
+        raise _invalid()
+    return d
+
+# The NaN that comes out of an operation with a and b: one of them is NaN.
+def _nan_of(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    _checked(a)
+    _checked(b)
+    return _fix(a if a._special == _QUIET else b, ctx)
+
+# ---- digits
+
+def _limbs(d: Decimal) -> list[int]:
+    b = d._big
+    return _nat(d._n) if b is none else b
+
+def _digits(d: Decimal) -> str:
+    b = d._big
+    return str(d._n) if b is none else _nat_text(b)
+
+def _length_small(n: int) -> int:
+    var i = 9 if n >= 1000000000 else 1
+    while i < len(_TEN) and n >= _TEN[i]:
+        i += 1
+    return i
+
+def _length(d: Decimal) -> int:
+    b = d._big
+    return _length_small(d._n) if b is none else _nat_length(b)
+
+def _without_zeros(d: Decimal) -> Decimal:
+    if _is_zero(d):
+        return _zero(d._sign, 0)
+    var n = d._n
+    var exp = d._exp
+    b = d._big
+    if b is not none:
+        zeros = _nat_zeros(b)
+        return d if zeros == 0 else _of_nat(d._sign, _nat_cut(b, zeros)[0], exp + zeros)
+    while n % 10 == 0:
+        n = n div 10
+        exp += 1
+    return _small(d._sign, n, exp)
+
+# ---- rounding
+
+# Whether a number is rounded away from zero. `rest`: 0 nothing is lost, 1 less than a half, 2 a half, 3 more.
+def _goes_up(rest: int, last: int, sign: int, rounding: str) -> bool:
+    if rounding == ROUND_HALF_EVEN:
+        return rest == 3 or rest == 2 and last % 2 == 1
+    if rounding == ROUND_HALF_UP:
+        return rest >= 2
+    if rounding == ROUND_DOWN:
+        return false
+    if rounding == ROUND_UP:
+        return rest > 0
+    if rounding == ROUND_CEILING:
+        return rest > 0 and sign == 0
+    if rounding == ROUND_FLOOR:
+        return rest > 0 and sign == 1
+    if rounding == ROUND_HALF_DOWN:
+        return rest == 3
+    if rounding == ROUND_05UP:
+        return rest > 0 and last % 5 == 0
+    raise _bad_mode()
+
+def _bad_mode() -> TypeError:
+    return TypeError("valid values for rounding are:\n  [ROUND_CEILING, ROUND_FLOOR, ROUND_UP, ROUND_DOWN,\n   ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_HALF_EVEN,\n   ROUND_05UP]")
+
+_MODES = [ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_DOWN, ROUND_UP, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_DOWN, ROUND_05UP]
+
+# The mode of a call, else the one of the context.
+def _mode(rounding: str?, ctx: Context) -> str:
+    if rounding is none:
+        return ctx.rounding
+    if rounding not in _MODES:
+        raise _bad_mode()
+    return rounding
+
+def _rest_kind(r: int, half_of: int) -> int:
+    other = half_of - r
+    return 0 if r == 0 else (1 if r < other else (2 if r == other else 3))
+
+# d without its last `drop` digits.
+def _cut(d: Decimal, drop: int, rounding: str) -> Decimal:
+    exp = d._exp + drop
+    b = d._big
+    if b is none:
+        if drop >= len(_TEN):
+            return _small(d._sign, 1 if _goes_up(0 if d._n == 0 else 1, 0, d._sign, rounding) else 0, exp)
+        n = d._n div _TEN[drop]
+        kind = _rest_kind(d._n - n * _TEN[drop], _TEN[drop])
+        return _small(d._sign, n + 1 if _goes_up(kind, n % 10, d._sign, rounding) else n, exp)
+    q, rest = _nat_cut(b, drop)
+    if _goes_up(rest, q[0] % 10 if len(q) > 0 else 0, d._sign, rounding):
+        return _of_nat(d._sign, _nat_plus(q, [1]), exp)
+    return _of_nat(d._sign, q, exp)
+
+# d with the exponent `exp`.
+def _rescale(d: Decimal, exp: int, rounding: str) -> Decimal:
+    if d._special != _FINITE or d._exp == exp:
+        return d
+    if _is_zero(d):
+        return _zero(d._sign, exp)
+    if d._exp < exp:
+        return _cut(d, exp - d._exp, rounding)
+    by = d._exp - exp
+    if d._big is none and by < len(_TEN) and d._n <= _SMALL div _TEN[by]:
+        return _small(d._sign, d._n * _TEN[by], exp)
+    return _of_nat(d._sign, _nat_shift(_limbs(d), by), exp)
+
+# d as the context allows it: at most prec digits and an exponent in its range.
+def _fix(d: Decimal, ctx: Context) -> Decimal:
+    if d._special != _FINITE:
+        if d._special >= _QUIET and _length(d) > ctx.prec - ctx.clamp:
+            q, r = _nat_divide(_limbs(d), _nat_shift([1], ctx.prec - ctx.clamp))
+            e = _of_nat(0, r, 0)
+            return Decimal(e._n, none, d._sign, 0, d._special, e._big)
+        return d
+    tiny = ctx.Etiny()
+    if _is_zero(d):
+        exp = min(max(d._exp, tiny), ctx.Emax if ctx.clamp == 0 else ctx.Etop())
+        return d if exp == d._exp else _zero(d._sign, exp)
+    size = _length(d)
+    if size <= ctx.prec and d._exp >= tiny and (d._exp <= ctx.Etop() or ctx.clamp == 0 and d._exp + size - 1 <= ctx.Emax):
+        return d
+    if size + d._exp - 1 > ctx.Emax:
+        raise _overflow()
+    least = max(size + d._exp - ctx.prec, tiny)
+    if d._exp < least:
+        var out = _cut(d, least - d._exp, ctx.rounding)
+        if _length(out) > ctx.prec:
+            out = _cut(out, 1, ROUND_DOWN)
+        if _is_zero(out):
+            return _zero(d._sign, least)
+        if out.adjusted() > ctx.Emax:
+            raise _overflow()
+        return out
+    return _rescale(d, ctx.Etop(), ROUND_DOWN)
+
+def _overflow() -> Overflow: return Overflow("[<class 'decimal.Overflow'>]")
+
+# ---- the four operations
+
+def _add(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    if a._special != _FINITE or b._special != _FINITE:
+        if a._special >= _QUIET or b._special >= _QUIET:
+            return _nan_of(a, b, ctx)
+        if a._special == _INFINITE and b._special == _INFINITE and a._sign != b._sign:
+            raise _invalid()
+        return a if a._special == _INFINITE else b
+    if a._big is none and b._big is none:
+        var n = a._n
+        var m = b._n
+        var exp = a._exp
+        by = a._exp - b._exp
+        if by > 0 and by < len(_TEN) and n <= _SMALL div _TEN[by]:
+            n *= _TEN[by]
+            exp = b._exp
+        elif by < 0 and -by < len(_TEN) and m <= _SMALL div _TEN[-by]:
+            m *= _TEN[-by]
+        if by == 0 or exp != a._exp or m != b._n:
+            total = (-n if a._sign == 1 else n) + (-m if b._sign == 1 else m)
+            if total == 0:
+                both = a._sign == b._sign
+                return _fix(_zero(a._sign if both else int(ctx.rounding == ROUND_FLOOR), exp), ctx)
+            if abs(total) <= _SMALL:
+                return _fix(_small(int(total < 0), abs(total), exp), ctx)
+    exp = min(a._exp, b._exp)
+    if _is_zero(a) and _is_zero(b):
+        return _fix(_zero(a._sign if a._sign == b._sign else int(ctx.rounding == ROUND_FLOOR), exp), ctx)
+    if _is_zero(a) or _is_zero(b):
+        d = b if _is_zero(a) else a
+        return _fix(_rescale(d, max(exp, d._exp - ctx.prec - 1), ctx.rounding), ctx)
+    high, low = (a, b) if a._exp >= b._exp else (b, a)
+    # A number far below the last digit only decides the rounding, so any small one will do.
+    floor_exp = high._exp + min(-1, _length(high) - ctx.prec - 2)
+    far = low.adjusted() < floor_exp
+    last = floor_exp if far else low._exp
+    x = _nat_shift(_limbs(high), high._exp - last)
+    y = [1] if far else _limbs(low)
+    if a._sign == b._sign:
+        return _fix(_of_nat(a._sign, _nat_plus(x, y), last), ctx)
+    order = _nat_compare(x, y)
+    if order == 0:
+        return _fix(_zero(int(ctx.rounding == ROUND_FLOOR), exp), ctx)
+    if order > 0:
+        return _fix(_of_nat(high._sign, _nat_minus(x, y), last), ctx)
+    return _fix(_of_nat(low._sign, _nat_minus(y, x), last), ctx)
+
+def _subtract(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    if b._special >= _QUIET:
+        return _nan_of(a, b, ctx)
+    return _add(a, _with_sign(b, 1 - b._sign), ctx)
+
+def _multiply(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    sign = a._sign ^ b._sign
+    if a._special != _FINITE or b._special != _FINITE:
+        if a._special >= _QUIET or b._special >= _QUIET:
+            return _nan_of(a, b, ctx)
+        if a.is_zero() or b.is_zero():
+            raise _invalid()
+        return _infinity(sign)
+    exp = a._exp + b._exp
+    if a._big is none and b._big is none and (b._n == 0 or a._n <= _SMALL div b._n):
+        return _fix(_small(sign, a._n * b._n, exp), ctx)
+    return _fix(_of_nat(sign, _nat_times(_limbs(a), _limbs(b)), exp), ctx)
+
+def _divide(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    sign = a._sign ^ b._sign
+    if a._special != _FINITE or b._special != _FINITE:
+        if a._special >= _QUIET or b._special >= _QUIET:
+            return _nan_of(a, b, ctx)
+        if a._special == _INFINITE:
+            if b._special == _INFINITE:
+                raise _invalid()
+            return _infinity(sign)
+        return _zero(sign, ctx.Etiny())
+    if _is_zero(b):
+        if _is_zero(a):
+            raise _invalid("DivisionUndefined")
+        raise DivisionByZero("[<class 'decimal.DivisionByZero'>]")
+    ideal = a._exp - b._exp
+    if _is_zero(a):
+        return _fix(_zero(sign, ideal), ctx)
+    # 10 / 4 and the like without long numbers.
+    if a._big is none and b._big is none and a._n % b._n == 0:
+        return _fix(_small(sign, a._n div b._n, ideal), ctx)
+    shift = _length(b) - _length(a) + ctx.prec + 1
+    q, r = _nat_divide(_nat_shift(_limbs(a), max(shift, 0)), _nat_shift(_limbs(b), max(-shift, 0)))
+    if len(r) > 0:
+        # A digit that shows that there is more.
+        return _fix(_of_nat(sign, _nat_plus(q, [1]) if q[0] % 5 == 0 else q, ideal - shift), ctx)
+    return _fix(_trim_to(_of_nat(sign, q, ideal - shift), ideal), ctx)
+
+# d without zeros at the end as long as its exponent is below `ideal`.
+def _trim_to(d: Decimal, ideal: int) -> Decimal:
+    if d._exp >= ideal:
+        return d
+    e = _without_zeros(d)
+    return e if e._exp <= ideal else _rescale(e, ideal, ROUND_DOWN)
+
+# The whole part of a / b and what is left, for finite numbers; `whole` false: only the rest is needed.
+def _divide_with_rest(a: Decimal, b: Decimal, ctx: Context) -> (Decimal, Decimal):
+    sign = a._sign ^ b._sign
+    exp = min(a._exp, b._exp)
+    apart = a.adjusted() - b.adjusted()
+    if _is_zero(a) or apart <= -2:
+        return (_zero(sign, 0), _rescale(a, exp, ctx.rounding))
+    if apart <= ctx.prec:
+        if a._big is none and b._big is none and a._exp == b._exp:
+            n = a._n div b._n
+            if _length_small(n) <= ctx.prec:
+                return (_small(sign, n, 0), _small(a._sign, a._n - n * b._n, exp))
+        q, r = _nat_divide(_nat_shift(_limbs(a), a._exp - exp), _nat_shift(_limbs(b), b._exp - exp))
+        if _nat_length(q) <= ctx.prec:
+            return (_of_nat(sign, q, 0), _of_nat(a._sign, r, exp))
+    raise _invalid("DivisionImpossible")
+
+def _divide_whole(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    if a._special != _FINITE or b._special != _FINITE:
+        if a._special >= _QUIET or b._special >= _QUIET:
+            return _nan_of(a, b, ctx)
+        if a._special == _INFINITE:
+            if b._special == _INFINITE:
+                raise _invalid()
+            return _infinity(a._sign ^ b._sign)
+        return _zero(a._sign ^ b._sign, 0)
+    if _is_zero(b):
+        if _is_zero(a):
+            raise _invalid("DivisionUndefined")
+        raise DivisionByZero("[<class 'decimal.DivisionByZero'>]")
+    return _divide_with_rest(a, b, ctx)[0]
+
+def _remainder(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    if a._special != _FINITE or b._special != _FINITE:
+        if a._special >= _QUIET or b._special >= _QUIET:
+            return _nan_of(a, b, ctx)
+        if a._special == _INFINITE:
+            raise _invalid()
+        return _fix(a, ctx)
+    if _is_zero(b):
+        raise _invalid("DivisionUndefined" if _is_zero(a) else "InvalidOperation")
+    return _fix(_divide_with_rest(a, b, ctx)[1], ctx)
+
+# ---- comparing
+
+# -1, 0 or 1 for numbers and infinities.
+def _compare(a: Decimal, b: Decimal) -> int:
+    if a._special != _FINITE or b._special != _FINITE:
+        x = 0 if a._special == _FINITE else 1 - 2 * a._sign
+        y = 0 if b._special == _FINITE else 1 - 2 * b._sign
+        return _order(x, y)
+    if _is_zero(a):
+        return 0 if _is_zero(b) else 2 * b._sign - 1
+    if _is_zero(b) or a._sign != b._sign:
+        return 1 - 2 * a._sign
+    sign = 1 - 2 * a._sign
+    if a._exp == b._exp and a._big is none and b._big is none:
+        return sign * _order(a._n, b._n)
+    order = _order(a.adjusted(), b.adjusted())
+    if order != 0:
+        return sign * order
+    exp = min(a._exp, b._exp)
+    return sign * _nat_compare(_nat_shift(_limbs(a), a._exp - exp), _nat_shift(_limbs(b), b._exp - exp))
+
+def _order(a: int, b: int) -> int: return int(a > b) - int(a < b)
+
+def _compare_total(a: Decimal, b: Decimal) -> int:
+    if a._sign != b._sign:
+        return b._sign - a._sign
+    sign = 1 - 2 * a._sign
+    if a.is_nan() or b.is_nan():
+        # NaN is above all numbers, the signaling one below the other.
+        x = 0 if not a.is_nan() else (2 if a._special == _QUIET else 1)
+        y = 0 if not b.is_nan() else (2 if b._special == _QUIET else 1)
+        if x != y:
+            return sign * _order(x, y)
+        return sign * _nat_compare(_limbs(a), _limbs(b))
+    order = _compare(a, b)
+    return order if order != 0 else sign * _order(a._exp, b._exp)
+
+def _pick(a: Decimal, b: Decimal, want: int, magnitude: bool, ctx: Context) -> Decimal:
+    if a._special >= _QUIET or b._special >= _QUIET:
+        # A number wins against NaN.
+        if a._special == _QUIET and b._special < _QUIET:
+            return _fix(b, ctx)
+        if b._special == _QUIET and a._special < _QUIET:
+            return _fix(a, ctx)
+        return _nan_of(a, b, ctx)
+    var order = _compare(a.copy_abs(), b.copy_abs()) if magnitude else _compare(a, b)
+    if order == 0:
+        order = _compare_total(a, b)
+    return _fix(a if order * want >= 0 else b, ctx)
+
+# The neighbour of d, below it if `down` is 1.
+def _next(d: Decimal, ctx: Context, down: int) -> Decimal:
+    if d._special >= _QUIET:
+        return _nan_of(d, d, ctx)
+    if d._special == _INFINITE:
+        return d if d._sign == down else _largest(d._sign, ctx)
+    c = ctx.copy()
+    c.rounding = ROUND_FLOOR if down == 1 else ROUND_CEILING
+    try:
+        rounded = _fix(d, c)
+        if _compare(rounded, d) != 0:
+            return rounded
+        return _add(d, _small(down, 1, ctx.Etiny() - 1), c)
+    except Overflow:
+        return _infinity(down) if d._sign == down else _largest(d._sign, ctx)
+
+def _largest(sign: int, ctx: Context) -> Decimal:
+    return _of_nat(sign, _nat_minus(_nat_shift([1], ctx.prec), [1]), ctx.Etop())
+
+# ---- to int and text
+
+def _no_int() -> OverflowError: return OverflowError("the number does not fit into an int")
+
+def _to_int(d: Decimal, rounding: str, what: str) -> int:
+    if d._special != _FINITE:
+        if d._special == _INFINITE:
+            raise OverflowError(f"cannot {what if what == 'convert' else 'convert'} Infinity to integer")
+        raise ValueError("cannot convert NaN to integer")
+    if d.adjusted() > 20:
+        raise _no_int()
+    w = _rescale(d, 0, rounding)
+    if w._big is none:
+        return -w._n if w._sign == 1 else w._n
+    return _nat_int(_limbs(w), w._sign)
+
+def _text(d: Decimal, capitals: int, eng: bool) -> str:
+    sign = "-" if d._sign == 1 else ""
+    if d._special != _FINITE:
+        if d._special == _INFINITE:
+            return sign + "Infinity"
+        return sign + ("NaN" if d._special == _QUIET else "sNaN") + ("" if _is_zero(d) else _digits(d))
+    digits = _digits(d)
+    left = d._exp + len(digits)
+    var dot = 1
+    if d._exp <= 0 and left > -6:
+        dot = left
+    elif eng and digits == "0":
+        dot = (left + 1) % 3 - 1
+    elif eng:
+        dot = (left - 1) % 3 + 1
+    var out = digits
+    if dot <= 0:
+        out = "0." + "0" * -dot + digits
+    elif dot >= len(digits):
+        out = digits + "0" * (dot - len(digits))
+    else:
+        out = digits[:dot] + "." + digits[dot:]
+    if left == dot:
+        return sign + out
+    return f"{sign}{out}{'E' if capitals == 1 else 'e'}{left - dot:+d}"
+
+def _format(d: Decimal, spec: str) -> str:
+    var s = __parse_spec(spec, "decimal.Decimal")
+    if s.align == "":
+        s.align = ">"
+    if s.kind != "" and s.kind not in "eEfFgGn%" or _zeros_twice(spec):
+        raise ValueError("invalid format string")
+    negative = d._sign == 1
+    percent = "%" if s.kind == "%" else ""
+    if d._special != _FINITE:
+        if s.align == "0" or s.align == "=" and s.fill == "0":
+            s.align = ">"
+            s.fill = " "
+        return __format_number(negative, "", _text(d.copy_abs(), 1, false), percent, __without_group(s))
+    kind = "g" if s.kind == "" or s.kind == "n" else s.kind.lower()
+    big = s.kind == "" and _current.capitals == 1 or s.kind != "" and s.kind in "EFG"
+    rounding = _current.rounding
+    var x = d
+    if kind == "%":
+        x = Decimal(d._n, none, d._sign, d._exp + 2, _FINITE, d._big)
+        s.kind = "f"
+    fixed = kind == "f" or kind == "%"
+    if s.precision >= 0:
+        if fixed:
+            x = _rescale(x, -s.precision, rounding)
+        else:
+            count = max(s.precision, 1) if kind == "g" else s.precision + 1
+            if _is_zero(x):
+                x = x if kind == "g" else _zero(x._sign, x._exp)
+            elif _length(x) > count or kind == "e":
+                x = _to_figures(x, count, rounding)
+    if fixed and _is_zero(x) and x._exp > 0:
+        x = _zero(x._sign, 0)
+    digits = _digits(x)
+    left = x._exp + len(digits)
+    var dot = 1
+    if fixed or kind == "g" and x._exp <= 0 and left > -6:
+        dot = left
+    elif kind == "e" and _is_zero(x) and s.precision >= 0:
+        dot = 1 - s.precision
+    var whole = "0"
+    var part = ""
+    if dot <= 0:
+        part = "0" * -dot + digits
+    elif dot >= len(digits):
+        whole = digits + "0" * (dot - len(digits))
+    else:
+        whole = digits[:dot]
+        part = digits[dot:]
+    var rest = part if part == "" else "." + part
+    if part == "" and s.alt:
+        rest = "."
+    if kind == "e" or left != dot:
+        rest += f"{'E' if big else 'e'}{left - dot:+d}"
+    return __format_number(negative, "", whole, rest + percent, s)
+
+# "<08": an alignment and zeros in front of the number do not go together.
+def _zeros_twice(spec: str) -> bool:
+    for start in [2, 1]:
+        if len(spec) >= start and spec[start - 1] in "<>=^":
+            return spec[start:].lstrip("+- #").startswith("0")
+    return false
+
+def _to_figures(d: Decimal, count: int, rounding: str) -> Decimal:
+    size = _length(d)
+    if size <= count:
+        return _rescale(d, d._exp + size - count, rounding)
+    out = _cut(d, size - count, rounding)
+    return _cut(out, 1, ROUND_DOWN) if _length(out) > count else out
+
+# ---- roots, powers, logarithms
+
+def _sqrt(d: Decimal, ctx: Context) -> Decimal:
+    if d._special >= _QUIET:
+        return _nan_of(d, d, ctx)
+    if _is_zero(d) and d._special == _FINITE:
+        return _fix(_zero(d._sign, d._exp div 2), ctx)
+    if d._sign == 1:
+        raise _invalid()
+    if d._special == _INFINITE:
+        return d
+    # The root of a whole number with twice as many digits as are needed.
+    size = _length(d)
+    odd = d._exp % 2
+    by = 2 * (ctx.prec + 1) - size - odd
+    shift = (by + 1) div 2 if by >= 0 else -(-by div 2)
+    ideal = d._exp div 2
+    c = _nat_shift(_limbs(d), odd + 2 * shift) if shift >= 0 else _nat_cut(_nat_shift(_limbs(d), odd), -2 * shift)[0]
+    root = _nat_root(c)
+    exact = shift >= 0 and _nat_compare(_nat_times(root, root), c) == 0
+    c2 = ctx.copy()
+    c2.rounding = ROUND_HALF_EVEN
+    if exact:
+        return _fix(_trim_to(_of_nat(0, root, ideal - shift), ideal), c2)
+    if shift < 0:
+        q, rest = _nat_cut(_nat_shift(_limbs(d), odd), -2 * shift)
+        if rest == 0 and _nat_compare(_nat_times(root, root), q) == 0:
+            return _fix(_of_nat(0, root, ideal - shift), c2)
+    return _fix(_of_nat(0, _nat_plus(root, [1]) if root[0] % 5 == 0 else root, ideal - shift), c2)
+
+# A context for results on the way: more digits and no limits for the exponent.
+def _wide(prec: int) -> Context: return Context(prec, ROUND_HALF_EVEN, MIN_EMIN, MAX_EMAX)
+
+# The correctly rounded value of a function that is never exact. calculate(p) has a relative error below 10**-p.
+def _rounded(calculate, ctx: Context) -> Decimal:
+    var extra = 4
+    while true:
+        d = _to_figures(calculate(ctx.prec + extra), ctx.prec + extra, ROUND_HALF_EVEN)
+        # Close to a half or to a whole last digit the error could decide the rounding.
+        tail = _digits(d)[ctx.prec:-1]
+        if tail.strip("0") not in ["", "5"] and tail.strip("9") not in ["", "4"]:
+            c = ctx.copy()
+            c.rounding = ROUND_HALF_EVEN
+            return _fix(d, c)
+        extra *= 2
+
+var _ln10_known = 0
+var _ln10 = Decimal(0)
+# The natural logarithm of 10 with p digits.
+def _ln_of_ten(p: int) -> Decimal:
+    global _ln10_known
+    global _ln10
+    if p > _ln10_known:
+        # 46 atanh(1/31) + 34 atanh(1/49) + 20 atanh(1/161)
+        places = p + 6
+        var sum: list[int] = []
+        for factor, n in [(46, 31), (34, 49), (20, 161)]:
+            var power = _nat_divide_small(_nat_shift([factor], places), n)[0]
+            var k = 1
+            while len(power) > 0:
+                sum = _nat_plus(sum, _nat_divide_small(power, k)[0])
+                power = _nat_divide_small(power, n * n)[0]
+                k += 2
+        _ln10 = _of_nat(0, sum, -places)
+        _ln10_known = p
+    return _ln10
+
+# e**x with a relative error below 10**-p
+def _exp_near(x: Decimal, p: int) -> Decimal:
+    if _is_zero(x):
+        return Decimal(1)
+    # x = k * ln(10) + r, and e**r = (e**(r / 256))**256
+    k = int(math.floor(float(x) / 2.302585092994046 + 0.5))
+    ctx = _wide(p + 10)
+    r = _subtract(x, _multiply(Decimal(k), _ln_of_ten(p + 20), _wide(p + 30)), _wide(p + 30))
+    s = _multiply(r, Decimal(390625, none, 0, -8), ctx)
+    var sum = Decimal(1)
+    var term = Decimal(1)
+    var i = 1
+    while not _is_zero(term) and term.adjusted() > -p - 10:
+        term = _divide(_multiply(term, s, ctx), Decimal(i), ctx)
+        sum = _add(sum, term, ctx)
+        i += 1
+    for _ in range(8):
+        sum = _multiply(sum, sum, ctx)
+    return Decimal(sum._n, none, 0, sum._exp + k, _FINITE, sum._big)
+
+# ln(x) with a relative error below 10**-p, for x > 0 and not 1
+def _ln_near(x: Decimal, p: int) -> Decimal:
+    top = x.adjusted()
+    k = 0 if top == 0 or top == -1 else top
+    m = Decimal(x._n, none, 0, x._exp - k, _FINITE, x._big)
+    # A float gives the first digits; the rest is ln(1 + small).
+    guess = math.log(float(m))
+    ctx = _wide(p + 30)
+    var ratio = m
+    if guess != 0.0:
+        y = _parse(str(guess))
+        ratio = _multiply(m, _exp_near(y.copy_negate(), p + 28), ctx)
+    # ln(q) = 2 atanh((q - 1) / (q + 1))
+    z = _divide(_subtract(ratio, Decimal(1), _wide(p + 30 + _length(ratio))), _add(ratio, Decimal(1), ctx), ctx)
+    square = _multiply(z, z, ctx)
+    var power = z
+    var sum = z
+    var i = 3
+    while not _is_zero(power) and power.adjusted() > z.adjusted() - p - 25:
+        power = _multiply(power, square, ctx)
+        sum = _add(sum, _divide(power, Decimal(i), ctx), ctx)
+        i += 2
+    sum = _add(sum, sum, ctx)
+    if guess != 0.0:
+        sum = _add(sum, _parse(str(guess)), ctx)
+    if k != 0:
+        sum = _add(sum, _multiply(Decimal(k), _ln_of_ten(p + 20), ctx), ctx)
+    return sum
+
+def _exp(d: Decimal, ctx: Context) -> Decimal:
+    if d._special >= _QUIET:
+        return _nan_of(d, d, ctx)
+    if d._special == _INFINITE:
+        return Decimal(0) if d._sign == 1 else d
+    if _is_zero(d):
+        return Decimal(1)
+    p = ctx.prec
+    size = d.adjusted()
+    if size < -p - 1:
+        return _rescale(Decimal(1), 1 - p, ROUND_DOWN)
+    limit = 2.302585092994046 * (float(max(ctx.Emax, -ctx.Etiny())) + 2.0)
+    if size > 17 or abs(float(d)) > limit:
+        if d._sign == 0:
+            raise _overflow()
+        return _zero(0, ctx.Etiny())
+    return _rounded(lambda q: _exp_near(d, q), ctx)
+
+def _ln(d: Decimal, ctx: Context) -> Decimal:
+    if d._special >= _QUIET:
+        return _nan_of(d, d, ctx)
+    if d.is_zero():
+        return _infinity(1)
+    if d._sign == 1:
+        raise _invalid()
+    if d._special == _INFINITE:
+        return d
+    if _compare(d, Decimal(1)) == 0:
+        return Decimal(0)
+    return _rounded(lambda q: _ln_near(d, q), ctx)
+
+def _log10(d: Decimal, ctx: Context) -> Decimal:
+    if d._special >= _QUIET:
+        return _nan_of(d, d, ctx)
+    if d.is_zero():
+        return _infinity(1)
+    if d._sign == 1:
+        raise _invalid()
+    if d._special == _INFINITE:
+        return d
+    e = _without_zeros(d)
+    if e._big is none and e._n == 1:
+        c = ctx.copy()
+        c.rounding = ROUND_HALF_EVEN
+        return _fix(Decimal(e._exp), c)
+    return _rounded(lambda q: _divide(_ln_near(d, q + 2), _ln_of_ten(q + 4), _wide(q + 4)), ctx)
+
+def _is_whole(d: Decimal) -> bool:
+    return d._special == _FINITE and (d._exp >= 0 or _without_zeros(d)._exp >= 0)
+
+def _is_odd(d: Decimal) -> bool:
+    n = _limbs(_rescale(d, 0, ROUND_DOWN)) if d._exp <= 0 else []
+    return len(n) > 0 and n[0] % 2 == 1
+
+def _power(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    if a._special >= _QUIET or b._special >= _QUIET:
+        return _nan_of(a, b, ctx)
+    whole = _is_whole(b)
+    odd = whole and _is_odd(b)
+    sign = 1 if a._sign == 1 and odd else 0
+    if a.is_zero():
+        if b.is_zero():
+            raise _invalid()
+        return _infinity(sign) if b._sign == 1 else _zero(sign, 0)
+    if a._sign == 1 and not whole:
+        raise _invalid()
+    size = _compare(a.copy_abs(), Decimal(1))
+    if b._special == _INFINITE:
+        if size == 0:
+            return _small(sign, _TEN[0], 0) if ctx.prec == 1 else _rescale(Decimal(1), 1 - ctx.prec, ROUND_DOWN)
+        return _infinity(sign) if (size > 0) == (b._sign == 0) else _zero(sign, 0)
+    if a._special == _INFINITE:
+        if _is_zero(b):
+            return Decimal(1)
+        return _zero(sign, 0) if b._sign == 1 else _infinity(sign)
+    if _is_zero(b):
+        return Decimal(1)
+    if size == 0:
+        # 1.00**3 is 1.000000
+        var places = ctx.prec - 1
+        if whole:
+            if b._sign == 1:
+                return _small(sign, 1, 0)
+            n = _multiply(b, Decimal(-a._exp), _wide(40))
+            if _compare(n, Decimal(places)) < 0:
+                places = int(n)
+        return _with_sign(_rescale(Decimal(1), -places, ROUND_DOWN), sign)
+    # Results that are far too large or small.
+    big = _multiply(b.copy_abs(), Decimal(a.adjusted() + 1 if size > 0 else -a.adjusted()), _wide(20))
+    if (size > 0) == (b._sign == 0):
+        least = _multiply(b.copy_abs(), Decimal(max(a.adjusted(), 0) if size > 0 else max(-a.adjusted() - 1, 0)), _wide(20))
+        if _compare(least, Decimal(ctx.Emax)) > 0:
+            raise _overflow()
+    else:
+        least = _multiply(b.copy_abs(), Decimal(max(a.adjusted(), 0) if size > 0 else max(-a.adjusted() - 1, 0)), _wide(20))
+        if _compare(least, Decimal(2 - ctx.Etiny())) > 0:
+            return _fix(_small(sign, 1, ctx.Etiny() - 1), ctx)
+    c = ctx.copy()
+    if whole:
+        c.prec = ctx.prec + _length(b) + b._exp + 2 + b._sign
+        return _fix(_whole_power(a, b, _limits(c, ctx)), ctx)
+    # As CPython: e**(b * ln(a)) with more digits.
+    p = max(ctx.prec, _length(a)) + 23
+    product = _multiply(_ln(a, _wide(p)), b, _wide(p))
+    y = _exp(product, _limits(_wide(p), ctx))
+    return _fix(y, ctx)
+
+# The limits of `ctx` for a context with more digits.
+def _limits(wide: Context, ctx: Context) -> Context:
+    wide.rounding = ROUND_HALF_EVEN
+    wide.Emin = ctx.Emin
+    wide.Emax = ctx.Emax
+    wide.clamp = 0
+    return wide
+
+def _whole_power(a: Decimal, b: Decimal, ctx: Context) -> Decimal:
+    base = _divide(Decimal(1), a, ctx) if b._sign == 1 else a
+    var bits: list[int] = []
+    var n = _limbs(_rescale(b, 0, ROUND_DOWN))
+    while len(n) > 0:
+        n, bit = _nat_divide_small(n, 2)
+        bits.append(bit)
+    bits.pop()
+    var out = base
+    while len(bits) > 0:
+        out = _multiply(out, out, ctx)
+        if bits.pop() == 1:
+            out = _multiply(out, base, ctx)
+    return out
+
+# ---- whole numbers of any size: digits to the base 10**7, the lowest first, no zeros at the end
+
+_BASE = 10000000
+_BASE_DIGITS = 7
+
+def _nat(n: int) -> list[int]:
+    var a: list[int] = []
+    var rest = n
+    while rest > 0:
+        a.append(rest % _BASE)
+        rest = rest div _BASE
+    return a
+
+def _nat_trim(a: list[int]) -> list[int]:
+    while len(a) > 0 and a[-1] == 0:
+        a.pop()
+    return a
+
+def _nat_parse(digits: str) -> list[int]:
+    var a: list[int] = []
+    var end = len(digits)
+    while end > 0:
+        a.append(int(digits[max(end - _BASE_DIGITS, 0):end]))
+        end -= _BASE_DIGITS
+    return _nat_trim(a)
+
+def _nat_text(a: list[int]) -> str:
+    if len(a) == 0:
+        return "0"
+    parts = [str(a[-1])]
+    for i in range(len(a) - 2, -1, -1):
+        parts.append(f"{a[i]:07d}")
+    return "".join(parts)
+
+def _nat_length(a: list[int]) -> int:
+    return 1 if len(a) == 0 else (len(a) - 1) * _BASE_DIGITS + _length_small(a[-1])
+
+# How many zeros there are at the end of a number that is not 0.
+def _nat_zeros(a: list[int]) -> int:
+    var i = 0
+    while a[i] == 0:
+        i += 1
+    var n = i * _BASE_DIGITS
+    var x = a[i]
+    while x % 10 == 0:
+        x = x div 10
+        n += 1
+    return n
+
+def _nat_int(a: list[int], sign: int) -> int:
+    var n = 0
+    limit = 9007199254740991 if __is_js() else 9223372036854775807
+    for i in range(len(a) - 1, -1, -1):
+        if n > (limit - a[i]) div _BASE:
+            raise _no_int()
+        n = n * _BASE + a[i]
+    return -n if sign == 1 else n
+
+def _nat_compare(a: list[int], b: list[int]) -> int:
+    if len(a) != len(b):
+        return _order(len(a), len(b))
+    for i in range(len(a) - 1, -1, -1):
+        if a[i] != b[i]:
+            return _order(a[i], b[i])
+    return 0
+
+def _nat_plus(a: list[int], b: list[int]) -> list[int]:
+    long, short = (a, b) if len(a) >= len(b) else (b, a)
+    var out: list[int] = []
+    var carry = 0
+    for i in range(len(long)):
+        s = long[i] + carry + (short[i] if i < len(short) else 0)
+        carry = 1 if s >= _BASE else 0
+        out.append(s - _BASE if s >= _BASE else s)
+    if carry > 0:
+        out.append(carry)
+    return out
+
+# a - b for a >= b
+def _nat_minus(a: list[int], b: list[int]) -> list[int]:
+    var out: list[int] = []
+    var borrow = 0
+    for i in range(len(a)):
+        s = a[i] - borrow - (b[i] if i < len(b) else 0)
+        borrow = 1 if s < 0 else 0
+        out.append(s + _BASE if s < 0 else s)
+    return _nat_trim(out)
+
+def _nat_times(a: list[int], b: list[int]) -> list[int]:
+    if len(a) == 0 or len(b) == 0:
+        return []
+    out = [0] * (len(a) + len(b))
+    for i in range(len(a)):
+        x = a[i]
+        var carry = 0
+        for j in range(len(b)):
+            s = out[i + j] + x * b[j] + carry
+            carry = s div _BASE
+            out[i + j] = s - carry * _BASE
+        out[i + len(b)] = carry
+    return _nat_trim(out)
+
+# a * m + more, for m up to _BASE
+def _nat_times_small(a: list[int], m: int, more: int) -> list[int]:
+    var out: list[int] = []
+    var carry = more
+    for x in a:
+        s = x * m + carry
+        carry = s div _BASE
+        out.append(s - carry * _BASE)
+    if carry > 0:
+        out.append(carry)
+    return _nat_trim(out)
+
+def _nat_divide_small(a: list[int], d: int) -> (list[int], int):
+    out = [0] * len(a)
+    var r = 0
+    for i in range(len(a) - 1, -1, -1):
+        s = r * _BASE + a[i]
+        q = s div d
+        out[i] = q
+        r = s - q * d
+    return (_nat_trim(out), r)
+
+def _nat_divide(a: list[int], b: list[int]) -> (list[int], list[int]):
+    if _nat_compare(a, b) < 0:
+        return ([], a)
+    n = len(b)
+    if n == 1:
+        q, r = _nat_divide_small(a, b[0])
+        return (q, [r] if r > 0 else [])
+    # Long division (Knuth's algorithm D): the first digit of the divisor is made at least half of the base.
+    scale = _BASE div (b[-1] + 1)
+    var u = _nat_times_small(a, scale, 0)
+    v = _nat_times_small(b, scale, 0)
+    u.append(0)
+    if len(u) == len(a):
+        u.append(0)
+    m = len(u) - n - 1
+    out = [0] * (m + 1)
+    top = v[n - 1]
+    next = v[n - 2]
+    for j in range(m, -1, -1):
+        high = u[j + n] * _BASE + u[j + n - 1]
+        var guess = high div top
+        var rest = high - guess * top
+        while guess >= _BASE or guess * next > rest * _BASE + u[j + n - 2]:
+            guess -= 1
+            rest += top
+            if rest >= _BASE:
+                break
+        var carry = 0
+        for i in range(n):
+            s = u[i + j] - guess * v[i] - carry
+            carry = -(s div _BASE)
+            u[i + j] = s + carry * _BASE
+        s = u[j + n] - carry
+        if s < 0:
+            # The guess was one too large.
+            guess -= 1
+            var more = 0
+            for i in range(n):
+                t = u[i + j] + v[i] + more
+                more = 1 if t >= _BASE else 0
+                u[i + j] = t - _BASE if t >= _BASE else t
+        u[j + n] = 0
+        out[j] = guess
+    return (_nat_trim(out), _nat_divide_small(_nat_trim(u), scale)[0])
+
+# a * 10**k
+def _nat_shift(a: list[int], k: int) -> list[int]:
+    if k == 0 or len(a) == 0:
+        return a
+    out = [0] * (k div _BASE_DIGITS)
+    part = k % _BASE_DIGITS
+    out.extend(a if part == 0 else _nat_times_small(a, _TEN[part], 0))
+    return out
+
+# a without its last k digits, and what they are: 0 zeros, 1 less than a half, 2 a half, 3 more.
+def _nat_cut(a: list[int], k: int) -> (list[int], int):
+    whole = k div _BASE_DIGITS
+    part = k % _BASE_DIGITS
+    if k == 0:
+        return (a, 0)
+    if whole > len(a) or whole == len(a) and part > 0:
+        return ([], 0 if len(a) == 0 else 1)
+    # The last digits that count, then the ones that only have to be zero or not.
+    var low = true
+    for i in range(whole - 1 if part == 0 else whole):
+        if a[i] != 0:
+            low = false
+            break
+    if part == 0:
+        rest = _rest_kind(a[whole - 1], _BASE)
+        return (_nat_trim(a[whole:]), rest if low or rest == 1 or rest == 3 else rest + 1)
+    q, r = _nat_divide_small(a[whole:], _TEN[part])
+    rest = _rest_kind(r, _TEN[part])
+    return (q, rest if low or rest == 1 or rest == 3 else rest + 1)
+
+# The whole part of the square root.
+def _nat_root(a: list[int]) -> list[int]:
+    if len(a) == 0:
+        return a
+    # A float gives a first value that is a little too large, then Newton's steps go down to the root.
+    size = _nat_length(a)
+    drop = max(size - 14, 0) div 2 * 2
+    top = float(_nat_text(_nat_cut(a, drop)[0]))
+    var root = _nat_shift(_nat(int(math.floor(math.sqrt(top))) + 2), drop div 2)
+    while true:
+        q = _nat_divide(a, root)[0]
+        if _nat_compare(root, q) <= 0:
+            return root
+        root = _nat_divide_small(_nat_plus(root, q), 2)[0]

@@ -1,0 +1,13 @@
+# The function around `greet` is made when the program is compiled.
+from multiprocessing import Pool, Process
+
+def greet(name: str, end: str = "!"):
+    print(name + end)
+
+names = {"end": "?"}
+if __name__ == "__main__":
+    p = Process(target=greet, args=("Ana",), kwargs=names)  # error: the names of the arguments must be known here
+    p.start()
+    p.join()
+    with Pool(2) as pool:
+        pool.apply(greet, ("Budi",), kwds=names)  # error: the names of the arguments must be known here

@@ -1,0 +1,27 @@
+from functools import reduce
+show = lambda *a: print(len(a), a)
+show(1, 2); show()
+f = lambda *a, sep="-", **k: sep.join(str(x) for x in a) + str(sorted(k))
+print(f(1, 2), f(3, sep="+", z=1))
+g = lambda x, *rest: x + sum(rest)
+print(g(1), g(1, 2, 3))
+compose = lambda *fs: reduce(lambda a, b: lambda x: b(a(x)), fs)
+print(compose(lambda x: x + 1, lambda x: x * 2)(3))
+def run(cb=lambda *a, **k: None): return cb(1, 2)
+print(run(), run(lambda *a: sum(a)))
+class Button:
+    on_click = lambda self, *a: print("click", a)
+    def __init__(self, handler=lambda *a: "none"): self.handler = handler
+print(Button().handler(1), Button(lambda x, y=1: x + y).handler(4))
+def add(a, b, /, c=0, *, d=0): return a + b + c + d
+print(add(1, 2), add(1, 2, 3, d=4))
+wrap = lambda fn: (lambda *a, **k: ("called", fn(*a, **k)))
+print(wrap(add)(1, 2))
+handlers = {"a": lambda *a: len(a), "b": lambda x, **k: x}
+print(handlers["a"](1, 2, 3), handlers["b"](5, y=1))
+print(show.__name__)
+def name_of(g): return g.__name__
+print(name_of(show), name_of(lambda *a: 1), name_of(lambda x: x))
+class Label:
+    def __init__(self, text=lambda *a, **k: "none"): self.text = text
+print(Label().text(1, b=2), Label(lambda x, y=1: x + y).text(4))

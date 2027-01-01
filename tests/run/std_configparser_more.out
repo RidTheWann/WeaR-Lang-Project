@@ -1,0 +1,55 @@
+[DEFAULT]
+serveraliveinterval = 45
+compression = yes
+forwardx11 = yes
+
+[forge.example]
+user = hg
+
+[topsecret.server.example]
+port = 50022
+forwardx11 = no
+
+
+[]
+['example.ini']
+['forge.example', 'topsecret.server.example'] true false
+hg yes
+no 50022 false true
+user
+serveraliveinterval
+compression
+forwardx11
+yes none 50022 9
+true none
+50023
+{'user': 'hg', 'serveraliveinterval': '45', 'compression': 'yes', 'forwardx11': 'yes'} [('user', 'hg'), ('serveraliveinterval', '45'), ('compression', 'yes'), ('forwardx11', 'yes')] 4
+DEFAULT {'serveraliveinterval': '45', 'compression': 'yes', 'forwardx11': 'yes'}
+forge.example {'user': 'hg', 'serveraliveinterval': '45', 'compression': 'yes', 'forwardx11': 'yes'}
+topsecret.server.example {'port': '50022', 'forwardx11': 'no', 'serveraliveinterval': '45', 'compression': 'yes'}
+DEFAULT DEFAULT
+forge.example forge.example
+topsecret.server.example topsecret.server.example
+['topsecret.server.example']
+{'b': '2', 'c': '3', 'serveraliveinterval': '45', 'compression': 'yes', 'forwardx11': 'yes'}
+true true true
+[DEFAULT]
+serveraliveinterval = 45
+compression = yes
+forwardx11 = yes
+
+[topsecret.server.example]
+port = 50022
+forwardx11 = no
+
+[new]
+b = 2
+c = 3
+
+mysql true ['user', 'skip-bdb', 'key'] ''
+[mysqld]
+user = mysql
+skip-bdb
+key = 
+
+{'k': 'v', 'url': 'http://x#frag', 'm': 'a\nb', 'c': '5', 'k:2': 'z'}

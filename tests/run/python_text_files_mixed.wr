@@ -1,0 +1,20 @@
+# Files on the disk and in memory in one program.
+import csv, io, os, tempfile
+from contextlib import redirect_stdout
+
+with tempfile.TemporaryDirectory() as folder:
+    path = os.path.join(folder, "a.csv")
+    with open(path, "w") as f:
+        f.write("name,n\nann,1\nbob,2\n")
+    text = open(path).read()
+    memory = io.StringIO("x,y\n1,2\n")
+    for f in [open(path), memory]:
+        print(f.read(4), repr(f.readline()), f.readlines())
+    with open(path) as f:
+        rows = list(csv.reader(f))
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    print(out.getvalue() == text, rows)
+    with redirect_stdout(io.StringIO()) as shown:
+        print("hidden", len(text))
+    print(repr(shown.getvalue()))

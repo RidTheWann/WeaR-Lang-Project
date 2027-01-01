@@ -1,0 +1,17 @@
+# d.get(key, default) where the default may be none
+from typing import Optional
+def f(raw: dict[str, str], default: Optional[str]) -> Optional[str]:
+    return raw.get("a", default)
+x = {"b": "2"}
+print(f(x, "z"), f(x, None), f({"a": "1"}, None))
+def h(rows, k, default=None): return rows.get(k, default)
+print(h({"a": [1]}, "a"), h({"a": [1]}, "b"), h({"a": [1]}, "b", [2]), h({1: 2}, 1), h({1: 2}, 2, 0))
+class Field:
+    def __init__(self, name: str, default: Optional[str] = None) -> None:
+        self.name = name
+        self.default = default
+    def validate(self, raw: dict[str, str]) -> str:
+        val = raw.get(self.name, self.default)
+        return "missing" if val is None else val
+for raw in [{"name": "a", "age": "68"}, {"nick": "bdfl"}]:
+    print(Field("age").validate(raw), Field("age", "0").validate(raw))

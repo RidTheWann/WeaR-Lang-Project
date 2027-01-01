@@ -1,0 +1,5 @@
+print(["it's", "say \"hi\"", "both ' and \"", "a\nb\tc\rd", "back\\slash"])
+print(["\0", "\x1b", "\x7f", "\xa0", "é", "😀", "\u200b"])
+print(repr("x"), repr(""), repr(1), repr(1.5), repr(true), repr("a'b"))
+print({"k'": 'v"'}, ("a",), ("a", 'b'))
+print(str("plain 'text'"))

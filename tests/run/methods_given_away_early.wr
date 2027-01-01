@@ -1,0 +1,58 @@
+# Methods given away in __init__ before all fields have their values
+class Machine:
+    def __init__(self):
+        self.state = self.idle
+        self.log = []
+    def idle(self, ch):
+        self.log.append("i")
+        return self.running if ch == "s" else self.idle
+    def running(self, ch):
+        self.log.append("r")
+        return self.idle if ch == "x" else self.running
+    def feed(self, s):
+        for ch in s:
+            self.state = self.state(ch)
+m = Machine()
+m.feed("as")
+print(m.state == m.running, m.log)
+m.feed("ax")
+print(m.state == m.running, m.state == m.idle, m.log)
+m.state = None
+class Button:
+    def __init__(self, name, cb): self.name, self.cb = name, cb
+    def click(self): return self.cb(self.name)
+class App:
+    def __init__(self):
+        self.btn = Button("app", self.handle)
+        self.other = Button("b", lambda n: self.handle(n + "!"))
+        self.count = Counter()
+        self.size = 5
+    def handle(self, name):
+        self.count.up()
+        return name, self.count.n, self.size
+class Counter:
+    def __init__(self): self.n = 0
+    def up(self): self.n += 1
+a = App()
+print(a.btn.click(), a.other.click(), a.count.n)
+a.btn.cb = None
+a.other = Button("", None)
+class Reg:
+    items = []
+    def add(self, x): self.items.append(x)
+reg = Reg()
+class Plug:
+    def __init__(self, name):
+        reg.add(self)
+        self.name = name
+        self.c = Counter()
+Plug("a"), Plug("b")
+print([p.name for p in reg.items], [p.c.n for p in reg.items])
+class Bad:
+    def __init__(self, f):
+        f(self)
+        self.c = Counter()
+try:
+    Bad(lambda b: print(b.c.n))
+except AttributeError as e:
+    print(e)

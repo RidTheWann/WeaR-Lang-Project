@@ -1,0 +1,16 @@
+(1, 'a', 2.5) 1 a 2.5 (7,) 3
+1 a 2.5
+2 1
+1 2 3
+1 0
+2 9 (1, 1)
+true true true true
+1 one
+2 two
+0 1 one
+1 2 two
+60
+((1, 2), [3, 4]) 2 3
+end true
+3 4 5 
+nine [(9, 'nine'), (2, 'two')]

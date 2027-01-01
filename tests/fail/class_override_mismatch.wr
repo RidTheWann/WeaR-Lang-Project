@@ -1,0 +1,8 @@
+class A:
+    def f(self, x: int) -> int: return x
+class B(A):
+    def f(self, x: str) -> int: return 1    # error: parameter `x` is `str` here but `int` in the overridden method
+class C(A):
+    def f(self, x: int) -> str: return ""   # error: `C.f` returns `str`, but `A.f`, which it overrides, returns `int`
+a: A = B()
+print(a.f(1), C().f(2))

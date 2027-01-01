@@ -1,0 +1,82 @@
+def levenshtein(a: str, b: str) -> int:
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        previous = row[0]
+        row[0] = i
+        for j, cb in enumerate(b, 1):
+            above = row[j]
+            row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (0 if ca == cb else 1))
+            previous = above
+    return row[-1]
+print(levenshtein("kitten", "sitting"), levenshtein("", "abc"), levenshtein("flaw", "lawn"))
+def roman(n: int) -> str:
+    out = ""
+    for value, digits in [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]:
+        while n >= value:
+            out += digits
+            n -= value
+    return out
+print([roman(n) for n in [1994, 2024, 49, 3999]])
+class UnionFind:
+    parent: list[int]
+    def __init__(self, n: int): self.parent = list(range(n))
+    def find(self, x: int) -> int:
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = self.parent[x]
+        return x
+    def union(self, a: int, b: int) -> bool:
+        ra, rb = self.find(a), self.find(b)
+        self.parent[ra] = rb
+        return ra != rb
+uf = UnionFind(6)
+print(uf.union(0, 1), uf.union(1, 2), uf.union(0, 2), uf.find(0) == uf.find(2), uf.find(0) == uf.find(5))
+def knapsack(items: list[(int, int)], limit: int) -> int:
+    best = [0] * (limit + 1)
+    for weight, value in items:
+        for w in range(limit, weight - 1, -1): best[w] = max(best[w], best[w - weight] + value)
+    return best[limit]
+print(knapsack([(1, 1), (3, 4), (4, 5), (5, 7)], 7))
+def quicksort[T](xs: list[T]) -> list[T]:
+    if len(xs) < 2: return xs
+    pivot = xs[len(xs) div 2]
+    return quicksort([x for x in xs if x < pivot]) + [x for x in xs if x == pivot] + quicksort([x for x in xs if x > pivot])
+print(quicksort([3, 6, 1, 8, 2, 9, 2]), quicksort(["b", "c", "a"]))
+def big_factorial(n: int) -> str:
+    digits = [1]
+    for k in range(2, n + 1):
+        carry = 0
+        for i in range(len(digits)):
+            carry += digits[i] * k
+            digits[i] = carry % 10
+            carry = carry div 10
+        while carry > 0:
+            digits.append(carry % 10)
+            carry = carry div 10
+    return "".join(digits[::-1].map(str))
+print(big_factorial(30))
+def brainfuck(code: str) -> str:
+    tape = [0] * 100
+    out = ""
+    at = 0
+    pc = 0
+    stack: list[int] = []
+    jumps: dict[int, int] = {}
+    for i, c in enumerate(code):
+        if c == "[": stack.append(i)
+        elif c == "]":
+            j = stack.pop()
+            jumps[i] = j
+            jumps[j] = i
+    while pc < len(code):
+        match code[pc]:
+            case ">": at += 1
+            case "<": at -= 1
+            case "+": tape[at] = (tape[at] + 1) % 256
+            case "-": tape[at] = (tape[at] - 1) % 256
+            case ".": out += chr(tape[at])
+            case "[" if tape[at] == 0: pc = jumps[pc]
+            case "]" if tape[at] != 0: pc = jumps[pc]
+        pc += 1
+    return out
+print(brainfuck("++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+."))

@@ -1,0 +1,2 @@
+class A: pass
+print(sorted([A(), A()])) # error: values of type `A` have no order

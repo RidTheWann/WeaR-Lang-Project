@@ -1,0 +1,697 @@
+# Python's `logging`. `exception(...)` and `exc_info=true` need the error that was caught: the compiler adds it.
+
+from json import Json
+import sys
+import time
+
+const CRITICAL = 50
+const FATAL = 50
+const ERROR = 40
+const WARNING = 30
+const WARN = 30
+const INFO = 20
+const DEBUG = 10
+const NOTSET = 0
+
+const BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
+
+_names: dict[int, str] = {50: "CRITICAL", 40: "ERROR", 30: "WARNING", 20: "INFO", 10: "DEBUG", 0: "NOTSET"}
+_levels: dict[str, int] = {"CRITICAL": 50, "FATAL": 50, "ERROR": 40, "WARN": 30, "WARNING": 30, "INFO": 20, "DEBUG": 10, "NOTSET": 0}
+_start = time.time()
+
+def addLevelName(level: int, levelName: str):
+    _names[level] = levelName
+    _levels[levelName] = level
+def getLevelNamesMapping() -> dict[str, int]: return dict(_levels)
+# `getattr(logging, "INFO")`
+def _level_named(name: str) -> int:
+    level = _level_named(name, none)
+    if level is none: raise AttributeError(f"module 'logging' has no attribute {repr(name)}")
+    return level
+def _level_named(name: str, default):
+    if name in ["CRITICAL", "FATAL", "ERROR", "WARN", "WARNING", "INFO", "DEBUG", "NOTSET"]: return _levels.get(name, 0)
+    return default
+# The name of a number, or the number of a name.
+def getLevelName(level):
+    if level is str: return _Level.__from__(level).value
+    else: return _names.get(level) ?? f"Level {level}"
+
+# A level as a number or as a name.
+struct _Level:
+    value: int
+    @static
+    def __from__(v) -> _Level:
+        if v is str:
+            n = _levels.get(v)
+            if n is none: raise ValueError(f"Unknown level: {repr(v)}")
+            return _Level(n)
+        else: return _Level(v)
+
+# ------------------------------------------------------------ % formatting
+
+# A value for a `%s`. Most are turned into text only when a message is written.
+enum _Arg:
+    Nothing
+    Bool(value: bool)
+    Int(value: int)
+    Float(value: float)
+    Str(value: str)
+    Tuple(items: list[_Arg])
+    Dict(text: fn() -> str, fields: fn() -> dict[str, _Arg])
+    Other(text: fn() -> str, shown: fn() -> str)
+
+    @static
+    def __from__(v) -> _Arg:
+        if v is none: return _Arg.Nothing
+        if v is _Arg: return v
+        elif v is bool: return _Arg.Bool(v)
+        elif v is int: return _Arg.Int(int(v))
+        elif v is float: return _Arg.Float(v)
+        elif v is str: return _Arg.Str(v)
+        elif v is Json: return _of_json(v)
+        elif v is dict: return _Arg.Dict(() => str(v), () => _fields(v))
+        else: return _Arg.Other(() => str(v), () => repr(v))
+    @static
+    def __from_tuple__(items: list[_Arg]) -> _Arg: return _Arg.Tuple(items)
+    def __repr__(self) -> str: return self.shown()
+
+    def text(self) -> str:
+        match self:
+            case Str(s): return s
+            case Other(text, _): return text()
+            case _: return self.shown()
+    def shown(self) -> str:
+        match self:
+            case Nothing: return "none"
+            case Bool(b): return str(b)
+            case Int(i): return str(i)
+            case Float(x): return str(x)
+            case Str(s): return repr(s)
+            case Tuple(items): return "(" + ", ".join([x.shown() for x in items]) + (",)" if len(items) == 1 else ")")
+            case Dict(text, _): return text()
+            case Other(_, shown): return shown()
+    def kind(self) -> str:
+        match self:
+            case Nothing: return "NoneType"
+            case Str(_): return "str"
+            case Tuple(_): return "tuple"
+            case Dict(_, _): return "dict"
+            case _: return "object"
+    def number(self, code: str) -> float:
+        match self:
+            case Bool(b): return float(int(b))
+            case Int(i): return float(i)
+            case Float(x): return x
+            case _: raise TypeError(f"%{code} format: a real number is required, not {self.kind()}")
+
+def _of_json(j: Json) -> _Arg:
+    match j:
+        case Json.Bool(b): return _Arg.Bool(b)
+        case Json.Int(i): return _Arg.Int(i)
+        case Json.Float(x): return _Arg.Float(x)
+        case Json.Str(s): return _Arg.Str(s)
+        case Json.Object(fields): return _Arg.Dict(() => str(j), () => _fields(fields))
+        case _: return _Arg.Other(() => str(j), () => repr(j))
+
+def _fields(d) -> dict[str, _Arg]:
+    out: dict[str, _Arg] = {}
+    for k, v in d.items(): out[str(k)] = v
+    return out
+
+# `format % args`; `named` gives the value for `%(name)s`.
+def _percent(format: str, args: list[_Arg], named: (fn(str) -> _Arg)?) -> str:
+    var out = ""
+    var i = 0
+    var next = 0
+    var used = false
+    n = len(format)
+    while i < n:
+        at = format.find("%", i)
+        if at < 0:
+            out += format[i:]
+            break
+        out += format[i:at]
+        i = at + 1
+        var value: _Arg? = none
+        if i < n and format[i] == "(":
+            end = format.find(")", i)
+            if end < 0: raise ValueError("incomplete format key")
+            if named is none: raise TypeError("format requires a mapping")
+            value = named(format[i + 1:end])
+            i = end + 1
+        flags = i
+        while i < n and format[i] in "-+ 0#": i += 1
+        width = i
+        while i < n and format[i].isdigit(): i += 1
+        var precision = -1
+        middle = i
+        if i < n and format[i] == ".":
+            i += 1
+            start = i
+            while i < n and format[i].isdigit(): i += 1
+            precision = 0 if i == start else int(format[start:i])
+        while i < n and format[i] in "hlL": i += 1
+        if i >= n: raise ValueError("incomplete format")
+        code = format[i]
+        i += 1
+        if code == "%":
+            out += "%"
+            continue
+        if value is none:
+            if next >= len(args): raise TypeError("not enough arguments for format string")
+            value = args[next]
+            next += 1
+        else:
+            used = true
+        out += _padded(_converted(value, code, format[flags:width], precision, i - 1), format[flags:width], 0 if middle == width else int(format[width:middle]), code)
+    if next < len(args) and not used:
+        raise TypeError("not all arguments converted during string formatting")
+    return out
+
+def _converted(value: _Arg, code: str, flags: str, precision: int, at: int) -> str:
+    sign = "+" if "+" in flags else (" " if " " in flags else "")
+    if code == "s" or code == "r" or code == "a":
+        text = value.text() if code == "s" else value.shown()
+        return text if precision < 0 else text[:precision]
+    if code == "d" or code == "i" or code == "u" or code == "x" or code == "X" or code == "o":
+        var whole = 0
+        match value:
+            case Int(i): whole = i
+            case _: whole = int(value.number(code))
+        kind = code if code in "xXo" else "d"
+        text = format(abs(whole), ("#" if "#" in flags else "") + kind)
+        return ("-" if whole < 0 else sign) + (text if len(text) >= precision else text.zfill(precision))
+    if code in "feEgGF":
+        return format(value.number(code), sign + ("#" if "#" in flags else "") + f".{precision if precision >= 0 else 6}" + code)
+    if code == "c":
+        match value:
+            case Int(i): return chr(i)
+            case _: return value.text()
+    raise ValueError(f"unsupported format character {repr(code)} ({ord(code):#x}) at index {at}")
+
+def _padded(text: str, flags: str, width: int, code: str) -> str:
+    if len(text) >= width: return text
+    if "-" in flags: return text.ljust(width)
+    if "0" not in flags or code in "srac": return text.rjust(width)
+    sign = 1 if text[:1] == "-" or text[:1] == "+" or text[:1] == " " else 0
+    prefix = sign + (2 if "#" in flags and code in "xXo" else 0)
+    return text[:prefix] + "0" * (width - len(text)) + text[prefix:]
+
+# ----------------------------------------------------------------- records
+
+# What `exc_info` accepts.
+struct _Caught:
+    error: Error?
+    # "path:line" of the `raise`, if it was the last one.
+    place: str
+    wanted: bool
+    @static
+    def __from__(v) -> _Caught:
+        if v is none: return _Caught(none, "", false)
+        if v is bool: return _Caught(none, "", v)
+        else: return _Caught(v, __site_of(v), true)
+
+# The values of a dict, for `extra` and `defaults`.
+def _entries(a: _Arg?) -> dict[str, _Arg]:
+    if a is not none:
+        match a:
+            case Dict(_, fields): return fields()
+            case _: pass
+    return {}
+
+class LogRecord:
+    name: str
+    levelno: int
+    levelname: str
+    msg: str
+    args: list[_Arg]
+    created: float
+    msecs: float
+    relativeCreated: float
+    pathname: str
+    filename: str
+    module: str
+    lineno: int
+    # The library does not know it.
+    funcName: str = "?"
+    process: int
+    processName: str = "MainProcess"
+    thread: int = 1
+    threadName: str = "MainThread"
+    message: str = ""
+    asctime: str = ""
+    exc_info: _Caught?
+    exc_text: str? = none
+    stack_info: str? = none
+    __extra: dict[str, _Arg] = {}
+
+    def __init__(self, name: str, level: int, pathname: str, lineno: int, msg, args: _Arg?, exc_info: _Caught? = none, func: str? = none, sinfo: str? = none):
+        self.name = name
+        self.levelno = level
+        self.levelname = getLevelName(level)
+        self.msg = str(msg)
+        self.args = _listed(args)
+        self.created = time.time()
+        self.msecs = float(int((self.created - floor(self.created)) * 1000.0))
+        self.relativeCreated = (self.created - _start) * 1000.0
+        self.pathname = pathname
+        self.lineno = lineno
+        self.filename = pathname.replace("\\", "/").split("/")[-1]
+        dot = self.filename.rfind(".")
+        self.module = self.filename[:dot] if dot > 0 else self.filename
+        self.process = time._process_id()
+        self.exc_info = exc_info
+        self.stack_info = sinfo
+        if func is not none: self.funcName = func
+
+    def getMessage(self) -> str:
+        if len(self.args) == 0:
+            return self.msg
+        if len(self.args) == 1:
+            match self.args[0]:
+                case Dict(_, fields) if "%(" in self.msg:
+                    values = fields()
+                    return _percent(self.msg, [], (name: str) => _member(values, name))
+                case _: pass
+        return _percent(self.msg, self.args, none)
+
+    def __field(self, name: str) -> _Arg:
+        found = self.__extra.get(name)
+        if found is not none:
+            return found
+        match name:
+            case "name": return _Arg.Str(self.name)
+            case "message": return _Arg.Str(self.message)
+            case "asctime": return _Arg.Str(self.asctime)
+            case "levelname": return _Arg.Str(self.levelname)
+            case "levelno": return _Arg.Int(self.levelno)
+            case "msg": return _Arg.Str(self.msg)
+            case "pathname": return _Arg.Str(self.pathname)
+            case "filename": return _Arg.Str(self.filename)
+            case "module": return _Arg.Str(self.module)
+            case "lineno": return _Arg.Int(self.lineno)
+            case "funcName": return _Arg.Str(self.funcName)
+            case "created": return _Arg.Float(self.created)
+            case "msecs": return _Arg.Float(self.msecs)
+            case "relativeCreated": return _Arg.Float(self.relativeCreated)
+            case "process": return _Arg.Int(self.process)
+            case "processName": return _Arg.Str(self.processName)
+            case "thread": return _Arg.Int(self.thread)
+            case "threadName": return _Arg.Str(self.threadName)
+            case "taskName": return _Arg.Nothing
+            case _: raise ValueError(f"Formatting field not found in record: {repr(name)}")
+
+    def __repr__(self) -> str:
+        return f"<LogRecord: {self.name}, {self.levelno}, {self.pathname}, {self.lineno}, \"{self.msg}\">"
+
+# The values of a tuple; one value alone is a list of one, as `args` of a record may be a dict.
+def _listed(a: _Arg?) -> list[_Arg]:
+    if a is none: return []
+    match a:
+        case Tuple(items): return items
+        case Nothing: return []
+        case _: return [a]
+
+def _member(values: dict[str, _Arg], name: str) -> _Arg:
+    found = values.get(name)
+    if found is none: raise KeyError(name)
+    return found
+
+class Formatter:
+    datefmt: str?
+    # Makes the parts of a date from seconds; `time.gmtime` shows UTC.
+    converter: fn(float) -> time.struct_time
+    default_time_format: str = "%Y-%m-%d %H:%M:%S"
+    default_msec_format: str? = "%s,%03d"
+    __format: str
+    __style: str
+    __defaults: dict[str, _Arg]
+
+    def __init__(self, fmt: str? = none, datefmt: str? = none, style: str = "%", validate: bool = true, defaults: _Arg? = none):
+        if style != "%" and style != "{" and style != "$": raise ValueError("Style must be one of: %,{,$")
+        self.__format = fmt ?? ("%(message)s" if style == "%" else ("{message}" if style == "{" else "${message}"))
+        self.__style = style
+        self.datefmt = datefmt
+        self.converter = (seconds: float) => time.localtime(seconds)
+        self.__defaults = _entries(defaults)
+        mark = "%(" if style == "%" else style
+        if validate and mark not in self.__format: raise ValueError(f"Invalid format '{self.__format}' for '%' style" if style == "%" else "invalid format: no fields")
+
+    def usesTime(self) -> bool:
+        match self.__style:
+            case "%": return "%(asctime)" in self.__format
+            case "{": return "{asctime" in self.__format
+            case _: return "$asctime" in self.__format or "${asctime}" in self.__format
+    def formatTime(self, record: LogRecord, datefmt: str? = none) -> str:
+        parts = self.converter(record.created)
+        if datefmt is not none:
+            return time.strftime(datefmt, parts)
+        text = time.strftime(self.default_time_format, parts)
+        ms = self.default_msec_format
+        return text if ms is none else _percent(ms, [_Arg.Str(text), _Arg.Float(record.msecs)], none)
+    # `ei`: the error, or what `record.exc_info` holds.
+    def formatException(self, ei: _Caught) -> str:
+        e = ei.error
+        if e is none:
+            return "NoneType: None"
+        last = type(e) if str(e) == "" else f"{type(e)}: {e}"
+        if ei.place == "":
+            return last
+        colon = ei.place.rfind(":")
+        return f"Traceback (most recent call last):\n  File \"{ei.place[:colon]}\", line {ei.place[colon + 1:]}\n{last}"
+    def formatMessage(self, record: LogRecord) -> str:
+        value = (name: str) => {
+            own = self.__defaults.get(name)
+            if own is not none and name not in record.__extra: return own
+            return record.__field(name)
+        }
+        match self.__style:
+            case "%": return _percent(self.__format, [], value)
+            case "{": return _braces(self.__format, value)
+            case _: return _dollars(self.__format, value)
+    def format(self, record: LogRecord) -> str:
+        record.message = record.getMessage()
+        if self.usesTime():
+            record.asctime = self.formatTime(record, self.datefmt)
+        var s = self.formatMessage(record)
+        caught = record.exc_info
+        if caught is not none and caught.wanted and record.exc_text is none:
+            record.exc_text = self.formatException(caught)
+        for text in [record.exc_text, record.stack_info]:
+            if text is not none and text != "":
+                s += ("" if s.endswith("\n") else "\n") + text
+        return s
+
+# `{name:<8}`
+def _braces(format: str, value: fn(str) -> _Arg) -> str:
+    var out = ""
+    var i = 0
+    while i < len(format):
+        c = format[i]
+        if (c == "{" or c == "}") and format[i + 1:i + 2] == c:
+            out += c
+            i += 2
+        elif c == "{":
+            end = format.find("}", i)
+            if end < 0: raise ValueError("expected '}' before end of string")
+            inner = format[i + 1:end]
+            colon = inner.find(":")
+            name = inner if colon < 0 else inner[:colon]
+            spec = "" if colon < 0 else inner[colon + 1:]
+            field = value(name)
+            match field:
+                case Int(n): out += format(n, spec)
+                case Float(x): out += format(x, spec)
+                case _: out += format(field.text(), spec)
+            i = end + 1
+        else:
+            out += c
+            i += 1
+    return out
+
+# `$name` and `${name}`
+def _dollars(format: str, value: fn(str) -> _Arg) -> str:
+    var out = ""
+    var i = 0
+    while i < len(format):
+        if format[i] != "$":
+            out += format[i]
+            i += 1
+            continue
+        if format[i + 1:i + 2] == "$":
+            out += "$"
+            i += 2
+            continue
+        wrapped = format[i + 1:i + 2] == "{"
+        start = i + 2 if wrapped else i + 1
+        var end = start
+        while end < len(format) and (format[end].isalnum() or format[end] == "_"): end += 1
+        if end == start or wrapped and format[end:end + 1] != "}": raise ValueError("Invalid placeholder in string")
+        out += value(format[start:end]).text()
+        i = end + 1 if wrapped else end
+    return out
+
+# ---------------------------------------------------------------- handlers
+
+class Filter:
+    name: str
+    def __init__(self, name: str = ""):
+        self.name = name
+    # Whether the record is written.
+    def filter(self, record: LogRecord) -> bool:
+        return self.name == "" or record.name == self.name or record.name.startswith(self.name + ".")
+
+# An object with a method `filter`, or a function.
+struct _Test:
+    test: fn(LogRecord) -> bool
+    owner: Filter?
+    @static
+    def __from__(v) -> _Test:
+        if v is _Test: return v
+        elif v is Filter: return _Test((r: LogRecord) => v.filter(r), v)
+        elif __has_method(v, "filter"): return _Test((r: LogRecord) => bool(v.filter(r)), none)
+        else: return _Test((r: LogRecord) => bool(v(r)), none)
+
+class Filterer:
+    filters: list[_Test] = []
+    def addFilter(self, filter: _Test): self.filters.append(filter)
+    def removeFilter(self, filter: Filter): self.filters = [f for f in self.filters if f.owner is not filter]
+    def __passes(self, record: LogRecord) -> bool: return all([f.test(record) for f in self.filters])
+
+class Handler(Filterer):
+    level: int
+    formatter: Formatter? = none
+    name: str? = none
+    def __init__(self, level: _Level = 0):
+        self.level = level.value
+    def setLevel(self, level: _Level): self.level = level.value
+    def setFormatter(self, fmt: Formatter?): self.formatter = fmt
+    def get_name(self) -> str?: return self.name
+    def set_name(self, name: str): self.name = name
+    def format(self, record: LogRecord) -> str: return (self.formatter ?? Formatter()).format(record)
+    # What a handler of your own overrides.
+    def emit(self, record: LogRecord): raise NotImplementedError("emit must be implemented by Handler subclasses")
+    def handle(self, record: LogRecord) -> bool:
+        if not self.__passes(record):
+            return false
+        try:
+            self.emit(record)
+        except (TypeError, ValueError, KeyError) as e:
+            eprint(f"--- Logging error ---\n{type(e)}: {e}\nMessage: {repr(record.msg)}\nArguments: {_Arg.Tuple(record.args).shown()}")
+        return true
+    def flush(self): pass
+    def close(self): pass
+    def acquire(self): pass
+    def release(self): pass
+
+class StreamHandler(Handler):
+    terminator: str = "\n"
+    stream: sys.TextIO
+    # Without a stream the messages go to stderr.
+    def __init__(self, stream: sys.TextIO? = none):
+        super().__init__()
+        self.stream = stream ?? sys.TextIO.__from__(sys.stderr)
+    @override
+    def emit(self, record: LogRecord):
+        self.stream.write(self.format(record) + self.terminator)
+        self.flush()
+    @override
+    def flush(self): self.stream.flush()
+    def setStream(self, stream: sys.TextIO): self.stream = stream
+
+class FileHandler(Handler):
+    baseFilename: str
+    mode: str
+    terminator: str = "\n"
+    __file: File?
+    def __init__(self, filename, mode: str = "a", encoding: str? = none, delay: bool = false, errors: str? = none):
+        super().__init__()
+        self.baseFilename = str(filename)
+        self.mode = mode
+        self.__file = none if delay else open(self.baseFilename, mode)
+    @override
+    def emit(self, record: LogRecord):
+        f = self.__file ?? open(self.baseFilename, self.mode)
+        self.__file = f
+        f.write(self.format(record) + self.terminator)
+        f.flush()
+    @override
+    def close(self):
+        f = self.__file
+        if f is not none: f.close()
+        self.__file = none
+        # Another message opens the file again and must not empty it.
+        self.mode = "a"
+
+class NullHandler(Handler):
+    @override
+    def handle(self, record: LogRecord) -> bool: return true
+    @override
+    def emit(self, record: LogRecord): pass
+
+# ----------------------------------------------------------------- loggers
+
+class Logger(Filterer):
+    name: str
+    level: int
+    parent: Logger? = none
+    propagate: bool = true
+    handlers: list[Handler] = []
+    disabled: bool = false
+
+    def __init__(self, name: str, level: _Level = 0):
+        self.name = name
+        self.level = level.value
+
+    def setLevel(self, level: _Level): self.level = level.value
+    def getEffectiveLevel(self) -> int:
+        var at: Logger? = self
+        while at is not none:
+            if at.level != 0: return at.level
+            at = at.parent
+        return NOTSET
+    def isEnabledFor(self, level: int) -> bool: return not self.disabled and level > _off.value and level >= self.getEffectiveLevel()
+    def addHandler(self, hdlr: Handler):
+        if not any([h is hdlr for h in self.handlers]): self.handlers.append(hdlr)
+    def removeHandler(self, hdlr: Handler): self.handlers = [h for h in self.handlers if h is not hdlr]
+    def hasHandlers(self) -> bool:
+        var at: Logger? = self
+        while at is not none:
+            if len(at.handlers) > 0: return true
+            at = at.parent if at.propagate else none
+        return false
+    def getChild(self, suffix: str) -> Logger: return getLogger(suffix if self.name == "root" else self.name + "." + suffix)
+
+    def debug(self, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(DEBUG): self.__log(DEBUG, str(msg), args, exc_info, extra)
+    def info(self, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(INFO): self.__log(INFO, str(msg), args, exc_info, extra)
+    def warning(self, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(WARNING): self.__log(WARNING, str(msg), args, exc_info, extra)
+    def warn(self, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(WARNING): self.__log(WARNING, str(msg), args, exc_info, extra)
+    def error(self, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(ERROR): self.__log(ERROR, str(msg), args, exc_info, extra)
+    def exception(self, msg, *args: _Arg, exc_info: _Caught? = _Caught(none, "", true), stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(ERROR): self.__log(ERROR, str(msg), args, exc_info, extra)
+    def critical(self, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(CRITICAL): self.__log(CRITICAL, str(msg), args, exc_info, extra)
+    def fatal(self, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(CRITICAL): self.__log(CRITICAL, str(msg), args, exc_info, extra)
+    def log(self, level: int, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+        if self.isEnabledFor(level): self.__log(level, str(msg), args, exc_info, extra)
+
+    def __log(self, level: int, msg: str, args: list[_Arg], caught: _Caught?, extra: _Arg?):
+        place = _here()
+        colon = place.rfind(":")
+        record = LogRecord(self.name, level, place[:colon] if colon > 0 else "?", int(place[colon + 1:]) if colon > 0 else 0, msg, _Arg.Tuple(args), caught)
+        record.__extra = _entries(extra)
+        self.handle(record)
+    def handle(self, record: LogRecord):
+        if not self.disabled and self.__passes(record): self.callHandlers(record)
+    def callHandlers(self, record: LogRecord):
+        var found = false
+        var at: Logger? = self
+        while at is not none:
+            for h in at.handlers:
+                found = true
+                if record.levelno >= h.level: h.handle(record)
+            at = at.parent if at.propagate else none
+        if not found and record.levelno >= lastResort.level: lastResort.handle(record)
+
+    def __repr__(self) -> str: return f"<{'RootLogger' if self.name == 'root' else 'Logger'} {self.name} ({getLevelName(self.getEffectiveLevel())})>"
+
+# "path:line" of the statement of the program that called the library.
+def _here() -> str:
+    try:
+        raise Error("")
+    except Error as e:
+        return __site_of(e)
+
+class _Off:
+    value: int = 0
+# Set by `disable`.
+_off = _Off()
+root = Logger("root", WARNING)
+_loggers: dict[str, Logger] = {}
+# Writes warnings and worse when nothing was configured.
+lastResort = _last_resort()
+
+def _last_resort() -> Handler:
+    h = StreamHandler()
+    h.setLevel(WARNING)
+    return h
+
+# The same name always gives the same logger; `a` is the parent of `a.b`.
+def getLogger(name: str? = none) -> Logger:
+    if name is none or name == "" or name == "root":
+        return root
+    found = _loggers.get(name)
+    if found is not none:
+        return found
+    logger = Logger(name)
+    var parent = root
+    for other in _loggers.values():
+        if name.startswith(other.name + ".") and (parent is root or len(other.name) > len(parent.name)): parent = other
+    logger.parent = parent
+    for other in _loggers.values():
+        up = other.parent
+        if other.name.startswith(name + ".") and (up is none or up is parent): other.parent = logger
+    _loggers[name] = logger
+    return logger
+
+def disable(level: _Level = CRITICAL): _off.value = level.value
+def shutdown():
+    for l in [root, *_loggers.values()]:
+        for h in l.handlers:
+            h.flush()
+            h.close()
+
+# Does nothing if the root logger has handlers already, unless `force` is set.
+def basicConfig(filename = none, filemode: str = "a", format: str? = none, datefmt: str? = none, style: str = "%", level: _Level? = none, stream: sys.TextIO? = none,
+        handlers: list[Handler]? = none, force: bool = false, encoding: str? = none, errors: str? = none):
+    if force:
+        for h in root.handlers: h.close()
+        root.handlers = []
+    if len(root.handlers) > 0:
+        return
+    var chosen: list[Handler] = []
+    var named = false
+    if filename is not none: named = true
+    if handlers is not none:
+        if stream is not none or named: raise ValueError("'stream' or 'filename' should not be specified together with 'handlers'")
+        chosen = handlers
+    elif stream is not none and named:
+        raise ValueError("'stream' and 'filename' should not be specified together")
+    else:
+        if filename is none: chosen.append(StreamHandler(stream))
+        else: chosen.append(FileHandler(filename, filemode))
+    basic = "{levelname}:{name}:{message}" if style == "{" else ("${levelname}:${name}:${message}" if style == "$" else BASIC_FORMAT)
+    fmt = Formatter(format ?? basic, datefmt, style)
+    for h in chosen:
+        if h.formatter is none: h.setFormatter(fmt)
+        root.addHandler(h)
+    if level is not none: root.setLevel(level)
+
+def _ready() -> Logger:
+    if len(root.handlers) == 0: basicConfig()
+    return root
+
+def debug(msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(DEBUG): root.__log(DEBUG, str(msg), args, exc_info, extra)
+def info(msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(INFO): root.__log(INFO, str(msg), args, exc_info, extra)
+def warning(msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(WARNING): root.__log(WARNING, str(msg), args, exc_info, extra)
+def warn(msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(WARNING): root.__log(WARNING, str(msg), args, exc_info, extra)
+def error(msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(ERROR): root.__log(ERROR, str(msg), args, exc_info, extra)
+def exception(msg, *args: _Arg, exc_info: _Caught? = _Caught(none, "", true), stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(ERROR): root.__log(ERROR, str(msg), args, exc_info, extra)
+def critical(msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(CRITICAL): root.__log(CRITICAL, str(msg), args, exc_info, extra)
+def fatal(msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(CRITICAL): root.__log(CRITICAL, str(msg), args, exc_info, extra)
+def log(level: int, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: bool = false, stacklevel: int = 1, extra: _Arg? = none):
+    if _ready().isEnabledFor(level): root.__log(level, str(msg), args, exc_info, extra)

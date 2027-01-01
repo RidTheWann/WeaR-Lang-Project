@@ -1,0 +1,59 @@
+# What happens at the call and what when the elements are taken: errors, copies of the input, laziness.
+import heapq, itertools
+from bisect import bisect, bisect_left
+from itertools import *
+
+def attempt(f):
+    try:
+        f()
+        print("no error")
+    except ValueError as e:
+        print("ValueError:", str(e).replace("None", "none"))
+    except OverflowError as e:
+        print("OverflowError:", e)
+attempt(lambda: itertools.batched([1], 0))
+attempt(lambda: itertools.combinations([1], -1))
+attempt(lambda: itertools.combinations_with_replacement([1], -1))
+attempt(lambda: itertools.permutations([1], -1))
+attempt(lambda: itertools.islice([1], -1))
+attempt(lambda: itertools.islice([1], 1, -1))
+attempt(lambda: itertools.islice([1], -1, None))
+attempt(lambda: itertools.islice([1], 0, 1, 0))
+xs = [1, 2, 3]
+pairs, orders, both, again = itertools.combinations(xs, 2), itertools.permutations(xs, 2), itertools.product(xs, xs), itertools.combinations_with_replacement(xs, 2)
+xs.append(4)
+print(len(list(pairs)), len(list(orders)), len(list(both)), len(list(again)))
+print(list(itertools.islice([1, 2, 3, 4], None, None, None)), list(itertools.islice("abcdef", 1, None, 2)), list(itertools.islice("abc", None)))
+print(list(itertools.accumulate([1, 2, 3], initial=None)), list(itertools.accumulate([1, 2, 3], initial=10)), list(itertools.accumulate([1, 2, 3], max, initial=2)))
+print(list(heapq.merge()), bisect_left((1, 2, 3), 3), bisect((1.5, 2.5), 2.0), bisect("abc", "b"))
+def talk(n):
+    for i in range(n):
+        print("get", i)
+        yield i
+
+print("combinations"); c = combinations(talk(2), 2); print("made"); print(list(c))
+print("combinations r"); r = 2; c2 = combinations(talk(2), r); print("made"); print(list(c2))
+print("product"); p = product(talk(2), talk(2)); print("made"); print(list(p))
+print("chain"); q = chain(talk(1), talk(2)); print("made"); print(list(q))
+print("islice"); s = islice(talk(5), 2); print("made"); print(list(s))
+print("islice step"); s = islice(talk(9), 1, 6, 3); print("made"); print(list(s))
+print("batched"); b = batched(talk(3), 2); print("made"); print(next(b)); print(list(b))
+print("pairwise"); w = pairwise(talk(3)); print("made"); print(next(w)); print(list(w))
+print("zip_longest"); z = zip_longest(talk(1), talk(2)); print("made"); print(list(z))
+print("takewhile"); t = takewhile(lambda x: x < 1, talk(4)); print("made"); print(list(t))
+print("cycle"); y = islice(cycle(talk(2)), 5); print("made"); print(list(y))
+print("groupby"); g = groupby(talk(3), lambda x: x // 2); print("made"); print([(k, list(v)) for k, v in g])
+print("accumulate"); a = accumulate(talk(3)); print("made"); print(next(a)); print(list(a))
+print("compress"); m = compress(talk(3), [1, 1]); print("made"); print(list(m))
+print("zip"); 
+for x, y2 in zip(talk(2), talk(1)): print(x, y2)
+print("tee"); t1, t2 = tee(talk(2)); print("made"); print(next(t1)); print(next(t2)); print(list(t1), list(t2))
+xs = [1, 2, 3]
+c3 = combinations(xs, 2); xs.append(4); print(list(c3))
+n = 2
+xs = [1, 2, 3]
+c4 = combinations(xs, n); xs.append(4); print(list(c4))
+xs = [1, 2]
+c5 = product(xs, xs); xs.append(4); print(list(c5))
+xs = [1, 2]
+c6 = permutations(xs); xs.append(4); print(list(c6))

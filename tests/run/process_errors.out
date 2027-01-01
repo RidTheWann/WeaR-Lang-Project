@@ -1,0 +1,21 @@
+[0, 2, 4]
+TooBig: 3 is too big
+Limit: 4 is over 3 4 3 Limit
+Limit: 5 is over 2 5 2 HardLimit
+IndexError: list index out of range
+KeyError: 'b'
+ZeroDivisionError: integer division or modulo by zero
+FileNotFoundError: [Errno 2] No such file or directory: '/no/such/file' 2 /no/such/file
+AssertionError: not empty
+0
+[2, 4] 3 is too big
+[0]
+fine 0
+fine 2
+fine 4
+TooBig 3 is too big
+Limit 4 is over 3
+0
+2
+4
+map: 3 is too big

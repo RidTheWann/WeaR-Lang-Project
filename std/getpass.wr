@@ -1,0 +1,33 @@
+# Reading a password without showing it
+import _host
+import os
+import sys
+
+class GetPassWarning(Warning): pass
+
+# If the input is no terminal, for example a pipe, the line is read as it is.
+def getpass(prompt: str = "Password: ") -> str:
+    sys.stderr.write(prompt)
+    sys.stderr.flush()
+    hidden = _host.is_terminal(0) and not _host.windows and _echo("-echo")
+    try:
+        line = sys.stdin.readline()
+        if line == "":
+            raise EOFError()
+        return line.removesuffix("\n")
+    finally:
+        if hidden:
+            _echo("echo")
+            sys.stderr.write("\n")
+
+def _echo(mode: str) -> bool: return _host.run(f"stty\0{mode}", "", "", "", _host.NO_ERR, 0.0) == 0
+
+# The name under which the user is logged in
+def getuser() -> str:
+    for name in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+        user = os.environ.get(name)
+        if user is not none and user != "":
+            return user
+    if not _host.windows and _host.run("id\0-un", "", "", "", _host.OUT | _host.NO_ERR, 5.0) == 0:
+        return _host.run_text(0).strip()
+    raise OSError("No username set in the environment")

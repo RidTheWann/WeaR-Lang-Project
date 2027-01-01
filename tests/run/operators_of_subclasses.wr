@@ -1,0 +1,63 @@
+# The right operand answers first if its class stands below that of the left one; two of one class do not ask twice.
+class Base:
+    def __add__(self, o): return "Base.add"
+    def __radd__(self, o): return "Base.radd"
+class Der(Base):
+    def __radd__(self, o): return "Der.radd"
+class Same(Base): pass
+class DerAdd(Base):
+    def __add__(self, o): return "DerAdd.add"
+print(Base() + Der(), Der() + Base(), Base() + Same(), Der() + Der(), Base() + Base(), Base() + DerAdd(), DerAdd() + Der())
+xs = [Base(), Der(), Same(), DerAdd()]
+for a in xs: print([a + b for b in xs])
+class A:
+    def __add__(self, o): return NotImplemented
+    def __radd__(self, o): return "radd"
+try: print(A() + A())
+except TypeError as e: print("TypeError", e)
+class B(A): pass
+class C(A):
+    def __radd__(self, o): return "C.radd"
+print(A() + C())
+try: print(A() + B())
+except TypeError as e: print("TypeError", e)
+try: print(B() + A())
+except TypeError as e: print("TypeError", e)
+for x in [A(), B(), C()]:
+    for y in [A(), B(), C()]:
+        try: print(x + y)
+        except TypeError as e: print("TypeError", e)
+class Money:
+    def __init__(self, v): self.v = v
+    def __add__(self, o):
+        if not isinstance(o, Money): return NotImplemented
+        return Money(self.v + o.v)
+    def __radd__(self, o):
+        if o == 0: return self
+        return NotImplemented
+    def __mul__(self, k): return Money(self.v * k)
+    __rmul__ = __mul__
+    def __repr__(self): return f"Money({self.v})"
+class Tip(Money):
+    def __radd__(self, o):
+        if isinstance(o, Money): return Tip(self.v + o.v + 100)
+        return Money.__radd__(self, o)
+    def __repr__(self): return f"Tip({self.v})"
+print(Money(1) + Tip(2), Tip(2) + Money(1), sum([Money(1), Money(2)]), 3 * Money(2), Money(2) * 3)
+ms = [Money(1), Tip(2)]
+print(ms[0] + ms[1], ms[1] + ms[0], ms[0] + ms[0], ms[1] + ms[1])
+class V:
+    def __init__(self, x): self.x = x
+    def __sub__(self, o): return ("V.sub", self.x, o.x)
+    def __rsub__(self, o): return ("V.rsub", self.x, o.x)
+    def __lt__(self, o): return ("V.lt", self.x)[0] == "V.lt"
+class W(V):
+    def __rsub__(self, o): return ("W.rsub", self.x, o.x)
+def first(): print("first"); return V(1)
+def second(): print("second"); return W(2)
+print(first() - second())
+class Plain:
+    def __add__(self, o): return NotImplemented
+    def __radd__(self, o): return "radd"
+try: print(Plain() + Plain())
+except TypeError as e: print("TypeError", e)

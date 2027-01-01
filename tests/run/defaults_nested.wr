@@ -1,0 +1,59 @@
+# Default values with lists inside other values, which the function changes
+def a(t=(1, [2])): t[1].append(0); return t
+def b(m=[[0]]):
+    row = m[0]
+    row.append(1)
+    return len(m[0])
+def c(m=[[1], [2]]):
+    for row in m: row.append(9)
+    return sum(len(r) for r in m)
+def d(t=([], 5)):
+    xs, n = t
+    xs.append(n)
+    return len(xs)
+def e(d={"a": [1]}):
+    for k, v in d.items(): v.append(k)
+    return d["a"]
+def f(d={"a": [1], "b": []}): d.get("b").append(1); return d
+def g(t=({},)): t[0][len(t[0])] = 1; return len(t[0])
+def h(x, m=[[1, 2], [3, 4]]): return [r[x] for r in m]
+def i(k=([1],)):
+    for n, xs in enumerate(k): xs.extend([n, n])
+    return k
+def j(sizes=((1, 2), (3, 4))): return sum(w * h for w, h in sizes)
+def l(m=[[0, 0], [0, 0]]): m[0][1] += 1; return m
+for _ in range(3): print(a(), b(), c(), d(), e(), f(), g(), h(1), i(), j(), l())
+import time
+calls = []
+def log(x): calls.append(x); return x
+def ff(a=log("a"), b=log([]), c=log(len("xyz"))): b.append(a); return b, c
+print(calls); print(ff(), ff("z")); print(calls)
+x = 10
+def gg(v=x, w=x * 2): return v, w
+x = 99
+print(gg(), gg(x))
+class K:
+    seen = []
+    n = 5
+    def m(self, k=n, l=[]): l.append(k); return l
+print(K().m(), K().m(1), K.m(K(), 2))
+def outer2(n):
+    def inner(a, b=[n], c={"n": n}): b.append(a); c["last"] = a; return b, c
+    return inner
+i1, i2 = outer2(1), outer2(2)
+print(i1(5), i1(6), i2(7))
+def hh(s=set(), d={}, t=(1, [2])): s.add(len(s)); d[len(d)] = len(s); t[1].append(0); return s, d, t
+hh(); print(hh());
+def cnt(c=[0]): c[0] += 1; return c[0]
+print(cnt(), cnt(), cnt(), cnt([10]), cnt())
+for k in range(3):
+    def loop(z=k): return z * 10
+    print(loop(), end=" ")
+print()
+def now(t=time.time()): return t
+first = now(); time.sleep(0.01); print(first == now())
+def none_default(xs=None):
+    xs = xs or []
+    xs.append(1)
+    return xs
+print(none_default(), none_default(), none_default([3]))

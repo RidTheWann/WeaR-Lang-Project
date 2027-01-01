@@ -1,0 +1,23 @@
+# Every subclass has `__lt__`: a list of them can be sorted although the base class has none.
+class Shape: pass
+class Ci(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return 3 * self.r ** 2
+    def __lt__(self, o): return self.area() < o.area()
+class Sq(Shape):
+    def __init__(self, a): self.a = a
+    def area(self): return self.a ** 2
+    def __lt__(self, o): return self.area() < o.area()
+xs = [Sq(3), Ci(1), Sq(1)]
+print([x.area() for x in sorted(xs)], max(xs).area(), xs[0] > xs[1])
+class Color:
+    def __init__(self, c="red"): self.c = c
+class Plain:
+    def __lt__(self, o): return self.area() < o.area()
+class Tile(Plain, Color):
+    def __init__(self, a): super().__init__("green"); self.a = a
+    def area(self): return self.a ** 2
+class Disc(Color, Plain):
+    def __init__(self, r, c="blue"): super().__init__(c); self.r = r
+    def area(self): return 3 * self.r ** 2
+print([(type(s).__name__, s.area(), s.c) for s in sorted([Tile(3), Disc(1), Tile(1)])])

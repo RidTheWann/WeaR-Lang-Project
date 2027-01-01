@@ -1,0 +1,56 @@
+from datetime import datetime, date, time, timedelta, timezone
+import datetime as dtm
+# wrong arguments that are caught, limits, comparisons
+def t(name: str, f):
+    try:
+        print(name, f())
+    except ValueError as e:
+        print(name, "ValueError", e)
+    except OverflowError as e:
+        print(name, "OverflowError", e)
+    except TypeError as e:
+        print(name, "TypeError", e)
+t("hour", lambda: time(24))
+t("minute", lambda: time(1, 60))
+t("second", lambda: time(1, 1, 60))
+t("micro", lambda: time(1, 1, 1, 1000000))
+t("neg", lambda: time(-1))
+t("date", lambda: datetime(2024, 2, 30))
+t("replace", lambda: date(2024, 2, 29).replace(year=2023))
+t("replace2", lambda: datetime(2024, 1, 31).replace(month=2))
+t("max", lambda: datetime.max + timedelta(microseconds=1))
+t("min", lambda: datetime.min - timedelta(microseconds=1))
+t("ord", lambda: date.fromordinal(0))
+t("ts", lambda: datetime.fromtimestamp(1e14, timezone.utc))
+t("ts2", lambda: datetime.fromtimestamp(-62135596801, timezone.utc))
+t("ts3", lambda: datetime.fromtimestamp(253402300799.999999, timezone.utc))
+t("ts4", lambda: datetime.fromtimestamp(1.0000005, timezone.utc))
+t("ts5", lambda: datetime.fromtimestamp(-1.5, timezone.utc))
+t("ts6", lambda: datetime.fromtimestamp(0.1234565, timezone.utc))
+t("tz", lambda: timezone(timedelta(hours=24)))
+t("naive", lambda: datetime(2024, 1, 1) < datetime(2024, 1, 1, tzinfo=timezone.utc))
+t("naive eq", lambda: datetime(2024, 1, 1) == datetime(2024, 1, 1, tzinfo=timezone.utc))
+t("naive sub", lambda: datetime(2024, 1, 1) - datetime(2024, 1, 1, tzinfo=timezone.utc))
+t("iso", lambda: date.fromisoformat(""))
+t("isocal", lambda: date.fromisocalendar(2021, 53, 1))
+t("combine", lambda: datetime.combine(date(2024, 1, 2), time(3, 4, tzinfo=timezone.utc)))
+t("combine2", lambda: datetime.combine(date(2024, 1, 2), time(3, 4), timezone(timedelta(hours=1), "X")))
+t("spec", lambda: datetime(2024, 1, 1).isoformat(timespec="nope"))
+for s in ["auto", "hours", "minutes", "seconds", "milliseconds", "microseconds"]:
+    t(s, lambda: datetime(2024, 1, 1, 2, 3, 4, 5678).isoformat("T", s) + " " + time(1, 2, 3).isoformat(s))
+print(datetime(2024, 1, 1, 12, tzinfo=timezone.utc) == datetime(2024, 1, 1, 13, tzinfo=timezone(timedelta(hours=1))), datetime(2024, 1, 1, 12, tzinfo=timezone.utc) in {datetime(2024, 1, 1, 13, tzinfo=timezone(timedelta(hours=1))): 1})
+print(timezone.utc, repr(timezone.utc), timezone(timedelta(0)), repr(timezone(timedelta(0), "A")), timezone(-timedelta(minutes=90)), timezone.min, timezone.max, timezone(timedelta(0)) == timezone.utc)
+print(datetime(2024, 1, 1, tzinfo=timezone.utc).utctimetuple()[:6], datetime(2024, 1, 1, 5, tzinfo=timezone(timedelta(hours=7))).utctimetuple()[:6], datetime(2024, 7, 1).timetuple().tm_isdst)
+print(datetime(2024, 1, 1).ctime(), date(2024, 1, 1).ctime(), datetime(2024, 1, 1).time(), datetime(2024, 1, 1, tzinfo=timezone.utc).timetz(), date.fromtimestamp(0).year in (1969, 1970))
+print(repr(time(1, 2)), repr(time(1, 2, 3, 4)), repr(date(1, 1, 1)), repr(datetime(1, 1, 1, 0, 0, 0, 1)), repr(timedelta()), repr(timedelta(1, 2, 3)), repr(-timedelta(1)))
+print(str(timedelta(-1, 1)), str(timedelta(days=1)), str(timedelta(days=-2, hours=3, microseconds=5)), timedelta(1, 2, 3).days, timedelta.min, timedelta.max, timedelta.resolution)
+print(f"{date(2024, 1, 2):%d.%m.%Y}|{time(3, 4):%H}|{date(2024, 1, 2)}|{datetime(2024, 1, 2):}|{timedelta(1)}|{date(2024, 1, 2)!r:>30}|{str(date(2024, 1, 2)):>15}")
+print(date(2024, 1, 2).strftime("%%Y %Y%m%d %y %b %B %a %A %j %U %W %V %G %u %w %x %X %c %H %M %S %f %p %I %z|%Z|"))
+print(datetime(2024, 1, 2, 3, 4, 5, 6, timezone(timedelta(hours=-3, minutes=-30))).strftime("%z %:z %Z %f"))
+import time as clock
+for x in [1e13, -1e13, -62135596801.0, 253402300800.0, 1e20, -1e20, 9e12]:
+    t(f"{x}", lambda: tuple(clock.gmtime(x)))
+    t(f"{x}", lambda: tuple(clock.localtime(x))[0])
+    t(f"{x}", lambda: datetime.fromtimestamp(x))
+    t(f"{x}", lambda: date.fromtimestamp(x))
+t("nan", lambda: clock.gmtime(float("nan")).tm_year)

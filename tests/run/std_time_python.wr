@@ -1,0 +1,33 @@
+import time
+t = (2024, 2, 29, 13, 4, 5, 3, 60, 0)
+for f in ["%Y-%m-%d %H:%M:%S", "%a %A %b %B %p %I", "%j %U %W %V %G %u %w", "%c|%x|%X", "%y %C %e|%k|%l", "%D %F %R %T %r", "%%|%Q|%", "%-d %-m %_d %05d %^a", "%Z %z", "%s", "é%Y%n|%t|"]:
+    print(repr(time.strftime(f, t)))
+g = time.gmtime(1709211845)
+print(g)
+print(g.tm_year, g.tm_yday, g[0], len(g), list(g)[:3], g.tm_zone)
+print(time.gmtime(0) == time.gmtime(0.5), time.gmtime(0) < time.gmtime(86400))
+print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(1e9)))
+print(time.asctime(time.gmtime(1e9)))
+s = time.strptime("30 Nov 2021 14:05", "%d %b %Y %H:%M")
+print(s)
+print(time.strftime("%A", s))
+print(time.mktime(time.localtime(1700000000)))
+print(time.mktime(time.strptime("2020-01-01", "%Y-%m-%d")) == time.mktime((2020, 1, 1, 0, 0, 0, 0, 0, -1)))
+print(time.strptime("Thu Jan  1 00:00:00 1970"))
+print(time.ctime(0) == time.asctime(time.localtime(0)))
+for text, form in [("2021-13-01", "%Y-%m-%d"), ("x", "%d"), ("12 x", "%m"), ("12", "%"), ("12", "%Q"), ("2021-02-30", "%Y-%m-%d")]:
+    try:
+        print(time.strptime(text, form))
+    except ValueError as e:
+        print("ValueError", e)
+print(time.strptime("10:30 PM", "%I:%M %p").tm_hour, time.strptime("69", "%y").tm_year, time.strptime("68", "%y").tm_year)
+print(time.strptime("2024 060", "%Y %j")[:3], time.strptime("2024 9 4", "%Y %U %w")[:3], time.strptime("2024 09 4", "%G %V %u")[:3])
+a = time.perf_counter()
+b = time.monotonic()
+c = time.process_time()
+time.sleep(0.01)
+print(time.perf_counter() - a >= 0.009, time.monotonic() - b >= 0.009, time.process_time() >= c)
+print(time.time() > 1.7e9, time.perf_counter_ns() > 0, time.monotonic_ns() > 0)
+year, month, day, *rest = time.gmtime(0)
+print(year, month, day, rest)
+print(time.mktime((2024, 1, 1, 12, 0, 0, 0, 0, 1)) - time.mktime((2024, 1, 1, 12, 0, 0, 0, 0, 0)))

@@ -1,0 +1,411 @@
+# Files, folders, the environment and the process. A path is a str or a pathlib.Path. In a browser there are no
+# files: the functions raise OSError, `exists` and its relatives say false.
+
+import _host
+import os.path
+from os.path import join, split, isdir, basename, dirname, ext, stem, normalize, exists, sep, altsep, extsep, curdir, pardir, pathsep, devnull, defpath
+
+extern c def _leave(code: int) = "wr_os_leave"
+
+name = "nt" if _host.windows else "posix"
+linesep = "\r\n" if _host.windows else "\n"
+
+F_OK = 0
+X_OK = 1
+W_OK = 2
+R_OK = 4
+SEEK_SET = 0
+SEEK_CUR = 1
+SEEK_END = 2
+
+type error = OSError
+
+def fspath(path) -> str: return __path(path)
+def fsencode(filename) -> bytes: return __path(filename).encode()
+def fsdecode(filename) -> str:
+    if filename is bytes:
+        return filename.decode()
+    else:
+        return __path(filename)
+def get_exec_path() -> list[str]: return getenv("PATH", defpath).split(pathsep)
+# Random bytes that nobody can guess
+def urandom(size: int) -> bytes:
+    if size < 0:
+        raise ValueError("negative argument not allowed")
+    out: list[u8] = []
+    for _ in range(size):
+        x = __entropy()
+        if x < 0:
+            raise OSError("this system has no source of secure random numbers")
+        out.append(u8(x & 255))
+    return bytes(__Octets(out))
+def strerror(code: int) -> str:
+    match code:
+        case 6: return "No such device or address"
+        case 14: return "Bad address"
+        case 33: return "Numerical argument out of domain"
+        case 34: return "Numerical result out of range"
+        case 35: return "Resource deadlock avoided"
+        case 37: return "No locks available"
+        case 61: return "No data available"
+        case 71: return "Protocol error"
+        case 74: return "Bad message"
+        case 75: return "Value too large for defined data type"
+        case 84: return "Invalid or incomplete multibyte or wide character"
+        case 88: return "Socket operation on non-socket"
+        case 90: return "Message too long"
+        case 93: return "Protocol not supported"
+        case 97: return "Address family not supported by protocol"
+        case 98: return "Address already in use"
+        case 99: return "Cannot assign requested address"
+        case 100: return "Network is down"
+        case 101: return "Network is unreachable"
+        case 103: return "Software caused connection abort"
+        case 104: return "Connection reset by peer"
+        case 105: return "No buffer space available"
+        case 106: return "Transport endpoint is already connected"
+        case 107: return "Transport endpoint is not connected"
+        case 111: return "Connection refused"
+        case 113: return "No route to host"
+        case 114: return "Operation already in progress"
+        case 115: return "Operation now in progress"
+        case 116: return "Stale file handle"
+        case 125: return "Operation canceled"
+        case _: return __errno_text(code)
+
+# Program arguments without the program name.
+def args() -> list[str]: return __args()
+def exit(code: int = 0):
+    __close_files()
+    __exit(code)
+def _exit(code: int):
+    if __is_js_host():
+        __exit(code)
+    else:
+        _leave(code)
+
+def getpid() -> int: return _host.pid()
+def cpu_count() -> int: return _host.cpus()
+
+# ---- environment
+
+def env(name: str) -> str?: return __env(name)
+def env(name: str, default: str) -> str: return __env(name) ?? default
+def getenv(name: str) -> str?: return __env(name)
+def getenv(name: str, default): return _or(name, default)
+def _or(name: str, default):
+    if default is none:
+        return __env(name)
+    else:
+        text: str = default
+        return __env(name) ?? text
+def putenv(name: str, value: str):
+    _check_name(name)
+    if "\0" in value:
+        raise ValueError("embedded null byte")
+    if not _host.setenv(name, value):
+        _host.fail()
+def unsetenv(name: str):
+    _check_name(name)
+    if not _host.unsetenv(name):
+        _host.fail()
+def _check_name(name: str):
+    if "\0" in name:
+        raise ValueError("embedded null byte")
+    if "=" in name:
+        raise ValueError("illegal environment variable name")
+    if name == "":
+        raise __os_error(22)
+
+# The environment as something like a dict[str, str]; changes reach the programs that this one starts.
+class _Environ:
+    def _all(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for entry in _host.environ().split("\0"):
+            i = entry.find("=", 1)
+            if i > 0:
+                # Windows does not distinguish upper and lower case here.
+                key = entry[:i]
+                out[key.upper() if _host.windows else key] = entry[i + 1:]
+        return out
+
+    def __getitem__(self, name: str) -> str:
+        value = __env(name)
+        if value is none:
+            raise KeyError(name)
+        return value
+    def __setitem__(self, name: str, value: str): putenv(name, value)
+    def __delitem__(self, name: str):
+        if __env(name) is none:
+            raise KeyError(name)
+        unsetenv(name)
+    def __contains__(self, name: str) -> bool: return __env(name) is not none
+    def __len__(self) -> int: return len(self._all())
+    def __iter__(self): return iter(self.keys())
+    def get(self, name: str) -> str?: return __env(name)
+    def get(self, name: str, default): return _or(name, default)
+    def setdefault(self, name: str, value: str) -> str:
+        if __env(name) is none:
+            putenv(name, value)
+        return self[name]
+    def pop(self, name: str) -> str:
+        value = self[name]
+        unsetenv(name)
+        return value
+    def pop(self, name: str, default):
+        value = __env(name)
+        if value is none:
+            return default
+        unsetenv(name)
+        return value
+    def keys(self) -> list[str]: return list(self._all().keys())
+    def values(self) -> list[str]: return list(self._all().values())
+    def items(self) -> list[(str, str)]: return list(self._all().items())
+    def update(self, other: dict[str, str]):
+        for k, v in other.items():
+            putenv(k, v)
+    def copy(self) -> dict[str, str]: return self._all()
+    def __repr__(self) -> str: return "environ(" + repr(self._all()) + ")"
+
+environ = _Environ()
+
+# ---- whole files
+
+# With a number from `open` or `tempfile.mkstemp`: `read(fd, 100)` gives bytes, `write(fd, data)` how many were written.
+def read(path, size: int = -1):
+    if path is int:
+        return _open_file(path).read(size)
+    else:
+        return read_file(path)
+def write(path, data):
+    if path is int:
+        text = bytes(data)
+        if path == 1 or path == 2:
+            shown = text.decode(errors="replace")
+            print(shown, end="") if path == 1 else eprint(shown, end="")
+        else:
+            f = _open_file(path)
+            f.write(text)
+            f.flush()
+        return len(text)
+    else:
+        write_file(path, data)
+        return len(data)
+def append(path, text: str): append_file(path, text)
+
+# ---- files with a number: `fd, path = tempfile.mkstemp()`, then `with os.fdopen(fd, "w") as f:` or `os.close(fd)`
+
+O_RDONLY = 0
+O_WRONLY = 1
+O_RDWR = 2
+O_CREAT = 0o100
+O_EXCL = 0o200
+O_TRUNC = 0o1000
+O_APPEND = 0o2000
+
+_numbered: dict[int, BinaryFile] = {}
+var _last_number = 2
+
+def _open_file(fd: int) -> BinaryFile:
+    f = _numbered.get(fd)
+    if f is none:
+        raise OSError(9, "Bad file descriptor")
+    return f
+def _number_of(f: BinaryFile) -> int:
+    global _last_number
+    _last_number += 1
+    _numbered[_last_number] = f
+    return _last_number
+def open(path, flags: int, mode: int = 0o777) -> int:
+    name = __path(path)
+    if flags & O_CREAT != 0:
+        if not _host.create(name) and (flags & O_EXCL != 0 or _host.failure() != 17):
+            _host.fail(name)
+    how = flags & 3
+    if how == O_RDONLY:
+        return _number_of(BinaryFile(name, "rb"))
+    start = "a" if flags & O_APPEND != 0 else "w" if flags & O_TRUNC != 0 else "r+"
+    return _number_of(BinaryFile(name, start + "b" if how == O_WRONLY or start == "r+" else start + "+b"))
+def close(fd: int):
+    _open_file(fd).close()
+    del _numbered[fd]
+def fdopen(fd: int, mode: str = "r", buffering: int = -1, encoding: str? = none, errors: str? = none, newline: str? = none) -> File:
+    name = _open_file(fd).name
+    close(fd)
+    return File(name, mode, encoding ?? "utf-8", errors ?? "strict", newline)
+def __fdopen_bytes(fd: int, mode: str, buffering: int = -1) -> BinaryFile:
+    name = _open_file(fd).name
+    close(fd)
+    return BinaryFile(name, mode)
+
+# ---- files and folders
+
+def getcwd() -> str:
+    text = _host.cwd()
+    if text == "":
+        _host.fail()
+    return text
+def chdir(path):
+    if not _host.chdir(__path(path)):
+        _host.fail(__path(path))
+
+def remove(path):
+    if not __remove_file(__path(path)):
+        raise __os_error(__file_error(), __path(path))
+alias unlink = remove
+
+def rename(src, dst):
+    if not _host.rename(__path(src), __path(dst), false):
+        _host.fail(__path(src), __path(dst))
+# Also replaces a file that is there, on every system.
+def replace(src, dst):
+    if not _host.rename(__path(src), __path(dst), true):
+        _host.fail(__path(src), __path(dst))
+
+def mkdir(path, mode: int = 0o777):
+    if not _host.mkdir(__path(path), mode):
+        _host.fail(__path(path))
+
+# Creates the missing parents too.
+def makedirs(path, mode: int = 0o777, exist_ok: bool = false):
+    whole = __path(path)
+    head, tail = split(whole)
+    if tail == "":
+        head, tail = split(head)
+    if head != "" and tail != "" and not exists(head):
+        makedirs(head, 0o777, true)
+        if tail == ".":
+            return
+    if not _host.mkdir(whole, mode):
+        if not exist_ok or not isdir(whole):
+            _host.fail(whole)
+
+def rmdir(path):
+    if not _host.rmdir(__path(path)):
+        _host.fail(__path(path))
+# Then the parents, as long as they are empty.
+def removedirs(path):
+    rmdir(path)
+    var head = dirname(__path(path))
+    while head != "" and _host.rmdir(head):
+        head = dirname(head)
+
+# Sorted names, without "." and "..".
+def listdir(path = ".") -> list[str]:
+    names = __list_dir(__path(path))
+    if names is none:
+        raise __os_error(__file_error(), __path(path))
+    return names
+
+class DirEntry:
+    name: str
+    path: str
+    def is_dir(self, follow_symlinks: bool = true) -> bool: return _host.kind(self.path, follow_symlinks) == 2
+    def is_file(self, follow_symlinks: bool = true) -> bool: return _host.kind(self.path, follow_symlinks) == 1
+    def is_symlink(self) -> bool: return _host.kind(self.path, false) == 3
+    def stat(self, follow_symlinks: bool = true) -> stat_result: return _stat(self.path, follow_symlinks)
+    def __fspath__(self) -> str: return self.path
+    def __repr__(self) -> str: return f"<DirEntry {repr(self.name)}>"
+
+def scandir(path = ".") -> iter[DirEntry]:
+    folder = __path(path)
+    return iter([DirEntry(n, join(folder, n)) for n in listdir(folder)])
+
+# (folder, names of folders, names of files) for `top` and everything below. Folders that are removed from the
+# second list are left out, if `topdown`. A folder that cannot be read is left out, too; `onerror` gets the error.
+def walk(top, topdown: bool = true, onerror = none, followlinks: bool = false) -> iter[(str, list[str], list[str])]:
+    return _walk(__path(top), topdown, followlinks, true, _teller(onerror))
+def _teller(onerror) -> fn(OSError):
+    if onerror is none:
+        return (e: OSError) => {}
+    else:
+        return (e: OSError) => { onerror(e) }
+# With `through` a link to a folder is among the folders, else among the files.
+def _walk(top: str, topdown: bool, followlinks: bool, through: bool, onerror: fn(OSError)) -> iter[(str, list[str], list[str])]:
+    names = __list_dir(top)
+    if names is none:
+        e = __os_error(__file_error(), top)
+        if isinstance(e, OSError):
+            onerror(e)
+        return
+    dirs: list[str] = []
+    files: list[str] = []
+    for n in names:
+        if _host.kind(join(top, n), through) == 2:
+            dirs.append(n)
+        else:
+            files.append(n)
+    if topdown:
+        yield (top, dirs, files)
+    for n in dirs:
+        folder = join(top, n)
+        if followlinks or _host.kind(folder, false) != 3:
+            yield from _walk(folder, topdown, followlinks, through, onerror)
+    if not topdown:
+        yield (top, dirs, files)
+
+struct stat_result:
+    st_mode: int
+    st_ino: int
+    st_dev: int
+    st_nlink: int
+    st_uid: int
+    st_gid: int
+    st_size: int
+    st_atime: float
+    st_mtime: float
+    st_ctime: float
+
+def _stat(path: str, follow: bool) -> stat_result:
+    text = _host.stat(path, follow)
+    if text == "":
+        _host.fail(path)
+    p = text.split(" ")
+    return stat_result(int(p[0]), _id(p[1]), _id(p[2]), int(p[3]), int(p[4]), int(p[5]), int(p[6]), float(p[7]), float(p[8]), float(p[9]))
+# JavaScript has no numbers for the largest ones.
+def _id(text: str) -> int: return int(text) if not __is_js() else int(text[-15:])
+
+def stat(path, follow_symlinks: bool = true) -> stat_result: return _stat(__path(path), follow_symlinks)
+def lstat(path) -> stat_result: return _stat(__path(path), false)
+
+def access(path, mode: int) -> bool: return _host.access(__path(path), mode)
+def chmod(path, mode: int):
+    if not _host.chmod(__path(path), mode):
+        _host.fail(__path(path))
+# `times`: last access and last change in seconds since 1970; none = now.
+def utime(path, times: (float, float)? = none):
+    now = __time_now()
+    access, change = times ?? (now, now)
+    if not _host.utime(__path(path), access, change):
+        _host.fail(__path(path))
+def symlink(src, dst, target_is_directory: bool = false):
+    if not _host.symlink(__path(src), __path(dst), target_is_directory):
+        _host.fail(__path(src), __path(dst))
+def readlink(path) -> str:
+    text = _host.readlink(__path(path))
+    if text == "":
+        _host.fail(__path(path))
+    return text
+
+# ---- terminal and other programs
+
+struct terminal_size:
+    columns: int
+    lines: int
+    def __tuple__(self): return (self.columns, self.lines)
+    def __repr__(self) -> str: return f"os.terminal_size(columns={self.columns}, lines={self.lines})"
+
+def get_terminal_size() -> terminal_size:
+    n = _host.terminal()
+    if n == 0:
+        raise OSError(25, "Inappropriate ioctl for device")
+    return terminal_size(n >> 16, n & 0xFFFF)
+
+# Runs a line in the shell. The result is the exit status times 256, or the number of a signal, as on Unix.
+def system(command: str) -> int:
+    _host.flush()
+    line = ["cmd", "/c", command] if _host.windows else ["/bin/sh", "-c", command]
+    r = _host.run("\0".join(line), "", "", "", _host.SHELL, 0)
+    if r >= _host.NOT_STARTED:
+        raise __os_error(r & 0xFFFF, line[0])
+    return -r if r < 0 else (r if _host.windows else r * 256)

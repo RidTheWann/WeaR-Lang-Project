@@ -1,0 +1,58 @@
+from collections import deque
+import heapq
+
+
+class Graph:
+    def __init__(self, directed=False):
+        self.adj = {}
+        self.directed = directed
+
+    def add(self, a, b, w=1):
+        self.adj.setdefault(a, {})[b] = w
+        self.adj.setdefault(b, {})
+        if not self.directed:
+            self.adj[b][a] = w
+
+    def bfs(self, start):
+        seen, order, q = {start}, [], deque([start])
+        while q:
+            n = q.popleft()
+            order.append(n)
+            for m in sorted(self.adj[n]):
+                if m not in seen:
+                    seen.add(m)
+                    q.append(m)
+        return order
+
+    def shortest(self, a, b):
+        dist = {a: 0}
+        prev = {}
+        heap = [(0, a)]
+        while heap:
+            d, n = heapq.heappop(heap)
+            if n == b:
+                break
+            if d > dist.get(n, float("inf")):
+                continue
+            for m, w in self.adj[n].items():
+                nd = d + w
+                if nd < dist.get(m, float("inf")):
+                    dist[m] = nd
+                    prev[m] = n
+                    heapq.heappush(heap, (nd, m))
+        if b not in dist:
+            return None, []
+        path = [b]
+        while path[-1] != a:
+            path.append(prev[path[-1]])
+        return dist[b], path[::-1]
+
+
+g = Graph()
+for a, b, w in [("A", "B", 4), ("A", "C", 1), ("C", "B", 2), ("B", "D", 5), ("E", "F", 1)]:
+    g.add(a, b, w)
+print(g.bfs("A"))
+print(g.shortest("A", "D"))
+print(g.shortest("A", "F"))
+d, p = g.shortest("A", "B")
+print(d, "->".join(p))

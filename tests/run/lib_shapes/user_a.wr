@@ -1,0 +1,3 @@
+import "base.wr"
+print("a loaded")
+def from_a() -> int: return bump()

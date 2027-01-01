@@ -1,0 +1,95 @@
+# `x = 1` in an inner function makes a variable of that function; `nonlocal` means the outer one.
+def outer():
+    v = 1
+    def inner():
+        v = 2
+        return v
+    print(inner(), v)
+    def text():
+        v = "text"
+        for i in range(2): v = v + "."
+        return v
+    print(text(), v)
+    def change():
+        nonlocal v
+        v = 10
+    change()
+    print(v)
+    def two():
+        w = v
+        def three():
+            w = "x"
+            nonlocal v
+            v += 1
+            return w
+        return three() + str(w)
+    print(two(), v)
+    def loop():
+        for v in "ab": pass
+        return v
+    print(loop(), v)
+    def comp(v): 
+        v = [v for v in range(v)]
+        return v
+    print(comp(3), v)
+    return v
+print(outer())
+def counter():
+    n = 0
+    seen = []
+    def step(x):
+        nonlocal n
+        n += 1
+        seen.append(x)
+        result = x * n
+        return result
+    result = [step(i) for i in range(3)]
+    return result, n, seen
+print(counter())
+def memo():
+    cache = {}
+    def fib(n):
+        if n in cache: return cache[n]
+        r = n if n < 2 else fib(n - 1) + fib(n - 2)
+        cache[n] = r
+        return r
+    r = fib(20)
+    return r
+print(memo())
+class A:
+    def run(self):
+        x = 5
+        def helper(y):
+            x = y + 1
+            try:
+                x = x // 0
+            except ZeroDivisionError as e:
+                x = -1
+            return x
+        return helper(1), x
+print(A().run())
+def permute(items):
+    result = []
+    def go(rest, path):
+        if not rest: result.append(path); return
+        for i in range(len(rest)):
+            path2 = path + [rest[i]]
+            go(rest[:i] + rest[i+1:], path2)
+    go(items, [])
+    return result
+print(permute([1, 2, 3]))
+def f():
+    fs = []
+    for i in range(3):
+        def g(): return i
+        print(g())
+        fs.append(g)
+    return len(fs)
+print(f())
+def dots(n):
+    def cell(i, j): return i * j
+    out = []
+    for i in range(n):
+        for j in range(n): out.append(cell(i, j))
+    return out
+print(dots(3))

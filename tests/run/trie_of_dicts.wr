@@ -1,0 +1,19 @@
+# `node = trie` and then `node["$"] = True`: the function changes the dict of its caller, which was empty at first.
+def insert(trie, w):
+    node = trie
+    for c in w:
+        node = node.setdefault(c, {})
+    node["$"] = True
+def find(trie, w):
+    for c in w:
+        if c not in trie: return False
+        trie = trie[c]
+    return trie.get("$", False)
+t = {}
+insert(t, "ab"); insert(t, "b")
+print(t, find(t, "ab"), find(t, "a"), find(t, "x"), len(t), sorted(t), "b" in t["a"], {k: len(v) for k, v in t.items()})
+u = {}
+insert(u, [1, 2])
+print(u, 1 in u, list(u))
+import json
+print(json.dumps(t))

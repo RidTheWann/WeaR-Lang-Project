@@ -1,0 +1,9 @@
+[Item(name='a', price=1.0, note=none), Item(name='b', price=3.0, note=none), Item(name='c', price=1.0, note='n')]
+1234 9201 1570
+z-7! q-3. 1
+[5.0, 3.0]
+1536 [1, 100]
+Item(name='copy', price=2.0, note=none)
+Item() got an unexpected keyword argument 'zz'
+Item() missing a required argument: 'name'
+a str is needed here, not 5

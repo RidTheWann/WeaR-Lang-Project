@@ -1,0 +1,45 @@
+struct Vec:
+    x: float = 0
+    y: float = 0
+    def __add__(self, o: Vec) -> Vec: return Vec(self.x + o.x, self.y + o.y)
+    def __sub__(self, o: Vec) -> Vec: return Vec(self.x - o.x, self.y - o.y)
+    def __mul__(self, k: float) -> Vec: return Vec(self.x * k, self.y * k)
+    def __rmul__(self, k: float) -> Vec: return self * k
+    def __div__(self, k: float) -> Vec: return Vec(self.x / k, self.y / k)
+    def __neg__(self) -> Vec: return Vec(-self.x, -self.y)
+    def __len__(self) -> int: return 2
+    def __getitem__(self, i: int) -> float: return self.x if i == 0 else self.y
+v = Vec(1, 2) + Vec(3, 4) * 2
+print(v, 2 * v, v / 2, -v, v - Vec(1, 1), len(v), v[0], v[1])
+v += Vec(1, 1)
+print(v, v == Vec(8, 11), v != Vec(8, 11))
+
+class Matrix:
+    rows: list[list[int]]
+    def __getitem__(self, at: (int, int)) -> int: return self.rows[at[0]][at[1]]
+    def __setitem__(self, at: (int, int), v: int): self.rows[at[0]][at[1]] = v
+    def __contains__(self, v: int) -> bool: return self.rows.any(r => v in r)
+    def __eq__(self, o: Matrix) -> bool: return self.rows == o.rows
+    def __call__(self, k: int) -> Matrix: return Matrix([[x * k for x in r] for r in self.rows])
+    def __bool__(self) -> bool: return self.rows.any(r => r.any(x => x != 0))
+    def __str__(self) -> str: return "\n".join(self.rows.map(r => r.join(" ")))
+m = Matrix([[1, 2], [3, 4]])
+m[(0, 1)] = 9
+print(m[(0, 1)], 9 in m, 7 in m, m == Matrix([[1, 9], [3, 4]]))
+print(m(10))
+print("yes" if m else "no", "yes" if Matrix([[0]]) else "no")
+
+class Money:
+    cents: int
+    def __lt__(self, o: Money) -> bool: return self.cents < o.cents
+    def __eq__(self, o: Money) -> bool: return self.cents == o.cents
+    def __hash__(self) -> int: return hash(self.cents)
+    def __repr__(self) -> str: return f"${self.cents / 100:.2f}"
+    def __mod__(self, n: int) -> int: return self.cents % n
+    def __floordiv__(self, n: int) -> Money: return Money(self.cents div n)
+    def __pow__(self, n: int) -> Money: return Money(self.cents ** n)
+a = Money(250)
+b = Money(199)
+print(a > b, a <= b, a >= b, a < b, a != b, min(a, b), sorted([a, b]), a % 100, a div 2, b ** 2)
+wallet = {a: "a", b: "b"}
+print(wallet[Money(250)], Money(199) in wallet, Money(1) in wallet, wallet)

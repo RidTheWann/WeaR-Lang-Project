@@ -1,0 +1,2 @@
+def f(a: int = 1, b: int): print(a, b)   # error: cannot follow one that has a default value
+f(1, 2)

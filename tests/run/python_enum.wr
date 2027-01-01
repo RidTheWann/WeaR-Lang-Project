@@ -1,0 +1,58 @@
+from enum import Enum, IntEnum, StrEnum, auto, unique
+import enum
+
+@unique
+class Status(Enum):
+    """States of an order."""
+    NEW = "new"
+    PAID = "paid"
+    LOST = "lost"
+
+    @property
+    def open(self): return self is not Status.LOST
+    def next(self):
+        return Status.PAID if self is Status.NEW else self
+    @classmethod
+    def first(cls): return cls.NEW
+
+print(Status.NEW, repr(Status.PAID), Status.LOST.name, Status.LOST.value)
+print(Status("paid"), Status["LOST"], Status.NEW.next(), Status.first().open)
+for s in Status: print(s.name, s.value, s.open, end="; ")
+print(len(Status), list(Status), [s.value for s in Status if s.open], Status.NEW in Status)
+print(f"{Status.NEW} {Status.NEW!r} {Status.NEW.value:>6}|")
+for bad in ["x"]:
+    try: print(Status(bad))
+    except ValueError as e: print(e)
+try: print(Status["X"])
+except KeyError as e: print("KeyError")
+
+class Level(IntEnum):
+    LOW = 1
+    MID = 5
+    HIGH = auto()
+print(Level.LOW < Level.HIGH, int(Level.HIGH), Level.MID, max(Level).name, sorted([Level.HIGH, Level.LOW]))
+print(Level(5).name)
+
+class Mode(enum.Enum):
+    A = enum.auto()
+    B = enum.auto()
+class Tag(StrEnum):
+    Bold = auto()
+    I = "italic"
+class Mixed(str, Enum):
+    X = "x"
+print(Mode.B.value, Mode.A, Tag.Bold, "<" + str(Tag.I) + ">", Mixed.X.value)
+print(Level.MID == 5, 7 > Level.HIGH, Mixed.X == "x", Tag.I != "bold", Mixed.X, Level.LOW)
+
+counts = {s: 0 for s in Status}
+counts[Status.PAID] += 2
+print(counts[Status.PAID], counts)
+def describe(s: Status) -> str:
+    match s:
+        case Status.NEW: return "just in"
+        case Status.PAID | Status.LOST: return "done"
+print(describe(Status.NEW), describe(Status("lost")))
+
+# WeaR's own enums can be walked over as well.
+enum Color: Red, Green, Blue
+print([c.name for c in Color], len(Color), Color.values() == list(Color))

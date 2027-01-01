@@ -1,0 +1,9 @@
+class NetErr(Exception): pass
+class Tag:
+    where = "here"
+    def __str__(self): return "tag"
+class Lost(NetErr, Tag): pass  # error: `Tag` must stand before the exception class `NetErr` in the base classes of `Lost`
+class Gone(Exception, Tag): pass  # error: `Tag` must stand before the exception class `Exception` in the base classes of `Gone`
+class Found(Tag, NetErr): pass
+try: raise Lost("x")
+except Lost as e: print(e.where)

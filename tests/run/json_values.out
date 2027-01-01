@@ -1,0 +1,37 @@
+{'name': 'Budi', 'age': 20, 'score': 8.5, 'ok': true, 'tags': ['a', 'b'], 'sub': {'x': none}, 'mix': [1, 'dua', 3.5, [true]]}
+Budi 20 dua
+{"a": 1, "b": "x"}
+{
+  "a": 1,
+  "b": "x"
+}
+[1, "x", null]
+"te\"ks" null 3 true
+tag a
+tag b
+name age score ok tags sub mix 
+name = Budi
+age = 20
+score = 8.5
+ok = true
+tags = ['a', 'b']
+sub = {'x': none}
+mix = [1, 'dua', 3.5, [true]]
+6.0
+adult
+in
+{"name": "Budi", "age": 21, "score": 8.5, "ok": true, "tags": ["z", "b", "c"], "sub": {"x": null}, "mix": [1, "dua", 3.5, [true]], "new": [1, 2]}
+true 5 Budi
+null is false
+5 true
+[{'id': 0, 'nama': 'n0'}, {'id': 1, 'nama': 'n1'}, {'id': 2, 'nama': 'n2'}]
+{"o": null, "t": [1, "x"], "s": [3]}
+[{"x": 1, "kind": "p"}, {"x": 2, "kind": "p"}] {"p": {"x": 3, "kind": "p"}, "n": 1}
+[1, 2, 3] 8 4 BUDI
+KeyError: 'zz'
+TypeError: string indices must be integers, not 'str'
+IndexError: list index out of range
+TypeError: 'int' object is not subscriptable
+invalid literal for int() with base 10: 'Budi'
+float() argument must be a string or a real number, not 'list'
+true true false true 2 1.5

@@ -1,0 +1,36 @@
+x = 10
+x += 5; x -= 3; x *= 4; x div= 5
+print(x)
+x %= 5
+x **= 3
+x <<= 2
+x |= 1
+x &= 7
+x ^= 2
+x >>= 1
+print(x)
+f = 7.0
+f /= 2
+print(f)
+s = "a"
+s *= 3
+print(s)
+xs = [1]
+ys = xs
+xs += [2]
+print(xs, ys)
+class C:
+    n = 1
+    xs: list[int] = [1, 2]
+    name = "c"
+c = C()
+c.n += 4
+c.xs[1] *= 10
+c.name += "!"
+print(c.n, c.xs, c.name)
+d = {"a": 1}
+d["a"] += 10
+print(d)
+grid = [[1, 2], [3, 4]]
+grid[1][0] -= 3
+print(grid)

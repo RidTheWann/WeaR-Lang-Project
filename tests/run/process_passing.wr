@@ -1,0 +1,39 @@
+# What cannot travel may still be an argument: the task gets it with its process.
+import os
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Lock, Pool, Queue
+
+def locked(lock, x: int) -> int:
+    with lock:
+        return x + 1
+
+def give(q: Queue[int], x: int) -> int:
+    q.put(x)
+    return x
+
+def pull(it, n: int) -> int: return next(it) + n
+def total(parts: list[iter[int]]) -> int: return sum(sum(p) for p in parts)
+def first(f: File) -> str: return f.readline().strip()
+
+def main():
+    path = os.path.join(tempfile.gettempdir(), f"wear_passing_{os.getpid()}.txt")
+    with open(path, "w") as out:
+        print("line one", file=out)
+        print("line two", file=out)
+    lock = Lock()
+    q: Queue[int] = Queue()
+    with ProcessPoolExecutor(2) as ex:
+        print([ex.submit(locked, lock, i).result() for i in range(5)])
+        print(ex.submit(give, q, 7).result(), q.get())
+        print(ex.submit(pull, (i for i in range(5)), 7).result())
+        print(ex.submit(total, [(i for i in range(n)) for n in range(4)]).result())
+        with open(path) as f:
+            print(ex.submit(first, f).result())
+        print(list(ex.map(locked, [lock, lock, lock], [1, 2, 3])))
+    with Pool(2) as pool:
+        print(sorted(pool.starmap(give, [(q, 1), (q, 2)])), q.get() + q.get())
+    os.remove(path)
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,43 @@
+got 0
+used a0
+del a0
+got 1
+used a1
+del a1
+got 9
+end b
+del b
+--
+used a0
+del a0
+del a1
+-- broke
+del a0
+-- dropped
+del param
+['param', 'param2']
+have h
+have h2
+on
+del h2
+del h
+n
+n2
+del outer
+del n
+del n2
+n
+first is held
+del outer
+del n
+first is gone
+1
+finally
+del in try
+closed by assignment
+1
+finally
+del in try
+popped
+1
+the error went to stderr

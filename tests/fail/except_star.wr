@@ -1,0 +1,14 @@
+try:
+    x = 1
+except* ValueError as e:
+    pass
+except KeyError:  # error: one `try` cannot have both `except` and `except*`
+    pass
+try:
+    x = 2
+except*:  # error: `except*` needs the type of an error
+    pass
+try:
+    x = 3
+except* list[int]:  # error: the class of an error is expected here
+    pass

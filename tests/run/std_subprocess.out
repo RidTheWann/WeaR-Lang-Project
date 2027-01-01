@@ -1,0 +1,30 @@
+0 'hai a b * $HOME\n' ''
+CompletedProcess(args=['echo', 'hai', 'a b', '*', '$HOME'], returncode=0, stdout='hai a b * $HOME\n', stderr='')
+'masuk\nü\n'
+3 out
+ err
+
+CompletedProcess(args='echo out; echo err >&2; exit 3', returncode=3, stdout='out\n', stderr='err\n')
+Command '['false']' returned non-zero exit status 1. 1 ['false']
+Command '['sh', '-c', 'echo x; echo y >&2; exit 4']' returned non-zero exit status 4. 'x\n' 'y\n' 'x\n'
+Command 'exit 5' returned non-zero exit status 5.
+[Errno 2] No such file or directory: 'no-such-program-x' 2 no-such-program-x
+[Errno 2] No such file or directory: 'no-such-dir'
+Command '['sleep', '5']' timed out after 0.2 seconds 0.2 ['sleep', '5']
+Command '['sh', '-c', 'kill -9 $$']' died with <Signals.SIGKILL: 9>. -9
+'x\n' 1 0
+'a\nb' (3, '')
+/
+satu
+dua
+'a\nb\n'
+0
+sebelum
+langsung
+sesudah
+300007 x200000
+ke berkas
+
+dari sistem
+512 0
+Command '['false']' returned non-zero exit status 1.

@@ -1,0 +1,4 @@
+# v1 style: every name of the file enters the scope. Each file runs once.
+import "lib_shapes/base.wr"
+impor "lib_shapes/user_a.wr"
+print(value, bump(), from_a(), value)

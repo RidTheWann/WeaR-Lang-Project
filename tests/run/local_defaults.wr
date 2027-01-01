@@ -1,0 +1,40 @@
+# `def add(x, i=i)` in a function keeps the value that `i` has when the `def` runs.
+def adders():
+    out = []
+    for i in range(3):
+        def add(x, i=i):
+            return x + i
+        out.append(add)
+    return out
+print([g(10) for g in adders()])
+
+def changing():
+    n = 5
+    def add(x, i=n):
+        return x + i + n
+    n = 100
+    print(add(1), add(1, 2), add(x=3))
+    for i in range(3):
+        def g(x, i=i, scale=n * 2): return x * scale + i
+        i = 50
+        n += 1
+        print(g(1), g(1, scale=1))
+changing()
+
+def table():
+    commands = {}
+    for name in ["left", "right"]:
+        def run(times, name=name, sep=" "):
+            return sep.join([name] * times)
+        commands[name] = run
+    return commands
+for name, run in table().items(): print(name, "->", run(2))
+
+def nested(prefix):
+    text = prefix + ":"
+    def show(x, start=text):
+        def inner(y, start=start): return start + y
+        return inner(x) + inner(x, "?")
+    text = "changed"
+    return show
+print(nested("a")("b"))

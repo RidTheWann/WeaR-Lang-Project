@@ -32,3 +32,12 @@ coverage/
 # Temporary files
 *.tmp
 *.temp
+
+# Python cache
+__pycache__/
+
+# Rust / WeaR 2 build output
+/target/
+/build/
+.wear-cache/
+/docs/playground/*.wasm

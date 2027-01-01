@@ -1,0 +1,103 @@
+import os, shutil, sys
+from pathlib import Path
+def err(e: Exception):
+    print(type(e).__name__, "|", e)
+def tree(top: str):
+    out: list[str] = []
+    for r, d, f in os.walk(top):
+        d.sort()
+        for n in sorted(f):
+            out.append(r + "/" + n)
+        if not f and not d:
+            out.append(r + "/")
+    print(sorted(out))
+os.makedirs("s/a/b")
+os.makedirs("s/e")
+Path("s/x.txt").write_text("x")
+Path("s/a/y.py").write_text("yy")
+Path("s/a/b/z.txt").write_text("zzz")
+os.symlink("x.txt", "s/link")
+print(shutil.copytree("s", "t"), os.path.islink("t/link"))
+tree("t")
+print(shutil.copytree("s", "u", symlinks=True), os.path.islink("u/link"), os.readlink("u/link"))
+try:
+    shutil.copytree("s", "t")
+except FileExistsError as e:
+    err(e)
+print(shutil.copytree("s", "t", dirs_exist_ok=True))
+print(shutil.copytree("s", "v", ignore=shutil.ignore_patterns("*.py", "e")))
+tree("v")
+def ign(folder, names):
+    return [n for n in names if n == "a"]
+shutil.copytree("s", "w", ignore=ign)
+tree("w")
+for a, b in [("nope", "q"), ("s", "q"), ("s/x.txt", "nope/q"), ("s/x.txt", "s/x.txt"), ("s/x.txt", "s"), ("s/x.txt", "s/link"), ("s/x.txt", "nope/")]:
+    for i in range(3):
+        try:
+            if i == 0: print(shutil.copyfile(a, b))
+            elif i == 1: print(shutil.copy(a, b))
+            else: print(shutil.copy2(a, b))
+        except OSError as e:
+            print(a, b, i, end=" ")
+            err(e)
+try:
+    shutil.copytree("nope", "q2")
+except OSError as e:
+    err(e)
+try:
+    shutil.copytree("s/x.txt", "q2")
+except OSError as e:
+    err(e)
+print(os.path.exists("q2"))
+# modes
+os.chmod("s/x.txt", 0o640)
+print(shutil.copy("s/x.txt", "m1"), oct(os.stat("m1").st_mode & 0o777))
+os.utime("s/x.txt", (1000000000, 1000000001))
+print(shutil.copy2("s/x.txt", "m2"), os.path.getmtime("m2"), os.path.getatime("m2") >= 1000000000)
+print(shutil.copyfile("s/x.txt", "m3"))
+shutil.copymode("s/x.txt", "m3")
+print(oct(os.stat("m3").st_mode & 0o777))
+shutil.copystat("s/x.txt", "m3")
+print(os.path.getmtime("m3"))
+# rmtree
+for p in ["nope", "m1", "s/link"]:
+    try:
+        shutil.rmtree(p)
+        print("removed", p)
+    except OSError as e:
+        print(p, type(e).__name__, e.errno or 0)
+shutil.rmtree("nope", ignore_errors=True)
+shutil.rmtree("m1", True)
+print(os.path.exists("m1"))
+os.symlink(os.path.abspath("s"), "u/dirlink")
+shutil.rmtree("u")
+print(os.path.exists("u"), os.path.exists("s/x.txt"))
+shutil.rmtree(Path("t"))
+print(sorted(os.listdir(".")))
+# move
+os.mkdir("dst")
+print(shutil.move("m1", "dst"), shutil.move("m2", "dst/new"), shutil.move("v", "dst"), shutil.move("w", "dst/w2"))
+tree("dst")
+for a, b in [("m3", "dst/v"), ("dst/m1", "dst"), ("nope", "dst"), ("nope", "x"), ("dst", "dst/v"), ("dst", "dst/v/q"), ("m3", "nope/x")]:
+    try:
+        print(shutil.move(a, b))
+    except OSError as e:
+        err(e)
+Path("o1").write_text("1")
+Path("o2").write_text("2")
+print(shutil.move("o1", "o2"), Path("o2").read_text(), os.path.exists("o1"))
+print(shutil.move(Path("o2"), Path("dst")))
+print(shutil.move("dst/v/", "back"), os.path.isdir("back"))
+# which
+print(shutil.which("sh") in ["/bin/sh", "/usr/bin/sh"], shutil.which("no-such-program"), shutil.which("/bin/sh"), shutil.which("./nope"), shutil.which(""), shutil.which("sh", path=""), shutil.which("sh", path="/nope:/bin"), shutil.which("m3"), shutil.which("./m3"))
+Path("prog").write_text("#!/bin/sh\necho hi\n")
+print(shutil.which("./prog"))
+os.chmod("prog", 0o755)
+print(shutil.which("./prog"), shutil.which("prog"), shutil.which("prog", path="."), shutil.which("prog", path=os.getcwd()) == os.path.abspath("prog"))
+os.environ["COLUMNS"] = "100"
+os.environ["LINES"] = "x"
+s = shutil.get_terminal_size()
+print(s.columns, s.lines)
+del os.environ["COLUMNS"]
+w, h = shutil.get_terminal_size((50, 10))
+print(w, h, shutil.get_terminal_size(fallback=(1, 2)))

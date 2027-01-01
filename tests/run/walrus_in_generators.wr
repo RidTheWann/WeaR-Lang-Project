@@ -1,0 +1,27 @@
+# A name that only the generator gives a value to is a variable of the generator.
+def rows():
+    for i in ([x for x in [7, 9, 13] if (w := x % 7) > 1][::-1] for y in [1, 2]):
+        print(i)
+rows()
+def firsts(xs):
+    return list(half for x in xs if (half := x // 2) > 1), sum((w := x) * w for x in xs)
+print(firsts([1, 2, 5, 9]))
+# With a value before, the generator changes the variable of the function.
+def found(xs):
+    last = 0
+    if any((last := x) > 2 for x in xs): print("found", last)
+    else: print("none", last)
+found([1, 2, 3, 4])
+found([1, 2])
+def narrowed(xs):
+    last: int? = none
+    g = ((last := x) for x in xs)
+    if last is none: print("nothing yet")
+    n = sum(g)
+    if last is not none: print(n, last)
+    last = 5
+    h = ((last := x + 1) for x in xs)
+    print(last, list(h), last)
+narrowed([4, 6])
+g = ([a for a in [1, 7, 9] if (b := a % 7) > 1] for c in range(2))
+print(list(g))

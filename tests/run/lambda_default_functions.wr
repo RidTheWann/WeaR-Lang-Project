@@ -1,0 +1,13 @@
+# `lambda x, p=prev: p(x) + 1` keeps the function that `prev` was, also where functions are values of any kind.
+def build(ops):
+    fn = lambda x: x
+    for o in ops:
+        prev = fn
+        if o == "+": fn = lambda x, p=prev: p(x) + 1
+        elif o == "*": fn = lambda x, p=prev: p(x) * 3
+    return fn
+print(build("+*+")(1), build("")(5))
+def setdefault_fn(d):
+    fn = d.get("fn") or (lambda *a: len(a))
+    return fn(1, 2)
+print(setdefault_fn({}), setdefault_fn({"fn": lambda *a: a[0]}))

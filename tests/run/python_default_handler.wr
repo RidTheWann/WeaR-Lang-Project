@@ -1,0 +1,6 @@
+class Button:
+    def __init__(self, handler=lambda *a: None): self.handler = handler
+    def click(self, x, y): self.handler(x, y)
+Button().click(1, 2)
+Button(lambda x, y: print("at", x, y)).click(4, 5)
+Button(print).click(4, 5)

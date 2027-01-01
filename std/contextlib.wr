@@ -1,0 +1,32 @@
+# Helpers for `with`, as in Python. `@contextmanager` and `suppress(ValueError, ...)` are part of the
+# language.
+
+# `with closing(x) as y:` calls `x.close()` at the end; `with x as y:` does the same.
+def closing(thing): return thing
+
+# `async with aclosing(x) as y:` awaits `y.aclose()` at the end.
+class aclosing[T]:
+    _thing: T
+    def __init__(self, thing: T): self._thing = thing
+    async def __aenter__(self) -> T: return self._thing
+    async def __aexit__(self, kind, error, trace): await self._thing.aclose()
+
+class _Null[T]:
+    _value: T
+    def __enter__(self) -> T: return self._value
+    def __exit__(self, kind, error, trace): pass
+
+# Does nothing at the end.
+def nullcontext(): return _Null(false)
+def nullcontext(enter_result): return _Null(enter_result)
+
+# `with redirect_stdout(io.StringIO()) as out:`: until the end of the block `print` writes there.
+class redirect_stdout[T]:
+    _target: T
+    def __init__(self, new_target: T):
+        self._target = new_target
+    def __enter__(self) -> T:
+        target = self._target
+        __redirected.append((text: str) => { target.write(text) })
+        return target
+    def __exit__(self, kind, error, trace): __redirected.pop()

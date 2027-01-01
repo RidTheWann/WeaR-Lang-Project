@@ -1,0 +1,44 @@
+# What a queue holds is only known at the end; lists of the same class with different unknown types are the same.
+import functools
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Process, Queue
+
+def tags(xs: list[str]) -> list[str]:
+    return xs + [str(len(xs))]
+
+def power(b: int, e: int) -> int:
+    return b ** e
+
+def inner(n: int) -> int:
+    with ProcessPoolExecutor(2) as ex:
+        return sum(ex.map(functools.partial(power, 2), range(n)))
+
+class Shop:
+    def __init__(self, k: int):
+        self.k = k
+    def price(self, x: int) -> int:
+        return x * self.k
+    @staticmethod
+    def half(x: int) -> int: return x // 2
+    @classmethod
+    def make(cls, x: int): return cls(x).price(2)
+
+def main():
+    s = Shop(3)
+    with ProcessPoolExecutor(2) as ex:
+        print(list(ex.map(tags, [["a"], []])))
+        print([f.result() for f in [ex.submit(s.price, i) for i in range(3)]])
+        print(ex.submit(Shop.half, 9).result(), ex.submit(Shop.make, 5).result(), ex.submit(inner, 5).result())
+        print([f.result() for f in [ex.submit(functools.partial(power, e=3), 2), ex.submit(functools.partial(power, 3), 2)]])
+        print(ex.submit(sorted, [3, 1, 2], reverse=True).result(), ex.submit(max, 3, 9).result())
+    k = 10
+    q = Queue()
+    ps = [Process(target=lambda i=i: q.put(i * k)) for i in range(4)]
+    for p in ps:
+        p.start()
+    print(sorted(q.get() for _ in ps))
+    for p in ps:
+        p.join()
+
+if __name__ == "__main__":
+    main()

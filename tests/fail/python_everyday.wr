@@ -1,0 +1,36 @@
+class Food:
+    pass
+class Game:
+    def __init__(self, n):
+        self.near = self.look()   # error: `look` reads the field `food`, which has no value yet
+        self.food = Food()
+    def look(self): return self.food is not None
+Game(1)
+
+def make(n):
+    class Point:                  # error: classes are only possible at the top level of a file
+        def scaled(self): return n * 2
+    return n
+print(make(2))
+
+def count(f):
+    def wrapper(x: int):
+        wrapper.calls += 1
+        return f(x)
+    wrapper.calls = 0
+    return wrapper
+@count
+def twice(x): return x * 2
+print(twice(3), twice.calls)
+
+class P:
+    def __init__(self): self.x = 1
+p = P()
+for name in ["x", "y"]:
+    print(getattr(p, name))
+print(getattr(5, input()))        # error: `getattr` needs an object of a class of the program, not `int`
+print(eval("1 + 2"))              # error: unknown function `eval`
+print(globals())                  # error: unknown function `globals`
+
+def show(name, a, b): return a + b
+people = [{"name": "Ann", "p": p}]

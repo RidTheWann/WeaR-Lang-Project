@@ -1,0 +1,47 @@
+# Caches, traces and currying with *args, lambdas with *rest and default values in tables
+import functools
+def memoize(f):
+    cache = {}
+    @functools.wraps(f)
+    def g(*args):
+        if args not in cache: cache[args] = f(*args)
+        return cache[args]
+    g.cache = cache
+    return g
+@memoize
+def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
+print(fib(50), len(fib.cache))
+@memoize
+def grid(r, c): return 1 if r == 0 or c == 0 else grid(r - 1, c) + grid(r, c - 1)
+print(grid(10, 10))
+def trace(depth=[0]):
+    def deco(f):
+        def g(*a):
+            print("  " * depth[0] + f.__name__, *a)
+            depth[0] += 1
+            r = f(*a)
+            depth[0] -= 1
+            return r
+        return g
+    return deco
+@trace()
+def fact(n): return 1 if n <= 1 else n * fact(n - 1)
+print(fact(3))
+def curry(f):
+    def c(*args):
+        if len(args) >= 3: return f(*args)
+        return lambda *more: c(*args, *more)
+    return c
+@curry
+def vol(a, b, c): return a * b * c
+print(vol(1, 2, 3))
+def pipe(x, *fs):
+    for f in fs: x = f(x)
+    return x
+print(pipe(3, lambda x: x + 1, lambda x: x * 2, str, len))
+sq = lambda x, p=2, *rest, k=0: x ** p + k + len(rest)
+print(sq(3), sq(3, 3), sq(2, k=5), sq(2, 2, 9, 9))
+handlers = {"a": lambda: 1, "b": lambda x=5: x, "c": lambda *xs: xs}
+print(handlers["a"](), handlers["b"](), handlers["b"](7), handlers["c"](1, 2))
+print(sorted(["bb", "a", "ccc"], key=functools.cmp_to_key(lambda a, b: len(b) - len(a))))
+print(list(map(lambda p, q=1: p + q, [1, 2])), max([3, -7], key=abs), (lambda: 42)())

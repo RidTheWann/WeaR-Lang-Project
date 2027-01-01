@@ -1,0 +1,45 @@
+# Files in memory: `io.StringIO`, `io.BytesIO`; `contextlib.redirect_stdout` sends what `print` writes to one.
+import io, json, csv, sys
+from contextlib import redirect_stdout
+s = io.StringIO()
+print(s.write("hello\n"), s.write("wörld"), s.tell(), repr(s.getvalue()))
+print("x", 1, 2.5, file=s)
+s.seek(0)
+print(s.readline(), s.read(3), s.read(), repr(s.read()), s.tell())
+s.seek(6); s.write("W"); print(s.getvalue(), s.tell())
+s.seek(0)
+for i, line in enumerate(s): print(i, repr(line))
+t = io.StringIO("a,b\n1,2\n\"x, y\",z\n")
+print(list(csv.reader(t)))
+with io.StringIO("one\ntwo\n") as f:
+    print(f.readlines())
+print(f.closed)
+try:
+    f.read()
+except ValueError as e:
+    print(e)
+out = io.StringIO()
+json.dump({"a": [1, 2]}, out)
+print(out.getvalue())
+w = csv.writer(out, lineterminator="\n")
+w.writerow(["q", 1])
+print(out.getvalue())
+out.seek(3); out.truncate(); print(out.getvalue()); out.write("END"); print(out.getvalue())
+def report(items):
+    for i in items: print("-", i)
+buf = io.StringIO()
+with redirect_stdout(buf):
+    report(["p", "q"])
+    sys.stdout.write("raw\n")
+    with redirect_stdout(io.StringIO()) as inner:
+        print("deep")
+    print("inner had", len(inner.getvalue()))
+print(repr(buf.getvalue()))
+b = io.BytesIO(b"abc\ndef")
+print(b.read(2), b.readline(), b.read(), b.tell(), b.seek(0), b.write(b"XY"), b.getvalue(), b.seek(0, 2), b.write(b"!"), b.getvalue(), len(b.getvalue()))
+def shout(out: io.TextIOBase, text):
+    out.write(text.upper())
+shout(buf, "x"); print(buf.getvalue()[-2:])
+def lines_of(src):
+    return [l.strip() for l in src if l.strip()]
+print(lines_of(io.StringIO("a\n\n b \n")))

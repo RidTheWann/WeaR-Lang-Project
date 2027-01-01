@@ -1,0 +1,28 @@
+# A test for a generic class without its types is true for every one of them.
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Log:
+    def __init__(self): self.n = 0
+    def tell(self): return "log"
+class Box(Log, Generic[T]):
+    def __init__(self, v: T):
+        super().__init__()
+        self.v = v
+    def tell(self): return f"box {self.v}"
+class SBox(Box[str]):
+    pass
+class Extra:
+    def __init__(self): self.e = 1
+class EBox(Extra, Box[float]):
+    def __init__(self, v): Extra.__init__(self); Box.__init__(self, v)
+logs: list[Log] = [Box(1), Box("s"), Log(), SBox("q"), EBox(2.5)]
+print([isinstance(l, Box) for l in logs], [isinstance(l, SBox) for l in logs], [isinstance(l, (Extra, Box)) for l in logs])
+for l in logs:
+    if isinstance(l, Box): print("yes")
+    else: print("no", l.tell())
+class Bag(Generic[T]):
+    def __init__(self, x: T): self.xs = [x]
+    def __eq__(self, o):
+        if not isinstance(o, Bag): return NotImplemented
+        return self.xs == o.xs
+print(Bag(1) == Bag(1), Bag(1) == Bag(2), Bag("a") == Bag("a"), Bag(1) == 5)

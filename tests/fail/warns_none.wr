@@ -1,0 +1,16 @@
+# Without `--strict` these are warnings, one for each place; what is always none stays an error.
+class Node:
+    def __init__(self, key):
+        self.key = key
+        self.next: Node? = None
+def after(n: Node):
+    print(n.next.key)             # warning: `n.next` may be none here (`Node?`)
+    return n.next.key
+print(after(Node(1)))
+def size(x: int) -> str:          # warning: not every path of `size` returns a value
+    if x > 3: return "big"
+print(size(1))
+def take(n: int): return n
+print(take({"a": 1}.get("a")))    # warning: this value may be none here (`int?`)
+
+print(len(none))                  # error: this value is always none

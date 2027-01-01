@@ -1,0 +1,32 @@
+# Functions with default values as values, called with other numbers of arguments and with names.
+def counter():
+    n = 0
+    def inc(by=1):
+        nonlocal n; n += by; return n
+    return inc
+k = counter(); k(); k(5); print(k(by=2))
+def greeter(p):
+    def hi(name, greeting="Hello", *, end="!"):
+        return p + greeting + " " + name + end
+    return hi
+g = greeter("> "); print(g("Ann")); print(g("Bob", end="?")); print(g("Cid", "Hey"))
+def add(a, b=10): return a + b
+def neg(a, b=0): return -a - b
+ops = {"add": add, "neg": neg}
+print(ops["add"](1), ops["add"](1, 2), ops["neg"](3), add(1), add(b=1, a=2))
+for name, op in ops.items(): print(name, op(1), op(1, 1))
+print([f(5) for f in [add, neg]], list(map(add, [1, 2])))
+class Bus:
+    def __init__(self): self.handlers = {}
+    def on(self, name, f): self.handlers[name] = f
+    def fire(self, name, *args): return [self.handlers[name](a) for a in args]
+def log(msg, level="info"): return f"[{level}] {msg}"
+b = Bus(); b.on("log", log); print(b.fire("log", "a", "b"), b.handlers["log"]("x", level="warn"))
+def deco(times):
+    def wrap(f):
+        def run(x=0): return [f(x)] * times
+        return run
+    return wrap
+@deco(2)
+def twice(x): return x * 2
+print(twice(4))

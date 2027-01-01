@@ -1,0 +1,28 @@
+del 1
+after 1
+del 2
+2
+after 2
+del 3
+after 3
+have 4
+del 4
+have 5
+del 6
+after 6
+del 7
+after 7 7
+del 10
+round 0
+del 11
+round 1
+del 20
+del 21
+after gather
+del 22
+after wait_for
+del 23
+after task
+end of main
+del 5
+end

@@ -1,0 +1,3 @@
+class T(TypedDict):     # error: unknown class `TypedDict`
+    x: int
+class Q(Missing): pass  # error: unknown class `Missing`

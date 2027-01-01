@@ -1,0 +1,57 @@
+# finally runs on every way out of the block, in the right order.
+def f(mode: int) -> str:
+    try:
+        print("try", mode, end=" ")
+        if mode == 1: raise ValueError("v")
+        if mode == 2: return "returned"
+        print("end", end=" ")
+    except ValueError:
+        print("except", end=" ")
+        return "handled"
+    finally:
+        print("finally", end=" ")
+    return "after"
+for i in range(3): print(f(i))
+for i in range(4):
+    try:
+        if i == 1: continue
+        if i == 3: break
+        print("body", i)
+    finally:
+        print("cleanup", i)
+def nested():
+    try:
+        try:
+            raise KeyError("a")
+        finally:
+            print("inner finally")
+    except KeyError as e:
+        print("caught", e)
+        raise ValueError("second")
+    finally:
+        print("outer finally")
+try:
+    nested()
+except ValueError as e:
+    print("got", e)
+def reraise():
+    try:
+        raise IOError("disk")
+    except IOError as e:
+        print("log", e)
+        raise
+try: reraise()
+except Error as e: print("again", type(e), e)
+def value() -> int:
+    x = 1
+    try:
+        return x
+    finally:
+        x = 2
+print(value())
+def deep(n: int):
+    if n == 0: raise RuntimeError("bottom")
+    try: deep(n - 1)
+    finally: print("unwind", n)
+try: deep(3)
+except RuntimeError as e: print(e)

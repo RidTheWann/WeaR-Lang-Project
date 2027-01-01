@@ -1,0 +1,60 @@
+# A defaultdict as a dict[K, V] in classes, overridden methods, inner functions; plain dicts in the same places
+from collections import defaultdict
+class Graph:
+    def __init__(self, edges: dict[str, list[str]]):
+        self.edges = edges
+    def near(self, n: str) -> list[str]:
+        return self.edges[n]
+    def walk(self, start: str) -> list[str]:
+        seen: list[str] = []
+        def go(n: str, edges: dict[str, list[str]]) -> None:
+            if n in seen: return
+            seen.append(n)
+            for m in edges[n]: go(m, edges)
+        go(start, self.edges)
+        return seen
+g = defaultdict(list)
+for a, b in [("a", "b"), ("a", "c"), ("c", "d")]:
+    g[a].append(b)
+graph = Graph(g)
+print(graph.near("b"), graph.walk("a"), len(g))
+print(Graph({"a": ["a"]}).walk("a"))
+class Base:
+    def fill(self, d: dict[str, int], k: str) -> None:
+        d[k] += 1
+class Twice(Base):
+    def fill(self, d: dict[str, int], k: str) -> None:
+        super().fill(d, k)
+        d[k] += 1
+d = defaultdict(int)
+for x in [Base(), Twice()]:
+    x.fill(d, "k")
+print(dict(d))
+class Shop:
+    stock: dict[str, int]
+    def __init__(self):
+        self.stock = defaultdict(int)
+    def add(self, k, n):
+        self.stock[k] += n
+        return self.stock
+s = Shop()
+s.add("pen", 3)
+print(s.add("ink", 1), [k for k in s.stock if s.stock[k] > 1])
+def count(xs: list[str]) -> dict[str, int]:
+    c: dict[str, int] = defaultdict(int)
+    for x in xs: c[x] += 1
+    return c
+r: dict[str, int] = count(["a", "b", "a"])
+print(r["a"], r["nope"], r)
+def choose(flag: bool) -> dict[str, int]:
+    if flag: return defaultdict(int)
+    return {}
+print(choose(True)["x"], choose(False), choose(True))
+def rows(data: dict) -> list:
+    return [data[k] for k in ("a", "zz")]
+print(rows(defaultdict(int, {"a": 1})))
+def merge(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
+    out = dict(a)
+    for k, v in b.items(): out[k] = out.get(k, 0) + v
+    return out
+print(merge(r, {"a": 1}), merge({"a": 1}, r), r | {"q": 1}, {"q": 1} | r)

@@ -1,0 +1,28 @@
+# setattr with computed names on copies of generic objects
+import copy
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Table(Generic[T]):
+    def __init__(self, rows: list[T]): self.rows = rows
+    def where(self, test=None, **eq): return Query(self, [test] if test else []).where(**eq)
+    def __iter__(self): return iter(self.rows)
+class Query(Generic[T]):
+    def __init__(self, table, tests, order=None, limit=None):
+        self.table, self.tests, self.order, self.limit = table, tests, order, limit
+    def _copy(self, **kw):
+        q = copy.copy(self)
+        for k, v in kw.items(): setattr(q, k, v)
+        return q
+    def where(self, test=None, **eq):
+        more = [test] if test else []
+        for k, v in eq.items(): more.append(lambda r, k=k, v=v: getattr(r, k) == v)
+        return self._copy(tests=self.tests + more)
+    def take(self, n): return self._copy(limit=n)
+    def __iter__(self):
+        rows = [r for r in self.table if all(t(r) for t in self.tests)]
+        return iter(rows[:self.limit])
+class User:
+    def __init__(self, name, age): self.name, self.age = name, age
+users = Table([User("Ann", 3), User("Bob", 4), User("Cy", 3)])
+print([u.name for u in users.where(age=3)])
+print([u.name for u in users.where(lambda u: u.age > 2).take(2)])

@@ -1,0 +1,50 @@
+# The Indonesian keywords, brace form.
+fungsi faktorial(n) {
+    jika (n <= 1) { kembalikan 1 }
+    lainnya { kembalikan n * faktorial(n - 1) }
+}
+cetak faktorial(10)
+
+kelas Hewan {
+    fungsi __init__(diri, nama) { diri.nama = nama }
+    fungsi suara(diri) { kembalikan "..." }
+    fungsi sapa(diri) { kembalikan diri.nama + ": " + diri.suara() }
+}
+kelas Kucing(Hewan) {
+    fungsi suara(diri) { kembalikan "meong" }
+}
+cetak Kucing("Oyen").sapa()
+
+untuk i dalam rentang(1, 6) {
+    jika i == 2 { lanjut }
+    tapi_jika i == 5 { berhenti }
+    lainnya jika i == 3 { cetak "tiga" }
+    lainnya { cetak i }
+}
+
+ubah hitung = 3
+selama hitung > 0 dan benar {
+    hitung -= 1
+}
+cetak hitung
+
+tetap BATAS = 10
+cetak BATAS > 5 atau salah, bukan benar
+
+coba {
+    lempar ValueError("salah input")
+} tangkap ValueError sebagai e {
+    cetak "ditangkap:", e
+} akhirnya {
+    cetak "akhirnya"
+}
+
+ubah x: bulat? = kosong
+cetak x adalah kosong
+
+cocokkan hitung {
+    kasus 0 { cetak "nol" }
+    kasus _ { cetak "lain" }
+}
+pastikan hitung == 0, "harus nol"
+jika benar { lewati }

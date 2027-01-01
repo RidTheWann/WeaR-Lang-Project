@@ -1,0 +1,24 @@
+# Classes as states, in lists and as keys.
+class State:
+    name = "?"
+    def next(self): return State
+class Idle(State):
+    name = "idle"
+    def next(self): return Running
+class Running(State):
+    name = "running"
+    def next(self): return Done
+class Done(State):
+    name = "done"
+    def next(self): return None
+k = Idle
+order = []
+while k is not None:
+    s = k()
+    order.append(s.name)
+    k = s.next()
+print(order)
+TRANSITIONS = {Idle: [Running], Running: [Done, Idle], Done: []}
+def can(a, b): return b in TRANSITIONS[a]
+print(can(Idle, Running), can(Running, Idle), can(Done, Idle))
+print([c.name for c in TRANSITIONS[Running]])

@@ -1,0 +1,19 @@
+  fetch attempt 1 failed: Timeout: after 1s
+  fetch attempt 2 failed: Timeout: after 2s
+<a> ['a', 'a', 'a']
+  broken attempt 1 failed: KeyError: 'k'
+  broken attempt 2 failed: KeyError: 'k'
+gave up KeyError('k')
+  refused attempt 1 failed: Refused: no
+  refused attempt 2 failed: Refused: no
+Refused no
+ValueError other
+done
+done
+done
+done
+transient Timeout transient ConnectionResetError lookup fine
+a a
+['ANA!', 'hello ana'] []
+3 ['1: try 1', '2: try 2'] flaky
+gave up: try 3 5

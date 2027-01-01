@@ -1,0 +1,36 @@
+import argparse
+def cmd_a(args):
+    print("a", args.name)
+def cmd_b(args):
+    print("b", args.count)
+    return 3
+def cmd_c(args) -> None:
+    print("c")
+def cmd_d(args) -> int:
+    return 4
+def show(ns):
+    print(ns, ns.name, ns.count)
+def main(argv):
+    p = argparse.ArgumentParser(prog="p")
+    p.add_argument("--name", default="n")
+    p.add_argument("--count", type=int, default=1)
+    s = p.add_subparsers()
+    s.add_parser("a").set_defaults(func=cmd_a)
+    s.add_parser("b").set_defaults(func=cmd_b)
+    s.add_parser("c").set_defaults(func=cmd_c)
+    x = s.add_parser("d")
+    x.set_defaults(func=cmd_d)
+    args = p.parse_args(argv)
+    r = args.func(args)
+    print(r)
+    return r
+for a in "abcd":
+    main([a])
+main(["--name", "zz", "a"])
+# results made by hand
+show(argparse.Namespace(name="q", count=5))
+cmd_a(argparse.Namespace(name="only"))
+ns = argparse.Namespace(name="q", other=2.5, xs=[1, 2])
+print(ns, ns.other, ns.xs, "other" in ns, hasattr(ns, "count"))
+print(argparse.Namespace(name="q") == argparse.Namespace(name="q"), argparse.Namespace(name="q") == argparse.Namespace(name="r"))
+print(argparse.Namespace())

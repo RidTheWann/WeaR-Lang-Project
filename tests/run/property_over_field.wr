@@ -1,0 +1,11 @@
+# A property with a setter below a class whose __init__ assigns the attribute.
+class Base:
+    def __init__(self, v): self.v = v
+    def twice(self): return self.v * 2
+class Kid(Base):
+    @property
+    def v(self): return self._v + 1
+    @v.setter
+    def v(self, x): self._v = x * 10
+print(Base(1).twice(), Kid(1).twice(), [b.v for b in [Base(2), Kid(2)]])
+k = Kid(3); k.v += 1; print(k.v, k._v)

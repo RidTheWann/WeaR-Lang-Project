@@ -1,0 +1,27 @@
+import heapq
+class Job:
+    def __init__(self, name): self.name = name
+inv = {"b": {1, 2}, "a": {3}, "c": set()}
+for k, v in sorted(inv.items()): print(k, len(v))
+print([k for k, v in sorted(inv.items(), reverse=True)], max(inv.items())[0], min(inv.items())[0])
+info = {"x": {"n": 1}, "w": {"n": 2}}
+print(sorted(info.items()), sorted(info))
+heap = []
+n = 0
+for p, name in [(3, "low"), (1, "high"), (3, "low2"), (2, "mid")]:
+    heapq.heappush(heap, (p, n, Job(name)))
+    n += 1
+while heap:
+    p, _, job = heapq.heappop(heap)
+    print(p, job.name)
+pairs = [((1, {2}), 2, {1}), ((0, {3}), 5, {2})]
+pairs.sort()
+print(pairs)
+a, b = (1, "x", {1}), (1, "y", {1})
+print(a < b, a <= b, a > b, a >= b)
+class P:
+    def __init__(self, x): self.x = x
+    def __lt__(self, o): return self.x < o.x
+    def __eq__(self, o): return self.x == o.x
+ps = [(P(2), Job("two")), (P(1), Job("one"))]
+print([j.name for p, j in sorted(ps)])

@@ -1,0 +1,12 @@
+0
+no
+3 is not in list
+"b'c" is not in list
+(1, 'b') is not in list
+2 is not in list
+'z' is not in list
+1 is not in list
+multi:x E1('x') ('x',)
+multi:x E2('x') ('x',)
+AssertionError() ()
+3

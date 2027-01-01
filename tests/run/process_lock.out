@@ -1,0 +1,7 @@
+true 2
+full
+1 2
+60 ['0', '1', '2']
+true false false
+twice
+ValueError: semaphore or lock released too many times

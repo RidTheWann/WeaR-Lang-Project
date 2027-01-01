@@ -1,0 +1,213 @@
+# try, finally, with and errors around yield; Python prints the same
+class Res:
+    def __init__(self, name):
+        self.name = name
+    def __enter__(self):
+        return self
+    def __exit__(self, a, b, c):
+        self.close()
+    def close(self):
+        print("close", self.name)
+
+def basic(n):
+    try:
+        for i in range(n):
+            yield i
+        print("body done")
+    finally:
+        print("cleanup", n)
+
+print(list(basic(2)))
+for x in basic(5):
+    if x == 1:
+        break
+print("after break")
+
+def find(limit):
+    for x in basic(9):
+        if x == limit:
+            return x
+    return -1
+print(find(2))
+
+def nested():
+    try:
+        yield 1
+        try:
+            yield 2
+            yield 3
+        finally:
+            print("inner")
+        yield 4
+    finally:
+        print("outer")
+    yield 5
+for stop in range(6):
+    for x in nested():
+        if x > stop:
+            break
+        print(x, end=" ")
+    print("|", stop)
+
+def handler(xs):
+    for x in xs:
+        try:
+            if x == 0:
+                raise ValueError("zero")
+            if x < 0:
+                raise KeyError("negative")
+            yield int(10 / x)
+        except ValueError as e:
+            print("caught", e)
+            yield -1
+            print("still", e)
+            yield -2
+        except KeyError:
+            print("key")
+            yield -3
+        finally:
+            print("fin", x)
+        print("next")
+print(list(handler([5, 0, -1, 2])))
+for x in handler([0, 1]):
+    print("got", x)
+    if x == -1:
+        break
+
+def raising():
+    try:
+        yield 1
+        raise ValueError("boom")
+    finally:
+        print("raising cleanup")
+try:
+    for x in raising():
+        print(x)
+except ValueError as e:
+    print("error", e)
+g = raising()
+print(next(g))
+try:
+    next(g)
+except ValueError as e:
+    print("error", e)
+print("ended", next(g, 0))
+
+def through():
+    yield from basic(3)
+    print("through end")
+for x in through():
+    print(x)
+    break
+print(list(through()))
+
+def with_res(names):
+    for n in names:
+        with Res(n) as r:
+            yield r.name + "1"
+            yield r.name + "2"
+for s in with_res(["a", "b"]):
+    print(s)
+    if s == "b1":
+        break
+
+def consumer_error():
+    for x in basic(4):
+        if x == 1:
+            raise KeyError("in consumer")
+try:
+    consumer_error()
+except KeyError:
+    print("key error")
+
+g = basic(3)
+print(next(g), next(g))
+g.close()
+print(next(g, -5))
+g.close()
+g = basic(3)
+g.close()
+print(list(g))
+
+def reraise():
+    try:
+        try:
+            yield 1
+            raise ValueError("again")
+        except ValueError as e:
+            yield 2
+            raise
+    except ValueError as e:
+        print("outer got", e)
+        yield 3
+print(list(reraise()))
+
+def returns(n):
+    try:
+        for i in range(10):
+            if i == n:
+                return
+            yield i
+    finally:
+        print("returned")
+print(list(returns(2)))
+
+def loops():
+    for i in range(3):
+        for j in range(3):
+            if j == 1:
+                continue
+            if i == 1:
+                break
+            try:
+                if i == 2:
+                    continue
+                yield (i, j)
+            finally:
+                print("loop fin", i, j)
+        else_ = i
+    yield (9, 9)
+print(list(loops()))
+
+def deep(n):
+    if n > 0:
+        try:
+            yield n
+            yield from deep(n - 1)
+        finally:
+            print("unwind", n)
+for x in deep(4):
+    print(x)
+    if x == 2:
+        break
+print(list(deep(2)))
+
+def two(a, b):
+    for x, y in zip(basic(a), basic(b)):
+        yield x + y
+print(list(two(2, 3)))
+def gen_in_except():
+    try:
+        raise ValueError("start")
+    except ValueError as e:
+        for i in range(2):
+            yield str(e) + str(i)
+    yield "done"
+print(list(gen_in_except()))
+class Tree:
+    def __init__(self, v, kids):
+        self.v = v
+        self.kids = kids
+    def __iter__(self):
+        yield self.v
+        for k in self.kids:
+            yield from k
+    def depth(self, d):
+        yield (d, self.v)
+        for k in self.kids:
+            yield from k.depth(d + 1)
+empty: list[Tree] = []
+t = Tree(1, [Tree(2, [Tree(3, empty)]), Tree(4, empty)])
+print(list(t), sum(t), max(t), sorted(t, reverse=True), int(3 in t))
+for d, v in t.depth(0):
+    print("  " * d + str(v))

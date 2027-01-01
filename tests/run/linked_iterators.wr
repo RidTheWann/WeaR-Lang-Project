@@ -1,0 +1,64 @@
+# objects with `__iter__` and elements of several types, in `zip`, `dict(enumerate(...))`, `yield from` and unpacking
+class Node:
+    def __init__(self, v): self.v, self.next = v, None
+class Linked:
+    def __init__(self, xs=()):
+        self.head = None; self.n = 0
+        for x in xs: self.push(x)
+    def push(self, v):
+        n = Node(v); n.next = self.head; self.head = n; self.n += 1
+    def __iter__(self):
+        at = self.head
+        while at:
+            yield at.v
+            at = at.next
+    def __len__(self): return self.n
+    def __contains__(self, v): return any(x == v for x in self)
+l = Linked([1, 2, 3])
+print(list(l), len(l), 2 in l, 9 in l, sum(l), max(l), sorted(l), [*l], ", ".join(map(str, l)))
+w = Linked("ab")
+print(list(w), "a" in w, list(zip(l, w)), dict(zip(w, l)))
+print(next(iter(l)), next(iter(Linked()), "empty"), min(l, default=0), max(Linked(), default="none at all"))
+class Countdown:
+    def __init__(self, n): self.n = n
+    def __iter__(self): return self
+    def __next__(self):
+        if self.n <= 0: raise StopIteration
+        self.n -= 1
+        return self.n + 1
+c = Countdown(3)
+print(next(c), list(c), list(c))
+for a, b in zip(Countdown(2), Countdown(5)): print(a, b)
+first, *rest = Countdown(4)
+print(first, rest, list(enumerate(Countdown(2))), list(map(str, Countdown(2))), list(filter(lambda x: x % 2, Countdown(5))))
+out = []
+out.extend(Countdown(2)); out += Countdown(1); out[1:1] = Countdown(2)
+print(out, sorted(set(Countdown(3))), tuple(Countdown(2)), sum(Countdown(4)), any(Countdown(1)), all(Countdown(0)))
+def both():
+    yield from Countdown(2)
+    yield from l
+    return "end"
+g = both()
+r = []
+while True:
+    try: r.append(next(g))
+    except StopIteration as e: print(r, e.value); break
+class Chain:
+    def __init__(self, xs):
+        self.head = None
+        for x in xs: self.head = Node(x)
+    def put(self, v): self.head = Node(None)
+    def __iter__(self):
+        n = self.head
+        while n: yield n.v; n = n.next
+c = Chain([1, 2])
+print(dict(enumerate(c)))
+c.put(1)
+print(dict(enumerate(c)))
+def stack():
+    items = []
+    def push(*xs): items.extend(xs); return len(items)
+    def pop(n=1): return [items.pop() for _ in range(min(n, len(items)))]
+    return dict(push=push, pop=pop, size=lambda: len(items)) if False else (push, pop, lambda: len(items))
+push, pop, size = stack()
+print(push(1, 2, 3), pop(2), size())

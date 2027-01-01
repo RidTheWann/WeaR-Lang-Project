@@ -1,0 +1,24 @@
+usage: app [-h] (--json | --csv) [--host HOST] [--port PORT]
+           [--log {debug,info}]
+
+options:
+  -h, --help          show this help message and exit
+  --json              as json (default: false)
+  --csv               as csv (default: false)
+  --log {debug,info}
+
+network:
+  How to connect
+
+  --host HOST         the host (default: localhost)
+  --port PORT         the port (default: 80)
+
+localhost:8080 true false info
+error: argument --csv: not allowed with argument --json
+error: argument --port: invalid int value: 'x'
+error: argument --log: invalid choice: 'loud' (choose from 'debug', 'info')
+error: one of the arguments --json --csv is required
+error: argument --port: expected one argument
+error: unrecognized arguments: extra --nope
+localhost:80 true false info
+error: one of the arguments --json --csv is required

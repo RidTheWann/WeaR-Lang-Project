@@ -1,0 +1,43 @@
+{'k': [Own<1>],
+ 'l': [Own<0>,
+       Own<1>,
+       Own<2>,
+       Own<3>,
+       Own<4>,
+       Own<5>,
+       Own<6>,
+       Own<7>,
+       Own<8>,
+       Own<9>,
+       Own<10>,
+       Own<11>]}
+'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+ 'b c b c b c b c b c b c b c b c b c b c b c b c b c b c b c b c b c b c b c '
+ 'b c b c b c b c b c b c b c b c b c b c b c ']
+{'e': 'é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本',
+ 'text': 'line one\n'
+         'line two\n'
+         'line one\n'
+         'line two\n'
+         'line one\n'
+         'line two\n'
+         'line one\n'
+         'line two\n'}
+[1.5,
+ -0.0,
+ 1e+100,
+ inf]
+[none, true, false]
+{false: 0, true: 1}
+{1: {2: {...}}}
+[[[[...]]]]
+{'z': 1, 'a': 2}
+{'a': 2, 'z': 1} {'a': 'q', 'z': 1}
+[1, 2]
+{   'a': [1, 2, 3],
+    'b': 'xxxxxxxxxx'}
+
+indent must be >= 0
+width must be != 0
+depth must be > 0

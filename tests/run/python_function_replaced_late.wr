@@ -1,0 +1,17 @@
+import functools
+def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
+print(fib(10))
+fib = functools.lru_cache(maxsize=None)(fib)
+print(fib(70))
+def log(fn):
+    def inner(*args, **kwargs):
+        print("call", fn.__name__, args, kwargs)
+        return fn(*args, **kwargs)
+    return inner
+def hello(name, end="!"): return "Hi " + name + end
+hello = log(hello)
+print(hello("Ann", "!"), hello("Bob", "?"))
+def area(w, h): return w * h
+plain = area
+area = log(area)
+print(area(2, 3), plain(2, 3))

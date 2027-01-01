@@ -1,0 +1,31 @@
+def fib(n: int) -> int: return n if n < 2 else fib(n - 1) + fib(n - 2)
+print(fib(20))
+def fact(n): 
+    if n <= 1: return 1
+    return n * fact(n - 1)
+print(fact(15))
+def is_even(n: int) -> bool: return true if n == 0 else is_odd(n - 1)
+def is_odd(n: int) -> bool: return false if n == 0 else is_even(n - 1)
+print(is_even(10), is_odd(7), is_even(7))
+def ackermann(m: int, n: int) -> int:
+    if m == 0: return n + 1
+    if n == 0: return ackermann(m - 1, 1)
+    return ackermann(m - 1, ackermann(m, n - 1))
+print(ackermann(2, 3))
+def hanoi(n: int, a: str, b: str, c: str, moves: list[str]):
+    if n == 0: return
+    hanoi(n - 1, a, c, b, moves)
+    moves.append(a + c)
+    hanoi(n - 1, b, a, c, moves)
+moves: list[str] = []
+hanoi(3, "A", "B", "C", moves)
+print(len(moves), moves)
+def permutations(xs: list[int]) -> list[list[int]]:
+    if len(xs) == 0: return [[]]
+    out: list[list[int]] = []
+    for i, x in enumerate(xs):
+        for rest in permutations(xs[:i] + xs[i + 1:]): out.append([x] + rest)
+    return out
+print(permutations([1, 2, 3]))
+def depth(n: int) -> int: return 0 if n == 0 else 1 + depth(n - 1)
+print(depth(5000))

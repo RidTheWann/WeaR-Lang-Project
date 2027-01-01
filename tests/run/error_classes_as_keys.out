@@ -1,0 +1,4 @@
+404 500 400
+app value other
+(404, "'a'") (500, 'integer division or modulo by zero') (1, "invalid literal for int() with base 10: 'z'")
+404 500

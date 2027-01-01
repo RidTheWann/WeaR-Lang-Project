@@ -1,0 +1,21 @@
+MyC({'a': 2, 'b': 1}) Ring([1, 2]) Lru({'a': 1}) MyC() Lru() Ring([1], maxlen=3) Ring([])
+Counter({'a': 2, 'b': 1}) deque([1, 2]) OrderedDict({'a': 1}) Counter() OrderedDict() deque([], maxlen=2) Groups(<class 'list'>, {}) ChainMap({'a': 1})
+deque defaultdict Ring MyC Counter OrderedDict
+defaultdict(<class 'collections.Counter'>, {}) defaultdict(<class 'collections.deque'>, {}) defaultdict(<class 'collections.OrderedDict'>, {}) defaultdict(<class '__main__.Item'>, {})
+defaultdict(<class 'collections.Counter'>, {'x': Counter({'a': 2, 'b': 1})})
+defaultdict(<class '__main__.Item'>, {'k': Item(1)}) defaultdict(<class 'list'>, {'a': [1]}) defaultdict(<class 'int'>, {'a': 1})
+false true false true false true false
+[true, true, false]
+false true false
+true false
+MyC({'appleappleappleapple': 3,
+     'pearpearpearpearpear': 2})
+Ring([1000000000000000,
+      2000000000000000])
+Lru([('appleappleappleapple',
+      3),
+     ('pearpearpearpearpear',
+      2)])
+deque: deque([1])
+Ring: Ring([2])
+true true {'q': deque([1]), 'c': MyC({'a': 1}), 'n': 1} MyC({'a': 1}) Ring([1]) MyC({'b': 1})

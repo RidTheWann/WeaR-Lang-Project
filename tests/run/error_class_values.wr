@@ -1,0 +1,29 @@
+# Error classes with values in their bodies, below ones with an __init__.
+class LedgerError(Exception):
+    code = 100
+    hint: str = "see docs"
+class Unbalanced(LedgerError):
+    code = 101
+    def __init__(self, diff: float) -> None:
+        super().__init__(f"off by {diff}")
+        self.diff = diff
+class Closed(LedgerError):
+    code = 102
+class Odd(Unbalanced):
+    code = 103
+    hint = "odd"
+class Plain(LedgerError): pass
+print(Unbalanced(2.5).code, Closed("x").code, Odd(1.5).code, Plain("p").code, Odd(2.5).hint)
+for e in [Unbalanced(2.5), Closed("x"), Odd(1.5), Plain("q")]:
+    try: raise e
+    except LedgerError as err: print(type(err).__name__, err, err.code, err.hint)
+class Http(Exception):
+    status = 500
+    def __init__(self, msg, status=None):
+        super().__init__(msg)
+        if status is not None: self.status = status
+class NotFound(Http): status = 404
+class Teapot(Http):
+    status = 418
+    def __init__(self): super().__init__("teapot")
+print(Http("a").status, NotFound("b").status, NotFound("b", 410).status, Teapot().status, str(Teapot()))

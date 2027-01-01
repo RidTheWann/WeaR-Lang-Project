@@ -1,0 +1,2 @@
+print(1.5 & 1)            # error: works only on ints, not on floats
+print(1 << 2.0)           # error: works only on ints, not on floats

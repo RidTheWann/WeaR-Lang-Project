@@ -1,0 +1,31 @@
+| DEBUG:root:first
+| INFO:root:x is 5 and text
+| WARNING:root: 3.14|ab    |000042|ff|'q'|%|[1, 'b']
+| ERROR:root:a tuple: (1, 'two'), none: none, bool: true
+| CRITICAL:root:ann has 3
+| Level 25:root:own level
+| INFO:root:42
+| INFO:root:no args 100%
+| WARNING:root:as text
+app
+app 0 10 true true root
+<Logger app (DEBUG)> <RootLogger root (DEBUG)>
+| WARNING:app.db:shown
+| DEBUG:app.db:now shown
+| ERROR    [app] twice (40) MainThread
+| ERROR:app:twice
+| WARNING:app:once
+| ERROR    [app.db] only the handler (40) MainThread
+['DEBUG/<A>', 'ERROR/<C D>'] true 1
+|  WARNING:brace:styled
+| WARNING dollar $
+| WARNING extra $
+| 1.2.3.4 with extra
+INFO Level 15 40
+| TRACE:root:traced
+| CRITICAL:root:not disabled
+| INFO:late.child.deep:a
+Unknown level: 'LOUD'
+Invalid format 'nothing' for '%' style
+'stream' and 'filename' should not be specified together
+['ERROR it failed with 2', 'Traceback (most recent call last):', 'ValueError: n is 2', 'ERROR again: n is 3', 'Traceback (most recent call last):', 'ValueError: n is 3', 'WARNING without', 'ERROR given', 'Traceback (most recent call last):', 'ValueError: n is 4']

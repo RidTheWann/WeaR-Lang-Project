@@ -1,0 +1,3 @@
+#lang klingon
+# The first line is rejected: there is no such dialect.
+print("x")

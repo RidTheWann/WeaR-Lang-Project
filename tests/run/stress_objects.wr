@@ -1,0 +1,35 @@
+# Many small objects, dict and list churn.
+struct V:
+    x: float
+    y: float
+class Particle:
+    pos: V
+    vel: V
+    def step(self, dt: float):
+        self.pos.x += self.vel.x * dt
+        self.pos.y += self.vel.y * dt
+ps = [Particle(V(i, 0), V(1, i % 3)) for i in range(1000)]
+for t in range(100):
+    for p in ps: p.step(0.5)
+sx = 0.0
+sy = 0.0
+for p in ps:
+    sx += p.pos.x
+    sy += p.pos.y
+print(sx, sy)
+enum Tree:
+    Leaf
+    Node(l: Tree, r: Tree)
+def make(d: int) -> Tree: return Tree.Leaf if d == 0 else Tree.Node(make(d - 1), make(d - 1))
+def count(t: Tree) -> int:
+    match t:
+        case Leaf: return 1
+        case Node(l, r): return count(l) + count(r) + 1
+print([count(make(d)) for d in range(12)])
+cache: dict[(int, int), list[int]] = {}
+for i in range(20000):
+    k = (i % 100, i % 7)
+    if k not in cache: cache[k] = []
+    cache[k].append(i)
+    if len(cache[k]) > 20: cache.remove(k)
+print(len(cache), sum([len(v) for v in cache.values()]))

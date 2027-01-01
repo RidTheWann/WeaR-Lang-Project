@@ -1,0 +1,15 @@
+Point(x=3, y=4) 25 3 4 2 (3, 4) [3, 4]
+3 4 true true true true
+Color(red=1, green=2, blue=0, alpha=255) Color(red=1, green=2, blue=3, alpha=4) 255 ('red', 'green', 'blue', 'alpha')
+bob    25 Oslo
+ann    30 Rome
+cat    35 Rome
+[('Rome', 2)] cat
+Person(name='ann', age=31, city='Rome') 30 31.0
+{'Rome': ['ann', 'cat'], 'Oslo': ['bob']}
+Vec(x=1, y=2, z=2) 3.0 5 Vec(x=1, y=2, z=3) [Vec(x=1, y=5, z=5), Vec(x=2, y=0, z=0)]
+[Edge(a='b', b='c', weight=1), Edge(a='a', b='c', weight=2)] 3
+4 none 9 true
+0 ab 3
+1 bc 1
+2 ac 2

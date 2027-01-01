@@ -1,0 +1,2 @@
+def f() -> int?: return none
+print(f() ?? "none")      # error: the default must be `int`, not `str`

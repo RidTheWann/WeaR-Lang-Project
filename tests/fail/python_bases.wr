@@ -1,0 +1,17 @@
+from typing import NamedTuple
+class A:
+    def m(self): return 1
+class B(A): pass
+class Z:
+    def m(self, x): return x
+class C(A, B): pass     # error: `B` inherits from `A`, so it must stand before `A` here
+class E(A, A): pass     # error: `A` is a base class of `E` twice
+class F(A, Z): pass     # error: `F` gets two methods `m` that are called differently, from `A` and from `Z`
+class M1: pass
+class M2: pass
+class O1(M1, M2): pass
+class O2(M2, M1): pass
+class O3(O1, O2): pass  # error: the base classes of `O3` ask for different orders
+class P(NamedTuple):
+    x: int
+class G(A, P): pass     # error: `P` is not a class; only classes can be inherited from

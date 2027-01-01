@@ -1,0 +1,25 @@
+# Both block forms in one file, nested in each other.
+class Box {
+    size: int = 1
+    def grow(self, n):
+        for i in range(n):
+            self.size += 1
+    def show(self) {
+        if self.size > 2 { print("big", self.size) }
+        else { print("small", self.size) }
+    }
+}
+
+b = Box()
+b.show()
+b.grow(5)
+b.show()
+
+for i in range(4) {
+    if i % 2 == 0:
+        print("even", i)
+    else:
+        if i == 1 { print("one") } else {
+            print("other")
+        }
+}

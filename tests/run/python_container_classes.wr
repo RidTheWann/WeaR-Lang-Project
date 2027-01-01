@@ -1,0 +1,45 @@
+# class Stack(list), class Settings(dict): classes that are a container
+import json
+from collections import OrderedDict, UserDict, UserList, defaultdict, Counter
+class Stack(list):
+    def push(self, x): self.append(x)
+    def peek(self): return self[-1]
+s = Stack(); s.push(1); s.push(2); s.push(5); print(s.peek(), len(s), s, s.pop(), list(s), s[0:1], s + [9], isinstance(s, list), sum(s), 2 in s, max(s))
+class AttrDict(dict):
+    def __getattr__(self, k): return self[k]
+    def __setattr__(self, k, v): self[k] = v
+a = AttrDict(x=1); a.y = 2; print(a.x + a.y, a["y"], a, isinstance(a, dict), json.dumps(a), dict(a), {**a, "z": 3})
+class Lower(dict):
+    def __setitem__(self, k, v): super().__setitem__(k.lower(), v)
+    def __getitem__(self, k): return super().__getitem__(k.lower())
+    def __contains__(self, k): return dict.__contains__(self, k.lower())
+h = Lower(); h["Content-Type"] = "text"; print(h["CONTENT-TYPE"], "content-type" in h, "Host" in h, h, list(h.items()))
+class Auto(dict):
+    def __missing__(self, k):
+        self[k] = v = len(self)
+        return v
+ids = Auto(); print([ids[w] for w in "a b a c b".split()], ids)
+class Case(UserDict):
+    def __init__(self, a, **kw): super().__init__(kw); self["a"] = a
+c = Case(3, b=4); print(c["a"], c, len(c), c.data)
+def total(d: dict): return sum(d.values())
+def f(**kw): return kw
+print(total(c), total(OrderedDict(x=1, y=2)), f(**c), f(**OrderedDict(q=1)))
+class Names(list):
+    """A list of names"""
+    def __init__(self, *names, sep=", "):
+        super().__init__(names)
+        self.sep = sep
+    def __str__(self): return self.sep.join(self)
+n = Names("ann", "bob", sep=" & "); n.append("cat"); print(n, len(n), sorted(n, reverse=True), n == ["ann", "bob", "cat"], [x.upper() for x in n])
+for i, x in enumerate(n): print(i, x, end=" ")
+print()
+class Default(dict):
+    def __init__(self, factory): super().__init__(); self.factory = factory
+    def __missing__(self, k): self[k] = self.factory(); return self[k]
+d = Default(list); d["x"].append(1); d["x"].append(2); d["y"].append(3); print(d)
+class Matrix(list):
+    def __init__(self, rows): super().__init__(rows)
+    def transpose(self): return Matrix([list(r) for r in zip(*self)])
+    def __mul__(self, o): return Matrix([[sum(a * b for a, b in zip(r, c)) for c in zip(*o)] for r in self])
+m = Matrix([[1, 2], [3, 4]]); print(m * m, m.transpose(), len(m), m[1][0])

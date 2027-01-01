@@ -1,0 +1,146 @@
+"""Tokenizer and recursive-descent parser for arithmetic expressions."""
+import re
+import math
+
+TOKEN_SPEC = [
+    ("NUMBER", r"\d+(\.\d*)?"),
+    ("IDENT", r"[A-Za-z_]\w*"),
+    ("OP", r"[-+*/^(),=]"),
+    ("SKIP", r"[ \t]+"),
+    ("MISMATCH", r"."),
+]
+TOKEN_RE = re.compile("|".join("(?P<%s>%s)" % pair for pair in TOKEN_SPEC))
+
+
+class Token:
+    def __init__(self, kind, value, pos):
+        self.kind = kind
+        self.value = value
+        self.pos = pos
+
+    def __repr__(self):
+        return f"Token({self.kind}, {self.value!r})"
+
+
+def tokenize(text):
+    for mo in TOKEN_RE.finditer(text):
+        kind = mo.lastgroup
+        value = mo.group()
+        if kind == "SKIP":
+            continue
+        elif kind == "MISMATCH":
+            raise SyntaxError(f"unexpected character {value!r} at {mo.start()}")
+        yield Token(kind, value, mo.start())
+    yield Token("END", "", len(text))
+
+
+class Parser:
+    functions = {
+        "sqrt": math.sqrt,
+        "sin": math.sin,
+        "abs": abs,
+    }
+
+    def __init__(self):
+        self.variables = {"pi": math.pi}
+        self.tokens = []
+        self.pos = 0
+
+    @property
+    def current(self):
+        return self.tokens[self.pos]
+
+    def advance(self):
+        token = self.tokens[self.pos]
+        self.pos += 1
+        return token
+
+    def accept(self, value):
+        if self.current.value == value and self.current.kind == "OP":
+            return self.advance()
+        return None
+
+    def expect(self, value):
+        if not self.accept(value):
+            raise SyntaxError(f"expected {value!r} but got {self.current}")
+
+    def evaluate(self, text):
+        self.tokens = list(tokenize(text))
+        self.pos = 0
+        if len(self.tokens) > 2 and self.tokens[0].kind == "IDENT" and self.tokens[1].value == "=":
+            name = self.advance().value
+            self.advance()
+            value = self.expr()
+            self.variables[name] = value
+        else:
+            value = self.expr()
+        if self.current.kind != "END":
+            raise SyntaxError(f"unexpected {self.current}")
+        return value
+
+    def expr(self):
+        value = self.term()
+        while True:
+            if self.accept("+"):
+                value += self.term()
+            elif self.accept("-"):
+                value -= self.term()
+            else:
+                return value
+
+    def term(self):
+        value = self.power()
+        while True:
+            if self.accept("*"):
+                value *= self.power()
+            elif self.accept("/"):
+                divisor = self.power()
+                if divisor == 0:
+                    raise ZeroDivisionError("division by zero")
+                value /= divisor
+            else:
+                return value
+
+    def power(self):
+        base = self.unary()
+        if self.accept("^"):
+            return base ** self.power()
+        return base
+
+    def unary(self):
+        if self.accept("-"):
+            return -self.unary()
+        return self.atom()
+
+    def atom(self):
+        token = self.advance()
+        if token.kind == "NUMBER":
+            return float(token.value)
+        if token.kind == "IDENT":
+            if self.accept("("):
+                arg = self.expr()
+                self.expect(")")
+                if token.value not in self.functions:
+                    raise NameError(f"unknown function {token.value}")
+                return self.functions[token.value](arg)
+            if token.value not in self.variables:
+                raise NameError(f"unknown variable {token.value}")
+            return self.variables[token.value]
+        if token.value == "(":
+            value = self.expr()
+            self.expect(")")
+            return value
+        raise SyntaxError(f"unexpected {token}")
+
+
+parser = Parser()
+for line in ["1 + 2 * 3", "(1 + 2) * 3", "x = 2 ^ 3 ^ 2", "x / 4", "-x + 1", "sqrt(16) + abs(-3.5)",
+             "2 * pi", "1 / 0", "y + 1", "3 $ 4", "(1 + 2", "foo(1)", "1 2"]:
+    try:
+        print(line, "=>", parser.evaluate(line))
+    except (SyntaxError, NameError) as e:
+        print(line, "=> error:", e)
+    except ZeroDivisionError as e:
+        print(line, "=> math error:", e)
+
+print(list(tokenize("a=1"))[:3])

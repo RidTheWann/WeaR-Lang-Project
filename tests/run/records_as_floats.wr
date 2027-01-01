@@ -1,0 +1,12 @@
+# the same where a function wants a dict of floats
+def total(p: dict[str, float]) -> float: return sum(p.values())
+prices = {"a": 1.5, "b": 2}
+print(total(prices), prices["a"])
+acc = {}
+for w, x in [("a", 1.5), ("b", 2.25), ("a", 3.0)]:
+    if w not in acc: acc[w] = 0
+    acc[w] += x
+print(acc)
+w = {"x": 0.5, "y": 1.5}
+w["x"] += 1
+print(w)

@@ -1,0 +1,12 @@
+a 1
+b 2
+c 0
+['c', 'b', 'a'] c a
+[('w', {'n': 2}), ('x', {'n': 1})] ['w', 'x']
+1 high
+2 mid
+3 low
+3 low2
+[((0, {3}), 5, {2}), ((1, {2}), 2, {1})]
+true true false false
+['one', 'two']

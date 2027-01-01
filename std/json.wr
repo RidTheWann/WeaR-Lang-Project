@@ -1,0 +1,2090 @@
+# JSON: `parse(text) -> Json`, `stringify(value) -> str`, also under Python's names `loads` and `dumps`.
+# Every value can be used where a Json is expected: `data: Json = {"name": "Budi", "age": 20, "tags": ["a"]}`.
+
+enum Json:
+    Null
+    Bool(value: bool)
+    Int(value: int)
+    Float(value: float)
+    Str(value: str)
+    List(items: list[Json])
+    Object(fields: dict[str, Json])
+    # Only from a tuple in the program: JSON text has none.
+    Tuple(items: list[Json])
+    # What a program puts among its data and JSON does not know: objects of classes, sets, functions.
+    Other(thing: _Thing)
+
+    # Numbers, bool, str, none, lists, tuples, sets and dicts of these, and objects that have a method
+    # `to_json(self) -> Json`. Called where another type is given for a Json.
+    @static
+    def __from__(value) -> Json: return to_json(value)
+    @static
+    def __from_tuple__(items: list[Json]) -> Json: return Json.Tuple(items)
+
+    # j["name"] and j[0]. A missing name raises KeyError, an index out of range IndexError, the wrong kind TypeError.
+    def __getitem__(self, key) -> Json:
+        if key is str:
+            match self:
+                case Object(fields):
+                    if key in fields:
+                        return fields[key]
+                    raise KeyError(key)
+                case Other(x): return x.item(Json.Str(key))
+                case _: raise self._no_index("str")
+        elif key is Json:
+            match (self, key):
+                case (Other(x), _): return x.item(key)
+                case (_, Str(name)): return self[name]
+                case (_, Int(i)): return self[i]
+                case (Object(_), _): raise KeyError(key)
+                case (_, Other(k)):
+                    i = k.asked("__index__")
+                    if i is not none: return self[i]
+                    raise self._no_index(key.__type_name())
+                case _: raise self._no_index(key.__type_name())
+        elif not __is_whole(key):
+            return self[to_json(key)]
+        else:
+            match self:
+                case List(items): return items[_index(key, len(items), "list")]
+                case Tuple(items): return items[_index(key, len(items), "tuple")]
+                case Str(text): return Json.Str(text[_index(key, len(text), "string")])
+                case Object(_): raise KeyError(key)
+                case Other(x): return x.item(Json.Int(key))
+                case _: raise self._no_index("int")
+
+    def __slice__(self, lo: int?, hi: int?, step: int?) -> Json:
+        match self:
+            case List(items): return Json.List(items.__slice__(lo, hi, step))
+            case Tuple(items): return Json.Tuple(items.__slice__(lo, hi, step))
+            case Str(text): return Json.Str(text.__slice__(lo, hi, step))
+            case Other(x): return x.cut(lo, hi, step)
+            case Object(_): raise TypeError("unhashable type: 'slice'")
+            case _: raise self._no_index("slice")
+
+    # What Python says about `j[key]` with a key of this type.
+    def _no_index(self, key: str) -> TypeError:
+        match self:
+            case List(_): return TypeError(f"list indices must be integers or slices, not {key}")
+            case Tuple(_): return TypeError(f"tuple indices must be integers or slices, not {key}")
+            case Str(_): return TypeError(f"string indices must be integers, not '{key}'")
+            case _: return TypeError(f"'{self.__type_name()}' object is not subscriptable")
+
+    # j["name"] = value and j[0] = value
+    def __setitem__(self, key, value: Json):
+        match self:
+            case Other(x):
+                x.set_item(to_json(key), value)
+                return
+            case _: pass
+        if key is str:
+            self._own_dict("item assignment")[key] = value
+        elif key is Json:
+            match key:
+                case Int(i): self[i] = value
+                case Str(name): self[name] = value
+                case _:
+                    match self:
+                        case List(_): raise self._no_index(key.__type_name())
+                        case _: self._own_list("item assignment")
+        elif not __is_whole(key):
+            self[to_json(key)] = value
+        else:
+            items = self._own_list("item assignment")
+            items[_index(key, len(items), "list assignment")] = value
+
+    def __delitem__(self, key):
+        match self:
+            case Other(x):
+                x.remove_item(to_json(key))
+                return
+            case _: pass
+        if key is str:
+            fields = self._own_dict("item deletion")
+            if key not in fields:
+                raise KeyError(key)
+            del fields[key]
+        elif key is Json:
+            match key:
+                case Int(i): del self[i]
+                case Str(name): del self[name]
+                case _:
+                    match self:
+                        case List(_): raise self._no_index(key.__type_name())
+                        case _: raise KeyError(key)
+        elif not __is_whole(key):
+            del self[to_json(key)]
+        else:
+            items = self._own_list("item deletion")
+            del items[_index(key, len(items), "list assignment")]
+
+    # The list inside, to change it.
+    def _own_list(self, what: str) -> list[Json]:
+        match self:
+            case List(items): return items
+            case Object(_): raise TypeError("the keys of a dict in a `Json` are texts")
+            case _: raise TypeError(f"'{self.__type_name()}' object does not support {what}")
+    def _own_dict(self, what: str) -> dict[str, Json]:
+        match self:
+            case Object(fields): return fields
+            case List(_): raise self._no_index("str")
+            case _: raise TypeError(f"'{self.__type_name()}' object does not support {what}")
+    # A method that values of this kind do not have.
+    def _lacks(self, name: str) -> AttributeError: return AttributeError(f"'{self.__type_name()}' object has no attribute '{name}'")
+
+    # none if there is no such field. AttributeError if this is not an object at all.
+    def get(self, key) -> Json?:
+        if key is str: return self._fields("get").get(key)
+        elif key is Json:
+            match key:
+                case Str(name): return self._fields("get").get(name)
+                case _:
+                    self._fields("get")
+                    return none
+        else:
+            return self.get(to_json(key))
+    def get(self, key, default: Json) -> Json: return self.get(key) ?? default
+    def has(self, name: str) -> bool:
+        match self:
+            case Object(fields): return name in fields
+            case _: return false
+
+    # A field of an object, an element of a list or a part of a text.
+    def __contains__(self, value: Json) -> bool:
+        match self:
+            case Object(fields):
+                match value:
+                    case Str(name): return name in fields
+                    case _: return false
+            case List(items): return any(x == value for x in items)
+            case Tuple(items): return any(x == value for x in items)
+            case Str(text): return value.__as_str() in text
+            case Other(x): return x.holds(value)
+            case _: raise TypeError(f"argument of type '{self.__type_name()}' is not iterable")
+
+    # The elements of a list, the names of the fields of an object or the characters of a text.
+    def __iter__(self) -> list[Json]:
+        match self:
+            case Object(fields): return [Json.Str(name) for name in fields]
+            case Str(text): return [Json.Str(c) for c in text]
+            case List(items): return items
+            case Tuple(items): return items
+            case Other(x): return x.each()
+            case _: raise TypeError(f"'{self.__type_name()}' object is not iterable")
+    # The same one by one, if a program puts generators among its data.
+    def __walk(self) -> iter[Json]:
+        match self:
+            case Other(x): return x.steps()
+            case _: return iter(self.__iter__())
+    # The elements for a place that wants an `iter[str]`, ...
+    def __walk_str(self) -> iter[str]:
+        for v in self.__walk(): yield v.__as_str()
+    def __walk_int(self) -> iter[int]:
+        for v in self.__walk(): yield v.__as_int()
+    def __walk_float(self) -> iter[float]:
+        for v in self.__walk(): yield v.__as_float()
+    def __walk_bool(self) -> iter[bool]:
+        for v in self.__walk(): yield v.__as_bool()
+    # `next(j)`
+    def __advance(self) -> Json:
+        match self:
+            case Other(x): return x.advance()
+            case _: raise TypeError(f"'{self.__type_name()}' object is not an iterator")
+    def keys(self) -> list[str]: return list(self._fields("keys").keys())
+    def values(self) -> list[Json]: return list(self._fields("values").values())
+    def items(self) -> list[(str, Json)]: return list(self._fields("items").items())
+    def _fields(self, method: str) -> dict[str, Json]:
+        match self:
+            case Object(fields): return fields
+            case _: raise self._lacks(method)
+    def _items(self, method: str) -> list[Json]:
+        match self:
+            case List(items): return items
+            case _: raise self._lacks(method)
+    def append(self, value: Json): self._items("append").append(value)
+    def reverse(self): self._items("reverse").reverse()
+
+    # Methods that values of more than one kind have; the others go to the text, list or dict inside.
+    def pop(self) -> Json: return self._items("pop").pop()
+    def pop(self, key) -> Json:
+        x = self[key]
+        del self[key]
+        return x
+    def pop(self, key, default: Json) -> Json:
+        return self.pop(key) if self.__contains__(to_json(key)) else default
+    def index(self, value: Json) -> int:
+        match self:
+            case Str(text): return text.index(value.__as_str())
+            case _: return self.as_list().index(value)
+    def count(self, value: Json) -> int:
+        match self:
+            case Str(text): return text.count(value.__as_str())
+            case _: return self.as_list().count(value)
+    def clear(self):
+        match self:
+            case Object(fields): fields.clear()
+            case _: self._items("clear").clear()
+    def copy(self) -> Json:
+        match self:
+            case Object(fields): return Json.Object(fields.copy())
+            case _: return Json.List(self.as_list().copy())
+    def floor(self) -> int: return self.__as_float().floor()
+    def ceil(self) -> int: return self.__as_float().ceil()
+    def __floor__(self) -> int: return int(self._asked("__floor__") ?? Json.Int(self.floor()))
+    def __ceil__(self) -> int: return int(self._asked("__ceil__") ?? Json.Int(self.ceil()))
+    def __trunc__(self) -> int: return int(self._asked("__trunc__") ?? self)
+    # From the last element to the first.
+    def __reversed__(self) -> list[Json]:
+        r = self._asked("__reversed__")
+        if r is not none: return list(r)
+        out = list(self.__iter__())
+        out.reverse()
+        return out
+    # What the method with this name gives if this is an object that has it: `abs(j)` asks for `__abs__`.
+    def _asked(self, method: str) -> Json?:
+        match self:
+            case Other(x): return x.asked(method)
+            case _: return none
+
+    # Elements of a list, fields of an object or characters of a string.
+    def __len__(self) -> int:
+        match self:
+            case List(items): return len(items)
+            case Tuple(items): return len(items)
+            case Object(fields): return len(fields)
+            case Str(v): return len(v)
+            case Other(x): return x.size()
+            case _: raise TypeError(f"object of type '{self.__type_name()}' has no len()")
+
+    # false for null, false, 0, "", [] and {}
+    def __bool__(self) -> bool:
+        match self:
+            case Null: return false
+            case Bool(v): return v
+            case Int(v): return v != 0
+            case Float(v): return v != 0.0
+            case Other(x): return x.is_true()
+            case _: return len(self) > 0
+
+    # null, bool, int, float, string, list, object, tuple or the name of a class
+    def kind(self) -> str:
+        match self:
+            case Null: return "null"
+            case Bool(_): return "bool"
+            case Int(_): return "int"
+            case Float(_): return "float"
+            case Str(_): return "string"
+            case List(_): return "list"
+            case Object(_): return "object"
+            case Tuple(_): return "tuple"
+            case Other(x): return x.type_name()
+
+    # type(j).__name__
+    def __type_name(self) -> str:
+        match self:
+            case Null: return "NoneType"
+            case Str(_): return "str"
+            case Object(_): return "dict"
+            case _: return self.kind()
+
+    # `isinstance(j, dict)`; a bool is an int too, but not for `type(j) is int`.
+    def __is_kind__(self, name: str) -> bool:
+        match self:
+            case Null: return false
+            case Bool(_): return name == "bool" or name == "int"
+            case Int(_): return name == "int" or name == "type int"
+            case Object(_): return name == "dict"
+            case Str(_): return name == "str"
+            case List(_): return name == "list" or name == "sequence"
+            case Tuple(_): return name == "tuple" or name == "sequence"
+            case _: return self.kind() == name or (name == "tuple" or name == "sequence") and self._parts() is not none
+    # `j is none`
+    def __is_none__(self) -> bool: return self.is_null()
+    def __has_kind(self, name: str) -> bool:
+        match self:
+            case Int(_): return name == "int"
+            case Float(_): return name == "float"
+            case Str(_): return name == "str"
+            case _: return false
+    # `j["on"] is true`, `x is j["a"]`
+    def __is__(self, o: Json) -> bool:
+        match (self, o):
+            case (List(a), List(b)): return a is b
+            case (Tuple(a), Tuple(b)): return a is b
+            case (Object(a), Object(b)): return a is b
+            case (Other(x), _): return x.is_same(o)
+            case _: return self.kind() == o.kind() and self == o
+    def is_null(self) -> bool:
+        match self:
+            case Null: return true
+            case _: return false
+
+    # The value, or ValueError when it is of another kind.
+    def as_bool(self) -> bool:
+        match self:
+            case Bool(v): return v
+            case _: raise self._not("a bool")
+    def as_int(self) -> int:
+        match self:
+            case Int(v): return v
+            case Float(v) if v.is_integer(): return int(v)
+            case _: raise self._not("an int")
+    def as_float(self) -> float:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case _: raise self._not("a number")
+    def as_str(self) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise self._not("a string")
+    def as_list(self) -> list[Json]:
+        match self:
+            case List(v): return v
+            case _: return self._parts() ?? self._no_list()
+    def _no_list(self) -> list[Json]: raise self._not("a list")
+    def as_dict(self) -> dict[str, Json]:
+        match self:
+            case Object(v): return v
+            case _: raise self._not("an object")
+
+    def _not(self, wanted: str) -> ValueError:
+        return ValueError("JSON " + self.kind() + " is not " + wanted)
+
+    # The compiler calls these where a plain value is needed: `name: str = j["name"]`.
+    def __as_str(self) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise self._needs("a str")
+    def __as_int(self) -> int:
+        match self:
+            case Int(v): return v
+            case Bool(v): return int(v)
+            case Other(x):
+                i = x.asked("__index__")
+                if i is not none: return i.__as_int()
+                raise self._needs("an int")
+            case _: raise self._needs("an int")
+    def __as_float(self) -> float:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case Bool(v): return float(v)
+            case _: raise self._needs("a number")
+    def __as_bool(self) -> bool:
+        match self:
+            case Bool(v): return v
+            case _: raise self._needs("a bool")
+    # For `"text" + j`, which takes numbers and bools as `"text" + 1` does.
+    def __as_text(self, sign: str, first: bool) -> str:
+        match self:
+            case Str(v): return v
+            case Int(v): return str(v)
+            case Float(v): return str(v)
+            case Bool(v): return str(v)
+            case _: raise self._does_not(sign, "str", first)
+    # For `2.5 * j`, where `j` is the second one, and for `j / 2.5`.
+    def __as_real(self, sign: str, first: bool) -> float:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case Bool(v): return float(v)
+            case _: raise self._does_not(sign, "float", first)
+    # For `"ab" * j`.
+    def __as_times(self, sign: str, _first: bool) -> int:
+        match self:
+            case Str(_) | Float(_) | List(_) | Tuple(_) | Null: raise self._does_not(sign, "str", false)
+            case _: return self.__as_int()
+    def _does_not(self, sign: str, other: str, first: bool) -> TypeError:
+        kind = self.__type_name()
+        return _unsupported_kinds(sign, kind, other) if first else _unsupported_kinds(sign, other, kind)
+    def __set_for(self, method: str) -> set[Json]:
+        match self:
+            case Other(x) if isinstance(x, _Held[set[Json]]): return x.value
+            case _: raise self._lacks(method)
+    # Text for `text % j`, see `__percent_text`
+    def __percent__(self, kind: str, flags: str, precision: int) -> str:
+        match self:
+            case Null: return __percent_plain("none", "NoneType", kind, precision)
+            case Bool(v): return __percent_text(v, kind, flags, precision)
+            case Int(v): return __percent_text(v, kind, flags, precision)
+            case Float(v): return __percent_text(v, kind, flags, precision)
+            case Str(v): return __percent_text(v, kind, flags, precision)
+            case Other(x): return x.percent(kind, flags, precision)
+            case _: return __percent_plain(str(self) if kind == "s" else repr(self), self.__type_name(), kind, precision)
+    # `text % j`: a tuple has several values.
+    def __percents(self) -> list[fn(str, str, int) -> str]:
+        items = self._parts()
+        return [__percent_of(self)] if items is none else __percents_of(items)
+    def __percent_names(self) -> (dict[str, fn(str, str, int) -> str])?:
+        match self:
+            case Object(fields): return __named_percents(fields)
+            case _: return none
+    # `int(j, 16)`
+    def __digits(self) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise TypeError("int() can't convert non-string with explicit base")
+    # What a method of a str, list or dict is called on: `j["name"].upper()`.
+    def __str_for(self, method: str) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise self._lacks(method)
+    def __list_for(self, method: str) -> list[Json]: return self._items(method)
+    def __dict_for(self, method: str) -> dict[str, Json]: return self._fields(method)
+    def _needs(self, wanted: str) -> TypeError:
+        return TypeError(f"{wanted} is needed here, not {self!r}")
+
+    # Operators work as on Python's values: ints stay ints, with a float the result is a float.
+    def _whole(self) -> int?:
+        match self:
+            case Int(v): return v
+            case Bool(v): return int(v)
+            case _: return none
+    # The parts of a tuple, which may have a name.
+    def _parts(self) -> list[Json]?:
+        match self:
+            case Tuple(items): return items
+            case Other(x): return x.parts()
+            case _: return none
+    def _real(self) -> float?:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case Bool(v): return float(v)
+            case _: return none
+
+    # The value after `self += o` and the like if that changes a list, a dict, a set or an object, else none.
+    def __change(self, sign: str, o: Json) -> Json?:
+        match self:
+            case List(items):
+                n = o._whole()
+                if sign == "+":
+                    items.extend(list(o.__iter__()))
+                elif sign == "*" and n is not none:
+                    items.__times(n)
+                else:
+                    return none
+                return self
+            case Object(fields):
+                if sign != "|": return none
+                match o:
+                    case Object(more): fields.update(more)
+                    case Other(x):
+                        more = x.any_dict()
+                        if more is none: return none
+                        for k, v in more.items(): self[k] = v
+                    case List(pairs):
+                        for p in pairs: self[p[0]] = p[1]
+                    case _: return none
+                return self
+            case Other(x): return self if x.change(sign, o) else none
+            case _: return none
+    # `a | b` and the like if both are sets
+    def _sets(self, sign: str, o: Json) -> Json?:
+        match self:
+            case Other(x): return x.set_with(sign, o)
+            case _: return none
+
+    def __add__(self, o: Json) -> Json:
+        match (self, o):
+            case (Str(s), Str(t)): return Json.Str(s + t)
+            case (List(s), List(t)): return Json.List(s + t)
+            case (Tuple(_) | Other(_), Tuple(_) | Other(_)):
+                mine, others = self._parts(), o._parts()
+                if mine is not none and others is not none: return Json.Tuple(mine + others)
+            case _: pass
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a + b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x + y)
+        raise _unsupported("+", self, o)
+    def __sub__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a - b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x - y)
+        rest = self._sets("-", o)
+        if rest is not none: return rest
+        raise _unsupported("-", self, o)
+    def __mul__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a * b)
+        if b is not none:
+            match self:
+                case Str(s): return Json.Str(s * b)
+                case List(s): return Json.List(s * b)
+                case Tuple(_) | Other(_):
+                    mine = self._parts()
+                    if mine is not none: return Json.Tuple(mine * b)
+                case _: pass
+        if a is not none:
+            match o:
+                case Str(s): return Json.Str(s * a)
+                case List(s): return Json.List(s * a)
+                case Tuple(_) | Other(_):
+                    others = o._parts()
+                    if others is not none: return Json.Tuple(others * a)
+                case _: pass
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x * y)
+        raise _unsupported("*", self, o)
+    def __div__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Float(a / b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x / y)
+        raise _unsupported("/", self, o)
+    def __floordiv__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a div b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x div y)
+        raise _unsupported("//", self, o)
+    def __mod__(self, o: Json) -> Json:
+        match self:
+            case Str(v):
+                names = o.__percent_names()
+                return Json.Str(__fill_percents(v, o.__percents(), names, names is not none))
+            case _: pass
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Int(a % b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x % y)
+        raise _unsupported("%", self, o)
+    def __pow__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none and b >= 0:
+            return Json.Int(a ** b)
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return Json.Float(x ** y)
+        raise _unsupported("**", self, o)
+    def _bits(self, sign: str, o: Json) -> (int, int):
+        a, b = self._whole(), o._whole()
+        if a is none or b is none:
+            raise _unsupported(sign, self, o)
+        return a, b
+    # What the operator makes of two bools is a bool.
+    def _bit_result(self, o: Json, x: int) -> Json:
+        match (self, o):
+            case (Bool(_), Bool(_)): return Json.Bool(x != 0)
+            case _: return Json.Int(x)
+    def __and__(self, o: Json) -> Json:
+        both = self._sets("&", o)
+        if both is not none: return both
+        a, b = self._bits("&", o)
+        return self._bit_result(o, a & b)
+    def __or__(self, o: Json) -> Json:
+        match (self, o):
+            case (Object(a), Object(b)): return Json.Object(a | b)
+            case (Other(_), _) | (_, Other(_)):
+                mine, other = self.__any_dict(), o.__any_dict()
+                if mine is not none and other is not none: return __hold(mine | other)
+            case _: pass
+        all = self._sets("|", o)
+        if all is not none: return all
+        a, b = self._bits("|", o)
+        return self._bit_result(o, a | b)
+    def __xor__(self, o: Json) -> Json:
+        one = self._sets("^", o)
+        if one is not none: return one
+        a, b = self._bits("^", o)
+        return self._bit_result(o, a ^ b)
+    def __lshift__(self, o: Json) -> Json:
+        a, b = self._bits("<<", o)
+        return Json.Int(a << b)
+    def __rshift__(self, o: Json) -> Json:
+        a, b = self._bits(">>", o)
+        return Json.Int(a >> b)
+    def __rand__(self, o: Json) -> Json: return o & self
+    def __ror__(self, o: Json) -> Json: return o | self
+    def __rxor__(self, o: Json) -> Json: return o ^ self
+    def __rlshift__(self, o: Json) -> Json: return o << self
+    def __rrshift__(self, o: Json) -> Json: return o >> self
+    def __divmod__(self, o: Json) -> (Json, Json):
+        r: Json? = none
+        match (self, o):
+            case (Other(x), _): r = x.asked_about("__divmod__", o)
+            case (_, Other(x)): r = x.asked_about("__rdivmod__", self)
+            case _: pass
+        if r is not none: return (r[0], r[1])
+        return (self // o, self % o)
+    def __rdivmod__(self, o: Json) -> (Json, Json): return divmod(o, self)
+    def __invert__(self) -> Json:
+        r = self._asked("__invert__")
+        if r is not none: return r
+        x = self._whole()
+        if x is none:
+            raise TypeError(f"bad operand type for unary ~: '{self.__type_name()}'")
+        return Json.Int(~x)
+    def __radd__(self, o: Json) -> Json: return o + self
+    def __rsub__(self, o: Json) -> Json: return o - self
+    def __rmul__(self, o: Json) -> Json: return o * self
+    def __rdiv__(self, o: Json) -> Json: return o / self
+    def __rfloordiv__(self, o: Json) -> Json: return o // self
+    def __rmod__(self, o: Json) -> Json: return o % self
+    def __rpow__(self, o: Json) -> Json: return o ** self
+    def __neg__(self) -> Json:
+        r = self._asked("__neg__")
+        if r is not none: return r
+        if self._real() is none:
+            raise TypeError(f"bad operand type for unary -: '{self.__type_name()}'")
+        return Json.Int(0) - self if self._whole() is not none else Json.Float(-self.__as_float())
+    def __pos__(self) -> Json:
+        r = self._asked("__pos__")
+        if r is not none: return r
+        if self._real() is none:
+            raise TypeError(f"bad operand type for unary +: '{self.__type_name()}'")
+        return self + Json.Int(0)
+    def __abs__(self) -> Json:
+        r = self._asked("__abs__")
+        if r is not none: return r
+        x = self._real()
+        if x is none:
+            raise TypeError(f"bad operand type for abs(): '{self.__type_name()}'")
+        return -self if x < 0.0 else self + Json.Int(0)
+    # Methods of numbers
+    def is_integer(self) -> bool:
+        match self:
+            case Float(v): return v.is_integer()
+            case _: return self._int_for("is_integer") is int
+    def bit_length(self) -> int: return self._int_for("bit_length").bit_length()
+    def bit_count(self) -> int: return self._int_for("bit_count").bit_count()
+    def as_integer_ratio(self) -> (int, int):
+        match self:
+            case Float(v): return v.as_integer_ratio()
+            case _: return self._int_for("as_integer_ratio"), 1
+    def _int_for(self, method: str) -> int: return self._whole() ?? self._no_int(method)
+    def _no_int(self, method: str) -> int: raise self._lacks(method)
+    # An int, unless the program has objects that say themselves what it is.
+    def __round__(self):
+        if __some_have("__round__"): return self._asked("__round__") ?? Json.Int(self._rounded())
+        else: return self._rounded()
+    def _rounded(self) -> int:
+        match self:
+            case Int(v): return v
+            case _: return round(self._real() ?? self._no_round())
+    def _no_round(self) -> float: raise TypeError(f"type {self.__type_name()} doesn't define __round__ method")
+    def __round__(self, digits: int) -> Json:
+        match self:
+            case Float(v): return Json.Float(round(v, digits))
+            case Other(x): return x.asked_about("__round__", Json.Int(digits)) ?? Json.Float(self._no_round())
+            case _: return Json.Int(round(self.__as_int(), digits))
+
+    # A value of any kind as a key among texts, ints, ...: none if it is of another kind, so it cannot be there.
+    def __str_key(self) -> str?:
+        match self:
+            case Str(v): return v
+            case _: return none
+    def __int_key(self) -> int?:
+        match self:
+            case Int(v): return v
+            case Bool(v): return int(v)
+            case Float(v): return int(v) if abs(v) < 9e18 and v == float(v.floor()) else none
+            case _: return none
+    def __float_key(self) -> float?:
+        match self:
+            case Float(v): return v
+            case Bool(v): return float(v)
+            case Int(v): return float(v) if int(float(v)) == v else none
+            case _: return none
+    def __bool_key(self) -> bool?:
+        match self.__int_key():
+            case 0: return false
+            case 1: return true
+            case _: return none
+    # TypeError if this cannot be a key.
+    def __as_key(self) -> Json:
+        match self:
+            case List(_): raise TypeError("unhashable type: 'list'")
+            case Object(_): raise TypeError("unhashable type: 'dict'")
+            case _: return self
+    def __hash__(self) -> int:
+        match self:
+            case Null: return 7
+            case Bool(v): return hash(v)
+            case Int(v): return hash(v)
+            case Float(v): return _hash_float(v)
+            case Str(v): return hash(v)
+            case Tuple(items):
+                var h = 11
+                for x in items:
+                    h = hash((h, x))
+                return h
+            case Other(x): return x.code()
+            case _: panic("unhashable type: '" + ("dict" if self.kind() == "object" else "list") + "'")
+
+    def __format__(self, spec: str) -> str:
+        match self:
+            case Int(v): return __format(v, spec)
+            case Float(v): return __format(v, spec)
+            case Bool(v): return __format(v, spec)
+            case Null: return __format(none, spec)
+            case Other(x): return x.formatted(spec)
+            case _: return __format(str(self), spec)
+
+    # int(j) and float(j) also accept text that holds a number, as in Python.
+    def __int__(self) -> int:
+        match self:
+            case Int(v): return v
+            case Float(v): return int(v)
+            case Bool(v): return int(v)
+            case Str(v): return int(v)
+            case Other(x):
+                r = x.asked("__int__") ?? x.asked("__index__") ?? x.asked("__trunc__")
+                if r is not none: return r.__as_int()
+                raise self._not_a_number("int() argument must be a string, a bytes-like object")
+            case _: raise self._not_a_number("int() argument must be a string, a bytes-like object")
+    def __float__(self) -> float:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case Bool(v): return float(v)
+            case Str(v): return float(v)
+            case Other(x):
+                r = x.asked("__float__") ?? x.asked("__index__")
+                if r is not none: return r.__as_float()
+                raise self._not_a_number("float() argument must be a string")
+            case _: raise self._not_a_number("float() argument must be a string")
+    def _not_a_number(self, text: str) -> TypeError: return TypeError(f"{text} or a real number, not '{self.__type_name()}'")
+
+    # 1, 1.0 and true are equal. Only two numbers or bools, two strings or two lists have an order.
+    def __eq__(self, o: Json) -> bool:
+        match (self, o):
+            case (Null, Null): return true
+            case (Bool(a), Bool(b)): return a == b
+            case (Int(a), Int(b)): return a == b
+            case (Float(a), Float(b)): return a == b
+            case (Int(a), Float(b)): return a == b
+            case (Float(a), Int(b)): return a == b
+            case (Str(a), Str(b)): return a == b
+            case (List(a), List(b)): return a == b
+            case (Tuple(a), Tuple(b)): return a == b
+            case (Object(a), Object(b)): return a == b
+            case (Other(a), Other(b)): return a.same(o) or a.type_name() != b.type_name() and b.same(self)
+            case (Other(a), _): return a.same(o)
+            case (_, Other(b)): return b.same(self)
+            case _:
+                x, y = self._real(), o._real()
+                return x is not none and y is not none and x == y
+    # Equality among the elements of a list: an object is equal to itself, and so is a nan.
+    def __alike__(self, o: Json) -> bool:
+        match (self, o):
+            case (Float(a), Float(b)): return a == b or a != a and b != b
+            case (Other(a), Other(_)): return a.is_same(o) or self == o
+            case _: return self == o
+    def __any_dict(self) -> dict[Json, Json]?:
+        match self:
+            case Object(fields): return {Json.Str(k): v for k, v in fields.items()}
+            case Other(x): return x.any_dict()
+            case _: return none
+    # `dict(j)` and `{**j}` in programs where `j` may have keys that are no texts
+    def __copied_dict(self) -> dict[Json, Json]:
+        d = self.__any_dict()
+        if d is none: raise self._lacks("items")
+        return d.copy()
+    # `self is o`
+    def __is(self, o: Json) -> bool:
+        match (self, o):
+            case (List(a), List(b)): return a is b
+            case (Object(a), Object(b)): return a is b
+            case (Other(a), _): return a.is_same(o)
+            case _: return self.kind() == o.kind() and self == o
+    def __lt__(self, o: Json) -> bool: return self._before(o, "<")
+    def __le__(self, o: Json) -> bool: return self._before(o, "<=") or self == o
+    def __gt__(self, o: Json) -> bool: return o._before(self, ">")
+    def __ge__(self, o: Json) -> bool: return o._before(self, ">=") or self == o
+    # `self < o`, asked for with `sign`
+    def _before(self, o: Json, sign: str) -> bool:
+        match (self, o):
+            case (Str(a), Str(b)): return a < b
+            case (List(a), List(b)): return a < b
+            case (Tuple(a), Tuple(b)): return a < b
+            case (Other(a), _) if a.has_order(o): return a.before(o)
+            case (_, Other(b)) if b.has_order(self): return b.after(self)
+            case _: pass
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return a < b
+        x, y = self._real(), o._real()
+        if x is not none and y is not none:
+            return x < y
+        a_name, b_name = self.__type_name(), o.__type_name()
+        if sign[0] == ">":
+            a_name, b_name = b_name, a_name
+        raise TypeError(f"'{sign}' not supported between instances of '{a_name}' and '{b_name}'")
+
+    # Shown like the plain data; `stringify` makes JSON text.
+    def __str__(self) -> str:
+        match self:
+            case Str(v): return v
+            case Other(x): return x.text()
+            case _: return repr(self)
+    def __repr__(self) -> str:
+        match self:
+            case Null: return "none"
+            case Bool(v): return str(v)
+            case Int(v): return str(v)
+            case Float(v): return str(v)
+            case Str(v): return repr(v)
+            case List(v): return repr(v)
+            case Object(v): return repr(v)
+            case Tuple(v):
+                if id(v) in _shown: return "(...)"
+                _shown.append(id(v))
+                try: return "(" + ", ".join([repr(x) for x in v]) + (",)" if len(v) == 1 else ")")
+                finally: _shown.pop()
+            case Other(x): return x.shown()
+
+    # What the compiler calls for `j(a, name=b)`.
+    def __run__(self, args: list[Json], names: dict[str, Json]) -> Json:
+        match self:
+            case Other(x): return x.run(args, names)
+            case _: raise TypeError(f"'{self.__type_name()}' object is not callable")
+    def __can_run__(self) -> bool:
+        match self:
+            case Other(x): return x.can_run()
+            case _: return false
+    # `subprocess.run(["cat", Path("notes.txt")])`
+    def __fspath__(self) -> str:
+        match self:
+            case Str(s): return s
+            case Other(x): return x.path()
+            case _: raise TypeError(f"expected str, bytes or os.PathLike object, not {self.__type_name()}")
+    # `j.__name__` of a function
+    def __fn_name(self) -> str:
+        match self:
+            case Other(x) if x.can_run(): return x.shown().removeprefix("<function ").removesuffix(">")
+            case _: raise self._lacks("__name__")
+
+    def __class_name(self) -> str:
+        match self:
+            case Other(x) if x.can_run(): return self.__fn_name()
+            case _: return ""
+
+    # It is the function or the class with this name.
+    def __is_fn(self, name: str) -> bool:
+        match self:
+            case Other(x): return x.can_run() and x.shown() == f"<function {name}>"
+            case _: return false
+
+    # `isinstance(x, j)`
+    def __kind_names(self) -> list[str]:
+        match self:
+            case List(xs): return [n for x in xs for n in x.__kind_names()]
+            case Tuple(xs): return [n for x in xs for n in x.__kind_names()]
+            case Str(s): return [s]
+            case Other(x) if x.can_run(): return [self.__fn_name()]
+            case _: raise TypeError("isinstance() arg 2 must be a type, a tuple of types, or a union")
+
+    # `asdict(j)`, `fields(j)` and `is_dataclass(j)`
+    def __as_data(self) -> Json:
+        match self:
+            case Other(x): return x.data() ?? _no_data("asdict")
+            case _: return _no_data("asdict")
+    def __fields(self) -> tuple[__Field, ...]:
+        match self:
+            case Other(x) if x.fields() is not none: return x.fields()!
+            case _: raise TypeError("must be called with a dataclass type or instance")
+    def __holds_data(self) -> bool:
+        match self:
+            case Other(x): return x.fields() is not none
+            case _: return false
+
+    # `vars(j)`, `getattr(j, name)` and the like
+    def __vars(self) -> dict[str, Json]:
+        match self:
+            case Other(x): return x.vars()
+            case _: raise TypeError("vars() argument must have __dict__ attribute")
+    def __dir(self) -> list[str]:
+        match self:
+            case Other(x): return x.dir()
+            case _: return []
+    def __get_attr(self, key: str) -> Json:
+        match self:
+            case Other(x): return x.get_attr(key)
+            case _: raise self._lacks(key)
+    def __set_attr(self, key: str, value: Json):
+        match self:
+            case Other(x): x.set_attr(key, value)
+            case _: raise self._lacks(key)
+    def __has_attr(self, key: str) -> bool:
+        match self:
+            case Other(x): return x.has_attr(key)
+            case _: return false
+    # `hasattr(j, "__dict__")`
+    def __has_dict(self) -> bool:
+        match self:
+            case Other(x): return x.has_dict()
+            case _: return false
+
+# A value of any type in a `Json`. Which types there are the compiler sees in the uses of `_Held`; where a program reads
+# a field of a `Json` or calls a method, it asks for each of them, see `check/things.rs`.
+class _Thing:
+    def type_name(self) -> str: return "object"
+    def shown(self) -> str: return self.type_name()
+    def text(self) -> str: return self.shown()
+    def formatted(self, spec: str) -> str: return __format(self.text(), spec)
+    def percent(self, kind: str, flags: str, precision: int) -> str:
+        return __percent_plain(self.text() if kind == "s" else self.shown(), self.type_name(), kind, precision)
+    def same(self, o: Json) -> bool:
+        match o:
+            case Other(x): return x is self
+            case _: return false
+    def is_same(self, o: Json) -> bool:
+        match o:
+            case Other(x): return x is self
+            case _: return false
+    def has_order(self, o: Json) -> bool: return false
+    def before(self, o: Json) -> bool: return false
+    def after(self, o: Json) -> bool: return false
+    def code(self) -> int: return __hash_ref(self)
+    def is_true(self) -> bool: return true
+    def size(self) -> int: raise TypeError(f"object of type '{self.type_name()}' has no len()")
+    def each(self) -> list[Json]: raise TypeError(f"'{self.type_name()}' object is not iterable")
+    def steps(self) -> iter[Json]: return iter(self.each())
+    def advance(self) -> Json: raise TypeError(f"'{self.type_name()}' object is not an iterator")
+    def holds(self, x: Json) -> bool: return any(y == x for y in self.steps())
+    # What the method of the object gives, or none if it has no such method.
+    def asked(self, method: str) -> Json?: return none
+    def asked_about(self, method: str, x: Json) -> Json?: return none
+    def cut(self, lo: int?, hi: int?, step: int?) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
+    def set_with(self, sign: str, o: Json) -> Json?: return none
+    # For `asdict`, `fields` and `is_dataclass`
+    def data(self) -> Json?: return none
+    def fields(self) -> tuple[__Field, ...]?: return none
+    # The parts of a named tuple
+    def parts(self) -> list[Json]?: return none
+    # A set or a frozenset, as one of values of any kind.
+    def any_set(self) -> set[Json]?: return none
+    # A dict, as one with keys and values of any kind.
+    def any_dict(self) -> dict[Json, Json]?: return none
+    def change(self, sign: str, o: Json) -> bool: return false
+    def item(self, key: Json) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
+    def set_item(self, key: Json, value: Json): raise TypeError(f"'{self.type_name()}' object does not support item assignment")
+    def remove_item(self, key: Json): raise TypeError(f"'{self.type_name()}' object doesn't support item deletion")
+    def is_table(self) -> bool: return false
+    # The entries of a dict or Counter.
+    def pairs(self) -> list[(Json, Json)]: return []
+    # The same as JSON.
+    def plain(self) -> Json: raise TypeError(f"Object of type {self.type_name()} is not JSON serializable")
+    def can_run(self) -> bool: return false
+    def run(self, args: list[Json], names: dict[str, Json]) -> Json: raise TypeError(f"'{self.type_name()}' object is not callable")
+    def vars(self) -> dict[str, Json]: raise TypeError("vars() argument must have __dict__ attribute")
+    def dir(self) -> list[str]: return []
+    def get_attr(self, key: str) -> Json: raise AttributeError(f"'{self.type_name()}' object has no attribute '{key}'")
+    def set_attr(self, key: str, value: Json): raise AttributeError(f"'{self.type_name()}' object has no attribute '{key}'")
+    def has_attr(self, key: str) -> bool: return false
+    def has_dict(self) -> bool: return false
+    def path(self) -> str: raise TypeError(f"expected str, bytes or os.PathLike object, not {self.type_name()}")
+
+class _Held[T](_Thing):
+    value: T
+    def __init__(self, value: T): self.value = value
+    def type_name(self) -> str: return type(self.value).__name__
+    def shown(self) -> str: return repr(self.value)
+    def text(self) -> str: return str(self.value)
+    # `o` as a value of this type; some, such as Decimal, take ints, too.
+    def _other(self, o: Json) -> T?:
+        match o:
+            case Other(x):
+                if isinstance(x, _Held[T]): return x.value
+                elif self.value is set[Json]: return x.any_set()
+                else: return none
+            case Int(n):
+                if __takes_int(self.value):
+                    x: T = n
+                    return x
+                else:
+                    return none
+            # Only for comparisons: `Decimal("1.5") == 1.5`
+            case Float(n):
+                if __takes_int(self.value) and __has_method(self.value, "from_float"):
+                    return self.value.from_float(n)
+                else:
+                    return none
+            case Bool(b): return self._other(Json.Int(int(b)))
+            case _: return none
+    def same(self, o: Json) -> bool:
+        # A dict that compares its keys cannot give an error back.
+        try:
+            x = self._other(o)
+            if x is not none: return self.value == x
+            if self.value is dict:
+                mine, other = self.any_dict(), o.__any_dict()
+                return mine is not none and other is not none and mine == other
+            r = __ask(self.value, "__eq__", o)
+            if r is not none: return bool(r)
+            items, others = self.parts(), o._parts()
+            if items is not none or others is not none: return items is not none and others is not none and items == others
+            all = self._as_any(o)
+            return all is not none and all.same(o)
+        except Exception as e:
+            panic(type(e) + " in __eq__")
+    def is_same(self, o: Json) -> bool:
+        match o:
+            case Other(x) if isinstance(x, _Held[T]):
+                if __is_class(self.value) or self.value is set or self.value is dict:
+                    return self.value is x.value
+                else:
+                    return self.same(o)
+            case _: return false
+    def data(self) -> Json?:
+        if __unpacks_data():
+            if __has_method(self.value, "__is_data"): return to_json(__asdict(self.value))
+        return none
+    def fields(self) -> tuple[__Field, ...]?:
+        if __unpacks_data():
+            if __has_method(self.value, "__is_data"): return __fields(self.value)
+        return none
+    def parts(self) -> list[Json]?:
+        if __has_method(self.value, "__tuple__"):
+            return to_json(self.value.__tuple__())._parts()
+        else:
+            return none
+    def any_set(self) -> set[Json]?:
+        if self.value is set[Json]: return self.value
+        elif self.value is set or self.value is frozenset: return {to_json(x) for x in self.value}
+        else: return none
+    def any_dict(self) -> dict[Json, Json]?:
+        if self.value is dict[Json, Json]: return self.value
+        elif self.value is dict: return {to_json(k): to_json(v) for k, v in self.value.items()}
+        else: return none
+    # This set as one of values of any kind, if `o` is a set with elements of another type.
+    def _as_any(self, o: Json) -> _Held[set[Json]]?:
+        if self.value is set[Json]: return none
+        elif self.value is set or self.value is frozenset:
+            match o:
+                case Other(x) if x.any_set() is not none: return _Held(self.any_set()!)
+                case _: return none
+        else: return none
+    def has_order(self, o: Json) -> bool:
+        if self.value is set or self.value is frozenset:
+            return self._other(o) is not none or self._as_any(o) is not none
+        else:
+            return __has_method(self.value, "__lt__") and self._other(o) is not none or self.parts() is not none and o._parts() is not none
+    def before(self, o: Json) -> bool:
+        if self.value is set or self.value is frozenset:
+            x = self._other(o)
+            if x is not none: return self.value < x
+            all = self._as_any(o)
+            return all is not none and all.before(o)
+        elif __has_method(self.value, "__lt__") and self._other(o) is not none:
+            return self.value < self._other(o)!
+        else:
+            items, others = self.parts(), o._parts()
+            return items is not none and others is not none and items < others
+    def after(self, o: Json) -> bool:
+        if __has_method(self.value, "__lt__") and self._other(o) is not none:
+            return self._other(o)! < self.value
+        else:
+            items, others = self.parts(), o._parts()
+            return items is not none and others is not none and others < items
+    def code(self) -> int:
+        if __has_method(self.value, "__tuple__"):
+            return hash(Json.Tuple(self.parts()!))
+        elif __has_method(self.value, "__hash__"):
+            try:
+                return hash(self.value)
+            except Exception as e:
+                panic(type(e) + " in __hash__")
+        elif __is_class(self.value):
+            return __hash_ref(self.value)
+        elif __can_hash(self.value):
+            return hash(self.value)
+        else:
+            panic("unhashable type: '" + self.type_name() + "'")
+    def is_true(self) -> bool:
+        if __has_method(self.value, "__bool__"):
+            return self.value.__bool__()
+        elif __has_method(self.value, "__len__"):
+            return len(self.value) > 0
+        else:
+            r = __ask(self.value, "__bool__") ?? __ask(self.value, "__len__")
+            return r is none or bool(r)
+    def size(self) -> int:
+        if __has_method(self.value, "__len__"):
+            return len(self.value)
+        else:
+            n = __ask(self.value, "__len__")
+            items = self.parts()
+            if n is none and items is not none: return len(items)
+            if n is none: raise TypeError(f"object of type '{self.type_name()}' has no len()")
+            return n.__as_int()
+    def each(self) -> list[Json]:
+        if __has_method(self.value, "__iter__") or __has_method(self.value, "__next__"):
+            return [to_json(x) for x in self.value]
+        elif self.value is dict or self.value is set:
+            return [to_json(x) for x in self.value]
+        else:
+            r = __ask(self.value, "__iter__")
+            items = self.parts()
+            if r is none and items is not none: return items
+            if r is none: raise TypeError(f"'{self.type_name()}' object is not iterable")
+            return r.__iter__()
+    def steps(self) -> iter[Json]:
+        if __is_lazy(self.value):
+            return (to_json(x) for x in self.value)
+        else:
+            return super().steps()
+    def advance(self) -> Json:
+        if __has_method(self.value, "__next__"):
+            return to_json(next(self.value))
+        else:
+            return super().advance()
+    def holds(self, x: Json) -> bool:
+        if self.value is set[Json]:
+            return x in self.value
+        elif self.value is dict[Json, Json]:
+            return x in self.value
+        elif __has_method(self.value, "keys"):
+            return super().holds(x)
+        else:
+            r = __ask(self.value, "__contains__", x)
+            return super().holds(x) if r is none else bool(r)
+    def formatted(self, spec: str) -> str:
+        r = __ask(self.value, "__format__", spec)
+        return __format(self.value, spec) if r is none else str(r)
+    def asked(self, method: str) -> Json?:
+        match method:
+            case "__abs__": return __ask(self.value, "__abs__")
+            case "__neg__": return __ask(self.value, "__neg__")
+            case "__pos__": return __ask(self.value, "__pos__")
+            case "__invert__": return __ask(self.value, "__invert__")
+            case "__index__": return __ask(self.value, "__index__")
+            case "__int__": return __ask(self.value, "__int__")
+            case "__float__": return __ask(self.value, "__float__")
+            case "__round__": return __ask(self.value, "__round__")
+            case "__floor__": return __ask(self.value, "__floor__")
+            case "__ceil__": return __ask(self.value, "__ceil__")
+            case "__trunc__": return __ask(self.value, "__trunc__")
+            case "__reversed__": return __ask(self.value, "__reversed__")
+            case _: return none
+    def asked_about(self, method: str, x: Json) -> Json?:
+        match method:
+            case "__round__": return __ask(self.value, "__round__", x)
+            case "__divmod__": return __ask(self.value, "__divmod__", x)
+            case "__rdivmod__": return __ask(self.value, "__rdivmod__", x)
+            case _: return none
+    def cut(self, lo: int?, hi: int?, step: int?) -> Json:
+        r = __ask(self.value, "__slice__", lo, hi, step) ?? __ask(self.value, "__getitem__", __slice_of(lo, hi, step))
+        items = self.parts()
+        if r is none and items is not none: return Json.Tuple(items.__slice__(lo, hi, step))
+        return super().cut(lo, hi, step) if r is none else r
+    def set_with(self, sign: str, o: Json) -> Json?:
+        if self.value is set:
+            x = self._other(o)
+            if x is none:
+                all = self._as_any(o)
+                return none if all is none else all.set_with(sign, o)
+            match sign:
+                case "|": return __hold(self.value | x)
+                case "&": return __hold(self.value & x)
+                case "-": return __hold(self.value - x)
+                case _: return __hold(self.value ^ x)
+        else:
+            return none
+    def change(self, sign: str, o: Json) -> bool:
+        if self.value is set:
+            x = self._other(o)
+            if x is none: return false
+            match sign:
+                case "|": self.value |= x
+                case "&": self.value &= x
+                case "-": self.value -= x
+                case "^": self.value ^= x
+                case _: return false
+            return true
+        elif self.value is dict:
+            more = o.__any_dict()
+            if sign != "|" or more is none: return false
+            for k, v in more.items(): self.value[k] = v
+            return true
+        else:
+            return false
+    # A dict whose keys are not texts is a `dict[Json, Json]` here.
+    def item(self, key: Json) -> Json:
+        if self.value is dict:
+            return self.value[key]
+        else:
+            items = self.parts()
+            return super().item(key) if items is none else Json.Tuple(items)[key]
+    def set_item(self, key: Json, value: Json):
+        if self.value is dict:
+            self.value[key] = value
+        else:
+            super().set_item(key, value)
+    def remove_item(self, key: Json):
+        if self.value is dict:
+            del self.value[key]
+        else:
+            super().remove_item(key)
+    def vars(self) -> dict[str, Json]:
+        if __has_method(self.value, "__vars"):
+            return self.value.__vars()
+        else:
+            return super().vars()
+    def dir(self) -> list[str]:
+        if __has_method(self.value, "__dir"):
+            return self.value.__dir()
+        else:
+            return []
+    def get_attr(self, key: str) -> Json:
+        if __has_method(self.value, "__get_attr"):
+            return self.value.__get_attr(key)
+        else:
+            return super().get_attr(key)
+    def set_attr(self, key: str, value: Json):
+        if __has_method(self.value, "__set_attr"):
+            self.value.__set_attr(key, value)
+        else:
+            super().set_attr(key, value)
+    def has_attr(self, key: str) -> bool:
+        if __has_method(self.value, "__has_attr"):
+            return self.value.__has_attr(key)
+        else:
+            return false
+    def has_dict(self) -> bool: return __has_method(self.value, "__vars")
+    def path(self) -> str:
+        if __has_method(self.value, "__fspath__"):
+            return self.value.__fspath__()
+        else:
+            return super().path()
+    def is_table(self) -> bool: return self.value is dict or __has_method(self.value, "items") and __has_method(self.value, "keys")
+    def pairs(self) -> list[(Json, Json)]:
+        if self.value is dict or __has_method(self.value, "items") and __has_method(self.value, "keys"):
+            out: list[(Json, Json)] = []
+            for k, v in self.value.items():
+                out.append((to_json(k), to_json(v)))
+            return out
+        else:
+            return []
+    def percent(self, kind: str, flags: str, precision: int) -> str: return __percent_text(self.value, kind, flags, precision)
+    def plain(self) -> Json:
+        if self.value is set:
+            return Json.List([to_json(x) for x in self.value])
+        elif __has_method(self.value, "__held__"):
+            # class Stack(list)
+            return to_json(self.value.__held__())
+        elif __has_method(self.value, "__tuple__"):
+            return Json.List(self.parts()!)
+        else:
+            raise TypeError(f"Object of type {self.type_name()} is not JSON serializable")
+
+    # The value in `j`, if it has this type.
+    @static
+    def __in__(j: Json) -> T?:
+        match j:
+            case Other(x): return x.value if isinstance(x, _Held[T]) else none
+            case _: return none
+    # For `j.name` and for places that need the type `wanted`.
+    @static
+    def __get__(j: Json, name: str, wanted: str) -> T:
+        match j:
+            case Other(x) if isinstance(x, _Held[T]): return x.value
+            case _: raise _unfit(j, name, wanted)
+
+# 2.0 is the same key as 2.
+def _hash_float(v: float) -> int:
+    if v.is_integer() and v.abs() < 1e15:
+        try:
+            return hash(int(v))
+        except ValueError:
+            return 0
+    return v.__hash__()
+
+def _no_data(function: str) -> Json: raise TypeError(f"{function}() should be called on dataclass instances")
+def _unfit(j: Json, name: str, wanted: str) -> Error:
+    # `raise` of something that is no error
+    if wanted == "BaseException": return TypeError("exceptions must derive from BaseException")
+    if wanted == "":
+        return j._lacks(name)
+    return j._needs(wanted)
+def __no_names(function: str, names: dict[str, Json]):
+    for name in names:
+        raise TypeError(f"{function}() takes no argument '{name}' here")
+def __wrong_count(function: str, n: int) -> Json: raise TypeError(f"{function}() does not take {n} arguments")
+def __check_fit(ok: bool, j: Json, name: str, wanted: str):
+    if not ok:
+        raise _unfit(j, name, wanted)
+def __hold(value) -> Json: return Json.Other(_Held(value))
+
+# A function: `run` converts the arguments and the result.
+class _Function(_Thing):
+    name: str
+    call: fn(list[Json], dict[str, Json]) -> Json
+    def __init__(self, name: str, call: fn(list[Json], dict[str, Json]) -> Json):
+        self.name = name
+        self.call = call
+    def type_name(self) -> str: return "function"
+    def shown(self) -> str: return f"<function {self.name}>"
+    def can_run(self) -> bool: return true
+    def run(self, args: list[Json], names: dict[str, Json]) -> Json: return self.call(args, names)
+    # A class or a function is the same one wherever its name becomes a value.
+    def same(self, o: Json) -> bool:
+        match o:
+            case Other(x) if isinstance(x, _Function): return self.call == x.call
+            case Str(s): return __is_kind(self.call, s)
+            case _: return false
+    def is_same(self, o: Json) -> bool: return self.same(o)
+    def code(self) -> int: return hash(__fn_long_name(self.call)) if __fn_is_class(self.call) else hash(self.call)
+def __function(name: str, call: fn(list[Json], dict[str, Json]) -> Json) -> Json: return Json.Other(_Function(name, call))
+
+# The arguments of a call by the names of the parameters. `needed`: those without a default value, `named`: those that
+# can only be given by name.
+def __by_name(function: str, params: list[str], needed: list[str], named: list[str], args: list[Json], names: dict[str, Json], star: bool, rest: bool) -> dict[str, Json]:
+    if len(args) > len(params) and not star:
+        least = len(params) - len([p for p in params if p not in needed])
+        takes = str(len(params)) if least == len(params) else f"from {least} to {len(params)}"
+        raise TypeError(f"{function}() takes {takes} positional argument{'' if len(params) == 1 else 's'} but {len(args)} {'was' if len(args) == 1 else 'were'} given")
+    out: dict[str, Json] = {}
+    for i, x in enumerate(args[:len(params)]):
+        if params[i] in names:
+            raise TypeError(f"{function}() got multiple values for argument '{params[i]}'")
+        out[params[i]] = x
+    for name in names:
+        if not rest and name not in params and name not in named:
+            raise TypeError(f"{function}() got an unexpected keyword argument '{name}'")
+    out.update(names)
+    _check_given(function, "positional", [p for p in needed if p not in named and p not in out])
+    _check_given(function, "keyword-only", [p for p in needed if p in named and p not in out])
+    return out
+def _check_given(function: str, kind: str, missing: list[str]):
+    n = len(missing)
+    if n > 0:
+        shown = [f"'{p}'" for p in missing]
+        text = shown[0] if n == 1 else f"{shown[0]} and {shown[1]}" if n == 2 else ", ".join(shown[:-1]) + f", and {shown[-1]}"
+        raise TypeError(f"{function}() missing {n} required {kind} argument{'' if n == 1 else 's'}: {text}")
+
+# For the methods that the compiler makes for `vars(x)`, `getattr(x, name)` and the like, see `check/attrs.rs`.
+def __put(all: dict[str, Json], key: str, value: Json): all[key] = value
+def __put_all(all: dict[str, Json], more: dict[str, Json]):
+    for k, v in more.items(): all[k] = v
+def __names_of(all: dict[str, Json], more: list[str]) -> list[str]:
+    names = all.keys()
+    names.extend([n for n in more if n not in all])
+    names.sort()
+    return names
+def __no_attr(kind: str, key: str) -> Json: raise AttributeError(f"'{kind}' object has no attribute '{key}'")
+def __not_new(kind: str, key: str): raise AttributeError(f"'{kind}' object has no attribute '{key}', and its class does not say that there can be others")
+def __is_fixed_attr(kind: str, key: str): raise AttributeError(f"cannot assign to field '{key}'")
+def __no_value_for(kind: str, key: str, value: Json): raise TypeError(f"attribute '{key}' of '{kind}' does not take a value of type '{value.__type_name()}'")
+def __more(all: dict[str, Json], key: str, kind: str) -> Json:
+    if key in all: return all[key]
+    return __no_attr(kind, key)
+
+# The key that is equal to a value of any kind: `row["at"] in seen` where `seen` holds tuples.
+def __same_key(keys, x: Json):
+    for k in keys:
+        if to_json(k) == x: return k
+    return none
+def __no_key(x: Json): raise KeyError(x)
+def __not_in_list(x: Json): raise ValueError(f"{x!r} is not in list")
+def __not_to_remove(x: Json): raise ValueError("list.remove(x): x not in list")
+def __is_thing(j: Json) -> bool:
+    match j:
+        case Other(_): return true
+        case _: return false
+# `a + b` in the library, with the operators of objects
+def __any_sum(a: Json, b: Json) -> Json: return a + b
+def __no_operator(sign: str, a: Json, b: Json) -> Json: raise _unsupported(sign, a, b)
+def _unsupported(sign: str, a: Json, b: Json) -> TypeError: return _unsupported_kinds(sign, a.__type_name(), b.__type_name())
+def _unsupported_kinds(sign: str, left: str, right: str) -> TypeError:
+    if left in ("str", "list", "tuple") and sign == "+":
+        return TypeError(f"can only concatenate {left} (not \"{right}\") to {left}")
+    for x, other in ((left, right), (right, left)):
+        if x in ("str", "list", "tuple") and sign == "*":
+            return TypeError(f"can't multiply sequence by non-int of type '{other}'")
+    shown = "** or pow()" if sign == "**" else sign
+    return TypeError(f"unsupported operand type(s) for {shown}: '{left}' and '{right}'")
+
+# The lists and dicts that are written at the moment: one that has got itself as an element is `[...]` inside.
+_shown: list[int] = []
+
+extend dict[str, Json]:
+    def __repr__(self) -> str: return __shown_once(self)
+extend dict[Json, Json]:
+    def __repr__(self) -> str: return __shown_once(self)
+def __shown_once(d) -> str:
+    if id(d) in _shown: return "{...}"
+    _shown.append(id(d))
+    try: return "{" + ", ".join([f"{k!r}: {v!r}" for k, v in d.items()]) + "}"
+    finally: _shown.pop()
+
+extend list[Json]:
+    def __repr__(self) -> str:
+        if id(self) in _shown: return "[...]"
+        _shown.append(id(self))
+        try: return "[" + ", ".join([repr(x) for x in self]) + "]"
+        finally: _shown.pop()
+    def sum(self) -> Json:
+        var total = Json.Int(0)
+        for x in self:
+            total = __any_sum(total, x)
+        return total
+
+def _index(i: int, n: int, what: str) -> int:
+    at = i + n if i < 0 else i
+    if at < 0 or at >= n:
+        raise IndexError(f"{what} index out of range")
+    return at
+
+# Nesting deeper than this is refused, so that hostile input cannot exhaust the stack.
+const _max_depth = 512
+
+# What `parse` raises. `pos` counts characters from 0.
+class JSONDecodeError(ValueError):
+    msg: str = ""
+    lineno: int = 1
+    colno: int = 1
+    pos: int = 0
+
+class _Parser:
+    text: str
+    # Offset of the current character, of the next one, and the current code point (-1 at the end).
+    at: int = 0
+    next: int = 0
+    end: int = 0
+    ch: int = -1
+    depth: int = 0
+    # `loads`: messages and NaN as in Python
+    python: bool = false
+
+    def __init__(self, text: str, python: bool):
+        self.text = text
+        self.python = python
+        self.end = __str_off_end(text)
+        self.advance()
+        if self.ch == 0xFEFF:
+            self.advance()
+
+    def advance(self):
+        self.at = self.next
+        if self.next >= self.end:
+            self.ch = -1
+        else:
+            self.ch = __str_ord(__str_off_char(self.text, self.next))
+            self.next = __str_off_next(self.text, self.next)
+
+    # `msg` is what Python says, about the offset `start`.
+    def fail(self, message: str, msg: str, start: int) -> ValueError:
+        stop = start if self.python else self.at
+        var line = 1
+        var column = 1
+        var off = 0
+        var count = 0
+        while off < stop:
+            count += 1
+            if __str_off_char(self.text, off) == "\n":
+                line += 1
+                column = 1
+            else:
+                column += 1
+            off = __str_off_next(self.text, off)
+        python = f"{msg}: line {line} column {column} (char {count})"
+        e = JSONDecodeError(python if self.python else f"invalid JSON at line {line}, column {column}: {message}")
+        e.msg = msg if self.python else message
+        e.lineno = line
+        e.colno = column
+        e.pos = count
+        return e
+
+    def unexpected(self, wanted: str, msg: str, start: int) -> ValueError:
+        found = "the end of the text" if self.ch < 0 else repr(chr(self.ch))
+        return self.fail("expected " + wanted + ", found " + found, msg, start)
+
+    def space(self):
+        while self.ch == 32 or self.ch == 10 or self.ch == 13 or self.ch == 9:
+            self.advance()
+
+    def value(self) -> Json:
+        self.space()
+        c = self.ch
+        if c == 123:
+            return self.object()
+        if c == 91:
+            return self.array()
+        if c == 34:
+            return Json.Str(self.string())
+        if c == 45 or c >= 48 and c <= 57:
+            return self.number()
+        if c == 116:
+            return self.word("true", Json.Bool(true))
+        if c == 102:
+            return self.word("false", Json.Bool(false))
+        if c == 110:
+            return self.word("null", Json.Null)
+        if self.python and c == 78:
+            return self.word("NaN", Json.Float(float("nan")))
+        if self.python and c == 73:
+            return self.word("Infinity", Json.Float(float("inf")))
+        raise self.unexpected("a value", "Expecting value", self.at)
+
+    def word(self, text: str, value: Json) -> Json:
+        start = self.at
+        for c in text:
+            if self.ch != ord(c):
+                raise self.unexpected("'" + text + "'", "Expecting value", start)
+            self.advance()
+        return value
+
+    def enter(self):
+        self.depth += 1
+        if self.depth > _max_depth:
+            raise self.fail("nested too deeply", "Nested too deeply", self.at)
+        self.advance()
+        self.space()
+
+    def array(self) -> Json:
+        self.enter()
+        items: list[Json] = []
+        if self.ch != 93:
+            while true:
+                items.append(self.value())
+                self.space()
+                if self.ch != 44:
+                    break
+                comma = self.at
+                self.advance()
+                self.space()
+                if self.ch == 93:
+                    raise self.unexpected("a value", "Illegal trailing comma before end of array", comma)
+            if self.ch != 93:
+                raise self.unexpected("',' or ']'", "Expecting ',' delimiter", self.at)
+        self.advance()
+        self.depth -= 1
+        return Json.List(items)
+
+    def object(self) -> Json:
+        self.enter()
+        fields: dict[str, Json] = {}
+        var comma = -1
+        if self.ch != 125:
+            while true:
+                self.space()
+                if self.ch == 125 and comma >= 0:
+                    raise self.unexpected("a field name in double quotes", "Illegal trailing comma before end of object", comma)
+                if self.ch != 34:
+                    raise self.unexpected("a field name in double quotes", "Expecting property name enclosed in double quotes", self.at)
+                name = self.string()
+                self.space()
+                if self.ch != 58:
+                    raise self.unexpected("':'", "Expecting ':' delimiter", self.at)
+                self.advance()
+                fields[name] = self.value()
+                self.space()
+                if self.ch != 44:
+                    break
+                comma = self.at
+                self.advance()
+            if self.ch != 125:
+                raise self.unexpected("',' or '}'", "Expecting ',' delimiter", self.at)
+        self.advance()
+        self.depth -= 1
+        return Json.Object(fields)
+
+    # `start`: where Python stops when there are none.
+    def digits(self, start: int, msg: str) -> str:
+        if self.ch < 48 or self.ch > 57:
+            raise self.unexpected("a digit", msg, start)
+        var out = ""
+        while self.ch >= 48 and self.ch <= 57:
+            out += chr(self.ch)
+            self.advance()
+        return out
+
+    def number(self) -> Json:
+        start = self.at
+        more = "Expecting ',' delimiter" if self.depth > 0 else "Extra data"
+        var text = ""
+        if self.ch == 45:
+            text = "-"
+            self.advance()
+            if self.python and self.ch == 73:
+                return self.word("Infinity", Json.Float(float("-inf")))
+        if self.ch == 48:
+            text += "0"
+            self.advance()
+            if self.ch >= 48 and self.ch <= 57:
+                raise self.fail("a number cannot start with 0", more, self.at)
+        else:
+            text += self.digits(start, "Expecting value")
+        var whole = true
+        if self.ch == 46:
+            dot = self.at
+            whole = false
+            self.advance()
+            text += "."
+            text += self.digits(dot, more)
+        if self.ch == 101 or self.ch == 69:
+            e = self.at
+            whole = false
+            text += "e"
+            self.advance()
+            if self.ch == 43 or self.ch == 45:
+                text += chr(self.ch)
+                self.advance()
+            text += self.digits(e, more)
+        if whole and (self.python or text != "-0"):
+            # Numbers beyond the int range become floats.
+            n = text.to_int()
+            if n is not none:
+                return Json.Int(n)
+        return Json.Float(text.to_float() ?? 0.0)
+
+    def string(self) -> str:
+        start = self.at
+        self.advance()
+        var out = ""
+        while self.ch != 34:
+            c = self.ch
+            if c == 92:
+                back = self.at
+                self.advance()
+                if self.ch < 0:
+                    raise self.unexpected("an escape such as \\n or \\u0041", "Unterminated string starting at", start)
+                out += self.escape(back)
+            elif c < 0:
+                raise self.fail("the string is not closed", "Unterminated string starting at", start)
+            elif c < 32:
+                raise self.fail("control characters must be escaped in a string", "Invalid control character at", self.at)
+            else:
+                out += chr(c)
+                self.advance()
+        self.advance()
+        return out
+
+    # Behind the backslash at `back`.
+    def escape(self, back: int) -> str:
+        c = self.ch
+        if c == 117:
+            u = self.at
+            self.advance()
+            high = self.hex4(u)
+            if high >= 0xD800 and high < 0xDC00 and self.ch == 92:
+                second = self.at
+                self.advance()
+                if self.ch != 117:
+                    # A lone surrogate followed by another escape.
+                    return "\uFFFD" + self.escape(second)
+                u = self.at
+                self.advance()
+                low = self.hex4(u)
+                if low >= 0xDC00 and low < 0xE000:
+                    return chr(0x10000 + (high - 0xD800) * 1024 + low - 0xDC00)
+                return "\uFFFD" + (chr(low) if low < 0xD800 or low >= 0xE000 else "\uFFFD")
+            # Text cannot hold half a surrogate pair.
+            return chr(high) if high < 0xD800 or high >= 0xE000 else "\uFFFD"
+        var out = ""
+        if c == 110:
+            out = "\n"
+        elif c == 116:
+            out = "\t"
+        elif c == 114:
+            out = "\r"
+        elif c == 98:
+            out = "\b"
+        elif c == 102:
+            out = "\f"
+        elif c == 34 or c == 92 or c == 47:
+            out = chr(c)
+        else:
+            raise self.unexpected("an escape such as \\n or \\u0041", "Invalid \\escape", back)
+        self.advance()
+        return out
+
+    # Behind the `u` at `start`.
+    def hex4(self, start: int) -> int:
+        var n = 0
+        for i in range(4):
+            c = self.ch
+            var d = -1
+            if c >= 48 and c <= 57:
+                d = c - 48
+            elif c >= 97 and c <= 102:
+                d = c - 87
+            elif c >= 65 and c <= 70:
+                d = c - 55
+            if d < 0:
+                raise self.unexpected("four hexadecimal digits", "Invalid \\uXXXX escape", start)
+            n = n * 16 + d
+            self.advance()
+        return n
+
+# Raises ValueError with line and column.
+def parse(text: str) -> Json: return _parse(text, false)
+
+def _parse(text: str, python: bool) -> Json:
+    p = _Parser(text, python)
+    v = p.value()
+    p.space()
+    if p.ch >= 0:
+        raise p.unexpected("the end of the text", "Extra data", p.at)
+    return v
+
+# Text with quotes and escapes. `ascii`: other characters are escaped too.
+def quote(s: str, ascii: bool = false) -> str:
+    var out = "\""
+    for ch in s:
+        c = ord(ch)
+        if c == 34:
+            out += "\\\""
+        elif c == 92:
+            out += "\\\\"
+        elif c >= 32 and (c < 127 or not ascii):
+            out += ch
+        elif c == 10:
+            out += "\\n"
+        elif c == 13:
+            out += "\\r"
+        elif c == 9:
+            out += "\\t"
+        elif c == 8:
+            out += "\\b"
+        elif c == 12:
+            out += "\\f"
+        elif c > 0xffff:
+            out += f"\\u{0xd800 + (c - 0x10000) div 1024:04x}\\u{0xdc00 + (c - 0x10000) % 1024:04x}"
+        else:
+            out += f"\\u{c:04x}"
+    out += "\""
+    return out
+
+def to_json(value) -> Json:
+    if value is none:
+        return Json.Null
+    if value is Json:
+        return value
+    elif value is str:
+        return Json.Str(value)
+    elif value is bool:
+        return Json.Bool(value)
+    elif value is float:
+        return Json.Float(value)
+    elif value is dict:
+        if __has_names(value):
+            return Json.Object({str(k): to_json(v) for k, v in value.items()})
+        elif __has_any(value):
+            return __hold(value)
+        else:
+            return __hold({k: to_json(v) for k, v in value.items()})
+    elif __has_method(value, "to_json"):
+        return value.to_json()
+    elif __has_method(value, "items") and __has_method(value, "keys"):
+        # defaultdict, Counter
+        return __hold(value)
+    elif value is set:
+        if __has_any(value):
+            return __hold(value)
+        else:
+            return __hold({to_json(x) for x in value})
+    elif value is list:
+        return Json.List([to_json(x) for x in value])
+    elif value is tuple:
+        return Json.Tuple([to_json(x) for x in value])
+    elif __has_method(value, "__tuple__"):
+        return __hold(value)
+    elif __has_method(value, "__plain__"):
+        return to_json(value.__plain__())
+    elif __is_whole(value):
+        return Json.Int(int(value))
+    elif __is_function(value):
+        f: Json = value
+        return f
+    else:
+        return __hold(__top(value))
+
+# `parts = line.split(",")` where the program puts other values into `parts` later
+def __mixed_copy(x):
+    if x is dict: return {k: to_json(v) for k, v in x.items()}
+    else: return [to_json(v) for v in x]
+
+# Like `to_json`; the compiler calls it for `dumps(x, default=f)`. `encoder.default` is asked for values that
+# Python cannot write as JSON either.
+def _with(value, encoder) -> Json:
+    if value is none:
+        return Json.Null
+    if value is Json:
+        if __holds_any():
+            return _walk(value, encoder)
+        else:
+            return value
+    elif value is str or value is bool or value is float:
+        return to_json(value)
+    elif value is dict or __has_method(value, "items") and __has_method(value, "keys"):
+        if __has_names(value):
+            return Json.Object({str(k): _with(v, encoder) for k, v in value.items()})
+        else:
+            return __hold({to_json(k): _with(v, encoder) for k, v in value.items()})
+    elif value is list or value is tuple:
+        return Json.List([_with(x, encoder) for x in value])
+    elif __has_method(value, "__held__"):
+        return _with(value.__held__(), encoder)
+    elif value is set or value is bytes:
+        return _with(encoder.default(value), encoder)
+    elif __has_method(value, "to_json"):
+        return value.to_json()
+    elif __has_method(value, "__tuple__"):
+        return _with(value.__tuple__(), encoder)
+    elif __has_method(value, "__plain__"):
+        return _with(value.__plain__(), encoder)
+    elif __has_method(value, "__named__") or __is_object(value):
+        return _with(encoder.default(value), encoder)
+    else:
+        return to_json(value)
+
+# The same for the objects among values of any kind.
+def _walk(j: Json, encoder) -> Json:
+    match j:
+        case List(items): return Json.List([_walk(x, encoder) for x in items])
+        case Tuple(items): return Json.List([_walk(x, encoder) for x in items])
+        case Object(fields): return Json.Object({k: _walk(v, encoder) for k, v in fields.items()})
+        case Other(x):
+            if x.is_table():
+                return __hold({k: _walk(v, encoder) for k, v in x.pairs()})
+            items = x.parts()
+            if items is not none:
+                return Json.List([_walk(y, encoder) for y in items])
+            made: Json = encoder.default(j)
+            return _walk(made, encoder)
+        case _: return j
+
+# Where `asdict(x)` was given: data classes are dicts.
+struct _Data[E]:
+    encoder: E
+    def default(self, value):
+        if __may_be_data(value):
+            return Json.Object(__asdict(value, self))
+        else:
+            return self.encoder.default(value)
+    def __each(self, value) -> Json: return _with(value, self)
+
+# `class E(JSONEncoder)` with its own `default`, for `dumps(x, cls=E)`
+class JSONEncoder:
+    def default(self, o):
+        raise TypeError("Object of type " + type(o).__name__ + " is not JSON serializable")
+    def encode(self, o) -> str: return dumps(_with(o, self))
+
+# `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
+def stringify(value: Json, indent: int = 0) -> str:
+    return _write(value, _Style(" " * indent, indent > 0, ",", ": " if indent > 0 else ":", false, false, false))
+
+struct _Style:
+    indent: str
+    # Every element stands on its own line.
+    lines: bool
+    comma: str
+    colon: str
+    sorted: bool
+    ascii: bool
+    # `NaN` and `Infinity` as Python writes them
+    nan: bool
+
+def _write(j: Json, style: _Style) -> str:
+    parts: list[str] = []
+    _emit(j, style, 0, parts)
+    return "".join(parts)
+
+def _new_line(style: _Style, level: int, parts: list[str]):
+    if style.lines:
+        parts.append("\n" + style.indent * level)
+
+def _emit(j: Json, style: _Style, level: int, parts: list[str]):
+    # A list that has got itself as an element would never end.
+    if level > 900: raise ValueError("Circular reference detected")
+    match j:
+        case Null: parts.append("null")
+        case Bool(v): parts.append(str(v))
+        case Int(v): parts.append(str(v))
+        case Float(v): parts.append(str(v) if v - v == 0.0 else _not_finite(v) if style.nan else "null")
+        case Str(v): parts.append(quote(v, style.ascii))
+        case Tuple(items): _emit(Json.List(items), style, level, parts)
+        case Other(x):
+            if x.is_table():
+                entries = x.pairs()
+                if style.sorted: entries.sort(key=(p: (Json, Json)) => p[0])
+                _emit_fields([(_key_text(k), v) for k, v in entries], style, level, parts)
+            else:
+                _emit(x.plain(), style, level, parts)
+        case List(items):
+            if len(items) == 0:
+                parts.append("[]")
+                return
+            parts.append("[")
+            var first = true
+            for x in items:
+                if not first:
+                    parts.append(style.comma)
+                first = false
+                _new_line(style, level + 1, parts)
+                _emit(x, style, level + 1, parts)
+            _new_line(style, level, parts)
+            parts.append("]")
+        case Object(fields): _emit_fields(sorted(fields.items(), key=(p: (str, Json)) => p[0]) if style.sorted else fields.items(), style, level, parts)
+
+def _emit_fields(fields: list[(str, Json)], style: _Style, level: int, parts: list[str]):
+    if len(fields) == 0:
+        parts.append("{}")
+        return
+    parts.append("{")
+    var first = true
+    for k, v in fields:
+        if not first:
+            parts.append(style.comma)
+        first = false
+        _new_line(style, level + 1, parts)
+        parts.append(quote(k, style.ascii))
+        parts.append(style.colon)
+        _emit(v, style, level + 1, parts)
+    _new_line(style, level, parts)
+    parts.append("}")
+
+# The key of a dict as JSON writes it: `{1: "a", none: "b"}` has the names "1" and "null".
+def _key_text(k: Json) -> str:
+    match k:
+        case Str(v): return v
+        case Null: return "null"
+        case Bool(v): return str(v)
+        case Int(v): return str(v)
+        case Float(v): return str(v) if v - v == 0.0 else _not_finite(v)
+        case _: raise TypeError(f"keys must be str, int, float, bool or None, not {k.__type_name()}")
+
+# Python's json module. Its output has blanks behind `,` and `:`, and only ASCII characters.
+def loads(text) -> Json:
+    if text is bytes or text is bytearray:
+        return _parse(text.decode(), true)
+    else:
+        return _parse(text, true)
+def dumps(value: Json, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str:
+    lines = indent is not none
+    s = separators ?? ("," if lines else ", ", ": ")
+    return _write(value, _Style(_spaces(indent), lines, s[0], s[1], sort_keys, ensure_ascii, true))
+def load(file: File) -> Json: return loads(file.read())
+def dump(value: Json, file: File, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true):
+    file.write(dumps(value, indent=indent, sort_keys=sort_keys, separators=separators, ensure_ascii=ensure_ascii))
+
+def _not_finite(v: float) -> str: return "NaN" if v != v else "Infinity" if v > 0.0 else "-Infinity"
+
+# `indent=2` and `indent="  "`
+def _spaces(indent) -> str:
+    if indent is none:
+        return ""
+    elif indent is str:
+        return indent
+    else:
+        return " " * int(indent)
+
+# ------------------------------------------------------------------ errors with several arguments
+
+class __ErrorItems(Error):
+    items: tuple[Json, ...]
+    def __init__(self, items: tuple[Json, ...]): self.items = items
+    def __str__(self) -> str: return __given_text(self.items, false)
+    def __repr__(self) -> str: return __given_repr(self.items)
+    def __inside(self) -> str: return __given_text(self.items, true)
+
+def __error_items(args: Json) -> Error:
+    match args:
+        case Tuple(items): return __ErrorItems(tuple(items))
+        case _: return __ErrorItems((args,))
+
+# `e.args`
+def __error_args(e: Error) -> tuple[Json, ...]:
+    more = e.__more
+    if more is __ErrorItems: return more.items
+    # Made in the library: only the texts are known. That of one argument is `(9)`, which is no tuple.
+    if more is not none:
+        text = more.__repr__()
+        return tuple(_Shown(text[1:-1] + ",").all("")) if text != "()" else ()
+    if e is OSError and e.strerror != "": return (Json.Int(e.errno), Json.Str(e.strerror))
+    if e is KeyError and e.__bare: return tuple(_Shown(e.__text + ",").all(""))
+    return (Json.Str(e.__text),) if e.__given else ()
+
+# `e.code` of a SystemExit
+def __exit_code(e: Error) -> Json:
+    args = __error_args(e)
+    return Json.Null if len(args) == 0 else args[0]
+
+def __exit_with(code: Json) -> SystemExit:
+    match code:
+        case Null: return SystemExit()
+        case Str(s): return SystemExit(s)
+        case Bool(b): return SystemExit(1 if b else 0)
+        case Int(n): return SystemExit(n)
+        case _: return SystemExit(str(code))
+
+# Values from their `repr`: numbers, texts, true, false, none and tuples. Everything else stays a text.
+class _Shown:
+    text: str
+    at: int = 0
+    def __init__(self, text: str): self.text = text
+
+    # The values up to `end`, with a comma behind each but the last.
+    def all(self, end: str) -> list[Json]:
+        out: list[Json] = []
+        while self.at < len(self.text) and (end == "" or self.text[self.at] != end):
+            out.append(self.one())
+            if self.at < len(self.text) and self.text[self.at] == ",": self.at += 1
+            while self.at < len(self.text) and self.text[self.at] == " ": self.at += 1
+        self.at += 1
+        return out
+
+    def one(self) -> Json:
+        c = self.text[self.at]
+        if c == "(":
+            self.at += 1
+            return Json.Tuple(self.all(")"))
+        if c == "'" or c == '"': return Json.Str(self.quoted(c))
+        start = self.at
+        depth = 0
+        while self.at < len(self.text):
+            c = self.text[self.at]
+            if depth == 0 and (c == "," or c == ")"): break
+            if c in "([{<": depth += 1
+            if c in ")]}>": depth -= 1
+            self.at += 1
+        word = self.text[start:self.at]
+        match word:
+            case "true": return Json.Bool(true)
+            case "false": return Json.Bool(false)
+            case "none": return Json.Null
+            case _: pass
+        try: return Json.Int(int(word))
+        except ValueError: pass
+        try: return Json.Float(float(word))
+        except ValueError: return Json.Str(word)
+
+    def quoted(self, end: str) -> str:
+        out = ""
+        self.at += 1
+        while self.at < len(self.text) and self.text[self.at] != end:
+            c = self.text[self.at]
+            self.at += 1
+            if c == "\\":
+                c = self.text[self.at]
+                self.at += 1
+                match c:
+                    case "n": c = "\n"
+                    case "t": c = "\t"
+                    case "r": c = "\r"
+                    case "x" | "u" | "U":
+                        n = {"x": 2, "u": 4, "U": 8}[c]
+                        c = chr(int(self.text[self.at:self.at + n], 16))
+                        self.at += n
+                    case _: pass
+            out += c
+        self.at += 1
+        return out

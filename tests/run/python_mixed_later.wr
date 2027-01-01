@@ -1,0 +1,12 @@
+d = {"user": "cy"}
+d["n"] = 5
+print(d)
+xs = [1, 2]
+xs.append("a")
+print(xs)
+def make():
+    r = {"id": 1}
+    r["name"] = "x"
+    r["tags"] = ["a"]
+    return r
+print(make())

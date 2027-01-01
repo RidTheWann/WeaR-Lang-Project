@@ -1,0 +1,14 @@
+# A registry with classes as keys that is a decorator itself.
+class Registry:
+    def __init__(self): self.items = {}
+    def register(self, cls):
+        self.items[cls] = cls.__name__.lower()
+        return cls
+    def name_of(self, x): return self.items.get(type(x), "?")
+reg = Registry()
+@reg.register
+class Dog: pass
+@reg.register
+class Cat: pass
+class Cow: pass
+print(reg.name_of(Dog()), reg.name_of(Cat()), reg.name_of(Cow()), len(reg.items))

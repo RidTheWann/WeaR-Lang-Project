@@ -1,0 +1,11 @@
+# Values beyond 2**53 need the native or the wasm target.
+big = 9223372036854775807
+print(big, big div 10, big % 1000)
+print(-9223372036854775807 - 1)
+print(1 << 62, (1 << 62) - 1 + (1 << 62))
+x: u64 = 18446744073709551615
+print(x, x >> 1, x % 10, x div 3)
+print(hex(x), hex(-9223372036854775807 - 1), bin(1 << 40))
+print(f"{big:,}", f"{x:x}", f"{x:_}")
+print(int(x), u64(-1), i32(big), u32(big))
+print(3037000499 * 3037000499)

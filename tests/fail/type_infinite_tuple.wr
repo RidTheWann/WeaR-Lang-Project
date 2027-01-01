@@ -1,0 +1,2 @@
+def f[T](x: T) -> int: return f((x, x))  # error: `f` would have to be compiled for endlessly many types
+print(f(1))

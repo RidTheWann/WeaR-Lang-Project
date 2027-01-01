@@ -1,0 +1,29 @@
+# dicts with names for values: ints stay ints next to floats
+import json
+def mean(xs): return sum(xs) / len(xs)
+def stats(xs): return {"count": len(xs), "mean": mean(xs), "max": max(xs)}
+s = stats([1, 2, 3, 6])
+print(s, s["count"], f"{s['mean']:.1f}", s["max"] + 1, s["count"] * s["mean"])
+for k, v in s.items(): print(k, v)
+for i in range(s["count"]): print(i, end=" ")
+print([10, 20, 30, 40, 50][s["count"]])
+d = {"price": 2.5, "qty": 3}
+print(d, d["qty"], json.dumps(d), sum(d.values()), max(d, key=d.get), sorted(d.items(), key=lambda kv: kv[1]))
+rows = [{"price": 4, "qty": 1}, {"price": 2.5, "qty": 3}]
+for r in rows: print(r["qty"], r["price"], r["qty"] * r["price"])
+print(sum(r["qty"] * r["price"] for r in rows), sorted(rows, key=lambda r: r["price"])[0], min(r["price"] for r in rows))
+cost = {"food": 0, "rent": 0}
+cost["food"] += 2.5
+print(cost)
+cost2 = {"food": 0, "rent": 0, "fun": 0}
+for k, v in [("food", 1.25), ("fun", 2.5)]: cost2[k] += v
+print(cost2)
+r = {}
+r["n"] = 3
+r["avg"] = 2.5
+print(r, r["n"] // 2)
+def empty(xs):
+    if not xs: return {"n": 0, "avg": 0}
+    return {"n": len(xs), "avg": sum(xs) / len(xs)}
+print(empty([]), empty([1, 2]))
+def total(p: dict[str, float]) -> float: return sum(p.values())

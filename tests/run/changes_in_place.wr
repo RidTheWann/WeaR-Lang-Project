@@ -1,0 +1,73 @@
+# `o.b += [5]`, `o[0] += [6]`, `xs *= 2`: lists, deques and objects with `__iadd__` change, other names for them see it
+from collections import deque
+class Own:
+    def __init__(self): self._b = [1]
+    @property
+    def b(self): return self._b
+    @b.setter
+    def b(self, v): self._b = v
+    def __getitem__(self, k): return self._b
+    def __setitem__(self, k, v): self._b = v
+o = Own()
+first = o.b
+o.b += [5]
+print(first, o.b is first)
+o[0] += [6]
+o.b *= 2
+print(first, o.b is first, o[0] is first)
+class V:
+    def __init__(self, n): self.n = n
+    def __add__(self, o): return V(self.n + o.n)
+    def __iadd__(self, o):
+        self.n += o.n
+        return self
+    def __isub__(self, k):
+        self.n -= k
+        return self
+class H:
+    def __init__(self): self._v = V(1)
+    @property
+    def v(self): return self._v
+    @v.setter
+    def v(self, x): self._v = x
+h = H()
+w = h.v
+h.v += V(5)
+h.v -= 2
+print(w.n, h.v is w)
+def double(xs): xs *= 2
+a = [1, 2]
+double(a)
+b = a
+b *= 0
+print(a, b, a is b)
+d = {"k": [1]}
+e = d["k"]
+d["k"] *= 3
+print(d, e)
+class L:
+    def __init__(self): self.xs = ["a"]
+l = L()
+m = l.xs
+l.xs *= 2
+print(m, l.xs)
+q = deque([1, 2], maxlen=3)
+r = q
+q *= 2
+print(q, r, q is r)
+n = 3
+z = [0]
+z *= n + 1
+print(z)
+def f():
+    yy = [[1]]
+    y2 = yy
+    yy *= 3
+    yy[0].append(1)
+    return yy, y2 is yy
+print(f())
+t = (1, 2)
+t *= 2
+s = "ab"
+s *= 2
+print(t, s)

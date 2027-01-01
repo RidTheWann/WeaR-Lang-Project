@@ -1,0 +1,28 @@
+# list and int as functions without arguments; functions with default values in fields
+class D:
+    def __init__(self, factory): self.factory = factory
+    def get(self): return self.factory()
+print(D(list).get() == [1])
+f = dict
+d = f(); d["a"] = 1; print(d)
+g = list
+print(g("abc"))
+def make(kind): return kind()
+print(make(int), make(str) == "", make(float))
+x = make(list); x.append(3); print(x)
+class E:
+    def __init__(self, factory): self.factory = factory; self.d = {}
+    def get(self, k):
+        if k not in self.d: self.d[k] = self.factory()
+        return self.d[k]
+d = E(list); d.get("x").append(1); print(d.d)
+class F:
+    def __init__(self, f): self.f = f
+    def get(self): return self.f()
+def one(a=1): return a + 1
+print(F(one).get())
+class G:
+    def __init__(self, f): self.f = f
+    def get(self): return self.f(5)
+def two(a=1): return a + 1
+print(G(two).get())

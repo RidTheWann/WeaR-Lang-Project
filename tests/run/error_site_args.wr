@@ -1,0 +1,11 @@
+struct P:
+    x: int
+    def grow(self, by: int): self.x += by
+def num(s: str) -> int:
+    return int(s)
+ps = [P(1)]
+ps[0].grow(num("4"))
+print(ps)
+ps[0].grow(
+    num("4") +
+    int("q"))

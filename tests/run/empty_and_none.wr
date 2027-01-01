@@ -1,0 +1,52 @@
+# Loops and calls with values that have no type of their own: `None`, empty lists and dicts.
+for x in [None, None]: print("a", x)
+def show(x): print("b", x)
+show(None)
+def traced(f):
+    def w(*a):
+        print("in", len(a))
+        return f(*a)
+    return w
+@traced
+def g(x): print("g", x)
+g(None)
+f = lambda x: print("f", x)
+f(None)
+for a, b in [(None, 1), (None, 2)]: print("t", a, b)
+for a, b in [(None, []), (None, [])]: print("t", a, b)
+xs = [[], []]
+for x in xs:
+    print("row", x)
+    for y in x: print("never", y.name)
+for x in [{}]: print("d", x)
+for i, r in enumerate([[]]): print(i, r)
+def each(fn, xs):
+    for x in xs:
+        fn(x)
+each(lambda r: print("r", len(r)), [[], []])
+each(lambda r: print("never", r.foo), [])
+print([len(r) for r in [[], []]], [r for r in []], {k: v for k, v in {}.items()})
+print(sum([]), list(map(lambda q: q.zz, [])), sorted([], key=lambda q: q.zz))
+ys = []
+def gen():
+    if len(ys) > 0: yield None
+for v in gen(): print("never", v)
+def gen2():
+    yield None
+for v in gen2(): print("one", v)
+ys = []
+def add(v): ys.append(v)
+add(None)
+for y in ys: print("y", y)
+class N:
+    def __init__(self, v=None): self.v = v; self.kids = []
+    def walk(self):
+        print("walk", self.v)
+        for k in self.kids: k.walk()
+N().walk()
+from functools import reduce
+print(reduce(lambda a, b: a + b, [], 5))
+q = [[]]
+while q:
+    p = q.pop()
+    print("p", p)

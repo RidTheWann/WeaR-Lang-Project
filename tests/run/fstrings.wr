@@ -1,0 +1,18 @@
+name = "Wear"
+n = 42
+pi = 3.14159265
+print(f"hello {name}, {n + 1}, {name.upper()}!")
+print(f"{{literal}} {n}%", f"", f"{name}")
+print(f"{n=} {n + 1=} {name=}")
+print(f"{'nested ' + "quotes"} {[1, 2][0]} { {'a': 1}['a'] }")
+print(f"{pi:.2f}|{pi:8.3f}|{pi:<8.1f}|{pi:^9.2f}|{pi:+.0f}|{pi:e}|{pi:.3g}")
+print(f"{n:5d}|{n:<5}|{n:^6}|{n:05d}|{n:+d}|{n:x}|{n:#x}|{n:b}|{n:o}|{n:#b}")
+print(f"{name:>8}|{name:<8}|{name:^8}|{name:*^10}|{name:.2}|{name:s}")
+print(f"{1234567:,}|{1234567.891:,.2f}|{1234567:_}|{0.256:.1%}")
+print(rf"raw \n {n}", fr"\d{n}")
+print(f"{none} {true} {(1, 'a')} {[1.5, 2]}")
+print(f"""multi
+line {n}""")
+width = 3
+print(f"{'x' * width}{width * 2}")
+print(f"{n if n > 40 else 0} {n > 40}")

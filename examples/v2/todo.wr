@@ -1,0 +1,69 @@
+# A to-do list on the command line, kept in a JSON file.
+#
+#     wear run examples/v2/todo.wr -- add "Write the report"
+#     wear run examples/v2/todo.wr -- done 1
+#     wear run examples/v2/todo.wr -- list
+
+import json
+import os
+
+FILE = os.env("TODO_FILE", "todo.json")
+
+class Task:
+    title: str
+    done: bool = false
+
+    def to_json(self) -> json.Json:
+        return json.Json.Object({"title": json.Json.Str(self.title), "done": json.Json.Bool(self.done)})
+
+    def __str__(self) -> str:
+        return ("[x] " if self.done else "[ ] ") + self.title
+
+def load() -> list[Task]:
+    if not file_exists(FILE): return []
+    return [Task(t["title"].as_str(), t["done"].as_bool()) for t in json.parse(read_file(FILE)).as_list()]
+
+def save(tasks: list[Task]):
+    write_file(FILE, json.stringify(tasks, indent=2) + "\n")
+
+def show(tasks: list[Task]):
+    if not tasks:
+        print("Nothing to do.")
+        return
+    for i, task in enumerate(tasks, 1): print(f"{i:2}. {task}")
+    open = tasks.filter(t => not t.done)
+    print(f"{len(open)} of {len(tasks)} open")
+
+# The task with the number in `text`, counted from 1.
+def pick(tasks: list[Task], text: str) -> int:
+    n = text.to_int() ?? 0
+    if n < 1 or n > len(tasks): raise ValueError(f"there is no task '{text}'")
+    return n - 1
+
+def run(command: str, rest: list[str]):
+    tasks = load()
+    match command:
+        case "list": show(tasks)
+        case "add":
+            if not rest: raise ValueError("add needs a title")
+            tasks.append(Task(" ".join(rest)))
+            save(tasks)
+            show(tasks)
+        case "done" | "remove":
+            if not rest: raise ValueError(command + " needs the number of a task")
+            i = pick(tasks, rest[0])
+            if command == "done": tasks[i].done = true
+            else: tasks.pop(i)
+            save(tasks)
+            show(tasks)
+        case "demo":
+            for title in ["Learn WeaR", "Write a game", "Ship it"]: tasks.append(Task(title))
+            tasks[0].done = true
+            show(tasks)
+        case _: raise ValueError(f"unknown command '{command}' (list, add, done, remove, demo)")
+
+try:
+    run(args()[0] if args() else "demo", args()[1:])
+except Error as e:
+    eprint("todo: " + e.message)
+    exit(1)

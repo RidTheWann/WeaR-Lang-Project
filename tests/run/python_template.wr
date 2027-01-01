@@ -1,0 +1,20 @@
+import string
+from string import Template
+
+t = Template("$who likes ${what}s, costs $$$price")
+print(t.substitute(who="Tim", what="kung pao", price=5), t.substitute({"who": "A", "what": 1.5, "price": True}))
+print(t.safe_substitute(who="Tim"), t.safe_substitute({"what": "x"}, who="y"), t.substitute({"who": "a", "what": "b", "price": 1}, who="c"))
+data = {"name": "Budi", "city": "Medan"}
+print(Template("Hi $name from $city, ${name}!").substitute(data), string.Template("no names").substitute(), t.template)
+print(Template("$_a1 $B_2x $a-b $é").safe_substitute(_a1=[1, "x"], B_2x=None, a=[1, 2]))
+try:
+    t.substitute(who="x")
+except KeyError as e:
+    print("KeyError:", e)
+for text in ["a $", "$1", "line\nab ${x", "${}", "${a b}", "$ x"]:
+    try:
+        print(Template(text).substitute(x=1, a=2))
+    except ValueError as e:
+        print("ValueError:", e)
+    print(Template(text).safe_substitute(x=1, a=2), Template(text).is_valid())
+print(Template("$a ${b} $a $$c $d").get_identifiers(), Template("$a").is_valid())

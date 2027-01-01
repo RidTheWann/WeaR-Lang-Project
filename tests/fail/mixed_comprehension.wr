@@ -1,0 +1,19 @@
+# strict
+class Cat:
+    def __init__(self): self.name = "Tom"
+
+class Car:
+    def __init__(self): self.speed = 100
+
+things = list((Cat(), Car()))
+print(things[1].age)  # error: `Car | Cat` has no field or method `age`
+
+row = ("Budi", Cat())
+print(list(row))  # error: elements must have one type: `str` and `Cat` do not go together
+print([x for x in row])  # error: elements must have one type: `str` and `Cat` do not go together
+print({1: x for x in row})  # error: elements must have one type
+print([(lambda: x) for x in row][1]())  # error: `fn() -> str` and `fn() -> Cat` do not go together
+print([[x] for x in row])  # error: `list[str]` and `list[Cat]` do not go together
+
+def f(*args): return [a for a in args]  # error: elements must have one type: `int` and `Cat` do not go together
+print(f(1, Cat()))

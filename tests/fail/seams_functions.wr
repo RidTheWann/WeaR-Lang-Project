@@ -1,0 +1,7 @@
+from typing import Callable
+def each(fn: Callable[[str], int]): fn("a")
+def nothing(s: str) -> None: pass
+def number(n: int) -> int: return n
+each(nothing)  # error: argument `fn` of `each` must be `fn(str) -> int`, not `fn(str)`
+each(number)   # error: argument `fn` of `each` must be `fn(str) -> int`, not `fn(int) -> int`
+x = [print(i) for i in range(2)]  # warning: this call returns no value

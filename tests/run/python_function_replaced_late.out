@@ -1,0 +1,7 @@
+55
+190392490709135
+call hello ('Ann', '!') {}
+call hello ('Bob', '?') {}
+Hi Ann! Hi Bob?
+call area (2, 3) {}
+6 6

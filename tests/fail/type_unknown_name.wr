@@ -1,0 +1,4 @@
+count = 1
+print(cuont)      # error: unknown name `cuont`
+prnt("x")         # error: unknown function `prnt`
+def f(a: Strng): pass   # error: unknown type `Strng`

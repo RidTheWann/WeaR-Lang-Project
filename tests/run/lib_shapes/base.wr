@@ -1,0 +1,6 @@
+print("base loaded")
+value = 1
+def bump() -> int:
+    global value
+    value += 1
+    return value

@@ -1,0 +1,15 @@
+# x == obj asks the object on the right side
+class S:
+    def __init__(self, n): self.n = n
+    def __eq__(self, o): return self.n == (o.n if isinstance(o, S) else o)
+    def __hash__(self): return hash(self.n)
+a = S("a")
+print(a == "a", "a" == a, "b" == a, "a" != a, a == S("a"), S("a") in ["a", "b"])
+class T:
+    def __init__(self, n): self.n = n
+    def __eq__(self, o):
+        if isinstance(o, T): return self.n == o.n
+        if isinstance(o, int): return self.n == o
+        return NotImplemented
+t = T(3)
+print(t == 3, 3 == t, t == "x", "x" == t, t == T(3), t != 3, 3 != t, t == None)

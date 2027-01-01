@@ -1,0 +1,2 @@
+print("ok")
+name = "abc       # error: this string is never closed

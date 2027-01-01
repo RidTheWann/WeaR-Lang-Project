@@ -1,0 +1,193 @@
+from typing import Optional, Callable
+
+class Node:
+    def __init__(self, value: int, next: Optional["Node"] = None):
+        self.value = value
+        self.next = next
+
+class Leaf(Node):
+    def __init__(self, value: int, tag: str):
+        super().__init__(value)
+        self.tag = tag
+
+class Parser:
+    def __init__(self, text: str):
+        self.items = text.split()
+        self.pos = 0
+        self.current: Optional[str] = self.items[0] if self.items else None
+        self.log: list[str] = []
+        self.hook: Optional[Callable[[str], None]] = None
+        self.table: Optional[dict[str, int]] = None
+        self.node: Node = Leaf(1, "t")
+        self.limit: Optional[int] = None
+        self.pair: Optional[tuple[int, int]] = None
+
+    def note(self, what: str):
+        self.log.append(what)
+
+    def advance(self):
+        self.pos += 1
+        self.current = self.items[self.pos] if self.pos < len(self.items) else None
+
+    @property
+    def look(self) -> Optional[str]:
+        return self.items[self.pos + 1] if self.pos + 1 < len(self.items) else None
+
+    def run(self) -> list[str]:
+        out = []
+        while self.current is not None:
+            self.note("see " + self.current)
+            if self.current.isdigit():
+                out.append("num " + self.current)
+            elif self.look is not None and self.look.isdigit():
+                self.note("peek")
+                out.append("pre " + self.current + self.look)
+            else:
+                out.append(self.current.upper())
+            self.advance()
+        return out
+
+    def rest(self):
+        if self.hook is not None:
+            self.note("hook")
+            self.hook("called")
+        if self.table is None:
+            self.table = {}
+        self.note("table")
+        self.table["a"] = 1
+        self.table["a"] += 2
+        self.note("again")
+        for k in self.table:
+            self.note(k)
+            print(k, self.table[k], len(self.table), "a" in self.table)
+        for k, v in self.table.items():
+            print(k, v)
+        if self.limit is not None:
+            self.note("limit")
+            if self.limit > 3 and 1 < self.limit < 100:
+                self.note("in")
+                print(self.limit + 1, -self.limit, self.limit * 2, float(self.limit), int(self.limit))
+                self.limit += 1
+                print(self.limit)
+        if isinstance(self.node, Leaf):
+            self.note("leaf")
+            print(self.node.tag, self.node.value)
+        if self.pair is not None:
+            self.note("pair")
+            a, b = self.pair
+            print(a + b, self.pair[0])
+        if self.pair:
+            self.note("p")
+            for x in self.pair:
+                print(x)
+
+p = Parser("a 1 b c 22")
+print(p.run())
+print(p.current is None, p.log)
+p.hook = lambda s: print("hook", s)
+p.limit = 9
+p.pair = (3, 4)
+p.rest()
+
+def chain(n: Optional[Node]) -> int:
+    total = 0
+    while n is not None:
+        total += n.value
+        if n.next is not None:
+            print("next", n.next.value)
+            print("still", n.next.value)
+        n = n.next
+    return total
+
+print(chain(Node(1, Node(2, Node(3)))))
+
+class Box:
+    def __init__(self):
+        self.name: Optional[str] = None
+        self.parts: Optional[list[str]] = None
+
+    def show(self):
+        print("show", self.name)
+
+    def go(self):
+        self.name = "box"
+        self.show()
+        name = self.name
+        self.show()
+        print(name.title(), len(self.name))
+        self.parts = ["x", "y"]
+        self.show()
+        print(", ".join(self.parts), sorted(self.parts), max(self.parts))
+        print(self.parts[0], self.parts[-1:], [s + "!" for s in self.parts])
+        f = lambda: self.name.upper()
+        self.show()
+        print(f())
+        self.name = None
+        self.show()
+        if self.name is None:
+            print("none now")
+
+Box().go()
+
+
+class Sure:
+    def __init__(self):
+        self.x: Optional[str] = "a"
+    def clear(self):
+        self.x = None
+    def f(self):
+        if self.x is not None:
+            self.clear()
+            print(self.x)
+            print(self.x is None)
+            if self.x is None:
+                print("cleared")
+            y = self.x
+            print(y)
+            print(self.x == "a", self.x != None, not self.x)
+c = Sure()
+c.f()
+
+class User:
+    def __init__(self, name: str, mail: Optional[str] = None):
+        self.name = name
+        self._mail = mail
+
+    @property
+    def mail(self) -> Optional[str]:
+        return self._mail
+
+    @property
+    def domain(self) -> Optional[str]:
+        if self.mail is None:
+            return None
+        return self.mail.split("@")[1]
+
+for u in [User("a", "a@x.org"), User("b")]:
+    if u.mail is not None:
+        print(u.name, len(u.mail), u.mail.upper())
+    if u.mail and u.domain:
+        print(u.domain + "!")
+    print(u.mail.upper() if u.mail else "-")
+    while u.mail is not None and len(u.mail) > 3:
+        print(u.mail)
+        break
+class A:
+    def __init__(self):
+        self.x: str | None = None
+        self.xs: list[int] | None = None
+    def set(self): self.x = "a"
+    def log(self): print("log")
+    def f(self):
+        if self.x is not None:
+            self.log()
+            print(self.x.upper())
+        if self.xs is None:
+            self.xs = []
+        self.xs.append(1)
+        self.log()
+        self.xs.append(2)
+        return len(self.xs)
+a = A()
+a.set()
+print(a.f())

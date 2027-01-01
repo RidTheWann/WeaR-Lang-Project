@@ -1,0 +1,76 @@
+import asyncio
+from dataclasses import dataclass
+
+@dataclass
+class User:
+    name: str
+    age: int
+
+async def load(name):
+    await asyncio.sleep(0)
+    if name == "x":
+        raise LookupError("no user x")
+    if name == "t":
+        raise TimeoutError()
+    return User(name, len(name))
+
+async def silent(ok):
+    if not ok:
+        raise ValueError("not ok")
+
+async def number():
+    return 42
+
+async def text():
+    raise OSError("disk")
+
+def total(xs: list[int]) -> int:
+    return sum(xs)
+
+async def main():
+    names = ["ana", "x", "budi", "t"]
+    results = await asyncio.gather(*(load(n) for n in names), return_exceptions=True)
+    for name, r in zip(names, results):
+        if isinstance(r, LookupError):
+            print(name, "lookup", r)
+        elif isinstance(r, Exception):
+            print(name, "other", type(r).__name__)
+        else:
+            print(name, r.age, r)
+    oldest = max((r for r in results if not isinstance(r, Exception)), key=lambda u: u.age)
+    print(oldest.name)
+    print([isinstance(r, User) for r in results])
+    print(results[0].name)
+    users = [r for r in results if isinstance(r, User)]
+    print(sum(u.age for u in users))
+    for r in await asyncio.gather(silent(True), silent(False), return_exceptions=True):
+        if r is None:
+            print("fine")
+        else:
+            print("error", r)
+    a, b = await asyncio.gather(number(), text(), return_exceptions=True)
+    print(a, repr(b))
+    if not isinstance(a, BaseException):
+        print(a + 1)
+    if isinstance(b, OSError):
+        print("os", b)
+    print(sum(1 for r in results if isinstance(r, Exception)))
+    ok = await asyncio.gather(number(), number(), return_exceptions=True)
+    print(ok, ok[0] + ok[1], ok[0] * 2)
+    x: int = ok[0]
+    print(x)
+    try:
+        for r in results:
+            if isinstance(r, Exception):
+                raise r
+    except LookupError as e:
+        print("raised", e)
+    tasks = [asyncio.create_task(load(n)) for n in names]
+    await asyncio.wait(tasks)
+    for t in tasks:
+        if t.exception():
+            print("task error", t.exception())
+        else:
+            print("task", t.result().name)
+
+asyncio.run(main())

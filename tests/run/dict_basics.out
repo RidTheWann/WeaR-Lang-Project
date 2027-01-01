@@ -1,0 +1,21 @@
+{'b': 2, 'a': 1, 'c': 3} 3 1 true false true
+{'b': 20, 'a': 6, 'c': 3}
+6 none 0 6
+dict_keys(['b', 'a', 'c']) dict_values([20, 6, 3]) dict_items([('b', 20), ('a', 6), ('c', 3)])
+20 none -1 {'a': 6, 'c': 3}
+KeyError 'b'
+{'a': 6, 'c': 3, 'b': 7}
+1 1 {'a': 6, 'c': 3, 'b': 7, 'x': 1}
+true false {'c': 3, 'b': 7}
+{'c': 30, 'b': 7, 'e': 5}
+30 0 false true
+c 30
+b 7
+e 5
+c 30;b 7;e 5;
+30 7 5 
+0 c 1 b 2 e 
+{} true true
+{3: ['one', 'two', 'six'], 5: ['three'], 4: ['four']}
+t x 1
+{'a': 2, 'b': 4} {1: 'x', 2: 'y'}

@@ -1,0 +1,45 @@
+# The Indonesian names of functions and types mean exactly the same as the English ones.
+impor json
+
+untuk i dalam rentang(3):
+    kuadrat = i * i
+cetak(i, kuadrat)
+untuk i dalam rentang(1, 3):
+    cetak(i)
+cetak(i)
+untuk x dalam urutkan([3, 1]):
+    y = x
+cetak(y)
+untuk x dalam daftar([7]):
+    y = x
+cetak(y)
+untuk a, b dalam zip([1, 2], rentang(2)):
+    y = a + b
+cetak(y)
+
+config = {"host": "h", "port": 80}
+cetak(kamus(config, debug=salah))
+cetak(kamus(a=1, b=2), kamus({"a": 1}, c=3))
+
+Angka = bulat | desimal
+Baris = daftar[bulat]
+Peta = kamus[teks, bulat]
+Bilangan = bulat
+alias banyak = len
+fungsi hitung(a: Angka, b: Baris, p: Peta) -> Bilangan:
+    kembalikan bulat(a) + panjang(b) + banyak(p)
+cetak(hitung(2.5, [1, 2], {"a": 1}), Bilangan("7") + 1)
+
+fungsi total(*nilai):
+    kembalikan jumlah(nilai), terbesar(nilai), daftar(nilai)
+cetak(total(1, 5, 2))
+
+impor argparse
+parser = argparse.ArgumentParser(prog="p", exit_on_error=salah)
+parser.add_argument("n", type=bulat)
+parser.add_argument("--rasio", type=desimal, default=0.5)
+cetak(parser.parse_args(["3"]))
+coba:
+    parser.parse_args(["x"])
+tangkap argparse.ArgumentError sebagai e:
+    cetak(e)

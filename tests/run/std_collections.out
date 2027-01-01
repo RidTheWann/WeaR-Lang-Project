@@ -1,0 +1,13 @@
+deque([0, 1, 2, 3, 4]) 5 0 4 true false 0 4
+0 4 [1, 2, 3]
+deque([170, 180, 190]) 540
+170 180 190 
+deque([190, 170, 180])
+deque([170, 7, 190])
+deque([]) true none empty
+Counter({'i': 4, 's': 4, 'p': 2, 'm': 1}) 4 0 [('i', 4), ('s', 4)] 11 4
+('z', 10) true 0
+[0, 1, 2, 3, 4, 5] none
+urgent 4 urgent ('write', 2.0) read sleep true
+{'a': ['apple', 'avocado'], 'b': ['banana', 'blueberry'], 'c': ['cherry']} true none 3
+defaultdict(<class 'int'>, {'a': 2, 'b': 1, 'c': 1})

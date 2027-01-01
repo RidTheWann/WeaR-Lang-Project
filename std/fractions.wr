@@ -1,0 +1,531 @@
+# Exact fractions as in Python. The numerator and the denominator are 64-bit integers (on JavaScript
+# they are exact up to 2**53 - 1): a result that does not fit raises OverflowError, `//` and `%` also
+# when only a number on the way does not fit.
+
+import math
+
+_LIMIT = 9007199254740991 if __is_js() else 9223372036854775807
+# Products of two numbers up to here, and the sum of two of them, always fit.
+_SMALL = 33554432 if __is_js() else 1073741824
+
+struct Fraction:
+    numerator: int
+    denominator: int
+
+    # Fraction(3, 4), Fraction("3/4"), Fraction("0.75") and Fraction(0.75) are the same.
+    # _reduced: the two numbers have no common factor and the denominator is positive.
+    def __init__(self, numerator=0, denominator=none, _reduced: bool = false):
+        if denominator is none:
+            if numerator is Fraction:
+                n, d = numerator.numerator, numerator.denominator
+            elif numerator is str:
+                n, d = _parse(numerator)
+            elif numerator is float:
+                n, d = _parts_of_float(numerator)
+            elif __has_method(numerator, "__as_text"):
+                # A value from JSON
+                if numerator.__is_kind__("str"):
+                    n, d = _parse(numerator.__as_str())
+                else:
+                    n, d = _parts_of_float(numerator.__as_float())
+            elif __has_method(numerator, "as_integer_ratio"):
+                n, d = numerator.as_integer_ratio()
+            else:
+                n, d = _checked(int(numerator)), 1
+        elif numerator is int and denominator is int:
+            n, d = (numerator, denominator) if _reduced else _reduce(numerator, denominator)
+        else:
+            q = _quotient(Fraction(numerator), Fraction(denominator))
+            n, d = q.numerator, q.denominator
+        self.numerator = n
+        self.denominator = d
+
+    @static
+    def __from__(n: int) -> Fraction: return _raw(_checked(n), 1)
+    @static
+    def from_float(x) -> Fraction: return Fraction(x)
+    @static
+    def from_decimal(x) -> Fraction: return Fraction(x)
+
+    def as_integer_ratio(self) -> (int, int): return (self.numerator, self.denominator)
+    def is_integer(self) -> bool: return self.denominator == 1
+
+    # The nearest fraction with a denominator up to max_denominator.
+    def limit_denominator(self, max_denominator: int = 1000000) -> Fraction:
+        if max_denominator < 1:
+            raise ValueError("max_denominator should be at least 1")
+        if self.denominator <= max_denominator:
+            return self
+        # p0/q0 and p1/q1 are the last two convergents of the continued fraction.
+        var p0, q0, p1, q1 = 0, 1, 1, 0
+        var n, d = self.numerator, self.denominator
+        while true:
+            a = n div d
+            if q1 > 0 and a > (max_denominator - q0) div q1:
+                break
+            p0, q0, p1, q1 = p1, q1, p0 + a * p1, q0 + a * q1
+            n, d = d, n % d
+        k = (max_denominator - q0) div q1
+        if q0 + k * q1 <= self.denominator div 2 div d:
+            return _raw(p1, q1)
+        return _raw(p0 + k * p1, q0 + k * q1)
+
+    # With a float the result is a float.
+    def __add__(self, o):
+        if o is float: return float(self) + o
+        else: return _sum(self, _operand(o))
+    def __radd__(self, o):
+        if o is float: return o + float(self)
+        else: return _sum(_operand(o), self)
+    def __sub__(self, o):
+        if o is float: return float(self) - o
+        else: return _sum(self, -_operand(o))
+    def __rsub__(self, o):
+        if o is float: return o - float(self)
+        else: return _sum(_operand(o), -self)
+    def __mul__(self, o):
+        if o is float: return float(self) * o
+        else: return _product(self, _operand(o))
+    def __rmul__(self, o):
+        if o is float: return o * float(self)
+        else: return _product(_operand(o), self)
+    def __truediv__(self, o):
+        if o is float: return float(self) / o
+        else: return _quotient(self, _operand(o))
+    def __rtruediv__(self, o):
+        if o is float: return o / float(self)
+        else: return _quotient(_operand(o), self)
+    # The whole number below self / o.
+    def __floordiv__(self, o):
+        if o is float: return float(self) div o
+        else: return _floor_quotient(self, _operand(o))
+    def __rfloordiv__(self, o):
+        if o is float: return o div float(self)
+        else: return _floor_quotient(_operand(o), self)
+    def __mod__(self, o):
+        if o is float: return float(self) % o
+        else: return _remainder(self, _operand(o))
+    def __rmod__(self, o):
+        if o is float: return o % float(self)
+        else: return _remainder(_operand(o), self)
+    # A whole exponent gives a fraction, any other exponent a float.
+    def __pow__(self, o):
+        if o is int: return _power(self, o)
+        elif o is float: return float(self) ** o
+        else: return float(self) ** float(_operand(o))
+    def __rpow__(self, o):
+        if o is float: return o ** float(self)
+        else: return float(_operand(o)) ** float(self)
+
+    def __neg__(self) -> Fraction: return _raw(-self.numerator, self.denominator)
+    def __pos__(self) -> Fraction: return self
+    def __abs__(self) -> Fraction: return _raw(abs(self.numerator), self.denominator)
+    def __bool__(self) -> bool: return self.numerator != 0
+    def __int__(self) -> int: return self.__trunc__()
+    def __trunc__(self) -> int:
+        return -(-self.numerator div self.denominator) if self.numerator < 0 else self.numerator div self.denominator
+    def __floor__(self) -> int: return self.numerator div self.denominator
+    def __ceil__(self) -> int: return -(-self.numerator div self.denominator)
+    # Halves go to the even number.
+    def __round__(self) -> int:
+        q = self.numerator div self.denominator
+        r = self.numerator % self.denominator
+        rest = self.denominator - r
+        return q + 1 if r > rest or r == rest and q % 2 == 1 else q
+    def __round__(self, ndigits: int) -> Fraction:
+        shift = _raw(_whole_power(10, abs(ndigits)), 1)
+        if ndigits > 0:
+            return _quotient(_raw(round(_product(self, shift)), 1), shift)
+        return _product(_raw(round(_quotient(self, shift)), 1), shift)
+    # The nearest float.
+    def __float__(self) -> float:
+        if self.denominator <= 9007199254740991 and abs(self.numerator) <= 9007199254740991:
+            return self.numerator / self.denominator
+        var n = abs(self.numerator)
+        d = self.denominator
+        var q = n div d
+        var r = n % d
+        var e = 0
+        # Two bits more than a float has, and whether anything is left behind them.
+        while q < 18014398509481984:
+            r, bit = _twice(r, d)
+            q = q * 2 + bit
+            e -= 1
+        if r != 0:
+            q |= 1
+        x = math.ldexp(float(q), e)
+        return -x if self.numerator < 0 else x
+
+    def __lt__(self, o: Fraction) -> bool: return _compare(self, o) < 0
+    def __cmp__(self, o, equality: bool) -> float:
+        if o is float: return _compare_float(self, o)
+        else: return float(_compare(self, _operand(o)))
+    def __hash__(self) -> int: return hash((self.numerator, self.denominator))
+
+    def __str__(self) -> str:
+        return str(self.numerator) if self.denominator == 1 else f"{self.numerator}/{self.denominator}"
+    def __repr__(self) -> str: return f"Fraction({self.numerator}, {self.denominator})"
+    def __format__(self, spec: str) -> str: return _format(self, spec)
+
+def _raw(n: int, d: int) -> Fraction: return Fraction(n, d, true)
+# For an operand only ints and Fractions fit, not all that Fraction(x) takes.
+def _operand(x: Fraction) -> Fraction: return x
+
+# ---- whole numbers that do not overflow
+
+def _too_large() -> OverflowError:
+    return OverflowError("a fraction needs numbers of at most " + ("2**53 - 1 here" if __is_js() else "64 bits"))
+
+def _checked(n: int) -> int:
+    if n < -_LIMIT:
+        raise _too_large()
+    return n
+
+def _times(a: int, b: int) -> int:
+    if a != 0 and abs(b) > _LIMIT div abs(a):
+        raise _too_large()
+    return a * b
+
+def _plus(a: int, b: int) -> int:
+    if a > 0 and b > _LIMIT - a or a < 0 and b < -_LIMIT - a:
+        raise _too_large()
+    return a + b
+
+def _whole_power(n: int, k: int) -> int:
+    if n == 0 or n == 1:
+        return 1 if k == 0 else n
+    if n == -1:
+        return 1 if k % 2 == 0 else -1
+    var out = 1
+    for _ in range(k):
+        out = _times(out, n)
+    return out
+
+# 2 * r = bit * d + the new r, for 0 <= r < d.
+def _twice(r: int, d: int) -> (int, int):
+    rest = d - r
+    return (r - rest, 1) if r >= rest else (r + r, 0)
+
+# a * b = q * d + r for 0 <= a, 0 <= b and d > 0; the product itself may be larger than an int.
+def _times_divided(a: int, b: int, d: int) -> (int, int):
+    if a == 0 or b <= _LIMIT div a:
+        return (a * b div d, a * b % d)
+    whole = b div d
+    part = b % d
+    var q = 0
+    var r = 0
+    for i in range(63):
+        r, bit = _twice(r, d)
+        q = _plus(_plus(q, q), bit)
+        if part >> (62 - i) & 1 == 1:
+            # a = whole_a * d + rest_a
+            q = _plus(q, a div d)
+            rest = a % d
+            if r >= d - rest:
+                r -= d - rest
+                q = _plus(q, 1)
+            else:
+                r += rest
+    return (_plus(q, _times(a, whole)), r)
+
+# ---- calculating
+
+def _reduce(numerator: int, denominator: int) -> (int, int):
+    if denominator == 0:
+        raise ZeroDivisionError(f"Fraction({numerator}, 0)")
+    n = _checked(numerator)
+    d = _checked(denominator)
+    g = math.gcd(n, d)
+    return (-n div g, -d div g) if d < 0 else (n div g, d div g)
+
+def _is_small(a: Fraction, b: Fraction) -> bool:
+    return a.denominator <= _SMALL and b.denominator <= _SMALL and abs(a.numerator) <= _SMALL and abs(b.numerator) <= _SMALL
+
+def _sum(a: Fraction, b: Fraction) -> Fraction:
+    g = math.gcd(a.denominator, b.denominator)
+    p = b.denominator div g
+    s = a.denominator div g
+    if _is_small(a, b):
+        t = a.numerator * p + b.numerator * s
+        g2 = math.gcd(t, g)
+        return _raw(t div g2, s * (b.denominator div g2))
+    # The whole parts apart: they may cancel although the products are too large.
+    w = int(a)
+    v = int(b)
+    var whole = _plus(w, v)
+    t = _plus(_times(a.numerator - w * a.denominator, p), _times(b.numerator - v * b.denominator, s))
+    g2 = math.gcd(t, g)
+    d = _times(s, b.denominator div g2)
+    var rest = t div g2
+    while whole != 0 and rest != 0 and (whole < 0) != (rest < 0):
+        step = 1 if rest > 0 else -1
+        whole += step
+        rest -= step * d
+    return _raw(_plus(_times(whole, d), rest), d)
+
+def _product(a: Fraction, b: Fraction) -> Fraction:
+    g1 = math.gcd(a.numerator, b.denominator)
+    g2 = math.gcd(b.numerator, a.denominator)
+    return _raw(_times(a.numerator div g1, b.numerator div g2), _times(a.denominator div g2, b.denominator div g1))
+
+def _inverse(a: Fraction, power: int = 1) -> Fraction:
+    if a.numerator == 0:
+        raise ZeroDivisionError(f"Fraction({_whole_power(a.denominator, power)}, 0)")
+    return _raw(-a.denominator, -a.numerator) if a.numerator < 0 else _raw(a.denominator, a.numerator)
+
+def _quotient(a: Fraction, b: Fraction) -> Fraction:
+    return _product(a, _inverse(b))
+
+# a * b.denominator = q * (b.numerator * a.denominator) + r, with the sign of b
+def _floor_quotient(a: Fraction, b: Fraction) -> int:
+    if b.numerator == 0:
+        raise ZeroDivisionError("integer division or modulo by zero")
+    negative = (a.numerator < 0) != (b.numerator < 0)
+    g1 = math.gcd(a.numerator, b.numerator)
+    g2 = math.gcd(a.denominator, b.denominator)
+    # The larger divisor first, so that the number in between is small.
+    d, e = min(a.denominator div g2, abs(b.numerator) div g1), max(a.denominator div g2, abs(b.numerator) div g1)
+    q, r = _times_divided(abs(a.numerator) div g1, b.denominator div g2, e)
+    if negative:
+        return -(q div d) - (0 if r == 0 and q % d == 0 else 1)
+    return q div d
+
+def _remainder(a: Fraction, b: Fraction) -> Fraction:
+    if b.numerator == 0:
+        raise ZeroDivisionError("integer modulo by zero")
+    if _compare(abs(a), abs(b)) < 0 and (a.numerator < 0) == (b.numerator < 0):
+        return a
+    g = math.gcd(a.denominator, b.denominator)
+    s = a.denominator div g
+    m = _times(abs(b.numerator), s)
+    _, r = _times_divided(abs(a.numerator) % m, b.denominator div g % m, m)
+    var rest = r
+    if r != 0 and (a.numerator < 0) != (b.numerator < 0):
+        rest = m - r
+    n, d = _reduce(-rest if b.numerator < 0 else rest, _times(s, b.denominator))
+    return _raw(n, d)
+
+def _power(a: Fraction, k: int) -> Fraction:
+    if k >= 0:
+        return _raw(_whole_power(a.numerator, k), _whole_power(a.denominator, k))
+    b = _inverse(a, -k)
+    return _raw(_whole_power(b.numerator, -k), _whole_power(b.denominator, -k))
+
+# ---- comparing
+
+def _order(a: int, b: int) -> int: return int(a > b) - int(a < b)
+
+def _compare(a: Fraction, b: Fraction) -> int:
+    if a.denominator == b.denominator:
+        return _order(a.numerator, b.numerator)
+    if _is_small(a, b):
+        return _order(a.numerator * b.denominator, b.numerator * a.denominator)
+    var n, d = a.numerator, a.denominator
+    var m, e = b.numerator, b.denominator
+    var sign = 1
+    # Whole parts first, then the inverses of what is left.
+    while true:
+        q = n div d
+        p = m div e
+        if q != p:
+            return sign if q > p else -sign
+        n, m = n - q * d, m - p * e
+        if n == 0 or m == 0:
+            return sign * _order(n, m)
+        n, d = d, n
+        m, e = e, m
+        sign = -sign
+
+def _compare_float(a: Fraction, x: float) -> float:
+    if x != x:
+        return x
+    if x > (9007199254740991.0 if __is_js() else 9223372036854774784.0):
+        return -1.0
+    if x <= 0.0:
+        if a.numerator < 0:
+            return -_compare_float(-a, -x)
+        return 0.0 if x == 0.0 and a.numerator == 0 else 1.0
+    if a.numerator <= 0:
+        return -1.0
+    whole = math.floor(x)
+    q = a.numerator div a.denominator
+    if q != whole:
+        return 1.0 if q > whole else -1.0
+    # Both rests bit by bit.
+    var f = x - whole
+    var r = a.numerator % a.denominator
+    while r != 0 or f != 0.0:
+        r, bit = _twice(r, a.denominator)
+        f *= 2.0
+        other = 1 if f >= 1.0 else 0
+        if bit != other:
+            return float(bit - other)
+        f -= other
+    return 0.0
+
+# ---- from text and float
+
+def _parts_of_float(x: float) -> (int, int):
+    if x != x:
+        raise ValueError("cannot convert NaN to integer ratio")
+    if math.isinf(x):
+        raise OverflowError("cannot convert Infinity to integer ratio")
+    if x == 0.0:
+        return (0, 1)
+    m, e = math.frexp(x)
+    var n = math.ldexp(m, 53)
+    var k = e - 53
+    while k < 0 and n % 2.0 == 0.0:
+        n /= 2.0
+        k += 1
+    if abs(k) > 62 or abs(n) > 9007199254740991.0 and __is_js():
+        raise _no_fraction(x)
+    var power = 1
+    for _ in range(abs(k)):
+        if power > _LIMIT div 2:
+            raise _no_fraction(x)
+        power *= 2
+    if k < 0:
+        return (int(n), power)
+    if abs(n) > _LIMIT div power:
+        raise _no_fraction(x)
+    return (int(n) * power, 1)
+
+def _no_fraction(x: float) -> OverflowError:
+    return OverflowError(f"the exact value of {x} does not fit into a fraction; Fraction(\"{x}\") is the number as written")
+
+def _parse(text: str) -> (int, int):
+    s = text.strip()
+    var i = 0
+    if s.startswith("+") or s.startswith("-"):
+        i = 1
+    whole, a = _digits(s, i)
+    var n = whole
+    var d = 1
+    var ok = a > i
+    var end = a
+    after = _skip_spaces(s, a)
+    if after < len(s) and s[after] == "/":
+        d, end = _digits(s, _skip_spaces(s, after + 1))
+        ok = ok and end > _skip_spaces(s, after + 1)
+        if ok and end == len(s) and d == 0:
+            raise ZeroDivisionError(f"Fraction({'-' if s[0] == '-' else ''}{n}, 0)")
+    else:
+        var tens = 0
+        if a < len(s) and s[a] == ".":
+            # Zeros at the end do not count.
+            _, end = _digits(s, a + 1, false)
+            decimals = s[a + 1:end].replace("_", "").rstrip("0")
+            for c in decimals:
+                n = _plus(_times(n, 10), int(c))
+            tens = -len(decimals)
+            ok = ok or end > a + 1
+        if ok and end < len(s) and s[end] in "eE":
+            start = end + 2 if s[end + 1:end + 2] in ["+", "-"] else end + 1
+            size, end = _digits(s, start)
+            ok = end > start
+            tens += -size if s[start - 1] == "-" else size
+        if n != 0:
+            for _ in range(tens):
+                n = _times(n, 10)
+            for _ in range(-tens):
+                var ten = 10
+                for p in [2, 5]:
+                    if n % p == 0:
+                        n = n div p
+                        ten = ten div p
+                d = _times(d, ten)
+    if not ok or end != len(s):
+        raise ValueError(f"Invalid literal for Fraction: {text!r}")
+    return _reduce(-n if s[0] == "-" else n, d)
+
+def _skip_spaces(s: str, start: int) -> int:
+    var i = start
+    while i < len(s) and s[i].isspace():
+        i += 1
+    return i
+
+# The number that starts at s[start] ("1_000" too) and where it ends.
+def _digits(s: str, start: int, value: bool = true) -> (int, int):
+    var i = start
+    var n = 0
+    while i < len(s) and (s[i].isdigit() or s[i] == "_" and i > start and s[i - 1] != "_" and s[i + 1:i + 2].isdigit()):
+        if value and s[i] != "_":
+            n = _plus(_times(n, 10), int(s[i]))
+        i += 1
+    return (n, i)
+
+# ---- format
+
+def _format(x: Fraction, spec: str) -> str:
+    var s = __parse_spec(spec, "Fraction")
+    n = abs(x.numerator)
+    negative = x.numerator < 0
+    if s.align == "":
+        s.align = ">"
+    if s.kind == "" and s.precision < 0 and s.align != "0":
+        bottom = f"/{x.denominator:{s.group}}" if s.alt or x.denominator > 1 else ""
+        return __format_number(negative, "", f"{n:{s.group}}", bottom, __without_group(s))
+    if s.kind == "" or s.kind not in "eEfFgG%":
+        raise ValueError(f"Invalid format specifier '{spec}' for object of type 'Fraction'")
+    lower = s.kind.lower()
+    precision = 6 if s.precision < 0 else s.precision
+    if lower == "f" or lower == "%":
+        digits = _decimals(n, x.denominator, precision + (2 if lower == "%" else 0))
+        whole = digits[:len(digits) - precision].lstrip("0") or "0"
+        point = "." if precision > 0 or s.alt else ""
+        return __format_number(negative, "", whole, point + digits[len(digits) - precision:] + ("%" if lower == "%" else ""), s)
+    count = max(precision, 1) if lower == "g" else precision + 1
+    digits, e = _figures(n, x.denominator, count)
+    if lower == "e" or e >= count or e < -4:
+        tail = digits[1:].rstrip("0") if lower == "g" and not s.alt else digits[1:]
+        power = f"{'E' if s.kind in 'EG' else 'e'}{e:+03d}"
+        return __format_number(negative, "", digits[0], ("." if tail != "" or s.alt else "") + tail + power, s)
+    padded = "0" * -e + digits
+    split = max(e, 0) + 1
+    tail = padded[split:] if s.alt else padded[split:].rstrip("0")
+    return __format_number(negative, "", padded[:split], ("." if tail != "" or s.alt else "") + tail, s)
+
+# The digits of n/d with `places` after the point, halves to the even digit; at least one digit before it.
+def _decimals(n: int, d: int, places: int) -> str:
+    var digits = list(str(n div d))
+    var r = n % d
+    for _ in range(places):
+        digit, r = _times_divided(r, 10, d)
+        digits.append(str(digit))
+    if r > d - r or r == d - r and digits[-1] in "13579":
+        var i = len(digits) - 1
+        while i >= 0 and digits[i] == "9":
+            digits[i] = "0"
+            i -= 1
+        if i < 0:
+            digits.insert(0, "1")
+        else:
+            digits[i] = str(int(digits[i]) + 1)
+    return "".join(digits)
+
+# The first `count` digits of n/d and the power of ten of the first one.
+def _figures(n: int, d: int, count: int) -> (str, int):
+    if n == 0:
+        return ("0" * count, 0)
+    var e = len(str(n div d)) - 1
+    if n < d:
+        e = 0
+        var r = n
+        while r < d:
+            e -= 1
+            digit, rest = _times_divided(r, 10, d)
+            if digit > 0:
+                break
+            r = rest
+    if count - 1 >= e:
+        digits = _decimals(n, d, count - 1 - e).lstrip("0")
+        return (digits[:count], e + 1) if len(digits) > count else (digits, e)
+    # Fewer digits than there are before the point.
+    cut = _whole_power(10, e - count + 1)
+    whole = n div d
+    q = whole div cut
+    twice_rest = _order(whole % cut, cut - whole % cut)
+    up = twice_rest > 0 or twice_rest == 0 and (n % d != 0 or q % 2 == 1)
+    text = str(q + 1 if up else q)
+    return (text[:count], e + 1) if len(text) > count else (text, e)

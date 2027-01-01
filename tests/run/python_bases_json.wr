@@ -1,0 +1,66 @@
+import json
+
+
+class JsonMixin:
+    def to_json(self):
+        return json.dumps(self.to_dict())
+
+    def to_dict(self):
+        return {}
+
+
+class LogMixin:
+    log = []
+    level = "INFO"
+
+    def note(self, msg):
+        self.log.append(f"[{self.level}] {type(self).__name__}: {msg}")
+
+
+class EqMixin:
+    def __eq__(self, other):
+        return isinstance(other, EqMixin) and self.ident() == other.ident()
+
+    def ident(self):
+        return ""
+
+
+class Base:
+    count = 0
+
+    def __init__(self):
+        Base.count += 1
+        self.num = Base.count
+
+
+class User(LogMixin, JsonMixin, EqMixin, Base):
+    level = "DEBUG"
+
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+        self.note("created " + name)
+
+    def to_dict(self):
+        return {"name": self.name}
+
+    def ident(self):
+        return self.name
+
+
+class Admin(User):
+    def __init__(self, name, rights):
+        super().__init__(name)
+        self.rights = rights
+        self.note("admin")
+
+    def to_dict(self):
+        return {"name": self.name, "rights": ",".join(self.rights)}
+
+
+u = User("ann")
+a = Admin("bob", ["r", "w"])
+print(u.to_json(), a.to_json())
+print(u == User("ann"), u == a, u != a)
+print(LogMixin.log)
+print(Base.count, a.num, isinstance(a, LogMixin), isinstance(a, Base), isinstance(a, JsonMixin))

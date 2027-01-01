@@ -1,0 +1,8 @@
+import unittest
+
+class TestA(unittest.TestCase):
+    def test_b(self):
+        self.assertEqual("a", 1)  # error: `TestCase.assertEqual(str, int, str?)` does not work here
+        print(self.nope)  # error: `nope`
+
+unittest.main()

@@ -1,0 +1,30 @@
+# Functions that work with functions. `cache`, `lru_cache`, `cached_property`, `wraps`, `total_ordering`
+# and `partial` belong to the language: the compiler knows them by these names.
+
+def reduce(function, iterable):
+    rest = iter(iterable)
+    for first in rest:
+        var out = first
+        for x in rest:
+            out = function(out, x)
+        return out
+    raise TypeError("reduce() of empty iterable with no initial value")
+
+def reduce(function, iterable, initial):
+    rest = iter(iterable)
+    for first in rest:
+        var out = function(initial, first)
+        for x in rest:
+            out = function(out, x)
+        return out
+    return initial
+
+struct _Compared[T]:
+    obj: T
+    _compare: fn(T, T) -> int
+
+    def __lt__(self, o: _Compared[T]) -> bool: return self._compare(self.obj, o.obj) < 0
+    def __eq__(self, o: _Compared[T]) -> bool: return self._compare(self.obj, o.obj) == 0
+
+# A key for `sorted`, `min`, ... out of a function that gives a number below, equal to or above 0.
+def cmp_to_key(mycmp): return lambda x: _Compared(x, mycmp)

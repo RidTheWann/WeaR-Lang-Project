@@ -1,0 +1,3 @@
+# The keys of pairs for `update` have another type than those of the dict
+d: dict[str, float] = {"a": 1.5}
+d.update([(1, 2)])  # error: argument `o` of `update` must be `dict[str, float]`, not `dict[int, int]`

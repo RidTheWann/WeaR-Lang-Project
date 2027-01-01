@@ -1,0 +1,37 @@
+# Classes inside the classes of another module
+from lib_inner.shop import Order
+import lib_inner.shop as shop
+import lib_inner.shop
+
+o = Order()
+o.add("tea", 2)
+o.lines.append(Order.Line("cup", 1))
+o.lines.append(shop.Order.Line("pot", 3))
+print(o.lines, o.kind, o.kind is Order.Kind.BUY, lib_inner.shop.Order.Kind.SELL.value)
+for n in (1, 0):
+    try: o.add("milk", n)
+    except Order.Empty as e: print("empty", e, type(e).__name__)
+print([type(x).__name__ for x in o.lines], isinstance(o.lines[0], Order.Line))
+def sort_of(k: Order.Kind) -> str:
+    match k:
+        case Order.Kind.BUY: return "buy"
+        case Order.Kind.SELL: return "sell"
+print(sort_of(Order(Order.Kind.SELL).kind), sort_of(shop.Order.Kind.BUY))
+class Big(Order):
+    def first(self) -> Order.Line: return self.lines[0]
+b = Big()
+b.add("rice", 9)
+print(b.first(), Big.Line("x", 1))
+class Cart(Order):
+    class Gift(Order.Line):
+        def __repr__(self): return f"{self.name} as a gift"
+    def give(self, name):
+        self.lines.append(self.Gift(name, 1))
+        self.lines.append(self.Line(name, 2))
+        return self
+    @classmethod
+    def of(cls, name): return cls(cls.Kind.SELL).give(name)
+c = Cart.of("book")
+print(c.lines, c.kind, type(c.lines[0]).__name__, [k("x", 4) for k in (Order.Line, Cart.Gift)])
+kinds = {"line": Order.Line, "gift": Cart.Gift}
+print(kinds["gift"]("y", 1), kinds["line"]("y", 1), kinds["line"].__name__)

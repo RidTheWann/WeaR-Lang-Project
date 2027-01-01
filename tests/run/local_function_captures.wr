@@ -1,0 +1,33 @@
+# Local functions that use variables declared above them in the same block, at any depth.
+class C:
+    id: int
+    next: C?
+def same(c: C?) -> C?: return c
+g = C(1, C(2, none))
+def sum_ids() -> int:
+    def inner() -> int:
+        n = 0
+        var w: C? = g
+        while w is not none:
+            # Calls cannot change `w`, which only `inner` can see.
+            var x = same(none)
+            n += w.id
+            w = w.next
+        var v: C = g
+        def first() -> int:
+            return v.id
+        return n + first()
+    return inner()
+print(sum_ids())
+def counter() -> list[int]:
+    out: list[int] = []
+    for i in range(3):
+        var k = i * 10
+        const step = 2
+        def add(n: int):
+            k += n * step
+        add(1)
+        add(2)
+        out.append(k)
+    return out
+print(counter())

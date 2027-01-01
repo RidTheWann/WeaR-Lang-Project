@@ -1,0 +1,76 @@
+# Wrappers that count, check, merge and remember arguments by name
+import functools
+def rate(limit):
+    def deco(f):
+        seen = []
+        @functools.wraps(f)
+        def w(*args, **kwargs):
+            seen.append((args, kwargs))
+            if len(seen) > limit: raise RuntimeError(f"too often: {len(args)} {sorted(kwargs)}")
+            return f(*args, **kwargs)
+        w.seen = seen
+        return w
+    return deco
+@rate(2)
+def ping(host, port=80): return f"{host}:{port}"
+print(ping("a"), ping("b", port=1))
+try: ping("c", port=3)
+except RuntimeError as e: print(e)
+print(ping.seen)
+def typecheck(f):
+    hints = {"n": int, "s": str}
+    @functools.wraps(f)
+    def w(*args, **kwargs):
+        for k, v in kwargs.items():
+            if k in hints and not isinstance(v, hints[k]): raise TypeError(f"{k} must be {hints[k].__name__}")
+        return f(*args, **kwargs)
+    return w
+@typecheck
+def rep(s, n=2): return s * n
+print(rep("a"), rep("b", n=3))
+try: rep("b", n="x")
+except TypeError as e: print(e)
+def default_kw(**extra):
+    def deco(f):
+        def w(*args, **kwargs):
+            merged = {**extra, **kwargs}
+            return f(*args, **merged)
+        return w
+    return deco
+@default_kw(sep="-", end=".")
+def join(a, b, sep=" ", end=""): return a + sep + b + end
+print(join("x", "y"), join("x", "y", sep="+"), join("x", b="y", end=""))
+def once(f):
+    done = []
+    def w(*args, **kwargs):
+        if not done: done.append(f(*args, **kwargs))
+        return done[0]
+    return w
+@once
+def setup(path="/", debug=False): print("setup", path, debug); return path
+print(setup(debug=True), setup("/x"))
+def cache_all(f):
+    store = {}
+    def w(*args, **kwargs):
+        key = str(args) + str(sorted(kwargs.items()))
+        if key not in store: store[key] = f(*args, **kwargs); print("miss", key)
+        return store[key]
+    return w
+@cache_all
+def area(w, h=1): return w * h
+print(area(2), area(2), area(2, h=3), area(w=2), area(2, h=3))
+def memo(f):
+    cache = {}
+    def w(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        if key not in cache: cache[key] = f(*args, **kwargs)
+        w.size = len(cache)
+        return cache[key]
+    w.size = 0
+    return w
+@memo
+def fib(n, a=0, b=1): return a if n == 0 else fib(n - 1, b, a + b)
+print(fib(50), fib.size)
+@memo
+def sq(x: int, y: int = 1) -> int: return x * x + y
+print(sq(3), sq(3, 1), sq(3, y=1), sq.size)

@@ -1,0 +1,12 @@
+def hello(name="you"): return "hello " + name
+class Dog:
+    def __init__(self, n): self.n = n
+x = [1, hello, Dog, len]
+f = x[1]
+print(f.__name__)
+print(x[2].__name__)
+print(x[3].__name__)
+print(x[2].__qualname__)
+for g in x[1:]:
+    print(g.__name__)
+print(type(x[2]("a")).__name__)

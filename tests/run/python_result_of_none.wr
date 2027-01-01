@@ -1,0 +1,39 @@
+# return f() where f has no result, next to other results; the name of Exception
+log = []
+def note(x): log.append(x)
+def f(x):
+    if x > 3: return note(x)
+    return x * 2
+def g(x):
+    if x: return None
+    return note(x)
+def h(x):
+    if x > 1: return note(x)
+    if x == 1: return note(-x)
+def k(fn):
+    try: return fn()
+    except ValueError: return "bad"
+def bad(): raise ValueError("a")
+print(f(5), f(1), log)
+print(g(1), g(0), log)
+h(1); h(2); print(log, h(7))
+print(k(bad))
+def outer(fn):
+    def inner(x):
+        try: return fn(x)
+        except ValueError: return None
+    return inner
+print(outer(note)(3), outer(bad2 := (lambda x: x + 1))(3))
+def nm(k): return k.__name__
+print(nm(Exception), nm(IOError), nm(ValueError), Exception.__name__, IOError.__name__)
+def t(e, k): return isinstance(e, k)
+print(t(ValueError("a"), Exception), t(ValueError("a"), LookupError), t(KeyError("a"), LookupError), t(OSError("a"), IOError))
+try: raise Exception("plain")
+except Exception as e: print(type(e).__name__, e, repr(e))
+class Trouble(Exception): pass
+try: raise Trouble("own")
+except Exception as e: print(type(e).__name__, repr(e))
+names = {"a": 1}
+maybe = names.get("b")
+word = "x" if maybe else None
+print(word in names, word not in names, word in ["a"], word in {"a"})

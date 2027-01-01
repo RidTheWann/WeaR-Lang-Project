@@ -1,0 +1,5 @@
+struct S:
+    x: int = 0
+class A:
+    s: weak S?            # error: `weak` needs a class
+print(A(S()))

@@ -1,0 +1,39 @@
+# iteration protocols, zip/enumerate/reversed/range edge cases, big slices, unpacking
+for i, (a, b) in enumerate(zip([1, 2, 3], "abcd")): print(i, a, b, end="; ")
+print()
+for i in reversed(range(0, 10, 3)): print(i, end=" ")
+for i in range(5, 0, -2): print(i, end=" ")
+for i in range(3, 3): print("never")
+print()
+for a, b, c in zip([1, 2], ["x", "y"], [true, false]): print(a, b, c, end="|")
+print()
+for k, v in {"a": 1, "b": 2}.items(): print(k, v, end=" ")
+for k in {"z": 0, "y": 1}: print(k, end=" ")
+for c in "né😀": print(c, end=".")
+print()
+i = 100
+for i in range(3): pass
+print(i)
+(x, y), z = (1, 2), 3
+x, y = y, x
+print(x, y, z)
+grid = [[0] * 3 for _ in range(2)]
+grid[1][2] = 5
+print(grid, [v for row in grid for v in row if v])
+print({w: len(w) for w in ["a", "bb"]}, {n % 3 for n in range(10)}, [(i, j) for i in range(3) for j in range(i)])
+print([[j for j in range(i)] for i in range(3)])
+total = 0
+for i in range(10):
+    if i == 7: break
+    if i % 2: continue
+    total += i
+print(total)
+n = 10
+while n > 0:
+    n -= 3
+    if n == 4: continue
+print(n)
+xs = [5, 3, 8]
+for i, v in enumerate(xs): xs[i] = v * 2
+print(xs, list(enumerate("ab")), list(zip([1], [2])), list(range(3)), list(reversed([1, 2])))
+print(any([v > 15 for v in xs]), all([v > 5 for v in xs]), min(xs), max(3, 9, 4), min("b", "a"))

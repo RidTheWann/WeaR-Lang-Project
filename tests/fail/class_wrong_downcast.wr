@@ -1,0 +1,5 @@
+class Animal: pass
+class Dog(Animal): pass
+a: Animal = Animal()
+d: Dog = a        # error: `d` is `Dog`; cannot assign a value of type `Animal`
+print(d)

@@ -1,0 +1,95 @@
+# `**options` in classes, generators, decorators and next to `*args`.
+import functools
+class Widget:
+    count = 0
+    def __init__(self, kind, **props):
+        self.kind = kind
+        self.props = props
+        Widget.count += 1
+    def get(self, name, default=0):
+        return self.props.get(name, default)
+    def update(self, **props):
+        self.props.update(props)
+        return self
+    @classmethod
+    def box(cls, **props):
+        return cls("box", **props)
+    @staticmethod
+    def names(**props):
+        return ",".join(props)
+    def __repr__(self):
+        args = ", ".join(f"{k}={v!r}" for k, v in sorted(self.props.items()))
+        return f"{self.kind}({args})"
+class Button(Widget):
+    def __init__(self, text, **props):
+        super().__init__("button", **props)
+        self.text = text
+    def update(self, **props):
+        super().update(**props)
+        self.text += "*"
+        return self
+w = Widget("w", x=1, y=2)
+print(w, w.get("x"), w.get("z"), w.update(x=5, z=3), Widget.box(size=4), Widget.names(a=1, b=2))
+b = Button("ok", w=10)
+print(b, b.update(h=2), b.text, Widget.count)
+shapes = [w, b]
+for s in shapes:
+    s.update(k=0)
+print(shapes)
+
+def pairs(**kw):
+    for k in kw:
+        yield k, kw[k]
+print(list(pairs(a=1, b=2)), dict(pairs(z=3)))
+
+def logged(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        print("call", fn.__name__)
+        return fn(*args, **kwargs)
+    return wrapper
+@logged
+def area(w, h=2):
+    return w * h
+print(area(3), area(3, h=5))
+
+def order(a, b=[], *rest, c, d="d", **more):
+    return a, b, rest, c, d, more
+print(order(1, c=2), order(1, [2], 3, 4, c=5, d="e", f=6, g=7))
+
+def count(**words):
+    total = 0
+    for v in words.values():
+        total += v
+    return total
+print(count(), count(a=1), count(a=1.5, b=2), max(count(x=2), 1))
+
+def html(tag, content="", **attributes: str) -> str:
+    attrs = " ".join(f'{key}="{val}"' for key, val in attributes.items())
+    return f"<{tag} {attrs}>{content}</{tag}>" if attrs else f"<{tag}>{content}</{tag}>"
+print(html("p"), html("p", "x", id="i"), html(tag="a", href="#", content="y"))
+def chain(first, **kw):
+    return html(first, **kw)
+print(chain("b", content="c", title="t"))
+def rename(**kw):
+    kw = {k.upper(): v for k, v in kw.items()}
+    if "A" in kw:
+        kw.pop("A")
+    return kw or {}
+print(rename(a=1, b=2))
+def add(*nums):
+    total = 0
+    for n in nums:
+        total += n
+    return total
+def longest(*words):
+    best = ""
+    for w in words:
+        if len(w) > len(best): best = w
+    return best
+def show(*parts, **kw):
+    for p in parts: print(p, end=" ")
+    for k, v in kw.items(): print(k, v, end=" ")
+    print(len(parts), len(kw), parts, kw)
+print(add(), add(1, 2), add(0.5), repr(longest()), longest("a", "bcd"))
+show(); show(1); show(a="b"); show("x", b=1)

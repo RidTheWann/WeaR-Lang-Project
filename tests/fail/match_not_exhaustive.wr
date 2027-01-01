@@ -1,0 +1,19 @@
+# strict
+enum Shape:
+    Circle(r: float)
+    Rect(w: float, h: float)
+    Empty
+def area(s: Shape) -> float:
+    match s:      # error: does not cover `Rect`
+        case Circle(r): return r
+        case Empty: return 0
+print(area(Shape.Empty))
+def g(b: bool) -> int:
+    match b:      # error: does not cover `false`
+        case true: return 1
+print(g(true))
+def h(x: int?) -> int:
+    match x:      # error: does not cover `none`
+        case v: return 1
+    return 0
+print(h(1))

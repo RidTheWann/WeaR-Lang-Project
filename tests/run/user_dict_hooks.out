@@ -1,0 +1,30 @@
+set Ab 1
+set Cd 2
+set EF 3
+set Gh 4
+set ij 5
+set Kl 6
+set Mn 7
+set Zz 8
+1 8 {'ab': 1, 'cd': 2, 'ef': 3, 'gh': 4, 'ij': 5, 'kl': 6, 'mn': 7, 'zz': 8}
+2 none 0 true 8
+del Ab
+1 -1
+KeyError 'none'
+del cd
+('cd', 2) ['ef', 'gh', 'ij', 'kl', 'mn', 'zz'] ['ef', 'gh', 'ij', 'kl', 'mn', 'zz'] [3, 4, 5, 6, 7, 8] [('ef', 3), ('gh', 4), ('ij', 5), ('kl', 6), ('mn', 7), ('zz', 8)]
+del EF
+{'gh': 4, 'ij': 5, 'kl': 6, 'mn': 7, 'zz': 8, 'or': 9} {'gh': 4, 'ij': 5, 'kl': 6, 'mn': 7, 'zz': 8, 'or': 9} false {'gh': 4, 'ij': 5, 'kl': 6, 'mn': 7, 'zz': 8, 'or': 9}
+del gh
+del ij
+del kl
+del mn
+del zz
+del or
+{} false 0
+2 42 2 5 [2, 4] [('a', 2), ('b', 4)] 7 {'a': 1, 'b': 2}
+a 2
+b 4
+{'z': 3} 3 1 ('y', 2) false ['z'] {'z': 3}
+{'Ab': 1, 'cd': 2, 'Ef': 3, 'GH': 4} 2 none
+{'a': 1, 'b': 2}

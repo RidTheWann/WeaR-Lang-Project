@@ -1,0 +1,37 @@
+none none none x
+1 2
+a b
+in env
+[] ['FileNotFoundError nope'] []
+[Errno 2] No such file or directory: 'nope'
+'le' <here>/d/e
+  strict <here>/d/e
+'le/..' <here>/d
+  strict <here>/d
+'le/../..' <here>
+  strict <here>
+'dead' <here>/nope/x
+  strict FileNotFoundError 2 <here>/nope
+'nope/a/..' <here>/nope
+  strict FileNotFoundError 2 <here>/nope
+'loop1/x' <here>/loop1/x
+  strict OSError 40 <here>/loop1
+'d//e/' <here>/d/e
+  strict <here>/d/e
+'' <here>
+  strict <here>
+<here>/d/e <here>/d/e
+[Errno 2] No such file or directory: '<here>/d/none'
+ENOENT EEXIST true false
+['twoé', 'one', 'twoé', 'one', 'twoé']
+true
+one
+twoé
+one
+twoé
+one
+twoé
+0.0 0.0
+5.5 -1.25
+-2.0 -0.5
+1000000000.125 2000000000.5

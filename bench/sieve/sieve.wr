@@ -1,0 +1,15 @@
+# Sieve of Eratosthenes: integer loops and list writes.
+def count_primes(n: int) -> int:
+    composite = [false] * (n + 1)
+    var count = 0
+    for i in range(2, n + 1):
+        if not composite[i]:
+            count += 1
+            for j in range(i * i, n + 1, i):
+                composite[j] = true
+    return count
+
+var total = 0
+for r in range(5):
+    total += count_primes(20_000_000)
+print(total)

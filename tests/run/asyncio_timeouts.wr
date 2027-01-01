@@ -1,0 +1,52 @@
+import asyncio
+
+async def slow(t, value):
+    try:
+        await asyncio.sleep(t)
+        return value
+    except asyncio.CancelledError:
+        print("slow cancelled")
+        raise
+    finally:
+        print("slow cleanup")
+
+async def main():
+    try:
+        r = await asyncio.wait_for(slow(1, "x"), timeout=0.01)
+        print(r)
+    except asyncio.TimeoutError:
+        print("timeout!")
+    r = await asyncio.wait_for(slow(0.001, "fine"), timeout=1)
+    print(r)
+    try:
+        async with asyncio.timeout(0.01):
+            await slow(5, "y")
+    except TimeoutError:
+        print("timeout block")
+    async with asyncio.timeout(1) as cm:
+        print(await slow(0.001, "in time"))
+    print(cm.expired())
+    try:
+        async with asyncio.timeout(3):
+            try:
+                async with asyncio.timeout(0.01):
+                    await asyncio.sleep(1)
+            except TimeoutError:
+                print("inner")
+            await asyncio.sleep(1)
+    except TimeoutError:
+        print("outer")
+    try:
+        await asyncio.wait_for(slow(1, 2), 0)
+    except TimeoutError:
+        print("zero")
+
+    async def stubborn():
+        try:
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            print("no thanks")
+        return "stubborn result"
+    print(await asyncio.wait_for(stubborn(), 0.01))
+
+asyncio.run(main())

@@ -1,0 +1,74 @@
+import asyncio
+from dataclasses import dataclass, field
+from typing import Optional
+
+PAGES = {
+    "/": ["/about", "/blog", "/missing"],
+    "/about": ["/", "/team"],
+    "/blog": ["/blog/1", "/blog/2", "/"],
+    "/blog/1": ["/blog/2"],
+    "/blog/2": ["/blog/1", "/about"],
+    "/team": [],
+}
+
+class PageNotFound(Exception):
+    pass
+
+@dataclass
+class Stats:
+    fetched: int = 0
+    errors: list[str] = field(default_factory=list)
+    links: dict[str, int] = field(default_factory=dict)
+
+class Crawler:
+    def __init__(self, start: str, workers: int = 3, limit: Optional[int] = None):
+        self.start = start
+        self.workers = workers
+        self.limit = limit
+        self.queue: asyncio.Queue[str] = asyncio.Queue()
+        self.seen: set[str] = set()
+        self.stats = Stats()
+
+    async def fetch(self, url: str) -> list[str]:
+        await asyncio.sleep(0)
+        if url not in PAGES:
+            raise PageNotFound(url)
+        return PAGES[url]
+
+    async def worker(self) -> None:
+        while True:
+            url = await self.queue.get()
+            try:
+                links = await self.fetch(url)
+                self.stats.fetched += 1
+                for link in links:
+                    self.stats.links[link] = self.stats.links.get(link, 0) + 1
+                    if link not in self.seen:
+                        self.seen.add(link)
+                        await self.queue.put(link)
+            except PageNotFound as e:
+                self.stats.errors.append(f"404 {e}")
+            finally:
+                self.queue.task_done()
+
+    async def run(self) -> Stats:
+        self.seen.add(self.start)
+        await self.queue.put(self.start)
+        tasks = [asyncio.create_task(self.worker()) for _ in range(self.workers)]
+        await self.queue.join()
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return self.stats
+
+async def main() -> None:
+    crawler = Crawler("/")
+    stats = await crawler.run()
+    print("fetched", stats.fetched)
+    print("errors", stats.errors)
+    for link, n in sorted(stats.links.items()):
+        print(link, n)
+    print(sorted(crawler.seen))
+
+if __name__ == "__main__":
+    asyncio.run(main())

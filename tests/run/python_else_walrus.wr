@@ -1,0 +1,168 @@
+# `:=`, `else` of loops and `try`, exceptions, as in Python.
+import re
+def find(xs, v):
+    for i, x in enumerate(xs):
+        if x == v:
+            return i
+    return None
+xs = [3, 1, 4, 1, 5]
+if (i := find(xs, 4)) is not None:
+    print("at", i, i + 1)
+if (n := len(xs)) > 3:
+    print("long", n)
+it = [5, 4, 3, 0, 7]
+k = 0
+def nxt() -> int:
+    global k
+    k += 1
+    return it[k - 1]
+while (v := nxt()) != 0:
+    print("got", v)
+print("end", v)
+print([y for x in xs if (y := x * x) > 5])
+z = 0
+print([(z := x + 1) for x in xs], z)
+total = 0
+print([total := total + x for x in xs], total)
+def f(a, b, c):
+    return (a, b, c)
+q = 1
+print(f(q, (q := 5), q))
+print(q, (q := 7), q)
+g = lambda x: (t := x * 2) + t
+print(g(4))
+print((w := 3) + w)
+if (m := 10) and m > 5:
+    print("m", m)
+data = {"a": 1}
+if (r := data.get("b")) is None:
+    print("no b")
+if r := data.get("a"):
+    print("a is", r + 1)
+def loops():
+    for x in [1, 2, 3]:
+        if x == 5:
+            break
+    else:
+        print("for else")
+    for x in [1, 2, 3]:
+        if x == 2:
+            break
+    else:
+        print("never")
+    n = 0
+    while n < 3:
+        n += 1
+    else:
+        print("while else", n)
+    while True:
+        n += 1
+        if n > 5:
+            break
+    else:
+        print("never")
+    for a in range(3):
+        for b in range(3):
+            if a * b == 2:
+                print("found", a, b)
+                break
+        else:
+            continue
+        break
+    else:
+        print("never")
+    for n in range(2, 20):
+        for d in range(2, n):
+            if n % d == 0:
+                break
+        else:
+            print(n, end=" ")
+    print()
+loops()
+def parse(s):
+    try:
+        v = int(s)
+    except ValueError:
+        print("bad", s)
+    else:
+        print("good", v)
+        return v
+    finally:
+        print("done", s)
+    return -1
+print(parse("12"), parse("x"))
+def nested():
+    try:
+        try:
+            pass
+        except ValueError:
+            print("inner")
+        else:
+            raise ValueError("from else")
+    except ValueError as e:
+        print("outer", e)
+nested()
+def deep(x):
+    for i in range(3):
+        try:
+            if x == i:
+                raise KeyError("k")
+        except KeyError:
+            continue
+        else:
+            if i == 2:
+                break
+        finally:
+            print("f", i)
+    else:
+        print("loop done")
+    return x
+print(deep(0), deep(2), deep(9))
+class E(Exception):
+    def __init__(self, msg, code):
+        super().__init__(msg)
+        self.code = code
+class E2(E):
+    pass
+def boom(k):
+    try:
+        if k == 0:
+            raise E("first", 3)
+        if k == 1:
+            raise E2("second", 4)
+        if k == 2:
+            raise ValueError
+        if k == 3:
+            raise KeyError("x")
+        return "none"
+    except E as e:
+        return f"{e} {e.code}"
+    except (ValueError, KeyError) as e:
+        return "two"
+    finally:
+        print("fin", k)
+print([boom(k) for k in range(5)])
+def chain():
+    try:
+        try:
+            raise ValueError("a")
+        except ValueError as e:
+            raise RuntimeError("b") from e
+    except RuntimeError as e:
+        print("chained", e)
+    try:
+        raise RuntimeError("c") from None
+    except:
+        print("bare")
+chain()
+def ret():
+    for i in range(3):
+        try:
+            try:
+                return i
+            finally:
+                print("one")
+        finally:
+            print("two")
+    return 9
+print(ret())

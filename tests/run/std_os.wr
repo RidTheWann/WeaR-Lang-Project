@@ -1,0 +1,17 @@
+import os
+print(os.join("a", "b"), os.join("a/", "b"), os.join("a", "/b"), os.join("", "x"), os.join("a", "b", "c.txt"))
+print(os.basename("a/b.txt"), os.dirname("a/b.txt"), os.ext("a/b.tar.gz"), os.stem("a/b.txt"), "[" + os.ext("a/.bashrc") + "]", "[" + os.dirname("x") + "]", os.dirname("/x"))
+print(os.normalize("a/./b/../c//d"), os.normalize("/../x"), os.normalize("../a/.."), os.normalize(""))
+print(os.env("WEAR_SURELY_NOT_SET") is none, os.env("WEAR_SURELY_NOT_SET", "fallback"))
+base = "wear_test_os.tmp"
+os.makedirs(os.join(base, "sub"))
+os.write(os.join(base, "b.txt"), "B")
+os.write(os.join(base, "a.txt"), "A")
+os.append(os.join(base, "a.txt"), "AA")
+print(os.listdir(base), os.read(os.join(base, "a.txt")), os.exists(os.join(base, "b.txt")))
+for name in ["a.txt", "b.txt"]: os.remove(os.join(base, name))
+print(os.listdir(base))
+try: os.listdir("no_such_dir")
+except IOError as e: print(e)
+try: os.remove("no/such")
+except IOError as e: print(e)

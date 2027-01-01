@@ -1,0 +1,130 @@
+# Decorators that are written with and without arguments, and wrappers of functions without parameters
+import functools
+from functools import wraps, partial
+def repeat(_func=None, *, times=2):
+    def decorator_repeat(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            value = None
+            for _ in range(times):
+                value = func(*args, **kwargs)
+            return value
+        return wrapper
+    if _func is None:
+        return decorator_repeat
+    else:
+        return decorator_repeat(_func)
+@repeat
+def hi(name="you"): print("hi", name); return len(name)
+@repeat(times=3)
+def bye(name, mark="!"): print("bye", name, mark)
+print(hi("ann"), hi.__name__)
+bye("bob", mark="?")
+bye("x")
+def log(f=None, *, level="info", sep=": "):
+    if not f:
+        return partial(log, level=level, sep=sep)
+    level = level.upper()
+    @wraps(f)
+    def inner(*a, **k):
+        print(level + sep + f.__name__, a, k)
+        return f(*a, **k)
+    return inner
+@log
+def add(a, b): return a + b
+@log(level="debug")
+def sub(a, b=1): return a - b
+@log(level="warn", sep=" - ")
+def nothing(): pass
+print(add(1, 2), sub(5, 1), nothing())
+def check(fn=None, limit=10):
+    def wrap(f):
+        def w(x):
+            if x > limit: raise ValueError(f"{x} > {limit}")
+            return f(x)
+        return w
+    if callable(fn):
+        return wrap(fn)
+    return wrap
+@check
+def root(x): return x ** 0.5
+@check(limit=100)
+def half(x): return x / 2
+print(root(9), half(50))
+for f in (root, half):
+    try: print(f(2000))
+    except ValueError as e: print(e)
+class Shop:
+    def __init__(self): self.items = []
+    @log
+    def put(self, item): self.items.append(item); return len(self.items)
+s = Shop()
+print(s.items)
+REG = {}
+def register(cls=None, *, name=None):
+    def wrap(c):
+        REG[name or c.__name__] = c
+        return c
+    return wrap(cls) if cls is not None else wrap
+@register
+class Dog:
+    def speak(self): return "woof"
+@register(name="kitty")
+class Cat:
+    def speak(self): return "meow"
+print(sorted(REG), REG["kitty"]().speak(), REG["Dog"]().speak())
+HOOKS = []
+def hook(f=None, *, order=0):
+    def wrap(g):
+        HOOKS.append((order, g.__name__))
+        return g
+    if f: return wrap(f)
+    return wrap
+@hook
+def start(*names, **opts): return names
+@hook(order=3)
+def stop(x: int) -> int: return x
+@hook(order=2)
+def rest(a, b=2): return a * b
+print(HOOKS, start(1, 2), stop(3), rest(4))
+def outer():
+    @repeat(times=2)
+    def inside(x): print("in", x); return x
+    @repeat
+    def again(x): print("again", x); return x
+    return inside(1) + again(2)
+print(outer())
+def quiet(fn=None, *, mark="."):
+    if fn is None: return lambda f: quiet(f, mark=mark)
+    def w(x):
+        return mark + str(fn(x))
+    return w
+def twice(x): return x * 2
+q = quiet(twice)
+print(q(2))
+def log2(f):
+    def w(*args, **kwargs):
+        print(args, len(args), kwargs)
+        for a in args: print("arg", a)
+        text = ", ".join(repr(a) for a in args)
+        text2 = ", ".join(map(str, args))
+        names = [str(a) for a in args]
+        if args: print("has", args[0])
+        key = (f.__name__, args)
+        print(f"{f.__name__}({text}) {text2}", names, key, str(args))
+        return f(*args, **kwargs)
+    return w
+@log2
+def nothing2(): return 5
+@log2
+def one2(x): return x
+print(nothing2(), one2(3))
+def cached(f):
+    memo = {}
+    def w(*args):
+        if args not in memo: memo[args] = f(*args)
+        return memo[args]
+    return w
+@cached
+def conf(): print("load"); return 3
+print(conf(), conf())

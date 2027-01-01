@@ -1,0 +1,45 @@
+# A plain assignment is visible in the whole function; `var` lives until the end of the block.
+def f(flag: bool) -> str:
+    if flag:
+        result = "yes"
+    else:
+        result = "no"
+    return result
+print(f(true), f(false))
+x = "outer"
+if true:
+    var x = 5
+    x += 1
+    print(x)
+print(x)
+var y = 1
+var y = "now a str"
+print(y)
+def g() -> int:
+    x = 10
+    for i in range(3):
+        x += i
+    return x
+print(g(), x)
+total = 0
+def add(n: int):
+    global total
+    total += n
+add(3)
+add(4)
+print(total)
+items: list[int] = []
+def push(n: int): items.append(n)
+push(1)
+print(items)
+const LIMIT = 3
+def limit() -> int: return LIMIT * 2
+print(limit())
+def later() -> str: return defined_below
+defined_below = "defined below"
+print(later())
+value = 10
+def value_of(v): return v
+def value(n: int) -> int: return n + 1
+# As in Python the function takes over from here.
+print(callable(value), value(1))

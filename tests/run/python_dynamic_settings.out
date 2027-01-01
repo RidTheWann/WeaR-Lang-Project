@@ -1,0 +1,15 @@
+size int 13
+plugins list ['a', 'b', 'c']
+nested dict {'x': 1, 'y': [1, 2.5], 'z': 'new'}
+on bool true
+ratio float 0.5
+true 5 none 0.5
+true ['extra', 'nested', 'on', 'plugins', 'size']
+['Bob', 'Ann', 'Cy'] 30.0
+Cy [{'name': 'Ann', 'age': 30}]
+x! 2 [2.5, none, true] [1, 2.5] 2 true [true, none, 2.5, 1, 'x']
+{"nested": {"x": 1, "y": [1, 2.5], "z": "new"}, "on": true, "plugins": ["a", "b", "c"], "size": 13}
+3
+TypeError: can only concatenate str (not "int") to str
+13 0
+{'a': 2, '1': 2, '2.5': 1}

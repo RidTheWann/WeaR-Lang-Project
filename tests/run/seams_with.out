@@ -1,0 +1,19 @@
+A A B 1 in:a out:a in:b
+0 out:b:
+['X', 'X', 'Y', 'Y'] in:x out:x in:y out:y
+never in:3 in:2 in:1 out:1:bottom out:2:bottom out:3
+s1 s2 ['keep', 'x', 'y', 'z']
+['keep', 'x', 'y']
+['keep'] 2
+[{'0': ['0', '0']}, {'2': ['2', '2']}] in:0 out:0 in:1 out:1 in:2 out:2 in:3 out:3 0
+(5, ['e', 'e']) (-1, ['e', 'e', 'none']) in:e out:e in:e out:e
+{'p': ['p', 'p', 'q', 'q']}
+KeyError in:p in:q out:q: out:p:
+{'m': ['m', 'm'], 'n': ['n', 'n']}
+in:o out:o in:m in:n out:n out:m
+5
+closed early
+left
+[5, 10]
+left with ValueError two
+caught two

@@ -1,0 +1,2 @@
+x = 1
+if x = 2: pass    # error: `=` assigns a value

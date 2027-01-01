@@ -1,0 +1,556 @@
+# Averages, spread and relations of numbers. The functions give floats, also where Python gives an int
+# (`mean([1, 3])` is 2.0). Elements of type `Fraction` and `Decimal` keep their type in averages.
+
+import math
+import random
+from math import fsum
+
+class StatisticsError(ValueError):
+    pass
+
+def _floats(xs) -> list[float]: return [float(x) for x in xs]
+
+# ----------------------------------------------------------------- averages
+
+def mean(data):
+    s = list(data)
+    if len(s) == 0:
+        raise StatisticsError("mean requires at least one data point")
+    if __has_method(s[0], "__cmp__"):
+        return _over(sum(s[1:], s[0]), len(s))
+    else:
+        return _average(_floats(s))
+
+def _average(s: list[float]) -> float:
+    top = max([abs(x) for x in s])
+    if top - top != 0.0:
+        return sum(s)
+    # The sum of such large numbers may be no float although the average is one: 2**-64 and 2**64.
+    if top > 1e290:
+        return _exact_average([x * 5.421010862427522e-20 for x in s]) * 1.8446744073709552e+19
+    return _exact_average(s)
+
+# The sum and the division are rounded together, not one after the other: the average of 0.1, 0.1 and 0.1 is 0.1.
+def _exact_average(s: list[float]) -> float:
+    q = fsum(s) / len(s)
+    p, e = math._exact_product(q, float(len(s)))
+    return q + fsum(s + [-p, -e]) / len(s)
+
+def fmean(data, weights = none) -> float:
+    s = _floats(data)
+    if weights is none:
+        if len(s) == 0:
+            raise StatisticsError("fmean requires at least one data point")
+        return fsum(s) / len(s)
+    else:
+        w = _floats(weights)
+        if len(w) != len(s):
+            raise StatisticsError("data and weights must be the same length")
+        total = fsum(w)
+        if total == 0.0:
+            raise StatisticsError("sum of weights must be non-zero")
+        return math.sumprod(s, w) / total
+
+def geometric_mean(data) -> float:
+    s = _floats(data)
+    if len(s) == 0:
+        raise StatisticsError("Must have a non-empty dataset")
+    if min(s) < 0.0:
+        raise StatisticsError("No negative inputs allowed")
+    if min(s) == 0.0:
+        return 0.0
+    return math.exp(fsum([math.log(x) for x in s]) / len(s))
+
+def harmonic_mean(data, weights = none) -> float:
+    s = _floats(data)
+    if len(s) == 0:
+        raise StatisticsError("harmonic_mean requires at least one data point")
+    w = _weights(weights, len(s))
+    parts = []
+    for i, x in enumerate(s):
+        if x < 0.0 or w[i] < 0.0:
+            raise StatisticsError("harmonic mean does not support negative values")
+        if x == 0.0:
+            return 0.0
+        parts.append(w[i] / x)
+    total = fsum(w)
+    if total == 0.0:
+        raise StatisticsError("Weighted sum must be positive")
+    below = fsum(parts)
+    r = total / below
+    # What the roundings of both sums and of the division have cut off.
+    a, b = math._exact_product(r, below)
+    return r + ((total - a) - b + fsum(w + [-total]) - r * fsum(parts + [-below])) / below
+
+def _weights(weights, n: int) -> list[float]:
+    if weights is none:
+        return [1.0] * n
+    else:
+        w = _floats(weights)
+        if len(w) != n:
+            raise StatisticsError("Number of weights does not match data size")
+        return w
+
+def median(data):
+    s = _ordered(data)
+    n = len(s)
+    if __has_method(s[0], "__cmp__"):
+        return s[n div 2] if n % 2 == 1 else (s[n div 2 - 1] + s[n div 2]) / 2
+    else:
+        return float(s[n div 2]) if n % 2 == 1 else (s[n div 2 - 1] + s[n div 2]) / 2
+
+def median_low(data):
+    s = _ordered(data)
+    return s[(len(s) - 1) div 2]
+
+def median_high(data):
+    s = _ordered(data)
+    return s[len(s) div 2]
+
+# The data are middles of classes of the width `interval`.
+def median_grouped(data, interval: float = 1.0) -> float:
+    s = sorted(_floats(data))
+    n = len(s)
+    if n == 0:
+        raise StatisticsError("no median for empty data")
+    x = s[n div 2]
+    var i = n div 2
+    while i > 0 and s[i - 1] == x:
+        i -= 1
+    var j = n div 2
+    while j < n and s[j] == x:
+        j += 1
+    return x - interval / 2.0 + interval * (n / 2.0 - i) / (j - i)
+
+def _ordered(data):
+    s = sorted(data)
+    if len(s) == 0:
+        raise StatisticsError("no median for empty data")
+    return s
+
+# The most frequent value; the first one of several.
+def mode(data):
+    best = multimode(data)
+    if len(best) == 0:
+        raise StatisticsError("no mode for empty data")
+    return best[0]
+
+# All of the most frequent values.
+def multimode(data):
+    s = list(data)
+    counts = {x: 0 for x in s[:0]}
+    var top = 0
+    for x in s:
+        n = counts.get(x, 0) + 1
+        counts[x] = n
+        top = max(top, n)
+    return [x for x, n in counts.items() if n == top]
+
+# n - 1 points that divide the data into n groups of the same size.
+def quantiles(data, *, n: int = 4, method: str = "exclusive") -> list[float]:
+    if n < 1:
+        raise StatisticsError("n must be at least 1")
+    s = sorted(_floats(data))
+    size = len(s)
+    if size == 0:
+        raise StatisticsError("must have at least one data point")
+    if size == 1:
+        return s * (n - 1)
+    if method != "inclusive" and method != "exclusive":
+        raise ValueError(f"Unknown method: {method!r}")
+    m = size - 1 if method == "inclusive" else size + 1
+    out = []
+    for i in range(1, n):
+        var j = i * m div n + (1 if method == "inclusive" else 0)
+        j = 1 if j < 1 else min(j, size - 1)
+        part = i * m - j * n + (n if method == "inclusive" else 0)
+        out.append((s[j - 1] * (n - part) + s[j] * part) / n)
+    return out
+
+# ------------------------------------------------------------------- spread
+
+# Sum of the squares of the distances to the mean, as two floats of which the second is the rounding
+# error of the first one.
+def _squares(s: list[float], center: float?) -> (float, float):
+    if center is not none:
+        squares = [(x - center) * (x - center) for x in s]
+        total = fsum(squares)
+        return (total, fsum(squares + [-total]))
+    c = fsum(s) / len(s)
+    parts = []
+    rest = []
+    for x in s:
+        d, e = math._exact_sum(x, -c)
+        a, b = math._exact_product(d, d)
+        parts.append(a)
+        parts.append(b)
+        parts.append(2.0 * d * e)
+        rest.append(d)
+        rest.append(e)
+    # The rounded mean is not the exact one.
+    off = fsum(rest)
+    parts.append(-off * off / len(s))
+    total = fsum(parts)
+    parts.append(-total)
+    return (total, fsum(parts))
+
+def _variance(data, center: float?, less: int, what: str) -> (float, float):
+    s = _floats(data)
+    _need(len(s), less, what)
+    a, b = _squares(s, center)
+    n = float(len(s) - less)
+    q = a / n
+    p, e = math._exact_product(q, n)
+    return (q, ((a - p) - e + b) / n)
+
+# The squares of very large or very small numbers would be no floats.
+def _scale(s: list[float]) -> int:
+    top = max([abs(x) for x in s], default=0.0)
+    return math.frexp(top)[1] if top > 1e145 and top - top == 0.0 or top < 1e-135 and top > 0.0 else 0
+
+def _root(square: float, error: float) -> float:
+    r = math.sqrt(square)
+    if r == 0.0 or r - r != 0.0:
+        return r
+    p, e = math._exact_product(r, r)
+    return r + ((square - p) - e + error) / (2.0 * r)
+
+def _need(size: int, less: int, what: str):
+    if size <= less:
+        raise StatisticsError(f"{what} requires at least " + ("two data points" if less == 1 else "one data point"))
+
+# Of Fractions and Decimals: the variance is a / b.
+def _exact_variance(s, center, less: int, what: str):
+    n = len(s)
+    _need(n, less, what)
+    if center is none:
+        total = sum(s[1:], s[0])
+        squares = [(x * n - total) * (x * n - total) for x in s]
+        return (sum(squares[1:], squares[0]), n * n * (n - less))
+    else:
+        squares = [(x - center) * (x - center) for x in s]
+        return (sum(squares[1:], squares[0]), n - less)
+
+# a / b. A Decimal that is exact has no zeros behind the point that it does not need: 2.50 is 2.5, but 100 is 100.
+def _over(a, b: int):
+    if __has_method(a, "normalize"):
+        q = a / b
+        return q.normalize() + 0 if q.fma(b, -a) == 0 else q
+    else:
+        return a / b
+
+def _variance_of(data, center, less: int, what: str):
+    s = list(data)
+    if __has_method(s[0], "__cmp__"):
+        a, b = _exact_variance(s, center, less, what)
+        return _over(a, b)
+    else:
+        return sum(_variance(s, center, less, what))
+
+def _deviation(data, center, less: int, what: str):
+    s = list(data)
+    if __has_method(s[0], "sqrt"):
+        a, b = _exact_variance(s, center, less, what)
+        square = _over(a, b)
+        r = square.sqrt()
+        if r == 0:
+            # 0.0
+            return r.scaleb(-1)
+        # What the two roundings have cut off.
+        rest = r.fma(-r, square) + square.fma(-b, a) / b
+        return r if rest == 0 else r + rest / (r * 2)
+    elif __has_method(s[0], "__cmp__"):
+        a, b = _exact_variance(s, center, less, what)
+        return math.sqrt(float(a / b))
+    else:
+        xs = _floats(s)
+        k = _scale(xs)
+        middle = none if center is none else math.ldexp(float(center), -k)
+        v, e = _variance([math.ldexp(x, -k) for x in xs] if k != 0 else xs, middle, less, what)
+        return math.ldexp(_root(v, e), k)
+
+# Of a sample (divides by n - 1).
+def variance(data, xbar = none): return _variance_of(data, xbar, 1, "variance")
+def stdev(data, xbar = none): return _deviation(data, xbar, 1, "stdev")
+
+# Of a whole population (divides by n).
+def pvariance(data, mu = none): return _variance_of(data, mu, 0, "pvariance")
+def pstdev(data, mu = none): return _deviation(data, mu, 0, "pstdev")
+
+# ---------------------------------------------------------------- relations
+
+def _pair(x, y, what: str) -> (list[float], list[float]):
+    a = _floats(x)
+    b = _floats(y)
+    if len(a) != len(b):
+        raise StatisticsError(f"{what} requires that both inputs have same number of data points")
+    if len(a) < 2:
+        raise StatisticsError(f"{what} requires at least two data points")
+    return (a, b)
+
+def _centered(s: list[float]) -> list[float]:
+    m = fsum(s) / len(s)
+    return [x - m for x in s]
+
+def covariance(x, y) -> float:
+    a, b = _pair(x, y, "covariance")
+    return math.sumprod(_centered(a), _centered(b)) / (len(a) - 1)
+
+# From -1 to 1. With method="ranked" only the order of the values counts.
+def correlation(x, y, *, method: str = "linear") -> float:
+    var a, b = _pair(x, y, "correlation")
+    if method == "ranked":
+        a = _ranks(a)
+        b = _ranks(b)
+    elif method != "linear":
+        raise ValueError(f"Unknown method: {method!r}")
+    a = _centered(a)
+    b = _centered(b)
+    p, e = math._exact_product(math.sumprod(a, a), math.sumprod(b, b))
+    if p == 0.0:
+        raise StatisticsError("at least one of the inputs is constant")
+    return math.sumprod(a, b) / _root(p, e)
+
+# Equal values share the average of their places.
+def _ranks(s: list[float]) -> list[float]:
+    order = sorted(range(len(s)), key=lambda i: s[i])
+    out = [0.0] * len(s)
+    var i = 0
+    while i < len(order):
+        var j = i
+        while j < len(order) and s[order[j]] == s[order[i]]:
+            j += 1
+        for k in range(i, j):
+            out[order[k]] = (i + j + 1) / 2
+        i = j
+    return out
+
+struct LinearRegression:
+    slope: float
+    intercept: float
+
+    # It can also be used like a tuple.
+    def __tuple__(self): return (self.slope, self.intercept)
+
+# The line `y = slope * x + intercept` with the smallest squares of the distances.
+def linear_regression(x, y, *, proportional: bool = false) -> LinearRegression:
+    var a, b = _pair(x, y, "linear regression")
+    mx = 0.0 if proportional else fsum(a) / len(a)
+    my = 0.0 if proportional else fsum(b) / len(b)
+    if not proportional:
+        a = _centered(a)
+        b = _centered(b)
+    below = math.sumprod(a, a)
+    if below == 0.0:
+        raise StatisticsError("x is constant")
+    slope = math.sumprod(a, b) / below
+    return LinearRegression(slope, my - slope * mx)
+
+# ------------------------------------------------------ normal distribution
+
+struct NormalDist:
+    _mu: float
+    _sigma: float
+
+    def __init__(self, mu: float = 0.0, sigma: float = 1.0):
+        if sigma < 0.0:
+            raise StatisticsError("sigma must be non-negative")
+        self._mu = mu
+        self._sigma = sigma
+
+    @static
+    def from_samples(data) -> NormalDist:
+        s = _floats(data)
+        return NormalDist(mean(s), stdev(s))
+
+    @property
+    def mean(self) -> float: return self._mu
+    @property
+    def median(self) -> float: return self._mu
+    @property
+    def mode(self) -> float: return self._mu
+    @property
+    def stdev(self) -> float: return self._sigma
+    @property
+    def variance(self) -> float: return self._sigma * self._sigma
+
+    def _need_width(self, what: str):
+        if self._sigma == 0.0:
+            raise StatisticsError(f"{what}() not defined when sigma is zero")
+
+    def samples(self, n: int, *, seed = none) -> list[float]:
+        r = random.Random(seed)
+        return [self._mu + self._sigma * _normal_quantile(r._inside()) for _ in range(n)]
+
+    def pdf(self, x: float) -> float:
+        self._need_width("pdf")
+        d = x - self._mu
+        return math.exp(d * d / (-2.0 * self.variance)) / math.sqrt(math.tau * self.variance)
+
+    def cdf(self, x: float) -> float:
+        self._need_width("cdf")
+        return 0.5 * (1.0 + math.erf((x - self._mu) / (self._sigma * 1.4142135623730951)))
+
+    def inv_cdf(self, p: float) -> float:
+        if p <= 0.0 or p >= 1.0:
+            raise StatisticsError("p must be in the range 0.0 < p < 1.0")
+        return self._mu + self._sigma * _normal_quantile(p)
+
+    def quantiles(self, n: int = 4) -> list[float]: return [self.inv_cdf(i / n) for i in range(1, n)]
+
+    # The area below both curves.
+    def overlap(self, other: NormalDist) -> float:
+        var a = self
+        var b = other
+        if (b._sigma, b._mu) < (a._sigma, a._mu):
+            a, b = b, a
+        if a._sigma == 0.0 or b._sigma == 0.0:
+            raise StatisticsError("overlap() not defined when sigma is zero")
+        dv = b.variance - a.variance
+        dm = abs(b._mu - a._mu)
+        if dv == 0.0:
+            return 1.0 - math.erf(dm / (2.0 * a._sigma * 1.4142135623730951))
+        middle = a._mu * b.variance - b._mu * a.variance
+        width = a._sigma * b._sigma * math.sqrt(dm * dm + dv * math.log(b.variance / a.variance))
+        x = (middle + width) / dv
+        y = (middle - width) / dv
+        return 1.0 - (abs(b.cdf(x) - a.cdf(x)) + abs(b.cdf(y) - a.cdf(y)))
+
+    def zscore(self, x: float) -> float:
+        self._need_width("zscore")
+        return (x - self._mu) / self._sigma
+
+    def __add__(self, o) -> NormalDist:
+        if o is NormalDist:
+            return NormalDist(self._mu + o._mu, math.hypot(self._sigma, o._sigma))
+        else:
+            return NormalDist(self._mu + o, self._sigma)
+    def __radd__(self, o: float) -> NormalDist: return NormalDist(self._mu + o, self._sigma)
+    def __sub__(self, o) -> NormalDist:
+        if o is NormalDist:
+            return NormalDist(self._mu - o._mu, math.hypot(self._sigma, o._sigma))
+        else:
+            return NormalDist(self._mu - o, self._sigma)
+    def __rsub__(self, o: float) -> NormalDist: return NormalDist(o - self._mu, self._sigma)
+    def __mul__(self, o: float) -> NormalDist: return NormalDist(self._mu * o, self._sigma * abs(o))
+    def __rmul__(self, o: float) -> NormalDist: return NormalDist(self._mu * o, self._sigma * abs(o))
+    def __truediv__(self, o: float) -> NormalDist: return NormalDist(self._mu / o, self._sigma / abs(o))
+    def __neg__(self) -> NormalDist: return NormalDist(-self._mu, self._sigma)
+    def __pos__(self) -> NormalDist: return self
+    def __str__(self) -> str: return f"NormalDist(mu={self._mu}, sigma={self._sigma})"
+
+# The place below which the part p of the standard normal distribution lies: the algorithm AS241.
+def _normal_quantile(p: float) -> float:
+    q = p - 0.5
+    if abs(q) <= 0.425:
+        r = 0.180625 - q * q
+        top = _polynomial(r, 2509.0809287301227, 33430.57558358813, 67265.7709270087, 45921.95393154987,
+                13731.69376550946, 1971.5909503065513, 133.14166789178438, 3.3871328727963665)
+        return top * q / _polynomial(r, 5226.495278852854, 28729.085735721943, 39307.89580009271,
+                21213.794301586597, 5394.196021424751, 687.1870074920579, 42.31333070160091, 1.0)
+    r = math.sqrt(-math.log(p if q <= 0.0 else 1.0 - p))
+    x = _quantile_end(r - 1.6) if r <= 5.0 else _quantile_far(r - 5.0)
+    return -x if q < 0.0 else x
+
+def _quantile_end(r: float) -> float:
+    top = _polynomial(r, 0.0007745450142783414, 0.022723844989269184, 0.2417807251774506, 1.2704582524523684,
+            3.6478483247632045, 5.769497221460691, 4.630337846156546, 1.4234371107496835)
+    return top / _polynomial(r, 1.0507500716444169e-09, 0.0005475938084995345, 0.015198666563616457,
+            0.14810397642748008, 0.6897673349851, 1.6763848301838038, 2.053191626637759, 1.0)
+
+def _quantile_far(r: float) -> float:
+    top = _polynomial(r, 2.0103343992922881e-07, 2.7115555687434876e-05, 0.0012426609473880784,
+            0.026532189526576124, 0.29656057182850487, 1.7848265399172913, 5.463784911164114, 6.657904643501103)
+    return top / _polynomial(r, 2.0442631033899397e-15, 1.421511758316446e-07, 1.8463183175100548e-05,
+            0.0007868691311456133, 0.014875361290850615, 0.1369298809227358, 0.599832206555888, 1.0)
+
+def _polynomial(x: float, a: float, b: float, c: float, d: float, e: float, f: float, g: float, h: float) -> float:
+    return ((((((a * x + b) * x + c) * x + d) * x + e) * x + f) * x + g) * x + h
+
+# ------------------------------------------------------- density estimation
+
+# The density at t, the part of the area below t, and the place below which the part p lies.
+class _Kernel:
+    density: fn(float) -> float
+    area: fn(float) -> float
+    place: fn(float) -> float
+    # Outside of -1..1 the density is 0.
+    bounded: bool = true
+
+def _kernel(name: str) -> _Kernel:
+    pi = math.pi
+    match name:
+        case "normal" | "gauss":
+            return _Kernel(lambda t: math.exp(-0.5 * t * t) / 2.5066282746310002,
+                lambda t: 0.5 * math.erfc(-t / 1.4142135623730951), _normal_quantile, false)
+        case "logistic":
+            return _Kernel(lambda t: 0.5 / (1.0 + math.cosh(t)), lambda t: 1.0 - 1.0 / (math.exp(t) + 1.0),
+                lambda p: math.log(p / (1.0 - p)), false)
+        case "sigmoid":
+            return _Kernel(lambda t: 1.0 / (pi * math.cosh(t)), lambda t: 2.0 / pi * math.atan(math.exp(t)),
+                lambda p: math.log(math.tan(p * pi / 2.0)), false)
+        case "rectangular" | "uniform":
+            return _Kernel(lambda t: 0.5, lambda t: 0.5 * t + 0.5, lambda p: 2.0 * p - 1.0)
+        case "triangular":
+            return _Kernel(lambda t: 1.0 - abs(t), lambda t: t * t * (0.5 if t < 0.0 else -0.5) + t + 0.5,
+                lambda p: math.sqrt(2.0 * p) - 1.0 if p < 0.5 else 1.0 - math.sqrt(2.0 - 2.0 * p))
+        case "parabolic" | "epanechnikov":
+            return _Kernel(lambda t: 0.75 * (1.0 - t * t), lambda t: -0.25 * t ** 3 + 0.75 * t + 0.5,
+                lambda p: 2.0 * math.cos((math.acos(2.0 * p - 1.0) + pi) / 3.0))
+        case "quartic" | "biweight":
+            area = lambda t: 3.0 / 16.0 * t ** 5 - 5.0 / 8.0 * t ** 3 + 15.0 / 16.0 * t + 0.5
+            return _Kernel(lambda t: 15.0 / 16.0 * (1.0 - t * t) ** 2, area, lambda p: _place(area, p))
+        case "triweight":
+            area = lambda t: 35.0 / 32.0 * (-1.0 / 7.0 * t ** 7 + 3.0 / 5.0 * t ** 5 - t ** 3 + t) + 0.5
+            return _Kernel(lambda t: 35.0 / 32.0 * (1.0 - t * t) ** 3, area, lambda p: _place(area, p))
+        case "cosine":
+            return _Kernel(lambda t: pi / 4.0 * math.cos(pi / 2.0 * t), lambda t: 0.5 * math.sin(pi / 2.0 * t) + 0.5,
+                lambda p: 2.0 * math.asin(2.0 * p - 1.0) / pi)
+    raise StatisticsError(f"Unknown kernel name: {name!r}")
+
+# Halves -1..1 until the place is found.
+def _place(area: fn(float) -> float, p: float) -> float:
+    var lo = -1.0
+    var hi = 1.0
+    for i in range(54):
+        mid = 0.5 * (lo + hi)
+        if area(mid) < p:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+def _sample(data, h: float) -> list[float]:
+    s = sorted(_floats(data))
+    if len(s) == 0:
+        raise StatisticsError("Empty data sequence")
+    if not h > 0.0:
+        raise StatisticsError(f"Bandwidth h must be positive, not h={h}")
+    return s
+
+# A function that estimates the density (or with `cumulative` the part below a place) from samples.
+def kde(data, h: float, kernel: str = "normal", *, cumulative: bool = false) -> fn(float) -> float:
+    s = _sample(data, h)
+    k = _kernel(kernel)
+    n = len(s)
+    def density(x: float) -> float:
+        var total = 0.0
+        for v in s:
+            t = (x - v) / h
+            if not k.bounded or abs(t) <= 1.0:
+                total += k.density(t)
+        return total / (n * h)
+    def part(x: float) -> float:
+        var total = 0.0
+        for v in s:
+            t = (x - v) / h
+            total += k.area(t) if not k.bounded or abs(t) <= 1.0 else (1.0 if t > 0.0 else 0.0)
+        return total / n
+    return part if cumulative else density
+
+# A function that draws from what `kde(data, h, kernel)` estimates.
+def kde_random(data, h: float, kernel: str = "normal", *, seed = none) -> fn() -> float:
+    s = _sample(data, h)
+    k = _kernel(kernel)
+    r = random.Random(seed)
+    return lambda: r.choice(s) + h * k.place(r._inside())

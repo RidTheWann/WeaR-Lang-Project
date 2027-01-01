@@ -1,0 +1,7 @@
+[Base(circle, (0, 10)), Child(square, (0, 10, 99)), Base(square, (0, 10)), Child(circle, (0, 10, 99))]
+[1, 1, 0, 0] [Child(circle, (0, 10, 99)), Base(square, (0, 10)), Base(circle, (0, 10)), Child(square, (0, 10, 99))]
+2 true SQUARE
+Base(circle, (5,)) (5, 99)
+Settings(names=['a'], shape=<Shape.CIRCLE: 'circle'>, size=(6, 7)) (3, 4) 3 (3, 4)
+1 2 3
+Rule(shape=<Shape.CIRCLE: 'circle'>, limits=(1,)) none

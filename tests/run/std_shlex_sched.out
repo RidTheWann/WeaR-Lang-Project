@@ -1,0 +1,70 @@
+[] []
+[]
+['a', 'b', 'c'] ['a', 'b', 'c']
+['a', 'b', 'c']
+['ls', '-l', 'my file.txt'] ['ls', '-l', 'my file.txt']
+['ls', '-l', "'my file.txt'"]
+['echo', 'a "b" c'] ['echo', 'a "b" c']
+['echo', '"a \\"', 'b\\"', 'c"']
+['a b', 'c'] ['a b', 'c']
+['a\\', 'b', 'c']
+['ab'] ['ab']
+["a''b"]
+[''] ['']
+["''"]
+[''] ['']
+['""']
+['a', '', 'b'] ['a', '', 'b']
+['a', "''", 'b']
+['one#two', '#', 'three', 'four'] ['one', 'four']
+['one#two', '#', 'three', 'four']
+["it's"] ["it's"]
+["'it'", '"\'"', "'s'"]
+['\\x\\y\\$'] ['\\x\\y\\$']
+['"\\x\\\\y\\$"']
+['a', 'b', 'c', 'd'] ['a', 'b', 'c', 'd']
+['a', 'b', 'c', 'd']
+['x=1 2', 'y=3 4'] ['x=1 2', 'y=3 4']
+["x='1", "2'", 'y="3', '4"']
+["'a", "b'"] ["'a", "b'"]
+["\\'a", "b\\'"]
+['#', 'all'] []
+['#', 'all']
+['é', 'ü ö'] ['é', 'ü ö']
+['é', "'ü ö'"]
+['ab cd'] ['ab cd']
+['a"b', 'c"d']
+['a\\b'] ['a\\b']
+["'a\\b'"]
+'abc No closing quotation
+a "b No closing quotation
+a\ No escaped character
+"a\ No escaped character
+'' true
+abc true
+'a b' true
+'it'"'"'s' true
+'$x' true
+a/b.c-d_e@f%g+h=i:j,k true
+'é' true
+'a
+b' true
+'*' true
+echo -n 'Multiple words' 'it'"'"'s'
+5 false [(2.0, 1), (2.0, 2), (3.0, 1), (4.0, 1), (5.0, 1)]
+list.remove(x): x not in list
+wait 2.0
+tick at 2.0
+hello second 5 at 2.0
+wait 2.0
+again 2
+wait 1.0
+hello late 1 at 5.0
+again 1
+wait 1.0
+again 0
+true 6.0
+1.0 1
+first 1
+done
+tick at 6.0

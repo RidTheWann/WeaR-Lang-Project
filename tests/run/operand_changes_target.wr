@@ -1,0 +1,80 @@
+# `x = x + f()` and `x += f()` where `f` changes `x`: the old value is read first.
+g = "a"
+n = 1
+def text() -> str:
+    global g
+    g = "zzz"
+    return "b"
+def number() -> int:
+    global n
+    n = 100
+    return 5
+def globals_():
+    global g, n
+    g = g + text()
+    print(g)
+    g = "a"
+    g += text()
+    print(g)
+    g = "a"
+    g = g + "x" + text() + g
+    print(g)
+    n += number()
+    print(n)
+    n = 1
+    n = n + number()
+    print(n)
+globals_()
+class C:
+    v: int
+    s: str
+    def poke(self) -> str:
+        self.s = self.s + "!"
+        return "?"
+    def push(self) -> int:
+        self.v = 1000
+        return 1
+c = C(1, "q")
+c.s = c.s + c.poke()
+print(c.s)
+c.s += c.poke()
+print(c.s)
+c.v += c.push()
+print(c.v)
+# Elements: the target is found again after the operand, `[-1]` of an element's field is not.
+struct P:
+    n: int
+    s: str
+    xs: list[int]
+gl: list[P] = []
+gi: list[int] = []
+gs: list[str] = []
+gd: dict[str, str] = {}
+def reset():
+    global gl, gi, gs, gd
+    gl = [P(1, "a" + str(1), [1]), P(2, "b" + str(1), [2])]
+    gi = [1, 2]
+    gs = ["a" + str(1), "b" + str(1)]
+    gd = {"k": "v" + str(1)}
+def add() -> int:
+    gl.append(P(100, "n", [100]))
+    gi.append(100)
+    gs.append("n")
+    gd["k"] = "new"
+    for i in range(20): gd["x" + str(i)] = "x"
+    return 10
+def adds() -> str:
+    add()
+    return "+"
+def show(what: str):
+    print(what, [f"{p.n}{p.s}{p.xs}" for p in gl], gi, gs, gd["k"])
+    reset()
+reset()
+gl[-1].n += add(); show("n+=")
+gl[-1].s += adds(); show("s+=")
+gl[-1].xs[-1] += add(); show("xs+=")
+gl[-1].s = gl[-1].s + adds(); show("s=s+")
+gi[-1] += add(); show("i+=")
+gs[-1] += adds(); show("gs+=")
+gs[0] += adds(); show("gs[0]+=")
+gd["k"] += adds(); show("gd+=")

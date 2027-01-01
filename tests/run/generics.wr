@@ -1,0 +1,57 @@
+def first[T](xs: list[T]) -> T?:
+    if len(xs) == 0: return none
+    return xs[0]
+print(first([1, 2]), first(["a"]))
+
+class Stack[T]:
+    items: list[T] = []
+    def push(self, x: T): self.items.append(x)
+    def pop(self) -> T: return self.items.pop()
+    def __len__(self) -> int: return len(self.items)
+s = Stack()
+s.push("a")
+s.push("b")
+print(s.pop(), len(s), type(s))
+t = Stack[int]()
+print(len(t))
+t.push(4)
+print(t.pop() + 1)
+
+struct Pair[A, B]:
+    a: A
+    b: B
+    def swapped(self) -> Pair[B, A]: return Pair(self.b, self.a)
+p = Pair(1, "x")
+print(p, p.swapped(), type(p))
+q: Pair[float, int] = Pair(1, 2)
+print(q)
+
+enum Tree[T]:
+    Leaf
+    Node(left: Tree[T], value: T, right: Tree[T])
+    def insert(self, v: T) -> Tree[T]:
+        match self:
+            case Leaf: return Tree.Node(Tree.Leaf, v, Tree.Leaf)
+            case Node(l, x, r):
+                if v < x: return Tree.Node(l.insert(v), x, r)
+                return Tree.Node(l, x, r.insert(v))
+    def walk(self, out: list[T]):
+        match self:
+            case Leaf: pass
+            case Node(l, x, r):
+                l.walk(out)
+                out.append(x)
+                r.walk(out)
+tree: Tree[int] = Tree.Leaf
+for x in [5, 2, 8, 1]: tree = tree.insert(x)
+out: list[int] = []
+tree.walk(out)
+print(out)
+def swap_all[K, V](d: dict[K, V]) -> dict[V, K]: return {v: k for k, v in d.items()}
+print(swap_all({"a": 1, "b": 2}))
+type Grid = list[list[int]]
+g: Grid = [[1], [2, 3]]
+print(g[1][1])
+def zip_with[A, B, C](xs: list[A], ys: list[B], f: fn(A, B) -> C) -> list[C]:
+    return [f(x, y) for x, y in zip(xs, ys)]
+print(zip_with([1, 2], ["a", "b"], (n, s) => s * n))

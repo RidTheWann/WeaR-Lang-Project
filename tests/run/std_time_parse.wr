@@ -1,0 +1,77 @@
+import time
+from datetime import datetime, timedelta, timezone, time as clock
+import datetime as d
+def a(s, f):
+    try:
+        print(repr(s), f, repr(datetime.strptime(s, f)))
+    except ValueError as e:
+        print(repr(s), f, "ValueError", e)
+    try:
+        print(repr(s), f, repr(time.strptime(s, f)))
+    except ValueError as e:
+        print(repr(s), f, "ValueError", e)
+def o(f):
+    try:
+        print(f())
+    except ValueError as e:
+        print("ValueError", e)
+a("29 Feb", "%d %b")
+# the weekday of the text stays, even a wrong one
+a("5", "%w")
+a("Tue-April, 09", "%a-%B, %d")
+a("2024-02-29 Mon", "%Y-%m-%d %a")
+a("12", "%I")
+a("12 AM", "%I %p")
+a("PM 3", "%p %I")
+a("3 PM", "%H %p")
+a("2024 2", "%G %V")
+a("9", "%V")
+a("2024 9 4", "%Y %V %u")
+a("2024 5", "%G %j")
+a("2024 9 9", "%G %V %j")
+a("53 1 2023", "%V %u %G")
+a("0001 0 1", "%Y %W %u")
+a("a  b", "a b")
+a("a b", "a  b")
+a("ab", "a b")
+a("%", "%%")
+a("5%", "%d%%")
+a("05/06", "%d/%y")
+a("Z", "%z")
+a("z", "%z")
+a("+07:00:30.123456789", "%z")
+a("+07:0030", "%z")
+a("-07:00:30.5", "%z")
+a("utc", "%Z")
+a("XYZ", "%Z")
+a("10 UTC", "%H %Z")
+a(" 5", "%d")
+a("5 ", "%d")
+a("5 ", "%d ")
+a("٣", "%d")
+a("0", "%d")
+a("00", "%m")
+a("12:5:7", "%X")
+a("1/2/24", "%x")
+a("Mon Jan  1 1:2:3 2024", "%c")
+a("0001 0 0", "%Y %U %w")
+a("01:02:03 pm", "%r")
+a(" 5  7", "%e %k")
+print(time.strftime("%a %A %w %u %b %d %j", (2024, 0, 0, 0, 0, 0, 0, 0, 0)))
+print(time.strftime("%a %A %w %u %b %d %j", (2024, 1, 1, 0, 0, 0, 8, 1, 0)))
+print(time.strftime("%a", (2024, 1, 1, 0, 0, 0, -1, 1, 0)))
+o(lambda: time.strftime("%a", (2024, 1, 1, 0, 0, 0, 0, -1, 0)))
+o(lambda: time.strftime("%a", (2024, 1, 1, 24, 0, 0, 0, 1, 0)))
+o(lambda: time.strftime("%a", (2024, 1, 1, 0, -1, 0, 0, 1, 0)))
+o(lambda: time.strftime("%a", (2024, 1, 1, 0, 1, 62, 0, 1, 0)))
+for n in [3652060, 3652425, 3652426, 4000000, -5]:
+    o(lambda: str(d.date.fromordinal(n)))
+for s in ["2020-W00-1", "2020-W01-0", "2020-W01-8", "0000-W01-1", "0001-W01-1", "0000-01-01", "2020-00-01"]:
+    o(lambda: str(d.date.fromisoformat(s)))
+o(lambda: str(d.date.fromisocalendar(9999, 52, 7)))
+z = timezone(-timedelta(microseconds=1))
+print(z, repr(z), datetime(2024, 1, 1, tzinfo=z), datetime(2024, 1, 1, tzinfo=z).astimezone(timezone.utc), datetime(2024, 1, 1, tzinfo=z).timestamp())
+z = timezone(timedelta(hours=1, microseconds=5))
+t = datetime(2024, 1, 1, 0, 0, 0, 3, tzinfo=z)
+print(t, t.astimezone(timezone.utc), t == t.astimezone(timezone.utc), t - datetime(2024, 1, 1, tzinfo=timezone.utc), datetime.fromtimestamp(0, z))
+print(clock(1, 2, tzinfo=timezone.utc).replace(tzinfo=None), clock(1, 2, tzinfo=timezone.utc).replace(hour=3), clock(1, 2).replace(tzinfo=timezone.utc))

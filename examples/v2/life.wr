@@ -1,0 +1,55 @@
+# Conway's Game of Life in the terminal.
+#
+#     wear run examples/v2/life.wr              a glider, 4 generations as plain text
+#     wear run examples/v2/life.wr -- play 200  animated random world
+
+import random
+import time
+
+class World:
+    width: int
+    height: int
+    cells: list[bool] = []
+
+    def __init__(self, width: int, height: int):
+        self.width = width
+        self.height = height
+        self.cells = [false] * (width * height)
+
+    # The world is a torus: what leaves on the right comes back on the left.
+    def at(self, x: int, y: int) -> int: return y % self.height * self.width + x % self.width
+
+    def neighbours(self, x: int, y: int) -> int:
+        n = 0
+        for dy in range(-1, 2):
+            for dx in range(-1, 2):
+                if (dx != 0 or dy != 0) and self.cells[self.at(x + dx, y + dy)]: n += 1
+        return n
+
+    def step(self):
+        next = [false] * len(self.cells)
+        for y in range(self.height):
+            for x in range(self.width):
+                n = self.neighbours(x, y)
+                next[self.at(x, y)] = n == 3 or n == 2 and self.cells[self.at(x, y)]
+        self.cells = next
+
+    def __str__(self) -> str:
+        lines = [self.cells[y * self.width:(y + 1) * self.width] for y in range(self.height)]
+        return "\n".join(lines.map(line => "".join(line.map(alive => "()" if alive else " ."))))
+
+if args() and args()[0] == "play":
+    world = World(40, 20)
+    for i in range(len(world.cells)): world.cells[i] = random.chance(0.3)
+    generations = args()[1].to_int() ?? 100 if len(args()) > 1 else 100
+    for g in range(generations):
+        print(f"\x1b[H\x1b[2J{world}\ngeneration {g + 1}")
+        world.step()
+        time.sleep(0.08)
+else:
+    world = World(8, 6)
+    for x, y in [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)]: world.cells[world.at(x, y)] = true
+    for g in range(5):
+        print(f"generation {g}: {world.cells.count(true)} alive")
+        print(world)
+        world.step()

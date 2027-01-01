@@ -1,0 +1,31 @@
+# Attributes that code outside the class makes.
+class Node:
+    def __init__(self, v): self.v = v; self.edges = []
+a, b, c = Node(1), Node(2), Node(3)
+a.edges += [b, c]; b.edges.append(c)
+def visit(n, depth):
+    if getattr(n, "seen", False): return 0
+    n.seen = True
+    n.depth = depth
+    return 1 + sum(visit(m, depth + 1) for m in n.edges)
+print(visit(a, 0), a.depth, b.depth, c.depth, c.seen)
+class Args: pass
+args = Args()
+args.verbose = True
+args.names = ["x"]
+args.level = 3
+args.level += 1
+print(args.verbose, args.names, args.level, hasattr(args, "verbose"), hasattr(args, "quiet"))
+other = Args()
+try: print(other.level)
+except AttributeError as e: print(e)
+class Shape: pass
+class Sq(Shape):
+    def __init__(self, s): self.s = s
+for i, s in enumerate([Sq(1), Sq(2)]):
+    s.id = i
+    s.label = f"sq{i}"
+    print(s.id, s.label, s.s)
+p = Shape(); p.label = "p"; print(p.label)
+def tag(x: Shape, t): x.mark = t
+tag(p, None); print(p.mark); tag(p, "m"); print(p.mark)

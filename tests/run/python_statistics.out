@@ -1,0 +1,42 @@
+2.875 2.875 2.625 2.5 2.75 2.25 2.5 1.0810874155219827 1.16875 0.986893273527251 0.9739583333333334
+2.5 1.5 0.1 2.5 3 5 52.5 3.5
+36 48.0 56.0 86.1 0.0
+['b', 'd', 'f'] [1, 3] b [0]
+2.3125 2.50 2.50 0.5543389456520862802102512839 0.3072916666666666666666666667 0.4800716092417880109856054389 0.328125 Decimal('150')
+19/36 1/2 19/432 19/648 13/432 0.20971762320196527 0.0
+[81.0, 86.2, 89.0, 99.4, 102.5, 103.6, 106.0, 109.8, 111.0] [1.25, 2.5, 3.75] [2.0, 3.0, 4.0] [1.25, 1.5, 1.75, 2.0, 2.25] [1.8, 2.6, 4.2, 6.6]
+2.5 1.25 1.2909944487358056 2.0
+1.5275252316519468 0.10333333333333332 1.5555555555555556e-18 0.0
+0.75 7.5 1.0 0.31622776601683794 -1.0 0.31622776601683794
+16 0.31 -610.18 LinearRegression(slope=2.2142857142857144, intercept=0.0)
+0.31
+NormalDist(mu=1060.0, sigma=195.0) 1060.0 195.0 38025.0 1060.0 1060.0 0.184133 [928, 1060, 1192] 1.0
+0.00204585784821 1060 1442.19297699 -109.572367926 -0.524400512708 0.00134989803163 3.09023230617
+NormalDist(mu=3.0, sigma=5.0) NormalDist(mu=4.0, sigma=6.0) NormalDist(mu=7.0, sigma=3.0) NormalDist(mu=3.0, sigma=1.0) NormalDist(mu=-5.0, sigma=1.0) NormalDist(mu=2.0, sigma=1.0) NormalDist(mu=6.0, sigma=2.0) NormalDist(mu=2.0, sigma=2.0) NormalDist(mu=-3.0, sigma=5.0)
+NormalDist(mu=2.5, sigma=1.2909944487358056) 5 true true
+0.803505065733 0.802587348634
+normal 0.0975799253359 0.0676703221993 1.85231489866e-20 0.286463767622 0.659713838008 1 true true
+logistic 0.0889779571225 0.0767093674151 1.75125112709e-05 0.296345514431 0.654379959088 0.999999966564 true true
+sigmoid 0.0904476164453 0.0744324376124 1.11505930508e-05 0.293622271164 0.656377915977 0.999999978714 true true
+rectangular 0.111111111111 0.0555555555556 0 0.294444444444 0.661111111111 1 true true
+triangular 0.0518518518519 0.103703703704 0 0.304074074074 0.666296296296 1 true true
+parabolic 0.0640740740741 0.082962962963 0 0.302567901235 0.66612345679 1 true true
+quartic 0.0443971193416 0.103242798354 0 0.304404032922 0.666607983539 1 true true
+triweight 0.0321179865874 0.119914598384 0 0.304723950312 0.666660025301 1 true true
+cosine 0.0604157689662 0.0867884077868 0 0.302898099977 0.666210157947 1 true true
+StatisticsError mean requires at least one data point
+StatisticsError no median for empty data
+StatisticsError stdev requires at least two data points
+StatisticsError no mode for empty data
+StatisticsError harmonic mean does not support negative values
+StatisticsError fmean requires at least one data point
+StatisticsError pvariance requires at least one data point
+StatisticsError must have at least one data point
+StatisticsError n must be at least 1
+StatisticsError at least one of the inputs is constant
+StatisticsError correlation requires that both inputs have same number of data points
+StatisticsError covariance requires at least two data points
+StatisticsError x is constant
+StatisticsError sigma must be non-negative
+StatisticsError cdf() not defined when sigma is zero
+StatisticsError p must be in the range 0.0 < p < 1.0

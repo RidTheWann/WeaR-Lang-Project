@@ -1,0 +1,16 @@
+# Dividing by zero has the texts of Python: whole numbers and floats differ.
+def div(a, b):
+    try: return a / b
+    except ZeroDivisionError as e:
+        print(e)
+        return 0.5
+print(div(1, 0)); print(div(1.5, 0)); print(div(1, 0.0)); print(div(3, 2))
+n = 0
+for f in (lambda: 10 / n, lambda: 1.0 / n, lambda: 1 / 0, lambda: n / 0.0, lambda: (n + 1) / n, lambda: 7 / 2, lambda: 1 / 3.0, lambda: True / n):
+    try: print(f())
+    except ZeroDivisionError as e: print(type(e).__name__, e)
+xs = [0][1:]
+try: print(sum(xs) / len(xs))
+except ZeroDivisionError as e: print("Error:", e)
+try: print(10 / 0)
+except ZeroDivisionError as e: print("Error:", e)

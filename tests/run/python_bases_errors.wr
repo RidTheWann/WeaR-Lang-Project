@@ -1,0 +1,54 @@
+class AppError(Exception):
+    def __init__(self, msg, code):
+        super().__init__(msg)
+        self.code = code
+
+
+class BadAge(AppError, ValueError):
+    pass
+
+
+class Missing(AppError, KeyError):
+    def __str__(self):
+        return "missing: " + str(self.code)
+
+
+def f(n):
+    if n == 0:
+        raise BadAge("bad age", 7)
+    if n == 1:
+        raise Missing("k", 8)
+    if n == 2:
+        raise ValueError("plain")
+    if n == 3:
+        return int("x")
+    if n == 4:
+        raise AppError("app", 9)
+    return n
+
+
+for i in range(6):
+    try:
+        print(f(i))
+    except ValueError as e:
+        print("value error", e, isinstance(e, AppError))
+    except KeyError as e:
+        print("key error", e)
+    except AppError as e:
+        print("app", e, e.code)
+    finally:
+        print("done", i)
+for i in range(6):
+    try:
+        print(f(i))
+    except AppError as e:
+        print("app", e, e.code)
+    except (ValueError, KeyError) as e:
+        print("other", e)
+try:
+    try:
+        f(1)
+    except ValueError:
+        print("no")
+except Exception as e:
+    print("outer", type(e).__name__, e)

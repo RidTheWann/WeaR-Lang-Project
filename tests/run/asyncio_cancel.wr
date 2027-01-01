@@ -1,0 +1,71 @@
+import asyncio
+
+async def job(name):
+    print(name, "starts")
+    try:
+        while True:
+            await asyncio.sleep(0.01)
+    except asyncio.CancelledError as e:
+        print(name, "cancelled")
+        raise
+    finally:
+        print(name, "finally")
+
+async def cleanup_waits():
+    try:
+        await asyncio.sleep(10)
+    finally:
+        print("cleaning")
+        await asyncio.sleep(0.001)
+        print("clean")
+
+async def never():
+    print("must not run")
+
+async def main():
+    t = asyncio.create_task(job("a"), name="job-a")
+    await asyncio.sleep(0.025)
+    print(t.get_name(), t.done())
+    print(t.cancel())
+    try:
+        await t
+    except asyncio.CancelledError:
+        print("main sees cancel")
+    print(t.done(), t.cancelled())
+
+    t = asyncio.create_task(cleanup_waits())
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        print("done")
+
+    t = asyncio.create_task(never())
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        print("never ran")
+
+    async def middle():
+        try:
+            await job("inner")
+        except Exception:
+            print("wrong: Exception must not catch it")
+        except BaseException as e:
+            print("base", type(e).__name__)
+            raise
+    t = asyncio.create_task(middle())
+    await asyncio.sleep(0.001)
+    t.cancel("because")
+    try:
+        await t
+    except asyncio.CancelledError as e:
+        print("because?", e.args if False else "")
+    background = asyncio.create_task(job("left over"))
+    await asyncio.sleep(0)
+    print("main ends")
+
+asyncio.run(main())
+print("after run")

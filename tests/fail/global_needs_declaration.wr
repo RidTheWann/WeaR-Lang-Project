@@ -1,0 +1,4 @@
+total = 0
+def add(n: int):
+    total += n    # error: `total` is a global variable
+add(1)

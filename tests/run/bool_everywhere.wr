@@ -1,0 +1,22 @@
+# A bool is an index, can be compared with `is True`, and `&`, `|`, `^` on two bools give a bool.
+n = 5
+print(("no", "yes")[n > 3], ["a", "b"][n < 3], ".#"[n > 3])
+cells = {(0, 0), (2, 0)}
+print("".join(".#"[(x, 0) in cells] for x in range(4)))
+def pick(xs, b): return xs[b]
+print(pick([1, 2], True), pick((3, 4), False))
+done = True
+opts = {"v": False}
+print(done is True, opts["v"] is False, done is False, opts.get("v") is False, opts.get("z") is True, done is not False)
+ok = True
+ok &= n > 3
+ok &= n > 30
+print(ok, ok | (n > 3), True ^ (n > 3), (n > 3) & (n < 9), ok ^ True)
+flags = [x % 2 == 0 for x in range(4)]
+acc = False
+for x in flags: acc |= x
+print(acc, True & 3, 5 | False)
+found = {}
+found["a"] = True
+found["a"] &= False
+print(found)

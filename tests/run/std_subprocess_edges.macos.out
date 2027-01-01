@@ -1,0 +1,72 @@
+'a\nb\nc\n'
+true 0 'a b||*|$HOME|\'|"|\\|é😀|a\nb|-n|--|' ''
+true 0 '\n' ''
+true 0 '\n' ''
+CompletedProcess(args=['cat'], returncode=0, stdout='', stderr='')
+é
+é
+é
+
+x
+/bin/sh
+
+['a', 'b']
+0
+FileNotFoundError | [Errno 2] No such file or directory: 'ls -l'
+1 CompletedProcess(args=['false'], returncode=1)
+Command '['false']' returned non-zero exit status 1. 1 ['false']
+255 CompletedProcess(args=['sh', '-c', 'exit 255'], returncode=255)
+Command '['sh', '-c', 'exit 255']' returned non-zero exit status 255. 255 ['sh', '-c', 'exit 255']
+-15 CompletedProcess(args=['sh', '-c', 'kill -TERM $$'], returncode=-15)
+Command '['sh', '-c', 'kill -TERM $$']' died with <Signals.SIGTERM: 15>. -15 ['sh', '-c', 'kill -TERM $$']
+-11 CompletedProcess(args=['sh', '-c', 'kill -SEGV $$'], returncode=-11)
+Command '['sh', '-c', 'kill -SEGV $$']' died with <Signals.SIGSEGV: 11>. -11 ['sh', '-c', 'kill -SEGV $$']
+-30 CompletedProcess(args=['sh', '-c', 'kill -USR1 $$'], returncode=-30)
+Command '['sh', '-c', 'kill -USR1 $$']' died with <Signals.SIGUSR1: 30>. -30 ['sh', '-c', 'kill -USR1 $$']
+0 CompletedProcess(args=['true'], returncode=0)
+fine
+FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+FileNotFoundError | [Errno 2] No such file or directory: './nope'
+PermissionError | [Errno 13] Permission denied: '/'
+PermissionError | [Errno 13] Permission denied: './file'
+FileNotFoundError | [Errno 2] No such file or directory: 'nope/x'
+NotADirectoryError | [Errno 20] Not a directory: './file/x'
+true true
+FileNotFoundError | [Errno 2] No such file or directory: 'nope'
+NotADirectoryError | [Errno 20] Not a directory: 'file'
+Command '['sh', '-c', 'echo out; echo err >&2; exit 3']' returned non-zero exit status 3. 'out\nerr\n' 'out\nerr\n' 3
+3
+in
+Command 'sleep 5' timed out after 0.1 seconds
+Command '['sh', '-c', 'echo before; exec sleep 5']' timed out after 0.5 seconds 0.5
+Command '['sleep', '5']' timed out after 1 seconds
+0
+ValueError | stdout and stderr arguments may not be used with capture_output.
+b
+
+a
+
+CompletedProcess(args=['cat'], returncode=0, stdout='', stderr='')
+from file
+
+first
+second
+third
+
+['first', 'second', 'third', 'x', 'y']
+A=1
+B=x y=z
+C=
+
+''
+7 0 9
+Command '['false']' returned non-zero exit status 1.
+true (4, 'x') (-9, '')
+0
+true 0
+0 lin
+200000 200000
+é a/b
+
+768 0 9
+true Command '['a', 'b']' returned non-zero exit status 2.

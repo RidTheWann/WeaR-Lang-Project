@@ -1,0 +1,5 @@
+test_a (__main__.TestA.test_a) ... ok
+test_b (__main__.TestA.test_b) ... FAIL
+FAIL: test_b (__main__.TestA.test_b)
+AssertionError: b
+FAILED (failures=1)

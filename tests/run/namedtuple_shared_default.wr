@@ -1,0 +1,36 @@
+# `namedtuple("W", "a b", defaults=[[]])` and `b: list[int] = []` in a NamedTuple: one list for all tuples
+from collections import namedtuple, defaultdict
+from typing import NamedTuple
+W = namedtuple("W", "a b", defaults=[[]])
+w1, w2 = W(1), W(2)
+w1.b.append(5)
+print(w1, w2, w1.b is w2.b, W(3, [7]))
+class V(NamedTuple):
+    a: int
+    b: list[int] = []
+    c: dict = {}
+    def put(self, x):
+        self.b.append(x)
+        self.c[x] = len(self.b)
+        return self
+v1, v2 = V(1), V(2)
+v1.b.append(5)
+v2.put(9)
+print(v1, v2, V(3), V(0, [1]), V._make((1, [2], {})))
+def local():
+    class T(NamedTuple):
+        name: str
+        tags: set[str] = set()
+    T("a").tags.add("x")
+    print(T("b"))
+    P = namedtuple("P", ["x", "seen"], defaults=(0, {}))
+    P().seen["k"] = 1
+    print(P(), P(5), P(x=2)._replace(x=3))
+local()
+local()
+class Row(namedtuple("Row", "id cells", defaults=[[]])):
+    def add(self, c):
+        self.cells.append(c)
+Row(1).add("p")
+Row(2).add("q")
+print(Row(3))

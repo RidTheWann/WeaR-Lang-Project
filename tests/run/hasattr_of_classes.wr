@@ -1,0 +1,21 @@
+# hasattr with a class
+from enum import Enum
+class C:
+    k = 1
+    def __init__(self): self.z = 2
+    def m(self): return 1
+    @property
+    def p(self): return 2
+    @staticmethod
+    def s(): return 3
+class D(C):
+    j = 5
+    def own(self): return 1
+print(hasattr(C, "k"), hasattr(C, "m"), hasattr(C, "p"), hasattr(C, "s"), hasattr(C, "j"), hasattr(C, "own"))
+print(hasattr(D, "k"), hasattr(D, "m"), hasattr(D, "j"), hasattr(D, "own"), hasattr(C, "__name__"), hasattr(C, "nope"))
+class E(Enum):
+    A = 1
+    def f(self): return 1
+print(hasattr(E, "A"), hasattr(E, "B"), hasattr(E, "f"), hasattr(E, "__members__"))
+if hasattr(C, "k"): print(C.k)
+print(hasattr(str, "upper"), hasattr(list, "append"), hasattr(dict, "nope"))

@@ -1,0 +1,9 @@
+import functools
+n = 5
+@n                                       # error: `n` is a value of type `int`, not a function
+def a(x: int) -> int: return x
+@functools.nope                          # error: module `functools` has no `nope`
+def b(x: int) -> int: return x
+@functools.cache
+def c(x: list[int]) -> int: return x[0]  # error: the results of `c` cannot be remembered: `x` is `list[int]`, which can change
+print(c([1]))

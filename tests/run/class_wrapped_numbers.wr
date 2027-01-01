@@ -1,0 +1,14 @@
+# A decorator that replaces a class and sets an attribute on every new object
+def counted(cls):
+    made = []
+    def make(*a):
+        x = cls(*a)
+        made.append(x)
+        x.number = len(made)
+        return x
+    return make
+@counted
+class P:
+    def __init__(self, a): self.a = a
+ps = [P(i) for i in "abc"]
+print([p.number for p in ps])

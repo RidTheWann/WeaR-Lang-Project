@@ -1,0 +1,20 @@
+1
+plain fin
+--
+plain fin
+1
+paused fin
+--
+paused fin
+1
+--
+1
+base caught GeneratorExit
+--
+base caught GeneratorExit
+1
+nested fin
+nested fin
+--
+cancelled fin
+task cancelled

@@ -1,0 +1,11 @@
+# a dict of data classes that are made with names, by place and with defaults
+from dataclasses import dataclass
+@dataclass
+class Shape:
+    name: str = "shape"
+    size: int = 1
+@dataclass
+class Sq(Shape): pass
+REG: dict[str, type[Shape]] = {"sq": Sq, "sh": Shape}
+for k, c in REG.items():
+    print(k, c(name=k), c(k, 4), c())

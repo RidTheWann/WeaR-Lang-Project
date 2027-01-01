@@ -1,0 +1,422 @@
+# Comparing texts and lists: the results are those of Python's `difflib`.
+
+struct Match:
+    a: int
+    b: int
+    size: int
+    def __tuple__(self) -> (int, int, int): return (self.a, self.b, self.size)
+
+type Opcode = (str, int, int, int, int)
+
+# E is the type of the elements: `str` for texts.
+class SequenceMatcher[E]:
+    _junk: (fn(E) -> bool)? = none
+    _auto: bool = true
+    _a: list[E] = []
+    _b: list[E] = []
+    # Equal elements have equal numbers; -1 stands for an element of `a` that `b` does not have.
+    _left: list[int] = []
+    _right: list[int] = []
+    # Where each number stands in `b`; nothing for junk and for very frequent elements.
+    _places: list[list[int]] = []
+    _is_junk: list[bool] = []
+    _kinds: int = 0
+    bjunk: set[E] = set()
+    bpopular: set[E] = set()
+    _stale: bool = true
+    _blocks: list[Match]? = none
+
+    def __init__(self, isjunk = none, a = none, b = none, autojunk: bool = true):
+        self._auto = autojunk
+        if isjunk is not none:
+            self._junk = isjunk
+        if a is not none:
+            self.set_seq1(a)
+        if b is not none:
+            self.set_seq2(b)
+
+    def set_seqs(self, a, b):
+        self.set_seq1(a)
+        self.set_seq2(b)
+
+    def set_seq1(self, a):
+        self._a = list(a)
+        self._stale = true
+        self._blocks = none
+
+    def set_seq2(self, b):
+        self._b = list(b)
+        self._stale = true
+        self._blocks = none
+
+    def _prepare(self):
+        if not self._stale:
+            return
+        self._stale = false
+        numbers: dict[E, int] = {}
+        kinds: list[E] = []
+        self._right = []
+        self._places = []
+        for i, x in enumerate(self._b):
+            k = numbers.setdefault(x, len(kinds))
+            if k == len(kinds):
+                kinds.append(x)
+                self._places.append([])
+            self._right.append(k)
+            self._places[k].append(i)
+        self._left = [numbers.get(x, -1) for x in self._a]
+        self._kinds = len(kinds)
+        self._is_junk = [false] * len(kinds)
+        self.bjunk = set()
+        self.bpopular = set()
+        junk = self._junk
+        if junk is not none:
+            for k, x in enumerate(kinds):
+                if junk(x):
+                    self._is_junk[k] = true
+                    self._places[k] = []
+                    self.bjunk.add(x)
+        n = len(self._b)
+        if self._auto and n >= 200:
+            for k, x in enumerate(kinds):
+                if len(self._places[k]) > n div 100 + 1:
+                    self._places[k] = []
+                    self.bpopular.add(x)
+
+    # The first of the longest blocks that both have in a[alo:ahi] and b[blo:bhi].
+    def find_longest_match(self, alo: int = 0, ahi: int? = none, blo: int = 0, bhi: int? = none) -> Match:
+        self._prepare()
+        rows = [[0] * (len(self._b) + 1), [0] * (len(self._b) + 1)]
+        return self._longest(alo, len(self._a) if ahi is none else ahi, blo, len(self._b) if bhi is none else bhi, rows[0], rows[1])
+
+    # `one` and `two` are zeros, one more than `b` has elements, and are again afterwards.
+    def _longest(self, alo: int, ahi: int, blo: int, bhi: int, one: list[int], two: list[int]) -> Match:
+        left = self._left
+        right = self._right
+        none_at: list[int] = []
+        var i = alo
+        var j = blo
+        var size = 0
+        # before[k + 1]: length of the block that ends with the previous element of `a` and b[k]
+        var before = one
+        var now = two
+        var used = none_at
+        for at in range(alo, ahi):
+            places = self._places[left[at]] if left[at] >= 0 else none_at
+            for k in places:
+                if k < blo:
+                    continue
+                if k >= bhi:
+                    break
+                n = before[k] + 1
+                now[k + 1] = n
+                if n > size:
+                    i, j, size = at - n + 1, k - n + 1, n
+            for k in used:
+                before[k + 1] = 0
+            used = places
+            before, now = now, before
+        for k in used:
+            before[k + 1] = 0
+        # Junk only continues a block of other elements, frequent elements also stand alone.
+        for with_junk in (false, true):
+            while i > alo and j > blo and left[i - 1] == right[j - 1] and self._is_junk[right[j - 1]] == with_junk:
+                i, j, size = i - 1, j - 1, size + 1
+            while i + size < ahi and j + size < bhi and left[i + size] == right[j + size] and self._is_junk[right[j + size]] == with_junk:
+                size += 1
+        return Match(i, j, size)
+
+    # All blocks from left to right; the last one is empty and stands at the end of both.
+    def get_matching_blocks(self) -> list[Match]:
+        known = self._blocks
+        if known is not none:
+            return known
+        self._prepare()
+        la = len(self._a)
+        lb = len(self._b)
+        one = [0] * (lb + 1)
+        two = [0] * (lb + 1)
+        found: list[Match] = []
+        todo = [(0, la, 0, lb)]
+        while len(todo) > 0:
+            alo, ahi, blo, bhi = todo.pop()
+            m = self._longest(alo, ahi, blo, bhi, one, two)
+            if m.size == 0:
+                continue
+            found.append(m)
+            if alo < m.a and blo < m.b:
+                todo.append((alo, m.a, blo, m.b))
+            if m.a + m.size < ahi and m.b + m.size < bhi:
+                todo.append((m.a + m.size, ahi, m.b + m.size, bhi))
+        found.sort(key=lambda m: (m.a, m.b))
+        out: list[Match] = []
+        for m in found:
+            n = len(out)
+            if n > 0 and out[n - 1].a + out[n - 1].size == m.a and out[n - 1].b + out[n - 1].size == m.b:
+                out[n - 1].size += m.size
+            else:
+                out.append(m)
+        out.append(Match(la, lb, 0))
+        self._blocks = out
+        return out
+
+    # How `a` becomes `b`: ("replace" | "delete" | "insert" | "equal", i1, i2, j1, j2)
+    def get_opcodes(self) -> list[Opcode]:
+        var i = 0
+        var j = 0
+        out: list[Opcode] = []
+        for m in self.get_matching_blocks():
+            if i < m.a and j < m.b:
+                out.append(("replace", i, m.a, j, m.b))
+            elif i < m.a:
+                out.append(("delete", i, m.a, j, m.b))
+            elif j < m.b:
+                out.append(("insert", i, m.a, j, m.b))
+            i, j = m.a + m.size, m.b + m.size
+            if m.size > 0:
+                out.append(("equal", m.a, i, m.b, j))
+        return out
+
+    # The changes in groups, each with up to `n` equal elements around it
+    def get_grouped_opcodes(self, n: int = 3) -> list[list[Opcode]]:
+        codes = self.get_opcodes()
+        if len(codes) == 0:
+            codes.append(("equal", 0, 1, 0, 1))
+        if codes[0][0] == "equal":
+            _, i1, i2, j1, j2 = codes[0]
+            codes[0] = ("equal", max(i1, i2 - n), i2, max(j1, j2 - n), j2)
+        last = len(codes) - 1
+        if codes[last][0] == "equal":
+            _, i1, i2, j1, j2 = codes[last]
+            codes[last] = ("equal", i1, min(i2, i1 + n), j1, min(j2, j1 + n))
+        out: list[list[Opcode]] = []
+        var group: list[Opcode] = []
+        for tag, i1, i2, j1, j2 in codes:
+            var a = i1
+            var b = j1
+            # A long equal part ends one group and begins the next.
+            if tag == "equal" and i2 - i1 > 2 * n:
+                group.append((tag, i1, min(i2, i1 + n), j1, min(j2, j1 + n)))
+                out.append(group)
+                group = []
+                a = max(i1, i2 - n)
+                b = max(j1, j2 - n)
+            group.append((tag, a, i2, b, j2))
+        if len(group) > 0 and not (len(group) == 1 and group[0][0] == "equal"):
+            out.append(group)
+        return out
+
+    # 1.0 for equal sequences, 0.0 if they have nothing in common
+    def ratio(self) -> float:
+        var same = 0
+        for m in self.get_matching_blocks():
+            same += m.size
+        return _share(same, len(self._a) + len(self._b))
+
+    # Not smaller than `ratio()`, and faster
+    def quick_ratio(self) -> float:
+        self._prepare()
+        left = [0] * self._kinds
+        for k in self._right:
+            left[k] += 1
+        var same = 0
+        for k in self._left:
+            if k >= 0 and left[k] > 0:
+                left[k] -= 1
+                same += 1
+        return _share(same, len(self._a) + len(self._b))
+
+    def real_quick_ratio(self) -> float:
+        return _share(min(len(self._a), len(self._b)), len(self._a) + len(self._b))
+
+def _share(same: int, all: int) -> float: return 2.0 * float(same) / float(all) if all > 0 else 1.0
+
+# The best of `possibilities`, the most similar first; those below `cutoff` do not count.
+def get_close_matches(word: str, possibilities, n: int = 3, cutoff: float = 0.6) -> list[str]:
+    if n <= 0:
+        raise ValueError(f"n must be > 0: {n}")
+    if not 0.0 <= cutoff <= 1.0:
+        raise ValueError(f"cutoff must be in [0.0, 1.0]: {cutoff}")
+    s: SequenceMatcher[str] = SequenceMatcher(none, none, word)
+    found: list[(float, str)] = []
+    for x in possibilities:
+        s.set_seq1(x)
+        if s.real_quick_ratio() >= cutoff and s.quick_ratio() >= cutoff and s.ratio() >= cutoff:
+            found.append((s.ratio(), x))
+    found.sort(reverse=true)
+    return [x for _, x in found[:n]]
+
+# ----------------------------------------------------------------- differences
+
+# "1,3": the lines of a group
+def _range_unified(start: int, stop: int) -> str:
+    n = stop - start
+    if n == 1:
+        return str(start + 1)
+    return f"{start + 1 if n > 0 else start},{n}"
+
+def _range_context(start: int, stop: int) -> str:
+    n = stop - start
+    first = start + 1 if n > 0 else start
+    return str(first) if n <= 1 else f"{first},{first + n - 1}"
+
+def _dated(date: str) -> str: return "\t" + date if date != "" else ""
+
+def unified_diff(a, b, fromfile: str = "", tofile: str = "", fromfiledate: str = "", tofiledate: str = "", n: int = 3, lineterm: str = "\n"):
+    old: list[str] = list(a)
+    new: list[str] = list(b)
+    var first = true
+    for group in SequenceMatcher(none, old, new).get_grouped_opcodes(n):
+        if first:
+            first = false
+            yield f"--- {fromfile}{_dated(fromfiledate)}{lineterm}"
+            yield f"+++ {tofile}{_dated(tofiledate)}{lineterm}"
+        last = group[len(group) - 1]
+        yield f"@@ -{_range_unified(group[0][1], last[2])} +{_range_unified(group[0][3], last[4])} @@{lineterm}"
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                for line in old[i1:i2]:
+                    yield " " + line
+                continue
+            if tag != "insert":
+                for line in old[i1:i2]:
+                    yield "-" + line
+            if tag != "delete":
+                for line in new[j1:j2]:
+                    yield "+" + line
+
+def context_diff(a, b, fromfile: str = "", tofile: str = "", fromfiledate: str = "", tofiledate: str = "", n: int = 3, lineterm: str = "\n"):
+    old: list[str] = list(a)
+    new: list[str] = list(b)
+    var first = true
+    for group in SequenceMatcher(none, old, new).get_grouped_opcodes(n):
+        if first:
+            first = false
+            yield f"*** {fromfile}{_dated(fromfiledate)}{lineterm}"
+            yield f"--- {tofile}{_dated(tofiledate)}{lineterm}"
+        last = group[len(group) - 1]
+        yield "***************" + lineterm
+        yield f"*** {_range_context(group[0][1], last[2])} ****{lineterm}"
+        if any(g[0] == "replace" or g[0] == "delete" for g in group):
+            for tag, i1, i2, _, _ in group:
+                if tag != "insert":
+                    for line in old[i1:i2]:
+                        yield _mark(tag) + line
+        yield f"--- {_range_context(group[0][3], last[4])} ----{lineterm}"
+        if any(g[0] == "replace" or g[0] == "insert" for g in group):
+            for tag, _, _, j1, j2 in group:
+                if tag != "delete":
+                    for line in new[j1:j2]:
+                        yield _mark(tag) + line
+
+def _mark(tag: str) -> str:
+    return "  " if tag == "equal" else ("! " if tag == "replace" else ("- " if tag == "delete" else "+ "))
+
+def IS_LINE_JUNK(line: str) -> bool:
+    s = line.strip()
+    return s == "" or s == "#"
+
+def IS_CHARACTER_JUNK(ch: str) -> bool: return ch == " " or ch == "\t"
+
+# All lines of both with "- ", "+ ", "  ", and "? " below a line that was only changed in some places
+def ndiff(a, b, linejunk: (fn(str) -> bool)? = none, charjunk: (fn(str) -> bool)? = IS_CHARACTER_JUNK) -> list[str]:
+    return Differ(linejunk, charjunk).compare(a, b)
+
+class Differ:
+    linejunk: (fn(str) -> bool)? = none
+    charjunk: (fn(str) -> bool)? = none
+    _out: list[str] = []
+
+    def __init__(self, linejunk: (fn(str) -> bool)? = none, charjunk: (fn(str) -> bool)? = none):
+        self.linejunk = linejunk
+        self.charjunk = charjunk
+
+    def compare(self, a, b) -> list[str]:
+        old: list[str] = list(a)
+        new: list[str] = list(b)
+        self._out = []
+        s: SequenceMatcher[str] = SequenceMatcher(none, old, new)
+        s._junk = self.linejunk
+        for tag, i1, i2, j1, j2 in s.get_opcodes():
+            if tag == "replace":
+                self._replace(old, i1, i2, new, j1, j2)
+            elif tag == "insert":
+                self._add("+ ", new, j1, j2)
+            else:
+                self._add("- " if tag == "delete" else "  ", old, i1, i2)
+        out = self._out
+        self._out = []
+        return out
+
+    def _add(self, mark: str, lines: list[str], start: int, stop: int):
+        for i in range(start, stop):
+            self._out.append(mark + lines[i])
+
+    # Looks for the two lines that are most alike, and goes on before and after them.
+    def _replace(self, a: list[str], alo: int, ahi: int, b: list[str], blo: int, bhi: int):
+        if alo >= ahi or blo >= bhi:
+            self._add("- ", a, alo, ahi)
+            self._add("+ ", b, blo, bhi)
+            return
+        s: SequenceMatcher[str] = SequenceMatcher()
+        s._junk = self.charjunk
+        var best = 0.74
+        var at = (-1, -1)
+        var same = (-1, -1)
+        for j in range(blo, bhi):
+            s.set_seq2(b[j])
+            for i in range(alo, ahi):
+                if a[i] == b[j]:
+                    if same[0] < 0:
+                        same = (i, j)
+                    continue
+                s.set_seq1(a[i])
+                if s.real_quick_ratio() > best and s.quick_ratio() > best and s.ratio() > best:
+                    best = s.ratio()
+                    at = (i, j)
+        alike = best >= 0.75
+        if not alike:
+            if same[0] < 0:
+                if bhi - blo < ahi - alo:
+                    self._add("+ ", b, blo, bhi)
+                    self._add("- ", a, alo, ahi)
+                else:
+                    self._add("- ", a, alo, ahi)
+                    self._add("+ ", b, blo, bhi)
+                return
+            at = same
+        i, j = at
+        self._replace(a, alo, i, b, blo, j)
+        if alike:
+            self._changed(s, a[i], b[j])
+        else:
+            self._out.append("  " + a[i])
+        self._replace(a, i + 1, ahi, b, j + 1, bhi)
+
+    def _changed(self, s: SequenceMatcher[str], old: str, new: str):
+        var under_old = ""
+        var under_new = ""
+        s.set_seqs(old, new)
+        for tag, i1, i2, j1, j2 in s.get_opcodes():
+            under_old += (" " if tag == "equal" else ("^" if tag == "replace" else "-")) * (i2 - i1)
+            under_new += (" " if tag == "equal" else ("^" if tag == "replace" else "+")) * (j2 - j1)
+        self._out.append("- " + old)
+        self._marks(old, under_old)
+        self._out.append("+ " + new)
+        self._marks(new, under_new)
+
+    def _marks(self, line: str, marks: str):
+        text = "".join([c if m == " " and c.isspace() else m for c, m in zip(line, marks)]).rstrip()
+        if text != "":
+            self._out.append(f"? {text}\n")
+
+# The lines of the first (1) or the second (2) text, from the result of `ndiff`
+def restore(delta, which: int) -> list[str]:
+    if which != 1 and which != 2:
+        raise ValueError(f"unknown delta choice (must be 1 or 2): {which}")
+    mark = "- " if which == 1 else "+ "
+    out: list[str] = []
+    for line in delta:
+        if line.startswith("  ") or line.startswith(mark):
+            out.append(line[2:])
+    return out

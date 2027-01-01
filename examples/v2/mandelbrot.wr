@@ -1,0 +1,24 @@
+# The Mandelbrot set as text. A tight floating point loop: compare `wear run --release` with Python.
+
+const SHADES = " .:-=+*#%@"
+const LIMIT = 200
+
+def escape_time(cx: float, cy: float) -> int:
+    x = 0.0
+    y = 0.0
+    for n in range(LIMIT):
+        x2 = x * x
+        y2 = y * y
+        if x2 + y2 > 4: return n
+        y = 2 * x * y + cy
+        x = x2 - y2 + cx
+    return LIMIT
+
+width = 64
+height = 24
+for row in range(height):
+    line = ""
+    for col in range(width):
+        n = escape_time(-2.2 + 3.2 * col / width, -1.2 + 2.4 * row / (height - 1))
+        line += "@" if n == LIMIT else SHADES[min(n, 8)]
+    print(line.rstrip())

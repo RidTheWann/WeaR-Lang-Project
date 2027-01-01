@@ -1,0 +1,26 @@
+# generators that go through other generators, decorators and lists of functions
+import functools, time
+def logged(fn):
+    @functools.wraps(fn)
+    def inner(*a, **k):
+        for x in fn(*a, **k):
+            print("log", x)
+            yield x
+    return inner
+@logged
+def nums(n, step=1):
+    for i in range(0, n, step): yield i
+print(list(nums(4, step=2)), sum(nums(2)), nums.__name__)
+def grep(lines, word): return (l for l in lines if word in l)
+def strip(lines): return (l.strip() for l in lines)
+def number(lines):
+    for i, l in enumerate(lines, 1): yield f"{i}: {l}"
+text = " a cat \n dog\n cat fish "
+for l in number(strip(grep(text.split("\n"), "cat"))): print(l)
+stages = [strip, lambda ls: grep(ls, "a"), number]
+data = iter(text.split("\n"))
+for s in stages: data = s(data)
+print(list(data))
+def compose(*fs):
+    return functools.reduce(lambda f, g: lambda x: g(f(x)), fs)
+print(list(compose(strip, number)(text.split("\n"))))

@@ -1,0 +1,35 @@
+class Shape:
+    def area(self) -> float: return 0
+    def name(self) -> str: return "shape"
+    def describe(self) -> str: return f"{self.name()} {self.area():.2f}"
+class Circle(Shape):
+    r: float
+    def area(self): return 3.14159 * self.r ** 2
+    def name(self): return "circle"
+class Rect(Shape):
+    w: float
+    h: float
+    def area(self): return self.w * self.h
+    def name(self): return "rect"
+class Square(Rect):
+    def __init__(self, a: float): super().__init__(a, a)
+    def name(self): return "square"
+shapes = [Circle(1), Rect(2, 3), Square(2), Shape()]
+for s in shapes: print(s.describe())
+total = 0.0
+for s in shapes: total += s.area()
+print(f"{total:.3f}")
+biggest = max(shapes, key=s => s.area())
+print(biggest.name())
+for s in shapes:
+    if s is Rect: print("rect with width", s.w)
+    elif s is Circle: print("circle with radius", s.r)
+    else: print("other", s is Square)
+def total_area(xs: list[Shape]) -> float: return xs.map(s => s.area()).sum()
+print(total_area([Rect(1, 1), Square(3)]))
+class Base:
+    def run(self) -> str: return "(" + self.step(1) + ")"
+    def step(self, n: int) -> str: return "base" + n
+class Derived(Base):
+    def step(self, n): return "derived" + n + "," + super().step(n + 1)
+print(Base().run(), Derived().run())

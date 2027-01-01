@@ -1,0 +1,74 @@
+# A function or variable with whole numbers and floats has floats: `median`, `x = n` and later `x = x / 2`.
+def median(xs):
+    s = sorted(xs); n = len(s)
+    if n % 2: return s[n // 2]
+    return (s[n // 2 - 1] + s[n // 2]) / 2
+print(median([3, 1, 2]), median([1, 2, 3, 4]), median([1.5, 2.5]))
+class M:
+    def __init__(self): self.low = []; self.high = []
+    def add(self, x): self.low.append(-x); self.high.append(x)
+    def med(self):
+        if len(self.low) > 1: return -self.low[0]
+        return (self.high[0] - self.low[0]) / 2
+m = M(); m.add(3); print(m.med()); m.add(4); print(m.med())
+def safe(a, b):
+    if b == 0: return 0
+    return a / b
+print(safe(1, 2), safe(1, 0))
+def f(n):
+    x = n
+    if n > 2: x = n / 2
+    return x
+print(f(1), f(5))
+def g(n):
+    total = 0
+    for i in range(n): total += i / 2
+    return total
+print(g(3))
+best = None
+for v in [3, 1, 2]:
+    if best is None or v < best: best = v
+print(best)
+def h(n):
+    return n if n > 2 else n / 2
+print(h(1), h(4))
+r = [1, 2.5, 3]; r.append(4); print(r, sum(r), max(r))
+d = {"a": 1, "b": 2.5}; d["c"] = 3; print(d, sum(d.values()))
+def avg(xs): return sum(xs) / len(xs) if xs else 0
+print(avg([1, 2]), avg([1][1:]))
+def k(n):
+    if n > 2: return n / 2
+    return n
+print(k(1), k(4))
+def halve(n):
+    x = n
+    while x > 3: x = x / 2
+    return x
+print(halve(10), halve(2))
+def scale(xs):
+    top = max(xs); top /= 2
+    y = len(xs)
+    if top > 1: y *= 1.5
+    return top, y
+print(scale([1, 5]))
+def opt(xs):
+    if not xs: return None
+    if len(xs) == 1: return xs[0]
+    return sum(xs) / len(xs)
+print(opt([1][1:]), opt([4]), opt([1, 2]))
+v = len("abc")
+for i in range(2):
+    if i: v = v / 2
+print(v)
+def nested(n):
+    def inner(m):
+        if m > 1: return m
+        return m / 4
+    return inner(n) + 1
+print(nested(1), nested(2))
+def pair(n):
+    if n: return n, "a"
+    return n / 2, "b"
+print(pair(1), pair(0))
+n = 7
+print(n); n = n / 2; print(n)

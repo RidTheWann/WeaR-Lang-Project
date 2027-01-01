@@ -1,0 +1,41 @@
+# Functions that are called with values of a type that does not fit, where a `try` waits for the TypeError.
+def size(x):
+    try: return len(x)
+    except TypeError as e: return str(e)
+print(size("ab"), size([1]), size(5), size(None), size(2.5))
+def total(x):
+    try: return sum(x)
+    except TypeError as e: return str(e)
+print(total([1]), total(5))
+def ordered(x):
+    try: return sorted(x)
+    except TypeError as e: return str(e)
+print(ordered([2, 1]), ordered(5))
+def listed(x):
+    try: return list(x)
+    except TypeError as e: return [str(e)]
+print(listed("ab"), listed(5))
+def number(x):
+    try: return int(x)
+    except (TypeError, ValueError) as e: return str(e)
+print(number("5"), number([1]), number(None), number("x"))
+def size_of(x):
+    try: return abs(x)
+    except TypeError as e: return str(e)
+print(size_of(-5), size_of("x"))
+def first(x):
+    try: return x[0]
+    except (TypeError, IndexError, KeyError) as e: return type(e).__name__
+print(first("ab"), first([]), first(5), first({}), first(None), first((1, 2)))
+def negative(a):
+    try: return -a
+    except TypeError as e: return str(e)
+print(negative(2), negative("a"), negative(None), negative([1]))
+def call(f):
+    try: return f()
+    except TypeError as e: return str(e)
+print(call(lambda: 3), call(5))
+def has(x, y):
+    try: return str(y in x)
+    except TypeError as e: return str(e)
+print(has([1], 1), has(5, 1), has(None, 1))

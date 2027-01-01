@@ -1,0 +1,121 @@
+# Generators with values: types, methods, recursion, schedulers and the order of evaluation.
+from typing import Generator, Iterator
+from collections import deque
+def running(window: int) -> Generator[float, float, str]:
+    xs: deque[float] = deque(maxlen=window)
+    avg = 0.0
+    while True:
+        x = yield avg
+        if x < 0:
+            return f"stopped after {len(xs)}"
+        xs.append(x)
+        avg = sum(xs) / len(xs)
+g = running(2)
+g.send(None)
+print([g.send(float(v)) for v in (1, 2, 3)])
+try:
+    g.send(-1.0)
+except StopIteration as e:
+    print(e.value)
+
+class Tree:
+    def __init__(self, v, kids=()):
+        self.v = v
+        self.kids = list(kids)
+    def walk(self, depth=0) -> Iterator[str]:
+        yield "  " * depth + self.v
+        n = 1
+        for k in self.kids:
+            n += yield from k.walk(depth + 1)
+        return n
+def show(t):
+    count = yield from t.walk()
+    yield f"{count} nodes"
+print("\n".join(show(Tree("a", [Tree("b", [Tree("c")]), Tree("d")]))))
+
+class Base:
+    def steps(self):
+        x = yield "base"
+        print("base got", x)
+class Sub(Base):
+    def steps(self):
+        yield from super().steps()
+        x = yield "sub"
+        print("sub got", x)
+s = Sub().steps()
+print(next(s), s.send("p"))
+try: s.send("q")
+except StopIteration: print("over")
+
+# A scheduler with generators as tasks.
+def task(name, n):
+    for i in range(n):
+        print(name, i)
+        yield
+    return name + " done"
+def run(tasks):
+    queue = deque(tasks)
+    results = []
+    while queue:
+        t = queue.popleft()
+        try:
+            next(t)
+            queue.append(t)
+        except StopIteration as e:
+            results.append(e.value)
+    return results
+print(run([task("a", 2), task("b", 3), task("c", 1)]))
+
+def echo():
+    received = None
+    while True:
+        received = yield received
+e = echo()
+next(e)
+print(e.send("hello"), e.send("bye"), next(e))
+
+def plain():
+    try:
+        yield 1
+        yield 2
+    except ValueError as err:
+        print("inside", err)
+        yield 99
+p = plain()
+print(next(p), p.throw(ValueError("x")))
+def maybe(n):
+    if n > 2: return "big"
+    yield n
+for n in (1, 5):
+    m = maybe(n)
+    try:
+        print(next(m)); print(next(m))
+    except StopIteration as e: print("value", e.value)
+def order():
+    xs = []
+    def a(): xs.append("a"); return 1
+    r = [a(), (yield "ask"), a()]
+    print(r, xs)
+    d = {"k": (yield "more")}
+    d["n"] = yield
+    print(d)
+o = order()
+print(next(o), o.send(7), o.send(8))
+try: o.send(9)
+except StopIteration: pass
+g3 = echo()
+try: g3.send("early")
+except TypeError as err: print(err)
+def lines(xs) -> Iterator[int]:
+    n = 0
+    for x in xs:
+        yield x
+        n += 1
+    return n
+def total(it: Iterator[int]) -> int: return sum(it)
+def first(it: Iterator[int]) -> Iterator[int]: return it
+def made() -> Iterator[int]: return lines([4, 5])
+print(total(lines([1, 2, 3])), list(made()), sorted(lines([3, 1])), max(lines([2, 9])), 5 in lines([5]))
+print(list(first(lines([1]))), list(zip(lines([1, 2]), "ab")), [x * 2 for x in lines([7])], list(map(str, lines([8]))))
+a, b = lines([1, 2])
+print(a, b, *lines([5, 6]))

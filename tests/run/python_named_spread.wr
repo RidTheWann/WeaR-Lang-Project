@@ -1,0 +1,47 @@
+# `f(**d)`: arguments from a dict or a JSON object, by name.
+import csv
+import io
+import json
+from dataclasses import dataclass, asdict
+
+@dataclass
+class Item:
+    name: str
+    price: float = 1.0
+    note: str? = none
+
+rows = json.loads('[{"name": "a"}, {"name": "b", "price": 3, "note": null}, {"note": "n", "name": "c"}]')
+print([Item(**r) for r in rows])
+
+def volume(a, b=2, *, c=3, d): return a * 1000 + b * 100 + c * 10 + d
+print(volume(1, **{"d": 4}), volume(**{"d": 1, "a": 9, "c": 0}), volume(1, 5, c=7, **{"d": 0}))
+
+class Person:
+    def __init__(self, name: str, age: int = 7):
+        self.name = name
+        self.age = age
+    def show(self, sep: str, end: str = "!") -> str: return self.name + sep + str(self.age) + end
+    @staticmethod
+    def make(name: str, age: int): return Person(name, age)
+
+look = {"sep": "-"}
+print(Person(**json.loads('{"name": "z"}')).show(**look), Person("q", **{"age": 3}).show(end=".", **look), Person.make("m", **{"age": 1}).age)
+
+def total(price: str, count: str) -> float: return float(price) * int(count)
+print([total(**row) for row in csv.DictReader(io.StringIO("price,count\n2.5,2\n1,3\n"))])
+
+calls = []
+def note(x: int) -> int:
+    calls.append(x)
+    return x
+def options() -> dict[str, int]:
+    calls.append(100)
+    return {"b": 5, "d": 6}
+print(volume(note(1), **options()), calls)
+print(Item(**asdict(Item("copy", 2.0))))
+
+for text in ['{"name": "x", "zz": 2}', '{"price": 1}', '{"name": 5}']:
+    try:
+        print(Item(**json.loads(text)))
+    except TypeError as e:
+        print(e)

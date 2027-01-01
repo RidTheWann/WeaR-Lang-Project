@@ -1,0 +1,17 @@
+[[0, 0, 0], [0, 7, 0]] [[9, 0, 0], [0, 0, 0]] [[0, 0, 0], [0, 7, 0], [1]]
+[[1, 2], [1, 2], [1, 2]] [[1, 2, 3], [1, 2, 3], [1, 2]] true false false
+{'a': [1, 2], 'b': [3]} {'a': [1, 2, 9], 'b': [3]}
+a b true false false
+[1] [1, 2]
+[1, 5] [1, 5] true false
+[0, 6, 1001] ['Shape', 'Circle', 'Big'] ['c'] ['c', 'new']
+Big true
+Item(name='i', parts=['p'], best=Item(name='j', parts=[], best=none)) Item(name='i', parts=['p', 'q'], best=Item(name='k', parts=[], best=none)) true
+true true
+{'x': [1]} {'x': [1, 2], 'y': [3]}
+2 7
+[[1], [2]] [[1, 8], [2], [3]]
+(1, [2, 3], 'x') {1, 2} {(1, 2): {3}} 5 t none
+2 10 10 false true
+2
+2 true false true

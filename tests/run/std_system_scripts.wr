@@ -1,0 +1,86 @@
+import os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+# programs as people write them: backup, log rotation, config, counting words
+def backup(src: str, dst: str) -> int:
+    n = 0
+    for root, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if d != "skip"]
+        rel = os.path.relpath(root, src)
+        out = os.path.normpath(os.path.join(dst, rel))
+        os.makedirs(out, exist_ok=True)
+        for f in files:
+            shutil.copy2(os.path.join(root, f), os.path.join(out, f))
+            n += 1
+    return n
+for d in ["src/a", "src/skip", "src/b/c"]:
+    os.makedirs(d)
+    Path(d, "f.txt").write_text(d)
+print(backup("src", "dst"), sorted(str(p) for p in Path("dst").rglob("*") if p.is_file()))
+def rotate(path: Path, keep: int = 3):
+    for i in range(keep - 1, 0, -1):
+        old = path.with_name(f"{path.name}.{i}")
+        if old.exists():
+            old.replace(path.with_name(f"{path.name}.{i + 1}"))
+    if path.exists():
+        path.rename(path.with_name(path.name + ".1"))
+log = Path("app.log")
+for i in range(5):
+    rotate(log)
+    log.write_text(f"run {i}")
+print([(p.name, p.read_text()) for p in sorted(Path(".").glob("app.log*"))])
+def atomic(path, text: str):
+    d = os.path.dirname(os.path.abspath(path))
+    with tempfile.NamedTemporaryFile("w", dir=d, delete=False) as t:
+        t.write(text)
+        t.flush()
+    os.replace(t.name, path)
+atomic("conf", "a = 1\n# note\n\nb=two words\n")
+conf: dict[str, str] = {}
+for no, line in enumerate(open("conf"), start=1):
+    line = line.split("#", 1)[0].strip()
+    if not line:
+        continue
+    key, sep, value = line.partition("=")
+    conf[key.strip()] = value.strip()
+print(conf)
+words: dict[str, int] = {}
+for p in Path("src").rglob("*.txt"):
+    for w in p.read_text().split("/"):
+        words[w] = words.get(w, 0) + 1
+print(sorted(words.items(), key=lambda kv: (-kv[1], kv[0])))
+r = subprocess.run(["sh", "-c", "read x; echo got $x; exit 3"], input="hi\n", capture_output=True, text=True)
+print(r.returncode, r.stdout.strip(), r.stderr == "")
+try:
+    subprocess.run(["sh", "-c", "echo bad >&2; exit 1"], check=True, capture_output=True, text=True)
+except subprocess.CalledProcessError as e:
+    print(e.returncode, e.stderr.strip(), e.cmd[0])
+try:
+    subprocess.run(["sleep", "5"], timeout=0.2)
+except subprocess.TimeoutExpired as e:
+    print("timeout", e.timeout)
+class cd:
+    def __init__(self, path):
+        self.path = path
+        self.old = ""
+    def __enter__(self):
+        self.old = os.getcwd()
+        os.chdir(self.path)
+    def __exit__(self, *args):
+        os.chdir(self.old)
+with cd("src"):
+    print(sorted(os.listdir()), os.path.basename(os.getcwd()))
+print(os.path.exists("src"), sum(p.stat().st_size for p in Path("src").rglob("*") if p.is_file()))
+size = 0
+with open("big.bin", "wb") as f:
+    f.write(Path("conf").read_bytes())
+with open("big.bin", "rb") as f:
+    while chunk := f.read(7):
+        size += len(chunk)
+print(size)
+def main(argv) -> int:
+    if len(argv) < 1:
+        print("usage", file=sys.stderr)
+        return 2
+    return 0
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

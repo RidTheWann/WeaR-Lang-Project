@@ -1,0 +1,16 @@
+# `sys.exit` in a function that JavaScript calls later ends the program quietly, and nothing runs after it.
+import sys
+extern js def later(ms: int, f: fn()) = "(ms, f) => { setTimeout(f, ms); }"
+
+def leave():
+    try:
+        print("leaving")
+        sys.exit(3)
+    except Exception:
+        print("never")
+    finally:
+        print("cleaned up")
+
+later(1, leave)
+later(30, lambda: print("too late"))
+print("started")

@@ -1,0 +1,99 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, FrozenInstanceError
+import dataclasses
+from collections import namedtuple
+class Shape(ABC):
+    @abstractmethod
+    def area(self): ...
+    @abstractmethod
+    def edge(self): ...
+class Half(Shape):
+    def area(self): return 1
+try:
+    s = Shape()
+    print("made")
+except TypeError as e:
+    print(e)
+try:
+    Half()
+except Exception as e:
+    print(type(e).__name__, e)
+@dataclass(frozen=True)
+class P:
+    x: int
+    y: int = 0
+p = P(1)
+try:
+    p.x = 5
+except FrozenInstanceError as e:
+    print(e)
+try:
+    p.x += 5
+except dataclasses.FrozenInstanceError as e:
+    print("again", e)
+try:
+    p.y = 2
+except AttributeError as e:
+    print(type(e).__name__)
+class Circle:
+    def __init__(self, r): self._r = r
+    @property
+    def radius(self): return self._r
+c = Circle(2)
+try:
+    c.radius = 10
+except AttributeError as e:
+    print("AttributeError:", e)
+t = (1, 2)
+try:
+    t[0] = 5
+except TypeError as e:
+    print(e)
+word = "hello"
+try:
+    word[0] = "j"
+except TypeError as e:
+    print(e)
+try:
+    print([1, 2] + 3)
+except TypeError as e:
+    print(e)
+try:
+    r = "abc" - 1
+    print(r)
+except (ValueError, TypeError) as e:
+    print("bad:", e)
+try:
+    if 1 < "a": print("less")
+except TypeError as e:
+    print(e)
+try:
+    c.missing()
+except AttributeError as e:
+    print(e)
+try:
+    print(c.nothing)
+except AttributeError as e:
+    print(e)
+N = namedtuple("N", "a b")
+n = N(1, 2)
+try:
+    n.a = 5
+except AttributeError as e:
+    print("cannot", type(e).__name__)
+def demo():
+    try:
+        return Shape()
+    except TypeError:
+        return None
+    finally:
+        print("done")
+print(demo() is None)
+def compute():
+    try:
+        x = [1] * [2]
+    except TypeError as e:
+        return str(e)
+    return "ok"
+print(compute())
+print(p, c.radius)

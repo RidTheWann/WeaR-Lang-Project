@@ -1,0 +1,43 @@
+usage: std_argparse.wr [-h] [-n COUNT] [--ratio RATIO] [-v] [-q] [-d]
+                       [--tag T] [--mode {fast,slow}] [--out OUT] [--pair X Y]
+                       --long-option-name LONG_OPTION_NAME
+                       name [files ...]
+
+usage: std_argparse.wr [-h] [-n COUNT] [--ratio RATIO] [-v] [-q] [-d]
+                       [--tag T] [--mode {fast,slow}] [--out OUT] [--pair X Y]
+                       --long-option-name LONG_OPTION_NAME
+                       name [files ...]
+
+Processes files and counts things in them, quickly and without any fuss at
+all.
+
+positional arguments:
+  name                  the name
+  files                 input files
+
+options:
+  -h, --help            show this help message and exit
+  -n, --count COUNT     how often (default: 1)
+  --ratio RATIO
+  -v, --verbose         tell more
+  -q, --quiet
+  -d                    debug level
+  --tag T               a tag, may be repeated
+  --mode {fast,slow}
+  --out OUT             output file
+  --pair X Y
+  --long-option-name LONG_OPTION_NAME
+                        needed; 100% of the time, because without it nothing
+                        at all would work here
+
+See the manual.
+
+Namespace(name='bob', files=['a.txt', 'b.txt'], count=3, ratio=0.5, verbose=true, loud=true, d=2, tag=['x', 'y'], mode='fast', out=none, pair=[1, 2], long_option_name='z')
+BOB 4 1.0 true true 2 fast
+file a.txt
+file b.txt
+x,y
+no out
+3
+Namespace(name='al', files=[], count=5, ratio=0.5, verbose=false, loud=false, d=0, tag=none, mode='slow', out='file.txt', pair=none, long_option_name='q')
+file.txt!

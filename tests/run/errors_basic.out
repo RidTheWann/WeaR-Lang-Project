@@ -1,0 +1,9 @@
+42
+error: not a number: x | not a number: x | ValueError('not a number: x')
+error: negative | negative | ValueError('negative')
+caught ValueError invalid literal for int() with base 10: '12a'
+Error just text
+7
+4 more needed 4
+['UnicodeError', "key or index 'k'", 'key or index i', 'other', 'none']
+outer got inner

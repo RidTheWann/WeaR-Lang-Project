@@ -1,0 +1,106 @@
+# A small order workflow with IntEnum, StrEnum and Flag from several places.
+from enum import Enum, IntEnum, StrEnum, Flag, IntFlag, auto, unique
+from dataclasses import dataclass, field
+from typing import Iterator, Optional, Callable
+import json
+
+@unique
+class Status(StrEnum):
+    NEW = auto()
+    PAID = auto()
+    SENT = "shipped"
+
+    @property
+    def next(self) -> Optional["Status"]:
+        order = list(Status)
+        i = order.index(self) + 1
+        return order[i] if i < len(order) else None
+
+    def __call__(self) -> str:
+        return f"<{self}>"
+
+class Priority(IntEnum):
+    LOW = 10
+    MID = 20
+    TOP = 30
+    @classmethod
+    def parse(cls, text: str) -> "Priority":
+        try:
+            return cls[text.upper()]
+        except KeyError:
+            return cls(int(text))
+
+class Tag(IntFlag):
+    NONE = 0
+    GIFT = 1
+    FRAGILE = 2
+    EXPRESS = 4
+
+@dataclass
+class Order:
+    id: int
+    status: Status = Status.NEW
+    priority: Priority = Priority.MID
+    tags: Tag = Tag.NONE
+    history: list[Status] = field(default_factory=list)
+
+    def advance(self) -> bool:
+        following = self.status.next
+        if following is None:
+            return False
+        self.history.append(self.status)
+        self.status = following
+        return True
+
+def by_status(orders: list[Order]) -> dict[Status, list[int]]:
+    out: dict[Status, list[int]] = {s: [] for s in Status}
+    for o in orders:
+        out[o.status].append(o.id)
+    return out
+
+def urgent(orders: list[Order], least: Priority = Priority.MID) -> Iterator[Order]:
+    yield from (o for o in orders if o.priority >= least)
+
+orders = [Order(1), Order(2, priority=Priority.parse("top"), tags=Tag.GIFT | Tag.EXPRESS), Order(3, Status.PAID, Priority.parse("10"))]
+orders[1].advance()
+orders[1].advance()
+print(orders[1].advance(), orders[1].history, orders[1].status, Status.PAID())
+print(by_status(orders))
+print([o.id for o in urgent(orders)], [o.id for o in urgent(orders, Priority.TOP)])
+print(sorted(orders, key=lambda o: (-o.priority, o.id))[0].id, max(o.priority for o in orders).name)
+for o in orders:
+    labels = [t.name for t in Tag if t and t in o.tags]
+    print(f"{o.id:03} {o.status:>8}|{o.priority:<4}|{o.priority.name:^5}|{','.join(labels) or '-'}")
+print(json.dumps({"status": Status.SENT, "priority": Priority.TOP, "all": [s for s in Status]}))
+try:
+    Priority.parse("99")
+except ValueError as e:
+    print(e)
+try:
+    Status("lost")
+except ValueError as e:
+    print(e)
+print("shipped" == Status.SENT, Status.SENT.upper(), Status("paid") is Status.PAID, Priority.TOP / 4, Priority.LOW + Priority.MID)
+print(sum(Priority), Tag(5), Tag.GIFT in Tag(5), int(Tag.EXPRESS) << 1, Status.NEW.value + "!")
+def handler(s: Status) -> Callable[[int], str]:
+    match s:
+        case Status.NEW | Status.PAID:
+            return lambda n: f"{s.name}#{n}"
+        case Status.SENT:
+            return lambda n: "done" * n
+print(handler(Status.PAID)(4), handler(Status.SENT)(2))
+
+class Size(Enum):
+    SMALL = 1
+    LARGE = 100
+    HUGE = LARGE * 10
+
+    @classmethod
+    def _missing_(cls, value):
+        return cls.SMALL if value < 1 else None
+
+print(Size(0), Size.HUGE.value, Size["LARGE"] in {Size.LARGE: 1}, Size(1000).name)
+try:
+    Size(7)
+except ValueError as e:
+    print(e)

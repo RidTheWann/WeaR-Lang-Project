@@ -1,0 +1,78 @@
+# One function for values of many types, and patterns for each of them.
+from dataclasses import dataclass
+from enum import Enum, IntEnum
+from typing import NamedTuple, Optional
+@dataclass
+class Dog:
+    name: str
+@dataclass
+class Cat:
+    lives: int
+class P(NamedTuple):
+    x: int
+    y: int
+class Hue(Enum):
+    RED = 1
+    BLUE = 2
+class Level(IntEnum):
+    LOW = 1
+def describe(x) -> str:
+    match x:
+        case None:
+            return "nothing"
+        case True | False:
+            return f"bool {x}"
+        case 0:
+            return "zero"
+        case int(n) if n < 0:
+            return f"negative {-n}"
+        case int() | float():
+            return f"number {x}"
+        case "":
+            return "empty text"
+        case str(s):
+            return s.upper()
+        case []:
+            return "empty list"
+        case [a]:
+            return f"one {a}"
+        case P(x=0, y=y):
+            return f"on the axis {y}"
+        case (a, b):
+            return f"pair {a} {b}"
+        case [a, *rest]:
+            return f"{a} and {len(rest)} more"
+        case {"name": name}:
+            return f"named {name}"
+        case dict():
+            return f"dict {len(x)}"
+        case Dog(name):
+            return "dog " + name
+        case Cat(lives=n):
+            return f"cat {n}"
+        case Hue.RED:
+            return "red"
+        case Hue():
+            return "hue " + x.name
+        case _:
+            return "?"
+nothing: Optional[int] = None
+some: Optional[int] = 4
+print(describe(None), describe(nothing), describe(some))
+print(describe(True), describe(0), describe(-3), describe(7), describe(2.5))
+print(describe(""), describe("hi"), describe([1]), describe([1, 2]), describe([1, 2, 3]), describe(["a"]))
+print(describe((1, "b")), describe((1, 2, 3)), describe(P(0, 4)), describe(P(1, 4)), describe({"name": "x"}), describe({"n": 1}), describe({1: 1}))
+print(describe(Dog("rex")), describe(Cat(9)), describe(Hue.RED), describe(Hue.BLUE), describe(Level.LOW), describe({1, 2}))
+def total(xs) -> int:
+    match xs:
+        case int(): return xs
+        case str(): return len(xs)
+        case list(): return sum(total(x) for x in xs)
+        case tuple(): return sum(total(x) for x in xs)
+        case dict(): return sum(total(v) for v in xs.values())
+print(total([[1, 2], [3]]), total(["ab", "c"]), total({"a": (1, 2), "b": (3, 4)}), total(5))
+def f(name: Optional[str]) -> str:
+    match name:
+        case str(n): return n
+        case None: return "none"
+print(f("a"), f(None))

@@ -1,0 +1,44 @@
+# Exceptions with a mixin, before and behind the exception class.
+from dataclasses import dataclass
+class NetErr(Exception): pass
+class Log:
+    seen = 0
+    def note(self): self.seen += 1; return self.seen
+class Coded:
+    code = 1
+    def __str__(self): return f"[{self.code}] {super().__str__()}"
+class Log2:
+    size = 2
+class A(Coded, NetErr): code = 5
+class B(Log, NetErr, Log2): pass
+class C(Coded, Log, KeyError): pass
+class D(A, ValueError): code = 6
+class E(Log, D):
+    def __init__(self, a, b):
+        super().__init__(a + b)
+        self.b = b
+@dataclass
+class Info:
+    where: str = "here"
+class F(Info, NetErr):
+    def __init__(self, w): Info.__init__(self, w); NetErr.__init__(self, "f" + w)
+def go(i):
+    if i == 0: raise A("a")
+    if i == 1: raise C("c")
+    if i == 2: raise D("d")
+    if i == 3: raise E("e", "f")
+    if i == 4: raise F("w")
+    raise ValueError("v")
+for i in range(6):
+    try: go(i)
+    except NetErr as e: print("net", e, type(e).__name__, isinstance(e, Coded), isinstance(e, Log) and e.note(), isinstance(e, ValueError))
+    except (KeyError, ValueError) as e: print("other", e, isinstance(e, Coded))
+for i in range(6):
+    try: go(i)
+    except A as e: print("A", e.code)
+    except F as e: print("F", e.where, e)
+    except Exception as e: print("E", type(e).__name__, isinstance(e, Log))
+logs: list[Log] = [C("x"), E("1", "2"), Log()]
+print([l.note() + l.note() for l in logs], [isinstance(l, Exception) for l in logs])
+try: raise E("p", "q") from ValueError("cause")
+except ValueError as e: print(e)

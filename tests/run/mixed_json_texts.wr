@@ -1,0 +1,72 @@
+# Texts from JSON after a plain str: every method and the library take them.
+import json
+raw = '[{"name": "Ani", "tags": ["a", "b"], "age": 3, "ok": true, "w": 1.5}, {"tags": [], "age": 4, "ok": false, "w": 2}, {"name": "Budi", "tags": ["c"], "age": 9, "ok": true, "w": 2.25}]'
+data = json.loads(raw)
+def name(j):
+    if "name" not in j: return ""
+    return j["name"]
+def first_tag(j):
+    if not j["tags"]: return "none"
+    return j["tags"][0]
+def age(j):
+    if j["age"] > 5: return j["age"]
+    return 0
+def ok(j):
+    if "ok" not in j: return False
+    return j["ok"]
+def w(j):
+    if j["age"] == 4: return 0.0
+    return j["w"]
+names = [name(j) for j in data]
+print(names, ", ".join(names), name(data[0]).upper(), name(data[0]) + "!", len(name(data[2])), name(data[0])[0], name(data[0])[1:])
+print(f"{name(data[0]):<8}|{name(data[2]):>8}|", "%s-%5s" % (name(data[0]), name(data[2])))
+seen = set()
+for j in data: seen.add(name(j))
+print(sorted(seen), "Ani" in seen, name(data[0]) in seen, name(data[0]) in ["Ani", "x"])
+count = {}
+for j in data: count[first_tag(j)] = count.get(first_tag(j), 0) + 1
+print(count, sorted(count.items()), max(count, key=count.get))
+def greet(n: str) -> str: return "hi " + n
+print(greet(name(data[0])), greet(first_tag(data[1])))
+print(name(data[0]).split("n"), name(data[0]).startswith("A"), name(data[0]) == "Ani", name(data[0]) < name(data[2]), name(data[1]) or "anon", not name(data[1]))
+if name(data[0]): print("has")
+print(sum(age(j) for j in data), sum(w(j) for j in data), [ok(j) for j in data], [w(j) for j in data])
+lines = ["head"]
+for j in data: lines.append(name(j))
+print("\n".join(lines), len(lines), lines[1].lower())
+for i, c in enumerate(name(data[0])): print(i, c, end=" ")
+print()
+by: dict[str, list[int]] = {}
+for j in data: by.setdefault(name(j), []).append(j["age"])
+print(by)
+print({name(j): age(j) for j in data}, [n for n in names if n], sorted(names), sorted(names, key=len))
+print(name(data[0]).center(9, "*"), name(data[0]).replace("A", "O"), name(data[0]).encode()[0], ord(name(data[0])[0]), int("4" + str(age(data[2]))), "x" * age(data[2]))
+
+class User:
+    def __init__(self, name="", mail=""):
+        self.name = name; self.mail = mail; self.roles = ["guest"]; self.level = 1
+    @staticmethod
+    def load(j):
+        u = User()
+        u.name = j["name"]
+        u.mail = j.get("mail", "")
+        for r in j["roles"]: u.roles.append(r)
+        u.level = j["level"]
+        return u
+    def domain(self): return self.mail.split("@")[1] if "@" in self.mail else ""
+    def __repr__(self): return f"User({self.name}, {self.domain()}, {'/'.join(self.roles)}, {self.level})"
+us = [User.load(j) for j in json.loads('[{"name": "a", "mail": "a@x.org", "roles": ["admin"], "level": 3}, {"name": "b", "roles": [], "level": 2}]')]
+us.append(User("c", "c@y.org"))
+print(us, sorted(us, key=lambda u: u.name, reverse=True)[0].name, {u.name: u.level for u in us})
+print(" ".join(u.name.upper() for u in us), max(us, key=lambda u: u.level).name, [u.roles[-1].title() for u in us])
+cfg = {"host": "h", "port": 80}
+cfg2 = json.loads('{"host": "z", "extra": 1}')
+def setting(k):
+    v = cfg2.get(k)
+    if v is None: return cfg[k]
+    return v
+print(setting("host"), setting("port"), setting("extra"))
+def kind(x):
+    if isinstance(x, str): return "s"
+    return {1: "one", 2: "two"}.get(x, "many")
+print(kind("a"), kind(1), kind(7))

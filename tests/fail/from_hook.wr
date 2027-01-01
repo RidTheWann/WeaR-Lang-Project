@@ -1,0 +1,8 @@
+class Meters:
+    n: float
+    def __init__(self, n: float): self.n = n
+class Feet:
+    n: float
+    def __init__(self, n: float): self.n = n
+def go(m: Meters): print(m.n)
+go(Feet(3.0))  # error: argument `m` of `go` must be `Meters`, not `Feet`

@@ -1,0 +1,18 @@
+[2, 1, 2, 2] 2
+State.BUSY BUSY 2
+db:0
+db:1
+['web:0', 'web:1']
+State.IDLE
+unknown jump
+6 true
+['w0:tea', 'w1:rice', 'w0:soup']
+['a', 'z', 'b']
+55 [0, 2]
+cancelled slow
+[3, 2, 1] fast
+10
+2 Y true
+['soon', 'later'] false
+{"ok": 3}
+timed out

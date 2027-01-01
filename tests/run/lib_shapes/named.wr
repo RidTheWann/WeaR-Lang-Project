@@ -1,0 +1,4 @@
+# Imported by main_name.wr.
+def module_name() -> str: return __name__
+if __name__ == "__main__":
+    print("never printed")

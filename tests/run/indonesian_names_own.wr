@@ -1,0 +1,7 @@
+# They are ordinary names, so a program can use them for its own functions.
+def kamus(a, b=2): return a + b
+def jumlah(*x): return x
+def rentang(n): return [] if n == 0 else [n]
+last = 0
+for i in rentang(0): last = i
+print(kamus(1, b=3), jumlah(1, 2), last, rentang(4))

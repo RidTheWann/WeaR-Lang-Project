@@ -1,0 +1,58 @@
+# Catatan — aplikasi web kecil dengan server sendiri. Data disimpan di catatan.json.
+#
+#   wear run examples/v2/server/catatan.wr
+#   lalu buka http://localhost:8080
+impor http
+impor json
+
+tetap BERKAS = "catatan.json"
+
+fungsi muat() -> list[str]:
+    jika bukan file_exists(BERKAS):
+        kembalikan []
+    kembalikan [str(x) untuk x dalam json.loads(read_file(BERKAS))]
+
+fungsi simpan(isi: list[str]):
+    write_file(BERKAS, json.dumps(isi))
+
+catatan = muat()
+
+fungsi halaman() -> str:
+    baris = "".join([f"<li>{http.escape(c)} <form method=post action='/hapus?i={i}'><button>Hapus</button></form></li>" untuk i, c dalam enumerate(catatan)])
+    kembalikan f"""<!doctype html>
+<html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Catatan</title>
+<style>
+  body {{ font: 18px/1.5 system-ui; max-width: 32em; margin: 2em auto; padding: 0 1em }}
+  li form {{ display: inline }} input {{ font: inherit; width: 60% }} button {{ font: inherit }}
+</style>
+<h1>Catatan ({len(catatan)})</h1>
+<form method="post" action="/tambah"><input name="isi" aria-label="Catatan baru" autofocus required> <button>Tambah</button></form>
+<ul>{baris}</ul>
+</html>"""
+
+fungsi jawab(req: http.Request) -> http.Response:
+    jika req.path == "/" dan req.method == "GET":
+        kembalikan http.html(halaman())
+    jika req.path == "/api/catatan":
+        kembalikan http.json(catatan)
+    jika req.method == "POST":
+        jika req.path == "/tambah":
+            isi = req.form().get("isi", "").strip()
+            jika isi != "":
+                catatan.append(isi)
+                simpan(catatan)
+            kembalikan http.redirect("/")
+        jika req.path == "/hapus":
+            coba:
+                i = int(req.query.get("i", ""))
+                jika 0 <= i < len(catatan):
+                    catatan.pop(i)
+                    simpan(catatan)
+            tangkap ValueError:
+                kembalikan http.text("nomor catatan tidak sah", 400)
+            kembalikan http.redirect("/")
+    kembalikan http.not_found("Halaman tidak ada")
+
+cetak "Buka http://localhost:8080 (Ctrl+C untuk berhenti)"
+http.serve(8080, jawab)

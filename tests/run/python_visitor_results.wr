@@ -1,0 +1,59 @@
+class Node:
+    pass
+
+
+class Num(Node):
+    def __init__(self, value):
+        self.value = value
+
+
+class BinOp(Node):
+    def __init__(self, op, left, right):
+        self.op, self.left, self.right = op, left, right
+
+
+class Var(Node):
+    def __init__(self, name):
+        self.name = name
+
+
+class Visitor:
+    def visit(self, node):
+        method = getattr(self, "visit_" + type(node).__name__, self.generic)
+        return method(node)
+
+    def generic(self, node):
+        raise TypeError(f"no visitor for {type(node).__name__}")
+
+
+class Printer(Visitor):
+    def visit_Num(self, n):
+        return str(n.value)
+
+    def visit_BinOp(self, n):
+        return f"({self.visit(n.left)} {n.op} {self.visit(n.right)})"
+
+    def visit_Var(self, n):
+        return n.name
+
+
+class Evaluator(Visitor):
+    def __init__(self, env):
+        self.env = env
+
+    def visit_Num(self, n):
+        return n.value
+
+    def visit_BinOp(self, n):
+        a, b = self.visit(n.left), self.visit(n.right)
+        return {"+": a + b, "-": a - b, "*": a * b}[n.op]
+
+
+tree = BinOp("+", Num(1), BinOp("*", Num(2), Num(5)))
+print(Printer().visit(tree), "=", Evaluator({}).visit(tree))
+bad = BinOp("+", Num(1), Var("x"))
+print(Printer().visit(bad))
+try:
+    Evaluator({}).visit(bad)
+except TypeError as e:
+    print("TypeError:", e)

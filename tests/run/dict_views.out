@@ -1,0 +1,20 @@
+false true false false
+['y', 'z'] ['w', 'x', 'y', 'z'] ['x'] ['w', 'x']
+[('y', 2)] [('w', 5), ('x', 1), ('y', 2), ('z', 3), ('z', 4)] [('x', 1), ('z', 3)] [('w', 5), ('x', 1), ('z', 3), ('z', 4)]
+false true true true false true
+true true {'x'} true {'t'} {'x'}
+true true true false true true
+y
+z
+2 {'y'}
+4 4
+['n', 'z', 'y', 'x'] ['n', 'z', 'y', 'x'] [('n', 9), ('z', 3), ('y', 2), ('x', 1)] [9, 3, 2, 1]
+dict_keys(['x', 'y', 'z', 'n']) dict_values([1, 2, 3, 9]) dict_items([('x', 1), ('y', 2), ('z', 3), ('n', 9)])
+{2, 3, 4} true true {2, 3, 4, 7}
+true true
+more
+nothing
+n 9 ('n', 9)
+(['c'], ['a'], ['b'], [('a', 1), ('b', 2)], false, false, false)
+dict_keys(['a', 'b'])|dict_values([[1], []])|dict_items([('a', [1]), ('b', [])])|dict_keys(['a', 'b']) dict_keys(['a', 'b']) dict_values([[1], []])|['a', 'b']
+dict_keys([])

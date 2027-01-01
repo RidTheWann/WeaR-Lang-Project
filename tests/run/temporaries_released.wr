@@ -1,0 +1,88 @@
+# What the compiler keeps for itself in `a, b = ...` and `a = b = ...` goes with its last use.
+class R:
+    def __init__(self, n: int):
+        self.n = n
+    def __del__(self):
+        print("del", self.n)
+def pair(n: int): return R(n), n
+
+a, n = R(1), 5
+a = R(2)
+print("replaced")
+a = b = R(3)
+a = R(4)
+b = R(5)
+print("both replaced")
+
+def local():
+    x, k = pair(10)
+    x = R(11)
+    print("local replaced", k)
+    y, *rest = [R(12), R(13)]
+    y = R(14)
+    print("first of a list replaced", len(rest))
+    p, q = R(15), R(16)
+    p, q = q, p
+    p = R(17)
+    print("swapped", q.n)
+    d = {"k": R(18)}
+    d["k"], d["j"] = R(19), R(20)
+    d["k"] = R(21)
+    print("in a dict")
+local()
+
+# The error of `except` in a variable that lives longer.
+def last_error():
+    first = second = None
+    for name in ("one", "two"):
+        try:
+            raise ValueError(name)
+        except ValueError as e:
+            if name == "one": first = e
+            else: second = e
+    print(first, second)
+last_error()
+def two_handlers():
+    try:
+        raise ValueError("one")
+    except ValueError as x:
+        first = x
+    try:
+        raise ValueError("two")
+    except ValueError as y:
+        second = y
+    print(first, second)
+two_handlers()
+def errors():
+    for s in ("x", "y"):
+        try:
+            int(s)
+        except ValueError as e:
+            yield "bad: " + str(e)
+print(list(errors()))
+
+# `__del__` that shortens the list while a slice is deleted.
+class Item:
+    def __init__(self, n):
+        self.n = n
+    def __del__(self):
+        if self.n == 0:
+            for k in range(4): items.pop()
+items = [Item(100)]
+items.clear()
+for i in range(10): items.append(Item(i))
+del items[::2]
+print([x.n for x in items])
+items.clear()
+
+# The key function is called for a single element, too.
+def key(x: str) -> int:
+    print("key", x)
+    return int(x)
+try:
+    one = ["x"]
+    one.sort(key=key)
+except ValueError:
+    print("ValueError")
+print(sorted(["7"], key=key))
+print("end")

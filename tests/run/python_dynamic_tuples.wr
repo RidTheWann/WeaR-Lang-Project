@@ -1,0 +1,24 @@
+row = [(1, 2), [3], "a", {"k": (1, "x")}]
+for x in row:
+    print(isinstance(x, tuple), isinstance(x, list), isinstance(x, (list, tuple)), isinstance(x, (str, dict)), type(x) is tuple, type(x) == list)
+    if isinstance(x, (list, tuple)):
+        print([v for v in x], len(x))
+    elif isinstance(x, tuple):
+        print("never")
+def g(x):
+    if isinstance(x, tuple): return "t"
+    if isinstance(x, list): return "l"
+    return "?"
+print([g(x) for x in row])
+for x in row:
+    match x:
+        case (a, b): print("two", a, b)
+        case [a]: print("one", a)
+        case str(): print("text")
+        case {"k": k}: print("k", k)
+def h(x):
+    match x:
+        case tuple(t): return f"t{t}"
+        case list(): return "l"
+        case _: return "?"
+print([h(x) for x in row])

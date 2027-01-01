@@ -1,0 +1,12 @@
+xs = [5, 2, 8, 1]
+print(xs.map(x => x * 2), xs.filter(x => x > 2), xs.reduce((a, b) => a + b, 0))
+print(xs.any(x => x > 7), xs.all(x => x > 1), xs.find(x => x < 3), xs.find(x => x > 100))
+print(xs.sum(), xs.min(), xs.max(), sum([0.5, 0.25]), sum(xs, 100))
+print(xs.map(x => "n" + x).join("+"), xs.join(","), ["a", "b"].join(""))
+print(map(x => x + 1, xs), filter(x => x % 2 == 0, xs))
+print(any([false, true]), all([true, false]), any(xs), [true, true].all(), [0, 0].any())
+print(map(str, xs), map(int, ["1", "2"]), map(float, xs), map(abs, [-1, 2]))
+print(xs.reduce((text, x) => text + x, ""))
+print(min(3, 1), max(3, 1, 7), min(2.5, 1), max("a", "b"), min(xs), max(xs), min([3, -4], key=abs), max("b", "abc", key=len))
+print(sorted(xs), sorted(xs, reverse=true), sorted(["bb", "a", "ccc"], key=len, reverse=true), xs)
+print(list(range(4)), list("abc"), list({1, 2}), reversed(xs))

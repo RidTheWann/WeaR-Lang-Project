@@ -1,0 +1,26 @@
+class Adder:
+    def __init__(self, n): self.n = n
+    def __call__(self, a, b=1, *rest, scale=1, **more): return (self.n + a + b + sum(rest)) * scale, sorted(more)
+    def twice(self, x, *, plus=0): return x * 2 + plus + self.n
+add = Adder(10)
+xs = [1, 2, 3]
+ks = {"scale": 2, "q": 5}
+print(add(*xs, **ks))
+print(add(*[4], **{}))
+print(add.twice(*[4], **{"plus": 5}))
+class Child(Adder):
+    def twice(self, x, *, plus=0): return -x + plus
+for a in [Adder(1), Child(2)]: print(a.twice(*[4], **{"plus": 5}))
+def apply(f, args, kwargs): return f(*args, **kwargs)
+print(apply(add, [1], {"b": 4}))
+print(apply(add.twice, [1], {"plus": 4}))
+print(apply(lambda x, y=3: x * y, [2], {}))
+import time
+class Job:
+    def __init__(self, target, args=(), kwargs=None):
+        self.target = target
+        self.args = args
+        self.kwargs = kwargs or {}
+    def start(self): return self.target(*self.args, **self.kwargs)
+def greet(name, punct="!"): return "Hi " + name + punct
+print(Job(greet, ("Ann",)).start(), Job(greet, args=("Bob",), kwargs={"punct": "?"}).start(), Job(max, args=(1, 2)).start())

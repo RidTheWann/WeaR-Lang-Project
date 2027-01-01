@@ -1,0 +1,42 @@
+a/b/c.txt root/a/b/c.txt a/b/c.txt r/a/b/c.txt r/a/b/c.txt
+[PosixPath('a/x.txt'), PosixPath('a/yy.txt')] a/b
+['b', 'x.txt', 'yy.txt', 'z.py'] ['a/x.txt', 'a/yy.txt', 'a/z.py']
+['x.txt', 'yy.txt'] ['b', 'x', 'yy', 'z']
+[PosixPath('a/x.txt'), PosixPath('a/yy.txt'), PosixPath('a/z.py'), PosixPath('a/b')]
+42
+1
+['a', 'b']
+true
+2 {
+  "a": [
+    1,
+    2
+  ],
+  "b": null
+}
+['name', 'n']
+['x, y', '2']
+x, y 3
+30 ['0 0', '1 1']
+0 0
+1 1
+2 4
+3 9
+4 16
+['0 0', '2 4', '4 16']
+5 3
+none 21
+false true false
+FileNotFoundError: nope: No such file or directory FileNotFoundError(2, 'No such file or directory')
+IsADirectoryError: a: Is a directory IsADirectoryError(21, 'Is a directory')
+true
+['k.txt', 'n.txt']
+. [] true
+[1, 2]
+[1, 2]
+{'a': 1, 'b': 2}
+{'.txt': ['x.txt', 'yy.txt', 'store.txt', 'n.txt', 'k.txt', 'n.txt'], '.py': ['z.py'], '.json': ['d.json', 'moved.json'], '.csv': ['t.csv']}
+a/b
+a/x.txt
+a/yy.txt
+a/z.py

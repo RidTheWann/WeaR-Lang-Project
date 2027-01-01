@@ -1,0 +1,16 @@
+import sys
+print(repr(sys.stdin.readline()))
+print(repr(sys.stdin.readline()))
+print(repr(input()))
+print(repr(input("prompt> ")))
+for line in sys.stdin:
+    print(repr(line))
+    if line.startswith("stop"):
+        break
+print(repr(sys.stdin.read(3)))
+print(repr(sys.stdin.readline(2)))
+print(repr(sys.stdin.readline()))
+print(repr(next(sys.stdin)))
+xs = sys.stdin.readlines()
+print(xs)
+print(repr(sys.stdin.read()), repr(sys.stdin.readline()), sys.stdin.readlines(), [x for x in sys.stdin])

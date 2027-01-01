@@ -1,0 +1,22 @@
+# `case K.MAX:` and `case 3:` where the value is an enum, an object or a text: never equal, no error.
+from enum import Enum
+class Color(Enum):
+    RED = "r"; BLUE = "b"
+class K:
+    MAX = 10
+    NAME = "nm"
+class Point:
+    def __init__(self, x): self.x = x
+class Same:
+    def __init__(self, x): self.x = x
+    def __eq__(self, other): return self.x == other
+def f(x):
+    match x:
+        case K.MAX: return "max"
+        case K.NAME: return "name"
+        case Color.RED: return "red"
+        case 3: return "three"
+        case None: return "none"
+        case "text": return "text"
+        case _: return "other"
+print([f(x) for x in (10, 3, 4)], f("nm"), f("text"), f(Color.RED), f(Color.BLUE), f(Point(3)), f(None), f([3]), f((3,)), f(2.5))

@@ -1,0 +1,18 @@
+[1, 10] 10 2 1
+error full at 5 [1, 10, 4]
+fin
+top 10
+[0, 1, 2, 3, 4, 1, 10, 7, 7] 100 100 3 true false true
+none found 2
+else,f,else,f,else,f
+caught0,f,wrapped,caught1,f,wrapped,caught2,f,wrapped
+f,any,f,any,f,any
+returned 
+('x', 1) ('y', 2)
+empty; zeros; zeros; one 5; pair 4; ring 3; one then [2, 3]; [2] then nine; other; 
+add 1 remove by rm unknown
+[[1, 4], [2, 5], [3, 6]] [(1, 'a'), (2, 'b')]
+1 [2, 3] end
+['h', 'e'] y
+ab   | 3.14|ff|z|%|'q' one a [1]
+1,234,567|+5|0003.142|   mid   |1.234568e+04

@@ -1,0 +1,81 @@
+# `copy` for types that only WeaR has, and for data from the library.
+import copy, json
+from collections import OrderedDict
+from datetime import date
+
+struct Vec:
+    x: float
+    marks: list[int]
+
+enum Tree:
+    Leaf
+    Node(left: Box, value: list[int])
+
+class Box:
+    tree: Tree
+    def __init__(self, tree: Tree): self.tree = tree
+
+v = Vec(1.0, [1])
+w = copy.deepcopy(v)
+w.marks.append(2)
+print(v, w, copy.copy(v).marks is v.marks)
+
+t = Tree.Node(Box(Tree.Node(Box(Tree.Leaf), [5])), [6])
+u = copy.deepcopy(t)
+match u:
+    case Node(left, value):
+        value.append(7)
+        left.tree = Tree.Leaf
+        print(value)
+    case Leaf: print("leaf")
+match t:
+    case Node(left, value):
+        match left.tree:
+            case Node(_, inner): print(value, inner)
+            case Leaf: print("changed")
+    case Leaf: print("leaf")
+
+# The parent is in the copy too.
+class Part:
+    name: str
+    parent: weak Part?
+    parts: list[Part] = []
+    def __init__(self, name: str, parent: Part? = none):
+        self.name = name
+        self.parent = parent
+        if parent is not none:
+            parent.parts.append(self)
+root = Part("root")
+Part("a", root)
+Part("b", root.parts[0])
+other = copy.deepcopy(root)
+other.name = "copy"
+print(root.parts[0].parts[0].parent!.name, other.parts[0].parts[0].parent!.parent!.name)
+print(root.parts[0].parent!.name, other.parts[0].parent! is other)
+
+data = json.loads('{"a": [1, {"b": null}], "c": 1.5}')
+more = copy.deepcopy(data)
+more["a"][0] = 5
+print(json.dumps(data), json.dumps(more))
+
+class Grid[T]:
+    cells: list[list[T]]
+    def __init__(self, cells: list[list[T]]): self.cells = cells
+class Board(Grid[int]):
+    turn: int = 1
+class Named[T](Grid[T]):
+    name: str = "n"
+grids: list[Grid[int]] = [Grid([[1]]), Board([[2]]), Named([[3]])]
+made = copy.deepcopy(grids)
+for g in made: g.cells[0].append(0)
+print([type(g).__name__ for g in made], [g.cells for g in made], [g.cells for g in grids])
+
+class Words(OrderedDict[str, list[int]]):
+    def total(self) -> int: return sum(len(x) for x in self.values())
+words = Words()
+words["a"] = [1]
+both = copy.copy(words), copy.deepcopy(words)
+both[0]["b"] = [1, 2]
+both[1]["a"].append(3)
+print(words.total(), both[0].total(), both[1].total(), type(both[1]).__name__)
+print(copy.deepcopy([date(2024, 2, 29)]), copy.copy(b"ab"), copy.deepcopy([bytearray(b"x")]))

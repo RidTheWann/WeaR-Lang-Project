@@ -1,0 +1,45 @@
+# `items = []` in the body of a class is one list for all objects, unless they get their own.
+class N:
+    kids = []
+    def __init__(self): self.own = []
+n, m = N(), N(); n.kids.append(1); n.own.append(1); print(m.kids, m.own, n.kids)
+class D:
+    items = []
+    def add(self, x): self.items.append(x); return self
+D().add(1); print(D().add(2).items)
+class Reg:
+    table = {}
+    def put(self, k, v): self.table[k] = v
+Reg().put("a", 1); print(Reg().table)
+class S:
+    seen = set()
+    last = None
+    def see(self, x):
+        if x in self.seen: return False
+        self.seen.add(x); self.last = x; return True
+s, t = S(), S(); print(s.see(1), t.see(1), t.see(2), s.last, t.last)
+class Base:
+    registry = {}
+    log = []
+    def reg(self, k): self.registry[k] = type(self).__name__; self.log.append(k); return self
+class X(Base): pass
+class Y(Base):
+    def both(self): return len(self.log)
+X().reg("a"); y = Y().reg("b"); print(y.both(), y.registry, X().log)
+class Own(Base):
+    log = ["own"]
+Own().reg("c"); print(Own().log, X().log, sorted(y.registry))
+class Cart:
+    items = []
+    def __init__(self, n): self.items = [n]
+c, d = Cart(1), Cart(2); c.items.append(5); print(c.items, d.items)
+class Box:
+    items = []
+    def add(self, x): self.items.append(x); return self
+    def reset(self): self.items = []; return self
+a, b = Box(), Box(); a.add(1); print(b.items); a.reset().add(2); print(a.items, b.items, Box().items)
+class Maybe:
+    data = {}
+    def __init__(self, own):
+        if own: self.data = {}
+p, q, r = Maybe(True), Maybe(False), Maybe(False); q.data["x"] = 1; print(p.data, q.data, r.data)

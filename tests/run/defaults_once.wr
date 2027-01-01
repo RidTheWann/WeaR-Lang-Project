@@ -1,0 +1,78 @@
+# Default values are made once, when the def runs: calls, changed variables, lists that somebody keeps, in loops and methods
+n = 0
+def nid():
+    global n
+    n += 1
+    return n
+def item(name, id=nid()):
+    return name, id
+print(item("a"), item("b"), n)
+x = 5
+def g(y=x): return y
+x = 6
+print(g())
+class Box:
+    SIZE = 4
+    def __init__(self, id=nid(), size=SIZE, tags=[]):
+        self.id = id
+        self.size = size
+        self.tags = tags
+    def grow(self, by=x):
+        self.size += by
+        return self.size
+x = 100
+a, b = Box(), Box()
+print(a.id, b.id, a.size, Box(7).id, a.grow(), b.grow(1))
+a.tags.append("k")
+print(b.tags, Box().tags, Box(1, 2, ["z"]).tags)
+def outer():
+    k = 3
+    def inner(a, z=nid(), y=k):
+        return a + z + y
+    k = 10
+    return inner(1), inner(2), inner(3, 4, 5)
+print(outer(), outer())
+def acc(x, out=[]):
+    out.append(x)
+    return out
+print(acc(1), acc(2), acc(3, [0]))
+def same(xs=[]):
+    return xs
+same().append(4)
+print(same(), same([1]))
+def helper(xs):
+    xs.append(len(xs))
+def via(xs=[1, 2]):
+    helper(xs)
+    return len(xs)
+print(via(), via())
+def tag(name, *, sep=str(nid()) + "!"):
+    return name + sep
+print(tag("a"), tag("b"), tag("c", sep="-"))
+fs = []
+for i in range(3):
+    def h(y, i=i):
+        return y + i
+    fs.append(h)
+print([f(1) for f in fs])
+fns = {}
+for name in ("up", "down"):
+    def fn(v, name=name):
+        return name + str(v)
+    fns[name] = fn
+print(fns["up"](1), fns["down"](2))
+ok = True
+if ok:
+    def maybe(a, b=nid()):
+        return a, b
+    print(maybe(1), maybe(2, 3))
+def look(table=[i * i for i in range(5)], k=2):
+    return table[k]
+print(look(), look(k=3), look([5, 6, 7]))
+class Node:
+    def __init__(self, v, kids=[]):
+        self.v = v
+        self.kids = list(kids)
+p, q = Node(1), Node(2)
+p.kids.append(q)
+print(len(p.kids), len(q.kids))

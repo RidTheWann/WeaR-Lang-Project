@@ -1,0 +1,24 @@
+import encoding as e
+# FIPS 180-4 and RFC 4648 test vectors.
+print(e.sha256_hex(""))
+print(e.sha256_hex("abc"))
+print(e.sha256_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+print(e.sha256_hex("a" * 100000))
+for n in [55, 56, 63, 64, 65]: print(e.sha256_hex("x" * n)[:16], end=" ")
+print()
+for s in ["", "f", "fo", "foo", "foob", "fooba", "foobar"]: print("[" + e.base64_encode(s) + "]", end=" ")
+print()
+all: list[u8] = [u8(i) for i in range(256)]
+print(e.base64_encode(all).count("A"), e.base64_decode(e.base64_encode(all)) == all, e.base64_encode(all)[-12:])
+print(e.utf8_decode(e.base64_decode("SGVsbG8sIOS4lueVjA==")), e.base64_decode("_-8"))
+print(e.crc32("123456789"), e.crc32(""), e.crc32(all))
+print(e.hex_encode("Hi ü"), e.hex_decode("00ff10Ab"))
+print(e.url_encode("a b&c/ü~"), e.url_decode("a+b%26c%2F%C3%BC~"))
+print(e.utf8_encode("a€😀"), e.utf8_decode(e.utf8_encode("a€😀")))
+for f in [() => e.hex_decode("abc"), () => e.hex_decode("zz"), () => e.base64_decode("a"), () => e.base64_decode("a?bc")]:
+    try: print(f())
+    except ValueError as err: print(err)
+for bytes in [[0xC3], [0x80], [0xC0, 0x80], [0xED, 0xA0, 0x80], [0xF8]]:
+    data: list[u8] = [u8(b) for b in bytes]
+    try: print(e.utf8_decode(data))
+    except ValueError as err: print(err)

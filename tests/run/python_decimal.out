@@ -1,0 +1,78 @@
+3.14 5 -7 0 -0.00 1E+5 12000.50 0.5 5 1E-10 3 Infinity -Infinity NaN sNaN12
+0.1000000000000000055511151231257827021181583404541015625 0.5 -2.75 10000000000000000000000 8.67361737988403547205962240695953369140625E-19 false Infinity -0
+3.14 -1.2E+4 1.0 1 9223372036854775808 0.25 123456789012345678901234567890.123456789
+Decimal('1.10') [Decimal('1'), Decimal('2.50')] 1.10 Decimal('1.10')
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+7.25 13.25 -30.75 -3.416666666666666666666666667 -3 1.25 (Decimal('-3'), Decimal('1.25')) 105.0625 0.09756097560975609756097560976 -10.25 10.25 3
+11.25 11.25 9.25 -9.25 20.50 20.50 2.5625 4 3 9 1.25 7.75 8 -3 -1 -4 1
+0.3 true 0.3333333333333333333333333333 0.6666666666666666666666666667 1.000000000000000000000000000 3.60 2.5 20 0.500
+1.000000000000000000000000000E+28 1.000000000000000000000000000E+28 1000000000000000000000000001 1.000000000000000000000000000E+29 17.44940226888640731855880375 0.00 0 1.219326311370217952237463801E+39
+25.10 1.0 4.75 3.0
+6 0.142857 3.14159 3.1415926535 1.23457E+8 1.41421
+0.14285714285714285714285714285714285714285714285714 1.4142135623730950488016887242096980785696718753769 2.7182818284590452353602874713526624977572470937000
+0.33334 ROUND_UP
+0.3333333333333333333333333333 ROUND_HALF_EVEN
+0.6666666666
+0.3334 -0.3333
+0.333333333 1.23456789 1.73205081 1.41421356 1.00000000 1.00 0.3333333333333333333333333333
+ROUND_CEILING ['1.3', '1.4', '-1.2', '1.3', '1.3', '1.6', '-1.0', '1.0', '1.1']
+ROUND_DOWN ['1.2', '1.3', '-1.2', '1.2', '1.2', '1.5', '-1.0', '1.0', '1.0']
+ROUND_FLOOR ['1.2', '1.3', '-1.3', '1.2', '1.2', '1.5', '-1.1', '1.0', '1.0']
+ROUND_HALF_DOWN ['1.2', '1.3', '-1.2', '1.2', '1.3', '1.5', '-1.0', '1.0', '1.0']
+ROUND_HALF_EVEN ['1.2', '1.4', '-1.2', '1.2', '1.3', '1.6', '-1.0', '1.0', '1.0']
+ROUND_HALF_UP ['1.3', '1.4', '-1.3', '1.2', '1.3', '1.6', '-1.0', '1.0', '1.1']
+ROUND_UP ['1.3', '1.4', '-1.3', '1.3', '1.3', '1.6', '-1.1', '1.0', '1.1']
+ROUND_05UP ['1.2', '1.3', '-1.2', '1.2', '1.2', '1.6', '-1.1', '1.0', '1.1']
+7.32 7.33 7.34 7.00 1.2E+3 7 0.00 -0.00
+2 4 2.68 1.2E+3 -2 2 3 1E+3
+-3 0.1 -4 -3 -3 false true 1000000000000000 inf
+true true false true true true true false true true
+false true true true true true
+2 0.5 [Decimal('-1.5'), Decimal('2.10'), Decimal('3')] 4 3 -1
+a 2 true true
+1.414213562373095048801688724 2.5 1E+2 0.01 2.718281828459045235360287471 0.2231301601484298289332804708 2.302585092994045684017991455 0.6931471805599453094172321215 0 3 0.3010299956639811952137388947 1 -Infinity
+1.414213562373095048801688724 0.25 2.000000000000000000000000000 0 1 -8 1.000000 7.888609052210118054117285653E-31 81
+1.5 1E+2 0 11 -2 1.000000000000000000000000001 0.9999999999999999999999999999 1.5E+3 2 -1.5 1.5 -1.5
+DecimalTuple(sign=1, digits=(3, 1, 4, 0), exponent=-3) (3, 1, 4, 0) -3 0 (157, 50) (-1, 8) (1000, 1) true false true true true -Normal +Zero true
+1 (3, 1, 4) -2 -3.14
+12.34567E+15 10E+3 100E-9 12E-9 0.0E-6 1E-7 0.000001 1.23E+5
+1234567.89|1,234,567.89|1_234_567.8915|      1234567.9|1234567.9      |   1234567.9   |******1234567.9|+1234567.9|000001234567.89|1234568|1.2345678915e+6|1.235e+6|1234567.8915|1.23e+6|1234567.8915|123456789.15%|123456789.2%|1,234,567.8915
+0 2 2 1E+3 1000 1,000.00 0.00001 1e-7 1.10 -0.00      NaN +Infinity 0.000e+3 3.00 00003 0.1234567890123456789012346
+2.34        1.5 2.50 0.00001    12.50
+DivisionByZero [<class 'decimal.DivisionByZero'>]
+InvalidOperation [<class 'decimal.DivisionUndefined'>]
+DivisionByZero [<class 'decimal.DivisionByZero'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+Overflow [<class 'decimal.Overflow'>]
+InvalidOperation [<class 'decimal.DivisionImpossible'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+Overflow [<class 'decimal.Overflow'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+TypeError valid values for rounding are:
+  [ROUND_CEILING, ROUND_FLOOR, ROUND_UP, ROUND_DOWN,
+   ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_HALF_EVEN,
+   ROUND_05UP]
+ValueError cannot convert NaN to integer
+OverflowError cannot convert Infinity to integer
+OverflowError cannot convert Infinity to integer
+division by zero
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+3.141592653589793238462643383
+3.141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117068
+2.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 2.302585092994045684017991454684364207601101488628772976033327900967572609677352480235997205089598298
+1419.01     1,419.01

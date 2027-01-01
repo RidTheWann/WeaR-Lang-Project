@@ -1,0 +1,22 @@
+# `ready and start()` is false or none, also in lambdas.
+def start(): print("start")
+ready = True
+ready and start()
+not ready or start()
+x = ready and start()
+y = not ready and start()
+print(x, y, x is None, y is None, y is False)
+def f(n): return n > 0 and print(n)
+print(f(0), f(1))
+hooks = [lambda: ready and start(), lambda: start()]
+for h in hooks: h()
+def run(cb): cb()
+run(lambda: ready and start())
+if ready and start(): print("no")
+else: print("else")
+z = ready or None
+print(z, z is True)
+w = not ready or None
+print(w, [ready and None, (1 > 2) and None])
+done = ready and start() or "default"
+print(done)

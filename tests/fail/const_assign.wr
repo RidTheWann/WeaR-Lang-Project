@@ -1,0 +1,6 @@
+const MAX = 10
+MAX = 11          # error: `MAX` is a constant
+def f():
+    const y = 1
+    y += 1        # error: `y` is a constant
+f()

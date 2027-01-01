@@ -1,0 +1,26 @@
+# A function that another one may replace in a branch
+def step(x): return x + 1
+print(step(1))
+quick = len("ab") == 2
+def double(x): return x * 2
+if quick:
+    step = double
+print(step(5))
+def total(xs): return sum(xs)
+print(total([1, 2]))
+for i in range(3):
+    total = 0
+    total += i
+print(total)
+def stage(x): return x + 1
+quick = len("ab") == 2
+def triple(x): return x * 3
+if quick:
+    stage = triple
+print(stage(5))
+def run(f, n):
+    def last(x): return x
+    if n > 2:
+        last = f
+    return last(n)
+print(run(triple, 5), run(triple, 1))

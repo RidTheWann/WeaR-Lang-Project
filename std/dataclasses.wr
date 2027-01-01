@@ -1,0 +1,7 @@
+# Python's `@dataclass` and `field(...)` are part of the language. They need no import.
+
+# Assigning a field of a `@dataclass(frozen=true)` inside a `try` that can catch it raises this error.
+class FrozenInstanceError(AttributeError):
+    pass
+
+def __raise_frozen(text: str): raise FrozenInstanceError(text)

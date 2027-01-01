@@ -1,0 +1,41 @@
+# `__name__`, `var` in a closure, a tuple as type argument.
+import lib_shapes.named
+from lib_shapes.named import module_name
+def counter(start: int):
+    var n = start
+    def inc(by: int) -> int:
+        n += by
+        return n
+    return inc
+def twice(f):
+    var total = 0
+    for i in range(2):
+        var step = i + 1
+        def add(x):
+            total += x * step
+            return total
+        total = f(add(i + 1))
+    return total
+class Stack[T]:
+    items: list[T] = []
+    def push(self, x: T): self.items.append(x)
+    def pop(self) -> T: return self.items.pop()
+class Pair[A, B]:
+    a: A
+    b: B
+def main():
+    c = counter(5)
+    c(1)
+    print(c(2), c(-8))
+    print(twice(lambda x: x * 10))
+    s = Stack[(int, list[str])]()
+    s.push((1, ["a"]))
+    s.push((2, []))
+    print(s.pop(), s.items)
+    p = Pair[(int, int), str]((1, 2), "x")
+    print(p.a, p.b)
+    __name__ = "a name like any other"
+    print(__name__)
+print(__name__, module_name(), named.module_name())
+if __name__ == "__main__":
+    main()

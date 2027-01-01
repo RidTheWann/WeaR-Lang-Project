@@ -1,0 +1,57 @@
+import logging
+import sys
+# loggers in a tree, levels, dots, propagation, basicConfig rules
+class L(logging.Handler):
+    def __init__(self, tag, level=logging.NOTSET):
+        super().__init__(level)
+        self.tag = tag
+    def emit(self, record):
+        print(self.tag, record.name, record.levelname, record.getMessage())
+root = logging.getLogger()
+root.addHandler(L("root", logging.WARNING))
+a = logging.getLogger("a")
+ab = logging.getLogger("a.b")
+abc = logging.getLogger("a.b.c")
+print(a.name, abc.parent.name if abc.parent else "-", a.parent.name if a.parent else "-", root.name)
+print(abc.getEffectiveLevel(), a.level, logging.getLevelName(abc.getEffectiveLevel()))
+a.setLevel("INFO")
+print(abc.getEffectiveLevel(), abc.isEnabledFor(logging.DEBUG), abc.isEnabledFor(20))
+a.addHandler(L("a"))
+abc.addHandler(L("abc"))
+abc.info("one")
+abc.warning("two")
+ab.propagate = False
+abc.warning("three")
+ab.propagate = True
+logging.disable(logging.WARNING)
+abc.warning("no")
+abc.error("four")
+logging.disable(logging.NOTSET)
+abc.warning("five")
+print(abc.hasHandlers(), logging.getLogger("zz").hasHandlers(), a.getChild("b") is ab, logging.getLogger("a.b.c") is abc, logging.getLogger("") is root)
+a.log(25, "odd %s", "level")
+a.log(35, "odd")
+logging.addLevelName(25, "NOTE")
+a.log(25, "note")
+print(logging.getLevelName(25), logging.getLevelName("NOTE"), logging.getLevelName(26), logging.getLevelName("INFO"), logging.getLevelName(logging.INFO))
+for bad in ["info", "Nope", ""]:
+    try:
+        a.setLevel(bad)
+    except ValueError as e:
+        print(e)
+print(repr(a), repr(root))
+f = logging.Filter("a.b")
+for n in ["a", "a.b", "a.b.c", "a.bc", "", "x"]:
+    print(n, f.filter(logging.LogRecord(n, 20, "p", 1, "m", None, None)))
+h = logging.StreamHandler(sys.stdout)
+for style, fmt in [("%", "%(levelname)-10s|%(name)5s|%(levelno)03d|%(message)s"), ("{", "{levelname:<10}|{name:>5}|{levelno:03d}|{message}"), ("$", "$levelname|${name}|$$|$message")]:
+    h.setFormatter(logging.Formatter(fmt, style=style))
+    h.handle(logging.LogRecord("n", 20, "/x/p.py", 1, "m%d", (5,), None))
+print(logging.Formatter("%(asctime)s").formatTime(logging.LogRecord("n", 20, "/x/p.py", 1, "m%d", (5,), None), "%%"))
+print(logging.Formatter().format(logging.LogRecord("n", 20, "/x/p.py", 1, "%s and %s", ("é", None), None)))
+d = {"a": 1, "b": "x"}
+a.info("%(a)d %(b)s", d)
+a.info({"plain": 1})
+a.info(12)
+a.info("100%")
+a.info("")

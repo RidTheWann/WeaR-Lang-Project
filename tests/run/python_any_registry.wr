@@ -1,0 +1,26 @@
+REGISTRY = {}
+def register(name):
+    def deco(cls):
+        REGISTRY[name] = cls
+        return cls
+    return deco
+@register("dog")
+class Dog:
+    def __init__(self, name="Rex"): self.name = name
+    def speak(self): return f"{self.name}: Woof"
+@register("cat")
+class Cat:
+    def __init__(self, name="Tom", lives=9): self.name = name; self.lives = lives
+    def speak(self): return f"{self.name}: Meow x{self.lives}"
+for k in sorted(REGISTRY): print(REGISTRY[k]().speak())
+print(REGISTRY["cat"](lives=3).speak())
+print(REGISTRY["dog"]("Bo").speak())
+COMMANDS = {}
+def command(f):
+    COMMANDS[f.__name__] = f
+    return f
+@command
+def add(a, b): return a + b
+@command
+def hello(name="you"): return "hello " + name
+print(COMMANDS["add"](1, 2), COMMANDS["hello"](), COMMANDS["hello"](name="Bo"), sorted(COMMANDS))

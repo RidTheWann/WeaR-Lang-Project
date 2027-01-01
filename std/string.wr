@@ -1,0 +1,140 @@
+# Sets of characters.
+
+const ascii_lowercase = "abcdefghijklmnopqrstuvwxyz"
+const ascii_uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const ascii_letters = ascii_lowercase + ascii_uppercase
+const digits = "0123456789"
+const hexdigits = "0123456789abcdefABCDEF"
+const octdigits = "01234567"
+const punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+const whitespace = " \t\n\r\x0b\x0c"
+const printable = digits + ascii_letters + punctuation + whitespace
+
+# Every word with a capital first letter. Without `sep` also the blanks between the words become one.
+def capwords(s: str, sep: str? = none) -> str:
+    words = s.split() if sep is none else s.split(sep)
+    return (sep ?? " ").join([w.capitalize() for w in words])
+
+# A value of any type for `Template` and `urllib.parse.urlencode`, whose dicts may mix types.
+enum _Value:
+    One(text: str, shown: str)
+    Data(data: bytes)
+    # The flag: it was a dict, and the items are its pairs.
+    Many(items: list[_Value], named: bool)
+
+    @static
+    def __from__(x) -> _Value:
+        if x is _Value:
+            return x
+        elif x is str:
+            return _Value.One(x, repr(x))
+        elif x is bytes:
+            return _Value.Data(x)
+        elif x is dict:
+            return _Value.Many([_Value.Many([_value(k), _value(v)], false) for k, v in x.items()], true)
+        elif x is list:
+            return _Value.Many([_value(y) for y in x], false)
+        else:
+            return _Value.One(str(x), repr(x))
+
+    def pairs(self) -> list[(_Value, _Value)]:
+        out: list[(_Value, _Value)] = []
+        match self:
+            case Many(items, _):
+                for item in items:
+                    match item:
+                        case Many(both, _) if len(both) == 2: out.append((both[0], both[1]))
+                        case _: raise TypeError("not a valid non-string sequence or mapping object")
+            case _: raise TypeError("not a valid non-string sequence or mapping object")
+        return out
+
+    def __str__(self) -> str:
+        match self:
+            case One(text, _): return text
+            case _: return repr(self)
+    def __repr__(self) -> str:
+        match self:
+            case One(_, shown): return shown
+            case Data(data): return repr(data)
+            case Many(items, named):
+                if named:
+                    return "{" + ", ".join([repr(k) + ": " + repr(v) for k, v in self.pairs()]) + "}"
+                return "[" + ", ".join([repr(x) for x in items]) + "]"
+
+# The conversion at a parameter also takes tuples.
+def _value(x: _Value) -> _Value: return x
+
+# Text with `$name` and `${name}`; `$$` is one dollar sign.
+class Template:
+    template: str
+
+    def __init__(self, template: str):
+        self.template = template
+
+    # The values come from a dict or as `name=value`.
+    def substitute(self, __mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
+        return self._fill(__mapping, __named, false)
+    # Placeholders without a value stay as they are.
+    def safe_substitute(self, __mapping: _Value = _Value.Many([], true), __named: dict[str, _Value] = {}) -> str:
+        return self._fill(__mapping, __named, true)
+
+    def _fill(self, mapping: _Value, named: dict[str, _Value], safe: bool) -> str:
+        values: dict[str, str] = {}
+        for k, v in mapping.pairs():
+            values[str(k)] = str(v)
+        for k, v in named.items():
+            values[k] = str(v)
+        out: list[str] = []
+        for text, name, at in self._parts():
+            if name is none:
+                if at >= 0 and not safe:
+                    raise self._invalid(at)
+                out.append(text)
+            elif name in values:
+                out.append(values[name])
+            elif safe:
+                out.append(text)
+            else:
+                raise KeyError(name)
+        return "".join(out)
+
+    def is_valid(self) -> bool: return all(name is not none or at < 0 for _, name, at in self._parts())
+    def get_identifiers(self) -> list[str]:
+        names: list[str] = []
+        for _, name, _ in self._parts():
+            if name is not none and name not in names:
+                names.append(name)
+        return names
+
+    # (text, name of a placeholder, place of a `$` that belongs to nothing or -1)
+    def _parts(self) -> list[(str, str?, int)]:
+        s = self.template
+        n = len(s)
+        out: list[(str, str?, int)] = []
+        var i = 0
+        while i < n:
+            at = s.find("$", i)
+            if at < 0:
+                break
+            out.append((s[i:at], none, -1))
+            braced = at + 1 < n and s[at + 1] == "{"
+            start = at + 2 if braced else at + 1
+            var end = start
+            while end < n and (s[end] == "_" or s[end].isascii() and (s[end].isalpha() or end > start and s[end].isdigit())):
+                end += 1
+            if start < n and s[start] == "$" and not braced:
+                out.append(("$", none, -1))
+                i = at + 2
+            elif end > start and (not braced or end < n and s[end] == "}"):
+                i = end + 1 if braced else end
+                out.append((s[at:i], s[start:end], -1))
+            else:
+                out.append(("$", none, at))
+                i = at + 1
+        out.append((s[i:], none, -1))
+        return out
+
+    def _invalid(self, at: int) -> ValueError:
+        lines = self.template[:at + 1].splitlines(true)
+        column = at + 1 - sum([len(line) for line in lines[:-1]])
+        return ValueError(f"Invalid placeholder in string: line {len(lines)}, col {column}")

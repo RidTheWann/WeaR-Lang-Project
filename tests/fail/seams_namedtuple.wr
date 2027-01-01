@@ -1,0 +1,3 @@
+from collections import namedtuple
+fields = ["a", "b"]
+P = namedtuple("P", fields)     # error: the names of the fields must stand here

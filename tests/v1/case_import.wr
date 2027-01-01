@@ -1,0 +1,2 @@
+impor "imports/lib.wr"
+cetak imported_message

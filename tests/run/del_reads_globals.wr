@@ -1,0 +1,20 @@
+# Globals with `__del__` go first at the end of the program, newest first; the others are still there.
+struct Conf:
+    name: str
+    n: int
+class Log:
+    lines: list[str]
+    def add(self, s: str): self.lines.append(s)
+class Obj:
+    name: str
+    def __del__(self):
+        log.add(self.name)
+        print("del", self.name, conf.name, len(log.lines))
+def mk(s: str) -> str: return s + "!"
+a = Obj("a")
+b = Obj("b")
+conf: Conf = Conf(mk("conf"), 1)
+log: Log = Log([])
+c = Obj("c")
+a = Obj("a2")
+print("end")

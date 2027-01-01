@@ -1,0 +1,15 @@
+# Every alternative binds the same names.
+enum Expr:
+    Num(value: int)
+    Add(left: Expr, right: Expr)
+def simplify(e: Expr) -> Expr:
+    match e:
+        case Add(Num(0), x) | Add(x, Num(0)): return simplify(x)
+        case Add(a, b): return Expr.Add(simplify(a), simplify(b))
+        case Num(_): return e
+print(simplify(Expr.Add(Expr.Num(0), Expr.Num(9))), simplify(Expr.Add(Expr.Num(4), Expr.Num(0))))
+def f(p: (int, int)) -> int:
+    match p:
+        case (0, n) | (n, 0): return n
+        case (a, b): return a * b
+print(f((0, 5)), f((6, 0)), f((2, 3)))

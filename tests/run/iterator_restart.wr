@@ -1,0 +1,15 @@
+# `for` asks the object for an iterator first, even when the object is one itself.
+class Squares:
+    n: int
+    i: int = 0
+    def __iter__(self) -> Squares:
+        self.i = 0
+        return self
+    def __next__(self) -> int?:
+        if self.i >= self.n: return none
+        self.i += 1
+        return self.i * self.i
+s = Squares(4)
+print([x for x in s], [x for x in s if x % 2 == 0], sum([x for x in s]))
+for x in s: print(x, end=" ")
+print()

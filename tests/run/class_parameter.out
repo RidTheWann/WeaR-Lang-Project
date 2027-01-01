@@ -1,0 +1,4 @@
+User(id=1, name='Ann') ANN {1: User(id=1, name='Ann'), 2: User(id=2, name='Bob')}
+Order(id=1, total=2.5) Order
+User(id=1, name='Zed') Zed
+true true

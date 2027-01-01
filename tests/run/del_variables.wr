@@ -1,0 +1,33 @@
+# `del x` ends a variable: reading it afterwards is an UnboundLocalError or NameError.
+import sys
+def f(a, b):
+    del b
+    x = [1, 2]
+    del x
+    try: print(x)
+    except UnboundLocalError as e: print(e)
+    x = [3]
+    print(x, a)
+    try: print(b)
+    except UnboundLocalError as e: print(e)
+    for i in range(3):
+        if i == 1: del i; continue
+        print(i)
+    for w in ["p", "q"]:
+        if w == "p": del w
+        try: print(w)
+        except NameError as e: print("no w")
+f(1, 2)
+big = {"k": 1}; tmp = 5
+del big, tmp
+try: print(big)
+except NameError as e: print(e)
+big = {"z": 2}
+print(big)
+class R:
+    def __init__(self): self.v = 1
+r = R(); print(r.v); del r
+try: print(r.v)
+except NameError as e: print(e)
+xs = [1, 2, 3]; del xs[0], xs[-1]; print(xs)
+del xs

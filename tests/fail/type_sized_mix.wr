@@ -1,0 +1,3 @@
+a: i64 = 5
+b: u64 = 6
+print(a + b)              # error: neither type holds all values of the other

@@ -1,0 +1,28 @@
+# The system the program runs on. In a browser: "Browser" and "wasm32".
+
+import _host
+import sys
+
+def system() -> str: return _host.uname(0)
+def node() -> str: return _host.uname(1)
+def release() -> str: return _host.uname(2)
+def version() -> str: return _host.uname(3)
+def machine() -> str: return _host.uname(4)
+def processor() -> str: return _host.uname(4)
+
+def platform() -> str: return "-".join([x for x in [system(), release(), machine()] if x != ""])
+
+# The version of Python whose rules WeaR follows.
+def python_version() -> str: return f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+def python_implementation() -> str: return "WeaR"
+def python_version_tuple() -> (str, str, str): return (str(sys.version_info.major), str(sys.version_info.minor), str(sys.version_info.micro))
+def architecture() -> (str, str): return ("32bit" if machine() == "wasm32" else "64bit", "ELF" if system() == "Linux" else "")
+
+struct uname_result:
+    system: str
+    node: str
+    release: str
+    version: str
+    machine: str
+    def __tuple__(self): return (self.system, self.node, self.release, self.version, self.machine)
+def uname() -> uname_result: return uname_result(system(), node(), release(), version(), machine())

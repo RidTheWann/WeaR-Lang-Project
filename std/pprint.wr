@@ -1,0 +1,356 @@
+# Python's `pprint`: values in lines that are not too long. It works on a tree made from the value first,
+# because the parts of a value have many types.
+
+from json import Json
+import sys
+
+enum _Kind: Plain, Int, Float, Str, List, Tuple, Set, Dict, Data, Queue, Ordered
+
+class _Node:
+    kind: _Kind
+    # The whole value on one line.
+    line: str
+    text: str
+    number: int
+    real: float
+    # Of a data class or a class of `collections`: these are on one line as `repr` writes them.
+    name: str
+    # For Dict the keys, for Data the names of the fields.
+    keys: list[_Node] = []
+    items: list[_Node] = []
+
+    def __init__(self, kind: _Kind, line: str = "", text: str = "", number: int = 0, real: float = 0.0, name: str = ""):
+        self.kind = kind
+        self.line = line
+        self.text = text
+        self.number = number
+        self.real = real
+        self.name = name
+
+    @static
+    def __from_tuple__(items: list[_Node]) -> _Node:
+        n = _Node(_Kind.Tuple)
+        n.items = items
+        return n
+    @static
+    def __from__(v) -> _Node:
+        if v is none: return _Node(_Kind.Plain, "none")
+        if v is _Node: return v
+        elif v is Json: return _of_json(v)
+        elif v is str: return _Node(_Kind.Str, repr(v), v)
+        elif v is bool: return _Node(_Kind.Plain, repr(v), number=1 if v else 0)
+        elif v is int: return _Node(_Kind.Int, repr(v), number=v)
+        elif v is float: return _Node(_Kind.Float, repr(v), real=v)
+        elif v is dict:
+            n = _Node(_Kind.Dict)
+            for k, x in v.items():
+                n.keys.append(k)
+                n.items.append(x)
+            return n
+        elif v is set:
+            n = _Node(_Kind.Set)
+            for x in v: n.items.append(x)
+            return n
+        elif __has_method(v, "most_common"):
+            n = _Node(_Kind.Dict, repr(v), name=type(v).__name__)
+            for k, x in v.most_common():
+                n.keys.append(k)
+                n.items.append(x)
+            return n
+        elif __has_method(v, "appendleft"):
+            n = _Node(_Kind.Queue, repr(v), f"maxlen={v._limit}" if v._limit >= 0 else "", name=type(v).__name__)
+            for x in v: n.items.append(x)
+            return n
+        elif __has_method(v, "move_to_end"):
+            pairs = _Node(_Kind.List)
+            for k, x in v.items(): pairs.items.append(_Node.__from_tuple__([k, x]))
+            n = _Node(_Kind.Ordered, repr(v), name=type(v).__name__)
+            if len(v) > 0: n.items.append(pairs)
+            return n
+        elif __has_method(v, "__is_data"): return _of_data(repr(v), __asdict(v, _none))
+        elif v is list:
+            n = _Node(_Kind.List)
+            for x in v: n.items.append(x)
+            return n
+        else: return _Node(_Kind.Plain, repr(v))
+
+    # The order of keys: what has none goes by the name of its type, and by that alone stays as it is.
+    def __lt__(self, o: _Node) -> bool:
+        if self.kind == _Kind.Str and o.kind == _Kind.Str: return self.text < o.text
+        if self.kind == o.kind and (self.kind == _Kind.Int or self.kind == _Kind.Plain and self.__type() == o.__type()): return self.number < o.number
+        if self.__is_number() and o.__is_number(): return self.__amount() < o.__amount()
+        if self.kind == _Kind.Tuple and o.kind == _Kind.Tuple:
+            for a, b in zip(self.items, o.items):
+                if a < b: return true
+                if b < a: return false
+            return len(self.items) < len(o.items)
+        return self.__type() < o.__type()
+
+    def __type(self) -> str:
+        match self.kind:
+            case _Kind.Int: return "int"
+            case _Kind.Float: return "float"
+            case _Kind.Str: return "str"
+            case _Kind.Tuple: return "tuple"
+            case _Kind.Plain if self.line == "none": return "NoneType"
+            case _Kind.Plain if self.line == "true" or self.line == "false": return "bool"
+            case _: return ""
+    def __is_number(self) -> bool: return self.__type() in ["int", "float", "bool"]
+    def __amount(self) -> float: return self.real if self.kind == _Kind.Float else float(self.number)
+
+const _none = _Node(_Kind.Plain, "none")
+
+def _of_json(j: Json) -> _Node:
+    match j:
+        case Json.Str(s): return _Node(_Kind.Str, repr(s), s)
+        case Json.Int(i): return _Node(_Kind.Int, repr(i), number=i)
+        case Json.Float(x): return _Node(_Kind.Float, repr(x), real=x)
+        case Json.List(items):
+            n = _Node(_Kind.List)
+            n.items = [_of_json(x) for x in items]
+            return n
+        case Json.Object(fields):
+            n = _Node(_Kind.Dict)
+            for k, x in fields.items():
+                n.keys.append(_Node(_Kind.Str, repr(k), k))
+                n.items.append(_of_json(x))
+            return n
+        case Json.Tuple(items): return _Node.__from_tuple__([_of_json(x) for x in items])
+        case Json.Other(x) if x.type_name() == "set":
+            n = _Node(_Kind.Set)
+            n.items = [_of_json(y) for y in x.each()]
+            return n
+        case Json.Other(x) if x.type_name() == "dict":
+            n = _Node(_Kind.Dict)
+            for k, y in x.pairs():
+                n.keys.append(_of_json(k))
+                n.items.append(_of_json(y))
+            return n
+        case Json.Bool(b): return _Node(_Kind.Plain, repr(j), number=1 if b else 0)
+        case _: return _Node(_Kind.Plain, repr(j))
+
+def _of_data(line: str, fields: dict[str, _Node]) -> _Node:
+    n = _Node(_Kind.Data, line, name=line[:line.find("(")])
+    var at = len(n.name) + 1
+    for k, x in fields.items():
+        _finish(x, false, none, false, 0)
+        part = f"{k}={x.line}"
+        # A field with `repr=False` is not in the line.
+        if line[at:at + len(part)] == part:
+            n.keys.append(_Node(_Kind.Plain, k))
+            n.items.append(x)
+            at += len(part) + 2
+    # With a `__repr__` of its own the object is one piece.
+    return n if line[at if len(n.items) == 0 else at - 2:] == ")" else _Node(_Kind.Plain, line)
+
+# Sorts the parts and joins their texts.
+def _finish(n: _Node, sorting: bool, depth: int?, underscores: bool, level: int):
+    if n.name != "":
+        for x in n.items: _finish(x, sorting, depth, underscores, level + 1)
+        for k in n.keys: _finish(k, sorting, depth, underscores, level + 1)
+        return
+    match n.kind:
+        case _Kind.Plain | _Kind.Str | _Kind.Float: return
+        case _Kind.Int:
+            if underscores: n.line = f"{n.number:_d}"
+            return
+        case _Kind.Dict:
+            if sorting:
+                order = sorted(list(zip(n.keys, n.items)), key=lambda x: x[0])
+                n.keys = [x[0] for x in order]
+                n.items = [x[1] for x in order]
+        case _Kind.Set: n.items = sorted(n.items)
+        case _: pass
+    let (open, close) = _brackets(n)
+    inner = level + 1
+    for k in n.keys: _finish(k, sorting, depth, underscores, inner)
+    # On one line the numbers of a set have no underscores.
+    for x in n.items: _finish(x, sorting, depth, underscores and n.kind != _Kind.Set, inner)
+    parts = [x.line for x in n.items] if len(n.keys) == 0 else [k.line + ": " + x.line for k, x in zip(n.keys, n.items)]
+    if n.kind == _Kind.Set and len(n.items) == 0: n.line = "set()"
+    # Where even this does not fit, the parts are shown, as in Python.
+    elif depth is not none and level >= depth and len(n.items) > 0 and n.kind != _Kind.Set: n.line = open + "..." + ("}" if n.kind == _Kind.Dict else close)
+    else: n.line = open + ", ".join(parts) + close
+    if underscores and n.kind == _Kind.Set:
+        for x in n.items: _finish(x, sorting, depth, true, inner)
+
+def _brackets(n: _Node) -> (str, str):
+    match n.kind:
+        case _Kind.List: return ("[", "]")
+        case _Kind.Tuple: return ("(", ",)" if len(n.items) == 1 else ")")
+        case _Kind.Data | _Kind.Ordered: return (n.name + "(", ")")
+        case _Kind.Queue: return (n.name + "([", "])")
+        case _Kind.Dict if n.name != "": return (n.name + "({", "})")
+        case _: return ("{", "}")
+
+class PrettyPrinter:
+    __indent: int
+    __width: int
+    __depth: int?
+    __compact: bool
+    __sort: bool
+    __underscores: bool
+    __stream: sys.TextIO?
+
+    def __init__(self, indent: int = 1, width: int = 80, depth: int? = none, stream: sys.TextIO? = none, compact: bool = false, sort_dicts: bool = true, underscore_numbers: bool = false):
+        if indent < 0: raise ValueError("indent must be >= 0")
+        if depth is not none and depth <= 0: raise ValueError("depth must be > 0")
+        if width == 0: raise ValueError("width must be != 0")
+        self.__indent = indent
+        self.__width = width
+        self.__depth = depth
+        self.__compact = compact
+        self.__sort = sort_dicts
+        self.__underscores = underscore_numbers
+        self.__stream = stream
+
+    def pformat(self, object) -> str:
+        root: _Node = object
+        _finish(root, self.__sort, self.__depth, self.__underscores, 0)
+        out: list[str] = []
+        self.__put(root, out, 0, 0, 0)
+        return "".join(out)
+    def pprint(self, object):
+        text = self.pformat(object) + "\n"
+        s = self.__stream
+        if s is none: print(text, end="")
+        else: s.write(text)
+
+    # `indent`: the column where the value begins, `allowance`: what must still fit behind it.
+    def __put(self, n: _Node, out: list[str], indent: int, allowance: int, level: int):
+        # Python indents what an empty dict, list or tuple does not have, too, if there is no room for it.
+        bare = len(n.items) == 0 and n.kind != _Kind.Str and (n.name != "" or n.kind not in (_Kind.Dict, _Kind.List, _Kind.Tuple))
+        if len(n.line) <= self.__width - indent - allowance or bare:
+            out.append(n.line)
+            return
+        let (open, close) = _brackets(n)
+        match n.kind:
+            case _Kind.Str: self.__string(n, out, indent, allowance, level + 1)
+            case _Kind.Data:
+                out.append(open)
+                at = indent + len(open)
+                self.__pairs(n, "=", out, at, allowance, level + 1)
+                out.append(close)
+            case _Kind.Ordered:
+                out.append(open)
+                self.__put(n.items[0], out, indent + len(open), allowance + 1, level + 1)
+                out.append(close)
+            case _Kind.Queue:
+                out.append(open)
+                at = indent + len(open) - 1
+                self.__list(n.items, out, at, 2 if n.text != "" else allowance + 2, level + 1)
+                out.append(close if n.text == "" else "],\n" + " " * at + n.text + ")")
+            case _Kind.Dict:
+                out.append(open)
+                if self.__indent > 1: out.append(" " * (self.__indent - 1))
+                self.__pairs(n, ": ", out, indent + len(open) - 1 + self.__indent, allowance + len(close), level + 1)
+                out.append(close)
+            case _:
+                out.append(open)
+                self.__list(n.items, out, indent, allowance + len(close), level + 1)
+                out.append(close)
+
+    def __pairs(self, n: _Node, between: str, out: list[str], indent: int, allowance: int, level: int):
+        last = len(n.items) - 1
+        for i, x in enumerate(n.items):
+            key = n.keys[i].line + between
+            out.append(key)
+            self.__put(x, out, indent + len(key), allowance if i == last else 1, level)
+            if i < last: out.append(",\n" + " " * indent)
+
+    def __list(self, items: list[_Node], out: list[str], start: int, allowance: int, level: int):
+        indent = start + self.__indent
+        if self.__indent > 1: out.append(" " * (self.__indent - 1))
+        line = ",\n" + " " * indent
+        var comma = ""
+        var most = self.__width - indent + 1
+        var room = most
+        last = len(items) - 1
+        for i, x in enumerate(items):
+            if i == last:
+                most -= allowance
+                room -= allowance
+            if self.__compact:
+                w = len(x.line) + 2
+                if room < w:
+                    room = most
+                    if comma != "": comma = line
+                if room >= w:
+                    room -= w
+                    out.append(comma + x.line)
+                    comma = ", "
+                    continue
+            out.append(comma)
+            comma = line
+            self.__put(x, out, indent, allowance if i == last else 1, level)
+
+    # A long text becomes several literals, cut after blanks and line ends.
+    def __string(self, n: _Node, out: list[str], start: int, after: int, level: int):
+        indent = start + 1 if level == 1 else start
+        allowance = after + 1 if level == 1 else after
+        most = self.__width - indent
+        chunks: list[str] = []
+        lines = _lines(n.text)
+        for i, line in enumerate(lines):
+            end = i == len(lines) - 1
+            whole = repr(line)
+            if len(whole) <= (most - allowance if end else most):
+                chunks.append(whole)
+                continue
+            words = _words(line)
+            var current = ""
+            for j, word in enumerate(words):
+                room = most - allowance if end and j == len(words) - 1 else most
+                if len(repr(current + word)) > room:
+                    if current != "": chunks.append(repr(current))
+                    current = word
+                else:
+                    current += word
+            if current != "": chunks.append(repr(current))
+        if len(chunks) < 2:
+            out.append(chunks[0] if len(chunks) == 1 else n.line)
+            return
+        text = ("\n" + " " * indent).join(chunks)
+        out.append(f"({text})" if level == 1 else text)
+
+# With their ends.
+def _lines(text: str) -> list[str]:
+    out: list[str] = []
+    var start = 0
+    for i in range(len(text)):
+        if text[i] == "\n" or text[i] == "\r" and text[i + 1:i + 2] != "\n":
+            out.append(text[start:i + 1])
+            start = i + 1
+    if start < len(text): out.append(text[start:])
+    return out
+
+# Each with the blanks after it.
+def _words(line: str) -> list[str]:
+    out: list[str] = []
+    var start = 0
+    for i in range(1, len(line)):
+        if line[i - 1].isspace() and not line[i].isspace():
+            out.append(line[start:i])
+            start = i
+    out.append(line[start:])
+    return out
+
+def pformat(object, indent: int = 1, width: int = 80, depth: int? = none, compact: bool = false, sort_dicts: bool = true, underscore_numbers: bool = false) -> str:
+    return PrettyPrinter(indent, width, depth, none, compact, sort_dicts, underscore_numbers).pformat(object)
+def pprint(object, stream: sys.TextIO? = none, indent: int = 1, width: int = 80, depth: int? = none, compact: bool = false, sort_dicts: bool = true, underscore_numbers: bool = false):
+    PrettyPrinter(indent, width, depth, stream, compact, sort_dicts, underscore_numbers).pprint(object)
+# Like pprint, but the keys keep their order.
+def pp(object, stream: sys.TextIO? = none, indent: int = 1, width: int = 80, depth: int? = none, compact: bool = false, sort_dicts: bool = false, underscore_numbers: bool = false):
+    PrettyPrinter(indent, width, depth, stream, compact, sort_dicts, underscore_numbers).pprint(object)
+# One line, with sorted keys.
+def saferepr(object) -> str:
+    root: _Node = object
+    _finish(root, true, none, false, 0)
+    return root.line
+
+# For `unittest`: a finished tree in lines, with sorted keys.
+def _shown(n: _Node) -> list[str]:
+    out: list[str] = []
+    _finish(n, true, none, false, 0)
+    PrettyPrinter().__put(n, out, 0, 0, 0)
+    return "".join(out).split("\n")

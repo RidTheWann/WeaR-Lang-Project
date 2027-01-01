@@ -1,0 +1,38 @@
+# Patterns inside patterns in a function that is called with several types: what cannot fit never matches.
+def f(d):
+    match d:
+        case [str(x), *_]: return "s" + x
+        case [int(x), *_]: return x + 1
+        case {"k": int(x)}: return x
+        case {"k": "a"}: return "is a"
+        case {"k": str(x)}: return x
+        case (1, "b"): return "1b"
+        case ("b", 1): return "b1"
+        case _: return "none"
+print(f([1]), f(["a"]), f({"k": 1}), f({"k": "a"}), f({"k": "z"}), f((1, "b")), f(("b", 1)), f({"k": [1]}))
+def g(xs):
+    out = []
+    for x in xs:
+        match x:
+            case {"t": 1}: out.append("one")
+            case {"t": "x"}: out.append("x")
+            case _: out.append("?")
+    return out
+print(g([{"t": 1}, {"t": 2}]), g([{"t": "x"}]))
+def deep(x):
+    match x:
+        case (1, *r): return f"one {r}"
+        case ("a", *r): return f"a {r}"
+        case (*r, "z"): return f"{r} z"
+        case (a, b, *c): return f"{a} {b} {c}"
+        case {"n": None}: return "n none"
+        case {"n": [1, *_]}: return "n1"
+        case {"n": {"m": "q" | 5}}: return "deep"
+        case {"n": {"m": m}}: return f"m {m}"
+        case {"n": 1 | 2 | "x" as v}: return f"v {v}"
+        case []: return "empty"
+        case [[a]]: return f"nest {a}"
+        case _: return "?"
+for x in [(1, 2), ("a", 2), (5, "z"), (7, 8, 9), {"n": None}, {"n": [1, 2]}, {"n": {"m": "q"}}, {"n": {"m": 5}}, {"n": {"m": 6}}, {"n": 2}, {"n": "x"}, {"n": 3}, [], [[3]], [["s"]], (), (4,), "str", 5]:
+    print(deep(x))
+print(deep((1, 2)), deep(("a", 2)), deep((5, "z")), deep((7, 8, 9)), deep({"n": [1, 2]}), deep({"n": {"m": "q"}}), deep({"n": {"m": 5}}), deep({"n": 2}), deep({"n": "x"}), deep([[3]]), deep([["s"]]), deep("str"), deep(5), deep([1]), deep(["a"]))

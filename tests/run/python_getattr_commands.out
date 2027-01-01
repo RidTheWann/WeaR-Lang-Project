@@ -1,0 +1,15 @@
+[1, 5] 5
+[1, 5] 0
+unknown jump
+VM.op_show() missing 1 required positional argument: 'r'
+VM.op_mix() missing 2 required positional arguments: 'a' and 'b'
+VM.op_mix() missing 1 required positional argument: 'b'
+VM.op_mix() missing 3 required positional arguments: 'r', 'a', and 'b'
+VM.op_add() takes 1 positional argument but 2 were given
+VM.op_set() missing 1 required positional argument: 'r'
+VM.op_set() takes from 2 to 3 positional arguments but 4 were given
+stopped
+3 -5 3
+move none
+where at 3
+? fly

@@ -1,0 +1,111 @@
+# The right side of an assignment runs first; `+=` reads the old value first.
+log = []
+def f(name, v):
+    log.append(name)
+    return v
+xs = [0, 0, 0]
+xs[f("i", 1)] = f("v", 5)
+xs[f("i", 1)] += f("w", 5)
+d = {}
+d[f("k", "a")] = f("v", 1)
+xs[f("i", 0)], d[f("k", "b")] = f("p", 1), f("q", 2)
+print(xs, d, log)
+class P:
+    def __init__(self):
+        self.n = 0
+        self.s = ""
+        self.items = [0, 0, 0, 0]
+    def next(self):
+        self.n += 1
+        return self.n
+    def put(self):
+        self.items[self.n] = self.next()
+        self.items[self.n] += self.next()
+    def text(self, k):
+        if k == 0:
+            return "."
+        self.s += "(" + self.text(k - 1) + ")"
+        return "t" + str(k)
+def obj():
+    log.append("obj")
+    return P()
+log.clear()
+obj().n = f("v", 3)
+print(log)
+p = P()
+p.put()
+p.put()
+print(p.items, p.n)
+p.text(3)
+print(p.s)
+s = "a"
+def grow():
+    global s
+    s += "b"
+    return "c"
+s += grow()
+print(s)
+s = s + grow()
+print(s)
+s = s + grow() + s
+print(s)
+n = 1
+def bump():
+    global n
+    n += 10
+    return n
+n += bump()
+print(n)
+n = n + bump()
+print(n, bump(), n)
+n **= 1 + bump() % 2
+print(n)
+def outer():
+    t = "x"
+    k = 1
+    def more():
+        pass
+        t += "y"
+        k += 5
+        return "z"
+    t += more()
+    k += len(more())
+    print(t, k)
+    zs = [0] * 20
+    zs[k] = len(more())
+    zs[k] += len(more())
+    print(zs, k)
+outer()
+# `print` makes the texts when all arguments are there; an f-string makes them one by one.
+ys = [1, 2, 3]
+print(ys, ys.pop(), ys)
+print(ys, len(ys), ys, sep=";")
+print(f"{ys} {ys.pop()} {ys}")
+m = {"a": 1}
+def add():
+    m["b"] = 2
+    return 5
+m["a"] += add()
+print(m, m.pop("a"), m)
+class Node:
+    def __init__(self, v):
+        self.v = v
+        self.next = none
+class Chain:
+    def __init__(self):
+        self.last = none
+        self.count = 0
+    def make(self, v):
+        self.last = Node(v)
+        self.count += 1
+        return Node(v + 1)
+    def push(self, v):
+        if self.last is not none:
+            self.last.next = self.make(v)
+c = Chain()
+c.last = Node(0)
+first = c.last
+c.push(5)
+c2 = c.last
+if c2 is not none and c2.next is not none:
+    print(first.next is none, c2.v, c2.next.v, c.count)

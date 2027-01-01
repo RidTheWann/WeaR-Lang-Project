@@ -1,0 +1,4 @@
+class Table(set):  # error: a class cannot inherit from `set`; keep a value of that type in a field
+    pass
+class Row(str):  # error: a class cannot inherit from `str`
+    pass

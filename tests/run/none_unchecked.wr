@@ -1,0 +1,144 @@
+# A value that may be none works without a test, as in Python: if it is none, the program raises.
+import re
+
+class Node:
+    def __init__(self, key, next=None):
+        self.key = key
+        self.next = next
+
+def find(xs, k):
+    for x in xs:
+        if x == k:
+            return x
+
+def third(n: Node):
+    return n.next.next.key
+
+m = re.match(r"(\w+)=(\d+)", "abc=12")
+print(m.group(1), m.group(2))
+print(list(m.groups()))
+n = Node(1, Node(2, Node(3)))
+print(third(n))
+print(find([1, 2, 3], 2) + 1)
+d = {"a": 1, "b": 2}
+print(d.get("a") + d.get("b"))
+print(d.get("a") < 5, 5 > d.get("b"))
+x = d.get("zz")
+try:
+    print(x + 1)
+except TypeError as e:
+    print(e)
+try:
+    print(1 + d.get("q"))
+except TypeError as e:
+    print(e)
+try:
+    print(d.get("q") < 1)
+except TypeError as e:
+    print(e)
+try:
+    print(third(n.next))
+except AttributeError as e:
+    print(e)
+xs = {"l": [1, 2]}
+print(len(xs.get("l")), xs.get("l")[0], sum(xs.get("l")))
+for q in xs.get("l"): print(q)
+try:
+    for q in xs.get("m"): print(q)
+except TypeError as e:
+    print(e)
+try:
+    print(len(xs.get("m")))
+except TypeError as e:
+    print(e)
+try:
+    print(xs.get("m")[0])
+except TypeError as e:
+    print(e)
+pos = {"p": (1, 2)}
+a, b = pos.get("p")
+print(a, b)
+try:
+    a, b = pos.get("r")
+except TypeError as e:
+    print(e)
+names = ["a", "b", "c"]
+print(names[d.get("a")])
+try:
+    print(names[d.get("k")])
+except TypeError as e:
+    print(e)
+print(-d.get("a"), int(d.get("b")), abs(d.get("a")))
+n.next.next.key = 9
+print(third(n))
+n.next.next.next = Node(4)
+print(n.next.next.next.key)
+
+# Both sides are evaluated before the error, and None is named on the right side of it.
+def say(x):
+    print("eval", x)
+    return x
+def none_of(k): return d.get(k)
+def attempt(name, f):
+    try:
+        f()
+        print(name, "ok")
+    except (TypeError, AttributeError) as e:
+        print(name, type(e).__name__, e)
+attempt("left", lambda: print(none_of("q") * say(2)))
+attempt("right", lambda: print(say(2) * none_of("q")))
+attempt("both", lambda: print(none_of("q") - none_of("r")))
+attempt("less", lambda: print(say(2) <= none_of("q")))
+attempt("neg", lambda: print(-none_of("q")))
+attempt("fine", lambda: print(none_of("a") * say(2)))
+
+# Once tested, the place has a value.
+class Box:
+    def __init__(self):
+        self.item = None
+        self.items = {"a": [3, 1, 2]}
+    def fill(self, x): self.item = x
+    def twice(self):
+        n = self.item + 1
+        return n + self.item
+box = Box()
+def change(xs: list[int]?): xs[0] = 5
+def hello(): return "hello"
+table = {"hi": hello}
+words = {"w": "word"}
+attempt("empty", lambda: print(box.twice()))
+box.fill(4)
+print(box.twice())
+attempt("store", lambda: box.items.get("b").append(1))
+box.items.get("a").append(9)
+print(box.items, sorted(box.items.get("a")), 9 in box.items.get("a"))
+attempt("in", lambda: print(1 in box.items.get("zz")))
+attempt("set", lambda: change(box.items.get("zz")))
+attempt("call", lambda: table.get("no")())
+attempt("slice", lambda: print(words.get("no")[1:]))
+print(table.get("hi")(), words.get("w")[1:], words.get("w").upper(), "or" in words.get("w"))
+
+# A function that ends without a return gives none.
+def sign(x):
+    if x > 0: return 1
+    elif x < 0: return -1
+print(sign(5), sign(0), sign(-2) + 1, sign(0) is None)
+def first(xs):
+    for x in xs:
+        return x
+print(first([7]), first([]))
+def kind(x) -> str:
+    if x > 0: return "plus"
+    if x < 0: return "minus"
+print(kind(1), kind(-1))
+
+# Truth: neither None nor an empty or zero value is true.
+def truth(x: str?, n: int?):
+    print("yes" if x else "no", x or "default", not n, n or 7, bool(x), [k for k in [n] if k])
+truth("", 0); truth("k", 5); truth(None, None)
+while box.item: box.item -= 1
+print(box.item, any([d.get("a"), None]), all([d.get("a"), d.get("q")]))
+total = 0
+for k in "abc":
+    if d.get(k): total += d.get(k)
+print(total)

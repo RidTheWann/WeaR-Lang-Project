@@ -1,0 +1,30 @@
+# Variables, results, lists and fields that hold a number first and parsed data later
+from functools import reduce
+import json
+rows = json.loads('[{"n": 2, "p": 1.5}, {"n": 3, "p": 2}]')
+print(reduce(lambda acc, r: acc + r["n"] * r["p"], rows, 0))
+print(reduce(lambda acc, r: acc + r["n"], rows, 0))
+def first(rows, k):
+    for r in rows:
+        if k in r: return r[k]
+    return 0
+print(first(rows, "p"), first(rows, "zz"), first(rows, "n") + 1)
+def flag(r):
+    if "x" in r: return r["x"]
+    return False
+print(flag({"x": "on"}), flag({}), flag(rows[0]))
+best = {"a": 0}
+best["a"] = rows[0]["p"]
+print(best)
+nums = [0, 0]
+nums[0] = rows[0]["p"]
+nums.append(rows[1]["p"])
+print(nums, [0, rows[0]["p"]], max(nums))
+class Acc:
+    def __init__(self): self.total = 0; self.names = []
+    def add(self, r):
+        self.total += r["p"]
+        self.names.append(r.get("name", "?"))
+        return self.total
+a = Acc()
+print([a.add(r) for r in rows], a.total, a.names)

@@ -1,0 +1,15 @@
+from dataclasses import dataclass
+@dataclass(frozen=True)
+class K:
+    a: int
+    def set(self): self.a = 3  # error: `K` is frozen: its fields cannot be changed
+k = K(1)
+k.a = 2                        # error: `K` is frozen: its fields cannot be changed
+k.set()
+@dataclass
+class L:
+    a: int
+print({L(1): 2})               # error: `L` cannot be a dict key or set element
+print(L(1) < L(2))             # error: values of type `L` have no order
+print(L("x"))                  # error: argument `a` of `L` must be `int`, not `str`
+print(L())                     # error: `L` is missing the argument `a`

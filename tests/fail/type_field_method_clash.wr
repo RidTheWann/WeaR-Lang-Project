@@ -1,0 +1,4 @@
+class A:
+    size: int = 0
+    def size(self) -> int: return 1   # error: both a field and a method
+print(A())

@@ -1,0 +1,58 @@
+import asyncio
+loop = asyncio.new_event_loop()
+asyncio.set_event_loop(loop)
+async def f(i):
+    await asyncio.sleep(0.03 * i)
+    print("f", i)
+    return i
+async def bg():
+    while True:
+        await asyncio.sleep(0.01)
+tasks = [loop.create_task(f(i)) for i in range(3)]
+b = loop.create_task(bg())
+done, pending = loop.run_until_complete(asyncio.wait(tasks))
+print(len(done), len(pending))
+print(loop.run_until_complete(f(7)))
+b.cancel()
+try:
+    loop.run_until_complete(b)
+except asyncio.CancelledError:
+    print("bg cancelled")
+print(loop.is_closed(), loop.is_running())
+loop.close()
+print(loop.is_closed())
+
+# A loop that is closed while tasks still wait.
+second = asyncio.new_event_loop()
+asyncio.set_event_loop(second)
+async def waits():
+    await asyncio.sleep(100)
+left = second.create_task(waits())
+print(second.run_until_complete(f(1)), left.done())
+second.close()
+
+async def once():
+    return 1
+async def main():
+    c = once()
+    print(await c)
+    try:
+        await asyncio.create_task(c)
+    except RuntimeError as e:
+        print(e)
+    t = asyncio.create_task(asyncio.sleep(10))
+    await asyncio.sleep(0)
+    t.cancel()
+    await asyncio.sleep(0)
+    try:
+        await asyncio.wait_for(t, 0)
+    except asyncio.CancelledError as e:
+        print("cancelled", repr(e))
+    print(await asyncio.gather(t, return_exceptions=True))
+asyncio.run(main())
+c = once()
+print(asyncio.run(c))
+try:
+    asyncio.run(c)
+except RuntimeError as e:
+    print(e)

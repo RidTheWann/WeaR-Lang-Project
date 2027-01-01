@@ -1,0 +1,13 @@
+Toko Maju (3 orders)
+
+product | sold | revenue
+--------+------+--------
+Kopi    |    3 | 135,000
+Gula    |    5 |  72,500
+Teh     |    4 |  72,000
+
+Best customer: Ana with IDR 234,500
+{
+  "total": 279500,
+  "average": 139750
+}

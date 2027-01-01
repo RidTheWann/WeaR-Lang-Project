@@ -1,0 +1,61 @@
+# A to-do list that lives in the browser and remembers its items.
+#
+#   wear build examples/v2/web/todo.wr --target web     then open todo.html
+#   wear serve examples/v2/web/todo.wr                  rebuilds on every reload
+import web
+import json
+
+class Task:
+    title: str
+    done: bool = false
+
+tasks: list[Task] = []
+
+def load():
+    saved = web.load("tasks")
+    if saved is none: return
+    try:
+        for item in json.loads(saved):
+            tasks.append(Task(str(item["title"]), bool(item["done"])))
+    except Error as e:
+        web.log(f"ignoring damaged data: {e.message}")
+
+def save():
+    web.save("tasks", json.dumps([{"title": t.title, "done": t.done} for t in tasks]))
+
+web.set_title("Tasks")
+page = web.create("main").style("max-width", "32rem").style("margin", "3rem auto").style("font", "1rem system-ui, sans-serif").style("padding", "0 1rem")
+heading = web.create("h1", "Tasks")
+form = web.create("form").style("display", "flex").style("gap", "0.5rem")
+field = web.create("input").set_attr("placeholder", "What needs to be done?").set_attr("aria-label", "New task").style("flex", "1").style("padding", "0.6rem").style("font", "inherit")
+form.add(field).add(web.create("button", "Add").style("padding", "0.6rem 1rem").style("font", "inherit"))
+items = web.create("ul").style("list-style", "none").style("padding", "0")
+status = web.create("p").style("color", "gray")
+page.add(heading).add(form).add(items).add(status)
+web.body().add(page)
+
+def render():
+    items.set_text("")
+    for i, task in enumerate(tasks):
+        box = web.create("input").set_attr("type", "checkbox")
+        box.set_checked(task.done)
+        box.on("change", () => { task.done = not task.done; save(); render() })
+        label = web.create("label").style("flex", "1").style("text-decoration", "line-through" if task.done else "none")
+        label.add(box).add(web.create("span", " " + task.title))
+        delete = web.create("button", "✕").set_attr("aria-label", f"Delete {task.title}")
+        delete.on("click", () => { tasks.remove(task); save(); render() })
+        items.add(web.create("li").style("display", "flex").style("padding", "0.5rem 0").add(label).add(delete))
+    left = sum([0 if t.done else 1 for t in tasks])
+    status.set_text(f"{left} left" if tasks else "Nothing to do")
+
+def add():
+    title = field.value().strip()
+    if title == "": return
+    tasks.append(Task(title))
+    field.set_value("")
+    save()
+    render()
+
+form.on("submit", add)
+load()
+render()

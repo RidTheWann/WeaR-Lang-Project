@@ -1,0 +1,13 @@
+import testing
+from testing import assert_eq, assert_raises
+t = testing.Suite("demo")
+t.test("add", () => assert_eq(1 + 1, 2))
+t.test("wrong", () => assert_eq([1, 2], [1, 3], "lists"))
+t.test("close", () => testing.assert_close(0.1 + 0.2, 0.3))
+t.test("raises", () => {
+    e = assert_raises(() => { raise ValueError("boom") })
+    assert_eq(e.message, "boom")
+})
+t.test("no error", () => { assert_raises(() => {}, "quiet") })
+t.test("bool", () => testing.assert_true(1 > 2))
+t.finish()

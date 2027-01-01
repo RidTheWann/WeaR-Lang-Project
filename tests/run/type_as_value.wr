@@ -1,0 +1,17 @@
+# type(x) kept in a variable and compared with classes
+class B:
+    def __init__(self, v=0): self.v = v
+class D(B): pass
+def kind(x): return type(x)
+t = type(5)
+print(t == int, t is int, t in (int, str), t == str, t != float)
+print(kind("a") == str, kind(1.5) == float, kind([1]) == list, kind({}) == dict, kind(None) == type(None))
+b = D(3)
+c = type(b)
+print(c is D, c is B, c == D, c.__name__, type(b).__name__, type(b) in (B, D), type(b) is not B)
+def same(a, b): return type(a) is type(b)
+print(same(1, 2), same(1, "a"), same(b, D()), same(b, B()))
+last = None
+for v in [1, 2.5]:
+    last = v
+print(type(last).__name__)

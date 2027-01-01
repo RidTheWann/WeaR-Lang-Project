@@ -1,0 +1,77 @@
+# The end of a `for` ends the generator that it made, whoever the generator comes from.
+def rows(name: str):
+    try:
+        yield 1
+        yield 2
+    finally:
+        print("closed", name)
+def main():
+    name = "db"
+    def direct():
+        try:
+            yield name
+            yield name
+        finally:
+            print("direct closed")
+    def twice():
+        yield from rows(name)
+    def wrapped():
+        for r in rows(name):
+            yield r
+    for r in direct(): break
+    for r in twice(): break
+    fs = {"a": wrapped}
+    for r in fs["a"](): break
+    for r in zip(wrapped(), twice()): break
+    w = [x for x in wrapped() if x > 5]
+    print(any(x > 0 for x in wrapped()))
+    print("end")
+main()
+class K:
+    def __init__(self, n): self.n = n
+    def a(self): yield from rows(self.n)
+    def b(self):
+        for x in self.a(): yield x
+    def __iter__(self): return self.b()
+for x in K("k1").b(): break
+for x in K("k2"): break
+def deco(f):
+    def w(a: str):
+        for x in f(a): yield x
+    return w
+def g3(n: str):
+    for x in rows(n): yield x
+g4 = deco(g3)
+for x in g4("deco"): break
+print("end2")
+class V(K):
+    def a(self): yield from rows("V" + self.n)
+class U(K):
+    def a(self): yield from rows("U" + self.n)
+    def b(self): yield from rows("Ub" + self.n)
+vs: list[K] = [K("v0"), V("v1"), U("v2")]
+for v in vs:
+    for x in v.a(): break
+    for x in v.b(): break
+    for x in v: break
+def pick(n: int): return rows("p") if n else rows("q")
+for x in pick(1): break
+f5 = rows
+for x in f5("f5"): break
+for x in (rows("c") if len(vs) > 1 else rows("d")): break
+for x in map(lambda x: x + 1, V("map").b()): break
+for i, x in enumerate(K("enumerate").b()): break
+print(any(x > 0 for x in V("any").b()))
+
+# Somebody else still has these: they go on.
+class Feed:
+    def __init__(self): self.rows = rows("feed")
+    def get(self): return self.rows
+feed = Feed()
+for x in feed.get(): print("first", x); break
+for x in feed.get(): print("next", x)
+kept = rows("kept")
+def again(): return kept
+for x in again(): print("first", x); break
+for x in kept: print("next", x)
+print("done")

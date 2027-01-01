@@ -1,0 +1,116 @@
+# Ular — permainan klasik, ditulis dalam dialek Indonesia.
+#
+#   wear run examples/v2/games/ular.wr                    jendela native
+#   wear build examples/v2/games/ular.wr --target web     satu berkas HTML
+#
+# Panah atau WASD untuk bergerak, spasi untuk mengulang.
+impor game
+impor random
+
+tetap UKURAN = 24
+tetap KOLOM = 26
+tetap BARIS = 18
+tetap PAPAN = 48
+
+struktur Titik:
+    x: int
+    y: int
+
+kelas Permainan:
+    ular: list[Titik]
+    arah: Titik
+    antrian: list[Titik]
+    apel: Titik
+    skor: int
+    rekor: int
+    tamat: bool
+    jeda: float
+
+    fungsi __init__(diri):
+        diri.rekor = 0
+        diri.arah = Titik(1, 0)
+        diri.apel = Titik(0, 0)
+        diri.mulai()
+
+    fungsi mulai(diri):
+        diri.ular = [Titik(6 - i, BARIS div 2) untuk i dalam range(4)]
+        diri.arah = Titik(1, 0)
+        diri.antrian = []
+        diri.skor = 0
+        diri.tamat = salah
+        diri.jeda = 0
+        diri.taruh_apel()
+
+    fungsi taruh_apel(diri):
+        selama benar:
+            diri.apel = Titik(random.randint(0, KOLOM - 1), random.randint(0, BARIS - 1))
+            jika diri.apel bukan dalam diri.ular:
+                kembalikan
+
+    fungsi belok(diri, x: int, y: int):
+        # Belokan diantrekan, jadi dua tombol cepat berturut-turut tidak hilang.
+        terakhir = diri.antrian[-1] jika diri.antrian lainnya diri.arah
+        jika terakhir.x + x != 0 atau terakhir.y + y != 0:
+            jika len(diri.antrian) < 3:
+                diri.antrian.append(Titik(x, y))
+
+    fungsi langkah(diri):
+        jika diri.antrian:
+            diri.arah = diri.antrian.pop(0)
+        kepala = Titik(diri.ular[0].x + diri.arah.x, diri.ular[0].y + diri.arah.y)
+        diluar = kepala.x < 0 atau kepala.y < 0 atau kepala.x >= KOLOM atau kepala.y >= BARIS
+        jika diluar atau kepala dalam diri.ular[:-1]:
+            diri.tamat = benar
+            diri.rekor = max(diri.rekor, diri.skor)
+            game.beep(110, 0.5, 0.3, "saw")
+            kembalikan
+        diri.ular.insert(0, kepala)
+        jika kepala == diri.apel:
+            diri.skor += 1
+            game.beep(660 + diri.skor * 20, 0.08)
+            diri.taruh_apel()
+        lainnya:
+            diri.ular.pop()
+
+    fungsi perbarui(diri, dt: float):
+        jika game.key_pressed("left") atau game.key_pressed("a"): diri.belok(-1, 0)
+        jika game.key_pressed("right") atau game.key_pressed("d"): diri.belok(1, 0)
+        jika game.key_pressed("up") atau game.key_pressed("w"): diri.belok(0, -1)
+        jika game.key_pressed("down") atau game.key_pressed("s"): diri.belok(0, 1)
+        jika diri.tamat:
+            jika game.key_pressed("space") atau game.mouse_pressed(): diri.mulai()
+            kembalikan
+        diri.jeda += dt
+        kecepatan = max(0.05, 0.13 - diri.skor * 0.003)
+        selama diri.jeda >= kecepatan dan bukan diri.tamat:
+            diri.jeda -= kecepatan
+            diri.langkah()
+
+    fungsi gambar(diri):
+        game.clear(0x0F1720)
+        game.rect(0, 0, game.width(), PAPAN, 0x1B2733)
+        game.text(f"Skor {diri.skor}", 14, 13, 22)
+        teks_rekor = f"Rekor {diri.rekor}"
+        game.text(teks_rekor, game.width() - game.text_width(teks_rekor, 22) - 14, 13, 22, 0x8FA3B5)
+        untuk y dalam range(BARIS):
+            untuk x dalam range(KOLOM):
+                jika (x + y) % 2 == 0:
+                    game.rect(x * UKURAN, PAPAN + y * UKURAN, UKURAN, UKURAN, 0x131E29)
+        tengah = UKURAN / 2
+        game.circle(diri.apel.x * UKURAN + tengah, PAPAN + diri.apel.y * UKURAN + tengah, tengah - 3, game.RED)
+        untuk i, ruas dalam enumerate(diri.ular):
+            warna = game.mix(0x2ECC71, 0x14663A, i / len(diri.ular))
+            game.rect(ruas.x * UKURAN + 1, PAPAN + ruas.y * UKURAN + 1, UKURAN - 2, UKURAN - 2, warna)
+        jika diri.tamat:
+            game.rect(0, 0, game.width(), game.height(), game.fade(0x000000, 0.6))
+            game.text_center("TAMAT", game.width() / 2, game.height() / 2 - 50, 60)
+            game.text_center("spasi untuk main lagi", game.width() / 2, game.height() / 2 + 24, 20, 0xB8C7D3)
+
+game.window("Ular", KOLOM * UKURAN, BARIS * UKURAN + PAPAN)
+permainan = Permainan()
+
+fungsi bingkai(dt: float):
+    permainan.perbarui(dt)
+    permainan.gambar()
+
+game.run(bingkai)

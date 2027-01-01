@@ -1,0 +1,91 @@
+body done
+cleanup 2
+[0, 1]
+cleanup 5
+after break
+cleanup 9
+2
+outer
+| 0
+1 inner
+outer
+| 1
+1 2 inner
+outer
+| 2
+1 2 3 inner
+outer
+| 3
+1 2 3 inner
+4 outer
+| 4
+1 2 3 inner
+4 outer
+5 | 5
+fin 5
+next
+caught zero
+still zero
+fin 0
+next
+key
+fin -1
+next
+fin 2
+next
+[2, -1, -2, -3, 5]
+caught zero
+got -1
+fin 0
+1
+raising cleanup
+error boom
+1
+raising cleanup
+error boom
+ended 0
+0
+cleanup 3
+body done
+cleanup 3
+through end
+[0, 1, 2]
+a1
+a2
+close a
+b1
+close b
+cleanup 4
+key error
+0 1
+cleanup 3
+-5
+[]
+outer got again
+[1, 2, 3]
+returned
+[0, 1]
+loop fin 0 0
+loop fin 0 2
+loop fin 2 0
+loop fin 2 2
+[(0, 0), (0, 2), (9, 9)]
+4
+3
+2
+unwind 2
+unwind 3
+unwind 4
+unwind 1
+unwind 2
+[2, 1]
+body done
+cleanup 2
+cleanup 3
+[0, 2]
+['start0', 'start1', 'done']
+[1, 2, 3, 4] 10 4 [4, 3, 2, 1] 1
+1
+  2
+    3
+  4

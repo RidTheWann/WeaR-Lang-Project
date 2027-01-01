@@ -1,0 +1,32 @@
+import asyncio
+
+async def fetch(i, delay):
+    print(f"start {i}")
+    await asyncio.sleep(delay)
+    print(f"end {i}")
+    return i * i
+
+async def name(n):
+    await asyncio.sleep(0)
+    return "n" + str(n)
+
+async def fail(msg):
+    await asyncio.sleep(0.01)
+    raise ValueError(msg)
+
+async def main():
+    results = await asyncio.gather(fetch(1, 0.2), fetch(2, 0.12), fetch(3, 0.04))
+    print(results)
+    results = await asyncio.gather(*[fetch(i, 0.06 * (5 - i)) for i in range(4)])
+    print(sum(results), results)
+    a, b = await asyncio.gather(fetch(7, 0.01), name(7))
+    print(a + 1, b + "!")
+    try:
+        await asyncio.gather(fetch(1, 0.5), fail("bad"))
+    except ValueError as e:
+        print("caught", e)
+    tasks = [asyncio.create_task(fetch(i, 0)) for i in range(3)]
+    for t in tasks:
+        print(await t)
+
+asyncio.run(main())

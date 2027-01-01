@@ -1,0 +1,8 @@
+a = {1, "x", 2.0}
+print(len(a), 1 in a, 2 in a)
+d = {1: "a", "b": 2.5, 2.0: 3}
+print(d[1], d["b"], d[2])
+class P:
+    def __init__(self, x): self.x = x
+a = {1, "x", P(3)}
+print(len(a), 1 in a, 2 in a)

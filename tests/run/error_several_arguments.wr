@@ -1,0 +1,50 @@
+# Errors with several arguments and `e.args`.
+class E1(Exception): pass
+try: raise E1("a", 2)
+except E1 as e: print(e, e.args, repr(e))
+try: raise ValueError("bad", 5, [1])
+except ValueError as e: print(e, e.args, e.args[1], repr(e)); m, n, r = e.args; print(m, n, r)
+try: raise Exception("x")
+except Exception as e: print(e.args, e.args[0], len(e.args))
+class Coded(Exception):
+    def __init__(self, text, code):
+        super().__init__(text, code)
+        self.code = code
+try: raise Coded("no", 7)
+except Coded as e: print(e, e.code, e.args, e.args[1] + 1, repr(e))
+class Old(Exception):
+    def __init__(self, text, code):
+        Exception.__init__(self, text, code)
+        self.args = (text,)
+class Cmd:
+    def __init__(self, *args): self.args = args
+    def run(self): return len(self.args), self.args[0]
+print(Cmd(1, 2).run(), Cmd("a").args)
+try: raise KeyError("k", 3)
+except KeyError as e: print(e, repr(e), e.args)
+errs = [ValueError("a"), ValueError("a", 1), E1(), E1("x", [1, 2], None)]
+print(errs, [str(e) for e in errs], [len(e.args) for e in errs])
+class Base2(Exception):
+    """All of ours"""
+class NotEnough(Base2):
+    def __str__(self): return f"need {self.args[0]}, have {self.args[1]}"
+class Node:
+    def __init__(self, n): self.n = n
+    def __repr__(self): return f"Node({self.n})"
+def pay(have, need):
+    if have < need: raise NotEnough(need, have)
+    return have - need
+for h in (10, 1):
+    try: print(pay(h, 5))
+    except Base2 as e: need, have = e.args; print(e, need - have, type(e).__name__)
+try: raise Base2("bad node", Node(3))
+except Base2 as e: print(e, e.args[1], e.args[1].n)
+def check(x):
+    if x > 2: raise Base2(f"too big: {x}", x)
+for i in range(4):
+    try: check(i)
+    except Base2 as e:
+        msg, v = e.args
+        print(msg, v * 2)
+import argparse
+p = argparse.ArgumentParser(); p.add_argument("--args", default="z"); a = p.parse_args([]); print(a.args)

@@ -1,0 +1,82 @@
+# Classes, inheritance and errors: a small bank.
+
+class InsufficientFunds(Error):
+    missing: float = 0
+
+class Account:
+    owner: str
+    balance: float = 0
+    history: list[(str, float)] = []
+
+    def deposit(self, amount: float):
+        if amount <= 0: raise ValueError("a deposit must be positive")
+        self.balance += amount
+        self.history.append(("deposit", amount))
+
+    def withdraw(self, amount: float):
+        available = self.available()
+        if amount > available:
+            raise InsufficientFunds(f"{self.owner} lacks {amount - available:,.2f}", amount - available)
+        self.balance -= amount
+        self.history.append(("withdraw", -amount))
+
+    def available(self) -> float: return self.balance
+    def month_end(self): pass
+    def __str__(self) -> str: return f"{type(self):<8} {self.owner:<6} {self.balance:>10,.2f}"
+
+class Savings(Account):
+    rate: float = 0.05
+    def month_end(self):
+        self.deposit(round(self.balance * self.rate / 12, 2))
+
+class Checking(Account):
+    limit: float = 500
+    def available(self): return self.balance + self.limit
+    def month_end(self):
+        if self.balance < 0:
+            fee = round(-self.balance * 0.01, 2)
+            self.balance -= fee
+            self.history.append(("interest", -fee))
+
+class Bank:
+    accounts: dict[str, Account] = {}
+
+    def open(self, account: Account) -> Account:
+        if account.owner in self.accounts: raise LookupError(f"{account.owner} already has an account")
+        self.accounts[account.owner] = account
+        return account
+
+    def transfer(self, source: str, target: str, amount: float):
+        if amount <= 0: raise ValueError("the amount of a transfer must be positive")
+        a = self.find(source)
+        b = self.find(target)
+        a.withdraw(amount)
+        b.deposit(amount)
+        print(f"{source} -> {target}: {amount:,.2f}")
+
+    def find(self, owner: str) -> Account:
+        account = self.accounts.get(owner)
+        if account is none: raise LookupError(f"no account for {owner}")
+        return account
+
+bank = Bank()
+bank.open(Savings("Ana", 12000))
+bank.open(Checking("Budi", 300))
+bank.open(Account("Citra", 50.5))
+
+plan = [("Ana", "Budi", 2500.0), ("Budi", "Citra", 3200.0), ("Citra", "Ana", 9999.0), ("Budi", "Dewi", 1.0), ("Ana", "Citra", -5.0)]
+for source, target, amount in plan:
+    try:
+        bank.transfer(source, target, amount)
+    except InsufficientFunds as e:
+        print(f"refused: {e} (missing {e.missing:.2f})")
+    except LookupError, ValueError as e:
+        print(f"failed: {e}")
+
+print("\nAfter the end of the month")
+for account in bank.accounts.values():
+    account.month_end()
+    print(account)
+total = bank.accounts.values().map(a => a.balance).sum()
+print(f"{'total':<15} {total:>10,.2f}")
+print("Budi:", bank.find("Budi").history)

@@ -1,0 +1,25 @@
+# Classes that the program never creates: nobody knows the types of their fields
+class C:
+    def __init__(self, v): self.v = v
+    def __repr__(self): return f"C{self.v}"
+    def twice(self): return self.v * 2
+    def __hash__(self): return hash(self.v)
+    def __eq__(self, o): return self.v == o.v
+class D(C):
+    def __init__(self, v, w):
+        super().__init__(v)
+        self.w = w
+    def both(self): return [self.v, self.w]
+class E:
+    def __init__(self, n: int):
+        self.n = n
+        self.items = []
+    def add(self, x): self.items.append(x)
+    def size(self): return self.n + len(self.items)
+class Base:
+    def __init__(self, x): self.x = x
+    def show(self): return f"<{self.x}>"
+class Used(Base): pass
+def show(c: C): print(c.v)
+print([7, "ab"])
+print(Used(3).show())

@@ -1,0 +1,42 @@
+# `show() if on else none`: a branch whose call gives no result is none
+def show():
+    print("shown")
+def pick(on):
+    return None if on else show()
+def pick2(on):
+    return show() or None
+def pick3(on):
+    if on:
+        return show()
+    return None
+def pick4(on):
+    if on:
+        return show()
+    return 5
+def pick5(on):
+    return show() if on else show()
+def pick6(on):
+    return show() if on else 3
+print(pick(True), pick(False))
+print(pick2(True))
+print(pick3(True), pick3(False))
+print(pick4(True), pick4(False))
+print(pick5(True))
+print(pick6(True), pick6(False))
+x = show() if len("a") > 1 else None
+print(x)
+xs = [show(), None]
+print(xs)
+xs = []
+xs.append(1) if len(xs) == 0 else None
+print("a") if xs else 0
+show() if not xs else xs.append(2)
+def last(a):
+    return xs.append(a) if a else a
+print(last(3), last(0), xs)
+for i in range(3):
+    print(i) if i % 2 == 0 else show()
+def f(a): return print("neg") if a < 0 else a * 2
+print(f(-1), f(4))
+y = show() if xs else 5
+print(y)

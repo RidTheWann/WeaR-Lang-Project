@@ -1,0 +1,35 @@
+# `ThreadPool` does each task at once, with the same objects.
+from multiprocessing.dummy import Pool as DummyPool
+from multiprocessing.pool import ThreadPool
+
+seen: list[int] = []
+
+def note(x: int) -> int:
+    if x < 0:
+        raise ValueError(f"negative: {x}")
+    seen.append(x)
+    return x * 2
+
+def add(a: int, b: int) -> int: return a + b
+
+if __name__ == "__main__":
+    with ThreadPool(1) as pool:
+        print(pool.map(note, [1, 2, 3]), seen)
+        print(pool.starmap(add, [(1, 2), (3, 4)]), pool.apply(add, (5, 6)), pool.apply(add, (5,), {"b": 7}))
+        r = pool.map_async(note, [4, -1, 5], callback=print, error_callback=lambda e: print("error:", e))
+        r.wait()
+        print(r.ready(), r.successful(), seen)
+        try:
+            r.get()
+        except ValueError as e:
+            print(e)
+        print(pool.apply_async(note, (6,), callback=print).get(timeout=5))
+        print(list(pool.imap(note, range(3))))
+        pool.close()
+        pool.join()
+        try:
+            pool.apply(note, (1,))
+        except ValueError as e:
+            print(e)
+    with DummyPool(4) as pool:
+        print(sorted(pool.imap_unordered(note, [1, 2, 3])))

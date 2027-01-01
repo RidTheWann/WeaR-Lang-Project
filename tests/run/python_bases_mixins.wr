@@ -1,0 +1,64 @@
+class Drawable:
+    def draw(self):
+        return "draw " + self.label()
+
+    def label(self):
+        return "?"
+
+
+class Shape:
+    def __init__(self, name):
+        self.name = name
+
+    def area(self):
+        return 0.0
+
+    def __str__(self):
+        return f"{self.name} {self.area():.2f}"
+
+
+class Circle(Shape, Drawable):
+    def __init__(self, r):
+        super().__init__("circle")
+        self.r = r
+
+    def area(self):
+        return 3.14159 * self.r * self.r
+
+    def label(self):
+        return "circle of " + str(self.r)
+
+
+class Square(Shape, Drawable):
+    def __init__(self, s):
+        super().__init__("square")
+        self.s = s
+
+    def area(self):
+        return float(self.s * self.s)
+
+    def label(self):
+        return "square of " + str(self.s)
+
+
+class Text(Drawable):
+    def __init__(self, t):
+        self.t = t
+
+    def label(self):
+        return "text " + self.t
+
+
+items: list[Drawable] = [Circle(2), Square(3), Text("hi"), Drawable()]
+for d in items:
+    print(d.draw())
+    if isinstance(d, Shape):
+        print("  shape", d, d.area())
+    if isinstance(d, Circle):
+        print("  radius", d.r)
+shapes: list[Shape] = [Circle(1), Square(2), Shape("plain")]
+for s in shapes:
+    print(s, isinstance(s, Drawable), isinstance(s, Circle))
+    if isinstance(s, Drawable):
+        print(s.draw())
+print(issubclass(Circle, Drawable), issubclass(Circle, Shape), issubclass(Shape, Drawable))

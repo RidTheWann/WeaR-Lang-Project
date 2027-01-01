@@ -1,0 +1,10 @@
+Pos(x=1, y=2) Pos(x=101, y=3) true true
+Pos(x=-1, y=2) Pos(x=1, y=2)
+[Pos(x=50, y=1), Pos(x=7, y=8)]
+50 0
+[Pos(x=50, y=1), Pos(x=7, y=8)]
+[Pos(x=51, y=1), Pos(x=8, y=8)]
+[Body(pos=Pos(x=20, y=2), vel=Pos(x=1, y=1), name='body'), Body(pos=Pos(x=3, y=5), vel=Pos(x=-1, y=0), name='b')]
+{'k': Pos(x=8, y=2)} Pos(x=9, y=3)
+(Pos(x=1, y=2), 3) Pos(x=9, y=2)
+found true false

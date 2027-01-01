@@ -1,0 +1,33 @@
+calls = []
+def key(k):
+    calls.append(k)
+    return k
+d = {"a": 1}
+print(d.get(key("a"), "x"), d.get(key("b"), "x"), calls)
+flags = {"v": True}
+print(flags.get("v", 0), flags.get("w", 0), flags.get("w", "unset"))
+def pick(n, a, b):
+    return n > 1 and a or b
+print(pick(2, "x", "y"), pick(0, "x", "y"), pick(2, "", "y"))
+def cond(n):
+    calls.append(n)
+    return n
+del calls[:]
+print(cond(3) > 2 and "big" or "small", calls)
+class Box:
+    def __init__(self, v): self.v = v
+    def __bool__(self): return self.v > 0
+    def __repr__(self): return f"Box({self.v})"
+b0, b1 = Box(0), Box(1)
+print(b0 or b1, b1 and b0, b0 and b1 or b1, (b1 or b0).v)
+x = [] or "empty"
+print(x)
+y = {} or None
+print(y)
+cfg = {"debug": False, "level": 3, "name": "x"}
+print(cfg.get("debug") or "off", cfg["level"] and cfg["name"])
+total = 0
+for v in cfg.values():
+    if isinstance(v, bool): continue
+    if isinstance(v, int): total += v
+print(total)

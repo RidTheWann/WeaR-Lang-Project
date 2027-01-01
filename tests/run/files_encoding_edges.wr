@@ -1,0 +1,50 @@
+import os
+def B(xs: list[int]):
+    with open("tmp", "w", encoding="latin-1", newline="") as f:
+        f.write("".join([chr(x) for x in xs]))
+    with open("tmp", "rb") as f:
+        return f.read()
+def raw(name: str, data):
+    with open(name, "wb") as f:
+        f.write(B(data))
+def show(name: str):
+    with open(name, "rb") as f:
+        print(list(f.read()))
+# encodings
+for enc in ["utf-8", "UTF-8", "utf8", "utf_8", "utf-8-sig", "ascii", "latin-1", "iso-8859-1", "latin1"]:
+    with open("a", "w", encoding=enc) as f:
+        try:
+            f.write("a\u00e9")
+        except UnicodeEncodeError as e:
+            print(e)
+    show("a")
+    with open("a", encoding=enc) as f:
+        print(enc, repr(f.read()))
+for enc in ["utf-8", "ascii", "latin-1", "utf-8-sig"]:
+    for errs in ["strict", "ignore", "replace", "backslashreplace"]:
+        with open("b", "w", encoding=enc, errors=errs) as f:
+            try:
+                print(f.write("x\u00ffy\u20acz\U0001f600"))
+            except UnicodeEncodeError as e:
+                print(e)
+        show("b")
+datas = [[0x61, 0xff, 0x62], [0x61, 0xc3], [0xc3, 0xa9], [0xe2, 0x82, 0x41], [0xf0, 0x9f, 0x98], [0xed, 0xa0, 0x80], [0xef, 0xbb, 0xbf, 0x61], [0x61, 0xef, 0xbb, 0xbf], []]
+for d in datas:
+    raw("c", d)
+    for enc in ["utf-8", "ascii", "latin-1", "utf-8-sig"]:
+        for errs in ["strict", "ignore", "replace", "backslashreplace"]:
+            try:
+                with open("c", encoding=enc, errors=errs) as f:
+                    print(d, enc, errs, repr(f.read()))
+            except UnicodeDecodeError as e:
+                print(d, enc, errs, type(e).__name__, e)
+            except ValueError as e:
+                print("other", type(e).__name__, e)
+try:
+    open("a", encoding="klingon")
+except LookupError as e:
+    print("LookupError")
+try:
+    open("a", encoding="utf-8", errors="what").read()
+except LookupError as e:
+    print(str(e).startswith("unknown error handler name 'what'"))

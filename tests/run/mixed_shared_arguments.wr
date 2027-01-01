@@ -1,0 +1,31 @@
+# Arguments that a function puts into a mixed value and changes there
+hist = []
+def log(ev, data):
+    hist.append({"ev": ev, "data": data})
+def outer(n):
+    payload = [n]
+    log("a", payload)
+    hist[0]["data"].append(2)
+    return payload
+print(outer(3))
+def reg(table, name, opts):
+    table[name] = {"name": name, "opts": opts}
+    table[name]["opts"]["on"] = 1
+table = {}
+o = {"x": 5}
+reg(table, "a", o)
+print(table, o, o["x"] + 1)
+declared: list[int] = [1]
+m = {"d": declared, "s": "x"}
+m["d"].append(2)
+print(m)
+class Node:
+    def __init__(self, tags):
+        self.tags = tags
+        self.info = {"tags": tags, "n": 1}
+    def add(self, t):
+        self.info["tags"].append(t)
+tt = ["q"]
+n = Node(tt)
+n.add("w")
+print(tt, n.tags, n.info)

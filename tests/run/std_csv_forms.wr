@@ -1,0 +1,26 @@
+# `csv` with files in memory, other separators and all ways to quote.
+import csv, io, sys
+text = 'name,qty,note\n"a, b",2, x\n\nc,3\n"q""q",4,\'z\'\n'
+for row in csv.reader(io.StringIO(text)): print(row)
+for row in csv.DictReader(io.StringIO(text), restval="-"): print(row["name"], int(row["qty"]) * 2, row["note"])
+print(list(csv.reader(["a; b;'c;d'", "1;; 2"], delimiter=";", quotechar="'", skipinitialspace=True)))
+print(csv.DictReader(io.StringIO(text)).fieldnames)
+rows = [["x, y", 1, 2.5, None, "say \"hi\""], ["", 0, -1.25, "t", "line\nbreak"]]
+for quoting in (csv.QUOTE_MINIMAL, csv.QUOTE_ALL, csv.QUOTE_NONNUMERIC):
+    out = io.StringIO()
+    w = csv.writer(out, quoting=quoting, lineterminator="\n")
+    print(w.writerow(["head"]))
+    w.writerows(rows)
+    print(out.getvalue())
+dw = csv.DictWriter(sys.stdout, fieldnames=["a", "b"], restval="?", extrasaction="ignore", lineterminator="|\n")
+dw.writeheader()
+dw.writerow({"a": 1, "zz": 5})
+dw.writerows([{"b": "two", "a": 0.5}, {"a": None, "b": ""}])
+try:
+    csv.DictWriter(sys.stdout, ["a"]).writerow({"a": 1, "b": 2, "c": 3})
+except ValueError as e:
+    print(e)
+try:
+    csv.writer(sys.stdout, quoting=csv.QUOTE_NONE, lineterminator="\n").writerows([["fine", 1], ["a,b"]])
+except Exception as e:
+    print("Error", e)

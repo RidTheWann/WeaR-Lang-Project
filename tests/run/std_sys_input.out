@@ -1,0 +1,12 @@
+'first\n'
+'\n'
+'third'
+prompt> 'four'
+'two words\n'
+'stop\n'
+'abc'
+'de'
+'f\n'
+'ghijkl\n'
+['rest\n', 'next\n', 'long é\n', 'last']
+'' '' [] []

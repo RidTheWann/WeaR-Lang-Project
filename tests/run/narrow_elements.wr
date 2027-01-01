@@ -1,0 +1,92 @@
+# An element that was tested for none is not none until something may have changed it.
+class Piece:
+    def __init__(self, kind, color):
+        self.kind = kind
+        self.color = color
+class Board:
+    def __init__(self):
+        self.cells = [[none] * 3 for _ in range(3)]
+    def put(self, r, c, p):
+        if self.cells[r][c] is not none:
+            return false
+        self.cells[r][c] = p
+        return true
+    def color(self, r, c):
+        if self.cells[r][c] is none:
+            return "-"
+        return self.cells[r][c].color
+    def move(self, r, c, r2, c2):
+        if self.cells[r][c] is none or self.cells[r2][c2] is not none:
+            return "bad"
+        self.cells[r2][c2] = self.cells[r][c]
+        self.cells[r][c] = none
+        return "moved"
+b = Board()
+print(b.put(0, 0, Piece("K", "w")), b.put(0, 0, Piece("Q", "b")))
+print(b.color(0, 0), b.color(1, 1), b.move(0, 0, 1, 1), b.color(0, 0), b.color(1, 1))
+memo = [none] * 50
+def fib(n):
+    if n < 2:
+        return n
+    if memo[n] is not none:
+        return memo[n]
+    memo[n] = fib(n - 1) + fib(n - 2)
+    return memo[n]
+print(fib(40))
+xs = [none, 3, none, 4]
+total = 0
+for i in range(len(xs)):
+    if xs[i] is not none:
+        total += xs[i]
+print(total)
+i = 1
+if xs[i] is not none:
+    i += xs[i]
+print(i)
+d = {"a": none, "b": 2}
+for k in d:
+    if d[k] is not none:
+        print(k, d[k] + 1)
+    else:
+        print(k, "none")
+def first(rows):
+    best = [none] * len(rows)
+    for j in range(len(rows)):
+        for v in rows[j]:
+            if best[j] is none or v > best[j]:
+                best[j] = v
+    return best
+print(first([[1, 5, 2], [], [7]]))
+def add(p):
+    if p[1] is not none:
+        return p[0] + p[1]
+    return p[0]
+print(add((1, none)), add((1, 2)))
+def swap(t):
+    # Reading and storing the same element of a list in a tuple.
+    if t[1][0] is not none and t[0] < 3:
+        t[1][0] += t[0]
+        return t[1][0] * 2
+    return -1
+cells = [1, none]
+print(swap((1, cells)), cells, swap((5, cells)))
+grid = [[none, 2], [3, none]]
+r = 0
+while r < 2:
+    c = 0
+    while c < 2:
+        if grid[r][c] is none:
+            grid[r][c] = r * 10 + c
+        elif grid[r][c] > 2:
+            grid[r][c] -= 1
+        c += 1
+    r += 1
+print(grid)
+# The index changes between the test and the use.
+vals = [4, none, 6]
+i = 0
+if vals[i] is not none:
+    a = vals[i] + 1
+    i = 2
+    if vals[i] is not none:
+        print(a, vals[i] + 1)

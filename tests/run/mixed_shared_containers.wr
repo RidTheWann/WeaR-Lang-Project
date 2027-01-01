@@ -1,0 +1,63 @@
+# Lists, dicts and sets inside mixed values are the same objects as outside when they change through the container
+inv = {"potion": 3}
+player = {"name": "Ann", "inv": inv}
+player["inv"]["potion"] -= 1
+print(inv, player["inv"] is inv)
+rows = [[0, 0], [1, 1]]
+state = {"rows": rows, "turn": "X"}
+state["rows"][0][0] = 9
+print(rows, rows[0][0] + 1)
+a = [1]
+t = [a, "x", 5]
+t[0].append(2)
+print(a, t)
+def grow(cfg):
+    cfg["tags"].append("z")
+tags = ["a"]
+cfg = {"tags": tags, "n": 1}
+grow(cfg)
+print(tags, cfg)
+scores = {"ann": 1}
+game = {"scores": scores, "round": 1}
+def play(g):
+    s = g["scores"]
+    s["ann"] += 5
+    for k in s:
+        s[k] += 1
+play(game)
+print(scores)
+def inner():
+    xs = [1, 2]
+    d = {"xs": xs, "k": None}
+    for k in ("xs",):
+        d[k].append(3)
+    return xs, d
+print(inner())
+class Hero:
+    def __init__(self):
+        self.bag = ["rope"]
+        self.sheet = {"name": "H", "bag": self.bag}
+    def take(self, x):
+        self.sheet["bag"].append(x)
+h = Hero()
+h.take("lamp")
+print(h.bag, h.sheet)
+q = [5]
+w = ("q", q, 1.5)
+pair = [w, "end"]
+pair[0][1].append(6)
+print(q, w)
+seen = {1}
+box = {"seen": seen, "n": 0}
+box["seen"].add(2)
+box["seen"] |= {3}
+print(sorted(seen), len(seen))
+items = [1, "a"]
+z = [9]
+items.append(z)
+items[-1].append(10)
+print(items, z)
+opt = [1]
+m = {"o": opt if items else None, "s": "x"}
+m["o"] += [2]
+print(opt, m)

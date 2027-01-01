@@ -1,0 +1,15 @@
+# A container for dependencies: classes as keys.
+class Container:
+    def __init__(self): self.made = {}; self.factories = {}
+    def register(self, cls, factory): self.factories[cls] = factory
+    def get(self, cls):
+        if cls not in self.made: self.made[cls] = self.factories[cls](self)
+        return self.made[cls]
+class Db:
+    def __init__(self): self.n = 1
+class Repo:
+    def __init__(self, db): self.db = db
+c = Container()
+c.register(Db, lambda c: Db())
+c.register(Repo, lambda c: Repo(c.get(Db)))
+print(c.get(Repo).db.n, c.get(Db) is c.get(Repo).db)

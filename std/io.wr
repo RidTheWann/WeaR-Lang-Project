@@ -1,0 +1,203 @@
+# Files that are only in memory, as in Python: `StringIO` for text and `BytesIO` for bytes. They can be used
+# wherever a `File` or a `BinaryFile` can.
+
+const SEEK_SET = 0
+const SEEK_CUR = 1
+const SEEK_END = 2
+const DEFAULT_BUFFER_SIZE = 8192
+
+type TextIOBase = File
+type TextIOWrapper = File
+type RawIOBase = BinaryFile
+type BufferedIOBase = BinaryFile
+type BufferedReader = BinaryFile
+type BufferedWriter = BinaryFile
+
+class StringIO(File):
+    # What was written at the end since `_text` was last looked at.
+    _more: list[str] = []
+    _text: str = ""
+    # Position in characters; -1 is the end.
+    _at: int = 0
+
+    def __init__(self, initial_value: str? = "", newline: str? = "\n"):
+        self.name = "<StringIO>"
+        self.mode = "w+"
+        self.encoding = "utf-8"
+        self.errors = "strict"
+        self.__newline = newline
+        self.__limit = 0
+        self.__held = true
+        self.__sent = 0
+        self.__text = ""
+        self._text = initial_value ?? ""
+
+    def _check(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+
+    # Everything in one text.
+    def _settle(self):
+        if len(self._more) > 0:
+            self._text += "".join(self._more)
+            self._more = []
+
+    def readable(self) -> bool: return true
+    def writable(self) -> bool: return true
+
+    def getvalue(self) -> str:
+        self._check()
+        self._settle()
+        return self._text
+
+    def write(self, text: str) -> int:
+        self._check()
+        if self._at >= 0:
+            size = len(self._text)
+            if self._at < size:
+                end = self._at + len(text)
+                self._text = self._text[:self._at] + text + self._text[end:]
+                self._at = end if end < size else -1
+                return len(text)
+            if self._at > size:
+                self._more.append("\0" * (self._at - size))
+            self._at = -1
+        self._more.append(text)
+        return len(text)
+
+    def read(self, size: int = -1) -> str:
+        self._check()
+        self._settle()
+        if self._at < 0:
+            return ""
+        start = self._at
+        if size < 0 or size >= len(self._text) - start:
+            self._at = -1
+            return self._text[start:]
+        self._at = start + size
+        return self._text[start:self._at]
+
+    def readline(self, size: int = -1) -> str:
+        self._check()
+        self._settle()
+        if self._at < 0 or self._at >= len(self._text):
+            return ""
+        start = self._at
+        i = self._text.find("\n", start)
+        end = len(self._text) if i < 0 else i + 1
+        self._at = start + size if 0 <= size and size < end - start else end
+        return self._text[start:self._at]
+
+    def flush(self): self._check()
+
+    # Positions count characters here, not bytes.
+    def tell(self) -> int:
+        self._check()
+        if self._at >= 0:
+            return self._at
+        self._settle()
+        return len(self._text)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self._check()
+        if whence != 0 and offset != 0:
+            raise OSError("Can't do nonzero cur-relative seeks")
+        if offset < 0:
+            raise ValueError(f"Negative seek position {offset}")
+        self._settle()
+        if whence == 0:
+            self._at = offset
+        elif whence == 2:
+            self._at = -1
+        return self.tell()
+
+    def truncate(self, size: int = -1) -> int:
+        end = self.tell() if size < 0 else size
+        self._settle()
+        self._at = self.tell()
+        self._text = self._text[:end]
+        return end
+
+    def close(self):
+        self.closed = true
+        self._more = []
+        self._text = ""
+
+class BytesIO(BinaryFile):
+    _data: bytearray
+    _at: int = 0
+
+    def __init__(self, initial_bytes: bytes = b""):
+        self.name = "<BytesIO>"
+        self.mode = "wb+"
+        self.__held = true
+        self.__sent = 0
+        self.__data = []
+        self._data = bytearray(initial_bytes)
+
+    def _check(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+
+    def readable(self) -> bool: return true
+    def writable(self) -> bool: return true
+
+    def getvalue(self) -> bytes:
+        self._check()
+        return bytes(self._data)
+    def getbuffer(self) -> bytes: return self.getvalue()
+
+    def write(self, content: bytes) -> int:
+        self._check()
+        if self._at > len(self._data):
+            self._data.extend(bytes(self._at - len(self._data)))
+        end = self._at + len(content)
+        if self._at == len(self._data):
+            self._data.extend(content)
+        else:
+            self._data[self._at:end] = content
+        self._at = end
+        return len(content)
+
+    def read(self, size: int = -1) -> bytes:
+        self._check()
+        n = len(self._data)
+        start = self._at if self._at < n else n
+        end = n if size < 0 or size > n - start else start + size
+        self._at = end if end > start else self._at
+        return bytes(self._data[start:end])
+
+    def readline(self, size: int = -1) -> bytes:
+        self._check()
+        n = len(self._data)
+        end = self._at
+        while end < n and (size < 0 or end < self._at + size):
+            end += 1
+            if self._data[end - 1] == 10:
+                break
+        return self.read(end - self._at if end > self._at else 0)
+
+    def flush(self): self._check()
+
+    def tell(self) -> int:
+        self._check()
+        return self._at
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self._check()
+        at = offset + (0 if whence == 0 else self._at if whence == 1 else len(self._data))
+        if at < 0:
+            raise ValueError(f"negative seek value {offset}")
+        self._at = at
+        return at
+
+    def truncate(self, size: int = -1) -> int:
+        self._check()
+        end = self._at if size < 0 else size
+        if end < len(self._data):
+            del self._data[end:]
+        return end
+
+    def close(self):
+        self.closed = true
+        self._data = bytearray()

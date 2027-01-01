@@ -1,0 +1,22 @@
+# Functions as keys of dicts and in sets.
+def on_start(): return "start"
+def on_stop(): return "stop"
+calls = {on_start: 0, on_stop: 0}
+for f in (on_start, on_stop, on_start): calls[f] += 1
+print(calls[on_start], calls[on_stop])
+seen = set()
+for f in [on_start, on_start, on_stop]:
+    if f in seen: print("again", f.__name__)
+    seen.add(f)
+print(len(seen), on_stop in seen)
+cache = {}
+def memo(f):
+    def w(x):
+        if (f, x) not in cache: cache[(f, x)] = f(x)
+        return cache[(f, x)]
+    return w
+@memo
+def sq(x): print("sq", x); return x * x
+@memo
+def dbl(x): print("dbl", x); return 2 * x
+print(sq(3), sq(3), dbl(3), dbl(3), len(cache))

@@ -1,0 +1,68 @@
+# Kasir warung: struktur, pilihan, kamus, dan penanganan galat dalam bahasa Indonesia.
+
+pilihan Pembayaran:
+    Tunai(uang: bulat)
+    Kartu(nomor: teks)
+    Utang
+
+struktur Barang:
+    nama: teks
+    harga: bulat
+    stok: bulat = 0
+
+kelas StokHabis(Error): lewati
+
+kelas Kasir:
+    barang: kamus[teks, Barang] = {}
+    laci: bulat = 0
+
+    fungsi tambah(diri, kode: teks, nama: teks, harga: bulat, stok: bulat):
+        diri.barang[kode] = Barang(nama, harga, stok)
+
+    fungsi jual(diri, pesanan: daftar[(teks, bulat)], bayar: Pembayaran) -> bulat:
+        total = 0
+        untuk kode, banyak dalam pesanan:
+            jika kode not in diri.barang: lempar LookupError("kode " + kode + " tidak ada")
+            b = diri.barang[kode]
+            jika b.stok < banyak: lempar StokHabis(f"{b.nama} tinggal {b.stok}")
+            total += b.harga * banyak
+        kembalian = 0
+        cocokkan bayar:
+            kasus Tunai(uang):
+                jika uang < total: lempar ValueError(f"uang kurang {rupiah(total - uang)}")
+                kembalian = uang - total
+                diri.laci += total
+            kasus Kartu(nomor): cetak("  kartu ****" + nomor[-4:])
+            kasus Utang: cetak("  dicatat di buku utang")
+        # Stok baru berkurang setelah pembayaran berhasil.
+        untuk kode, banyak dalam pesanan: diri.barang[kode].stok -= banyak
+        cetak(f"  total {rupiah(total)}, kembali {rupiah(kembalian)}")
+        kembalikan total
+
+fungsi rupiah(n: bulat) -> teks: kembalikan "Rp" + f"{n:,}".replace(",", ".")
+
+kasir = Kasir()
+kasir.tambah("K1", "Kopi", 5000, 10)
+kasir.tambah("M1", "Mi goreng", 12500, 3)
+kasir.tambah("T1", "Teh", 3000, 0)
+
+transaksi = [
+    ([("K1", 2), ("M1", 1)], Pembayaran.Tunai(50000)),
+    ([("M1", 3)], Pembayaran.Tunai(50000)),
+    ([("T1", 1)], Pembayaran.Utang),
+    ([("M1", 2)], Pembayaran.Tunai(20000)),
+    ([("M1", 2)], Pembayaran.Kartu("4111222233334444")),
+    ([("X9", 1)], Pembayaran.Utang),
+]
+penjualan = 0
+untuk i, (pesanan, bayar) dalam enumerate(transaksi, 1):
+    cetak(f"Transaksi {i}")
+    coba:
+        penjualan += kasir.jual(pesanan, bayar)
+    tangkap StokHabis sebagai e:
+        cetak("  stok habis:", e)
+    tangkap LookupError, ValueError sebagai e:
+        cetak("  gagal:", e)
+
+cetak(f"Penjualan {rupiah(penjualan)}, isi laci {rupiah(kasir.laci)}")
+untuk kode, b dalam kasir.barang.items(): cetak(f"{kode} {b.nama:<10} {b.stok:>3}")

@@ -1,0 +1,60 @@
+import csv, io
+def t(f):
+    try: print(f())
+    except Exception as e: print("error", e)
+t(lambda: list(csv.reader(["a"],delimiter="ab")))
+t(lambda: list(csv.reader(["a"],delimiter="")))
+t(lambda: list(csv.reader(["a"],quotechar="ab")))
+t(lambda: list(csv.reader(["a"],dialect="foo")))
+t(lambda: list(csv.reader(['"a"b'],strict=True)))
+t(lambda: list(csv.reader(['"ab'],strict=True)))
+t(lambda: list(csv.reader(['"ab'])))
+t(lambda: csv.writer(io.StringIO(),quoting=csv.QUOTE_NONE).writerow(["a,b"]))
+t(lambda: csv.writer(io.StringIO(),quoting=csv.QUOTE_NONE).writerow([""]))
+t(lambda: csv.writer(io.StringIO(),doublequote=False).writerow(['a"b']))
+t(lambda: csv.writer(io.StringIO(),quoting=9).writerow(['a"b']))
+t(lambda: csv.list_dialects())
+t(lambda: csv.get_dialect("excel").delimiter)
+t(lambda: csv.get_dialect("x").delimiter)
+def w(rows,**k): pass
+f=io.StringIO(); csv.writer(f,escapechar="\\",lineterminator="\n").writerows([["a,b","c\"d",None,1,2.5,"","\\", " x"],["a,b","c\"d",None,1,2.5,"","\\"]]); print(repr(f.getvalue()))
+f=io.StringIO(); csv.writer(f,escapechar="\\",doublequote=False,lineterminator="\n").writerows([["a,b","c\"d",None,1,2.5,"","\\", " x"],["a,b","c\"d",None,1,2.5,"","\\"]]); print(repr(f.getvalue()))
+f=io.StringIO(); csv.writer(f,escapechar="\\",quoting=csv.QUOTE_NONE,lineterminator="\n").writerows([["a,b","c\"d",None,1,2.5,"","\\", " x"],["a,b","c\"d",None,1,2.5,"","x\ny"]]); print(repr(f.getvalue()))
+for q in [csv.QUOTE_MINIMAL, csv.QUOTE_ALL, csv.QUOTE_NONNUMERIC, csv.QUOTE_STRINGS, csv.QUOTE_NOTNULL]:
+    f=io.StringIO(); wr = csv.writer(f,quoting=q,lineterminator="\r\n"); wr.writerow(["a,b",None,1,2.5,"",True,"x\ry"])
+    try: wr.writerow([""]); wr.writerow([None])
+    except csv.Error as e: print("csv.Error", e)
+    print(repr(f.getvalue()))
+r=csv.reader(["a\\,b,\"c\\\"d\",e\\"],escapechar="\\"); print(list(r))
+r=csv.reader(["a,\"b\n","c\"\n","\n","d"]); print([(x,r.line_num) for x in r])
+r=csv.reader(["'a''b';'c;d'", "x;y"],delimiter=";",quotechar="'"); print(list(r))
+r=csv.reader(["'a''b';'c;d'", "x;y"],delimiter=";",quotechar="'",doublequote=False); print(list(r))
+r=csv.reader(["\"a\",b\"c"],quoting=csv.QUOTE_NONE); print(list(r))
+class Semi(csv.excel):
+    delimiter = ";"
+    lineterminator = "\n"
+class Pipes(csv.Dialect):
+    delimiter = "|"
+    quotechar = "'"
+    doublequote = True
+    skipinitialspace = True
+    lineterminator = "\n"
+    quoting = csv.QUOTE_MINIMAL
+csv.register_dialect("pipes", Pipes)
+csv.register_dialect("colon", delimiter=":", lineterminator="\n")
+print(csv.list_dialects())
+f=io.StringIO(); csv.writer(f, dialect=Semi).writerow([1,"a;b"]); csv.writer(f, "pipes").writerow([1,"a|'b"]); csv.writer(f, dialect="colon").writerow([1,"a:b"]); csv.writer(f, dialect=csv.excel_tab, lineterminator="\n").writerow([1,"a\tb"]); csv.writer(f, Semi()).writerow([1,"a\tb"]); print(repr(f.getvalue()))
+print(list(csv.reader(["1| 'a|b'|c"], "pipes")), list(csv.reader(["1\t2"], dialect="excel-tab")), list(csv.reader(["1:2"], "colon")))
+csv.unregister_dialect("pipes"); t(lambda: list(csv.reader(["a"], "pipes")))
+d = csv.DictReader(["a;b", "1;2", "", "3;'4;5'"], delimiter=";", quotechar="'")
+for row in d: print(row, d.line_num, d.fieldnames)
+f=io.StringIO(); w2=csv.DictWriter(f,["a","b"],dialect="excel-tab",lineterminator="\n"); w2.writeheader(); w2.writerow({"a":1,"b":"x"}); print(repr(f.getvalue()))
+t(lambda: csv.DictWriter(io.StringIO(), ["a"], extrasaction="foo"))
+for sample in ["a;b;c\n1;2;3\n4;5;6\n", "a,b\n1,2\n", "name\tage\nx\t1\n", "'a', 'b', 'c'\n'1', '2', '3'\n", "\"a\";\"b;c\"\n\"x\"\"y\";\"z\"\n", "a b c\n1 2 3\n", "x:y\n1:2\n", "id|n|x\n1|a|2\n2|b|3\n", "a, b, c\n1, 2, 3\n", "abc\ndef\n", "", "time;val\n10:20;1,5\n11:30;2,7\n", "h1,h2,h3\nabc,1,2\ndef,3,4\nghi,5,6\n", "ab,1\ncd,2\n", "Name,City\nBudi,Jakarta\nSiti,Bandung\n"]:
+    try:
+        s = csv.Sniffer().sniff(sample)
+        print(repr(s.delimiter), repr(s.quotechar), s.doublequote, bool(s.skipinitialspace), csv.Sniffer().has_header(sample))
+    except csv.Error as e: print("csv.Error", e)
+print(csv.Sniffer().sniff("a;b,c\n1;2,3\n", delimiters=";").delimiter, csv.Sniffer().sniff("a;b,c\n1;2,3\n").delimiter)
+for k in [("\n", '"'), (",", "\n"), ('"', '"')]: t(lambda: list(csv.reader(["a"], delimiter=k[0], quotechar=k[1])))
+t(lambda: list(csv.reader(["a"], escapechar=",")))

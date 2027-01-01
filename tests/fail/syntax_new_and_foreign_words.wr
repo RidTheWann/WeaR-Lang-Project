@@ -1,0 +1,3 @@
+class A: pass
+a = new A()       # error: objects are created without `new`
+print(a)

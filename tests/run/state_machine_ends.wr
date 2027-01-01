@@ -1,0 +1,26 @@
+# states whose last one only raises an error
+class State:
+    def next(self, ev): raise NotImplementedError
+class Idle(State):
+    def next(self, ev): return Run() if ev == "go" else None
+class Run(State):
+    def next(self, ev):
+        if ev == "stop": return Idle()
+        return Done()
+class Done(State):
+    def next(self, ev): raise RuntimeError("finished")
+s = Idle()
+for ev in ["go", "stop", "go", "end", "x"]:
+    try: s = s.next(ev) or s
+    except RuntimeError as e: print("error", e)
+    print(type(s).__name__)
+d = Done()
+try: d.next("x")
+except RuntimeError as e: print(e)
+class Op:
+    def run(self, x): raise NotImplementedError("run")
+class Bad(Op):
+    def run(self, x): raise ValueError(f"bad {x}")
+for o in [Op(), Bad()]:
+    try: o.run(1)
+    except (ValueError, NotImplementedError) as e: print(type(e).__name__, e)
