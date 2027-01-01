@@ -17,6 +17,7 @@ mod counted;
 mod partial;
 mod tasks;
 mod second_name;
+mod two_ways;
 pub use counted::{caches_name, count_all};
 pub use second_name::second_names;
 
@@ -1256,7 +1257,7 @@ impl Pass<'_> {
                 }
                 Target::Func(def, ..) if self.is_endless(&def, d.span) => return,
                 t => {
-                    calls.push((d, t));
+                    calls.push(self.with_call(d, t));
                     continue;
                 }
             };
@@ -1298,6 +1299,56 @@ impl Pass<'_> {
             );
         }
         self.wrap(f, calls, outer, inner, place, span, out);
+    }
+
+    /// `@debug` is `@debug()` for a decorator with optional arguments, see `two_ways.rs`.
+    fn with_call(&self, d: Decorator, target: Target) -> (Decorator, Target) {
+        let Target::Func(def, module, local) = &target else { return (d, target) };
+        match (two_ways::with_call(&d), two_ways::with_options(def)) {
+            (Some(d), Some(own)) => (d, Target::Func(Rc::new(own), *module, *local)),
+            _ => (d, target),
+        }
+    }
+
+    /// The decorator gives its argument back, so that it is enough to call it.
+    fn direct_call(&mut self, mut d: Decorator, target: Target, given: Expr, out: &mut Block) -> Stmt {
+        if let Target::Func(def, module, local) = target {
+            if matches!(self.target(&d), Target::Func(own, ..) if !Rc::ptr_eq(&own, &def)) {
+                let copy = self.copy_of(&def);
+                if let ExprKind::Call { callee, .. } = &mut d.expr.kind {
+                    **callee = name(&copy.name.name, d.span);
+                }
+                self.place(copy, module, local, d.span, vec![], out);
+            }
+        }
+        stmt(StmtKind::Expr(call(d.expr, vec![given], d.span)), d.span)
+    }
+
+    /// The function under a name of its own
+    fn copy_of(&mut self, def: &FuncDef) -> FuncDef {
+        self.count += 1;
+        let mut copy = def.clone();
+        copy.name = ident(format!("{}.{}", def.name.name, self.count), def.name.span);
+        (copy.export, copy.doc) = (false, None);
+        copy
+    }
+
+    /// Adds a copy of a decorator to the module of the decorator. `kept`: other names to import from there.
+    fn place(&mut self, copy: FuncDef, module: Option<ModId>, local: bool, at: Span, kept: Vec<Name>, out: &mut Block) {
+        let (copy_name, span) = (copy.name.name.clone(), copy.span);
+        let copy = stmt(StmtKind::Func(Rc::new(copy)), span);
+        match module {
+            None if local => out.push(copy),
+            None => self.extra.push(copy),
+            Some(m) => {
+                self.mods[m.0 as usize].ast.body.push(copy);
+                // The import of the copy; nothing else in this file has the place of the decorator.
+                let at = Span { hi: at.lo, ..at };
+                let import = Import::From { path: vec![ident("decorator", at)], names: std::iter::once(copy_name).chain(kept).map(|n| (ident(n, at), None)).collect() };
+                self.imports.insert(at, m);
+                self.extra.push(stmt(StmtKind::Import(import), at));
+            }
+        }
     }
 
     fn unknown(&mut self, d: &Decorator, place: &Place) {
@@ -1628,7 +1679,11 @@ impl Pass<'_> {
             own.decorators = outer.into_iter().chain(inner).collect();
             out.push(stmt(StmtKind::Func(Rc::new(own)), span));
             // The lowest one is called first.
-            out.extend(calls.into_iter().rev().map(|(d, _)| stmt(StmtKind::Expr(call(d.expr, vec![name(&n, d.span)], d.span)), d.span)));
+            for (d, t) in calls.into_iter().rev() {
+                let given = name(&n, d.span);
+                let run = self.direct_call(d, t, given, out);
+                out.push(run);
+            }
             return;
         }
         // Without types the first call decides them, as for a lambda in a variable.
@@ -1829,10 +1884,7 @@ impl Pass<'_> {
                 return Some(Applied { value: call(d.expr.clone(), vec![value], at), result, object, params: None });
             }
         };
-        self.count += 1;
-        let mut copy = (*def).clone();
-        copy.name = ident(format!("{}.{}", def.name.name, self.count), def.name.span);
-        (copy.export, copy.doc) = (false, None);
+        let mut copy = self.copy_of(&def);
         copy.decorators.clear();
         self.inside.push(def.name.span);
         self.block(&mut copy.body, false);
@@ -1908,19 +1960,7 @@ impl Pass<'_> {
             }
         };
         copy.generics.extend(letters);
-        let copy = stmt(StmtKind::Func(Rc::new(copy)), def.span);
-        match module {
-            None if local => out.push(copy),
-            None => self.extra.push(copy),
-            Some(m) => {
-                self.mods[m.0 as usize].ast.body.push(copy);
-                // The import of the copy; nothing else in this file has the place of the decorator.
-                let at = Span { hi: at.lo, ..at };
-                let import = Import::From { path: vec![ident("decorator", at)], names: std::iter::once(copy_name).chain(kept).map(|n| (ident(n, at), None)).collect() };
-                self.imports.insert(at, m);
-                self.extra.push(stmt(StmtKind::Import(import), at));
-            }
-        }
+        self.place(copy, module, local, at, kept, out);
         let (result, params) = wrapper.map_or((result, None), |w| (w.result, w.params));
         Some(Applied { value: run, result, object: false, params })
     }
@@ -1959,6 +1999,9 @@ fn wrapper_name(deco: &FuncDef) -> Option<String> {
         true => wrapper_name(def)?,
         false => name.to_string(),
     };
+    if two_ways::is_inner(def) {
+        return Some(inner.trim_start_matches('.').to_string());
+    }
     Some(format!("{}.<locals>.{inner}", deco.name.name))
 }
 
@@ -2131,7 +2174,7 @@ fn single_args(e: &mut Expr, args: &str, names: &[Name]) {
         }
         ExprKind::Name(n) if &**n == args => {
             let xs = names.iter().map(|n| name(n, e.span)).collect();
-            e.kind = if names.is_empty() { ExprKind::List(xs) } else { ExprKind::Tuple(xs) };
+            e.kind = ExprKind::Tuple(xs);
         }
         _ => {}
     }
@@ -2215,9 +2258,12 @@ impl Pass<'_> {
                     continue;
                 }
                 t => {
+                    let (d, t) = self.with_call(d.clone(), t);
                     if self.gives_back(&t, &d) {
                         // The lowest one is called first.
-                        calls.insert(0, stmt(StmtKind::Expr(call(d.expr.clone(), vec![name(&c.name.name, d.span)], d.span)), d.span));
+                        let span = d.span;
+                        let run = self.direct_call(d, t, name(&c.name.name, span), &mut calls);
+                        calls.insert(0, run);
                         continue;
                     }
                     "".into()
