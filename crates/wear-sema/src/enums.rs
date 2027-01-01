@@ -276,7 +276,7 @@ pub fn convert(c: ClassDef, kind: Kind, more: Vec<Rc<FuncDef>>, diags: &mut Vec<
     let at = class.span;
 
     let arms = members.iter().map(|(n, v)| MatchArm {
-        patterns: vec![Pattern { kind: PatternKind::Variant { path: vec![class.clone(), n.clone()], args: None }, span: n.span }],
+        patterns: vec![Pattern { kind: PatternKind::Variant { path: vec![class.clone(), n.clone()], args: None, value: None }, span: n.span }],
         guard: None,
         body: vec![ret(v.clone())],
         span: n.span,

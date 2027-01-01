@@ -2,12 +2,19 @@
 //!
 //! In WeaR every round has its own variable. Where its value is read behind the loop, the loop is
 //! rewritten to `for __for_i in xs: i = __for_i; ...`, so that `i` is a variable of the function.
+//!
+//! The same for the names of patterns: `case ["go", place]:` with `print(place)` behind the `match` becomes
+//! `case ["go", __case_place]: place = __case_place; ...`. In Python the names have their new values even if
+//! the guard says no: `case [n] if n > 3` becomes `case [__case_n] if __bound(n := __case_n) and n > 3`.
 
 use crate::scan::{self, Name};
 use std::collections::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
+
+/// The library function that gives a name its value in front of a guard.
+pub const BOUND: &str = "__bound";
 
 pub fn module(body: &mut Block) {
     let mut used: HashSet<Name> = HashSet::new();
@@ -37,7 +44,7 @@ pub fn module(body: &mut Block) {
 /// The functions of a block, wherever they are.
 fn inside(b: &mut Block) {
     let func = |f: &mut Rc<FuncDef>| {
-        if !has_loop(&f.body) {
+        if !binds_in_blocks(&f.body) {
             return;
         }
         let f = Rc::make_mut(f);
@@ -73,7 +80,7 @@ fn nonlocals(b: &Block, out: &mut HashSet<Name>) {
 }
 
 /// Names that the functions in this block read, but for those defined in a loop over that name: they mean the one
-/// of their round. `loops`: the names of the loops around the block.
+/// of their round. `loops`: the names of the loops and cases around the block.
 fn read_inside(b: &Block, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
     for s in b {
         let around = loops.len();
@@ -87,6 +94,14 @@ fn read_inside(b: &Block, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
                 scan::target_names(target, &mut names);
                 loops.extend(names.into_iter().map(|n| n.0));
             }
+            StmtKind::Match { arms, .. } => {
+                for a in arms {
+                    loops.extend(captures(a));
+                    read_inside(&a.body, loops, out);
+                    loops.truncate(around);
+                }
+                continue;
+            }
             _ => {}
         }
         scan::child_blocks(s).into_iter().for_each(|b| read_inside(b, loops, out));
@@ -94,12 +109,21 @@ fn read_inside(b: &Block, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
     }
 }
 
-fn has_loop(b: &Block) -> bool {
+/// The block has a `for` or a `match`.
+fn binds_in_blocks(b: &Block) -> bool {
     b.iter().any(|s| match &s.kind {
-        StmtKind::For { .. } => true,
-        StmtKind::Func(f) => has_loop(&f.body),
-        _ => scan::child_blocks(s).into_iter().any(has_loop),
+        StmtKind::For { .. } | StmtKind::Match { .. } => true,
+        StmtKind::Func(f) => binds_in_blocks(&f.body),
+        _ => scan::child_blocks(s).into_iter().any(binds_in_blocks),
     })
+}
+
+/// The names that a `case` gives values to. One with a capital letter may be a variant, as in `case Empty:`.
+fn captures(a: &MatchArm) -> Vec<Name> {
+    let mut names = vec![];
+    a.patterns.iter().for_each(|p| scan::pattern_names(p, &mut names));
+    names.retain(|n| !n.starts_with(char::is_uppercase));
+    names
 }
 
 /// `kept`: names that others may read at any time.
@@ -128,6 +152,9 @@ fn loop_names(b: &Block, out: &mut Vec<Name>) {
             scan::target_names(target, &mut names);
             out.extend(names.into_iter().map(|n| n.0));
         }
+        if let StmtKind::Match { arms, .. } = &s.kind {
+            out.extend(arms.iter().flat_map(captures));
+        }
         scan::child_blocks(s).into_iter().for_each(|b| loop_names(b, out));
     }
 }
@@ -148,7 +175,57 @@ fn rewrite(b: &mut Block, found: &HashSet<(Span, Name)>) {
             });
             body.splice(0..0, first);
         }
+        if let StmtKind::Match { arms, .. } = &mut s.kind {
+            arms.iter_mut().for_each(|a| rewrite_case(a, found));
+        }
         crate::decorate::blocks_mut(s, &mut |b| rewrite(b, found));
+    }
+}
+
+fn rewrite_case(a: &mut MatchArm, found: &HashSet<(Span, Name)>) {
+    let mut names = captures(a);
+    names.sort();
+    names.dedup();
+    names.retain(|n| found.contains(&(a.span, n.clone())));
+    let mut first = vec![];
+    for n in names.into_iter().rev() {
+        let hidden: Name = format!("__case_{n}").into();
+        let mut span = a.span;
+        a.patterns.iter_mut().for_each(|p| {
+            rename_pattern(p, &mut |i| {
+                if i.name == n {
+                    (i.name, span) = (hidden.clone(), i.span);
+                }
+            })
+        });
+        let kind = |kind: ExprKind| Expr { kind, span };
+        let (new, name) = (kind(ExprKind::Name(hidden)), kind(ExprKind::Name(n.clone())));
+        match a.guard.take() {
+            Some(g) => {
+                let value = kind(ExprKind::Walrus { name: Ident { name: n, span }, value: Box::new(new) });
+                let bound = crate::decorate::call(crate::decorate::name(BOUND, span), vec![value], span);
+                let all = ExprKind::And(Box::new(bound), Box::new(g));
+                a.guard = Some(kind(all));
+            }
+            None => first.push(Stmt { kind: StmtKind::Assign { targets: vec![name], value: new }, span }),
+        }
+    }
+    a.body.splice(0..0, first);
+}
+
+fn rename_pattern(p: &mut Pattern, f: &mut dyn FnMut(&mut Ident)) {
+    match &mut p.kind {
+        PatternKind::Name(n) | PatternKind::Rest(Some(n)) => f(n),
+        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) | PatternKind::List(ps) | PatternKind::Or(ps) => {
+            ps.iter_mut().for_each(|p| rename_pattern(p, f))
+        }
+        PatternKind::Field(_, p) => rename_pattern(p, f),
+        PatternKind::As(p, n) => {
+            rename_pattern(p, f);
+            f(n);
+        }
+        PatternKind::Dict(ps) => ps.iter_mut().for_each(|p| rename_pattern(&mut p.1, f)),
+        _ => {}
     }
 }
 
@@ -161,7 +238,7 @@ fn rename(t: &mut Expr, f: &mut dyn FnMut(&mut Name, Span)) {
     }
 }
 
-/// Finds the loops after which `name` may be read, going through the code backwards.
+/// Finds the loops and cases after which `name` may be read, going through the code backwards.
 struct Live {
     name: Name,
     found: HashSet<Span>,
@@ -236,11 +313,20 @@ impl Live {
                 (head && !(own && full)) || self.reads(iter)
             }
             StmtKind::Match { subject, arms } => {
-                let mut any = live || self.reads(subject);
-                for a in arms {
-                    any |= self.block(&a.body, live) || a.guard.as_ref().is_some_and(|g| self.reads(g));
+                // Whether the name may be read where the arms before this one do not match.
+                let mut behind = live;
+                for a in arms.iter().rev() {
+                    let own = captures(a).contains(&self.name);
+                    let left = live || self.error || (self.stop && breaks(&a.body)) || (self.next && continues(&a.body));
+                    if own && (left || (behind && a.guard.is_some())) {
+                        self.found.insert(a.span);
+                    }
+                    let mut values = vec![];
+                    a.patterns.iter().for_each(|p| scan::pattern_values(p, &mut values));
+                    let here = self.block(&a.body, live) || a.guard.as_ref().is_some_and(|g| self.reads(g));
+                    behind |= (here && !own) || values.into_iter().any(|e| self.reads(e));
                 }
-                any
+                behind || self.reads(subject)
             }
             StmtKind::Try { body, handlers, orelse, finally } => {
                 let end = match finally {
@@ -288,10 +374,19 @@ impl Live {
 
 /// The loop around this block can be left with `break`.
 fn breaks(b: &Block) -> bool {
+    leaves(b, &|s| matches!(s, StmtKind::Break))
+}
+
+fn continues(b: &Block) -> bool {
+    leaves(b, &|s| matches!(s, StmtKind::Continue))
+}
+
+/// The block has such a statement that belongs to the loop around it.
+fn leaves(b: &Block, is: &dyn Fn(&StmtKind) -> bool) -> bool {
     b.iter().any(|s| match &s.kind {
-        StmtKind::Break => true,
-        StmtKind::While { orelse, .. } | StmtKind::For { orelse, .. } => orelse.as_ref().is_some_and(breaks),
-        _ => scan::child_blocks(s).into_iter().any(breaks),
+        k if is(k) => true,
+        StmtKind::While { orelse, .. } | StmtKind::For { orelse, .. } => orelse.as_ref().is_some_and(|b| leaves(b, is)),
+        _ => scan::child_blocks(s).into_iter().any(|b| leaves(b, is)),
     })
 }
 

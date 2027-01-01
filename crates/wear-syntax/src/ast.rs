@@ -120,8 +120,8 @@ pub enum PatternKind {
     /// Literal: int, float, str, bool, none (possibly negated number).
     Literal(Expr),
     /// `Circle(r)`, `Shape.Circle(r)`, `Shape.Empty`, a data class `Point(x, y)`, or any class name
-    /// `Dog(d)` for type tests.
-    Variant { path: Vec<Ident>, args: Option<Vec<Pattern>> },
+    /// `Dog(d)` for type tests. `value`: a name with dots may also be a value, as in `case Config.LIMIT:`.
+    Variant { path: Vec<Ident>, args: Option<Vec<Pattern>>, value: Option<Box<Expr>> },
     Tuple(Vec<Pattern>),
     /// `[a, b, *rest]`; at most one `Rest`.
     List(Vec<Pattern>),

@@ -1,0 +1,30 @@
+['max', 'other'] name other pi pi max
+['max', 'eleven', 'low', 'high', 'other']
+none max n3
+10 max
+ka name
+true yes
+false no
+1 one
+0 zero
+1.0 one
+0.0 zero
+10.0 max
+[10, 1, 'a'] list [1, 'a']
+[11] other
+{'k': 'ka', 'v': 3} dict 3
+{'k': 'x', 'v': 3} other
+none other
+inf inf
+true yes
+1 one
+0 zero
+1.0 one
+false no
+limit free start edge 2 1,2
+r b
+[false, true]
+red
+low
+?
+max int

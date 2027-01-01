@@ -1197,10 +1197,14 @@ impl Parser<'_> {
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
             let args = self.sub_patterns(false)?;
-            return Ok(PatternKind::Variant { path, args: Some(args) });
+            return Ok(PatternKind::Variant { path, args: Some(args), value: None });
         }
         if path.len() > 1 {
-            return Ok(PatternKind::Variant { path, args: None });
+            let value = path[1..].iter().fold(Expr { kind: ExprKind::Name(path[0].name.clone()), span: path[0].span }, |obj, name| {
+                let span = Span { hi: name.span.hi, ..obj.span };
+                Expr { kind: ExprKind::Attr { obj: Box::new(obj), name: name.clone(), optional: false }, span }
+            });
+            return Ok(PatternKind::Variant { path, args: None, value: Some(Box::new(value)) });
         }
         let Some(one) = path.pop() else { return Err(Reported) };
         self.bind(&one.name);

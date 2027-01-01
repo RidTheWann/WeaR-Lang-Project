@@ -703,7 +703,10 @@ pub fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
         }
         StmtKind::Match { subject, arms } => {
             f(subject);
-            arms.iter_mut().filter_map(|a| a.guard.as_mut()).for_each(f);
+            for a in arms {
+                a.patterns.iter_mut().for_each(|p| pattern_values_mut(p, f));
+                a.guard.iter_mut().for_each(&mut *f);
+            }
         }
         StmtKind::Return(e) | StmtKind::Yield(e) => e.iter_mut().for_each(f),
         StmtKind::YieldFrom(e) => f(e),
@@ -712,6 +715,19 @@ pub fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
             f(cond);
             msg.iter_mut().for_each(f);
         }
+        _ => {}
+    }
+}
+
+/// `Config.LIMIT` in `case Config.LIMIT:`
+fn pattern_values_mut(p: &mut Pattern, f: &mut dyn FnMut(&mut Expr)) {
+    match &mut p.kind {
+        PatternKind::Variant { value: Some(e), .. } => f(e),
+        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) | PatternKind::List(ps) | PatternKind::Or(ps) => {
+            ps.iter_mut().for_each(|p| pattern_values_mut(p, f))
+        }
+        PatternKind::Field(_, p) | PatternKind::As(p, _) => pattern_values_mut(p, f),
+        PatternKind::Dict(ps) => ps.iter_mut().for_each(|p| pattern_values_mut(&mut p.1, f)),
         _ => {}
     }
 }
@@ -2300,6 +2316,8 @@ impl Pass<'_> {
             }
         }
         let on = |n: &str| on.get(n).copied().unwrap_or(false);
+        // `kind = "x"` above `name: str`: the first argument is `name`.
+        c.fields.sort_by_key(|f| f.ty.is_none());
         let mut all = self.inherited_all(c);
         let inherits = !all.is_empty();
         let mut named = on("kw_only");

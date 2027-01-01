@@ -1516,6 +1516,10 @@ def __found_in(xs, x) -> bool:
             return true
     return false
 
+# `case [n] if n > 3` with `n` read behind the `match`: gives the name its value in front of the guard.
+def __bound(x) -> bool:
+    return true
+
 # At most n elements.
 def __first(xs, n: int):
     out = []

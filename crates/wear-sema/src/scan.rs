@@ -153,7 +153,12 @@ pub fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
         StmtKind::While { cond, .. } => vec![cond],
         StmtKind::For { iter, .. } => vec![iter],
         StmtKind::Match { subject, arms } => {
-            std::iter::once(subject).chain(arms.iter().filter_map(|a| a.guard.as_ref())).collect()
+            let mut v = vec![subject];
+            for a in arms {
+                a.patterns.iter().for_each(|p| pattern_values(p, &mut v));
+                v.extend(&a.guard);
+            }
+            v
         }
         StmtKind::Return(e) | StmtKind::Yield(e) => e.iter().collect(),
         StmtKind::Raise(e, cause) => e.iter().chain(cause.iter()).collect(),
@@ -355,6 +360,19 @@ pub fn pattern_names(p: &Pattern, out: &mut Vec<Name>) {
             out.push(n.name.clone());
         }
         PatternKind::Dict(ps) => ps.iter().for_each(|p| pattern_names(&p.1, out)),
+        _ => {}
+    }
+}
+
+/// `Config.LIMIT` in `case Config.LIMIT:`
+pub fn pattern_values<'p>(p: &'p Pattern, out: &mut Vec<&'p Expr>) {
+    match &p.kind {
+        PatternKind::Variant { value: Some(e), .. } => out.push(e),
+        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) | PatternKind::List(ps) | PatternKind::Or(ps) => {
+            ps.iter().for_each(|p| pattern_values(p, out))
+        }
+        PatternKind::Field(_, p) | PatternKind::As(p, _) => pattern_values(p, out),
+        PatternKind::Dict(ps) => ps.iter().for_each(|p| pattern_values(&p.1, out)),
         _ => {}
     }
 }
@@ -707,7 +725,9 @@ impl Free {
                         let mut names = vec![];
                         a.patterns.iter().for_each(|p| pattern_names(p, &mut names));
                         self.scopes.push(names.into_iter().collect());
-                        a.guard.iter().for_each(|g| self.expr(g));
+                        let mut values = vec![];
+                        a.patterns.iter().for_each(|p| pattern_values(p, &mut values));
+                        values.into_iter().chain(&a.guard).for_each(|g| self.expr(g));
                         self.block(&a.body);
                         self.scopes.pop();
                     }
