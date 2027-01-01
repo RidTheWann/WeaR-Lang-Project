@@ -405,8 +405,19 @@ impl Typing {
                 if path.len() == 1 && &**word == "type" && count > 0 {
                     return self.class(args, param, span);
                 }
-                let known = CONTAINERS.contains(&&*path[path.len() - 1].name);
-                match all(args) {
+                let last = &*path[path.len() - 1].name;
+                let known = CONTAINERS.contains(&last);
+                // `list[int | float]` and `dict[str, int | float]` keep the ints.
+                let both = known && !self.is_std && !last.eq_ignore_ascii_case("tuple") && args.iter().any(|a| self.is_number(a));
+                if both && param {
+                    return Some(TypeExpr { kind: TypeExprKind::Name { path, args: vec![] }, span });
+                }
+                let args = if both {
+                    args.into_iter().map(|a| if self.is_number(&a) { Some(self.mixed(a.span)) } else { self.normal(a, param) }).collect()
+                } else {
+                    all(args)
+                };
+                match args {
                     Some(args) => TypeExprKind::Name { path, args },
                     // `list[Any]`: the contents are found out.
                     None if known => TypeExprKind::Name { path, args: vec![] },
@@ -415,6 +426,12 @@ impl Typing {
             }
         };
         Some(TypeExpr { kind, span })
+    }
+
+    /// The type of values of several types
+    fn mixed(&self, span: Span) -> TypeExpr {
+        self.mixes.set(true);
+        named(MIXED, vec![], span)
     }
 
     /// The name `T` in `type[T]`
@@ -436,7 +453,9 @@ impl Typing {
     /// `int | float`, perhaps with `None`
     fn is_number(&self, t: &TypeExpr) -> bool {
         match &t.kind {
+            TypeExprKind::Optional(t) => self.is_number(t),
             TypeExprKind::Name { path, .. } if path.len() == 1 && self.numbers.contains(&path[0].name) => true,
+            TypeExprKind::Name { path, args } if args.len() == 1 && self.names.get(&joined(path)) == Some(&"Optional") => self.is_number(&args[0]),
             TypeExprKind::Name { path, args } if self.names.get(&joined(path)) == Some(&"Union") => {
                 let has = |n: &str| args.iter().any(|a| is(a, n));
                 has("int") && has("float") && args.iter().all(|a| is(a, "int") || is(a, "float") || is(a, "none"))
@@ -605,6 +624,10 @@ impl Typing {
                     let inner: Vec<Ident> = bound.iter().chain(&c.generics).cloned().collect();
                     self.within(&inner, |t| {
                         for f in &mut c.fields {
+                            if !t.is_std && f.ty.as_ref().is_some_and(|x| t.is_number(x)) {
+                                f.ty = f.ty.as_ref().map(|x| t.mixed(x.span));
+                                continue;
+                            }
                             let had = f.ty.is_some();
                             t.annotation(&mut f.ty, false, true);
                             if f.ty.as_ref().is_some_and(|x| t.normal(x.clone(), false).is_none()) {

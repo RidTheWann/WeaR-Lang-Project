@@ -1,0 +1,16 @@
+# Methods found by a computed name: one gives a text, one maybe, one nothing and one only raises.
+class Game:
+    def do_look(self): return "look"
+    def do_go(self, where): return "go " + where if where else None
+    def do_quit(self): raise ValueError("quit")
+    def do_reset(self): self.n = 0
+    def run(self, line):
+        verb, *rest = line.split()
+        handler = getattr(self, f"do_{verb}", None)
+        if handler is None: return "what?"
+        try: return handler(*rest)
+        except TypeError: return verb + " what?"
+g = Game()
+for l in ["look", "go north", "go", "dance", "reset"]: print(g.run(l))
+try: g.run("quit")
+except ValueError as e: print(e)

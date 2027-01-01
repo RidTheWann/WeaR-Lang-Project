@@ -1,0 +1,21 @@
+b 2
+['aa', none]
+b 2
+['aa', none]
+a aaa
+b 3
+b none
+b 2
+['aa', none]
+sort none
+pop 3
+hi
+say none
+len 2
+[1, 2]
+first 2
+none none
+first 1
+2 [2, 2]
+1 [2]
+[none, 8] [none] [4, 6]

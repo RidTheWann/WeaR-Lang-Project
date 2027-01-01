@@ -1,0 +1,52 @@
+InsufficientFunds need 1000.00, have 588.00 412.0
+ValueError a deposit is positive
+ValueError not an amount: '12 eur'
+TypeError EUR and USD
+ok -100.00 EUR
+===================== Ana (1000) =====================
+-- 2024-01 -------------------------------------------
+30.01. salary              1,250.50 EUR   1,250.50 EUR  #income #job
+31.01. book                  -49.99 EUR   1,200.51 EUR  #fun
+-- 2024-02 -------------------------------------------
+02.02. to Bo                -600.00 EUR     600.51 EUR  #transfer
+08.02. rent                 -700.51 EUR    -100.00 EUR  #home
+===================== Bo (1001) ======================
+-- 2024-02 -------------------------------------------
+02.02. from Ana              600.00 EUR     600.00 EUR  #transfer
+-- 2024-03 -------------------------------------------
+05.03. lunch                 -12.00 EUR     588.00 EUR
+Counter({'withdrawal': 4, 'deposit': 2}) [('Ana', '1,250.50 EUR'), ('Ana', '-600.00 EUR'), ('Bo', '600.00 EUR'), ('Ana', '-700.51 EUR')]
+<Account 1000 Ana: -100.00 EUR> 4 true rent ['d', 'w']
+{1: '1,200.51 EUR', 2: '-700.51 EUR', 3: '-12.00 EUR'}
+salary rent
+['1,250.50 EUR', '1,200.51 EUR', '600.51 EUR', '-100.00 EUR'] 3.03 EUR 4.98 EUR
+[Money(cents=-3, currency='EUR'), Money(cents=4, currency='EUR'), Money(cents=5, currency='EUR')] true false
+[
+ {
+  "when": "2024-02-02",
+  "kind": "deposit",
+  "amount": {
+   "cents": 60000,
+   "currency": "EUR"
+  },
+  "note": "from Ana",
+  "tags": [
+   "transfer"
+  ]
+ },
+ {
+  "when": "2024-03-05",
+  "kind": "withdrawal",
+  "amount": {
+   "cents": -1200,
+   "currency": "EUR"
+  },
+  "note": "lunch",
+  "tags": []
+ }
+]
+true Entry(when=datetime.date(2024, 2, 2), kind='deposit', amount=Money(cents=60000, currency='EUR'), note='from Ana', tags={'transfer'})
+The quick brown fox jumps over
+  the lazy dog and runs away
+  from the angry bear
+{1000: 'Ana', 1001: 'Bo'} 1002

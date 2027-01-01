@@ -1,0 +1,53 @@
+# A function without a result among others gives none; the results of the others stay.
+def a(n): return "a" * n
+def b(n): print("b", n)
+fs = []
+fs.append(a)
+fs.append(b)
+print([f(2) for f in fs])
+def a(n): return "a" * n
+def b(n): print("b", n)
+fs = [a, b]
+print([f(2) for f in fs])
+t = {"a": a, "b": b}
+for k in t: print(k, t[k](3))
+def a2(n): return "a" * n
+def b2(n): print("b", n)
+def keep(f): gs.append(f)
+gs = []
+keep(a2)
+keep(b2)
+print([f(2) for f in gs])
+xs = [3, 1, 2]
+d = {"a": 1}
+acts = {"sort": lambda: xs.sort(), "pop": lambda: xs.pop(), "say": lambda: print("hi"), "len": lambda: len(xs)}
+for k, f in acts.items():
+    r = f()
+    print(k, r)
+print(xs)
+hooks = []
+def on(f):
+    hooks.append(f)
+    return f
+@on
+def first(x): print("first", x)
+@on
+def second(x): return [x, x]
+@on
+def third(x):
+    if x > 1: return [x]
+for h in hooks:
+    r = h(2)
+    if r: print(len(r), r)
+    else: print("none", r)
+    h(1)
+class Bus:
+    def __init__(self): self.subs = {}
+    def sub(self, name, f): self.subs.setdefault(name, []).append(f)
+    def pub(self, name, *args): return [f(*args) for f in self.subs.get(name, [])]
+log = []
+b = Bus()
+b.sub("x", lambda a: log.append(a))
+b.sub("x", lambda a: a * 2)
+b.sub("y", lambda a: log.append(a + 1))
+print(b.pub("x", 4), b.pub("y", 5), log)

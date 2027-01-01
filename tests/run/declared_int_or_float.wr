@@ -1,0 +1,44 @@
+# What is declared as `int | float` keeps the ints.
+from dataclasses import dataclass, field, asdict
+from typing import NamedTuple, Optional
+import math, json
+@dataclass(order=True)
+class Vec:
+    x: int | float
+    y: int | float = 0
+    def __add__(self, o): return Vec(self.x + o.x, self.y + o.y)
+    def length(self) -> float: return math.sqrt(self.x ** 2 + self.y ** 2)
+    def scaled(self, k): return Vec(self.x * k, self.y * k)
+a, b = Vec(3, 4), Vec(1.5)
+print(a, b, a + b, a.length(), b < a, a == Vec(3.0, 4), asdict(a), json.dumps(asdict(b)))
+print(a.scaled(2), a.scaled(0.5), round(a.x / 7, 2), int(b.x), f"{a.x:>5}|{b.x:.3f}|{a.y:03d}")
+class P(NamedTuple):
+    name: str
+    price: float | int
+    old: Optional[float | int] = None
+ps = [P("a", 3), P("b", 2.5, 4), P("c", 1, 1.5)]
+print(ps, sum(p.price for p in ps), max(ps, key=lambda p: p.price).name, sorted(p.price for p in ps))
+print([p.old for p in ps], [p.old - p.price if p.old is not None else "-" for p in ps])
+def mean(xs: list[int | float]) -> float: return sum(xs) / len(xs)
+xs: list[int | float] = [1, 2.5]
+xs.append(7); xs.append(0.5)
+print(xs, mean(xs), mean([1, 2]), sorted(xs), xs[0] + xs[1], [x * 2 for x in xs], max(xs), xs.index(7))
+d: dict[str, int | float] = {}
+for w in ["a", "b", "a"]:
+    if w == "a": d[w] = d.get(w, 0) + 1
+    else: d[w] = d.get(w, 0) + 2.5
+print(d, sum(d.values()), max(d, key=d.get), {k: v / 2 for k, v in d.items()})
+class Acc:
+    total: int | float = 0
+    def __init__(self, start: int | float = 0):
+        self.total: int | float = start
+        self.log: list[int | float] = []
+    def add(self, n: int | float) -> int | float:
+        self.total += n; self.log.append(n)
+        return self.total
+c = Acc()
+print(c.add(3), c.add(2.5), c.add(1), c.log, c.total)
+s: set[int | float] = {1, 2.5}
+print(1 in s, 1.0 in s, len(s), sorted(s))
+m: list[list[int | float]] = [[1, 2.5], [3, 4]]
+print(m, [sum(r) for r in m], list(zip(*m)))

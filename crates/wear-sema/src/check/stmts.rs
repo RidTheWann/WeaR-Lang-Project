@@ -100,6 +100,8 @@ impl<'a> Checker<'a> {
             }
             // A mistake that a handler waits for has its own warning.
             warned |= matches!(out.last(), Some(TStmt { kind: TS::Expr(x), .. }) if self.is_mistake(x));
+            // `self.quit(); return none`, which `getattr(self, name)` made of a method that always raises
+            warned |= out.last().is_some_and(|l| l.span == s.span);
             if !warned && !matches!(s.kind, StmtKind::Pass | StmtKind::Func(_)) {
                 self.diag(Diag::warning(s.span, "this code is never reached", "kode ini tidak pernah dijalankan"));
             }
@@ -2154,9 +2156,11 @@ impl<'a> Checker<'a> {
                             .help(help.0, help.1),
                         );
                     }
-                    None => {
-                        self.mismatch(x.span, x.ty, ret.ty, &Why::Return(name));
-                    }
+                    // `-> str` and a value that may be none
+                    None => match self.present(x, ret.ty, &Why::Return(name.clone())) {
+                        Ok(x) => return vec![st(TS::Return(Some(x)), span)],
+                        Err(x) => self.mismatch(x.span, x.ty, ret.ty, &Why::Return(name)),
+                    },
                 }
                 vec![]
             }

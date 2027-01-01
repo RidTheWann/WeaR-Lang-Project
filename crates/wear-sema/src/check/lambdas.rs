@@ -742,11 +742,17 @@ impl<'a> Checker<'a> {
             if written && self.coro_result(x.ty).is_some() && !self.cxr().env.is_std {
                 self.never_awaited(x.ty, span);
             }
+            if self.value_or_none(x.ty, open, span) {
+                return vec![];
+            }
             return vec![TStmt { kind: TS::Expr(x), span }];
         }
         if let (TyK::Unit, TyK::Optional(_)) = (self.t.get(x.ty), self.t.get(ret)) {
             let none = TExpr::new(TK::None, ret, span);
             return vec![TStmt { kind: TS::Expr(x), span }, TStmt { kind: TS::Return(Some(none)), span }];
+        }
+        if self.t.get(x.ty) == TyK::Unit && self.value_or_none(ret, open, span) {
+            return vec![];
         }
         // `{"add": lambda a, b: a + b, "div": divide}` where `divide` gives a number or a text
         let any = !self.strict && !self.cxr().env.is_std && self.is_json(x.ty) && !self.is_json(ret) && self.is_inferred(open);
