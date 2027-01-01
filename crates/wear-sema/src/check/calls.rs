@@ -122,7 +122,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__takes_none" | "__some_have"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__takes_none" | "__adds_zero" | "__some_have"),
                 _ => false,
             };
             if is_test {
@@ -1720,6 +1720,10 @@ impl<'a> Checker<'a> {
             Ok(r) => return r,
             Err(args) => args,
         };
+        let (o, args) = match self.any_key_call(o, name, args, want, span) {
+            Ok(r) => return r,
+            Err(call) => call,
+        };
         let (name, args) = self.none_default(ty, name, args);
         let args = match self.other_default(&o, ty, name, args, want, span) {
             Ok(x) => return x,
@@ -1880,7 +1884,8 @@ impl<'a> Checker<'a> {
     /// the dict, which keep theirs.
     fn other_default(&mut self, o: &TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Result<TExpr, Vec<CallArg<'a>>> {
         let TyK::Dict(_, v) = self.t.get(ty) else { return Err(args) };
-        let [CallArg { name: None, value: Av::E(key) }, CallArg { name: None, value: Av::E(e) }] = args[..] else { return Err(args) };
+        let [CallArg { name: None, value: key @ (Av::E(_) | Av::T(_)) }, CallArg { name: None, value: Av::E(e) }] = &args[..] else { return Err(args) };
+        let (key, e) = (key.clone(), *e);
         // Only `float("inf")`: another text may be a mistake, which is one with every key.
         let is_float = |e: &Expr| {
             matches!(&e.kind, ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "float")
@@ -1916,7 +1921,7 @@ impl<'a> Checker<'a> {
             self.go_back(&before);
             return Err(args);
         };
-        let key = CallArg { name: None, value: Av::E(key) };
+        let key = CallArg { name: None, value: key };
         let got = self.method_call(o.clone(), "get", span, vec![key], None, span);
         let (st, got) = self.temp("got", got);
         let found = unwrap(got.clone(), v, false);

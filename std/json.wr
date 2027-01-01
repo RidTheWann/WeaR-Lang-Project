@@ -564,6 +564,34 @@ enum Json:
             case Other(x): return x.asked_about("__round__", Json.Int(digits)) ?? Json.Float(self._no_round())
             case _: return Json.Int(round(self.__as_int(), digits))
 
+    # A value of any kind as a key among texts, ints, ...: none if it is of another kind, so it cannot be there.
+    def __str_key(self) -> str?:
+        match self:
+            case Str(v): return v
+            case _: return none
+    def __int_key(self) -> int?:
+        match self:
+            case Int(v): return v
+            case Bool(v): return int(v)
+            case Float(v): return int(v) if abs(v) < 9e18 and v == float(v.floor()) else none
+            case _: return none
+    def __float_key(self) -> float?:
+        match self:
+            case Float(v): return v
+            case Bool(v): return float(v)
+            case Int(v): return float(v) if int(float(v)) == v else none
+            case _: return none
+    def __bool_key(self) -> bool?:
+        match self.__int_key():
+            case 0: return false
+            case 1: return true
+            case _: return none
+    # TypeError if this cannot be a key.
+    def __as_key(self) -> Json:
+        match self:
+            case List(_): raise TypeError("unhashable type: 'list'")
+            case Object(_): raise TypeError("unhashable type: 'dict'")
+            case _: return self
     def __hash__(self) -> int:
         match self:
             case Null: return 7
@@ -631,6 +659,12 @@ enum Json:
             case _:
                 x, y = self._real(), o._real()
                 return x is not none and y is not none and x == y
+    # Equality among the elements of a list: an object is equal to itself, and so is a nan.
+    def __alike__(self, o: Json) -> bool:
+        match (self, o):
+            case (Float(a), Float(b)): return a == b or a != a and b != b
+            case (Other(a), Other(_)): return a.is_same(o) or self == o
+            case _: return self == o
     # `self is o`
     def __is(self, o: Json) -> bool:
         match (self, o):
@@ -811,7 +845,7 @@ class _Held[T](_Thing):
     def is_same(self, o: Json) -> bool:
         match o:
             case Other(x) if isinstance(x, _Held[T]):
-                if __is_class(self.value):
+                if __is_class(self.value) or self.value is set or self.value is dict:
                     return self.value is x.value
                 else:
                     return self.value == x.value
@@ -1080,6 +1114,14 @@ def __more(all: dict[str, Json], key: str, kind: str) -> Json:
     if key in all: return all[key]
     return __no_attr(kind, key)
 
+# The key that is equal to a value of any kind: `row["at"] in seen` where `seen` holds tuples.
+def __same_key(keys, x: Json):
+    for k in keys:
+        if to_json(k) == x: return k
+    return none
+def __no_key(x: Json): raise KeyError(x)
+def __not_in_list(x: Json): raise ValueError(f"{x!r} is not in list")
+def __not_to_remove(x: Json): raise ValueError("list.remove(x): x not in list")
 # `a + b` in the library, with the operators of objects
 def __any_sum(a: Json, b: Json) -> Json: return a + b
 def __no_operator(sign: str, a: Json, b: Json) -> Json: raise _unsupported(sign, a, b)

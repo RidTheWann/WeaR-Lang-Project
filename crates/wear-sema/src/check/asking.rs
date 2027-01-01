@@ -7,6 +7,13 @@ use super::things::Unfit;
 use super::*;
 use wear_syntax::ast::BinOp;
 
+fn returns_self(b: &ast::Block) -> bool {
+    let is_self = |e: &ast::Expr| matches!(&e.kind, ast::ExprKind::Name(n) if &**n == "self");
+    b.iter().any(|s| {
+        matches!(&s.kind, ast::StmtKind::Return(Some(e)) if is_self(e)) || crate::scan::child_blocks(s).into_iter().any(returns_self)
+    })
+}
+
 impl<'a> Checker<'a> {
     /// `__ask(x, "__abs__", args...)` of the library: what the method of the object gives, as a `Json?`. None if
     /// neither the class of `x` nor the one of the object has such a method, or if it does not take the arguments.
@@ -56,6 +63,21 @@ impl<'a> Checker<'a> {
             };
         }
         block(setup, r)
+    }
+
+    /// `0 + x` is another object than `x`: its class has an `__radd__` that knows ints. One with `return self`, as in
+    /// `if other == 0: return self`, gives `x` itself.
+    pub(super) fn adds_zero(&mut self, x: TExpr) -> bool {
+        let Some((f, _)) = self.find_method(x.ty, "__radd__", Some(1)) else { return false };
+        if returns_self(&self.d.func(f).def.body) {
+            return false;
+        }
+        let before = self.moment();
+        let span = x.span;
+        let sum = self.binary(BinOp::Add, int_lit(0, span), x, span);
+        let adds = !matches!(sum.kind, TK::Error) && !self.is_mistake(&sum) && !self.failed_since(&before);
+        self.go_back(&before);
+        adds
     }
 
     /// Something that the program puts into a `Json` has the method `name`.

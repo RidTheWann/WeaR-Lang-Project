@@ -1906,6 +1906,11 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------ indexing
 
     pub fn index_place(&mut self, o: TExpr, index: &'a Expr, span: Span) -> TExpr {
+        self.item(o, index, false, span)
+    }
+
+    /// `o[index]`. `read`: its value is wanted, nothing is stored there.
+    fn item(&mut self, o: TExpr, index: &'a Expr, read: bool, span: Span) -> TExpr {
         let o = self.needed(o, Use::Item);
         match self.kind(o.ty) {
             TyK::Error | TyK::Never => {
@@ -1925,9 +1930,11 @@ impl<'a> Checker<'a> {
                 TExpr::new(TK::Index(o.boxed(), i.boxed(), false), t, span)
             }
             TyK::Dict(k, v) => {
-                let i = self.expr_to(index, k, &Why::Index);
+                let i = self.expr(index, Some(k));
+                let (setup, o, i) = if read { self.any_key(o, i, k) } else { (vec![], o, i) };
+                let i = self.coerce(i, k, &Why::Index);
                 self.need(Op::Repr, k, span);
-                TExpr::new(TK::DictIndex(o.boxed(), i.boxed()), v, span)
+                block(setup, TExpr::new(TK::DictIndex(o.boxed(), i.boxed()), v, span))
             }
             TyK::Str => {
                 let i = self.expr(index, Some(INT));
@@ -1939,7 +1946,7 @@ impl<'a> Checker<'a> {
             }
             TyK::Nom(..) if self.is_named_tuple(o.ty) && self.find_method(o.ty, "__getitem__", None).is_none() => {
                 let all = self.plain_tuple(o);
-                self.index_place(all, index, span)
+                self.item(all, index, read, span)
             }
             TyK::Tuple(ts) => {
                 let v = match &index.kind {
@@ -2009,7 +2016,7 @@ impl<'a> Checker<'a> {
             return self.lambda(LamSrc::Name(e), want, e.span);
         }
         let o = self.value(obj, None);
-        let place = self.index_place(o, index, e.span);
+        let place = self.item(o, index, true, e.span);
         if wide { place } else { self.narrowed(place) }
     }
 
@@ -2546,6 +2553,10 @@ impl<'a> Checker<'a> {
             ("__some_have", [m]) => {
                 let ExprKind::Str(m) = &m.value.kind else { return None };
                 Some(self.some_have(m))
+            }
+            ("__adds_zero", [x]) => {
+                let x = self.expr(&x.value, None);
+                Some(self.adds_zero(x))
             }
             // The type of `x`, which is not evaluated, is some `T?`.
             ("__takes_none", [x]) => {
@@ -3155,6 +3166,17 @@ impl<'a> Checker<'a> {
         if units == [true, true] {
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), UNIT, span);
         }
+        // `print(u) if u > 1 else None`: a call without a result gives none.
+        let calls = [x.ty, y.ty].map(|t| self.t.get(t) == TyK::Unit);
+        let nones = [x.ty, y.ty].map(|t| self.t.get(t) == TyK::NoneT);
+        let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
+        if nones != [false, false] && calls != [false, false] {
+            let [x, y] = [x, y].map(|v| if v.ty == UNIT { v } else { block(run(v), TExpr::new(TK::Zero, UNIT, span)) });
+            return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), UNIT, span);
+        }
+        let lenient = !self.strict && !self.cxr().env.is_std;
+        let as_none = |v: TExpr, call: bool| if call && lenient { block(run(v), TExpr::new(TK::None, NONE_T, span)) } else { v };
+        let (x, y) = (as_none(x, calls[0]), as_none(y, calls[1]));
         let known = want.filter(|w| !self.t.has_vars(*w) && self.t.get(*w) != TyK::Unit);
         let common = match known {
             Some(w) if self.is_json(w) => Some(w),

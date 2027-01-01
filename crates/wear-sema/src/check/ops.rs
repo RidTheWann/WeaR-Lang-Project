@@ -1055,6 +1055,7 @@ impl<'a> Checker<'a> {
                 Err(ab) => ab,
             }
         };
+        let (a, b) = if equality { self.with_none(a, b) } else { (a, b) };
         let mark = self.t.mark();
         let Some(common) = self.join_types(a.ty, b.ty) else {
             self.t.rollback(mark);
@@ -1111,6 +1112,21 @@ impl<'a> Checker<'a> {
             _ => Cmp::Ge,
         };
         TExpr::new(TK::Cmp(c, a.boxed(), b.boxed()), BOOL, span)
+    }
+
+    /// `m == None`, `m in ("+", 3, None)` with a `Json`: its none is equal to every other one.
+    fn with_none(&mut self, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
+        let none = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::NoneT | TyK::Optional(_));
+        let (to_a, to_b) = (self.is_json(a.ty) && none(self, b.ty), self.is_json(b.ty) && none(self, a.ty));
+        if to_a {
+            let b = self.coerce(b, a.ty, &Why::Value);
+            return (a, b);
+        }
+        if to_b {
+            let a = self.coerce(a, b.ty, &Why::Value);
+            return (a, b);
+        }
+        (a, b)
     }
 
     /// `sys.version_info >= (3, 8)`: when the shorter tuple is the beginning of the other one, it is the smaller one.
@@ -1316,7 +1332,7 @@ impl<'a> Checker<'a> {
                 let mut out: Option<TExpr> = None;
                 for i in items {
                     let y = self.value(i, Some(x.ty));
-                    let t = self.cmp_typed(CmpOp::Eq, x.clone(), y, span);
+                    let t = self.equal_element(x.clone(), y, span);
                     out = Some(match out {
                         Some(o) => or(o, t),
                         None => t,
@@ -1341,7 +1357,22 @@ impl<'a> Checker<'a> {
         self.contained(x, c, span)
     }
 
-    fn contained(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
+    /// `x in (y, z)`: an object is found without asking its `__eq__`, and so is a nan.
+    fn equal_element(&mut self, x: TExpr, y: TExpr, span: Span) -> TExpr {
+        let number = |s: &Self, t: &TExpr| matches!(s.t.get(t.ty), TyK::Float(_)) && !t.is_literal();
+        let floats = number(self, &x) && number(self, &y);
+        let objects = self.is_class(x.ty) && self.t.zonk(x.ty) == self.t.zonk(y.ty) && self.find_method(x.ty, "__eq__", Some(1)).is_some();
+        if floats || objects {
+            return self.prelude_call("__alike", vec![x, y], span);
+        }
+        self.cmp_typed(CmpOp::Eq, x, y, span)
+    }
+
+    pub(super) fn contained(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
+        let (x, c) = match self.any_among(x, c, span) {
+            Ok(found) => return found,
+            Err(pair) => pair,
+        };
         match self.kind(c.ty) {
             TyK::Error => TExpr::error(span),
             TyK::Str => {
@@ -1363,7 +1394,7 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     let y = TExpr::new(TK::TupleField(c.clone().boxed(), i as u32), *t, span);
-                    let t = self.cmp_typed(CmpOp::Eq, x.clone(), y, span);
+                    let t = self.equal_element(x.clone(), y, span);
                     out = Some(match out {
                         Some(o) => or(o, t),
                         None => t,

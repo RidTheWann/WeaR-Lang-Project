@@ -2497,8 +2497,9 @@ impl<'a> Checker<'a> {
                 vec![st(TS::Expr(builtin(Builtin::ListRemoveAt, vec![o, i], t, span)), span)]
             }
             TyK::Dict(k, _) => {
-                let key = self.expr_to(index, k, &Why::Index);
-                let mut out = vec![];
+                let key = self.expr(index, Some(k));
+                let (mut out, o, key) = self.any_key(o, key, k);
+                let key = self.coerce(key, k, &Why::Index);
                 let (s1, o) = self.hoist(o, "d");
                 let (s2, key) = self.hoist(key, "k");
                 out.extend(s1.into_iter().chain(s2));
