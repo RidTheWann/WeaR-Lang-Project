@@ -1845,9 +1845,17 @@ impl Pass<'_> {
                     );
                     return None;
                 }
-                hand_over(&mut copy.body, &func.name);
-                copy.params.push(Param { named: true, ..param(func.name.clone(), Some(sig.ty(at)), at) });
+                // `@outer(1)` above `@inner(2)`: `outer(1)` runs before everything that belongs to `inner`.
+                let later = matches!(value.kind, ExprKind::Call { .. });
+                hand_over(&mut copy.body, &func.name, later);
+                let ty = sig.ty(at);
+                let ty = if later { TypeExpr { kind: TypeExprKind::Func { params: vec![], ret: Some(Box::new(ty)) }, span: at } } else { ty };
+                copy.params.push(Param { named: true, ..param(func.name.clone(), Some(ty), at) });
                 copy.ret = None;
+                let value = match later {
+                    true => Expr { kind: ExprKind::Lambda { params: vec![], body: LambdaBody::Expr(Box::new(value)) }, span: at },
+                    false => value,
+                };
                 args.push(Arg { name: Some(func), value });
                 let callee = Box::new(name(&copy_name, at));
                 Expr { kind: ExprKind::Call { callee, args }, span: at }
@@ -1946,15 +1954,16 @@ fn returned(b: &mut Block) -> impl Iterator<Item = &mut FuncDef> {
     })
 }
 
-/// `return deco` becomes `return deco(f)`.
-fn hand_over(b: &mut Block, f: &str) {
+/// `return deco` becomes `return deco(f)`. `later`: `f` is a function that makes the decorated function.
+fn hand_over(b: &mut Block, f: &str, later: bool) {
     for s in b {
         if let StmtKind::Return(Some(e)) = &mut s.kind {
             let span = e.span;
             let callee = std::mem::replace(e, name(f, span));
-            *e = call(callee, vec![name(f, span)], span);
+            let value = if later { call(name(f, span), vec![], span) } else { name(f, span) };
+            *e = call(callee, vec![value], span);
         }
-        blocks_mut(s, &mut |b| hand_over(b, f));
+        blocks_mut(s, &mut |b| hand_over(b, f, later));
     }
 }
 

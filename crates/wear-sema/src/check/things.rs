@@ -557,22 +557,29 @@ impl<'a> Checker<'a> {
             self.pack(Self::arg_pieces(plain), Some(json), span)
         };
         let ty = self.t.dict(STR, json);
+        // In the order of the call.
+        let mut parts: Vec<TExpr> = vec![];
         let mut items = vec![];
-        let mut more = vec![];
         for a in named {
             let Some(n) = a.name else { continue };
             if a.is_named_rest() {
                 let Av::T(d) = a.value else { continue };
                 let d = self.coerce(d, json, &Why::Value);
-                more.push(self.method_call_typed(d, "as_dict", vec![], span));
+                if !items.is_empty() || parts.is_empty() {
+                    parts.push(TExpr::new(TK::DictLit(std::mem::take(&mut items)), ty, span));
+                }
+                parts.push(self.method_call_typed(d, "as_dict", vec![], span));
                 continue;
             }
             let x = self.av(&a.value, Some(json));
             let x = self.coerce(x, json, &Why::Value);
             items.push((str_lit(&n.name, n.span), x));
         }
-        let names = TExpr::new(TK::DictLit(items), ty, span);
-        let names = more.into_iter().fold(names, |names, m| self.method_call_typed(names, "__or__", vec![m], span));
+        if !items.is_empty() || parts.is_empty() {
+            parts.push(TExpr::new(TK::DictLit(items), ty, span));
+        }
+        let first = parts.remove(0);
+        let names = parts.into_iter().fold(first, |names, m| self.method_call_typed(names, "__or__", vec![m], span));
         self.after_call();
         self.method_call_typed(j, "__run__", vec![list, names], span)
     }
