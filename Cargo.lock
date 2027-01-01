@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "wear-backend-c"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "wear-ir",
  "wear-syntax",
@@ -12,7 +12,7 @@ dependencies = [
 
 [[package]]
 name = "wear-backend-js"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "wear-ir",
  "wear-syntax",
@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "wear-cli"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "wear-backend-c",
  "wear-backend-js",
@@ -31,14 +31,14 @@ dependencies = [
 
 [[package]]
 name = "wear-ir"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "wear-syntax",
 ]
 
 [[package]]
 name = "wear-playground"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "wear-backend-js",
  "wear-ir",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "wear-sema"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
 dependencies = [
  "wear-ir",
  "wear-syntax",
@@ -56,4 +56,4 @@ dependencies = [
 
 [[package]]
 name = "wear-syntax"
-version = "2.0.0-alpha.1"
+version = "2.0.0"
