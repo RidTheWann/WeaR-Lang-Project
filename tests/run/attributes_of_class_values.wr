@@ -1,0 +1,92 @@
+# Class attributes, class methods and static methods of a class that is a value: in a variable, a list, a dict or a parameter
+class Top:
+    unit = "a"
+class Under(Top):
+    unit = "b"
+def unit_of(c: type[Top]) -> str: return c.unit
+def any_unit(c): return c.unit
+print(unit_of(Top), unit_of(Under), any_unit(Top), any_unit(Under), [k.unit for k in (Top, Under)])
+for v in [Top, 3]:
+    try: print(v.unit)
+    except AttributeError as e: print(e)
+for v in [Top, 4]: print(hasattr(v, "unit"), getattr(v, "unit", "?"))
+class Shape:
+    sides = 0
+    title: str = "shape"
+    made = 0
+    def __init__(self, n=1): self.n = n
+    @classmethod
+    def one(cls): return cls(1)
+    @classmethod
+    def describe(cls, much: bool = False) -> str:
+        return f"{cls.__name__}:{cls.sides}" + ("!" if much else "")
+    @staticmethod
+    def twice(x): return x * 2
+    def area(self): return 0
+class Square(Shape):
+    sides = 4
+    title = "square"
+    def area(self): return self.n * self.n
+class Tri(Shape):
+    sides = 3
+    @staticmethod
+    def twice(x): return x * 20
+for k in (Square, Tri, Shape):
+    print(k.__name__, k.sides, k.title, k.describe(), k.describe(True), k.describe(much=True), k.twice(4), k(3).area(), k.one().n)
+kinds = {c.title: c for c in [Square, Shape]}
+print(sorted(kinds), kinds["square"].sides, kinds["square"](5).area())
+print(max([Square, Tri, Shape], key=lambda c: c.sides).__name__)
+print(sorted([Square, Tri, Shape], key=lambda c: c.sides)[0].title, sum(c.sides for c in [Square, Tri]))
+def pick(name):
+    return {"s": Square, "t": Tri}[name]
+print(pick("t").sides, pick("s").title, pick("s").describe())
+def info(cls: type[Shape], times: int = 1) -> str:
+    return cls.title * times + str(cls.sides) + cls.describe() + str(cls.twice(1))
+print(info(Square), info(Tri, 2), [info(c) for c in [Shape, Tri]])
+class Factory:
+    def __init__(self, kind: type[Shape]): self.kind = kind
+    def build(self, n): return self.kind(n)
+    def sides(self): return self.kind.sides
+print(Factory(Square).build(3).area(), Factory(Square).sides(), Factory(Tri).sides())
+class Meter:
+    unit = "m"
+    factor = 1
+class Foot:
+    unit = "ft"
+    factor = 0.3
+for c in (Meter, Foot): print(c.unit, c.factor, f"{c.unit}/{c.__name__}")
+class Handler:
+    kind = "base"
+    @classmethod
+    def accepts(cls, name): return name.startswith(cls.kind)
+    def handle(self, name): return f"{self.kind} handles {name}"
+class Csv(Handler):
+    kind = "csv"
+class Xml(Handler):
+    kind = "xml"
+    @classmethod
+    def accepts(cls, name): return "xml" in name
+HANDLERS = [Csv, Xml, Handler]
+def find(name):
+    for h in HANDLERS:
+        if h.accepts(name):
+            return h()
+    return None
+print(find("csv1").handle("csv1"), find("a.xml").handle("a.xml"), find("zzz") is None)
+def find2(name):
+    return next((h for h in HANDLERS if h.accepts(name)), None)
+k = find2("csvx")
+print(k.kind if k else "?", find2("q"))
+by_kind = {h.kind: h for h in HANDLERS}
+print(list(by_kind), by_kind["xml"]().handle("t"), by_kind["xml"].kind, [h.__name__ for h in by_kind.values()])
+class Reg:
+    items = {}
+    @classmethod
+    def add(cls, k): cls.items[k.kind] = k
+for h in HANDLERS: Reg.add(h)
+print(sorted(Reg.items), Reg.items["csv"].kind)
+def total(ks):
+    n = 0
+    for k in ks: n += len(k.kind)
+    return n
+print(total(HANDLERS), total([Csv]))

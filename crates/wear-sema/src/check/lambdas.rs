@@ -744,6 +744,11 @@ impl<'a> Checker<'a> {
             let none = TExpr::new(TK::None, ret, span);
             return vec![TStmt { kind: TS::Expr(x), span }, TStmt { kind: TS::Return(Some(none)), span }];
         }
+        // `{"add": lambda a, b: a + b, "div": divide}` where `divide` gives a number or a text
+        let any = !self.strict && !self.cxr().env.is_std && self.is_json(x.ty) && !self.is_json(ret) && self.is_inferred(open);
+        if any && self.widen(x.ty, open, &Why::Element, span) {
+            return vec![];
+        }
         let x = self.coerce(x, open, &Why::Return("lambda".into()));
         vec![TStmt { kind: TS::Return(Some(x)), span }]
     }

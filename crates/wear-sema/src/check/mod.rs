@@ -1285,8 +1285,10 @@ impl<'a> Checker<'a> {
             if let Some(i) = init {
                 self.insts[id.ix()].leaks_self = i.leaks;
                 let blank = self.check_init_uses(&i);
-                let me = TExpr::new(TK::Var(params[0]), i.class, def.name.span);
-                body.splice(0..0, self.blank_fields(blank, me));
+                if let (false, Some(me)) = (blank.is_empty(), params.first()) {
+                    let me = TExpr::new(TK::Var(*me), i.class, def.name.span);
+                    body.splice(0..0, self.blank_fields(blank, me));
+                }
             }
             return (params, body);
         }

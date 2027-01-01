@@ -1,0 +1,16 @@
+# getattr(self, name, self.generic) where a subclass has a default method that always raises
+class Visitor:
+    def visit(self, n):
+        return getattr(self, "visit_" + type(n).__name__, self.generic)(n)
+    def generic(self, n): return "generic"
+class Num: pass
+class Neg: pass
+class Show(Visitor):
+    def visit_Num(self, n): return "num"
+class Strict(Visitor):
+    def visit_Neg(self, n): return "neg"
+    def generic(self, n): raise TypeError("no " + type(n).__name__)
+print(Show().visit(Neg()), Show().visit(Num()), Strict().visit(Neg()))
+try: print(Strict().visit(Num()))
+except TypeError as e: print("error", e)
+for v in [Show(), Strict(), Visitor()]: print(v.visit(Neg()))

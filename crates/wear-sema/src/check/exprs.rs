@@ -2438,6 +2438,12 @@ impl<'a> Checker<'a> {
             let here = std::mem::take(self.flow());
             return Cond { expr, yes: here.clone(), no: here, known: None };
         }
+        if v.is_simple() && (self.is_json(ty) && self.find_method(ty, m, None).is_none() || matches!(self.t.get(ty), TyK::Func(..))) {
+            if let Some(expr) = self.value_has(&v, m, span) {
+                let here = std::mem::take(self.flow());
+                return Cond { expr: TExpr { span, ..expr }, yes: here.clone(), no: here, known: None };
+            }
+        }
         let own = |s: &Self| matches!(s.t.get(plain), TyK::Nom(d, _) if matches!(s.d.ty(d).kind, TypeKind::Class | TypeKind::Struct) && !s.is_std_mod(s.d.ty(d).module));
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some() || m == "__dict__" && own(self);
         let mut below = vec![];

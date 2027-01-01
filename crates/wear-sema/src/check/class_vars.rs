@@ -93,7 +93,9 @@ impl<'a> Checker<'a> {
     /// where the class keeps the list.
     pub(super) fn value_for_all(&mut self, class: Ty, field: u32) -> Option<TExpr> {
         let is_kept = |e: &Expr| matches!(&e.kind, ast::ExprKind::Attr { name, .. } if name.name.ends_with(crate::class_bodies::ONCE));
-        let kept = self.default_expr(class, field).is_some_and(|(e, _)| is_kept(e));
+        // A text stays the same in a field for any kind of value, too.
+        let is_plain = |e: &Expr| matches!(e.kind, ast::ExprKind::Int(_) | ast::ExprKind::Float(_) | ast::ExprKind::Str(_) | ast::ExprKind::Bool(_) | ast::ExprKind::None);
+        let kept = self.default_expr(class, field).is_some_and(|(e, _)| is_kept(e) || is_plain(e));
         self.field_default(class, field).filter(|v| kept || v.is_literal() || self.never_changes(v.ty))
     }
 

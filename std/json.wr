@@ -603,6 +603,11 @@ enum Json:
             case Other(x) if x.can_run(): return x.shown().removeprefix("<function ").removesuffix(">")
             case _: raise self._lacks("__name__")
 
+    def __class_name(self) -> str:
+        match self:
+            case Other(x) if x.can_run(): return self.__fn_name()
+            case _: return ""
+
     # It is the function or the class with this name.
     def __is_fn(self, name: str) -> bool:
         match self:
