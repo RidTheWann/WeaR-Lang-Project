@@ -78,6 +78,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # v2.1.0-beta.1 is a test version, v2.1.0 is not.
-          case "$GITHUB_REF_NAME" in *-*) kind=--prerelease ;; *) kind= ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "WeaR $GITHUB_REF_NAME" --generate-notes $kind
+          # A tag made on the page "Releases" has its release already.
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # v2.1.0-beta.1 is a test version, v2.1.0 is not.
+            case "$GITHUB_REF_NAME" in *-*) kind=--prerelease ;; *) kind= ;; esac
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "WeaR $GITHUB_REF_NAME" --generate-notes --verify-tag $kind
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
