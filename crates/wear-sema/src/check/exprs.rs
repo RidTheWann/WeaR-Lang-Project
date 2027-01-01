@@ -3054,8 +3054,7 @@ impl<'a> Checker<'a> {
             (false, TyK::Optional(t)) if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Unit) => Some(t),
             _ => None,
         };
-        // `d.get("run") or start` where nobody knows what the dict `d` holds
-        let y = if inner.is_some_and(|t| self.t.open_var(t).is_some()) { self.any_function_part(y) } else { y };
+        let y = self.function_beside(y, inner.unwrap_or(x.ty));
         if let Some((t, common)) = inner.and_then(|t| Some((t, self.join_operands(t, y.ty, want, as_text, span)?))) {
             let y = self.coerce(y, common, &Why::Value);
             let (st, r) = self.temp("v", x);
@@ -3182,6 +3181,7 @@ impl<'a> Checker<'a> {
         }
         // `show() if on else none`
         let (tx, ty) = (x.ty, y.ty);
+        let (x, y) = (self.function_beside(x, ty), self.function_beside(y, tx));
         let (x, y) = (self.branch_value(x, ty), self.branch_value(y, tx));
         let known = want.filter(|w| !self.t.has_vars(*w) && self.t.get(*w) != TyK::Unit);
         let common = match known {

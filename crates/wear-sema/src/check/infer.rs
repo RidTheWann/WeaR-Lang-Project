@@ -669,6 +669,7 @@ impl<'a> Checker<'a> {
 
     /// Converts `e` to type `to` where the language allows it, else reports an error.
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
+        let e = self.function_beside(e, to);
         if self.takes_any(e.ty, to, why, e.span) || self.grows_to_any(e.ty, to, why, e.span) {
             let span = e.span;
             return self.try_coerce(e, to).unwrap_or(TExpr::error(span));

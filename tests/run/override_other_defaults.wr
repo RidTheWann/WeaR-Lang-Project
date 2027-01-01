@@ -1,0 +1,51 @@
+# Overriding methods with other default values, called through the base class
+class Shape:
+    def __init__(self, n): self.n = n
+    def area(self, scale=1, unit="cm"): return f"shape {self.n * scale}{unit}"
+    def show(self): return self.area()
+    def log(self, *parts, sep=" "): print("S", sep.join(parts))
+    def grow(self, by=1): self.n += by
+class Square(Shape):
+    def area(self, scale=2, unit="cm"): return f"square {self.n * scale}{unit}"
+    def log(self, *parts, sep="-"): print("Q", sep.join(parts))
+    def grow(self, by=10): self.n += by
+class Big(Square):
+    def area(self, scale=3, unit="m"): return f"big {self.n * scale}{unit}"
+class Small(Shape):
+    pass
+class Tiny(Small):
+    def area(self, scale=0.5, unit="mm"): return f"tiny {self.n * scale}{unit}"
+shapes = [Shape(1), Square(2), Big(3), Small(4), Tiny(5)]
+for s in shapes:
+    print(s.area(), s.area(7), s.area(unit="x"), s.area(1, "y"), s.show())
+    s.log("a", "b"); s.log("a", sep="+"); s.grow(); s.grow(by=2); print(s.n)
+def total(shapes):
+    def key(s): return s.area()
+    return sorted(key(s) for s in shapes), [s.area() for s in shapes if s.n > 3], max(shapes, key=lambda s: s.area()).n
+print(total(shapes))
+count = [0]
+def pick():
+    count[0] += 1
+    return shapes[2]
+print(pick().area(), count, pick().area(scale=len(count)), count)
+class Node:
+    def visit(self, depth=0, seen=None): return ("node", depth, seen)
+class Leaf(Node):
+    def visit(self, depth=5, seen=()): return ("leaf", depth, len(seen))
+class Pt:
+    def move(self, dx=1, dy=1): return (dx, dy)
+class Pt2(Pt):
+    def move(self, dx=1, dy=-1): return (dx, dy)
+def go(p): return p.move(), p.move(3), p.move(dy=0)
+print(go(Pt()), go(Pt2()))
+ps = {"a": Pt(), "b": Pt2()}
+print({k: p.move() for k, p in ps.items()})
+for p in ps.values():
+    xs = [4]
+    print(p.move(*xs), p.move(*[1, 2]))
+class Animal:
+    def speak(self, sound=None): return sound or "..."
+class Dog(Animal):
+    def speak(self, sound="woof"): return sound
+def voices(zoo): return [z.speak() for z in zoo], [z.speak("hm") for z in zoo]
+print(voices([Dog(), Animal()]))

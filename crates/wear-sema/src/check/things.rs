@@ -763,6 +763,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `d.get("run") or start`, where nobody knows what the dict `d` holds: another dict may have a function of another
+    /// kind. `other`: type of the value that stands in the same place.
+    pub(super) fn function_beside(&mut self, x: TExpr, other: Ty) -> TExpr {
+        if self.t.open_var(other).is_some() { self.any_function_part(x) } else { x }
+    }
+
     /// A function value as a `Json`.
     pub(super) fn function_value(&mut self, f: TExpr, span: Span) -> Option<TExpr> {
         // The function itself tells more than its type: names and defaults.

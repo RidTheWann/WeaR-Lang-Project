@@ -1766,6 +1766,10 @@ impl<'a> Checker<'a> {
                 );
                 return TExpr { ty, ..TExpr::error(span) };
             }
+            let below = self.other_defaults(ty, f, &args);
+            if !below.is_empty() {
+                return self.call_by_class(o, below, Some((f, owner)), name, at, args, want, span);
+            }
             return self.call_fn(f, Some(owner), Some(o), &[], args, want, span);
         }
         let wanted = matches!(name, "__eq__" | "__lt__") as usize;
@@ -1790,7 +1794,9 @@ impl<'a> Checker<'a> {
             }
         }
         if self.each_below_has(ty, name) {
-            return self.call_by_class(o, name, at, args, want, span);
+            let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+            let below = self.d.real_children(d);
+            return self.call_by_class(o, below, None, name, at, args, want, span);
         }
         // A field that holds a function, or an error message.
         let ident = Ident { name: name.into(), span: at };
@@ -1816,9 +1822,52 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// Asks for the class of the object and calls the method of that class.
-    fn call_by_class(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
-        let TyK::Nom(d, _) = self.t.get(o.ty) else { return TExpr::error(span) };
+    /// The classes below `ty` whose own version of the method `f` has another default value for an argument that is left out:
+    /// `def area(self, scale=1)` in `Shape` and `def area(self, scale=2)` in `Square`.
+    fn other_defaults(&self, ty: Ty, f: FnId, args: &[CallArg<'a>]) -> Vec<DeclId> {
+        let TyK::Nom(d, _) = self.t.kind_ref(ty) else { return vec![] };
+        let (decl, own) = (self.d.func(f), self.d.func(f).params());
+        if decl.is_std || self.d.ty(*d).kind != TypeKind::Class || own.iter().all(|p| p.default.is_none() || p.rest) {
+            return vec![];
+        }
+        // `*xs` may have any number of values, and what follows `*args` is given by name.
+        let star = |a: &CallArg| matches!(a.value, Av::E(Expr { kind: ExprKind::Star(_), .. }));
+        let most = own.iter().position(|p| p.star || p.named).unwrap_or(own.len());
+        let count = if args.iter().any(star) { 0 } else { args.iter().filter(|a| a.name.is_none()).count().min(most) };
+        let given = |i: usize| i < count || args.iter().any(|a| a.name.is_some_and(|n| n.name == own[i].name.name));
+        let differs = |g: FnId| {
+            let g = self.d.func(g);
+            let pairs = own.iter().zip(g.params()).enumerate();
+            !g.is_static && g.params().len() == own.len() && pairs.into_iter().any(|(i, (p, q))| !given(i) && p.default.as_ref().zip(q.default.as_ref()).is_some_and(|(p, q)| !same_literal(p, q)))
+        };
+        let mut found = vec![];
+        let mut todo = self.d.ty(*d).children.clone();
+        while let Some(c) = todo.pop() {
+            let t = self.d.ty(c);
+            let own = t.methods.get(decl.name()).and_then(|fs| fs.first());
+            if t.generics.is_empty() && own.is_some_and(|g| differs(*g)) {
+                // The call for `c` asks for the classes below it.
+                found.push(c);
+            } else {
+                todo.extend(t.children.iter().copied());
+            }
+        }
+        found
+    }
+
+    /// Asks for the class of the object and calls the method of that class. `other`: the method for objects of none of the classes `below`.
+    #[allow(clippy::too_many_arguments)]
+    fn call_by_class(
+        &mut self,
+        o: TExpr,
+        below: Vec<DeclId>,
+        other: Option<(FnId, Ty)>,
+        name: &str,
+        at: Span,
+        args: Vec<CallArg<'a>>,
+        want: Option<Ty>,
+        span: Span,
+    ) -> TExpr {
         let (first, o) = self.temp("o", o);
         let mut setup = vec![first];
         let mut all = vec![];
@@ -1833,10 +1882,13 @@ impl<'a> Checker<'a> {
             all.push(CallArg { name: a.name, value });
         }
         let mut calls = vec![];
-        for c in self.d.real_children(d) {
+        for c in below {
             let t = self.t.mk(TyK::Nom(c, Rc::from([])));
             let sub = TExpr::new(TK::Downcast(o.clone().boxed()), t, span);
             calls.push((t, self.method_call(sub, name, at, all.clone(), want, span)));
+        }
+        if let Some((f, owner)) = other {
+            calls.push((o.ty, self.call_fn(f, Some(owner), Some(o.clone()), &[], all, want, span)));
         }
         let mut ty = calls[0].1.ty;
         for (_, x) in &calls[1..] {
@@ -3300,6 +3352,22 @@ impl<'a> Checker<'a> {
     /// `a <op> b` on numbers whose types agree already.
     pub fn arith(&mut self, op: BinOp, a: TExpr, b: TExpr) -> TExpr {
         binary(op, a, b)
+    }
+}
+
+/// Two default values that are surely the same.
+fn same_literal(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
+        (ExprKind::Float(x), ExprKind::Float(y)) => x == y,
+        (ExprKind::Str(x), ExprKind::Str(y)) | (ExprKind::Name(x), ExprKind::Name(y)) => x == y,
+        (ExprKind::Bool(x), ExprKind::Bool(y)) => x == y,
+        (ExprKind::None, ExprKind::None) => true,
+        (ExprKind::Unary(x, a), ExprKind::Unary(y, b)) => x == y && same_literal(a, b),
+        (ExprKind::Attr { obj: a, name: x, .. }, ExprKind::Attr { obj: b, name: y, .. }) => x.name == y.name && same_literal(a, b),
+        (ExprKind::List(x), ExprKind::List(y)) | (ExprKind::Tuple(x), ExprKind::Tuple(y)) => x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_literal(a, b)),
+        (ExprKind::Dict(x), ExprKind::Dict(y)) => x.is_empty() && y.is_empty(),
+        _ => false,
     }
 }
 
