@@ -147,7 +147,34 @@ pub fn after(x: TExpr, v: TExpr) -> TExpr {
 impl<'a> Checker<'a> {
     pub fn expr(&mut self, e: &'a Expr, want: Option<Ty>) -> TExpr {
         let x = self.expr_raw(e, want, false);
-        self.rvalue(x)
+        let x = self.rvalue(x);
+        if self.numbers.members.is_empty() {
+            return x;
+        }
+        self.kept_number(x, e.span, want)
+    }
+
+    /// Ints and floats that meet here stay what they are, see `numbers.rs`.
+    fn kept_number(&mut self, x: TExpr, at: Span, want: Option<Ty>) -> TExpr {
+        let is_number = |s: &Self, t: Ty| matches!(s.t.shallow(t), INT | FLOAT);
+        let sure = self.numbers.members.get(&at).is_some_and(|g| self.numbers.sure.contains(g));
+        if !sure || !is_number(self, x.ty) || want.is_some_and(|w| is_number(self, w) && !self.is_inferred(w)) {
+            return x;
+        }
+        match self.program_json() {
+            Some(json) => self.coerce(x, json, &Why::Value),
+            None => x,
+        }
+    }
+
+    /// An int that was made on purpose becomes a float here: from the next round on the place keeps both.
+    pub(super) fn note_number(&mut self, at: Span, from: Ty, to: Ty) {
+        if self.numbers.members.is_empty() || self.pass > super::widen::MAX_PASSES || self.t.shallow(from) != INT || self.t.shallow(to) != FLOAT {
+            return;
+        }
+        if let Some(g) = self.numbers.members.get(&at) {
+            self.start_again |= self.numbers.sure.insert(*g);
+        }
     }
 
     /// Checks an expression and converts it to `ty`.
@@ -475,6 +502,11 @@ impl<'a> Checker<'a> {
                 let hint = self.t.func(ps.to_vec(), r);
                 return self.value(x, Some(hint));
             }
+        }
+        // `["x", row[0] if row else row[1]]`: a value of any kind must not be made a text.
+        let either = matches!(x.kind, ExprKind::Cond { .. } | ExprKind::And(..) | ExprKind::Or(..));
+        if !fixed && either && common.is_some_and(|c| matches!(self.t.get(c), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool)) {
+            return self.value(x, None);
         }
         let Some(want) = common.filter(|_| !fixed && is_literal) else { return self.value(x, common) };
         if self.mixed_type().is_none() {
@@ -3245,6 +3277,8 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         };
+        self.note_number(then.span, x.ty, ty);
+        self.note_number(other.span, y.ty, ty);
         let x = self.coerce(x, ty, &Why::Value);
         let y = self.coerce(y, ty, &Why::Value);
         TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), ty, span)

@@ -28,6 +28,7 @@ mod implied;
 mod inline;
 mod jsonable;
 mod kept_steps;
+mod numbers;
 mod kinds;
 mod linear;
 mod lower;
@@ -152,6 +153,15 @@ pub fn compile(
     }
     diags.iter_mut().for_each(rebind::plain_names);
     let mut unions = unite::Unions::new(&mut loaded);
+    if !options.strict {
+        // `x = float(s)`, `x = int(x)`, `print(x)`
+        let own = loaded.mods.iter().enumerate().filter(|(_, m)| !m.is_std);
+        let sites = own.flat_map(|(i, m)| numbers::variables(&m.ast.body).into_iter().map(move |(n, at)| (modules::ModId(i as u32), n, at)));
+        let sites: Vec<_> = sites.collect();
+        if !sites.is_empty() {
+            unions.split(&mut loaded, &sites, false);
+        }
+    }
     let mut worst: Option<Vec<Diag>> = None;
     let mut split = false;
     let mut grow = false;
@@ -373,8 +383,10 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.named_params = wishes.named_params.clone();
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
-        if let Some(l) = last.take() {
-            c.resume(l);
+        match last.take() {
+            Some(l) => c.resume(l),
+            None if !options.strict => c.find_numbers(),
+            None => {}
         }
         if !c.run() {
             let before = floats.len() + dynamic.len();

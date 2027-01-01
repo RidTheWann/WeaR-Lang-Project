@@ -644,6 +644,10 @@ impl Typing {
             if scan::yields(&f.body) || !method && !scan::returns_value(&f.body) {
                 f.ret.iter_mut().for_each(|r| t.stream(r));
             }
+            // `-> int | float` is `float`, but not if the function makes ints on purpose.
+            if f.ret.as_ref().is_some_and(|r| t.is_number(r)) && crate::numbers::returns_both(f) {
+                f.ret = None;
+            }
             t.annotation(&mut f.ret, false, false);
             t.block(&mut f.body, &inner, false);
         });

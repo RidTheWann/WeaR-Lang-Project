@@ -681,6 +681,8 @@ pub struct Checker<'a> {
     sites: Vec<(late::Site, Ty, std::ops::Range<u32>)>,
     /// Types that earlier rounds have found out for such places. Never undone.
     hints: HashMap<late::Site, late::Learned>,
+    /// Places that keep ints and floats apart.
+    numbers: crate::numbers::Numbers,
     /// Number of arguments that function names used as values are called with.
     arities: HashMap<(u64, Span), usize>,
     /// What the functions that are done do besides returning a value.
@@ -717,6 +719,7 @@ impl<'a> Checker<'a> {
         self.t = last.t;
         self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
         self.widened = last.widened;
+        self.numbers = last.numbers;
         self.mixtures = last.mixtures;
         self.floats = last.floats;
         self.any_kind = last.any_kind;
@@ -730,6 +733,12 @@ impl<'a> Checker<'a> {
         self.gives_none = last.gives_none;
         self.nested = last.nested;
         self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
+    }
+
+    pub fn find_numbers(&mut self) {
+        for m in self.loaded.mods.iter().filter(|m| !m.is_std) {
+            self.numbers.add(&m.ast.body);
+        }
     }
 
     pub fn new(loaded: &'a Loaded, d: Decls<'a>, target: Target, stack_size: usize) -> Self {
@@ -800,6 +809,7 @@ impl<'a> Checker<'a> {
             close_files: None,
             at_end: None,
             widened: HashMap::new(),
+            numbers: Default::default(),
             start_again: false,
             pass: 0,
             items: Default::default(),
