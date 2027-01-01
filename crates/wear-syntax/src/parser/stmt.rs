@@ -841,7 +841,8 @@ impl Parser<'_> {
         }
         self.bump_kw();
         let target = if self.at(Op::LParen) {
-            self.loop_target()?
+            // `with pair() as (a, b), open(path) as f:`
+            self.loop_name()?
         } else if self.ahead(1).is(Op::Dot) {
             // `with open(path) as self.file:`
             self.expr()?
@@ -850,6 +851,12 @@ impl Parser<'_> {
             Expr { kind: ExprKind::Name(n.name), span: n.span }
         };
         Ok((Some(target), value))
+    }
+
+    /// A function that begins further up has a parameter of this name: `def safe(f, exc): ... except exc:`.
+    fn is_param(&self, name: &str) -> bool {
+        let is = |t: &Token| t.name().is_some_and(|n| **n == *name);
+        (0..self.pos).filter(|i| self.toks[*i].hard_kw() == Some(Kw::Def)).any(|i| self.pair(i + 2).is_some_and(|end| self.toks[i + 2..end].iter().any(is)))
     }
 
     /// `A, B as e`, `(A, B) as e` or nothing.
@@ -890,7 +897,7 @@ impl Parser<'_> {
             // `catch (e) {`, `except ValueError, e:`
             if let Some((TypeExpr { kind: TypeExprKind::Name { path, args }, span }, before)) = types.split_last() {
                 let n = path[0].name.clone();
-                if path.len() == 1 && args.is_empty() && NAMES_OF_ERRORS.contains(&&*n) {
+                if path.len() == 1 && args.is_empty() && NAMES_OF_ERRORS.contains(&&*n) && !self.is_param(&n) {
                     let span = *span;
                     let class = match before {
                         [one] => &self.src[one.span.lo as usize..one.span.hi as usize],
@@ -989,20 +996,23 @@ impl Parser<'_> {
             return self.expected("a pattern", "pola");
         }
         let at = self.pos;
-        let mut patterns = vec![self.pattern()?];
-        while self.eat(Op::Pipe) {
+        let mut patterns = vec![];
+        if self.at(Op::Star) {
+            patterns.push(self.rest_pattern(false)?);
+            if !self.here(Op::Comma) {
+                return self.expected("`,` behind the rest", "`,` di belakang sisanya");
+            }
+        } else {
             patterns.push(self.pattern()?);
+            while self.eat(Op::Pipe) {
+                patterns.push(self.pattern()?);
+            }
+            if self.here_kw(Kw::As) {
+                patterns = vec![self.as_pattern(at, patterns)?];
+            }
         }
         if self.here(Op::Comma) {
-            self.error(self.span(), "it is not clear what `,` means here", "arti `,` di sini tidak jelas");
-            self.help(
-                "write `case 1 | 2` for alternatives, or `case (a, b)` for a tuple",
-                "tulis `kasus 1 | 2` untuk pilihan, atau `kasus (a, b)` untuk tuple",
-            );
-            return Err(Reported);
-        }
-        if self.here_kw(Kw::As) {
-            patterns = vec![self.as_pattern(at, patterns)?];
+            patterns = vec![self.open_pattern(at, patterns)?];
         }
         let mut guard = None;
         if self.here_kw(Kw::If) {
@@ -1014,6 +1024,24 @@ impl Parser<'_> {
             guard = Some(e);
         }
         Ok((patterns, guard))
+    }
+
+    /// `case 0, *rest:`, a tuple without parentheses; `first`: the alternatives of its first part, already read.
+    fn open_pattern(&mut self, at: usize, first: Vec<Pattern>) -> P<Pattern> {
+        let mut parts = vec![self.as_pattern(at, first)?];
+        while self.here(Op::Comma) {
+            self.bump();
+            if self.at(Op::Colon) || self.at(Op::LBrace) || self.broke() || self.at_kw(Kw::If) {
+                break;
+            }
+            if self.at(Op::Star) {
+                let seen = parts.iter().any(|p| matches!(p.kind, PatternKind::Rest(_)));
+                parts.push(self.rest_pattern(seen)?);
+            } else {
+                parts.push(self.inner_pattern()?);
+            }
+        }
+        Ok(Pattern { kind: PatternKind::Tuple(parts), span: self.span_from(at) })
     }
 
     /// `a | b as name` with the alternatives already read.
@@ -1076,9 +1104,13 @@ impl Parser<'_> {
         let mut out = vec![];
         while self.pair(b.0) != Some(self.pos) {
             if self.at(Op::StarStar) {
-                self.error(self.span(), "the rest of a dict cannot be taken by a pattern", "sisa sebuah dict tidak bisa diambil oleh pola");
-                self.help("the pattern ignores other keys anyway", "kunci lain memang diabaikan oleh polanya");
-                return Err(Reported);
+                let rest = self.rest_pattern(false)?;
+                out.push((Expr { kind: ExprKind::None, span: rest.span }, rest));
+                self.eat(Op::Comma);
+                if self.pair(b.0) != Some(self.pos) {
+                    return self.fail(self.span(), "`**name` must be the last part of the pattern", "`**nama` harus menjadi bagian terakhir pola");
+                }
+                break;
             }
             if !matches!(self.tok().kind, Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Op(Op::Minus)) && !matches!(self.tok().kw(), Some(Kw::True | Kw::False)) {
                 return self.expected("a key: a number or a text", "kunci: angka atau teks");
@@ -1176,10 +1208,14 @@ impl Parser<'_> {
         if self.here(Op::LParen) {
             self.mark(self.pos, mark::POSTFIX);
             let args = self.sub_patterns(false)?;
-            return Ok(PatternKind::Variant { path, args: Some(args) });
+            return Ok(PatternKind::Variant { path, args: Some(args), value: None });
         }
         if path.len() > 1 {
-            return Ok(PatternKind::Variant { path, args: None });
+            let value = path[1..].iter().fold(Expr { kind: ExprKind::Name(path[0].name.clone()), span: path[0].span }, |obj, name| {
+                let span = Span { hi: name.span.hi, ..obj.span };
+                Expr { kind: ExprKind::Attr { obj: Box::new(obj), name: name.clone(), optional: false }, span }
+            });
+            return Ok(PatternKind::Variant { path, args: None, value: Some(Box::new(value)) });
         }
         let Some(one) = path.pop() else { return Err(Reported) };
         self.bind(&one.name);

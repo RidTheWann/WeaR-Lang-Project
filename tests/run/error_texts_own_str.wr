@@ -1,0 +1,36 @@
+# `args` inside an own `__str__`, `assert` without a text, the text of `index`, a parameter `exc` behind `except`.
+def f(): pass
+def g(): pass
+class A:
+    def __init__(self, n): self.n = n
+xs = [f]
+try: print(xs.index(f))
+except ValueError as e: print("no")
+a = [A(1)]
+try: print(a.index(A(1)))
+except ValueError as e: print("no")
+for ys, y in [([1, 2], 3)]:
+    try: ys.index(y)
+    except ValueError as e: print(e)
+try: ["a"].index("b'c")
+except ValueError as e: print(e)
+try: [(1, "a")].index((1, "b"))
+except ValueError as e: print(e)
+try: [None, 1].index(2)
+except ValueError as e: print(e)
+try: [1, "a"].index("z")
+except ValueError as e: print(e)
+try: [1, 2].index(1, 1)
+except ValueError as e: print(e)
+class E1(Exception):
+    def __str__(self): return "multi:" + self.args[0]
+print(E1("x"), repr(E1("x")), E1("x").args)
+class E2(KeyError):
+    def __str__(self): return "multi:" + self.args[0]
+print(E2("x"), repr(E2("x")), E2("x").args)
+try: assert 1 > 2
+except AssertionError as e: print(repr(e), e.args)
+def safe(f, exc, default=None):
+    try: return f()
+    except exc: return default
+print(safe(lambda: int("x"), ValueError, 3))

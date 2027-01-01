@@ -831,7 +831,7 @@ impl<'a> Checker<'a> {
         };
         let count = TExpr::new(TK::ToStr(len.boxed()), STR, span);
         let msg = TExpr::new(TK::Concat(vec![str_lit(&format!("expected {text} values to unpack, found "), span), count]), STR, span);
-        let panic = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+        let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Type, msg.boxed()), NEVER, span)), span);
         vec![st(TS::If(bad, vec![panic], vec![]), span)]
     }
 

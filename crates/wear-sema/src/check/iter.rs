@@ -214,8 +214,8 @@ impl<'a> Checker<'a> {
         let (c, step) = self.hoist(step, "step");
         setup.extend(a.into_iter().chain(b).chain(c));
         let zero = int_lit(0, span);
-        let msg = str_lit("range() step must not be zero", span);
-        let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+        let msg = str_lit("range() arg 3 must not be zero", span);
+        let bad = st(TS::Expr(TExpr::new(TK::Stop(Stop::Value, msg.boxed()), NEVER, span)), span);
         setup.push(st(TS::If(binary(BinOp::Eq, step.clone(), zero.clone()), vec![bad], vec![]), span));
         let count = |far: TExpr, near: TExpr, by: TExpr| {
             let steps = binary(BinOp::FloorDiv, plus(binary(BinOp::Sub, far.clone(), near.clone()), -1), by);
@@ -278,7 +278,7 @@ impl<'a> Checker<'a> {
         };
         let len = builtin(Builtin::DictLen, vec![d.clone()], INT, span);
         let next = builtin(Builtin::DictNext, vec![d, plus(pos.clone(), 1)], INT, span);
-        let (s3, same) = self.same_size(&len, "dict", span);
+        let (s3, same) = self.same_size(&len, "dictionary", span);
         let step = vec![same, st(TS::Assign(pos, next), span)];
         IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) }
     }
@@ -288,7 +288,7 @@ impl<'a> Checker<'a> {
     fn same_size(&mut self, len: &TExpr, what: &str, span: Span) -> (TStmt, TStmt) {
         let (s, n) = self.temp("size", len.clone());
         let msg = str_lit(&format!("{what} changed size during iteration"), span);
-        let bad = st(TS::Expr(builtin(Builtin::Panic, vec![msg], NEVER, span)), span);
+        let bad = st(TS::Expr(TExpr::new(TK::Stop(Stop::Runtime, msg.boxed()), NEVER, span)), span);
         (s, st(TS::If(binary(BinOp::Ne, len.clone(), n), vec![bad], vec![]), span))
     }
 
@@ -312,7 +312,7 @@ impl<'a> Checker<'a> {
                 let elem = builtin(Builtin::SetAt, vec![s.clone(), pos.clone()], t, span);
                 let len = builtin(Builtin::SetLen, vec![s.clone()], INT, span);
                 let next = builtin(Builtin::SetNext, vec![s, plus(pos.clone(), 1)], INT, span);
-                let (s3, same) = self.same_size(&len, "set", span);
+                let (s3, same) = self.same_size(&len, "Set", span);
                 let step = vec![same, st(TS::Assign(pos, next), span)];
                 Some(IterSrc { setup: vec![s1, s2, s3], src: Src::Walk { cond, elem, step, index: None }, len: Some(len) })
             }
@@ -779,22 +779,45 @@ impl<'a> Checker<'a> {
         // Names after the one that takes the rest, and the number of values they all need.
         let after = star.map_or(0, |s| ts.len() - s - 1);
         let least = ts.len() - usize::from(star.is_some());
-        let count_error = |s: &mut Self, found: usize| {
+        let count_error = |found: usize| {
             let n = ts.len();
-            let values = if found == 1 { "" } else { "s" };
             if star.is_some() {
-                s.err(
+                return Diag::error(
                     target.span,
                     format!("at least {least} values are needed on the right, but there {} {found}", if found == 1 { "is" } else { "are" }),
                     format!("di kanan diperlukan paling sedikit {least} nilai, tetapi hanya ada {found}"),
                 );
-                return;
             }
-            s.err(
+            let values = if found == 1 { "" } else { "s" };
+            Diag::error(
                 target.span,
                 format!("{n} names on the left, but {found} value{values} on the right"),
                 format!("{n} nama di kiri, tetapi {found} nilai di kanan"),
-            );
+            )
+        };
+        // `try: a, b = (1, 2, 3)` with `except ValueError`; `types`: those of the values.
+        let wrong_count = |s: &mut Self, types: Vec<Ty>, out: &mut TBlock, leaf: &mut dyn FnMut(&mut Self, &'a Expr, TExpr, &mut TBlock)| {
+            let (n, found) = (ts.len(), types.len());
+            let d = count_error(found);
+            if star.is_some() {
+                s.diag(d);
+                return ts.iter().for_each(|t| s.unpack(t, TExpr::error(span), out, leaf));
+            }
+            let text = if found > n {
+                format!("too many values to unpack (expected {n})")
+            } else {
+                format!("not enough values to unpack (expected {n}, got {found})")
+            };
+            let x = s.mistake(Raised::Value, false, text, d, target.span);
+            let raises = !matches!(x.kind, TK::Error);
+            if raises {
+                out.push(st(TS::Expr(x), span));
+            }
+            for (i, t) in ts.iter().enumerate() {
+                let ty = types.get(i).or(types.last()).copied().unwrap_or(INT);
+                let never = if raises { TExpr::new(TK::Zero, ty, span) } else { TExpr::error(span) };
+                s.unpack(t, never, out, leaf);
+            }
         };
         let wrong = |found: usize| if star.is_some() { found < least } else { found != least };
         let fail = |s: &mut Self, out: &mut TBlock, leaf: &mut dyn FnMut(&mut Self, &'a Expr, TExpr, &mut TBlock)| {
@@ -805,8 +828,7 @@ impl<'a> Checker<'a> {
         match self.t.get(ty) {
             TyK::Tuple(fields) => {
                 if wrong(fields.len()) {
-                    count_error(self, fields.len());
-                    return fail(self, out, leaf);
+                    return wrong_count(self, fields.to_vec(), out, leaf);
                 }
                 let mut parts: Vec<TExpr> = match value.kind {
                     TK::TupleLit(parts) => parts,
@@ -840,8 +862,8 @@ impl<'a> Checker<'a> {
             TyK::List(t) => {
                 if let TK::ListLit(items) = &value.kind {
                     if wrong(items.len()) {
-                        count_error(self, items.len());
-                        return fail(self, out, leaf);
+                        let types = items.iter().map(|x| x.ty).collect();
+                        return wrong_count(self, types, out, leaf);
                     }
                 }
                 let (s, r) = self.temp("xs", value);

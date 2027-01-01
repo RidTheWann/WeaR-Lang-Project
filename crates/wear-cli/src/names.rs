@@ -509,7 +509,7 @@ impl<'a> Walker<'a> {
                 self.pattern(inner, init);
             }
             PatternKind::Rest(Some(n)) => self.variable(&n.name, n.span, p.span, None, None, unknown(), false),
-            PatternKind::Variant { path, args } => {
+            PatternKind::Variant { path, args, .. } => {
                 for (i, part) in path.iter().enumerate() {
                     self.record(&part.name, part.span, Use::Path(path, i));
                 }

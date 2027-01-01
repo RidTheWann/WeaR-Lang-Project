@@ -58,8 +58,14 @@ pub enum Stop {
     Zero,
     /// The text is the one behind the condition, or empty.
     Assert,
-    /// A list with the wrong number of elements for `a, b = xs`.
+    /// A list with the wrong number of elements for `a, b = xs`, `chr(-1)`, `xs[::0]`, `1 << -1`, `math.sqrt(-1)`.
     Value,
+    /// `ord("ab")`
+    Type,
+    /// `math.exp(1000)`, `10.0 ** 400`
+    Overflow,
+    /// A dict or set that the body of a loop over it changes.
+    Runtime,
 }
 
 #[derive(Clone, Debug)]
@@ -131,6 +137,8 @@ pub enum TK {
     Builtin(Builtin, Vec<TExpr>),
     /// Stops the program with this text, or raises the error where one is caught (`raising.rs`).
     Stop(Stop, Box<TExpr>),
+    /// Whether `Stop` with this kind raises the error here.
+    Raises(Stop),
     /// New instance; fields unassigned.
     New,
     StructLit(Vec<TExpr>),
@@ -220,6 +228,7 @@ macro_rules! walkers {
                 | TK::Str(_)
                 | TK::None
                 | TK::Own
+                | TK::Raises(_)
                 | TK::Zero
                 | TK::Var(_)
                 | TK::Global(_)

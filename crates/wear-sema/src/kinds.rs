@@ -142,6 +142,11 @@ fn name_of(t: &mut Expr) {
     *t = Expr { span: class.span, kind: ExprKind::Attr { name: ident("__name__", class.span), obj: Box::new(class), optional: false } };
 }
 
+/// `ValueError`, as the library names its errors.
+fn is_error(n: &str) -> bool {
+    n.ends_with("Error") || matches!(n, "Exception" | "BaseException" | "StopIteration" | "StopAsyncIteration" | "KeyboardInterrupt" | "SystemExit")
+}
+
 struct Pass {
     consts: HashMap<Name, Vec<Expr>>,
     /// The fields of the classes of the module.
@@ -212,7 +217,8 @@ impl Pass {
     /// `{int: "number", Circle: "shape"}`: `type(x)` is the name of the class, so the names are the keys.
     fn table(&self, e: &mut Expr) {
         let ExprKind::Dict(entries) = &mut e.kind else { return };
-        let is_class = |k: &Expr| matches!(&k.kind, ExprKind::Name(n) if self.classes.contains_key(n) || !self.taken.contains(n) && crate::check::exprs::is_basic_type(n));
+        let of_library = |n: &Name| !self.taken.contains(n) && (crate::check::exprs::is_basic_type(n) || is_error(n));
+        let is_class = |k: &Expr| matches!(&k.kind, ExprKind::Name(n) if self.classes.contains_key(n) || of_library(n));
         let is_type = |k: &Expr| is_class(k) || asks_type(k);
         if entries.iter().any(|(k, _)| k.as_ref().is_some_and(is_class)) && entries.iter().all(|(k, _)| k.as_ref().is_some_and(is_type)) {
             entries.iter_mut().filter_map(|(k, _)| k.as_mut()).for_each(name_of);

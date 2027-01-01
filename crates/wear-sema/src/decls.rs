@@ -46,6 +46,8 @@ pub enum Bi {
     IsInstance,
     /// Library: stops the program or raises the error.
     Stop(Stop),
+    /// Library: does `Stop` raise the error here?
+    Raises(Stop),
     HasAttr,
     Callable,
     /// `dataclasses.replace` and `dataclasses.asdict`
@@ -107,6 +109,13 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("isinstance", Bi::IsInstance),
     ("__stop_key", Bi::Stop(Stop::Key)),
     ("__stop_index", Bi::Stop(Stop::Index)),
+    ("__stop_value", Bi::Stop(Stop::Value)),
+    ("__stop_zero", Bi::Stop(Stop::Zero)),
+    ("__stop_overflow", Bi::Stop(Stop::Overflow)),
+    ("__raises_value", Bi::Raises(Stop::Value)),
+    ("__raises_index", Bi::Raises(Stop::Index)),
+    ("__raises_zero", Bi::Raises(Stop::Zero)),
+    ("__raises_overflow", Bi::Raises(Stop::Overflow)),
     (crate::reflect::HAS, Bi::HasAttr),
     ("callable", Bi::Callable),
     ("__replace", Bi::DataReplace),

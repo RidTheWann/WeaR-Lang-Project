@@ -11,4 +11,4 @@ unchanged [1, 2]
 text
 0 1 2 stopped by three
 key raised
-list.index(x): x not in list
+5 is not in list

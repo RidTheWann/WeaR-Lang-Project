@@ -1,0 +1,27 @@
+# An override that only raises has the result of the method above it.
+class Shape:
+    def area(self) -> float: raise NotImplementedError
+    def name(self) -> str:
+        return "shape"
+    def parts(self): return [1]
+class Sq(Shape):
+    def area(self): return 2.0
+class Todo(Shape):
+    def area(self): raise NotImplementedError("todo")
+    def name(self):
+        raise ValueError("no name")
+    def parts(self):
+        raise RuntimeError("no parts")
+def test(s):
+    for f in (s.area, s.name, s.parts):
+        try: print(f())
+        except Exception as e: print(type(e).__name__, e)
+def one(s: Shape):
+    try: print(s.area())
+    except NotImplementedError as e: print("?", e)
+    try: print(s.name())
+    except ValueError as e: print("?", e)
+    try: print(s.parts())
+    except RuntimeError as e: print("?", e)
+one(Sq()); one(Todo())
+for s in (Sq(), Todo()): one(s)

@@ -118,7 +118,7 @@ fn pattern(p: &Pattern) -> String {
         PatternKind::Wildcard => "_".into(),
         PatternKind::Name(n) => n.name.to_string(),
         PatternKind::Literal(x) => format!("={}", e(x)),
-        PatternKind::Variant { path, args } => {
+        PatternKind::Variant { path, args, .. } => {
             let path: Vec<&str> = path.iter().map(|p| &*p.name).collect();
             format!("{}{}", path.join("."), args.as_ref().map_or(String::new(), |a| format!("({})", list(a))))
         }

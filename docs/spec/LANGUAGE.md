@@ -146,7 +146,7 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   omitted. A recursive function whose return type cannot be found from the first `return` that is reached
   needs an annotation. In a recursive call, `[]`, `{}` and lambda parameters without a type have the types of the call that is
   running. A function that calls itself with ever new types (`f([x])` inside `f(x)`) is an error.
-* A function that returns a value on one path and can reach its end without `return` gives none there: its result is a `T?`. If the result is
+* A function that returns a value on one path and can reach its end without `return`, or has a `return` without a value, gives none there: its result is a `T?`. If the result is
   declared as a `T`, this is a warning, and the end raises `TypeError: f() must return int, not None`; `raise` or `assert false` says that it is never
   reached. With `--strict` both are errors.
 * A call of a function that returns nothing can stand where a value is needed (`x = log("a")`, `[show(p) for p in people]`): it is none, with a warning,
@@ -199,8 +199,8 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   is a compile-time error. `del x` takes the value of a variable away again and lets go of the object.
 * `var x = v` (`let`) always creates a new variable that lives until the end of the block; it may shadow, also with
   another type. `const` likewise and cannot be assigned again.
-* The variables of a comprehension, an `except ... as` and a `case` pattern live only in that block/expression. The variable of a `for` can be read behind the loop,
-  as in Python, also in the `except` of a `try` around the loop; it may have no value there if the loop never ran. Where nothing reads it, every round has its own:
+* The variables of a comprehension and an `except ... as` live only in that block/expression. The variable of a `for` can be read behind the loop, also in the `except` of a `try` around it, and the names of a `case` pattern behind the `match`,
+  as in Python; they may have no value there if the loop never ran or another case matched. Where nothing reads it, every round has its own:
   `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
 * `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
 * A name may get a value of another type, as in Python: `n = input()`, then `n = int(n)`. From there on it is another variable with the same name. Where a place may see both values, as
@@ -484,8 +484,8 @@ match shape:                     match n:
 
 Patterns: literals, `_`, names (bind, or name a variant without payload), variants with sub-patterns, tuples, `none`, class names with
 optional binding (`case Dog(d)`), lists `[]`, `[x, 1]`, `[first, *rest]`, `[_, *_]` (one star; `rest` is a new list), dicts `{"kind": "circle", "r": r}` (these keys exist;
-others may too), `p | q` with the same names on both sides, `p as name`. `(a, b)` also matches a list of two. Data classes and NamedTuples match by position and by name:
-`case Point(0, y)`, `case Point(x=0)`. `case str(s)`, `case int() | float()`, `case dict()` ask for a basic type. They, `case None` and patterns for lists and dicts also sort the values
+others may too; `**rest` at the end is a new dict with them), `p | q` with the same names on both sides, `p as name`. `(a, b)` also matches a list of two and may stand without parentheses: `case 0, *rest:`. Data classes, NamedTuples and classes with `__match_args__ = ("x", "y")`
+match by position and by name: `case Point(0, y)`, `case Point(x=0)`. A name with dots that is no class or variant is a value: `case Config.LIMIT:`, `case math.pi:`, `case self.limit:`. `case True:` takes only `True`, not the 1 in a `Json`. `case str(s)`, `case int() | float()`, `case dict()` ask for a basic type. They, `case None` and patterns for lists and dicts also sort the values
 of a `Json` (8.3). In a function without a type for the parameter, cases that the type of a call cannot match are left out: `def show(x): match x: case str(): ... case [a, *_]: ...`. A match over an enum, bool or optional must cover every case or have `_`; the error lists the missing
 ones. Other types need no `_`; nothing happens when no case fits. Brace form: `match x { case 1 { ... } case _ { ... } }`.
 
@@ -644,7 +644,8 @@ The names below need no import; importing them as in Python is fine.
   `except* A as group` takes the errors that are an `A` out of an `ExceptionGroup` (or a single error, as a group of one); what no handler takes is raised again. An error raised in such a handler goes on alone, without the rest.
   `ExceptionGroup(text, errors)` has `message`, `exceptions`, `split(test)` and `subgroup(test)`, where `test` is a function.
 * `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
-  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program. `KeyboardInterrupt` is caught in the same way.
+  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program. `KeyboardInterrupt` is caught in the same way, and so are
+  the classes of a program that name `BaseException` as their base: `class Abort(BaseException)`.
 * The same holds in functions that the host calls (events, timers, the frames of a game, handlers of `extern js`): an uncaught error is printed with its position and ends the program with status 1,
   `sys.exit(status)` ends it. After that no other event, timer or frame runs, also on a page.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
@@ -655,20 +656,27 @@ The names below need no import; importing them as in Python is fine.
   `ImportError ModuleNotFoundError(ImportError)` (a missing module is a compile error), `MemoryError`, `RecursionError(RuntimeError)`, `BufferError ReferenceError SystemError FloatingPointError
   UnboundLocalError IndentationError`, the subclasses `BlockingIOError ChildProcessError InterruptedError ProcessLookupError` of `OSError` and `ConnectionAbortedError
   ConnectionRefusedError ConnectionResetError` of `ConnectionError`, and `Warning UserWarning DeprecationWarning RuntimeWarning FutureWarning`.
-* `e.args` is `(message,)`, or `()` without a message. `raise ParseFailed("no digits", 7)` keeps all its arguments, if neither the class nor its base classes have an `__init__` or fields with a type; so does
-  `super().__init__("no digits", 7)`. Then `str(e)` is the tuple `('no digits', 7)`, as in Python, and every `e.args` in the program is a tuple of `Json` (8.3): `text, place = e.args`. The message of a `KeyError` is the key: `str(e)` and `print(e)` show its `repr`, `'pen'`, as in Python.
-  Only for keys that are no text is `e.args[0]` the text of the key and not the key.
+* An error keeps the values it is made with, as in Python: `raise ValueError("bad")`, `raise ParseFailed("no digits", 7)`, `raise ValueError(42)`. `str(e)` is the text of one value and the tuple of several, `('no digits', 7)`;
+  `repr(e)` is `ParseFailed('no digits', 7)`. That holds for classes without an `__init__` and without fields with a type, for the values given to `super().__init__("no digits", 7)`, and for a class
+  whose `__init__` never calls the one above it: it keeps its own positional arguments. A field `message` of the program is a field like any other: after
+  `super().__init__(f"{field}: {message}")` and `self.message = message` the text of the error is still the first one.
+* `e.args` is the tuple of these values, of type `tuple[str, ...]` as long as all errors of the program have one text. Otherwise it is a tuple of `Json` (8.3) everywhere: `text, place = e.args`. The argument of a `KeyError` is the
+  key, and `str(e)` and `print(e)` show its `repr`, `'pen'`. With `--strict`, `e.args` holds only texts. The `code` of a `SystemExit` is a number, or a `Json` if the program also calls `sys.exit("text")` or `sys.exit()`.
+* Classes of errors are values: `raise TABLE[code]("text")`. `raise x` with a `Json` raises the error in it, and a `TypeError` if it is none.
 * The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
   (0 and `""` where Python has `None`; `errno` has the numbers of Linux everywhere, see the module `errno`). A NUL in a path is a `ValueError`. Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError
   PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * A wrong index, a missing key, an integer division by zero, a failed `assert` and `a, b = xs` with a list of another length raise `IndexError`, `KeyError`, `ZeroDivisionError`,
-  `AssertionError` and `ValueError` in code that runs inside a `try` (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
+  `AssertionError` and `ValueError` in code that runs inside a `try` (or `with`) which can catch them or has a `finally`. So do `s.remove(x)` of a set without `x` (`KeyError`), `chr(-1)`, `1 << -1`, `xs[::0]` and
+  `range(a, b, 0)` (`ValueError`), `ord("ab")` (`TypeError`) and adding to a dict or set in a loop over it (`RuntimeError`). The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
   same mistake is a panic.
+* In the same way floats raise Python's errors only where a `try` waits for them: `0.0 ** -1` and `1 / 0.0` (`ZeroDivisionError`), `10.0 ** 400` and `math.exp(1000)` (`OverflowError`), `math.sqrt(-1)` and `math.log(0)`
+  (`ValueError`), `int(x)` of nan and the infinities. Elsewhere the result is nan or an infinity.
 * What the compiler refuses raises Python's error where a `try` in the same function waits for it, and is a warning there: with `except TypeError` wrong operands, `t[0] = 1` for a tuple or a `str`,
-  a wrong number of arguments, an index or a loop over an int; with `except AttributeError` a missing attribute; with `except NameError` an unknown name. Creating an object of an abstract class,
+  a wrong number of arguments, an index or a loop over an int, `len(5)`, `sum(5)`, `abs("x")`, `int([1])`, a call of an int; with `except IndexError` `(1, 2)[5]`; with `except ValueError` `a, b = (1, 2, 3)`; with `except AttributeError` a missing attribute; with `except NameError` an unknown name. Creating an object of an abstract class,
   changing a frozen object (`dataclasses.FrozenInstanceError`) and assigning a property without a setter count for `except Exception` and `except:`, too.
-* **Panics** are programming errors that nobody catches: these five, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
+* **Panics** are programming errors that nobody catches: these, and always unwrapping none and integer overflow in debug builds.
   They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
 * Recursion that is too deep is the panic `stack overflow (infinite recursion?)`, not a `RecursionError`. Release builds for native and wasm turn simple recursion into loops, so there
   `def f(n): return f(n + 1)` runs for ever; `--debug` shows the mistake.
@@ -948,7 +956,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 ### 8.11 Numbers
 
 * `math`: all functions of Python, and `clamp lerp is_prime ...`. Outside the domain of a function the result is nan or an infinity, as for `/` on floats: `math.sqrt(-1.0)` is nan, `math.log(0.0)` is
-  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError` or `OverflowError`. The last digits of `cbrt` may differ from Python's.
+  -inf, `math.exp(1000.0)` is inf. Inside a `try` that waits for it they raise `ValueError` or `OverflowError` (section 7); the functions for whole numbers and lists do so everywhere. The last digits of `cbrt` may differ from Python's.
 * Complex numbers: `3 + 4j`, `complex(3, 4)`, `complex("3+4j")`, with `+ - * / **`, `==`, `abs`, `real`, `imag`, `conjugate()` and the format specs of Python (3.13). They have no order. A variable that
   starts as `z = 0` is complex if it gets a complex number later, and prints as `0j` then; so is every element of `[1, 2j]`. `cmath` has all functions of Python and raises its errors:
   `cmath.sqrt(-1)` is `1j`, `cmath.log(0)` a `ValueError`.
@@ -1048,7 +1056,7 @@ the program with status 1. `run` as an expression (`x = asyncio.run(f())`) raise
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` (`EOFError` at the end of the input),
-`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ValueError with the text of Python; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
+`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ValueError with the text of Python; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`, but see section 7 for `try`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (as values: lists, or generators if an argument is one, see 5.1), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash` (of ints and whole floats as in Python; the hash of a text is the same in every run), `id`, `ascii`, `callable(x)` (known when the program is compiled),
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
@@ -1070,7 +1078,7 @@ where `bytes` are expected; text is not converted. There is no `%` for bytes and
 first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `sort` is stable.
 
 **dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V` (a missing key is an error, as with `d[k]`) `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
-**set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
+**set**: `add remove` (a missing element is an error, as in Python; `discard` ignores it) `discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
 symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
 **numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`, `as_integer_ratio()`; float: `is_integer()`, `as_integer_ratio()`, `hex()`, `float.fromhex(text)`.
 

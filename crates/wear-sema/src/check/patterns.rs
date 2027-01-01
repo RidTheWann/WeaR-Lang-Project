@@ -226,6 +226,7 @@ impl<'a> Checker<'a> {
             PatternKind::Name(n) if !self.names_case(n, ty) => return false,
             PatternKind::As(p, _) | PatternKind::Field(_, p) => return self.never_matches(p, ty),
             PatternKind::Or(ps) => return ps.iter().all(|p| self.never_matches(p, ty)),
+            PatternKind::Variant { path, value: Some(_), .. } if self.names_value(path, ty) => return false,
             _ => {}
         }
         match (&p.kind, kind) {
@@ -234,16 +235,26 @@ impl<'a> Checker<'a> {
             (PatternKind::Literal(_), _) if is_none => true,
             (PatternKind::Literal(e), _) => !self.may_equal(e, ty),
             (PatternKind::List(ps) | PatternKind::Tuple(ps), TyK::Tuple(ts)) => {
-                let star = ps.iter().any(|p| matches!(p.kind, PatternKind::Rest(_)));
-                !star && (ps.len() != ts.len() || ps.iter().zip(ts.iter()).any(|(p, t)| self.never_matches(p, *t)))
+                let star = ps.iter().position(|p| matches!(p.kind, PatternKind::Rest(_)));
+                let (front, back) = ps.split_at(star.unwrap_or(ps.len()));
+                let back = back.get(1..).unwrap_or_default();
+                let need = front.len() + back.len();
+                ts.len() < need
+                    || star.is_none() && ts.len() != need
+                    || front.iter().zip(&ts[..]).chain(back.iter().zip(&ts[ts.len() - back.len()..])).any(|(p, t)| self.never_matches(p, *t))
             }
             (PatternKind::List(ps) | PatternKind::Tuple(ps), _) if self.is_named_tuple(ty) => {
                 ps.iter().any(|p| matches!(p.kind, PatternKind::Rest(_))) || ps.len() != self.fields(ty).len()
             }
-            (PatternKind::List(_) | PatternKind::Tuple(_), k) => !matches!(k, TyK::List(_)) && self.long_tuple(ty).is_none(),
-            (PatternKind::Dict(kvs), TyK::Dict(k, _)) => kvs.iter().any(|(e, _)| !self.may_equal(e, k)),
+            (PatternKind::List(ps) | PatternKind::Tuple(ps), k) => {
+                let elem = if let TyK::List(t) = k { Some(t) } else { self.long_tuple(ty) };
+                elem.is_none_or(|t| ps.iter().any(|p| self.never_matches(p, t)))
+            }
+            (PatternKind::Dict(kvs), TyK::Dict(k, t)) => {
+                kvs.iter().any(|(e, p)| !matches!(p.kind, PatternKind::Rest(_)) && (!self.may_equal(e, k) || self.never_matches(p, t)))
+            }
             (PatternKind::Dict(_), _) => true,
-            (PatternKind::Variant { path, args }, k) => {
+            (PatternKind::Variant { path, args, .. }, k) => {
                 if let [n] = &path[..] {
                     if let Some(is) = self.is_basic(&n.name, ty) {
                         return !is || matches!(args.as_deref(), Some([q]) if self.never_matches(q, ty));
@@ -379,7 +390,7 @@ impl<'a> Checker<'a> {
         let span = p.span;
         if !self.has_kinds(ty) {
             // `case str(s)` for a value that is a text
-            let PatternKind::Variant { path, args } = &p.kind else { return None };
+            let PatternKind::Variant { path, args, .. } = &p.kind else { return None };
             let [n] = &path[..] else { return None };
             if self.is_basic(&n.name, ty) != Some(true) {
                 return None;
@@ -398,6 +409,12 @@ impl<'a> Checker<'a> {
         let method = |s: &mut Self, name: &str| s.method_call_typed(v.clone(), name, vec![], span);
         let (test, more) = match &p.kind {
             PatternKind::Literal(e) if matches!(e.kind, ExprKind::None) => (method(self, "__is_none__"), None),
+            // `case True:` does not take the number 1, although they are equal.
+            PatternKind::Literal(Expr { kind: ExprKind::Bool(b), .. }) => {
+                let is = self.is_kind(v.clone(), "bool", span);
+                let x = method(self, "as_bool");
+                (and(is, if *b { x } else { not(x) }), None)
+            }
             PatternKind::Literal(e) => {
                 let x = self.value(e, None);
                 let x = self.coerce(x, ty, &Why::Value);
@@ -405,7 +422,7 @@ impl<'a> Checker<'a> {
             }
             PatternKind::Dict(_) => (self.is_kind(v.clone(), "dict", span), Some((p, "as_dict"))),
             PatternKind::List(_) | PatternKind::Tuple(_) => (self.is_kind(v.clone(), "sequence", span), Some((p, "as_list"))),
-            PatternKind::Variant { path, args } if path.len() == 1 => {
+            PatternKind::Variant { path, args, .. } if path.len() == 1 => {
                 let name = &*path[0].name;
                 let get = match name {
                     "str" => "as_str",
@@ -500,6 +517,21 @@ impl<'a> Checker<'a> {
         }
         if let PatternKind::Wildcard = p.kind {
             return (yes, Pat::Any);
+        }
+        // `case ["go", x]` for a list without elements: they would be texts.
+        if let (TyK::Var(_), PatternKind::Literal(e)) = (&kind, &p.kind) {
+            if self.put_off(ty, span) {
+                return self.bad_pattern(p, binds);
+            }
+            let x = self.value(e, None);
+            if self.t.unify(ty, x.ty) && !matches!(self.t.get(ty), TyK::Var(_)) {
+                return self.pattern(p, v, top, binds);
+            }
+        }
+        if let PatternKind::Variant { path, value: Some(e), .. } = &p.kind {
+            if self.names_value(path, ty) {
+                return self.value_pattern(path, e, v, span);
+            }
         }
         if let TyK::Optional(t) = kind {
             if matches!(&p.kind, PatternKind::Literal(e) if matches!(e.kind, ExprKind::None)) {
@@ -598,7 +630,7 @@ impl<'a> Checker<'a> {
                 let test = self.cmp_typed(CmpOp::Eq, v, x, span);
                 (test, Pat::Con(Con::Literal(key), vec![]))
             }
-            PatternKind::Variant { path, args } => self.case(p, path, args.as_deref(), v, ty, binds),
+            PatternKind::Variant { path, args, .. } => self.case(p, path, args.as_deref(), v, ty, binds),
             PatternKind::Tuple(ps) | PatternKind::List(ps) => match kind {
                 TyK::Tuple(ts) => self.tuple_pattern(p, ps, v, &ts, binds),
                 TyK::List(t) => self.list_pattern(p, ps, v, t, binds),
@@ -640,21 +672,34 @@ impl<'a> Checker<'a> {
                     return self.bad_pattern(p, binds);
                 };
                 let mut test = yes;
+                let mut keys = vec![];
                 for (key, q) in kvs {
+                    if let PatternKind::Rest(rest) = &q.kind {
+                        if let Some(rest) = rest {
+                            let all = TExpr::new(TK::ListLit(std::mem::take(&mut keys)), self.t.list(k), q.span);
+                            let others = self.prelude_call("__dict_without", vec![v.clone(), all], q.span);
+                            binds.push((rest.clone(), others));
+                        }
+                        continue;
+                    }
                     let key = self.expr_to(key, k, &Why::Index);
+                    keys.push(key.clone());
                     test = and(test, builtin(Builtin::DictHas, vec![v.clone(), key.clone()], BOOL, q.span));
                     let value = TExpr::new(TK::DictIndex(v.clone().boxed(), key.boxed()), t, q.span);
                     let (x, _) = self.pattern(q, value, false, binds);
                     test = and(test, x);
                 }
                 // No two of them are compared: other keys may always be missing.
-                let pat = if kvs.is_empty() { Pat::Any } else { Pat::Con(Con::Literal(format!("{span:?}")), vec![]) };
+                let pat = if kvs.iter().all(|(_, q)| matches!(q.kind, PatternKind::Rest(_))) { Pat::Any } else { Pat::Con(Con::Literal(format!("{span:?}")), vec![]) };
                 (TExpr { span, ..test }, pat)
             }
             PatternKind::Or(ps) => {
                 let mut test = boolean(false, span);
                 let mut pats = vec![];
                 for q in ps {
+                    if self.is_open(ty) && self.never_matches(q, ty) {
+                        continue;
+                    }
                     let mut own = vec![];
                     let (x, pat) = self.pattern(q, v.clone(), false, &mut own);
                     if let Some((n, _)) = own.first() {
@@ -765,38 +810,80 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// `(x, y=0)` behind the name of a class or struct: the test, and what it says about each field.
+    /// `(x, y=0)` behind the name of a class or struct: the test, and what it says about each field. Behind them stands what it
+    /// says about properties.
     fn object_pattern(&mut self, name: &str, ps: &'a [Pattern], v: TExpr, ty: Ty, span: Span, binds: &mut Binds) -> Option<(TExpr, Vec<Pat>)> {
         let fields = self.fields(ty);
         let mut test = boolean(true, span);
         let mut pats = vec![Pat::Any; fields.len()];
-        let own = self.data_fields(ty);
-        let order: Vec<usize> = (0..fields.len()).filter(|i| own.contains(&fields[*i])).collect();
+        let order: Vec<Ident> = match self.positions(ty) {
+            Some(names) => names,
+            None => self.data_fields(ty).into_iter().map(|f| Ident { name: f.0, span }).collect(),
+        };
         for (at, q) in ps.iter().enumerate() {
-            let (i, q) = match &q.kind {
-                PatternKind::Field(n, q) => {
-                    let Some(i) = fields.iter().position(|f| f.0 == n.name) else {
-                        let mut d = Diag::error(n.span, format!("`{name}` has no field `{}`", n.name), format!("`{name}` tidak punya field `{}`", n.name));
-                        if let Some(b) = scan::best_match(&n.name, fields.iter().map(|f| &*f.0)) {
-                            d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
-                        }
-                        self.diag(d);
-                        return None;
-                    };
-                    (i, &**q)
-                }
+            let (n, q) = match &q.kind {
+                PatternKind::Field(n, q) => (n, &**q),
                 _ if at >= order.len() => {
                     self.wrong_parts(name, order.len(), ps.len(), span);
                     return None;
                 }
-                _ => (order[at], q),
+                _ => (&order[at], q),
             };
-            let field = TExpr::new(TK::Field(v.clone().boxed(), i as u32), fields[i].1, q.span);
+            let i = match fields.iter().position(|f| f.0 == n.name) {
+                Some(i) => i,
+                // `case Rect(area=12)` where `area` is a property
+                None if self.getter(ty, &n.name).is_some() => {
+                    let x = self.field_of(v.clone(), n, q.span, None);
+                    let x = self.rvalue(x);
+                    let (x, pat) = self.pattern(q, x, false, binds);
+                    test = and(test, x);
+                    if !matches!(pat, Pat::Any) {
+                        pats.push(pat);
+                    }
+                    continue;
+                }
+                None => {
+                    let mut d = Diag::error(n.span, format!("`{name}` has no field `{}`", n.name), format!("`{name}` tidak punya field `{}`", n.name));
+                    if let Some(b) = scan::best_match(&n.name, fields.iter().map(|f| &*f.0)) {
+                        d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
+                    }
+                    self.diag(d);
+                    return None;
+                }
+            };
+            let mut of = fields[i].1;
+            if self.t.open_var(of).is_some() && !matches!(q.kind, PatternKind::Wildcard) {
+                if self.infer_fields(ty, span) {
+                    of = self.field(ty, &n.name).map_or(of, |f| f.1);
+                }
+                if self.t.open_var(of).is_some() && self.put_off(of, q.span) {
+                    return None;
+                }
+            }
+            let field = TExpr::new(TK::Field(v.clone().boxed(), i as u32), of, q.span);
             let (x, pat) = self.pattern(q, field, false, binds);
             test = and(test, x);
             pats[i] = pat;
         }
         Some((TExpr { span, ..test }, pats))
+    }
+
+    /// `__match_args__ = ("x", "y")` of a class or one above it: what `case Point(0, y)` asks for.
+    fn positions(&self, ty: Ty) -> Option<Vec<Ident>> {
+        let TyK::Nom(d, _) = self.t.get(ty) else { return None };
+        let asked = |n: &Name| &**n == "__match_args__";
+        for t in std::iter::successors(Some(d), |d| self.d.ty(*d).base_decl).map(|d| self.d.ty(d)) {
+            let field = t.fields.iter().chain(&t.defaults).find(|f| asked(&f.name)).and_then(|f| f.default);
+            let value = field.or_else(|| t.consts.iter().find(|c| asked(&c.0)).and_then(|c| self.d.globals[c.1.ix()].value));
+            if let Some(ExprKind::Tuple(xs) | ExprKind::List(xs)) = value.map(|e| &e.kind) {
+                let name = |x: &Expr| if let ExprKind::Str(s) = &x.kind { Some(Ident { name: (&**s).into(), span: x.span }) } else { None };
+                return xs.iter().map(name).collect();
+            }
+            if t.methods.contains_key("__is_data") {
+                return None;
+            }
+        }
+        None
     }
 
     /// The name is a variant of the enum `ty`, or a class when `ty` is one.
@@ -902,7 +989,7 @@ impl<'a> Checker<'a> {
                     return self.bad_pattern(p, binds);
                 }
                 let shown = self.show(ty);
-                let is_data = self.find_method(target, "__is_data", Some(0)).is_some();
+                let is_data = self.find_method(target, "__is_data", Some(0)).is_some() || self.positions(target).is_some();
                 let parts = args.filter(|a| !a.is_empty() && (is_data || a.iter().any(|q| matches!(q.kind, PatternKind::Field(..)))));
                 let bind = match args {
                     None | Some([]) => None,
@@ -972,7 +1059,8 @@ impl<'a> Checker<'a> {
             }
             Some((d, TypeKind::Struct)) if self.d.lookup_path(module, path).is_some_and(|e| e.ty == Some(d) || e.alias.is_some()) => {
                 match self.object_pattern(&shown_path, args.unwrap_or(&[]), v, ty, span, binds) {
-                    Some((test, pats)) => (test, Pat::Con(Con::Index(0), pats)),
+                    Some((test, pats)) if pats.len() == self.fields(ty).len() => (test, Pat::Con(Con::Index(0), pats)),
+                    Some((test, _)) => (test, Pat::Con(Con::Literal(format!("{span:?}")), vec![])),
                     None => self.bad_pattern(p, binds),
                 }
             }
@@ -986,6 +1074,76 @@ impl<'a> Checker<'a> {
                 self.bad_pattern(p, binds)
             }
         }
+    }
+
+    /// `case Config.LIMIT:`, `case math.pi:` and `case self.limit:` compare with a value; `case Shape.Empty:` and
+    /// `case shapes.Circle:` ask for a variant or a class.
+    fn names_value(&mut self, path: &[Ident], ty: Ty) -> bool {
+        let module = self.cxr().env.module;
+        let whole = self.d.lookup_path(module, path);
+        if whole.is_some_and(|e| e.var.is_none() && (e.ty.is_some() || e.alias.is_some())) {
+            return false;
+        }
+        let Some((name, of)) = path.split_last() else { return false };
+        let Some(e) = self.d.lookup_path(module, of).filter(|e| e.var.is_none()) else { return true };
+        let Some(d) = e.ty else { return e.alias.is_none() };
+        if self.d.ty(d).kind != TypeKind::Enum || self.d.ty(d).consts.iter().any(|c| c.0 == name.name) {
+            return true;
+        }
+        // `case Level.LOW:` for a number, where `class Level(IntEnum)`
+        let ty = match self.t.get(ty) {
+            TyK::Optional(t) => t,
+            _ => ty,
+        };
+        let plain = self.t.mk(TyK::Nom(d, Rc::from([])));
+        let known = self.d.ty(d).variants.iter().any(|v| v.is_named(&name.name));
+        known && self.d.ty(d).generics.is_empty() && (matches!(self.t.get(ty), TyK::Int(_) | TyK::Float(_) | TyK::Str) || self.has_kinds(ty)) && self.is_plain_enum(plain)
+    }
+
+    fn value_pattern(&mut self, path: &[Ident], e: &'a Expr, v: TExpr, span: Span) -> (TExpr, Pat) {
+        let hint = (!self.has_kinds(v.ty)).then_some(v.ty);
+        let x = self.value(e, hint);
+        let pat = match &x.kind {
+            TK::Int(n) => n.to_string(),
+            TK::Str(s) => format!("{s:?}"),
+            _ => path.iter().map(|n| &*n.name).collect::<Vec<_>>().join("."),
+        };
+        let pat = Pat::Con(Con::Literal(pat), vec![]);
+        let inner = |t: TyK| if let TyK::Optional(t) = t { Some(t) } else { None };
+        if let (Some(t), false) = (inner(self.t.get(v.ty)), matches!(self.t.get(x.ty), TyK::Optional(_) | TyK::NoneT)) {
+            let (test, _) = self.equals(unwrap(v.clone(), t, false), x, pat.clone(), span);
+            return (and(TExpr { span, ..not(is_none(v)) }, test), Pat::Con(Con::Index(1), vec![pat]));
+        }
+        self.equals(v, x, pat, span)
+    }
+
+    /// In a function that serves several types a value of another type is just not equal.
+    fn equals(&mut self, v: TExpr, x: TExpr, pat: Pat, span: Span) -> (TExpr, Pat) {
+        if !self.is_open(v.ty) {
+            return (TExpr { span, ..self.cmp_typed(CmpOp::Eq, v, x, span) }, pat);
+        }
+        let never = (boolean(false, span), pat.clone());
+        if !self.can_equal(v.ty, x.ty) {
+            return never;
+        }
+        let before = self.moment();
+        let test = self.cmp_typed(CmpOp::Eq, v, x, span);
+        if self.failed_since(&before) {
+            self.go_back(&before);
+            return never;
+        }
+        (TExpr { span, ..test }, pat)
+    }
+
+    fn can_equal(&mut self, a: Ty, b: Ty) -> bool {
+        let number = |k: TyK| matches!(k, TyK::Int(_) | TyK::Float(_) | TyK::Bool);
+        if number(self.t.get(a)) && number(self.t.get(b)) || [a, b].iter().any(|t| matches!(self.t.get(*t), TyK::Nom(..) | TyK::Error)) {
+            return true;
+        }
+        let mark = self.t.mark();
+        let joined = self.join_types(a, b).is_some();
+        self.t.rollback(mark);
+        joined
     }
 
     /// None: a `ty` is never a `target`. True: it always is.

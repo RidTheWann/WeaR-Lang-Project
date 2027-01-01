@@ -1,0 +1,57 @@
+# `__match_args__`: what the positions in `case Rect(w, h)` stand for.
+from dataclasses import dataclass
+class Rect:
+    __match_args__ = ("w", "h")
+    def __init__(self, w, h):
+        self.h = h
+        self.w = w
+    @property
+    def area(self): return self.w * self.h
+class Square(Rect):
+    def __init__(self, w): super().__init__(w, w)
+class Named(Rect):
+    __match_args__ = ("name", "w")
+    def __init__(self, name, w):
+        super().__init__(w, 1)
+        self.name = name
+class Circle:
+    __match_args__ = ("area",)
+    def __init__(self, r): self.r = r
+    @property
+    def area(self): return self.r * 3
+@dataclass
+class P:
+    x: int
+    y: int
+@dataclass
+class Q:
+    __match_args__ = ("y",)
+    x: int
+    y: int
+def f(s):
+    match s:
+        case Named("n", w): return f"named {w}"
+        case Square(5): return "five"
+        case Square(w): return f"square {w}"
+        case Rect(0, _) | Rect(_, 0): return "empty"
+        case Rect(w, h) if w == h: return f"even {w}"
+        case Rect(area=12): return "twelve"
+        case Rect(w): return f"w is {w}"
+print(f(Rect(3, 4)), f(Rect(0, 4)), f(Rect(4, 0)), f(Rect(5, 5)), f(Rect(6, 5)))
+print(f(Square(5)), f(Square(6)), f(Named("n", 2)), f(Named("m", 2)))
+def g(x):
+    match x:
+        case Circle(9): return "nine"
+        case Circle(a): return f"circle {a}"
+        case P(x, y=2): return f"p {x}"
+        case P(0, _): return "p0"
+        case Q(y): return f"q {y}"
+        case Rect(w, h): return f"rect {w} {h}"
+        case _: return "other"
+print(g(Circle(3)), g(Circle(4)), g(P(1, 2)), g(P(0, 3)), g(P(1, 3)), g(Q(1, 7)), g(Rect(1, 2)), g(5))
+for s in [Rect(3, 4), 5, Circle(1), "x"]:
+    match s:
+        case Rect(w, h): print("rect", w, h)
+        case Circle(a): print("circle", a)
+        case int(n): print("int", n)
+        case _: print("other", s)

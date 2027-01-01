@@ -156,8 +156,8 @@ def _main(p: Process) -> int:
         p.run()
     except SystemExit as e:
         code = e.code
-        if e.message != "" and e.message != str(code):
-            eprint(e.message)
+        if e.__said:
+            eprint(e.__text)
     except BaseException as e:
         eprint(f"Process {p.name}:")
         _process.report(e)

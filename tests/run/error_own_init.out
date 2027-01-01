@@ -1,0 +1,23 @@
+age: too low | too low | age ('age: too low',) ValidationError('age: too low')
+<m> m
+["('x', 3)", "Bad('x', 3)", 'x', 3, ('x', 3)]
+['x', "Bad('x')", 'x', 0, ('x',)]
+['x', "Bad('x')", 'x', 4, ('x',)]
+['a', "One('a')", 'a', 1]
+["('a', 2)", "Two('a', 2)", 'a', 2]
+["('b', 3)", "Three('b', 3)", 'b', 2]
+['shown c', "Shown('c')", 'c', 1]
+['a', "Rest('a')"]
+["('a', 1)", "Rest('a', 1)"]
+["('a', 1, 2)", "Rest('a', 1, 2)"]
+['5', 'Rest(5)']
+['', 'default text', 'Default()']
+['given', 'default text', "Default('given')"]
+['fixed text', "NoArgs('fixed text')", ('fixed text',)]
+['', 'Nothing()', ()]
+["(1, 'late')", "Late('q', 'late')"]
+Bad ('big 3', 3)
+Bad ('big 4', 4)
+Parts('') Parts('a, b')
+(404, 'gone') 404 gone Http(404, 'gone')
+[''] 404 Http()

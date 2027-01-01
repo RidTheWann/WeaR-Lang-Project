@@ -1,0 +1,22 @@
+2 sa 1 is a z 2 sb none
+['one', '?'] ['x']
+one [2]
+a [2]
+[5] z
+7 8 [9]
+n none
+n1
+deep
+deep
+m 6
+v 2
+v x
+?
+empty
+nest 3
+nest s
+empty
+?
+?
+?
+one [2] a [2] [5] z 7 8 [9] n1 deep deep v 2 v x nest 3 nest s ? ? one [] a []

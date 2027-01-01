@@ -619,7 +619,9 @@ impl<'a> Checker<'a> {
                 None if returns || self.is_abstract(f) => (self.open_at((trace, def.name.span, 0)), true),
                 None if self.gives_none.contains(&def.name.span) => {
                     let v = self.open_at((trace, def.name.span, 0));
-                    (self.t.optional(v), true)
+                    // `def area(self): raise NotImplementedError("todo")` has the result of the methods it overrides.
+                    let raises = matches!(def.body.last().map(|s| &s.kind), Some(ast::StmtKind::Raise(..))) && !scan_has_return(&def.body);
+                    (if raises { v } else { self.t.optional(v) }, true)
                 }
                 None => (UNIT, true),
             };

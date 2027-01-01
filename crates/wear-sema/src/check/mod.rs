@@ -17,6 +17,7 @@ mod copying;
 mod data;
 mod dynamic;
 mod direct;
+mod errors;
 mod exact;
 mod expected;
 pub(crate) mod exprs;
@@ -561,6 +562,9 @@ pub struct Checker<'a> {
     pub any_functions: bool,
     /// Parameters to which functions are given as such a value, and those for which that would help.
     pub named_params: HashSet<Span>,
+    /// Errors keep arguments of any kind and `e.args` gives them, see `errors.rs`; `errors`: what the program does with them.
+    pub error_values: bool,
+    pub errors: errors::ErrorUse,
     pub loses_names: HashSet<Span>,
     /// The types of functions with default values that are used as values, and those of the function values (parameters, or
     /// `None` for other places) that are called with a list of arguments.
@@ -605,7 +609,7 @@ pub struct Checker<'a> {
     pub module_insts: Vec<InstId>,
     /// `__uncaught` of the prelude.
     pub uncaught: Option<InstId>,
-    /// `__raise_key`, `__raise_index`, `__raise_zero`, `__raise_assert` and `__raise_value`, in the order of [`Stop`].
+    /// `__raise_key`, `__raise_index` and so on, in the order of [`Stop`].
     pub raisers: Vec<InstId>,
     /// `__close_files` of the prelude, in programs that open files.
     pub close_files: Option<InstId>,
@@ -776,6 +780,8 @@ impl<'a> Checker<'a> {
             strict: false,
             any_functions: false,
             named_params: HashSet::new(),
+            error_values: false,
+            errors: Default::default(),
             loses_names: HashSet::new(),
             some_arity: vec![],
             truths: HashSet::new(),
@@ -1518,7 +1524,7 @@ impl<'a> Checker<'a> {
             let error = self.error_type();
             self.uncaught = Some(self.instantiate(f, None, vec![], vec![error], Span::default()));
         }
-        for name in ["__raise_key", "__raise_index", "__raise_zero", "__raise_assert", "__raise_value"] {
+        for name in ["__raise_key", "__raise_index", "__raise_zero", "__raise_assert", "__raise_value", "__raise_type", "__raise_overflow", "__raise_runtime"] {
             if let Some(f) = self.prelude_fn(name) {
                 let params = if name == "__raise_key" { vec![STR, BOOL] } else { vec![STR] };
                 let i = self.instantiate(f, None, vec![], params, Span::default());
@@ -1801,6 +1807,6 @@ fn names_optional(text: &str) -> bool {
 }
 
 /// `return` occurs in the body.
-fn scan_has_return(b: &ast::Block) -> bool {
+pub(super) fn scan_has_return(b: &ast::Block) -> bool {
     b.iter().any(|s| matches!(s.kind, ast::StmtKind::Return(_)) || scan::child_blocks(s).into_iter().any(scan_has_return))
 }

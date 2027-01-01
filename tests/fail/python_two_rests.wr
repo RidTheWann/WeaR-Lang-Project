@@ -1,4 +1,4 @@
 match [1]:
     case [a, *b, *c]: print(a)          # error: a pattern can have only one `*`
-    case {"a": 1, **rest}: print(rest)  # error: the rest of a dict cannot be taken by a pattern
+    case {**rest, "a": 1}: print(rest)  # error: `**name` must be the last part of the pattern
     case _: pass

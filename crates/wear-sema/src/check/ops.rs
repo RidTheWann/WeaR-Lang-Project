@@ -190,8 +190,12 @@ impl<'a> Checker<'a> {
                     format!("`{sign}` tidak bisa dipakai pada `{shown}`"),
                 );
                 let d = self.optional_help(d, &k);
-                self.diag(d);
-                TExpr::error(span)
+                if matches!(k, TyK::Optional(_)) {
+                    self.diag(d);
+                    return TExpr::error(span);
+                }
+                let text = format!("bad operand type for unary {sign}: '{}'", self.python_name(ty));
+                self.mistake_with(vec![x], Raised::Type, text, d, span)
             }
         }
     }
@@ -689,7 +693,7 @@ impl<'a> Checker<'a> {
             };
             let r = match small {
                 Some(n) => self.repeat_mul(a, n, span),
-                None => builtin(Builtin::Pow, vec![a, b], FLOAT, span),
+                None => self.prelude_call("__power", vec![a, b], span),
             };
             return if f32s { self.cast(r, F32) } else { r };
         }
@@ -1523,8 +1527,13 @@ impl<'a> Checker<'a> {
                     format!("`in` tidak bisa dipakai pada `{shown}`"),
                 );
                 let d = self.optional_help(d, &k);
-                self.diag(d);
-                TExpr::error(span)
+                if matches!(k, TyK::Optional(_)) {
+                    self.diag(d);
+                    return TExpr::error(span);
+                }
+                let text = format!("argument of type '{}' is not iterable", self.python_name(c.ty));
+                let r = self.mistake_with(vec![x, c], Raised::Type, text, d, span);
+                self.mistake_as(r, BOOL)
             }
         }
     }

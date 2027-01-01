@@ -277,6 +277,9 @@ impl<'a> Checker<'a> {
                             return self.call_value(f, n, args, span);
                         }
                     }
+                    if let Some(x) = self.refused_by_library(&en, n, &args, span) {
+                        return x;
+                    }
                     self.call_entry(&en, n, &[], args, want, span, callee.span)
                 }
                 Res::None => {
@@ -1543,12 +1546,13 @@ impl<'a> Checker<'a> {
             _ => {
                 self.check_only(&args);
                 let shown = self.show(ty);
-                self.err(
+                let d = Diag::error(
                     f.span,
                     format!("`{name}` is a value of type `{shown}`, not a function"),
                     format!("`{name}` adalah nilai bertipe `{shown}`, bukan fungsi"),
                 );
-                return TExpr::error(span);
+                let text = format!("'{}' object is not callable", self.python_name(ty));
+                return self.mistake(Raised::Type, false, text, d, span);
             }
         };
         if let Some(n) = args.iter().filter(|a| !a.is_named_rest()).find_map(|a| a.name) {
@@ -2320,7 +2324,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         };
         let named = matches!(&*name.name, "__init__" | "update") && args.iter().any(|a| a.name.is_some());
-        let args = if named && self.takes_names(base, &name.name) { self.named_as_dict(args, span) } else { args };
+        let mut args = if named && self.takes_names(base, &name.name) { self.named_as_dict(args, span) } else { args };
         let seen = self.visible(base);
         let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), seen);
         if &*name.name != "__init__" {
@@ -2353,6 +2357,9 @@ impl<'a> Checker<'a> {
                 "`super().__init__` hanya bisa dipanggil langsung di `__init__`",
             );
             return TExpr::error(span);
+        }
+        if let Some(r) = self.error_init(&me, base, &mut args, span) {
+            return r;
         }
         let count = self.fields(base).len() as u32;
         match self.method_for(base, "__init__", &args) {
@@ -2423,7 +2430,7 @@ impl<'a> Checker<'a> {
     // --------------------------------------------------------- constructors
 
     /// Values for all fields of a type without `__init__`, in field order.
-    fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
+    pub(super) fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
         let fields = self.fields(ty);
         let name = match self.t.get(ty) {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
@@ -2434,7 +2441,7 @@ impl<'a> Checker<'a> {
         let mut shown = vec![];
         for (i, (n, t)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
-            if !crate::error_args::HIDDEN_FIELDS.contains(&&**n) {
+            if !super::errors::HIDDEN_FIELDS.contains(&&**n) {
                 given.push(i);
                 shape.push(Shape::plain(n.clone(), default));
                 shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
@@ -2479,8 +2486,15 @@ impl<'a> Checker<'a> {
         if failed {
             return None;
         }
-        let (setup, values) = self.arrange(order, fields.len());
+        let (setup, mut values) = self.arrange(order, fields.len());
         first.extend(setup);
+        // `Problem(message="bad", code=5)`
+        let at = |n: &str| fields.iter().position(|f| &*f.0 == n);
+        if let (Some(message), Some(text), Some(is)) = (at("message").filter(|i| slots[*i].is_some()), at("__text"), at("__given")) {
+            values[message] = self.hold(values[message].clone(), &mut first);
+            values[text] = values[message].clone();
+            values[is] = boolean(true, span);
+        }
         Some((first, values))
     }
 
@@ -2525,9 +2539,17 @@ impl<'a> Checker<'a> {
             return self.mistake_as(x, ty);
         }
         let named = args.iter().any(|a| a.name.is_some_and(|n| !matches!(&*n.name, "items" | "default_factory")));
-        let args = if named && self.takes_names(ty, "__init__") { self.named_as_dict(args, span) } else { args };
+        let mut args = if named && self.takes_names(ty, "__init__") { self.named_as_dict(args, span) } else { args };
+        if let Some(x) = self.exit_object(ty, &mut args, span) {
+            return x;
+        }
+        self.note_os_error(ty, args.len());
+        if let Some(x) = self.error_object(ty, &mut args, span) {
+            return x;
+        }
         match self.method_for(ty, "__init__", &args) {
             Some((f, owner)) => {
+                let lost = self.lost_args(ty, f, &args);
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return self.cx().miscounted.take().unwrap_or(failed) };
                 let mut params = b.params;
                 params.insert(0, owner);
@@ -2538,6 +2560,11 @@ impl<'a> Checker<'a> {
                 } else {
                     let c = self.ctor(ty, Some(init), span);
                     self.mark_constructed(ty, span);
+                    if let Some(n) = lost {
+                        let made = |args| TExpr::new(TK::Call(c, args), ty, span);
+                        let e = self.with_lost_args(ty, f, n, b.args, made, span);
+                        return block(b.setup, e);
+                    }
                     TK::Call(c, b.args)
                 };
                 block(b.setup, TExpr::new(call, ty, span))
@@ -2807,6 +2834,7 @@ impl<'a> Checker<'a> {
                 return self.collect_list(&mut src, span);
             }
             Bi::Args => (&[], format!("{name}() -> list[str]")),
+            Bi::Raises(_) => (&[], format!("{name}() -> bool")),
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
@@ -2870,8 +2898,12 @@ impl<'a> Checker<'a> {
                 let x = self.to_str(x);
                 builtin(Builtin::Panic, vec![x], NEVER, span)
             }
+            Bi::Raises(kind) => TExpr::new(TK::Raises(kind), BOOL, span),
             Bi::Stop(kind) => {
                 let x = arg.map_or(TExpr::error(span), |a| self.av(&a, Some(STR)));
+                if let (Stop::Key, TK::Repr(key)) = (kind, &x.kind) {
+                    self.note_key(key.ty);
+                }
                 TExpr::new(TK::Stop(kind, x.boxed()), NEVER, span)
             }
             _ => {
@@ -2990,16 +3022,19 @@ impl<'a> Checker<'a> {
             TyK::Never => self.coerce(x, to, &Why::Value),
             k => {
                 let shown = self.show(ty);
-                let mut d = Diag::error(
+                let d = Diag::error(
                     x.span,
                     format!("`{name}()` cannot convert `{shown}`"),
                     format!("`{name}()` tidak bisa mengubah `{shown}`"),
                 );
                 if matches!(k, TyK::Optional(_)) {
-                    d = d.help("the value may be none: use `x ?? 0` or `x!`", "nilainya mungkin kosong: pakai `x ?? 0` atau `x!`");
+                    self.diag(d.help("the value may be none: use `x ?? 0` or `x!`", "nilainya mungkin kosong: pakai `x ?? 0` atau `x!`"));
+                    return TExpr::error(span);
                 }
-                self.diag(d);
-                TExpr::error(span)
+                let wanted = if whole { "a string, a bytes-like object or a real number" } else { "a string or a real number" };
+                let text = format!("{name}() argument must be {wanted}, not '{}'", self.python_name(ty));
+                let r = self.mistake_with(vec![x], Raised::Type, text, d, span);
+                self.mistake_as(r, to)
             }
         }
     }

@@ -120,8 +120,8 @@ pub enum PatternKind {
     /// Literal: int, float, str, bool, none (possibly negated number).
     Literal(Expr),
     /// `Circle(r)`, `Shape.Circle(r)`, `Shape.Empty`, a data class `Point(x, y)`, or any class name
-    /// `Dog(d)` for type tests.
-    Variant { path: Vec<Ident>, args: Option<Vec<Pattern>> },
+    /// `Dog(d)` for type tests. `value`: a name with dots may also be a value, as in `case Config.LIMIT:`.
+    Variant { path: Vec<Ident>, args: Option<Vec<Pattern>>, value: Option<Box<Expr>> },
     Tuple(Vec<Pattern>),
     /// `[a, b, *rest]`; at most one `Rest`.
     List(Vec<Pattern>),
@@ -129,7 +129,7 @@ pub enum PatternKind {
     Rest(Option<Ident>),
     /// `x=0` inside `Point(x=0)`
     Field(Ident, Box<Pattern>),
-    /// `{"kind": "circle", "r": r}`: these keys exist and their values match.
+    /// `{"kind": "circle", "r": r}`: these keys exist and their values match. `**rest` is a `Rest` at the end with the key `None`.
     Dict(Vec<(Expr, Pattern)>),
     /// `1 | 2` inside another pattern; alternatives of a whole arm are in `MatchArm::patterns`.
     Or(Vec<Pattern>),

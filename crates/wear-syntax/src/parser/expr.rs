@@ -839,7 +839,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn loop_name(&mut self) -> P<Expr> {
+    pub(super) fn loop_name(&mut self) -> P<Expr> {
         let start = self.pos;
         if self.tok().hard_kw() == Some(Kw::In) {
             return self.expected("a loop variable", "variabel perulangan");
