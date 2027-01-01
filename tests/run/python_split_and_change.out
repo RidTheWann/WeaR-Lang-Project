@@ -1,0 +1,19 @@
+{'a': 1, 'b': '2'}
+['a', 1]
+[['ann', 30], ['bob', 25]] 55
+[['bob', 25], ['ann', 30]]
+[3, 4] 7
+[5, 6] 11
+[0.5, 1.5] [1, 'b', 2.5] ['a', 5, 'c']
+[{'name': 'bob', 'age': 35}, {'name': 'ann', 'age': 30}] [{"name": "ann", "age": 30}]
+['a', 1, 'b', 22] ['str', 'int']
+14
+['a', 3] [1, 2, 'z'] ['a', 'z'] {'a': 'b', 'n': 1} {'a': 'b', 'n': 1.5}
+skip 6 bad line
+[('ERROR', 3), ('INFO', 2), ('WARN', 1)] 0 1
+05 10 3 db: timeout after 30s
+05 11 2 db: timeout after 45s
+06 00 1 api: status 500
+[4.0, 126.0, 4369.0, 90.0, 45810.0] 12.725
+[30, 45] 37.5 db: timeout after #s
+['db', 'user login id=7', 'api']

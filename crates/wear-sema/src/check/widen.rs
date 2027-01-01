@@ -6,15 +6,77 @@
 //! checked again.
 
 use super::infer::Why;
+use wear_syntax::ast::{Expr, ExprKind};
 use super::*;
 
 /// Passes over the whole program; more than any sane program needs.
 pub(super) const MAX_PASSES: u32 = 24;
 
+/// The type of the elements in a list or dict that a function of the library has just made.
+const ITEMS_SLOT: u32 = 903;
+
 impl<'a> Checker<'a> {
     /// The type comes from a place without a declared type.
     pub(super) fn is_inferred(&self, t: Ty) -> bool {
         self.t.root(t).is_some_and(|r| self.first_site(r).is_some())
+    }
+
+    /// `parts = line.split(",")` and later `parts[1] = int(parts[1])`: the call has made a new list, so its elements may
+    /// get another type, as those of a list literal do.
+    pub(super) fn own_items(&mut self, x: TExpr, callee: &Expr, want: Option<Ty>, span: Span) -> TExpr {
+        const FRESH: [&str; 14] =
+            ["split", "rsplit", "splitlines", "groupdict", "findall", "readlines", "listdir", "copy", "list", "sorted", "dict", "daftar", "kamus", "fromkeys"];
+        let name = match &callee.kind {
+            ExprKind::Name(n) => n,
+            ExprKind::Attr { name, .. } => &name.name,
+            _ => return x,
+        };
+        if self.strict || self.cxr().env.is_std || !FRESH.contains(&&**name) {
+            return x;
+        }
+        if matches!(&x.kind, TK::Call(i, _) if matches!(self.insts[i.ix()].kind, InstKind::Fn(f) if !self.d.func(f).is_std)) {
+            return x;
+        }
+        let (key, item) = match self.t.get(x.ty) {
+            TyK::List(t) => (None, t),
+            TyK::Dict(k, t) => (Some(k), t),
+            _ => return x,
+        };
+        let simple = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Str | TyK::Int(_));
+        // `m.groupdict()` has `str?`
+        let inner = if let TyK::Optional(t) = self.t.get(item) { t } else { item };
+        if !simple(self, inner) || self.t.root(item).is_some() || self.t.root(inner).is_some() {
+            return x;
+        }
+        let own = match want.map(|w| self.t.get(w)) {
+            None => {
+                let own = self.open(span, ITEMS_SLOT);
+                if self.t.open_var(own).is_some() {
+                    self.t.unify(own, item);
+                }
+                own
+            }
+            // The variable knows already what comes into it.
+            Some(TyK::List(t) | TyK::Dict(_, t)) if self.t.root(t).is_none_or(|v| self.t.open_var(t) != Some(v)) => t,
+            Some(_) => return x,
+        };
+        let ty = match key {
+            Some(k) => self.t.dict(k, own),
+            None => self.t.list(own),
+        };
+        if self.t.zonk(own) == self.t.zonk(item) {
+            return TExpr { ty, ..x };
+        }
+        // Another round knows what else the program puts there.
+        if self.is_json(own) {
+            let made = self.json_call("__mixed_copy", vec![x], span);
+            return if matches!(made.kind, TK::Error) { made } else { TExpr { ty, ..made } };
+        }
+        if self.t.shallow(own) == FLOAT && matches!(self.t.get(item), TyK::Int(_)) {
+            let made = self.prelude_call(crate::rebind::FLOATS, vec![x], span);
+            return TExpr { ty, ..made };
+        }
+        x
     }
 
     /// The first place whose type has to do with this variable.
@@ -200,7 +262,7 @@ impl<'a> Checker<'a> {
                 }
             }
             (TyK::Optional(a), TyK::Optional(b)) => return self.widen(a, b, why, span),
-            (_, TyK::Optional(b)) => return self.widen(from, b, why, span),
+            (_, TyK::Optional(b)) if self.t.root(b).is_some() || self.t.root(to).is_none() => return self.widen(from, b, why, span),
             (TyK::Int(_) | TyK::Float(_), TyK::Int(_) | TyK::Float(_)) if !any => {
                 let grows = match why {
                     Why::Return(_) => !self.strict,

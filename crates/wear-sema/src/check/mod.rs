@@ -623,6 +623,8 @@ pub struct Checker<'a> {
     pub float_lists: Vec<crate::rebind::Site>,
     /// How often the type of a variable became the common base class of two values.
     joined: u32,
+    /// The call `super().f()` that is checked now.
+    pub super_at: Option<Span>,
     /// Modules where values of several types meet, see `modules::mix`.
     pub wants_mix: std::collections::BTreeSet<ModId>,
     /// Parameters without a type that get dicts or lists: (with elements of a plain type, of any kind).
@@ -786,6 +788,7 @@ impl<'a> Checker<'a> {
             rebinds: vec![],
             float_lists: vec![],
             joined: 0,
+            super_at: None,
             wants_mix: Default::default(),
             kinds: HashMap::new(),
             any_kind: HashSet::new(),

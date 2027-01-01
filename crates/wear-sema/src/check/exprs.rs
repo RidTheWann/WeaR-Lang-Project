@@ -388,7 +388,10 @@ impl<'a> Checker<'a> {
                     _ => x,
                 }
             }
-            ExprKind::Call { callee, args } => self.call(e, callee, args, want),
+            ExprKind::Call { callee, args } => {
+                let x = self.call(e, callee, args, want);
+                self.own_items(x, callee, want, span)
+            }
             ExprKind::Index { obj, index } => self.index_expr(e, obj, index, want, wide),
             ExprKind::Slice { obj, lo, hi, step } => {
                 self.slice_expr(obj, [lo, hi, step].map(|x| x.as_deref()), want, span)
@@ -611,7 +614,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -1913,7 +1916,11 @@ impl<'a> Checker<'a> {
                 TExpr::error(span)
             }
             TyK::List(t) => {
-                let i = self.expr_to(index, INT, &Why::Index);
+                let i = self.expr(index, Some(INT));
+                if self.is_slice(i.ty) {
+                    return self.slice_by(o, i, span);
+                }
+                let i = self.coerce(i, INT, &Why::Index);
                 TExpr::new(TK::Index(o.boxed(), i.boxed(), false), t, span)
             }
             TyK::Dict(k, v) => {
@@ -1922,7 +1929,11 @@ impl<'a> Checker<'a> {
                 TExpr::new(TK::DictIndex(o.boxed(), i.boxed()), v, span)
             }
             TyK::Str => {
-                let i = self.expr_to(index, INT, &Why::Index);
+                let i = self.expr(index, Some(INT));
+                if self.is_slice(i.ty) {
+                    return self.slice_by(o, i, span);
+                }
+                let i = self.coerce(i, INT, &Why::Index);
                 builtin(Builtin::StrIndex, vec![o, i], STR, span)
             }
             TyK::Nom(..) if self.is_named_tuple(o.ty) && self.find_method(o.ty, "__getitem__", None).is_none() => {
@@ -2004,6 +2015,10 @@ impl<'a> Checker<'a> {
     fn slice_expr(&mut self, obj: &'a Expr, [lo, hi, step]: [Option<&'a Expr>; 3], want: Option<Ty>, span: Span) -> TExpr {
         let o = self.value(obj, want.filter(|w| matches!(self.t.get(*w), TyK::List(_))));
         let o = self.needed(o, Use::Item);
+        if let Some(get) = self.takes_slice(o.ty, "__getitem__", "__slice__") {
+            let parts = self.slice_object([lo, hi, step], span);
+            return self.method_call_typed(o, get, vec![parts], span);
+        }
         let sliced = self.find_method(o.ty, "__slice__", None).is_some();
         let o = if sliced { o } else { self.plain_tuple(o) };
         let kind = self.kind(o.ty);
@@ -2041,6 +2056,48 @@ impl<'a> Checker<'a> {
         }
         let parts = self.slice_bounds([lo, hi, step], span);
         self.method_call_typed(o, "__slice__", parts, span)
+    }
+
+    pub(super) fn is_slice(&mut self, t: Ty) -> bool {
+        matches!(self.t.get(t), TyK::Nom(d, _) if self.d.scopes[0].get("slice").and_then(|e| e.ty) == Some(d))
+    }
+
+    /// `s` of `xs[s] = ys` and `del xs[s]` for a list if it is a slice: its start, stop and step.
+    pub(super) fn slice_in(&mut self, index: &'a Expr) -> Option<Vec<TExpr>> {
+        if !matches!(index.kind, ExprKind::Name(_) | ExprKind::Attr { .. }) {
+            return None;
+        }
+        let at = self.moment();
+        let s = self.value(index, None);
+        if !self.is_slice(s.ty) {
+            self.go_back(&at);
+            return None;
+        }
+        Some((0..3).map(|i| self.prelude_call("__slice_part", vec![s.clone(), int_lit(i, s.span)], s.span)).collect())
+    }
+
+    /// `xs[s]` with `s = slice(1, 3)`
+    fn slice_by(&mut self, o: TExpr, s: TExpr, span: Span) -> TExpr {
+        self.prelude_call("__sliced", vec![o, s], span)
+    }
+
+    /// The object that `xs[1:3]` gives to the program's own `__getitem__`.
+    pub(super) fn slice_object(&mut self, parts: [Option<&'a Expr>; 3], span: Span) -> TExpr {
+        let parts = self.slice_bounds(parts, span);
+        self.prelude_call("__slice_of", parts, span)
+    }
+
+    /// `method` (such as `__getitem__`) where a class of the program has it, its key is not declared as something else, and
+    /// nothing nearer knows slices (`special`).
+    pub(super) fn takes_slice(&mut self, t: Ty, method: &'static str, special: &str) -> Option<&'static str> {
+        let (f, _) = self.find_method(t, method, None)?;
+        if self.d.func(f).is_std {
+            return None;
+        }
+        let other = self.find_method(t, special, None).is_some_and(|(g, _)| !self.d.func(g).is_std);
+        let key = self.d.func(f).def.params.get(1).and_then(|p| p.ty.as_ref());
+        let fits = key.is_none_or(|t| matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "slice")));
+        (fits && !other).then_some(method)
     }
 
     /// Start, end and step as `int?`; none means missing.

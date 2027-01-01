@@ -633,6 +633,10 @@ impl<'a> Checker<'a> {
                         let text = "'str' object does not support item assignment".into();
                         Dest::raise(self.mistake_with(vec![o, i], Raised::Type, text, d, span))
                     }
+                    TyK::List(_) if self.slice_in(index).is_some() => {
+                        let bounds = self.slice_in(index).unwrap_or_default();
+                        Dest::SetSlice(o, bounds)
+                    }
                     TyK::Tuple(_) => {
                         let i = self.expr(index, None);
                         let d = Diag::error(span, "a tuple cannot be changed", "tuple tidak bisa diubah");
@@ -667,6 +671,10 @@ impl<'a> Checker<'a> {
             ExprKind::Slice { obj, lo, hi, step } => {
                 let o = self.value(obj, None);
                 let o = self.needed(o, Use::Store);
+                if self.takes_slice(o.ty, "__setitem__", "__setslice__").is_some() {
+                    let s = self.slice_object([lo, hi, step].map(|b| b.as_deref()), span);
+                    return Dest::SetItem(o, s);
+                }
                 let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
                 match self.kind(o.ty) {
                     TyK::List(_) => return Dest::SetSlice(o, bounds),
@@ -2439,6 +2447,11 @@ impl<'a> Checker<'a> {
     fn del_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
         if let ExprKind::Slice { obj, lo, hi, step } = &e.kind {
             let o = self.value(obj, None);
+            if let Some(del) = self.takes_slice(o.ty, "__delitem__", "__delslice__") {
+                let s = self.slice_object([lo, hi, step].map(|b| b.as_deref()), span);
+                self.forget_items(None);
+                return vec![st(TS::Expr(self.method_call_typed(o, del, vec![s], span)), span)];
+            }
             let bounds = self.slice_bounds([lo, hi, step].map(|b| b.as_deref()), span);
             self.forget_items(None);
             if matches!(self.kind(o.ty), TyK::List(_)) || self.find_method(o.ty, "__delslice__", Some(3)).is_some() {
@@ -2467,6 +2480,10 @@ impl<'a> Checker<'a> {
         self.forget_items(None);
         match self.kind(o.ty) {
             TyK::Error => vec![],
+            TyK::List(_) if self.slice_in(index).is_some() => {
+                let bounds = self.slice_in(index).unwrap_or_default();
+                vec![st(TS::Expr(self.method_call_typed(o, "__delslice__", bounds, span)), span)]
+            }
             TyK::List(t) => {
                 let i = self.expr_to(index, INT, &Why::Index);
                 vec![st(TS::Expr(builtin(Builtin::ListRemoveAt, vec![o, i], t, span)), span)]

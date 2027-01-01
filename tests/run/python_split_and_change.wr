@@ -1,0 +1,90 @@
+# What `split`, `groupdict`, `list`, `copy` ... give are lists and dicts of the program: values of other types may come in.
+
+x = dict(a="1", b="2")
+x["a"] = int(x["a"]); print(x)
+parts = "a,1".split(","); parts[1] = int(parts[1]); print(parts)
+text = "ann,30\nbob,25"
+rows = [line.split(",") for line in text.splitlines()]
+for r in rows: r[1] = int(r[1])
+print(rows, sum(r[1] for r in rows))
+rows = []
+for line in "ann,30\nbob,25".splitlines():
+    parts = line.split(",")
+    parts[1] = int(parts[1])
+    rows.append(parts)
+rows.sort(key=lambda r: r[1]); print(rows)
+xs = ["3", "4"]
+for i in range(len(xs)): xs[i] = int(xs[i])
+print(xs, sum(xs))
+ys = "5 6".split()
+for i, y in enumerate(ys): ys[i] = int(y)
+print(ys, sum(ys))
+import os, json
+def f(xs):
+    ys = sorted(xs); ys[0] = "a"; return ys
+def g(xs):
+    ys = list(xs); ys.append("z"); return ys
+def h(d):
+    e = dict(d); e["n"] = 1; return e
+def k(d):
+    e = d.copy(); e["n"] = 1.5; return e
+def halve(xs):
+    ys = xs.copy()
+    for i in range(len(ys)): ys[i] = ys[i] / 2
+    return ys
+def parse(line):
+    parts = line.split(";"); parts[0] = int(parts[0]); parts[2] = float(parts[2]); return parts
+def rec(line):
+    name, *rest = line.split(";"); rest[0] = int(rest[0]); return [name] + rest
+print(halve([1, 3]), parse("1;b;2.5"), rec("a;5;c"))
+def table(text):
+    rows = [r.split(",") for r in text.split("\n")]
+    head, *body = rows
+    for r in body: r[1] = int(r[1])
+    body.sort(key=lambda r: -r[1])
+    return [dict(zip(head, r)) for r in body]
+print(table("name,age\nann,30\nbob,35"), json.dumps(table("name,age\nann,30")))
+def nums(line):
+    xs = line.split()
+    for i in range(len(xs)):
+        if xs[i].isdigit(): xs[i] = int(xs[i])
+    return xs
+print(nums("a 1 b 22"), [type(x).__name__ for x in nums("a 1")])
+def calc(text):
+    stack = []; t = text.split()
+    while t:
+        x = t.pop(0)
+        if x in "+-*/": b, a = stack.pop(), stack.pop(); stack.append({"+": a + b, "-": a - b, "*": a * b}[x])
+        else: stack.append(int(x))
+    return stack[0]
+print(calc("3 4 + 2 *"))
+print(f([3, 1]), g([1, 2]), g(["a"]), h({"a": "b"}), k({"a": "b"}))
+# log analysis
+import re
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+LOG = """2024-01-05 10:00:01 INFO server started
+2024-01-05 10:00:05 ERROR db: timeout after 30s
+2024-01-05 10:02:11 WARN cache miss key=42
+2024-01-05 11:15:00 ERROR db: timeout after 45s
+2024-01-05 11:16:30 INFO user login id=7
+bad line
+2024-01-06 00:00:00 ERROR api: status 500"""
+PATTERN = re.compile(r"^(?P<ts>\S+ \S+) (?P<level>[A-Z]+) (?P<msg>.*)$")
+entries, bad = [], 0
+for n, line in enumerate(LOG.splitlines(), 1):
+    m = PATTERN.match(line)
+    if not m: bad += 1; print("skip", n, line); continue
+    d = m.groupdict(); d["ts"] = datetime.strptime(d["ts"], "%Y-%m-%d %H:%M:%S"); entries.append(d)
+levels = Counter(e["level"] for e in entries)
+print(levels.most_common(), levels["DEBUG"], bad)
+by_hour = defaultdict(list)
+for e in entries: by_hour[e["ts"].strftime("%d %H")].append(e["msg"])
+for h, ms in sorted(by_hour.items()): print(h, len(ms), max(ms, key=len))
+gaps = [(b["ts"] - a["ts"]).total_seconds() for a, b in zip(entries, entries[1:])]
+print(gaps, max(gaps) / 3600)
+errors = [e for e in entries if e["level"] == "ERROR"]
+secs = [int(x) for e in errors for x in re.findall(r"(\d+)s\b", e["msg"])]
+print(secs, sum(secs) / len(secs), re.sub(r"\d+", "#", errors[0]["msg"]))
+cut = entries[0]["ts"] + timedelta(hours=1)
+print([e["msg"].split(":")[0] for e in entries if e["ts"] >= cut])
