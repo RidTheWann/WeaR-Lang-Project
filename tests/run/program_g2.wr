@@ -1,0 +1,94 @@
+# A larger program
+# A simulation of an elevator with states, events in a heap and statistics.
+import heapq
+import itertools
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Callable
+
+class Dir(Enum):
+    UP = 1
+    DOWN = -1
+    IDLE = 0
+    def flip(self): return Dir(-self.value)
+
+@dataclass(order=True)
+class Event:
+    time: float
+    seq: int = field(default_factory=itertools.count().__next__)
+    action: Callable = field(compare=False, default=None)
+    args: tuple = field(compare=False, default=())
+
+class Sim:
+    def __init__(self): self.now, self.queue, self.trace = 0, [], []
+    def at(self, delay, action, *args): heapq.heappush(self.queue, Event(self.now + delay, action=action, args=args))
+    def run(self, until=float("inf")):
+        while self.queue and self.queue[0].time <= until:
+            ev = heapq.heappop(self.queue)
+            self.now = ev.time
+            ev.action(*ev.args)
+        return self.now
+    def log(self, *what): self.trace.append(f"{self.now:>5.1f}  " + " ".join(str(w) for w in what))
+
+@dataclass
+class Person:
+    name: str
+    start: int
+    goal: int
+    asked: float = 0
+    entered: float | None = None
+    left: float | None = None
+    @property
+    def way(self): return Dir.UP if self.goal > self.start else Dir.DOWN
+
+class Lift:
+    STEP, DOOR = 1.5, 2
+    def __init__(self, sim, floors, room=2):
+        self.sim, self.floors, self.room = sim, floors, room
+        self.floor, self.dir = 0, Dir.IDLE
+        self.waiting = {f: [] for f in range(floors)}
+        self.inside, self.done = [], []
+        self.busy = False
+    def call(self, p):
+        p.asked = self.sim.now
+        self.waiting[p.start].append(p)
+        self.sim.log(p.name, "calls at", p.start, "->", p.goal)
+        if not self.busy: self.busy = True; self.decide()
+    def wanted(self):
+        yield from (p.goal for p in self.inside)
+        if len(self.inside) < self.room: yield from (f for f, ps in self.waiting.items() if ps)
+    def decide(self):
+        goals = sorted(set(self.wanted()))
+        if not goals:
+            self.dir, self.busy = Dir.IDLE, False
+            return self.sim.log("lift rests at", self.floor)
+        if self.floor in goals: return self.sim.at(self.DOOR, self.open)
+        ahead = {Dir.UP: [g for g in goals if g > self.floor], Dir.DOWN: [g for g in goals if g < self.floor]}
+        if self.dir is Dir.IDLE or not ahead[self.dir]:
+            self.dir = Dir.UP if ahead[Dir.UP] and (self.dir is not Dir.UP) else Dir.DOWN
+            if not ahead[self.dir]: self.dir = self.dir.flip()
+        self.sim.at(self.STEP, self.move)
+    def move(self):
+        self.floor += self.dir.value
+        self.decide()
+    def open(self):
+        out = [p for p in self.inside if p.goal == self.floor]
+        for p in out:
+            p.left = self.sim.now; self.inside.remove(p); self.done.append(p)
+        came = []
+        while self.waiting[self.floor] and len(self.inside) < self.room:
+            p = self.waiting[self.floor].pop(0); p.entered = self.sim.now
+            self.inside.append(p); came.append(p)
+        self.sim.log(f"doors at {self.floor}:", "out", [p.name for p in out], "in", [p.name for p in came])
+        self.decide()
+
+sim = Sim(); lift = Lift(sim, 8)
+for t, n, a, b in [(0, "ana", 0, 5), (1, "bo", 3, 1), (2, "cy", 4, 7), (2.5, "di", 0, 2), (30, "ed", 7, 0)]:
+    sim.at(t, lift.call, Person(n, a, b))
+end = sim.run()
+print("\n".join(sim.trace)); print("end", end)
+for p in sorted(lift.done, key=lambda p: p.left - p.asked):
+    print(f"{p.name:<4}{p.way.name:<5} waited {p.entered - p.asked:4.1f} rode {p.left - p.entered:4.1f}")
+waits = [p.entered - p.asked for p in lift.done]
+print(f"mean {sum(waits) / len(waits):.3f} max {max(waits)}")
+print(lift.waiting, lift.inside, lift.dir, lift.dir.flip(), Dir["UP"], Dir(-1).name)

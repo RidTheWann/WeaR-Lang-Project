@@ -14,8 +14,7 @@ def outer():
     def inner(x): return "other"
     return inner(1)
 
-def deco(f):
-    g = lambda x: f(x)
+def deco(f, g=len):
     return update_wrapper(g, f)  # error: `update_wrapper` does not work here
 
 print(show(1), outer(), deco(len)([1]))

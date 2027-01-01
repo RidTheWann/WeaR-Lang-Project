@@ -10,13 +10,19 @@
 //!
 //! `timer.f` is a copy of `timer` made for the parameters of `f`, so that its inner
 //! `def wrapper(*args, **kwargs)` gets parameters with types.
+//!
+//! A function with `*args` or `**options` of its own stays as it is: `f = timer(f)` stands behind it.
 
 use crate::modules::{ModId, Parsed};
+use crate::rebind::MARK;
 use crate::scan::{self, Name};
+mod as_given;
 mod counted;
 mod partial;
+mod recursion;
 mod tasks;
 mod second_name;
+mod two_ways;
 pub use counted::{caches_name, count_all};
 pub use second_name::second_names;
 
@@ -150,6 +156,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "attrgetter",
     "methodcaller",
     "auto",
+    "Concatenate",
     "dataclass",
     "Enum",
     "field",
@@ -163,6 +170,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "NamedTuple",
     "namedtuple",
     "override",
+    "ParamSpec",
     "partial",
     "Protocol",
     "runtime_checkable",
@@ -179,7 +187,8 @@ pub const PYTHON_NAMES: &[&str] = &[
 ];
 
 /// Simplifies the decorators of a module that has been parsed and whose imports are loaded.
-pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, diags: &mut Vec<Diag>) {
+/// Whether `**kwargs` of inner functions were left out, see `ParseOptions::keep_names`, and whether they are missed.
+pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, keep_names: bool, diags: &mut Vec<Diag>) -> (bool, bool) {
     let mut own: HashMap<Name, What> = HashMap::new();
     let mut tasks = false;
     for s in &ast.body {
@@ -211,14 +220,16 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), with_init: HashSet::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks, attrs: Default::default(), replaced: vec![] };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), with_init: HashSet::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, misses_names: false, calls: as_given::calls(&ast.body), slots: vec![], count: 0, tasks, attrs: Default::default(), replaced: vec![] };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
     body.append(&mut p.extra);
+    body.splice(0..0, std::mem::take(&mut p.makers));
     crate::func_attrs::everywhere(&mut body, &p.attrs);
     crate::replaced_classes::uses(&mut body, &p.replaced);
     ast.body = body;
+    (p.drops_names, p.misses_names)
 }
 
 fn imported(mods: &[Parsed], m: ModId, i: &Import, own: &mut HashMap<Name, What>) {
@@ -276,6 +287,17 @@ struct Pass<'a> {
     copied: Vec<Name>,
     /// Names of the functions whose bodies, or copies of them, are being worked on.
     inside: Vec<Span>,
+    /// Variables of the functions, lambdas and comprehensions around this place
+    locals: Vec<HashSet<Name>>,
+    /// Functions that make a `partial`, to add in front of the module
+    makers: Block,
+    keep_names: bool,
+    drops_names: bool,
+    /// A wrapper reads the `**kwargs` that the parser has dropped, and some call gives it names.
+    misses_names: bool,
+    calls: HashMap<Name, as_given::Calls>,
+    /// Of local functions that call themselves
+    slots: Vec<recursion::Slot>,
     count: u32,
     /// The module works with other processes.
     tasks: bool,
@@ -343,6 +365,8 @@ fn is_type(t: &TypeExpr, n: &str) -> bool {
 
 /// The type of a field that is written `Any`: its uses tell.
 pub const OPEN: &str = "__Any";
+
+pub use recursion::is_slot;
 
 pub fn is_any(t: &TypeExpr) -> bool {
     matches!(&t.kind, TypeExprKind::Name { path, .. } if &*path[0].name == OPEN)
@@ -981,6 +1005,23 @@ fn results<'b>(b: &'b Block, out: &mut Vec<Option<&'b Expr>>) {
 
 // ------------------------------------------------------- finding decorators
 
+/// The variables that a lambda or a comprehension makes
+fn own_names(e: &Expr) -> Option<HashSet<Name>> {
+    match &e.kind {
+        ExprKind::Lambda { params, .. } => Some(params.iter().map(|p| p.name.name.clone()).collect()),
+        ExprKind::ListComp { clauses, .. } | ExprKind::SetComp { clauses, .. } | ExprKind::GenExp { clauses, .. } | ExprKind::DictComp { clauses, .. } => {
+            let mut out = vec![];
+            for c in clauses {
+                if let CompClause::For { target, .. } = c {
+                    scan::target_names(target, &mut out);
+                }
+            }
+            Some(out.into_iter().map(|(n, _)| n).collect())
+        }
+        _ => None,
+    }
+}
+
 impl Pass<'_> {
     fn error(&mut self, span: Span, en: impl Into<String>, id: impl Into<String>, help: (&str, &str)) {
         let d = Diag::error(span, en, id).help(help.0, help.1);
@@ -1096,6 +1137,9 @@ impl Pass<'_> {
             self.task_expr(e);
         }
         self.partial_expr(e);
+        let own = own_names(e);
+        let inner = own.is_some();
+        self.locals.extend(own);
         if let ExprKind::Call { callee, .. } = &mut e.kind {
             // `replace(x, a=1)` from `dataclasses` needs the fields of the type.
             let std = self.library_name(callee);
@@ -1109,6 +1153,9 @@ impl Pass<'_> {
             }
         }
         parts_mut(e, &mut |x| self.expr(x));
+        if inner {
+            self.locals.pop();
+        }
     }
 
     /// The name in Python's library of `field`, `dataclasses.field`.
@@ -1259,17 +1306,27 @@ impl Pass<'_> {
     /// Adds the function to `out`, with what its decorators make of it.
     fn func(&mut self, mut f: FuncDef, place: Place, span: Span, out: &mut Block) {
         self.scopes.push(functions_of(&f.body));
+        self.locals.push(f.params.iter().map(|p| p.name.name.clone()).chain(scan::plain_locals(&f.body, &[], false).into_keys()).collect());
         self.partial_defs(&f.params, &mut f.body, false);
         self.scopes.pop();
         self.inside.push(f.name.span);
+        let slots = self.slots.len();
         self.block(&mut f.body, false);
+        self.empty_slots(&mut f.body, slots);
         self.inside.pop();
+        self.locals.pop();
         let decorators = std::mem::take(&mut f.decorators);
         // Marks above and below the first decorator that is a function of the program.
         let mut outer = vec![];
         let mut inner = vec![];
         let mut calls: Vec<(Decorator, Target)> = vec![];
+        let others = decorators.len() > 1;
         for d in decorators {
+            // `update_wrapper(f, g)` gives the lambda another name.
+            if crate::named_lambdas::is_mark(&d) {
+                outer.extend(Some(d).filter(|_| !others));
+                continue;
+            }
             let is_setter = matches!(place, Place::Method(_)) && d.path() == format!("{}.setter", f.name.name);
             let target = if is_setter { Target::Known("setter".into()) } else { self.target(&d) };
             let known = match target {
@@ -1280,10 +1337,14 @@ impl Pass<'_> {
                 }
                 Target::Func(def, ..) if self.is_endless(&def, d.span) => return,
                 t => {
-                    calls.push((d, t));
+                    calls.push(self.with_call(d, t));
                     continue;
                 }
             };
+            if let (Place::Nested, true, [Arg { value: of @ Expr { kind: ExprKind::Name(_), .. }, .. }]) = (&place, &*known == "wraps", d.args()) {
+                outer.push(Decorator { expr: call(name("called", d.span), vec![of.clone()], d.span), span: d.span });
+                continue;
+            }
             if let Some(mark) = self.known(&f, &d, &known, &place) {
                 let mut mark = Decorator { expr: name(mark, d.span), span: d.span };
                 if let Some(limit) = cache_limit(&d, &known) {
@@ -1318,6 +1379,82 @@ impl Pass<'_> {
             );
         }
         self.wrap(f, calls, outer, inner, place, span, out);
+    }
+
+    /// `@debug` is `@debug()` for a decorator with optional arguments, see `two_ways.rs`.
+    fn with_call(&self, d: Decorator, target: Target) -> (Decorator, Target) {
+        let Target::Func(def, module, local) = &target else { return (d, target) };
+        match (two_ways::with_call(&d), two_ways::with_options(def)) {
+            (Some(d), Some(own)) => (d, Target::Func(Rc::new(own), *module, *local)),
+            _ => (d, target),
+        }
+    }
+
+    /// The decorator gives its argument back, so that it is enough to call it.
+    fn direct_call(&mut self, d: Decorator, target: Target, given: Expr, out: &mut Block) -> Stmt {
+        let span = d.span;
+        let deco = self.own_call(d, target, None, out);
+        stmt(StmtKind::Expr(call(deco, vec![given], span)), span)
+    }
+
+    /// The expression behind the `@`. `@debug(prefix="> ")` calls the version of `debug` that only takes the options.
+    /// `of`: the function of the module that gets the decorator.
+    fn own_call(&mut self, mut d: Decorator, target: Target, of: Option<&Name>, out: &mut Block) -> Expr {
+        if let Target::Func(def, module, local) = target {
+            // `wrapper.calls = 0`: every decorated function has such a variable of its own.
+            if let (Some(f), false) = (of, local) {
+                let mut copy = self.copy_of(&def);
+                let kept = crate::func_attrs::of_decorated(&mut copy, f, &mut self.attrs);
+                if !kept.is_empty() {
+                    copy.decorators.clear();
+                    self.inside.push(def.name.span);
+                    self.block(&mut copy.body, false);
+                    self.inside.pop();
+                    let own = name(&copy.name.name, d.span);
+                    match &mut d.expr.kind {
+                        ExprKind::Call { callee, .. } => **callee = own,
+                        _ => d.expr = own,
+                    }
+                    self.place(copy, module, local, d.span, kept, out);
+                    return d.expr;
+                }
+            }
+            if matches!(self.target(&d), Target::Func(own, ..) if !Rc::ptr_eq(&own, &def)) {
+                let copy = self.copy_of(&def);
+                if let ExprKind::Call { callee, .. } = &mut d.expr.kind {
+                    **callee = name(&copy.name.name, d.span);
+                }
+                self.place(copy, module, local, d.span, vec![], out);
+            }
+        }
+        d.expr
+    }
+
+    /// The function under a name of its own
+    fn copy_of(&mut self, def: &FuncDef) -> FuncDef {
+        self.count += 1;
+        let mut copy = def.clone();
+        copy.name = ident(format!("{}.{}", def.name.name, self.count), def.name.span);
+        (copy.export, copy.doc) = (false, None);
+        copy
+    }
+
+    /// Adds a copy of a decorator to the module of the decorator. `kept`: other names to import from there.
+    fn place(&mut self, copy: FuncDef, module: Option<ModId>, local: bool, at: Span, kept: Vec<Name>, out: &mut Block) {
+        let (copy_name, span) = (copy.name.name.clone(), copy.span);
+        let copy = stmt(StmtKind::Func(Rc::new(copy)), span);
+        match module {
+            None if local => out.push(copy),
+            None => self.extra.push(copy),
+            Some(m) => {
+                self.mods[m.0 as usize].ast.body.push(copy);
+                // The import of the copy; nothing else in this file has the place of the decorator.
+                let at = Span { hi: at.lo, ..at };
+                let import = Import::From { path: vec![ident("decorator", at)], names: std::iter::once(copy_name).chain(kept).map(|n| (ident(n, at), None)).collect() };
+                self.imports.insert(at, m);
+                self.extra.push(stmt(StmtKind::Import(import), at));
+            }
+        }
     }
 
     fn unknown(&mut self, d: &Decorator, place: &Place) {
@@ -1619,6 +1756,10 @@ impl Pass<'_> {
         };
         let has_self = method.is_some() && f.params.first().is_some_and(|p| &*p.name.name == "self") && !outer.iter().any(|d| d.path() == "static");
         let keeps = !matches!(place, Place::Method(_)) && calls.iter().all(|(d, t)| self.gives_back(t, d));
+        let as_given = {
+            let fixed = method.is_some_and(|m| !outer.is_empty() || m.ty.is_none() || !m.generics.is_empty());
+            self.as_given(&f, &calls, method.filter(|_| has_self), fixed)
+        };
         let mut fail = |en: String, id: String, span: Span, help: (&str, &str)| {
             self.diags.push(Diag::error(span, en, id).help(help.0, help.1));
         };
@@ -1642,18 +1783,40 @@ impl Pass<'_> {
             (p.ty.is_none() || open) && !(*i == 0 && has_self)
         });
         // `@register("sum", kind="math")` that only keeps the function: a call behind the function does the same.
-        let options = calls.iter().any(|(_, t)| matches!(t, Target::Func(g, ..) if g.params.iter().any(|p| p.rest)));
-        if keeps && (options || f.params.iter().any(|p| p.star || p.rest)) {
+        if keeps {
             let mut own = f;
             own.decorators = outer.into_iter().chain(inner).collect();
+            let several = calls.len() > 1;
+            let mut decos = vec![];
+            for (d, t) in calls {
+                let at = d.span;
+                let mut deco = self.own_call(d, t, None, out);
+                // `@tag("a")` above `@tag("b")`: `tag("a")` runs first, and what it gives back gets the function last.
+                if several && matches!(deco.kind, ExprKind::Call { .. }) {
+                    self.count += 1;
+                    let kept = name(&format!("{n}{MARK}{}", self.count), Span { hi: at.lo, ..at });
+                    out.push(stmt(StmtKind::Assign { targets: vec![kept.clone()], value: deco }, at));
+                    deco = kept;
+                }
+                decos.push((at, deco));
+            }
             out.push(stmt(StmtKind::Func(Rc::new(own)), span));
-            // The lowest one is called first.
-            out.extend(calls.into_iter().rev().map(|(d, _)| stmt(StmtKind::Expr(call(d.expr, vec![name(&n, d.span)], d.span)), d.span)));
+            for (at, deco) in decos.into_iter().rev() {
+                out.push(stmt(StmtKind::Expr(call(deco, vec![name(&n, at)], at)), at));
+            }
             return;
         }
         // Without types the first call decides them, as for a lambda in a variable.
         let local = calls.iter().any(|(_, t)| matches!(t, Target::Func(_, _, true)));
-        let open = untyped.is_some() && !local && f.params.iter().all(|p| !p.star) && inner.is_empty();
+        let any_count = as_given || f.params.iter().any(|p| p.star || p.rest);
+        let open = untyped.is_some() && !local && !any_count && inner.is_empty();
+        if method.is_none() && (any_count || untyped.is_some() && !open) {
+            let top = matches!(place, Place::Module);
+            return self.replaced(f, calls, top, outer.into_iter().chain(inner).collect(), span, out);
+        }
+        if let (true, true, Some(info)) = (any_count, outer.is_empty(), method) {
+            return self.replaced_method(f, calls, as_given, info, inner, span, out);
+        }
         if let Some((_, p)) = untyped.filter(|_| !open) {
             let p = &p.name.name;
             fail(
@@ -1724,6 +1887,7 @@ impl Pass<'_> {
         let mut object = false;
         let mut shown = n.clone();
         let mut called: Option<String> = None;
+        let simple = nested && self.is_simple(&f, &calls);
         let mut changed = None;
         for (d, target) in calls.into_iter().rev() {
             let renamed = match &target {
@@ -1760,7 +1924,7 @@ impl Pass<'_> {
             out.push(stmt(StmtKind::Assign { targets: vec![name(&n, at)], value }, at));
             return;
         }
-        let decorated = format!("{base}.decorated");
+        let decorated = if nested { self.slot_of(&n) } else { format!("{base}.decorated") };
         let target = name(&decorated, at);
         // Recursive calls need the type before the decorator has run.
         let ty = (!nested && !open && method.is_none() && self.is_recursive(&n))
@@ -1786,10 +1950,73 @@ impl Pass<'_> {
         }
         front.decorators = outer;
         if let Some(long) = called {
-            let mark = call(name("called", at), vec![Expr { kind: ExprKind::Str(long.into()), span: at }], at);
-            front.decorators.push(Decorator { expr: mark, span: at });
+            front.decorators.push(called_mark(long, at));
         }
+        let front = stmt(StmtKind::Func(Rc::new(front)), span);
+        if nested {
+            self.front_first((&n, names.len()), front, at, simple, out);
+        } else {
+            out.push(front);
+        }
+    }
+
+    /// `def total(self, *xs)` with decorators: a method that calls what they make of a function with `self` and `*xs`.
+    #[allow(clippy::too_many_arguments)]
+    fn replaced_method(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, as_given: bool, class: &ClassInfo, marks: Vec<Decorator>, span: Span, out: &mut Block) {
+        let at = f.name.span;
+        let of = match class.ty.as_ref().map(|t| &t.kind) {
+            Some(TypeExprKind::Name { path, .. }) => format!("{}.{}", path[0].name, f.name.name),
+            _ => f.name.name.to_string(),
+        };
+        let mut raw = f.clone();
+        raw.params[0].ty = class.ty.clone();
+        let long = Expr { kind: ExprKind::Str(of.as_str().into()), span: at };
+        raw.decorators = marks.into_iter().chain([Decorator { expr: call(name("called", at), vec![long], at), span: at }]).collect();
+        let decorated = ident(format!("{of}.decorated"), at);
+        let value = self.applied(raw, format!("{of}{MARK}raw"), calls, None, span, out);
+        out.push(stmt(StmtKind::Decl { kind: DeclKind::Const, target: name(&decorated.name, at), ty: None, value: Some(value) }, at));
+        let mut front = f;
+        if as_given {
+            // The wrapper gets the arguments as the call gives them.
+            front.params.truncate(1);
+            front.params.extend(any_params(true, at));
+        }
+        let run = crate::callables::passed(name(&decorated.name, at), &front);
+        front.body = vec![stmt(if no_result(&front) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
+        (front.ret, front.is_async) = (None, false);
         out.push(stmt(StmtKind::Func(Rc::new(front)), span));
+    }
+
+    /// `f = deco(f)` behind the function, for `*args` and where nothing but the calls tells the types.
+    fn replaced(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, top: bool, marks: Vec<Decorator>, span: Span, out: &mut Block) {
+        // The variable has a place of its own.
+        let place = Span { hi: f.name.span.lo, ..calls[0].0.span };
+        let shown = f.name.name.clone();
+        // What the highest decorator makes of it has the name of its wrapper, if nothing changes that.
+        let long = calls.iter().find_map(|c| if let Target::Func(def, ..) = &c.1 { wrapper_name(def) } else { None });
+        let simple = self.is_simple(&f, &calls);
+        let value = self.applied(FuncDef { decorators: marks, ..f }, format!("{shown}{MARK}raw"), calls, top.then_some(&shown), span, out);
+        let Some(i) = recursion::first_user(out, &shown).filter(|_| !top) else {
+            out.push(stmt(StmtKind::Assign { targets: vec![name(&shown, place)], value }, place));
+            return;
+        };
+        self.slot_first((i, &shown), value, long, place, simple, out);
+    }
+
+    /// Adds the function under another name. The result: what its decorators make of it. `of`: see `own_call`.
+    fn applied(&mut self, mut raw: FuncDef, new: String, calls: Vec<(Decorator, Target)>, of: Option<&Name>, span: Span, out: &mut Block) -> Expr {
+        let at = raw.name.span;
+        raw.name = ident(new, at);
+        raw.export = false;
+        let mut value = name(&raw.name.name, at);
+        out.push(stmt(StmtKind::Func(Rc::new(raw)), span));
+        for (d, target) in calls.into_iter().rev() {
+            // Every call has a place of its own.
+            let span = Span { hi: at.hi, ..d.span };
+            let deco = self.own_call(d, target, of, out);
+            value = call(deco, vec![value], span);
+        }
+        value
     }
 
     /// The function of this module can call itself, directly or through others.
@@ -1849,10 +2076,7 @@ impl Pass<'_> {
                 return Some(Applied { value: call(d.expr.clone(), vec![value], at), result, object, params: None });
             }
         };
-        self.count += 1;
-        let mut copy = (*def).clone();
-        copy.name = ident(format!("{}.{}", def.name.name, self.count), def.name.span);
-        (copy.export, copy.doc) = (false, None);
+        let mut copy = self.copy_of(&def);
         copy.decorators.clear();
         self.inside.push(def.name.span);
         self.block(&mut copy.body, false);
@@ -1911,28 +2135,30 @@ impl Pass<'_> {
                     );
                     return None;
                 }
-                hand_over(&mut copy.body, &func.name);
-                copy.params.push(Param { named: true, ..param(func.name.clone(), Some(sig.ty(at)), at) });
+                // `@outer(1)` above `@inner(2)`: `outer(1)` runs before everything that belongs to `inner`.
+                let later = matches!(value.kind, ExprKind::Call { .. });
+                hand_over(&mut copy.body, &func.name, later);
+                let ty = sig.ty(at);
+                let ty = if later { TypeExpr { kind: TypeExprKind::Func { params: vec![], ret: Some(Box::new(ty)) }, span: at } } else { ty };
+                // `**options` stays the last one.
+                let end = copy.params.iter().position(|p| p.rest).unwrap_or(copy.params.len());
+                copy.params.insert(end, Param { named: true, ..param(func.name.clone(), Some(ty), at) });
                 copy.ret = None;
+                let value = match later {
+                    true => Expr { kind: ExprKind::Lambda { params: vec![], body: LambdaBody::Expr(Box::new(value)) }, span: at },
+                    false => value,
+                };
                 args.push(Arg { name: Some(func), value });
                 let callee = Box::new(name(&copy_name, at));
                 Expr { kind: ExprKind::Call { callee, args }, span: at }
             }
         };
         copy.generics.extend(letters);
-        let copy = stmt(StmtKind::Func(Rc::new(copy)), def.span);
-        match module {
-            None if local => out.push(copy),
-            None => self.extra.push(copy),
-            Some(m) => {
-                self.mods[m.0 as usize].ast.body.push(copy);
-                // The import of the copy; nothing else in this file has the place of the decorator.
-                let at = Span { hi: at.lo, ..at };
-                let import = Import::From { path: vec![ident("decorator", at)], names: std::iter::once(copy_name).chain(kept).map(|n| (ident(n, at), None)).collect() };
-                self.imports.insert(at, m);
-                self.extra.push(stmt(StmtKind::Import(import), at));
-            }
+        returned(&mut copy.body).filter(|s| returned_keep(&s.body)).for_each(keep_types);
+        if returned_keep(&copy.body) {
+            keep_types(&mut copy);
         }
+        self.place(copy, module, local, at, kept, out);
         let (result, params) = wrapper.map_or((result, None), |w| (w.result, w.params));
         Some(Applied { value: run, result, object: false, params })
     }
@@ -1966,11 +2192,19 @@ fn wrapper_name(deco: &FuncDef) -> Option<String> {
         _ => None,
     })?;
     let def = defs().find(|f| f.name.name == *name)?;
+    // `def deco(f): ...; return f`: the function keeps its name.
+    let same = |e: &Expr| matches!(&e.kind, ExprKind::Name(n) if def.params.first().is_some_and(|p| p.name.name == *n));
+    if def.body.iter().any(|s| matches!(&s.kind, StmtKind::Return(Some(e)) if same(e))) {
+        return None;
+    }
     // `return deco` of a decorator with arguments: what matters is what `deco` returns.
     let inner = match def.params.len() == 1 && !def.params[0].star && returns_function(&def.body) {
         true => wrapper_name(def)?,
         false => name.to_string(),
     };
+    if two_ways::is_inner(def) {
+        return Some(inner.trim_start_matches('.').to_string());
+    }
     Some(format!("{}.<locals>.{inner}", deco.name.name))
 }
 
@@ -1994,6 +2228,11 @@ pub fn returns_open(b: &Block) -> bool {
     b.iter().any(|s| matches!(&s.kind, StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) if open(n)))
 }
 
+/// The block returns a function with the mark of `keep_types`.
+fn returned_keep(b: &Block) -> bool {
+    b.iter().any(|s| matches!(&s.kind, StmtKind::Func(f) if crate::decls::has_mark(f, crate::decls::KEEPS_TYPES)))
+}
+
 /// Functions of a block that it returns by name.
 fn returned(b: &mut Block) -> impl Iterator<Item = &mut FuncDef> {
     let mut names = HashSet::new();
@@ -2012,15 +2251,16 @@ fn returned(b: &mut Block) -> impl Iterator<Item = &mut FuncDef> {
     })
 }
 
-/// `return deco` becomes `return deco(f)`.
-fn hand_over(b: &mut Block, f: &str) {
+/// `return deco` becomes `return deco(f)`. `later`: `f` is a function that makes the decorated function.
+fn hand_over(b: &mut Block, f: &str, later: bool) {
     for s in b {
         if let StmtKind::Return(Some(e)) = &mut s.kind {
             let span = e.span;
             let callee = std::mem::replace(e, name(f, span));
-            *e = call(callee, vec![name(f, span)], span);
+            let value = if later { call(name(f, span), vec![], span) } else { name(f, span) };
+            *e = call(callee, vec![value], span);
         }
-        blocks_mut(s, &mut |b| hand_over(b, f));
+        blocks_mut(s, &mut |b| hand_over(b, f, later));
     }
 }
 
@@ -2087,9 +2327,39 @@ fn specialise(deco: &mut FuncDef, sig: &Signature) -> Option<Wrapper> {
         });
         let fixed: Block = fixed.collect();
         w.body.splice(0..0, fixed);
+        if w.params.iter().all(|p| p.ty.as_ref().is_some_and(|t| !is_any(t)) && !p.star && !p.rest) {
+            keep_types(w);
+        }
         result = Some(Wrapper { result: has_result, params: other_count(&w.params, sig) });
     }
     result
+}
+
+/// What follows after [`MARK`] in the names of this file
+pub const ENDS: [&str; 3] = ["raw", recursion::SLOT, recursion::EARLY];
+
+/// The mark of a function that has the name `n` when the program runs
+fn called_mark(n: String, at: Span) -> Decorator {
+    Decorator { expr: call(name("called", at), vec![Expr { kind: ExprKind::Str(n.into()), span: at }], at), span: at }
+}
+
+/// `*args, **options`. `names`: with the second one
+fn any_params(names: bool, at: Span) -> Vec<Param> {
+    let mut all = vec![Param { star: true, ..param("args", None, at) }];
+    if names {
+        // Every parameter has a place of its own, and so has the dict.
+        let (before, behind) = (Span { hi: at.lo, ..at }, Span { lo: at.hi, ..at });
+        let empty = Expr { kind: ExprKind::Dict(vec![]), span: before };
+        all.push(Param { rest: true, named: true, default: Some(empty), ..param("options", Some(named_type("dict", before)), behind) });
+    }
+    all
+}
+
+/// Marks a function in the copy of a decorator whose parameters have the types of the decorated function: as a value it
+/// stays a function of this type, also where functions are values of any kind.
+fn keep_types(f: &mut FuncDef) {
+    let at = f.name.span;
+    f.decorators.push(Decorator { expr: name(crate::decls::KEEPS_TYPES, at), span: at });
 }
 
 /// `def wrapper(*args, **kwargs)` gets one parameter for each one of the decorated function.
@@ -2142,7 +2412,7 @@ fn single_args(e: &mut Expr, args: &str, names: &[Name]) {
         }
         ExprKind::Name(n) if &**n == args => {
             let xs = names.iter().map(|n| name(n, e.span)).collect();
-            e.kind = if names.is_empty() { ExprKind::List(xs) } else { ExprKind::Tuple(xs) };
+            e.kind = ExprKind::Tuple(xs);
         }
         _ => {}
     }
@@ -2230,9 +2500,12 @@ impl Pass<'_> {
                     continue;
                 }
                 t => {
+                    let (d, t) = self.with_call(d.clone(), t);
                     if self.gives_back(&t, &d) {
                         // The lowest one is called first.
-                        calls.insert(0, stmt(StmtKind::Expr(call(d.expr.clone(), vec![name(&c.name.name, d.span)], d.span)), d.span));
+                        let span = d.span;
+                        let run = self.direct_call(d, t, name(&c.name.name, span), &mut calls);
+                        calls.insert(0, run);
                         continue;
                     }
                     if matches!(t, Target::Func(..) | Target::Value(true)) && calls.is_empty() {

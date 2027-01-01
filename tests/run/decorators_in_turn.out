@@ -1,0 +1,40 @@
+arg A
+make A
+arg B
+make B
+arg C
+make C
+apply C
+apply B
+plain
+apply A
+call A
+call B
+call C
+2
+make m1
+make m2
+apply m2
+apply m1
+make n1
+make n2
+apply n2
+apply n1
+call n1
+call n2
+nothing
+call m1
+call m2
+8
+make C
+apply C
+plain
+call C
+3
+make x
+make y
+apply y
+apply x
+call x
+call y
+-3

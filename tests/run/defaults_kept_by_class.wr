@@ -1,0 +1,8 @@
+# Default values of a method come from a function, for every class
+def nid(): return 5
+class C:
+    def f(self, other=nid()): return other
+print(C().f())
+class D(C):
+    def f(self, other=nid()): return other + 100
+print(C().f(), D().f())

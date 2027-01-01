@@ -8,7 +8,7 @@ use super::class_vars::Source;
 use super::exprs::*;
 use super::*;
 use wear_ir::Builtin;
-use wear_syntax::ast::{Expr, Ident};
+use wear_syntax::ast::{Expr, ExprKind, Ident};
 
 impl<'a> Checker<'a> {
     /// `e` becomes a value of any kind. It may be the name of a class.
@@ -48,6 +48,53 @@ impl<'a> Checker<'a> {
         let below = self.classes_below(made);
         let class = |t: Ty| if let TyK::Nom(d, args) = self.t.get(t) { Some(d).filter(|_| args.is_empty()) } else { None };
         std::iter::once(made).chain(below).filter_map(class).collect()
+    }
+
+    /// Classes get among values of any kind.
+    pub(super) fn any_class_values(&mut self) -> bool {
+        self.asked_class_values = true;
+        !self.class_values.is_empty()
+    }
+
+    /// `x = cls(*a)` with a class in `cls`: `x` is an object of it.
+    pub(super) fn is_made(&mut self, x: &'a Expr) -> bool {
+        fn calls<'b>(b: &'b ast::Block, x: &Name, out: &mut Vec<Option<&'b Name>>) {
+            for s in b {
+                let (targets, value): (&[Expr], _) = match &s.kind {
+                    ast::StmtKind::Assign { targets, value } => (targets, Some(value)),
+                    ast::StmtKind::Decl { target, value, .. } => (std::slice::from_ref(target), value.as_ref()),
+                    ast::StmtKind::For { target, .. } | ast::StmtKind::AugAssign { target, .. } => (std::slice::from_ref(target), None),
+                    ast::StmtKind::Func(f) => {
+                        calls(&f.body, x, out);
+                        continue;
+                    }
+                    _ => (&[], None),
+                };
+                let mut names = vec![];
+                targets.iter().for_each(|t| scan::target_names(t, &mut names));
+                if names.iter().any(|n| n.0 == *x) {
+                    out.push(match value.map(|v| &v.kind) {
+                        Some(ExprKind::Call { callee, .. }) => if let ExprKind::Name(f) = &callee.kind { Some(f) } else { None },
+                        _ => None,
+                    });
+                }
+                scan::child_blocks(s).into_iter().for_each(|b| calls(b, x, out));
+            }
+        }
+        let ExprKind::Name(n) = &x.kind else { return false };
+        let InstKind::Fn(f) = self.insts[self.cxr().inst.ix()].kind else { return false };
+        let mut found = vec![];
+        calls(&self.d.func(f).def.body, n, &mut found);
+        !found.is_empty() && found.into_iter().all(|f| f.is_some_and(|f| matches!(self.resolve(f), Res::Var(_))))
+    }
+
+    /// The attribute `name` for the classes of the program whose objects get among values of any kind.
+    pub(super) fn make_held_field(&mut self, name: &Ident) -> bool {
+        let mut made = false;
+        for t in self.held() {
+            made |= self.make_field(t, name);
+        }
+        made
     }
 
     /// A value of any kind can be the class `d`.

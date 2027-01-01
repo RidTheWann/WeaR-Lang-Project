@@ -6,6 +6,7 @@
 
 use super::calls::{Av, CallArg};
 use super::infer::Why;
+use super::things::AnyFn;
 use super::*;
 use crate::decls::FnOwner;
 use wear_syntax::ast::LambdaBody;
@@ -146,7 +147,7 @@ impl<'a> Checker<'a> {
         }
         // Only a function of the program: how many arguments `print` gets does not matter to anybody else.
         let several = match &src {
-            LamSrc::Name(e) if !self.cxr().env.is_std && self.any_params(&super::things::AnyFn::Expr(e)).is_some() => {
+            LamSrc::Name(e) if !self.cxr().env.is_std && self.any_params(&AnyFn::Expr(e)).is_some() => {
                 let (least, most) = self.arity_of(e);
                 most > least
             }
@@ -168,8 +169,10 @@ impl<'a> Checker<'a> {
     /// Which function, class or builtin of the program `e` names.
     fn named_origin(&self, e: &ast::Expr) -> Option<String> {
         if let ast::ExprKind::Name(n) = &e.kind {
-            if let super::exprs::Res::Fn(f) = self.resolve(n) {
-                return Some(origin_of(f));
+            match self.resolve(n) {
+                super::exprs::Res::Fn(f) => return Some(origin_of(f)),
+                super::exprs::Res::Var(v) => return self.local_origin(v),
+                _ => {}
             }
         }
         if let (ast::ExprKind::Attr { obj, name, .. }, None) = (&e.kind, self.static_entry(e)) {
@@ -183,6 +186,11 @@ impl<'a> Checker<'a> {
         }
         let class = en.ty.map(|d| format!("class {}", d.0));
         class.or(en.ext.map(|x| format!("extern {}", x.0))).or(en.builtin.map(|_| super::calls::callee_name(e)))
+    }
+
+    /// A closure that calls the function in the variable `v`, one inside another function
+    fn local_origin(&self, v: VarId) -> Option<String> {
+        self.cxr().vars[v.ix()].def.map(|_| wear_ir::WRAPPER.into())
     }
 
     /// `__qualname__` of a declared function: `area`, `Shape.area`
@@ -199,23 +207,49 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The variable with the function whose name the closure has: `f` of `@wraps(f)`, and that of a closure that only calls `f`.
+    fn named_after(&self, src: &LamSrc<'a>) -> Option<VarId> {
+        match src {
+            LamSrc::Method(v, _) => Some(*v).filter(|v| matches!(self.t.get(self.var_ty(*v)), TyK::Func(..))),
+            LamSrc::Def(d) => {
+                let n = crate::decls::wrapped_name(d)?;
+                [super::calls::wrapped_text(d), n.clone()].iter().find_map(|n| match self.resolve(n) {
+                    super::exprs::Res::Var(v) => Some(v),
+                    _ => None,
+                })
+            }
+            // A closure that calls such a function
+            LamSrc::Name(ast::Expr { kind: ast::ExprKind::Name(n), .. }) => match self.resolve(n) {
+                super::exprs::Res::Var(v) => self.cxr().vars[v.ix()].def.and_then(crate::decls::wrapped_name).map(|_| v),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// `__qualname__` of a function value that is made here
     fn called_by(&mut self, src: &LamSrc<'a>) -> String {
         let e = match src {
             LamSrc::Lambda { body: LambdaBody::Expr(e), .. } if raw_function(e).is_some() => raw_function(e).unwrap_or(e),
             LamSrc::Lambda { .. } => return self.called_here("<lambda>"),
             LamSrc::Gen { .. } => return self.called_here("<genexpr>"),
-            LamSrc::Def(d) => return crate::decls::called_mark(d).map_or_else(|| self.called_here(crate::star_lambdas::shown(&d.name.name)), |n| n.to_string()),
+            LamSrc::Def(d) => return self.local_called(d),
             LamSrc::Method(v, name) => {
                 let ty = self.var_ty(*v);
                 return self.find_method(ty, name, None).map_or(name.to_string(), |(f, _)| self.called(f));
             }
-            LamSrc::Name(e) | LamSrc::Any(super::things::AnyFn::Expr(e)) => *e,
+            LamSrc::Name(e) | LamSrc::Any(AnyFn::Expr(e)) => *e,
             LamSrc::Any(_) => return self.called_here("<lambda>"),
         };
         if let ast::ExprKind::Name(n) = &e.kind {
-            if let super::exprs::Res::Fn(f) = self.resolve(n) {
-                return self.called(f);
+            match self.resolve(n) {
+                super::exprs::Res::Fn(f) => return self.called(f),
+                super::exprs::Res::Var(v) => {
+                    if let Some(l) = self.cxr().made.get(&v).and_then(|l| self.lambdas.get(l.ix())) {
+                        return l.called.clone();
+                    }
+                }
+                _ => {}
             }
         }
         let text = super::calls::callee_name(e);
@@ -235,6 +269,25 @@ impl<'a> Checker<'a> {
             }
         }
         text
+    }
+
+    /// `__qualname__` of a function inside the one that is checked now
+    pub(super) fn local_called(&self, d: &ast::FuncDef) -> String {
+        match crate::decls::called_mark(d) {
+            Some(n) if &*n != crate::named_lambdas::LAMBDA => n.to_string(),
+            Some(n) => self.called_here(&n),
+            None if let Some(f) = self.wrapped_function(d) => self.called(f),
+            None => self.called_here(crate::star_lambdas::shown(d.name.name.split(['.', '@']).next().unwrap_or_default())),
+        }
+    }
+
+    /// `@wraps(add)` with a function of the module
+    fn wrapped_function(&self, d: &ast::FuncDef) -> Option<FnId> {
+        match self.resolve(crate::decls::wrapped_name(d)?) {
+            super::exprs::Res::Fn(f) => Some(f),
+            super::exprs::Res::Entry(en) if en.var.is_none() => en.funcs.first().copied(),
+            _ => None,
+        }
     }
 
     /// `name` in the function that is checked now: `outer.<locals>.name`
@@ -313,14 +366,15 @@ impl<'a> Checker<'a> {
         let ty = self.t.func(params.clone(), ret);
         let origin = match &src {
             // A closure that converts what the function gives
-            LamSrc::Method(v, n) if &**n == "__call__" && matches!(self.t.get(self.var_ty(*v)), TyK::Func(..)) => Some(wear_ir::WRAPPER.into()),
-            LamSrc::Method(_, n) => Some(format!(".{n}")),
-            LamSrc::Name(e) | LamSrc::Any(super::things::AnyFn::Expr(e)) => self.named_origin(e),
-            LamSrc::Any(super::things::AnyFn::Value(_)) => Some(wear_ir::WRAPPER.into()),
-            LamSrc::Any(super::things::AnyFn::Method(_, n)) => Some(format!(".{n}")),
+            LamSrc::Method(v, _) if matches!(self.t.get(self.var_ty(*v)), TyK::Func(..)) => Some(wear_ir::WRAPPER.into()),
+            LamSrc::Method(_, n) | LamSrc::Any(AnyFn::Method(_, n)) => Some(format!(".{n}")),
+            LamSrc::Name(e) | LamSrc::Any(AnyFn::Expr(e)) => self.named_origin(e),
+            LamSrc::Any(AnyFn::Local(v)) => self.local_origin(*v),
+            LamSrc::Any(AnyFn::Value(_)) => Some(wear_ir::WRAPPER.into()),
             _ => None,
         };
         let called = self.called_by(&src);
+        let called_as = self.named_after(&src);
         let env = Rc::new((self.cxr().env.clone(), flow));
         let id = LamId(self.lambdas.len() as u32);
         self.lambdas.push(Lam {
@@ -339,6 +393,8 @@ impl<'a> Checker<'a> {
             or_none: false,
             origin,
             called,
+            called_as,
+            version: 0,
         });
         TExpr::new(TK::Lambda(id), ty, span)
     }
@@ -462,7 +518,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A type of the language that can be called without an argument: `list`, `int`.
-    fn makes_empty(&self, e: &ast::Expr) -> bool {
+    pub(super) fn makes_empty(&self, e: &ast::Expr) -> bool {
         use crate::decls::Bi;
         let ast::ExprKind::Name(n) = &e.kind else { return false };
         let Some(en) = self.static_entry(e) else { return false };
@@ -497,7 +553,7 @@ impl<'a> Checker<'a> {
         for id in stuck {
             let lam = &self.lambdas[id.ix()];
             let (span, ty) = (lam.span, lam.params.iter().copied().find(|p| self.t.open_var(*p).is_some()));
-            let idle = ty.is_some_and(|t| self.is_idle(t, self.cur, span));
+            let idle = ty.is_some_and(|t| self.is_idle(t, self.lam_trace(id), self.cur, span));
             if !idle && ty.is_some_and(|t| self.put_off(t, span)) {
                 self.lambdas[id.ix()].state = LamState::Done(vec![]);
                 continue;
@@ -517,7 +573,7 @@ impl<'a> Checker<'a> {
     fn check_lambda(&mut self, id: LamId) {
         let lam = &self.lambdas[id.ix()];
         let (ctx, span, ty) = (lam.ctx, lam.span, lam.params.first().copied());
-        let idle = ty.is_some_and(|t| self.is_idle(t, ctx, span));
+        let idle = ty.is_some_and(|t| self.is_idle(t, self.lam_trace(id), ctx, span));
         self.check_closure(id, idle);
     }
 
@@ -533,6 +589,16 @@ impl<'a> Checker<'a> {
     /// `idle`: nobody calls it, so the types of its parameters stay unknown. Like in a function that
     /// nobody calls only the names are looked up.
     fn check_closure(&mut self, id: LamId, idle: bool) {
+        // The body runs later: an object that it makes is no part of the default that is being checked.
+        let defaults = std::mem::take(&mut self.defaults);
+        let count = self.outer_defaults.len();
+        self.outer_defaults.extend(&defaults);
+        self.check_closure_body(id, idle);
+        self.outer_defaults.truncate(count);
+        self.defaults = defaults;
+    }
+
+    fn check_closure_body(&mut self, id: LamId, idle: bool) {
         let lam = &mut self.lambdas[id.ix()];
         lam.state = LamState::Checking;
         self.lam_log.push(id);
@@ -628,8 +694,16 @@ impl<'a> Checker<'a> {
                 self.check_closure_names(&src);
                 let text = super::exprs::str_lit("a function was called that nobody calls", span).boxed();
                 let mut out = vec![TStmt { kind: TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text), NEVER, span)), span }];
-                if let LamSrc::Method(v, _) = &src {
-                    // Comparing it needs the object.
+                let compared = match &src {
+                    LamSrc::Method(v, _) => Some(*v),
+                    LamSrc::Name(ast::Expr { kind: ast::ExprKind::Name(n), .. }) => match self.resolve(n) {
+                        super::exprs::Res::Var(v) => Some(v).filter(|v| self.cxr().vars[v.ix()].def.is_some()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(v) = &compared {
+                    // Comparing it needs the object or the function.
                     let object = self.read_var(*v, span, false);
                     let v = self.declare(&"object".into(), object.ty, span, VarKind::Temp);
                     out.insert(0, TStmt { kind: TS::Let(v, Some(object)), span });
@@ -674,6 +748,7 @@ impl<'a> Checker<'a> {
                 let x = match self.t.get(o.ty) {
                     // A function value of another type, see `try_coerce_plain`.
                     TyK::Func(..) => self.call_value(o, m, args, span),
+                    TyK::Nom(..) if self.is_json(o.ty) && &**m == "__call__" => self.call_value(o, m, args, span),
                     _ => self.method_call(o, m, span, args, None, span),
                 };
                 self.lambda_result(x, ret)
@@ -724,6 +799,7 @@ impl<'a> Checker<'a> {
     /// Body of a closure that is a single expression.
     fn lambda_result(&mut self, x: TExpr, ret: Ty) -> TBlock {
         let span = x.span;
+        self.note_wrong_result(x.ty, ret);
         let (ret, open) = (self.t.shallow(ret), ret);
         if self.t.open_var(ret).is_some() {
             match self.t.get(x.ty) {

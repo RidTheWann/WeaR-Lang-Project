@@ -1,0 +1,11 @@
+# A metaclass whose __call__ looks at the arguments
+class Logged(type):
+    def __call__(cls, *args, **kwargs):
+        print("make", cls.__name__, args, kwargs)
+        obj = type.__call__(cls, *args, **kwargs)
+        print("done")
+        return obj
+class P(metaclass=Logged):
+    def __init__(self, x, y=2): self.x = x; self.y = y
+p = P(1); q = P(3, y=4)
+print(p.x + p.y, q.x * q.y)

@@ -1,0 +1,76 @@
+# A function is equal to itself and the same one as a value in a list, a dict, mixed data or a variable, also if it has default values
+def dbl(x):
+    return x * 2
+def other(x):
+    return x * 3
+class M:
+    def __init__(self, n): self.n = n
+    def a(self, x): return self.n + x
+    def b(self, x): return self.n - x
+m, k = M(1), M(2)
+row = [dbl, 5, "s", m.a, len]
+print(row[0] == dbl, row[0] is dbl, dbl in row, row.index(dbl), other in row, row[0] == other)
+print(row[3] == m.a, row[3] == m.b, row[3] == k.a, k.a in row, m.a in row, row[4] is len, max in row)
+def change(f, g):
+    row = [f, 1]
+    h = f
+    f = g
+    print(row[0](5), f(5), row[0] is h, row[0] is f, row[0] == h)
+    return row
+r = change(dbl, other)
+print(r[0] is dbl, r[0] == other, r[0] == row[0])
+d = {"f": m.a, "n": 5}
+print(d["f"] == m.a, d["f"] == k.a)
+class State:
+    def __init__(self):
+        self.data = {"state": self.idle, "n": 0}
+    def idle(self): return 1
+    def run(self): return 2
+s = State()
+print(s.data["state"] == s.idle, s.data["state"] == s.run)
+s.data["state"] = s.run
+print(s.data["state"] == s.idle, s.data["state"] == s.run, s.data["state"]())
+s.data.clear()
+def outer(n):
+    def inner(x): return x + n
+    def pure(x): return x
+    row = [inner, n, pure]
+    print(row[0] is inner, inner in row, row[2] is pure, pure in row, row.index(pure))
+    return row
+p, q = outer(1), outer(2)
+print(p[0] is q[0], p[0] == p[0], p[0](1), q[0](1))
+l = lambda x: x
+row2 = [l, 1, l]
+print(row2[0] is l, row2[0] is row2[2], row2.count(l))
+step = 5
+def plus(a, b=10):
+    return a + b
+def sub(a, b=step):
+    return a - b
+table = {"plus": plus, "sub": sub}
+print(table["plus"](1), table["plus"](1, b=2), table["sub"](9))
+print(table["plus"] is plus, table["plus"] == plus, plus in table.values(), table["sub"] is plus, table["plus"] is not plus)
+def counter():
+    n = 0
+    def inc(by=1):
+        nonlocal n
+        n += by
+        return n
+    fs = [inc, inc]
+    print(fs[0] is fs[1], fs[0] is inc, inc in fs, fs.index(inc))
+    return inc
+k1, j1 = counter(), counter()
+print(k1(), k1(by=5), j1(), k1 is j1, k1 is k1)
+def late():
+    return helper
+def helper(x, y=2): return x * y
+hh = late()
+print(hh(1), hh(1, y=5), hh is helper, late() is late())
+def again(n=3):
+    return again if n else None
+print(again(2)() is again)
+def add(a, b=10):
+    return a + b
+ops = {"add": add}
+print(ops["add"](1), ops["add"](1, b=2))
+print(ops["add"] is add, ops["add"] == add, add in ops.values())

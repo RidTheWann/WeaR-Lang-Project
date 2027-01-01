@@ -1,0 +1,58 @@
+RowError line 6: bad price 'abc' 6 ValueError("could not convert string to float: 'abc'")
+37.5 5.0 true false
+no: only 0 x Brush
+no such sku 'Q'
+[('sell', ('A1', 3), -37.5), ('sell', ('A2',), -5.0), ('restock', (), 25.2)]
+~~~~~~~~~~TAGS~~~~~~~~~
+  tool: A1, B8 = 112.70
+ steel: A1, A2 = 107.50
+ color: B7, B8 = 97.20
+~~~~~~~~~~~~~~~~~~~STOCK~~~~~~~~~~~~~~~~~~~~
+Nails       |#################   |  400 High
+Hammer      |######              |    7 Ok
+Brush       |######              |    6 Ok
+Paint, red  |####                |    3 Low
+['Hammer', 'Paint, red', 'Brush'] Item(sku='A2', name='Nails', qty=400, price=0.05, tags=['steel'])
+10.1875 8.35 10.5633
+Pair(a='A2', b='B8', gap=4.15) {'a': 'A2', 'b': 'B7', 'gap': 23.95}
+red 3 ['color', 'size'] {'color': 'red', 'size': 3}
+<a>
+  <b>
+    in 1 2
+  </b>
+</a>
+{
+  "A1": {
+    "lvl": "Ok",
+    "n": 7,
+    "t": [
+      "tool",
+      "steel"
+    ]
+  },
+  "A2": {
+    "lvl": "High",
+    "n": 400,
+    "t": [
+      "steel"
+    ]
+  },
+  "B7": {
+    "lvl": "Low",
+    "n": 3,
+    "t": [
+      "color"
+    ]
+  },
+  "B8": {
+    "lvl": "Ok",
+    "n": 6,
+    "t": [
+      "color",
+      "tool"
+    ]
+  }
+}
+a1|b2|c3|-4|-5
+{'LOW': ['B7'], 'OK': ['A1', 'B8'], 'HIGH': ['A2']}
+deque([15, 20, 25], maxlen=3) 60 15 [25, 20, 15]

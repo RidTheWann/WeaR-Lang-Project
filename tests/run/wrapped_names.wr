@@ -1,0 +1,71 @@
+# Names of functions that decorators return: wraps and update_wrapper, called directly, with typed parameters, from a method
+from functools import wraps, update_wrapper
+from typing import Callable
+def memo(fn):
+    seen = {}
+    @wraps(fn)
+    def inner(n):
+        if n not in seen: seen[n] = fn(n)
+        return seen[n]
+    return inner
+def slow(n: int) -> int: return n * 2
+fast = memo(slow)
+print(fast.__name__, fast(4), slow.__name__)
+again = memo(memo(slow))
+print(again.__name__, again.__qualname__, again(5))
+@memo
+def deco(n): return n + 1
+print(deco.__name__, deco(1))
+def plain(f):
+    def w(x): return f(x)
+    return w
+print(plain(slow).__name__)
+def deco2(f):
+    g = lambda x: f(x)
+    return update_wrapper(g, f)
+def ab(x): return x + 1
+h = deco2(ab)
+print(h(1), h.__name__)
+def deco3(prefix):
+    def make(f):
+        @wraps(f)
+        def g(*args): return prefix, f(*args)
+        return g
+    return make
+k = deco3("p")(ab)
+print(k(3), k.__name__)
+class Reg:
+    def __init__(self): self.names, self.fns = [], {}
+    def system(self, fn: Callable[[float], None]) -> Callable[[float], None]:
+        self.names.append(fn.__name__)
+        return fn
+    def command(self, fn):
+        self.fns[fn.__name__] = fn
+        return fn
+    def traced(self, fn):
+        @wraps(fn)
+        def call(*a):
+            self.names.append("call " + fn.__name__)
+            return fn(*a)
+        return call
+r = Reg()
+@r.system
+def physics(dt: float) -> None: print("physics", dt)
+@r.command
+def go(x): return x * 2
+@r.traced
+def step(x): return x + 1
+physics(0.5)
+print(r.names, list(r.fns), r.fns["go"](2), step(1), step.__name__, go.__name__, physics.__name__)
+print(r.names)
+def name_of(f): return f.__name__
+print(name_of(fast), name_of(k), [f.__name__ for f in (fast, slow, h)], name_of(r.traced(go)))
+fast = memo(slow)
+ok = fast is fast, fast is slow
+print(ok)
+print(name_of(k), name_of(deco), k.__name__)
+def outer(z):
+    q = lambda a: a + z
+    def r(a): return a + z
+    return name_of(q), name_of(r), q.__name__, q.__qualname__, r.__qualname__
+print(outer(1))

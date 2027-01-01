@@ -117,6 +117,7 @@ impl<'a> Checker<'a> {
             self.cls = Some(class);
             return self.call_fn(method, Some(owner), None, &[], args, want, span);
         }
+        self.defaults_exist(method);
         let same = self.t.zonk(o.ty) == class;
         let o = if same { o.clone() } else { TExpr::new(TK::Downcast(o.clone().boxed()), class, span) };
         self.call_fn(method, Some(owner), Some(o), &[], args, want, span)
@@ -262,7 +263,7 @@ fn omitted<'p>(ps: &'p [ast::Param], args: &[CallArg]) -> impl Iterator<Item = &
         None => 0,
     };
     let names: Vec<Name> = args.iter().filter_map(|a| a.name).map(|n| n.name.clone()).collect();
-    ps.iter().enumerate().filter(move |(i, p)| *i >= places && !names.contains(&p.name.name)).map(|(_, p)| p)
+    ps.iter().enumerate().filter(move |(i, p)| (*i >= places || p.named) && !names.contains(&p.name.name)).map(|(_, p)| p)
 }
 
 /// Two default values are the same wherever they stand. `module`: they are in the same file.

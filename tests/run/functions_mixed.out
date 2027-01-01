@@ -1,0 +1,22 @@
+is_even 3
+is_odd 2
+.is_even 1
+.is_odd 0
+false
+go 0 2
+.go 1 2
+..go 2 2
+go 0 2
+.go 1 2
+..go 2 2
+[1, 2] ['B', 'A']
+a!!! 24.0 3
+slow 2 3
+slow 1 1
+6 6 1 2
+hi X ('X', 2) ('X', 6)
+[{'a': 1, 'b': 1}, {'a': 2, 'b': 1}, {'a': 0, 'b': 2}]
+([1], (), none, {1: 1}, {})
+([1, 2], (), 3, {1: 1, 2: 2}, {'e': 4})
+([0, 3], (9, 8), none, {3: 2}, {})
+g traced is_even slow <lambda>

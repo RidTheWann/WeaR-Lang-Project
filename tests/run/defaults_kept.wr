@@ -1,0 +1,84 @@
+# default values that are kept: of methods, of local functions, with variables of the class, before the def has run
+def keep(x, acc=[]):
+    acc.append(x)
+    return acc
+keep(1)
+print(keep("a"))
+def same(xs=[]):
+    return xs
+print(same([1]), same(["a"]), same())
+class Tree:
+    def __init__(self, v, kids=[]):
+        self.v = v
+        self.kids = kids
+    def add(self, t):
+        self.kids = self.kids + [t]
+        return self
+a = Tree(1).add(Tree(2)).add(Tree(3))
+b = Tree(4)
+print(len(a.kids), len(b.kids))
+n = 0
+def nid():
+    global n
+    n += 1
+    return n
+def outer():
+    log = []
+    def w(x, id=nid()):
+        log.append(id)
+        return x
+    w(1); w(2); w(3, 9)
+    return log
+print(outer(), outer())
+def make():
+    fs = []
+    for i in range(3):
+        def f(x, k=i, m=nid()):
+            return x + k, m
+        fs.append(f)
+    return fs
+print([f(10) for f in make()])
+def conf(opts={"a": 1}):
+    opts["b"] = 2
+    return opts
+print(conf(), conf({"c": 3}))
+conf().pop("a")
+print(conf())
+def plain(name, sizes=(1, 2), label=f"{1 + 1}!"):
+    return name, sizes, label
+print(plain("x"), plain("y", label="z"))
+x = [1]
+def share(xs=x):
+    return xs
+x = [2]
+print(share(), share() is x)
+class C:
+    count = 0
+    def __init__(self, n=count):
+        self.n = n
+    def f(self, other=nid()):
+        return other
+C.count = 7
+print(C().n, C().f(), C().f(0))
+class D(C):
+    def f(self, other=nid()):
+        return other + 100
+d = D()
+print(d.f(), C().f())
+n2 = 0
+def nid2():
+    global n2
+    n2 += 1
+    return n2
+def show2():
+    try:
+        print(item("a"))
+    except NameError as e:
+        print("error", e)
+def item(name, id=nid2()):
+    return name, id
+show2()
+for i in range(2):
+    def item(name, id=nid2() * 10):
+        return name, id
+    print(item("b"), item("c"))

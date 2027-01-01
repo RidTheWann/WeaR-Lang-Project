@@ -71,7 +71,7 @@ pub fn has_star(xs: &[Expr]) -> bool {
 }
 
 /// Evaluating it neither changes anything nor depends on when it happens.
-fn inert(e: &Expr) -> bool {
+pub(super) fn inert(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Name(_) => true,
         ExprKind::Lambda { .. } => true,
@@ -115,6 +115,7 @@ impl<'a> Checker<'a> {
     // ---------------------------------------------------------- literals
 
     pub(super) fn no_common_type(&mut self, a: Ty, b: &TExpr) {
+        self.note_odd_parts(a, b.ty);
         let (x, y) = (self.show(a), self.show(b.ty));
         self.diag(
             Diag::error(
@@ -146,7 +147,11 @@ impl<'a> Checker<'a> {
             let mut now = vec![];
             match p {
                 Piece::One(v) => {
-                    let x = self.av(&v, if is_choice(&v) { known } else { common });
+                    let any = if let (Av::E(e), true) = (&v, want.is_none()) { self.any_part(e) } else { None };
+                    let x = self.av(&v, any.or(if is_choice(&v) { known } else { common }));
+                    if let Av::E(e) = &v {
+                        self.note_part(e, x.ty);
+                    }
                     now.push(Part::One(self.require_value(x)));
                 }
                 Piece::All(Av::E(e)) if matches!(e.kind, ExprKind::Call { .. }) => now.push(Part::Each(self.iter_expr(e)?)),
@@ -234,7 +239,7 @@ impl<'a> Checker<'a> {
         if let ([Piece::All(Av::Rest(x, true))], None) = (&pieces[..], want) {
             return x.clone();
         }
-        let Some((parts, t)) = self.parts(pieces, want, false) else { return TExpr::error(span) };
+        let Some((parts, t)) = self.in_table(span, |s| s.parts(pieces, want, false)) else { return TExpr::error(span) };
         let ty = self.t.list(t);
         let mut parts = parts.into_iter().peekable();
         let mut head = vec![];
@@ -573,6 +578,10 @@ impl<'a> Checker<'a> {
             self.check_only(&out);
             return None;
         }
+        if out.iter().any(|a| a.is_named_rest()) && out.iter().filter(|a| matches!(a.value, Av::E(e) if !inert(e))).count() > 1 {
+            // The dict gives the other parameters their values, so the arguments do not stay in this order.
+            out = out.into_iter().map(|a| if a.is_named_rest() { a } else { self.evaluated(a, &mut ss) }).collect();
+        }
         Some((ss, out))
     }
 
@@ -592,12 +601,14 @@ impl<'a> Checker<'a> {
 
     /// `def __init__(self, a, **options): super().__init__(**options)`: a function that only hands them on
     /// gets the arguments themselves instead of a dict, so each keeps its type.
-    pub(super) fn hand_on(&mut self, def: &'a ast::FuncDef, args: &mut Vec<CallArg<'a>>, span: Span) -> bool {
+    pub(super) fn hand_on(&mut self, def: &'a ast::FuncDef, args: &mut Vec<CallArg<'a>>, setup: &mut TBlock, span: Span) -> bool {
         let Some((last, others)) = def.params.split_last() else { return false };
         if args.iter().any(|a| a.is_named_rest() || matches!(a.value, Av::Maybe(..))) || !scan::only_handed_on(&def.body, &last.name.name) {
             return false;
         }
         let known = |a: &CallArg| a.name.is_none_or(|n| others.iter().any(|p| p.name.name == n.name));
+        self.in_turn(args, &|a| !known(a), setup);
+        let place = args.iter().rposition(|a| !known(a)).map_or(args.len(), |i| args[..i].iter().filter(|a| known(a)).count());
         let (known, extra): (Vec<_>, Vec<_>) = std::mem::take(args).into_iter().partition(known);
         *args = known;
         let (mut names, mut values) = (vec![], vec![]);
@@ -614,8 +625,34 @@ impl<'a> Checker<'a> {
         let ty = self.t.mk(TyK::Named(names.into(), types));
         // There is no value without parts.
         let kind = if values.is_empty() { TK::Bool(false) } else { TK::TupleLit(values) };
-        args.push(CallArg { name: Some(&last.name), value: Av::T(TExpr::new(kind, ty, span)) });
+        args.insert(place, CallArg { name: Some(&last.name), value: Av::T(TExpr::new(kind, ty, span)) });
         true
+    }
+
+    /// The value of the argument is computed in `setup`, unless nobody can tell when that happens.
+    pub(super) fn evaluated(&mut self, a: CallArg<'a>, setup: &mut TBlock) -> CallArg<'a> {
+        let x = match a.value {
+            Av::E(e) if !inert(e) || matches!(e.kind, ExprKind::Name(_)) => {
+                let x = self.value(e, None);
+                self.require_value(x)
+            }
+            Av::T(x) if !x.is_simple() => x,
+            _ => return a,
+        };
+        let (s, r) = self.hoist(x, "arg");
+        setup.extend(s);
+        CallArg { name: a.name, value: Av::T(r) }
+    }
+
+    /// `f(z=one(), a=two(), y=three())` with `def f(a, **options)`: the arguments for `options` are evaluated as one, so
+    /// those between them get their values before.
+    pub(super) fn in_turn(&mut self, args: &mut Vec<CallArg<'a>>, extra: &dyn Fn(&CallArg<'a>) -> bool, setup: &mut TBlock) {
+        let first = args.iter().position(extra).unwrap_or(0);
+        let last = args.iter().rposition(extra).unwrap_or(0);
+        if (first..last).any(|i| !extra(&args[i]) && matches!(args[i].value, Av::E(e) if !inert(e))) {
+            let behind = args.split_off(last);
+            *args = std::mem::take(args).into_iter().map(|a| self.evaluated(a, setup)).chain(behind).collect();
+        }
     }
 
     /// `f(1, **d)`: every parameter that has no argument gets its value from the dict, by its name.

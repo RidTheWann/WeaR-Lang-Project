@@ -3,17 +3,22 @@
 //! ```text
 //! hi = partial(greet, "Hi")    =>   def hi(name, end="!"): return greet("Hi", name, end=end)
 //! map(partial(add, n), xs)     =>   map((lambda a: lambda y: add(a, y))(n), xs)
+//! return partial(f, n)         =>   return partial1(f, n)
+//!                                   def partial1(g, a):
+//!                                       def partial2(*x, **names): return g(a, *x, **names)
+//!                                       return partial2
 //! ```
 //!
-//! The first form is only for a name that gets no other value and is only called, because a function
-//! value takes all of its arguments, by position. For a function whose definition is unknown,
-//! `partial` leaves one parameter.
+//! The first form is for a name that gets no other value. The last one is for a function that is not known here, and for
+//! one that can be called in several ways.
 
 use super::*;
 
 /// What is written instead of a `partial(...)`.
 struct Rest {
     params: Vec<Param>,
+    /// A lambda cannot have these parameters.
+    def: bool,
     call: Expr,
     /// Arguments that are evaluated where `partial` stands, under new names.
     given: Vec<(Name, Expr)>,
@@ -32,17 +37,22 @@ impl Pass<'_> {
 
     /// The body of a function or module: `name = partial(...)` becomes the definition of a function.
     pub(super) fn partial_defs(&mut self, params: &[Param], b: &mut Block, top: bool) {
-        for at in (0..b.len()).rev() {
+        let mut next = 0;
+        while next < b.len() {
+            let at = next;
+            next += 1;
             let StmtKind::Assign { targets, value } = &b[at].kind else { continue };
             let ([Expr { kind: ExprKind::Name(target), span }], ExprKind::Call { callee, args }) = (&targets[..], &value.kind) else { continue };
             let (target, name_at) = (target.clone(), *span);
             let known = params.iter().any(|p| p.name.name == target) || self.scopes.last().is_some_and(|s| s.contains_key(&target));
-            if known || !self.is_partial(callee) || scan::mentions(value, &target) || !only_called(&target, &b[..at]) || !only_called(&target, &b[at + 1..]) {
+            if known || !self.is_partial(callee) || scan::mentions(value, &target) || !crate::named_lambdas::has_one_value(b, &target) {
                 continue;
             }
             let (args, span) = (args.clone(), b[at].span);
             let Some(r) = self.rest(&args, value.span, false) else { continue };
-            if r.params.iter().any(|p| scan::mentions(&args[0].value, &p.name.name)) {
+            // A lambda gets a variable of its own in front of the function.
+            let stays = !matches!(args[0].value.kind, ExprKind::Lambda { .. });
+            if stays && r.params.iter().any(|p| scan::mentions(&args[0].value, &p.name.name)) {
                 continue;
             }
             let mut f = method(&target, r.params, None, vec![stmt(StmtKind::Return(Some(r.call)), span)], name_at);
@@ -56,6 +66,7 @@ impl Pass<'_> {
                 s.insert(target, f.clone());
             }
             b[at].kind = StmtKind::Func(f);
+            next += r.given.len();
             let given = r.given.into_iter().map(|(n, value)| stmt(StmtKind::Assign { targets: vec![name(&n, value.span)], value }, span));
             b.splice(at..at, given.collect::<Vec<_>>());
         }
@@ -81,8 +92,17 @@ impl Pass<'_> {
         if !self.is_partial(callee) {
             return;
         }
-        let span = e.span;
+        // The place of a lambda belongs to the lambda.
+        let used = match args.first().map(|f| &f.value) {
+            Some(f) if matches!(f.kind, ExprKind::Name(_) | ExprKind::Attr { .. }) => f.span,
+            _ => Span { hi: callee.span.lo + 1, ..callee.span },
+        };
+        let (span, places) = (e.span, (callee.span, used));
         let Some(r) = self.rest(args, span, true) else { return };
+        if r.def {
+            *e = self.maker(r, places, span);
+            return;
+        }
         let lambda = |params: Vec<Param>, body: Expr| Expr { kind: ExprKind::Lambda { params, body: LambdaBody::Expr(Box::new(body)) }, span };
         let inner = lambda(r.params, r.call);
         *e = if r.given.is_empty() {
@@ -91,6 +111,34 @@ impl Pass<'_> {
             let (names, values): (Vec<_>, Vec<_>) = r.given.into_iter().unzip();
             call(lambda(names.into_iter().map(|n| param(n, None, span)).collect(), inner), values, span)
         };
+    }
+
+    /// A call of a new function that makes the one with the parameters that are left. The checker tells closures apart by
+    /// their places, so the inner function has the place `at` and its use the place `used`.
+    fn maker(&mut self, r: Rest, (at, used): (Span, Span), span: Span) -> Expr {
+        let mut new = || {
+            self.count += 1;
+            format!("partial{}{}", crate::rebind::MARK, self.count)
+        };
+        let (outer, inner) = (new(), new());
+        let (names, values): (Vec<_>, Vec<_>) = r.given.into_iter().unzip();
+        let back = |x: Expr| vec![stmt(StmtKind::Return(Some(x)), used)];
+        let mut body = vec![stmt(StmtKind::Func(method(&inner, r.params, None, back(r.call), at)), at)];
+        body.extend(back(name(&inner, used)));
+        let params = names.into_iter().map(|n| param(n, None, span)).collect();
+        self.makers.push(stmt(StmtKind::Func(method(&outer, params, None, body, span)), span));
+        call(name(&outer, span), values, span)
+    }
+
+    /// The name stands for the same function everywhere in the module.
+    fn is_fixed(&self, path: &str) -> bool {
+        let first = path.split('.').next().unwrap_or(path);
+        let value = matches!(self.own.get(first), Some(What::Value));
+        !value && first != "self" && !self.is_local(first)
+    }
+
+    fn is_local(&self, n: &str) -> bool {
+        self.locals.iter().any(|l| l.contains(n))
     }
 
     /// The parameters that are left, and the whole call. A lambda gets only those it needs.
@@ -103,16 +151,48 @@ impl Pass<'_> {
         let mut whole = vec![];
         let path = Decorator { expr: f.clone(), span }.path();
         let mut callee = f.clone();
-        if path.is_empty() || matches!(f.kind, ExprKind::Call { .. }) {
+        let starred = args[1..].iter().any(|a| matches!(a.value.kind, ExprKind::Star(_)) || is_names(a));
+        let count = args[1..].iter().filter(|a| a.name.is_none()).count();
+        let builtin = !path.is_empty() && !self.own.contains_key(path.as_str()) && !path.contains('.') && self.is_fixed(&path);
+        // `partial(max, 3)(x)` compares two values, `partial(max, 3, 4)` any number of them, `partial(max, [3, 4])` has all.
+        let compares = builtin && count > 0 && matches!(path.as_str(), "max" | "min");
+        let is_list = |a: &Arg| a.name.is_none() && matches!(a.value.kind, ExprKind::List(_) | ExprKind::ListComp { .. } | ExprKind::GenExp { .. } | ExprKind::Set(_));
+        let known = match () {
+            _ if starred => None,
+            _ if compares && count == 1 && args[1..].iter().any(is_list) => Some(vec![]),
+            _ if compares => Some(vec![Param { star: count > 1, ..param("x", None, span) }]),
+            _ => self.parameters(f, count),
+        };
+        let known = known.unwrap_or_else(|| {
+            let x = param("x", None, span);
+            let print = matches!(path.as_str(), "print" | "cetak");
+            // Builtin functions are used for one thing at a time: `map(partial(int, base=2), texts)`.
+            if builtin && !starred && !print {
+                return vec![x];
+            }
+            let names = Param { name: ident("names", span), ty: Some(named_type("dict", span)), default: Some(Expr { kind: ExprKind::Dict(vec![]), span }), star: false, named: true, rest: true };
+            let text = |n: &str, d: &str| {
+                let default = Some(Expr { kind: ExprKind::Str(d.into()), span });
+                Param { name: ident(n, span), ty: None, default, star: false, named: true, rest: false }
+            };
+            let rest = Param { star: true, ..x };
+            match builtin {
+                true if print => vec![rest, text("sep", " "), text("end", "\n")],
+                true => vec![rest],
+                false => vec![rest, names],
+            }
+        });
+        let several = known.iter().any(|p| p.default.is_some() || p.star || p.named || p.rest);
+        let def = lambda && several;
+        // A lambda in a maker sees only what it is given.
+        let lambda = lambda && !several;
+        if path.is_empty() || matches!(f.kind, ExprKind::Call { .. }) || def && !self.is_fixed(&path) {
             self.count += 1;
             let n: Name = format!("partial.{}", self.count).into();
             callee = name(&n, f.span);
             given.push((n, f.clone()));
         }
-        let (mut count, mut starred) = (0, false);
         for a in &args[1..] {
-            starred |= matches!(a.value.kind, ExprKind::Star(_));
-            count += usize::from(a.name.is_none());
             let mut keep = |x: &Expr| match x.kind {
                 ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None => x.clone(),
                 _ => {
@@ -129,11 +209,6 @@ impl Pass<'_> {
             whole.push(Arg { name: a.name.clone(), value });
         }
         let named = |n: &Name| args.iter().any(|a| a.name.as_ref().is_some_and(|m| m.name == *n));
-        let known = if starred { None } else { self.parameters(f, count) };
-        let known = known.unwrap_or_else(|| {
-            let print = matches!(&f.kind, ExprKind::Name(n) if matches!(&**n, "print" | "cetak") && !self.own.contains_key(n));
-            vec![Param { star: print, ..param("x", None, span) }]
-        });
         let mut params: Vec<Param> = vec![];
         let mut by_name = false;
         let first_named = whole.iter().position(|a| a.name.is_some()).unwrap_or(whole.len());
@@ -146,6 +221,16 @@ impl Pass<'_> {
                 if let (false, Some(a)) = (lambda, whole.iter_mut().find(|a| a.name.as_ref().is_some_and(|n| n.name == p.name.name))) {
                     let given = std::mem::replace(&mut a.value, name(&p.name.name, span));
                     again.push(Param { default: Some(given), named: true, name: p.name.clone(), ..param("", None, span) });
+                }
+                continue;
+            }
+            if p.rest {
+                // Functions inside others get names only if the program needs it, see `ParseOptions::keep_names`.
+                let dropped = params.iter().any(|p| p.star) && (def || !self.locals.is_empty()) && !self.keep_names;
+                self.drops_names |= dropped;
+                if !dropped {
+                    whole.push(Arg { name: Some(ident("**", span)), value: name(&p.name.name, span) });
+                    params.push(p);
                 }
                 continue;
             }
@@ -162,13 +247,16 @@ impl Pass<'_> {
                 (_, true) => whole.push(Arg { name: Some(p.name.clone()), value }),
                 _ => places.push(Arg { name: None, value }),
             }
-            let shown = if lambda { ident(own, span) } else { p.name.clone() };
+            let shown = ident(if lambda { own.into() } else { p.name.name.clone() }, span);
             params.push(Param { name: shown, ty: None, default: p.default, star: p.star, named: !lambda && (p.named || by_name), rest: p.rest });
         }
         params.extend(again);
         whole.splice(first_named..first_named, places);
+        if let ExprKind::Lambda { params, .. } = &f.kind {
+            by_place(&mut whole, params);
+        }
         let call = Expr { kind: ExprKind::Call { callee: Box::new(callee), args: whole }, span };
-        Some(Rest { params, call, given })
+        Some(Rest { params, def, call, given })
     }
 
     /// The parameters of a function or class after the first `count` ones, if its definition is known.
@@ -184,6 +272,9 @@ impl Pass<'_> {
             rest.extend(ps.iter().filter(|p| p.named).cloned());
             Some(rest)
         };
+        if let ExprKind::Lambda { params, .. } = &f.kind {
+            return skip(params);
+        }
         if let Target::Func(f, ..) = self.target(&Decorator { expr: f.clone(), span: f.span }) {
             return skip(&f.params);
         }
@@ -223,33 +314,23 @@ impl Pass<'_> {
     }
 }
 
-/// In these statements `n` is never assigned and stands only in front of the parentheses of a call.
-fn only_called(n: &Name, b: &[Stmt]) -> bool {
-    struct Look<'n>(&'n Name, usize, usize);
-    fn expr(l: &mut Look, e: &Expr) {
-        match &e.kind {
-            ExprKind::Name(n) if n == l.0 => l.1 += 1,
-            ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(n) if n == l.0) => l.2 += 1,
-            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => block(l, b),
-            _ => {}
-        }
-        scan::each_child(e, &mut |x| expr(l, x));
+/// `**options` in a call
+pub(super) fn is_names(a: &Arg) -> bool {
+    a.name.as_ref().is_some_and(|n| &*n.name == "**")
+}
+
+/// The arguments for a lambda with the parameters `params` in their order: a function in a variable takes no names.
+/// They stay as they are if one is missing.
+fn by_place(args: &mut Vec<Arg>, params: &[Param]) {
+    let first_named = args.iter().position(|a| a.name.is_some()).unwrap_or(args.len());
+    let at = |(i, p): (usize, &Param)| match i < first_named {
+        true => Some(i),
+        false => args.iter().position(|a| a.name.as_ref().is_some_and(|n| n.name == p.name.name)),
+    };
+    let order: Option<Vec<usize>> = params.iter().enumerate().map(at).collect();
+    let star = |a: &Arg| matches!(a.value.kind, ExprKind::Star(_)) || is_names(a);
+    let simple = params.iter().all(|p| !p.star && !p.rest && !p.named) && args.len() == params.len() && !args.iter().any(star);
+    if let (true, Some(order)) = (simple, order) {
+        *args = order.into_iter().map(|i| Arg { name: None, value: args[i].value.clone() }).collect();
     }
-    fn block(l: &mut Look, b: &[Stmt]) {
-        for s in b {
-            scan::stmt_exprs(s).into_iter().for_each(|e| expr(l, e));
-            scan::child_blocks(s).into_iter().for_each(|b| block(l, b));
-            match &s.kind {
-                StmtKind::Func(f) => block(l, &f.body),
-                StmtKind::Class(c) => c.methods.iter().for_each(|m| block(l, &m.body)),
-                _ => {}
-            }
-            if matches!(&s.kind, StmtKind::Global(ns) if ns.iter().any(|n| n.name == *l.0)) {
-                l.1 += 1;
-            }
-        }
-    }
-    let mut l = Look(n, 0, 0);
-    block(&mut l, b);
-    l.1 == l.2
 }

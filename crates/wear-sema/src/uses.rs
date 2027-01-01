@@ -509,6 +509,7 @@ impl<'t> Walk<'t, '_> {
                     self.out.vars[p.ix()].explicit = true;
                 }
                 self.frames.push(WFrame { lam: Some(*l), path: vec![], loops: vec![] });
+                self.c.lambdas[l.ix()].called_as.into_iter().for_each(|v| self.used(v));
                 self.block(b);
                 self.frames.pop();
             }

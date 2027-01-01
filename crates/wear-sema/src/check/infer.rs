@@ -428,6 +428,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.note_apart(from, to);
+        self.note_odd_parts(from, to);
         self.same_kinds(from, to);
         if matches!(why, Why::Element) && self.t.get(to) == TyK::Str && self.is_data(from) {
             self.want_cells();
@@ -675,7 +676,8 @@ impl<'a> Checker<'a> {
         if matches!(why, Why::Return(_) | Why::Assign(_) | Why::Field(_)) && self.is_inferred(to) {
             self.note_number(e.span, e.ty, to);
         }
-        if self.takes_any(e.ty, to, why, e.span) {
+        let e = self.function_beside(e, to);
+        if self.takes_any(e.ty, to, why, e.span) || self.grows_to_any(e.ty, to, why, e.span) {
             let span = e.span;
             return self.try_coerce(e, to).unwrap_or(TExpr::error(span));
         }
@@ -940,6 +942,10 @@ impl<'a> Checker<'a> {
             Err(e) => e,
             done => return done,
         };
+        if self.is_called_object(e.ty, to) {
+            let span = e.span;
+            return Ok(self.called_object(e, to, span));
+        }
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         if !self.cxr().env.is_std && self.is_inferred(to) && self.another_kind(e.ty, to) {
             return Err(e);
@@ -1055,7 +1061,7 @@ impl<'a> Checker<'a> {
                 let inner = self.try_coerce(e, b)?;
                 Ok(TExpr::new(TK::Some(inner.boxed()), to, span))
             }
-            (TyK::Func(..), TyK::Var(_)) if self.any_functions && !self.t.open_lit(sto) && !self.cxr().env.is_std => {
+            (TyK::Func(..), TyK::Var(_)) if self.any_functions && !self.t.open_lit(sto) && !self.cxr().env.is_std && !self.keeps_type(&e) => {
                 let Some(json) = self.program_json().filter(|j| self.t.unify(sto, *j)) else { return Err(e) };
                 self.function_value(e.clone(), span).map(|x| TExpr { ty: json, ..x }).ok_or(e)
             }

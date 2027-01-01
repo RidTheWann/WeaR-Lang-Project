@@ -39,6 +39,7 @@ mod logging;
 mod lasting;
 mod late_fields;
 mod modules;
+mod named_lambdas;
 mod namespaces;
 mod nested;
 mod open_attrs;
@@ -174,6 +175,12 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
         diags.iter_mut().for_each(rebind::plain_names);
         return Some(Err(diags));
     }
+    let mut named = false;
+    if loaded.misses_names {
+        diags.clear();
+        loaded = modules::load(map, main, loader, options, true, sets, &mut diags);
+        named = true;
+    }
     diags.iter_mut().for_each(rebind::plain_names);
     let mut unions = unite::Unions::new(&mut loaded);
     if !options.strict {
@@ -196,6 +203,8 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
     let mut any_functions = false;
     // The program without the `**kwargs` of inner functions, if it is being checked with them.
     let mut dropped = None;
+    let mut wraps = false;
+    let mut any_parts = std::collections::HashSet::new();
     // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.
     let mut named_params = std::collections::HashSet::new();
     let mut valid: Option<(Program, Vec<Diag>)> = None;
@@ -209,7 +218,7 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
         if rounds > MAX_ROUNDS {
             break valid.take().ok_or(worst.unwrap_or_default());
         }
-        let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), error_values, ..Wishes::default() };
+        let mut wishes = Wishes { wrap_locals: wraps, grow, mix_variables, share, any_functions, named_params: named_params.clone(), any_parts: any_parts.clone(), error_values, ..Wishes::default() };
         wishes.placed = placed.clone();
         wishes.share_placed = share_placed;
         wishes.plain_records = plain_records;
@@ -235,16 +244,58 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
             Ok(r) if wishes.wants_any_functions && !any_functions => {
                 any_functions = true;
                 valid = Some(r);
-                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options, sets);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options, sets).or(dropped);
+                unions.lambdas(&mut loaded);
                 continue;
             }
-            Ok(r) => break Ok(r),
+            Ok(r) if !wishes.parts.is_subset(&any_parts) => {
+                any_parts.extend(wishes.parts);
+                valid = Some(r);
+                continue;
+            }
+            Ok(r) if unions.own_params(&mut loaded, &wishes.own_params) => {
+                valid = Some(r);
+                continue;
+            }
+            Ok(r) if wishes.wraps && !wraps => {
+                valid = Some(r);
+                wraps = true;
+                continue;
+            }
+            Ok(r) if !wishes.names || named => break Ok(r),
+            Ok(r) => {
+                valid = Some(r);
+                vec![]
+            }
             Err(_) if !wishes.placed.is_subset(&placed) => {
                 placed = wishes.placed;
                 continue;
             }
             Err(more) => more,
         };
+        if !wishes.parts.is_subset(&any_parts) {
+            any_parts.extend(wishes.parts);
+            worst.get_or_insert(more);
+            continue;
+        }
+        if unions.own_params(&mut loaded, &wishes.own_params) {
+            worst.get_or_insert(more);
+            continue;
+        }
+        if wishes.wraps && !wraps {
+            wraps = true;
+            worst = Some(more);
+            continue;
+        }
+        if wishes.names && !std::mem::replace(&mut named, true) {
+            dropped = with_names(&mut loaded, &mut unions, map, main, loader, options, sets);
+            if dropped.is_some() {
+                continue;
+            }
+            if let Some(r) = valid.take() {
+                break Ok(r);
+            }
+        }
         let failed = more.iter().any(Diag::is_error);
         if plain_records && !tried_plain {
             (plain_records, tried_plain) = (false, true);
@@ -297,10 +348,11 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
                     continue;
                 }
             }
-            if (wishes.callables || callables) && !any_functions {
+            if (wishes.callables || callables || !any_parts.is_empty()) && !any_functions {
                 any_functions = true;
                 unions.no_callables(&mut loaded);
-                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options, sets);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options, sets).or(dropped);
+                unions.lambdas(&mut loaded);
                 continue;
             }
             if let Some((l, u)) = dropped.take() {
@@ -406,6 +458,8 @@ struct Wishes {
     rebinds: Vec<rebind::Site>,
     /// Assignments of something of unknown type to a variable with a type.
     open_rebinds: Vec<rebind::Site>,
+    /// Parameters that need a variable of their own, see `rebind::own_param`.
+    own_params: Vec<rebind::Site>,
     /// Lists of ints that get floats, see `rebind::float_list`.
     float_lists: Vec<rebind::Site>,
     /// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
@@ -431,6 +485,14 @@ struct Wishes {
     /// into a value of any kind here. The caller has to give it as such a value.
     named_params: std::collections::HashSet<wear_syntax::source::Span>,
     loses_names: std::collections::HashSet<wear_syntax::source::Span>,
+    /// A function inside another one is called with names for its `**kwargs`.
+    names: bool,
+    /// Functions in literals that get or give values of other types, see `check/tables.rs`.
+    parts: std::collections::HashSet<wear_syntax::source::Span>,
+    any_parts: std::collections::HashSet<wear_syntax::source::Span>,
+    /// A function inside another one that is given away is called with values of other types, see `check/versions.rs`.
+    wraps: bool,
+    wrap_locals: bool,
     /// The program compiles, but a call of a function value with a dict of names would stop it.
     wants_any_functions: bool,
     /// The program has records, see `check/records.rs`, or is to be compiled without them.
@@ -462,7 +524,9 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.any_functions = wishes.any_functions;
         c.error_values = wishes.error_values;
         c.records.plain = wishes.plain_records;
+        c.wrap_locals = wishes.wrap_locals;
         c.named_params = wishes.named_params.clone();
+        c.any_parts = wishes.any_parts.clone();
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
         match last.take() {
@@ -483,6 +547,10 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         wishes.wants_error_values |= c.errors.needs_values();
         wishes.records |= c.records.used;
         diags.extend(c.report());
+        wishes.names |= c.wants_names;
+        wishes.wraps |= c.wants_wraps;
+        wishes.parts.extend(c.judge_tables());
+        wishes.own_params.append(&mut c.own_params);
         if diags.iter().any(Diag::is_error) {
             wishes.class_sets.extend(c.class_sets.drain());
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();

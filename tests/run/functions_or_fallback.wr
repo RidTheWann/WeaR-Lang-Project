@@ -1,0 +1,35 @@
+# Functions from a dict or a fallback function: get(...) or f, get(k, f), with any number of arguments
+def first(*a): return a[0]
+def count(*a): return len(a)
+def run(d):
+    fn = d.get("fn", count)
+    return fn(1, 2)
+print(run({"fn": first}), run({}))
+def run2(d):
+    fn = d.get("fn", lambda *a, sep="-": sep.join(str(x) for x in a))
+    return fn(1, 2)
+print(run2({"fn": first}), run2({}))
+def run3(d, k):
+    return d.get(k, count)(1, 2, 3)
+print(run3({"fn": first, "g": count}, "g"), run3({}, "fn"))
+def run4(d):
+    fn = d["fn"] if "fn" in d else count
+    return fn(1, 2)
+print(run4({"fn": first}), run4({}))
+def run5(d):
+    fn = d.get("fn")
+    if fn is None: fn = count
+    return fn(1, 2)
+print(run5({"fn": first}), run5({}))
+def work(opts=None):
+    opts = opts or {}
+    key = opts.get("key") or (lambda x: x)
+    done = opts.get("done") or (lambda *a, **k: None)
+    out = sorted([3, -1, 2], key=key)
+    done(out, n=len(out))
+    return out
+print(work(), work({"key": abs}), work({"done": lambda xs, n=0: print("done", xs, n)}))
+def pick(d):
+    fn = d.get("fn") or (lambda *a: len(a))
+    return fn(1, 2)
+print(pick({"fn": lambda *a: a[0]}), pick({}))

@@ -1,0 +1,153 @@
+# A larger program: inventory with plugins, CSV, rules and reports
+"""Inventory with plugins, CSV import, rules and a text report."""
+import csv, io, json, logging, math, operator, os, random, re, statistics, string, sys, time
+from abc import ABC, abstractmethod
+from collections import ChainMap, Counter, defaultdict, deque, namedtuple
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from functools import cached_property, lru_cache, reduce, wraps
+from itertools import chain, combinations, count, islice, product, zip_longest
+
+CSV = """sku,name,qty,price,tags
+A1,Hammer,10,12.50,tool;steel
+A2,Nails,500,0.05,steel
+B7,"Paint, red",3,24.00,color
+B8,Brush,,4.20,color;tool
+C3,Ladder,2,abc,tool
+"""
+
+class Level(Enum):
+    LOW = auto()
+    OK = auto()
+    HIGH = auto()
+    @classmethod
+    def of(cls, n):
+        return cls.LOW if n < 5 else cls.OK if n < 100 else cls.HIGH
+    def __str__(self): return self.name.title()
+
+@dataclass
+class Item:
+    sku: str
+    name: str
+    qty: int = 0
+    price: float = 0.0
+    tags: list = field(default_factory=list)
+    @property
+    def value(self): return self.qty * self.price
+    @property
+    def level(self): return Level.of(self.qty)
+
+class RowError(ValueError):
+    def __init__(self, line, why):
+        super().__init__(f"line {line}: {why}")
+        self.line = line
+
+def read(text):
+    good, bad = [], []
+    for i, row in enumerate(csv.DictReader(io.StringIO(text)), 2):
+        try:
+            qty = int(row["qty"] or 0)
+            try: price = float(row["price"])
+            except ValueError as e: raise RowError(i, f"bad price {row['price']!r}") from e
+            good.append(Item(row["sku"], row["name"], qty, price, row["tags"].split(";")))
+        except RowError as e: bad.append(e)
+    return good, bad
+
+PLUGINS = {}
+def plugin(name=None, *, order=0):
+    def deco(cls):
+        PLUGINS[name or cls.__name__.lower()] = (order, cls)
+        cls.title = (name or cls.__name__).upper()
+        return cls
+    return deco
+
+class Report(ABC):
+    title = "?"
+    def __init__(self, items): self.items = items
+    @abstractmethod
+    def lines(self): ...
+    def render(self):
+        body = list(self.lines())
+        width = max(map(len, body), default=0)
+        yield self.title.center(width, "~")
+        yield from body
+
+@plugin(order=2)
+class Stock(Report):
+    def lines(self):
+        for it in sorted(self.items, key=operator.attrgetter("qty"), reverse=True):
+            bar = "#" * min(20, round(math.log2(it.qty + 1) * 2))
+            yield f"{it.name:<12}|{bar:<20}| {it.qty:>4} {it.level}"
+
+@plugin("tags", order=1)
+class ByTag(Report):
+    def lines(self):
+        groups = defaultdict(list)
+        for it in self.items:
+            for t in it.tags: groups[t].append(it)
+        for t, its in sorted(groups.items(), key=lambda kv: (-sum(i.value for i in kv[1]), kv[0])):
+            yield f"{t:>6}: {', '.join(i.sku for i in its)} = {sum(i.value for i in its):,.2f}"
+
+def audited(f):
+    @wraps(f)
+    def inner(self, *args, **kw):
+        before = self.total
+        out = f(self, *args, **kw)
+        self.log.append((f.__name__, args, round(self.total - before, 2)))
+        return out
+    return inner
+
+class Shop:
+    def __init__(self, items):
+        self.by_sku = {i.sku: i for i in items}
+        self.log = []
+    @property
+    def total(self): return sum(i.value for i in self.by_sku.values())
+    @audited
+    def sell(self, sku, n=1):
+        it = self.by_sku[sku]
+        if n > it.qty: raise ValueError(f"only {it.qty} x {it.name}")
+        it.qty -= n
+        return n * it.price
+    @audited
+    def restock(self, **amounts):
+        for sku, n in amounts.items(): self.by_sku[sku].qty += n
+    def __contains__(self, sku): return sku in self.by_sku
+    def __getitem__(self, sku): return self.by_sku[sku]
+    def find(self, pattern):
+        rx = re.compile(pattern, re.I)
+        return [i for i in self.by_sku.values() if rx.search(i.name)]
+
+items, errors = read(CSV)
+for e in errors: print(type(e).__name__, e, e.line, repr(e.__cause__))
+shop = Shop(items)
+print(shop.sell("A1", 3), shop.sell("A2", n=100), "B7" in shop, "Z" in shop)
+try: shop.sell("B8", 1)
+except ValueError as e: print("no:", e)
+try: shop.sell("Q")
+except KeyError as e: print("no such sku", e)
+shop.restock(B8=6, C3=1) if "C3" in shop else shop.restock(B8=6)
+print(shop.log)
+for _, (_, cls) in sorted(PLUGINS.items(), key=lambda p: p[1][0]):
+    print("\n".join(cls(items).render()))
+print([i.name for i in shop.find("^b|a.*r")], shop["A2"])
+prices = [i.price for i in items]
+print(statistics.mean(prices), statistics.median(prices), round(statistics.stdev(prices), 4))
+Pair = namedtuple("Pair", "a b gap")
+pairs = [Pair(x.sku, y.sku, round(abs(x.price - y.price), 2)) for x, y in combinations(items, 2)]
+print(min(pairs, key=lambda p: p.gap), max(pairs, key=lambda p: p.gap)._asdict())
+cfg = ChainMap({"color": "red"}, {"color": "blue", "size": 3})
+print(cfg["color"], cfg["size"], sorted(cfg), dict(cfg))
+@contextmanager
+def section(name, depth=[0]):
+    print("  " * depth[0] + f"<{name}>"); depth[0] += 1
+    try: yield depth[0]
+    finally: depth[0] -= 1; print("  " * depth[0] + f"</{name}>")
+with section("a") as d1, section("b") as d2: print("    in", d1, d2)
+print(json.dumps({i.sku: {"n": i.qty, "lvl": str(i.level), "t": i.tags or None} for i in items}, indent=2, sort_keys=True))
+print(*("".join(c) for c in zip_longest("abc", "12345", fillvalue="-")), sep="|")
+print({lvl.name: [i.sku for i in items if i.level is lvl] for lvl in Level})
+q = deque(maxlen=3)
+for i in islice(count(5, 5), 5): q.append(i)
+print(q, sum(q), q[0], list(reversed(q)))

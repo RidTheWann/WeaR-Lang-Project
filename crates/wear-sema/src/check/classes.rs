@@ -701,7 +701,9 @@ impl<'a> Checker<'a> {
         if !self_ty.iter().chain(params.iter()).chain(generics.iter().map(|g| &g.1)).any(|t| self.t.has_vars(*t)) {
             return;
         }
-        let outer = self.ctxs.iter().rev().map(|c| &self.insts[c.inst.ix()]);
+        // In `map(lambda r: map(lambda v: v * 10, r), m)` the inner call is not made by the library function that runs the lambda.
+        let first = self.ctxs.get(self.cur).map(|c| c.inst);
+        let outer = std::iter::successors(first, |i| self.insts[i.ix()].parent).map(|i| &self.insts[i.ix()]);
         let outer = outer.filter(|i| matches!(i.kind, InstKind::Fn(g) if g == f) && i.params.len() == params.len());
         let outer: Vec<_> = outer.map(|i| (i.self_ty, i.params.clone(), i.key.as_ref().map_or(vec![], |k| k.generics.clone()))).collect();
         // The first `Stack().copy()` inside `copy` may be about a stack of something else.
@@ -1109,7 +1111,9 @@ impl<'a> Checker<'a> {
             return TExpr::error(e.span);
         }
         let key = (self.cur, e.span);
-        if self.defaults.contains(&key) {
+        // `make = Copy` in `class Copy`: the function makes an object with a function that makes an object ...
+        let endless = self.outer_defaults.iter().filter(|k| **k == key).count() > 1;
+        if endless || self.defaults.contains(&key) {
             self.diag(
                 Diag::error(e.span, format!("the default of `{name}` needs `{name}` itself"), format!("nilai awal `{name}` memerlukan `{name}` sendiri"))
                     .help(format!("give `{name}` its value in `__init__`"), format!("beri `{name}` nilainya di `__init__`")),
@@ -1465,7 +1469,7 @@ impl<'a> Checker<'a> {
                     );
                 } else if self.is_json(*ty) && i.struct_fields.is_none() {
                     blank.extend((!blank.contains(f)).then_some(*f));
-                } else if !self.has_zero(*ty) && !self.unset_field(i.class, *f, *span) {
+                } else if !self.has_zero(*ty) && !self.unset_field(i.class, *f, *span) && !self.comes_later(i.class, *f, name) {
                     self.err(
                         *span,
                         format!("field `{name}` must be assigned before `self` is used here"),
@@ -1511,6 +1515,22 @@ impl<'a> Checker<'a> {
             TStmt { kind: TS::Assign(place, none(self, ty)), span }
         };
         fields.into_iter().map(one).collect()
+    }
+
+    /// The field has no value when `self` is used as a whole: everything starts again with one that may be read too early,
+    /// see `late_fields.rs`. False: that is not possible.
+    fn comes_later(&mut self, class: Ty, index: u32, name: &Name) -> bool {
+        let Some((owner, _)) = self.field_decl(class, index) else { return false };
+        let TyK::Nom(d, _) = self.t.get(owner) else { return false };
+        let t = self.d.ty(d);
+        let open = !self.strict && t.kind == TypeKind::Class && !t.frozen && !self.is_std_mod(t.module);
+        if !open || self.outside.iter().any(|o| o.0 == d && o.1 == *name) {
+            return false;
+        }
+        let span = t.span;
+        self.outside.push((d, name.clone(), span));
+        self.start_again = true;
+        true
     }
 
     // ----------------------------------------------------------- constants

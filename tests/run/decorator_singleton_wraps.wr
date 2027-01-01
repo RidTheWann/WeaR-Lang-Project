@@ -1,0 +1,25 @@
+# @functools.wraps(cls) on the function that stands for the class
+import functools
+def singleton(cls):
+    inst = None
+    @functools.wraps(cls)
+    def wrapper(*args, **kwargs):
+        nonlocal inst
+        if inst is None: inst = cls(*args, **kwargs)
+        return inst
+    return wrapper
+@singleton
+class Log:
+    "The log."
+    def __init__(self): self.lines = []
+    def add(self, s): self.lines.append(s); return self
+@singleton
+class Ids:
+    def __init__(self, start=1): self.n = start
+    def next(self):
+        self.n += 1
+        return self.n
+Log().add("a"); Log().add("b")
+print(Log().lines, Log() is Log(), Log.__name__, Ids(5).next(), Ids().next())
+def use(log: Log): return len(log.lines)
+print(use(Log()))

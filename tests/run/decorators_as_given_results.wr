@@ -1,0 +1,64 @@
+# Results of functions whose wrappers look at args and kwargs: objects, tuples, generators, dicts
+import functools
+def log(f):
+    @functools.wraps(f)
+    def w(*args, **kwargs):
+        print("->", f.__name__, len(args), sorted(kwargs))
+        r = f(*args, **kwargs)
+        print("<-", f.__name__)
+        return r
+    return w
+class P:
+    def __init__(self, n, hp=10): self.n, self.hp = n, hp
+    def hit(self, k=1): self.hp -= k; return self
+@log
+def make(name, hp=5): return P(name, hp)
+p = make("a", hp=7)
+p.hit(2).hit()
+print(p.hp, make("b").hit().hp, isinstance(p, P))
+ps = [make(c, hp=i) for i, c in enumerate("ab")]
+print(sum(q.hp for q in ps), max(ps, key=lambda q: q.hp).n)
+@log
+def heal(p: P, by: int = 3) -> P: p.hp += by; return p
+print(heal(p, by=5).hp, heal(p).n)
+def take(p: P) -> int: return p.hp
+print(take(heal(p, by=1)))
+@log
+def rows(n, start=0): return [{"id": i, "v": [i, i * 2]} for i in range(start, n)]
+for r in rows(3, start=1): print(r["id"], r["v"][1])
+@log
+def split(s, sep=","): a, b = s.split(sep); return a, b
+x, y = split("1-2", sep="-")
+print(int(x) + int(y), split("a,b")[1])
+@log
+def gen(n, step=1):
+    for i in range(0, n, step): yield i
+print(list(gen(5, step=2)), sum(gen(3)))
+@log
+def nothing(a=1): pass
+print(nothing(a=2), nothing())
+@log
+def d(k="x"): return {k: 1}
+e = d(k="z"); e["q"] = 2; print(e, len(e), "z" in e)
+def retry(n=2, catch=(ValueError,)):
+    def deco(f):
+        @functools.wraps(f)
+        def w(*args, **kwargs):
+            for i in range(n):
+                try: return f(*args, **kwargs)
+                except catch as e: print("try", i, e, kwargs)
+            raise RuntimeError("gave up")
+        return w
+    return deco
+count = {"n": 0}
+@retry(n=3)
+def load(path, strict=True):
+    count["n"] += 1
+    if count["n"] < 3: raise ValueError(path)
+    return [path, strict]
+print(load("f", strict=False))
+@retry(catch=(KeyError, ZeroDivisionError))
+def div(a, b=0): return a / b
+try: div(1)
+except RuntimeError as e: print(e)
+print(div(1, b=4))

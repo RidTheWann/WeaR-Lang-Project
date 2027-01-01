@@ -97,7 +97,22 @@ const MAX_ROUNDS: u32 = 24;
 
 impl<'a> Checker<'a> {
     pub(super) fn trace(&self) -> u64 {
-        self.ctxs.get(self.cur).map_or(0, |c| self.insts[c.inst.ix()].trace)
+        self.ctxs.get(self.cur).map_or(0, |c| self.trace_within(self.insts[c.inst.ix()].trace, &c.env))
+    }
+
+    /// That of the code which makes the closure.
+    fn made_at(&self, id: LamId) -> u64 {
+        let l = &self.lambdas[id.ix()];
+        let base = self.insts[self.ctxs[l.ctx].inst.ix()].trace;
+        l.env.as_ref().map_or(base, |e| self.trace_within(base, &e.0))
+    }
+
+    /// That of the code inside the closure.
+    pub(super) fn lam_trace(&self, id: LamId) -> u64 {
+        match self.lambdas[id.ix()].version {
+            0 => self.made_at(id),
+            v => self.made_at(id).rotate_left(7) ^ v,
+        }
     }
 
     /// The name of an instance does not show the types that stand for its type parameters. Classes of two modules
@@ -222,9 +237,9 @@ impl<'a> Checker<'a> {
 
     /// The body of the loop over elements of type `ty` at `span` never runs, or that of the closure
     /// with a parameter of this type.
-    pub(super) fn is_idle(&mut self, ty: Ty, ctx: usize, span: Span) -> bool {
+    pub(super) fn is_idle(&mut self, ty: Ty, trace: u64, ctx: usize, span: Span) -> bool {
         let inst = self.ctxs[ctx].inst.ix();
-        let at = (self.insts[inst].trace, span);
+        let at = (trace, span);
         let idle = match (self.idle.get(&at), self.missing_value(ty)) {
             _ if self.awake.contains(&at) => false,
             (Some(_), Some(v)) => {
@@ -333,7 +348,7 @@ impl<'a> Checker<'a> {
                 self.lambdas[id.ix()].arity = None;
                 continue;
             }
-            self.arities.insert((self.insts[self.ctxs[ctx].inst.ix()].trace, at), count);
+            self.arities.insert((self.made_at(id), at), count);
             self.again_from(ctx, span);
             again = true;
         }

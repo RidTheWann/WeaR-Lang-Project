@@ -1,0 +1,13 @@
+# A decorated local function that calls itself, in a function with results of several types
+def memo(f):
+    cache = {}
+    def w(n):
+        if n not in cache: cache[n] = f(n)
+        return cache[n]
+    return w
+def fails():
+    @memo
+    def bad(k): return 1 // k + bad(k - 1)
+    try: return bad(2)
+    except ZeroDivisionError as e: return str(e)
+print(fails())

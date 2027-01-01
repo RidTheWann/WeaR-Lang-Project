@@ -215,6 +215,16 @@ impl<'a> Checker<'a> {
         x
     }
 
+    /// A branch of `a if c else b` whose call gives no result: none, if the other branch has a value.
+    fn branch_value(&mut self, x: TExpr, other: Ty) -> TExpr {
+        let lenient = !self.strict && !self.cxr().env.is_std;
+        if self.t.get(x.ty) != TyK::Unit || !lenient && self.t.get(other) != TyK::NoneT || matches!(self.t.get(other), TyK::Unit | TyK::Error) {
+            return x;
+        }
+        let span = x.span;
+        block(vec![TStmt { kind: TS::Expr(x), span }], TExpr::new(TK::None, NONE_T, span))
+    }
+
     /// A call without a result where a value is needed. As in Python that is none, but hardly ever on purpose.
     pub(super) fn no_value(&mut self, x: TExpr) -> TExpr {
         let lenient = !self.strict && !self.cxr().env.is_std;
@@ -256,7 +266,11 @@ impl<'a> Checker<'a> {
             return TExpr::error(x.span);
         }
         // `[handler(x) for handler in handlers]`: nobody knows whether they return something.
-        if called.is_some() || !matches!(call, TK::CallClosure(..)) {
+        let known = called.is_some() || !matches!(call, TK::CallClosure(..));
+        if let TK::CallClosure(f, _) = call {
+            self.note_asked(f.ty);
+        }
+        if known {
             self.diag(d);
         }
         let span = x.span;
@@ -280,7 +294,7 @@ impl<'a> Checker<'a> {
             ExprKind::FString(parts) => self.fstring(parts, span),
             ExprKind::Name(n) => self.name_expr(e, n, want, wide),
             ExprKind::Attr { obj, name, optional } => self.attr_expr(e, obj, name, *optional, want, wide),
-            ExprKind::List(xs) => self.list_literal(xs, want, span),
+            ExprKind::List(xs) => self.in_table(span, |s| s.list_literal(xs, want, span)),
             ExprKind::Set(xs) => {
                 let want = want.and_then(|w| self.expected(w, |k| if let TyK::Set(t) = k { Some(t) } else { None }));
                 if has_star(xs) {
@@ -291,7 +305,7 @@ impl<'a> Checker<'a> {
                 let ty = self.t.set(t);
                 TExpr::new(TK::SetLit(items), ty, span)
             }
-            ExprKind::Dict(kvs) => self.dict_literal(kvs, want, span),
+            ExprKind::Dict(kvs) => self.in_table(span, |s| s.dict_literal(kvs, want, span)),
             ExprKind::Star(_) => {
                 self.err(span, "`*` unpacks values only inside a list, tuple, set or call", "`*` hanya membongkar nilai di dalam list, tuple, set, atau pemanggilan");
                 TExpr::error(span)
@@ -304,34 +318,7 @@ impl<'a> Checker<'a> {
                 self.empty_tuple(ty, span)
             }
             ExprKind::Tuple(xs) if has_star(xs) => self.star_tuple(xs, span),
-            ExprKind::Tuple(xs) => {
-                let wants: Option<Vec<Ty>> =
-                    want.and_then(|w| self.expected(w, |k| if let TyK::Tuple(ts) = k { Some(ts.to_vec()) } else { None }));
-                let wants = if want.is_none() { self.converters(&xs.iter().collect::<Vec<_>>()).map(|t| vec![t; xs.len()]) } else { wants };
-                let items: Vec<TExpr> = xs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| {
-                        let w = wants.as_ref().and_then(|w| w.get(i).copied());
-                        // `[(max, (3, 9)), (len, ("abc",))]`
-                        let w = if w.is_some_and(|w| !self.t.has_vars(w)) { w } else { self.any_kind_of_function(x).or(w) };
-                        let v = self.value(x, w);
-                        // `("abc",)` in the second row, where the first one has `(1, 2)`: they are joined later.
-                        let other = w.and_then(|w| self.long_tuple(w)).filter(|t| !self.is_json(*t)).is_some_and(|t| match self.t.get(v.ty) {
-                            TyK::Tuple(ts) => !ts.is_empty() && !self.all_fit(&ts, t),
-                            _ => false,
-                        });
-                        // `return row["name"], 1` where another `return` gives a `str` here.
-                        let other = other || !self.strict && w.is_some_and(|w| self.is_inferred(w) && self.became_any(v.ty, w));
-                        match w {
-                            Some(w) if !other && !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
-                            _ => self.none_is_optional(v),
-                        }
-                    })
-                    .collect();
-                let ty = self.t.tuple(items.iter().map(|i| i.ty).collect());
-                TExpr::new(TK::TupleLit(items), ty, span)
-            }
+            ExprKind::Tuple(xs) => self.in_table(span, |s| s.tuple_literal(xs, want, span)),
             ExprKind::ListComp { elt, clauses } => {
                 let want = want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }));
                 self.list_comp(elt, clauses, want, span)
@@ -479,6 +466,18 @@ impl<'a> Checker<'a> {
     /// An element after others of the type `common`. Where a literal may mix types, a list or dict inside that
     /// does not fit gets a type of its own: `{"sizes": [1, 2], "names": ["x"]}`.
     fn next_part(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
+        let v = self.next_value(x, common, fixed);
+        self.note_part(x, v.ty);
+        v
+    }
+
+    /// A function that is an argument with a name of a call that puts it into a dict
+    pub(super) fn entry(&mut self, x: &'a Expr, common: Option<Ty>) -> TExpr {
+        let function = common.is_some_and(|c| matches!(self.t.get(c), TyK::Func(..)));
+        if function { self.next_value(x, common, false) } else { self.value(x, common) }
+    }
+
+    fn next_value(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
         if let Some(json) = self.any_kind_of_function(x).filter(|_| !fixed) {
             return self.value(x, Some(json));
         }
@@ -613,13 +612,14 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         }
-        if self.cxr().promos.dynamic.contains(&span) || self.global_dynamic.contains(&span) {
+        let at = self.own_place(span);
+        if self.cxr().promos.dynamic.contains(&at) || self.global_dynamic.contains(&at) {
             if let Some(json) = self.json_type() {
                 return self.coerce(TExpr::new(TK::Int(v), INT, span), json, &Why::Value);
             }
         }
         let owner = Owner::Inst(self.cxr().inst.0);
-        let ty = self.t.fresh_lit(Origin { span, owner });
+        let ty = self.t.fresh_lit(Origin { span: at, owner });
         TExpr::new(TK::Int(v), ty, span)
     }
 
@@ -694,6 +694,15 @@ impl<'a> Checker<'a> {
 
     pub(super) fn unassigned(&mut self, name: &str, span: Span, at: Option<Span>, ty: Option<Ty>, runs: bool) -> TExpr {
         let new = if runs { Diag::warning } else { Diag::error };
+        if let Some((param, f)) = crate::lasting::default_of(name) {
+            let d = new(
+                span,
+                format!("the default value of `{param}` may not exist yet when `{f}` is called"),
+                format!("nilai bawaan `{param}` mungkin belum ada saat `{f}` dipanggil"),
+            );
+            self.diag(d.help(format!("it is made when the `def` of `{f}` runs: call `{f}` below it"), format!("nilai itu dibuat saat `def` dari `{f}` berjalan: panggil `{f}` di bawahnya")));
+            return TExpr::error(span);
+        }
         let mut d = new(span, format!("`{name}` may not have a value here"), format!("`{name}` mungkin belum bernilai di sini"));
         let declared = at.is_some_and(|at| self.only_declared(at));
         if let Some(at) = at.filter(|at| *at != span) {
@@ -823,7 +832,7 @@ impl<'a> Checker<'a> {
             return self.init_self(e.span);
         }
         match self.resolve(n) {
-            Res::Var(v) => match self.local_fn_value(e, v, want) {
+            Res::Var(v) => match self.local_fn_value(e, v, want).or_else(|| self.version_value(e, v, want)) {
                 Some(f) => f,
                 None => self.read_var(v, e.span, wide),
             },
@@ -1846,6 +1855,37 @@ impl<'a> Checker<'a> {
         }
         let items = items.into_iter().map(|i| self.coerce(i, t, &Why::Part)).collect();
         (items, t)
+    }
+
+    /// `(1, "a")`: every element has a type of its own.
+    fn tuple_literal(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> TExpr {
+        let wants: Option<Vec<Ty>> =
+            want.and_then(|w| self.expected(w, |k| if let TyK::Tuple(ts) = k { Some(ts.to_vec()) } else { None }));
+        let wants = if want.is_none() { self.converters(&xs.iter().collect::<Vec<_>>()).map(|t| vec![t; xs.len()]) } else { wants };
+        let items: Vec<TExpr> = xs
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let w = wants.as_ref().and_then(|w| w.get(i).copied());
+                // `[(max, (3, 9)), (len, ("abc",))]`
+                let w = if w.is_some_and(|w| !self.t.has_vars(w)) { w } else { self.any_kind_of_function(x).or(w) };
+                let v = self.value(x, w);
+                self.note_part(x, v.ty);
+                // `("abc",)` in the second row, where the first one has `(1, 2)`: they are joined later.
+                let other = w.and_then(|w| self.long_tuple(w)).filter(|t| !self.is_json(*t)).is_some_and(|t| match self.t.get(v.ty) {
+                    TyK::Tuple(ts) => !ts.is_empty() && !self.all_fit(&ts, t),
+                    _ => false,
+                });
+                // `return row["name"], 1` where another `return` gives a `str` here.
+                let other = other || !self.strict && w.is_some_and(|w| self.is_inferred(w) && self.became_any(v.ty, w));
+                match w {
+                    Some(w) if !other && !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
+                    _ => self.none_is_optional(v),
+                }
+            })
+            .collect();
+        let ty = self.t.tuple(items.iter().map(|i| i.ty).collect());
+        TExpr::new(TK::TupleLit(items), ty, span)
     }
 
     fn dict_literal(&mut self, kvs: &'a [(Option<Expr>, Expr)], want: Option<Ty>, span: Span) -> TExpr {
@@ -3225,6 +3265,7 @@ impl<'a> Checker<'a> {
             (false, TyK::Optional(t)) if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Unit) => Some(t),
             _ => None,
         };
+        let y = self.function_beside(y, inner.unwrap_or(x.ty));
         if let Some((t, common)) = inner.and_then(|t| Some((t, self.join_operands(t, y.ty, want, as_text, span)?))) {
             let y = self.coerce(y, common, &Why::Value);
             let (st, r) = self.temp("v", x);
@@ -3365,6 +3406,9 @@ impl<'a> Checker<'a> {
         if units == [true, true] {
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), UNIT, span);
         }
+        // `show() if on else none`
+        let (tx, ty) = (x.ty, y.ty);
+        let (x, y) = (self.function_beside(x, ty), self.function_beside(y, tx));
         // `print(u) if u > 1 else None`: a call without a result gives none.
         let calls = [x.ty, y.ty].map(|t| self.t.get(t) == TyK::Unit);
         let nones = [x.ty, y.ty].map(|t| self.t.get(t) == TyK::NoneT);
@@ -3373,9 +3417,7 @@ impl<'a> Checker<'a> {
             let [x, y] = [x, y].map(|v| if v.ty == UNIT { v } else { block(run(v), TExpr::new(TK::Zero, UNIT, span)) });
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), UNIT, span);
         }
-        let lenient = !self.strict && !self.cxr().env.is_std;
-        let as_none = |v: TExpr, call: bool| if call && lenient { block(run(v), TExpr::new(TK::None, NONE_T, span)) } else { v };
-        let (x, y) = (as_none(x, calls[0]), as_none(y, calls[1]));
+        let (x, y) = (self.branch_value(x, ty), self.branch_value(y, tx));
         let known = want.filter(|w| !self.t.has_vars(*w) && self.t.get(*w) != TyK::Unit);
         let common = match known {
             Some(w) if self.is_json(w) => Some(w),

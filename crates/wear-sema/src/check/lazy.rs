@@ -5,10 +5,26 @@ use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::iter::{IterSrc, Src};
 use super::*;
-use wear_syntax::ast::{Expr, ExprKind};
+use wear_syntax::ast::{Expr, ExprKind, Stmt};
 
 /// Functions of the library that may stop before the last element, or call something between two elements.
 const STOPS: [&str; 4] = ["any", "all", "next", "iter"];
+
+/// The fields in the `self.field[key]` of a statement
+fn lookups(s: &Stmt, me: &Name, key: &Name, out: &mut Vec<Name>) {
+    fn of(e: &Expr, me: &Name, key: &Name, out: &mut Vec<Name>) {
+        if let ExprKind::Index { obj, index } = &e.kind {
+            if let (ExprKind::Attr { obj, name, .. }, ExprKind::Name(k)) = (&obj.kind, &index.kind) {
+                if k == key && matches!(&obj.kind, ExprKind::Name(n) if n == me) {
+                    out.push(name.name.clone());
+                }
+            }
+        }
+        scan::each_child(e, &mut |x| of(x, me, key, out));
+    }
+    scan::stmt_exprs(s).into_iter().for_each(|e| of(e, me, key, out));
+    scan::child_blocks(s).into_iter().flatten().for_each(|s| lookups(s, me, key, out));
+}
 
 impl<'a> Checker<'a> {
     /// Values of this type make their elements when they are asked for them: generators, objects of the program's
@@ -20,7 +36,31 @@ impl<'a> Checker<'a> {
             return self.holds_steps();
         }
         let sized = self.is_std_mod(self.d.ty(d).module) && self.find_method(t, "__len__", Some(0)).is_some();
-        !sized && self.find_method(t, "__held__", Some(0)).is_none() && self.collects(t, false)
+        !sized && self.find_method(t, "__held__", Some(0)).is_none() && self.collects(t, false) && !self.only_looks_up(t)
+    }
+
+    /// `def __getitem__(self, name): return self.by_name[name]` in a class without `__iter__`, where the keys of the dict
+    /// are no numbers: among values of any kind nobody can walk through such an object.
+    fn only_looks_up(&mut self, t: Ty) -> bool {
+        if ["__iter__", "__next__"].iter().any(|m| self.find_method(t, m, Some(0)).is_some()) {
+            return false;
+        }
+        let Some((f, _)) = self.find_method(t, "__getitem__", Some(1)) else { return false };
+        let def = self.d.func(f).def;
+        let [me, key] = &def.params[..] else { return false };
+        let mut found = vec![];
+        for s in &def.body {
+            lookups(s, &me.name.name, &key.name.name, &mut found);
+        }
+        let fields = self.fields(t);
+        found.into_iter().any(|name| {
+            let Some(ty) = fields.iter().find(|f| f.0 == name).map(|f| self.t.shallow(f.1)) else { return false };
+            let TyK::Dict(k, _) = self.t.get(ty) else { return false };
+            if self.t.open_var(k).is_some() && self.put_off(k, key.name.span) {
+                return true;
+            }
+            !self.is_json(k) && !matches!(self.t.get(k), TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Var(_) | TyK::Error)
+        })
     }
 
     // ------------------------------------------------- `extend` and `update`

@@ -1,0 +1,8 @@
+# Attributes set on a class that came out of a mixed list
+class P:
+    def __init__(self, a): self.a = a
+xs = [P(1), P, 2]
+xs[1].number = 5
+print(xs[1].number, P(4).number)
+p = xs[0]
+print(p.number)

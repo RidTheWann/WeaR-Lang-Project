@@ -1,0 +1,1 @@
+{1: 'one', '1': 'uno', (1, 2): 'pair', none: 0, 2.5: 'f'} one uno pair 0 f true true true
