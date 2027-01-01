@@ -279,6 +279,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `f(*xs)`, `f(a, *xs, b)`: the elements of a list, tuple or anything `for` accepts become positional arguments. For parameters without a star the number of
   elements is checked when the call runs (a panic); defaults fill what is missing. Built-in functions take `*xs` where they take any number of
   arguments: `print(*xs, sep=", ")`, `max(*xs)`, `zip(*rows)`. `zip(*rows)` gives `tuple[T, ...]`, or fixed tuples if the rows are fixed tuples.
+  `zip(*[iter(xs)] * 3)` takes three elements at a time; `zip`, `map` and `filter` as values are lists.
 * `dict(a=1, b=2)` and `d.update(a=1)` make the keys from the names.
 * `f(x, **d)`, `Item(**row)`: every parameter without an argument of its own gets the value of its name in the dict or in the JSON object `d`. A missing name without a default and a
   name that is no parameter raise TypeError.
@@ -303,6 +304,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   class. `isinstance(x, type(y))` and `isinstance(x, y.__class__)` ask about the class that `y` has when the program runs. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
   a function value knows its name too: `for f in [bubble, quick]: print(f.__name__)`, `<lambda>` for a lambda; `__qualname__` is `Stack.push` or `outer.<locals>.inner`. `T.__doc__` and `f.__doc__` are the description or none, `f` being the name of a function. `issubclass(A, B)` takes names of classes. `callable(x)` is answered by the type of `x`. Where the static type decides, the answer is known to the compiler and only
   the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
+* Classes may stand in variables to ask for them later: `NUMBER = (int, float)` and `isinstance(x, NUMBER)`, a parameter `kinds` in `isinstance(x, kinds)`, dicts such as `AREA = {Circle: f, Square: g}`
+  with `AREA[type(shape)]` and `AREA.get(type(shape))`, `except errors as e` (7).
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
   `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`. They must have the same parameters then, or all calls are `method(*args)` with one list:
@@ -541,6 +544,8 @@ enum Shape:
   else `a = a + b`.
 * `return NotImplemented` in the method of an operator says that it does not know the other operand. `==` then asks the other object, and two that both do not know are equal only if they are the same;
   `+` and the like ask the other operand if the first one does so for everything of that type; else comes Python's TypeError. As a value `NotImplemented` does not exist.
+* `x[1:3]` of an object calls `__getitem__` with a `slice`, which has `start`, `stop`, `step` (none where nothing was written) and `indices(n)`; `isinstance(i, slice)` asks for it. `x[1, 2]` passes a tuple, `x[:, 1]` a tuple
+  with a slice, and `__setitem__` and `__delitem__` get the same. `cut = slice(0, 2)` and then `xs[cut]` works for lists and strings too.
 * `class Stack(list)` and `class Settings(dict)` (the base classes `UserList` and `UserDict` of `collections`) make objects that have the methods and operators of a list or a dict
   and those of the class. `super().__getitem__(k)` and `dict.__getitem__(self, k)` call the original method, `__missing__(self, key)` gives what is not there, and
   `self.__dict__ = self` makes the entries attributes. Where a `dict` or a `list` is expected, as an argument, for `**settings`, in `isinstance(x, dict)`, such an object and those of `OrderedDict`,
@@ -613,14 +618,15 @@ The names below need no import; importing them as in Python is fine.
   class, are an error.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call; `*args` and parameters of functions inside other functions need them. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
   `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `@wraps(f)` or `update_wrapper(wrapper, f)` gives it to `wrapper`, `update_wrapper(self, f)` to an object. `args` is a tuple of all of them, with the defaults filled in;
-  `kwargs` is always empty. When `wrapper` has other parameters than `f`, it must name their types; they become the parameters of `f`. Decorators with arguments, stacked ones, local ones,
+  `kwargs` is always empty. A decorator that only keeps the function in a table and gives it back, `@register("sum", kind="math")`, leaves it as it is; `TABLE[name](*args, **options)` calls
+  functions with different parameters, with their default values, and the program checks the number and the names when it runs. When `wrapper` has other parameters than `f`, it must name their types; they become the parameters of `f`. Decorators with arguments, stacked ones, local ones,
   imported ones, decorators for methods and classes with `__call__` work. `__init__`, class methods, methods of generic classes and methods that use `super()` cannot be decorated this way.
 
 ## 7. Errors and panics
 
 * `raise ValueError("...")` raises an instance of a class derived from `Error` (`message: str`). `raise "text"` raises
   `Error("text")`. `try/except/else/finally` as in Python; `except A, B as e` and `except (A, B) as e`; a bare `except:` catches every error. `raise ValueError` creates the
-  object, `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. After `raise A from b` the error has its cause in
+  object. `except errors as e` takes a class or a tuple of classes from a variable or parameter. `raise` alone passes the caught error on, and `raise last` with `last: Error?` is a panic when it is none. After `raise A from b` the error has its cause in
   `e.__cause__`, an `Error?`; programs that never read it do not store it.
   `except* A as group` takes the errors that are an `A` out of an `ExceptionGroup` (or a single error, as a group of one); what no handler takes is raised again. An error raised in such a handler goes on alone, without the rest.
   `ExceptionGroup(text, errors)` has `message`, `exceptions`, `split(test)` and `subgroup(test)`, where `test` is a function.
@@ -798,6 +804,7 @@ program keeps its types and its speed.
 * A variable that is a number on one way and a text on the other, `x = 1`, then `if ok: x = "a"`, then `print(x)`, holds such values, too. With `x: int = 1` that is an error.
 * `if k not in row: return "?"` with `return row[k]` behind it returns a `Json`, and so are the elements of `names = ["x"]` with `names.append(row[k])` and a field that begins as `self.name = ""`.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.
+* `parts = line.split()` with `parts[1] = int(parts[1])` behind it makes `parts` a `list[Json]`; so for other lists and dicts that the library has just made, `m.groupdict()`, `xs.copy()`, `sorted(xs)`.
 * Methods without `->` that give an int in one class and a str in another return `Json`. So does `a or b` with an int and a str. `d = {"name": "Ann"}` with `d["age"] = 30` behind it is a `dict[str, Json]`.
 * `d.get(k, default)` with a default of another type leaves the type of the dict alone: `ages.get(name, "unknown")` is a `Json`, `dist.get(node, float("inf"))` a float.
 * A function that gets `{"user": "ana"}` in one call and `{"user": "bo", "price": 2.5}` in another gets a `dict[str, Json]` in both when it hands the dict on to a function value; the same for `**options`.

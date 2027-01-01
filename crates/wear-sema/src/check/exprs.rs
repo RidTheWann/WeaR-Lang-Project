@@ -2627,9 +2627,9 @@ impl<'a> Checker<'a> {
                     self.unknown_type(&x);
                 }
                 // The value is evaluated for its effects only when it has some.
-                let is = k == TyK::NoneT;
+                let is = matches!(k, TyK::NoneT | TyK::Unit);
                 let here = std::mem::take(self.flow());
-                let expr = if k == TyK::Error || k == TyK::Unit { boolean(is, span) } else { after(x, boolean(is, span)) };
+                let expr = if k == TyK::Error { boolean(is, span) } else { after(x, boolean(is, span)) };
                 let known = if matches!(k, TyK::Error | TyK::Var(_)) { None } else { Some(is) };
                 Cond { expr, yes: here.clone(), no: here, known }
             }

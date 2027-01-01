@@ -1,0 +1,8 @@
+# A call without a result is none; asking for it still makes the call.
+def log(x): print("log", x)
+print(log(3) is None)
+print(log(4) is not None, log(5) == None, None is log(6))
+if log(7) is None: print("yes")
+if not log(8): print("falsy")
+x = log(9); print(x is None, x == None)
+print(log(10) or "dflt", [1].append(2) is None, {}.update({1: 2}) == None)
