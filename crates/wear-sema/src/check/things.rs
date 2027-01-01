@@ -479,7 +479,7 @@ impl<'a> Checker<'a> {
             self.pairs(op, [a.clone(), y], 0, reflected, test, &mut parts, span);
         }
         let json = self.json_type()?;
-        let plain = |s: &Self, x: &TExpr| s.is_json(x.ty) || s.is_data(x.ty);
+        let plain = |s: &Self, x: &TExpr| s.is_json(x.ty) || s.is_data(x.ty) || matches!(s.t.get(x.ty), TyK::Set(_));
         let last = if plain(self, &a) && plain(self, &b) {
             self.plain_json = true;
             let [a, b] = [a, b].map(|x| self.coerce(x, json, &Why::Value));

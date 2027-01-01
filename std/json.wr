@@ -799,6 +799,8 @@ class _Thing:
     def asked_about(self, method: str, x: Json) -> Json?: return none
     def cut(self, lo: int?, hi: int?, step: int?) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
     def set_with(self, sign: str, o: Json) -> Json?: return none
+    # A set or a frozenset, as one of values of any kind.
+    def any_set(self) -> set[Json]?: return none
     def change(self, sign: str, o: Json) -> bool: return false
     def item(self, key: Json) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
     def set_item(self, key: Json, value: Json): raise TypeError(f"'{self.type_name()}' object does not support item assignment")
@@ -825,7 +827,10 @@ class _Held[T](_Thing):
     # `o` as a value of this type; some, such as Decimal, take ints, too.
     def _other(self, o: Json) -> T?:
         match o:
-            case Other(x): return x.value if isinstance(x, _Held[T]) else none
+            case Other(x):
+                if isinstance(x, _Held[T]): return x.value
+                elif self.value is set[Json]: return x.any_set()
+                else: return none
             case Int(n):
                 if __takes_int(self.value):
                     x: T = n
@@ -839,7 +844,9 @@ class _Held[T](_Thing):
             x = self._other(o)
             if x is not none: return self.value == x
             r = __ask(self.value, "__eq__", o)
-            return r is not none and bool(r)
+            if r is not none: return bool(r)
+            all = self._as_any(o)
+            return all is not none and all.same(o)
         except Exception as e:
             panic(type(e) + " in __eq__")
     def is_same(self, o: Json) -> bool:
@@ -850,11 +857,29 @@ class _Held[T](_Thing):
                 else:
                     return self.value == x.value
             case _: return false
-    def has_order(self, o: Json) -> bool: return (self.value is set or __has_method(self.value, "__lt__")) and self._other(o) is not none
+    def any_set(self) -> set[Json]?:
+        if self.value is set[Json]: return self.value
+        elif self.value is set or self.value is frozenset: return {to_json(x) for x in self.value}
+        else: return none
+    # This set as one of values of any kind, if `o` is a set with elements of another type.
+    def _as_any(self, o: Json) -> _Held[set[Json]]?:
+        if self.value is set[Json]: return none
+        elif self.value is set or self.value is frozenset:
+            match o:
+                case Other(x) if x.any_set() is not none: return _Held(self.any_set()!)
+                case _: return none
+        else: return none
+    def has_order(self, o: Json) -> bool:
+        if self.value is set or self.value is frozenset:
+            return self._other(o) is not none or self._as_any(o) is not none
+        else:
+            return __has_method(self.value, "__lt__") and self._other(o) is not none
     def before(self, o: Json) -> bool:
-        if self.value is set:
+        if self.value is set or self.value is frozenset:
             x = self._other(o)
-            return x is not none and self.value < x
+            if x is not none: return self.value < x
+            all = self._as_any(o)
+            return all is not none and all.before(o)
         elif __has_method(self.value, "__lt__"):
             x = self._other(o)
             return x is not none and self.value < x
@@ -940,7 +965,9 @@ class _Held[T](_Thing):
     def set_with(self, sign: str, o: Json) -> Json?:
         if self.value is set:
             x = self._other(o)
-            if x is none: return none
+            if x is none:
+                all = self._as_any(o)
+                return none if all is none else all.set_with(sign, o)
             match sign:
                 case "|": return __hold(self.value | x)
                 case "&": return __hold(self.value & x)

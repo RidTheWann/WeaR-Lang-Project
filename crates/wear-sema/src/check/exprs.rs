@@ -1732,8 +1732,10 @@ impl<'a> Checker<'a> {
         let functions = items.iter().any(|x| matches!(self.t.get(x.ty), TyK::Func(..)));
         if known.is_none() && self.is_json(t) && (functions || xs.iter().any(is_mixture)) {
             // `[[1, 2.5], "a"]`: everything inside keeps its own type.
+            // `t` may be the open type of `sum(row["qty"])`, which is forgotten now.
             self.go_back(&before);
-            return self.elements(xs, Some(t), span);
+            let json = self.json_type();
+            return self.elements(xs, json, span);
         }
         if self.t.get(t) == TyK::NoneT {
             let v = self.open(span, 0);
@@ -1824,9 +1826,11 @@ impl<'a> Checker<'a> {
         if let (Some(k), Some(v), false) = (kt, vt, fixed_v) {
             let functions = items.iter().any(|x| matches!(self.t.get(x.1.ty), TyK::Func(..)));
             if self.is_json(v) && (functions || kvs.iter().any(|e| is_mixture(&e.1))) {
+                let k = self.concrete(k);
+                let k = self.t.zonk(k);
                 self.go_back(&before);
-                let ty = self.t.dict(k, v);
-                return self.dict_literal(kvs, Some(ty), span);
+                let ty = self.json_type().map(|v| self.t.dict(k, v));
+                return self.dict_literal(kvs, ty, span);
             }
         }
         let mut fix = |t: Option<Ty>, slot: u32| {
