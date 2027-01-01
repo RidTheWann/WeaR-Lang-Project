@@ -422,6 +422,11 @@ enum Json:
             return Json.Float(x div y)
         raise _unsupported("//", self, o)
     def __mod__(self, o: Json) -> Json:
+        match self:
+            case Str(v):
+                names = o.__percent_names()
+                return Json.Str(__fill_percents(v, o.__percents(), names, names is not none))
+            case _: pass
         a, b = self._whole(), o._whole()
         if a is not none and b is not none:
             return Json.Int(a % b)

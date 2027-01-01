@@ -1,4 +1,4 @@
-# Formats of optional and mixed values, of bools and of objects with and without `__format__`
+# Formats of optional and mixed values, of bools and of objects with and without `__format__`, escapes in formats
 from datetime import date, datetime
 from decimal import Decimal
 from fractions import Fraction
@@ -58,3 +58,7 @@ for spec in ["s", "q", ">5q", "x", "08b", ".1f", "%", ",", ".2"]:
     except ValueError as e: print(spec, e)
 j = json.loads('{"a": 1, "b": 2.5, "c": "t", "d": true, "e": null}')
 print(f"{j['a']:3}|{j.get('b'):.2f}|{j['c']:>3}|{j.get('c'):3}|{j['d']:2}|{j['d']}|{j['e']}|")
+from datetime import date
+print(f"{date(2024, 5, 6):%d\t%m}")
+print(f"{5:\u2500>5}")
+print(f"{3:\x2a>4}", rf"{3:0>4}\t", f"{2.5:\u00b7^9.2f}")

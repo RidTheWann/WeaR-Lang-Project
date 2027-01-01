@@ -5,6 +5,7 @@
 
 use super::calls::*;
 use super::exprs::*;
+use super::hopes::Use;
 use super::*;
 use crate::scan;
 use wear_syntax::ast::{Expr, ExprKind, LambdaBody, Stmt, StmtKind};
@@ -103,6 +104,22 @@ impl<'a> Checker<'a> {
             self.texts = Some(self.only_texts());
         }
         self.texts.as_ref()?.get(&at).cloned()
+    }
+
+    /// `x`, or what stands for it in a program that does not test whether this text is none
+    pub(super) fn sure_text(&mut self, x: TExpr, how: Use) -> TExpr {
+        if matches!(self.kind(x.ty), TyK::Optional(t) if self.t.get(t) == TyK::Str) { self.needed(x, how) } else { x }
+    }
+
+    /// `x` in `x.format(...)`, where `x` may be none or a value of any kind
+    pub(super) fn as_format(&mut self, x: TExpr) -> TExpr {
+        let x = self.sure_text(x, Use::Attr("format".into()));
+        let own = |s: &Self| s.d.types.iter().any(|t| t.methods.contains_key("format"));
+        if !self.is_json(x.ty) || own(self) {
+            return x;
+        }
+        let span = x.span;
+        self.method_call_typed(x, "__str_for", vec![str_lit("format", span)], span)
     }
 
     /// The places of the names that get one text in their file and nothing else anywhere.

@@ -74,3 +74,59 @@ class P:
     def __str__(self): return f"P({self.x})"
     def __format__(self, s): return f"<{self.x}:{s}>"
 print("{} {:abc} {!s} {!r:.3}"[:30].format(P(1), P(2), P(3), "text"), "%s"[:2] % P(4))
+FMT = "{}"
+def f(FMT): return FMT.format(5)
+def g():
+    FMT = "[{}]"
+    return FMT.format(6)
+print(f("({})"), g(), FMT.format(7))
+def pick(wide):
+    if wide: line = "{:>10}"
+    else: line = "{:>5}"
+    return line.format("x")
+print(pick(True), pick(False))
+def only(c):
+    if c: one = "{}!"
+    try: return one.format(1)
+    except UnboundLocalError as e: return "unbound"
+print(only(True), only(False))
+class A:
+    FMT = "{0:>{1}}"
+    def show(self, x): return A.FMT.format(x, 6) + self.FMT.format(x, 2)
+class B(A):
+    FMT = "{0}/{1}"
+print(A().show(1), B().show(2))
+lines = {"short": "{n}", "long": "{n:>5} {u}"}
+for k, v in lines.items(): print(k, v.format(n=3, u="kg"))
+print([t.format(i) for i, t in enumerate(["a{}", "b{}"])])
+opt = {"f": "{:.2f}"}.get("f")
+print(opt.format(2))
+mix = {"fmt": "%05.1f|%s", "n": 3}
+print(mix["fmt"] % (2.5, mix["n"]), mix["n"] % 2)
+print(mix["fmt"].upper())
+text = "%d " + "items"
+n = 3
+print(text % n, text % True, text % 2.9)
+msg = "{} has {}"
+msg2 = msg
+print(msg2.format("a", [1]), msg2.format(*["x", "y"]), msg2.format(*("x", 1)))
+who = ("ann", 3)
+pat = "%s is %d"
+pat += "."
+print(pat % who)
+import string
+print(string.Template("$a").substitute(a=1))
+data = [("x", 1.5), ("y", 2.0)]
+header = "%-5s %8s"
+print(header % ("name", "value"))
+for d in data: print(header % d)
+width = 12
+tmpl = "{:>" + str(width) + "}"
+print(tmpl.format("right"), ("{:>" + str(width) + ".2f}").format(3.14159), ("%" + str(width) + "s") % "old")
+mix = {"fmt": "{} {}", "n": 3, "p": "%(a)s-%(b)d", "l": "%s"}
+print(mix["fmt"].format(1, mix["n"]))
+print(mix["p"] % {"a": "x", "b": 2}, mix["l"] % [1, 2], mix["l"] % 5, mix["n"] % 2)
+try: print(mix["n"].format(1))
+except AttributeError as e: print(e)
+try: print(mix["l"] % (1, 2))
+except TypeError as e: print(e)

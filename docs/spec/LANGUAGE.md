@@ -22,6 +22,7 @@ This document is normative. When an implementation and this text disagree, one o
 * Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte. Also a pattern: `case b"GET":`.
 * f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=` and the `repr` of the value (`{x=!s}`: its `str`), `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
+  A class formats itself with `__format__(self, spec)`, also without a spec. With a spec a bool is the number 1 or 0 as in Python, and none raises `TypeError`.
 
 ### 1.1 Blocks
 
@@ -155,7 +156,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * An int **literal** adapts to the expected numeric type (`x: float = 1`, `b: u8 = 200`); out of range is an error.
 * Implicit conversions, only where the expected type is known or in mixed arithmetic: `int` kinds to a wider int
   kind that can hold every value, any int to `float`/`f32`, `f32` to `float`, `T` to `T?`, subclass to base class,
-  and a function whose parameter/return types match. Nothing else; there is no implicit narrowing.
+  and a function whose parameter/return types match. Nothing else; there is no implicit narrowing. An int beyond 2**53 is not rounded
+  before it is compared with a float (`n == x`, `n < x`) or divided by an int (`n / 7`), as in Python.
 * `x = 0` followed by `x += 0.5` in the same function: a variable whose first value is an int literal (or a sum
   of int literals) becomes `float` when a later assignment in its scope is a float. The same holds for lists of int literals
   that receive floats, for class fields initialised by literals inside the class, and for conditional

@@ -37,3 +37,6 @@ x 1
 , 1
 .2 Precision not allowed in integer format specifier
   1|2.50|  t|t  | 1|true|none|
+06	05
+────5
+***3 0003\t ··2.50···
