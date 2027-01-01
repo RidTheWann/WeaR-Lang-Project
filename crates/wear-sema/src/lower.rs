@@ -1984,7 +1984,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             Syn::Hash => self.hash_body(a, t, span),
             Syn::Str | Syn::Repr => self.text_body(a, t, s, span),
             Syn::KeyEq => {
-                let v = self.eq_of(a, b, t, span);
+                let v = self.alike(a, b, t, span);
                 vec![st(StmtKind::Return(Some(v)), span)]
             }
             Syn::KeyHash => {
@@ -2034,6 +2034,23 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
     }
 
+    /// Equality of the parts of tuples and dataclasses, and of keys: `(e, 1) == (e, 1)` does not ask `e.__eq__`, and a nan is equal to itself.
+    /// `a` and `b` may be computed twice.
+    fn alike(&mut self, a: Expr, b: Expr, t: Ty, span: Span) -> Expr {
+        let both = |op, x: &Expr, y: &Expr| Box::new(ex(ExprKind::Binary(op, Box::new(x.clone()), Box::new(y.clone())), BOOL_T, span));
+        let same = if let TyK::Float(_) = self.c.t.get(t) {
+            ex(ExprKind::And(both(BinOp::Ne, &a, &a), both(BinOp::Ne, &b, &b)), BOOL_T, span)
+        } else if self.is_class(a.ty) && self.op_inst(Op::Eq, t).is_some() {
+            let same = bi(Builtin::RefEq, vec![a.clone(), b.clone()], BOOL_T, span);
+            let equal = self.eq_of(a, b, t, span);
+            return ex(ExprKind::Or(Box::new(same), Box::new(equal)), BOOL_T, span);
+        } else {
+            return self.eq_of(a, b, t, span);
+        };
+        let equal = self.eq_of(a, b, t, span);
+        ex(ExprKind::Or(Box::new(equal), Box::new(same)), BOOL_T, span)
+    }
+
     fn is_plain_enum(&self, t: TypeId) -> bool {
         matches!(self.types.get(t), Type::Enum(e) if self.enums[e.0 as usize].is_plain())
     }
@@ -2060,10 +2077,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         out
     }
 
-    fn all_equal(&mut self, xs: Vec<(Expr, Ty)>, ys: Vec<(Expr, Ty)>, span: Span) -> Expr {
+    fn all_equal(&mut self, xs: Vec<(Expr, Ty)>, ys: Vec<(Expr, Ty)>, in_tuple: bool, span: Span) -> Expr {
         let mut out: Option<Expr> = None;
         for ((x, t), (y, _)) in xs.into_iter().zip(ys) {
-            let e = self.eq_of(x, y, t, span);
+            let e = if in_tuple { self.alike(x, y, t, span) } else { self.eq_of(x, y, t, span) };
             out = Some(match out {
                 None => e,
                 Some(o) => ex(ExprKind::And(Box::new(o), Box::new(e)), BOOL_T, span),
@@ -2092,7 +2109,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 if xs.is_empty() {
                     continue;
                 }
-                let same = self.all_equal(xs, ys, span);
+                let same = self.all_equal(xs, ys, false, span);
                 let test = self.has_tag(&a, v, span);
                 out.push(st(StmtKind::If(test, vec![ret(same)], vec![]), span));
             }
@@ -2100,7 +2117,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             return out;
         }
         let (xs, ys) = (self.parts(&a, t), self.parts(&b, t));
-        vec![ret(self.all_equal(xs, ys, span))]
+        vec![ret(self.all_equal(xs, ys, true, span))]
     }
 
     fn has_tag(&mut self, a: &Expr, v: usize, span: Span) -> Expr {
@@ -2150,7 +2167,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 out.push(ret(self.lt_of(x, y, t, span)));
                 return out;
             }
-            let differ = not(self.eq_of(x.clone(), y.clone(), t, span));
+            let differ = not(self.alike(x.clone(), y.clone(), t, span));
             let less = self.lt_of(x, y, t, span);
             out.push(st(StmtKind::If(differ, vec![ret(less)], vec![]), span));
         }

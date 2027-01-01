@@ -106,7 +106,7 @@ impl<'a> Checker<'a> {
         }
         for p in items.iter() {
             let Piece::One(v) = p else { continue };
-            let x = self.av(v, common.filter(|_| !mixed));
+            let x = self.av(v, common.filter(|_| !mixed && !super::spread::is_choice(v)));
             let x = self.require_value(x);
             if matches!(x.kind, TK::Error) {
                 return Some(x);
