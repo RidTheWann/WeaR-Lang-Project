@@ -188,6 +188,16 @@ impl<'a> Checker<'a> {
         x
     }
 
+    /// A branch of `a if c else b` whose call gives no result: none, if the other branch has a value.
+    fn branch_value(&mut self, x: TExpr, other: Ty) -> TExpr {
+        let lenient = !self.strict && !self.cxr().env.is_std;
+        if self.t.get(x.ty) != TyK::Unit || !lenient && self.t.get(other) != TyK::NoneT || matches!(self.t.get(other), TyK::Unit | TyK::Error) {
+            return x;
+        }
+        let span = x.span;
+        block(vec![TStmt { kind: TS::Expr(x), span }], TExpr::new(TK::None, NONE_T, span))
+    }
+
     /// A call without a result where a value is needed. As in Python that is none, but hardly ever on purpose.
     pub(super) fn no_value(&mut self, x: TExpr) -> TExpr {
         let lenient = !self.strict && !self.cxr().env.is_std;
@@ -577,13 +587,14 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         }
-        if self.cxr().promos.dynamic.contains(&span) || self.global_dynamic.contains(&span) {
+        let at = self.own_place(span);
+        if self.cxr().promos.dynamic.contains(&at) || self.global_dynamic.contains(&at) {
             if let Some(json) = self.json_type() {
                 return self.coerce(TExpr::new(TK::Int(v), INT, span), json, &Why::Value);
             }
         }
         let owner = Owner::Inst(self.cxr().inst.0);
-        let ty = self.t.fresh_lit(Origin { span, owner });
+        let ty = self.t.fresh_lit(Origin { span: at, owner });
         TExpr::new(TK::Int(v), ty, span)
     }
 
@@ -796,7 +807,7 @@ impl<'a> Checker<'a> {
             return self.init_self(e.span);
         }
         match self.resolve(n) {
-            Res::Var(v) => match self.local_fn_value(e, v, want) {
+            Res::Var(v) => match self.local_fn_value(e, v, want).or_else(|| self.version_value(e, v, want)) {
                 Some(f) => f,
                 None => self.read_var(v, e.span, wide),
             },
@@ -3153,6 +3164,9 @@ impl<'a> Checker<'a> {
         if units == [true, true] {
             return TExpr::new(TK::Cond(c.expr.boxed(), x.boxed(), y.boxed()), UNIT, span);
         }
+        // `show() if on else none`
+        let (tx, ty) = (x.ty, y.ty);
+        let (x, y) = (self.branch_value(x, ty), self.branch_value(y, tx));
         let known = want.filter(|w| !self.t.has_vars(*w) && self.t.get(*w) != TyK::Unit);
         let common = match known {
             Some(w) if self.is_json(w) => Some(w),

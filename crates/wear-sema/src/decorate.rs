@@ -148,6 +148,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "attrgetter",
     "methodcaller",
     "auto",
+    "Concatenate",
     "dataclass",
     "Enum",
     "field",
@@ -161,6 +162,7 @@ pub const PYTHON_NAMES: &[&str] = &[
     "NamedTuple",
     "namedtuple",
     "override",
+    "ParamSpec",
     "partial",
     "Protocol",
     "runtime_checkable",
@@ -1203,7 +1205,13 @@ impl Pass<'_> {
         let mut outer = vec![];
         let mut inner = vec![];
         let mut calls: Vec<(Decorator, Target)> = vec![];
+        let others = decorators.len() > 1;
         for d in decorators {
+            // `update_wrapper(f, g)` gives the lambda another name.
+            if crate::named_lambdas::is_mark(&d) {
+                outer.extend(Some(d).filter(|_| !others));
+                continue;
+            }
             let is_setter = matches!(place, Place::Method(_)) && d.path() == format!("{}.setter", f.name.name);
             let target = if is_setter { Target::Known("setter".into()) } else { self.target(&d) };
             let known = match target {

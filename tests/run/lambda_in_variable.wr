@@ -1,0 +1,62 @@
+# A lambda in a variable is a function with that code: several types, default values, names, its own name
+swap = lambda p: (p[1], p[0])
+print(swap((1, 2)), swap(("a", "b")))
+f = lambda a, b=10: a + b
+print(f(1), f(1, 2), f(1, b=5), f("x", "y"), f.__name__)
+show = lambda: print("shown")
+show()
+pick = lambda on: show() if on else None
+pick(True)
+pick(False)
+print(pick(False))
+n = 2
+times = lambda x, k=n: x * k
+n = 3
+late = lambda x: x * n
+print(times(5), late(5), times("ab"), late([1]))
+key = lambda w: len(w)
+print(sorted([3, 1, 2], key=lambda x: -x))
+print(sorted(["ccc", "a", "bb"], key=key), max([[1], [1, 2]], key=key))
+fact = lambda n: 1 if n < 2 else n * fact(n - 1)
+print(fact(10))
+g = lambda *a, **k: (a, k)
+print(g(1, 2, z=3), g())
+def run(xs):
+    first = lambda ys: ys[0]
+    add = lambda a, b=1: a + b + len(xs)
+    if xs:
+        last = lambda ys: ys[-1]
+        print(last(xs), last("xyz"))
+    for i in range(2):
+        h = lambda x, i=i: x + i
+        print(h(1), h(1, 10))
+    print(first(xs), first("abc"), add(1), add(1, 2), add(1, b=3), add(0.5), add.__name__, add.__qualname__)
+    return add
+print(run([1, 2])(7))
+k = lambda x: x
+k = lambda x: x + 1
+print(k(1))
+if n > 1:
+    z = lambda x: x + 5
+else:
+    z = lambda x: x
+print(z(1))
+class A:
+    def go(self, v):
+        twice = lambda x: x * 2
+        mine = lambda x: (self.v, x)
+        self.v = v
+        return twice(v), twice("a"), mine(1), mine(v)
+print(A().go(2.5))
+compose = lambda f, g: lambda x: f(g(x))
+inc = lambda x: x + 1
+print(compose(inc, inc)(1), compose(str, inc)(1), compose(len, str)(1234))
+print(list(map(inc, [1, 2])), list(filter(lambda x: x > 1, [1, 2])))
+k = lambda a, b: a < b
+def name_of(f): return f.__name__
+print(name_of(k), k.__name__)
+def outer(z):
+    q = lambda a: a + z
+    def r(a): return a + z
+    return name_of(q), name_of(r), q.__name__, q.__qualname__, r.__qualname__
+print(outer(1))

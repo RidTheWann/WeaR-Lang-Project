@@ -110,7 +110,7 @@ struct Typing {
 
 /// Every name of `typing` that is handled here.
 const KNOWN: &[&str] = &[
-    "Any", "Callable", "Union", "Optional", "Type", "Self", "Text", "AnyStr", "TypeVar", "NewType", "TypeAlias", "overload", "cast",
+    "Any", "Callable", "Union", "Optional", "Type", "Self", "Text", "AnyStr", "TypeVar", "ParamSpec", "Concatenate", "NewType", "TypeAlias", "overload", "cast",
     "NoReturn", "Never", "LiteralString",
 ];
 
@@ -271,7 +271,7 @@ impl Typing {
             let mut ty = None;
             match &value.kind {
                 ExprKind::Call { callee, args } => match self.real(callee) {
-                    Some("TypeVar") => {
+                    Some("TypeVar" | "ParamSpec") => {
                         self.vars.insert(name.name);
                         continue;
                     }
@@ -344,6 +344,10 @@ impl Typing {
             TypeExprKind::Name { path, args } => {
                 let word = &path[0].name;
                 if path.len() == 1 && (self.vars.contains(word) || self.open.contains(word) || (param && self.loose.contains(word))) {
+                    return None;
+                }
+                // `*args: P.args, **kwargs: P.kwargs`
+                if path.len() == 2 && self.vars.contains(word) && matches!(&*path[1].name, "args" | "kwargs") {
                     return None;
                 }
                 let count = args.len();

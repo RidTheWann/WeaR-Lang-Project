@@ -785,12 +785,24 @@ impl<'a> Checker<'a> {
     fn any_name(&self, f: &AnyFn<'a>) -> String {
         match f {
             AnyFn::Expr(e) => {
+                let own = match &e.kind {
+                    ExprKind::Name(n) => match self.resolve(n) {
+                        Res::Fn(f) => Some(self.d.func(f).def),
+                        Res::Var(v) => self.cxr().vars[v.ix()].def,
+                        Res::Entry(en) if en.var.is_none() => en.funcs.first().map(|f| self.d.func(*f).def),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(m) = own.filter(|d| crate::decls::called_mark(d).is_some()) {
+                    return crate::decls::short_name(m);
+                }
                 let name = super::calls::callee_name(e);
                 let name = name.strip_suffix(".raw").or(name.strip_suffix(".none")).unwrap_or(&name);
                 crate::star_lambdas::shown(name.rsplit('.').next().unwrap_or_default()).to_string()
             }
             AnyFn::Value(_) => "function".into(),
-            AnyFn::Local(v) => self.cxr().vars[v.ix()].def.map_or(String::new(), |d| crate::star_lambdas::shown(&d.name.name).to_string()),
+            AnyFn::Local(v) => self.cxr().vars[v.ix()].def.map_or(String::new(), crate::decls::short_name),
             AnyFn::Method(_, n) => n.to_string(),
         }
     }
@@ -852,7 +864,7 @@ impl<'a> Checker<'a> {
             AnyFn::Local(v) => {
                 let f = s.read_var(*v, span, false);
                 match s.cxr().vars[v.ix()].def {
-                    Some(d) => s.call_local(f, d, args, span),
+                    Some(d) => s.call_local(f, *v, d, args, span),
                     None => s.call_value(f, &name, args, span),
                 }
             }

@@ -206,6 +206,10 @@ impl Parser<'_> {
             Some(self.ty_list("`,` or ", "`,` atau ")?)
         } else if self.eat(Op::Ellipsis) {
             None
+        } else if self.tok().word().is_some() && !self.at_kw(Kw::None) {
+            // `Callable[P, R]` with `P = ParamSpec("P")`, and `Callable[Concatenate[int, P], R]`
+            self.ty()?;
+            None
         } else {
             return self.expected("the parameter types in brackets: `Callable[[int], str]`", "tipe parameter dalam kurung siku: `Callable[[int], str]`");
         };

@@ -1,0 +1,29 @@
+# A lambda inside a lambda for the same function: map in map, sorted in sorted, own functions
+from functools import reduce
+m = [[1, 2], [4, 3]]
+print(list(map(lambda r: list(map(lambda v: v * 10, r)), m)))
+print(sorted(m, key=lambda r: sorted(r, key=lambda v: -v)))
+print(max(m, key=lambda r: max(r, key=lambda v: -v)))
+print(list(filter(lambda r: list(filter(lambda v: v > 3, r)), m)))
+print(reduce(lambda a, r: a + reduce(lambda x, y: x * y, r), m, 0))
+def mapp(f, xs):
+    return [f(x) for x in xs]
+print(mapp(lambda r: mapp(lambda v: v + 1, r), m))
+print(mapp(lambda r: mapp(lambda v: str(v), r), m))
+print(mapp(lambda t: mapp(lambda r: mapp(lambda v: [v], r), t), [m, m]))
+print(sum(map(lambda r: sum(map(lambda v: v * 2, r)), m)))
+print(any(map(lambda r: any(map(lambda v: v == 3, r)), m)), all(all(v > 0 for v in r) for r in m))
+class Opt:
+    def __init__(self, v): self.v = v
+    def then(self, f): return f(self.v) if self.v is not None else Opt(None)
+def half(x): return Opt(x // 2) if x % 2 == 0 else Opt(None)
+print(Opt(8).then(lambda a: half(a).then(lambda b: half(b).then(lambda c: Opt(a + b + c)))).v)
+def compose(*fs): return lambda x: reduce(lambda acc, f: f(acc), fs, x)
+print(compose(lambda x: x + 1, compose(lambda x: x * 2, lambda x: x - 3))(5))
+def curry(f): return lambda a: lambda b: f(a, b)
+print(curry(lambda a, b: curry(lambda c, d: c * d)(a)(b))(3)(4))
+words = ["b a", "d c"]
+print(" / ".join(map(lambda w: "-".join(sorted(map(lambda p: p.upper(), w.split()))), words)))
+def deep(x):
+    return list(map(deep, x)) if isinstance(x, list) else x * 2
+print(deep([1, [2, [3]]]))
