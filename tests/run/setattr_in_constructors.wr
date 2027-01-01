@@ -1,0 +1,60 @@
+# __setattr__ sees the values that __init__ and the constructor of a data class set
+class Nib:
+    def __init__(self, c): self.c = c
+class Logged:
+    def __init__(self):
+        self.a = 1
+        self.pen = Nib("red")
+        self.pos = (0, 0)
+        self.f = lambda x: x + 1
+    def __setattr__(self, name, value):
+        print("set", name)
+        super().__setattr__(name, value)
+w = Logged()
+print(w.pen.c, w.pos, w.f(2))
+from typing import Optional
+class Base:
+    count = 0
+    def __init__(self, name: str, parent: Optional["Base"] = None):
+        self.name = name
+        self.parent = parent
+        self.items: list[int] = []
+        self.meta = {}
+        self.size, self.pos = 1, (0, 0)
+        self.w = 1.5
+    def add(self, x: int):
+        self.items.append(x)
+        self.size += x
+        self.meta[self.name] = x
+        self.w = self.w * 2
+        self.parent = None
+    @property
+    def double(self): return self.size * 2
+    @double.setter
+    def double(self, v): self.size = v // 2
+class Watched(Base):
+    def __init__(self, name):
+        self.log = []
+        super().__init__(name)
+    def __setattr__(self, name, value):
+        if name != "log": self.log.append(name)
+        super().__setattr__(name, value)
+class Plain2(Base): pass
+b = Base("b"); w = Watched("w"); p = Plain2("p", b)
+for o in (b, w, p):
+    o.add(3)
+    o.double = 20
+    print(o.name, o.items, o.size, o.meta, o.w, o.pos, o.parent is None, o.double)
+print(w.log)
+Base.count += 1
+print(w.count, p.count)
+class Tally:
+    count = 0
+    def __init__(self):
+        self.a = 1
+        Tally.count += 1
+    def __setattr__(self, name, value):
+        print("set", name)
+        super().__setattr__(name, value)
+w = Tally()
+print(w.count)

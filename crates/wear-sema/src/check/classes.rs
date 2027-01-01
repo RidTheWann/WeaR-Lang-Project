@@ -2,6 +2,7 @@
 //! methods, constructors, and the rules for `__init__`.
 
 use super::*;
+use crate::attr_hooks::{hook, SET};
 use wear_syntax::ast::{Expr, ExprKind, TypeExpr, TypeExprKind};
 
 /// Instances that one function may ask for while it is compiled itself, see `is_runaway`. One that is two levels down
@@ -1451,7 +1452,7 @@ impl<'a> Checker<'a> {
                     );
                 } else if self.is_json(*ty) && i.struct_fields.is_none() {
                     blank.extend((!blank.contains(f)).then_some(*f));
-                } else if !self.has_zero(*ty) {
+                } else if !self.has_zero(*ty) && !self.unset_field(i.class, *f, *span) {
                     self.err(
                         *span,
                         format!("field `{name}` must be assigned before `self` is used here"),
@@ -1471,6 +1472,20 @@ impl<'a> Checker<'a> {
             }
         }
         blank
+    }
+
+    /// `self.n = 1` in `__init__` calls `__setattr__` while `self.pen` has no value yet: everything starts again with a
+    /// field that may have none, as in `late_fields.rs`.
+    fn unset_field(&mut self, class: Ty, field: u32, span: Span) -> bool {
+        let name = self.fields(class)[field as usize].0.clone();
+        let Some((TyK::Nom(d, _), _)) = self.field_decl(class, field).map(|(t, i)| (self.t.get(t), i)) else { return false };
+        let asked = self.find_method(class, &hook(SET, &name), Some(1)).is_some() && !self.strict && !self.d.ty(d).frozen;
+        if !asked || self.outside.iter().any(|o| o.0 == d && o.1 == name) {
+            return false;
+        }
+        self.outside.push((d, name, span));
+        self.start_again = true;
+        true
     }
 
     /// `self.note = none` for these fields
