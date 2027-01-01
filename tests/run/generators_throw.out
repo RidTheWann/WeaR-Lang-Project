@@ -1,0 +1,20 @@
+open f
+cmd x
+key 'k'
+f f f
+val
+close f
+ret bye
+done
+open g
+close g
+stopped none
+in
+2
+swallowed
+out
+r A
+1 A caught boom last
+none
+[]
+late late

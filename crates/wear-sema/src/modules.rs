@@ -209,6 +209,7 @@ pub fn load(
     let hooks = std::mem::take(&mut l.hooks);
     crate::attr_hooks::run(&mut l.out, hooks, l.diags);
     crate::class_attrs::keep_places(&mut l.out);
+    crate::gen_beside::run(&mut l.out);
     if l.out.reflects {
         crate::open_attrs::add(&mut l.out);
     }

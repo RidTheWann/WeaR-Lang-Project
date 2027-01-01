@@ -1293,6 +1293,10 @@ class __Sending[T, S, R]:
             self.__steps.close()
             raise e
         self.__mail.give(e)
+        for v in self.__steps:
+            return v
+        # The function had ended before.
+        self.__mail.skip()
         return self.__next__()
 
     # Runs the `finally` blocks around the `yield` where the function waits, and ends it.

@@ -424,7 +424,7 @@ def fib():                              def walk(t: Tree?) -> iter[int]:
   `s.update(g)` and `d.update(g)` add each element before they ask for the next one. `map`, `filter`, `enumerate` and `zip` of a generator, or of an object of a class
   with `__iter__`, are generators; of other things they are lists. In `for x in map(f, xs)`, `any(map(f, xs))`, `x in map(f, xs)`, `next(filter(f, xs))` and the like `f` is called for
   one element at a time in any case.
-* Where a generator and a list meet, as in `return gen() if live else [1, 2]` or `[[7], gen()]`, the values are of type `Json` (8.3), and the generator stays one: a loop over it goes step by step.
+* Where a generator and a list meet, as in `return gen() if live else [1, 2]`, `[[7], gen()]` or two classes whose method `rows` has a `yield` in one and returns a list in the other, the values are of type `Json` (8.3), and the generator stays one: a loop over it goes step by step.
 * A generator is compiled to a class whose fields are the variables that live across a `yield`. In a `for` that makes it itself
   it needs no memory allocation and costs about as much as the loop written by hand.
 * The functions of `itertools` (8.10) give generators, as in Python.
