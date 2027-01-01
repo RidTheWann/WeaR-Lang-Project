@@ -523,7 +523,7 @@ impl<'a> Checker<'a> {
     pub fn is_abstract(&self, f: FnId) -> bool {
         let d = self.d.func(f);
         let FnOwner::Type(owner) = d.owner else { return false };
-        if d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) || scan::yields(&d.def.body) {
+        if self.gives_none.contains(&d.def.name.span) || d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) || scan::yields(&d.def.body) {
             return false;
         }
         let mut todo = self.d.ty(owner).children.clone();
@@ -541,6 +541,18 @@ impl<'a> Checker<'a> {
             todo.extend(self.d.ty(c).children.iter().copied());
         }
         false
+    }
+
+    /// An object whose method is `def on_hit(self): pass` really gets this call, not only one of a subclass with a
+    /// result: the result is none then.
+    pub(super) fn runs_empty(&mut self, f: FnId) {
+        let d = self.d.func(f);
+        if d.is_std || self.strict || !is_empty(d.def) || !self.is_abstract(f) || self.pass > super::widen::MAX_PASSES {
+            return;
+        }
+        let at = d.def.name.span;
+        self.gives_none.insert(at);
+        self.start_again = true;
     }
 
     /// The method that `class D(A, B)` has from `B`, for the `A` in the line of `D`.
@@ -772,6 +784,9 @@ impl<'a> Checker<'a> {
     pub fn virtual_call(&mut self, class: Ty, method: &str, inst: InstId) {
         let TyK::Nom(d, _) = self.t.get(class) else { return };
         if self.d.ty(d).children.is_empty() {
+            if let InstKind::Fn(f) = self.insts[inst.ix()].kind {
+                self.runs_empty(f);
+            }
             return;
         }
         let class = self.t.zonk(class);
@@ -815,6 +830,7 @@ impl<'a> Checker<'a> {
         let InstKind::Fn(base_fn) = self.insts[req.inst.ix()].kind else { return };
         let arity = self.d.func(base_fn).params().len();
         let Some((f, owner)) = self.find_method(class, &req.method, Some(arity)) else { return };
+        self.runs_empty(f);
         if f == base_fn {
             return;
         }
@@ -1478,4 +1494,9 @@ impl<'a> Checker<'a> {
         };
         self.globals[g.ix()].literal = Some(lit);
     }
+}
+
+/// `def area(self): pass`, perhaps with a docstring.
+pub(super) fn is_empty(def: &ast::FuncDef) -> bool {
+    def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })))
 }

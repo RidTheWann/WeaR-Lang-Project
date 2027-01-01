@@ -34,6 +34,7 @@ pub use lambdas::origin_of;
 mod late;
 mod mixed;
 mod ops;
+mod reflected;
 mod order;
 mod outcomes;
 mod patterns;
@@ -1283,9 +1284,8 @@ impl<'a> Checker<'a> {
         }
         self.insts[id.ix()].only_raises = !falls && ret.first.is_none();
         if falls {
-            let stub = def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })));
-            if stub && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
-                // `def area(self): pass` in a base class: only the methods that override it have a result.
+            if classes::is_empty(def) && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+                // `def area(self): pass` in a base class without objects: only the methods that override it have a result.
                 let at = def.name.span;
                 let text = format!("{} returns a value only in the subclasses", self.d.func(f).name());
                 let error = self.construct_std("NotImplementedError", vec![TExpr::new(TK::Str(text.into()), STR, at)], at);

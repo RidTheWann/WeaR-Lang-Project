@@ -447,29 +447,10 @@ impl<'a> Checker<'a> {
                 Err(x) => x,
             }
         };
-        if matches!(ka, TyK::Nom(..) | TyK::Set(_) | TyK::Dict(..)) && self.find_method(a.ty, method, Some(1)).is_some() {
-            // `2 * v`-like calls on the right operand only when the left one cannot do it.
-            if self.accepts(a.ty, method, &b) || !self.accepts(b.ty, reflected, &a) {
-                let refuses = self.find_method(a.ty, method, Some(1)).is_some_and(|m| crate::refusal::refuses(self.d.func(m.0).def));
-                if !refuses || self.find_method(b.ty, reflected, Some(1)).is_none() {
-                    return self.method_call_typed(a, method, vec![b], span);
-                }
-                // `return NotImplemented` for everything of this type: the right operand is asked.
-                let r = self.method_call_typed(a.clone(), method, vec![b.clone()], span);
-                let refused = matches!(r.kind, TK::Call(i, _) | TK::CallMethod(i, _) if self.insts[i.ix()].only_raises);
-                if !refused || matches!(&ka, TyK::Nom(d, _) if !self.d.ty(*d).children.is_empty()) {
-                    return r;
-                }
-            }
-        }
-        if matches!(kb, TyK::Nom(..)) && self.find_method(b.ty, reflected, Some(1)).is_some() {
-            if a.is_literal() {
-                return self.method_call_typed(b, reflected, vec![a], span);
-            }
-            let (st, r) = self.temp("a", a);
-            let x = self.method_call_typed(b, reflected, vec![r], span);
-            return block(vec![st], x);
-        }
+        let (a, b) = match self.object_operator(op, a, b, span) {
+            Ok(x) => return x,
+            Err(ab) => ab,
+        };
         let (a, b) = match self.needed_pair(a, b, span, text) {
             Ok((ss, a, b)) => {
                 let x = self.binary(op, a, b, span);

@@ -4,6 +4,7 @@
 use super::calls::{Av, CallArg};
 use super::exprs::*;
 use super::iter::{IterSrc, Src};
+use super::order::Acts;
 use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{Expr, ExprKind, Ident};
@@ -78,6 +79,12 @@ fn inert(e: &Expr) -> bool {
         ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().all(inert),
         _ => false,
     }
+}
+
+fn has_call(e: &Expr) -> bool {
+    let mut found = matches!(e.kind, ExprKind::Call { .. });
+    crate::scan::each_child(e, &mut |c| found |= has_call(c));
+    found
 }
 
 /// An operand whose value nobody else can hold.
@@ -490,17 +497,7 @@ impl<'a> Checker<'a> {
                 }
             };
             if !inert(e) {
-                // The arguments before it are evaluated first.
-                for o in &mut out {
-                    let x = match &o.value {
-                        Av::E(e) if !inert(e) || matches!(e.kind, ExprKind::Name(_)) => self.value(e, None),
-                        Av::T(x) if !x.is_simple() => x.clone(),
-                        _ => continue,
-                    };
-                    let (s, r) = self.hoist(x, "arg");
-                    ss.extend(s);
-                    o.value = Av::T(r);
-                }
+                self.hold_before(&mut out, &mut ss);
             }
             let x = self.value(e, None);
             if named.is_some() {
@@ -553,7 +550,11 @@ impl<'a> Checker<'a> {
                 k => {
                     let list = match k {
                         TyK::List(_) => Some(x),
-                        _ => self.iter_value(x).map(|mut i| self.collect_list(&mut i, e.span)),
+                        _ => {
+                            // Its elements are read here.
+                            self.hold_before(&mut out, &mut ss);
+                            self.iter_value(x).map(|mut i| self.collect_list(&mut i, e.span))
+                        }
                     };
                     let Some(x) = list else {
                         ok = false;
@@ -571,6 +572,20 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some((ss, out))
+    }
+
+    /// The arguments in front of `*f()` are evaluated first.
+    fn hold_before(&mut self, out: &mut [CallArg<'a>], ss: &mut TBlock) {
+        for o in out {
+            let x = match &o.value {
+                Av::E(e) if !inert(e) || matches!(e.kind, ExprKind::Name(_)) => self.value(e, None),
+                Av::T(x) if !x.is_simple() => x.clone(),
+                _ => continue,
+            };
+            let (s, r) = self.hoist(x, "arg");
+            ss.extend(s);
+            o.value = Av::T(r);
+        }
     }
 
     /// `def __init__(self, a, **options): super().__init__(**options)`: a function that only hands them on
@@ -758,6 +773,10 @@ impl<'a> Checker<'a> {
         }
         let max = if defaults { open.len() } else { need };
         let exact = star.is_none();
+        // `f(xs.pop(), *xs)`: the length counts after the call.
+        if plain.iter().any(|a| matches!(a.value, Av::E(e) if has_call(e))) {
+            self.hold_before(&mut plain, &mut ss);
+        }
         ss.extend(self.length_check(&list, need, exact.then_some(max), at));
         let len = builtin(Builtin::ListLen, vec![list.clone()], INT, at);
         for i in 0..max {
@@ -892,16 +911,36 @@ impl<'a> Checker<'a> {
         let texts = self.t.list(STR);
         let (s, out) = self.temp("out", TExpr::new(TK::ListLit(vec![]), texts, span));
         let mut ss = vec![s];
+        // The texts are made when all values are there, as in `print` without a list.
+        let mut values: Vec<(TExpr, bool)> = vec![];
         for a in args {
+            values.push(match a.value {
+                Av::Rest(xs, _) => (xs, true),
+                v => {
+                    let x = self.av(&v, None);
+                    (self.require_value(x), false)
+                }
+            });
+        }
+        let last = values.iter().rposition(|x| self.acts(&x.0) != Acts::No).unwrap_or(0);
+        for (i, (x, is_list)) in values.iter_mut().enumerate().take(last + 1) {
+            if last == 0 || x.is_literal() || matches!(self.t.get(x.ty), TyK::Error | TyK::Never) {
+                continue;
+            }
+            let value = std::mem::replace(x, super::calls::nothing(span));
+            let value = if *is_list && i < last { self.method_call_typed(value, "copy", vec![], span) } else { value };
+            let (s, r) = self.hoist(value, "p");
+            ss.extend(s);
+            *x = r;
+        }
+        for (x, is_list) in values {
             let push = |x: TExpr| st(TS::Expr(builtin(Builtin::ListPush, vec![out.clone(), x], UNIT, span)), span);
-            let Av::Rest(xs, _) = a.value else {
-                let x = self.av(&a.value, None);
-                let x = self.require_value(x);
+            if !is_list {
                 let x = self.to_str(x);
                 ss.push(push(x));
                 continue;
-            };
-            let Some(IterSrc { setup, src: Src::Walk { cond, elem, step, .. }, .. }) = self.iter_value(xs) else {
+            }
+            let Some(IterSrc { setup, src: Src::Walk { cond, elem, step, .. }, .. }) = self.iter_value(x) else {
                 return TExpr::error(span);
             };
             let x = self.to_str(elem);

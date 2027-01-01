@@ -1,0 +1,32 @@
+# Arguments of print and other calls are evaluated from left to right, also around *xs.
+xs = [1, 2, 3]
+print(xs, xs.pop(), *xs)
+print(*xs, xs.pop(), xs, *xs)
+print(*xs, *xs, sep="-")
+class Bag(list): pass
+ys = Bag([1, 2, 3])
+print(ys.pop(), *ys)
+print(*ys, ys.pop(), ys)
+def f(*args): return args
+def g(a, b, c): return [a, b, c]
+def h(a, *rest, k=0): return a, rest, k
+ys = Bag([1, 2, 3, 4]); xs = [1, 2, 3, 4]
+print(f(ys.pop(), *ys), f(*ys, ys.pop()), f(ys.pop(), *ys, ys.pop()))
+print(f(xs.pop(), *xs), f(*xs, xs.pop()), f(xs.pop(), *xs, xs.pop()))
+ys = Bag([1, 2, 3, 4]); xs = [1, 2, 3, 4]
+ys.pop(); xs.pop()
+print(g(ys.pop(), *ys), g(xs.pop(), *xs))
+ys = Bag([1, 2, 3, 4]); xs = [1, 2, 3, 4]
+print(h(ys.pop(), *ys, k=ys.pop()), h(xs.pop(), *xs, k=xs.pop()))
+xs = [1, 2]
+print(g(*xs, xs.pop()), xs)
+d = {"a": 1, "b": 2}
+print(d.pop("a"), *d)
+s = {5}
+def add(x): s.add(x); return x
+print(add(5), *s, [add(5), *s])
+rows = [[1], [2, 3]]
+print(*rows, rows[1].pop(), *rows)
+print(max(ys.pop(), *ys), [ys.pop(), *ys])
+def show(x): print("show", x); return x
+print(show(1), *[show(2), show(3)], show(4))

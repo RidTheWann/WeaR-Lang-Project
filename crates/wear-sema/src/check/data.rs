@@ -135,6 +135,9 @@ impl<'a> Checker<'a> {
                 let value = TExpr::new(TK::Cond(none.boxed(), TExpr::new(empty, item, span).boxed(), first.boxed()), item, span);
                 args.push(CallArg { name: None, value: Av::T(value) });
             }
+            if named.is_empty() {
+                return args;
+            }
         }
         for a in named {
             let Some(n) = a.name else { continue };
@@ -196,7 +199,7 @@ impl<'a> Checker<'a> {
                 let owner = self.find_method(ty, method, None).map_or(ty, |f| f.1);
                 let TyK::Nom(d, _) = self.t.get(owner) else { return false };
                 let t = self.d.ty(d);
-                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict" | "ChainMap" | "UserDict") && self.loaded.mods[t.module.0 as usize].is_std
+                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict" | "ChainMap" | "UserDict" | "_Dict") && self.loaded.mods[t.module.0 as usize].is_std
             }
             _ => false,
         }
