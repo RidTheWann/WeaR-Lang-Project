@@ -16,6 +16,9 @@ impl<'a> Checker<'a> {
     pub(super) fn is_lazy(&mut self, t: Ty) -> bool {
         let t = self.concrete(t);
         let TyK::Nom(d, _) = self.t.get(t) else { return false };
+        if self.is_json(t) {
+            return self.holds_steps();
+        }
         let sized = self.is_std_mod(self.d.ty(d).module) && self.find_method(t, "__len__", Some(0)).is_some();
         !sized && self.find_method(t, "__held__", Some(0)).is_none() && self.collects(t, false)
     }

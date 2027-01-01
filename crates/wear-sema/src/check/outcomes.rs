@@ -77,20 +77,23 @@ impl<'a> Checker<'a> {
     pub(super) fn outcome_test(&mut self, x: &TExpr, result: Ty, target: Ty, span: Span) -> Option<Cond> {
         let error = self.error_type();
         let of_error = self.is_error_class(target);
+        let (plain, optional) = match self.t.get(result) {
+            TyK::Optional(t) => (t, true),
+            _ => (result, false),
+        };
+        if !of_error && self.has_kinds(plain) {
+            return self.outcome_kind_test(x, result, target, span);
+        }
         let all = match of_error {
             true => target == error,
             false => {
-                let plain = match self.t.get(result) {
-                    TyK::Optional(t) => t,
-                    _ => result,
-                };
                 match self.is_class(plain) && self.is_class(target) {
                     true if self.is_subtype(plain, target) => true,
                     true if self.is_subtype(target, plain) => false,
                     true => return None,
                     false => {
                         let is_int = target == INT && plain == BOOL;
-                        if !is_int && !self.t.unify(plain, target) {
+                        if !is_int && !self.same_kind(plain, target) {
                             return None;
                         }
                         true
@@ -103,6 +106,11 @@ impl<'a> Checker<'a> {
         let failed = self.method_call_typed(r.clone(), "__failed", vec![], span);
         let first = if of_error { failed } else { not(failed) };
         let expr = match all {
+            // None is no result of this type.
+            true if optional && !of_error => {
+                let got = self.part_of_outcome(r, result);
+                and(first, not(is_none(got)))
+            }
             true => first,
             false => {
                 let inner = self.part_of_outcome(r, target);
@@ -111,7 +119,7 @@ impl<'a> Checker<'a> {
         };
         let mut no = self.cxr().flow.clone();
         if let Some(p) = path {
-            if all {
+            if all && (of_error || !optional) {
                 let yes = std::mem::replace(&mut self.cx().flow, no);
                 self.set_narrow(p.clone(), if of_error { result } else { error });
                 no = std::mem::replace(&mut self.cx().flow, yes);
@@ -119,6 +127,19 @@ impl<'a> Checker<'a> {
             self.set_narrow(p, if of_error || !all { target } else { result });
         }
         Some(Cond { expr: block(st, expr), yes: std::mem::take(self.flow()), no, known: None })
+    }
+
+    /// The same for a result of type `Json`: only the running program knows what it is.
+    fn outcome_kind_test(&mut self, x: &TExpr, result: Ty, target: Ty, span: Span) -> Option<Cond> {
+        let (st, r) = if x.is_simple() { (vec![], x.clone()) } else { self.hoist(x.clone(), "r") };
+        let failed = self.method_call_typed(r.clone(), "__failed", vec![], span);
+        let got = self.part_of_outcome(r, result);
+        let Cond { expr, yes, no, .. } = self.kind_test(&got, target, false, span)?;
+        *self.flow() = yes;
+        if let Some(p) = self.test_path(x) {
+            self.set_narrow(p, result);
+        }
+        Some(Cond { expr: block(st, and(not(failed), expr)), yes: std::mem::take(self.flow()), no, known: None })
     }
 
     /// `x is none` for the results of functions that give none back.

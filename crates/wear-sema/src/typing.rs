@@ -8,7 +8,7 @@
 
 use crate::decorate::{blocks_mut, rewrite, OPEN};
 use crate::modules::{ModId, Parsed};
-use crate::scan::Name;
+use crate::scan::{self, Name};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
@@ -365,7 +365,6 @@ impl Typing {
                     Some(a) if ABILITIES.contains(&a) => {
                         let of = match a {
                             _ if param => return None,
-                            "Iterable" => "iter",
                             "Sequence" | "MutableSequence" | "Collection" => "list",
                             "Mapping" | "MutableMapping" => "dict",
                             "AbstractSet" | "MutableSet" => "set",
@@ -634,9 +633,21 @@ impl Typing {
                 t.annotation(&mut p.ty, true, false);
                 t.or_none(&mut p.ty, p.default.as_ref());
             }
+            if scan::yields(&f.body) || !scan::returns_value(&f.body) {
+                f.ret.iter_mut().for_each(|r| t.stream(r));
+            }
             t.annotation(&mut f.ret, false, false);
             t.block(&mut f.body, &inner, false);
         });
+    }
+
+    /// `-> Iterable[int]` of a generator. Another function may return a list.
+    fn stream(&self, t: &mut TypeExpr) {
+        if let TypeExprKind::Name { path, .. } = &mut t.kind {
+            if self.names.get(&joined(path)) == Some(&"Iterable") {
+                *path = vec![Ident { name: "iter".into(), span: t.span }];
+            }
+        }
     }
 
     /// Runs `f` while these names are types.

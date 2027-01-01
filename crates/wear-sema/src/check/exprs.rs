@@ -2833,18 +2833,7 @@ impl<'a> Checker<'a> {
             };
             return Cond { expr, yes, no, known: None };
         }
-        let mark = self.t.mark();
-        let same = match (self.t.get(plain), self.t.get(target)) {
-            // `x is list` matches every list.
-            (TyK::Tuple(_), TyK::Tuple(b)) if b.is_empty() => true,
-            (TyK::Nom(..), TyK::Tuple(b)) if b.is_empty() => self.long_tuple(plain).is_some(),
-            // `isinstance(settings, dict)`
-            (TyK::Nom(..), TyK::Dict(..) | TyK::List(_)) => self.container_in(plain).is_some_and(|t| self.t.unify(t, target)),
-            _ => self.t.unify(plain, target),
-        };
-        if !same {
-            self.t.rollback(mark);
-        }
+        let same = self.same_kind(plain, target);
         if optional && same {
             // Behind `if x is none: return` the answer is known, and only one branch is compiled.
             let known = path.as_ref().and_then(|p| self.cxr().flow.narrow.iter().find(|n| n.0 == *p)).map(|n| n.1);
@@ -2858,6 +2847,23 @@ impl<'a> Checker<'a> {
             self.never_true(plain, target, span);
         }
         fixed(self, x, same)
+    }
+
+    /// Every value of the type `plain`, which is no class, is a `target`.
+    pub(super) fn same_kind(&mut self, plain: Ty, target: Ty) -> bool {
+        let mark = self.t.mark();
+        let same = match (self.t.get(plain), self.t.get(target)) {
+            // `x is list` matches every list.
+            (TyK::Tuple(_), TyK::Tuple(b)) if b.is_empty() => true,
+            (TyK::Nom(..), TyK::Tuple(b)) if b.is_empty() => self.long_tuple(plain).is_some(),
+            // `isinstance(settings, dict)`
+            (TyK::Nom(..), TyK::Dict(..) | TyK::List(_)) => self.container_in(plain).is_some_and(|t| self.t.unify(t, target)),
+            _ => self.t.unify(plain, target),
+        };
+        if !same {
+            self.t.rollback(mark);
+        }
+        same
     }
 
     /// A test of `x` whose answer is known to the compiler.

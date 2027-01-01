@@ -1372,7 +1372,7 @@ impl<'a> Checker<'a> {
             b.env.push((cls.name.clone(), c));
         }
         let is_std = self.d.func(f).is_std;
-        if is_std && owner.is_none() && &**self.d.func(f).name() == "next" && !self.is_iterator(b.params[0]) {
+        if is_std && owner.is_none() && &**self.d.func(f).name() == "next" && !self.may_step(b.params[0]) {
             let shown = self.show(b.params[0]);
             self.diag(
                 Diag::error(span, format!("`{shown}` is not an iterator"), format!("`{shown}` bukan iterator"))
