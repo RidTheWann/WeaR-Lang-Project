@@ -131,6 +131,12 @@ impl Types {
         self.terms.iter().filter_map(argument).collect()
     }
 
+    /// All `d[...]` that there have been, in earlier passes, too. Those with variables do not count.
+    pub fn instances_of(&self, d: DeclId) -> Vec<Ty> {
+        let all = (0..self.terms.len() as u32).map(Ty);
+        all.filter(|t| matches!(&self.terms[t.0 as usize], TyK::Nom(n, _) if *n == d) && self.is_closed(*t)).collect()
+    }
+
     /// How many different types there have been.
     pub fn count(&self) -> usize {
         self.terms.len()

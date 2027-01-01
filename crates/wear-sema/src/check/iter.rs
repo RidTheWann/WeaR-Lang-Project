@@ -1069,6 +1069,10 @@ impl<'a> Checker<'a> {
             return x;
         }
         let x = self.none_is_optional(x);
+        // The last round knew the elements as `int`, and now they are `Json`.
+        if self.is_stale(x.ty, t) && self.widen(x.ty, t, &Why::Element, x.span) {
+            return TExpr::error(x.span);
+        }
         // In a loop over `(1, "a")` the element is checked once for every type (`mixed.rs`).
         self.coerce(x, t, &Why::Mixed)
     }

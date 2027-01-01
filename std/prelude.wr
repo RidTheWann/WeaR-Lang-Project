@@ -649,7 +649,7 @@ def __greatest(xs, key, other):
         return other[0]
 
 # A list of circles as a list of shapes; `other` only tells the type.
-def __as_items_of[T, U](xs: list[U], other: list[T]) -> list[T]:
+def __as_items_of[T](xs, other: list[T]) -> list[T]:
     return [x for x in xs]
 
 # The values of the members of an `IntEnum` or `StrEnum`.
@@ -1527,6 +1527,7 @@ def __raise_value(text: str): raise ValueError(text)
 # For mistakes of the program text that a `try` waits for, see `check/expected.rs`.
 def __raise_type(text: str): raise TypeError(text)
 def __raise_attribute(text: str): raise AttributeError(text)
+def __raise_lacks(kind: str, name: str): raise AttributeError(f"'{kind}' object has no attribute '{name}'")
 def __raise_name(text: str): raise NameError(text)
 # `return NotImplemented` in the method of an operator, see `refusal.rs`.
 def __no_operator(sign: str, a: str, b: str) -> TypeError:
@@ -2161,6 +2162,9 @@ def __tuple_value(x):
 def __short_name(name: str) -> str:
     at = name.find("[")
     return name if at < 0 else name[:at]
+
+# `_Node` of `Stack._Node`, a class in the body of another
+def __last_name(name: str) -> str: return name[name.rfind(".") + 1:]
 
 # -------------------------------------------------------------------- with
 

@@ -339,6 +339,7 @@ impl ModuleLoader<'_> {
             }
         }
         if !is_std {
+            crate::inner_classes::module(&mut ast.body, self.diags);
             if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::sends::module(&mut ast.body, self.diags);
             }

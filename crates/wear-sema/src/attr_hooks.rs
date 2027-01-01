@@ -20,6 +20,9 @@ pub const CALL: &str = "__getattr__()";
 /// Whether `__getattr__` knows the name, for `hasattr`.
 pub const HAS: &str = "__hasattr__";
 
+/// In place of the name of an attribute: the method that takes any name.
+pub const ANY: &str = "*";
+
 /// The method for one attribute.
 pub fn hook(kind: &str, attr: &str) -> String {
     format!("{kind} {attr}")
@@ -62,6 +65,10 @@ pub fn take(body: &mut Block) -> Vec<Hook> {
             out.push(Hook { module: 0, class: class.clone(), def: m.clone() });
             let m = Rc::make_mut(m);
             m.span = m.name.span;
+        }
+        if let Some(get) = Rc::make_mut(c).methods.iter().find(|m| is_hook(m) && &*m.name.name == GET) {
+            let asked = asked(ANY, get.name.span);
+            Rc::make_mut(c).methods.push(Rc::new(asked));
         }
     }
     out
@@ -408,9 +415,11 @@ fn rebound(f: &FuncDef) -> bool {
     block(&f.body, key) || scan::plain_locals(&f.body, &[], false).contains_key(key)
 }
 
-/// `hasattr(x, "n")`: the method gives a value.
-fn asked(n: &Name, span: Span) -> FuncDef {
-    let get = call(attr("self", &ident(hook(GET, n), span), span), vec![], span);
+/// `hasattr(x, "n")`: the method gives a value. For [`ANY`] the name is a parameter.
+fn asked(n: &str, span: Span) -> FuncDef {
+    let key = (n == ANY).then_some("name");
+    let of: Name = if key.is_some() { GET.into() } else { hook(GET, n).into() };
+    let get = call(attr("self", &ident(of, span), span), key.iter().map(|k| name(k, span)).collect(), span);
     let give = |b: bool| Stmt { kind: StmtKind::Return(Some(Expr { kind: ExprKind::Bool(b), span })), span };
     let handler = Handler {
         types: vec![crate::decorate::named_type("AttributeError", span)],
@@ -420,7 +429,7 @@ fn asked(n: &Name, span: Span) -> FuncDef {
     };
     let body = vec![Stmt { kind: StmtKind::Expr(get), span }];
     let test = Stmt { kind: StmtKind::Try { body, handlers: vec![handler], orelse: None, finally: None }, span };
-    let params = vec![crate::decorate::param("self", None, span)];
+    let params = std::iter::once("self").chain(key).map(|p| crate::decorate::param(p, None, span)).collect();
     let m = crate::decorate::method(&hook(HAS, n), params, Some("bool"), vec![test, give(true)], span);
     (*m).clone()
 }

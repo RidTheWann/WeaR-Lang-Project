@@ -243,6 +243,15 @@ impl<'a> Checker<'a> {
         place && self.is_json(from) && self.t.get(to) == TyK::Str && self.is_inferred(to) && self.widen(from, to, why, span)
     }
 
+    /// The place has the type `to` from an earlier round only, and its first value turns out to be a `Json`.
+    pub(super) fn is_stale(&mut self, from: Ty, to: Ty) -> bool {
+        let known = match self.t.get(to) {
+            TyK::Optional(t) => t,
+            _ => to,
+        };
+        !self.strict && self.is_json(from) && self.t.open_var(known).is_none() && !self.is_json(known) && !self.t.has_error(known)
+    }
+
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
     /// place without a declared type and can be one that both fit.
     pub(super) fn widen(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {

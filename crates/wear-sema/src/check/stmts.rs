@@ -1114,9 +1114,11 @@ impl<'a> Checker<'a> {
         if !first || !self.hints.contains_key(&site) || self.t.open_var(value.ty).is_some() {
             return (place, value);
         }
-        match self.try_coerce(value, place.ty) {
+        // With a `Json` as its first value the variable was a `Json` from the start, had the last round known of it.
+        let stale = self.is_stale(value.ty, place.ty);
+        match if stale { Err(value) } else { self.try_coerce(value, place.ty) } {
             Ok(x) => (place, x),
-            Err(x) if self.hope(&x).is_some() => (place, x),
+            Err(x) if !stale && self.hope(&x).is_some() => (place, x),
             Err(x) => {
                 self.hints.remove(&site);
                 self.widened.remove(&site);
@@ -2020,12 +2022,16 @@ impl<'a> Checker<'a> {
         // Before the first `return` the type is a guess from an earlier pass.
         let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
         // `return "unknown"` and later `return handlers[name](text)`: nobody knows that this is a text, too.
-        let any = ret.inferred && ret.first.is_some() && !self.strict && !self.cxr().env.is_std && self.is_json(from) && !self.is_json(rt);
+        let any = ret.inferred && !self.strict && !self.cxr().env.is_std && self.is_json(from) && !self.is_json(rt);
         if any && self.widen(x.ty, ret.ty, &why, x.span) || self.takes_any(from, ret.ty, &why, x.span) {
             return vec![];
         }
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
+            Err(x) if self.fits_copied(&x, ret.ty) => {
+                let x = self.collected(x, ret.ty);
+                vec![st(TS::Return(Some(x)), span)]
+            }
             Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],
             Err(x) => {
                 match ret.first.filter(|_| ret.inferred) {

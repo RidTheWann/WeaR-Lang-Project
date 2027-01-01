@@ -478,9 +478,10 @@ impl Parser<'_> {
         }
         let (mut fields, mut consts, mut methods, mut doc) = (vec![], vec![], vec![], None);
         let mut first = true;
+        let mut inner = vec![];
         self.members(at, false, &mut |p| {
             let was_first = std::mem::replace(&mut first, false);
-            if p.member_doc(&mut doc, was_first) || p.member_pass() {
+            if p.member_doc(&mut doc, was_first) || p.member_pass() || p.inner_class(&mut inner)? {
                 return Ok(());
             }
             if p.at_method() {
@@ -490,6 +491,15 @@ impl Parser<'_> {
         })?;
         let Header { name, generics, base, more, unsaid, options, is_protocol, fields: parts } = header?;
         fields.splice(0..0, parts);
+        for s in &mut inner {
+            let n = match &mut s.kind {
+                StmtKind::Class(c) => &mut Rc::make_mut(c).name.name,
+                StmtKind::Enum(e) => &mut Rc::make_mut(e).name.name,
+                _ => continue,
+            };
+            *n = format!("{}.{n}", name.name).into();
+        }
+        self.inner = inner;
         if is_protocol {
             // `def draw(self) -> str: ...` says what other classes must have.
             let is_empty = |m: &FuncDef| m.decorators.is_empty() && m.body.iter().all(|s| matches!(s.kind, StmtKind::Pass));
@@ -511,6 +521,31 @@ impl Parser<'_> {
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
         Ok(ClassDef { name, generics, is_struct, base, more, unsaid, options, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
+    }
+
+    /// `class _Node:` in the body of `class Stack:` becomes the class `Stack._Node` in front of it.
+    fn inner_class(&mut self, out: &mut Vec<Stmt>) -> P<bool> {
+        let start = self.pos;
+        let mut at = start;
+        while self.toks[at].is(Op::At) {
+            // The line of a decorator.
+            at += 1;
+            while !self.toks[at].first && !self.toks[at].is_eof() {
+                at = self.pair(at).filter(|p| *p > at).unwrap_or(at) + 1;
+            }
+        }
+        let kind = if at == start { self.statement_keyword() } else { self.toks[at].kw().filter(|k| *k != Kw::Enum) };
+        let Some(kind) = kind.filter(|k| matches!(k, Kw::Class | Kw::Struct | Kw::Enum)) else { return Ok(false) };
+        let kind = match kind {
+            Kw::Enum => StmtKind::Enum(Rc::new(self.enumeration()?)),
+            _ => {
+                let decorators = if at == start { vec![] } else { self.decorators()? };
+                StmtKind::Class(Rc::new(self.class(kind == Kw::Struct, start, decorators)?))
+            }
+        };
+        out.append(&mut self.inner);
+        out.push(Stmt { kind, span: self.span_from(start) });
+        Ok(true)
     }
 
     /// `namedtuple("Point", "x y")` or `namedtuple("Point", ["x", "y"], defaults=[0])`. The types of the

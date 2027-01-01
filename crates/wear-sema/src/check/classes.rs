@@ -627,6 +627,7 @@ impl<'a> Checker<'a> {
                     let v = self.open_at((trace, def.name.span, 0));
                     (self.t.optional(v), true)
                 }
+                None if self.copies_objects(f, &params) => (self.t.fresh(), true),
                 None if returns || self.is_abstract(f) => (self.open_at((trace, def.name.span, 0)), true),
                 None if self.gives_none.contains(&def.name.span) => {
                     let v = self.open_at((trace, def.name.span, 0));
@@ -678,6 +679,15 @@ impl<'a> Checker<'a> {
         let later = is_std && typed && (def.ret.is_some() || !returns) && !self.is_abstract(f);
         self.schedule(id, later);
         id
+    }
+
+    /// `self.kids = list(rows)`: the copy is a list of rows, also where the field holds widgets of all kinds.
+    fn copies_objects(&mut self, f: FnId, params: &[Ty]) -> bool {
+        let decl = self.d.func(f);
+        if !decl.is_std || decl.owner != FnOwner::None || !super::infer::NEW_LISTS.contains(&&**decl.name()) {
+            return false;
+        }
+        params.iter().any(|p| matches!(self.t.get(*p), TyK::List(t) if self.is_class(t)))
     }
 
     /// What is not known yet about a recursive call, such as the type of `[]`, of the parameters of a lambda or
@@ -1426,8 +1436,10 @@ impl<'a> Checker<'a> {
         )
     }
 
-    pub(super) fn check_init_uses(&mut self, i: &InitCx) {
+    /// Gives back the fields of type `Json` that other code may see too early: they are none until then.
+    pub(super) fn check_init_uses(&mut self, i: &InitCx) -> Vec<u32> {
         let fields = self.fields(i.class);
+        let mut blank = vec![];
         for (span, missing, by) in &i.escapes {
             for f in missing {
                 let (name, ty) = &fields[*f as usize];
@@ -1437,6 +1449,8 @@ impl<'a> Checker<'a> {
                         format!("`{m}` reads the field `{name}`, which has no value yet"),
                         format!("`{m}` membaca atribut `{name}`, yang belum bernilai"),
                     );
+                } else if self.is_json(*ty) && i.struct_fields.is_none() {
+                    blank.extend((!blank.contains(f)).then_some(*f));
                 } else if !self.has_zero(*ty) {
                     self.err(
                         *span,
@@ -1456,6 +1470,19 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        blank
+    }
+
+    /// `self.note = none` for these fields
+    pub(super) fn blank_fields(&mut self, fields: Vec<u32>, me: TExpr) -> TBlock {
+        let (all, span) = (self.fields(me.ty), me.span);
+        let none = |s: &mut Self, ty: Ty| s.coerce(TExpr::new(TK::None, NONE_T, span), ty, &Why::Value);
+        let one = |f: u32| {
+            let ty = all[f as usize].1;
+            let place = TExpr::new(TK::Field(me.clone().boxed(), f), ty, span);
+            TStmt { kind: TS::Assign(place, none(self, ty)), span }
+        };
+        fields.into_iter().map(one).collect()
     }
 
     // ----------------------------------------------------------- constants

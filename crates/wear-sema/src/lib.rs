@@ -27,6 +27,7 @@ mod enums;
 mod generators;
 mod implied;
 mod inline;
+mod inner_classes;
 mod jsonable;
 mod kinds;
 mod linear;
