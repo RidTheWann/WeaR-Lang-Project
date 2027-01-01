@@ -1,0 +1,24 @@
+big neg small big neg small big
+[1, 2, 'Fizz', 4, 'Buzz', 'Fizz', 7, 8, 'Fizz', 'Buzz', 11, 'Fizz', 13, 14, 'FizzBuzz']
+ABC 6 7
+a yes false false
+ok
+true false false
+true true
+3 true false
+t 0
+t 0
+t 2
+t []
+t [1]
+2 [1]
+t 3
+t 
+t z
+z true true true
+(0, 'none') (1, 1) [1] [1, 2] []
+5 d
+4 none
+stmt
+5 2
+m abc true

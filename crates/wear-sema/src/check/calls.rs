@@ -110,6 +110,15 @@ const NEED_VALUE: [&str; 26] = [
 
 impl<'a> Checker<'a> {
     pub fn call(&mut self, e: &'a Expr, callee: &'a Expr, args: &'a [ast::Arg], want: Option<Ty>) -> TExpr {
+        if let (ExprKind::Name(n), [first, ..]) = (&callee.kind, args) {
+            let truth = match (&**n, &first.value.kind) {
+                ("any" | "all", ExprKind::GenExp { elt, .. } | ExprKind::ListComp { elt, .. }) => Some(elt.span),
+                ("bool", _) => Some(first.value.span),
+                ("filter" | "filterfalse" | "takewhile" | "dropwhile", ExprKind::Lambda { body: ast::LambdaBody::Expr(x), .. }) => Some(x.span),
+                _ => None,
+            };
+            self.truths.extend(truth);
+        }
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
