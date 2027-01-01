@@ -66,7 +66,8 @@ impl<'a> Checker<'a> {
         let Some(held) = self.json_entry("_Held").and_then(|e| e.ty) else { return vec![] };
         let mut out = vec![];
         for t in self.t.arguments_of(held) {
-            if !out.contains(&t) {
+            // A type that turned out to be `Json` only later holds nothing new.
+            if !out.contains(&t) && !self.is_json(t) {
                 out.push(t);
             }
         }
@@ -427,7 +428,8 @@ impl<'a> Checker<'a> {
 
     /// `row["price"] * row["n"]`, `today - row["when"]`: the operator of the object that the `Json` holds.
     pub(super) fn thing_binary(&mut self, op: ast::BinOp, a: &TExpr, b: &TExpr, span: Span) -> Option<TExpr> {
-        if std::mem::take(&mut self.plain_json) || self.cxr().env.is_std || self.strict {
+        let any = self.is_json(a.ty) || self.is_json(b.ty);
+        if std::mem::take(&mut self.plain_json) || !any || self.cxr().env.is_std || self.strict {
             return None;
         }
         let (sign, method, reflected) = super::ops::op_name(op);

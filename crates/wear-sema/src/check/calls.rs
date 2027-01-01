@@ -1285,7 +1285,11 @@ impl<'a> Checker<'a> {
                             }
                             x
                         }
-                        _ => self.av(&value, want),
+                        _ => {
+                            let x = self.av(&value, want);
+                            // A local function with `*args` or `**options`
+                            if want.is_some_and(|w| self.is_json(w)) { self.any_function_part(x) } else { x }
+                        }
                     }
                 }
             };
