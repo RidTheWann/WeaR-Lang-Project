@@ -1717,6 +1717,10 @@ impl<'a> Checker<'a> {
             if let Some(x) = self.thing_method(&o, name, at, &mut args, want, span) {
                 return x;
             }
+        } else if let TyK::Func(..) = self.t.get(ty) {
+            if let Some(x) = self.class_value_call(&o, name, at, &mut args, want, span) {
+                return x;
+            }
         } else if self.needs_all_params(&args) && self.find_method(ty, name, None).is_some() {
             // `player.hit(*xs, **options)`
             let (first, o) = self.temp("o", o);
@@ -2396,10 +2400,21 @@ impl<'a> Checker<'a> {
 
     // --------------------------------------------------------- constructors
 
+    /// `name@own` of a class whose property `name` does not read it, see `attr_props.rs`.
+    fn is_behind_property(&self, ty: Ty, field: &str) -> bool {
+        let shown = crate::attr_props::shown(field);
+        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let reads = |f: &FnId| self.d.func(*f).def.body.iter().any(|s| scan::stmt_exprs(s).into_iter().any(|e| matches!(&e.kind, ExprKind::Attr { name, .. } if *name.name == *field)));
+        shown != field && self.d.find_method(d, shown).is_some_and(|(_, fs)| fs.iter().all(|f| self.d.func(*f).marks.getter && !reads(f)))
+    }
+
     /// Values for all fields of a type without `__init__`, in field order.
     /// Also which of them the call gives.
     fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>, Vec<bool>)> {
-        let fields: Vec<(Name, Ty)> = self.fields(ty).into_iter().map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect();
+        let all = self.fields(ty);
+        // Nobody reads `name: str` of a base class below a `@property def name(self)`, so nobody has to give it.
+        let unread: Vec<bool> = (0..all.len()).map(|i| !self.has_default(ty, i as u32) && self.is_behind_property(ty, &all[i].0) && self.has_zero(all[i].1)).collect();
+        let fields: Vec<(Name, Ty)> = all.into_iter().map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect();
         let name = match self.t.get(ty) {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
             _ => String::new(),
@@ -2409,7 +2424,7 @@ impl<'a> Checker<'a> {
         let mut shown = vec![];
         for (i, (n, t)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
-            if !crate::error_args::HIDDEN_FIELDS.contains(&&**n) {
+            if !unread[i] && !crate::error_args::HIDDEN_FIELDS.contains(&&**n) {
                 given.push(i);
                 shape.push(Shape::plain(n.clone(), default));
                 shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
@@ -2443,7 +2458,10 @@ impl<'a> Checker<'a> {
         }
         for (p, s) in slots.iter().enumerate() {
             if s.is_none() {
-                let x = self.field_default(ty, p as u32)?;
+                let x = match unread[p] {
+                    true => TExpr::new(TK::Zero, fields[p].1, span),
+                    false => self.field_default(ty, p as u32)?,
+                };
                 failed |= matches!(x.kind, TK::Error);
                 order.push((p, x));
             }
@@ -2705,7 +2723,8 @@ impl<'a> Checker<'a> {
             Bi::EachPart => return self.each_part(args, span),
             Bi::Attrs(a) => return self.attrs_call(a, name, args, span),
             Bi::DictOf => return self.attrs_call(Attrs::Vars, "vars", args, span),
-            Bi::OwnAttrs(a) => return self.own_attrs(a, args, span),
+            Bi::OwnAttrs(a) => return self.own_attrs(a, args, false, span),
+            Bi::OwnPut => return self.own_attrs(Attrs::Set, args, true, span),
             Bi::MoreOf => return self.more_of(args, span),
             _ => {}
         }
@@ -2777,7 +2796,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf | Bi::ClassBody => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

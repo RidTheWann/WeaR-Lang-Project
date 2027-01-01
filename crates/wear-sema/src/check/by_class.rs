@@ -64,19 +64,25 @@ impl<'a> Checker<'a> {
     }
 
     /// One of `calls` for an object of its class, where the last that fits counts, else `base`.
-    pub(super) fn choose_by_class(&mut self, mut setup: TBlock, o: TExpr, calls: Vec<(Ty, TExpr)>, base: TExpr, span: Span) -> TExpr {
-        let no_value = |s: &Self, x: &TExpr| matches!(s.t.get(x.ty), TyK::Unit | TyK::Never);
+    pub(super) fn choose_by_class(&mut self, setup: TBlock, o: TExpr, calls: Vec<(Ty, TExpr)>, base: TExpr, span: Span) -> TExpr {
         let test = |t: Ty| TExpr::new(TK::IsInstance(o.clone().boxed(), t), BOOL, span);
+        let calls = calls.into_iter().map(|(t, x)| (test(t), x)).collect();
+        self.choose(setup, calls, base, span)
+    }
+
+    /// The last of `calls` whose test holds, else `base`.
+    pub(super) fn choose(&mut self, mut setup: TBlock, calls: Vec<(TExpr, TExpr)>, base: TExpr, span: Span) -> TExpr {
+        let no_value = |s: &Self, x: &TExpr| matches!(s.t.get(x.ty), TyK::Unit | TyK::Never);
         let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
         if no_value(self, &base) && calls.iter().all(|c| no_value(self, &c.1)) {
-            let all = calls.into_iter().fold(run(base), |rest, (t, x)| vec![TStmt { kind: TS::If(test(t), run(x), rest), span }]);
+            let all = calls.into_iter().fold(run(base), |rest, (t, x)| vec![TStmt { kind: TS::If(t, run(x), rest), span }]);
             setup.extend(all);
             return block(setup, TExpr::new(TK::Zero, UNIT, span));
         }
         // A method without `return` gives none.
         let value = |s: &Self, x: TExpr| if s.t.get(x.ty) == TyK::Unit { block(run(x), TExpr::new(TK::None, NONE_T, span)) } else { x };
         let base = value(self, base);
-        let calls: Vec<(Ty, TExpr)> = calls.into_iter().map(|(t, x)| (t, value(self, x))).collect();
+        let calls: Vec<(TExpr, TExpr)> = calls.into_iter().map(|(t, x)| (t, value(self, x))).collect();
         let mut ty = base.ty;
         for (_, x) in &calls {
             if matches!(self.t.get(x.ty), TyK::Never) {
@@ -97,7 +103,7 @@ impl<'a> Checker<'a> {
         let mut r = fit(self, base);
         for (t, x) in calls {
             let x = fit(self, x);
-            r = TExpr::new(TK::Cond(test(t).boxed(), x.boxed(), r.boxed()), ty, span);
+            r = TExpr::new(TK::Cond(t.boxed(), x.boxed(), r.boxed()), ty, span);
         }
         block(setup, r)
     }

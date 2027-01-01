@@ -37,6 +37,7 @@ impl Parser<'_> {
             },
             None => self.simple()?,
         };
+        out.append(&mut self.inner);
         out.push(Stmt { kind, span: self.span_from(s) });
         Ok(())
     }
@@ -78,7 +79,7 @@ impl Parser<'_> {
 
     /// The keyword that the current word stands for at the start of a statement. Soft keywords count
     /// only where the statement can actually continue that way.
-    fn statement_keyword(&self) -> Option<Kw> {
+    pub(super) fn statement_keyword(&self) -> Option<Kw> {
         let t = self.tok();
         let kw = t.kw()?;
         if t.hard_kw().is_some() {

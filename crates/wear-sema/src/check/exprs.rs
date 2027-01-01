@@ -1523,7 +1523,11 @@ impl<'a> Checker<'a> {
                     );
                     return TExpr::error(span);
                 }
-                _ => {}
+                _ => {
+                    if let Some(x) = self.class_value_attr(&o, name, span, want) {
+                        return x;
+                    }
+                }
             }
         }
         // A method used as a value: `f = obj.method`.

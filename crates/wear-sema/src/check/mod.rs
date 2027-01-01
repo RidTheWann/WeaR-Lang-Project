@@ -11,6 +11,7 @@ mod andor;
 mod attrs;
 mod by_class;
 mod calls;
+mod class_values;
 mod class_vars;
 mod classes;
 mod construct;
@@ -571,6 +572,9 @@ pub struct Checker<'a> {
     /// Some place asks which values there are among those of any kind, see `things.rs`; how many there were at the end of the last pass.
     asked_held: bool,
     held_before: usize,
+    /// Classes of the program that stand among values of any kind, and whether something has asked for them.
+    class_values: HashSet<DeclId>,
+    asked_class_values: bool,
     /// A method of a `Json` itself is wanted.
     plain_json: bool,
     held_known: (usize, Vec<Ty>),
@@ -726,6 +730,7 @@ impl<'a> Checker<'a> {
         self.late_none = last.late_none;
         self.outside = last.outside;
         self.held_before = last.held_before;
+        self.class_values = last.class_values;
         self.gives_none = last.gives_none;
         self.nested = last.nested;
         self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
@@ -772,6 +777,8 @@ impl<'a> Checker<'a> {
             wants_any_functions: false,
             asked_held: false,
             held_before: 0,
+            class_values: HashSet::new(),
+            asked_class_values: false,
             plain_json: false,
             held_known: (0, vec![]),
             gives_none: HashSet::new(),
@@ -1274,7 +1281,9 @@ impl<'a> Checker<'a> {
             let init = self.cx().init.take();
             if let Some(i) = init {
                 self.insts[id.ix()].leaks_self = i.leaks;
-                self.check_init_uses(&i);
+                let blank = self.check_init_uses(&i);
+                let me = TExpr::new(TK::Var(params[0]), i.class, def.name.span);
+                body.splice(0..0, self.blank_fields(blank, me));
             }
             return (params, body);
         }

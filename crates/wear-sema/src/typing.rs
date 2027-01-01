@@ -8,7 +8,7 @@
 
 use crate::decorate::{blocks_mut, rewrite, OPEN};
 use crate::modules::{ModId, Parsed};
-use crate::scan::Name;
+use crate::scan::{self, Name};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
@@ -689,6 +689,16 @@ impl Typing {
             return;
         }
         let several = mods.iter().any(|m| !m.is_std);
+        let mut by_fields = HashSet::new();
+        for (name, p) in &mut found {
+            if let Some(new) = with_properties(p, body) {
+                let own = body.iter_mut().find_map(|s| if let StmtKind::Class(c) = &mut s.kind { (c.span == p.span).then_some(c) } else { None });
+                own.into_iter().for_each(|c| *c = new.clone());
+                self.loose.insert(name.name.clone());
+                by_fields.insert(name.name.clone());
+                *p = new;
+            }
+        }
         let strict = |p: &ClassDef| p.fields.is_empty() && p.generics.is_empty();
         self.loose.extend(found.iter().filter(|p| several || !strict(&p.1)).map(|p| p.0.name.clone()));
         let classes: HashMap<Name, Rc<ClassDef>> =
@@ -713,7 +723,13 @@ impl Typing {
                     at += 1;
                 }
                 let derived = line.iter().any(|c| c.bases().any(|b| is(b, &name.name)));
-                let fits = |m: &FuncDef| line.iter().flat_map(|c| &c.methods).any(|own| own.name.name == m.name.name && own.params.len() == m.params.len());
+                if derived && by_fields.contains(&name.name) {
+                    declare(Rc::make_mut(c), p);
+                }
+                let fits = |m: &FuncDef| match is_property(m) {
+                    true => has_attribute(&line, &m.name.name, m.ret.as_ref()),
+                    false => line.iter().flat_map(|c| &c.methods).any(|own| own.name.name == m.name.name && own.params.len() == m.params.len()),
+                };
                 if derived || p.methods.is_empty() || !p.methods.iter().all(|m| fits(m)) {
                     continue;
                 }
@@ -727,10 +743,114 @@ impl Typing {
                         Some(_) => c.more.push(protocol),
                         None => c.base = Some(protocol),
                     }
+                    declare(c, p);
                 } else {
                     self.loose.insert(name.name.clone());
                 }
             }
         }
     }
+}
+
+fn is_property(m: &FuncDef) -> bool {
+    m.decorators.iter().any(|d| d.path() == "property")
+}
+
+/// `name: str` in a protocol whose objects stand in a list or a field becomes a property without a body, as
+/// `attr_props.rs` lets attributes stand for properties. None: parameters take everything that fits anyway.
+fn with_properties(p: &Rc<ClassDef>, body: &Block) -> Option<Rc<ClassDef>> {
+    if p.fields.is_empty() || !p.generics.is_empty() || p.fields.iter().any(|f| f.default.is_some()) || !is_stored(body, &p.name.name) {
+        return None;
+    }
+    let mut new = (**p).clone();
+    for f in std::mem::take(&mut new.fields) {
+        let at = f.name.span;
+        let mut m = crate::decorate::method(&f.name.name, vec![crate::decorate::param("self", None, at)], None, vec![Stmt { kind: StmtKind::Pass, span: at }], at);
+        let def = Rc::make_mut(&mut m);
+        def.ret = f.ty;
+        def.decorators = ["property", "abstractmethod"].map(|n| Decorator { expr: crate::decorate::name(n, at), span: at }).into();
+        new.methods.push(m);
+    }
+    // A class that names the protocol itself may leave something out.
+    let derived = |c: &ClassDef| c.bases().any(|b| matches!(&b.kind, TypeExprKind::Name { path, .. } if path[path.len() - 1].name == p.name.name));
+    let all = body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some(c) } else { None });
+    let has_all = |c: &Rc<ClassDef>| p.fields.iter().all(|f| has_attribute(std::slice::from_ref(c), &f.name.name, f.ty.as_ref()));
+    all.filter(|c| derived(c)).all(has_all).then(|| Rc::new(new))
+}
+
+/// The type stands somewhere else than alone behind a parameter: `stages: list[Stage]`.
+fn is_stored(body: &Block, name: &str) -> bool {
+    let mut all = 0;
+    crate::unite::each_type(&mut body.clone(), false, &mut |t| all += usize::from(is(t, name)));
+    all > alone(body, name)
+}
+
+/// How often the type stands alone behind a parameter or as a base class.
+fn alone(b: &Block, name: &str) -> usize {
+    let one = |f: &FuncDef| f.params.iter().filter(|p| p.ty.as_ref().is_some_and(|t| is(t, name))).count() + alone(&f.body, name);
+    let count = |s: &Stmt| match &s.kind {
+        StmtKind::Func(f) => one(f),
+        StmtKind::Class(c) => c.methods.iter().map(|m| one(m)).sum::<usize>() + c.bases().filter(|b| is(b, name)).count(),
+        _ => scan::child_blocks(s).into_iter().map(|b| alone(b, name)).sum(),
+    };
+    b.iter().map(count).sum()
+}
+
+/// `self.name = name` in a class below a protocol with `name`: the field is the class's own, see `attr_props.rs`.
+fn declare(c: &mut ClassDef, p: &ClassDef) {
+    for m in p.methods.iter().filter(|m| is_property(m)) {
+        let n = &m.name.name;
+        let said = c.fields.iter().any(|f| f.name.name == *n) || c.consts.iter().any(|x| x.0.name == *n) || c.methods.iter().any(|m| m.name.name == *n);
+        if let (false, Some(at)) = (said, set_by(c).into_iter().find(|f| f.0 == *n).map(|f| f.1)) {
+            c.fields.push(FieldDef { name: crate::decorate::ident(n.clone(), at), ty: m.ret.clone(), default: None });
+        }
+    }
+}
+
+/// What the methods of a class with an `__init__` give to `self`, and whether that is surely a `float`.
+fn set_by(c: &ClassDef) -> Vec<(Name, Span, bool)> {
+    fn sets(f: &FuncDef, b: &Block, out: &mut Vec<(Name, Span, bool)>) {
+        let float = |e: &Expr| match &e.kind {
+            ExprKind::Float(_) => true,
+            ExprKind::Name(n) => f.params.iter().any(|p| p.name.name == *n && p.ty.as_ref().is_some_and(|t| is(t, "float"))),
+            _ => false,
+        };
+        let mut one = |t: &Expr, float: bool| {
+            if let ExprKind::Attr { obj, name, .. } = &t.kind {
+                if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") {
+                    out.push((name.name.clone(), name.span, float));
+                }
+            }
+        };
+        for s in b {
+            match &s.kind {
+                StmtKind::Decl { target, ty, .. } => one(target, ty.as_ref().is_some_and(|t| is(t, "float"))),
+                StmtKind::Assign { targets, value } => targets.iter().for_each(|t| match (&t.kind, &value.kind) {
+                    (ExprKind::Tuple(ts), ExprKind::Tuple(vs)) if ts.len() == vs.len() => ts.iter().zip(vs).for_each(|(t, v)| one(t, float(v))),
+                    (ExprKind::Tuple(ts), _) => ts.iter().for_each(|t| one(t, false)),
+                    _ => one(t, float(value)),
+                }),
+                _ => {}
+            }
+        }
+        b.iter().flat_map(scan::child_blocks).for_each(|b| sets(f, b, out));
+    }
+    let mut out = vec![];
+    if c.methods.iter().any(|m| &*m.name.name == "__init__") {
+        c.methods.iter().for_each(|m| sets(m, &m.body, &mut out));
+    }
+    out
+}
+
+/// Objects of the class have the attribute `name`. `line`: the class and those above it. An `int` is no `float` here,
+/// for it is shown in another way.
+fn has_attribute(line: &[Rc<ClassDef>], name: &Name, ty: Option<&TypeExpr>) -> bool {
+    let float = |t: Option<&TypeExpr>| t.is_some_and(|t| is(t, "float"));
+    let fits = |t: Option<&TypeExpr>| !float(ty) || float(t);
+    line.iter().any(|c| {
+        c.fields.iter().any(|f| f.name.name == *name && fits(f.ty.as_ref()))
+            || c.consts.iter().any(|x| x.0.name == *name && fits(x.1.as_ref()))
+            || c.methods.iter().any(|m| m.name.name == *name && is_property(m) && fits(m.ret.as_ref()))
+            || set_by(c).iter().any(|(n, _, is_float)| n == name && (*is_float || !float(ty)))
+    })
 }

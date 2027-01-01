@@ -75,6 +75,8 @@ pub enum Bi {
     Attrs(Attrs),
     DictOf,
     OwnAttrs(Attrs),
+    /// See [`crate::open_attrs::PUT`].
+    OwnPut,
     MoreOf,
     /// The values in the body of a class that stood here, see `nested.rs`.
     ClassBody,
@@ -135,6 +137,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__own_get", Bi::OwnAttrs(Attrs::Get)),
     ("__own_set", Bi::OwnAttrs(Attrs::Set)),
     ("__own_has", Bi::OwnAttrs(Attrs::Has)),
+    (crate::open_attrs::PUT, Bi::OwnPut),
     (crate::open_attrs::GET_MORE, Bi::MoreOf),
     (crate::nested::BODY, Bi::ClassBody),
 ];
@@ -165,8 +168,11 @@ impl Entry {
         }
     }
 
-    /// `name` of the module or package this is.
+    /// `name` of the module or package this is, or the class `name` in the body of this class.
     pub fn member(&self, d: &Decls, name: &str) -> Option<Entry> {
+        if let Some(t) = self.ty.filter(|_| self.module.is_none()) {
+            return d.inner_class(t, name);
+        }
         let part = self.package.as_ref().and_then(|p| p.get(name));
         part.or_else(|| d.scopes[self.module?.0 as usize].get(name)).cloned()
     }
@@ -1230,6 +1236,12 @@ impl<'a> Decls<'a> {
             }
         }
         e
+    }
+
+    /// `_Node` in the body of the class `d` or of one above it, see `inner_classes.rs`.
+    fn inner_class(&self, d: DeclId, name: &str) -> Option<Entry> {
+        let line = std::iter::successors(Some(d), |c| self.ty(*c).base_decl).take(self.types.len());
+        line.map(|c| self.ty(c)).find_map(|t| self.scopes[t.module.0 as usize].get(&*format!("{}.{name}", t.name)).cloned())
     }
 
     pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {

@@ -857,7 +857,8 @@ pub fn class_bodies(b: &mut Block) {
 }
 
 /// `object.__setattr__(self, "low", 1)`, which sets a field of a frozen object, becomes
-/// `object(self).low = 1`; the checker knows this form.
+/// `object(self).low = 1`; the checker knows this form. With a name that only the running program knows it becomes
+/// `__own_put(self, name, 1)`.
 pub fn set_attributes(b: &mut Block) {
     for s in b {
         blocks_mut(s, &mut |b| set_attributes(b));
@@ -875,11 +876,25 @@ pub fn set_attributes(b: &mut Block) {
                     _ => continue,
                 };
                 let [.., key, value] = &args[..] else { continue };
-                let ExprKind::Str(key_text) = &key.value.kind else { continue };
+                let ExprKind::Str(key_text) = &key.value.kind else {
+                    let put = call(name(crate::open_attrs::PUT, *span), vec![on, key.value.clone(), value.value.clone()], *span);
+                    s.kind = StmtKind::Expr(put);
+                    continue;
+                };
                 let obj = Box::new(call(name("object", obj.span), vec![on], obj.span));
                 let field = Ident { name: key_text.clone(), span: key.value.span };
                 let target = Expr { kind: ExprKind::Attr { obj, name: field, optional: false }, span: *span };
                 s.kind = StmtKind::Assign { targets: vec![target], value: value.value.clone() };
+            }
+            // `self.__dict__[name] = value` in `__setattr__`; elsewhere `open_attrs.rs` has changed it already.
+            StmtKind::Assign { targets, value } => {
+                let [Expr { kind: ExprKind::Index { obj, index }, span }] = &targets[..] else { continue };
+                let ExprKind::Attr { obj: on, name: dict, .. } = &obj.kind else { continue };
+                let own = &*dict.name == "__dict__" && matches!(&on.kind, ExprKind::Name(n) if &**n == "self");
+                if own && !matches!(index.kind, ExprKind::Str(_)) {
+                    let args = vec![(**on).clone(), (**index).clone(), value.clone()];
+                    s.kind = StmtKind::Expr(call(name(crate::open_attrs::PUT, *span), args, *span));
+                }
             }
             _ => {}
         }

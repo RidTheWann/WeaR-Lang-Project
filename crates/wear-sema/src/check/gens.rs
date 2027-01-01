@@ -185,6 +185,10 @@ impl<'a> Checker<'a> {
         let ret = self.frame().ret.clone();
         if ret.first.is_none() {
             self.frame().ret.first = Some(at);
+            // The last round knew this value as an `int`, and now it is a `Json`.
+            if ret.inferred && self.is_stale(x.ty, elem) && self.widen(x.ty, elem, &Why::Element, at) {
+                return vec![];
+            }
         }
         let x = if self.t.open_var(elem).is_some() {
             let x = self.none_is_optional(x);

@@ -14,6 +14,7 @@
 //! each member; `for p in Perm` calls `Perm.__values__()`.
 
 use crate::decorate::{attr, call, ident, method, name, named_type, param, rewrite, rewrite_expr, stmt};
+use crate::inner_classes::last;
 use crate::scan::Name;
 use std::rc::Rc;
 use wear_syntax::ast::*;
@@ -342,10 +343,10 @@ pub fn convert(c: ClassDef, kind: Kind, more: Vec<Rc<FuncDef>>, diags: &mut Vec<
         let all = names().map(|(n, m)| (Some(text(&n.name, at)), member(m))).collect();
         add(fixed("__members__", vec![], None, vec![ret(Expr { kind: ExprKind::Dict(all), span: at })]));
     }
-    let full = fstring(vec![FPart::Lit(format!("{}.", class.name).into()), shown(field("name"))]);
+    let full = fstring(vec![FPart::Lit(format!("{}.", last(&class.name)).into()), shown(field("name"))]);
     add(special("__str__", "str", if !kind.shows_value { full } else { call(name("str", at), vec![field("value")], at) }));
     let repr = vec![
-        FPart::Lit(format!("<{}.", class.name).into()),
+        FPart::Lit(format!("<{}.", last(&class.name)).into()),
         shown(field("name")),
         FPart::Lit(": ".into()),
         shown(call(name("repr", at), vec![field("value")], at)),
@@ -401,7 +402,7 @@ fn flags(class: Ident, all: Vec<(Ident, Expr)>, own: Vec<Rc<FuncDef>>, kind: Kin
         f
     };
     let make = |e: Expr| call(name(&class.name, at), vec![e], at);
-    let class_name = || text(&class.name, at);
+    let class_name = || text(last(&class.name), at);
     let given = of("Flag.bits_of", vec![name("value", at), int(mask, at), kind_of(ExprKind::Bool(!kind.is_int)), class_name()]);
     let set = stmt(StmtKind::Assign { targets: vec![mine()], value: given }, at);
     let mut methods = own;
