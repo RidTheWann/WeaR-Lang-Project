@@ -1,0 +1,17 @@
+{'name': 'c', 'r': 1.5} Circle(name='n', r=1.5) ('c', 1.5)
+{'name': 'x'} Shape(name='n') ('x',)
+{'name': 'b', 'w': 3, 'tags': ['t']} Box(name='n', w=3, tags=['t']) ('b', 3, ['t'])
+{'name': 'q', 'w': 4, 'tags': [], 'd': 2} Cube(name='n', w=4, tags=[], d=2) ('q', 4, [], 2)
+{'title': 't', 'main': {'name': 'c', 'r': 1.5}, 'shapes': [{'name': 'b', 'w': 3, 'tags': ['t']}, {'name': 'q', 'w': 4, 'tags': [], 'd': 2}], 'by_name': {'a': {'name': 'q', 'w': 4, 'tags': [], 'd': 2}}, 'extra': {'name': 'c', 'r': 1.5}}
+('t', ('c', 1.5), [('b', 3, ['t']), ('q', 4, [], 2)], {'a': ('q', 4, [], 2)}, ('c', 1.5))
+{"title": "t", "main": {"name": "c", "r": 1.5}, "shapes": [{"name": "b", "w": 3, "tags": ["t"]}, {"name": "q", "w": 4, "tags": [], "d": 2}], "by_name": {"a": {"name": "q", "w": 4, "tags": [], "d": 2}}, "extra": {"name": "c", "r": 1.5}}
+[{"name": "c", "r": 1.5}, {"name": "x"}, {"name": "b", "w": 3, "tags": ["t"]}, {"name": "q", "w": 4, "tags": [], "d": 2}]
+[{'name': 'c', 'r': 1.5}, {'name': 'x'}, {'name': 'b', 'w': 3, 'tags': ['t']}, {'name': 'q', 'w': 4, 'tags': [], 'd': 2}] {'name': 'q', 'w': 4, 'tags': [], 'd': 2}
+changed true
+TypeError Circle.__init__() got an unexpected keyword argument 'w'
+TypeError Shape.__init__() got an unexpected keyword argument 'w'
+Box(name='b', w=9, tags=['t'])
+Cube(name='q', w=9, tags=[], d=2)
+{'kind': 'click', 'x': 1} {'x': 1} Click(x=1)
+{'kind': 'key', 'code': 'a'} {'code': 'a'} Key(code='a')
+{'v': 1, 'kids': [{'v': 2, 'kids': [{'v': 3, 'kids': []}], 'tag': 'z'}, {'v': 4, 'kids': []}]}

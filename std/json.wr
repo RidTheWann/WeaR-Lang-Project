@@ -1347,7 +1347,7 @@ def _walk(j: Json, encoder) -> Json:
 struct _Data[E]:
     encoder: E
     def default(self, value):
-        if __has_method(value, "__is_data"):
+        if __may_be_data(value):
             return Json.Object(__asdict(value, self))
         else:
             return self.encoder.default(value)

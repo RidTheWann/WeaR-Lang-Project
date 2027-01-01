@@ -17,6 +17,7 @@ mod construct;
 mod coros;
 mod copying;
 mod data;
+mod data_class;
 mod dynamic;
 mod direct;
 mod expected;
