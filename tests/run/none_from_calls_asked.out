@@ -1,0 +1,14 @@
+log 3
+true
+log 4
+log 5
+log 6
+false true true
+log 7
+yes
+log 8
+falsy
+log 9
+true true
+log 10
+dflt true true
