@@ -34,7 +34,7 @@ h(ok())  # error: argument `ys` of `h` must be `list[int]`, not `iter[int]`
 for x, y in ok(): pass  # error: cannot unpack a value of type `int` into 2 names
 class I:
     def __iter__(self): return self
-    def __next__(self): return 1
-for x in I(): pass  # error: `__next__` must return an optional that is none at the end, not `int`
+    def __next__(self): pass
+for x in I(): pass  # error: `__next__` must return an optional that is none at the end, not `none`
 import heapq
 heapq.heapify(ok())  # error: argument `xs` of `heapify` must be `list[?]`, not `iter[int]`

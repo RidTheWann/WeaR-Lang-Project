@@ -31,6 +31,7 @@ mod lambdas;
 mod lines;
 pub use lambdas::origin_of;
 mod late;
+mod lazy;
 mod mixed;
 mod ops;
 mod order;
@@ -572,6 +573,8 @@ pub struct Checker<'a> {
     /// Some place asks which values there are among those of any kind, see `things.rs`; how many there were at the end of the last pass.
     asked_held: bool,
     held_before: usize,
+    /// A loop over a value of any kind took it for a list, see [`Checker::holds_steps`].
+    missed_steps: bool,
     /// A method of a `Json` itself is wanted.
     plain_json: bool,
     held_known: (usize, Vec<Ty>),
@@ -610,8 +613,6 @@ pub struct Checker<'a> {
     pub at_end: Option<InstId>,
     /// Types of places that had to become wider, for the next pass.
     pub widened: HashMap<late::Site, late::Learned>,
-    /// See `newer_parts`.
-    renewed: HashSet<late::Site>,
     /// The types of some global or field were too narrow.
     pub start_again: bool,
     pass: u32,
@@ -636,6 +637,9 @@ pub struct Checker<'a> {
     pub apart: Vec<(DeclId, DeclId)>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     pub rebinds: Vec<crate::rebind::Site>,
+    /// `g = make()` where nobody knows yet what `make` returns: if it is not of the type of `g`, the mistake shows
+    /// somewhere else.
+    pub open_rebinds: Vec<crate::rebind::Site>,
     /// `xs = [x / 2 for x in xs]` where `xs` holds ints.
     pub float_lists: Vec<crate::rebind::Site>,
     /// How often the type of a variable became the common base class of two values.
@@ -713,7 +717,6 @@ impl<'a> Checker<'a> {
         self.t = last.t;
         self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
         self.widened = last.widened;
-        self.renewed = last.renewed;
         self.mixtures = last.mixtures;
         self.floats = last.floats;
         self.any_kind = last.any_kind;
@@ -771,6 +774,7 @@ impl<'a> Checker<'a> {
             wants_any_functions: false,
             asked_held: false,
             held_before: 0,
+            missed_steps: false,
             plain_json: false,
             held_known: (0, vec![]),
             gives_none: HashSet::new(),
@@ -796,7 +800,6 @@ impl<'a> Checker<'a> {
             close_files: None,
             at_end: None,
             widened: HashMap::new(),
-            renewed: HashSet::new(),
             start_again: false,
             pass: 0,
             items: Default::default(),
@@ -809,6 +812,7 @@ impl<'a> Checker<'a> {
             mixed_loop: false,
             apart: vec![],
             rebinds: vec![],
+            open_rebinds: vec![],
             float_lists: vec![],
             joined: 0,
             super_at: None,
@@ -1707,12 +1711,13 @@ impl<'a> Checker<'a> {
                 let inst = &self.insts[i.ix()];
                 if inst.parent.is_some() && !self.is_std_span(inst.at) {
                     let (en, id) = (d.msg.en.clone(), d.msg.id.clone());
+                    let name = library_name(&inst.name);
                     let inner = d.span;
                     d.span = inst.at;
                     let optional = inst.params.iter().find(|t| matches!(self.t.kind_ref(**t), TyK::Optional(_)) && en.contains(&self.show(**t)));
                     if !d.is_error() && en.contains(MAY_BE_NONE) {
-                        d.msg.en = format!("a value in `{}` {MAY_BE_NONE}", inst.name);
-                        d.msg.id = format!("sebuah nilai di `{}` mungkin kosong di sini", inst.name);
+                        d.msg.en = format!("a value in `{name}` {MAY_BE_NONE}");
+                        d.msg.id = format!("sebuah nilai di `{name}` mungkin kosong di sini");
                         d.help = None;
                         d = d.help(
                             "then this raises TypeError; test it first with `if x is not None:`, or use `x ?? default`",
@@ -1720,17 +1725,16 @@ impl<'a> Checker<'a> {
                         );
                     } else if let (Some(t), true) = (optional, names_optional(&en)) {
                         let shown = self.show(*t);
-                        d.msg.en = format!("`{}` does not work: this value may be none (`{shown}`)", inst.name);
-                        d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)", inst.name);
+                        d.msg.en = format!("`{name}` does not work: this value may be none (`{shown}`)");
+                        d.msg.id = format!("`{name}` tidak bisa dipakai: nilai ini mungkin kosong (`{shown}`)");
                         d = d.help(
                             "test it with `if x is not none` first, or use `x ?? default` or `x!`",
                             "periksa dulu dengan `if x is not none`, atau pakai `x ?? nilai_lain` atau `x!`",
                         );
                     } else if en.starts_with("`none` has no") {
-                        d.msg.en = format!("`{}` does not work: this value is always none", inst.name);
-                        d.msg.id = format!("`{}` tidak bisa dipakai: nilai ini selalu kosong", inst.name);
+                        d.msg.en = format!("`{name}` does not work: this value is always none");
+                        d.msg.id = format!("`{name}` tidak bisa dipakai: nilai ini selalu kosong");
                     } else {
-                        let name = inst.name.replace("__run_only(", "run(");
                         d.msg.en = format!("`{name}` does not work here: {en}");
                         d.msg.id = format!("`{name}` tidak bisa dipakai di sini: {id}");
                         d = d.note(inner, "inside the library", "di dalam pustaka");
@@ -1766,6 +1770,19 @@ impl<'a> Checker<'a> {
         }
         d
     }
+}
+
+/// The name under which a program calls a function of the library: `__map(f, xs)` is what `map(f, xs)` does in a loop.
+fn library_name(name: &str) -> String {
+    let (own, rest) = name.split_at(name.find('(').unwrap_or(name.len()));
+    let public = match own {
+        "__map" | "__filter" | "__enumerate" | "__zip" | "__iter" => &own[2..],
+        "__iter_of" => "iter",
+        "__minus_sum" => "sum",
+        "__run_only" => "run",
+        _ => own,
+    };
+    format!("{public}{rest}")
 }
 
 /// A type like `str?` in a message; `?` alone is a type that is not known.

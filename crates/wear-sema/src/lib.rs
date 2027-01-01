@@ -16,6 +16,7 @@ mod defaults;
 mod finish;
 mod formats;
 mod func_attrs;
+mod gen_beside;
 mod gen_close;
 mod gen_use;
 mod hoist;
@@ -26,6 +27,7 @@ mod generators;
 mod implied;
 mod inline;
 mod jsonable;
+mod kept_steps;
 mod kinds;
 mod linear;
 mod lower;
@@ -162,7 +164,13 @@ pub fn compile(
     // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.
     let mut named_params = std::collections::HashSet::new();
     let mut valid: Option<(Program, Vec<Diag>)> = None;
+    let mut rounds = 0;
     let result = loop {
+        // Every round makes the program better or ends the search, as far as we know.
+        rounds += 1;
+        if rounds > MAX_ROUNDS {
+            break valid.take().ok_or(worst.unwrap_or_default());
+        }
         let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), ..Wishes::default() };
         let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
             Ok(r) if !wishes.loses_names.is_subset(&named_params) => {
@@ -179,6 +187,11 @@ pub fn compile(
             Ok(r) => break Ok(r),
             Err(more) => more,
         };
+        if !options.strict && unions.split(&mut loaded, &wishes.open_rebinds, false) {
+            split = true;
+            worst = worst.or(Some(more));
+            continue;
+        }
         if wishes.mix.iter().any(|m| !loaded.mods[m.0 as usize].mixes) {
             if let Some(at) = modules::mix(&mut loaded, &wishes.mix, map, loader, options, &mut diags) {
                 unions.insert(at);
@@ -192,7 +205,7 @@ pub fn compile(
         if worst.as_ref().is_none_or(|w| count(&more) < count(w) + split as usize) {
             worst = Some(more);
         }
-        split = !options.strict && unions.split(&mut loaded, &wishes.rebinds);
+        split = !options.strict && unions.split(&mut loaded, &wishes.rebinds, true);
         if !split && !unions.learn(&mut loaded, &wishes.apart) && !unions.float_lists(&mut loaded, &wishes.float_lists) {
             if wishes.may_share && share {
                 share = false;
@@ -303,6 +316,8 @@ fn with_big_stack<R>(f: impl FnOnce(usize) -> R) -> R {
     f(700 << 10)
 }
 
+const MAX_ROUNDS: u32 = 400;
+
 /// What could make a program valid that had errors.
 #[derive(Default)]
 struct Wishes {
@@ -312,6 +327,8 @@ struct Wishes {
     mix: Vec<modules::ModId>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     rebinds: Vec<rebind::Site>,
+    /// Assignments of something of unknown type to a variable with a type.
+    open_rebinds: Vec<rebind::Site>,
     /// Lists of ints that get floats, see `rebind::float_list`.
     float_lists: Vec<rebind::Site>,
     /// `x = n` and later `x = x / 2`: a variable for whole numbers becomes one for floats only where the
@@ -374,6 +391,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
+            wishes.open_rebinds.append(&mut c.open_rebinds);
             wishes.float_lists.append(&mut c.float_lists);
             wishes.may_grow |= c.may_grow;
             wishes.may_mix_variables |= c.may_mix;

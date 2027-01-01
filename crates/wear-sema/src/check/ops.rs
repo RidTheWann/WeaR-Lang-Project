@@ -89,9 +89,34 @@ impl<'a> Checker<'a> {
         if self.is_plain_enum(x.ty) { self.method_call_typed(x, "__plain__", vec![], span) } else { x }
     }
 
+    /// `-sum(x.price for x in cart)` with floats: 0.0 and not -0.0 if the cart is empty.
+    fn minus_sum(&mut self, a: &'a Expr, span: Span) -> Option<TExpr> {
+        let ExprKind::Call { callee, args } = &a.kind else { return None };
+        let (ExprKind::Name(n), [ast::Arg { name: None, value }]) = (&callee.kind, &args[..]) else { return None };
+        if &**n != "sum" || matches!(value.kind, ExprKind::Star(_)) {
+            return None;
+        }
+        let Res::Entry(en) = self.resolve(n) else { return None };
+        en.funcs.first().filter(|f| self.d.func(**f).module == crate::modules::PRELUDE)?;
+        let before = self.moment();
+        let x = self.value(value, None);
+        let elem = match self.t.get(self.t.shallow(x.ty)) {
+            TyK::List(t) | TyK::Set(t) => Some(t),
+            _ => self.iter_elem(x.ty),
+        };
+        if elem.is_some_and(|t| self.t.shallow(t) == FLOAT) {
+            return Some(self.prelude_call("__minus_sum", vec![x], span));
+        }
+        self.go_back(&before);
+        None
+    }
+
     pub fn unary(&mut self, op: ast::UnOp, a: &'a Expr, want: Option<Ty>, span: Span) -> TExpr {
         if let (ast::UnOp::Neg, ExprKind::Int(v)) = (op, &a.kind) {
             return self.int_literal(-(*v as i128), want, span);
+        }
+        if let (ast::UnOp::Neg, Some(x)) = (op, self.minus_sum(a, span)) {
+            return x;
         }
         let x = self.value(a, want.filter(|w| matches!(self.t.get(*w), TyK::Int(_) | TyK::Float(_))));
         let x = self.hoped_value(x);
@@ -1363,7 +1388,7 @@ impl<'a> Checker<'a> {
                 return block(st, out.unwrap_or(boolean(false, span)));
             }
         }
-        let c = self.value(b, None);
+        let c = self.looked_through(b);
         let c = self.needed(c, Use::Other("argument of type 'NoneType' is not iterable".into()));
         let c = if self.find_method(c.ty, "__contains__", Some(1)).is_some() { c } else { self.plain_tuple(c) };
         if let (TyK::Optional(t), TyK::Dict(k, _) | TyK::Set(k) | TyK::List(k)) = (self.t.get(x.ty), self.kind(c.ty)) {

@@ -1,0 +1,107 @@
+# `extend`, `+=` and `update` with a generator: each element is there before the next one is made
+fib = [0, 1]
+fib.extend(fib[-1] + fib[-2] for _ in range(5))
+print(fib)
+out = []
+out += (x for x in [2, 2, 3] if x not in out)
+print(out)
+d = {}
+d.update((len(d), k) for k in "abc")
+print(d)
+a = [1]
+try:
+    a.extend(10 // x for x in [5, 2, 0, 1])
+except ZeroDivisionError:
+    print(a)
+odd = {1}
+try:
+    odd.update(10 // x for x in [5, 0])
+except ZeroDivisionError:
+    print(sorted(odd))
+class Bag:
+    def __init__(self, items=None):
+        self.items = []
+        self.seen = set()
+        self.by = {}
+    def add_all(self, xs):
+        self.items.extend(x for x in xs if x not in self.items)
+        self.seen.update(x * 2 for x in xs)
+        self.by.update((x, x + len(self.by)) for x in xs)
+        return self
+b = Bag().add_all([3, 1, 3, 2, 1])
+print(b.items, sorted(b.seen), b.by)
+
+def gen(n):
+    for i in range(n):
+        print("make", i)
+        yield i
+out = []
+out.extend(gen(3))
+print(out)
+out += gen(2)
+print(out)
+def noisy(x):
+    print("noisy", x)
+    return x + 0.5
+fs = [1.0]
+fs.extend(map(noisy, [1, 2]))
+fs += map(noisy, [3])
+fs += filter(lambda x: x > 1, [0.5, 1.5, 2.5])
+print(fs)
+pairs = {"a": 1}
+pairs.update(zip("bcd", range(3)))
+pairs.update([("z", 26)])
+pairs |= ((c, ord(c)) for c in "pq")
+pairs.update((k, 1) for k in "mn")
+print(pairs)
+class Node:
+    def __init__(self, v, kids=()):
+        self.v = v
+        self.kids = list(kids)
+    def __iter__(self):
+        yield self.v
+        for k in self.kids:
+            yield from k
+t = Node(1, [Node(2, [Node(3)]), Node(4)])
+flat = [0]
+flat.extend(t)
+flat += t
+print(flat)
+q = [1, 2]
+def rec(n, acc):
+    acc.extend(rec2(n))
+    return acc
+def rec2(n):
+    if n > 0:
+        yield n
+        yield from rec2(n - 1)
+print(rec(4, []))
+matrix = [[1], [2]]
+matrix[0].extend(x for x in (5, 6))
+matrix[1] += (x for x in (7, 8))
+print(matrix)
+words = {}
+for w in ["apple", "bob", "avocado"]:
+    words.setdefault(w[0], []).extend(c for c in w if c in "aeiou")
+print(words)
+names: list[str] = []
+names.extend(str(i) for i in range(3))
+names.extend(n.upper() for n in ["a", "b"])
+print(names, ",".join(names))
+s = {1}
+s.update(x for x in range(5) if x not in s and len(s) < 3)
+print(sorted(s))
+xs = [1, 2, 3]
+xs.extend(xs)
+xs.extend(list(xs)[:2])
+xs += xs[:1]
+print(xs)
+xs.extend({9: 1, 8: 2})
+xs.extend({4})
+xs.extend((1, 2))
+xs.extend(range(2))
+print(xs)
+st = ["q"]
+st.extend("abc")
+st += "de"
+print(st)

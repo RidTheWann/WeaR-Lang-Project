@@ -1,0 +1,52 @@
+Lst 0
+0
+1
+1 [0] [1]
+make 0
+Gen 0
+make 0
+0
+make 1
+10
+make 0
+make 1
+make 0
+make 0
+10 [0] [1]
+make 0
+Gen2 0
+make 0
+0
+make 1
+10
+99
+make 0
+make 1
+make 0
+make 0
+109 [0, 99] [1, 100]
+Snd 3
+2
+sent none
+sent none
+sent none
+sent none
+2 [1] [2]
+make 0
+make 1
+0 10
+make 0
+make 1
+make 2
+make 3
+make 0
+make 1
+make 2
+make 0
+make 1
+make 2
+make 0
+make 1
+make 2
+0 [10, 20, 30] false 20 [20, 10, 0]
+0 [1, 2, 3] true 2 [2, 1, 0]

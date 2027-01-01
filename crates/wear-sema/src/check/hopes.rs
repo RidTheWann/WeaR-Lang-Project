@@ -159,6 +159,15 @@ impl<'a> Checker<'a> {
         !self.strict && (!self.cxr().env.is_std || inst.params.iter().any(|t| self.holds_none(*t)))
     }
 
+    /// The function that is being checked got a value of any kind: `next(ages, row["name"])`.
+    pub(super) fn got_any(&self) -> bool {
+        let inst = &self.insts[self.cxr().inst.ix()];
+        inst.params.iter().any(|t| match self.t.get(*t) {
+            TyK::Tuple(ts) => ts.iter().any(|t| self.is_json(*t)),
+            _ => self.is_json(*t),
+        })
+    }
+
     fn holds_none(&self, t: Ty) -> bool {
         match self.t.kind_ref(t) {
             TyK::Optional(_) => true,

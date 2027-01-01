@@ -36,7 +36,7 @@ fn help(f: &str, args: Vec<Expr>, span: Span) -> Expr {
 pub fn module(body: &mut Block, diags: &mut Vec<Diag>) {
     // `g.throw(e)` works only with a mailbox.
     let mut throws = false;
-    crate::decorate::rewrite(body, &mut |e| {
+    crate::decorate::rewrite_all(body, &mut |e| {
         let ExprKind::Call { callee, args } = &mut e.kind else { return };
         if !matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "throw") || args.is_empty() || args.len() > 3 {
             return;
@@ -133,6 +133,39 @@ fn returns(b: &Block, value: bool) -> bool {
     })
 }
 
+/// What becomes of the value of a `yield` inside an expression.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// `total += yield`: none would be a mistake.
+    Needs,
+    /// `print((yield))`: any value will do.
+    Looks,
+    /// `(yield x) or 1`, `(v := (yield x)) is not None`: none has a meaning of its own.
+    Tests,
+}
+
+/// The place of the operand with this number in `e`, which itself stands at `outer`.
+fn place_in(e: &Expr, child: usize, outer: Place) -> Place {
+    let none = |e: &Expr| matches!(e.kind, ExprKind::None);
+    match &e.kind {
+        ExprKind::Not(_) => Place::Tests,
+        ExprKind::And(..) | ExprKind::Or(..) | ExprKind::Coalesce(..) | ExprKind::Cond { .. } => {
+            if child == 0 { Place::Tests } else { outer }
+        }
+        ExprKind::Compare(a, rest) if none(a) || rest.iter().any(|r| none(&r.1)) => Place::Tests,
+        ExprKind::Compare(_, rest) if rest.iter().all(|r| matches!(r.0, CmpOp::Eq | CmpOp::Ne | CmpOp::Is | CmpOp::IsNot)) => Place::Looks,
+        ExprKind::Walrus { .. } => outer,
+        ExprKind::FString(_) => Place::Looks,
+        ExprKind::Call { callee, .. } if child > 0 && shows(callee) => Place::Looks,
+        _ => Place::Needs,
+    }
+}
+
+/// A function that takes none as well as any other value.
+fn shows(callee: &Expr) -> bool {
+    matches!(&callee.kind, ExprKind::Name(n) if matches!(&**n, "print" | "cetak" | "repr" | "str" | "isinstance" | "bool"))
+}
+
 /// How the function uses the variable that a `yield` gives a value: none may be meant, or it would be a mistake.
 fn may_be_none(b: &Block, n: &Name) -> bool {
     let is = |e: &Expr| matches!(&e.kind, ExprKind::Name(m) if m == n);
@@ -168,8 +201,7 @@ fn may_be_none(b: &Block, n: &Name) -> bool {
             }
             ExprKind::Call { callee, args } => {
                 need(callee, out);
-                let shows = is_yield(e) || matches!(&callee.kind, ExprKind::Name(n) if matches!(&**n, "print" | "cetak" | "repr" | "str" | "isinstance"));
-                if !shows {
+                if !is_yield(e) && !shows(callee) {
                     args.iter().for_each(|a| need(&a.value, out));
                 }
             }
@@ -255,6 +287,10 @@ impl Sends<'_> {
             (true, true) => Outcome::Maybe,
         };
         let span = f.name.span;
+        if f.params.iter().any(|p| p.star) {
+            // The steps get what the function got: the list, and not the tuple that the body makes of it.
+            crate::star_args::function(f);
+        }
         let old = f.body.clone();
         let around = Around { body: &old, result };
         let mut body = vec![];
@@ -281,7 +317,8 @@ impl Sends<'_> {
                 let none = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
                 let known = |t: &TypeExpr| !none(t) && !crate::decorate::is_any(t);
                 if known(s) && (known(r) || !value) {
-                    let r = if known(r) { r.clone() } else { crate::decorate::named_type("__Nothing", span) };
+                    let nothing = || TypeExpr { span, kind: TypeExprKind::Optional(Box::new(crate::decorate::named_type("__Nothing", span))) };
+                    let r = if known(r) { r.clone() } else { nothing() };
                     mail = vec![s.clone(), r];
                 }
             }
@@ -293,6 +330,10 @@ impl Sends<'_> {
         let args = params[at..].iter().map(|p| name(&p.name.name, span));
         let args: Vec<Expr> = std::iter::once(name(MAIL, span)).chain(args).collect();
         for p in &mut params {
+            if (p.star || p.rest) && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty()) {
+                // `*args` without a type: whatever the function got.
+                p.ty = None;
+            }
             (p.default, p.star, p.named, p.rest) = (None, false, false, false);
         }
         params.insert(at, param(MAIL, None, span));
@@ -313,7 +354,9 @@ impl Sends<'_> {
             (Some(c), None) if is_static => attr(c, &field, span),
             _ => attr("self", &field, span),
         };
-        let made = call(name("__Mail", span), vec![], span);
+        // The types of the three calls below have nothing to do with each other, so the calls need places of their own.
+        let (at_start, at_end) = (Span { hi: span.lo, ..span }, Span { lo: span.hi, ..span });
+        let made = call(name("__Mail", span), vec![], at_start);
         let ty = (!mail.is_empty()).then(|| TypeExpr { span, kind: TypeExprKind::Name { path: vec![ident("__Mail", span)], args: mail } });
         let decl = StmtKind::Decl { kind: DeclKind::Var, target: name(MAIL, span), ty, value: Some(made) };
         f.body = vec![stmt(decl, span)];
@@ -326,7 +369,7 @@ impl Sends<'_> {
             let nothing = help("nothing", vec![], span);
             f.body.push(stmt(StmtKind::Expr(call(attr(MAIL, &ident("endless", span), span), vec![nothing], span)), span));
         }
-        let object = call(name("__Sending", span), vec![call(callee, args, span), name(MAIL, span)], span);
+        let object = call(name("__Sending", span), vec![call(callee, args, at_end), name(MAIL, span)], span);
         f.body.push(stmt(StmtKind::Return(Some(object)), span));
         Some(Rc::new(steps))
     }
@@ -383,25 +426,25 @@ impl Sends<'_> {
         let span = s.span;
         match s.kind {
             StmtKind::Expr(mut e) if is_yield(&e) => {
-                self.parts(&mut e, around, out);
+                self.parts(&mut e, Place::Needs, around, out);
                 self.send_out(e, None, around, out);
             }
             StmtKind::Yield(x) => {
                 let mut args = vec![];
                 args.extend(x);
                 let mut e = call(name(YIELD, span), args, span);
-                self.parts(&mut e, around, out);
+                self.parts(&mut e, Place::Needs, around, out);
                 self.send_out(e, None, around, out);
             }
             StmtKind::YieldFrom(x) => {
                 let mut e = call(name(YIELD_FROM, span), vec![x], span);
-                self.parts(&mut e, around, out);
+                self.parts(&mut e, Place::Needs, around, out);
                 self.send_out(e, None, around, out);
             }
             StmtKind::Return(e) => {
                 let mut e = e.filter(|e| !matches!(e.kind, ExprKind::None));
                 if let Some(e) = &mut e {
-                    self.settle(e, around, out);
+                    self.settle(e, Place::Looks, around, out);
                 }
                 out.push(self.finish(e, around, span));
                 out.push(stmt(StmtKind::Return(None), span));
@@ -410,33 +453,33 @@ impl Sends<'_> {
             StmtKind::Assign { targets, mut value } => {
                 self.refuse(&targets.iter().collect::<Vec<_>>());
                 if is_yield(&value) {
-                    self.parts(&mut value, around, out);
+                    self.parts(&mut value, Place::Needs, around, out);
                     let none = targets.iter().all(|t| matches!(&t.kind, ExprKind::Name(n) if may_be_none(around.body, n)));
                     let value = self.send_out(value, Some(none), around, out);
                     out.push(stmt(StmtKind::Assign { targets, value }, span));
                 } else {
-                    self.settle(&mut value, around, out);
+                    self.settle(&mut value, Place::Needs, around, out);
                     out.push(stmt(StmtKind::Assign { targets, value }, span));
                 }
             }
             StmtKind::Decl { kind, target, ty, value: Some(mut value) } => {
                 if is_yield(&value) {
-                    self.parts(&mut value, around, out);
+                    self.parts(&mut value, Place::Needs, around, out);
                     let optional = matches!(&ty, Some(TypeExpr { kind: TypeExprKind::Optional(_), .. }));
                     let none = if ty.is_some() { optional } else { matches!(&target.kind, ExprKind::Name(n) if may_be_none(around.body, n)) };
                     value = self.send_out(value, Some(none), around, out);
                 } else {
-                    self.settle(&mut value, around, out);
+                    self.settle(&mut value, Place::Needs, around, out);
                 }
                 out.push(stmt(StmtKind::Decl { kind, target, ty, value: Some(value) }, span));
             }
             StmtKind::AugAssign { op, target, mut value } => {
                 self.refuse(&[&target]);
                 if is_yield(&value) {
-                    self.parts(&mut value, around, out);
+                    self.parts(&mut value, Place::Needs, around, out);
                     value = self.send_out(value, Some(false), around, out);
                 } else {
-                    self.settle(&mut value, around, out);
+                    self.settle(&mut value, Place::Needs, around, out);
                 }
                 out.push(stmt(StmtKind::AugAssign { op, target, value }, span));
             }
@@ -446,7 +489,7 @@ impl Sends<'_> {
                     return;
                 }
                 let mut inner = vec![];
-                self.settle(&mut cond, around, &mut inner);
+                self.settle(&mut cond, Place::Tests, around, &mut inner);
                 let not = Expr { span: cond.span, kind: ExprKind::Not(Box::new(cond)) };
                 inner.push(stmt(StmtKind::If { branches: vec![(not, vec![stmt(StmtKind::Break, span)])], orelse: None }, span));
                 self.steps(body, around, &mut inner);
@@ -461,13 +504,13 @@ impl Sends<'_> {
                     self.step(stmt(StmtKind::If { branches, orelse: Some(vec![rest]) }, span), around, out);
                     return;
                 }
-                self.settle(&mut branches[0].0, around, out);
+                self.settle(&mut branches[0].0, Place::Tests, around, out);
                 let branches = branches.into_iter().map(|(c, b)| (c, self.inner(b, around))).collect();
                 let orelse = orelse.map(|b| self.inner(b, around));
                 out.push(stmt(StmtKind::If { branches, orelse }, span));
             }
             StmtKind::For { target, mut iter, body, orelse } => {
-                self.settle(&mut iter, around, out);
+                self.settle(&mut iter, Place::Needs, around, out);
                 let body = self.inner(body, around);
                 let orelse = orelse.map(|b| self.inner(b, around));
                 out.push(stmt(StmtKind::For { target, iter, body, orelse }, span));
@@ -475,7 +518,8 @@ impl Sends<'_> {
             StmtKind::Func(_) | StmtKind::Class(_) => out.push(s),
             _ => {
                 let mut waits = vec![];
-                exprs_mut(&mut s, &mut |e| self.settle(e, around, &mut waits));
+                let place = if matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Match { .. }) { Place::Tests } else { Place::Needs };
+                exprs_mut(&mut s, &mut |e| self.settle(e, place, around, &mut waits));
                 out.append(&mut waits);
                 blocks_mut(&mut s, &mut |b| {
                     let inner = std::mem::take(b);
@@ -487,19 +531,26 @@ impl Sends<'_> {
     }
 
     /// Takes every `yield` out of an expression.
-    fn settle(&mut self, e: &mut Expr, around: &Around, out: &mut Block) {
+    fn settle(&mut self, e: &mut Expr, place: Place, around: &Around, out: &mut Block) {
         if !asks(e) {
             return;
         }
-        self.parts(e, around, out);
+        self.parts(e, place, around, out);
+        if let ExprKind::Walrus { name, value } = &mut e.kind {
+            if is_yield(value) {
+                let none = place == Place::Tests || place == Place::Looks && may_be_none(around.body, &name.name);
+                let old = std::mem::replace(&mut **value, Expr { kind: ExprKind::None, span: e.span });
+                **value = self.send_out(old, Some(none), around, out);
+            }
+        }
         if is_yield(e) {
             let old = std::mem::replace(e, Expr { kind: ExprKind::None, span: e.span });
-            *e = self.send_out(old, Some(false), around, out);
+            *e = self.send_out(old, Some(place != Place::Needs), around, out);
         }
     }
 
     /// The same for the parts of an expression. What Python evaluates before the last `yield` gets a variable.
-    fn parts(&mut self, e: &mut Expr, around: &Around, out: &mut Block) {
+    fn parts(&mut self, e: &mut Expr, place: Place, around: &Around, out: &mut Block) {
         let sometimes = match &e.kind {
             ExprKind::And(_, b) | ExprKind::Or(_, b) | ExprKind::Coalesce(_, b) => asks(b),
             ExprKind::Cond { then, other, .. } => asks(then) || asks(other),
@@ -526,11 +577,15 @@ impl Sends<'_> {
         });
         let Some(last) = last else { return };
         let is_call = matches!(e.kind, ExprKind::Call { .. });
+        let places: Vec<Place> = (0..=last).map(|i| place_in(e, i, place)).collect();
+        let is_named = matches!(e.kind, ExprKind::Walrus { .. });
         let mut i = 0;
         parts_mut(e, &mut |x| {
             if i <= last {
-                if asks(x) {
-                    self.settle(x, around, out);
+                if is_named && is_yield(x) {
+                    self.parts(x, Place::Needs, around, out);
+                } else if asks(x) {
+                    self.settle(x, places[i], around, out);
                 } else if i < last {
                     self.keep(x, is_call && i == 0, out);
                 }
@@ -583,7 +638,10 @@ impl Sends<'_> {
             stmt(StmtKind::Yield(Some(name(&x, span))), span),
             stmt(StmtKind::Expr(help("hand_on", vec![name(MAIL, span), name(&source, span)], span)), span),
         ];
-        out.push(stmt(StmtKind::For { target: name(&x, span), iter: steps, body, orelse: None }, span));
+        // Whoever closes this generator closes `g` too.
+        let leave = stmt(StmtKind::Expr(help("leave", vec![name(&source, span)], span)), span);
+        let each = stmt(StmtKind::For { target: name(&x, span), iter: steps, body, orelse: None }, span);
+        out.push(stmt(StmtKind::Try { body: vec![each], handlers: vec![], orelse: None, finally: Some(vec![leave]) }, span));
         if none.is_none() {
             return Expr { kind: ExprKind::None, span };
         }

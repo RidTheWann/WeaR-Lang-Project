@@ -1,0 +1,18 @@
+task got x
+t 1
+task got x
+true
+5
+sum [1, 2]
+3
+s 0
+s 0
+task got none
+end true
+task got none
+s 1
+task got none
+end true
+0
+7
+7

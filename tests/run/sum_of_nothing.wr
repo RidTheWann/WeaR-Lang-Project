@@ -1,0 +1,21 @@
+# the sum of no numbers is 0: for `Decimal` and `Fraction`, and `-sum(...)` is no -0.0
+from decimal import Decimal
+from fractions import Fraction
+def total(xs): return sum(xs)
+print(total([Decimal("1.50"), Decimal("2")]), total([x for x in [Decimal("1")] if x > 5]))
+print(total([Fraction(1, 2)] * 3), total([Fraction(1, 2)][:0]))
+class Cart:
+    def __init__(self, items): self.items = items
+    def total(self): return sum(p * n for p, n in self.items)
+print(Cart([(Decimal("2.5"), 2)]).total(), Cart([(Decimal("2.5"), 2)][1:]).total())
+print(sum({"a": Decimal("1")}.values()), sum(d for d in {"a": Decimal("1")}.values() if d > 3))
+print(f"{sum(d for d in [Decimal('1')] if d > 3):.2f}")
+print(sum([Decimal("1")], Decimal("0.5")))
+out = [-3.5, 2.0]
+print(f"{-sum(v for v in out if v < 0):.1f} {-sum([v for v in out if v > 5]):.1f} {-sum(v for v in out if v > 5):.1f}")
+print(-sum([1, 2]), -sum(x for x in [1, 2]), -sum(x for x in [1] if x > 3), -sum({1.5, 2.5}))
+print(f"{-sum([0.0]):.1f} {-sum(x for x in [0.0, 0.0]):.1f} {-sum([0.1] * 10)}")
+def debt(rows): return -sum(r["amount"] for r in rows if r["amount"] < 0)
+print(f"{debt([{'amount': -2.5}]):.2f} {debt([{'amount': 2.5}]):.2f}")
+x = 3.0 * -sum(v for v in out if v > 9)
+print(f"{x:.1f}")

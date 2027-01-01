@@ -56,6 +56,21 @@ impl<'a> Checker<'a> {
         self.t.has_error(t) || self.find_method(t, "__next__", Some(0)).is_some()
     }
 
+    /// What a function with `yield` gives.
+    pub(super) fn is_generator(&self, t: Ty) -> bool {
+        self.iter_elem(t).is_some() || self.is_sending(t)
+    }
+
+    /// A generator that gets values, see `sends.rs`.
+    pub(super) fn is_sending(&self, t: Ty) -> bool {
+        matches!(self.t.kind_ref(t), TyK::Nom(d, _) if self.d.stop_classes.is_some_and(|c| c[2] == *d))
+    }
+
+    /// [`Checker::is_iterator`], or a value of any kind in a program that puts generators among them.
+    pub(super) fn may_step(&mut self, t: Ty) -> bool {
+        self.is_iterator(t) || self.is_json(t) && self.holds_steps()
+    }
+
     /// Return type of a function with `yield`.
     pub fn generator_ret(&mut self, def: &FuncDef, module: ModId, generics: &[(Name, Ty)], site: late::Site) -> Ty {
         let Some(te) = &def.ret else {
@@ -199,6 +214,9 @@ impl<'a> Checker<'a> {
                 self.after_call();
                 return vec![];
             }
+            if ret.inferred && self.gives_any(x.ty, elem, ret.first.is_none(), &Why::Element, at) {
+                return vec![];
+            }
             match self.try_coerce(x, elem) {
                 Ok(x) => x,
                 Err(x) if self.widen(x.ty, elem, &Why::Return(name.clone()), at) => return vec![],
@@ -289,10 +307,21 @@ impl<'a> Checker<'a> {
             TyK::Nom(d, args) if d == sending && self.t.unify(args[0], elem) => {
                 let span = e.span;
                 let e = self.settled(e);
-                Ok(self.prelude_call("__elements_of", vec![e], span))
+                Ok(self.prelude_call("__steps_of", vec![e], span))
             }
             _ => Err(e),
         }
+    }
+
+    /// `for x in g`, `sum(g)` where `g` is a generator that can get values: these only ask for its elements.
+    pub fn steps_of(&mut self, x: TExpr) -> TExpr {
+        let ty = self.concrete(x.ty);
+        let sending = self.d.stop_classes.map(|c| c[2]);
+        if !matches!(self.t.get(ty), TyK::Nom(d, _) if Some(d) == sending) {
+            return x;
+        }
+        let span = x.span;
+        self.prelude_call("__steps_of", vec![x], span)
     }
 
     /// The results of the generators that are asked for a value in a block.
@@ -310,6 +339,23 @@ impl<'a> Checker<'a> {
         );
         let of = |s: &Self, t| if let TyK::Nom(d, args) = s.t.get(t) { args.get(2).copied().filter(|_| d == sending) } else { None };
         found.into_iter().filter_map(|t| of(self, t)).collect()
+    }
+
+    /// `return e.value` in a function that declares its result: only a generator that has ended before has no value.
+    pub(super) fn sure_stop_value(&mut self, x: TExpr, name: &str) -> TExpr {
+        fn is_stop(x: &TExpr, with: DeclId, t: &Types) -> bool {
+            match &x.kind {
+                TK::Block(_, x) => is_stop(x, with, t),
+                TK::Cond(test, ..) => matches!(&test.kind, TK::IsInstance(_, c) if matches!(t.kind_ref(*c), TyK::Nom(d, _) if *d == with)),
+                _ => false,
+            }
+        }
+        let (Some([_, with, _]), TyK::Optional(t)) = (self.d.stop_classes, self.t.get(x.ty)) else { return x };
+        if self.strict || !is_stop(&x, with, &self.t) {
+            return x;
+        }
+        let how = Use::Other(format!("{name}() must return {}, not None", self.python_name(t)));
+        self.or_raise(x, t, &how)
     }
 
     /// `e.value` of a `StopIteration`: what the generator returned. The calls in the `try` tell its type, or if

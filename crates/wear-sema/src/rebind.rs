@@ -28,9 +28,13 @@ pub type Site = (ModId, Name, Span);
 /// Separates the name that the user wrote from the number of the variable. No identifier contains it.
 pub const MARK: char = '\u{2063}';
 
-/// Shows variables under the name that they have in the program.
+/// Shows variables under the name that they have in the program, and the class of generators that get values as
+/// `Generator[Y, S, R]`.
 pub fn plain_names(d: &mut Diag) {
     let clean = |t: &mut String| {
+        if t.contains("__Sending[") {
+            *t = t.replace("__Sending[", "Generator[");
+        }
         if t.contains(MARK) {
             let mut parts = t.split(MARK);
             let first = parts.next().unwrap_or_default().to_string();
@@ -135,8 +139,13 @@ impl Made {
     }
 }
 
-/// Splits the variable `name` of the innermost function around `at`. False: all its values meet.
-pub fn split(body: &mut Block, name: &Name, at: Span, count: &mut usize) -> bool {
+/// Splits the variable `name` of the innermost function around `at`. False: all its values meet. `sure`: the value there
+/// does not fit, so other ways may be tried, too.
+pub fn split(body: &mut Block, name: &Name, at: Span, sure: bool, count: &mut usize) -> bool {
+    if !sure {
+        let plain = inner_with(body, at, count, &mut |b, params, count| apply(b, params, name, false, count));
+        return plain.unwrap_or_else(|| apply(body, None, name, false, count));
+    }
     inner(body, name, at, count).unwrap_or_else(|| apply_at(body, None, name, at, count))
 }
 
@@ -246,6 +255,11 @@ fn with_copies(b: &mut Block, name: &Name, at: Span) -> bool {
         blocks_mut(s, &mut |b| done |= with_copies(b, name, at));
         let StmtKind::If { branches, orelse } = &mut s.kind else { continue };
         let Some(span) = branches.iter().find(|b| tests_type(&b.0, name)).map(|b| b.0.span) else { continue };
+        let base = name.split(MARK).next().unwrap_or(name);
+        let joined = |b: &Block| b.iter().any(|s| is_copy(s) && matches!(&s.kind, StmtKind::Assign { value, .. } if matches!(&value.kind, ExprKind::Name(n) if n.split(MARK).next() == Some(base))));
+        if branches.iter().any(|b| joined(&b.1)) {
+            continue;
+        }
         let blocks = branches.iter_mut().map(|b| &mut b.1).chain([orelse.get_or_insert_with(Vec::new)]);
         for b in blocks {
             let copy = || crate::decorate::name(name, span);

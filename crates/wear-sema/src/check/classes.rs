@@ -587,13 +587,14 @@ impl<'a> Checker<'a> {
         let annotated = self.is_annotated(f);
         let method_params = &params[usize::from(has_self)..];
         // `f.raw` and other names made by `decorate.rs` are shown as `f`.
-        let own_name = def.name.name.split(['.', '@']).next().unwrap_or_default();
+        let own_name = def.name.name.split(['.', '@', '~']).next().unwrap_or_default();
         let base_name = match self_ty {
             Some(t) if decl.owner != FnOwner::None => format!("{}.{own_name}", self.show(t)),
             _ => own_name.to_string(),
         };
         let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
-        let shown = self.t.show_all(method_params);
+        // The steps of a generator, see `sends.rs`, get one thing more than the program writes.
+        let shown = self.t.show_all(&method_params[usize::from(def.name.name.contains('~') && !method_params.is_empty())..]);
         // `Proxy.__getattr__ size`; the name of a type may have a space, too.
         let (generic, name) = match base_name.rsplit_once(' ').filter(|_| own_name.contains(' ')) {
             Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown)),

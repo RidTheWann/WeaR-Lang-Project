@@ -209,6 +209,7 @@ pub fn load(
     let hooks = std::mem::take(&mut l.hooks);
     crate::attr_hooks::run(&mut l.out, hooks, l.diags);
     crate::class_attrs::keep_places(&mut l.out);
+    crate::gen_beside::run(&mut l.out);
     if l.out.reflects {
         crate::open_attrs::add(&mut l.out);
     }
@@ -351,6 +352,9 @@ impl ModuleLoader<'_> {
             }
             if self.map.file(file).text.contains("map(") && !crate::kinds::defines(&ast.body, "map") {
                 crate::star_args::map_rows(&mut ast.body);
+            }
+            if self.map.file(file).text.contains("next(") {
+                crate::kept_steps::module(&mut ast.body);
             }
             crate::lasting::module(&mut ast.body);
             crate::typing::open_checks(&mut ast.body);

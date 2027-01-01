@@ -294,6 +294,8 @@ impl<'a> Checker<'a> {
                             TyK::Tuple(ts) => !ts.is_empty() && !self.all_fit(&ts, t),
                             _ => false,
                         });
+                        // `return row["name"], 1` where another `return` gives a `str` here.
+                        let other = other || !self.strict && w.is_some_and(|w| self.is_inferred(w) && self.became_any(v.ty, w));
                         match w {
                             Some(w) if !other && !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
                             _ => self.none_is_optional(v),
@@ -1772,6 +1774,7 @@ impl<'a> Checker<'a> {
         } else if known.is_none() && (self.is_class(t) || self.may_mix(t) && !self.open_count(t)) {
             // Objects of other classes, or values of another type, may be added later.
             let v = self.open(span, 0);
+            self.gives_any(t, v, true, &Why::Element, span);
             if self.t.open_var(v).is_none() || self.t.unify(v, t) {
                 t = v;
             }
@@ -2534,6 +2537,19 @@ impl<'a> Checker<'a> {
                 let ty = self.concrete(x.ty);
                 Some(self.only_stops(ty))
             }
+            // One of the arguments makes its elements when they are asked for, and may be endless.
+            ("__is_lazy", args) => {
+                let mut found = false;
+                for a in args {
+                    let x = self.expr(&a.value, None);
+                    found |= self.is_lazy(x.ty);
+                }
+                Some(found)
+            }
+            ("__is_sequence", [x]) => {
+                let x = self.expr(&x.value, None);
+                Some(self.is_sequence(x.ty))
+            }
             // Several variables can hold the same one: a list, a dict, a set or an object of a class.
             ("__is_shared", [x]) => {
                 let x = self.expr(&x.value, None);
@@ -2852,18 +2868,7 @@ impl<'a> Checker<'a> {
             };
             return Cond { expr, yes, no, known: None };
         }
-        let mark = self.t.mark();
-        let same = match (self.t.get(plain), self.t.get(target)) {
-            // `x is list` matches every list.
-            (TyK::Tuple(_), TyK::Tuple(b)) if b.is_empty() => true,
-            (TyK::Nom(..), TyK::Tuple(b)) if b.is_empty() => self.long_tuple(plain).is_some(),
-            // `isinstance(settings, dict)`
-            (TyK::Nom(..), TyK::Dict(..) | TyK::List(_)) => self.container_in(plain).is_some_and(|t| self.t.unify(t, target)),
-            _ => self.t.unify(plain, target),
-        };
-        if !same {
-            self.t.rollback(mark);
-        }
+        let same = self.same_kind(plain, target);
         if optional && same {
             // Behind `if x is none: return` the answer is known, and only one branch is compiled.
             let known = path.as_ref().and_then(|p| self.cxr().flow.narrow.iter().find(|n| n.0 == *p)).map(|n| n.1);
@@ -2877,6 +2882,23 @@ impl<'a> Checker<'a> {
             self.never_true(plain, target, span);
         }
         fixed(self, x, same)
+    }
+
+    /// Every value of the type `plain`, which is no class, is a `target`.
+    pub(super) fn same_kind(&mut self, plain: Ty, target: Ty) -> bool {
+        let mark = self.t.mark();
+        let same = match (self.t.get(plain), self.t.get(target)) {
+            // `x is list` matches every list.
+            (TyK::Tuple(_), TyK::Tuple(b)) if b.is_empty() => true,
+            (TyK::Nom(..), TyK::Tuple(b)) if b.is_empty() => self.long_tuple(plain).is_some(),
+            // `isinstance(settings, dict)`
+            (TyK::Nom(..), TyK::Dict(..) | TyK::List(_)) => self.container_in(plain).is_some_and(|t| self.t.unify(t, target)),
+            _ => self.t.unify(plain, target),
+        };
+        if !same {
+            self.t.rollback(mark);
+        }
+        same
     }
 
     /// A test of `x` whose answer is known to the compiler.

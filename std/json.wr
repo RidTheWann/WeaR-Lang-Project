@@ -130,7 +130,7 @@ enum Json:
             case List(items): return any(x == value for x in items)
             case Tuple(items): return any(x == value for x in items)
             case Str(text): return value.__as_str() in text
-            case Other(x): return any(y == value for y in x.each())
+            case Other(x): return any(y == value for y in x.steps())
             case _: raise TypeError(f"argument of type '{self.__type_name()}' is not iterable")
 
     # The elements of a list, the names of the fields of an object or the characters of a text.
@@ -142,6 +142,25 @@ enum Json:
             case Tuple(items): return items
             case Other(x): return x.each()
             case _: raise TypeError(f"'{self.__type_name()}' object is not iterable")
+    # The same one by one, if a program puts generators among its data.
+    def __walk(self) -> iter[Json]:
+        match self:
+            case Other(x): return x.steps()
+            case _: return iter(self.__iter__())
+    # The elements for a place that wants an `iter[str]`, ...
+    def __walk_str(self) -> iter[str]:
+        for v in self.__walk(): yield v.__as_str()
+    def __walk_int(self) -> iter[int]:
+        for v in self.__walk(): yield v.__as_int()
+    def __walk_float(self) -> iter[float]:
+        for v in self.__walk(): yield v.__as_float()
+    def __walk_bool(self) -> iter[bool]:
+        for v in self.__walk(): yield v.__as_bool()
+    # `next(j)`
+    def __advance(self) -> Json:
+        match self:
+            case Other(x): return x.advance()
+            case _: raise TypeError(f"'{self.__type_name()}' object is not an iterator")
     def keys(self) -> list[str]: return list(self._fields("keys").keys())
     def values(self) -> list[Json]: return list(self._fields("values").values())
     def items(self) -> list[(str, Json)]: return list(self._fields("items").items())
@@ -694,6 +713,8 @@ class _Thing:
     def is_true(self) -> bool: return true
     def size(self) -> int: raise TypeError(f"object of type '{self.type_name()}' has no len()")
     def each(self) -> list[Json]: raise TypeError(f"'{self.type_name()}' object is not iterable")
+    def steps(self) -> iter[Json]: return iter(self.each())
+    def advance(self) -> Json: raise TypeError(f"'{self.type_name()}' object is not an iterator")
     def item(self, key: Json) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
     def set_item(self, key: Json, value: Json): raise TypeError(f"'{self.type_name()}' object does not support item assignment")
     def remove_item(self, key: Json): raise TypeError(f"'{self.type_name()}' object doesn't support item deletion")
@@ -788,6 +809,16 @@ class _Held[T](_Thing):
             return [to_json(x) for x in self.value]
         else:
             raise TypeError(f"'{self.type_name()}' object is not iterable")
+    def steps(self) -> iter[Json]:
+        if __is_lazy(self.value):
+            return (to_json(x) for x in self.value)
+        else:
+            return super().steps()
+    def advance(self) -> Json:
+        if __has_method(self.value, "__next__"):
+            return to_json(next(self.value))
+        else:
+            return super().advance()
     # A dict whose keys are not texts is a `dict[Json, Json]` here.
     def item(self, key: Json) -> Json:
         if self.value is dict:
