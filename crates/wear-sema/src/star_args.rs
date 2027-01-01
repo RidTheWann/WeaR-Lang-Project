@@ -7,6 +7,23 @@ use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
+/// `map(f, *rows)` takes as many lists as `rows` has: `[f(*c) for c in zip(*rows)]`.
+pub fn map_rows(b: &mut Block) {
+    crate::decorate::rewrite(b, &mut |e| {
+        let span = e.span;
+        let ExprKind::Call { callee, args } = &e.kind else { return };
+        let (ExprKind::Name(n), [f, rows]) = (&callee.kind, &args[..]) else { return };
+        if &**n != "map" || f.name.is_some() || !matches!(rows.value.kind, ExprKind::Star(_)) || !matches!(f.value.kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Lambda { .. }) {
+            return;
+        }
+        let name = |n: &str| expr(ExprKind::Name(n.into()), span);
+        let one = |value: Expr| vec![Arg { name: None, value }];
+        let elt = ExprKind::Call { callee: Box::new(f.value.clone()), args: one(expr(ExprKind::Star(name("__column").into()), span)) };
+        let iter = expr(ExprKind::Call { callee: name("zip").into(), args: one(rows.value.clone()) }, span);
+        e.kind = ExprKind::ListComp { elt: expr(elt, span).into(), clauses: vec![CompClause::For { target: name("__column"), iter }] };
+    });
+}
+
 pub fn block(b: &mut Block) {
     for s in b {
         match &mut s.kind {

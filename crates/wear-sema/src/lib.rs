@@ -369,13 +369,13 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         }
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
+            wishes.callables |= c.wants_callables || c.judge_unsure_counts();
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
             wishes.float_lists.append(&mut c.float_lists);
             wishes.may_grow |= c.may_grow;
             wishes.may_mix_variables |= c.may_mix;
             wishes.may_share |= c.may_share;
-            wishes.callables |= c.wants_callables;
             wishes.mix.extend(c.wants_mix.iter());
             wishes.apart.extend(c.apart.iter().map(|(a, b)| (name(*a).0, name(*a).1, name(*b).0, name(*b).1)));
             return Err(diags);
@@ -407,6 +407,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
                 return Err(diags);
             }
         }
+        c.judge_unsure_counts();
         wishes.loses_names.extend(&c.loses_names);
         wishes.wants_any_functions |= c.wants_any_functions;
         return Ok((program, diags));

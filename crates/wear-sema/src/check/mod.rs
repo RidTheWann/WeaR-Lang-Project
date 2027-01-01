@@ -552,6 +552,10 @@ pub struct Checker<'a> {
     /// Parameters to which functions are given as such a value, and those for which that would help.
     pub named_params: HashSet<Span>,
     pub loses_names: HashSet<Span>,
+    /// The types of functions with default values that are used as values, and those of the function values (parameters, or
+    /// `None` for other places) that are called with a list of arguments.
+    some_arity: Vec<Ty>,
+    unsure_counts: Vec<(Option<Span>, Ty)>,
     /// It would help if functions became values of any kind.
     pub wants_any_functions: bool,
     /// Some place asks which values there are among those of any kind, see `things.rs`; how many there were at the end of the last pass.
@@ -746,6 +750,8 @@ impl<'a> Checker<'a> {
             any_functions: false,
             named_params: HashSet::new(),
             loses_names: HashSet::new(),
+            some_arity: vec![],
+            unsure_counts: vec![],
             wants_any_functions: false,
             asked_held: false,
             held_before: 0,

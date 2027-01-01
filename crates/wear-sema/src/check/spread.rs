@@ -862,7 +862,8 @@ impl<'a> Checker<'a> {
                 let x = self.av(&a.value, Some(BOOL));
                 args.push(self.coerce(x, BOOL, &Why::Element));
             }
-            return self.prelude_call("__columns", args, span);
+            let steps = self.is_iterator(row);
+            return self.prelude_call(if steps { "__columns_step_by_step" } else { "__columns" }, args, span);
         };
         let (s, rows) = self.temp("rows", rows);
         let mut ss = vec![s];

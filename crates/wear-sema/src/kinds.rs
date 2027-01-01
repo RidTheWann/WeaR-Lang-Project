@@ -21,6 +21,21 @@ use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
+/// The module has something of its own with this name.
+pub fn defines(body: &Block, n: &str) -> bool {
+    let mut times: HashMap<Name, usize> = HashMap::new();
+    count(body, &mut times);
+    times.contains_key(n) || declares(body, n)
+}
+
+fn declares(b: &Block, n: &str) -> bool {
+    b.iter().any(|s| match &s.kind {
+        StmtKind::Func(f) => &*f.name.name == n || declares(&f.body, n),
+        StmtKind::Class(c) => &*c.name.name == n || c.methods.iter().any(|m| declares(&m.body, n)),
+        _ => scan::child_blocks(s).into_iter().any(|b| declares(b, n)),
+    })
+}
+
 pub fn module(body: &mut Block) {
     let mut times: HashMap<Name, usize> = HashMap::new();
     count(body, &mut times);

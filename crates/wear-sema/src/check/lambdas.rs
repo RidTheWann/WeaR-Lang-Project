@@ -144,8 +144,19 @@ impl<'a> Checker<'a> {
                 fixed.push(TStmt { kind: TS::Let(v, Some(x)), span });
             }
         }
+        // Only a function of the program: how many arguments `print` gets does not matter to anybody else.
+        let several = match &src {
+            LamSrc::Name(e) if !self.cxr().env.is_std && self.any_params(&super::things::AnyFn::Expr(e)).is_some() => {
+                let (least, most) = self.arity_of(e);
+                most > least
+            }
+            _ => false,
+        };
         let r = self.closure(src, params, ret, span);
         self.frame().scopes.pop();
+        if several {
+            self.some_arity.push(r.ty);
+        }
         let TK::Lambda(id) = r.kind else { return r };
         self.lambdas[id.ix()].arity = arity;
         self.lambdas[id.ix()].or_none = or_none;

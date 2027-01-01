@@ -73,8 +73,8 @@ fn inner(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
 }
 
 fn fits(f: &FuncDef) -> bool {
-    let plain = f.params.iter().all(|p| !p.star && !p.rest && p.default.as_ref().is_none_or(constant));
-    plain && f.params.iter().any(|p| p.default.is_some()) && f.decorators.is_empty() && f.generics.is_empty()
+    let plain = f.params.iter().all(|p| p.default.as_ref().is_none_or(constant));
+    plain && f.params.iter().any(|p| p.default.is_some() || p.star || p.rest) && f.decorators.is_empty() && f.generics.is_empty()
 }
 
 /// The type has one of these names in it.
@@ -154,10 +154,17 @@ fn value(e: &mut Expr, f: &FuncDef, class: &Name, used: &mut bool) {
     }
 }
 
-/// `inc(by)`, `hi(name, end=end)`
+/// `inc(by)`, `hi(name, *rest, end=end, **options)`
 fn passed(callee: Expr, f: &FuncDef) -> Expr {
     let at = callee.span;
-    let arg = |p: &Param| Arg { name: p.named.then(|| p.name.clone()), value: name(&p.name.name, at) };
+    let arg = |p: &Param| {
+        let x = name(&p.name.name, at);
+        match () {
+            _ if p.star => Arg { name: None, value: Expr { kind: ExprKind::Star(Box::new(x)), span: at } },
+            _ if p.rest => Arg { name: Some(ident("**", at)), value: x },
+            _ => Arg { name: p.named.then(|| p.name.clone()), value: x },
+        }
+    };
     Expr { kind: ExprKind::Call { callee: Box::new(callee), args: f.params.iter().map(arg).collect() }, span: at }
 }
 
@@ -175,7 +182,12 @@ fn object(f: &FuncDef, class: &Name, outer: &[Name]) -> Stmt {
     let start = StmtKind::Assign { targets: vec![attr("self", &field, at)], value: name("f", at) };
     let mut run = passed(attr("self", &field, at), f);
     if let ExprKind::Call { args, .. } = &mut run.kind {
-        args.iter_mut().for_each(|a| a.name = None);
+        for a in args {
+            a.name = None;
+            if let ExprKind::Star(x) = &a.value.kind {
+                a.value = (**x).clone();
+            }
+        }
     }
     let known = |p: &Param| Param { ty: p.ty.clone().filter(|t| !names(t, outer)), ..p.clone() };
     let params = [own()].into_iter().chain(f.params.iter().map(known)).collect();
