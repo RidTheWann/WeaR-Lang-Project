@@ -122,7 +122,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__takes_none"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__takes_none" | "__some_have"),
                 _ => false,
             };
             if is_test {
@@ -2701,6 +2701,7 @@ impl<'a> Checker<'a> {
             Bi::DataReplace => return self.data_replace("replace", args, span),
             Bi::DataDict => return self.data_dict("asdict", args, span),
             Bi::DataTuple => return self.data_tuple(args, span),
+            Bi::Ask => return self.ask(args, span),
             Bi::Top => {
                 let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
                 return self.as_top(x, span);
@@ -2806,7 +2807,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Ask | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

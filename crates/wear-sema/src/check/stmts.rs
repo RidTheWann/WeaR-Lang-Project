@@ -1521,6 +1521,7 @@ impl<'a> Checker<'a> {
             (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",
             (TyK::Set(_), Sub, TyK::Set(_)) => "difference_update",
             (TyK::Set(_), BitXor, TyK::Set(_)) => "symmetric_difference_update",
+            (TyK::Nom(..), ..) if self.is_json(old.ty) && !self.strict => return Ok(self.change_any(op, old, y, span)),
             (TyK::Nom(..), ..) => {
                 let name = super::ops::op_name(op).1.replacen("__", "__i", 1);
                 if self.find_method(old.ty, &name, Some(1)).is_none() {
