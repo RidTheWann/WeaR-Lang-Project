@@ -132,6 +132,7 @@ pub struct Parsed {
     pub mixes: bool,
     /// Its annotations say that they do.
     pub says_mixed: bool,
+    pub inner_uses: Vec<crate::inner_classes::Use>,
 }
 
 /// `word` stands in the text, and not only as a part of another name.
@@ -338,8 +339,9 @@ impl ModuleLoader<'_> {
                 }
             }
         }
+        let mut inner_uses = vec![];
         if !is_std {
-            crate::inner_classes::module(&mut ast.body, self.diags);
+            inner_uses = crate::inner_classes::module(&mut ast.body, self.diags);
             if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::sends::module(&mut ast.body, self.diags);
             }
@@ -456,7 +458,7 @@ impl ModuleLoader<'_> {
         self.out.redirects |= has(&["redirect_stdout"]) || has(&["sys.stdout"]) && decorate::replaced_stdout(&mut ast.body);
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
-        self.out.mods.push(Parsed { ast, name, is_std, unions, mixes: false, says_mixed });
+        self.out.mods.push(Parsed { ast, name, is_std, unions, mixes: false, says_mixed, inner_uses });
         let id = ModId(self.out.mods.len() as u32 - 1);
         self.hooks.extend(hooks.into_iter().map(|h| h.of(id)));
         self.done.insert(path, id);

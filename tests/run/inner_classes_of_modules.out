@@ -1,0 +1,7 @@
+[tea x2, cup x1, pot x3] Kind.BUY true 2
+empty milk Empty
+['Line', 'Line', 'Line', 'Line'] true
+sell buy
+rice x9 x x1
+[book as a gift, book x2] Kind.SELL Gift [x x4, x as a gift]
+y as a gift y x1 Line

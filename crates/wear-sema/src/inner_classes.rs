@@ -11,7 +11,9 @@
 //! Here every way to say it becomes that one name: `_Node` in the class body, `Stack._Node`, `self._Node`, `cls._Node`.
 //! What another module says (`from stack import Stack`) is found by `Decls::inner_class`.
 
+use crate::decls::Decls;
 use crate::decorate::{blocks_mut, rewrite, rewrite_expr};
+use crate::modules::Loaded;
 use crate::scan::Name;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -37,11 +39,15 @@ struct Classes {
     bases: HashMap<Name, Vec<Name>>,
 }
 
-pub fn module(body: &mut Block, diags: &mut Vec<Diag>) {
+/// `self._Node` in a method of the class with the name in front
+pub type Use = (Name, Ident);
+
+/// Gives back what the methods say through `self`, for classes of other modules, see [`replaced`].
+pub fn module(body: &mut Block, diags: &mut Vec<Diag>) -> Vec<Use> {
     let mut classes = Classes::default();
     collect(body, &mut classes);
     if classes.inner.is_empty() {
-        return;
+        return vec![];
     }
     // `class B(A):`, where both stand in the body of one class
     let known = |bases: &HashMap<Name, Vec<Name>>, class: &str, n: &Name| {
@@ -50,7 +56,35 @@ pub fn module(body: &mut Block, diags: &mut Vec<Diag>) {
     };
     let full = classes.bases.iter().map(|(c, bs)| (c.clone(), bs.iter().map(|b| known(&classes.bases, c, b)).collect())).collect();
     classes.bases = full;
-    Pass { c: &classes, diags }.block(body);
+    let mut pass = Pass { c: &classes, diags, uses: vec![] };
+    pass.block(body);
+    pass.uses
+}
+
+/// `class Big(Order): class Line: ...` in another module than `Order`, whose methods say `self.Line`
+pub fn replaced(d: &Decls, l: &Loaded, diags: &mut Vec<Diag>) {
+    for (m, p) in l.mods.iter().enumerate() {
+        for (class, name) in &p.inner_uses {
+            let Some(t) = d.scopes[m].get(class).and_then(|e| e.ty) else { continue };
+            if let Some(other) = d.replaces_inner(t, &name.name) {
+                diags.push(unclear(name, class, &d.ty(other).name));
+            }
+        }
+    }
+}
+
+/// The error of a `self._Node` that is another class for some objects.
+pub fn unclear(name: &Ident, class: &str, other: &str) -> Diag {
+    let short = &name.name;
+    Diag::error(
+        name.span,
+        format!("`{short}` is a class in `{class}` and another one in `{other}`, so this one would be known only when the program runs"),
+        format!("`{short}` adalah kelas di `{class}` dan kelas lain di `{other}`, jadi yang mana baru diketahui saat program berjalan"),
+    )
+    .help(
+        format!("write `{class}.{short}`, or a method that makes the object and that `{other}` overrides"),
+        format!("tulis `{class}.{short}`, atau metode yang membuat objeknya dan ditimpa oleh `{other}`"),
+    )
 }
 
 fn collect(b: &mut Block, out: &mut Classes) {
@@ -191,6 +225,7 @@ impl Classes {
 struct Pass<'a> {
     c: &'a Classes,
     diags: &'a mut Vec<Diag>,
+    uses: Vec<Use>,
 }
 
 impl Pass<'_> {
@@ -249,7 +284,7 @@ impl Pass<'_> {
 
     /// `self._Node(v)`
     fn method(&mut self, m: &mut FuncDef, class: &Name) {
-        let mut wrong = vec![];
+        let (mut wrong, mut uses) = (vec![], vec![]);
         let c = self.c;
         rewrite(&mut m.body, &mut |e| {
             let ExprKind::Attr { obj, name, optional: false } = &e.kind else { return };
@@ -262,25 +297,14 @@ impl Pass<'_> {
             };
             let Some(n) = c.find(class, &name.name).filter(|_| of_self) else { return };
             if let Some(other) = c.replaced(class, &name.name) {
-                wrong.push((name.clone(), n, other.clone()));
+                wrong.push(unclear(name, n.rsplit_once('.').map_or("", |n| n.0), other));
                 return;
             }
+            uses.push((class.clone(), name.clone()));
             e.kind = ExprKind::Name(n);
         });
-        for (name, n, other) in wrong {
-            let (short, class) = (&name.name, n.rsplit_once('.').map_or("", |n| n.0));
-            self.diags.push(
-                Diag::error(
-                    name.span,
-                    format!("`{short}` is a class in `{class}` and another one in `{other}`, so this one would be known only when the program runs"),
-                    format!("`{short}` adalah kelas di `{class}` dan kelas lain di `{other}`, jadi yang mana baru diketahui saat program berjalan"),
-                )
-                .help(
-                    format!("write `{class}.{short}`, or a method that makes the object and that `{other}` overrides"),
-                    format!("tulis `{class}.{short}`, atau metode yang membuat objeknya dan ditimpa oleh `{other}`"),
-                ),
-            );
-        }
+        self.diags.extend(wrong);
+        self.uses.extend(uses);
         self.c.others(&mut m.body, Some(class));
         self.block(&mut m.body);
     }

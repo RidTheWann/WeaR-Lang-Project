@@ -1153,8 +1153,15 @@ impl<'a> Checker<'a> {
                     return self.module_member(e, m, name, want, wide);
                 }
                 if let Some(d) = en.ty {
-                    return self.type_member(e, d, name, want);
+                    // `Order.Line` with a class in the body of `Order`
+                    return match en.member(&self.d, &name.name) {
+                        Some(inner) => self.entry_value(e, &inner, want),
+                        None => self.type_member(e, d, name, want),
+                    };
                 }
+            }
+            if let Some(inner) = self.inner_of_self(obj, name) {
+                return self.entry_value(e, &inner, want);
             }
             if let Some(x) = self.init_field(obj, name, span) {
                 return x;
@@ -1181,6 +1188,21 @@ impl<'a> Checker<'a> {
         let place = self.field_of(o, name, span, want);
         let place = if wide { place } else { self.narrowed(place) };
         self.late_read(place)
+    }
+
+    /// `self.Line` where the base class `Order` of another module has the class `Line` in its body. Those of the same
+    /// module are known already, see `inner_classes.rs`.
+    pub(super) fn inner_of_self(&mut self, obj: &Expr, name: &ast::Ident) -> Option<Entry> {
+        if !matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") {
+            return None;
+        }
+        let TyK::Nom(d, _) = self.t.get(self.cxr().env.self_ty?) else { return None };
+        let inner = self.d.inner_class(d, &name.name).filter(|_| !self.d.has_member(d, &name.name))?;
+        if let Some(other) = self.d.replaces_inner(d, &name.name) {
+            let (class, other) = (self.d.ty(d).name.clone(), self.d.ty(other).name.clone());
+            self.diag(crate::inner_classes::unclear(name, &class, &other));
+        }
+        Some(inner)
     }
 
     fn module_member(&mut self, e: &'a Expr, m: ModId, name: &ast::Ident, want: Option<Ty>, wide: bool) -> TExpr {
