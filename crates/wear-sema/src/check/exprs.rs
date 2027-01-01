@@ -346,11 +346,10 @@ impl<'a> Checker<'a> {
                 }
                 let x = self.value(a, hint);
                 if *op == ast::BinOp::Mod && self.t.get(x.ty) == TyK::Str {
-                    if let TK::Str(s) = &x.kind {
-                        return self.percent(&s.clone(), b, a.span, span);
-                    }
-                    self.value(b, None);
-                    return self.unknown_format("`%`", a.span);
+                    return match self.constant_text(a, &x) {
+                        Some(text) => self.percent(&text, b, a.span, span),
+                        None => self.percent_later(x, b, span),
+                    };
                 }
                 let y = self.value(b, hint);
                 self.binary(*op, x, y, span)
@@ -1872,7 +1871,7 @@ impl<'a> Checker<'a> {
                         }),
                         None => {
                             let x = self.view_text(expr, x);
-                            out.push(self.to_str(x));
+                            out.push(self.shown_text(x));
                         }
                     }
                 }
@@ -3090,11 +3089,13 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> TExpr {
         let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
+        let collecting = std::mem::take(&mut self.cx().collecting) == Some(span);
         let c = self.cond(cond);
         if let Some(k) = c.known {
             self.cx().flow = if k { c.yes } else { c.no };
             let v = if k { then } else { other };
             self.cx().as_text = as_text.then_some(v.span);
+            self.cx().collecting = collecting.then_some(v.span);
             let v = self.expr(v, want);
             return if c.expr.is_literal() { v } else { block(vec![TStmt { kind: TS::Expr(c.expr), span }], v) };
         }
@@ -3116,6 +3117,7 @@ impl<'a> Checker<'a> {
         }
         self.cx().flow = c.yes;
         self.cx().as_text = as_text.then_some(then.span);
+        self.cx().collecting = collecting.then_some(then.span);
         let x = self.expr(then, want);
         if second && !first {
             self.result_type(x.ty);
@@ -3127,8 +3129,16 @@ impl<'a> Checker<'a> {
             self.cx().result = result;
         }
         self.cx().as_text = as_text.then_some(other.span);
+        self.cx().collecting = collecting.then_some(other.span);
         let y = self.expr(other, hint);
         self.cx().as_text = None;
+        self.cx().collecting = None;
+        // `seen.update(new if new else [0])`
+        let (x, y) = match want.filter(|_| collecting) {
+            Some(w) if matches!(self.t.get(w), TyK::Dict(..)) => (self.as_dict(x, true), self.as_dict(y, true)),
+            Some(w) => (self.collected(x, w), self.collected(y, w)),
+            None => (x, y),
+        };
         let after2 = std::mem::take(self.flow());
         self.cx().flow = after.join(after2);
         // `getattr(x, "size", 0)` where `x` has no `size`

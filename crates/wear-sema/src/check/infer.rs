@@ -1201,12 +1201,26 @@ impl<'a> Checker<'a> {
     /// `to` has a `__from__` that may take a value of type `t`: that of `Decimal` declares that it wants an int.
     fn can_make(&mut self, to: Ty, t: Ty) -> bool {
         let Some((f, _)) = self.from_hook(to) else { return false };
+        if let Some(elem) = self.frozen(to) {
+            let of = match self.t.get(t) {
+                TyK::Set(u) => Some(u),
+                _ => self.frozen(t),
+            };
+            return of.is_some_and(|u| self.t.has_vars(u) || self.stands_for(u, elem));
+        }
         let Some(want) = self.hook_param(f, to) else { return true };
         let t = match self.t.get(t) {
             TyK::Optional(t) => t,
             _ => t,
         };
         self.t.has_vars(t) || self.stands_for(t, want)
+    }
+
+    /// The type of the elements of a `frozenset`
+    fn frozen(&self, t: Ty) -> Option<Ty> {
+        let TyK::Nom(d, args) = self.t.get(t) else { return None };
+        let decl = self.d.ty(d);
+        (&*decl.name == "frozenset" && decl.module == crate::modules::PRELUDE).then(|| args[0])
     }
 
     fn join_plain(&mut self, a: Ty, b: Ty) -> Option<Ty> {
@@ -1380,7 +1394,8 @@ impl<'a> Checker<'a> {
                 }
                 true
             }
-            TyK::NoneT | TyK::Unit => matches!(op, Op::Str | Op::Repr),
+            TyK::NoneT => op != Op::Lt,
+            TyK::Unit => matches!(op, Op::Str | Op::Repr),
             TyK::Func(..) => matches!(op, Op::Str | Op::Repr | Op::Eq),
             TyK::Ptr | TyK::JsVal | TyK::Named(..) => matches!(op, Op::Str | Op::Repr),
             TyK::Weak(c) => {

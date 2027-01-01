@@ -385,6 +385,7 @@ def __int_base(text: str, base: int) -> int:
     if n > 0 and (s[0] == "-" or s[0] == "+"):
         i = 1
     var radix = base
+    var bare = false
     prefix = __str_slice(s, i, i + 2)
     if prefix == "0x" and (base == 16 or base == 0):
         radix = 16
@@ -397,6 +398,8 @@ def __int_base(text: str, base: int) -> int:
         i += 2
     elif base == 0:
         radix = 10
+        # "007" could be meant as octal.
+        bare = __str_slice(s, i, i + 1) == "0"
     if i > 2 and i < n and s[i] == "_":
         i += 1
     var ok = i < n
@@ -420,6 +423,8 @@ def __int_base(text: str, base: int) -> int:
             ok = -value <= room div radix + (1 if room % radix == radix - 1 else 0)
         if ok:
             value = value * radix - digit
+    if bare and value != 0:
+        ok = false
     if ok and not negative:
         ok = value >= -limit
         if ok:
@@ -1821,7 +1826,7 @@ def __complex_of(text: str) -> complex:
     return z
 
 def __format_complex(z: complex, spec: str) -> str:
-    s = __parse_spec(spec)
+    s = __parse_spec(spec, "complex")
     if s.fill == "0":
         raise ValueError("Zero padding is not allowed in complex format specifier")
     if s.align == "=":
@@ -3470,10 +3475,11 @@ extend bool:
     def round(self) -> int: return 1 if self else 0
     def __hash__(self) -> int: return __hash_int(self)
     def __plain_hash(self) -> int: return 1 if self else 0
+    # As in Python, where a bool is an int: f"{true:>3}" is "  1".
     def __format__(self, spec: str) -> str:
-        s = __parse_spec(spec)
-        if s.kind == "" or s.kind == "s":
-            return __format_text(__bool_to_str(self), s)
+        if spec == "": return __bool_to_str(self)
+        s = __parse_spec(spec, "bool")
+        if s.kind != "" and s.kind not in "dnbcoxXeEfFgG%": raise __bad_kind(s.kind, "bool")
         return __format_int(1 if self else 0, spec)
 
 extend float:
@@ -3629,10 +3635,16 @@ def format(x, spec: str = "") -> str:
 
 # f"{x:spec}". A class may define `__format__(self, spec: str) -> str` itself.
 def __format(x, spec: str) -> str:
-    if __has_method(x, "__format__"):
+    if x is none:
+        if spec == "": return "none"
+        raise TypeError("unsupported format string passed to NoneType.__format__")
+    elif __has_method(x, "__format__"):
         return x.__format__(spec)
     else:
-        return __format_text(str(x), __parse_spec(spec))
+        return __format_plain(str(x), spec)
+
+# What an object has as its format when its class does not define one.
+def __format_plain(text: str, spec: str) -> str: return __format_text(text, __parse_spec(spec, "str"))
 
 # The compiler calls these for the frequent specifiers instead of `__format`.
 def __pad_start(text: str, width: int, fill: str) -> str:
@@ -3656,13 +3668,11 @@ def __pad_zeros(text: str, width: int) -> str:
         return "-" + __str_repeat("0", n) + __str_slice(text, 1, __str_len(text))
     return __str_repeat("0", n) + text
 
-def __bad_spec(spec: str) -> ValueError:
-    return ValueError("invalid format specifier '" + spec + "'")
-
 def __bad_kind(kind: str, type_name: str) -> ValueError:
-    return ValueError("unknown format code '" + kind + "' for a value of type " + type_name)
+    return ValueError("Unknown format code '" + kind + "' for object of type '" + type_name + "'")
 
-def __parse_spec(spec: str) -> __Spec:
+# `type_name` of the value, for the errors
+def __parse_spec(spec: str, type_name: str) -> __Spec:
     var s = __Spec()
     n = __str_len(spec)
     var i = 0
@@ -3695,10 +3705,12 @@ def __parse_spec(spec: str) -> __Spec:
         s.width = s.width * 10 + __digit(spec[i])
         i += 1
     if i - width_start > 9:
-        raise ValueError("too many digits in format specifier '" + spec + "'")
+        raise ValueError("Too many decimal digits in format string")
     if i < n and (spec[i] == "," or spec[i] == "_"):
         s.group = spec[i]
         i += 1
+        if i < n and spec[i] != s.group and (spec[i] == "," or spec[i] == "_"):
+            raise ValueError("Cannot specify both ',' and '_'.")
     if i < n and spec[i] == ".":
         i += 1
         first = i
@@ -3707,14 +3719,14 @@ def __parse_spec(spec: str) -> __Spec:
             s.precision = s.precision * 10 + __digit(spec[i])
             i += 1
         if i == first:
-            raise ValueError("format specifier '" + spec + "' is missing the precision")
+            raise ValueError("Format specifier missing precision")
         if i - first > 9:
-            raise ValueError("too many digits in format specifier '" + spec + "'")
+            raise ValueError("Too many decimal digits in format string")
     if i < n:
         s.kind = spec[i]
         i += 1
     if i < n:
-        raise __bad_spec(spec)
+        raise ValueError("Invalid format specifier '" + spec + "' for object of type '" + type_name + "'")
     return s
 
 def __is_align(c: str) -> bool:
@@ -3727,10 +3739,10 @@ def __digit(c: str) -> int:
 def __format_text(text: str, s: __Spec) -> str:
     if s.kind != "" and s.kind != "s":
         raise __bad_kind(s.kind, "str")
-    if s.align == "=":
-        raise ValueError("'=' alignment is only for numbers")
-    if s.sign != "-" or s.alt or s.zero or s.group != "":
-        raise ValueError("sign, 'z', '#' and ',' are only for numbers in a format specifier")
+    if s.group != "":
+        raise ValueError("Cannot specify '" + s.group + "' with 's'.")
+    if s.sign != "-" or s.alt or s.zero or s.align == "=":
+        raise ValueError(__number_part(s) + " not allowed in string format specifier")
     var body = text
     if s.precision >= 0 and s.precision < __str_len(text):
         body = __str_slice(text, 0, s.precision)
@@ -3743,11 +3755,15 @@ def __format_text(text: str, s: __Spec) -> str:
         return __str_repeat(s.fill, pad div 2) + body + __str_repeat(s.fill, pad - pad div 2)
     return body + __str_repeat(s.fill, pad)
 
+# What only the format of a number has: "+", "z", "#" or "=".
+def __number_part(s: __Spec) -> str:
+    if s.sign != "-": return "Space" if s.sign == " " else "Sign"
+    if s.zero: return "Negative zero coercion (z)"
+    return "Alternate form (#)" if s.alt else "'=' alignment"
+
 # sign, prefix ("0x"), integer digits and the rest (fraction, exponent, "%") of a number.
 def __format_number(negative: bool, prefix: str, digits: str, rest: str, s: __Spec) -> str:
     var sign = ""
-    if s.zero and s.kind != "" and s.kind in "bcdoxX":
-        raise ValueError("Negative zero coercion (z) not allowed in integer format code")
     if negative and not (s.zero and __all_zero(digits) and __all_zero(rest)):
         sign = "-"
     elif s.sign != "-":
@@ -3799,11 +3815,10 @@ def __group_digits(digits: str, sep: str, size: int, min_width: int) -> str:
     return out
 
 def __format_int(n: int, spec: str) -> str:
-    s = __parse_spec(spec)
+    s = __parse_spec(spec, "int")
     if s.kind != "" and s.kind in "eEfFgG%":
         return __format_float_spec(__cast(n, float), s, false)
-    if s.precision >= 0:
-        raise ValueError("precision is not allowed for whole numbers in a format specifier")
+    __check_whole(s)
     if s.kind == "" or s.kind == "d" or s.kind == "n":
         t = __int_to_str(n)
         return __format_number(n < 0, "", __str_slice(t, 1, 30) if n < 0 else t, "", s)
@@ -3813,37 +3828,34 @@ def __format_int(n: int, spec: str) -> str:
     digits = __neg_to_base(n, base) if n < 0 else __to_base(n, base)
     return __format_based(n < 0, digits, s)
 
+def __check_whole(s: __Spec):
+    if s.kind != "" and s.kind not in "dnbcoxX": raise __bad_kind(s.kind, "int")
+    if s.precision >= 0: raise ValueError("Precision not allowed in integer format specifier")
+    if s.zero: raise ValueError("Negative zero coercion (z) not allowed in integer format specifier")
+    if s.group != "" and s.kind != "" and (s.kind in "nc" or s.group == "," and s.kind in "boxX"):
+        raise ValueError("Cannot specify '" + s.group + "' with '" + s.kind + "'.")
+
 def __format_u64(n: u64, spec: str) -> str:
-    s = __parse_spec(spec)
+    s = __parse_spec(spec, "int")
     if s.kind != "" and s.kind in "eEfFgG%":
         return __format_float_spec(__cast(n, float), s, false)
-    if s.precision >= 0:
-        raise ValueError("precision is not allowed for whole numbers in a format specifier")
+    __check_whole(s)
     if s.kind == "" or s.kind == "d" or s.kind == "n":
         return __format_number(false, "", __int_to_str(n), "", s)
     if s.kind == "c":
         return __format_char(int(n), s)
     return __format_based(false, __to_base(n, u64(__base_of(s))), s)
 
-def __base_of(s: __Spec) -> int:
-    if s.kind == "x" or s.kind == "X":
-        return 16
-    if s.kind == "b":
-        return 2
-    if s.kind == "o":
-        return 8
-    raise __bad_kind(s.kind, "int")
+def __base_of(s: __Spec) -> int: return 2 if s.kind == "b" else (8 if s.kind == "o" else 16)
 
 def __format_char(n: int, s: __Spec) -> str:
+    if s.sign != "-" or s.alt:
+        raise ValueError(("Sign" if s.sign != "-" else "Alternate form (#)") + " not allowed with integer format specifier 'c'")
     if n < 0 or n > 0x10FFFF or n >= 0xD800 and n < 0xE000:
-        raise ValueError("format code 'c' needs a valid code point")
-    if s.sign != "-" or s.group != "":
-        raise ValueError("sign and ',' are not allowed with format code 'c'")
+        raise OverflowError("%c arg not in range(0x110000)")
     return __format_number(false, "", __str_chr(n), "", s)
 
 def __format_based(negative: bool, digits: str, s: __Spec) -> str:
-    if s.group == ",":
-        raise ValueError("',' is not allowed with format code '" + s.kind + "'")
     prefix = "0" + s.kind if s.alt else ""
     return __format_number(negative, prefix, __str_upper(digits) if s.kind == "X" else digits, "", s)
 
@@ -3853,13 +3865,15 @@ def __format_float(x: float, spec: str, narrow: bool) -> str:
         d = __digit(spec[1])
         if d >= 0:
             return __float_to_fixed(x, d)
-    return __format_float_spec(x, __parse_spec(spec), narrow)
+    return __format_float_spec(x, __parse_spec(spec, "float"), narrow)
 
 # `narrow`: x came from an f32, its shortest digits are the ones of an f32.
 def __format_float_spec(x: float, s: __Spec, narrow: bool) -> str:
     lower = __str_lower(s.kind)
     if s.kind != "" and s.kind not in "eEfFgGn%":
         raise __bad_kind(s.kind, "float")
+    if s.group != "" and s.kind == "n":
+        raise ValueError("Cannot specify '" + s.group + "' with 'n'.")
     negative = x < 0.0 or x == 0.0 and __atan2(x, -1.0) < 0.0
     a = __abs(x)
     suffix = "%" if lower == "%" else ""
@@ -3870,6 +3884,9 @@ def __format_float_spec(x: float, s: __Spec, narrow: bool) -> str:
         body = "inf"
     elif lower == "" and s.precision < 0:
         body = __float_to_str(__cast(a, f32)) if narrow else __float_to_str(a)
+        # "1e+20" has no point of its own.
+        if s.alt and __str_find(body, ".", 0) < 0:
+            body = __str_join(".e", __str_split(body, "e"))
     elif lower == "f" or lower == "%":
         precision = 6 if s.precision < 0 else s.precision
         body = __float_to_fixed(a * 100.0 if lower == "%" else a, precision)
@@ -4018,7 +4035,7 @@ extend str:
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str: return self
     def __mul__(self, n: int) -> str: return __str_repeat(self, n)
     def __rmul__(self, n: int) -> str: return __str_repeat(self, n)
-    def __format__(self, spec: str) -> str: return __format_text(self, __parse_spec(spec))
+    def __format__(self, spec: str) -> str: return __format_text(self, __parse_spec(spec, "str"))
 
     def __slice__(self, lo: int?, hi: int?, step: int?) -> str:
         n = __str_len(self)
@@ -4440,37 +4457,11 @@ extend str:
 
     # Fills `{name}`, `{name!r}` and `{name:format}` with the values of a dict; `{{` is a brace.
     def format_map(self, values) -> str:
-        out: list[str] = []
-        var text = ""
-        var i = 0
-        for k, ch in enumerate(self):
-            if k < i:
-                continue
-            i = k + 1
-            if (ch == "{" or ch == "}") and i < __str_len(self) and self[i] == ch:
-                i += 1
-            elif ch == "}":
-                raise ValueError("Single '}' encountered in format string")
-            elif ch == "{":
-                end = __field_end(self, i)
-                name, how, spec = __field_parts(__str_slice(self, i, end))
-                __list_push(out, text)
-                text = ""
-                if name not in values:
-                    raise KeyError(name)
-                value = values[name]
-                form = spec.format_map(values) if "{" in spec else spec
-                match how:
-                    case "": __list_push(out, format(value, form))
-                    case "s": __list_push(out, format(str(value), form))
-                    case "r": __list_push(out, format(repr(value), form))
-                    case "a": __list_push(out, format(__only_ascii(repr(value)), form))
-                    case _: raise ValueError("Unknown conversion specifier " + how)
-                i = end + 1
-                continue
-            text += ch
-        __list_push(out, text)
-        return __str_join("", out)
+        return __filled(self, (name: str) => {
+            if name == "": raise ValueError("Format string contains positional fields")
+            if name not in values: raise KeyError(name)
+            return __field_of(values[name])
+        })
 
     def to_int(self) -> int?: return __str_parse_int(self)
     def to_float(self) -> float?: return __str_parse_float(self)
@@ -4535,14 +4526,232 @@ def __field_end(text: str, start: int) -> int:
 def __field_parts(field: str) -> (str, str, str):
     head, _, spec = field.partition(":")
     name, mark, how = head.partition("!")
-    if name == "":
-        raise ValueError("Format string contains positional fields")
     if mark != "" and __str_len(how) != 1:
         raise ValueError("expected ':' after conversion specifier" if how != "" else "unmatched '{' in format spec")
     for ch in name:
         if ch == "." or ch == "[" or ch == "{":
-            raise ValueError("a field of format_map() is only a name: " + name)
+            raise ValueError("a field of a format that is not written in the program is only a name or a number: " + name)
     return (name, how, spec)
+
+# `text.format(...)` and `text % values` where the program computes the text: every value comes as a function that
+# gives its text, so that it keeps its own type.
+
+# Text of a value for a conversion such as `r` and a format such as `>5`
+def __field_of(x) -> fn(str, str) -> str: return (how: str, spec: str) => __field_text(x, how, spec)
+def __fields_of(xs) -> list[fn(str, str) -> str]: return [__field_of(x) for x in xs]
+def __named_fields(values) -> dict[str, fn(str, str) -> str]: return {str(k): __field_of(x) for k, x in values.items()}
+
+# The entries of both; those of `b` win.
+def __both_named(a: dict[str, fn(str, str) -> str], b: dict[str, fn(str, str) -> str]) -> dict[str, fn(str, str) -> str]:
+    a.update(b)
+    return a
+
+def __field_text(x, how: str, spec: str) -> str:
+    match how:
+        case "": return __format(x, spec)
+        case "s": return __format(str(x), spec)
+        case "r": return __format(repr(x), spec)
+        case "a": return __format(__only_ascii(repr(x)), spec)
+        case _: raise ValueError("Unknown conversion specifier " + how)
+
+def __fill_fields(text: str, values: list[fn(str, str) -> str], named: dict[str, fn(str, str) -> str]) -> str:
+    next = [0]
+    return __filled(text, (name: str) => {
+        by_hand = name != "" and name.isdigit()
+        if name != "" and not by_hand:
+            if name not in named: raise KeyError(name)
+            return named[name]
+        if by_hand and next[0] > 0:
+            raise ValueError("cannot switch from automatic field numbering to manual field specification")
+        if not by_hand and next[0] < 0:
+            raise ValueError("cannot switch from manual field specification to automatic field numbering")
+        at = int(name) if by_hand else next[0]
+        next[0] = -1 if by_hand else at + 1
+        if at >= len(values): raise IndexError(f"Replacement index {at} out of range for positional args tuple")
+        return values[at]
+    })
+
+# `text` with the value of every field; `{{` is a brace.
+def __filled(text: str, value: fn(str) -> fn(str, str) -> str) -> str:
+    out: list[str] = []
+    var part = ""
+    var i = 0
+    for k, ch in enumerate(text):
+        if k < i:
+            continue
+        i = k + 1
+        if (ch == "{" or ch == "}") and i < __str_len(text) and text[i] == ch:
+            i += 1
+        elif ch == "}":
+            raise ValueError("Single '}' encountered in format string")
+        elif ch == "{":
+            end = __field_end(text, i)
+            name, how, spec = __field_parts(__str_slice(text, i, end))
+            __list_push(out, part)
+            part = ""
+            show = value(name)
+            __list_push(out, show(how, __filled(spec, value) if "{" in spec else spec))
+            i = end + 1
+            continue
+        part += ch
+    __list_push(out, part)
+    return __str_join("", out)
+
+# Text of a value for the letter of a `%`, its flags and its precision, which is -1 when there is none
+def __percent_of(x) -> fn(str, str, int) -> str: return (kind: str, flags: str, precision: int) => __percent_text(x, kind, flags, precision)
+def __percents_of(xs) -> list[fn(str, str, int) -> str]: return [__percent_of(x) for x in xs]
+def __named_percents(values) -> dict[str, fn(str, str, int) -> str]: return {str(k): __percent_of(x) for k, x in values.items()}
+
+def __percent_text(x, kind: str, flags: str, precision: int) -> str:
+    if x is none:
+        return __percent_plain("none", "NoneType", kind, precision)
+    elif __has_method(x, "__percent__"):
+        return x.__percent__(kind, flags, precision)
+    elif kind == "s" or kind == "r" or kind == "a":
+        return __percent_plain(str(x) if kind == "s" else repr(x), "", kind, precision)
+    elif kind == "c":
+        if x is str:
+            if __str_len(x) == 1: return x
+            raise __no_percent("str", kind)
+        else:
+            return __format(__percent_whole(x, kind), "c")
+    elif kind in "*diuxXo":
+        return __percent_int(__percent_whole(x, kind), kind, flags, precision)
+    else:
+        form = __percent_sign(flags) + ("#" if "#" in flags else "") + "." + str(precision if precision >= 0 else 6) + kind
+        return __format(__percent_float(x), form)
+
+def __percent_plain(text: str, type_name: str, kind: str, precision: int) -> str:
+    if kind not in "sra": raise __no_percent(type_name, kind)
+    shown = __only_ascii(text) if kind == "a" else text
+    return shown if precision < 0 or precision >= __str_len(shown) else __str_slice(shown, 0, precision)
+
+def __percent_sign(flags: str) -> str: return "+" if "+" in flags else (" " if " " in flags else "")
+
+def __percent_int(whole: int, kind: str, flags: str, precision: int) -> str:
+    sign = __percent_sign(flags)
+    form = sign + ("#" if "#" in flags else "")
+    letter = "d" if kind in "*iu" else kind
+    text = __format(whole, form + letter)
+    more = precision - __str_len(text) + (1 if whole < 0 or sign != "" else 0) + (2 if "#" in flags and letter != "d" else 0)
+    return text if more <= 0 else __format(whole, form + "0" + str(__str_len(text) + more) + letter)
+
+def __percent_whole(x, kind: str) -> int:
+    if __is_whole(x) or x is bool:
+        return int(x)
+    elif __has_method(x, "__index__"):
+        return x.__index__()
+    elif x is float:
+        if kind in "diu": return int(x)
+    elif __has_method(x, "__float__") and __has_method(x, "__int__"):
+        if kind in "diu": return x.__int__()
+    raise __no_percent(type(x).__name__, kind)
+
+def __percent_float(x) -> float:
+    if __is_whole(x) or x is float or x is bool:
+        return float(x)
+    elif __has_method(x, "__float__"):
+        return x.__float__()
+    elif __has_method(x, "__index__"):
+        return float(x.__index__())
+    else:
+        raise __no_percent(type(x).__name__, "f")
+
+def __no_percent(type_name: str, kind: str) -> TypeError:
+    match kind:
+        case "*": return TypeError("* wants int")
+        case "c": return TypeError("%c requires int or char")
+        case "x" | "X" | "o": return TypeError(f"%{kind} format: an integer is required, not {type_name}")
+        case "d" | "i" | "u": return TypeError(f"%{kind} format: a real number is required, not {type_name}")
+        case _: return TypeError("must be real number, not " + type_name)
+
+# Reads the text in front of a `%`.
+class __Percents:
+    chars: list[str]
+    values: list[fn(str, str, int) -> str]
+    i: int = 0
+    used: int = 0
+
+    def more(self) -> bool: return self.i < len(self.chars)
+    def among(self, letters: str) -> bool: return self.more() and self.chars[self.i] in letters
+    def take(self) -> fn(str, str, int) -> str:
+        if self.used >= len(self.values): raise TypeError("not enough arguments for format string")
+        self.used += 1
+        return self.values[self.used - 1]
+    # The characters among `letters` that come next
+    def run(self, letters: str) -> str:
+        start = self.i
+        while self.among(letters): self.i += 1
+        return __str_join("", self.chars[start:self.i])
+    # A number, or the next value for a `*`; none: neither of them stands here.
+    def size(self) -> int?:
+        if self.among("*"):
+            self.i += 1
+            show = self.take()
+            return int(show("*", "", -1))
+        digits = self.run("0123456789")
+        return none if digits == "" else int(digits)
+    # `(name)`
+    def key(self) -> str?:
+        if not self.among("("): return none
+        start = self.i + 1
+        var depth = 1
+        while depth > 0:
+            self.i += 1
+            if not self.more(): raise ValueError("incomplete format key")
+            if self.among("("): depth += 1
+            elif self.among(")"): depth -= 1
+        self.i += 1
+        return __str_join("", self.chars[start:self.i - 1])
+
+# `loose`: values that nothing asks for are no mistake, as with a dict.
+def __fill_percents(text: str, values: list[fn(str, str, int) -> str], named: (dict[str, fn(str, str, int) -> str])?, loose: bool) -> str:
+    out: list[str] = []
+    r = __Percents(list(text), values)
+    while r.more():
+        ch = r.chars[r.i]
+        r.i += 1
+        if ch != "%":
+            __list_push(out, ch)
+            continue
+        key = r.key()
+        if key is not none and named is none: raise TypeError("format requires a mapping")
+        var flags = r.run("-+ #0")
+        var width = r.size() ?? 0
+        if width < 0:
+            flags += "-"
+            width = -width
+        var precision = -1
+        if r.among("."):
+            r.i += 1
+            precision = max(r.size() ?? 0, 0)
+        r.run("hlL")
+        if not r.more(): raise ValueError("incomplete format")
+        kind = r.chars[r.i]
+        r.i += 1
+        if kind == "%":
+            __list_push(out, "%")
+            continue
+        if kind not in "diuxXoeEfFgGcrsa": raise ValueError(f"unsupported format character '{kind}' ({__str_ord(kind):#x}) at index {r.i - 1}")
+        if key is none:
+            show = r.take()
+            __list_push(out, __percent_padded(show(kind, flags, precision), kind, flags, width))
+        elif named is not none:
+            if key not in named: raise KeyError(key)
+            show = named[key]
+            __list_push(out, __percent_padded(show(kind, flags, precision), kind, flags, width))
+    if r.used < len(values) and not loose: raise TypeError("not all arguments converted during string formatting")
+    return __str_join("", out)
+
+def __percent_padded(text: str, kind: str, flags: str, width: int) -> str:
+    n = width - __str_len(text)
+    if n <= 0: return text
+    elif "-" in flags: return text + __str_repeat(" ", n)
+    elif "0" not in flags or kind in "crsa": return __str_repeat(" ", n) + text
+    # Zeros stand between the sign, or the `0x`, and the digits.
+    var head = 1 if text[0] in "+- " else 0
+    if "#" in flags and kind in "xXo": head += 2
+    return __str_slice(text, 0, head) + __str_repeat("0", n) + __str_slice(text, head, __str_len(text))
 
 # ------------------------------------------------------------------- bytes
 

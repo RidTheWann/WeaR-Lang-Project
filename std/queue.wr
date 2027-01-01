@@ -1,7 +1,7 @@
 # Queues with the functions of Python. A program has one thread, so a queue that is empty or full stays so:
 # where Python would wait for another thread, `get` and `put` raise `Empty` and `Full` at once.
 
-from collections import Deque
+from collections import deque
 import heapq
 
 class Empty(Error): pass
@@ -65,14 +65,14 @@ def _check(timeout: float?):
         raise ValueError("'timeout' must be a non-negative number")
 
 class Queue[T](_Base[T]):
-    queue: Deque[T] = Deque()
+    queue: deque[T] = deque()
     def __init__(self, maxsize: int = 0): self.maxsize = maxsize
     def _size(self) -> int: return len(self.queue)
     def _add(self, item: T): self.queue.append(item)
     def _take(self) -> T: return self.queue.popleft()
 
 class SimpleQueue[T](_Base[T]):
-    queue: Deque[T] = Deque()
+    queue: deque[T] = deque()
     def _size(self) -> int: return len(self.queue)
     def _add(self, item: T): self.queue.append(item)
     def _take(self) -> T: return self.queue.popleft()

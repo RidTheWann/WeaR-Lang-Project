@@ -1,7 +1,7 @@
 # Containers beyond list, dict and set.
 
 # Double-ended queue: adding and removing at both ends takes constant time.
-class Deque[T]:
+class deque[T]:
     # Ring buffer; its length is always a power of two. Free slots hold none, so that removed
     # objects are released at once.
     _slots: list[T?] = []
@@ -94,7 +94,7 @@ class Deque[T]:
         self._replace(items, -1)
 
     def extend(self, items):
-        if items is Deque:
+        if items is deque:
             # It may be this one.
             for x in items.to_list():
                 self.append(x)
@@ -103,7 +103,7 @@ class Deque[T]:
                 self.append(x)
     # The last element comes first afterwards, as in Python.
     def extendleft(self, items):
-        if items is Deque:
+        if items is deque:
             for x in items.to_list():
                 self.appendleft(x)
         else:
@@ -123,8 +123,8 @@ class Deque[T]:
     def remove(self, x: T):
         self._replace(self.to_list(), self.index(x))
     def reverse(self): self._replace(self.to_list()[::-1], -1)
-    def copy(self) -> Deque[T]:
-        out: Deque[T] = Deque(self.to_list())
+    def copy(self) -> deque[T]:
+        out: deque[T] = deque(self.to_list())
         out._limit = self._limit
         return out
     @property
@@ -162,26 +162,26 @@ class Deque[T]:
         return false
     def to_list(self) -> list[T]: return [self._slots[self._slot(i)]! for i in range(self._count)]
     def __iter__(self) -> DequeIterator[T]: return DequeIterator(self, 0)
-    def __eq__(self, o: Deque[T]) -> bool: return self.to_list() == o.to_list()
-    def __lt__(self, o: Deque[T]) -> bool: return self.to_list() < o.to_list()
+    def __eq__(self, o: deque[T]) -> bool: return self.to_list() == o.to_list()
+    def __lt__(self, o: deque[T]) -> bool: return self.to_list() < o.to_list()
     # The result has the limit of the left one.
-    def __add__(self, o: Deque[T]) -> Deque[T]:
+    def __add__(self, o: deque[T]) -> deque[T]:
         out = self.copy()
         out.extend(o)
         return out
-    def __iadd__(self, items) -> Deque[T]:
+    def __iadd__(self, items) -> deque[T]:
         self.extend(items)
         return self
-    def __mul__(self, n: int) -> Deque[T]:
+    def __mul__(self, n: int) -> deque[T]:
         out = self.copy()
         out._replace(self.to_list() * n, -1)
         return out
-    def __rmul__(self, n: int) -> Deque[T]: return self * n
+    def __rmul__(self, n: int) -> deque[T]: return self * n
     def __repr__(self) -> str:
-        return "deque(" + repr(self.to_list()) + (f", maxlen={self._limit})" if self._limit >= 0 else ")")
+        return type(self).__name__ + "(" + repr(self.to_list()) + (f", maxlen={self._limit})" if self._limit >= 0 else ")")
 
 class DequeIterator[T]:
-    _deque: Deque[T]
+    _deque: deque[T]
     _next: int
     def __next__(self) -> T?:
         if self._next >= len(self._deque):
@@ -239,12 +239,12 @@ class Counter[K]:
     # `a <= b` if no count of a is larger. Often neither `a <= b` nor `b <= a` holds.
     def __cmp__(self, o, equality: bool) -> float:
         if o is dict:
-            return 0.0 if self.counts == o else 0.0 / 0.0
+            return 0.0 if self.counts == o else float("nan")
         else:
             less = self._within(o)
             if o._within(self):
                 return 0.0 if less else 1.0
-            return -1.0 if less else 0.0 / 0.0
+            return -1.0 if less else float("nan")
     def _within(self, o: Counter[K]) -> bool:
         for x, n in self.counts.items():
             if n > o[x]:
@@ -326,7 +326,7 @@ class Counter[K]:
     def keys(self) -> list[K]: return self.counts.keys()
     def values(self) -> list[int]: return self.counts.values()
     def items(self) -> list[(K, int)]: return self.counts.items()
-    def __repr__(self) -> str: return "Counter(" + repr(dict(self.most_common())) + ")" if len(self.counts) > 0 else "Counter()"
+    def __repr__(self) -> str: return type(self).__name__ + "(" + (repr(dict(self.most_common())) if len(self.counts) > 0 else "") + ")"
 
 # Binary heap: pop() returns the smallest element. Tuples compare element by element, so
 # (priority, item) works when the items can be compared too.
@@ -429,7 +429,7 @@ class PriorityQueue[T, P]:
     def __bool__(self) -> bool: return len(self._heap) > 0
 
 # A dict that creates missing values: `groups = defaultdict(list)`, `groups[k].append(x)`.
-class DefaultDict[K, V]:
+class defaultdict[K, V]:
     items_: dict[K, V] = {}
     default_factory: fn() -> V
 
@@ -455,21 +455,21 @@ class DefaultDict[K, V]:
     def update(self, o):
         for k, v in _pairs(o):
             self.items_[k] = v
-    def copy(self) -> DefaultDict[K, V]: return DefaultDict(self.default_factory, self.items_)
+    def copy(self) -> defaultdict[K, V]: return defaultdict(self.default_factory, self.items_)
     def clear(self): self.items_.clear()
     def __delitem__(self, k: K):
         del self.items_[k]
     def __iter__(self) -> list[K]: return self.items_.keys()
     def __eq__(self, o) -> bool: return self.items_ == dict(o)
-    def __or__(self, o) -> DefaultDict[K, V]:
+    def __or__(self, o) -> defaultdict[K, V]:
         out = self.copy()
         out.update(o)
         return out
-    def __ror__(self, o) -> DefaultDict[K, V]:
-        out: DefaultDict[K, V] = DefaultDict(self.default_factory, o)
+    def __ror__(self, o) -> defaultdict[K, V]:
+        out: defaultdict[K, V] = defaultdict(self.default_factory, o)
         out.update(self)
         return out
-    def __ior__(self, o) -> DefaultDict[K, V]:
+    def __ior__(self, o) -> defaultdict[K, V]:
         self.update(o)
         return self
     def __contains__(self, k: K) -> bool: return k in self.items_
@@ -481,18 +481,7 @@ class DefaultDict[K, V]:
     def items(self) -> list[(K, V)]: return self.items_.items()
     def to_dict(self) -> dict[K, V]: return self.items_.copy()
     def __held__(self) -> dict[K, V]: return self.items_
-    def __repr__(self) -> str: return f"defaultdict({_factory(self.values())}, {self.items_!r})"
-
-# What Python shows for the function that makes the values; it is known only by their type.
-def _factory(values) -> str:
-    if values is list[int]: return "<class 'int'>"
-    elif values is list[float]: return "<class 'float'>"
-    elif values is list[str]: return "<class 'str'>"
-    elif values is list[bool]: return "<class 'bool'>"
-    elif values is list[list]: return "<class 'list'>"
-    elif values is list[dict]: return "<class 'dict'>"
-    elif values is list[set]: return "<class 'set'>"
-    else: return "<function>"
+    def __repr__(self) -> str: return f"{type(self).__name__}({__class_of_all(self.values())}, {self.items_!r})"
 
 def _pairs(o):
     if __has_method(o, "items"):
@@ -579,7 +568,7 @@ class OrderedDict[K, V]:
     def values(self) -> list[V]: return self.items_.values()
     def items(self) -> list[(K, V)]: return self.items_.items()
     def __held__(self) -> dict[K, V]: return self.items_
-    def __repr__(self) -> str: return "OrderedDict(" + repr(self.items_) + ")" if len(self.items_) > 0 else "OrderedDict()"
+    def __repr__(self) -> str: return type(self).__name__ + "(" + (repr(self.items_) if len(self.items_) > 0 else "") + ")"
 
 # The base of classes that are a dict: `class Settings(dict)` means it too.
 class UserDict[K, V]:
@@ -756,8 +745,8 @@ class ChainMap[K, V]:
     def keys(self) -> list[K]: return self.to_dict().keys()
     def values(self) -> list[V]: return self.to_dict().values()
     def items(self) -> list[(K, V)]: return self.to_dict().items()
-    def __repr__(self) -> str: return "ChainMap(" + ", ".join([repr(m) for m in self.maps]) + ")"
+    def __repr__(self) -> str: return type(self).__name__ + "(" + ", ".join([repr(m) for m in self.maps]) + ")"
 
-# The names of Python's collections module.
-alias deque = Deque
-alias defaultdict = DefaultDict
+# Names in the style of the other classes
+alias Deque = deque
+alias DefaultDict = defaultdict
