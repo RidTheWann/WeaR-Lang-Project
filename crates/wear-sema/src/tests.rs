@@ -381,11 +381,12 @@ fn structs_change_in_place() {
 #[test]
 fn hard_matches_end_with_an_error() {
     let kinds: Vec<String> = (0..11).map(|v| format!("V{v}")).collect();
-    // A tuple alone need not be covered completely, an optional one must be.
-    let mut src = format!("enum E: {}\ndef f(t: ({})?):\n    match t:\n        case none: pass\n", kinds.join(", "), ["E"; 12].join(", "));
+    // A tuple need not be covered completely, an `enum` must be.
+    let fields: Vec<String> = (0..12).map(|i| format!("f{i}: E")).collect();
+    let mut src = format!("enum E: {}\nenum W: Nothing, All({})\ndef f(w: W):\n    match w:\n        case Nothing: pass\n", kinds.join(", "), fields.join(", "));
     for (i, j, v) in (0..12).flat_map(|i| (i + 1..12).flat_map(move |j| (0..11).map(move |v| (i, j, v)))) {
         let parts: Vec<String> = (0..12).map(|k| if k == i || k == j { format!("V{v}") } else { "_".into() }).collect();
-        src += &format!("        case ({}): pass\n", parts.join(", "));
+        src += &format!("        case All({}): pass\n", parts.join(", "));
     }
     let start = std::time::Instant::now();
     rejects(&src, &["too many combinations"]);

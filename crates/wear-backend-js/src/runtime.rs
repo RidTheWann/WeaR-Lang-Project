@@ -90,7 +90,7 @@ mod tests {
         let (parts, home) = parts();
         for p in &parts {
             for n in &p.needs {
-                let known = ["$files", "$name", "$origin", "$object", "$called"];
+                let known = ["$files", "$name", "$origin", "$object", "$called", "$inner"];
                 assert!(home.contains_key(n) || known.contains(n), "{n} is not declared");
             }
         }

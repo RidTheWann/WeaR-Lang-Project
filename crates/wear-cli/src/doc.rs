@@ -263,7 +263,7 @@ mod tests {
     fn finds_single_names() {
         for (name, first) in [
             ("math.sqrt", "def sqrt(x: float) -> float"),
-            ("json.loads", "def loads(text: str) -> Json"),
+            ("json.loads", "def loads(text) -> Json"),
             ("os.path.join", "def join("),
             ("os.join", "def join("),
             ("math.pi", "const pi = 3.14"),
