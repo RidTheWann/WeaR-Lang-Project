@@ -29,6 +29,7 @@ mod lambdas;
 mod lines;
 pub use lambdas::origin_of;
 mod late;
+mod lazy;
 mod mixed;
 mod ops;
 mod order;

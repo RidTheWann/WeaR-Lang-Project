@@ -1686,7 +1686,18 @@ impl<'a> Checker<'a> {
                     None => {
                         let container = matches!(self.kind(read.ty), TyK::List(_) | TyK::Set(_) | TyK::Dict(..));
                         let want = container.then_some(read.ty);
-                        self.value(value, want)
+                        let source = match (op, self.kind(read.ty)) {
+                            (ast::BinOp::Add, TyK::List(t)) => self.added_values(value, t, want),
+                            (ast::BinOp::BitOr, TyK::Dict(k, v)) => {
+                                let pair = self.t.tuple(vec![k, v]);
+                                self.added_values(value, pair, want)
+                            }
+                            _ => None,
+                        };
+                        match source {
+                            Some(x) => self.require_value(x),
+                            None => self.value(value, want),
+                        }
                     }
                 };
                 if let TK::Var(_) | TK::Global(_) = place.kind {
@@ -1695,7 +1706,7 @@ impl<'a> Checker<'a> {
                 }
                 let ty = self.concrete(read.ty);
                 // `xs += generator()`
-                let y = if matches!((op, self.t.get(ty)), (ast::BinOp::Add, TyK::List(_))) { self.collected(y, ty) } else { y };
+                let y = if matches!((op, self.t.get(ty)), (ast::BinOp::Add, TyK::List(_))) && !self.is_lazy(y.ty) { self.collected(y, ty) } else { y };
                 let plain = std::mem::discriminant(&read.kind) == std::mem::discriminant(&place.kind);
                 // The old value in the calculation: the variable itself, or a stand-in that is
                 // filled in only when the change cannot be made in place.

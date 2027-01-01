@@ -1325,7 +1325,7 @@ impl<'a> Checker<'a> {
                 return block(st, out.unwrap_or(boolean(false, span)));
             }
         }
-        let c = self.value(b, None);
+        let c = self.looked_through(b);
         let c = self.needed(c, Use::Other("argument of type 'NoneType' is not iterable".into()));
         let c = if self.find_method(c.ty, "__contains__", Some(1)).is_some() { c } else { self.plain_tuple(c) };
         if let (TyK::Optional(t), TyK::Dict(k, _) | TyK::Set(k) | TyK::List(k)) = (self.t.get(x.ty), self.kind(c.ty)) {

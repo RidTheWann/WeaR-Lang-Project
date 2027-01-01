@@ -92,6 +92,11 @@ impl<'a> Checker<'a> {
                         if let Some(r) = self.iter_call(&en, args, mixed, span) {
                             return r;
                         }
+                        if matches!(&**n, "map" | "filter") {
+                            if let Some(x) = self.one_by_one(e) {
+                                return self.iter_value(x);
+                            }
+                        }
                     }
                 }
             }

@@ -1013,7 +1013,7 @@ def enumerate(iterable, start: int = 0):
             out.append((i, x))
         return out
 
-def __enumerate(xs, start: int):
+def __enumerate(xs, start: int = 0):
     var i = start - 1
     for x in xs:
         i += 1
@@ -5811,6 +5811,11 @@ extend dict[K, V]:
     def contains(self, k: K) -> bool: return __dict_has(self, k)
     def remove(self, k: K) -> bool: return __dict_remove(self, k)
     def is_empty(self) -> bool: return __dict_len(self) == 0
+
+# `d.update(pairs)`
+def __put_pair(d, pair):
+    k, v = pair
+    d[k] = v
 
 def __dict_fromkeys(keys, value):
     out = {}
