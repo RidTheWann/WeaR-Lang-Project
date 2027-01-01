@@ -12,6 +12,7 @@
 //! `def wrapper(*args, **kwargs)` gets parameters with types.
 
 use crate::modules::{ModId, Parsed};
+use crate::rebind::MARK;
 use crate::scan::{self, Name};
 mod counted;
 mod partial;
@@ -1700,6 +1701,9 @@ impl Pass<'_> {
         if method.is_none() && (any_count || untyped.is_some() && !open) {
             return self.replaced(f, calls, outer.into_iter().chain(inner).collect(), span, out);
         }
+        if let (true, true, Some(info)) = (any_count, outer.is_empty(), method) {
+            return self.replaced_method(f, calls, info, inner, span, out);
+        }
         if let Some((_, p)) = untyped.filter(|_| !open) {
             let p = &p.name.name;
             fail(
@@ -1838,21 +1842,50 @@ impl Pass<'_> {
         out.push(stmt(StmtKind::Func(Rc::new(front)), span));
     }
 
+    /// `def total(self, *xs)` with decorators: a method that calls what they make of a function with `self` and `*xs`.
+    fn replaced_method(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, class: &ClassInfo, marks: Vec<Decorator>, span: Span, out: &mut Block) {
+        let at = f.name.span;
+        let of = match class.ty.as_ref().map(|t| &t.kind) {
+            Some(TypeExprKind::Name { path, .. }) => format!("{}.{}", path[0].name, f.name.name),
+            _ => f.name.name.to_string(),
+        };
+        let mut raw = f.clone();
+        raw.params[0].ty = class.ty.clone();
+        let long = Expr { kind: ExprKind::Str(of.as_str().into()), span: at };
+        raw.decorators = marks.into_iter().chain([Decorator { expr: call(name("called", at), vec![long], at), span: at }]).collect();
+        let decorated = ident(format!("{of}.decorated"), at);
+        let value = self.applied(raw, format!("{of}{MARK}raw"), calls, span, out);
+        out.push(stmt(StmtKind::Decl { kind: DeclKind::Const, target: name(&decorated.name, at), ty: None, value: Some(value) }, at));
+        let mut front = f;
+        let run = crate::callables::passed(name(&decorated.name, at), &front);
+        front.body = vec![stmt(if no_result(&front) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
+        (front.ret, front.is_async) = (None, false);
+        out.push(stmt(StmtKind::Func(Rc::new(front)), span));
+    }
+
     /// `f = deco(f)` behind the function, for `*args` and where nothing but the calls tells the types.
     fn replaced(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, marks: Vec<Decorator>, span: Span, out: &mut Block) {
-        let (at, shown) = (f.name.span, f.name.name.clone());
-        let mut raw = f;
-        raw.name = ident(format!("{shown}.raw"), at);
+        // The variable has a place of its own.
+        let place = Span { hi: f.name.span.lo, ..calls[0].0.span };
+        let shown = f.name.name.clone();
+        let value = self.applied(FuncDef { decorators: marks, ..f }, format!("{shown}{MARK}raw"), calls, span, out);
+        out.push(stmt(StmtKind::Assign { targets: vec![name(&shown, place)], value }, place));
+    }
+
+    /// Adds the function under another name. The result: what its decorators make of it.
+    fn applied(&mut self, mut raw: FuncDef, new: String, calls: Vec<(Decorator, Target)>, span: Span, out: &mut Block) -> Expr {
+        let at = raw.name.span;
+        raw.name = ident(new, at);
         raw.export = false;
-        let mark = call(name("called", at), vec![Expr { kind: ExprKind::Str(shown.clone()), span: at }], at);
-        raw.decorators = marks.into_iter().chain([Decorator { expr: mark, span: at }]).collect();
         let mut value = name(&raw.name.name, at);
         out.push(stmt(StmtKind::Func(Rc::new(raw)), span));
         for (d, target) in calls.into_iter().rev() {
+            // Every call has a place of its own.
+            let span = Span { hi: at.hi, ..d.span };
             let deco = self.own_call(d, target, out);
-            value = call(deco, vec![value], at);
+            value = call(deco, vec![value], span);
         }
-        out.push(stmt(StmtKind::Assign { targets: vec![name(&shown, at)], value }, at));
+        value
     }
 
     /// The function of this module can call itself, directly or through others.

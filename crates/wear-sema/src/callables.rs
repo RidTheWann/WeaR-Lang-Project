@@ -4,18 +4,18 @@
 //!
 //! ```text
 //! def counter():                       class inc:
-//!     n = 0                                def __init__(self, f): self.f = f
+//!     n = 0                                def __init__(self, f, name): self.f, self.__name__ = f, name
 //!     def inc(by=1):            =>         def __call__(self, by=1): return self.f(by)
 //!         nonlocal n
 //!         n += by                      def counter():
 //!     return inc                           ...
-//! k = counter()                            inc.one = inc(lambda by: inc(by))
+//! k = counter()                            inc.one = inc(lambda by: inc(by), "inc")
 //! k(); k(by=5)                             return inc.one
 //! ```
 //!
 //! Every use of the function behind its definition is the same object, so `ops["inc"] is inc` is true.
 
-use crate::decorate::{attr, blocks_mut, call, exprs_mut, ident, method, name, param, parts_mut, stmt};
+use crate::decorate::{attr, blocks_mut, call, exprs_mut, ident, method, name, named_type, param, parts_mut, stmt};
 use crate::rebind::MARK;
 use crate::scan::{self, Name};
 use std::rc::Rc;
@@ -75,7 +75,7 @@ fn inner(b: &mut Block, f: &mut dyn FnMut(&mut FuncDef)) {
 
 fn fits(f: &FuncDef) -> bool {
     let plain = f.params.iter().all(|p| p.default.as_ref().is_none_or(constant));
-    plain && f.params.iter().any(|p| p.default.is_some() || p.star || p.rest) && f.decorators.is_empty() && f.generics.is_empty()
+    plain && f.params.iter().any(|p| p.default.is_some() || p.star || p.rest) && f.decorators.iter().all(|d| d.path() == "called") && f.generics.is_empty()
 }
 
 /// The type has one of these names in it.
@@ -190,7 +190,7 @@ fn value(e: &mut Expr, f: &FuncDef, new: &dyn Fn(&Expr) -> Expr, used: &mut bool
 }
 
 /// `inc(by)`, `hi(name, *rest, end=end, **options)`
-fn passed(callee: Expr, f: &FuncDef) -> Expr {
+pub fn passed(callee: Expr, f: &FuncDef) -> Expr {
     let at = callee.span;
     let arg = |p: &Param| {
         let x = name(&p.name.name, at);
@@ -207,14 +207,20 @@ fn wrapped(e: &Expr, f: &FuncDef, class: &Name) -> Expr {
     let at = e.span;
     let params = f.params.iter().map(|p| param(p.name.name.clone(), None, at)).collect();
     let body = LambdaBody::Expr(Box::new(passed(e.clone(), f)));
-    call(name(class, at), vec![Expr { kind: ExprKind::Lambda { params, body }, span: at }], at)
+    // `@wraps(g)`: the name is the one of `g`.
+    let shown = match crate::decls::wrapped_name(f) {
+        Some(g) => attr(g, &ident("__name__", at), at),
+        None => Expr { kind: ExprKind::Str(crate::decls::short_name(f).into()), span: at },
+    };
+    call(name(class, at), vec![Expr { kind: ExprKind::Lambda { params, body }, span: at }, shown], at)
 }
 
 fn object(f: &FuncDef, class: &Name, outer: &[Name]) -> Stmt {
     let at = f.name.span;
     let field = ident("f", at);
     let own = || param("self", None, at);
-    let start = StmtKind::Assign { targets: vec![attr("self", &field, at)], value: name("f", at) };
+    let set = |field: &Ident, of: &str| stmt(StmtKind::Assign { targets: vec![attr("self", field, at)], value: name(of, at) }, at);
+    let start = vec![set(&field, "f"), set(&ident("__name__", at), "name")];
     let mut run = passed(attr("self", &field, at), f);
     if let ExprKind::Call { args, .. } = &mut run.kind {
         for a in args {
@@ -238,7 +244,7 @@ fn object(f: &FuncDef, class: &Name, outer: &[Name]) -> Stmt {
         fields: vec![],
         consts: vec![],
         methods: vec![
-            method("__init__", vec![own(), param("f", None, at)], None, vec![stmt(start, at)], at),
+            method("__init__", vec![own(), param("f", None, at), param("name", Some(named_type("str", at)), at)], None, start, at),
             method("__call__", params, None, vec![stmt(StmtKind::Return(Some(run)), at)], at),
         ],
         decorators: vec![],
