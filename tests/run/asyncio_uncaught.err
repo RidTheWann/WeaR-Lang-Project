@@ -1,2 +1,2 @@
 error: KeyError: 'job 2'
-  at tests/run/asyncio_uncaught.wr:7
+asyncio_uncaught.wr:7
