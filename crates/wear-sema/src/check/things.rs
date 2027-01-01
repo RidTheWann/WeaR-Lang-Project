@@ -683,11 +683,49 @@ impl<'a> Checker<'a> {
         if let TK::Var(v) = &f.kind {
             let v = &self.cxr().vars[v.ix()];
             if v.kind == VarKind::Param {
-                self.loses_names.insert(v.span);
+                let at = v.span;
+                self.loses_names.insert(at);
+                if !self.is_own_param(at) {
+                    self.note_unsure_count(f);
+                }
                 return;
             }
         }
         self.wants_any_functions = true;
+    }
+
+    /// Of the function that is being checked, not of one inside it.
+    fn is_own_param(&self, at: Span) -> bool {
+        matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).def.params.iter().any(|p| p.name.span == at))
+    }
+
+    /// `f(*args)` with a list: if some function among the values has default values, its type does not tell how many it takes.
+    pub(super) fn note_unsure_count(&mut self, f: &TExpr) {
+        if self.cxr().env.is_std || self.strict {
+            return;
+        }
+        let param = match &f.kind {
+            TK::Var(v) => Some(&self.cxr().vars[v.ix()]).filter(|v| v.kind == VarKind::Param).map(|v| v.span).filter(|at| self.is_own_param(*at)),
+            _ => None,
+        };
+        self.unsure_counts.push((param, f.ty));
+    }
+
+    /// Calls with a list of arguments that may call a function with default values: another attempt with functions as
+    /// values of any kind could help.
+    pub fn judge_unsure_counts(&mut self) -> bool {
+        let several: HashSet<Ty> = self.some_arity.iter().map(|t| self.t.zonk(*t)).collect();
+        let mut any = false;
+        for (param, ty) in std::mem::take(&mut self.unsure_counts) {
+            if several.contains(&self.t.zonk(ty)) {
+                any = true;
+                match param {
+                    Some(at) => drop(self.loses_names.insert(at)),
+                    None => self.wants_any_functions = true,
+                }
+            }
+        }
+        any
     }
 
     /// A function value as a `Json`.

@@ -1,0 +1,10 @@
+# Objects with `__call__` among values of other types.
+class G:
+    def __call__(self, *a): return len(a)
+class H:
+    def __call__(self, x, times=1): return x * times
+def call(f, *args, **kw): return f(*args, **kw)
+print(call(H(), 2, times=3), call(G(), 2))
+xs = [G(), H(), 5, "a"]
+def call2(i, *args, **kw): return xs[i](*args, **kw)
+print(call2(1, 2, times=3), call2(0, 2))

@@ -343,6 +343,9 @@ impl ModuleLoader<'_> {
             if ["except", "isinstance", "tangkap", "issubclass", "type("].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::kinds::module(&mut ast.body);
             }
+            if self.map.file(file).text.contains("map(") && !crate::kinds::defines(&ast.body, "map") {
+                crate::star_args::map_rows(&mut ast.body);
+            }
             crate::lasting::module(&mut ast.body);
             crate::typing::open_checks(&mut ast.body);
             crate::annotations::aliases(&mut ast.body);

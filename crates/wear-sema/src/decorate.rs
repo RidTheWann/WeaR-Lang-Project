@@ -1552,6 +1552,7 @@ impl Pass<'_> {
             _ => None,
         };
         let has_self = method.is_some() && f.params.first().is_some_and(|p| &*p.name.name == "self") && !outer.iter().any(|d| d.path() == "static");
+        let keeps = !matches!(place, Place::Method(_)) && calls.iter().all(|(d, t)| self.gives_back(t, d));
         let mut fail = |en: String, id: String, span: Span, help: (&str, &str)| {
             self.diags.push(Diag::error(span, en, id).help(help.0, help.1));
         };
@@ -1574,6 +1575,16 @@ impl Pass<'_> {
             let open = p.star && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty());
             (p.ty.is_none() || open) && !(*i == 0 && has_self)
         });
+        // `@register("sum", kind="math")` that only keeps the function: a call behind the function does the same.
+        let options = calls.iter().any(|(_, t)| matches!(t, Target::Func(g, ..) if g.params.iter().any(|p| p.rest)));
+        if keeps && (options || f.params.iter().any(|p| p.star || p.rest)) {
+            let mut own = f;
+            own.decorators = outer.into_iter().chain(inner).collect();
+            out.push(stmt(StmtKind::Func(Rc::new(own)), span));
+            // The lowest one is called first.
+            out.extend(calls.into_iter().rev().map(|(d, _)| stmt(StmtKind::Expr(call(d.expr, vec![name(&n, d.span)], d.span)), d.span)));
+            return;
+        }
         // Without types the first call decides them, as for a lambda in a variable.
         let local = calls.iter().any(|(_, t)| matches!(t, Target::Func(_, _, true)));
         let open = untyped.is_some() && !local && f.params.iter().all(|p| !p.star) && inner.is_empty();

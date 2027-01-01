@@ -1,0 +1,29 @@
+# Several times the same iterator in `zip`, rows whose number only the running program knows, `map` over them.
+it = iter("abcdef")
+print(list(zip(it, it)))
+print(list(zip(*[iter("abcdefg")] * 3)))
+print([a + b for a, b in zip(*[iter("abcdef")] * 2)])
+for a, b in zip(*[iter([1, 2, 3, 4])] * 2): print(a, b)
+def grouper(xs, n):
+    args = [iter(xs)] * n
+    return zip(*args)
+print([list(g) for g in grouper(range(7), 3)])
+n = iter([1, 2, 3, 4, 5]); print([(x, next(n, None)) for x in n])
+from itertools import zip_longest
+print(list(zip_longest(*[iter("abcde")] * 2, fillvalue="-")))
+rows = [[1, 2, 3], [4, 5, 6]]; print(list(zip(*rows)), [list(c) for c in zip(*rows)], list(map(sum, zip(*rows))))
+import itertools
+rows = [[1, 2], [3, 4], [5, 6]]
+print(list(itertools.product(*rows)))
+print(list(itertools.chain(*rows)))
+print(list(itertools.zip_longest(*[[1, 2, 3], [4]], fillvalue=0)), list(itertools.zip_longest(*[[1, 2, 3], [4]])))
+print(list(itertools.zip_longest([1, 2], "a", fillvalue="?")))
+words = ["ab", "cde", "f"]
+print(["".join(c) for c in itertools.zip_longest(*words, fillvalue=" ")])
+print(list(map(max, *[[1, 5], [3, 2]])), list(map(lambda *c: sum(c), *rows)))
+def add(*xs): return sum(xs)
+def mul(a, b): return a * b
+pairs = [(1, 2, 3), (4, 5, 6)]
+print(list(map(add, *pairs)), list(map(mul, *pairs)), list(map(min, *pairs)))
+vec = [[1.5, 2.5], [0.5, 1.5]]
+print(list(map(lambda a, b: a - b, *vec)))

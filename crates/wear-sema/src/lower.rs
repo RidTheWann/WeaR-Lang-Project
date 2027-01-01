@@ -364,7 +364,10 @@ impl<'c, 'a> Lower<'c, 'a> {
             },
         };
         self.ids.insert(t, id);
-        self.ty_of.entry(id).or_insert(t);
+        // `**(times: int)` is `(int,)` here, but only the latter can be a key or be compared.
+        if !matches!(self.c.t.get(t), TyK::Named(..)) {
+            self.ty_of.entry(id).or_insert(t);
+        }
         id
     }
 

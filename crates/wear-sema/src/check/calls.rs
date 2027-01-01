@@ -1570,6 +1570,7 @@ impl<'a> Checker<'a> {
             }
         }
         if Self::arg_count(&args).is_none() {
+            self.note_unsure_count(&f);
             let shape: Vec<Shape> = (1..=ps.len()).map(|i| Shape::plain(i.to_string().into(), false)).collect();
             let Some((ss, all)) = self.spread(name, &shape, args, false, span) else { return TExpr::error(span) };
             setup.extend(ss);

@@ -1116,6 +1116,25 @@ def __columns(rows, strict: bool = false):
     n = min([len(r) for r in lists]) if len(lists) > 0 else 0
     return [__Tuple([r[i] for r in lists]) for i in range(n)]
 
+# `zip(*[iter(xs)] * 3)`: the iterators may be one and the same, so each gives only its next element.
+def __columns_step_by_step(rows, strict: bool = false):
+    its = [iter(r) for r in rows]
+    while __list_len(its) > 0:
+        row = []
+        for it in its:
+            for x in it:
+                row.append(x)
+                break
+            else:
+                if strict: __check_ends(its, __list_len(row))
+                return
+        yield __Tuple(row)
+
+def __check_ends(its, at: int):
+    if at > 0: raise ValueError(f"zip() argument {at + 1} is shorter than argument{' 1' if at == 1 else f's 1-{at}'}")
+    for i in range(1, __list_len(its)):
+        for _ in its[i]: raise ValueError(f"zip() argument {i + 1} is longer than argument{' 1' if i == 1 else f's 1-{i}'}")
+
 # Another number for every list, dict, set and object that is alive. Equal numbers and texts have the same one.
 def id(x) -> int:
     if __is_shared(x):

@@ -209,6 +209,27 @@ def zip_longest(a, b, c, *, fillvalue):
     else:
         return _longest_filled(iter(a), iter(b), iter(c), fillvalue)
 
+def zip_longest(*rows): return _longest_rows([iter(r) for r in rows])
+def zip_longest(*rows, fillvalue):
+    if fillvalue is none:
+        return _longest_rows([iter(r) for r in rows])
+    else:
+        return _longest_rows_filled([iter(r) for r in rows], fillvalue)
+
+def _longest_rows(its):
+    while true:
+        found = [_maybe(it) for it in its]
+        if not any([f[0] for f in found]):
+            return
+        yield tuple([f[1] for f in found])
+
+def _longest_rows_filled(its, fill):
+    while true:
+        found = [_filled(it, fill) for it in its]
+        if not any([f[0] for f in found]):
+            return
+        yield tuple([f[1] for f in found])
+
 def _longest[A, B](a: iter[A], b: iter[B]):
     while true:
         more, x = _maybe(a)
