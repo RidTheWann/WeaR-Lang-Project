@@ -400,7 +400,7 @@ extend dict[K, V]
 ```
 extend set[T]
     def add(self, x: T)
-    def remove(self, x: T) -> bool
+    def remove(self, x: T)
     def discard(self, x: T)
     def pop(self) -> T
         Removes and returns the oldest element.
@@ -1066,14 +1066,15 @@ class OrderedDict[K, V]
     def values(self) -> list[V]
     def items(self) -> list[(K, V)]
 class UserDict[K, V]
-    The base of classes that are a dict: `class Settings(dict)` means it too.
-    def data(self) -> dict[K, V]
+    The base of classes that are a dict where all changes go through `self[k] = v` and `del self[k]`, all
+    reading through `self[k]`: a subclass has to write only these anew.
     def get(self, k: K) -> V?
     def get(self, k: K, default: V) -> V
     def setdefault(self, k: K, default: V) -> V
     def pop(self, k: K) -> V
     def pop(self, k: K, default: V) -> V
     def popitem(self) -> (K, V)
+        The first entry, other than `popitem` of a dict.
     def update(self, o)
     def clear(self)
     def copy(self) -> dict[K, V]
@@ -2208,9 +2209,9 @@ Every value can be used where a Json is expected: `data: Json = {"name": "Budi",
 
 ```
 enum Json
-    def get(self, name: str) -> Json?
-        none when this is not an object or has no such field.
-    def get(self, name: str, default: Json) -> Json
+    def get(self, key) -> Json?
+        none if there is no such field. AttributeError if this is not an object at all.
+    def get(self, key, default: Json) -> Json
     def has(self, name: str) -> bool
     def keys(self) -> list[str]
     def values(self) -> list[Json]
@@ -2220,7 +2221,7 @@ enum Json
     def pop(self) -> Json
         Methods that values of more than one kind have; the others go to the text, list or dict inside.
     def pop(self, key) -> Json
-    def pop(self, key: str, default: Json) -> Json
+    def pop(self, key, default: Json) -> Json
     def index(self, value: Json) -> int
     def count(self, value: Json) -> int
     def clear(self)
@@ -2237,6 +2238,13 @@ enum Json
     def as_str(self) -> str
     def as_list(self) -> list[Json]
     def as_dict(self) -> dict[str, Json]
+    def is_integer(self) -> bool
+        Methods of numbers
+    def bit_length(self) -> int
+    def bit_count(self) -> int
+    def as_integer_ratio(self) -> (int, int)
+extend dict[str, Json]
+extend dict[Json, Json]
 extend list[Json]
     def sum(self) -> Json
 class JSONDecodeError(ValueError)
@@ -2252,7 +2260,7 @@ class JSONEncoder
     def encode(self, o) -> str
 def stringify(value: Json, indent: int = 0) -> str
     `indent` spaces per level; 0 gives compact text. Nan and infinities have no JSON form and become null.
-def loads(text: str) -> Json
+def loads(text) -> Json
     Python's json module. Its output has blanks behind `,` and `:`, and only ASCII characters.
 def dumps(value: Json, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str
 def load(file: File) -> Json
@@ -2368,7 +2376,8 @@ def log(level: int, msg, *args: _Arg, exc_info: _Caught? = none, stack_info: boo
 
 ### `math`
 
-Mathematical functions. Results outside the domain are nan or inf as in IEEE 754, not errors.
+Mathematical functions. Results outside the domain are nan or inf as in IEEE 754; inside a `try` that waits for it they
+raise the error of Python, see `raising.rs`.
 
 ```
 const pi = 3.141592653589793
@@ -3021,7 +3030,7 @@ class Match
     def group(self) -> str
     def group(self, g) -> str
         Text of a group by number or name. A group that took no part gives "", so that the text can be used
-        at once; `groups()` and `groupdict()` have none there.
+        at once; it is none where the program compares it with none or prints it, and in `groups()` and `groupdict()`.
     def group(self, a, b) -> (str, str)
     def group(self, a, b, c) -> (str, str, str)
     def group(self, a, b, c, d) -> (str, str, str, str)

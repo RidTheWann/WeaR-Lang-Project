@@ -379,10 +379,12 @@ impl Order {
                         return;
                     }
                 };
+                // `return http.json(rows)` makes a text of it.
+                let answer = &**name == "json" && list.is_some_and(|o| matches!(&o.kind, ExprKind::Name(m) if &**m == "http"));
                 let list = list.filter(|_| CHANGES.contains(&&**name));
                 let kept = match list {
                     Some(_) => Kept::Far,
-                    None if LOOKS.contains(&&**name) => Kept::No,
+                    None if answer || LOOKS.contains(&&**name) => Kept::No,
                     None => Kept::Yes,
                 };
                 for a in args {
