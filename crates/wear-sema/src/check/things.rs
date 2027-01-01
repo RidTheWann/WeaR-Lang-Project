@@ -11,6 +11,7 @@ use super::exprs::*;
 use super::lambdas::raw_function;
 use super::spread::Shape;
 use super::widen::MAX_PASSES;
+use crate::attr_hooks::{hook, GET, HAS};
 use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{Expr, ExprKind};
@@ -252,11 +253,16 @@ impl<'a> Checker<'a> {
 
     /// The types among them that have an attribute: `T` itself or, where only some subclasses have it, those.
     fn held_with(&mut self, name: &str, call: bool) -> Vec<Ty> {
+        let asks = hook(GET, name);
+        self.held_where(&mut |s, t| s.has_own(t, name, call) || s.find_method(t, &asks, Some(0)).is_some())
+    }
+
+    fn held_where(&mut self, fits: &mut dyn FnMut(&mut Self, Ty) -> bool) -> Vec<Ty> {
         let mut out = vec![];
         for t in self.held() {
             let mut todo = vec![t];
             while let Some(t) = todo.pop() {
-                if self.has_own(t, name, call) {
+                if fits(self, t) {
                     if !out.contains(&t) {
                         out.push(t);
                     }
@@ -274,9 +280,24 @@ impl<'a> Checker<'a> {
         out
     }
 
-    /// Tests whether `j` is an object with the attribute, one for every class.
+    /// Tests whether `j` is an object with the attribute, one for every class. What only all subclasses have does not
+    /// belong to the class itself.
     pub(super) fn things_with(&mut self, j: &TExpr, name: &str) -> Vec<TExpr> {
-        self.held_with(name, false).into_iter().map(|t| self.thing_is(j.clone(), t)).collect()
+        let declares = |s: &mut Self, t: Ty| s.field(t, name).is_some() || s.find_method(t, name, None).is_some_and(|f| !s.is_implied(f.0));
+        let asks = hook(HAS, name);
+        let all = self.held_where(&mut |s, t| declares(s, t) || s.find_method(t, &asks, Some(0)).is_some());
+        let mut out = vec![];
+        for t in all {
+            let is = self.thing_is(j.clone(), t);
+            if declares(self, t) {
+                out.push(is);
+            } else if let Some(o) = self.thing_as(j.clone(), t, Unfit::Attr(name)) {
+                // `__getattr__` of the class decides.
+                let has = self.method_call_typed(o, &asks, vec![], j.span);
+                out.push(and(is, has));
+            }
+        }
+        out
     }
 
     fn has_own(&mut self, t: Ty, name: &str, call: bool) -> bool {
@@ -452,7 +473,7 @@ impl<'a> Checker<'a> {
         if !self.is_json(o.ty) || self.cxr().env.is_std {
             return None;
         }
-        Some(self.held_with(name, false)).filter(|all| !all.is_empty())
+        Some(self.held_where(&mut |s, t| s.has_own(t, name, false))).filter(|all| !all.is_empty())
     }
 
     /// `row["price"] * row["n"]`, `today - row["when"]`: the operator of the object that the `Json` holds.

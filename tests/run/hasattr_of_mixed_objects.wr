@@ -1,0 +1,37 @@
+# hasattr and getattr for objects of several classes, numbers and texts in one list, also with __getattr__
+class Duck:
+    color = "white"
+    def __init__(self): self.name = "d"
+    def quack(self): return "quack"
+class Dog:
+    def __init__(self): self.age = 3
+class Pup(Dog):
+    def __init__(self):
+        super().__init__()
+        self.toy = "ball"
+things = [Duck(), Dog(), Pup(), 5, "text", [1], None]
+for t in things:
+    print(hasattr(t, "quack"), hasattr(t, "age"), hasattr(t, "toy"), getattr(t, "name", "-"), getattr(t, "color", "-"), hasattr(t, "nothing"))
+for t in things:
+    if hasattr(t, "quack"): print(t.quack())
+    elif hasattr(t, "toy"): print("toy", t.toy, t.age)
+print([t.age for t in things if hasattr(t, "age")])
+class Lazy:
+    def __init__(self, d): self.d = d
+    def __getattr__(self, name):
+        if name in self.d: return self.d[name]
+        raise AttributeError(name)
+class Plain:
+    def __init__(self): self.size = 4
+for t in [Lazy({"size": 1}), Lazy({}), Plain(), 3]:
+    print(hasattr(t, "size"), getattr(t, "size", "?"))
+class Lazy:
+    def __init__(self, d): self.d = d
+    def __getattr__(self, name):
+        if name in self.d: return self.d[name]
+        raise AttributeError(name)
+class Plain:
+    def __init__(self): self.size = 4
+for t in [Lazy({"size": 1}), Plain(), 3]:
+    try: print(t.size)
+    except AttributeError as e: print("no")
