@@ -855,7 +855,7 @@ class _Held[T](_Thing):
                 if __is_class(self.value) or self.value is set or self.value is dict:
                     return self.value is x.value
                 else:
-                    return self.value == x.value
+                    return self.same(o)
             case _: return false
     def any_set(self) -> set[Json]?:
         if self.value is set[Json]: return self.value

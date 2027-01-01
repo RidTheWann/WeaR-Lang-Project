@@ -127,6 +127,7 @@ impl<'a> Checker<'a> {
                 }
                 TypeKind::Enum => {
                     let mut r = x.clone();
+                    let any = self.is_json(ty);
                     for i in 0..self.d.ty(d).variants.len() {
                         let types = self.variant_fields(ty, i);
                         if types.iter().all(|t| self.is_lasting(*t, &mut vec![])) {
@@ -135,7 +136,7 @@ impl<'a> Checker<'a> {
                         let mut parts = vec![];
                         for (k, t) in types.into_iter().enumerate() {
                             let p = part(TK::EnumField(x.clone().boxed(), i as u32, k as u32), t);
-                            parts.push(self.copy_part(p, &v, span));
+                            parts.push(if any { self.method_call_typed(v.clone(), "inside", vec![p], span) } else { self.copy_part(p, &v, span) });
                         }
                         let tag = part(TK::EnumTag(x.clone().boxed()), INT);
                         let test = part(TK::Binary(BinOp::Eq, tag.boxed(), int_lit(i as i128, span).boxed()), BOOL);
@@ -153,8 +154,26 @@ impl<'a> Checker<'a> {
         block(out, r)
     }
 
+    /// An object or a set in a value of any kind; functions are not copied.
+    fn copy_held(&mut self, x: TExpr, v: &TExpr, span: Span) -> TExpr {
+        let ty = x.ty;
+        let mut r = x.clone();
+        for t in self.held() {
+            let Some(owner) = self.held_type(t) else { continue };
+            let sub = TExpr::new(TK::Downcast(x.clone().boxed()), owner, span);
+            let new = self.method_call_typed(v.clone(), "held", vec![sub], span);
+            let new = self.coerce(new, ty, &Why::Value);
+            let test = TExpr::new(TK::IsInstance(x.clone().boxed(), owner), BOOL, span);
+            r = TExpr::new(TK::Cond(test.boxed(), new.boxed(), r.boxed()), ty, span);
+        }
+        r
+    }
+
     fn copy_by_class(&mut self, x: TExpr, v: &TExpr, span: Span) -> TExpr {
         let ty = self.t.zonk(x.ty);
+        if self.json_entry("_Thing").and_then(|e| e.ty).is_some_and(|t| matches!(self.t.get(ty), TyK::Nom(d, _) if d == t)) {
+            return self.copy_held(x, v, span);
+        }
         // The classes nearest to `ty` come first in the list and are asked last.
         let below = self.classes_below(ty);
         let mut r = self.method_call_typed(v.clone(), "object", vec![x.clone()], span);
