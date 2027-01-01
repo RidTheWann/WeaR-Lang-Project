@@ -49,8 +49,12 @@ pub struct Aliases {
     pub changed_later: HashSet<Span>,
     /// The places where one gets into a list or a dict and is used again afterwards, and the key it has there.
     pub placed: HashMap<Span, Key>,
+    /// The same for a `{}` that is written there.
+    pub empty: HashMap<Span, Key>,
     /// Values that are changed or compared with `is`, and the keys that lead to them, see `ways.rs`.
     pub ways: HashMap<Span, Vec<Key>>,
+    /// Of these only the key that the value itself has.
+    pub last: HashMap<Span, Vec<Key>>,
 }
 
 #[derive(Default)]
@@ -70,6 +74,8 @@ struct Order {
     placed: HashMap<Span, Key>,
     sources: Ways,
     ways: HashMap<Span, Vec<Key>>,
+    last: HashMap<Span, Vec<Key>>,
+    empty: HashMap<Span, Key>,
 }
 
 pub fn find<'a>(modules: impl Iterator<Item = &'a Block>) -> Aliases {
@@ -112,6 +118,8 @@ fn function(params: &[Param], body: &Block, found: &mut Aliases, fields: &mut dy
     o.keep_placed(params, body, found);
     fields(&mut o);
     found.ways.extend(o.ways.drain());
+    found.last.extend(o.last.drain());
+    found.empty.extend(o.empty.drain());
     let mut inner = changed_inside(body);
     inner.extend(o.inner.drain());
     for (name, events) in &o.events {
@@ -296,6 +304,7 @@ impl Order {
     /// `xs`, `xs[0]`: the variable whose value changes.
     fn changed(&mut self, e: &Expr) {
         self.ways.insert(e.span, self.sources.to(e));
+        self.last.insert(e.span, self.sources.last(e));
         match &e.kind {
             ExprKind::Name(n) => self.note(n, What::Changed),
             ExprKind::Attr { name, .. } => _ = self.changed_fields.insert(name.name.clone()),
@@ -323,6 +332,9 @@ impl Order {
             }
             ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Set(xs) => xs.iter().for_each(|x| self.put(x, Key::Item, kept)),
             ExprKind::Dict(items) => {
+                if let (Some(key), true) = (&self.key, items.is_empty()) {
+                    self.empty.insert(e.span, key.clone());
+                }
                 for (k, v) in items {
                     let Some(k) = k else {
                         self.expr(v, kept);

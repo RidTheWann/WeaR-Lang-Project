@@ -42,6 +42,8 @@ enum Json:
                     if i is not none: return self[i]
                     raise self._no_index(key.__type_name())
                 case _: raise self._no_index(key.__type_name())
+        elif not __is_whole(key):
+            return self[to_json(key)]
         else:
             match self:
                 case List(items): return items[_index(key, len(items), "list")]
@@ -80,7 +82,13 @@ enum Json:
         elif key is Json:
             match key:
                 case Int(i): self[i] = value
-                case _: self[key.__as_str()] = value
+                case Str(name): self[name] = value
+                case _:
+                    match self:
+                        case List(_): raise self._no_index(key.__type_name())
+                        case _: self._own_list("item assignment")
+        elif not __is_whole(key):
+            self[to_json(key)] = value
         else:
             items = self._own_list("item assignment")
             items[_index(key, len(items), "list assignment")] = value
@@ -99,7 +107,13 @@ enum Json:
         elif key is Json:
             match key:
                 case Int(i): del self[i]
-                case _: del self[key.__as_str()]
+                case Str(name): del self[name]
+                case _:
+                    match self:
+                        case List(_): raise self._no_index(key.__type_name())
+                        case _: raise KeyError(key)
+        elif not __is_whole(key):
+            del self[to_json(key)]
         else:
             items = self._own_list("item deletion")
             del items[_index(key, len(items), "list assignment")]
@@ -119,8 +133,17 @@ enum Json:
     def _lacks(self, name: str) -> AttributeError: return AttributeError(f"'{self.__type_name()}' object has no attribute '{name}'")
 
     # none if there is no such field. AttributeError if this is not an object at all.
-    def get(self, name: str) -> Json?: return self._fields("get").get(name)
-    def get(self, name: str, default: Json) -> Json: return self.get(name) ?? default
+    def get(self, key) -> Json?:
+        if key is str: return self._fields("get").get(key)
+        elif key is Json:
+            match key:
+                case Str(name): return self._fields("get").get(name)
+                case _:
+                    self._fields("get")
+                    return none
+        else:
+            return self.get(to_json(key))
+    def get(self, key, default: Json) -> Json: return self.get(key) ?? default
     def has(self, name: str) -> bool:
         match self:
             case Object(fields): return name in fields
@@ -168,8 +191,8 @@ enum Json:
         x = self[key]
         del self[key]
         return x
-    def pop(self, key: str, default: Json) -> Json:
-        return self.pop(key) if self.has(key) else default
+    def pop(self, key, default: Json) -> Json:
+        return self.pop(key) if self.__contains__(to_json(key)) else default
     def index(self, value: Json) -> int:
         match self:
             case Str(text): return text.index(value.__as_str())
@@ -399,6 +422,10 @@ enum Json:
                 if sign != "|": return none
                 match o:
                     case Object(more): fields.update(more)
+                    case Other(x):
+                        more = x.any_dict()
+                        if more is none: return none
+                        for k, v in more.items(): self[k] = v
                     case List(pairs):
                         for p in pairs: self[p[0]] = p[1]
                     case _: return none
@@ -501,6 +528,9 @@ enum Json:
     def __or__(self, o: Json) -> Json:
         match (self, o):
             case (Object(a), Object(b)): return Json.Object(a | b)
+            case (Other(_), _) | (_, Other(_)):
+                mine, other = self.__any_dict(), o.__any_dict()
+                if mine is not none and other is not none: return __hold(mine | other)
             case _: pass
         all = self._sets("|", o)
         if all is not none: return all
@@ -680,6 +710,16 @@ enum Json:
             case (Float(a), Float(b)): return a == b or a != a and b != b
             case (Other(a), Other(_)): return a.is_same(o) or self == o
             case _: return self == o
+    def __any_dict(self) -> dict[Json, Json]?:
+        match self:
+            case Object(fields): return {Json.Str(k): v for k, v in fields.items()}
+            case Other(x): return x.any_dict()
+            case _: return none
+    # `dict(j)` and `{**j}` in programs where `j` may have keys that are no texts
+    def __copied_dict(self) -> dict[Json, Json]:
+        d = self.__any_dict()
+        if d is none: raise self._lacks("items")
+        return d.copy()
     # `self is o`
     def __is(self, o: Json) -> bool:
         match (self, o):
@@ -820,6 +860,8 @@ class _Thing:
     def set_with(self, sign: str, o: Json) -> Json?: return none
     # A set or a frozenset, as one of values of any kind.
     def any_set(self) -> set[Json]?: return none
+    # A dict, as one with keys and values of any kind.
+    def any_dict(self) -> dict[Json, Json]?: return none
     def change(self, sign: str, o: Json) -> bool: return false
     def item(self, key: Json) -> Json: raise TypeError(f"'{self.type_name()}' object is not subscriptable")
     def set_item(self, key: Json, value: Json): raise TypeError(f"'{self.type_name()}' object does not support item assignment")
@@ -862,6 +904,9 @@ class _Held[T](_Thing):
         try:
             x = self._other(o)
             if x is not none: return self.value == x
+            if self.value is dict:
+                mine, other = self.any_dict(), o.__any_dict()
+                return mine is not none and other is not none and mine == other
             r = __ask(self.value, "__eq__", o)
             if r is not none: return bool(r)
             all = self._as_any(o)
@@ -879,6 +924,10 @@ class _Held[T](_Thing):
     def any_set(self) -> set[Json]?:
         if self.value is set[Json]: return self.value
         elif self.value is set or self.value is frozenset: return {to_json(x) for x in self.value}
+        else: return none
+    def any_dict(self) -> dict[Json, Json]?:
+        if self.value is dict[Json, Json]: return self.value
+        elif self.value is dict: return {to_json(k): to_json(v) for k, v in self.value.items()}
         else: return none
     # This set as one of values of any kind, if `o` is a set with elements of another type.
     def _as_any(self, o: Json) -> _Held[set[Json]]?:
@@ -1004,6 +1053,11 @@ class _Held[T](_Thing):
                 case "-": self.value -= x
                 case "^": self.value ^= x
                 case _: return false
+            return true
+        elif self.value is dict:
+            more = o.__any_dict()
+            if sign != "|" or more is none: return false
+            for k, v in more.items(): self.value[k] = v
             return true
         else:
             return false

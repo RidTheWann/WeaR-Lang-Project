@@ -390,6 +390,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();
+            wishes.placed.extend(c.unshared());
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
             wishes.float_lists.append(&mut c.float_lists);

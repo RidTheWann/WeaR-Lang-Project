@@ -93,6 +93,9 @@ impl<'a> Checker<'a> {
         if changes && !plain && !matches!(self.kind(y.ty), TyK::Str) {
             self.changes_inside(old);
         }
+        if let (BinOp::BitOr, Some(k)) = (op, self.key_of(y.ty)) {
+            self.takes_key(old, k);
+        }
         let mut setup = vec![];
         let y = self.hold(y, &mut setup);
         let method = super::ops::op_name(op).1.replacen("__", "__i", 1);

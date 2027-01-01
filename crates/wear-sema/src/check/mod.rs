@@ -590,6 +590,9 @@ pub struct Checker<'a> {
     /// values of any kind that change, see `shares.rs`.
     copied: Vec<Span>,
     inner_changes: Vec<crate::ways::Key>,
+    /// Every `{}` that becomes a `Json`, and the ways to dicts that get keys that may be no texts.
+    empties: Vec<Span>,
+    other_keys: Vec<crate::ways::Key>,
     /// Places where such a copy would make a difference. `share_placed`: they can be shared without errors.
     pub placed: HashSet<Span>,
     pub share_placed: bool,
@@ -785,6 +788,8 @@ impl<'a> Checker<'a> {
             aliases: None,
             copied: vec![],
             inner_changes: vec![],
+            empties: vec![],
+            other_keys: vec![],
             placed: HashSet::new(),
             share_placed: true,
             wants_callables: false,
