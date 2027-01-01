@@ -604,9 +604,12 @@ impl<'a> Checker<'a> {
                 return self.function_value(f, span);
             }
         };
-        let name = self.any_name(&f);
+        let name = match self.name_after(&f, span) {
+            Some(name) => name,
+            None => str_lit(&self.any_name(&f), span),
+        };
         let f = self.any_closure(f, span)?;
-        Some(self.json_call("__function", vec![str_lit(&name, span), f], span))
+        Some(self.json_call("__function", vec![name, f], span))
     }
 
     /// The type of a function or a class as a value if functions are values of any kind.
@@ -808,6 +811,28 @@ impl<'a> Checker<'a> {
         let (list, dict) = (self.t.list(json), self.t.dict(STR, json));
         let ty = self.t.func(vec![list, dict], json);
         Some(self.lambda(LamSrc::Any(f), Some(ty), span))
+    }
+
+    /// The name of a local function with `@wraps(f)`, where `f` is a function value.
+    fn name_after(&mut self, f: &AnyFn<'a>, span: Span) -> Option<TExpr> {
+        let v = match f {
+            AnyFn::Local(v) => *v,
+            AnyFn::Expr(Expr { kind: ExprKind::Name(n), .. }) => match self.resolve(n) {
+                Res::Var(v) => v,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let def = self.cxr().vars[v.ix()].def?;
+        if let Res::Var(name) = self.resolve(&super::calls::wrapped_text(def)) {
+            return Some(self.read_var(name, span, false));
+        }
+        let Res::Var(of) = self.resolve(crate::decls::wrapped_name(def)?) else { return None };
+        if !matches!(self.t.get(self.var_ty(of)), TyK::Func(..)) {
+            return None;
+        }
+        let of = self.read_var(of, span, false);
+        Some(self.prelude_call("__fn_short_name", vec![of], span))
     }
 
     fn any_name(&self, f: &AnyFn<'a>) -> String {
@@ -1019,8 +1044,16 @@ impl<'a> Checker<'a> {
         r
     }
 
+    /// `f: Callable[[], float] = FakeClock()`, where the class has a `__call__`: an object that can be called is a function.
+    pub(super) fn is_called_object(&mut self, from: Ty, to: Ty) -> bool {
+        let (TyK::Nom(..), TyK::Func(ps, _)) = (self.t.get(from), self.t.get(to)) else { return false };
+        let Some((f, _)) = self.find_method(from, "__call__", None) else { return false };
+        let (least, most) = self.d.func(f).arity();
+        !self.is_json(from) && (least..=most).contains(&ps.len())
+    }
+
     /// `f: Callable = state["on_win"]`: a closure that calls the function in the variable.
-    pub(super) fn json_as_function(&mut self, j: TExpr, to: Ty, span: Span) -> TExpr {
+    pub(super) fn called_object(&mut self, j: TExpr, to: Ty, span: Span) -> TExpr {
         let (first, j) = self.temp("f", j);
         let TK::Var(v) = j.kind else { return j };
         let f = self.lambda(LamSrc::Method(v, "__call__".into()), Some(to), span);

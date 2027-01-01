@@ -199,6 +199,8 @@ pub struct Func {
     pub origin: Option<Origin>,
     /// What Python calls the function (`Dog.speak`, `outer.<locals>.inner`), see `Builtin::FnName`.
     pub called: Option<String>,
+    /// The captured variable that has its name, or a function value with the same one: `@wraps(f)`.
+    pub called_as: Option<u32>,
     /// Name under which the function is visible to the host (JS module export, wasm export, C symbol).
     pub export: Option<String>,
     /// Exported functions: the default values of the parameters that are literals, for hosts that may leave

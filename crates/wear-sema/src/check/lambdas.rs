@@ -210,6 +210,21 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The variable with the function whose name the closure has: `f` of `@wraps(f)`, and that of a closure that only calls `f`.
+    fn named_after(&self, src: &LamSrc<'a>) -> Option<VarId> {
+        match src {
+            LamSrc::Method(v, _) => Some(*v).filter(|v| matches!(self.t.get(self.var_ty(*v)), TyK::Func(..))),
+            LamSrc::Def(d) => {
+                let n = crate::decls::wrapped_name(d)?;
+                [super::calls::wrapped_text(d), n.clone()].iter().find_map(|n| match self.resolve(n) {
+                    super::exprs::Res::Var(v) => Some(v),
+                    _ => None,
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// `__qualname__` of a function value that is made here
     fn called_by(&mut self, src: &LamSrc<'a>) -> String {
         let e = match src {
@@ -259,7 +274,17 @@ impl<'a> Checker<'a> {
         match crate::decls::called_mark(d) {
             Some(n) if &*n != crate::named_lambdas::LAMBDA => n.to_string(),
             Some(n) => self.called_here(&n),
+            None if let Some(f) = self.wrapped_function(d) => self.called(f),
             None => self.called_here(crate::star_lambdas::shown(d.name.name.split(['.', '@']).next().unwrap_or_default())),
+        }
+    }
+
+    /// `@wraps(add)` with a function of the module
+    fn wrapped_function(&self, d: &ast::FuncDef) -> Option<FnId> {
+        match self.resolve(crate::decls::wrapped_name(d)?) {
+            super::exprs::Res::Fn(f) => Some(f),
+            super::exprs::Res::Entry(en) if en.var.is_none() => en.funcs.first().copied(),
+            _ => None,
         }
     }
 
@@ -338,6 +363,7 @@ impl<'a> Checker<'a> {
         let flow = std::mem::replace(self.flow(), now);
         let ty = self.t.func(params.clone(), ret);
         let origin = match &src {
+            LamSrc::Method(v, _) if matches!(self.t.get(self.var_ty(*v)), TyK::Func(..)) => Some(THROUGH.into()),
             LamSrc::Method(_, n) | LamSrc::Any(AnyFn::Method(_, n)) => Some(format!(".{n}")),
             LamSrc::Name(e) | LamSrc::Any(AnyFn::Expr(e)) => self.named_origin(e),
             LamSrc::Any(AnyFn::Local(v)) => self.local_origin(*v),
@@ -345,6 +371,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let called = self.called_by(&src);
+        let called_as = self.named_after(&src);
         let env = Rc::new((self.cxr().env.clone(), flow));
         let id = LamId(self.lambdas.len() as u32);
         self.lambdas.push(Lam {
@@ -363,6 +390,7 @@ impl<'a> Checker<'a> {
             or_none: false,
             origin,
             called,
+            called_as,
             version: 0,
         });
         TExpr::new(TK::Lambda(id), ty, span)

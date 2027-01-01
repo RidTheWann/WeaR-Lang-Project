@@ -1,0 +1,5 @@
+true ['i', 'i']
+false true ['i', 'i', 'r', 'r']
+('app', 1, 5) ('b!', 2, 5) 2
+['a', 'b'] [0, 0]
+'Bad' object has no attribute 'c'

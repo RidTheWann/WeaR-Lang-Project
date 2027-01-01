@@ -3303,6 +3303,11 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// The variable with the name of the function that the local function `f` stands for, see `Checker::wrapped_text`.
+pub fn wrapped_text(f: &ast::FuncDef) -> Name {
+    format!("{}.name", f.name.name).into()
+}
+
 /// The variable with the default value of a parameter of a local function.
 pub fn default_name(f: &ast::FuncDef, p: &ast::Param) -> Name {
     format!("{}.{}", f.name.name, p.name.name).into()

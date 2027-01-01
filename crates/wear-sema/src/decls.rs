@@ -244,6 +244,17 @@ pub fn called_mark(def: &FuncDef) -> Option<Name> {
     })
 }
 
+/// `f` in the mark `@called(f)`, which `decorate.rs` writes for `@wraps(f)`.
+pub fn wrapped_name(def: &FuncDef) -> Option<&Name> {
+    def.decorators.iter().find_map(|d| match &d.expr.kind {
+        ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "called") => match args.first().map(|a| &a.value.kind) {
+            Some(ExprKind::Name(f)) => Some(f),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// `__name__` of the function
 pub fn short_name(def: &FuncDef) -> String {
     match called_mark(def) {

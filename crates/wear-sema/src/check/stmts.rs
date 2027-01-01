@@ -1,7 +1,7 @@
 //! Statements: assignments, control flow, returns, errors; and the checks of code nobody calls.
 
 use crate::attr_hooks::{hook, GET, SET};
-use super::calls::{default_name, is_pure, Av, CallArg};
+use super::calls::{default_name, wrapped_text, is_pure, Av, CallArg};
 use super::exprs::*;
 use super::expected::Raised;
 use super::things::Unfit;
@@ -400,7 +400,7 @@ impl<'a> Checker<'a> {
     /// `def add(x, i=i)` in a function: the default is the value that `i` has now.
     fn local_defaults(&mut self, f: &'a ast::FuncDef, ty: Ty) -> TBlock {
         let TyK::Func(ps, _) = self.t.get(ty) else { return vec![] };
-        let mut out = vec![];
+        let mut out = self.wrapped_text(f);
         for (p, ty) in f.params.iter().zip(ps.iter()) {
             let Some(d) = &p.default else { continue };
             if !scan::free_in_expr(d).iter().any(|n| matches!(self.resolve(n), Res::Var(_))) {
@@ -412,6 +412,21 @@ impl<'a> Checker<'a> {
             out.push(st(TS::Let(v, Some(x)), p.name.span));
         }
         out
+    }
+
+    /// `@wraps(f)` where `f` is a function as a value of any kind: a variable with the name of the function.
+    fn wrapped_text(&mut self, f: &'a ast::FuncDef) -> TBlock {
+        let Some(n) = crate::decls::wrapped_name(f) else { return vec![] };
+        let span = f.name.span;
+        let Res::Var(v) = self.resolve(n) else { return vec![] };
+        if !self.is_json(self.var_ty(v)) {
+            return vec![];
+        }
+        let of = self.read_var(v, span, false);
+        let x = self.method_call_typed(of, "__fn_name", vec![], span);
+        let v = self.declare(&wrapped_text(f), STR, span, VarKind::Block);
+        self.flow().set_var(v);
+        vec![st(TS::Let(v, Some(x)), span)]
     }
 
     pub(super) fn expr_stmt(&mut self, e: &'a Expr, span: Span) -> TBlock {
