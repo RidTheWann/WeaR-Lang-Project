@@ -615,7 +615,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)

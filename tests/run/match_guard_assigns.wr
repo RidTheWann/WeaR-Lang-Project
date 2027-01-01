@@ -1,0 +1,12 @@
+# An empty list, and a variable that a guard assigns.
+def f(xs):
+    a = ""
+    match xs:
+        case ["go", h] if (a := h) and len(h) > 2: v = 1
+        case _: v = 2
+    return a, v
+print(f(["go", "north"]), f(["go", "n"]), f([]))
+match ["go", "x"]:
+    case ["go", h] if (b := h) and len(h) > 2: v = 1
+    case _: v = 2
+print(b, v)

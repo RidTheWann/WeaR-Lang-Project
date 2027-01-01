@@ -1,0 +1,103 @@
+# Names of patterns are variables of the function: they are read behind the `match`.
+def parse(s):
+    arg = ""
+    match s.split():
+        case ["go", arg]: verb = "walk"
+        case ["get", arg] if arg != "all": verb = "take"
+        case ["put", (arg)] | ["drop", arg]: verb = "put"
+        case ["say", *words]: verb = "say"
+        case _: verb = "?"
+    return verb, arg
+for s in ["go north", "get lamp", "get all", "put x", "drop y", "say a b", "zz"]: print(parse(s))
+def last(rows):
+    found = None
+    for r in rows:
+        match r:
+            case ("end", _): break
+            case (name, n) if n > 2: found = name
+            case (name, _): continue
+    return name, found
+print(last([("a", 1), ("b", 3), ("c", 2)]), last([("a", 5), ("end", 1), ("c", 9)]))
+def fall(x):
+    match x:
+        case [n, _] if n > 5: return "big"
+        case [_, _]: return f"small {n}"
+        case _: return "none"
+print(fall([6, 0]), fall([2, 0]), fall([1]))
+def rest(x):
+    match x:
+        case [first, *more]: pass
+        case _: first, more = 0, []
+    return first + sum(more)
+print(rest([1, 2, 3]), rest([]))
+def closure(p):
+    match p:
+        case (x, y): pass
+    return lambda k: x * k + y
+print(closure((2, 3))(10))
+def shared():
+    total = 0
+    def add(p):
+        nonlocal total
+        match p:
+            case ("set", total): pass
+            case ("add", n): total += n
+    add(("add", 4)); print(total); add(("set", 9)); add(("add", 1))
+    return total
+print(shared())
+level = 1
+def change(p):
+    global level
+    match p:
+        case {"level": level}: return True
+        case _: return False
+print(change({"level": 7}), level, change({"lev": 8}), level)
+def tries(p):
+    try:
+        match p:
+            case [n]: int("x")
+            case _: n = -1
+    except ValueError:
+        return n
+    return "ok"
+print(tries([4]), tries([]))
+def separate(p):
+    out = []
+    for n in range(2): out.append(n)
+    match p:
+        case str(n): out.append(len(n))
+        case [n, _]: out.append(n)
+        case _: pass
+    n = "new"
+    return out, n
+print(separate("abc"), separate([4, 5]))
+class Reader:
+    def read(self, token):
+        kind = "none"
+        match token:
+            case {"kind": kind, "value": v}: self.value = v
+            case {"kind": "end"}: self.value = 0
+        return kind, self.value
+print(Reader().read({"kind": "num", "value": 3}), Reader().read({"kind": "end"}))
+def whole(p):
+    match p:
+        case [a, b] as pair if a < b: pass
+        case _: pair = [0, 0]
+    return pair
+print(whole([1, 2]), whole([3]))
+def gen(rows):
+    for r in rows:
+        match r:
+            case [a]: pass
+            case [a, _]: a += 1
+        yield a
+print(list(gen([[1], [2, 2]])))
+cmd = "go home"
+match cmd.split():
+    case ["go", place]: print("moving")
+print(place)
+def where(): return place
+match [5, 6]:
+    case [place2, _] if place2 > 5: pass
+    case _: pass
+print(place2, where())
