@@ -1,0 +1,70 @@
+# A defaultdict keeps its default where the annotation says dict: parameters, results, fields of dataclasses
+import json
+from collections import defaultdict
+from dataclasses import dataclass, field, asdict
+from typing import Dict, Optional, Mapping
+def add(d: Dict[str, int], k: str, n: int = 1) -> None:
+    d[k] += n
+def total(d: dict[str, int]) -> int:
+    return sum(d.values())
+def most(d: dict[str, int]) -> str:
+    return max(d, key=d.get)
+def order(d: dict[str, int]) -> list[tuple[str, int]]:
+    return sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))
+def find(d: dict[str, int], k: str) -> str:
+    try:
+        return f"{k}={d[k]}"
+    except KeyError as e:
+        return f"no {e}"
+c = defaultdict(int)
+for w in "a b a c b a".split():
+    add(c, w)
+print(total(c), most(c), order(c), len(c))
+print(find(c, "zz"), find({"q": 1}, "zz"), find({"q": 1}, "q"), c)
+plain = {"a": 1}
+add(plain, "a", 5)
+print(plain, total(plain), most(plain), order(plain))
+try:
+    add(plain, "new")
+except KeyError as e:
+    print("KeyError", e, plain)
+def pass_on(d: dict[str, int]) -> dict[str, int]:
+    add(d, "on")
+    return d
+e = pass_on(c)
+e["more"] += 1
+print(e is c, c["more"], e)
+print({**e, "x": 1}, dict(e), list(e), json.dumps(e), isinstance(e, dict), e == dict(e))
+def maybe(d: Optional[dict[str, int]] = None) -> int:
+    if d is None:
+        return -1
+    d["m"] += 2
+    return d["m"]
+print(maybe(), maybe(c), maybe(c))
+@dataclass
+class Stats:
+    name: str
+    hits: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    groups: dict[str, list[int]] = field(default_factory=dict)
+    def hit(self, k: str) -> None:
+        self.hits[k] += 1
+        self.groups.setdefault(k, []).append(self.hits[k])
+s = Stats("s")
+s.hit("x"); s.hit("x"); s.hit("y")
+print(s, s.hits["none"], sorted(s.hits))
+print(s == Stats("s", {"x": 2, "y": 1, "none": 0}, {"x": [1, 2], "y": [1]}))
+t = Stats("t", {"x": 5})
+t.hit("x")
+print(t)
+try:
+    t.hit("new")
+except KeyError as e:
+    print("KeyError", e)
+def nested() -> dict[str, dict[str, int]]:
+    d = defaultdict(lambda: defaultdict(int))
+    d["a"]["b"] += 1
+    return d
+n = nested()
+n["a"]["c"] += 2
+n["z"]["y"] += 3
+print({k: dict(v) for k, v in n.items()})

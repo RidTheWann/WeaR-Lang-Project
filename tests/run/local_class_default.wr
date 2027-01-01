@@ -1,0 +1,24 @@
+# `def put(self, x, acc=[])` in a class inside of a function: each call of the function has its own list
+from collections import deque
+def local(n):
+    class T:
+        def put(self, x, acc=[]):
+            acc.append(x)
+            return acc
+    T().put(1)
+    print(T().put(2))
+    class Q:
+        def put(self, x, q=deque()):
+            q.append(x)
+            return len(q)
+    Q().put(1)
+    print(Q().put(n))
+local(3)
+local(4)
+def outer():
+    def fib(n, memo={}):
+        if n in memo: return memo[n]
+        memo[n] = n if n < 2 else fib(n - 1) + fib(n - 2)
+        return memo[n]
+    return fib(30)
+print(outer(), outer())

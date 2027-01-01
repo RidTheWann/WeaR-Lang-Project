@@ -1,0 +1,27 @@
+# None as the last message in queue.Queue and asyncio.Queue
+import queue, asyncio
+q = queue.Queue()
+for i in range(3): q.put(i)
+q.put(None)
+while True:
+    x = q.get()
+    if x is None: break
+    print(x)
+s = queue.LifoQueue()
+s.put("a")
+s.put(None)
+print(s.get(), s.get())
+async def main():
+    q = asyncio.Queue()
+    async def prod():
+        for i in range(2): await q.put(i)
+        await q.put(None)
+    async def cons():
+        while True:
+            v = await q.get()
+            if v is None:
+                print("end")
+                break
+            print("got", v)
+    await asyncio.gather(prod(), cons())
+asyncio.run(main())

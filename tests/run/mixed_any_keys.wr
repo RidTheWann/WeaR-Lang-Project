@@ -1,0 +1,47 @@
+# `state["seen"][3] = "x"` and `setdefault((0, 1), ...)` where `state = {"seen": {}, "n": 1}`
+import json
+st = {"n": 1, "seen": {}, "other": {}}
+st["seen"][3] = "x"
+st["other"]["k"] = 1
+print(st, 3 in st["seen"], json.dumps(st["other"]))
+g = {"name": "g", "adj": {}}
+for a, b in [(1, 2), (1, 3), (2, 3)]:
+    g["adj"].setdefault(a, []).append(b)
+print(g, g["adj"][1], len(g["adj"]), sorted(g["adj"]))
+cells = {"size": 3, "cells": {}}
+cells["cells"][(0, 1)] = "X"
+cells["cells"][(2, 2)] = "O"
+for k, v in cells["cells"].items():
+    print(k, v)
+print((0, 1) in cells["cells"], cells["cells"].get((5, 5), "."), cells["cells"][(2, 2)])
+rows = [{"id": 1, "name": "a"}, {"id": "two", "name": "b"}]
+index = {"count": 0, "by": {}}
+for r in rows:
+    index["by"][r["id"]] = r["name"]
+    index["count"] += 1
+print(index, index["by"][1], index["by"]["two"])
+def memo():
+    m = {"hits": 0, "cache": {}}
+    def fib(n):
+        if n in m["cache"]:
+            m["hits"] += 1
+            return m["cache"][n]
+        r = n if n < 2 else fib(n - 1) + fib(n - 2)
+        m["cache"][n] = r
+        return r
+    print(fib(20), m["hits"], len(m["cache"]))
+memo()
+class S:
+    def __init__(self):
+        self.d = {"t": 0, "m": {}}
+    def put(self, k, v):
+        self.d["m"][k] = v
+        self.d["t"] += 1
+s = S()
+s.put(1, "a")
+s.put(2, 2.5)
+print(s.d, s.d["m"] == {1: "a", 2: 2.5})
+e = {"a": {}, "b": 1}
+e["a"][1] = 2
+e["a"] = {}
+print(e, e["a"] == {}, not e["a"], bool(e["a"]))

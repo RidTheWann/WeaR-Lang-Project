@@ -1,0 +1,23 @@
+# __eq__, __contains__, __format__, __abs__ and __radd__ of objects among mixed values
+class Two:
+    def __init__(self, n): self.n = n
+    def __eq__(self, o): return self.n == (o.n if isinstance(o, Two) else o)
+xs = [Two(2), 5]
+print(xs[0] == 2, 2 in xs)
+class Box:
+    def __init__(self, n): self.n = n
+    def __contains__(self, x): return x == self.n
+    def __iter__(self): return iter([0, 1])
+    def __format__(self, spec): return "fmt" + spec
+b = [Box(2), 5][0]
+print(2 in b, f"{b:>9}")
+class V:
+    def __init__(self, n): self.n = n
+    def __abs__(self): return abs(self.n)
+vs = [V(-2), 5]
+print(abs(vs[0]))
+class Vec:
+    def __init__(self, n): self.n = n
+    def __add__(self, o): return Vec(self.n + (o.n if isinstance(o, Vec) else o))
+    __radd__ = __add__
+print(sum([Vec(1), 5, Vec(2)]).n)

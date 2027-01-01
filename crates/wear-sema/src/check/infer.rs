@@ -277,7 +277,8 @@ impl<'a> Checker<'a> {
                     }
                     "dict" | "kamus" => {
                         self.needs.push((Op::Hash, ts[0], te.span));
-                        self.t.dict(ts[0], ts[1])
+                        let t = self.t.dict(ts[0], ts[1]);
+                        self.with_default(t, te.span)
                     }
                     "Optional" => self.t.optional(ts[0]),
                     _ => self.t.tuple(ts),
@@ -305,7 +306,8 @@ impl<'a> Checker<'a> {
                 }
                 let Some(ts) = self.type_args(te, name, ts, params.len()) else { return ERROR };
                 let env: Vec<(Name, Ty)> = params.into_iter().zip(ts).collect();
-                return self.lower_te(body, module, &env, depth);
+                let t = self.lower_te(body, module, &env, depth);
+                return self.with_default(t, te.span);
             }
             if let Some(d) = e.ty {
                 let n = self.d.ty(d).generics.len();

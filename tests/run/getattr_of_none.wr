@@ -1,0 +1,38 @@
+# hasattr and getattr with a default for a value that may be none
+class P:
+    def __init__(self, x):
+        self.x = x
+    def hi(self): return "hi"
+ps = [P(1), None]
+print([hasattr(p, "x") for p in ps], [getattr(p, "x", -1) for p in ps], [getattr(p, "x", "none") for p in ps])
+print([hasattr(p, "nope") for p in ps], [getattr(p, "nope", 0) for p in ps])
+def find(n):
+    for p in ps:
+        if p is not None and p.x == n: return p
+    return None
+print(getattr(find(1), "x", None), getattr(find(2), "x", None), hasattr(find(2), "hi"), hasattr(find(1), "hi"))
+p = find(2)
+if hasattr(p, "x"):
+    print("yes", p.x)
+else:
+    print("no")
+p = find(1)
+if hasattr(p, "x"):
+    print("yes", p.x)
+if not hasattr(p, "x"):
+    print("none")
+else:
+    print(p.x + 1)
+try:
+    print(getattr(find(2), "x"))
+except AttributeError as e:
+    print(e)
+print(getattr(find(1), "hi")())
+name = "x"
+print([hasattr(q, name) for q in ps], [getattr(q, name, -1) for q in ps])
+class Node:
+    def __init__(self, v, next=None):
+        self.v = v
+        self.next = next
+n = Node(1, Node(2))
+print(getattr(n.next, "v", 0), getattr(n.next.next, "v", 0), hasattr(n.next.next, "v"))

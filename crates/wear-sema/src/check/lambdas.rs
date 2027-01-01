@@ -593,7 +593,11 @@ impl<'a> Checker<'a> {
         let ret = if is_async && gen.is_none() { self.awaited_ret(ret) } else { ret };
         // An annotated element type is never open.
         let inferred = self.t.open_var(ret).is_some() || gen.is_some_and(|t| self.t.open_var(t).is_some());
-        let ret_info = Ret { ty: ret, inferred, first: None, ended: None, gen, is_async, undecided: false };
+        let written = match &src {
+            LamSrc::Def(d) => self.written_result(d.ret.as_ref()),
+            _ => None,
+        };
+        let ret_info = Ret { ty: ret, inferred, written, first: None, ended: None, gen, is_async, undecided: false };
         let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
         self.cx().env.frames.push(frame);
         let mut vars = vec![];

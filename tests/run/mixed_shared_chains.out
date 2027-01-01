@@ -1,0 +1,9 @@
+{'n': 1, 'a': [3, 4], 'b': [3, 4], 'c': {'z': 1, 'y': 2, 'w': 3}} {'z': 1, 'y': 2, 'w': 3} true
+{'n': 'a', 'v': 1, 'l': ['x', 'y']} ['x', 'y']
+{'k': 'v', 'n': 0, 'p': {1, 2, 3}, 'q': {1, 2, 3}}
+{'count': 0, 'kids': {'a': {'count': 1, 'kids': {'b': {'count': 1, 'kids': {}}}}}}
+[{'id': 1, 'parent': none, 'kids': [{'id': 2, 'parent': 1, 'kids': []}]}]
+[{'id': 0, 'base': [1, 2, 9]}, {'id': 1, 'base': [1, 2, 9]}] [1, 2, 9]
+{'name': 'n', 'opts': {'fast': false, 'deep': true}} {'fast': false, 'deep': true}
+[5] {'g': [5], 's': 't'}
+[{'ev': 'a', 'data': [1, 2]}] [1, 2]
