@@ -967,6 +967,39 @@ def dict(pairs):
     else:
         return {k: v for k, v in pairs}
 
+# `xs[1:3]` gives one to the `__getitem__` of a class.
+class slice:
+    start: int?
+    stop: int?
+    step: int?
+    def __init__(self, *parts: int?):
+        if not 1 <= len(parts) <= 3:
+            raise TypeError(f"slice expected at {'least 1 argument' if not parts else 'most 3 arguments'}, got {len(parts)}")
+        self.start = parts[0] if len(parts) > 1 else none
+        self.stop = parts[1] if len(parts) > 1 else parts[0]
+        self.step = parts[2] if len(parts) > 2 else none
+
+    # Start, stop and step for a sequence of `n` elements, as `range` wants them.
+    def indices(self, n: int) -> (int, int, int):
+        if n < 0: raise ValueError("length should not be negative")
+        step = 1 if self.step is none else self.step
+        if step == 0: raise ValueError("slice step cannot be zero")
+        least, most = (0, n) if step > 0 else (-1, n - 1)
+        def inside(at: int?, otherwise: int) -> int:
+            if at is none: return otherwise
+            i = at + n if at < 0 else at
+            return least if i < least else most if i > most else i
+        if step > 0: return (inside(self.start, least), inside(self.stop, most), step)
+        return (inside(self.start, most), inside(self.stop, least), step)
+
+    def __eq__(self, o: slice) -> bool: return self.start == o.start and self.stop == o.stop and self.step == o.step
+    def __hash__(self) -> int: return hash((self.start, self.stop, self.step))
+    def __str__(self) -> str: return f"slice({self.start}, {self.stop}, {self.step})"
+
+def __slice_of(start: int?, stop: int?, step: int?) -> slice: return slice(start, stop, step)
+def __slice_part(s: slice, i: int) -> int?: return s.start if i == 0 else s.stop if i == 1 else s.step
+def __sliced(xs, s: slice): return xs.__slice__(s.start, s.stop, s.step)
+
 def enumerate(iterable, start: int = 0):
     if iterable is iter:
         return __enumerate(iterable, start)

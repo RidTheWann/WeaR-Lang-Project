@@ -646,12 +646,12 @@ class UserList[T]:
     @property
     def data(self) -> list[T]: return self.items_
 
-    def __getitem__(self, i: int) -> T: return self.items_[i]
+    def __getitem__(self, i): return self.items_[i]
     def __slice__(self, lo: int?, hi: int?, step: int?) -> list[T]: return self.items_.__slice__(lo, hi, step)
-    def __setitem__(self, i: int, x: T):
+    def __setitem__(self, i, x):
         self.items_[i] = x
     def __setslice__(self, lo: int?, hi: int?, step: int?, items: list[T]): self.items_.__setslice__(lo, hi, step, items)
-    def __delitem__(self, i: int):
+    def __delitem__(self, i):
         del self.items_[i]
     def __delslice__(self, lo: int?, hi: int?, step: int?): self.items_.__delslice__(lo, hi, step)
     def __contains__(self, x: T) -> bool: return x in self.items_

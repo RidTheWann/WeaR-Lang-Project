@@ -1291,6 +1291,11 @@ def to_json(value) -> Json:
     else:
         return __hold(__top(value))
 
+# `parts = line.split(",")` where the program puts other values into `parts` later
+def __mixed_copy(x):
+    if x is dict: return {k: to_json(v) for k, v in x.items()}
+    else: return [to_json(v) for v in x]
+
 # Like `to_json`; the compiler calls it for `dumps(x, default=f)`. `encoder.default` is asked for values that
 # Python cannot write as JSON either.
 def _with(value, encoder) -> Json:

@@ -681,7 +681,7 @@ impl Parser<'_> {
             return self.expected("an index", "indeks");
         }
         let part = |p: &mut Self| -> P<Option<Box<Expr>>> {
-            if p.at(Op::Colon) || p.pair(b.0) == Some(p.pos) {
+            if p.at(Op::Colon) || p.at(Op::Comma) || p.pair(b.0) == Some(p.pos) {
                 return Ok(None);
             }
             Ok(Some(Box::new(p.named_expr()?)))
@@ -700,26 +700,50 @@ impl Parser<'_> {
                 }
             }
         }
-        if self.at(Op::Colon) {
-            self.mark(self.pos, mark::SLICE);
-            self.bump();
-            let hi = part(self)?;
+        // `:b:c` behind the start
+        let rest = |p: &mut Self| -> P<[Option<Box<Expr>>; 2]> {
+            p.mark(p.pos, mark::SLICE);
+            p.bump();
+            let hi = part(p)?;
             let mut step = None;
-            if self.at(Op::Colon) {
-                self.mark(self.pos, mark::SLICE);
-                self.bump();
-                step = part(self)?;
+            if p.at(Op::Colon) {
+                p.mark(p.pos, mark::SLICE);
+                p.bump();
+                step = part(p)?;
             }
-            self.close(b, "", "")?;
-            return Ok(ExprKind::Slice { obj, lo: first, hi, step });
-        }
-        let Some(mut index) = first else {
-            return self.expected("an index", "indeks");
+            Ok([hi, step])
+        };
+        // `m[1:3, 0]`: an object in the place of the slice
+        let object = |lo: Option<Box<Expr>>, [hi, step]: [Option<Box<Expr>>; 2], span: Span| {
+            let value = |x: Option<Box<Expr>>| Arg { name: None, value: x.map_or(Expr { kind: ExprKind::None, span }, |x| *x) };
+            let callee = Box::new(Expr { kind: ExprKind::Name("__slice_of".into()), span });
+            Box::new(Expr { kind: ExprKind::Call { callee, args: [lo, hi, step].map(value).into() }, span })
+        };
+        let mut index = match first {
+            first if self.at(Op::Colon) => {
+                let [hi, step] = rest(self)?;
+                if !self.at(Op::Comma) {
+                    self.close(b, "", "")?;
+                    return Ok(ExprKind::Slice { obj, lo: first, hi, step });
+                }
+                object(first, [hi, step], self.span_from(at))
+            }
+            Some(first) => first,
+            None => return self.expected("an index", "indeks"),
         };
         if self.at(Op::Comma) {
             let mut items = vec![*index];
             while self.more(b.0) {
-                items.push(self.expr()?);
+                let at = self.pos;
+                let item = part(self)?;
+                items.push(match item {
+                    item if self.at(Op::Colon) => {
+                        let bounds = rest(self)?;
+                        *object(item, bounds, self.span_from(at))
+                    }
+                    Some(x) => *x,
+                    None => return self.expected("an index", "indeks"),
+                });
             }
             index = Box::new(Expr { kind: ExprKind::Tuple(items), span: self.span_from(at) });
         }

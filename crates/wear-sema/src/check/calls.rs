@@ -1438,7 +1438,10 @@ impl<'a> Checker<'a> {
         let kind = match class {
             Some(c) => {
                 let name = self.d.func(f).key();
-                self.virtual_call(c, &name, i);
+                // `super().f()` always means the one above: what classes below return does not matter.
+                if self.super_at.take_if(|at| *at == span).is_none() {
+                    self.virtual_call(c, &name, i);
+                }
                 TK::CallMethod(i, b.args)
             }
             None => TK::Call(i, b.args),
@@ -2247,6 +2250,7 @@ impl<'a> Checker<'a> {
         let me = TExpr::new(TK::Var(me), class, span);
         if let Some((f, owner)) = self.getter(base, &name.name) {
             let me = self.upcast_to(me, owner);
+            self.super_at = Some(span);
             let r = self.call_fn(f, Some(owner), Some(me), &[], vec![], None, span);
             return Some(Self::devirtualize(r));
         }
@@ -2331,6 +2335,7 @@ impl<'a> Checker<'a> {
                 );
                 return TExpr::error(span);
             };
+            self.super_at = Some(span);
             let r = self.call_fn(f, Some(owner), Some(me), &[], args, want, span);
             self.flow().fields.extend(gives);
             return Self::devirtualize(r);
