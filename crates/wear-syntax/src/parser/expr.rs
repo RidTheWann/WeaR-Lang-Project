@@ -915,6 +915,7 @@ impl Parser<'_> {
     fn lambda(&mut self) -> P<Expr> {
         let start = self.pos;
         let mut params = vec![];
+        let mut arrow = false;
         if self.tok().hard_kw() == Some(Kw::Lambda) {
             self.bump_kw();
             // Behind `*` or `*args`.
@@ -971,11 +972,13 @@ impl Parser<'_> {
                 params.push(Param { name, ty: None, default: None, star: false, named: false, rest: false });
             }
             self.expect(Op::FatArrow)?;
+            arrow = true;
         }
         self.check_params(&params);
         let saved = (self.in_func, self.in_lambda, self.in_async, self.in_loop, self.in_handler);
         (self.in_func, self.in_lambda, self.in_async, self.in_loop, self.in_handler) = (true, true, false, false, false);
-        let body = if self.at(Op::LBrace) && !self.brace_is_dict() {
+        // As in Python, `lambda x: {x: 1}` gives a dict. A block needs an arrow.
+        let body = if arrow && self.at(Op::LBrace) && !self.brace_is_dict() {
             let at = self.pos;
             LambdaBody::Block(Rc::new(self.block(at)?))
         } else {
