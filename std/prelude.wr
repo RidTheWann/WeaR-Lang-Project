@@ -34,7 +34,10 @@ class Error:
 
     # With `__more` the checker makes a tuple of `Json` of it.
     @property
-    def args(self) -> tuple[str, ...]: return (str(self),) if self.__given or self.__more is not none else ()
+    def args(self) -> tuple[str, ...]:
+        more = self.__more
+        if more is not none: return (more.__str__(),)
+        return (self.__text,) if self.__given else ()
 
     # For the classes of the library: `super().__init__(text)`.
     def __say(self, text: str):
@@ -1557,7 +1560,9 @@ def __raise_key(text: str, shown: bool):
     raise e
 def __raise_index(text: str): raise IndexError(text)
 def __raise_zero(text: str): raise ZeroDivisionError(text)
-def __raise_assert(text: str): raise AssertionError(text)
+def __raise_assert(text: str):
+    if text == "": raise AssertionError()
+    raise AssertionError(text)
 def __raise_value(text: str): raise ValueError(text)
 def __raise_type(text: str): raise TypeError(text)
 # The text may show the two arguments that Python gives the error.
@@ -5529,7 +5534,7 @@ extend list[T]:
         for i in range(start if start >= 0 else (start + n if start + n > 0 else 0), n):
             if self[i] == x:
                 return i
-        raise ValueError("list.index(x): x not in list")
+        raise ValueError(repr(x) + " is not in list")
 
     def count(self, x: T) -> int:
         var n = 0
