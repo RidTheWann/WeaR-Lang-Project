@@ -261,6 +261,16 @@ impl<'a> Checker<'a> {
     // ---------------------------------------------------------- statements
 
     fn stmt(&mut self, s: &'a Stmt) -> TBlock {
+        let out = self.one_stmt(s);
+        let c = self.cx();
+        if c.stmt_first.is_empty() && c.stmt_last.is_empty() {
+            return out;
+        }
+        let (first, last) = (std::mem::take(&mut c.stmt_first), std::mem::take(&mut c.stmt_last));
+        first.into_iter().chain(out).chain(last).collect()
+    }
+
+    fn one_stmt(&mut self, s: &'a Stmt) -> TBlock {
         let span = s.span;
         match &s.kind {
             StmtKind::Expr(e) => {
@@ -334,6 +344,7 @@ impl<'a> Checker<'a> {
                 out.push(st(TS::Let(v, Some(x)), span));
                 out
             }
+            StmtKind::Class(c) if self.at_module_top() && crate::nested::is_inner(c) => vec![],
             StmtKind::Class(c) if self.at_module_top() => self.class_consts(c, span),
             StmtKind::Import(_)
             | StmtKind::Class(_)
@@ -368,6 +379,16 @@ impl<'a> Checker<'a> {
                 vec![]
             }
         }
+    }
+
+    /// `class C:` stood in a function here: the values in its body are computed now.
+    pub(super) fn class_body(&mut self, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let module = self.cxr().env.module;
+        let Some(CallArg { value: Av::E(Expr { kind: ExprKind::Name(n), .. }), .. }) = args.first() else { return TExpr::error(span) };
+        let mut classes = self.loaded.mods[module.0 as usize].ast.body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some(c) } else { None });
+        let Some(c) = classes.find(|c| c.name.name == *n) else { return super::calls::nothing(span) };
+        let values = self.in_module(module, vec![], |s| s.class_consts(c, span));
+        block(values, super::calls::nothing(span))
     }
 
     /// `const` members of a class get their values where the class is defined.
@@ -727,6 +748,7 @@ impl<'a> Checker<'a> {
                 let mut at = Some(d);
                 while let Some(c) = at {
                     if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
+                        self.note_variable_store(c, g, &name.name, span);
                         return self.dest_global(g, &name.name, span);
                     }
                     at = self.d.ty(c).base_decl;
@@ -2055,6 +2077,10 @@ impl<'a> Checker<'a> {
         let x = if sure { self.sure_stop_value(x, &name) } else { x };
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
+            Err(x) if self.fits_copied(&x, ret.ty) => {
+                let x = self.collected(x, ret.ty);
+                vec![st(TS::Return(Some(x)), span)]
+            }
             Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],
             Err(x) => {
                 match ret.first.filter(|_| ret.inferred) {

@@ -11,6 +11,7 @@ use super::exprs::*;
 use super::lambdas::raw_function;
 use super::spread::Shape;
 use super::widen::MAX_PASSES;
+use crate::attr_hooks::{hook, GET, HAS};
 use super::*;
 use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{Expr, ExprKind};
@@ -227,6 +228,17 @@ impl<'a> Checker<'a> {
         block(vec![s], and(not(is_none(x)), test))
     }
 
+    /// The type itself, or for a class whose type parameters are not said those that values of any kind can hold.
+    fn kinds_of(&mut self, t: Ty) -> Vec<Ty> {
+        let TyK::Nom(d, args) = self.t.get(t) else { return vec![t] };
+        if !self.is_class(t) || !args.iter().any(|a| self.t.has_vars(*a)) {
+            return vec![t];
+        }
+        // What is looked for now may turn up later.
+        self.held();
+        self.t.instances_of(d).into_iter().filter(|t| self.held_as(*t).is_some()).collect()
+    }
+
     /// `isinstance(j, Player)`; in the branch where it holds, `j` is one.
     pub(super) fn thing_test(&mut self, x: &TExpr, target: Ty, span: Span) -> Option<Cond> {
         let (ty, optional) = match self.t.get(x.ty) {
@@ -236,16 +248,22 @@ impl<'a> Checker<'a> {
         if !self.is_json(ty) || self.is_json(target) || self.cxr().env.is_std {
             return None;
         }
-        let expr = if optional {
+        // `isinstance(x, Box)` with `class Box(Generic[T])`: there may be objects of `Box[int]` and of `Box[str]`.
+        let all = self.kinds_of(target);
+        let is = |s: &mut Self, j: TExpr| {
+            let tests: Vec<TExpr> = all.iter().map(|t| s.thing_is(j.clone(), *t)).collect();
+            tests.into_iter().reduce(or).unwrap_or_else(|| boolean(false, span))
+        };
+        let expr = if optional || all.len() > 1 {
             let (st, r) = self.hoist(x.clone(), "o");
-            let test = self.thing_is(unwrap(r.clone(), ty, false), target);
-            block(st, and(not(is_none(r)), test))
+            let test = is(self, if optional { unwrap(r.clone(), ty, false) } else { r.clone() });
+            block(st, if optional { and(not(is_none(r)), test) } else { test })
         } else {
-            self.thing_is(x.clone(), target)
+            is(self, x.clone())
         };
         let no = self.cxr().flow.clone();
-        if let Some(p) = self.test_path(x) {
-            self.set_narrow(p, target);
+        if let (Some(p), true) = (self.test_path(x), all.len() < 2 || optional) {
+            self.set_narrow(p, if let [t] = all[..] { t } else if all.is_empty() { target } else { ty });
         }
         let yes = std::mem::take(self.flow());
         Some(Cond { expr: TExpr { span, ..expr }, yes, no, known: None })
@@ -253,11 +271,16 @@ impl<'a> Checker<'a> {
 
     /// The types among them that have an attribute: `T` itself or, where only some subclasses have it, those.
     fn held_with(&mut self, name: &str, call: bool) -> Vec<Ty> {
+        let asks = hook(GET, name);
+        self.held_where(&mut |s, t| s.has_own(t, name, call) || s.find_method(t, &asks, Some(0)).is_some())
+    }
+
+    fn held_where(&mut self, fits: &mut dyn FnMut(&mut Self, Ty) -> bool) -> Vec<Ty> {
         let mut out = vec![];
         for t in self.held() {
             let mut todo = vec![t];
             while let Some(t) = todo.pop() {
-                if self.has_own(t, name, call) {
+                if fits(self, t) {
                     if !out.contains(&t) {
                         out.push(t);
                     }
@@ -270,6 +293,26 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+            }
+        }
+        out
+    }
+
+    /// Tests whether `j` is an object with the attribute, one for every class. What only all subclasses have does not
+    /// belong to the class itself.
+    pub(super) fn things_with(&mut self, j: &TExpr, name: &str) -> Vec<TExpr> {
+        let declares = |s: &mut Self, t: Ty| s.field(t, name).is_some() || s.find_method(t, name, None).is_some_and(|f| !s.is_implied(f.0));
+        let asks = hook(HAS, name);
+        let all = self.held_where(&mut |s, t| declares(s, t) || s.find_method(t, &asks, Some(0)).is_some());
+        let mut out = vec![];
+        for t in all {
+            let is = self.thing_is(j.clone(), t);
+            if declares(self, t) {
+                out.push(is);
+            } else if let Some(o) = self.thing_as(j.clone(), t, Unfit::Attr(name)) {
+                // `__getattr__` of the class decides.
+                let has = self.method_call_typed(o, &asks, vec![], j.span);
+                out.push(and(is, has));
             }
         }
         out
@@ -292,6 +335,10 @@ impl<'a> Checker<'a> {
         if self.cxr().env.is_std {
             return None;
         }
+        self.class_value_attr(j, name, span, want).or_else(|| self.object_field(j, name, span, want))
+    }
+
+    pub(super) fn object_field(&mut self, j: &TExpr, name: &ast::Ident, span: Span, want: Option<Ty>) -> Option<TExpr> {
         let all = self.held_with(&name.name, false);
         if let [t] = all[..] {
             let o = self.thing_as(j.clone(), t, Unfit::Attr(&name.name))?;
@@ -308,6 +355,10 @@ impl<'a> Checker<'a> {
         if std::mem::take(&mut self.plain_json) || self.cxr().env.is_std || (name.starts_with("__") && !matches!(name, "__call__" | "__getitem__" | "__setitem__" | "__delitem__" | "__neg__")) {
             return None;
         }
+        self.class_value_call(j, name, at, args, want, span).or_else(|| self.object_method(j, name, at, args, want, span))
+    }
+
+    pub(super) fn object_method(&mut self, j: &TExpr, name: &str, at: Span, args: &mut Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Option<TExpr> {
         let all = self.held_with(name, true);
         if all.is_empty() {
             return None;
@@ -440,7 +491,7 @@ impl<'a> Checker<'a> {
         if !self.is_json(o.ty) || self.cxr().env.is_std {
             return None;
         }
-        Some(self.held_with(name, false)).filter(|all| !all.is_empty())
+        Some(self.held_where(&mut |s, t| s.has_own(t, name, false))).filter(|all| !all.is_empty())
     }
 
     /// `row["price"] * row["n"]`, `today - row["when"]`: the operator of the object that the `Json` holds.
@@ -616,6 +667,9 @@ impl<'a> Checker<'a> {
             }
         };
         let name = self.any_name(&f);
+        if let AnyFn::Expr(e) = f {
+            self.note_class_value(e);
+        }
         let f = self.any_closure(f, span)?;
         Some(self.json_call("__function", vec![str_lit(&name, span), f], span))
     }
@@ -768,6 +822,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.note_lost_names(&f);
+        self.note_class_type(&f);
         let json = self.json_type()?;
         if let TyK::Func(ps, _) = self.t.get(f.ty) {
             for p in ps.iter() {

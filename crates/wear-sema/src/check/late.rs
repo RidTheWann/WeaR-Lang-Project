@@ -414,6 +414,16 @@ impl<'a> Checker<'a> {
             };
             found.insert(site, same.then_some(k));
         }
+        if ready && std::mem::take(&mut self.outdated) {
+            // `out` in `def take(xs)` was a `list[int]` before the field that `xs` reads became a `Json`.
+            for i in s.sites..self.sites.len() {
+                let site = self.sites[i].0;
+                if !self.widened.contains_key(&site) && self.hints.get(&site).is_some_and(|k| !self.mentions_json(k.known.ty)) {
+                    self.hints.remove(&site);
+                }
+            }
+            found.retain(|_, k| k.as_ref().is_some_and(|k| self.mentions_json(k.known.ty)));
+        }
         for vague in [false, true] {
             let mut new = false;
             for (site, k) in &found {

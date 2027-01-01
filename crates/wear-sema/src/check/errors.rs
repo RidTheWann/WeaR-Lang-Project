@@ -123,7 +123,7 @@ impl<'a> Checker<'a> {
         if let Given::More(_) = given {
             self.errors.keys |= self.d_of(ty).is_some_and(|d| &*self.d.ty(d).name == "KeyError");
         }
-        let Some((more, mut values)) = self.field_args(ty, vec![], span) else { return Some(failed) };
+        let Some((more, mut values, _)) = self.field_args(ty, vec![], span) else { return Some(failed) };
         setup.extend(more);
         for (value, (name, ty)) in values.iter_mut().zip(self.fields(ty)) {
             let new = match (&*name, &given) {

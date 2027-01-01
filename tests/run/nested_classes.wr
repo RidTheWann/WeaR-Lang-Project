@@ -1,0 +1,93 @@
+# Classes, data classes, enums and errors inside a class, by the name of the outer class, self and cls
+from dataclasses import dataclass, field
+from enum import Enum
+class Stack:
+    class _Node:
+        def __init__(self, v, nxt): self.v, self.nxt = v, nxt
+    class Empty(Exception):
+        """Nothing there."""
+    def __init__(self): self.head = None
+    def push(self, v): self.head = Stack._Node(v, self.head)
+    def push2(self, v): self.head = self._Node(v, self.head)
+    def pop(self):
+        if self.head is None: raise Stack.Empty("empty!")
+        v = self.head.v
+        self.head = self.head.nxt
+        return v
+s = Stack(); s.push(1); s.push2(2)
+print(s.head.v, s.head.nxt.v, type(s.head).__name__, type(s.head).__qualname__, Stack._Node.__name__)
+s.pop(); s.pop()
+try: s.pop()
+except Stack.Empty as e: print("caught", e, type(e).__name__)
+class Light:
+    class State(Enum):
+        RED = 1
+        GREEN = 2
+    state: State = State.RED
+    def __init__(self, s=State.GREEN): self.start = s
+    def flip(self):
+        self.state = Light.State.GREEN if self.state == self.State.RED else Light.State.RED
+        return self.state
+    def name(self):
+        match self.state:
+            case Light.State.RED: return "red"
+            case Light.State.GREEN: return "green"
+l = Light()
+print(l.state, l.flip(), l.start, l.name(), Light.State.RED.name, list(Light.State), repr(Light.State.RED))
+class Shape:
+    @dataclass
+    class Point:
+        x: int
+        y: int = 0
+    @dataclass
+    class Line:
+        a: "Shape.Point"
+        b: "Shape.Point"
+        def length(self) -> int: return abs(self.a.x - self.b.x)
+    points: list[Point]
+    def __init__(self): self.points = []
+    def add(self, x: int) -> "Shape.Point":
+        p = Shape.Point(x)
+        self.points.append(p)
+        return p
+    @classmethod
+    def make(cls, n):
+        s = cls()
+        for i in range(n): s.points.append(cls.Point(i, i * 2))
+        return s
+sh = Shape.make(3); print(sh.add(9), sh.points, Shape.Line(Shape.Point(1), Shape.Point(5)).length(), isinstance(sh.points[0], Shape.Point))
+print(Shape.Line(Shape.Point(1), Shape.Point(5)))
+class Tree:
+    class Node:
+        def __init__(self, v): self.v = v; self.kids = []
+        def add(self, v): n = Tree.Node(v); self.kids.append(n); return n
+        def total(self): return self.v + sum(k.total() for k in self.kids)
+    class Leaf(Node):
+        def total(self): return self.v * 100
+    def __init__(self): self.root = self.Node(1)
+class Big(Tree):
+    def more(self): return self.Node(5), Big.Leaf(2)
+t = Big(); t.root.add(2).add(3); t.root.kids.append(Tree.Leaf(4))
+print(t.root.total(), [n.total() for n in t.more()])
+class Model:
+    class Meta:
+        ordering = ["a", "b"]
+        limit = 3
+        class Deep:
+            x = 5
+    def show(self): return self.Meta.ordering, Model.Meta.limit, Model.Meta.Deep.x, Model.Meta.Deep().x
+print(Model().show(), Model.Meta.ordering)
+def build():
+    class Outer:
+        class In:
+            def hi(self): return "hi"
+        def go(self): return Outer.In().hi()
+    return Outer().go()
+print(build())
+class Chain:
+    class _Node:
+        def __init__(self, v, nxt): self.v, self.nxt = v, nxt
+    def __init__(self): self.head = None
+    def push(self, v): self.head = Chain._Node(v, self.head)
+c = Chain(); c.push(1); c.push(2)
+print(c.head.v, c.head.nxt.v)

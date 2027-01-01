@@ -30,7 +30,13 @@ pub fn add<'a>(d: &mut Decls<'a>, l: &'a Loaded, ids: &[usize], outside: &[Outsi
                 assigned(&f.def.body, &mut found);
             }
         }
-        found.extend(outside.iter().filter(|o| o.0 == i).map(|o| (o.1.clone(), o.2, None)));
+        for o in outside.iter().filter(|o| o.0 == i) {
+            // `self.pen = Pen()` in an `__init__` that runs `__setattr__` before
+            match d.types[i.0 as usize].fields.iter_mut().find(|f| f.name == o.1 && f.default.is_none()) {
+                Some(f) => (f.default, f.late) = (Some(l.nothing.get_or_init(|| Expr { kind: ExprKind::None, span: o.2 })), true),
+                None => found.push((o.1.clone(), o.2, None)),
+            }
+        }
         for (name, span, ty) in found {
             let line = || std::iter::successors(Some(i), |c| d.ty(*c).base_decl).take(d.types.len());
             let known = d.has_field(i, &name)
@@ -51,7 +57,11 @@ pub fn add<'a>(d: &mut Decls<'a>, l: &'a Loaded, ids: &[usize], outside: &[Outsi
             while let Some(c) = below.pop() {
                 let c = &mut d.types[c.0 as usize];
                 if let Some(at) = c.fields.iter().position(|f| f.name == name) {
-                    ty = ty.or(c.fields.remove(at).ty);
+                    ty = ty.or(c.fields[at].ty);
+                    // `n = 1` in the body of the subclass is what its objects have from the start.
+                    if c.fields[at].default.is_none() {
+                        c.fields.remove(at);
+                    }
                 }
                 below.extend(&c.children);
             }

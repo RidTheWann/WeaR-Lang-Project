@@ -1,0 +1,30 @@
+# A data class below a class with an __init__ has a constructor of its own.
+import json
+from pprint import pprint
+from dataclasses import dataclass, asdict
+class Base:
+    k = 1
+    def __repr__(self): return "Base!"
+@dataclass
+class Kid(Base):
+    x: int
+    y: str = "s"
+@dataclass
+class Kid2(Kid):
+    z: float = 0.5
+xs = [Base(), Kid(1), Kid2(2)]
+pprint(xs)
+print(xs)
+ks = [Kid(1), Kid2(2)]
+pprint(ks)
+print(json.dumps(ks, default=asdict))
+print(ks[0] == ks[1], ks[0] == Kid(1), ks[1] == Kid2(2), ks[1] == Kid2(2, "s", 1.5))
+from dataclasses import dataclass
+@dataclass
+class A:
+    x: int
+    def __init__(self, x): self.x = x * 10
+@dataclass
+class B(A):
+    y: int = 2
+print(A(1), B(3, 4), B(1))

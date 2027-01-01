@@ -1,0 +1,13 @@
+# A field of a data class takes the place of an abstract property.
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+class Shape(ABC):
+    @property
+    @abstractmethod
+    def name(self) -> str: ...
+    def show(self): return "<" + self.name + ">"
+@dataclass
+class Sq(Shape):
+    w: int
+    name: str = "sq"
+print([s.show() for s in [Sq(1), Sq(2, "b")]], Sq(3))

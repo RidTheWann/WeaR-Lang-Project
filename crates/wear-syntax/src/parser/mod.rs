@@ -300,6 +300,8 @@ pub(crate) struct Parser<'a> {
     dedent: (usize, u32),
     /// Column to which the lines return after one that did not line up; that is no second mistake.
     resumed: Option<u32>,
+    /// Classes from the body of the class that was read last; they stand in front of it.
+    inner: Vec<Stmt>,
     /// Names of all functions defined in the file.
     defs: HashSet<Rc<str>>,
     /// Parameters of the functions around the current statement.
@@ -352,6 +354,7 @@ impl<'a> Parser<'a> {
             dedent: (usize::MAX, 0),
             resumed: None,
             defs,
+            inner: vec![],
             params: vec![],
             layout: Layout { marks: vec![0; n], parent: vec![NONE; n], anchor: vec![NONE; n] },
             scope: vec![MODULE_SCOPE],

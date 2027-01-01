@@ -1,14 +1,14 @@
 //! `class Settings(dict)`, `class Stack(list)`: classes that are a container.
 //!
 //! A list or dict of the language has no place for more fields and methods, so the class gets the base class
-//! `UserDict` or `UserList` of the library, which keeps the container in a field. Where the program wants a dict or a
+//! `_Dict` or `UserList` of the library, which keeps the container in a field. Where the program wants a dict or a
 //! list, such an object gives that one (`__held__`), so both see each other's changes.
 //!
 //! ```text
-//! class Settings(dict):                    from collections import UserDict as __UserDict
-//!     def __getitem__(self, k):            class Settings(__UserDict):
+//! class Settings(dict):                    from collections import _Dict as __Dict
+//!     def __getitem__(self, k):            class Settings(__Dict):
 //!         return dict.get(self, k, "")         def __getitem__(self, k):
-//!                                                  return __UserDict.get(self, k, "")
+//!                                                  return __Dict.get(self, k, "")
 //! ```
 
 use crate::decorate::{call, ident, method, name, param, rewrite, stmt};
@@ -18,7 +18,7 @@ use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
-const BASES: [(&[&str], &str, &str); 2] = [(&["dict", "kamus", "Dict"], "UserDict", "__UserDict"), (&["list", "daftar", "List"], "UserList", "__UserList")];
+const BASES: [(&[&str], &str, &str); 2] = [(&["dict", "kamus", "Dict"], "_Dict", "__Dict"), (&["list", "daftar", "List"], "UserList", "__UserList")];
 
 pub fn module(body: &mut Block) {
     let own: HashSet<Name> = body.iter().filter_map(defined).collect();
@@ -36,7 +36,7 @@ pub fn module(body: &mut Block) {
         if used.iter().all(|u| u.0 != *what) {
             used.push((what, new, at));
         }
-        if *what == "UserDict" {
+        if *what == "_Dict" {
             own_attributes(c);
         }
         for m in &mut c.methods {

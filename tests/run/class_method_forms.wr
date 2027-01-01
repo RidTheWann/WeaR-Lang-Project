@@ -1,0 +1,54 @@
+# Overriding methods with other default values or more parameters: the class of the object decides.
+from abc import ABC, abstractmethod
+class Base:
+    def __init__(self, n=1): self.n = n
+    def hi(self, x=3, *, loud=False): return x + 100 if loud else x
+    def run(self): return "base"
+    def both(self, a, b=1): return a + b
+    def me(self): return self.hi() + self.hi(loud=True)
+    def each(self, xs): return [self.hi() + x for x in xs]
+class Kid(Base):
+    def hi(self, x=4, *, loud=True): return x * 10 + (1 if loud else 0)
+    def run(self, times=2, sep="-"): return sep.join(["kid"] * times)
+class Grand(Kid):
+    def run(self, times=1, sep="+", end="!"): return sep.join([str(self.n)] * times) + end
+class Same(Kid):
+    def hi(self, x=4, *, loud=True): return -x
+class Other(Base): pass
+def f(b): return b.hi(), b.run(), b.both(2), b.both(b=3, a=1), b.me(), b.each([1, 2])
+for v in [Base(), Kid(), Grand(7), Same(), Other()]:
+    print(f(v), v.hi(1), v.hi(x=2), v.hi(loud=False))
+def g(b: Base, k: Kid): return b.hi() + k.hi(), k.run(3), k.run(sep="/"), b.run()
+print(g(Grand(5), Grand(6)), g(Kid(), Same()))
+c = 0
+def nxt():
+    global c
+    c += 1
+    return c
+def mk():
+    print("mk")
+    return Kid()
+def pick(i) -> Base:
+    print("pick")
+    return Kid() if i else Base()
+print(pick(1).both(nxt()), pick(0).hi(), pick(1).hi(), pick(1).run(), c)
+m = pick(1).hi
+print(m(), m(5))
+h = [v.run for v in [Base(), Kid()]]
+print([x() for x in h])
+def maybe(b: Base | None): return b.hi() if b else None
+print(maybe(Kid()), maybe(None))
+class Shape(ABC):
+    @abstractmethod
+    def draw(self, scale=1): ...
+    def twice(self): return self.draw() + self.draw(2)
+class Sq(Shape):
+    def draw(self, scale=5): return scale * 2
+class Ci(Shape):
+    def draw(self, scale=6): return scale * 3
+print([s.twice() for s in [Sq(), Ci()]], sum(s.draw() for s in [Sq(), Ci()]))
+class Log:
+    def say(self, msg, end="\n"): print("log", msg, end=end)
+class Loud(Log):
+    def say(self, msg, end="!\n"): print("LOUD", msg, end=end)
+for l in [Log(), Loud()]: l.say("x"); l.say("y", end=".\n")

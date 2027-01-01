@@ -59,6 +59,8 @@ impl Attrs {
     }
 }
 
+/// `object.__setattr__(self, name, value)`: the attribute itself, past `__setattr__` of the class
+pub const PUT: &str = "__own_put";
 /// `x.__dict__` as an expression.
 pub const DICT: &str = "__dict_of";
 /// The value in [`MORE`]
@@ -80,7 +82,7 @@ pub fn module(body: &mut Block, diags: &mut Vec<Diag>) -> bool {
                 p.block(&mut m.body);
                 open |= sets_own(&m.body);
             }
-            if open && c.decorators.is_empty() && !c.is_struct && !has_hooks(c) {
+            if open && c.decorators.is_empty() && !c.is_struct && !has_getattr(c) {
                 make_open(c);
             }
         }
@@ -128,8 +130,8 @@ pub fn methods(span: Span) -> Vec<Rc<FuncDef>> {
     Attrs::ALL.into_iter().map(make).collect()
 }
 
-fn has_hooks(c: &ClassDef) -> bool {
-    c.methods.iter().any(|m| matches!(&*m.name.name, "__getattr__" | "__setattr__"))
+fn has_getattr(c: &ClassDef) -> bool {
+    c.methods.iter().any(|m| &*m.name.name == "__getattr__")
 }
 
 fn make_open(c: &mut ClassDef) {

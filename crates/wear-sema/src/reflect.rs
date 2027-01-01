@@ -421,6 +421,13 @@ impl Pass {
         out
     }
 
+    /// The method `name` of the class, and those of the classes above it and below it.
+    fn all_of(&self, name: &Name) -> Vec<&Rc<FuncDef>> {
+        let Some(class) = &self.class else { return vec![] };
+        let related = self.classes.iter().filter(|(c, _)| self.is_below(c, class) || self.is_below(class, c));
+        related.filter_map(|(_, c)| c.methods.iter().find(|m| m.name.name == *name)).collect()
+    }
+
     fn is_below(&self, class: &Name, base: &Name) -> bool {
         let mut line = vec![class];
         let mut at = 0;
@@ -483,13 +490,14 @@ impl Pass {
         let last = match default {
             Some(d) if !matches!(d.kind, ExprKind::None) => {
                 let run = call(d.clone(), args(), span);
-                let method = match &d.kind {
-                    ExprKind::Attr { obj, name, .. } if is(obj, "self") => self.methods("").into_iter().find(|m| m.name.name == name.name),
-                    _ => None,
+                let all = match &d.kind {
+                    ExprKind::Attr { obj, name, .. } if is(obj, "self") => self.all_of(&name.name),
+                    _ => vec![],
                 };
-                match method.filter(|m| no_result(m)) {
+                let raises = |m: &&Rc<FuncDef>| matches!(m.body.last().map(|s| &s.kind), Some(StmtKind::Raise(..)));
+                match all.first().filter(|_| all.iter().all(|m| no_result(m))) {
                     // It only raises an error, so there is no result that could have another type.
-                    Some(m) if !silent && matches!(m.body.last().map(|s| &s.kind), Some(StmtKind::Raise(..))) => vec![stmt(StmtKind::Expr(run), span), fail()],
+                    Some(_) if !silent && all.iter().all(raises) => vec![stmt(StmtKind::Expr(run), span), fail()],
                     Some(_) if !silent => vec![stmt(StmtKind::Expr(run), span), stmt(StmtKind::Return(Some(Expr { kind: ExprKind::None, span })), span)],
                     _ => vec![give(run)],
                 }

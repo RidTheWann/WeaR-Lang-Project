@@ -2,6 +2,7 @@
 //! methods, constructors, and the rules for `__init__`.
 
 use super::*;
+use crate::attr_hooks::{hook, SET};
 use wear_syntax::ast::{Expr, ExprKind, TypeExpr, TypeExprKind};
 
 /// Instances that one function may ask for while it is compiled itself, see `is_runaway`. One that is two levels down
@@ -523,7 +524,7 @@ impl<'a> Checker<'a> {
     pub fn is_abstract(&self, f: FnId) -> bool {
         let d = self.d.func(f);
         let FnOwner::Type(owner) = d.owner else { return false };
-        if d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) || scan::yields(&d.def.body) {
+        if self.gives_none.contains(&d.def.name.span) || d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) || scan::yields(&d.def.body) {
             return false;
         }
         let mut todo = self.d.ty(owner).children.clone();
@@ -541,6 +542,18 @@ impl<'a> Checker<'a> {
             todo.extend(self.d.ty(c).children.iter().copied());
         }
         false
+    }
+
+    /// An object whose method is `def on_hit(self): pass` really gets this call, not only one of a subclass with a
+    /// result: the result is none then.
+    pub(super) fn runs_empty(&mut self, f: FnId) {
+        let d = self.d.func(f);
+        if d.is_std || self.strict || !is_empty(d.def) || !self.is_abstract(f) || self.pass > super::widen::MAX_PASSES {
+            return;
+        }
+        let at = d.def.name.span;
+        self.gives_none.insert(at);
+        self.start_again = true;
     }
 
     /// The method that `class D(A, B)` has from `B`, for the `A` in the line of `D`.
@@ -616,6 +629,7 @@ impl<'a> Checker<'a> {
                     let v = self.open_at((trace, def.name.span, 0));
                     (self.t.optional(v), true)
                 }
+                None if self.copies_objects(f, &params) => (self.t.fresh(), true),
                 None if returns || self.is_abstract(f) => (self.open_at((trace, def.name.span, 0)), true),
                 None if self.gives_none.contains(&def.name.span) => {
                     let v = self.open_at((trace, def.name.span, 0));
@@ -669,6 +683,15 @@ impl<'a> Checker<'a> {
         let later = is_std && typed && (def.ret.is_some() || !returns) && !self.is_abstract(f);
         self.schedule(id, later);
         id
+    }
+
+    /// `self.kids = list(rows)`: the copy is a list of rows, also where the field holds widgets of all kinds.
+    fn copies_objects(&mut self, f: FnId, params: &[Ty]) -> bool {
+        let decl = self.d.func(f);
+        if !decl.is_std || decl.owner != FnOwner::None || !super::infer::NEW_LISTS.contains(&&**decl.name()) {
+            return false;
+        }
+        params.iter().any(|p| matches!(self.t.get(*p), TyK::List(t) if self.is_class(t)))
     }
 
     /// What is not known yet about a recursive call, such as the type of `[]`, of the parameters of a lambda or
@@ -775,6 +798,9 @@ impl<'a> Checker<'a> {
     pub fn virtual_call(&mut self, class: Ty, method: &str, inst: InstId) {
         let TyK::Nom(d, _) = self.t.get(class) else { return };
         if self.d.ty(d).children.is_empty() {
+            if let InstKind::Fn(f) = self.insts[inst.ix()].kind {
+                self.runs_empty(f);
+            }
             return;
         }
         let class = self.t.zonk(class);
@@ -818,6 +844,7 @@ impl<'a> Checker<'a> {
         let InstKind::Fn(base_fn) = self.insts[req.inst.ix()].kind else { return };
         let arity = self.d.func(base_fn).params().len();
         let Some((f, owner)) = self.find_method(class, &req.method, Some(arity)) else { return };
+        self.runs_empty(f);
         if f == base_fn {
             return;
         }
@@ -905,6 +932,9 @@ impl<'a> Checker<'a> {
             // Tests may have relied on it.
             self.start_again = true;
         }
+        if let Some(d) = of.filter(|d| self.left_out.remove(d)) {
+            self.start_again |= self.made_before.insert(d);
+        }
         let mut i = 0;
         while i < self.virt.len() {
             let req = self.virt[i].clone();
@@ -958,6 +988,11 @@ impl<'a> Checker<'a> {
                 }
                 let old = self.d.func(olds[0]);
                 let name = decl.name();
+                // Calls ask for the class of the object, see `by_class.rs`. The library and operators call it as it was.
+                let more = decl.params().len() > old.params().len() && decl.arity().0 <= old.arity().0 && decl.is_static == old.is_static;
+                if !(name.starts_with("__") && name.ends_with("__")) && (more || !old.is_std) {
+                    continue;
+                }
                 let d = Diag::error(
                     decl.def.name.span,
                     format!("`{name}` must have the same parameters as the method it overrides"),
@@ -1107,7 +1142,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The default of a field, which a subclass may have changed, and the class that gives it.
-    fn default_expr(&mut self, class: Ty, index: u32) -> Option<(&'a Expr, Ty)> {
+    pub(super) fn default_expr(&mut self, class: Ty, index: u32) -> Option<(&'a Expr, Ty)> {
         let (owner, own) = self.field_decl(class, index)?;
         let name = self.fields(class).get(index as usize)?.0.clone();
         let mut at = class;
@@ -1405,8 +1440,10 @@ impl<'a> Checker<'a> {
         )
     }
 
-    pub(super) fn check_init_uses(&mut self, i: &InitCx) {
+    /// Gives back the fields of type `Json` that other code may see too early: they are none until then.
+    pub(super) fn check_init_uses(&mut self, i: &InitCx) -> Vec<u32> {
         let fields = self.fields(i.class);
+        let mut blank = vec![];
         for (span, missing, by) in &i.escapes {
             for f in missing {
                 let (name, ty) = &fields[*f as usize];
@@ -1416,7 +1453,9 @@ impl<'a> Checker<'a> {
                         format!("`{m}` reads the field `{name}`, which has no value yet"),
                         format!("`{m}` membaca atribut `{name}`, yang belum bernilai"),
                     );
-                } else if !self.has_zero(*ty) {
+                } else if self.is_json(*ty) && i.struct_fields.is_none() {
+                    blank.extend((!blank.contains(f)).then_some(*f));
+                } else if !self.has_zero(*ty) && !self.unset_field(i.class, *f, *span) {
                     self.err(
                         *span,
                         format!("field `{name}` must be assigned before `self` is used here"),
@@ -1435,6 +1474,33 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        blank
+    }
+
+    /// `self.n = 1` in `__init__` calls `__setattr__` while `self.pen` has no value yet: everything starts again with a
+    /// field that may have none, as in `late_fields.rs`.
+    fn unset_field(&mut self, class: Ty, field: u32, span: Span) -> bool {
+        let name = self.fields(class)[field as usize].0.clone();
+        let Some((TyK::Nom(d, _), _)) = self.field_decl(class, field).map(|(t, i)| (self.t.get(t), i)) else { return false };
+        let asked = self.find_method(class, &hook(SET, &name), Some(1)).is_some() && !self.strict && !self.d.ty(d).frozen;
+        if !asked || self.outside.iter().any(|o| o.0 == d && o.1 == name) {
+            return false;
+        }
+        self.outside.push((d, name, span));
+        self.start_again = true;
+        true
+    }
+
+    /// `self.note = none` for these fields
+    pub(super) fn blank_fields(&mut self, fields: Vec<u32>, me: TExpr) -> TBlock {
+        let (all, span) = (self.fields(me.ty), me.span);
+        let none = |s: &mut Self, ty: Ty| s.coerce(TExpr::new(TK::None, NONE_T, span), ty, &Why::Value);
+        let one = |f: u32| {
+            let ty = all[f as usize].1;
+            let place = TExpr::new(TK::Field(me.clone().boxed(), f), ty, span);
+            TStmt { kind: TS::Assign(place, none(self, ty)), span }
+        };
+        fields.into_iter().map(one).collect()
     }
 
     // ----------------------------------------------------------- constants
@@ -1473,4 +1539,9 @@ impl<'a> Checker<'a> {
         };
         self.globals[g.ix()].literal = Some(lit);
     }
+}
+
+/// `def area(self): pass`, perhaps with a docstring.
+pub(super) fn is_empty(def: &ast::FuncDef) -> bool {
+    def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })))
 }

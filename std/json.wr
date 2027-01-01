@@ -653,6 +653,17 @@ enum Json:
             case Other(x) if x.can_run(): return x.shown().removeprefix("<function ").removesuffix(">")
             case _: raise self._lacks("__name__")
 
+    def __class_name(self) -> str:
+        match self:
+            case Other(x) if x.can_run(): return self.__fn_name()
+            case _: return ""
+
+    # It is the function or the class with this name.
+    def __is_fn(self, name: str) -> bool:
+        match self:
+            case Other(x): return x.can_run() and x.shown() == f"<function {name}>"
+            case _: return false
+
     # `isinstance(x, j)`
     def __kind_names(self) -> list[str]:
         match self:
@@ -1428,7 +1439,7 @@ def _walk(j: Json, encoder) -> Json:
 struct _Data[E]:
     encoder: E
     def default(self, value):
-        if __has_method(value, "__is_data"):
+        if __may_be_data(value):
             return Json.Object(__asdict(value, self))
         else:
             return self.encoder.default(value)

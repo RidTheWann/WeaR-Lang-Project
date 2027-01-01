@@ -478,9 +478,10 @@ impl Parser<'_> {
         }
         let (mut fields, mut consts, mut methods, mut doc) = (vec![], vec![], vec![], None);
         let mut first = true;
+        let mut inner = vec![];
         self.members(at, false, &mut |p| {
             let was_first = std::mem::replace(&mut first, false);
-            if p.member_doc(&mut doc, was_first) || p.member_pass() {
+            if p.member_doc(&mut doc, was_first) || p.member_pass() || p.inner_class(&mut inner)? {
                 return Ok(());
             }
             if p.at_method() {
@@ -490,6 +491,15 @@ impl Parser<'_> {
         })?;
         let Header { name, generics, base, more, unsaid, options, is_protocol, fields: parts } = header?;
         fields.splice(0..0, parts);
+        for s in &mut inner {
+            let n = match &mut s.kind {
+                StmtKind::Class(c) => &mut Rc::make_mut(c).name.name,
+                StmtKind::Enum(e) => &mut Rc::make_mut(e).name.name,
+                _ => continue,
+            };
+            *n = format!("{}.{n}", name.name).into();
+        }
+        self.inner = inner;
         if is_protocol {
             // `def draw(self) -> str: ...` says what other classes must have.
             let is_empty = |m: &FuncDef| m.decorators.is_empty() && m.body.iter().all(|s| matches!(s.kind, StmtKind::Pass));
@@ -511,6 +521,31 @@ impl Parser<'_> {
             self.note(earlier, "first defined here", "pertama kali didefinisikan di sini");
         }
         Ok(ClassDef { name, generics, is_struct, base, more, unsaid, options, protocol: is_protocol, fields, consts, methods, decorators, doc, span: self.span_from(at) })
+    }
+
+    /// `class _Node:` in the body of `class Stack:` becomes the class `Stack._Node` in front of it.
+    fn inner_class(&mut self, out: &mut Vec<Stmt>) -> P<bool> {
+        let start = self.pos;
+        let mut at = start;
+        while self.toks[at].is(Op::At) {
+            // The line of a decorator.
+            at += 1;
+            while !self.toks[at].first && !self.toks[at].is_eof() {
+                at = self.pair(at).filter(|p| *p > at).unwrap_or(at) + 1;
+            }
+        }
+        let kind = if at == start { self.statement_keyword() } else { self.toks[at].kw().filter(|k| *k != Kw::Enum) };
+        let Some(kind) = kind.filter(|k| matches!(k, Kw::Class | Kw::Struct | Kw::Enum)) else { return Ok(false) };
+        let kind = match kind {
+            Kw::Enum => StmtKind::Enum(Rc::new(self.enumeration()?)),
+            _ => {
+                let decorators = if at == start { vec![] } else { self.decorators()? };
+                StmtKind::Class(Rc::new(self.class(kind == Kw::Struct, start, decorators)?))
+            }
+        };
+        out.append(&mut self.inner);
+        out.push(Stmt { kind, span: self.span_from(start) });
+        Ok(true)
     }
 
     /// `namedtuple("Point", "x y")` or `namedtuple("Point", ["x", "y"], defaults=[0])`. The types of the
@@ -734,6 +769,9 @@ impl Parser<'_> {
                 return self.expected("a value after `=`", "nilai setelah `=`");
             }
             default = Some(self.expr()?);
+            if self.here(Op::Eq) && ty.is_none() && !constant {
+                return self.same_fields(name, default.take(), fields);
+            }
         }
         // Python's `LIMIT: Final = 10` and `LIMIT: Final[int] = 10`
         let mut ty = ty;
@@ -772,6 +810,26 @@ impl Parser<'_> {
         let mut ty = ty;
         ty.iter_mut().for_each(|t| super::stmt::special_dict(t, default.as_ref()));
         fields.push(FieldDef { name, ty, default });
+        Ok(())
+    }
+
+    /// `low = high = 0` in a class body, where `first` has been read: every further name gets the value of the first one.
+    fn same_fields(&mut self, first: Ident, second: Option<Expr>, fields: &mut Vec<FieldDef>) -> P<()> {
+        let mut parts: Vec<Expr> = second.into_iter().collect();
+        while self.eat(Op::Eq) {
+            parts.push(self.expr()?);
+        }
+        let Some(value) = parts.pop() else { return Ok(()) };
+        let simple = matches!(value.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None);
+        let same = if simple { value.clone() } else { Expr { kind: ExprKind::Name(first.name.clone()), span: Span { lo: value.span.hi, ..value.span } } };
+        fields.push(FieldDef { name: first, ty: None, default: Some(value) });
+        for p in parts {
+            let ExprKind::Name(n) = &p.kind else {
+                self.error(p.span, "only names of fields can stand before this `=`", "sebelum `=` ini hanya boleh ada nama field");
+                return Err(Reported);
+            };
+            fields.push(FieldDef { name: Ident { name: n.clone(), span: p.span }, ty: None, default: Some(same.clone()) });
+        }
         Ok(())
     }
 

@@ -487,13 +487,18 @@ impl<'a> Checker<'a> {
 
     /// The name of the class of `x` without its type arguments, as Python has it.
     pub(super) fn name_of_type(&mut self, x: TExpr, span: Span) -> TExpr {
+        self.long_name_of_type(x, false, span)
+    }
+
+    /// `long`: with the classes around it, `Stack._Node`
+    fn long_name_of_type(&mut self, x: TExpr, long: bool, span: Span) -> TExpr {
         if self.is_json(x.ty) || self.outcome(x.ty).is_some() {
             return self.method_call_typed(x, "__type_name", vec![], span);
         }
         let ty = self.concrete(x.ty);
         if let TyK::Optional(t) = self.t.get(ty) {
             let (st, r) = self.temp("o", x);
-            let name = self.name_of_type(unwrap(r.clone(), t, false), span);
+            let name = self.long_name_of_type(unwrap(r.clone(), t, false), long, span);
             let parts = [is_none(r), str_lit("NoneType", span), name].map(TExpr::boxed);
             let [test, none, name] = parts;
             return block(vec![st], TExpr::new(TK::Cond(test, none, name), STR, span));
@@ -502,7 +507,9 @@ impl<'a> Checker<'a> {
         if let (TyK::Nom(d, args), true) = (self.t.get(ty), self.is_class(ty) && !self.is_generator(ty)) {
             let generic = !args.is_empty() || self.d.ty(d).children.iter().any(|c| !self.d.ty(*c).generics.is_empty());
             let full = TExpr::new(TK::TypeName(x.boxed()), STR, span);
-            return if generic { self.prelude_call("__short_name", vec![full], span) } else { full };
+            let name = if generic { self.prelude_call("__short_name", vec![full], span) } else { full };
+            let inner = self.d.ty(d).name.contains('.') || self.classes_below(ty).into_iter().any(|t| matches!(self.t.get(t), TyK::Nom(d, _) if self.d.ty(d).name.contains('.')));
+            return if inner && !long { self.prelude_call("__last_name", vec![name], span) } else { name };
         }
         let name = match self.t.get(ty) {
             TyK::Tuple(_) => "tuple",
@@ -510,7 +517,7 @@ impl<'a> Checker<'a> {
             _ if self.is_generator(ty) => "generator",
             _ => shown.split('[').next().unwrap_or(&shown),
         };
-        let name = str_lit(name, span);
+        let name = str_lit(if long { name } else { crate::inner_classes::last(name) }, span);
         if x.is_simple() { name } else { block(vec![TStmt { kind: TS::Expr(x), span }], name) }
     }
 
@@ -628,7 +635,7 @@ impl<'a> Checker<'a> {
                 i.escapes.truncate(n);
             }
             let x = self.require_value(x);
-            return Some(self.name_of_type(x, span));
+            return Some(self.long_name_of_type(x, long, span));
         }
         if self.names_type(obj) {
             if matches!(&obj.kind, ExprKind::Name(n) if &**n == "tuple") {
@@ -637,7 +644,8 @@ impl<'a> Checker<'a> {
             let t = self.expr_type(obj)?;
             let shown = self.show(t);
             // `Stack[int]` is the class `Stack`.
-            return Some(str_lit(shown.split('[').next().unwrap_or(&shown), span));
+            let name = shown.split('[').next().unwrap_or(&shown);
+            return Some(str_lit(if long { name } else { crate::inner_classes::last(name) }, span));
         }
         let func = match &obj.kind {
             ExprKind::Name(n) => match self.resolve(n) {

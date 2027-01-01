@@ -2,7 +2,7 @@
 
 use crate::attr_hooks::{hook, GET, HAS};
 use super::andor::surely_bool;
-use super::calls::{is_pure, Av, CallArg};
+use super::calls::{Av, CallArg};
 use super::infer::none_as;
 use super::spread::has_star;
 use super::expected::Raised;
@@ -1098,7 +1098,7 @@ impl<'a> Checker<'a> {
     }
 
     /// It makes no difference how many objects there are with such a value.
-    fn never_changes(&mut self, ty: Ty) -> bool {
+    pub(super) fn never_changes(&mut self, ty: Ty) -> bool {
         match self.kind(ty) {
             TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Str => true,
             TyK::Optional(t) => self.never_changes(t),
@@ -1167,6 +1167,11 @@ impl<'a> Checker<'a> {
                     return doc.map_or(TExpr::new(TK::None, NONE_T, span), |d| str_lit(d, span));
                 }
             }
+            if let Some((x, _)) = crate::class_vars::of_type(e).filter(|_| !self.cxr().env.is_std && self.type_of(obj).is_some()) {
+                if let Some(v) = self.attr_of_type(x, name, span) {
+                    return v;
+                }
+            }
             if let Some(x) = self.type_of(e) {
                 let x = self.value(x, None);
                 let x = self.require_value(x);
@@ -1183,8 +1188,15 @@ impl<'a> Checker<'a> {
                     return self.module_member(e, m, name, want, wide);
                 }
                 if let Some(d) = en.ty {
-                    return self.type_member(e, d, name, want);
+                    // `Order.Line` with a class in the body of `Order`
+                    return match en.member(&self.d, &name.name) {
+                        Some(inner) => self.entry_value(e, &inner, want),
+                        None => self.type_member(e, d, name, want),
+                    };
                 }
+            }
+            if let Some(inner) = self.inner_of_self(obj, name) {
+                return self.entry_value(e, &inner, want);
             }
             if let Some(x) = self.init_field(obj, name, span) {
                 return x;
@@ -1211,6 +1223,21 @@ impl<'a> Checker<'a> {
         let place = self.field_of(o, name, span, want);
         let place = if wide { place } else { self.narrowed(place) };
         self.late_read(place)
+    }
+
+    /// `self.Line` where the base class `Order` of another module has the class `Line` in its body. Those of the same
+    /// module are known already, see `inner_classes.rs`.
+    pub(super) fn inner_of_self(&mut self, obj: &Expr, name: &ast::Ident) -> Option<Entry> {
+        if !matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") {
+            return None;
+        }
+        let TyK::Nom(d, _) = self.t.get(self.cxr().env.self_ty?) else { return None };
+        let inner = self.d.inner_class(d, &name.name).filter(|_| !self.d.has_member(d, &name.name))?;
+        if let Some(other) = self.d.replaces_inner(d, &name.name) {
+            let (class, other) = (self.d.ty(d).name.clone(), self.d.ty(other).name.clone());
+            self.diag(crate::inner_classes::unclear(name, &class, &other));
+        }
+        Some(inner)
     }
 
     fn module_member(&mut self, e: &'a Expr, m: ModId, name: &ast::Ident, want: Option<Ty>, wide: bool) -> TExpr {
@@ -1266,14 +1293,19 @@ impl<'a> Checker<'a> {
         // `Dog.sound` where every dog has its own `sound`: the value a new dog gets.
         if self.d.has_field(d, &name.name) {
             let ty = self.open_type(d, None, e.span);
-            let value = self.field(ty, &name.name).and_then(|(i, _)| self.field_default(ty, i));
-            if let Some(v) = value.filter(|v| v.is_literal() || self.never_changes(v.ty)) {
+            if let Some(v) = self.field(ty, &name.name).and_then(|(i, _)| self.value_for_all(ty, i)) {
                 return TExpr { span: e.span, ..v };
             }
         }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {
             if !self.d.func(fs[0]).marks.getter && &*name.name != "__init__" {
                 return self.lambda(LamSrc::Name(e), want, e.span);
+            }
+            if let Some(s) = self.source(d, &name.name) {
+                let ty = self.open_type(d, None, e.span);
+                if let Some(x) = self.source_value(ty, s, e.span) {
+                    return x;
+                }
             }
             let n = &self.d.ty(d).name;
             let diag = Diag::error(
@@ -1340,13 +1372,10 @@ impl<'a> Checker<'a> {
             return None;
         }
         let object = self.visible(class);
-        if let TyK::Nom(d, _) = self.t.get(object) {
-            let mut at = Some(d);
-            while let Some(c) = at {
-                if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
-                    return Some(self.read_global(g, span, false));
-                }
-                at = self.d.ty(c).base_decl;
+        if let Res::Var(me) = self.resolve("self") {
+            let me = TExpr::new(TK::Var(me), object, span);
+            if let Some(x) = self.variable_of(&me, name, span) {
+                return Some(x);
             }
         }
         let (i, ty) = self.field(class, &name.name)?;
@@ -1486,18 +1515,8 @@ impl<'a> Checker<'a> {
                     }
                     return TExpr::new(TK::Field(o.boxed(), i), fty, span);
                 }
-                let mut at = Some(d);
-                while let Some(c) = at {
-                    if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
-                        let x = self.read_global(g, span, false);
-                        if is_pure(&o) {
-                            return x;
-                        }
-                        // `Dog().legs` creates the dog all the same.
-                        let ty = x.ty;
-                        return TExpr::new(TK::Block(vec![TStmt { kind: TS::Expr(o), span }], x.boxed()), ty, span);
-                    }
-                    at = self.d.ty(c).base_decl;
+                if let Some(x) = self.variable_of(&o, name, span) {
+                    return x;
                 }
                 if self.is_json(ty) {
                     if let Some(x) = self.thing_field(&o, name, span, want) {
@@ -1564,7 +1583,11 @@ impl<'a> Checker<'a> {
                     );
                     return TExpr::error(span);
                 }
-                _ => {}
+                _ => {
+                    if let Some(x) = self.class_value_attr(&o, name, span, want) {
+                        return x;
+                    }
+                }
             }
         }
         // A method used as a value: `f = obj.method`.
@@ -2513,6 +2536,12 @@ impl<'a> Checker<'a> {
             let here = std::mem::take(self.flow());
             return Cond { expr, yes: here.clone(), no: here, known: None };
         }
+        if v.is_simple() && (self.is_json(ty) && self.find_method(ty, m, None).is_none() || matches!(self.t.get(ty), TyK::Func(..))) {
+            if let Some(expr) = self.value_has(&v, m, span) {
+                let here = std::mem::take(self.flow());
+                return Cond { expr: TExpr { span, ..expr }, yes: here.clone(), no: here, known: None };
+            }
+        }
         let own = |s: &Self| matches!(s.t.get(plain), TyK::Nom(d, _) if matches!(s.d.ty(d).kind, TypeKind::Class | TypeKind::Struct) && !s.is_std_mod(s.d.ty(d).module));
         let has = self.find_method(plain, m, None).is_some_and(|f| !self.is_implied(f.0)) || self.field(plain, m).is_some() || m == "__dict__" && own(self);
         let mut below = vec![];
@@ -2571,6 +2600,12 @@ impl<'a> Checker<'a> {
                 let x = self.expr(&x.value, None);
                 let ty = self.concrete(x.ty);
                 Some(self.find_method(ty, m, None).is_some())
+            }
+            // A data class, or a class with such classes below it.
+            ("__may_be_data", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(self.may_be_data(ty))
             }
             ("__only_stops", [x]) => {
                 let x = self.expr(&x.value, None);

@@ -1,0 +1,17 @@
+# A value in the body of a subclass, for an attribute that objects of the base class get from outside.
+class Base: pass
+class Kid(Base):
+    n = 1
+    tags = []
+class Deep(Kid):
+    n = 2
+xs = [Base(), Kid(), Deep()]
+xs[0].n = 7
+print(Kid().n, xs[1].n, xs[0].n, Deep().n, hasattr(Base(), "n"))
+class Ctx:
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+class KidCtx(Ctx):
+    def __init__(self): self.c = 1
+with KidCtx() as k: k.c = 3
+print(k.c, KidCtx().c)
