@@ -3054,6 +3054,8 @@ impl<'a> Checker<'a> {
             (false, TyK::Optional(t)) if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Unit) => Some(t),
             _ => None,
         };
+        // `d.get("run") or start` where nobody knows what the dict `d` holds
+        let y = if inner.is_some_and(|t| self.t.open_var(t).is_some()) { self.any_function_part(y) } else { y };
         if let Some((t, common)) = inner.and_then(|t| Some((t, self.join_operands(t, y.ty, want, as_text, span)?))) {
             let y = self.coerce(y, common, &Why::Value);
             let (st, r) = self.temp("v", x);
