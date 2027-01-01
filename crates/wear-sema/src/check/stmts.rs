@@ -260,7 +260,10 @@ impl<'a> Checker<'a> {
     fn stmt(&mut self, s: &'a Stmt) -> TBlock {
         let span = s.span;
         match &s.kind {
-            StmtKind::Expr(e) => self.expr_stmt(e, span),
+            StmtKind::Expr(e) => {
+                self.truths.insert(e.span);
+                self.expr_stmt(e, span)
+            }
             StmtKind::Decl { kind, target, ty, value } => self.decl_stmt(*kind, target, ty.as_ref(), value.as_ref(), span),
             StmtKind::Assign { targets, value } => self.assign_stmt(targets, value, span),
             StmtKind::AugAssign { op, target, value } => self.aug_assign(*op, target, value, span),

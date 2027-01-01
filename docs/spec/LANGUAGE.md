@@ -249,9 +249,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   anything that can be iterated; `set().union(*groups)` works.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
   not empty; an optional neither none nor a value that is false itself (and narrows): `if name:` is false for none and for `""`; objects ask `__bool__`, else `__len__`; functions and objects without
-  either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give one of the operands as in Python; with plain values of different
-  types that is a `Json` (8.3). When one operand is a bool, or the operands do not go together (an object and a number, with a warning), the result is a bool, except in
-  `c and a or b`, which is `a if c and a else b`. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. `n or 5` gives 5 for
+  either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give one of the operands as in Python; with values of different
+  types, also a bool and something else (`name is not none and name.strip()`), that is a `Json` (8.3). The result is a bool where one is declared, where only the truth counts (`if`, `any(a and b for ...)`), and
+  with a warning if the operands do not go together. In `c and a or b or d` nothing is computed twice. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. `n or 5` gives 5 for
   none and for 0, `n ?? 5` only for none. As an argument of `print` and in an f-string without a format, the
   operands and the two branches of `a if c else b` may have different types: `print(x if x is not none else "-")`.
 * `a ?? b`: `a` if it is not none, else `b`. `a?.b`, `a?.m(x)`: none if `a` is none. `a!`: value or panic.

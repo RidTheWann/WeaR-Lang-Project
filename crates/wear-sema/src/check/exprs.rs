@@ -1,6 +1,7 @@
 //! Expressions: names, literals, attributes, indexing, conditions and narrowing.
 
 use crate::attr_hooks::{hook, GET, HAS};
+use super::andor::surely_bool;
 use super::calls::{is_pure, Av, CallArg};
 use super::infer::none_as;
 use super::spread::has_star;
@@ -2906,23 +2907,35 @@ impl<'a> Checker<'a> {
     /// `a and b` / `a or b` as a value.
     fn and_or(&mut self, e: &'a Expr, a: &'a Expr, b: &'a Expr, is_and: bool, want: Option<Ty>) -> TExpr {
         let span = e.span;
-        if let (false, ExprKind::And(_, x)) = (is_and, &a.kind) {
+        if let (false, ExprKind::And(p, x)) = (is_and, &a.kind) {
+            // `x is None and "nothing" or x.name` in an instance where `x` is none.
+            let counts = matches!(&x.kind, ExprKind::Str(s) if !s.is_empty()) || matches!(x.kind, ExprKind::Int(n) if n != 0);
+            if counts && matches!(&p.kind, ExprKind::Compare(_, rest) if matches!(rest[..], [(CmpOp::Is, _)])) {
+                let (start, errors) = (self.cxr().flow.clone(), self.cxr().diags.len());
+                let known = self.cond(p).known;
+                self.cx().flow = start;
+                if known == Some(true) {
+                    return self.expr(x, want);
+                }
+                self.cx().diags.truncate(errors);
+            }
             // `n > 3 and "big" or "small"` is `"big" if n > 3 and "big" else "small"`.
             if matches!(x.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Name(_)) {
                 return self.cond_expr(a, x, b, want, None, span);
             }
         }
         let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
+        // A declared bool, and `any(a and b for ...)`, which asks only for the truth.
+        let only_truth = self.truths.contains(&span) || want.is_some_and(|w| self.t.get(w) == TyK::Bool && !self.is_inferred(w));
+        if !is_and && !only_truth && !(surely_bool(a) && surely_bool(b)) {
+            if let Some(x) = self.either(a, b, want, as_text, span) {
+                return x;
+            }
+        }
         // Two operands of the same type that is not bool give one of the operands.
         let start = self.cxr().flow.clone();
         let errors = self.cxr().diags.len();
         let first = self.cond(a);
-        let is_bool = |s: &mut Self, x: &Expr| -> bool {
-            matches!(x.kind, ExprKind::Compare(..) | ExprKind::Not(_) | ExprKind::Bool(_)) || {
-                let _ = s;
-                false
-            }
-        };
         if first.known == Some(false) {
             // `env or {}` in an instance where `env` is none.
             self.cx().flow = start.clone();
@@ -2936,7 +2949,13 @@ impl<'a> Checker<'a> {
                 return after(x, y);
             }
         }
-        if first.known.is_some() || !as_text && (is_bool(self, a) || is_bool(self, b)) {
+        if first.known == Some(is_and) && !only_truth && !self.cxr().env.is_std {
+            // `x is not None and x.name` in an instance where `x` is never none.
+            self.cx().flow = if is_and { first.yes } else { first.no };
+            let y = self.expr(b, want);
+            return if first.expr.is_literal() { y } else { block(vec![TStmt { kind: TS::Expr(first.expr), span }], y) };
+        }
+        if first.known.is_some() || !as_text && (only_truth || surely_bool(a) && surely_bool(b)) {
             self.cx().flow = start;
             self.cx().diags.truncate(errors);
             let c = self.cond(e);
@@ -2949,7 +2968,17 @@ impl<'a> Checker<'a> {
         let tx = self.concrete(x.ty);
         // `print(n > 3 and "big")` shows what Python shows.
         let shown = as_text && self.t.get(tx) == TyK::Bool;
-        if matches!(self.t.get(tx), TyK::Bool | TyK::Error | TyK::NoneT) && !shown {
+        let as_bool = |s: &mut Self| {
+            s.cx().flow = start.clone();
+            s.cx().diags.truncate(errors);
+            let c = s.cond(e);
+            s.cx().flow = c.yes.join(c.no);
+            c.expr
+        };
+        if matches!(self.t.get(tx), TyK::Bool) && self.cxr().env.is_std && !shown {
+            return as_bool(self);
+        }
+        if matches!(self.t.get(tx), TyK::Error | TyK::NoneT) && !shown {
             let unknown = matches!(self.t.get(tx), TyK::Error);
             self.cx().flow = start;
             self.cx().diags.truncate(errors);
@@ -2978,6 +3007,10 @@ impl<'a> Checker<'a> {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         }
+        if self.t.get(tx) == TyK::Bool && matches!(self.t.get(ty), TyK::Unit | TyK::Never | TyK::NoneT) && !as_text {
+            // `ready and start()`
+            return as_bool(self);
+        }
         if self.t.get(tx) == TyK::Unit {
             // `print(x) or y`: a call without a result gives none.
             return if is_and { x } else { block(vec![TStmt { kind: TS::Expr(x), span }], y) };
@@ -2994,7 +3027,7 @@ impl<'a> Checker<'a> {
             let test = self.truthy(r);
             return block(vec![st], TExpr::new(TK::Cond(test.boxed(), v.boxed(), y.boxed()), common, span));
         }
-        let common = self.join_operands(x.ty, y.ty, want, as_text, span);
+        let common = self.join_values(x.ty, y.ty, want, as_text, span);
         if as_text && common.is_none() {
             // `print(count or "none")`
             let (st, r) = self.temp("v", x);
@@ -3028,7 +3061,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type of `a or b`. `as_text`: only the text of the result counts, so nothing has to go together.
-    fn join_operands(&mut self, a: Ty, b: Ty, want: Option<Ty>, as_text: bool, span: Span) -> Option<Ty> {
+    pub(super) fn join_operands(&mut self, a: Ty, b: Ty, want: Option<Ty>, as_text: bool, span: Span) -> Option<Ty> {
         if let Some(w) = want.filter(|w| self.is_json(*w) && self.can_be_any(a) && self.can_be_any(b)) {
             return Some(w);
         }

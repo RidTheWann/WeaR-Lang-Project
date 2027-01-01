@@ -7,6 +7,7 @@
 //! with that literal marked (`Promos`); the set of marks only grows, so this ends.
 
 mod advice;
+mod andor;
 mod attrs;
 mod calls;
 mod classes;
@@ -555,6 +556,8 @@ pub struct Checker<'a> {
     /// The types of functions with default values that are used as values, and those of the function values (parameters, or
     /// `None` for other places) that are called with a list of arguments.
     some_arity: Vec<Ty>,
+    /// `a and b` in `any(a and b for ...)` and as a statement: only the truth of the value counts.
+    truths: HashSet<Span>,
     unsure_counts: Vec<(Option<Span>, Ty)>,
     /// It would help if functions became values of any kind.
     pub wants_any_functions: bool,
@@ -751,6 +754,7 @@ impl<'a> Checker<'a> {
             named_params: HashSet::new(),
             loses_names: HashSet::new(),
             some_arity: vec![],
+            truths: HashSet::new(),
             unsure_counts: vec![],
             wants_any_functions: false,
             asked_held: false,
