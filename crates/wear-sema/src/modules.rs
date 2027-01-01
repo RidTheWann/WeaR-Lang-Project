@@ -340,6 +340,9 @@ impl ModuleLoader<'_> {
             if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::sends::module(&mut ast.body, self.diags);
             }
+            if ["= lambda", "=lambda"].iter().any(|w| self.map.file(file).text.contains(w)) {
+                crate::named_lambdas::module(&mut ast.body);
+            }
             if self.map.file(file).text.contains('*') {
                 crate::star_lambdas::module(&mut ast.body);
             }

@@ -1,0 +1,91 @@
+# Functions inside functions that are called with values of several types, as the same def at the top is
+def run():
+    log = []
+    def a(x):
+        log.append(x)
+        return x
+    a(1)
+    a("r")
+    a(2.5)
+    a([1, 2])
+    a(True)
+    return log
+print(run())
+def outer(k):
+    def t(x):
+        k.append(1)
+        return x
+    print(t(1), t("A"), t(2.5), t([1]), t((1, "a")), t({"a": 1}), t(None))
+    def add(a, b=1):
+        k.append(a)
+        return a + b
+    print(add(1), add(1, 2), add(0.5), add("x", "y"), add(1, b=0.5), add([1], [2]))
+    def rec(n, acc):
+        k.append(n)
+        return acc if n == 0 else rec(n - 1, acc + acc)
+    print(rec(3, 1), rec(3, "ab"), rec(2, [1]), rec(1, 0.5))
+    def app(f, x):
+        k.append(0)
+        return f(x)
+    print(app(lambda x: x + 1, 1), app(lambda s: s.upper(), "a"), app(len, [1, 2]), app(str, 5))
+    def both(*xs, **kw):
+        k.append(len(xs))
+        return xs, kw
+    print(both(1, 2), both("a"), both(a=1), both("x", b="c"), both())
+    return len(k)
+print(outer([]))
+class Box:
+    def __init__(self):
+        self.items = []
+    def go(self):
+        def put(x, times=1):
+            for i in range(times):
+                self.items.append(str(x))
+            return [x] * times
+        print(put(1), put("a", 2), put(x=2.5, times=3), put(None))
+        return list(map(put, ["p", "q"])), list(map(put, [1, 2]))
+b = Box()
+print(b.go(), b.items)
+def nested():
+    seen = []
+    def one(x):
+        def two(y):
+            seen.append((str(x), str(y)))
+            return x, y
+        return two(1), two("b")
+    print(one(1), one("a"))
+    for v in [one]:
+        print(v(5))
+    return seen
+print(nested())
+def gens(n):
+    def up(x):
+        for i in range(n):
+            yield x
+    print(list(up(1)), list(up("z")), "".join(up("z")), sum(up(2.5)))
+    def walk(x):
+        if isinstance(x, list):
+            for y in x:
+                yield from walk(y)
+        else:
+            yield x, n
+    print(list(walk([1, [2, 3], [[4]]])), list(walk(["a", ["b"]])))
+gens(2)
+def go(items):
+    def put(x, times=1):
+        items.append(str(x))
+        return [x] * times
+    put(1)
+    put(None)
+    print(list(map(put, ["p", "q"])))
+    print(list(map(put, [1, 2])))
+go([])
+def logged():
+    log = []
+    def a(x):
+        log.append(x)
+        return x
+    a(1)
+    a("r")
+    return log
+print(logged())

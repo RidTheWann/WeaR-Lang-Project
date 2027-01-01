@@ -197,7 +197,7 @@ impl<'a> Checker<'a> {
             if !closes[i] {
                 let id = FnId(self.d.fns.len() as u32);
                 let nested = Some(nested.clone());
-                let called = crate::decls::called_mark(f).unwrap_or_else(|| self.called_here(names[i].split(['.', '@']).next().unwrap_or_default()).into());
+                let called = self.local_called(f).into();
                 let marks = Marks { cache: has_mark(f, "cache"), called: Some(called), ..Marks::default() };
                 self.d.fns.push(FnDecl { module, owner: FnOwner::None, def: f, is_static: false, marks, is_std, nested });
                 self.frame().scopes.last_mut().expect("scope").insert(names[i].clone(), Binding::Fn(id));
@@ -209,28 +209,15 @@ impl<'a> Checker<'a> {
                 let mut params = vec![];
                 for p in &f.params {
                     params.push(match &p.ty {
-                        Some(te) => self.lower_type(te),
-                        None => self.open(p.name.span, 0),
+                        Some(te) if !super::calls::any_values(p) => self.lower_type(te),
+                        _ => self.open(p.name.span, 0),
                     });
                 }
-                let ret = match &f.ret {
-                    _ if scan::yields(&f.body) => {
-                        let env = &self.cxr().env;
-                        let (module, generics) = (env.module, env.generics.clone());
-                        self.generator_ret(f, module, &generics, (self.trace(), f.name.span, u32::MAX))
-                    }
-                    Some(te) => {
-                        let env = &self.cxr().env;
-                        let (module, generics) = (env.module, env.generics.clone());
-                        self.lower_ret_in(te, module, &generics)
-                    }
-                    None if scan::returns_value(&f.body) => self.open(f.name.span, 0),
-                    None => UNIT,
-                };
-                let ret = if f.is_async && !scan::yields(&f.body) { self.coro_type(ret) } else { ret };
+                let ret = self.local_ret(f, self.trace());
                 let ty = self.t.func(params, ret);
                 let v = self.declare(&names[i], ty, f.name.span, VarKind::Block);
                 self.cx().vars[v.ix()].def = Some(f);
+                self.has_open_locals |= !self.cxr().env.is_std && f.params.iter().any(|p| p.ty.is_none());
                 made.push((v, f.name.span));
             }
         }
@@ -328,6 +315,7 @@ impl<'a> Checker<'a> {
                 std::mem::swap(self.flow(), &mut after);
                 self.flow().gain(after);
                 self.t.unify(ty, x.ty);
+                self.first_version(v, &x);
                 out.push(st(TS::Let(v, Some(x)), span));
                 out
             }

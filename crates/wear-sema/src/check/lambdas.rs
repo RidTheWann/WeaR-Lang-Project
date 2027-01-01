@@ -15,6 +15,9 @@ fn least_count(params: &[ast::Param]) -> usize {
     params.iter().rposition(|p| p.default.is_none()).map_or(0, |i| i + 1)
 }
 
+/// Begins the name of a local function that a closure calls.
+pub const LOCAL: &str = "local ";
+
 /// Name of a declared function that no other one has.
 pub fn origin_of(f: FnId) -> String {
     format!("def {}", f.0)
@@ -168,8 +171,13 @@ impl<'a> Checker<'a> {
     /// Which function, class or builtin of the program `e` names.
     fn named_origin(&self, e: &ast::Expr) -> Option<String> {
         if let ast::ExprKind::Name(n) = &e.kind {
-            if let super::exprs::Res::Fn(f) = self.resolve(n) {
-                return Some(origin_of(f));
+            match self.resolve(n) {
+                super::exprs::Res::Fn(f) => return Some(origin_of(f)),
+                super::exprs::Res::Var(v) => {
+                    let at = self.cxr().vars[v.ix()].def?.name.span;
+                    return Some(format!("{LOCAL}{}:{}", at.file.0, at.lo));
+                }
+                _ => {}
             }
         }
         if let (ast::ExprKind::Attr { obj, name, .. }, None) = (&e.kind, self.static_entry(e)) {
@@ -205,7 +213,7 @@ impl<'a> Checker<'a> {
             LamSrc::Lambda { body: LambdaBody::Expr(e), .. } if raw_function(e).is_some() => raw_function(e).unwrap_or(e),
             LamSrc::Lambda { .. } => return self.called_here("<lambda>"),
             LamSrc::Gen { .. } => return self.called_here("<genexpr>"),
-            LamSrc::Def(d) => return crate::decls::called_mark(d).map_or_else(|| self.called_here(crate::star_lambdas::shown(&d.name.name)), |n| n.to_string()),
+            LamSrc::Def(d) => return self.local_called(d),
             LamSrc::Method(v, name) => {
                 let ty = self.var_ty(*v);
                 return self.find_method(ty, name, None).map_or(name.to_string(), |(f, _)| self.called(f));
@@ -214,8 +222,14 @@ impl<'a> Checker<'a> {
             LamSrc::Any(_) => return self.called_here("<lambda>"),
         };
         if let ast::ExprKind::Name(n) = &e.kind {
-            if let super::exprs::Res::Fn(f) = self.resolve(n) {
-                return self.called(f);
+            match self.resolve(n) {
+                super::exprs::Res::Fn(f) => return self.called(f),
+                super::exprs::Res::Var(v) => {
+                    if let Some(l) = self.cxr().made.get(&v).and_then(|l| self.lambdas.get(l.ix())) {
+                        return l.called.clone();
+                    }
+                }
+                _ => {}
             }
         }
         let text = super::calls::callee_name(e);
@@ -235,6 +249,15 @@ impl<'a> Checker<'a> {
             }
         }
         text
+    }
+
+    /// `__qualname__` of a function inside the one that is checked now
+    pub(super) fn local_called(&self, d: &ast::FuncDef) -> String {
+        match crate::decls::called_mark(d) {
+            Some(n) if &*n != crate::named_lambdas::LAMBDA => n.to_string(),
+            Some(n) => self.called_here(&n),
+            None => self.called_here(crate::star_lambdas::shown(d.name.name.split(['.', '@']).next().unwrap_or_default())),
+        }
     }
 
     /// `name` in the function that is checked now: `outer.<locals>.name`
@@ -335,6 +358,7 @@ impl<'a> Checker<'a> {
             or_none: false,
             origin,
             called,
+            version: 0,
         });
         TExpr::new(TK::Lambda(id), ty, span)
     }
@@ -493,7 +517,7 @@ impl<'a> Checker<'a> {
         for id in stuck {
             let lam = &self.lambdas[id.ix()];
             let (span, ty) = (lam.span, lam.params.iter().copied().find(|p| self.t.open_var(*p).is_some()));
-            let idle = ty.is_some_and(|t| self.is_idle(t, self.cur, span));
+            let idle = ty.is_some_and(|t| self.is_idle(t, self.lam_trace(id), self.cur, span));
             if !idle && ty.is_some_and(|t| self.put_off(t, span)) {
                 self.lambdas[id.ix()].state = LamState::Done(vec![]);
                 continue;
@@ -513,7 +537,7 @@ impl<'a> Checker<'a> {
     fn check_lambda(&mut self, id: LamId) {
         let lam = &self.lambdas[id.ix()];
         let (ctx, span, ty) = (lam.ctx, lam.span, lam.params.first().copied());
-        let idle = ty.is_some_and(|t| self.is_idle(t, ctx, span));
+        let idle = ty.is_some_and(|t| self.is_idle(t, self.lam_trace(id), ctx, span));
         self.check_closure(id, idle);
     }
 

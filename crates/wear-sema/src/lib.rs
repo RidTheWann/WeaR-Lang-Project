@@ -32,6 +32,7 @@ mod logging;
 mod lasting;
 mod late_fields;
 mod modules;
+mod named_lambdas;
 mod namespaces;
 mod nested;
 mod open_attrs;
@@ -158,11 +159,13 @@ pub fn compile(
     let mut any_functions = false;
     // The program without the `**kwargs` of inner functions, if it is being checked with them.
     let mut dropped = None;
+    let mut named = false;
+    let mut wraps = false;
     // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.
     let mut named_params = std::collections::HashSet::new();
     let mut valid: Option<(Program, Vec<Diag>)> = None;
     let result = loop {
-        let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), ..Wishes::default() };
+        let mut wishes = Wishes { wrap_locals: wraps, grow, mix_variables, share, any_functions, named_params: named_params.clone(), ..Wishes::default() };
         let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
             Ok(r) if !wishes.loses_names.is_subset(&named_params) => {
                 named_params.extend(wishes.loses_names);
@@ -172,12 +175,35 @@ pub fn compile(
             Ok(r) if wishes.wants_any_functions && !any_functions => {
                 any_functions = true;
                 valid = Some(r);
-                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options).or(dropped);
                 continue;
             }
-            Ok(r) => break Ok(r),
+            Ok(r) if wishes.wraps && !wraps => {
+                valid = Some(r);
+                wraps = true;
+                continue;
+            }
+            Ok(r) if !wishes.names || named => break Ok(r),
+            Ok(r) => {
+                valid = Some(r);
+                vec![]
+            }
             Err(more) => more,
         };
+        if wishes.wraps && !wraps {
+            wraps = true;
+            worst = Some(more);
+            continue;
+        }
+        if wishes.names && !std::mem::replace(&mut named, true) {
+            dropped = with_names(&mut loaded, &mut unions, map, main, loader, options);
+            if dropped.is_some() {
+                continue;
+            }
+            if let Some(r) = valid.take() {
+                break Ok(r);
+            }
+        }
         if wishes.mix.iter().any(|m| !loaded.mods[m.0 as usize].mixes) {
             if let Some(at) = modules::mix(&mut loaded, &wishes.mix, map, loader, options, &mut diags) {
                 unions.insert(at);
@@ -214,7 +240,7 @@ pub fn compile(
             if (wishes.callables || callables) && !any_functions {
                 any_functions = true;
                 unions.no_callables(&mut loaded);
-                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options);
+                dropped = with_names(&mut loaded, &mut unions, map, main, loader, options).or(dropped);
                 continue;
             }
             if let Some((l, u)) = dropped.take() {
@@ -333,6 +359,11 @@ struct Wishes {
     /// into a value of any kind here. The caller has to give it as such a value.
     named_params: std::collections::HashSet<wear_syntax::source::Span>,
     loses_names: std::collections::HashSet<wear_syntax::source::Span>,
+    /// A function inside another one is called with names for its `**kwargs`.
+    names: bool,
+    /// A function inside another one that is given away is called with values of other types, see `check/versions.rs`.
+    wraps: bool,
+    wrap_locals: bool,
     /// The program compiles, but a call of a function value with a dict of names would stop it.
     wants_any_functions: bool,
 }
@@ -352,6 +383,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.mix = wishes.mix_variables;
         c.share = wishes.share;
         c.any_functions = wishes.any_functions;
+        c.wrap_locals = wishes.wrap_locals;
         c.named_params = wishes.named_params.clone();
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
@@ -369,6 +401,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             }
         }
         diags.extend(c.report());
+        wishes.names |= c.wants_names;
+        wishes.wraps |= c.wants_wraps;
         if diags.iter().any(Diag::is_error) {
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());

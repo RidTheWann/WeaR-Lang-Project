@@ -194,7 +194,7 @@ impl<'a> Checker<'a> {
 
     /// The value of an argument; where a list was too short for it, the default counts.
     /// `ty` is the type of the parameter, fixed here if it was unknown.
-    fn or_default(&mut self, v: &Av<'a>, x: TExpr, ty: &mut Option<Ty>, why: &Why, default: impl FnOnce(&mut Self, Option<Ty>) -> TExpr) -> TExpr {
+    pub(super) fn or_default(&mut self, v: &Av<'a>, x: TExpr, ty: &mut Option<Ty>, why: &Why, default: impl FnOnce(&mut Self, Option<Ty>) -> TExpr) -> TExpr {
         let Av::Maybe(Some(test), _) = v else { return x };
         let span = x.span;
         if self.t.has_error(x.ty) {
@@ -240,10 +240,10 @@ impl<'a> Checker<'a> {
             ExprKind::Name(n) => match self.resolve(n) {
                 Res::Var(v) => {
                     let ty = self.var_ty(v);
-                    if self.is_callable(ty) {
+                    if self.is_called(ty) {
                         let f = self.read_var(v, callee.span, false);
                         if let Some(def) = self.cxr().vars[v.ix()].def {
-                            return self.call_local(f, def, args, span);
+                            return self.call_local(f, v, def, args, span);
                         }
                         return self.call_value(f, n, args, span);
                     }
@@ -267,7 +267,7 @@ impl<'a> Checker<'a> {
                 Res::Entry(en) => {
                     if let Some(g) = en.var {
                         let ty = self.globals[g.ix()].ty;
-                        if self.is_callable(ty) || !(en.is_callable() || en.alias.is_some()) {
+                        if self.is_called(ty) || !(en.is_callable() || en.alias.is_some()) {
                             let f = self.read_global(g, callee.span, false);
                             return self.call_value(f, n, args, span);
                         }
@@ -317,7 +317,7 @@ impl<'a> Checker<'a> {
                         if let Some(m) = en.module {
                             return match self.d.scopes[m.0 as usize].get(&name.name).cloned() {
                                 Some(en) => match en.var {
-                                    Some(g) if !en.is_callable() || self.is_callable(self.globals[g.ix()].ty) => {
+                                    Some(g) if !en.is_callable() || self.is_called(self.globals[g.ix()].ty) => {
                                         let f = self.read_global(g, callee.span, false);
                                         self.call_value(f, &name.name, args, span)
                                     }
@@ -557,6 +557,11 @@ impl<'a> Checker<'a> {
             _ => return TExpr::error(span),
         };
         TExpr::new(kind, ty, span)
+    }
+
+    /// `f` in `def run(f): return f(1)` is the variable, also if the module has a function `f`. A `Json` may hold one.
+    fn is_called(&mut self, ty: Ty) -> bool {
+        self.is_json(ty) || self.is_callable(ty)
     }
 
     pub fn is_callable(&mut self, ty: Ty) -> bool {
@@ -885,6 +890,11 @@ impl<'a> Checker<'a> {
         sig: &str,
         def: Option<Span>,
     ) -> Option<Vec<Option<usize>>> {
+        // `def f(*args, **options)` inside a function: the parser may have dropped the second one.
+        self.wants_names |= self.loaded.drops_names
+            && params.iter().any(|p| p.star)
+            && !params.iter().any(|p| p.rest)
+            && args.iter().any(|a| a.is_named_rest() || a.name.is_some_and(|n| !params.iter().any(|p| p.name == n.name)));
         let own = |a: &CallArg| a.is_named_rest() || a.name.is_some_and(|n| params.iter().any(|p| p.rest && p.name == n.name));
         let given = args.iter().filter(|a| !own(a)).count();
         if args.iter().any(CallArg::is_named_rest) {
@@ -1630,6 +1640,7 @@ impl<'a> Checker<'a> {
         for (i, (a, p)) in args.iter().zip(&ps).enumerate() {
             let x = self.av(&a.value, Some(*p));
             let x = self.require_value(x);
+            self.note_misfit(x.ty, *p);
             out.push(self.coerce(x, *p, &Why::Arg { func: name.into(), param: (i + 1).to_string().into() }));
         }
         self.after_call();
@@ -1651,47 +1662,28 @@ impl<'a> Checker<'a> {
         }
         let count = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, _) = k { Some(ps.len()) } else { None }));
         let count = count.or_else(|| self.known_arity(e.span));
-        let ty = self.var_ty(v);
-        let TyK::Func(ps, _) = self.t.get(ty) else { return None };
         if count == Some(most) {
             return None;
         }
-        Some(self.lambda_of(LamSrc::Name(e), want, ps.iter().map(|t| Some(*t)).collect(), e.span))
+        let declared = self.version_declared(v, def);
+        Some(self.lambda_of(LamSrc::Name(e), want, declared, e.span))
     }
 
-    pub(super) fn call_local(&mut self, f: TExpr, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    pub(super) fn call_local(&mut self, f: TExpr, v: VarId, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let name = def.name.name.to_string();
         let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
         let mut first = vec![];
         let shape = Shape::of(&def.params);
-        let TyK::Func(ps, r) = self.t.get(f.ty) else { return TExpr::error(span) };
-        let known = ps.last().copied().filter(|t| matches!(self.t.get(*t), TyK::Dict(_, v) if self.t.open_var(v).is_none()));
+        let TyK::Func(ps, _) = self.t.get(f.ty) else { return TExpr::error(span) };
+        let typed = |s: &Self, v: Ty| s.t.open_var(v).is_none() && (s.is_json(v) || !def.params.last().is_some_and(any_values));
+        let known = ps.last().copied().filter(|t| matches!(self.t.get(*t), TyK::Dict(_, v) if typed(self, v)));
         self.pack_options(&def.params, known, &mut args, &mut first, span);
         let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
-        let mut order = vec![];
-        for (i, a) in args.iter().enumerate() {
-            let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
-            let x = self.av(&a.value, Some(ps[p]));
-            let x = self.require_value(x);
-            let why = Why::Arg { func: name.clone(), param: def.params[p].name.name.clone() };
-            let x = match &def.params[p].default {
-                Some(d) => self.or_default(&a.value, x, &mut Some(ps[p]), &why, |s, w| s.expr(d, w)),
-                None => x,
-            };
-            order.push((p, self.coerce(x, ps[p], &why)));
-        }
-        for (p, param) in def.params.iter().enumerate() {
-            if let (None, Some(default)) = (slots[p], &param.default) {
-                let why = Why::Arg { func: name.clone(), param: param.name.name.clone() };
-                let x = match self.resolve(&default_name(def, param)) {
-                    Res::Var(v) => self.read_var(v, span, false),
-                    _ => self.expr_to(default, ps[p], &why),
-                };
-                order.push((p, self.coerce(x, ps[p], &why)));
-            }
-        }
+        let (w, order) = self.version_args(v, def, &args, &slots, span);
+        let f = if w == v { f } else { TExpr::new(TK::Var(w), self.var_ty(w), f.span) };
+        let TyK::Func(ps, r) = self.t.get(f.ty) else { return TExpr::error(span) };
         let (setup, out) = self.arrange(order, ps.len());
         first.extend(setup);
         self.after_call();
@@ -3336,7 +3328,7 @@ pub fn without_object(e: &Expr) -> Option<&Expr> {
 }
 
 /// `*args` or `**options` without a type
-fn any_values(p: &ast::Param) -> bool {
+pub(super) fn any_values(p: &ast::Param) -> bool {
     (p.star || p.rest) && matches!(&p.ty, Some(TypeExpr { kind: TypeExprKind::Name { args, .. }, .. }) if args.is_empty())
 }
 

@@ -1764,10 +1764,17 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn closure(&mut self, l: LamId, ty: TypeId, span: Span) -> Expr {
         let uses = self.src.uses.clone();
         let captures: Vec<VarId> = uses.captures.get(&l).cloned().unwrap_or_default();
-        let mut from = vec![];
+        let (mut from, mut first) = (vec![], vec![]);
         for v in &captures {
             match self.f().map.get(v) {
                 Some(id) => from.push(*id),
+                // `expr` calls `term`, and this function, which stands above both, calls `expr`.
+                None if uses.vars[v.ix()].closure.is_some() => {
+                    let x = self.var(*v, span);
+                    let id = self.new_local(&self.src.vars[v.ix()].name.clone(), x.ty);
+                    first.push(st(StmtKind::Let(id, Some(x)), span));
+                    from.push(id);
+                }
                 None => {
                     let name = self.src.vars[v.ix()].name.clone();
                     self.bug(span, &format!("captured variable `{name}` has no place"));
@@ -1799,11 +1806,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let captured = &self.funcs[f.0 as usize];
                 let object = captured.captures.first().map(|l| captured.locals[l.0 as usize].ty);
                 let bound = object.is_some_and(|t| matches!(self.types.get(t), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)));
+                // The closure of a local function in another one that calls it.
+                let bound = bound || object.is_some() && origin.as_ref().is_some_and(|o| o.starts_with(crate::check::LOCAL));
                 self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none()).map(|name| wear_ir::Origin { name, bound });
                 f
             }
         };
-        ex(ExprKind::Closure { func, captures: from }, ty, span)
+        let closure = ex(ExprKind::Closure { func, captures: from }, ty, span);
+        self.with(first, closure)
     }
 
     /// Runs a generator or coroutine up to its next stop.

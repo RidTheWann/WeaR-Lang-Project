@@ -675,7 +675,9 @@ impl<'a> Checker<'a> {
         if !self_ty.iter().chain(params.iter()).chain(generics.iter().map(|g| &g.1)).any(|t| self.t.has_vars(*t)) {
             return;
         }
-        let outer = self.ctxs.iter().rev().map(|c| &self.insts[c.inst.ix()]);
+        // In `map(lambda r: map(lambda v: v * 10, r), m)` the inner call is not made by the library function that runs the lambda.
+        let first = self.ctxs.get(self.cur).map(|c| c.inst);
+        let outer = std::iter::successors(first, |i| self.insts[i.ix()].parent).map(|i| &self.insts[i.ix()]);
         let outer = outer.filter(|i| matches!(i.kind, InstKind::Fn(g) if g == f) && i.params.len() == params.len());
         let outer: Vec<_> = outer.map(|i| (i.self_ty, i.params.clone(), i.key.as_ref().map_or(vec![], |k| k.generics.clone()))).collect();
         // The first `Stack().copy()` inside `copy` may be about a stack of something else.

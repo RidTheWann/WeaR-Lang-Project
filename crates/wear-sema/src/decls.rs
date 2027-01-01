@@ -244,6 +244,14 @@ pub fn called_mark(def: &FuncDef) -> Option<Name> {
     })
 }
 
+/// `__name__` of the function
+pub fn short_name(def: &FuncDef) -> String {
+    match called_mark(def) {
+        Some(m) => m.rsplit('.').next().unwrap_or(&m).to_string(),
+        None => crate::star_lambdas::shown(def.name.name.split(['.', '@']).next().unwrap_or_default()).to_string(),
+    }
+}
+
 pub struct NestedEnv {
     pub funcs: HashMap<Name, FnId>,
     pub generics: Vec<(Name, Ty)>,
