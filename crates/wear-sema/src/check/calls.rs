@@ -103,9 +103,9 @@ pub fn nothing(span: Span) -> TExpr {
 }
 
 /// Functions of the library that take any type, but not none.
-const NEED_VALUE: [&str; 26] = [
+const NEED_VALUE: [&str; 30] = [
     "len", "sorted", "sum", "min", "max", "enumerate", "reversed", "zip", "map", "filter", "any", "all", "list", "set", "tuple", "dict", "iter", "next",
-    "abs", "round", "divmod", "pow", "ord", "extend", "update", "join",
+    "abs", "round", "divmod", "pow", "ord", "extend", "update", "join", "__map", "__filter", "__zip", "__enumerate",
 ];
 
 impl<'a> Checker<'a> {
@@ -719,11 +719,8 @@ impl<'a> Checker<'a> {
             f = self.without_result(f, span);
             f = self.for_literal_size(f, &mut args);
         }
-        let decl = self.d.func(f);
-        if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "next" {
-            if let Some(a) = args.first_mut() {
-                self.one_by_one(a);
-            }
+        if owner.is_none() {
+            self.lazy_args(f, &mut args);
         }
         let decl = self.d.func(f);
         // `pow(2, -1)` is `2 ** -1`: a negative literal gives a float.
@@ -768,38 +765,6 @@ impl<'a> Checker<'a> {
             }
         }
         self.call_fn(f, owner, None, targs, args, want, span)
-    }
-
-    /// `next(filter(f, xs))`: `map`, `filter`, `zip` and `enumerate` give lists for lists, but here they
-    /// go only as far as it is needed.
-    fn one_by_one(&mut self, a: &mut CallArg<'a>) {
-        let Av::E(Expr { kind: ExprKind::Call { callee, args }, span }) = a.value else { return };
-        let ExprKind::Name(n) = &callee.kind else { return };
-        // The arguments that are walked over; `reversed` needs the whole list.
-        let walked = match &**n {
-            "map" | "filter" => 1..args.len(),
-            "zip" => 0..args.len(),
-            "enumerate" => 0..1,
-            "reversed" => 0..0,
-            _ => return,
-        };
-        let Res::Entry(en) = self.resolve(n) else { return };
-        let ours = en.funcs.first().is_some_and(|f| self.d.func(*f).module == crate::modules::PRELUDE);
-        if !ours || args.iter().any(|a| matches!(a.value.kind, ExprKind::Star(_))) {
-            return;
-        }
-        let mut inner = vec![];
-        for (i, a) in args.iter().enumerate() {
-            let mut value = Av::E(&a.value);
-            if walked.contains(&i) && a.name.is_none() {
-                let x = self.value(&a.value, None);
-                value = Av::T(self.prelude_call("iter", vec![x], a.value.span));
-            }
-            inner.push(CallArg { name: a.name.as_ref(), value });
-        }
-        let x = self.call_fns(&en.funcs, None, &[], inner, None, *span);
-        let x = if self.is_iterator(x.ty) { x } else { self.prelude_call("iter", vec![x], *span) };
-        a.value = Av::T(x);
     }
 
     /// `combinations(xs, 2)` is `_combinations_2(xs)`, which gives pairs: the type of a tuple contains its
@@ -1722,6 +1687,10 @@ impl<'a> Checker<'a> {
         };
         let (name, args) = self.none_default(ty, name, args);
         let args = match self.other_default(&o, ty, name, args, want, span) {
+            Ok(x) => return x,
+            Err(args) => args,
+        };
+        let args = match self.add_each(&o, ty, name, args, span) {
             Ok(x) => return x,
             Err(args) => args,
         };
