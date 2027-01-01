@@ -597,6 +597,7 @@ pub struct Checker<'a> {
     empties: Vec<Span>,
     /// Annotations `dict[K, V]` that get a `defaultdict`, see `default_dicts.rs`.
     defaults_at: Vec<Span>,
+    default_dict: Option<DeclId>,
     other_keys: Vec<crate::ways::Key>,
     /// Places where such a copy would make a difference. `share_placed`: they can be shared without errors.
     pub placed: HashSet<Span>,
@@ -742,6 +743,7 @@ impl<'a> Checker<'a> {
         let mut t = Types::new();
         t.decl_names = d.types.iter().map(|x| x.name.clone()).collect();
         let noms = d.types.iter().map(|_| vec![]).collect();
+        let default_dict = default_dicts::class_of(loaded, &d);
         Checker {
             d,
             loaded,
@@ -795,6 +797,7 @@ impl<'a> Checker<'a> {
             inner_changes: vec![],
             empties: vec![],
             defaults_at: vec![],
+            default_dict,
             other_keys: vec![],
             placed: HashSet::new(),
             share_placed: true,
