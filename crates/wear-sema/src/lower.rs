@@ -105,6 +105,7 @@ pub struct Lower<'c, 'a> {
     raising: Raising,
 }
 
+const POP_RANGE: &str = "pop index out of range";
 const INT_T: TypeId = TypeTable::INT;
 const BOOL_T: TypeId = TypeTable::BOOL;
 const STR_T: TypeId = TypeTable::STR;
@@ -1666,18 +1667,25 @@ impl<'c, 'a> Lower<'c, 'a> {
             return (xs, i);
         }
         let (xs, i) = self.hold_both(xs, i, out);
+        let mut says = text(message, span);
         let len = bi(len, vec![xs.clone()], INT_T, span);
         let less = |a: Expr, b: Expr| ex(ExprKind::Binary(BinOp::Lt, Box::new(a), Box::new(b)), BOOL_T, span);
         let inside = less(i.clone(), len.clone());
         let ok = match i.kind {
             ExprKind::Int(n) if n >= 0 => inside,
             _ => {
-                let least = ex(ExprKind::Unary(UnOp::Neg, Box::new(len)), INT_T, span);
+                let least = ex(ExprKind::Unary(UnOp::Neg, Box::new(len.clone())), INT_T, span);
                 let ge = ex(ExprKind::Binary(BinOp::Ge, Box::new(i.clone()), Box::new(least)), BOOL_T, span);
                 ex(ExprKind::And(Box::new(inside), Box::new(ge)), BOOL_T, span)
             }
         };
-        let raise = self.raise(Stop::Index, text(message, span), span);
+        if message == POP_RANGE {
+            // `[].pop(0)`
+            let empty = ex(ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(ex(ExprKind::Int(0), INT_T, span))), BOOL_T, span);
+            let t = says.ty;
+            says = ex(ExprKind::Cond(Box::new(empty), Box::new(text("pop from empty list", span)), Box::new(says)), t, span);
+        }
+        let raise = self.raise(Stop::Index, says, span);
         out.push(st(StmtKind::If(not(ok), vec![st(StmtKind::Expr(raise), span)], vec![]), span));
         (xs, i)
     }
@@ -1852,7 +1860,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let xs = args.pop().expect("two arguments");
                 let (len, message) = match b {
                     Builtin::StrIndex => (Builtin::StrLen, "string index out of range"),
-                    _ => (Builtin::ListLen, "pop index out of range"),
+                    _ => (Builtin::ListLen, POP_RANGE),
                 };
                 let (xs, i) = self.in_range(xs, i, len, message, span, &mut ss);
                 args = vec![xs, i];

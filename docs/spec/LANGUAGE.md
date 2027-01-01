@@ -631,7 +631,8 @@ The names below need no import; importing them as in Python is fine.
   `except* A as group` takes the errors that are an `A` out of an `ExceptionGroup` (or a single error, as a group of one); what no handler takes is raised again. An error raised in such a handler goes on alone, without the rest.
   `ExceptionGroup(text, errors)` has `message`, `exceptions`, `split(test)` and `subgroup(test)`, where `test` is a function.
 * `Exception` and `BaseException` are other names of `Error`, `IOError` of `OSError`. `sys.exit(status)` raises `SystemExit`: `except Exception` (or `except Error`) lets it pass, as in Python,
-  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program. `KeyboardInterrupt` is caught in the same way.
+  while `except SystemExit`, `except BaseException` and a bare `except:` catch it. Nobody has to: at the end it sets the status of the program. `KeyboardInterrupt` is caught in the same way, and so are
+  the classes of a program that name `BaseException` as their base: `class Abort(BaseException)`.
 * The same holds in functions that the host calls (events, timers, the frames of a game, handlers of `extern js`): an uncaught error is printed with its position and ends the program with status 1,
   `sys.exit(status)` ends it. After that no other event, timer or frame runs, also on a page.
 * Built-in subclasses: `ValueError UnicodeError(ValueError) LookupError KeyError(LookupError) IndexError(LookupError) OSError TypeError
@@ -660,7 +661,7 @@ The names below need no import; importing them as in Python is fine.
 * In the same way floats raise Python's errors only where a `try` waits for them: `0.0 ** -1` and `1 / 0.0` (`ZeroDivisionError`), `10.0 ** 400` and `math.exp(1000)` (`OverflowError`), `math.sqrt(-1)` and `math.log(0)`
   (`ValueError`), `int(x)` of nan and the infinities. Elsewhere the result is nan or an infinity.
 * What the compiler refuses raises Python's error where a `try` in the same function waits for it, and is a warning there: with `except TypeError` wrong operands, `t[0] = 1` for a tuple or a `str`,
-  a wrong number of arguments, an index or a loop over an int; with `except IndexError` `(1, 2)[5]`; with `except ValueError` `a, b = (1, 2, 3)`; with `except AttributeError` a missing attribute; with `except NameError` an unknown name. Creating an object of an abstract class,
+  a wrong number of arguments, an index or a loop over an int, `len(5)`, `sum(5)`, `abs("x")`, `int([1])`, a call of an int; with `except IndexError` `(1, 2)[5]`; with `except ValueError` `a, b = (1, 2, 3)`; with `except AttributeError` a missing attribute; with `except NameError` an unknown name. Creating an object of an abstract class,
   changing a frozen object (`dataclasses.FrozenInstanceError`) and assigning a property without a setter count for `except Exception` and `except:`, too.
 * **Panics** are programming errors that nobody catches: these, and always unwrapping none and integer overflow in debug builds.
   They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
