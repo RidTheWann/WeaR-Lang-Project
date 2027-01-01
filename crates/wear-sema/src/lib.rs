@@ -3,6 +3,7 @@
 mod aliases;
 mod annotations;
 mod argparse;
+mod asked_none;
 mod attr_hooks;
 mod attr_props;
 mod branch_defs;
@@ -515,6 +516,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         let endless = defaults::endless(&decls, &mut diags);
         let mut c = check::Checker::new(loaded, decls, options.target, stack);
         c.endless_defaults = endless;
+        c.find_asked();
         c.strict = options.strict;
         c.grow = wishes.grow;
         c.mix = wishes.mix_variables;

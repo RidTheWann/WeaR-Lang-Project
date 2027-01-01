@@ -191,7 +191,8 @@ fn joined(body: &mut Block, params: Option<&[Param]>, name: &Name, at: Span, cou
     w.block(&new);
     // A copy of a variable without a value would be an error that the program does not have.
     let copies = |w: &Webs, s: &Stmt| match &s.kind {
-        StmtKind::Assign { value, .. } if is_copy(s) => w.ids.get(&addr(value)).map(|&i| w.nodes[i].lost),
+        // One of another variable comes from an earlier round.
+        StmtKind::Assign { value, .. } if is_copy(s) && is_name(value, name) => w.ids.get(&addr(value)).map(|&i| w.nodes[i].lost),
         _ => Some(false),
     };
     let mut lost = false;

@@ -49,6 +49,11 @@ struct Abi {
     kind: String,
 }
 
+/// `grow = lambda x: x * scale` is a function with a name too.
+fn is_lambda(f: &Func) -> bool {
+    f.called.as_deref() == Some("<lambda>")
+}
+
 impl Host<'_> {
     fn p(&self) -> &Program {
         self.u.p
@@ -583,7 +588,8 @@ impl Host<'_> {
                 false if f.is_closure && f.captures.is_empty() => (format!("c->drop == V_{s}_drop"), format!("V_{s}_new()")),
                 false => continue,
             };
-            let sign = if f.is_closure && f.origin.is_none() && self.reads_variables(f, &mut vec![]) { "-" } else { "" };
+            let nameless = f.origin.is_none() || is_lambda(f);
+            let sign = if f.is_closure && nameless && self.reads_variables(f, &mut vec![]) { "-" } else { "" };
             let _ = writeln!(ids, "  if ({test}) return {sign}{};", i + 1);
             let _ = writeln!(makers, "  case {}: return {new};", i + 1);
         }
@@ -602,6 +608,7 @@ impl Host<'_> {
         walk::each_expr(Node::Block(&f.body), &mut |e| match &e.kind {
             ExprKind::Global(g) => found |= self.p().globals[g.0 as usize].varies,
             ExprKind::Closure { func, .. } => inner.push(&self.p().funcs[func.0 as usize]),
+            ExprKind::Call(func, _) => inner.extend(Some(&self.p().funcs[func.0 as usize]).filter(|f| is_lambda(f))),
             _ => {}
         });
         found || inner.into_iter().any(|g| !seen.contains(&&*g.symbol) && self.reads_variables(g, seen))

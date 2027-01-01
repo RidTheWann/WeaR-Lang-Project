@@ -2560,6 +2560,10 @@ impl Pass<'_> {
         let Some(p) = inner.params.get(skip) else { return false };
         let mut out = vec![];
         results(&inner.body, &mut out);
+        // `for d in ds: f = d(f)`
+        if scan::plain_locals(&inner.body, &[], false).contains_key(&p.name.name) {
+            return false;
+        }
         !out.is_empty() && out.iter().all(|e| matches!(e, Some(Expr { kind: ExprKind::Name(n), .. }) if *n == p.name.name))
     }
 

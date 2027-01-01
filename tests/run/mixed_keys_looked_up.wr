@@ -1,0 +1,15 @@
+# Keys of any kind in dicts and sets of one kind: what does not fit is not found.
+names = {"x": 5}
+for t in ["x", 3, "y"]:
+    print(names.get(t, t), names.get(t), t in names)
+    try: print(names[t])
+    except KeyError as e: print("KeyError", e)
+ks = {1: "a", 2: "b"}
+for t in ["x", 2, 2.0, None]:
+    print(ks.get(t, "-"), t in ks, ks.pop(t, "gone"))
+s = {"x", "z"}
+for t in ["x", 3]:
+    print(t in s)
+    s.discard(t)
+print(s)
+print(["x", "y"].count(3))

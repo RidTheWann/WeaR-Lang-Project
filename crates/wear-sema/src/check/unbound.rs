@@ -97,6 +97,7 @@ impl<'a> Checker<'a> {
         }
         let me = self.coerce(me, ty, &Why::Arg { func: name.name.to_string(), param: "self".into() });
         let rest = args.split_off(1);
+        self.itself_at = Some(span);
         Some(Self::devirtualize(self.method_call(me, &name.name, name.span, rest, want, span)))
     }
 

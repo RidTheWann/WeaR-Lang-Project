@@ -1,0 +1,20 @@
+# `found or False` gives what was found.
+class U:
+    def __init__(self, n): self.n = n
+users = {"a": U(1)}
+def find(k): return users.get(k) or False
+u = find("a")
+if u: print(u.n)
+print(find("b"), find("b") == False, not find("b"))
+def busy(xs, n): return xs or n > 3
+print(busy([], 4), busy([1], 4), busy([], 1))
+if busy([2], 0): print("yes")
+def ok(n, m): return n or m == 2
+print(ok(0, 2), ok(5, 2), ok(0, 1))
+n = 0
+n += 1 if ok(3, 3) else 2
+print(n, sum(1 for x in [0, 1, 2] if ok(x, 1)))
+cache = {}
+def get(k, flag=False): return cache.get(k) or flag
+cache["z"] = "val"
+print(get("z"), get("y"), get("y", True))

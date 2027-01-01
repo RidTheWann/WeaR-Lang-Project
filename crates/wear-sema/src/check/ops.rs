@@ -1288,6 +1288,10 @@ impl<'a> Checker<'a> {
 
     fn identity(&mut self, a: TExpr, b: TExpr, negated: bool, span: Span) -> TExpr {
         let answer = |e: TExpr| if negated { not(e) } else { e };
+        let [a, b] = [a, b].map(|x| match self.t.get(x.ty) {
+            TyK::Optional(t) if self.is_json(t) => self.coerce(x, t, &Why::Value),
+            _ => x,
+        });
         // `j["on"] is True`
         let value = |c: &Self, t: Ty| c.is_json(t) || matches!(c.t.get(t), TyK::Bool | TyK::Int(_) | TyK::Str);
         if (self.is_json(a.ty) || self.is_json(b.ty)) && value(self, a.ty) && value(self, b.ty) {
