@@ -25,13 +25,6 @@ class Plain:
     def __init__(self): self.size = 4
 for t in [Lazy({"size": 1}), Lazy({}), Plain(), 3]:
     print(hasattr(t, "size"), getattr(t, "size", "?"))
-class Lazy:
-    def __init__(self, d): self.d = d
-    def __getattr__(self, name):
-        if name in self.d: return self.d[name]
-        raise AttributeError(name)
-class Plain:
-    def __init__(self): self.size = 4
 for t in [Lazy({"size": 1}), Plain(), 3]:
     try: print(t.size)
     except AttributeError as e: print("no")
