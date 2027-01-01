@@ -10,6 +10,14 @@ use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
+/// Marks a class whose values are computed by a call of [`BODY`].
+pub const INNER: &str = "__inner";
+pub const BODY: &str = "__class_body";
+
+pub fn is_inner(c: &ClassDef) -> bool {
+    c.decorators.iter().any(|d| matches!(&d.expr.kind, ExprKind::Name(n) if &**n == INNER))
+}
+
 pub fn module(body: &mut Block) {
     let mut taken: HashSet<Name> = scan::plain_locals(body, &[], true).into_keys().collect();
     for s in body.iter() {
@@ -70,14 +78,26 @@ fn block(b: &mut Block, vars: &HashSet<Name>, taken: &mut HashSet<Name>, out: &m
         };
         if let Some(n) = name.filter(|n| !taken.contains(*n) && !uses_any(s, vars)) {
             taken.insert(n.clone());
-            let pass = Stmt { kind: StmtKind::Pass, span: s.span };
-            let mut class = std::mem::replace(s, pass);
+            let here = Stmt { kind: define(s), span: s.span };
+            let mut class = std::mem::replace(s, here);
             inside(&mut class, vars, taken, out);
             out.push(class);
         } else {
             inside(s, vars, taken, out);
         }
     }
+}
+
+/// What stays where the class stood: `__class_body(C)` computes the values in its body, as Python does here, each
+/// time this line is reached.
+fn define(s: &mut Stmt) -> StmtKind {
+    let StmtKind::Class(c) = &mut s.kind else { return StmtKind::Pass };
+    if c.fields.iter().all(|f| f.default.is_none()) && c.consts.is_empty() && c.base.is_none() {
+        return StmtKind::Pass;
+    }
+    let (class, at) = (c.name.clone(), c.name.span);
+    Rc::make_mut(c).decorators.push(Decorator { expr: crate::decorate::name(INNER, at), span: at });
+    StmtKind::Expr(crate::decorate::call(crate::decorate::name(BODY, at), vec![crate::decorate::name(&class.name, at)], at))
 }
 
 /// There is something to do in this statement.

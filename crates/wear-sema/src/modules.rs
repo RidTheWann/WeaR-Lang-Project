@@ -358,6 +358,7 @@ impl ModuleLoader<'_> {
             crate::outlive::module(&mut ast.body);
             crate::rebind::own_variables(&mut ast.body, self.diags);
             crate::nested::module(&mut ast.body);
+            crate::class_bodies::lambda_methods(&mut ast.body);
             crate::func_attrs::module(&mut ast.body);
             crate::regex::module(&mut ast.body);
         }
@@ -394,6 +395,7 @@ impl ModuleLoader<'_> {
         }
         if !is_std {
             decorate::class_bodies(&mut ast.body);
+            crate::class_bodies::once(&mut ast.body);
         }
         if has(&["singledispatch", "update_wrapper"]) {
             crate::dispatch::run(&mut ast, &self.out.imports, self.diags);

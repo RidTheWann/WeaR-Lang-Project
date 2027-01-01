@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
-fn is_place(e: &Expr) -> bool {
+/// `[]`, `{}`, `set()`, `deque()`
+pub fn is_place(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Set(_) | ExprKind::ListComp { .. } | ExprKind::DictComp { .. } | ExprKind::SetComp { .. } => true,
         ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Name(n) if matches!(&**n, "list" | "dict" | "set" | "deque" | "defaultdict" | "Counter" | "OrderedDict" | "daftar" | "kamus" | "himpunan")),
@@ -38,28 +39,23 @@ pub struct ClassAttrs {
 }
 
 /// `log = []` where a subclass has another `log`, or some method gives its object a list of its own: every
-/// object starts with the list of its class, which the module keeps.
+/// object starts with the list of its class, which the class keeps.
 pub fn keep_places(l: &mut Loaded) {
     let attrs = ClassAttrs::collect(l);
     if attrs.places.is_empty() {
         return;
     }
     for m in l.mods.iter_mut().filter(|m| !m.is_std) {
-        for i in (0..m.ast.body.len()).rev() {
-            let StmtKind::Class(c) = &mut m.ast.body[i].kind else { continue };
+        for s in &mut m.ast.body {
+            let StmtKind::Class(c) = &mut s.kind else { continue };
             let class = c.name.name.clone();
             let init = c.methods.iter().find(|m| &*m.name.name == "__init__").and_then(|m| sure_fields(&m.body)).unwrap_or_default();
             let kept = |f: &FieldDef| attrs.places.contains(&(class.clone(), f.name.name.clone())) && !init.contains(&f.name.name) && !attrs.is_shared(&class, &f.name.name);
-            if !c.generics.is_empty() || !c.fields.iter().any(kept) {
-                continue;
+            let found: Vec<usize> = (0..c.fields.len()).filter(|i| kept(&c.fields[*i])).collect();
+            if c.generics.is_empty() && !found.is_empty() {
+                let c = Rc::make_mut(c);
+                found.into_iter().for_each(|i| crate::class_bodies::keep(c, i));
             }
-            let mut new = vec![];
-            for f in Rc::make_mut(c).fields.iter_mut().filter(|f| kept(f)) {
-                let name = crate::decorate::name(&format!("__{class}_{}", f.name.name), f.name.span);
-                let value = f.default.replace(name.clone()).expect("a place has a value");
-                new.push(Stmt { kind: StmtKind::Assign { targets: vec![name], value }, span: f.name.span });
-            }
-            m.ast.body.splice(i..i, new);
         }
     }
 }
@@ -77,7 +73,8 @@ impl ClassAttrs {
                 c.bases.insert(d.name.name.clone(), d.bases().filter_map(last).collect());
                 let fields = d.fields.iter().filter(|f| f.default.is_some());
                 c.declared.extend(fields.map(|f| (d.name.name.clone(), f.name.name.clone())));
-                let places = d.fields.iter().filter(|f| f.ty.is_none() && !d.is_struct && f.default.as_ref().is_some_and(|e| is_place(e) && !mentions(e, &d.name.name)));
+                // What `@cached_property` keeps (`size@cache12`) belongs to each object.
+                let places = d.fields.iter().filter(|f| f.ty.is_none() && !d.is_struct && !f.name.name.contains('@') && f.default.as_ref().is_some_and(|e| is_place(e) && !mentions(e, &d.name.name)));
                 c.places.extend(places.map(|f| (d.name.name.clone(), f.name.name.clone())));
             }
         }
