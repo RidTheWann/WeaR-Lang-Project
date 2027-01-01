@@ -1,0 +1,33 @@
+# A variable with a first value that later gets one out of a JSON
+import json
+cfg = json.loads('{"debug": true, "rate": 2.5, "name": "x", "n": 3}')
+def setting(key, default):
+    value = default
+    if key in cfg:
+        value = cfg[key]
+    return value
+print(setting("debug", 0), setting("rate", 1), setting("zz", 1), setting("n", "a"))
+def port(cfg):
+    p = "none set"
+    try:
+        p = cfg["port"]
+    except KeyError: pass
+    return p
+print(port(json.loads('{}')), port(json.loads('{"port": 80}')))
+name = ""
+name = cfg["name"]
+print(name.upper(), len(name), name + "!")
+total = 0
+for k in ["n", "rate"]:
+    total = total + cfg[k]
+print(total)
+best = 0.5
+best = cfg["n"]
+print(best, best / 2)
+flag = False
+flag = cfg["debug"]
+print(flag, not flag, "on" if flag else "off")
+def f(s: str): return s * 2
+word = "a"
+word = cfg["name"]
+print(f(word))

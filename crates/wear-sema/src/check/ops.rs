@@ -753,7 +753,7 @@ impl<'a> Checker<'a> {
             }
             let x = self.value(a, None);
             // `level == Level.Low` and `level == Low` alike.
-            let hint = (!x.is_literal_int() && !self.is_plain_class(x.ty)).then_some(x.ty);
+            let hint = (!x.is_literal_int() && !self.is_plain_class(x.ty) && !has_float(b)).then_some(x.ty);
             let y = self.value(b, hint);
             let (x, y) = if self.is_view(a) || self.is_view(b) { self.views(a, x, b, y, Some(*op)) } else { (x, y) };
             return self.cmp_typed(*op, x, y, span);
@@ -1055,6 +1055,8 @@ impl<'a> Checker<'a> {
                 Err(ab) => ab,
             }
         };
+        let (a, b) = self.both_frozen(a, b);
+        let (a, b) = self.ints_and_floats(a, b);
         let mark = self.t.mark();
         let Some(common) = self.join_types(a.ty, b.ty) else {
             self.t.rollback(mark);
@@ -1279,6 +1281,13 @@ impl<'a> Checker<'a> {
         if let ExprKind::Call { callee, args } = &b.kind {
             let is_range = matches!(&callee.kind, ExprKind::Name(n)
                 if matches!(self.resolve(n), Res::Entry(en) if en.builtin == Some(Bi::Range) && en.var.is_none()));
+            if is_range && matches!(self.t.get(x.ty), TyK::Float(_)) && !self.cxr().env.is_std {
+                let (mut st, whole, x) = self.whole_part(x, span);
+                let found = self.contains(x, b, span);
+                let (more, found) = self.temp("found", found);
+                st.push(more);
+                return block(st, and(found, whole));
+            }
             if is_range && (1..=3).contains(&args.len()) && args.iter().all(|a| a.name.is_none()) {
                 let x = self.coerce(x, INT, &Why::Value);
                 let (s0, x) = self.temp("x", x);
@@ -1341,7 +1350,71 @@ impl<'a> Checker<'a> {
         self.contained(x, c, span)
     }
 
+    /// `2.5 in counts`: the ints there stay ints.
+    fn float_among_ints(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
+        let (mut st, whole, x) = self.whole_part(x, span);
+        let (more, c) = if c.is_simple() { (vec![], c) } else { self.hoist(c, "c") };
+        st.extend(more);
+        let found = self.contained(x, c, span);
+        block(st, and(whole, found))
+    }
+
+    /// Whether a float is a whole number, and this number.
+    fn whole_part(&mut self, x: TExpr, span: Span) -> (TBlock, TExpr, TExpr) {
+        let x = self.cast(x, FLOAT);
+        let whole = self.prelude_call("__equal_int", vec![x], span);
+        let (st, w) = self.temp("w", whole);
+        let none = is_none(w.clone());
+        let value = TExpr::new(TK::Cond(none.clone().boxed(), int_lit(0, span).boxed(), unwrap(w, INT, false).boxed()), INT, span);
+        let (st2, value) = self.temp("x", value);
+        (vec![st, st2], not(none), value)
+    }
+
+    /// `counts == [1.0, 2.0]` and `ages.get("Ana") == 7.5` leave the ints on the other side as they are.
+    fn ints_and_floats(&mut self, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
+        let inner = |s: &mut Self, t: Ty| match s.t.get(t) {
+            TyK::Optional(x) => Some((false, s.kind(x))),
+            TyK::List(x) => Some((true, s.kind(x))),
+            TyK::Int(_) | TyK::Float(_) => Some((false, s.t.get(t))),
+            _ => None,
+        };
+        let (Some((la, x)), Some((lb, y))) = (inner(self, a.ty), inner(self, b.ty)) else { return (a, b) };
+        let swap = match (x, y) {
+            _ if la != lb || self.cxr().env.is_std => return (a, b),
+            (TyK::Int(IntKind::I64), TyK::Float(_)) => false,
+            (TyK::Float(_), TyK::Int(IntKind::I64)) => true,
+            _ => return (a, b),
+        };
+        let (a, b) = (self.only_read(a), self.only_read(b));
+        match (la, swap) {
+            (true, false) => (self.items_as(a, b.ty), b),
+            (true, true) => {
+                let b = self.items_as(b, a.ty);
+                (a, b)
+            }
+            _ => (a, b),
+        }
+    }
+
+    /// The type without the variables that say where its ints come from.
+    pub(super) fn only_read(&mut self, x: TExpr) -> TExpr {
+        if x.is_literal() || self.cxr().env.is_std {
+            return x;
+        }
+        let ty = self.settle(x.ty);
+        TExpr { ty, ..x }
+    }
+
     fn contained(&mut self, x: TExpr, c: TExpr, span: Span) -> TExpr {
+        if let (TyK::Float(_), false) = (self.t.get(x.ty), self.cxr().env.is_std) {
+            let of = match self.kind(c.ty) {
+                TyK::List(t) | TyK::Set(t) | TyK::Dict(t, _) => Some(t),
+                _ => self.long_tuple(c.ty),
+            };
+            if of.is_some_and(|t| matches!(self.kind(t), TyK::Int(IntKind::I64))) {
+                return self.float_among_ints(x, c, span);
+            }
+        }
         match self.kind(c.ty) {
             TyK::Error => TExpr::error(span),
             TyK::Str => {
@@ -1419,4 +1492,9 @@ impl<'a> Checker<'a> {
         let (st, x) = self.hoist(x, "x");
         block(st, builtin(op, vec![c, x], BOOL, span))
     }
+}
+
+/// `[1.5, 2]`: compared with a list of ints, it does not change them.
+fn has_float(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::List(xs) if xs.iter().any(|x| matches!(x.kind, ExprKind::Float(_))))
 }

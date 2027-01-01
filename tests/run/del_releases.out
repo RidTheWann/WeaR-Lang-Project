@@ -1,0 +1,31 @@
+del 1
+after a
+del 2
+after b
+del 3
+after c
+del 4
+del 5
+after t
+del 6
+after u
+have 0
+del 0
+del 1
+gone 1
+have 2
+2
+10
+del 10
+end
+del 2
+have 0
+del 0
+have 1
+del 1
+del 2
+gone 2
+unset
+10
+del 10
+end

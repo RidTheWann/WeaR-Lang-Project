@@ -280,6 +280,7 @@ impl<'a> Checker<'a> {
             ExprKind::Tuple(xs) => {
                 let wants: Option<Vec<Ty>> =
                     want.and_then(|w| self.expected(w, |k| if let TyK::Tuple(ts) = k { Some(ts.to_vec()) } else { None }));
+                let wants = if want.is_none() { self.converters(xs).map(|t| vec![t; xs.len()]) } else { wants };
                 let items: Vec<TExpr> = xs
                     .iter()
                     .enumerate()
@@ -1699,6 +1700,21 @@ impl<'a> Checker<'a> {
         TExpr::new(TK::ListLit(items), ty, span)
     }
 
+    /// `for t in (int, float)`: `t(text)` gives an int or a float, which keep their types.
+    fn converters<'x>(&mut self, xs: impl IntoIterator<Item = &'x Expr> + Clone) -> Option<Ty> {
+        let has = |name: &str| xs.clone().into_iter().any(|x| matches!(&x.kind, ExprKind::Name(n) if &**n == name));
+        let basic = |x: &Expr| matches!(&x.kind, ExprKind::Name(n) if matches!(&**n, "int" | "float" | "bool" | "str"));
+        if !has("int") || !has("float") || !xs.clone().into_iter().all(basic) || self.strict || self.cxr().env.is_std {
+            return None;
+        }
+        if !xs.into_iter().all(|x| self.names_type(x)) {
+            return None;
+        }
+        let json = self.program_json()?;
+        let v = self.t.fresh();
+        Some(self.t.func(vec![v], json))
+    }
+
     /// Elements of a literal, converted to their common type.
     fn elements(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> (Vec<TExpr>, Ty) {
         if xs.is_empty() {
@@ -1708,7 +1724,7 @@ impl<'a> Checker<'a> {
             };
             return (vec![], t);
         }
-        let known = want.filter(|w| self.t.open_var(*w).is_none());
+        let known = want.filter(|w| self.t.open_var(*w).is_none()).or_else(|| self.converters(xs));
         let before = self.moment();
         let mut items: Vec<TExpr> = vec![];
         let mut common: Option<Ty> = known;
@@ -1770,7 +1786,7 @@ impl<'a> Checker<'a> {
             None => (None, None),
         };
         kt = kt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
-        vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
+        vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none()).or_else(|| self.converters(kvs.iter().map(|e| &e.1)));
         let (fixed_k, fixed_v) = (kt.is_some(), vt.is_some());
         let before = self.moment();
         let mut items = vec![];
@@ -3122,7 +3138,9 @@ impl<'a> Checker<'a> {
         }
         let after = std::mem::take(self.flow());
         self.cx().flow = c.no;
-        let hint = want.or(Some(x.ty));
+        // `"a" if n > 0 else "b" if n < 0 else None`: the branches of the second one decide for themselves.
+        let several = matches!(other.kind, ExprKind::Cond { .. } | ExprKind::And(..) | ExprKind::Or(..)) && !matches!(self.kind(x.ty), TyK::Func(..));
+        let hint = want.or(Some(x.ty).filter(|_| !several));
         if second {
             self.cx().result = result;
         }

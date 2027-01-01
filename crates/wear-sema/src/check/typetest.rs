@@ -145,6 +145,13 @@ impl<'a> Checker<'a> {
     /// `x` has one of the types. `exact`: objects of subclasses do not count.
     fn one_of(&mut self, x: &'a Expr, types: &'a [Expr], exact: bool, span: Span) -> Cond {
         let x = self.expr_wide(x);
+        // `best = None` in front of a loop that gives it a value further down: the answer depends on what that is.
+        let ty = self.concrete(x.ty);
+        let plain = if let TyK::Optional(t) = self.t.get(ty) { t } else { ty };
+        if self.t.open_var(plain).is_some() && self.put_off(plain, x.span) {
+            let here = std::mem::take(self.flow());
+            return Cond { expr: TExpr { ty: BOOL, ..TExpr::error(span) }, yes: here.clone(), no: here, known: None };
+        }
         let (first, x) = match types.len() {
             1 if !exact => (vec![], x),
             _ if x.is_simple() || self.test_path(&x).is_some_and(|p| !p.has_call()) => (vec![], x),

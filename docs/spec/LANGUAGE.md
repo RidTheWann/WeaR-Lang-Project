@@ -162,7 +162,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   expressions mixing both.
 * A function that gives an int on one path and a float on another gives floats: `median` returns `xs[1]` or `(xs[0] + xs[1]) / 2`. So does a variable
   whose first value is any other int (`x = n`) and that gets a float in a branch or a loop, where it cannot become another variable (3). Declared types do
-  not change, and `--strict` makes both errors.
+  not change, and `--strict` makes both errors. A comparison changes nothing: `2.5 in xs`, `xs == [1.0, 2.0]` and `ages.get(name) == 7.5` leave the ints in `xs` and `ages` as they are.
+* `for t in (int, float):` with `t(text)`, and lists and dicts of such names, `{"age": int, "rate": float}`, keep the two kinds of results apart: they are values of any kind (8.3).
 * `xs = [x / 2 for x in xs]` in a loop, where the caller has given a list of ints: the variable holds floats from the start, and the list of the caller stays as it is.
   `xs[i] = xs[i] / 2` changes the list of the caller, so that one has floats from the start.
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
@@ -172,14 +173,14 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either, `{"c": Circle, "s": Square}`). For a field, an element (`d[k] = v`,
   `xs.append(v)`) and an argument also `none` gives `T?`, and a float turns ints into floats; all their values are floats
   then (`100` prints as `100.0`), and so are all results of a function that returns an int here and a float there, which the compiler points out. Plain data of several
-  types (`self.items.append(1)`, later `append("two")`; `return "division by zero"` next to `return a / b`) becomes a `Json` with a warning (8.3). A plain variable (also a parameter without a type) becomes `T?` only if its function compares it with none
-  (`cur = goal` / `while cur is not none: ... cur = came[cur]`; for objects also `while node:`), else it needs `x: int? = 1`. Declared
-  types never change.
+  types (`self.items.append(1)`, later `append("two")`; `return "division by zero"` next to `return a / b`) becomes a `Json` with a warning (8.3). A variable, also a parameter without a type, becomes `T?` as soon as one of its
+  values may be none (`cur = goal`, then `cur = came[cur]`). Declared types never change, and with `--strict` a variable becomes `T?` only if its function compares it with none.
 
 * Tuples: `t[i]` with a number written out has the type of that part; with any other index all parts need one type. `t[1:]`, `t + u` and
   `t * 2` give tuples, of a fixed length if the program text shows it. `tuple(xs)`, a slice with computed ends and `t * n` give a `tuple[T, ...]`.
   A fixed tuple with parts of one type turns into it where one is expected: as an argument, in `==`, as a key of `dict[tuple[T, ...], V]`, and when a function returns
-  both kinds. Not the other way round: `a, b = t` checks the length when it runs.
+  both kinds. Not the other way round: `a, b = t` checks the length when it runs. A list, set or str never turns into a tuple by itself: next to one it stays what it is (8.3),
+  unless the type is declared, as in `xs: tuple[int, ...] = [1, 2]`.
 
 ### 2.2 Generics
 
@@ -193,11 +194,11 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   Python: it can be created in both branches of an `if` and used after. Reading it where some path did not
   assign it gives a warning ("`x` may not have a value here"), and an `UnboundLocalError` (outside functions a `NameError`)
   when the program gets there without a value, as in Python. Where no assignment comes before the use, and with `--strict`, it
-  is a compile-time error. `del x` takes the value of a variable away again.
+  is a compile-time error. `del x` takes the value of a variable away again and lets go of the object.
 * `var x = v` (`let`) always creates a new variable that lives until the end of the block; it may shadow, also with
   another type. `const` likewise and cannot be assigned again.
 * The variables of a comprehension, an `except ... as` and a `case` pattern live only in that block/expression. The variable of a `for` can be read behind the loop,
-  as in Python; it may have no value there if the loop never ran. Where nothing reads it, every round has its own:
+  as in Python, also in the `except` of a `try` around the loop; it may have no value there if the loop never ran. Where nothing reads it, every round has its own:
   `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
 * `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
 * A name may get a value of another type, as in Python: `n = input()`, then `n = int(n)`. From there on it is another variable with the same name. Where a place may see both values, as
@@ -205,6 +206,9 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   and other values that are no plain data the assignment is an error, whose message suggests `var` or another name. A variable declared with a type (`n: int = 1`) keeps it, a parameter may change it. With `--strict` a variable has one type.
   A parameter without a type is freer, because the call chose its type: an int parameter that gets a float somewhere is a float from the start, like `x = 0` (2.1), and `words = set(words)`
   directly in the body of the function (not in a branch or loop) gives the name a new type.
+* After `if isinstance(other, int): other = Vec(other)` the name stands for a `Vec` behind the `if`: a branch that asks for the type and gives the name another one
+  makes a new variable on every way.
+* A `def` in a branch, a loop or a `try` belongs to the whole function or file, like a variable: `if fast: def area(r): ...`, `else: def area(r): ...`, then `area(2)`. All of them need the same parameters.
 * Top-level variables are globals. Functions can read them. As in Python, an assignment inside a function
   creates a local unless the function says `global x`. `x += 1` on an undeclared global is an error with that
   hint. Modifying (`items.append`, `state.hp = 1`) needs no `global`. A lambda in top-level code is part of that code:
@@ -274,7 +278,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Calls: positional then `name=value` arguments; defaults are evaluated at each call, but for a list, dict or set that the function itself changes: it is made once, as in Python, so that `def fib(n, memo={})` remembers. In a function inside a function, a default that
   mentions a variable of the outer one (`def add(x, i=i)`) keeps the value that it has when the `def` runs.
 * `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
-  It is printed, compared, joined and returned as a tuple.
+  It is a tuple, and may get another value: `args = args[1:]`, `args = list(args)`.
   What follows is passed by name only, also after a bare `*`. If the parameter has no type, a call may give it values of different types, `log("total", 3, 2.5)`: then it is a tuple.
 * `f(*xs)`, `f(a, *xs, b)`: the elements of a list, tuple or anything `for` accepts become positional arguments. For parameters without a star the number of
   elements is checked when the call runs (a panic); defaults fill what is missing. Built-in functions take `*xs` where they take any number of
@@ -802,6 +806,7 @@ program keeps its types and its speed.
 * **Functions** among data, `{"title": "Main", "action": start}`, and functions with different parameters in one table, `{"add": add, "neg": neg}`, can be called with positional and named arguments, `*xs` and `**d`.
   A call that does not fit raises TypeError with Python's text. Functions of the library and functions behind a variable take no names in such a call.
 * **Sets, and dicts with other keys than texts**, `{1: "a", "b": 2.5}`, `{1, "x"}`, keep their kind; a set is written by `dumps` only through `default=`.
+* A variable whose first value is a text or a number and that later gets a value out of a `Json`, `port = 80`, then `port = config["port"]`, is a `Json`, too.
 * A variable that is a number on one way and a text on the other, `x = 1`, then `if ok: x = "a"`, then `print(x)`, holds such values, too. With `x: int = 1` that is an error.
 * `if k not in row: return "?"` with `return row[k]` behind it returns a `Json`, and so are the elements of `names = ["x"]` with `names.append(row[k])` and a field that begins as `self.name = ""`.
 * `row + 2` with `row = [1, "a"]` is an error of the compiler, `row[1] + 2` a TypeError with Python's text when the program runs.

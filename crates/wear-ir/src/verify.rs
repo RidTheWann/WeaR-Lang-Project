@@ -505,7 +505,7 @@ impl<'p, 'e> Verifier<'p, 'e> {
             ExprKind::Float(_) => self.check(matches!(ty, Type::Float(_)), "float literal", e),
             ExprKind::Bool(_) => self.check(*ty == Type::Bool, "bool literal", e),
             ExprKind::Str(_) => self.check(*ty == Type::Str, "str literal", e),
-            ExprKind::None => self.check(matches!(ty, Type::Optional(_)), "none", e),
+            ExprKind::None => self.check(matches!(ty, Type::Optional(_) | Type::Class(_)), "none", e),
             ExprKind::Some(a) => {
                 self.expr(a);
                 self.check(matches!(ty, Type::Optional(t) if *t == a.ty), "some", e);

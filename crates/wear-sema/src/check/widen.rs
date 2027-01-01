@@ -237,10 +237,14 @@ impl<'a> Checker<'a> {
     }
 
     /// `if k not in row: return "?"` and then `return row[k]`: as nobody declared a `str`, the place is for any kind
-    /// of value. A plain variable keeps its type.
+    /// of value. So is a variable: `port = 80`, `port = config["port"]`.
     pub(super) fn takes_any(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
-        let place = matches!(why, Why::Return(_) | Why::Element | Why::Field(_) | Why::Arg { .. });
-        place && self.is_json(from) && self.t.get(to) == TyK::Str && self.is_inferred(to) && self.widen(from, to, why, span)
+        let ok = match why {
+            Why::Return(_) | Why::Element | Why::Field(_) | Why::Arg { .. } => self.t.get(to) == TyK::Str,
+            Why::Assign(_) => !self.strict && !self.cxr().env.is_std && matches!(self.t.get(to), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool),
+            _ => false,
+        };
+        ok && self.is_json(from) && self.is_inferred(to) && self.widen(from, to, why, span)
     }
 
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a

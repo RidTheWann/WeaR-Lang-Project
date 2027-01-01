@@ -137,7 +137,137 @@ impl Made {
 
 /// Splits the variable `name` of the innermost function around `at`. False: all its values meet.
 pub fn split(body: &mut Block, name: &Name, at: Span, count: &mut usize) -> bool {
-    inner(body, name, at, count).unwrap_or_else(|| apply(body, None, name, count))
+    inner(body, name, at, count).unwrap_or_else(|| apply_at(body, None, name, at, count))
+}
+
+fn apply_at(body: &mut Block, params: Option<&[Param]>, name: &Name, at: Span, count: &mut usize) -> bool {
+    // An earlier split may have given this assignment another variable.
+    let (mut here, mut of_loop) = (false, false);
+    each_statement(body, &mut |s| {
+        let StmtKind::Assign { targets, value } = &s.kind else { return };
+        if targets.iter().any(|t| t.span == at && is_name(t, name)) {
+            here = true;
+            of_loop = matches!(&value.kind, ExprKind::Name(n) if n.starts_with("__for_"));
+        }
+    });
+    apply(body, params, name, false, count)
+        || here && joined(body, params, name, at, count)
+        // `show(lambda: c.exp())` and later `for c in text:`: the lambda most likely means the first `c`.
+        || of_loop && apply(body, params, name, true, count)
+        || here && own_start(body, params, name, count)
+}
+
+/// A function is compiled for the types of its arguments, and then a test of their types has one answer. So the variable
+/// behind it gets its value in every branch:
+///
+/// ```text
+/// if isinstance(o, int): o = Vec(o)            if isinstance(o, int): o2 = Vec(o); o3 = o2
+/// return Vec(self.x + o.x)               =>    else: o3 = o
+///                                              return Vec(self.x + o3.x)
+/// ```
+fn joined(body: &mut Block, params: Option<&[Param]>, name: &Name, at: Span, count: &mut usize) -> bool {
+    let mut new = body.clone();
+    unshare(&mut new);
+    if !with_copies(&mut new, name, at) {
+        return false;
+    }
+    let mut w = Webs::new(name);
+    if params.is_some_and(|ps| ps.iter().any(|p| p.name.name == *name)) {
+        w.def(0);
+    }
+    w.block(&new);
+    // A copy of a variable without a value would be an error that the program does not have.
+    let copies = |w: &Webs, s: &Stmt| match &s.kind {
+        StmtKind::Assign { value, .. } if is_copy(s) => w.ids.get(&addr(value)).map(|&i| w.nodes[i].lost),
+        _ => Some(false),
+    };
+    let mut lost = false;
+    clean(&mut new, &mut |s| match copies(&w, s) {
+        Some(l) => {
+            lost |= l;
+            true
+        }
+        // Nothing gets there.
+        None => false,
+    });
+    if lost || !apply(&mut new, params, name, false, count) {
+        return false;
+    }
+    *body = new;
+    true
+}
+
+/// `d = d[k]` in a loop, where `d` is a parameter: the function starts with a variable of its own, which may hold more.
+fn own_start(body: &mut Block, params: Option<&[Param]>, name: &Name, count: &mut usize) -> bool {
+    let Some(p) = params.and_then(|ps| ps.iter().find(|p| p.name.name == *name)).filter(|p| p.ty.is_none()) else { return false };
+    let mut w = Webs::new(name);
+    w.def(0);
+    unshare(body);
+    w.block(body);
+    if w.bad {
+        return false;
+    }
+    *count += 1;
+    let new: Name = format!("{}{MARK}{count}", name.split(MARK).next().unwrap_or(name)).into();
+    everywhere(body, name, &new);
+    let at = p.name.span;
+    body.insert(0, Stmt { kind: StmtKind::Assign { targets: vec![crate::decorate::name(&new, at)], value: crate::decorate::name(name, at) }, span: at });
+    true
+}
+
+/// `x3 = x2`, made by `with_copies`.
+fn is_copy(s: &Stmt) -> bool {
+    let StmtKind::Assign { targets, value } = &s.kind else { return false };
+    let base = |e: &Expr| match &e.kind {
+        ExprKind::Name(n) => Some(n.split(MARK).next().unwrap_or(n).to_string()),
+        _ => None,
+    };
+    matches!(&targets[..], [t] if t.span == value.span && base(t).is_some() && base(t) == base(value))
+}
+
+/// Removes the statements for which `keep` is false.
+fn clean(b: &mut Block, keep: &mut dyn FnMut(&Stmt) -> bool) {
+    b.retain(|s| !is_copy(s) || keep(s));
+    for s in b {
+        if !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) {
+            blocks_mut(s, &mut |b| clean(b, keep));
+        }
+    }
+}
+
+/// Ends the branches of the tests around `at` with `name = name`. False: there is no test that says something about types.
+fn with_copies(b: &mut Block, name: &Name, at: Span) -> bool {
+    let holds = |s: Span| s.file == at.file && s.lo <= at.lo && at.hi <= s.hi;
+    let mut done = false;
+    for s in b {
+        if !holds(s.span) || matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || is_copy(s) {
+            continue;
+        }
+        blocks_mut(s, &mut |b| done |= with_copies(b, name, at));
+        let StmtKind::If { branches, orelse } = &mut s.kind else { continue };
+        let Some(span) = branches.iter().find(|b| tests_type(&b.0, name)).map(|b| b.0.span) else { continue };
+        let blocks = branches.iter_mut().map(|b| &mut b.1).chain([orelse.get_or_insert_with(Vec::new)]);
+        for b in blocks {
+            let copy = || crate::decorate::name(name, span);
+            b.push(Stmt { kind: StmtKind::Assign { targets: vec![copy()], value: copy() }, span });
+        }
+        done = true;
+    }
+    done
+}
+
+/// `isinstance(x, int)`, `type(x) is str`, `x is None`, `not callable(f)`
+fn tests_type(e: &Expr, name: &Name) -> bool {
+    match &e.kind {
+        ExprKind::Not(a) => tests_type(a, name),
+        ExprKind::And(a, b) | ExprKind::Or(a, b) => tests_type(a, name) || tests_type(b, name),
+        ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Name(n) if matches!(&**n, "isinstance" | "callable" | "hasattr" | "issubclass")),
+        ExprKind::Compare(a, rest) => {
+            let of_type = |e: &Expr| matches!(&e.kind, ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "type"));
+            of_type(a) || is_name(a, name) && matches!(rest[..], [(CmpOp::Is | CmpOp::IsNot, _)])
+        }
+        _ => false,
+    }
 }
 
 /// `xs = [x / 2 for x in xs]` in a loop of a function that was given a list of ints:
@@ -200,7 +330,7 @@ fn each_statement(b: &mut Block, f: &mut dyn FnMut(&mut Stmt)) {
 }
 
 fn inner(b: &mut Block, name: &Name, at: Span, count: &mut usize) -> Option<bool> {
-    inner_with(b, at, count, &mut |b, params, count| apply(b, params, name, count))
+    inner_with(b, at, count, &mut |b, params, count| apply_at(b, params, name, at, count))
 }
 
 /// Calls `change` for the body of the innermost function around `at`.
@@ -234,18 +364,19 @@ fn inner_with(b: &mut Block, at: Span, count: &mut usize, change: Change) -> Opt
     None
 }
 
-/// `params` is absent for the code of a module.
-fn apply(body: &mut Block, params: Option<&[Param]>, name: &Name, count: &mut usize) -> bool {
+/// `params` is absent for the code of a module. `at_once`: functions inside see only the value that the variable has
+/// where they are made.
+fn apply(body: &mut Block, params: Option<&[Param]>, name: &Name, at_once: bool, count: &mut usize) -> bool {
     // The nodes are known by their addresses, so nothing may move from here on.
     unshare(body);
-    let mut w = Webs::new(name);
+    let mut w = Webs { at_once, ..Webs::new(name) };
     const PARAM: usize = 0;
     const END: usize = 1;
     if params.is_some_and(|ps| ps.iter().any(|p| p.name.name == *name)) {
         w.def(PARAM);
     }
     w.block(body);
-    if params.is_none() {
+    if params.is_none() && !at_once {
         // Other modules see the last value.
         w.now.live &= !w.now.defs.is_empty();
         w.used(END);
@@ -319,6 +450,7 @@ struct Webs<'n> {
     tries: Vec<Tried>,
     /// Everything of this name is going to get the new one, so other things may have it, too.
     whole: bool,
+    at_once: bool,
     /// The variable is used in a way that is not understood here.
     bad: bool,
 }
@@ -347,7 +479,7 @@ fn binds(target: &Expr, name: &Name) -> bool {
 
 impl<'n> Webs<'n> {
     fn new(name: &'n Name) -> Self {
-        Webs { name, ids: HashMap::new(), nodes: vec![], now: Flow { live: true, ..Flow::default() }, loops: vec![], tries: vec![], whole: false, bad: false }
+        Webs { name, ids: HashMap::new(), nodes: vec![], now: Flow { live: true, ..Flow::default() }, loops: vec![], tries: vec![], whole: false, at_once: false, bad: false }
     }
 
     fn node(&mut self, at: usize) -> usize {
@@ -403,7 +535,9 @@ impl<'n> Webs<'n> {
             for d in self.now.defs.clone() {
                 self.meet(d, i);
             }
-            self.now.closures.insert(i);
+            if !self.at_once {
+                self.now.closures.insert(i);
+            }
         }
     }
 
@@ -925,7 +1059,7 @@ fn rename(b: &mut Block, old: &Name, new: &HashMap<usize, Name>) {
 }
 
 /// Renames everything of this name, but for parameters and what they stand for.
-fn everywhere(b: &mut Block, old: &Name, new: &Name) {
+pub(crate) fn everywhere(b: &mut Block, old: &Name, new: &Name) {
     let one = |n: &mut Ident| {
         if n.name == *old {
             n.name = new.clone();

@@ -1,0 +1,44 @@
+# `*args` is a tuple, also after it got another value
+def trim(*c):
+    while len(c) > 1 and c[-1] == 0:
+        c = c[:-1]
+    return c
+print(trim(1, 2), trim(1, 0), trim(1, 0) == (1,))
+def more(*a):
+    a = a + (9,)
+    return a
+print(more(1), more(1, 2))
+def aug(*a):
+    a += (7, 8)
+    return a
+print(aug(1))
+def first(*args):
+    args = list(args)
+    args.append(5)
+    return args
+print(first(1, 2))
+def flat(*args):
+    if len(args) == 1 and isinstance(args[0], list):
+        args = args[0]
+    return [x for x in args]
+print(flat(1, 2), flat([3, 4]))
+class Poly:
+    def __init__(self, *c):
+        while len(c) > 1 and c[-1] == 0: c = c[:-1]
+        self.c = c
+    def __hash__(self): return hash(self.c)
+    def __eq__(self, o): return self.c == o.c
+    def __repr__(self): return f"Poly{self.c}"
+print(Poly(1, 0), len({Poly(1), Poly(1, 0)}))
+def rest(*names, sep=","):
+    names = [n.upper() for n in names]
+    return sep.join(names)
+print(rest("a", "b"))
+def skip(*xs):
+    xs = xs[1:]
+    return len(xs), xs
+print(skip(1, 2, 3), skip("a"))
+def srt(*xs):
+    xs = sorted(xs)
+    return xs
+print(srt(3, 1))
