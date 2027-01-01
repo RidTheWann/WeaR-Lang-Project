@@ -1254,6 +1254,9 @@ impl<'a> Checker<'a> {
                         _ => x,
                     };
                     let x = if is_std && full.is_empty() { self.plain_elements(x, t) } else { x };
+                    if !full.is_empty() && self.forget_guess(x.ty, t, span) {
+                        return None;
+                    }
                     self.coerce(x, t, &why)
                 }
                 None => {
@@ -2442,6 +2445,9 @@ impl<'a> Checker<'a> {
             let x = self.or_default(&a.value, x, &mut Some(t), &why, |s, _| {
                 s.field_default(ty, p as u32).unwrap_or_else(|| TExpr::error(span))
             });
+            if self.forget_guess(x.ty, t, span) {
+                return None;
+            }
             let x = self.coerce(x, t, &why);
             self.share_literals(t);
             failed |= matches!(x.kind, TK::Error);

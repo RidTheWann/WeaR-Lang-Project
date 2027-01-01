@@ -281,6 +281,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// An earlier round found out the type parameters of the call at `call`, `T = int`, from an argument that holds
+    /// values of any kind now: the next round finds them out again.
+    pub(super) fn forget_guess(&mut self, from: Ty, to: Ty, call: Span) -> bool {
+        if self.pass > MAX_PASSES || !self.became_any(from, to) {
+            return false;
+        }
+        let trace = self.trace();
+        let here = |s: &super::late::Site| s.0 == trace && s.1 == call;
+        let guesses = self.hints.len();
+        self.hints.retain(|s, _| !here(s));
+        self.widened.retain(|s, _| !here(s));
+        let found = self.hints.len() < guesses;
+        self.start_again |= found;
+        found
+    }
+
     /// A value of type `from` does not fit where `to` is expected. True when `to` comes from a
     /// place without a declared type and can be one that both fit.
     pub(super) fn widen(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {
@@ -337,7 +353,7 @@ impl<'a> Checker<'a> {
             None => self.t.shallow(to),
         };
         let Some(first) = self.first_site(root) else { return false };
-        let new = self.join_deep(old, from).or_else(|| {
+        let new = self.join_deep(old, from).or_else(|| self.better_steps(old, from)).or_else(|| {
             // A variable holds values of all kinds only if several variables do not help.
             let variable = matches!(why, Why::Assign(_));
             if variable && self.typed_store {
@@ -361,6 +377,23 @@ impl<'a> Checker<'a> {
         self.joined += u32::from(matches!(why, Why::Assign(_)) && self.is_class_result(new));
         self.new_type(root, first, new, span);
         true
+    }
+
+    /// `iter[(int, int?)]` where an earlier round saw `iter[(int, int)]`.
+    fn better_steps(&mut self, old: Ty, new: Ty) -> Option<Ty> {
+        let (a, b) = (self.iter_elem(old)?, self.iter_elem(new)?);
+        self.covers(b, a).then_some(new)
+    }
+
+    /// Each value of type `part` is one of type `all`, apart from how it is stored.
+    fn covers(&mut self, all: Ty, part: Ty) -> bool {
+        match (self.t.get(all), self.t.get(part)) {
+            (TyK::Tuple(xs), TyK::Tuple(ys)) if xs.len() == ys.len() => xs.iter().zip(ys.iter()).all(|(x, y)| self.covers(*x, *y)),
+            (TyK::Optional(_), TyK::NoneT) => true,
+            (TyK::Optional(x), TyK::Optional(y)) => self.covers(x, y),
+            (TyK::Optional(x), _) => self.covers(x, part),
+            _ => self.is_json(all) || self.t.zonk(all) == self.t.zonk(part),
+        }
     }
 
     pub(super) fn ask_caller(&mut self, from: Ty, to: Ty) {

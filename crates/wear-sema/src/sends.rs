@@ -36,7 +36,7 @@ fn help(f: &str, args: Vec<Expr>, span: Span) -> Expr {
 pub fn module(body: &mut Block, diags: &mut Vec<Diag>) {
     // `g.throw(e)` works only with a mailbox.
     let mut throws = false;
-    crate::decorate::rewrite(body, &mut |e| {
+    crate::decorate::rewrite_all(body, &mut |e| {
         let ExprKind::Call { callee, args } = &mut e.kind else { return };
         if !matches!(&callee.kind, ExprKind::Attr { name, .. } if &*name.name == "throw") || args.is_empty() || args.len() > 3 {
             return;

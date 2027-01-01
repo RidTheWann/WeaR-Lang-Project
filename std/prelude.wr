@@ -1266,6 +1266,8 @@ class __Sending[T, S, R]:
     __steps: iter[T]
     __mail: __Mail[S, R]
     __started: bool = false
+    # Only the first `StopIteration` has the result.
+    __told: bool = false
 
     def steps(self) -> iter[T]:
         self.__started = true
@@ -1278,7 +1280,8 @@ class __Sending[T, S, R]:
         self.__started = true
         for v in self.__steps:
             return v
-        if self.__mail.finished():
+        if self.__mail.finished() and not self.__told:
+            self.__told = true
             raise __StopWith(self.__mail.result())
         raise StopIteration()
 

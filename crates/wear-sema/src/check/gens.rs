@@ -58,7 +58,12 @@ impl<'a> Checker<'a> {
 
     /// What a function with `yield` gives.
     pub(super) fn is_generator(&self, t: Ty) -> bool {
-        self.iter_elem(t).is_some() || matches!(self.t.kind_ref(t), TyK::Nom(d, _) if self.d.stop_classes.is_some_and(|c| c[2] == *d))
+        self.iter_elem(t).is_some() || self.is_sending(t)
+    }
+
+    /// A generator that gets values, see `sends.rs`.
+    pub(super) fn is_sending(&self, t: Ty) -> bool {
+        matches!(self.t.kind_ref(t), TyK::Nom(d, _) if self.d.stop_classes.is_some_and(|c| c[2] == *d))
     }
 
     /// [`Checker::is_iterator`], or a value of any kind in a program that puts generators among them.
