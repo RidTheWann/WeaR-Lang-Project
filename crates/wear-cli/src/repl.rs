@@ -210,11 +210,13 @@ impl Session {
             .filter(|s| !matches!(s.kind, symbols::Kind::Variable | symbols::Kind::Constant))
             .map(|s| s.name)
             .collect();
-        // A single expression is shown, unless it is a call that prints on its own.
+        // A single expression is shown, unless it is none or a call that prints on its own.
         let shown = match module.body.as_slice() {
             [stmt] => match &stmt.kind {
                 StmtKind::Expr(e) if !is_print(&e.kind) => {
-                    text.get(e.span.lo as usize..e.span.hi as usize).map(|source| format!("print(repr({source}))\n"))
+                    text.get(e.span.lo as usize..e.span.hi as usize).map(|source| {
+                        format!("__shown = repr({source})\nif __shown != \"none\": print(__shown)\n")
+                    })
                 }
                 _ => None,
             },

@@ -2587,7 +2587,7 @@ WR_INLINE bool wr_path_ok(const wr_str *path) {
 }
 
 /* What `atexit` would do, for the end below that skips it. */
-static void (*wr_at_end)(void);
+static void (*wr_at_end)(void) __attribute__((unused));
 
 _Noreturn static void wr_sys_exit(int code) {
 #if defined(__SANITIZE_ADDRESS__)
