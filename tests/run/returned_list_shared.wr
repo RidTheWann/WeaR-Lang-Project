@@ -1,0 +1,23 @@
+# a parameter that is returned stays the same list
+def conv(xs, frozen):
+    if frozen: return tuple(xs)
+    return xs
+a = [1, 2]
+b = conv(a, False)
+b.append(3)
+print(a, b)
+def conv2(xs, frozen):
+    if frozen: return 5
+    return xs
+c = [1, 2]
+d = conv2(c, False)
+c.append(3)
+print(c, d)
+def conv3(xs, frozen):
+    if frozen: return 5
+    xs.append(9)
+    return xs
+e = [1, 2]
+f = conv3(e, False)
+e.append(3)
+print(e, f)

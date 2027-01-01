@@ -153,3 +153,4 @@ print(g.save(), list(g.history), Room.count, g.limit)
 print(json.loads(g.save())["bag"], cave.things[0].total(), [str(t) for t in cave.things], sorted(d.name for d in Dir))
 try: g.run("quit")
 except GameOver as e: print("over:", e)
+hall.exits.clear()    # rooms that lead to each other are a reference cycle

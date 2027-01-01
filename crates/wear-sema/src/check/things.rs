@@ -253,9 +253,9 @@ impl<'a> Checker<'a> {
     }
 
     /// The type itself, or for a class whose type parameters are not said those that values of any kind can hold.
-    fn kinds_of(&mut self, t: Ty) -> Vec<Ty> {
+    pub(super) fn kinds_of(&mut self, t: Ty) -> Vec<Ty> {
         let TyK::Nom(d, args) = self.t.get(t) else { return vec![t] };
-        if !self.is_class(t) || !args.iter().any(|a| self.t.has_vars(*a)) {
+        if !args.iter().any(|a| self.t.has_vars(*a)) {
             return vec![t];
         }
         // What is looked for now may turn up later.
@@ -1046,7 +1046,6 @@ impl<'a> Checker<'a> {
         self.takes_anything(ty)
     }
 
-    /// The names of the parameters if the program declares the function: `None` stands for `*args`.
     /// The fields of a data class whose objects the compiler makes without an `__init__`.
     fn data_params(&mut self, d: DeclId, span: Span) -> Option<Vec<Shape<'a>>> {
         if !self.d.is_method(d, "__is_data") {
@@ -1061,6 +1060,7 @@ impl<'a> Checker<'a> {
         Some(all.iter().enumerate().filter_map(shape).collect())
     }
 
+    /// The names of the parameters if the program declares the function: `None` stands for `*args`.
     pub(super) fn any_params(&mut self, f: &AnyFn<'a>) -> Option<Vec<Shape<'a>>> {
         let (id, skip) = match f {
             AnyFn::Value(_) => return None,
@@ -1087,7 +1087,7 @@ impl<'a> Checker<'a> {
                 match (en.ty, &en.funcs[..]) {
                     (Some(d), _) => match self.d.find_method(d, "__init__") {
                         Some((_, fs)) => (fs[0], true),
-                        None if self.d.ty(d).fields.is_empty() => {
+                        None if self.d.ty(d).fields.is_empty() && !self.d.is_method(d, "__is_data") => {
                             // `ValueError("no")` fills a field of a class above.
                             let mut at = Some(d);
                             while let Some(c) = at {

@@ -1,0 +1,17 @@
+# == with an object that only the right side can compare
+class A: pass
+class B:
+    def __eq__(self, o): return True
+class C(A): pass
+class N:
+    def __init__(self, v): self.v = v
+    def __eq__(self, o): return isinstance(o, N) and o.v == self.v
+print(A() == B(), A() != B(), A() == A(), C() == B())
+print(None == N(1), N(1) == None, None != N(1), A() == N(1), N(1) == N(1))
+x = N(2) if len("a") else None
+print(x == None, None == x, x is None)
+def log(x): print("log", x)
+def f(x) -> str:
+    if x: return "a"
+    return str(x)
+print(f(1), f(0))

@@ -154,6 +154,16 @@ impl Pass {
     }
 
     fn expr(&self, e: &mut Expr) {
+        // `lambda c: setattr(c, "retries", 7)`
+        if let ExprKind::Lambda { body: body @ LambdaBody::Expr(_), .. } = &mut e.kind {
+            let LambdaBody::Expr(x) = &*body else { return };
+            if let ExprKind::Call { callee, args } = &x.kind {
+                if let (true, [o, Arg { value: Expr { kind: ExprKind::Str(n), span }, .. }, v]) = (is(callee, "setattr"), &args[..]) {
+                    let set = StmtKind::Assign { targets: vec![attr_of(o.value.clone(), n, *span)], value: v.value.clone() };
+                    *body = LambdaBody::Block(Rc::new(vec![stmt(set, x.span)]));
+                }
+            }
+        }
         let mut spread = self.spread.iter().any(|s| s.1 == e.span);
         if let ExprKind::Call { callee, args } = &mut e.kind {
             let direct = star_only(args) && self.differ(callee);

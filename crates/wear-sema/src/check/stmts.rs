@@ -885,7 +885,8 @@ impl<'a> Checker<'a> {
             }
         }
         if let Some((i, ty)) = self.field(o.ty, &name.name) {
-            if self.t.open_var(ty).is_some() && !self.infer_fields(o.ty, span) {
+            let known = self.t.open_var(ty).is_none() || self.infer_fields(o.ty, span) && self.field(o.ty, &name.name).is_some_and(|f| self.t.open_var(f.1).is_none());
+            if !known {
                 // This assignment tells the type.
                 let place = TExpr::new(TK::Field(o.boxed(), i), ty, span);
                 return Dest::Place { place, name: name.name.to_string(), init: None };

@@ -1963,7 +1963,11 @@ def _key_text(k: Json) -> str:
         case _: raise TypeError(f"keys must be str, int, float, bool or None, not {k.__type_name()}")
 
 # Python's json module. Its output has blanks behind `,` and `:`, and only ASCII characters.
-def loads(text: str) -> Json: return _parse(text, true)
+def loads(text) -> Json:
+    if text is bytes or text is bytearray:
+        return _parse(text.decode(), true)
+    else:
+        return _parse(text, true)
 def dumps(value: Json, *, indent=none, sort_keys: bool = false, separators: (str, str)? = none, ensure_ascii: bool = true) -> str:
     lines = indent is not none
     s = separators ?? ("," if lines else ", ", ": ")

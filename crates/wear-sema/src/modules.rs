@@ -352,6 +352,9 @@ impl ModuleLoader<'_> {
         }
         let mut inner_uses = vec![];
         if !is_std {
+            if ast.body.iter().any(|s| matches!(&s.kind, StmtKind::Class(c) if !c.decorators.is_empty())) {
+                crate::added_methods::module(&mut ast.body);
+            }
             inner_uses = crate::inner_classes::module(&mut ast.body, self.diags);
             if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::sends::module(&mut ast.body, self.diags);

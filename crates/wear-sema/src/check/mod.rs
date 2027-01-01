@@ -578,6 +578,10 @@ pub struct Checker<'a> {
     pub global_promos: HashSet<Span>,
     /// Where a variable gets `d.keys()`: `&` and the like take it as a set.
     pub view_vars: HashMap<Span, &'static str>,
+    /// Variables with the name of a class, `t = type(x)`.
+    pub class_names: HashSet<Span>,
+    /// The `()` in `for x in graph.get(node, ()):`
+    pub looped: HashSet<Span>,
     /// The same for literals that must be a `Json`.
     pub global_dynamic: HashSet<Span>,
     /// `--strict`: a value that may be none has to be tested before it is used.
@@ -868,6 +872,8 @@ impl<'a> Checker<'a> {
             promo_cache: HashMap::new(),
             global_promos: HashSet::new(),
             view_vars: HashMap::new(),
+            class_names: HashSet::new(),
+            looped: HashSet::new(),
             global_dynamic: HashSet::new(),
             strict: false,
             any_functions: false,

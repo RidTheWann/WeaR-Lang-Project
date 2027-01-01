@@ -92,7 +92,7 @@ impl<'a> Checker<'a> {
             }
         }
         let found = self.mixed(a, b, span);
-        self.mix_anyway |= found.is_none() && self.can_be_any(a) && self.can_be_any(b);
+        self.mix_anyway |= !self.strict && found.is_none() && self.can_be_any(a) && self.can_be_any(b);
         found
     }
 

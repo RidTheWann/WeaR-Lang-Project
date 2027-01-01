@@ -53,7 +53,7 @@ pub fn module(b: &mut Block) {
         if own.is_none_or(|n| !early.contains(n) || defs.times.get(n).is_some_and(|n| *n > 1)) {
             calls(&s, &mut early);
             let mut one = vec![s];
-            block(&mut one, &Around { defs: &defs, top: &top, locals: None, class: None });
+            block(&mut one, &Around { defs: &defs, top: &top, locals: None, class: None, calls: vec![] });
             b.append(&mut one);
         } else {
             b.push(s);
@@ -130,6 +130,8 @@ struct Around<'d> {
     locals: Option<HashSet<Name>>,
     /// Name of the class, and the names of its body.
     class: Option<(Name, Vec<Name>)>,
+    /// Where the body of the class calls functions for the values of its variables.
+    calls: Vec<Span>,
 }
 
 impl Defs {
@@ -232,7 +234,8 @@ fn block(b: &mut Block, around: &Around) {
                 let c = Rc::make_mut(c);
                 let known = c.fields.iter().map(|f| &f.name).chain(c.consts.iter().map(|c| &c.0)).map(|n| n.name.clone()).collect();
                 let locals = around.locals.clone();
-                let around = Around { locals, class: Some((c.name.name.clone(), known)), ..*around };
+                let calls = c.fields.iter().filter_map(|f| f.default.as_ref()).chain(c.consts.iter().map(|c| &c.2)).filter(|d| has_call(d) && !around.defs.steady(d)).map(|d| d.span).collect();
+                let around = Around { locals, class: Some((c.name.name.clone(), known)), calls, ..*around };
                 let open = !c.generics.is_empty();
                 for m in &mut c.methods {
                     // `Stack[T]`: every `T` would need a default of its own.
@@ -321,7 +324,9 @@ fn func(f: &mut Rc<FuncDef>, around: &Around, kept: &mut Vec<StmtKind>, behind: 
         // The type may name a parameter of the function itself.
         let ty = p.ty.clone().filter(|_| f.generics.is_empty() && p.default.as_ref().is_some_and(is_new));
         let value = p.default.replace(own.clone());
-        let late = value.as_ref().is_some_and(of_class);
+        // Functions are called in the order of the body.
+        let waits = value.as_ref().is_some_and(has_call) && !around.calls.is_empty() && around.calls.iter().all(|c| c.lo < span.lo);
+        let late = waits || value.as_ref().is_some_and(of_class);
         let value = value.map(|mut v| {
             if let Some((class, names)) = around.class.as_ref().filter(|_| late) {
                 rewrite_expr(&mut v, &mut |e| match &e.kind {
@@ -345,7 +350,7 @@ fn body(f: &mut Rc<FuncDef>, around: &Around) {
         locals.extend(scan::plain_locals(&f.body, &params, false).into_keys());
         block_names(&f.body, &mut locals);
         locals.extend(params);
-        block(&mut f.body, &Around { locals: Some(locals), class: None, ..*around });
+        block(&mut f.body, &Around { locals: Some(locals), class: None, calls: vec![], ..*around });
     }
 }
 
@@ -367,6 +372,12 @@ fn block_names(b: &Block, out: &mut HashSet<Name>) {
         out.extend(found.into_iter().map(|n| n.0));
         scan::child_blocks(s).into_iter().for_each(|b| block_names(b, out));
     }
+}
+
+fn has_call(e: &Expr) -> bool {
+    let mut found = matches!(e.kind, ExprKind::Call { .. });
+    each_child(e, &mut |x| found |= has_call(x));
+    found
 }
 
 /// A new list, set or dict, or a tuple with one.

@@ -31,3 +31,4 @@ def win(g): return "win"
 g = G()
 r = g.room("a", Item("k"), Item("l", win))
 print(g.commands["look"](), g.commands["take"]("k"), len(r.items), r.items[0].on_use(g))
+g.commands.clear()    # its methods hold `g`: a reference cycle

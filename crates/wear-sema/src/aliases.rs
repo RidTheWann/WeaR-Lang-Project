@@ -124,6 +124,10 @@ fn function(params: &[Param], body: &Block, found: &mut Aliases, fields: &mut dy
     found.ways.extend(o.ways.drain());
     found.last.extend(o.last.drain());
     found.empty.extend(o.empty.drain());
+    // `if frozen: return tuple(xs)` and `return xs`: the caller has the list, too.
+    let mut given = vec![];
+    returned(body, &mut given);
+    found.changed_later.extend(given.into_iter().filter(|r| params.iter().any(|p| p.name.name == r.0)).map(|r| r.1));
     let mut inner = changed_inside(body);
     inner.extend(o.inner.drain());
     for (name, events) in &o.events {
@@ -151,6 +155,24 @@ fn function(params: &[Param], body: &Block, found: &mut Aliases, fields: &mut dy
         }
     }
     each_inner(body, &mut |params, b| function(params, b, found, fields));
+}
+
+/// The variables that a function gives back.
+fn returned(b: &Block, out: &mut Vec<(Name, Span)>) {
+    fn expr(e: &Expr, out: &mut Vec<(Name, Span)>) {
+        match &e.kind {
+            ExprKind::Name(n) => out.push((n.clone(), e.span)),
+            ExprKind::Cond { then, other, .. } => [then, other].into_iter().for_each(|e| expr(e, out)),
+            _ => {}
+        }
+    }
+    for s in b {
+        match &s.kind {
+            StmtKind::Return(Some(e)) => expr(e, out),
+            StmtKind::Func(_) | StmtKind::Class(_) => {}
+            _ => scan::child_blocks(s).into_iter().for_each(|b| returned(b, out)),
+        }
+    }
 }
 
 /// Calls `f` for the bodies of the functions, methods and lambdas in a block.

@@ -1,0 +1,15 @@
+P:red red Q:blue! blue
+area of Sq
+-> 9
+area of Re
+-> 12
+area of Re
+-> 18
+area of Big
+-> 2
+9 12 18 2
+area of Sq
+-> 4
+8 shape sq shape big 40
+['One', 'Two'] true ['one', 'two']
+false true

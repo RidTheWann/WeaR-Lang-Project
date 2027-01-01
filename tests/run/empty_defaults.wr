@@ -1,0 +1,24 @@
+# d.get(key, ()) in a loop over lists and sets, except with a tuple of classes, namedtuple among other values
+g = {"a": {1, 2}}
+for k in ["a", "b"]:
+    for x in g.get(k, []): print(k, x)
+    print(sum(g.get(k, ())), sorted(g.get(k, [])))
+t = {"a": (1, 2)}
+for k in ["a", "b"]:
+    print([x for x in t.get(k, ())])
+lists: dict[str, list[int]] = {"a": [1, 2]}
+for k in ["a", "b"]:
+    print([x for x in lists.get(k, ())], len(lists.get(k, ())), sum(lists.get(k, ())), max(lists.get(k, ()), default=0))
+    for x in lists.get(k, ()): print(k, x)
+from typing import Callable, TypeVar
+T = TypeVar("T")
+def attempt(f: Callable[[], T], *catch: type[Exception], default: T) -> T:
+    try:
+        return f()
+    except catch:
+        return default
+print(attempt(lambda: int("x"), ValueError, default=-1), attempt(lambda: [1][3], KeyError, IndexError, default=0))
+from collections import namedtuple
+S = namedtuple("S", "a b")
+row = {"s": S(1, 2), "n": 5}
+print(isinstance(row["s"], S), isinstance(row["n"], S), isinstance(row["s"], tuple))

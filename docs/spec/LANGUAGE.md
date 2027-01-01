@@ -126,11 +126,13 @@ A variable declared as `x: int | str` holds a `Json` from the start, and so do t
 `NewType("Id", int)` is `int`, `Self` the type that the method returns, `X: Final = 3` declares `X`.
 `@overload` headers and `if TYPE_CHECKING:` are read as Python means them, and `cast(T, x)` is `x`.
 
-A class name is a value: a function that makes an object. `{"dog": Dog, "cat": Cat}` holds functions that return the common base class, and so does `dict[str, type[Animal]]`; they all need
-constructors with the same parameters.
+A class name is a value: a function that makes an object. `{"dog": Dog, "cat": Cat}` holds functions that return the common base class, and so does `dict[str, type[Animal]]`. If their
+constructors have different parameters, they are values of any kind (8.3). `type[Animal]` is the type of every variable, field, parameter, element or result that holds such a class, and
+`def make[T](cls: type[T]) -> T` returns an object of the class that it gets. `type` without brackets is no type.
 
-Dict keys and set elements must be hashable: int kinds, float, bool, str, enums, and tuples/structs of
+Dict keys and set elements must be hashable: int kinds, float, bool, str, none, enums, functions, classes, and tuples/structs of
 hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects of a class without `__eq__` are hashed by identity.
+Keys of several types may meet in one dict or set, `{1: "a", "b": "c", (1, 2): "d"}` (8.3).
 
 ### 2.1 Inference
 
@@ -148,9 +150,9 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
   running. A function that calls itself with ever new types (`f([x])` inside `f(x)`) is an error.
 * A function that returns a value on one path and can reach its end without `return`, or has a `return` without a value, gives none there: its result is a `T?`. If the result is
   declared as a `T`, this is a warning, and the end raises `TypeError: f() must return int, not None`; `raise` or `assert false` says that it is never
-  reached. With `--strict` both are errors.
-* A call of a function that returns nothing can stand where a value is needed (`x = log("a")`, `[show(p) for p in people]`): it is none, with a warning,
-  and an error with `--strict`.
+  reached. The same holds for `return d.get(k)` and every other value that may be none. With `--strict` these are errors.
+* A call of a function that returns nothing can stand where a value is needed (`x = log("a")`, `[show(p) for p in people]`, `return log(x)` in one branch and `return 5` in another): it is none, with a warning,
+  and an error with `--strict`. In a table of functions, `{"start": start, "size": size}`, those that return nothing give none.
 * Functions whose parameters all have types are checked even if nothing calls them. Others are only
   parsed and name-checked.
 * An int **literal** adapts to the expected numeric type (`x: float = 1`, `b: u8 = 200`); out of range is an error.
@@ -165,11 +167,14 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * A function that gives an int on one path and a float on another gives floats: `median` returns `xs[1]` or `(xs[0] + xs[1]) / 2`. So does a variable
   whose first value is any other int (`x = n`) and that gets a float in a branch or a loop, where it cannot become another variable (3). Declared types do
   not change, and `--strict` makes both errors. A comparison changes nothing: `2.5 in xs`, `xs == [1.0, 2.0]` and `ages.get(name) == 7.5` leave the ints in `xs` and `ages` as they are.
+* Ints that are made on purpose stay ints. A function, a variable, a field or a list that gets `int(text)` or `round(x)` and also `float(text)` keeps both kinds, as values of any kind (8.3): `return float(s) if "." in s else int(s)`.
+  Two paths `return round(x)` and `return x` with a float `x` still give floats. Ints stay ints, too, in a dict that gets an int and a float under keys that are written out, `{"count": 3, "mean": 1.5}` or `row["rate"] = 0.5`, and in a table of functions, `{"+": add, "/": div}`. With `--strict` all of these give floats.
+  What is declared with `int | float` always keeps the ints: a field in the body of a class, the elements of a list or dict in a variable or field. A parameter `x: int | float` has the type of the argument, and as the type of a result `int | float` changes nothing.
 * `for t in (int, float):` with `t(text)`, and lists and dicts of such names, `{"age": int, "rate": float}`, keep the two kinds of results apart: they are values of any kind (8.3).
 * `xs = [x / 2 for x in xs]` in a loop, where the caller has given a list of ints: the variable holds floats from the start, and the list of the caller stays as it is.
   `xs[i] = xs[i] / 2` changes the list of the caller, so that one has floats from the start.
 * A list literal with elements of different classes gets their nearest common base class; with `none` and `T` it is `list[T?]`; int and
-  float mix to float. Other plain data gives a `list[Json]` (8.3); objects next to data are an error.
+  float mix to float, also in `[len(s), 1.5]`. Other plain data gives a `list[Json]` (8.3); objects next to data are an error.
 * A type that was inferred grows when a later value needs it, and everything that used it is checked again with the wider type:
   objects of different classes give their nearest common base class, or their union if they have none (`shapes = []` with `append(Circle(1))` and
   `append(Square(2))`, `self.state = Idle()` and later `self.state = Running()`, a function that returns either, `{"c": Circle, "s": Square}`). For a field, an element (`d[k] = v`,
@@ -199,9 +204,10 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
   is a compile-time error. `del x` takes the value of a variable away again and lets go of the object.
 * `var x = v` (`let`) always creates a new variable that lives until the end of the block; it may shadow, also with
   another type. `const` likewise and cannot be assigned again.
-* The variables of a comprehension and an `except ... as` live only in that block/expression. The variable of a `for` can be read behind the loop, also in the `except` of a `try` around it, and the names of a `case` pattern behind the `match`,
-  as in Python; they may have no value there if the loop never ran or another case matched. Where nothing reads it, every round has its own:
-  `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2 (in Python all return 2).
+* The variables of a comprehension and an `except ... as` live only in that block/expression. Each element of a comprehension has its own variables, which functions and generators made there keep:
+  `[lambda: i for i in range(3)]` gives functions that return 0, 1 and 2, `[(x * i for x in range(3)) for i in range(3)]` three different generators (in Python all of them see the last `i`). The variable of a `for` can be read behind the loop, also in the `except` of a `try` around it, and the names of a `case` pattern behind the `match`,
+  as in Python; they may have no value there if the loop never ran or another case matched. Where nothing reads the variable of a `for` there, every round
+  has its own, too.
 * `var`, `let`, `catch` and `throw` are words of the language only where a statement of that kind follows, else ordinary names: `var = 5`.
 * A name may get a value of another type, as in Python: `n = input()`, then `n = int(n)`. From there on it is another variable with the same name. Where a place may see both values, as
   with `n = "a"`, `if test: n = 1`, `print(n)`, or if a function defined before reads the name, the inferred type grows (2.1), or the variable holds values of any kind (8.3, with a warning); for objects
@@ -243,7 +249,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * `+` on two strings concatenates. If exactly one side is a `str` and the other a number or bool, the other side is converted
   (`"n = " + 5`). `str * int`, `list + list`, `list * int` work as in Python.
 * `==` compares by value for numbers, strings, tuples, structs, enums, lists, dicts, sets and optionals; classes
-  compare by identity unless they define `__eq__`. Next to a number a bool is 1 or 0 (`true == 1`). Comparing unrelated types is an error. `<` works on numbers, strings, bools,
+  compare by identity unless they define `__eq__`. `5 == obj` asks the `__eq__` of the object on the right, and so does a float, bool, text, list, tuple or dict on the left; none, and an object whose class has no `__eq__`, do not. Next to a number a bool is 1 or 0 (`true == 1`). Comparing unrelated types is an error. `<` works on numbers, strings, bools,
   tuples, lists, and types with `__lt__`; `>`, `<=`, `>=` are derived from `__lt__` and `__eq__`.
   A tuple may end with parts that have no order (`sorted(d.items())` with sets as values): the parts before decide, and
   it panics if they are equal.
@@ -257,7 +263,8 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Truth value in `if`, `while`, `and`, `or`, `not`, `if`-expressions: bool as is; numbers `!= 0`; str/list/dict/set
   not empty; an optional neither none nor a value that is false itself (and narrows): `if name:` is false for none and for `""`; objects ask `__bool__`, else `__len__`; functions and objects without
   either are always true, which gives a warning; other types (tuples excepted) are an error. `a and b` / `a or b` give one of the operands as in Python; with values of different
-  types, also a bool and something else (`name is not none and name.strip()`), that is a `Json` (8.3). The result is a bool where one is declared, where only the truth counts (`if`, `any(a and b for ...)`), and
+  types, also a bool and something else (`name is not none and name.strip()`, `name or False`), that is a `Json` (8.3). Only `a and b` with a bool as `b` is a bool: after `ok = name and len(name) > 2` with an empty name `ok` is false, in Python `""`.
+  `ready and start()` with a function that returns nothing is false or none. The result is a bool where one is declared, where only the truth counts (`if`, `any(a and b for ...)`), and
   with a warning if the operands do not go together. In `c and a or b or d` nothing is computed twice. `a or b` with `a: T?` and `b: T` gives a `T`. After a set, dict or list the empty `[]`, `()` or `{}` in `cells or []` is an empty one of that kind. `n or 5` gives 5 for
   none and for 0, `n ?? 5` only for none. As an argument of `print` and in an f-string without a format, the
   operands and the two branches of `a if c else b` may have different types: `print(x if x is not none else "-")`.
@@ -277,10 +284,10 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   context. In a lambda or inner function that nobody calls, also one that a decorator replaces, only the names are checked.
   The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
   `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda in a variable and a local function that are
-  called with values of several types are compiled once for each of them, like a `def` of the module; a function that is passed on has one type. A parameter with a
+  called with values of several types are compiled once for each of them, like a `def` of the module; if a function that is passed on is called with several types, they become values of any kind (8.3). A parameter with a
   default that the context does not use (`lambda x, i=i: x + i` called with one argument) gets its value when the lambda is created.
 * Calls: positional then `name=value` arguments. Defaults are evaluated once, when the `def` runs, as in Python: `def add(x, i=i)` keeps the value that `i` has there, `def now(t=time.time())` gives the same time at each call, and
-  `def fib(n, memo={})` remembers. A call through a base class uses the default values of the method that runs.
+  `def fib(n, memo={})` remembers. Those of a function that nobody calls are evaluated, too. A call through a base class uses the default values of the method that runs.
 * `def f(a, *args: int, sep=", ")`: `args` collects the other positional values in a `list[int]`; without a type the call decides it, like for every parameter.
   It is a tuple, and may get another value: `args = args[1:]`, `args = list(args)`.
   What follows is passed by name only, also after a bare `*`. If the parameter has no type, a call may give it values of different types, `log("total", 3, 2.5)`: then it is a tuple.
@@ -304,19 +311,21 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`);
   their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).
   Function values are equal, for `==`, `is`, `in` and `handlers.remove(f)`, when they are the same function or the same method of the same object
-  (`b.on_click == b.on_click`); a closure is equal only to itself. They cannot be keys of a dict.
+  (`b.on_click == b.on_click`); a closure is equal only to itself. They can be keys of a dict and elements of a set: `calls[f] = calls.get(f, 0) + 1`; methods of
+  built-in types (`str.upper`) are not found there.
   A function value has a fixed number of parameters without names. Where a program calls `ops["add"](1)` and `ops["add"](1, b=2)` of `def add(a, b=10)`, the function becomes an object with `__call__`,
   which can do both. Functions with different parameters in one table, `{"add": add, "neg": neg}`, take and give values of any kind (8.3) if nothing else fits; a wrong number of arguments is a TypeError then.
   An object whose class has `__call__` stands for a function where one is expected.
 * A method named through its type takes the object as first argument, `str.lower(s)`, `sorted(xs, key=str.lower)`, and means exactly that
   method, not an override: `Animal.speak(dog)`. `Base.__init__(self, x)` in a method is `super().__init__(x)`.
 * Questions about types: `isinstance(x, T)`, `isinstance(x, (A, B))`; `type(x) == T`, `type(x) is T`, `type(x) in (A, B)` and `type(x) == type(y)` compare the exact
-  class. `isinstance(x, type(y))` and `isinstance(x, y.__class__)` ask about the class that `y` has when the program runs. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
+  class. `t = type(x)` may be kept and compared later, `t == int`, `t is Dog`, `t in (int, str)`, or used as a key, but behind `if t == int:` the name `x` keeps its type. `isinstance(x, type(y))` and `isinstance(x, y.__class__)` ask about the class that `y` has when the program runs. `type(x).__name__`, `x.__class__.__name__`, `T.__name__`, `f.__name__` are texts (`Stack`, without the type arguments);
   a function value knows its name too: `for f in [bubble, quick]: print(f.__name__)`, `<lambda>` for a lambda; `__qualname__` is `Stack.push` or `outer.<locals>.inner`. `T.__doc__` and `f.__doc__` are the description or none, `f` being the name of a function. `issubclass(A, B)` takes names of classes. `callable(x)` is answered by the type of `x`. Where the static type decides, the answer is known to the compiler and only
-  the fitting branch is compiled (as with parameters without types); `type(x)(...)` is an error.
+  the fitting branch is compiled (as with parameters without types). `type(x)(...)` makes another object of the class of `x`; for an `x` that is no object of a class it is an error.
 * Classes may stand in variables to ask for them later: `NUMBER = (int, float)` and `isinstance(x, NUMBER)`, a parameter `kinds` in `isinstance(x, kinds)`, dicts such as `AREA = {Circle: f, Square: g}`
   with `AREA[type(shape)]` and `AREA.get(type(shape))`, `except errors as e` (7).
 * `getattr(p, "x")`, `getattr(p, "x", default)`, `setattr(p, "x", v)` and `hasattr(p, "x")` with a literal name are `p.x`, `p.x = v` and a question to the compiler.
+  `hasattr(Dog, "bark")`, also with `Dog` in a variable, asks what the class itself has: methods, properties and class variables, not the fields that `__init__` makes; for an enum that is named there its members and `__members__`.
   In a method, `getattr(self, "visit_" + type(node).__name__, self.generic_visit)` chooses between the methods that begin with `visit_`, and
   `getattr(self, "do_" + word)` with any `word` takes one of the methods `do_...`. They must have the same parameters then, or all calls are `method(*args)` with one list:
   its length is checked when the program runs. `self.__dict__["x"]` is the field `x`.
@@ -342,7 +351,7 @@ opposite branch, `while`, `assert`) a local variable or a `self.field`/`a.b` pat
 `isinstance(obj, Dog)`, also written `obj is Dog`, narrows it to `Dog` the same way. For a class with type parameters, `isinstance(obj, Box)` is true for a `Box` of anything; to use the object as a `Box`
 then, the program must have only one of them, or the test names it: `isinstance(obj, Box[int])`.
 
-Where only a `T` makes sense (`x.name`, `x[0]`, `x + 1`, `x < y`, `for a in x`, `a, b = x`, `len(x)`, an argument or a variable that is declared as a `T`),
+Where only a `T` makes sense (`x.name`, `x[0]`, `x + 1`, `x < y`, `for a in x`, `a, b = x`, `len(x)`, an argument, a variable or a result that is declared as a `T`),
 a `T?` that nothing has tested is a warning, "`x` may be none here". The program looks at run time and, if it is none, raises what Python raises:
 `AttributeError: 'NoneType' object has no attribute 'name'` or a `TypeError`. Behind such a use `x` is a `T`, so that there is one warning for a place.
 `wear run` and `wear build` show the first one of a file and the lines of the others, `wear check` and editors show all. With `--strict` they are errors, as is
@@ -523,8 +532,9 @@ enum Shape:
 * Without `__init__`, a class or struct gets a constructor with one parameter per field in order (base fields first),
   using the defaults. `Dog("Rex")` calls `__init__`; there is no `new`.
 * The names of a class body may be used further down in it: `SIZE = LIMIT * 2`, `def f(self, n=SIZE)`. In `width = width + 1` the second `width` is the one outside of
-  the class. A value there is computed once, where the class is defined, as in Python (`size = limit * 2`, `_ids = itertools.count()`), and every object starts with it; only a list, dict or set behind a type
+  the class. The values there and the default values of the methods are computed once, where the class is defined, in the order of the text as in Python (`size = limit * 2`, `_ids = itertools.count()`), and every object starts with it; only a list, dict or set behind a type
   (`items: list[int] = []`) and a value that uses something defined further down are made for every object, so `next = Node()` in the body of `Node` is an error. `__slots__` is accepted and means nothing.
+  Statements such as `if`, `for` or `print(...)` cannot stand there.
 * The type of a field without annotation is the type of its default or of the first value assigned in `__init__`, possibly from the
   arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
@@ -555,11 +565,11 @@ enum Shape:
 * `@static` methods have no `self` and are called as `Type.name(...)`, or through an object, where the class of the object decides. Class-level constants: `const MAX = 10` in a class body.
 * `legs = 4` in a class body is a field of every object, and `Dog.legs` its default; a subclass may give an inherited field another default. When the program
   changes it through the class (`Dog.count += 1`, `cls.count = 0`), or reads something there that is not a literal, and never assigns it through an object, there is
-  one variable for the class, as in Python. `ClassVar[T]` asks for that. `items = []`, `table = {}` or `seen = set()` without a type is one list, dict or set for all objects too,
+  one variable for the class, as in Python. `ClassVar[T]` asks for that. `Dog.sound = "wuf"` outside of the body makes such a variable, too. `items = []`, `table = {}` or `seen = set()` without a type is one list, dict or set for all objects too,
   until an object gets its own (`self.items = []`). A class with a type parameter makes a new one for every object. `self.legs`, `type(self).legs` and `cls.legs` give the value of the class that the object has,
   also where a subclass says `legs = 2`, and `type(self).count += 1` changes the variable of that class, which has its own from then on. A property of a subclass may stand for an attribute of the base class and the other way round.
 * A class in a variable (`for c in [Square, Tri]`, `kinds["s"]`, `kind: type[Shape]`) makes objects, `c.__name__` is its name, and `c.sides`, `c.make()` read its attributes and call its class methods and static methods.
-  Assigning `c.sides = 3` is not possible, and neither is calling an ordinary method as `c.area(obj)`.
+  `c.sides = 3` changes the variable of the class that `c` stands for, if the bodies of the classes name it: `for c in (Square, Tri): c.sides = 0`, `def setup(cls, n): cls.sides = n`, `kinds["s"].sides += 1`. An ordinary method is called with the name of the class, `Shape.area(obj)` (4), not as `c.area(obj)`.
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
@@ -572,9 +582,22 @@ enum Shape:
   and those of the class. `super().__getitem__(k)` and `dict.__getitem__(self, k)` call the original method, `__missing__(self, key)` gives what is not there, and
   `self.__dict__ = self` makes the entries attributes. Where a `dict` or a `list` is expected, as an argument, for `**settings`, in `isinstance(x, dict)`, such an object and those of `OrderedDict`,
   `defaultdict` and `Counter` stand for the one inside: a change through it is seen by the object. Like every class without `[T]` it holds values of one type, or of several as `Json`. `str`, `int`, `set`, `tuple` ... cannot be inherited from.
-* `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
-  of the base class is. `__new__`, `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
+* `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`, and `cls.kind = kind` in it
+  sets a variable of the new class. `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
+* `def __new__(cls, ...)` says which object a call of the class gives: a new one, made by `super().__new__(cls)` or `object.__new__(cls)`, or one that it has kept. It gets the arguments of the call, and `__init__` runs after it every time, as in Python.
+  It must give an object of `cls`, not one of another class and not none.
+* `class Db(metaclass=Single):` A metaclass, `class Single(type):`, may have only values (`_instances = {}`) and the method `__call__(cls, *args, **kwargs)`, which runs for every call of `Db` and of its subclasses; `super().__call__(*args, **kwargs)` makes the object.
+
+```
+class Config:                                   class Single(type):
+    _one = None                                     _instances = {}
+    def __new__(cls):                               def __call__(cls, *args, **kwargs):
+        if cls._one is None:                            if cls not in cls._instances:
+            cls._one = super().__new__(cls)                 cls._instances[cls] = super().__call__(*args, **kwargs)
+        return cls._one                                 return cls._instances[cls]
+```
+
 * The constructor, `update()` and `setdefault()` of a class below `UserDict` go through its `__setitem__`, `get()` and `in` through `__getitem__` and `__contains__`; those of `class Settings(dict)` do not, as in Python.
 * `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` and the constructor of a data class too;
   `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. The class of the object decides, also where the variable has the type of a base class of the same file. Both are compiled once for every name in the program:
@@ -599,7 +622,7 @@ enum Shape:
   Methods, properties and `_missing_` are allowed. `__init__(self, mass, radius)` may only name the parts of the value: `self.mass = mass`. An enum without members may be a base.
   `Enum("Color", "RED GREEN")` does not exist. A `dict` with `StrEnum` or `IntEnum` keys is read with members, not with plain values.
 * `class Perm(Flag):` with `READ = auto()` gives `|`, `&`, `^`, `~`, `in`, iteration over the members that are set, `Perm(3)` and `Perm["READ"]`; `IntFlag` also stands for its number.
-* `class Point(NamedTuple):` is a frozen `struct` that also unpacks (`x, y = p`), takes an index (`p[0]`), a slice and `len`, has an order, equals the plain tuple and has `_replace`, `_asdict`, `_make`, `_fields`.
+* `class Point(NamedTuple):` is a frozen `struct` that also unpacks (`x, y = p`), takes an index (`p[0]`), a slice and `len`, has an order, equals the plain tuple, also as a key, and has `_replace`, `_asdict`, `_make`, `_fields`.
   `Point = namedtuple("Point", "x y", defaults=[0])` is a generic one: the types of the fields follow from each call. The names must be written out. A list, set or dict as default belongs to all tuples, as in Python. No class can inherit from a NamedTuple,
   but `class Point(namedtuple("Point", "x y")):` adds methods.
 * `extend T:` adds methods to any type, including built-in and generic ones (`extend list[T]:`, `extend str:`).
@@ -627,7 +650,8 @@ The names below need no import; importing them as in Python is fine.
 * `@dataclass`: `repr` as `P(x=1, y=2)`, `==` by value, `field(default=, default_factory=, init=, repr=, compare=, hash=, kw_only=)`, `__post_init__` (which may add fields), and the options `order`, `frozen` (assigning
   to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`, `kw_only`; `_: KW_ONLY` too. `slots` means nothing. `object.__setattr__(self, "x", 1)` sets a field of a frozen object. A subclass may repeat a field to give it another default. Fields of a base
   class that is no data class are no parameters of the constructor.
-* `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)` take the fields of the class that the object has. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` does not exist.
+* `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)` take the fields of the class that the object has. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` and `fields(Point)` list the fields, each with `name` and `type`:
+  `{f.name: getattr(p, f.name) for f in fields(p)}`. `is_dataclass(x)` takes an object or a class.
 * `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered, those of `lru_cache` for the last `maxsize` calls (128 without it, `none`: all). Parameters must be hashable; a method also remembers its object.
   `f.cache_info()`, `f.cache_clear()`, `f.cache_parameters()` and `f.__wrapped__(...)` need the name of the function or method (`Grid.best.cache_info()`); a variable with the function does not have them. A function that is called with
   arguments of different types has one cache of `maxsize` results for each; `f(1)` and `f(1, 2)` are one entry if 2 is the default value. `fast = cache(slow)` works for a function of the same file.
@@ -639,8 +663,23 @@ The names below need no import; importing them as in Python is fine.
   `f` may also be a function that the compiler does not know, a parameter for example; a name given to `partial` cannot be given again then.
 * `@contextmanager` (`@asynccontextmanager` for an `async def`): a function with one `yield` becomes something for `with` (`async with`). The block runs where the function waits at its `yield`, and an error of the block is raised there.
 * `@override`, `@final` and `@total_ordering` are accepted and mean nothing.
-* In front of a class also stands a function that returns the class it gets: `@register`, `@registry.add("dog")`. It is called with the class behind the definition. Others, which change or replace the
-  class, are an error.
+* In front of a class also stands a function that is called with the class behind the definition. It may return the class, `@register`, `@registry.add("dog")`, also after `cls.legs = 4`, or something else to call, a function or an object with `__call__`:
+  after `@singleton` a call `Db("a")` runs the function that `singleton` has returned, while `Db` in an annotation still is the class. It may also give the class methods and values, in statements of its own and not below an `if` or `for`:
+
+  ```python
+  def counted(cls):
+      first = cls.__init__
+      def init(self, *args, **kwargs):
+          first(self, *args, **kwargs)
+          cls.count += 1
+      cls.__init__ = init
+      cls.count = 0
+      cls.hello = lambda self: f"{cls.__name__} {cls.count}"
+      return cls
+  ```
+
+  Functions of its body, lambdas, `property(f)`, `staticmethod(f)` and `setattr(cls, "hello", f)` become methods of each class that it stands at, `first(self, ...)` calls the one
+  that the class had before or has from its base class. `@tagged("red")`, a function that returns such a decorator, works too. This needs a decorator of the same module that is only used as one. It cannot define a subclass of `cls`, and `@cache` does not work there.
 * Every other `@deco` stands for `f = deco(f)`. Without types for its parameters `f` has the types of its first call. The decorator is compiled once for each use with the types of `f`, so it may be written as in Python:
   `def wrapper(*args, **kwargs)` gets the parameters of `f`, `f(*args, **kwargs)` passes them on, `f.__name__` is the name. `@wraps(f)` or `update_wrapper(wrapper, f)` gives it to `wrapper`, `update_wrapper(self, f)` to an object. A wrapper that only passes
   `args` and `kwargs` on, or uses them as a key, costs no more than a call. If it looks at them (`print(args, kwargs)`, `len(args)`) and the module calls `f` with arguments by name or leaves some out, it gets them as the call gives them, and the arguments and
@@ -790,7 +829,8 @@ Where these modules differ from Python:
 * A queue never waits, for there are no threads: `get()` of an empty and `put(x)` to a full one raise `Empty` and `Full` at once.
 * `tomllib` gives dates and times as texts (`str(datetime)`). `ipaddress` has no IPv6. `getpass` shows the input on Windows. There is no class `shlex`.
 * `re` has the syntax of Python (3.13), also named groups, look-around, `(?(1)a|b)`, `a++`, `(?>...)` and `(?i:...)`, and its error messages. Flags are ints. `finditer` gives a list. With several groups
-  `findall` gives tuples, if the pattern is written in the call or in `NAME = ...`. A group without a part in the match is `""` in `m[1]` and `re.split`, none in `m.groups()`. Patterns are texts, not `bytes`; `{m,n}` counts to 1000 at most,
+  `findall` gives tuples, if the pattern is written in the call or in `NAME = ...`. A group without a part in the match is none in `m.groups()` and `m.groupdict()`, `""` in `re.split`, and `""` in `m[1]` and `m.group(1)`
+  unless the function compares it with none (`m[1] is None`; `unit = m[1]` and then `if unit is None`) or shows it directly (`print(m[1])`, `f"{m[1]}"`): there it is none. Patterns are texts, not `bytes`; `{m,n}` counts to 1000 at most,
   and `\N{...}` does not exist.
 * `csv` ends lines with `\n` unless `lineterminator` says otherwise. A dialect is a class derived from `csv.Dialect`, an object or a name. `DictReader` ignores fields without a name, and `QUOTE_NONNUMERIC` does not make numbers when it reads.
 * `traceback` knows the line of the last `raise`, not the calls that led to it. `format_exc` and `print_exc` belong inside `except`. `warnings` do not say where they come from; `category` of a recorded one is a name.
@@ -845,9 +885,11 @@ program keeps its types and its speed.
 * Methods without `->` that give an int in one class and a str in another return `Json`. So does `a or b` with an int and a str. `d = {"name": "Ann"}` with `d["age"] = 30` behind it is a `dict[str, Json]`.
 * `d.get(k, default)` with a default of another type leaves the type of the dict alone: `ages.get(name, "unknown")` is a `Json`, `dist.get(node, float("inf"))` a float.
 * A function that gets `{"user": "ana"}` in one call and `{"user": "bo", "price": 2.5}` in another gets a `dict[str, Json]` in both when it hands the dict on to a function value; the same for `**options`.
+* A named tuple in such a value keeps its names and methods, `row["size"].w`, without `_replace` and `_asdict`.
 * A tuple in such a value stays a tuple (`isinstance(v, tuple)`, `case tuple(t)`; `case (a, b)` takes lists and tuples, as in Python; `kind()` is `"tuple"`; `dumps` writes an array), and `{"add": add, "div": div}` with functions that return different types has functions that return `Json`.
 * A list, set or dict that is put into such a value stays the same object if the program changes it later, under its name, `rec = {"id": 1, "tags": tags}`, then `tags.append("x")`, or through the value, `rec["tags"].append("x")`,
-  also in another function; `tags` is a `list[Json]` then. The same for `d["a"] = d["b"] = [3]`, for the argument of a function and for a field, `self.meta = {"items": self.items}`.
+  also in another function; `tags` is a `list[Json]` then. The same for `d["a"] = d["b"] = [3]`, for the argument of a function and for a field, `self.meta = {"items": self.items}`,
+  and for a parameter that a function returns next to something else: `if frozen: return tuple(xs)` with `return xs` behind it gives the list of the caller.
   If its type is declared, the value has a copy, and the compiler warns where it sees that this makes a difference.
 * `copy.copy` and `copy.deepcopy` copy sets, objects and dicts of any keys inside, too. A value that contains itself is written as `[...]` or `{...}`, and `dumps` raises ValueError for it.
 
@@ -980,7 +1022,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 * `statistics`: all functions of Python. Averages, medians and variances of ints are always floats (`mean([1, 3])` is 2.0), because a function has one result type.
 * `fractions`: `Fraction(3, 4)`, `Fraction("0.75")`, `Fraction(0.75)`. Numerator and denominator are ints of 64 bits (on JavaScript up to 2**53 - 1): a result that does not fit raises `OverflowError`. That
   happens soon with floats: `Fraction(0.0001)` is the exact value of the float, which needs 66 bits; `Fraction("0.0001")` is 1/10000. A whole exponent gives a fraction, `f ** 0.5` and `f ** other` a float.
-  `hash(Fraction(1))` and `hash(Decimal(1))` are not `hash(1)`; a dict has keys of one type, so this shows only when hashes are compared.
+  `hash(Fraction(1))` and `hash(Decimal(1))` are not `hash(1)`: among keys of several types in one dict (8.3) they do not find the key 1.
 * `decimal`: `Decimal("1.10")` with exact decimal digits, `getcontext().prec`, `localcontext(prec=50)`, `quantize`, all rounding modes, `sqrt exp ln log10`. Results are those of CPython, digit for digit.
   Ints mix with Decimals, floats only in comparisons. There are no `logical_and` ..., `rotate`, `shift` and no `flags` and `traps`: invalid operations, division by zero and overflow always raise, and rounding never does. `DivisionByZero` is a
   `ZeroDivisionError`, not a `DecimalException`. `int(d)` raises `OverflowError` beyond 64 bits. `as_tuple().exponent` of NaN and Infinity is 0.
@@ -1075,7 +1117,7 @@ the program with status 1. `run` as an expression (`x = asyncio.run(f())`) raise
 `len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ValueError with the text of Python; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`, but see section 7 for `try`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (as values: lists, or generators if an argument is one, see 5.1), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash` (of ints and whole floats as in Python; the hash of a text is the same in every run), `id`, `ascii`, `callable(x)` (known when the program is compiled),
-`type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
+`type(x)` (see 4; `print` shows its name, `int`), `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
 
 **str** (as in Python): `upper lower casefold swapcase title capitalize strip lstrip rstrip split rsplit splitlines partition rpartition join replace find rfind index rindex
 count startswith endswith removeprefix removesuffix center ljust rjust zfill expandtabs translate encode format format_map isdigit isdecimal isnumeric isalpha isalnum isspace isupper islower

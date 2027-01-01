@@ -526,6 +526,15 @@ impl<'a> Checker<'a> {
     /// One `%` conversion, as the f-string format that gives the same text.
     fn conversion(&mut self, v: &Conv, x: TExpr, width: Option<TExpr>, precision: Option<TExpr>, span: Span) -> Option<TExpr> {
         let mut x = if matches!(v.kind, 's' | 'r') { x } else { self.plain_value(x) };
+        if !matches!(v.kind, 's' | 'r') {
+            // `"%.2f" % row.get("price")`
+            x = self.needed(x, Use::Other(match v.kind {
+                'd' | 'i' | 'u' => format!("%{} format: a real number is required, not NoneType", v.kind),
+                'x' | 'X' | 'o' => format!("%{} format: an integer is required, not NoneType", v.kind),
+                'c' => "%c requires an int or a unicode character, not NoneType".into(),
+                _ => "must be real number, not NoneType".into(),
+            }));
+        }
         if self.is_json(x.ty) && !matches!(v.kind, 's' | 'r') {
             let to = match v.kind {
                 'x' | 'X' | 'o' | 'c' => INT,

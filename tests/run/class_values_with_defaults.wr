@@ -1,0 +1,9 @@
+# type[A] in a dict: classes called with and without arguments and with names
+class A:
+    def __init__(self, n: int = 1) -> None: self.n = n
+    def show(self) -> str: return f"{type(self).__name__}({self.n})"
+class B(A): pass
+T: dict[str, type[A]] = {"a": A, "b": B}
+print(T["a"](5).n, T["b"](7).n, T["a"]().n, T["b"](n=9).show())
+def make(kind: type[A], *args) -> A: return kind(*args)
+print(make(A).show(), make(B, 3).show())

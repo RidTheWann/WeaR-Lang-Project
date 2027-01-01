@@ -1,9 +1,9 @@
 [1] list[int]
 {'a': [1.5]} dict[str, list[float]]
-b str?
+b str
 ['x']
 [] list[int]
-none 5 int?
+none 5 NoneType
 [1, none, 3] list[int?]
 ['k'] 1
 [[0, 0, 0], [0, 0, 5]] list[list[int]]

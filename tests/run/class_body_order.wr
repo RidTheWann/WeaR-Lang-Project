@@ -1,0 +1,10 @@
+# defaults that call functions are evaluated in the order of the class body
+n = 0
+def nid():
+    global n
+    n += 1
+    return n
+class C:
+    X = [nid() for _ in range(2)]
+    def m(self, k=nid()): return k
+print(C().m(), C().m(), C.X, n)

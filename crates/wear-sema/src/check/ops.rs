@@ -739,7 +739,7 @@ impl<'a> Checker<'a> {
 
     fn special(&self, a: &'a Expr, op: CmpOp, b: &'a Expr) -> bool {
         let none = |e: &Expr| matches!(e.kind, ExprKind::None);
-        if self.asks_type(a, op, b) {
+        if self.asks_type(a, op, b) || self.asks_class_name(a, op, b) {
             return true;
         }
         match op {
@@ -768,6 +768,11 @@ impl<'a> Checker<'a> {
                 return self.membership(x, b, *op == CmpOp::NotIn, span);
             }
             let x = self.value(a, None);
+            // `kind(x) == int` with `def kind(x): return type(x)`
+            if matches!(op, CmpOp::Eq | CmpOp::Ne) && !self.strict && !self.cxr().env.is_std && self.names_type(b) && self.kind(x.ty) == TyK::Str {
+                let same = self.is_named_type(x, b, span);
+                return if *op == CmpOp::Ne { not(same) } else { same };
+            }
             // `level == Level.Low` and `level == Low` alike.
             let hint = (!x.is_literal_int() && !self.is_plain_class(x.ty) && !has_float(b)).then_some(x.ty);
             let y = self.value(b, hint);
@@ -857,7 +862,7 @@ impl<'a> Checker<'a> {
         self.view_of(e).is_some_and(|n| n != "values")
     }
 
-    fn view_place(&self, e: &Expr) -> Option<Span> {
+    pub(super) fn view_place(&self, e: &Expr) -> Option<Span> {
         let ExprKind::Name(n) = &e.kind else { return None };
         match self.resolve(n) {
             Res::Var(v) => Some(self.cxr().vars[v.ix()].span),
@@ -867,7 +872,10 @@ impl<'a> Checker<'a> {
     }
 
     /// `names = d.keys()`
-    pub(super) fn note_view(&mut self, target: &Expr, value: &Expr, x: &TExpr) {
+    pub(super) fn note_view(&mut self, target: &'a Expr, value: &'a Expr, x: &TExpr) {
+        if matches!(target.kind, ExprKind::Name(_)) && !self.cxr().env.is_std && self.type_of(value).is_some() {
+            self.class_names.insert(target.span);
+        }
         if let (ExprKind::Name(_), Some(n)) = (&target.kind, view_name(value)) {
             if self.is_dict_part(x) {
                 self.view_vars.insert(target.span, n);
@@ -1062,7 +1070,8 @@ impl<'a> Checker<'a> {
             }
         }
         // `{"x": 1} == OrderedDict(x=1)`, `"if" == symbol`: the object on the right side knows how.
-        let plain = matches!(ka, TyK::Dict(..) | TyK::List(_) | TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Tuple(_));
+        let other = matches!(ka, TyK::NoneT) || differs && matches!(ka, TyK::Nom(..)) && !mixed && self.is_class(a.ty) && self.find_method(a.ty, "__eq__", Some(1)).is_none();
+        let plain = equality && other || matches!(ka, TyK::Dict(..) | TyK::List(_) | TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Tuple(_));
         if let (true, TyK::Nom(..)) = (equality && plain, &kb) {
             let any = |c: &Self, f| c.d.func(f).params()[0].ty.is_none();
             if self.find_method(b.ty, "__eq__", Some(1)).is_some_and(|(f, _)| any(self, f)) {
@@ -1071,6 +1080,22 @@ impl<'a> Checker<'a> {
                 let r = self.method_call_typed(b, "__eq__", vec![a], span);
                 let r = self.coerce(r, BOOL, &Why::Value);
                 return block(out, if op == CmpOp::Ne { TExpr { span, ..not(r) } } else { r });
+            }
+        }
+        // `2 < version`
+        if let (false, true, TyK::Nom(..)) = (equality, plain, &kb) {
+            let (turned, method) = match op {
+                CmpOp::Lt => (CmpOp::Gt, "__gt__"),
+                CmpOp::Le => (CmpOp::Ge, "__ge__"),
+                CmpOp::Gt => (CmpOp::Lt, "__lt__"),
+                _ => (CmpOp::Le, "__le__"),
+            };
+            let any = |c: &Self, f| c.d.func(f).params()[0].ty.is_none() && !c.d.func(f).is_std;
+            if self.find_method(b.ty, method, Some(1)).is_some_and(|(f, _)| any(self, f)) {
+                let mut out = vec![];
+                let a = self.hold(a, &mut out);
+                let r = self.cmp_typed(turned, b, a, span);
+                return block(out, r);
             }
         }
         let (a, b) = if equality {
@@ -1338,6 +1363,17 @@ impl<'a> Checker<'a> {
         if matches!(inner.map(|t| self.kind(t)), Some(TyK::Func(..))) {
             return self.cmp_typed(if negated { CmpOp::Ne } else { CmpOp::Eq }, a, b, span);
         }
+        let container = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::List(_) | TyK::Dict(..) | TyK::Set(_));
+        if let (Some(c), Some(t)) = (common.filter(|c| matches!(self.t.get(*c), TyK::Optional(_))), inner.filter(|t| container(self, *t))) {
+            // `cache.get(key) is rows`
+            let [a, b] = [a, b].map(|x| self.coerce(x, c, &Why::Value));
+            let (s1, a) = self.temp("a", a);
+            let (s2, b) = self.temp("b", b);
+            let parts = [&a, &b].map(|x| unwrap(x.clone(), t, false)).into();
+            let same = and(not(is_none(b.clone())), builtin(Builtin::RefEq, parts, BOOL, span));
+            let both = TExpr::new(TK::Cond(is_none(a).boxed(), is_none(b).boxed(), same.boxed()), BOOL, span);
+            return block(vec![s1, s2], answer(both));
+        }
         let reference = common.is_some_and(|c| matches!(self.t.get(c), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) || inner.is_some_and(|t| self.is_class(t)));
         let (Some(c), true) = (common, reference) else {
             self.diag(
@@ -1559,7 +1595,8 @@ impl<'a> Checker<'a> {
                 if self.find_method(c.ty, "__contains__", Some(1)).is_some() {
                     let (st, x) = self.hoist(x, "x");
                     let r = self.method_call_typed(c, "__contains__", vec![x], span);
-                    let r = self.coerce(r, BOOL, &Why::Value);
+                    // `def __contains__(self, k): return self.items.get(k)`
+                    let r = if self.strict { self.coerce(r, BOOL, &Why::Value) } else { self.truthy(r) };
                     return block(st, r);
                 }
                 if ["__iter__", "__next__"].iter().any(|m| self.find_method(c.ty, m, Some(0)).is_some()) || self.counts_up(c.ty) {
