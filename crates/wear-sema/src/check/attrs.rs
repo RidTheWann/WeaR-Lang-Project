@@ -111,7 +111,9 @@ impl<'a> Checker<'a> {
             for f in &c.method_list {
                 let f = self.d.func(*f);
                 let n = &f.def.name.name;
-                if !real(n) || seen.contains(n) || Attrs::ALL.iter().any(|a| a.method() == &**n) {
+                // `__eq__` of a named tuple, which the program does not contain.
+                let made = n.starts_with("__") && f.def.name.span == c.span;
+                if made || !real(n) || seen.contains(n) || Attrs::ALL.iter().any(|a| a.method() == &**n) {
                     continue;
                 }
                 seen.push(n.clone());

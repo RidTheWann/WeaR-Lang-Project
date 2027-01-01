@@ -5,13 +5,80 @@
 //!                                                 bus.on("saved", lambda1)
 //! ```
 
-use crate::decorate::{blocks_mut, exprs_mut, ident, name, parts_mut, stmt};
+use crate::decorate::{blocks_mut, exprs_mut, ident, name, param, parts_mut, stmt};
 use crate::rebind::MARK;
+use crate::scan::Name;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
 pub fn module(b: &mut Block) {
+    let names = partial_names(b);
+    if names.iter().any(|n| n.is_some()) {
+        let mut count = 0;
+        crate::decorate::rewrite_all(b, &mut |e| partial(e, &names, &mut count));
+    }
     block(b, &mut 0);
+}
+
+/// What `partial` and `functools` are called here.
+fn partial_names(b: &Block) -> [Option<Name>; 2] {
+    let mut names = [None, None];
+    for s in b {
+        match &s.kind {
+            StmtKind::Import(Import::Module { path, alias }) if matches!(&path[..], [m] if &*m.name == "functools") => {
+                names[1] = Some(alias.as_ref().unwrap_or(&path[0]).name.clone());
+            }
+            StmtKind::Import(Import::From { path, names: found }) if matches!(&path[..], [m] if &*m.name == "functools") => {
+                if let Some((n, alias)) = found.iter().find(|n| &*n.0.name == "partial") {
+                    names[0] = Some(alias.as_ref().unwrap_or(n).name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// `partial(f, *args)` is `lambda *more, f=f, args=args: f(*args, *more)`: nobody knows how many parameters are left.
+fn partial(e: &mut Expr, names: &[Option<Name>; 2], count: &mut usize) {
+    let span = e.span;
+    // Each element of a comprehension would need a function of its own: see `decorate::partial`.
+    if matches!(e.kind, ExprKind::ListComp { .. } | ExprKind::SetComp { .. } | ExprKind::DictComp { .. } | ExprKind::GenExp { .. }) {
+        return;
+    }
+    let ExprKind::Call { callee, args } = &mut e.kind else { return };
+    let is_it = match &callee.kind {
+        ExprKind::Name(n) => names[0].as_ref() == Some(n),
+        ExprKind::Attr { obj, name, .. } => &*name.name == "partial" && matches!(&obj.kind, ExprKind::Name(m) if names[1].as_ref() == Some(m)),
+        _ => false,
+    };
+    let starred = args.iter().skip(1).any(|a| matches!(a.value.kind, ExprKind::Star(_)));
+    if !is_it || !starred || args[0].name.is_some() || matches!(args[0].value.kind, ExprKind::Star(_)) {
+        return;
+    }
+    let mut params = vec![Param { star: true, ..param(format!("more{MARK}"), None, span) }];
+    let mut keep = |x: Expr| {
+        *count += 1;
+        let n: Name = format!("given{MARK}{count}").into();
+        params.push(Param { default: Some(x), named: true, ..param(n.clone(), None, span) });
+        name(&n, span)
+    };
+    let mut given = std::mem::take(args).into_iter();
+    let Some(f) = given.next() else { return };
+    let f = keep(f.value);
+    let mut whole = vec![];
+    for a in given {
+        let value = match a.value.kind {
+            ExprKind::Star(x) => Expr { kind: ExprKind::Star(Box::new(keep(*x))), span: a.value.span },
+            _ => keep(a.value),
+        };
+        whole.push(Arg { name: a.name, value });
+    }
+    let more = Expr { kind: ExprKind::Star(Box::new(name(&params[0].name.name, span))), span };
+    let at = whole.iter().position(|a| a.name.is_some()).unwrap_or(whole.len());
+    whole.insert(at, Arg { name: None, value: more });
+    let call = Expr { kind: ExprKind::Call { callee: Box::new(f), args: whole }, span };
+    e.kind = ExprKind::Lambda { params, body: LambdaBody::Expr(Box::new(call)) };
 }
 
 fn block(b: &mut Block, count: &mut usize) {

@@ -602,6 +602,8 @@ pub struct Checker<'a> {
     pub at_end: Option<InstId>,
     /// Types of places that had to become wider, for the next pass.
     pub widened: HashMap<late::Site, late::Learned>,
+    /// See `newer_parts`.
+    renewed: HashSet<late::Site>,
     /// The types of some global or field were too narrow.
     pub start_again: bool,
     pass: u32,
@@ -703,6 +705,7 @@ impl<'a> Checker<'a> {
         self.t = last.t;
         self.hints.extend(last.widened.iter().map(|(s, k)| (*s, k.clone())));
         self.widened = last.widened;
+        self.renewed = last.renewed;
         self.mixtures = last.mixtures;
         self.floats = last.floats;
         self.any_kind = last.any_kind;
@@ -784,6 +787,7 @@ impl<'a> Checker<'a> {
             close_files: None,
             at_end: None,
             widened: HashMap::new(),
+            renewed: HashSet::new(),
             start_again: false,
             pass: 0,
             items: Default::default(),

@@ -9,7 +9,7 @@ use wear_syntax::source::Span;
 
 /// `map(f, *rows)` takes as many lists as `rows` has: `[f(*c) for c in zip(*rows)]`.
 pub fn map_rows(b: &mut Block) {
-    crate::decorate::rewrite(b, &mut |e| {
+    crate::decorate::rewrite_all(b, &mut |e| {
         let span = e.span;
         let ExprKind::Call { callee, args } = &e.kind else { return };
         let (ExprKind::Name(n), [f, rows]) = (&callee.kind, &args[..]) else { return };

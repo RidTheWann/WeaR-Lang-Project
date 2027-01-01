@@ -372,7 +372,9 @@ impl<'a> Checker<'a> {
             },
             _ => return Err(e),
         };
-        if !self.is_json(from) || !self.reads(item, deep) {
+        // `room = Room(list(things))` where a room has a list for any values
+        let takes_any = self.is_json(item) && !self.is_json(from) && self.can_be_any(from);
+        if !takes_any && (!self.is_json(from) || !self.reads(item, deep)) {
             return Err(e);
         }
         let item = self.t.zonk(item);

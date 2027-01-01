@@ -729,6 +729,8 @@ class _Held[T](_Thing):
                 panic(type(e) + " in __hash__")
         elif __is_class(self.value):
             return __hash_ref(self.value)
+        elif __can_hash(self.value):
+            return hash(self.value)
         else:
             panic("unhashable type: '" + self.type_name() + "'")
     def is_true(self) -> bool:

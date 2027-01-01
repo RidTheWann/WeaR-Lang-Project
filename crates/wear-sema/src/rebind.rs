@@ -535,9 +535,7 @@ impl<'n> Webs<'n> {
             for d in self.now.defs.clone() {
                 self.meet(d, i);
             }
-            if !self.at_once {
-                self.now.closures.insert(i);
-            }
+            self.now.closures.insert(i);
         }
     }
 
@@ -819,7 +817,7 @@ impl<'n> Webs<'n> {
             }
             ExprKind::Call { callee, args } => {
                 self.expr(callee);
-                let now = calls_at_once(callee);
+                let now = calls_at_once(callee) || self.at_once && matches!(callee.kind, ExprKind::Name(_));
                 for a in args {
                     match &a.value.kind {
                         // `",".join(str(x) for x in xs)` uses all values at once.
@@ -1020,7 +1018,7 @@ fn rename(b: &mut Block, old: &Name, new: &HashMap<usize, Name>) {
                 params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(|d| expr(d, old, new));
                 match body {
                     LambdaBody::Expr(b) => everywhere_in(b, old, t),
-                    LambdaBody::Block(b) => everywhere(Rc::make_mut(b), old, t),
+                    LambdaBody::Block(b) => everywhere(Rc::make_mut(b).as_mut_slice(), old, t),
                 }
                 return;
             }
@@ -1059,7 +1057,7 @@ fn rename(b: &mut Block, old: &Name, new: &HashMap<usize, Name>) {
 }
 
 /// Renames everything of this name, but for parameters and what they stand for.
-pub(crate) fn everywhere(b: &mut Block, old: &Name, new: &Name) {
+pub(crate) fn everywhere(b: &mut [Stmt], old: &Name, new: &Name) {
     let one = |n: &mut Ident| {
         if n.name == *old {
             n.name = new.clone();
@@ -1127,14 +1125,14 @@ fn parts_of(s: &mut Stmt, old: &Name, new: &Name) {
     }
 }
 
-fn everywhere_in(e: &mut Expr, old: &Name, new: &Name) {
+pub(crate) fn everywhere_in(e: &mut Expr, old: &Name, new: &Name) {
     match &mut e.kind {
         ExprKind::Name(n) if n == old => *n = new.clone(),
         ExprKind::Walrus { name, .. } if name.name == *old => name.name = new.clone(),
         ExprKind::Lambda { params, .. } if params.iter().any(|p| p.name.name == *old) => {
             return params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(|d| everywhere_in(d, old, new));
         }
-        ExprKind::Lambda { body: LambdaBody::Block(b), .. } => everywhere(Rc::make_mut(b), old, new),
+        ExprKind::Lambda { body: LambdaBody::Block(b), .. } => everywhere(Rc::make_mut(b).as_mut_slice(), old, new),
         _ => {}
     }
     parts_mut(e, &mut |e| everywhere_in(e, old, new));

@@ -1,0 +1,33 @@
+# list(items) of objects for a field that takes any list
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+@dataclass
+class Item:
+    name: str
+    on_use: Optional[Callable] = None
+@dataclass
+class Room:
+    name: str
+    items: list = field(default_factory=list)
+class G:
+    def __init__(self):
+        self.rooms = {}
+        self.here = None
+        self.commands = {n[3:]: getattr(self, n) for n in dir(self) if n.startswith("do_")}
+    def room(self, name, *items):
+        r = self.rooms[name] = Room(name, list(items))
+        self.here = self.here or r
+        return r
+    def do_look(self, *words):
+        r = self.here
+        return r.name + " " + str(len(r.items))
+    def do_take(self, *words):
+        for it in self.here.items:
+            if it.name == " ".join(words):
+                self.here.items.remove(it)
+                return f"Taken {it.name}"
+        return "no"
+def win(g): return "win"
+g = G()
+r = g.room("a", Item("k"), Item("l", win))
+print(g.commands["look"](), g.commands["take"]("k"), len(r.items), r.items[0].on_use(g))

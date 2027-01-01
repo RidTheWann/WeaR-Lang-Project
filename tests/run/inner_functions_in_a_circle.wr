@@ -1,0 +1,69 @@
+# Inner functions that call each other, also those that are defined further down
+def run(text):
+    tokens = list(text)
+    def atom():
+        t = tokens.pop(0)
+        if t == "(":
+            v = add()
+            tokens.pop(0)
+            return v
+        return int(t)
+    def mul():
+        v = atom()
+        while tokens and tokens[0] == "*":
+            tokens.pop(0)
+            v = v * atom()
+        return v
+    def add():
+        v = mul()
+        while tokens and tokens[0] == "+":
+            tokens.pop(0)
+            v = v + mul()
+        return v
+    return add()
+print(run("1+2*(3+4)"))
+
+def parser(text):
+    tokens = list(text)
+    depth = [0]
+    def factor():
+        if tokens[0] == "(":
+            tokens.pop(0)
+            depth[0] += 1
+            v = [expr() for _ in range(1)][0]
+            tokens.pop(0)
+            return v
+        if tokens[0] == "-":
+            tokens.pop(0)
+            neg = lambda: -power()
+            return neg()
+        return int(tokens.pop(0))
+    def power():
+        v = factor()
+        if tokens and tokens[0] == "^":
+            tokens.pop(0)
+            return v ** power()
+        return v
+    def term():
+        v = power()
+        while tokens and tokens[0] in "*/":
+            op = tokens.pop(0)
+            w = power()
+            v = v * w if op == "*" else v // w
+        return v
+    def expr():
+        v = term()
+        while tokens and tokens[0] in "+-":
+            if tokens.pop(0) == "+": v += term()
+            else: v -= term()
+        return v
+    return expr(), depth[0]
+print(parser("1+2*(3-4)^2"), parser("-(2+3)*2^3/4"), parser("((7))"))
+def states(n):
+    log = []
+    def a(k): log.append("a"); return b(k - 1) if k else log
+    def b(k): log.append("b"); return c(k - 1) if k else log
+    def c(k): log.append("c"); return d(k - 1) if k else log
+    def d(k): log.append("d"); return a(k - 1) if k else log
+    return "".join(a(n))
+print(states(0), states(3), states(10))

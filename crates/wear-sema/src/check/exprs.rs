@@ -280,7 +280,7 @@ impl<'a> Checker<'a> {
             ExprKind::Tuple(xs) => {
                 let wants: Option<Vec<Ty>> =
                     want.and_then(|w| self.expected(w, |k| if let TyK::Tuple(ts) = k { Some(ts.to_vec()) } else { None }));
-                let wants = if want.is_none() { self.converters(xs).map(|t| vec![t; xs.len()]) } else { wants };
+                let wants = if want.is_none() { self.converters(&xs.iter().collect::<Vec<_>>()).map(|t| vec![t; xs.len()]) } else { wants };
                 let items: Vec<TExpr> = xs
                     .iter()
                     .enumerate()
@@ -1700,14 +1700,29 @@ impl<'a> Checker<'a> {
         TExpr::new(TK::ListLit(items), ty, span)
     }
 
-    /// `for t in (int, float)`: `t(text)` gives an int or a float, which keep their types.
-    fn converters<'x>(&mut self, xs: impl IntoIterator<Item = &'x Expr> + Clone) -> Option<Ty> {
-        let has = |name: &str| xs.clone().into_iter().any(|x| matches!(&x.kind, ExprKind::Name(n) if &**n == name));
+    /// A function of the prelude, not one of the program with the same name.
+    fn names_std(&self, e: &Expr) -> bool {
+        self.static_entry(e).is_some_and(|en| en.funcs.first().is_some_and(|f| self.d.func(*f).is_std))
+    }
+
+    /// `for t in (int, float)`: `t(text)` gives an int or a float, which keep their types. And
+    /// `{"max": max, "count": len}`: `max` gives one of its values, whatever they are, and `len` an int.
+    fn converters(&mut self, xs: &[&Expr]) -> Option<Ty> {
+        let has = |name: &str| xs.iter().any(|x| matches!(&x.kind, ExprKind::Name(n) if &**n == name));
         let basic = |x: &Expr| matches!(&x.kind, ExprKind::Name(n) if matches!(&**n, "int" | "float" | "bool" | "str"));
-        if !has("int") || !has("float") || !xs.clone().into_iter().all(basic) || self.strict || self.cxr().env.is_std {
+        let own = |x: &Expr| matches!(&x.kind, ExprKind::Name(n) if matches!(&**n, "max" | "min" | "sum"));
+        let one = |x: &Expr| match &x.kind {
+            ExprKind::Name(n) => matches!(&**n, "max" | "min" | "sum" | "len"),
+            ExprKind::Lambda { params, .. } => params.len() == 1,
+            _ => false,
+        };
+        let all = || xs.iter().copied();
+        let types = has("int") && has("float") && all().all(basic);
+        let reductions = all().any(own) && !all().all(own) && all().all(one);
+        if !(types || reductions) || self.strict || self.cxr().env.is_std {
             return None;
         }
-        if !xs.into_iter().all(|x| self.names_type(x)) {
+        if !all().all(|x| matches!(x.kind, ExprKind::Lambda { .. }) || if types { self.names_type(x) } else { self.names_std(x) }) {
             return None;
         }
         let json = self.program_json()?;
@@ -1724,7 +1739,7 @@ impl<'a> Checker<'a> {
             };
             return (vec![], t);
         }
-        let known = want.filter(|w| self.t.open_var(*w).is_none()).or_else(|| self.converters(xs));
+        let known = want.filter(|w| self.t.open_var(*w).is_none()).or_else(|| self.converters(&xs.iter().collect::<Vec<_>>()));
         let before = self.moment();
         let mut items: Vec<TExpr> = vec![];
         let mut common: Option<Ty> = known;
@@ -1786,7 +1801,7 @@ impl<'a> Checker<'a> {
             None => (None, None),
         };
         kt = kt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none());
-        vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none()).or_else(|| self.converters(kvs.iter().map(|e| &e.1)));
+        vt = vt.filter(|k| kvs.is_empty() || self.t.open_var(*k).is_none()).or_else(|| self.converters(&kvs.iter().map(|e| &e.1).collect::<Vec<_>>()));
         let (fixed_k, fixed_v) = (kt.is_some(), vt.is_some());
         let before = self.moment();
         let mut items = vec![];
@@ -1854,11 +1869,13 @@ impl<'a> Checker<'a> {
                 t
             }
         };
-        let (kt, mut vt) = (fix(kt, 0), fix(vt, 1));
-        if !fixed_v && (self.is_class(vt) || self.may_mix(vt) && !self.open_count(vt)) {
-            let v = self.open(span, 1);
-            if self.t.open_var(v).is_none() || self.t.unify(v, vt) {
-                vt = v;
+        let (mut kt, mut vt) = (fix(kt, 0), fix(vt, 1));
+        for (fixed, t, slot) in [(fixed_k, &mut kt, 0), (fixed_v, &mut vt, 1)] {
+            if !fixed && (self.is_class(*t) || self.may_mix(*t) && !self.open_count(*t)) {
+                let v = self.open(span, slot);
+                if self.t.open_var(v).is_none() || self.t.unify(v, *t) {
+                    *t = v;
+                }
             }
         }
         let items = items
@@ -1921,7 +1938,7 @@ impl<'a> Checker<'a> {
 
     // ------------------------------------------------------------ indexing
 
-    pub fn index_place(&mut self, o: TExpr, index: &'a Expr, span: Span) -> TExpr {
+    pub fn index_place(&mut self, o: TExpr, index: &'a Expr, why: &Why, span: Span) -> TExpr {
         let o = self.needed(o, Use::Item);
         match self.kind(o.ty) {
             TyK::Error | TyK::Never => {
@@ -1941,7 +1958,7 @@ impl<'a> Checker<'a> {
                 TExpr::new(TK::Index(o.boxed(), i.boxed(), false), t, span)
             }
             TyK::Dict(k, v) => {
-                let i = self.expr_to(index, k, &Why::Index);
+                let i = self.expr_to(index, k, why);
                 self.need(Op::Repr, k, span);
                 TExpr::new(TK::DictIndex(o.boxed(), i.boxed()), v, span)
             }
@@ -1955,7 +1972,7 @@ impl<'a> Checker<'a> {
             }
             TyK::Nom(..) if self.is_named_tuple(o.ty) && self.find_method(o.ty, "__getitem__", None).is_none() => {
                 let all = self.plain_tuple(o);
-                self.index_place(all, index, span)
+                self.index_place(all, index, &Why::Index, span)
             }
             TyK::Tuple(ts) => {
                 let v = match &index.kind {
@@ -2025,7 +2042,7 @@ impl<'a> Checker<'a> {
             return self.lambda(LamSrc::Name(e), want, e.span);
         }
         let o = self.value(obj, None);
-        let place = self.index_place(o, index, e.span);
+        let place = self.index_place(o, index, &Why::Index, e.span);
         if wide { place } else { self.narrowed(place) }
     }
 
@@ -2544,12 +2561,14 @@ impl<'a> Checker<'a> {
                 let x = self.expr(&x.value, None);
                 Some(self.is_bound(x.ty))
             }
-            ("__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int", [x]) => {
+            ("__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash", [x]) => {
                 let x = self.expr(&x.value, None);
                 let ty = self.concrete(x.ty);
                 Some(match name {
                     "__is_class" => self.is_class(ty),
                     "__takes_int" => self.takes_int(ty),
+                    // The members of an enum without values of their own.
+                    "__can_hash" => matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Enum && self.d.ty(d).variants.iter().all(|v| v.fields.is_empty())),
                     "__is_whole" => matches!(self.t.get(ty), TyK::Int(_)),
                     // A set of `Json` or a dict with such values.
                     "__has_any" => matches!(self.t.get(ty), TyK::Set(t) | TyK::Dict(_, t) if self.is_json(t)),
