@@ -1,0 +1,40 @@
+# functions, generators and variables whose values get another type by a later call
+class Lines:
+    def __init__(self, xs): self.xs = xs
+    def __iter__(self):
+        for x in self.xs: yield x
+class Cursor:
+    def __init__(self, xs): self.xs, self.i = xs, 0
+    def __next__(self):
+        if self.i >= len(self.xs): raise StopIteration()
+        self.i += 1
+        return self.xs[self.i - 1]
+    def __iter__(self): return self
+print(list(Lines("ab")), next(Cursor("ab")))
+print(list(zip(*[iter(Lines([1, 2, 3, 4]))] * 2)))
+m = iter(Lines([1, 2, 3, 4]))
+print(next(m), list(zip(m, m)))
+g = iter(Lines([1, 2, 3, 4]))
+print([(a, b) for a, b in zip(g, g)])
+print(list(Cursor([3, 1])), max(Cursor([3, 1])), sum(Cursor([3, 1])))
+def first_two(obj):
+    it = iter(obj)
+    return next(it), next(it)
+print(first_two(Cursor([1, 2])), first_two(Lines("xy")), first_two([4, 5]))
+row = {"name": "Bob", "n": 3}
+def mixed():
+    yield 1
+    yield row["name"]
+print(list(mixed()))
+def h(a):
+    for x in a: yield x
+    yield row["n"]
+print(list(h([1])), list(h(["a"])), list(h([])))
+def pairs(a):
+    yield 1, "x"
+    yield row["name"], row["n"]
+print(list(pairs(1)))
+def two(a):
+    if a: return 1, 2
+    return row["name"], 2
+print(two(0), two(1))

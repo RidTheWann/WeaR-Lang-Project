@@ -1,0 +1,23 @@
+true false true ('a.io', 4)
+a.io 5
+false true true x
+error x
+true false false
+1
+false true false
+0 []
+1 ['a']
+2 ['a', 'a']
+key 3
+key 4
+true false false
+0
+false true false
+false false true
+true false false
+3
+0
+1
+OSError
+3
+[('a', 1)] ['a']

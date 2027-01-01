@@ -1,0 +1,48 @@
+use 7
+use 8
+make 0
+use 0
+make 1
+use 1
+use a
+use b
+id 0
+use 0
+id 1
+use 1
+use 1
+use k
+use 5
+0 1 [2, 3]
+0 0
+1 1
+2 2
+1 0
+2 1
+0 1
+1 2 end
+true true
+true
+[0, 1, 2]
+[1, 2, 0, 1]
+'list' object is not an iterator
+object of type 'generator' has no len()
+true false
+3 [2, 1] 2
+[1, 2, 3, 4, 5]
+[1, 2, 1, 2]
+make 0
+row 0
+3
+[2, 4]
+make 0
+use 0
+make 1
+use 1
+use 1
+make 0
+use 0
+make 1
+use 1
+generator generator generator
+generator list

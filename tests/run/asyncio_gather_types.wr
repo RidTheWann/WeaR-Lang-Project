@@ -1,0 +1,37 @@
+# `isinstance` of the results of `gather(..., return_exceptions=True)`: tuples, lists, dicts, none and objects
+import asyncio
+async def crawl(url):
+    if "x" in url: raise ValueError(url)
+    return url, len(url)
+async def table(n): return {"n": n, "name": "a"} if n else [1, "b"]
+async def words(n):
+    if n > 2: raise KeyError(n)
+    return ["a"] * n
+async def maybe(n):
+    if n == 1: return None
+    if n == 2: raise OSError("no")
+    return (n, n)
+class Page:
+    def __init__(self, n): self.n = n
+async def page(n):
+    if n == 2: raise OSError("no page")
+    return Page(n)
+async def main():
+    for r in await asyncio.gather(crawl("a.io"), crawl("x"), return_exceptions=True):
+        print(isinstance(r, tuple), isinstance(r, Exception), isinstance(r, (tuple, ValueError)), r)
+        if isinstance(r, tuple): print(r[0], r[1] + 1)
+        else: print("error", r)
+    for r in await asyncio.gather(table(1), table(0), return_exceptions=True):
+        print(isinstance(r, dict), isinstance(r, list), isinstance(r, Exception))
+        if isinstance(r, dict): print(r["n"])
+    for r in await asyncio.gather(*[words(i) for i in range(5)], return_exceptions=True):
+        if isinstance(r, list): print(len(r), r)
+        elif isinstance(r, KeyError): print("key", r)
+    for r in await asyncio.gather(*[maybe(i) for i in range(4)], return_exceptions=True):
+        print(isinstance(r, tuple), r is None, isinstance(r, OSError))
+        if isinstance(r, tuple): print(r[0])
+    for r in await asyncio.gather(*[page(i) for i in range(4)], return_exceptions=True):
+        print(r.n if isinstance(r, Page) else type(r).__name__)
+    good = [r for r in await asyncio.gather(crawl("a"), crawl("x"), return_exceptions=True) if isinstance(r, tuple)]
+    print(good, [u for u, n in good])
+asyncio.run(main())
